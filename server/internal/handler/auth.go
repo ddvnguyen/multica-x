@@ -428,22 +428,32 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A configured dev code proves possession on its own outside production. The
+	// row exists to carry the emailed code, and a lane whose sign-in bypass sends
+	// no mail (MMX_AUTH_BYPASS) has no reason to require one: demanding a fresh
+	// row made every sign-in after the first depend on send-code's cooldown, so
+	// the bypass failed exactly when send-code answered 429.
+	isDevCode := isDevVerificationCode(code)
 	dbCode, err := h.Queries.GetLatestVerificationCode(r.Context(), email)
-	if err != nil {
+	hasCodeRow := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusInternalServerError, "failed to verify code")
+		return
+	}
+	if !hasCodeRow && !isDevCode {
 		writeError(w, http.StatusBadRequest, "invalid or expired code")
 		return
 	}
-
-	isDevCode := isDevVerificationCode(code)
-	if !isDevCode && subtle.ConstantTimeCompare([]byte(code), []byte(dbCode.Code)) != 1 {
+	if hasCodeRow && !isDevCode && subtle.ConstantTimeCompare([]byte(code), []byte(dbCode.Code)) != 1 {
 		_ = h.Queries.IncrementVerificationCodeAttempts(r.Context(), dbCode.ID)
 		writeError(w, http.StatusBadRequest, "invalid or expired code")
 		return
 	}
-
-	if err := h.Queries.MarkVerificationCodeUsed(r.Context(), dbCode.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to verify code")
-		return
+	if hasCodeRow {
+		if err := h.Queries.MarkVerificationCodeUsed(r.Context(), dbCode.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to verify code")
+			return
+		}
 	}
 
 	user, isNew, err := h.findOrCreateUser(r.Context(), email)

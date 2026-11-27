@@ -425,6 +425,102 @@ describe("proxy MMX auth bypass (M-404)", () => {
     expect(rawSetCookie).toContain("multica_auth=tok");
   });
 
+  function stubLaneBackend(overrides: Record<string, () => Response> = {}) {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(url);
+        const path = new URL(url).pathname;
+        const override = overrides[path];
+        if (override) return override();
+        if (url.endsWith("/auth/send-code")) return new Response("{}", { status: 200 });
+        if (url.endsWith("/auth/verify-code")) {
+          const headers = new Headers();
+          headers.append("set-cookie", "multica_auth=tok; Path=/; HttpOnly");
+          return new Response(JSON.stringify({ token: "tok", user: { id: "1" } }), {
+            status: 200,
+            headers,
+          });
+        }
+        if (path === "/api/me") {
+          return new Response(JSON.stringify({ id: "1", onboarded_at: "2026-01-01T00:00:00Z" }), {
+            status: 200,
+          });
+        }
+        if (path === "/api/workspaces") {
+          return new Response(JSON.stringify([{ id: "w1", slug: "acme" }]), { status: 200 });
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+    return calls;
+  }
+
+  it.each(["/", "/login"])(
+    "lands %s in the owner's workspace instead of a login or marketing page",
+    async (path) => {
+      const { proxy } = await import("./proxy");
+      setBypassEnv({
+        MMX_AUTH_BYPASS: "1",
+        MMX_BIND_HOST: "127.0.0.1",
+        HOSTNAME: "127.0.0.1",
+        REMOTE_API_URL: "http://127.0.0.1:4390",
+        MULTICA_DEV_VERIFICATION_CODE: "002608",
+      });
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      stubLaneBackend();
+      const res = (await proxy(makeRequest(path))) as NextResponse;
+
+      // A redirect, so neither the landing page nor /login ever renders.
+      expect(res.status).toBe(307);
+      expect(
+        new URL(res.headers.get("location") ?? "", "https://app.multica.test").pathname,
+      ).toBe("/acme/issues");
+      // The session cookies still ride on the redirect that skips those pages.
+      expect(res.headers.get("set-cookie") ?? "").toContain("multica_logged_in=1");
+    },
+  );
+
+  it("sends the root to /login, never the marketing page, when the backend cannot answer", async () => {
+    const { proxy } = await import("./proxy");
+    setBypassEnv({
+      MMX_AUTH_BYPASS: "1",
+      MMX_BIND_HOST: "127.0.0.1",
+      HOSTNAME: "127.0.0.1",
+      REMOTE_API_URL: "http://127.0.0.1:4390",
+      MULTICA_DEV_VERIFICATION_CODE: "002608",
+    });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    stubLaneBackend({ "/api/me": () => new Response("nope", { status: 500 }) });
+    const res = (await proxy(makeRequest("/"))) as NextResponse;
+
+    expect(new URL(res.headers.get("location") ?? "", "https://app.multica.test").pathname).toBe(
+      "/login",
+    );
+  });
+
+  it("prefers the last visited workspace without asking the backend", async () => {
+    const { proxy } = await import("./proxy");
+    setBypassEnv({
+      MMX_AUTH_BYPASS: "1",
+      MMX_BIND_HOST: "127.0.0.1",
+      HOSTNAME: "127.0.0.1",
+      REMOTE_API_URL: "http://127.0.0.1:4390",
+      MULTICA_DEV_VERIFICATION_CODE: "002608",
+    });
+    const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const res = (await proxy(
+      makeRequest("/", { multica_logged_in: "1", last_workspace_slug: "acme" }),
+    )) as NextResponse;
+
+    expect(new URL(res.headers.get("location") ?? "", "https://app.multica.test").pathname).toBe(
+      "/acme/issues",
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("does not loop on logout: with the session cookie it falls through", async () => {
     const { proxy } = await import("./proxy");
     setBypassEnv({

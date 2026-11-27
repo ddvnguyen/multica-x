@@ -55,6 +55,14 @@ function bypassRefusedReason(): string | null {
   return null;
 }
 
+function backendBase(): string {
+  return (
+    process.env.REMOTE_API_URL ??
+    process.env.NEXT_PUBLIC_API_URL ??
+    ""
+  ).replace(/\/+$/, "");
+}
+
 
 // Old workspace-scoped route segments that existed before the URL refactor
 // (pre-#1131). Any URL with these as the FIRST segment is a legacy URL that
@@ -196,6 +204,30 @@ async function proxyInner(req: NextRequest, passthroughCookies?: string[]): Prom
   const hasSession = req.cookies.has("multica_logged_in") || passthroughCookies !== undefined;
   const lastSlug = req.cookies.get("last_workspace_slug")?.value;
 
+  // Lane-z bypass (M-404): the lane has no login screen and must never render
+  // the public marketing page. A session that navigates to / or /login goes
+  // straight to the workspace it belongs to — the last one visited, else the
+  // first the account owns. This is the same rule as core/paths
+  // `resolvePostAuthDestination`, run here because on a first visit no page has
+  // rendered yet for the client-side fallback to run. Without a destination the
+  // root still leaves the marketing site for /login, never the other way round.
+  if (
+    bypassRefused === null &&
+    hasSession &&
+    !isOfficialMarketingHost(req.nextUrl.hostname) &&
+    (pathname === "/" || pathname === "/login")
+  ) {
+    const destination = lastSlug
+      ? `/${encodeURIComponent(lastSlug)}/issues`
+      : await bypassLandingPath(req.headers.get("cookie") ?? "");
+    const target = destination ?? (pathname === "/" ? "/login" : null);
+    if (target) {
+      const url = req.nextUrl.clone();
+      url.pathname = target;
+      return NextResponse.redirect(url);
+    }
+  }
+
   // --- Legacy URL redirect: /issues/... → /{slug}/issues/... ---
   // Old bookmarks and clients that hit us before the slug migration would
   // otherwise 404 since the route moved under [workspaceSlug].
@@ -262,12 +294,34 @@ async function proxyInner(req: NextRequest, passthroughCookies?: string[]): Prom
 // URLs redirect with last_workspace_slug). Failures return null and the
 // request falls through to the regular login page — never a 500.
 // Logged server-side with one line per bypass sign-in at success.
+// Where a bypass session belongs, asked of the backend: /api/me carries the
+// onboarding gate, /api/workspaces the first workspace the account owns.
+// Mirrors `resolvePostAuthDestination` in @multica/core/paths, which is
+// client-only (it reads the auth store) and cannot run before a page renders.
+// null means "could not ask", never "no workspace": the caller decides what an
+// unknown answer does.
+async function bypassLandingPath(cookie: string): Promise<string | null> {
+  const backend = backendBase();
+  if (!backend || !cookie) return null;
+  try {
+    const get = async (path: string): Promise<unknown> => {
+      const res = await fetch(`${backend}${path}`, { headers: { cookie } });
+      return res.ok ? res.json() : null;
+    };
+    const me = (await get("/api/me")) as { onboarded_at?: string | null } | null;
+    if (!me) return null;
+    if (me.onboarded_at == null) return "/onboarding";
+    const workspaces = (await get("/api/workspaces")) as { slug?: string }[] | null;
+    if (!Array.isArray(workspaces)) return null;
+    const slug = workspaces.find((w) => typeof w?.slug === "string" && w.slug)?.slug;
+    return slug ? `/${encodeURIComponent(slug)}/issues` : "/workspaces/new";
+  } catch {
+    return null;
+  }
+}
+
 async function handleAuthBypass(req: NextRequest): Promise<string[] | null> {
-  const backend = (
-    process.env.REMOTE_API_URL ??
-    process.env.NEXT_PUBLIC_API_URL ??
-    ""
-  ).replace(/\/+$/, "");
+  const backend = backendBase();
   if (!backend) return null;
   try {
     const send = await fetch(`${backend}/auth/send-code`, {
