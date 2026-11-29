@@ -1131,15 +1131,22 @@ func (h *Handler) RenameTierRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to rename role")
 		return
 	}
-	if err := tx.Commit(r.Context()); err != nil {
+	// The legacy model_tier.roles array (M-661 rework) moves inside the same
+	// transaction: the doc contract says all four writes are atomic, and a
+	// post-commit warn-only failure would leave the old binary reading the
+	// old key while every other store has the new one.
+	if err := qtx.RenameModelTierRoleInTiers(r.Context(), db.RenameModelTierRoleInTiersParams{
+		WorkspaceID: wsUUID, OldKey: oldKey, NewKey: newKey,
+	}); err != nil {
+		rollback()
+		slog.ErrorContext(r.Context(), "tier role rename: legacy roles array not updated",
+			"workspace_id", uuidToString(wsUUID), "from", oldKey, "to", newKey, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to rename role")
 		return
 	}
-	if err := h.Queries.RenameModelTierRoleInTiers(r.Context(), db.RenameModelTierRoleInTiersParams{
-		WorkspaceID: wsUUID, OldKey: oldKey, NewKey: newKey,
-	}); err != nil {
-		slog.WarnContext(r.Context(), "tier role rename: legacy roles array not updated",
-			"workspace_id", uuidToString(wsUUID), "from", oldKey, "to", newKey, "error", err)
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to rename role")
+		return
 	}
 	h.tierRoleList(w, r, wsUUID)
 }

@@ -94,15 +94,13 @@ func (h *Handler) GetAgentRoleRoute(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load role tier list")
 		return
 	}
+	autoPickByTier := make(map[string]bool, len(indexRows))
 	idxByTier := make(map[string]int32, len(indexRows))
 	for _, row := range indexRows {
 		if row.Role == roleKey {
 			idxByTier[uuidToString(row.TierID)] = row.Idx
+			autoPickByTier[uuidToString(row.TierID)] = row.AutoPick
 		}
-	}
-	if len(idxByTier) == 0 {
-		writeJSON(w, http.StatusOK, resp)
-		return
 	}
 	tiers, err := h.Queries.ListModelTiers(ctx, agent.WorkspaceID)
 	if err != nil {
@@ -170,10 +168,15 @@ func (h *Handler) GetAgentRoleRoute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, tier := range candidates {
+		tid := uuidToString(tier.ID)
 		out := RoleRouteTierResponse{
-			Name:       tier.Name,
-			Enabled:    tier.Enabled,
-			ManualOnly: tier.ManualOnly,
+			Name:    tier.Name,
+			Enabled: tier.Enabled,
+			// Per-role auto-pick (M-661 rework): a tier the Role's own row
+			// marks manual-only is manual-only FOR THIS ROLE even when the
+			// tier-wide flag says auto. Otherwise the probe calls the route
+			// ready and the resolver returns errNoTierCapacity.
+			ManualOnly: tier.ManualOnly || !autoPickByTier[tid],
 			Members:    []RoleRouteMemberResponse{},
 		}
 		if tier.CooldownUntil.Valid {
@@ -196,15 +199,16 @@ func (h *Handler) GetAgentRoleRoute(w http.ResponseWriter, r *http.Request) {
 // roleRouteMember renders one member's claimable state. Free slots are the
 // member's provider slots (at least one) minus active runs on its runtime; a
 // member with no resolvable runtime reports "unknown" with zero free slots.
-// A cooling member reports its cooldown and zero free slots (M-661), matching
-// the resolver's memberCapacity skip. A capacity-count error is returned so
-// the caller fails closed with a 500.
+// A cooling member keeps its runtime fields and reports its cooldown with
+// zero free slots (M-661 rework), matching the resolver's memberCapacity
+// skip: the probe must read no_capacity, not no_online_runtime. A
+// capacity-count error is returned so the caller fails closed with a 500.
 func (h *Handler) roleRouteMember(ctx context.Context, m db.ModelTierMember, runtimes map[string]db.AgentRuntime) (RoleRouteMemberResponse, error) {
 	out := RoleRouteMemberResponse{RuntimeStatus: "unknown"}
-	if m.CooldownUntil.Valid && m.CooldownUntil.Time.After(time.Now()) {
+	cooling := m.CooldownUntil.Valid && m.CooldownUntil.Time.After(time.Now())
+	if cooling {
 		s := m.CooldownUntil.Time.UTC().Format(time.RFC3339)
 		out.CooldownUntil = &s
-		return out, nil
 	}
 	if m.RuntimeID.Valid {
 		s := uuidToString(m.RuntimeID)
@@ -227,8 +231,10 @@ func (h *Handler) roleRouteMember(ctx context.Context, m db.ModelTierMember, run
 			if err != nil {
 				return RoleRouteMemberResponse{}, err
 			}
-			if free := slots - running; free > 0 {
-				out.FreeSlots = free
+			if !cooling {
+				if free := slots - running; free > 0 {
+					out.FreeSlots = free
+				}
 			}
 		}
 	}
