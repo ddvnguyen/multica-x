@@ -79,6 +79,27 @@ func mergeRuntimeAndAgentMcpConfig(provider string, agentConfig json.RawMessage)
 	return raw, nil
 }
 
+// hasMergedMcpServers reports whether raw carries at least one server entry
+// under mcpServers (or provider-native `mcp` for the opencode/codearts
+// family). Null, empty and serverless configs carry no overlay entries, so an
+// unsupported provider needs no warning for them.
+func hasMergedMcpServers(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	var document struct {
+		Servers   map[string]any `json:"mcpServers"`
+		NativeMcp map[string]any `json:"mcp"`
+	}
+	if err := json.Unmarshal(trimmed, &document); err != nil {
+		// Unparseable is non-empty for warning purposes: the backend will
+		// fail closed on it, so the daemon must not silently strip it.
+		return true
+	}
+	return len(document.Servers) > 0 || len(document.NativeMcp) > 0
+}
+
 // codeArtsUserConfigPath returns the first CodeArts user config file present,
 // following the official launcher's codearts_cli.json/codearts_cli.jsonc order.
 func codeArtsUserConfigPath(home string) string {

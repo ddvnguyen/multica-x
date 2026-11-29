@@ -8903,6 +8903,18 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		} else {
 			effectiveMcpConfig = merged
 		}
+		// Unsupported provider with a non-empty merged config: one daemon
+		// warning, run continues. The overlay entries (saved config, remote
+		// broker, moct, ask/plan) would be silently dropped by a backend that
+		// cannot carry them — warn once here, then strip them so Execute
+		// receives a null config and every backend sees the same contract.
+		// Per-backend fail-closed gates (amp, droid) still reject a directly
+		// passed managed value; freebuff warns and continues on it.
+		if hasMergedMcpServers(effectiveMcpConfig) && !agent.SupportsTaskMCP(provider, resolvedVersion, !usesCustomProfileCommand) {
+			taskLog.Warn("MCP servers not added; runtime cannot carry MCP servers, running without task tools",
+				"provider", provider, "reason", agent.TaskMCPUnsupportedReason(provider))
+			effectiveMcpConfig = nil
+		}
 		if provider == "cursor" {
 			cursorMcpAuthSource = strings.TrimSpace(task.Agent.CustomEnv[execenv.CursorMcpAuthSourceEnv])
 			cursorMcpAuthStore = execenv.CursorMcpAuthStorePath(d.cfg.Profile, task.AgentID)

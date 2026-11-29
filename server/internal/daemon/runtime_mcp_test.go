@@ -901,3 +901,31 @@ func TestMergeRuntimeAndAgentMcpConfigKimiIsPassthrough(t *testing.T) {
 		t.Fatalf("kimi merge must be a passthrough, got %s", merged)
 	}
 }
+
+func TestHasMergedMcpServers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"nil", "", false},
+		{"null", `null`, false},
+		{"empty object", `{}`, false},
+		{"empty mcpServers", `{"mcpServers":{}}`, false},
+		{"one server", `{"mcpServers":{"a":{"command":"x"}}}`, true},
+		{"native mcp map", `{"mcp":{"a":{"command":"x"}}}`, true},
+		{"malformed is non-empty", `not json`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var raw json.RawMessage
+			if tc.raw != "" {
+				raw = json.RawMessage(tc.raw)
+			}
+			if got := hasMergedMcpServers(raw); got != tc.want {
+				t.Fatalf("hasMergedMcpServers(%q) = %v, want %v", tc.raw, got, tc.want)
+			}
+		})
+	}
+}

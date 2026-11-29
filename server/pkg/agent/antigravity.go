@@ -386,17 +386,20 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	// the run's task token leaves no trace after cleanup. A write failure
 	// warns and continues without tools rather than failing the task.
 	var mcpPluginDir string
+	if opts.Cwd != "" {
+		// Replace our own stale copy from a crashed run before writing the
+		// new one — also when there is no managed config or the new config
+		// translates to nothing (servers the plugin cannot carry): a stale
+		// token-bearing copy must not survive into a run that no longer
+		// needs it. A foreign dir is left alone by remove's ownership gate.
+		_ = removeAntigravityMcpPlugin(filepath.Join(opts.Cwd, ".agents", "plugins", antigravityMcpPluginName))
+	}
 	if hasManagedMcpConfig(opts.McpConfig) {
 		if opts.Cwd == "" {
 			cancel()
 			_ = os.Remove(logPath)
 			return nil, fmt.Errorf("agy managed MCP config requires a working directory")
 		}
-		// Replace our own stale copy from a crashed run before writing the
-		// new one, also when the new config translates to nothing (servers
-		// the plugin cannot carry): a stale token-bearing copy must not
-		// survive into a run that no longer needs it.
-		_ = removeAntigravityMcpPlugin(filepath.Join(opts.Cwd, ".agents", "plugins", antigravityMcpPluginName))
 		if dir, err := writeAntigravityMcpPlugin(opts.Cwd, opts.McpConfig, b.cfg.Logger); err != nil {
 			b.cfg.Logger.Warn("agy MCP plugin unavailable; running without task tools", "error", err)
 		} else {
@@ -451,6 +454,8 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		defer close(msgCh)
 		defer close(resCh)
 		defer os.Remove(logPath)
+		// Backstop for early returns above; the normal path removes the
+		// plugin explicitly before sending the result.
 		defer func() { _ = removeAntigravityMcpPlugin(mcpPluginDir) }()
 
 		startTime := time.Now()
@@ -657,6 +662,11 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			model := readAntigravitySelectedModel(logPath, streamModel, opts.Model)
 			usageByModel[model] = usage
 		}
+
+		// Remove the token-bearing plugin before the result is sent: a
+		// consumer that acts on Result immediately after receive must never
+		// observe the plugin still on disk.
+		_ = removeAntigravityMcpPlugin(mcpPluginDir)
 
 		resCh <- Result{
 			Status:     finalStatus,
