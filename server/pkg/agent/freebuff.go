@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -242,12 +243,19 @@ func StartFreebuffOrchestrator(ctx context.Context, cfg Config, profileDir strin
 
 func (b *freebuffBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
 	// Freebuff's only MCP path is the orchestrator's shared user config, so a
-	// managed McpConfig could never be honoured. SupportsTaskMCP already keeps
-	// the daemon from merging overlay entries for freebuff, but a value saved
-	// before that (or passed directly) must fail closed here rather than run
-	// a task whose ask/plan and memory tools are silently absent.
+	// managed McpConfig can never be honoured. SupportsTaskMCP keeps the
+	// daemon from merging overlay entries for new freebuff runs, but a value
+	// saved before that (or passed directly) must warn and continue: failing
+	// the launch turns a stale setting into a dead task, while the daemon's
+	// single "runtime cannot carry MCP servers" warning already names the
+	// cause. The run proceeds with whatever MCP the shared config provides.
 	if hasManagedMcpConfig(opts.McpConfig) {
-		return nil, fmt.Errorf("freebuff does not support Multica-managed MCP configuration")
+		logger := b.cfg.Logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("freebuff ignores Multica-managed MCP configuration; running with the shared user config",
+			"reason", TaskMCPUnsupportedReason("freebuff"))
 	}
 	if opts.Cwd == "" {
 		return nil, errors.New("freebuff requires a working directory")

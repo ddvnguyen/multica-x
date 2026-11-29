@@ -3,9 +3,15 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestListRuntimeLocalMcpServersCodexRedactsDetails(t *testing.T) {
@@ -899,5 +905,133 @@ func TestMergeRuntimeAndAgentMcpConfigKimiIsPassthrough(t *testing.T) {
 	}
 	if string(merged) != string(agentConfig) {
 		t.Fatalf("kimi merge must be a passthrough, got %s", merged)
+	}
+}
+
+func TestHasMergedMcpServers(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"nil", "", false},
+		{"null", `null`, false},
+		{"empty object", `{}`, false},
+		{"empty mcpServers", `{"mcpServers":{}}`, false},
+		{"one server", `{"mcpServers":{"a":{"command":"x"}}}`, true},
+		{"native mcp map", `{"mcp":{"a":{"command":"x"}}}`, true},
+		{"malformed is non-empty", `not json`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var raw json.RawMessage
+			if tc.raw != "" {
+				raw = json.RawMessage(tc.raw)
+			}
+			if got := hasMergedMcpServers(raw); got != tc.want {
+				t.Fatalf("hasMergedMcpServers(%q) = %v, want %v", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStripUnsupportedMcpConfig(t *testing.T) {
+	t.Parallel()
+	const servers = `{"mcpServers":{"a":{"command":"x"}}}`
+
+	newCapture := func() (*strings.Builder, *slog.Logger) {
+		var buf strings.Builder
+		return &buf, slog.New(slog.NewTextHandler(&buf, nil))
+	}
+
+	t.Run("unsupported with servers strips and warns once", func(t *testing.T) {
+		t.Parallel()
+		buf, logger := newCapture()
+		got := stripUnsupportedMcpConfig(json.RawMessage(servers), "freebuff", "", true, logger)
+		if got != nil {
+			t.Fatalf("got %s, want nil", got)
+		}
+		if n := strings.Count(buf.String(), "runtime cannot carry MCP servers"); n != 1 {
+			t.Fatalf("warnings = %d, want exactly 1: %q", n, buf.String())
+		}
+	})
+
+	t.Run("unsupported without servers passes through silently", func(t *testing.T) {
+		t.Parallel()
+		for _, raw := range []string{"", "null", `{}`, `{"mcpServers":{}}`} {
+			buf, logger := newCapture()
+			var want json.RawMessage
+			if raw != "" {
+				want = json.RawMessage(raw)
+			}
+			got := stripUnsupportedMcpConfig(want, "freebuff", "", true, logger)
+			if string(got) != string(want) {
+				t.Fatalf("raw %q: got %q, want unchanged", raw, got)
+			}
+			if buf.Len() != 0 {
+				t.Fatalf("raw %q: unexpected warning: %q", raw, buf.String())
+			}
+		}
+	})
+
+	t.Run("supported passes through silently", func(t *testing.T) {
+		t.Parallel()
+		buf, logger := newCapture()
+		got := stripUnsupportedMcpConfig(json.RawMessage(servers), "claude", "", false, logger)
+		if string(got) != servers {
+			t.Fatalf("got %s, want unchanged", got)
+		}
+		if buf.Len() != 0 {
+			t.Fatalf("unexpected warning: %q", buf.String())
+		}
+	})
+}
+
+// TestRunTaskStripsMcpForUnsupportedProvider pins the daemon call site of
+// stripUnsupportedMcpConfig (M-673 fix 4): a freebuff task whose agent carries
+// a managed MCP config must log exactly one "runtime cannot carry MCP
+// servers" warning — not the old per-entry moct/ask-plan pair plus the strip
+// warning — and the run must continue past the MCP gate (here it reaches the
+// missing-account failure, proving Execute was not failed closed on the
+// managed config). Removing the strip call from runTask leaves zero summary
+// warnings and fails this test.
+func TestRunTaskStripsMcpForUnsupportedProvider(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("execenv layout is POSIX-only")
+	}
+	var buf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	t.Setenv("FREEBUFF_PROFILES_DIR", t.TempDir())
+	d := &Daemon{
+		client: NewClient(srv.URL), logger: logger,
+		workspaces: make(map[string]*workspaceState), activeEnvRoots: make(map[string]int),
+		runtimeIndex: map[string]Runtime{"test-rt": {ID: "test-rt", Provider: "freebuff"}},
+		cfg: Config{
+			WorkspacesRoot: t.TempDir(), AgentTimeout: 10 * time.Second, ServerBaseURL: srv.URL,
+			Agents: map[string]AgentEntry{"freebuff": {Path: "/bin/true"}},
+		},
+	}
+	task := Task{
+		ID: "mcp-strip-task", WorkspaceID: "test-ws", RuntimeID: "test-rt",
+		AgentID: "test-agent", AuthToken: "mat_test_strip", ChatSessionID: "test-chat",
+		Agent: &AgentData{
+			ID: "test-agent", Name: "test",
+			McpConfig: json.RawMessage(`{"mcpServers":{"ask":{"command":"/bin/multica"}}}`),
+		},
+	}
+	_, err := d.runTask(t.Context(), task, "freebuff", 0, logger)
+	if err == nil || !strings.Contains(err.Error(), "no Freebuff account") {
+		t.Fatalf("runTask err = %v, want the missing-account failure past the MCP gate", err)
+	}
+	if n := strings.Count(buf.String(), "runtime cannot carry MCP servers"); n != 1 {
+		t.Fatalf("summary warnings = %d, want exactly 1:\n%s", n, buf.String())
+	}
+	if strings.Contains(buf.String(), "moct: MCP server not added") || strings.Contains(buf.String(), "ask/plan: MCP server not added") {
+		t.Fatalf("per-entry warnings must stay silent on the strip path:\n%s", buf.String())
 	}
 }

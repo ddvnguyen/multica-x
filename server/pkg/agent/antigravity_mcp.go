@@ -131,28 +131,106 @@ func writeAntigravityMcpPlugin(cwd string, raw json.RawMessage, logger *slog.Log
 		return "", err
 	}
 	pluginDir := filepath.Join(cwd, ".agents", "plugins", antigravityMcpPluginName)
-	if err := os.MkdirAll(pluginDir, 0o700); err != nil {
-		return "", fmt.Errorf("create antigravity MCP plugin dir: %w", err)
+	// Parents are ours-or-absent per checkAntigravityPluginPath above; create
+	// them before the exclusive leaf Mkdir below, then re-check: a concurrent
+	// replacement could have swapped a parent for a symlink in between.
+	if err := os.MkdirAll(filepath.Join(cwd, ".agents", "plugins"), 0o700); err != nil {
+		return "", fmt.Errorf("create antigravity MCP plugin parents: %w", err)
+	}
+	if err := checkAntigravityPluginPath(cwd); err != nil {
+		return "", err
+	}
+	// Create the directory exclusively: a pre-existing multica-run dir that
+	// we did not write (no exact manifest match) is refused, never adopted —
+	// adopting it would let cleanup delete user files it did not create.
+	// An empty leftover dir from a crashed run is safe to reuse.
+	if err := os.Mkdir(pluginDir, 0o700); err != nil {
+		if !os.IsExist(err) {
+			return "", fmt.Errorf("create antigravity MCP plugin dir: %w", err)
+		}
+		dirInfo, statErr := os.Lstat(pluginDir)
+		if statErr != nil {
+			return "", fmt.Errorf("stat antigravity MCP plugin dir: %w", statErr)
+		}
+		if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+			return "", fmt.Errorf("refusing to write: %s exists and is not a directory", pluginDir)
+		}
+		if entries, readErr := os.ReadDir(pluginDir); readErr != nil {
+			return "", fmt.Errorf("read antigravity MCP plugin dir: %w", readErr)
+		} else if len(entries) == 0 {
+			// Empty leftover: safe to reuse.
+		} else if !isAntigravityOwnedPlugin(pluginDir) {
+			return "", fmt.Errorf("refusing to overwrite %s: not written by Multica", pluginDir)
+		}
+	} else {
+		// Freshly created above, but Mkdir races a hostile replacement
+		// between create and use: re-lstat and refuse on symlink or file.
+		dirInfo, statErr := os.Lstat(pluginDir)
+		if statErr != nil || dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+			return "", fmt.Errorf("refusing to write: %s is not a directory", pluginDir)
+		}
 	}
 	config, err := json.Marshal(map[string]any{"mcpServers": servers})
 	if err != nil {
 		return "", fmt.Errorf("marshal antigravity MCP config: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"),
-		[]byte(`{"name": "multica-run", "version": "0.0.1"}`), 0o600); err != nil {
-		return "", fmt.Errorf("write antigravity plugin manifest: %w", err)
+	// Never write through a symlinked file: an attacker-planted link at any
+	// of the three paths would redirect the token-bearing config out of the
+	// plugin dir. Lstat first and refuse; O_EXCL creation follows.
+	for _, name := range []string{"plugin.json", "mcp_config.json", ".gitignore"} {
+		if st, statErr := os.Lstat(filepath.Join(pluginDir, name)); statErr == nil {
+			if st.Mode()&os.ModeSymlink != 0 {
+				return "", fmt.Errorf("refusing to write through symlink %s", filepath.Join(pluginDir, name))
+			}
+			if !st.Mode().IsRegular() {
+				return "", fmt.Errorf("refusing to write: %s exists and is not a regular file", filepath.Join(pluginDir, name))
+			}
+		}
 	}
-	if err := os.WriteFile(filepath.Join(pluginDir, "mcp_config.json"), config, 0o600); err != nil {
-		return "", fmt.Errorf("write antigravity MCP config: %w", err)
+	if err := writeAntigravityPluginFile(pluginDir, "plugin.json", []byte(antigravityMcpManifest)); err != nil {
+		_ = removeAntigravityMcpPlugin(pluginDir)
+		return "", err
+	}
+	if err := writeAntigravityPluginFile(pluginDir, "mcp_config.json", config); err != nil {
+		_ = removeAntigravityMcpPlugin(pluginDir)
+		return "", err
 	}
 	// Best-effort: keeps `git status` clean in checkouts. A failure here must
 	// not strand the token-bearing config on disk unreported OR fail the run
 	// over a cosmetic file — remove the whole plugin tree and report.
-	if err := os.WriteFile(filepath.Join(pluginDir, ".gitignore"), []byte("*\n"), 0o600); err != nil {
+	if err := writeAntigravityPluginFile(pluginDir, ".gitignore", []byte("*\n")); err != nil {
 		_ = removeAntigravityMcpPlugin(pluginDir)
-		return "", fmt.Errorf("write antigravity plugin gitignore: %w", err)
+		return "", err
 	}
 	return pluginDir, nil
+}
+
+// writeAntigravityPluginFile creates or truncates one plugin file with 0600
+// permissions. The caller rejects symlinks and non-regular files first; the
+// O_EXCL create plus rename makes the content swap atomic so a concurrent
+// reader never sees a half-written token-bearing config.
+func writeAntigravityPluginFile(pluginDir, name string, content []byte) error {
+	tmp, err := os.CreateTemp(pluginDir, "."+name+".*")
+	if err != nil {
+		return fmt.Errorf("write antigravity plugin %s: %w", name, err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(content); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write antigravity plugin %s: %w", name, err)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write antigravity plugin %s: %w", name, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("write antigravity plugin %s: %w", name, err)
+	}
+	if err := os.Rename(tmpName, filepath.Join(pluginDir, name)); err != nil {
+		return fmt.Errorf("write antigravity plugin %s: %w", name, err)
+	}
+	return nil
 }
 
 // checkAntigravityPluginPath rejects a cwd whose .agents plugin path would
@@ -179,6 +257,51 @@ func checkAntigravityPluginPath(cwd string) error {
 	return nil
 }
 
+// antigravityMcpManifest is the exact plugin.json content Multica writes.
+// Ownership is byte equality against it, not a substring match: a foreign
+// directory that merely mentions "multica-run" must never be treated as ours.
+const antigravityMcpManifest = `{"name": "multica-run", "version": "0.0.1"}`
+
+// isAntigravityOwnedPlugin reports whether pluginDir holds the manifest we
+// wrote. Symlinks, missing files and any other content mean "not ours". The
+// manifest itself must be a regular file: Lstat rejects a symlinked
+// plugin.json that would otherwise read as ours through the link.
+func isAntigravityOwnedPlugin(pluginDir string) bool {
+	info, err := os.Lstat(pluginDir)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return false
+	}
+	manifestPath := filepath.Join(pluginDir, "plugin.json")
+	st, err := os.Lstat(manifestPath)
+	if err != nil || st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+		return false
+	}
+	manifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return false
+	}
+	return string(bytes.TrimSpace(manifest)) == antigravityMcpManifest
+}
+
+// antigravityPluginCwd recovers the task cwd from a plugin dir path. It
+// accepts only the exact .../.agents/plugins/multica-run shape so cleanup
+// can apply the same symlink gate as the write path before touching disk.
+func antigravityPluginCwd(pluginDir string) (string, bool) {
+	leaf := filepath.Base(pluginDir)
+	if leaf != antigravityMcpPluginName {
+		return "", false
+	}
+	plugins := filepath.Dir(pluginDir)
+	if filepath.Base(plugins) != "plugins" {
+		return "", false
+	}
+	agents := filepath.Dir(plugins)
+	if filepath.Base(agents) != ".agents" {
+		return "", false
+	}
+	return filepath.Dir(agents), true
+}
+
 // removeAntigravityMcpPlugin deletes the plugin tree we created and prunes
 // parent dirs we created when left empty. It only ever touches the exact
 // .../.agents/plugins/multica-run path: a missing dir, a symlink, or a
@@ -186,19 +309,19 @@ func checkAntigravityPluginPath(cwd string) error {
 // non-empty dir and never removes .agents or plugins dirs that contain other
 // entries (e.g. a user's own plugin).
 func removeAntigravityMcpPlugin(pluginDir string) error {
-	info, err := os.Lstat(pluginDir)
-	if os.IsNotExist(err) {
+	// Same shape gate as the write path: only a .../.agents/plugins/multica-run
+	// path is ever ours. Deriving a missing/absent tail is fine (idempotent
+	// cleanup), but a symlinked or non-dir .agents/plugins must stop us
+	// before RemoveAll — ReadDir/Lstat on a symlinked parent would already
+	// have resolved through the link.
+	cwd, ok := antigravityPluginCwd(pluginDir)
+	if !ok {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+	if err := checkAntigravityPluginPath(cwd); err != nil {
 		return nil
 	}
-	// Confirm we own it: the manifest we wrote names this plugin.
-	manifest, err := os.ReadFile(filepath.Join(pluginDir, "plugin.json"))
-	if err != nil || !bytes.Contains(manifest, []byte(antigravityMcpPluginName)) {
+	if !isAntigravityOwnedPlugin(pluginDir) {
 		return nil
 	}
 	if err := os.RemoveAll(pluginDir); err != nil {

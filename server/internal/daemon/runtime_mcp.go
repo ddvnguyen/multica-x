@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -77,6 +78,47 @@ func mergeRuntimeAndAgentMcpConfig(provider string, agentConfig json.RawMessage)
 		return nil, fmt.Errorf("marshal merged MCP config: %w", err)
 	}
 	return raw, nil
+}
+
+// stripUnsupportedMcpConfig enforces the unsupported-provider half of the
+// MCP contract (M-673 fix 4): a provider that cannot carry MCP servers gets a
+// null config and exactly one daemon warning per run, and the run continues
+// with whatever the backend loads on its own. Supported providers pass
+// through untouched; an unsupported provider with no server entries needs no
+// warning. Per-backend fail-closed gates (amp, droid) still reject a directly
+// passed managed value; freebuff warns and continues on it.
+func stripUnsupportedMcpConfig(raw json.RawMessage, provider, version string, builtinRuntime bool, logger *slog.Logger) json.RawMessage {
+	if agent.SupportsTaskMCP(provider, version, builtinRuntime) {
+		return raw
+	}
+	if !hasMergedMcpServers(raw) {
+		return raw
+	}
+	logger.Warn("MCP servers not added; runtime cannot carry MCP servers, running without task tools",
+		"provider", provider, "reason", agent.TaskMCPUnsupportedReason(provider))
+	return nil
+}
+
+// hasMergedMcpServers reports whether raw carries at least one server entry
+// under mcpServers (or provider-native `mcp` for the opencode/codearts
+// family). Null, empty and serverless configs carry no overlay entries, so an
+// unsupported provider needs no warning for them.
+func hasMergedMcpServers(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	var document struct {
+		Servers   map[string]any `json:"mcpServers"`
+		NativeMcp map[string]any `json:"mcp"`
+	}
+	if err := json.Unmarshal(trimmed, &document); err != nil {
+		// Unparseable counts as non-empty: warn once and strip so the run
+		// continues with a null config instead of handing the backend a
+		// payload it cannot parse.
+		return true
+	}
+	return len(document.Servers) > 0 || len(document.NativeMcp) > 0
 }
 
 // codeArtsUserConfigPath returns the first CodeArts user config file present,

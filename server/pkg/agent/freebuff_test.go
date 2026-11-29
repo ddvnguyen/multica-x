@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -360,10 +361,31 @@ func TestFreebuffAccountIDs(t *testing.T) {
 	}
 }
 
-func TestFreebuffExecuteRejectsManagedMcpConfig(t *testing.T) {
-	b := &freebuffBackend{cfg: Config{RuntimeID: "rt1", Env: map[string]string{FreebuffEnvProfilesDir: t.TempDir()}}}
+func TestFreebuffExecuteWarnsAndContinuesOnManagedMcpConfig(t *testing.T) {
+	var buf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	cfg := Config{RuntimeID: "rt1", Env: map[string]string{FreebuffEnvProfilesDir: t.TempDir()}, Logger: logger}
+	if _, err := EnsureFreebuffAccountDir(cfg, "a1"); err != nil {
+		t.Fatal(err)
+	}
+	b := &freebuffBackend{cfg: cfg,
+		start: func(context.Context, Config, string) (*FreebuffOrchestrator, error) {
+			return nil, errors.New("no bundle")
+		}}
 	raw := json.RawMessage(`{"mcpServers":{"ask":{"command":"/bin/multica"}}}`)
-	if _, err := b.Execute(context.Background(), "x", ExecOptions{Cwd: "/w", McpConfig: raw}); err == nil || !strings.Contains(err.Error(), "MCP") {
-		t.Fatalf("managed McpConfig must fail closed, err = %v", err)
+	_, err := b.Execute(context.Background(), "x", ExecOptions{Cwd: "/w", McpConfig: raw})
+	if err == nil || !strings.Contains(err.Error(), "no bundle") {
+		t.Fatalf("managed McpConfig must warn and continue to launch, err = %v", err)
+	}
+	if !strings.Contains(buf.String(), "ignores Multica-managed MCP") {
+		t.Fatalf("expected one warn-and-continue log, got %q", buf.String())
+	}
+	// No managed config: no warning.
+	buf.Reset()
+	if _, err := b.Execute(context.Background(), "x", ExecOptions{Cwd: "/w"}); err == nil || !strings.Contains(err.Error(), "no bundle") {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(buf.String(), "ignores Multica-managed MCP") {
+		t.Fatalf("unexpected MCP warning without managed config: %q", buf.String())
 	}
 }

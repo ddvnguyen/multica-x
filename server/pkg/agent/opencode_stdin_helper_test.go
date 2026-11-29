@@ -16,6 +16,10 @@ const (
 	opencodeStdinHelperArgvFile  = "MULTICA_OPENCODE_STDIN_HELPER_ARGV_FILE"
 	opencodeStdinHelperInFile    = "MULTICA_OPENCODE_STDIN_HELPER_STDIN_FILE"
 	opencodeStdinHelperUsageOnly = "MULTICA_OPENCODE_STDIN_HELPER_USAGE_ONLY"
+	// When set, the helper dumps the listed env vars (comma-separated
+	// NAME=path entries) before emitting the event stream, so a contract
+	// probe can assert what the backend actually launched with.
+	opencodeStdinHelperEnvDump = "MULTICA_OPENCODE_STDIN_HELPER_ENV_DUMP"
 )
 
 const (
@@ -63,6 +67,16 @@ func runFakeOpencodeStdinHelper() {
 	if err := os.WriteFile(os.Getenv(opencodeStdinHelperInFile), stdin, 0o644); err != nil {
 		fmt.Fprintf(os.Stderr, "helper: write stdin: %v\n", err)
 		os.Exit(1)
+	}
+	for _, entry := range strings.Split(os.Getenv(opencodeStdinHelperEnvDump), ",") {
+		name, path, ok := strings.Cut(strings.TrimSpace(entry), "=")
+		if !ok || name == "" || path == "" {
+			continue
+		}
+		if err := os.WriteFile(path, []byte(os.Getenv(name)), 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "helper: write env dump: %v\n", err)
+			os.Exit(1)
+		}
 	}
 	if len(os.Args) > 1 && os.Args[1] == "models" {
 		fmt.Println("huaweicloud-maas/deepseek-v3.2")

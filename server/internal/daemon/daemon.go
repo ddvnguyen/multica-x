@@ -8863,6 +8863,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// overlay the server sends: a saved `moct` entry of the agent's own
 		// would be a stale placeholder, the live scoped one wins.
 		//
+		// When the provider cannot carry MCP servers at all, the per-entry
+		// "not added" warnings below stay silent: stripUnsupportedMcpConfig
+		// emits the single summary warning for the run instead, and the
+		// entries merged here are stripped there.
 		// Never fatal. The seam is off (no MOCT_BASE_URL), the binary cannot
 		// be located or the base URL does not parse — all skip the entry with
 		// a warning; the task runs with whatever MCP servers it already had.
@@ -8870,8 +8874,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if strings.TrimSpace(d.cfg.MoctBaseURL) != "" {
 				taskLog.Warn("moct: MCP server not added; running without memory tools")
 			}
-		} else if !agent.SupportsTaskMCP(provider, resolvedVersion, !usesCustomProfileCommand) {
-			taskLog.Warn("moct: MCP server not added; runtime cannot carry MCP servers", "provider", provider, "reason", agent.TaskMCPUnsupportedReason(provider))
 		} else if merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, moctConfig); mergeErr != nil {
 			taskLog.Warn("moct: could not merge MCP server; running without memory tools", "error", mergeErr)
 		} else {
@@ -8895,14 +8897,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if task.IssueID != "" {
 				taskLog.Warn("ask/plan: MCP server not added; running without ask/plan tools")
 			}
-		} else if !agent.SupportsTaskMCP(provider, resolvedVersion, !usesCustomProfileCommand) {
-			taskLog.Warn("ask/plan: MCP server not added; runtime cannot carry MCP servers",
-				"provider", provider, "cli_version", resolvedVersion, "reason", agent.TaskMCPUnsupportedReason(provider))
 		} else if merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, askPlanConfig); mergeErr != nil {
 			taskLog.Warn("ask/plan: could not merge MCP server; running without ask/plan tools", "error", mergeErr)
 		} else {
 			effectiveMcpConfig = merged
 		}
+		effectiveMcpConfig = stripUnsupportedMcpConfig(effectiveMcpConfig, provider, resolvedVersion, !usesCustomProfileCommand, taskLog)
 		if provider == "cursor" {
 			cursorMcpAuthSource = strings.TrimSpace(task.Agent.CustomEnv[execenv.CursorMcpAuthSourceEnv])
 			cursorMcpAuthStore = execenv.CursorMcpAuthStorePath(d.cfg.Profile, task.AgentID)
