@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sort"
@@ -246,6 +247,89 @@ func (s *TaskService) resolveRoleTier(ctx context.Context, role db.Agent, roleKe
 	return none, errNoTierCapacity
 }
 
+// roleThreadTierResolution resolves the M-662 soft thread-tier preference.
+// Preference order: this Role's latest tiered run in the same thread, else the
+// thread's latest explicit #tier pick. Lists are newest-first, so the first
+// match wins. The
+// candidate is validated exactly like an explicit Role pick (enabled, in the
+// Role's role-keyed list, manual-only gated on the comment author) and stamped
+// through the ordinary member-capacity path. Any failure returns ok=false and
+// the caller falls back to the auto resolver — a soft preference never parks
+// or fails an enqueue on its own.
+func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agent, roleKey string, issueID pgtype.UUID, override TierTriggerOverride) (tierResolution, bool) {
+	var none tierResolution
+	if s == nil || s.Queries == nil || !override.ThreadCommentID.Valid {
+		return none, false
+	}
+	root, err := s.Queries.GetCommentThreadRootID(ctx, override.ThreadCommentID)
+	if err != nil || !root.Valid {
+		return none, false
+	}
+	tasks, err := s.Queries.ListTasksByIssue(ctx, issueID)
+	if err != nil {
+		return none, false
+	}
+	rootID := util.UUIDToString(root)
+	triggerID := util.UUIDToString(override.ThreadCommentID)
+	roleID := util.UUIDToString(role.ID)
+	inThread := func(t db.AgentTaskQueue) bool {
+		if !t.CommentThreadID.Valid || util.UUIDToString(t.CommentThreadID) != rootID {
+			return false
+		}
+		// Wakeup tasks carry a wakeup config id in comment_thread_id (migration
+		// 516), never a comment root; the equality above already excludes them.
+		// Keep the explicit guard too so a future column change cannot pull a
+		// wakeup run into a comment thread's tier history.
+		if bytes.Contains(t.Context, []byte("wakeup_id")) {
+			return false
+		}
+		return !t.TriggerCommentID.Valid || util.UUIDToString(t.TriggerCommentID) != triggerID
+	}
+	newest := func(rows []db.AgentTaskQueue) pgtype.UUID {
+		if len(rows) == 0 {
+			return pgtype.UUID{}
+		}
+		sort.Slice(rows, func(i, j int) bool {
+			if !rows[i].CreatedAt.Time.Equal(rows[j].CreatedAt.Time) {
+				return rows[i].CreatedAt.Time.After(rows[j].CreatedAt.Time)
+			}
+			return util.UUIDToString(rows[i].ID) > util.UUIDToString(rows[j].ID)
+		})
+		return rows[0].TierID
+	}
+	var roleRuns, explicitPicks []db.AgentTaskQueue
+	for _, task := range tasks {
+		if !inThread(task) || !task.TierID.Valid {
+			continue
+		}
+		if util.UUIDToString(task.AgentID) == roleID {
+			roleRuns = append(roleRuns, task)
+		}
+		if task.TierExplicit {
+			explicitPicks = append(explicitPicks, task)
+		}
+	}
+	candidate := newest(roleRuns)
+	// Step 2: the thread's latest explicit #tier pick. It may belong to a
+	// different Role or Agent; roleExplicitTier below rejects anything outside
+	// this Role's list.
+	if !candidate.Valid {
+		candidate = newest(explicitPicks)
+	}
+	if !candidate.Valid {
+		return none, false
+	}
+	tier, err := s.roleExplicitTier(ctx, role, roleKey, candidate, override.ThreadAuthorID)
+	if err != nil {
+		return none, false
+	}
+	res, err := s.stampExplicitTier(ctx, tier)
+	if err != nil {
+		return none, false
+	}
+	return res, true
+}
+
 // applyRoleTierResolution is the single decision point for a Role pick. It is
 // used at enqueue and again on restamp, so authorization and forced-tier
 // validation are rechecked whenever a queued row retries. Forced picks park on
@@ -304,6 +388,18 @@ func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent
 			}, pgtype.Bool{Bool: true, Valid: true}, true, nil
 		}
 		return none, pgtype.Bool{}, false, terr
+	}
+
+	// M-662: a Role woken by a comment in a thread soft-prefers that thread's
+	// tier. This sits after explicit picks (which still win and park without
+	// fallback) and before the auto resolver. Any reason the preference cannot
+	// be used — disabled tier, outside the Role's list, manual-only without an
+	// owner author, or no claimable member — falls through to the auto
+	// resolver; it never parks or fails the enqueue on its own.
+	if override.ThreadCommentID.Valid {
+		if res, ok := s.roleThreadTierResolution(ctx, role, roleKey, issueID, override); ok {
+			return res, pgtype.Bool{}, false, nil
+		}
 	}
 
 	resolved, rerr := s.resolveRoleTier(ctx, role, roleKey, issueID, properties)
