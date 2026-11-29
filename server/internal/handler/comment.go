@@ -3604,6 +3604,9 @@ func (h *Handler) resolveMentionedAgentCommentTriggers(ctx context.Context, issu
 		// the plain resolver.
 		if _, tier, hasTier := util.SplitTierSuffix(m.Label); hasTier && m.Type == "agent" && !strings.EqualFold(strings.TrimSpace(m.Label), agent.Name) {
 			tierName = tier
+			// A typed suffix is a client pick, even on a retired-agent alias:
+			// it must go through the Role guard like any other @Role#tier.
+			presetFromAlias = false
 		}
 		if tierName != "" {
 			tid, verr := h.resolveExplicitTierID(ctx, issue, agent, tierName, triggerRequesterFor(authorType, authorID, opts.OriginatorUserID), presetFromAlias)

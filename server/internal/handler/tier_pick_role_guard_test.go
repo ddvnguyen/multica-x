@@ -226,6 +226,30 @@ func TestLegacyAgentAliasMentionStillWorks(t *testing.T) {
 	}
 }
 
+// A typed #tier suffix is a client pick even when the mention target is a
+// retired-agent alias. A plain canonical agent must not be able to ride the
+// alias exemption to run an arbitrary tier.
+func TestLegacyAgentAliasMentionWithTierSuffixRejected(t *testing.T) {
+	agentID, _, _, tierFast, tierSlow := tierAgentFixture(t)
+	legacyID := legacyAliasPresetForTest(t, agentID, tierFast)
+	issueID := dbfx.Issue(t, "M-647 legacy alias tier mention", testutil.Cols{})
+
+	content := fmt.Sprintf("[@Legacy#%s](mention://agent/%s) please take a look", tierNameForTest(t, tierSlow), legacyID)
+	preview := previewCommentTriggersForTest(t, issueID, map[string]any{"content": content})
+	if len(preview.Agents) != 0 {
+		t.Fatalf("preview agents = %+v, want 0 (client #tier on a plain Agent)", preview.Agents)
+	}
+	found := false
+	for _, b := range preview.Blocked {
+		if b.ReasonCode == ReasonTierUnavailable {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("preview blocked = %+v, want tier_unavailable", preview.Blocked)
+	}
+}
+
 // Same alias rule on the assign write: a retired assignee id resolves to its
 // preset and the run starts even though the canonical agent is not a Role.
 func TestLegacyAgentAliasAssignStillWorks(t *testing.T) {
