@@ -1469,8 +1469,14 @@ func TestInjectRuntimeConfigAvailableCommandsCoreOnly(t *testing.T) {
 		}
 	}
 
+	// The ask/plan rule names --no-start (M-654); the command index must not.
+	_, commands, _ := strings.Cut(s, "## Available Commands")
+	commands, _, _ = strings.Cut(commands, "\n## ")
+	if strings.Contains(commands, "--no-start") {
+		t.Errorf("Available Commands should not carry --no-start\n---\n%s", commands)
+	}
+
 	for _, banned := range []string{
-		"--no-start",
 		"multica issue list [--status",
 		"multica issue label list",
 		"multica issue subscriber list",
