@@ -1104,23 +1104,24 @@ export interface TierPickItem {
 }
 
 /** Exported for tests: filters the cached workspace tiers by name. With a
- * Role key, reads that Role's tier table; falls back to the unscoped list
- * when the role table was never fetched (cold cache) so the picker still
- * offers something — the server 409s a forced tier outside the Role. */
+ * Role key, reads that Role's tier table only — until that query resolves the
+ * picker shows nothing rather than offering unscoped tiers outside the Role. */
 export function buildTierPickItems(qc: QueryClient, query: string, role?: string): TierPickItem[] {
   const wsId = getCurrentWsId();
   if (!wsId) return [];
   const q = query.trim().toLowerCase();
   const readTiers = (key: readonly unknown[]) =>
-    (qc.getQueryData(key) ?? []) as Array<{
-      id: string;
-      name: string;
-      provider?: string;
-      model?: string;
-      enabled: boolean;
-    }>;
-  const scoped = role ? readTiers([...workspaceKeys.tiers(wsId), role]) : [];
-  const tiers = scoped.length > 0 ? scoped : readTiers(workspaceKeys.tiers(wsId));
+    qc.getQueryData(key) as
+      | Array<{
+          id: string;
+          name: string;
+          provider?: string;
+          model?: string;
+          enabled: boolean;
+        }>
+      | undefined;
+  const scoped = role ? readTiers([...workspaceKeys.tiers(wsId), role]) : undefined;
+  const tiers = role ? (scoped ?? []) : (readTiers(workspaceKeys.tiers(wsId)) ?? []);
   return tiers
     .filter((t) => !q || t.name.toLowerCase().includes(q))
     .slice(0, 20)

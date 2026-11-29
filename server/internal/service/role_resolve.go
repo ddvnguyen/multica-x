@@ -140,6 +140,21 @@ func (s *TaskService) roleExplicitTier(ctx context.Context, role db.Agent, roleK
 	return tier, nil
 }
 
+// ValidateExplicitRoleTier is the write-boundary guard for every explicit tier
+// pick (tier_id on assign/chat/quick-create, `@Role#tier` in a comment). A
+// plain Agent has no tier list, so it may never name one; a Role may only name
+// a tier in its own role-keyed list regardless of the legacy use_tiers flag.
+func (s *TaskService) ValidateExplicitRoleTier(ctx context.Context, agent db.Agent, tierID, requester pgtype.UUID) (db.ModelTier, error) {
+	if !roleRunEnabled(ctx, s, agent) {
+		return db.ModelTier{}, ErrTierPickRequiresRole
+	}
+	tier, err := s.roleExplicitTier(ctx, agent, normalizeTierRole(agent.TierRole.String), tierID, requester)
+	if errors.Is(err, errUnknownTier) {
+		return db.ModelTier{}, ErrExplicitTierUnavailable
+	}
+	return tier, err
+}
+
 // authorizeRoleForRun fails closed unless the Role is live, in the given
 // workspace, and the picking member may invoke it under the Role's OWN rules:
 // the owner, a workspace owner/admin, or a member on a public_to allow-list.

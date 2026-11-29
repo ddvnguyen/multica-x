@@ -10,6 +10,17 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
+// roleTierMention builds an @Role (optionally #tier) mention for the M-647
+// contract: only Roles may name a tier, and the suffix is the tier's name.
+func roleTierMention(t *testing.T, fix roleRunFixture, tierID string) string {
+	t.Helper()
+	roleName := agentNameForTest(t, fix.roleID)
+	if tierID == "" {
+		return fmt.Sprintf("[@%s](mention://agent/%s)", roleName, fix.roleID)
+	}
+	return fmt.Sprintf("[@%s#%s](mention://agent/%s)", roleName, tierNameForTest(t, tierID), fix.roleID)
+}
+
 // TestCommentTierPick_PreviewUnknownTierBlocked pins the M-359 preview:
 // `[@Agent#nope](mention://agent/<id>)` surfaces tier_unavailable in the
 // blocked list instead of resolving to a plain trigger.
@@ -43,10 +54,10 @@ func TestCommentTierPick_PreviewKnownTierTriggers(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	agentID, _, _, _, _ := tierAgentFixture(t)
+	fix := setupRoleRun(t, 2, false)
 	issueID := createCommentTriggerPreviewIssue(t, "tier pick known", "", "")
 
-	content := fmt.Sprintf("[@Agent#tier-fast](mention://agent/%s) please take a look", agentID)
+	content := roleTierMention(t, fix, fix.tierA) + " please take a look"
 	preview := previewCommentTriggersForTest(t, issueID, map[string]any{"content": content})
 	if len(preview.Agents) != 1 {
 		t.Fatalf("preview agents = %d, want 1", len(preview.Agents))
@@ -84,17 +95,17 @@ func TestCommentTierPick_PostKnownTierQueues(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	agentID, _, _, tierFast, _ := tierAgentFixture(t)
+	fix := setupRoleRun(t, 2, false)
 	issueID := createCommentTriggerPreviewIssue(t, "tier pick post queued", "", "")
 
-	content := fmt.Sprintf("[@Agent#tier-fast](mention://agent/%s) please take a look", agentID)
+	content := roleTierMention(t, fix, fix.tierA) + " please take a look"
 	var posted CommentResponse
 	testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{"content": content}), "id", issueID)).Want(http.StatusCreated).JSON(&posted)
-	outcome := findCommentOutcome(t, posted.TriggerOutcomes, agentID)
+	outcome := findCommentOutcome(t, posted.TriggerOutcomes, fix.roleID)
 	if outcome.Status != DispatchQueued {
 		t.Fatalf("outcome = %+v, want queued", outcome)
 	}
-	if got := countQueuedCommentTriggerTasks(t, issueID, agentID); got != 1 {
+	if got := countQueuedCommentTriggerTasks(t, issueID, fix.roleID); got != 1 {
 		t.Fatalf("queued tasks = %d, want 1", got)
 	}
 	t.Cleanup(func() {
@@ -103,11 +114,11 @@ func TestCommentTierPick_PostKnownTierQueues(t *testing.T) {
 	var gotTier, gotExplicit string
 	if err := testPool.QueryRow(context.Background(),
 		`SELECT tier_id::text, tier_explicit::text FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2`,
-		issueID, agentID).Scan(&gotTier, &gotExplicit); err != nil {
+		issueID, fix.roleID).Scan(&gotTier, &gotExplicit); err != nil {
 		t.Fatalf("read task stamp: %v", err)
 	}
-	if gotTier != tierFast {
-		t.Errorf("task tier = %s, want %s", gotTier, tierFast)
+	if gotTier != fix.tierA {
+		t.Errorf("task tier = %s, want %s", gotTier, fix.tierA)
 	}
 	if gotExplicit != "true" {
 		t.Errorf("task tier_explicit = %s, want true", gotExplicit)
@@ -122,10 +133,10 @@ func TestCommentTierPick_MultiTierCommentRunsBoth(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	agentID, _, _, tierFast, tierSlow := tierAgentFixture(t)
+	fix := setupRoleRun(t, 2, false)
 	issueID := createCommentTriggerPreviewIssue(t, "tier pick multi", "", "")
 
-	content := fmt.Sprintf("[@Agent#tier-fast](mention://agent/%s) and [@Agent#tier-slow](mention://agent/%s) handle both", agentID, agentID)
+	content := roleTierMention(t, fix, fix.tierA) + " and " + roleTierMention(t, fix, fix.tierB) + " handle both"
 	preview := previewCommentTriggersForTest(t, issueID, map[string]any{"content": content})
 	if len(preview.Agents) != 2 {
 		t.Fatalf("preview agents = %d, want 2 (one per explicit tier)", len(preview.Agents))
@@ -133,7 +144,7 @@ func TestCommentTierPick_MultiTierCommentRunsBoth(t *testing.T) {
 
 	var posted CommentResponse
 	testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{"content": content}), "id", issueID)).Want(http.StatusCreated).JSON(&posted)
-	if got := countQueuedCommentTriggerTasks(t, issueID, agentID); got != 2 {
+	if got := countQueuedCommentTriggerTasks(t, issueID, fix.roleID); got != 2 {
 		t.Fatalf("queued tasks = %d, want 2 sibling tier tasks", got)
 	}
 	t.Cleanup(func() {
@@ -141,7 +152,7 @@ func TestCommentTierPick_MultiTierCommentRunsBoth(t *testing.T) {
 	})
 	rows, err := testPool.Query(context.Background(),
 		`SELECT tier_id::text, tier_explicit::text FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2`,
-		issueID, agentID)
+		issueID, fix.roleID)
 	if err != nil {
 		t.Fatalf("read task stamps: %v", err)
 	}
@@ -154,7 +165,7 @@ func TestCommentTierPick_MultiTierCommentRunsBoth(t *testing.T) {
 		}
 		stamps[tier] = explicit
 	}
-	if len(stamps) != 2 || stamps[tierFast] != "true" || stamps[tierSlow] != "true" {
+	if len(stamps) != 2 || stamps[fix.tierA] != "true" || stamps[fix.tierB] != "true" {
 		t.Fatalf("task stamps = %+v, want both tiers explicit", stamps)
 	}
 }
@@ -168,20 +179,15 @@ func TestCommentTierPick_PlainPlusTieredRunsBoth(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	agentID, _, _, tierFast, tierSlow := tierAgentFixture(t)
+	fix := setupRoleRun(t, 1, false)
 	issueID := createCommentTriggerPreviewIssue(t, "tier pick mixed", "", "")
 
-	// Occupy tier-fast's single slot so auto resolution falls through.
-	agentUUID := util.MustParseUUID(agentID)
-	fastRuntime := ""
-	if err := testPool.QueryRow(context.Background(),
-		`SELECT runtime_id::text FROM model_tier WHERE id = $1`, tierFast).Scan(&fastRuntime); err != nil {
-		t.Fatalf("tier runtime: %v", err)
-	}
+	// Occupy tier A's single slot so auto resolution falls through to tier B.
+	agentUUID := util.MustParseUUID(fix.roleID)
 	var blockerID string
 	if err := testPool.QueryRow(context.Background(),
 		`INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`,
-		agentUUID, util.MustParseUUID(fastRuntime)).Scan(&blockerID); err != nil {
+		agentUUID, util.MustParseUUID(fix.rtA)).Scan(&blockerID); err != nil {
 		t.Fatalf("insert blocker: %v", err)
 	}
 	t.Cleanup(func() {
@@ -189,10 +195,10 @@ func TestCommentTierPick_PlainPlusTieredRunsBoth(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
 	})
 
-	content := fmt.Sprintf("[@Agent](mention://agent/%s) plus [@Agent#tier-fast](mention://agent/%s) please", agentID, agentID)
+	content := roleTierMention(t, fix, "") + " plus " + roleTierMention(t, fix, fix.tierA) + " please"
 	var posted CommentResponse
 	testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{"content": content}), "id", issueID)).Want(http.StatusCreated).JSON(&posted)
-	if got := countQueuedCommentTriggerTasks(t, issueID, agentID); got != 2 {
+	if got := countQueuedCommentTriggerTasks(t, issueID, fix.roleID); got != 2 {
 		t.Fatalf("queued tasks = %d, want 2 (auto on slow + parked explicit on fast)", got)
 	}
 	rows, err := testPool.Query(context.Background(),
@@ -218,13 +224,13 @@ func TestCommentTierPick_PlainPlusTieredRunsBoth(t *testing.T) {
 	for _, s := range stamps {
 		byTier[s.tier] = s
 	}
-	auto, ok := byTier[tierSlow]
+	auto, ok := byTier[fix.tierB]
 	if !ok || auto.explicit != "false" || auto.parked != "false" {
-		t.Errorf("auto stamp = %+v, want tier-slow/non-explicit/unparked", auto)
+		t.Errorf("auto stamp = %+v, want tier-B/non-explicit/unparked", auto)
 	}
-	explicit, ok := byTier[tierFast]
+	explicit, ok := byTier[fix.tierA]
 	if !ok || explicit.explicit != "true" || explicit.parked != "true" {
-		t.Errorf("explicit stamp = %+v, want tier-fast/explicit/parked", explicit)
+		t.Errorf("explicit stamp = %+v, want tier-A/explicit/parked", explicit)
 	}
 }
 
@@ -270,19 +276,14 @@ func TestCommentTierPick_PlainFastSlowTriple(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	agentID, _, _, tierFast, tierSlow := tierAgentFixture(t)
+	fix := setupRoleRun(t, 1, false)
 	issueID := createCommentTriggerPreviewIssue(t, "tier pick triple", "", "")
 
-	agentUUID := util.MustParseUUID(agentID)
-	fastRuntime := ""
-	if err := testPool.QueryRow(context.Background(),
-		`SELECT runtime_id::text FROM model_tier WHERE id = $1`, tierFast).Scan(&fastRuntime); err != nil {
-		t.Fatalf("tier runtime: %v", err)
-	}
+	agentUUID := util.MustParseUUID(fix.roleID)
 	var blockerID string
 	if err := testPool.QueryRow(context.Background(),
 		`INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`,
-		agentUUID, util.MustParseUUID(fastRuntime)).Scan(&blockerID); err != nil {
+		agentUUID, util.MustParseUUID(fix.rtA)).Scan(&blockerID); err != nil {
 		t.Fatalf("insert blocker: %v", err)
 	}
 	t.Cleanup(func() {
@@ -290,11 +291,10 @@ func TestCommentTierPick_PlainFastSlowTriple(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
 	})
 
-	content := fmt.Sprintf("[@Agent](mention://agent/%s) plus [@Agent#tier-fast](mention://agent/%s) plus [@Agent#tier-slow](mention://agent/%s)",
-		agentID, agentID, agentID)
+	content := roleTierMention(t, fix, "") + " plus " + roleTierMention(t, fix, fix.tierA) + " plus " + roleTierMention(t, fix, fix.tierB)
 	var posted CommentResponse
 	testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{"content": content}), "id", issueID)).Want(http.StatusCreated).JSON(&posted)
-	if got := countQueuedCommentTriggerTasks(t, issueID, agentID); got != 3 {
+	if got := countQueuedCommentTriggerTasks(t, issueID, fix.roleID); got != 3 {
 		t.Fatalf("queued tasks = %d, want 3 (auto + 2 explicit)", got)
 	}
 	rows, err := testPool.Query(context.Background(),
@@ -315,13 +315,13 @@ func TestCommentTierPick_PlainFastSlowTriple(t *testing.T) {
 	if len(counts) != 3 {
 		t.Fatalf("stamps = %+v, want 3 distinct slots", counts)
 	}
-	if counts[tierSlow+"/false/false"] != 1 {
-		t.Errorf("missing auto-on-slow run: %+v", counts)
+	if counts[fix.tierB+"/false/false"] != 1 {
+		t.Errorf("missing auto-on-tier-B run: %+v", counts)
 	}
-	if counts[tierFast+"/true/true"] != 1 {
-		t.Errorf("missing parked explicit-fast run: %+v", counts)
+	if counts[fix.tierA+"/true/true"] != 1 {
+		t.Errorf("missing parked explicit-tier-A run: %+v", counts)
 	}
-	if counts[tierSlow+"/true/false"] != 1 {
-		t.Errorf("missing explicit-slow run: %+v", counts)
+	if counts[fix.tierB+"/true/false"] != 1 {
+		t.Errorf("missing explicit-tier-B run: %+v", counts)
 	}
 }

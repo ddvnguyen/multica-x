@@ -2716,12 +2716,11 @@ func triggerRequesterFor(authorType, authorID, originatorUserID string) pgtype.U
 	return pgtype.UUID{}
 }
 
-// resolveExplicitTierID validates an `@agent#tier` name once (M-359) and
-// returns the tier UUID: the tier must exist in the issue's workspace, be
-// enabled, and — for a use_tiers agent — be among the agent's selections.
-// Manual-only tiers additionally require requester to be a workspace owner.
-// Anything else is ErrExplicitTierUnavailable (tier_unavailable, no fallback).
-// Empty name = plain `@agent`, invalid UUID, normal resolver.
+// resolveExplicitTierID validates an `@Role#tier` name once (M-359, M-647)
+// and returns the tier UUID: the tier must exist in the issue's workspace, be
+// enabled, be in the Role's role-keyed list, and — when manual-only — be
+// picked by a workspace owner. Only a Role may name a tier. Anything else is
+// tier_unavailable (no fallback). Empty name = plain mention, normal resolver.
 func (h *Handler) resolveExplicitTierID(ctx context.Context, issue db.Issue, agent db.Agent, tierName string, requester pgtype.UUID) (pgtype.UUID, error) {
 	if tierName == "" {
 		return pgtype.UUID{}, nil
@@ -2730,6 +2729,13 @@ func (h *Handler) resolveExplicitTierID(ctx context.Context, issue db.Issue, age
 	if err != nil {
 		// LookupExplicitTier's unknown-tier sentinel IS ErrExplicitTierUnavailable
 		// (same value), so errors.Is maps it; anything else is infrastructure.
+		return pgtype.UUID{}, err
+	}
+	// M-647: the name lookup above only narrows a Role's list when the legacy
+	// use_tiers flag is on. Production Roles leave it off, so re-check at the
+	// write boundary: plain Agents cannot pick tiers at all, and a Role may
+	// only pick from its own role-keyed list.
+	if _, err := h.TaskService.ValidateExplicitRoleTier(ctx, agent, tier.ID, requester); err != nil {
 		return pgtype.UUID{}, err
 	}
 	return tier.ID, nil

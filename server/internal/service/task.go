@@ -740,6 +740,11 @@ var ErrDuplicatePendingTask = errors.New("a pending task for this issue and agen
 // works through either layer.
 var ErrExplicitTierUnavailable = errUnknownTier
 
+// ErrTierPickRequiresRole means an explicit tier pick targeted a plain Agent.
+// Agent-Roles pick tiers by role; plain Agents pick a runtime and model. The
+// write boundary refuses the pick with 400 instead of silently running it.
+var ErrTierPickRequiresRole = errors.New("tier picks are only available for Agent-Roles")
+
 // isDuplicatePendingTaskErr reports whether err is the pending-task unique-index
 // violation (a concurrent enqueue won the race). Accept both names while v1 and
 // v2 can coexist during a rolling deploy.

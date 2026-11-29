@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -223,9 +222,11 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 
 // resolveIssueRunTierOverride parses M-359 explicit-pick fields from an
 // assign write (tier_id, or runtime_id+model one-off). Empty = zero
-// override, plain assign. Unknown tier or runtime → typed error the caller
-// surfaces as a structured block (no silent fallback).
-func (h *Handler) resolveIssueRunTierOverride(ctx context.Context, workspaceID pgtype.UUID, tierID, presetID, runtimeID, model string, requester pgtype.UUID) (service.TierTriggerOverride, error) {
+// override, plain assign. A tier pick is Role-only (M-647): agentID is the
+// target of the write and is validated against the Role's role-keyed list.
+// Unknown tier or runtime → typed error the caller surfaces as a structured
+// block (no silent fallback).
+func (h *Handler) resolveIssueRunTierOverride(ctx context.Context, workspaceID, agentID pgtype.UUID, tierID, presetID, runtimeID, model string, requester pgtype.UUID) (service.TierTriggerOverride, error) {
 	if presetID != "" {
 		presetUUID, err := util.ParseUUID(presetID)
 		if err != nil || tierID != "" || runtimeID != "" || model != "" {
@@ -235,18 +236,20 @@ func (h *Handler) resolveIssueRunTierOverride(ctx context.Context, workspaceID p
 		if err := h.DB.QueryRow(ctx, `SELECT settings @> '{"agent_presets_enabled":true}'::jsonb FROM workspace WHERE id = $1`, workspaceID).Scan(&enabled); err != nil || !enabled {
 			return service.TierTriggerOverride{}, service.ErrExplicitTierUnavailable
 		}
-		var agentID, presetTierID pgtype.UUID
-		if err := h.DB.QueryRow(ctx, `SELECT agent_id, tier_id FROM agent_preset WHERE id = $1 AND workspace_id = $2`, presetUUID, workspaceID).Scan(&agentID, &presetTierID); err != nil {
+		var presetAgentID, presetTierID pgtype.UUID
+		if err := h.DB.QueryRow(ctx, `SELECT agent_id, tier_id FROM agent_preset WHERE id = $1 AND workspace_id = $2`, presetUUID, workspaceID).Scan(&presetAgentID, &presetTierID); err != nil {
 			return service.TierTriggerOverride{}, service.ErrExplicitTierUnavailable
 		}
-		tier, err := h.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{ID: presetTierID, WorkspaceID: workspaceID})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return service.TierTriggerOverride{}, service.ErrExplicitTierUnavailable
+		if presetTierID.Valid {
+			presetAgent, aerr := h.Queries.GetAgent(ctx, presetAgentID)
+			if aerr != nil {
+				return service.TierTriggerOverride{}, service.ErrExplicitTierUnavailable
+			}
+			if _, verr := h.TaskService.ValidateExplicitRoleTier(ctx, presetAgent, presetTierID, requester); verr != nil {
+				return service.TierTriggerOverride{}, verr
+			}
 		}
-		if err == nil && tier.Enabled && tier.ManualOnly && !h.isWorkspaceOwnerMember(ctx, workspaceID, requester) {
-			return service.TierTriggerOverride{}, service.ErrExplicitTierUnavailable
-		}
-		return service.TierTriggerOverride{TierID: presetTierID, PresetID: presetUUID, PresetAgentID: agentID, Requester: requester}, nil
+		return service.TierTriggerOverride{TierID: presetTierID, PresetID: presetUUID, PresetAgentID: presetAgentID, Requester: requester}, nil
 	}
 	if tierID == "" && runtimeID == "" && model == "" {
 		return service.TierTriggerOverride{}, nil
@@ -256,19 +259,16 @@ func (h *Handler) resolveIssueRunTierOverride(ctx context.Context, workspaceID p
 		if err != nil {
 			return service.TierTriggerOverride{}, service.ErrExplicitTierUnavailable
 		}
-		// M-423: manual-only tiers fail closed for non-owners here (not just
-		// at enqueue) so the picker surfaces tier_unavailable immediately.
-		// Role mismatch is not checked: the explicit pick narrows to a named
-		// tier the requester chose deliberately.
-		tier, err := h.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{ID: tierUUID, WorkspaceID: workspaceID})
-		if err != nil {
+		// M-647: a named tier is a Role-only pick. The shared guard checks the
+		// Role flag, the Role's role-keyed list, enabled and manual-only, so a
+		// plain Agent or a tier outside the Role is refused at the boundary —
+		// before any task is enqueued.
+		targetAgent, aerr := h.Queries.GetAgent(ctx, agentID)
+		if aerr != nil {
 			return service.TierTriggerOverride{}, service.ErrExplicitTierUnavailable
 		}
-		if !tier.Enabled {
-			return service.TierTriggerOverride{}, service.ErrExplicitTierUnavailable
-		}
-		if tier.ManualOnly && !h.isWorkspaceOwnerMember(ctx, workspaceID, requester) {
-			return service.TierTriggerOverride{}, service.ErrExplicitTierUnavailable
+		if _, verr := h.TaskService.ValidateExplicitRoleTier(ctx, targetAgent, tierUUID, requester); verr != nil {
+			return service.TierTriggerOverride{}, verr
 		}
 		return service.TierTriggerOverride{TierID: tierUUID, Requester: requester}, nil
 	}
@@ -282,20 +282,25 @@ func (h *Handler) resolveIssueRunTierOverride(ctx context.Context, workspaceID p
 	return service.TierTriggerOverride{RuntimeID: runtimeUUID, Model: model, Requester: requester}, nil
 }
 
-// isWorkspaceOwnerMember reports whether userID holds the owner role in the
-// workspace (handler-side twin of the service check; strict owner, no admin).
-func (h *Handler) isWorkspaceOwnerMember(ctx context.Context, workspaceID, userID pgtype.UUID) bool {
-	if !userID.Valid {
-		return false
+// tierPickAgentID is the agent a tier pick on an assign write targets. Squads
+// and other assignee types have no agent tier list, so they get a zero id and
+// any tier pick fails closed.
+func tierPickAgentID(assigneeType string, assigneeID pgtype.UUID) pgtype.UUID {
+	if assigneeType != "agent" {
+		return pgtype.UUID{}
 	}
-	m, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
-		UserID:      userID,
-		WorkspaceID: workspaceID,
-	})
-	if err != nil {
-		return false
+	return assigneeID
+}
+
+// writeTierPickError maps a refused tier pick to the right wire outcome: a
+// plain-Agent pick is a bad request with an explicit message (M-647), every
+// other unavailable-tier reason keeps the structured tier_unavailable block.
+func (h *Handler) writeTierPickError(w http.ResponseWriter, err error) {
+	if errors.Is(err, service.ErrTierPickRequiresRole) {
+		writeError(w, http.StatusBadRequest, service.ErrTierPickRequiresRole.Error())
+		return
 	}
-	return m.Role == "owner"
+	h.writeDispatchBlocked(w, http.StatusConflict, ReasonTierUnavailable)
 }
 
 // dispatchIssueRunWithTier is dispatchIssueRun with an M-359 explicit pick

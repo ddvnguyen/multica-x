@@ -3092,9 +3092,9 @@ func (h *Handler) QuickCreateIssue(w http.ResponseWriter, r *http.Request) {
 		parentIssueUUID = pid
 	}
 
-	override, oerr := h.resolveIssueRunTierOverride(r.Context(), wsUUID, req.TierID, req.PresetID, req.RuntimeID, req.Model, requesterUUID)
+	override, oerr := h.resolveIssueRunTierOverride(r.Context(), wsUUID, agentUUID, req.TierID, req.PresetID, req.RuntimeID, req.Model, requesterUUID)
 	if oerr != nil {
-		h.writeDispatchBlocked(w, http.StatusConflict, ReasonTierUnavailable)
+		h.writeTierPickError(w, oerr)
 		return
 	}
 	task, err := h.TaskService.EnqueueQuickCreateTaskWithTier(r.Context(), wsUUID, requesterUUID, agentUUID, squadUUID, prompt, priority, dueDate, projectUUID, parentIssueUUID, attachmentIDs, override)
@@ -4511,9 +4511,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		// assignee change itself is already applied above; only the run
 		// is refused, never silently re-resolved.
 		var oerr error
-		override, oerr = h.resolveIssueRunTierOverride(r.Context(), issue.WorkspaceID, req.TierID, req.PresetID, req.RuntimeID, req.Model, memberActorUserID(actorType, actorID))
+		override, oerr = h.resolveIssueRunTierOverride(r.Context(), issue.WorkspaceID, tierPickAgentID(issue.AssigneeType.String, issue.AssigneeID), req.TierID, req.PresetID, req.RuntimeID, req.Model, memberActorUserID(actorType, actorID))
 		if oerr != nil {
-			h.writeDispatchBlocked(w, http.StatusConflict, ReasonTierUnavailable)
+			h.writeTierPickError(w, oerr)
 			return
 		}
 	}
@@ -5387,9 +5387,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				// M-359: explicit tier / runtime+model pick for this issue's run.
 				// Unknown names fail the whole batch write (409, tier_unavailable).
 				var oerr error
-				override, oerr = h.resolveIssueRunTierOverride(r.Context(), issue.WorkspaceID, req.Updates.TierID, req.Updates.PresetID, req.Updates.RuntimeID, req.Updates.Model, memberActorUserID(actorType, actorID))
+				override, oerr = h.resolveIssueRunTierOverride(r.Context(), issue.WorkspaceID, tierPickAgentID(issue.AssigneeType.String, issue.AssigneeID), req.Updates.TierID, req.Updates.PresetID, req.Updates.RuntimeID, req.Updates.Model, memberActorUserID(actorType, actorID))
 				if oerr != nil {
-					h.writeDispatchBlocked(w, http.StatusConflict, ReasonTierUnavailable)
+					h.writeTierPickError(w, oerr)
 					return
 				}
 			}

@@ -40,6 +40,20 @@ function fakeQc(tiers: unknown[], roleTiers: unknown[] = []): QueryClient {
   } as unknown as QueryClient;
 }
 
+// A QueryClient whose Role-scoped tier query has not resolved yet: the
+// unscoped cache is warm, but ["workspaces", wsId, "tiers", role] is absent.
+function fakeQcRoleNotLoaded(tiers: unknown[]): QueryClient {
+  return {
+    getQueryData: (key: unknown) => {
+      if (!Array.isArray(key)) return undefined;
+      if (key[key.length - 2] === "tiers" && key[key.length - 1] !== "tiers") return undefined;
+      if (key[key.length - 1] === "tiers") return tiers;
+      return undefined;
+    },
+    getQueriesData: () => [],
+  } as unknown as QueryClient;
+}
+
 const TIERS = [
   { id: "tier-a", name: "fast", model: "model-a", enabled: true },
   { id: "tier-b", name: "slow", model: "model-b", enabled: false },
@@ -173,5 +187,12 @@ describe("createTierPickSuggestion command", () => {
   it("reads the role's tier table", () => {
     const items = buildTierPickItems(fakeQc(TIERS, [{ id: "tier-r", name: "role-fast", enabled: true }]), "", "engineer");
     expect(items.map((t) => t.name)).toEqual(["role-fast"]);
+  });
+
+  // M-647: while the Role's tier query is pending, an unscoped tier must not
+  // leak into the #tier picker — that is how a tier outside the Role gets
+  // offered before its list arrives.
+  it("offers nothing until the role's tier list has loaded", () => {
+    expect(buildTierPickItems(fakeQcRoleNotLoaded(TIERS), "", "engineer")).toEqual([]);
   });
 });
