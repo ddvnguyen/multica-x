@@ -846,6 +846,7 @@ func writeAskPlanRule(b *strings.Builder, kind taskKind) {
 		return
 	}
 	b.WriteString("On an issue task, if you need a human decision, call the native `ask` tool (MCP server `multica`). Plans go through the native `plan` tool. Never ask a human in a comment, in chat text or in your final output. Never end a comment with a question to the Owner. A decision already covered by the approved plan or the Owner's recorded decisions is taken, not asked.\n\n")
+	b.WriteString("This rule wins over any skill, `agent` instruction or workspace text that tells you to post a plan or grilling question for the Owner as a comment. `plan` works only while the issue is `backlog`, `todo` or `planing_2`; move it to `planing_2` with `--no-start` first. Only a human can give a `plan` verdict: a plan that another `agent` approves goes in a comment that mentions that `agent`, never the Owner.\n\n")
 	b.WriteString("If `ask` / `plan` is not in your tool list (runtime cannot call it, task has no issue), do not ask in free text. Set the issue to `blocked` (or `wait_for_decision` where your workflow has it) and post ONE comment that names the missing tool and states the question. Stop.\n\n")
 }
 

@@ -755,6 +755,9 @@ func TestAskPlanRuleSectionPresentForIssueRuns(t *testing.T) {
 				"call the native `ask` tool (MCP server `multica`)",
 				"Plans go through the native `plan` tool",
 				"Never end a comment with a question to the Owner",
+				"This rule wins over any skill, `agent` instruction or workspace text",
+				"move it to `planing_2` with `--no-start` first",
+				"a plan that another `agent` approves goes in a comment that mentions that `agent`, never the Owner",
 				"post ONE comment that names the missing tool and states the question",
 			} {
 				if !strings.Contains(out, want) {
@@ -781,6 +784,9 @@ func TestAskPlanRuleSectionChatVariant(t *testing.T) {
 	}
 	if strings.Contains(out, "call the native `ask` tool (MCP server `multica`)") {
 		t.Errorf("chat brief must not route questions through the issue ask tool")
+	}
+	if strings.Contains(out, "This rule wins over any skill") {
+		t.Errorf("chat brief must not carry the issue-task ask/plan precedence rule")
 	}
 }
 

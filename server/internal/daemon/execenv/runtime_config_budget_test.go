@@ -130,7 +130,7 @@ func TestProjectDescriptionCutOnRuneBoundary(t *testing.T) {
 	t.Parallel()
 
 	// 3 bytes per rune, so a naive byte cut would land mid-rune.
-	description := strings.Repeat("日本語", (projectDescriptionMaxBytes/3)+500)
+	description := strings.Repeat("日本語", (projectDescriptionMaxBytes/3)+2000)
 	ctx := TaskContextForEnv{
 		IssueID:            "issue-1",
 		ProjectID:          "project-1",
