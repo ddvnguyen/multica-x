@@ -121,17 +121,17 @@ function git(args, { allowMissing = false } = {}) {
 
 /** A revision's committer instant — what makes one SHA produce one string. */
 export function committerTime(rev = "HEAD") {
-  const iso = git(["show", "-s", "--format=%cI", rev]);
+  const peeled = git(["rev-parse", "--verify", "--end-of-options", `${rev}^{commit}`]);
+  const iso = git(["show", "-s", "--format=%cI", peeled]);
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
     throw new Error(`${rev} committer time is not a date: ${iso}`);
   }
   return date;
 }
-
-/** A revision's full commit SHA. */
+/** A revision's full commit SHA, peeling annotated tags to their commit. */
 export function fullSha(rev = "HEAD") {
-  return git(["rev-parse", rev]);
+  return git(["rev-parse", "--verify", "--end-of-options", `${rev}^{commit}`]);
 }
 
 /** Nine hex chars of a full SHA — fixed length, unlike --short which can grow. */
@@ -170,17 +170,17 @@ export function collect({
 } = {}) {
   const rev = commit ?? (fromGit ? "HEAD" : null);
   if (rev) {
-    const raw = JSON.parse(git(["show", `${rev}:${VERSION_FILE}`]));
+    // Peel once: an annotated tag names a tag object, not the version file.
+    const full = fullSha(rev);
+    const raw = JSON.parse(git(["show", `${full}:${VERSION_FILE}`]));
     const version = typeof raw?.version === "string" ? raw.version : "";
     if (!/^\d+\.\d+\.\d+$/.test(version)) {
       throw new Error(
         `${VERSION_FILE}: expected version "x.x.x", got ${JSON.stringify(raw?.version)}`,
       );
     }
-    const full = fullSha(rev);
     const sha9 = shortSha9(full);
-    const date = committerTime(rev);
-    // One payload, one sha: stamp and sha are the same 9 chars (change 4).
+    const date = committerTime(full);
     return {
       version,
       stamp: `${version}-${stampFor(date, sha9)}`,

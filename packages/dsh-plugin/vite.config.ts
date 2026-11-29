@@ -5,10 +5,13 @@ import { islandPropertyRules } from "./scripts/island-property-rules.mjs";
 import { collect } from "../../scripts/mmx-version.mjs";
 
 /**
- * The build stamp (M-155): `<upstream>-<sha9>-<yyMMMDD>-<HHMM>`, one string
- * per build.
+ * The build stamp (M-155, M-655): `<upstream>-<sha9>-<yyMMMDD>-<HHMM>`, one
+ * string per build.
  *
- * CI passes `MMX_BUILD_JSON` — the payload `scripts/mmx-version.mjs
+ * CI passes `MMX_BUILD_JSON` — the payload `scripts/mmx-version.mjs --from-git`
+ * printed for the exact commit it asserts — so one SHA always builds one string
+ * no matter how fresh the turbo cache is. A local build stamps its own wall
+ * clock, which is what "build time" means off CI.
  */
 const mmxBuild = process.env.MMX_BUILD_JSON
   ? JSON.parse(process.env.MMX_BUILD_JSON)

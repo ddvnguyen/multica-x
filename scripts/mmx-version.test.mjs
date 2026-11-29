@@ -121,6 +121,37 @@ test("--commit equals --from-git on HEAD and reads that revision", () => {
   assert.equal(payload.sha, head.slice(0, 9).toLowerCase());
 });
 
+test("--commit peels annotated tags to the tagged commit", () => {
+  const tag = "m655-probe-tag";
+  try {
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=mmx-test",
+        "-c",
+        "user.email=mmx-test@example.test",
+        "tag",
+        "-a",
+        tag,
+        "-m",
+        "m655 probe",
+        "HEAD",
+      ],
+      { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+    assert.equal(
+      run("--commit", `refs/tags/${tag}`).trim(),
+      run("--commit", "HEAD").trim(),
+    );
+  } finally {
+    execFileSync("git", ["tag", "-d", tag], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  }
+});
 test("--release-json carries the same stamp next to sha and ref", () => {
   const head = execFileSync("git", ["rev-parse", "HEAD"], {
     cwd: repoRoot,
