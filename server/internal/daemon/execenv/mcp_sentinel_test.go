@@ -25,10 +25,13 @@ func mcpSentinelLogger() *slog.Logger {
 }
 
 func TestPrepareDeliversManagedMcpSentinel(t *testing.T) {
-	t.Parallel()
+	// Deliberately serial: the openclaw subtest installs installOpenclawStub,
+	// which swaps the process-global openclawExec hook. A parallel test
+	// would answer other tests' `config file` calls with this test's stub
+	// (observed as TestOpenclawActiveConfigPathFallsBackToConfigFile reading
+	// this test's temp path). Do not add t.Parallel here or in the subtests.
 
 	t.Run("cursor", func(t *testing.T) {
-		t.Parallel()
 		workDir := t.TempDir()
 		env, err := Prepare(PrepareParams{
 			WorkspacesRoot: t.TempDir(),
@@ -53,7 +56,6 @@ func TestPrepareDeliversManagedMcpSentinel(t *testing.T) {
 	})
 
 	t.Run("omp", func(t *testing.T) {
-		t.Parallel()
 		workDir := t.TempDir()
 		env, err := Prepare(PrepareParams{
 			WorkspacesRoot: t.TempDir(),
@@ -78,7 +80,6 @@ func TestPrepareDeliversManagedMcpSentinel(t *testing.T) {
 	})
 
 	t.Run("openclaw", func(t *testing.T) {
-		t.Parallel()
 		userCfgDir := t.TempDir()
 		userCfgPath := filepath.Join(userCfgDir, "openclaw.json")
 		if err := os.WriteFile(userCfgPath, []byte(`{"gateway":{"port":18789}}`), 0o600); err != nil {
