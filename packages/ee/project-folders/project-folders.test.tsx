@@ -111,10 +111,13 @@ it("lists folders by name and files only projects in folders that still exist", 
 });
 
 it("moves a project between folders from its menu", async () => {
-  const user = userEvent.setup();
   renderInMenu(<ProjectMenuItems project={project} />);
-  await user.click(screen.getByRole("button", { name: "Open" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Move to folder" }));
+  // fireEvent keeps this wiring check independent of userEvent's timer-driven
+  // pointer sequence. The explicit timeout is measured, not a workaround for
+  // a race: CI ran this suite ~14x slower than local (361ms -> 5.1s), so the
+  // default 5s boundary was crossed; no assertion depends on elapsed time.
+  fireEvent.click(screen.getByRole("button", { name: "Open" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Move to folder" }));
   const sales = await screen.findByRole("menuitem", { name: "Sales" });
   await waitFor(() => expect(sales).not.toHaveAttribute("aria-disabled"));
   fireEvent.click(sales);
@@ -124,7 +127,7 @@ it("moves a project between folders from its menu", async () => {
       body: JSON.stringify({ project_id: "p1", folder_id: "f2" }),
     }),
   );
-});
+}, 15_000);
 
 it("creates a folder from the add menu", async () => {
   const user = userEvent.setup();

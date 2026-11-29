@@ -1,8 +1,7 @@
-import { createServer, type ServerResponse } from "node:http";
 import { useEffect, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { CoreProvider } from "@multica/core/platform";
 import { useSearchStore } from "@multica/core/command-bar";
 import { useAuthStore } from "@multica/core/auth";
@@ -48,16 +47,16 @@ const issue = (key: string) => ({
 });
 const requests: { path: string; workspace: string }[] = [];
 const inboxListeners = new Set<(payload: { slug: string; issueKey: string }) => void>();
-const held: { response: ServerResponse; payload: unknown }[] = [];
+const held: { resolve: (response: Response) => void; payload: unknown }[] = [];
 let holdA = false;
-let baseUrl = "";
+const baseUrl = "http://fixture.local";
 let queryClient: QueryClient;
 const originalDesktopAPI = window.desktopAPI;
 const originalScrollIntoView = Element.prototype.scrollIntoView;
-// Every row and route here waits on the real fixture server, which shares its
-// event loop with the whole shell. In CI, turbo runs other packages' suites
-// beside this one, and the first search has queued behind the shell's startup
-// requests for over five seconds.
+// Retained as an upper bound for a loaded CI runner, not as the primary fix:
+// the fixture transport is now in-process (see fetchFixture), so a row no
+// longer waits for a loopback request to be dequeued behind the shell's
+// startup traffic. CI measured 5-17s API round trips before that change.
 const NETWORK_WAIT = { timeout: 15_000 };
 const TEST_TIMEOUT = 60_000;
 
@@ -90,23 +89,33 @@ function payloadFor(path: string, workspace: string): unknown {
   return undefined;
 }
 
-const server = createServer((request, response) => {
-  const path = new URL(request.url ?? "/", "http://fixture").pathname;
-  const workspace = String(request.headers["x-workspace-slug"] ?? "");
+function jsonResponse(payload: unknown): Response {
+  return new Response(JSON.stringify(payload ?? { message: "Unsupported synthetic endpoint" }), {
+    status: payload === undefined ? 404 : 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+// Only the transport is stubbed: the real ApiClient still reads the slug from
+// the router and sends X-Workspace-Slug, so these assertions still cover the
+// production header path. A loopback server shared this worker's event loop
+// with the shell; under CI load its responses were queued for seconds while
+// unrelated suites competed for CPU. Promise resolution needs no such queue.
+function fetchFixture(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const path = new URL(url, baseUrl).pathname;
+  const workspace = new Headers(init?.headers).get("x-workspace-slug") ?? "";
   requests.push({ path, workspace });
   const payload = payloadFor(path, workspace);
-  response.setHeader("Content-Type", "application/json");
   if (
     holdA &&
     workspace === "synthetic-a" &&
     (path === "/api/issues/search" || path === "/api/projects/search")
   ) {
-    held.push({ response, payload });
-    return;
+    return new Promise((resolve) => held.push({ resolve, payload }));
   }
-  response.statusCode = payload === undefined ? 404 : 200;
-  response.end(JSON.stringify(payload ?? { message: "Unsupported synthetic endpoint" }));
-});
+  return Promise.resolve(jsonResponse(payload));
+}
 
 function ReadyShell() {
   const user = useAuthStore((state) => state.user);
@@ -150,13 +159,10 @@ async function mountShell() {
   await waitFor(() => expect(document.querySelector('[data-slot="app-rail"]')).toBeInTheDocument(), NETWORK_WAIT);
 }
 
-beforeAll(async () => {
+beforeAll(() => {
   // cmdk measures selected rows through this browser layout API, absent in jsdom.
   Element.prototype.scrollIntoView = () => {};
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Missing fixture HTTP port");
-  baseUrl = `http://127.0.0.1:${address.port}`;
+  vi.stubGlobal("fetch", fetchFixture);
   localStorage.setItem("multica_token", "synthetic-loopback-token");
   const native = {
     platform: "darwin",
@@ -183,14 +189,13 @@ afterEach(() => {
   useSearchStore.getState().setOpen(false);
   queryClient?.clear();
   holdA = false;
-  for (const { response, payload } of held.splice(0)) response.end(JSON.stringify(payload));
+  for (const { resolve, payload } of held.splice(0)) resolve(jsonResponse(payload));
 });
 
-afterAll(async () => {
+afterAll(() => {
   window.desktopAPI = originalDesktopAPI;
   Element.prototype.scrollIntoView = originalScrollIntoView;
-  server.closeAllConnections();
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  vi.unstubAllGlobals();
 });
 
 it("resets completed search rows through a native notification workspace switch", async () => {
@@ -221,7 +226,7 @@ it("cancels an in-flight search when the production router switches workspace", 
   await waitFor(() => expect(held.length).toBe(2), NETWORK_WAIT);
   await notify("synthetic-b");
   await act(async () => {
-    for (const { response, payload } of held.splice(0)) response.end(JSON.stringify(payload));
+    for (const { resolve, payload } of held.splice(0)) resolve(jsonResponse(payload));
   });
   expect(input()).toHaveValue("");
   expect(screen.queryByRole("option", { name: /Alpha A result/ })).not.toBeInTheDocument();
