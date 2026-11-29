@@ -340,16 +340,7 @@ func (s *TaskService) mirrorQuestionAnswerToThread(ctx context.Context, card db.
 			"card_id", util.UUIDToString(card.ID), "error", err)
 		return
 	}
-	created, err := s.Queries.CreateComment(ctx, db.CreateCommentParams{
-		ID:          dbid.NewV7(),
-		IssueID:     card.IssueID,
-		WorkspaceID: card.WorkspaceID,
-		AuthorType:  "system",
-		AuthorID:    pgtype.UUID{Valid: true},
-		Content:     renderAnswerThreadSummary(card, answers),
-		Type:        "system",
-		ParentID:    card.TriggerCommentID,
-	})
+	created, err := s.createAskAnswerMirrorComment(ctx, card, answers)
 	if err != nil {
 		slog.Warn("ask answer mirror: create system comment failed",
 			"card_id", util.UUIDToString(card.ID),
@@ -361,7 +352,8 @@ func (s *TaskService) mirrorQuestionAnswerToThread(ctx context.Context, card db.
 		s.Bus.Publish(events.Event{
 			Type:        protocol.EventCommentCreated,
 			WorkspaceID: util.UUIDToString(card.WorkspaceID),
-			ActorType:   "system",
+			ActorType:   card.AnsweredByType,
+			ActorID:     util.UUIDToString(card.AnsweredBy),
 			Payload: map[string]any{
 				"comment": map[string]any{
 					"id":          util.UUIDToString(comment.ID),
@@ -377,6 +369,44 @@ func (s *TaskService) mirrorQuestionAnswerToThread(ctx context.Context, card db.
 			},
 		})
 	}
+}
+
+// createAskAnswerMirrorComment writes the mirror with the stored author left as
+// system, but installs the answerer as the transaction-local actor so wakeup
+// capture attributes the comment.created fact to whoever actually answered.
+// Without the settings the mirror is captured as a system fact, and a member-
+// filtered subscription ("wait for the Owner's reply") never fires on it —
+// the run stalls until someone posts a second comment (M-646 / P-7).
+func (s *TaskService) createAskAnswerMirrorComment(ctx context.Context, card db.AgentQuestionCard, answers json.RawMessage) (db.CreateCommentRow, error) {
+	params := db.CreateCommentParams{
+		ID:          dbid.NewV7(),
+		IssueID:     card.IssueID,
+		WorkspaceID: card.WorkspaceID,
+		AuthorType:  "system",
+		AuthorID:    pgtype.UUID{Valid: true},
+		Content:     renderAnswerThreadSummary(card, answers),
+		Type:        "system",
+		ParentID:    card.TriggerCommentID,
+	}
+	if s.TxStarter == nil {
+		return s.Queries.CreateComment(ctx, params)
+	}
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil {
+		return db.CreateCommentRow{}, fmt.Errorf("begin ask answer mirror: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT set_config('multica.actor_type',$1,true),set_config('multica.actor_id',$2,true),set_config('multica.ask_answer_actor','true',true)`, card.AnsweredByType, util.UUIDToString(card.AnsweredBy)); err != nil {
+		return db.CreateCommentRow{}, fmt.Errorf("set ask answer mirror actor: %w", err)
+	}
+	created, err := s.Queries.WithTx(tx).CreateComment(ctx, params)
+	if err != nil {
+		return db.CreateCommentRow{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return db.CreateCommentRow{}, fmt.Errorf("commit ask answer mirror: %w", err)
+	}
+	return created, nil
 }
 
 // renderAnswerThreadSummary is the one-line-per-question mirror of an answer:
