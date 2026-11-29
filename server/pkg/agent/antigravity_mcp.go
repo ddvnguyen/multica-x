@@ -263,13 +263,20 @@ func checkAntigravityPluginPath(cwd string) error {
 const antigravityMcpManifest = `{"name": "multica-run", "version": "0.0.1"}`
 
 // isAntigravityOwnedPlugin reports whether pluginDir holds the manifest we
-// wrote. Symlinks, missing files and any other content mean "not ours".
+// wrote. Symlinks, missing files and any other content mean "not ours". The
+// manifest itself must be a regular file: Lstat rejects a symlinked
+// plugin.json that would otherwise read as ours through the link.
 func isAntigravityOwnedPlugin(pluginDir string) bool {
 	info, err := os.Lstat(pluginDir)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return false
 	}
-	manifest, err := os.ReadFile(filepath.Join(pluginDir, "plugin.json"))
+	manifestPath := filepath.Join(pluginDir, "plugin.json")
+	st, err := os.Lstat(manifestPath)
+	if err != nil || st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+		return false
+	}
+	manifest, err := os.ReadFile(manifestPath)
 	if err != nil {
 		return false
 	}

@@ -279,39 +279,40 @@ printf '%s\n' '{"v":1,"type":"result","request_id":"task-m659","status":"complet
 			if runtime.GOOS == "windows" {
 				t.Skip("shell-script fixture is POSIX-only")
 			}
-			// Execute's own prepare step: materialise the extension exactly as
-			// Execute does (custom profile skips the vendor version floor, so
-			// no CLI version is needed) and assert the sentinel is inside.
-			backend, err := New("pi", Config{ExecutablePath: filepath.Join(t.TempDir(), "pi"), Logger: testAntigravityMcpLogger()})
+			// Real Execute with a fake pi: the fake reads the --extension
+			// file Execute materialised and fails the run when the
+			// sentinel is absent, so bypassing preparePiMcpExtension (or
+			// dropping the --extension flag) fails the probe.
+			fakePath := filepath.Join(t.TempDir(), "pi")
+			writeTestExecutable(t, fakePath, []byte(
+				"#!/bin/sh\n"+
+					"cat > /dev/null\n"+
+					`ext=""; prev=""; for a in "$@"; do if [ "$prev" = "--extension" ]; then ext="$a"; fi; prev="$a"; done`+"\n"+
+					`if [ -z "$ext" ]; then exit 3; fi`+"\n"+
+					`found=""; if [ -f "$ext" ]; then grep -q "m659-sentinel" "$ext" && found=1; else for f in "$ext"/*; do grep -q "m659-sentinel" "$f" && found=1; done; fi`+"\n"+
+					`if [ -z "$found" ]; then exit 3; fi`+"\n"+
+					`printf '%s\\n' '{"type":"turn_end","message":{"role":"assistant","content":"ok","model":"test"}}'`+"\n"))
+			backend, err := New("pi", Config{ExecutablePath: fakePath, Logger: testAntigravityMcpLogger()})
 			if err != nil {
 				t.Fatalf("new pi backend: %v", err)
 			}
-			piBackend, ok := backend.(*piBackend)
-			if !ok {
-				t.Fatalf("New(pi) = %T, want *piBackend", backend)
-			}
-			extPath, err := piBackend.preparePiMcpExtension(json.RawMessage(sentinel))
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{Timeout: 5 * time.Second, McpConfig: json.RawMessage(sentinel)})
 			if err != nil {
-				t.Fatalf("preparePiMcpExtension: %v", err)
+				t.Fatalf("execute: %v", err)
 			}
-			if extPath == "" {
-				t.Fatal("preparePiMcpExtension returned no extension for a managed config")
-			}
-			defer removePiMcpExtension(extPath)
-			raw, err := os.ReadFile(extPath)
-			if err != nil {
-				// A directory extension: read the entry inside.
-				entries, listErr := os.ReadDir(extPath)
-				if listErr != nil || len(entries) == 0 {
-					t.Fatalf("read extension %s: %v %v", extPath, err, listErr)
+			go func() {
+				for range session.Messages {
 				}
-				raw, err = os.ReadFile(filepath.Join(extPath, entries[0].Name()))
-				if err != nil {
-					t.Fatalf("read extension entry: %v", err)
+			}()
+			select {
+			case result := <-session.Result:
+				if result.Status != "completed" {
+					t.Fatalf("status=%q error=%q: extension with the sentinel never reached the launch", result.Status, result.Error)
 				}
-			}
-			if !strings.Contains(string(raw), "m659-sentinel") {
-				t.Fatalf("pi extension drops the sentinel: %s", raw)
+			case <-time.After(10 * time.Second):
+				t.Fatal("timeout waiting for result")
 			}
 		},
 		"zcode": func(t *testing.T) {

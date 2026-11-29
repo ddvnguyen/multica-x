@@ -331,34 +331,97 @@ func TestRemoveAntigravityMcpPluginRefusesSymlinkedParents(t *testing.T) {
 	t.Parallel()
 
 	// Fix 2: remove applies the same path check as the write — a symlinked
-	// .agents or plugins must stop cleanup before RemoveAll.
+	// .agents or plugins must stop cleanup before RemoveAll, even when the
+	// target dir carries our exact manifest.
+
+	t.Run("symlinked dot-agents", func(t *testing.T) {
+		t.Parallel()
+		cwd := t.TempDir()
+		elsewhere := t.TempDir()
+		victim := filepath.Join(elsewhere, "plugins", "multica-run")
+		if err := os.MkdirAll(victim, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		marker := filepath.Join(victim, "keep")
+		if err := os.WriteFile(marker, []byte("user data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(victim, "plugin.json"), []byte(antigravityMcpManifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(elsewhere, filepath.Join(cwd, ".agents")); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		derived := filepath.Join(cwd, ".agents", "plugins", "multica-run")
+		if err := removeAntigravityMcpPlugin(derived); err != nil {
+			t.Fatalf("remove: %v", err)
+		}
+		if _, err := os.Stat(marker); err != nil {
+			t.Fatalf("remove through a symlinked .agents must leave the target alone: %v", err)
+		}
+	})
+
+	t.Run("symlinked plugins", func(t *testing.T) {
+		t.Parallel()
+		cwd := t.TempDir()
+		elsewhere := t.TempDir()
+		victim := filepath.Join(elsewhere, "multica-run")
+		if err := os.MkdirAll(victim, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		marker := filepath.Join(victim, "keep")
+		if err := os.WriteFile(marker, []byte("user data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(victim, "plugin.json"), []byte(antigravityMcpManifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(cwd, ".agents"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(elsewhere, filepath.Join(cwd, ".agents", "plugins")); err != nil {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		derived := filepath.Join(cwd, ".agents", "plugins", "multica-run")
+		if err := removeAntigravityMcpPlugin(derived); err != nil {
+			t.Fatalf("remove: %v", err)
+		}
+		if _, err := os.Stat(marker); err != nil {
+			t.Fatalf("remove through symlinked plugins must leave the target alone: %v", err)
+		}
+	})
+}
+
+func TestIsAntigravityOwnedPluginRefusesSymlinkedManifest(t *testing.T) {
+	t.Parallel()
+
+	// Ownership must not follow a symlinked plugin.json: a foreign dir whose
+	// manifest link resolves to our exact content still counts as not ours,
+	// or remove would delete it with the user's files.
 	cwd := t.TempDir()
-	elsewhere := t.TempDir()
-	victim := filepath.Join(elsewhere, "multica-run")
-	if err := os.MkdirAll(victim, 0o755); err != nil {
+	foreign := filepath.Join(cwd, ".agents", "plugins", "multica-run")
+	if err := os.MkdirAll(foreign, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	marker := filepath.Join(victim, "keep")
+	marker := filepath.Join(foreign, "keep")
 	if err := os.WriteFile(marker, []byte("user data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(victim, "plugin.json"), []byte(antigravityMcpManifest), 0o600); err != nil {
+	ours := filepath.Join(t.TempDir(), "plugin.json")
+	if err := os.WriteFile(ours, []byte(antigravityMcpManifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, link := range []string{".agents", "plugins"} {
-		os.RemoveAll(filepath.Join(cwd, link))
-	}
-	if err := os.Symlink(elsewhere, filepath.Join(cwd, ".agents")); err != nil {
+	if err := os.Symlink(ours, filepath.Join(foreign, "plugin.json")); err != nil {
 		t.Skipf("symlink unsupported: %v", err)
 	}
-	// The derived plugin path resolves through the symlinked .agents to a
-	// dir we own by manifest — removal must still refuse: the path check
-	// fires before ownership is even consulted.
-	if err := removeAntigravityMcpPlugin(filepath.Join(cwd, ".agents", "multica-run")); err != nil {
+	if isAntigravityOwnedPlugin(foreign) {
+		t.Fatal("a symlinked manifest must not count as owned")
+	}
+	if err := removeAntigravityMcpPlugin(foreign); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 	if _, err := os.Stat(marker); err != nil {
-		t.Fatalf("remove through a symlinked parent must leave the target alone: %v", err)
+		t.Fatalf("remove must leave a manifest-symlinked dir alone: %v", err)
 	}
 }
 
