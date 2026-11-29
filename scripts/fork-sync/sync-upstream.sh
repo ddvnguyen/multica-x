@@ -112,15 +112,12 @@ printf 'base       : %s @ %s\n' "$base_ref" "$base_sha"
 printf 'upstream   : %s @ %s\n' "$tag" "$tag_sha"
 
 # MMX stamp: scripts/mmx-version.mjs reads the version from apps/web/package.json
-# and stamps it with the build time; the merged tree takes that version from the
-# upstream tag. Show the deterministic stamp at the tag's commit time — the real
-# stamp is build-time (CI asserts `node scripts/mmx-version.mjs --from-git`).
-tag_time=$(git show -s --format=%cI "$tag^{commit}")
-tag_version=$(git show "$tag:apps/web/package.json" | node -e \
-  'let s = ""; process.stdin.on("data", (d) => { s += d; }); process.stdin.on("end", () => { console.log(JSON.parse(s).version ?? "unknown"); });')
-if [ -n "$tag_version" ]; then
-  tag_stamp=$(LC_ALL=C TZ='Asia/Ho_Chi_Minh' date -d "$tag_time" +%y%b%d.%H.%M | tr a-z A-Z)
-  printf 'mmx-version : %s-%s (version from apps/web/package.json @ %s; stamp at tag time)\n' "$tag_version" "$tag_stamp" "$tag"
+# at the tag and stamps it with the tag's commit time; the merged tree takes
+# that version from the upstream tag. Show the deterministic stamp for the tag
+# revision — CI asserts `node scripts/mmx-version.mjs --from-git`.
+tag_stamp=$(node "$(git rev-parse --show-toplevel)/scripts/mmx-version.mjs" --commit "$tag^{commit}" 2>/dev/null || true)
+if [ -n "$tag_stamp" ]; then
+  printf 'mmx-version : %s (at tag %s)\n' "$tag_stamp" "$tag"
 fi
 
 if [ "$behind" -eq 0 ]; then

@@ -523,7 +523,7 @@ jobs:
       - name: Stage release.json
         if: github.event_name != 'pull_request'
         # M-155's single source for the release.json body; carries the
-        # x.x.x-yyMMMdd.HH.mm stamp so M-151's evidence matches CI.
+        # <upstream>-<sha9>-<yyMMMDD>-<HHMM> stamp so M-151's evidence matches CI.
         run: node scripts/mmx-version.mjs --release-json --ref "$GITHUB_REF_NAME" --sha "$GITHUB_SHA" > release.json
 
       # web-dist is the default-brand build the lane deploys. Verify the

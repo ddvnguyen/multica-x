@@ -78,11 +78,11 @@ import {
 } from "../fork";
 
 /**
- * The stamped build identity multica-be records for the panel (M-155):
- * `x.x.x-yyMMMdd.HH.mm`, the same string the Settings row and the bottom-right
- * badge show, so a server log line or API identity points at the exact build
- * that produced an error. "dev" only survives where a host built the island
- * without injecting a build — no real deployment does.
+ * The stamped build identity multica-be records for the panel (M-155, M-655):
+ * `<upstream>-<sha9>-<yyMMMDD>-<HHMM>`, the same string the Settings row and
+ * the bottom-right badge show, so a server log line or API identity points at
+ * the exact build that produced an error. "dev" only survives where a host
+ * built the island without injecting a build — no real deployment does.
  */
 export const ISLAND_VERSION = mmxBuild()?.stamp ?? "dev";
 

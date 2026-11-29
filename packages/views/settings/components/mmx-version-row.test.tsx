@@ -36,9 +36,9 @@ vi.mock("../../navigation/context", async (importOriginal) => ({
 
 const stamped = {
   version: "9.9.9",
-  stamp: "9.9.9-26OCT28.21.58",
-  utc: "2026-10-28T14:58Z",
-  sha: "abc1234",
+  stamp: "9.9.9-abcdef123-26NOV29-1459",
+  utc: "2026-11-29T07:59Z",
+  sha: "abcdef123",
 };
 
 describe("MmxVersionRow", () => {

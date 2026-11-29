@@ -429,14 +429,26 @@ assert grep -q "MULTICA_IMAGE_TAG=$IMAGE_TAG" "$STACK_DIR/.env"
 printf 'MULTICA_IMAGE_TAG=old-tag\nPOSTGRES_DB=multica\nBACKEND_PORT=4802\nFRONTEND_PORT=4180\n' > "$STACK_DIR/.env"
 
 # A tag embedding a stale short SHA fails preflight before any state changes
-# (M-539: main-0.11.1-7239fad88 shipped commit 4bdc0890c).
+# (M-539: main-0.11.1-7239fad88 shipped commit 4bdc0890c). The new format
+# carries the sha in the second dash-segment, so a wrong sha with the right
+# date/time must still fail (M-655).
+stale_new="0.11.1-000000000-26NOV29-1459"
+if bash "$SCRIPT" "$stale_new" "$EXPECTED_COMMIT" 1 --dry-run >/dev/null 2>&1; then
+  echo "expected stale-SHA image tag rejection ($stale_new)" >&2; exit 1
+fi
+assert grep -q '^MULTICA_IMAGE_TAG=old-tag$' "$STACK_DIR/.env"
 if bash "$SCRIPT" "main-0.11.1-000000000" "$EXPECTED_COMMIT" 1 --dry-run >/dev/null 2>&1; then
-  echo "expected stale-SHA image tag rejection" >&2; exit 1
+  echo "expected stale-SHA image tag rejection (legacy trailing sha)" >&2; exit 1
+fi
+assert grep -q '^MULTICA_IMAGE_TAG=old-tag$' "$STACK_DIR/.env"
+# A `main-…-<stale-sha>-<date>-<time>` prefix must not skip both checks.
+if bash "$SCRIPT" "main-0.11.1-000000000-26NOV29-1459" "$EXPECTED_COMMIT" 1 --dry-run >/dev/null 2>&1; then
+  echo "expected stale-SHA image tag rejection (main- prefix)" >&2; exit 1
 fi
 assert grep -q '^MULTICA_IMAGE_TAG=old-tag$' "$STACK_DIR/.env"
 
 # A tag embedding the expected commit's short SHA passes preflight.
-matching_tag="main-0.11.1-${EXPECTED_COMMIT:0:9}"
+matching_tag="0.11.1-${EXPECTED_COMMIT:0:9}-26NOV29-1459"
 IMAGE_TAG="$matching_tag" bash "$SCRIPT" "$matching_tag" "$EXPECTED_COMMIT" 1 --dry-run >/dev/null 2>&1
 
 printf 'deploy-main stub tests passed\n'

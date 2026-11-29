@@ -17,8 +17,8 @@ import { expect, test, type Page } from "@playwright/test";
 /** The seeded issue the harness board always shows. */
 const BOARD_ROW = "Rail click stays warm";
 
-/** `x.x.x-yyMMMdd.HH.mm`, the Owner's format (M-155). */
-const STAMP_SHAPE = /^\d+\.\d+\.\d+-\d{2}[A-Z]{3}\d{2}\.\d{2}\.\d{2}$/;
+/** `<upstream>-<sha9>-<yyMMMDD>-<HHMM>`, the Owner's format (M-155, M-655). */
+const STAMP_SHAPE = /^\d+\.\d+\.\d+-[0-9a-f]{9}-\d{2}[A-Z]{3}\d{2}-\d{4}$/;
 
 const SHOT_DIR = process.env.MMX_SHOT_DIR;
 
