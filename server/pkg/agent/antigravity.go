@@ -379,7 +379,29 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		return nil, fmt.Errorf("create agy log file: %w", err)
 	}
 	logPath := logFile.Name()
-	_ = logFile.Close()
+	// Deliver the run's MCP servers (moct, ask/plan, plugin-hook remotes) as a
+	// per-run workspace plugin: agy never reads ExecOptions.McpConfig. The
+	// plugin lives under the task workdir, never the shared user config, so
+	// the run's task token leaves no trace after cleanup. A write failure
+	// warns and continues without tools rather than failing the task.
+	var mcpPluginDir string
+	if hasManagedMcpConfig(opts.McpConfig) {
+		if opts.Cwd == "" {
+			cancel()
+			_ = os.Remove(logPath)
+			return nil, fmt.Errorf("agy managed MCP config requires a working directory")
+		}
+		// Replace our own stale copy from a crashed run before writing the
+		// new one, also when the new config translates to nothing (servers
+		// the plugin cannot carry): a stale token-bearing copy must not
+		// survive into a run that no longer needs it.
+		_ = removeAntigravityMcpPlugin(filepath.Join(opts.Cwd, ".agents", "plugins", antigravityMcpPluginName))
+		if dir, err := writeAntigravityMcpPlugin(opts.Cwd, opts.McpConfig, b.cfg.Logger); err != nil {
+			b.cfg.Logger.Warn("agy MCP plugin unavailable; running without task tools", "error", err)
+		} else {
+			mcpPluginDir = dir
+		}
+	}
 
 	if opts.SkillInvocation != nil {
 		prompt = opts.SkillInvocation.antigravityPrompt(supportsAntigravitySlashSkills(runCtx, b.cfg, execPath, opts))
@@ -399,7 +421,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
-		_ = os.Remove(logPath)
+		_ = removeAntigravityMcpPlugin(mcpPluginDir)
 		return nil, fmt.Errorf("agy stdout pipe: %w", err)
 	}
 	stderrBuf := newStderrTail(newLogWriter(b.cfg.Logger, "[agy:stderr] "), agentStderrTailBytes)
@@ -408,7 +430,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	if err := startOwnedProcessTree(cmd, b.cfg.Logger); err != nil {
 		cancel()
 		_ = os.Remove(logPath)
-		return nil, fmt.Errorf("start agy: %w", err)
+		_ = removeAntigravityMcpPlugin(mcpPluginDir)
 	}
 
 	b.cfg.Logger.Info("agy started", "pid", cmd.Process.Pid, "cwd", opts.Cwd, "model", opts.Model)
@@ -425,7 +447,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		defer cancel()
 		defer close(msgCh)
 		defer close(resCh)
-		defer os.Remove(logPath)
+		defer func() { _ = removeAntigravityMcpPlugin(mcpPluginDir) }()
 
 		startTime := time.Now()
 		var output strings.Builder

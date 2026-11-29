@@ -1,0 +1,381 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testAntigravityMcpLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(&strings.Builder{}, nil))
+}
+
+func TestTranslateAntigravityMcpConfigStdio(t *testing.T) {
+	t.Parallel()
+
+	raw := json.RawMessage(`{"mcpServers":{"ask":{"command":"/bin/multica","args":["askplan-mcp"],"env":{"TOKEN":"abc"}},"mem":{"command":"/bin/multica","args":["moct-mcp"],"env":{}}}}`)
+	got, err := translateAntigravityMcpConfig(raw, testAntigravityMcpLogger())
+	if err != nil {
+		t.Fatalf("translate: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d servers, want 2: %v", len(got), got)
+	}
+	if got["ask"].Command != "/bin/multica" || len(got["ask"].Args) != 1 || got["ask"].Env["TOKEN"] != "abc" {
+		t.Fatalf("ask entry mistranslated: %+v", got["ask"])
+	}
+}
+
+func TestTranslateAntigravityMcpConfigRemote(t *testing.T) {
+	t.Parallel()
+
+	raw := json.RawMessage(`{"mcpServers":{"remote":{"url":"https://mcp.example.test/x","headers":{"Authorization":"Bearer tok"}}}}`)
+	got, err := translateAntigravityMcpConfig(raw, testAntigravityMcpLogger())
+	if err != nil {
+		t.Fatalf("translate: %v", err)
+	}
+	if got["remote"].URL != "https://mcp.example.test/x" {
+		t.Fatalf("url dropped: %+v", got["remote"])
+	}
+	if got["remote"].Headers["Authorization"] != "Bearer tok" {
+		t.Fatalf("headers dropped: %+v", got["remote"])
+	}
+	if got["remote"].Command != "" {
+		t.Fatalf("remote entry must not gain a command: %+v", got["remote"])
+	}
+}
+
+func TestTranslateAntigravityMcpConfigSkipsSSEAndCommandless(t *testing.T) {
+	t.Parallel()
+
+	var logs strings.Builder
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	raw := json.RawMessage(`{"mcpServers":{
+		"good":{"command":"/bin/x"},
+		"sse-one":{"type":"sse","url":"https://x.example/sse"},
+		"empty":{"timeout":30}}}`)
+	got, err := translateAntigravityMcpConfig(raw, logger)
+	if err != nil {
+		t.Fatalf("translate: %v", err)
+	}
+	if len(got) != 1 || got["good"].Command != "/bin/x" {
+		t.Fatalf("want only the stdio entry, got %v", got)
+	}
+	if !strings.Contains(logs.String(), "sse-one") || !strings.Contains(logs.String(), "empty") {
+		t.Fatalf("skips must warn per entry, logs:\n%s", logs.String())
+	}
+}
+
+func TestTranslateAntigravityMcpConfigFailsClosedOnMalformed(t *testing.T) {
+	t.Parallel()
+
+	if _, err := translateAntigravityMcpConfig(json.RawMessage(`not json`), testAntigravityMcpLogger()); err == nil {
+		t.Fatal("malformed JSON must fail closed, got nil error")
+	}
+	if got, err := translateAntigravityMcpConfig(json.RawMessage(`null`), testAntigravityMcpLogger()); err != nil || got != nil {
+		t.Fatalf("null = no servers, got %v, %v", got, err)
+	}
+	if got, err := translateAntigravityMcpConfig(json.RawMessage(`{}`), testAntigravityMcpLogger()); err != nil || got != nil {
+		t.Fatalf("empty object = no servers, got %v, %v", got, err)
+	}
+}
+
+func TestWriteAntigravityMcpPluginLayoutAndMode(t *testing.T) {
+	t.Parallel()
+
+	cwd := t.TempDir()
+	raw := json.RawMessage(`{"mcpServers":{"ask":{"command":"/bin/multica","args":["askplan-mcp"],"env":{"MULTICA_TASK_TOKEN":"secret"}}}}`)
+	dir, err := writeAntigravityMcpPlugin(cwd, raw, testAntigravityMcpLogger())
+	if err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	want := filepath.Join(cwd, ".agents", "plugins", "multica-run")
+	if dir != want {
+		t.Fatalf("dir = %q, want %q", dir, want)
+	}
+	for _, f := range []string{"plugin.json", "mcp_config.json", ".gitignore"} {
+		info, err := os.Stat(filepath.Join(dir, f))
+		if err != nil {
+			t.Fatalf("stat %s: %v", f, err)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("%s mode = %o, want group/other bits clear", f, info.Mode().Perm())
+		}
+	}
+	agentsInfo, err := os.Stat(filepath.Join(cwd, ".agents"))
+	if err != nil || agentsInfo.Mode().Perm()&0o077 != 0 {
+		t.Fatalf(".agents dir mode leaks: %v %v", agentsInfo, err)
+	}
+	manifest, _ := os.ReadFile(filepath.Join(dir, "plugin.json"))
+	if !strings.Contains(string(manifest), "multica-run") {
+		t.Fatalf("plugin.json must name the plugin: %s", manifest)
+	}
+	config, _ := os.ReadFile(filepath.Join(dir, "mcp_config.json"))
+	var parsed struct {
+		McpServers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(config, &parsed); err != nil || len(parsed.McpServers) != 1 {
+		t.Fatalf("mcp_config.json unreadable by schema: %v %s", err, config)
+	}
+	ignore, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if strings.TrimSpace(string(ignore)) != "*" {
+		t.Fatalf(".gitignore must be `*`, got %q", ignore)
+	}
+}
+
+func TestWriteAntigravityMcpPluginEmptyIsNoop(t *testing.T) {
+	t.Parallel()
+
+	cwd := t.TempDir()
+	for _, raw := range []json.RawMessage{json.RawMessage(`null`), json.RawMessage(`{}`), json.RawMessage(`{"mcpServers":{"sse-one":{"type":"sse","url":"https://x"}}}`)} {
+		dir, err := writeAntigravityMcpPlugin(cwd, raw, testAntigravityMcpLogger())
+		if err != nil {
+			t.Fatalf("write %s: %v", raw, err)
+		}
+		if dir != "" {
+			t.Fatalf("no usable servers must write nothing, got dir %q", dir)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(cwd, ".agents")); !os.IsNotExist(err) {
+		t.Fatal("noop write must not create .agents")
+	}
+}
+
+func TestRemoveAntigravityMcpPluginPrunesEmptyParents(t *testing.T) {
+	t.Parallel()
+
+	cwd := t.TempDir()
+	raw := json.RawMessage(`{"mcpServers":{"a":{"command":"/bin/x"}}}`)
+	dir, err := writeAntigravityMcpPlugin(cwd, raw, testAntigravityMcpLogger())
+	if err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := removeAntigravityMcpPlugin(dir); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, ".agents")); !os.IsNotExist(err) {
+		t.Fatal(".agents should be pruned when we created it and it is empty")
+	}
+}
+
+func TestRemoveAntigravityMcpPluginKeepsUserPlugin(t *testing.T) {
+	t.Parallel()
+
+	cwd := t.TempDir()
+	userDir := filepath.Join(cwd, ".agents", "plugins", "user-thing")
+	if err := os.MkdirAll(userDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userDir, "plugin.json"), []byte(`{"name":"user-thing"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raw := json.RawMessage(`{"mcpServers":{"a":{"command":"/bin/x"}}}`)
+	dir, err := writeAntigravityMcpPlugin(cwd, raw, testAntigravityMcpLogger())
+	if err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := removeAntigravityMcpPlugin(dir); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(userDir, "plugin.json")); err != nil {
+		t.Fatalf("user plugin must survive: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, ".agents", "plugins")); err != nil {
+		t.Fatalf("plugins dir with user content must survive: %v", err)
+	}
+}
+
+func TestRemoveAntigravityMcpPluginRefusesForeignDir(t *testing.T) {
+	t.Parallel()
+
+	cwd := t.TempDir()
+	foreign := filepath.Join(cwd, ".agents", "plugins", "multica-run")
+	if err := os.MkdirAll(foreign, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(foreign, "keep")
+	if err := os.WriteFile(marker, []byte("user data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// No plugin.json naming multica-run: not ours, do not touch.
+	if err := removeAntigravityMcpPlugin(foreign); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("foreign dir must be left alone: %v", err)
+	}
+}
+
+func TestWriteAntigravityMcpPluginRefusesSymlink(t *testing.T) {
+	t.Parallel()
+
+	cwd := t.TempDir()
+	elsewhere := t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(cwd, ".agents")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	raw := json.RawMessage(`{"mcpServers":{"a":{"command":"/bin/x"}}}`)
+	if _, err := writeAntigravityMcpPlugin(cwd, raw, testAntigravityMcpLogger()); err == nil {
+		t.Fatal("must refuse to write through a symlinked .agents")
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, "plugins")); !os.IsNotExist(err) {
+		t.Fatal("refused write must not create anything through the link")
+	}
+}
+
+func TestWriteAntigravityMcpPluginReplacesStaleCopy(t *testing.T) {
+	t.Parallel()
+
+	// Simulates Execute's stale-replace: remove then write with new content.
+	cwd := t.TempDir()
+	first := json.RawMessage(`{"mcpServers":{"a":{"command":"/bin/old","env":{"T":"old"}}}}`)
+	dir, err := writeAntigravityMcpPlugin(cwd, first, testAntigravityMcpLogger())
+	if err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	if err := removeAntigravityMcpPlugin(dir); err != nil {
+		t.Fatalf("stale remove: %v", err)
+	}
+	second := json.RawMessage(`{"mcpServers":{"a":{"command":"/bin/new","env":{"T":"new"}}}}`)
+	if _, err := writeAntigravityMcpPlugin(cwd, second, testAntigravityMcpLogger()); err != nil {
+		t.Fatalf("second write: %v", err)
+	}
+	config, _ := os.ReadFile(filepath.Join(dir, "mcp_config.json"))
+	if !strings.Contains(string(config), "/bin/new") || strings.Contains(string(config), "/bin/old") {
+		t.Fatalf("stale config survived replace: %s", config)
+	}
+}
+
+func drainAntigravitySession(t *testing.T, session *Session) Result {
+	t.Helper()
+	for range session.Messages {
+	}
+	select {
+	case result, ok := <-session.Result:
+		if !ok {
+			t.Fatal("result channel closed without a value")
+		}
+		return result
+	case <-time.After(10 * time.Second):
+		t.Fatal("timeout waiting for result")
+		return Result{}
+	}
+}
+
+// The fake agy asserts the workspace plugin is present while it runs, then
+// the test asserts it is gone after Execute returns: write before spawn,
+// remove after the process tree exits, on the success path.
+func fakeAgyMcpPluginProbeScript() string {
+	return `#!/bin/sh
+plugdir=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--add-dir" ]; then plugdir="$a/.agents/plugins/multica-run"; fi
+  prev="$a"
+done
+if [ ! -f "$plugdir/mcp_config.json" ]; then
+  printf '%s\n' '{"event":"result","result":{"status":"ERROR","error":"mcp plugin missing"}}'
+  exit 1
+fi
+if [ ! -f "$plugdir/.gitignore" ]; then
+  printf '%s\n' '{"event":"result","result":{"status":"ERROR","error":".gitignore missing"}}}'
+  exit 1
+fi
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"ok"}}}'
+exit 0
+`
+}
+
+func TestAntigravityExecuteWritesAndCleansMcpPlugin(t *testing.T) {
+	t.Parallel()
+
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(fakeAgyMcpPluginProbeScript()))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatalf("new antigravity backend: %v", err)
+	}
+	cwd := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	session, err := backend.Execute(ctx, "prompt", ExecOptions{
+		Cwd:       cwd,
+		McpConfig: json.RawMessage(`{"mcpServers":{"ask":{"command":"/bin/multica","args":["askplan-mcp"]}}}`),
+	})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if result := drainAntigravitySession(t, session); result.Status != "completed" {
+		t.Fatalf("status=%q error=%q", result.Status, result.Error)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, ".agents")); !os.IsNotExist(err) {
+		t.Fatalf("plugin tree must be removed after the run, stat err=%v", err)
+	}
+}
+
+func TestAntigravityExecuteCleansStaleMcpPlugin(t *testing.T) {
+	t.Parallel()
+
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(fakeAgyMcpPluginProbeScript()))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatalf("new antigravity backend: %v", err)
+	}
+	cwd := t.TempDir()
+	stale := filepath.Join(cwd, ".agents", "plugins", "multica-run")
+	if err := os.MkdirAll(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stale, "plugin.json"), []byte(`{"name": "multica-run", "version": "0.0.1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stale, "mcp_config.json"), []byte(`{"mcpServers":{"old":{"command":"/bin/old"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	session, err := backend.Execute(ctx, "prompt", ExecOptions{
+		Cwd:       cwd,
+		McpConfig: json.RawMessage(`{"mcpServers":{"new":{"command":"/bin/new"}}}`),
+	})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if result := drainAntigravitySession(t, session); result.Status != "completed" {
+		t.Fatalf("status=%q error=%q", result.Status, result.Error)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, ".agents")); !os.IsNotExist(err) {
+		t.Fatalf("plugin tree (stale or new) must be gone after the run, stat err=%v", err)
+	}
+}
+
+func TestAntigravityExecuteWithoutMcpWritesNothing(t *testing.T) {
+	t.Parallel()
+
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(fakeAgyStreamJSONScript()))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatalf("new antigravity backend: %v", err)
+	}
+	cwd := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	session, err := backend.Execute(ctx, "prompt", ExecOptions{Cwd: cwd})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	drainAntigravitySession(t, session)
+	if _, err := os.Stat(filepath.Join(cwd, ".agents")); !os.IsNotExist(err) {
+		t.Fatalf("no McpConfig must write nothing, stat err=%v", err)
+	}
+}

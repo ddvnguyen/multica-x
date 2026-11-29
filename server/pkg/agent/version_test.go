@@ -50,6 +50,18 @@ func TestTaskMCPVersionGate(t *testing.T) {
 		{"dsh", "0.2.1", true, true},
 		{"codex", "", true, true},
 		{"claude", "2.1.109", true, true},
+		{"antigravity", "", true, true},  // per-run workspace plugin
+		{"antigravity", "", false, true}, // same plugin for custom profiles
+		{"freebuff", "", true, false},    // shared user config only
+		{"freebuff", "", false, false},
+		{"copilot", "", true, false},
+		{"muse", "", true, false},
+		{"deveco", "", true, false},
+		{"zeroclaw", "", true, false},
+		{"museapp", "", true, false},
+		{"opencode2", "", true, true}, // builtin identity, opencode family
+		{"definitely-not-a-backend", "", true, false},
+		{"definitely-not-a-backend", "", false, false},
 	} {
 		if got := SupportsTaskMCP(tc.provider, tc.version, tc.builtin); got != tc.want {
 			t.Errorf("SupportsTaskMCP(%s, %q, builtin=%v)=%v, want %v",

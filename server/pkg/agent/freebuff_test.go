@@ -359,3 +359,11 @@ func TestFreebuffAccountIDs(t *testing.T) {
 		t.Errorf("generated id %q is invalid", id)
 	}
 }
+
+func TestFreebuffExecuteRejectsManagedMcpConfig(t *testing.T) {
+	b := &freebuffBackend{cfg: Config{RuntimeID: "rt1", Env: map[string]string{FreebuffEnvProfilesDir: t.TempDir()}}}
+	raw := json.RawMessage(`{"mcpServers":{"ask":{"command":"/bin/multica"}}}`)
+	if _, err := b.Execute(context.Background(), "x", ExecOptions{Cwd: "/w", McpConfig: raw}); err == nil || !strings.Contains(err.Error(), "MCP") {
+		t.Fatalf("managed McpConfig must fail closed, err = %v", err)
+	}
+}
