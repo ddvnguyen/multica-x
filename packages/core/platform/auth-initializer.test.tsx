@@ -368,6 +368,62 @@ describe("AuthInitializer recovery", () => {
     expect(onLogout).not.toHaveBeenCalled();
   });
 
+  it("fires identity and workspace bootstrap in one wave, and a 401 on either rejects the session", async () => {
+    const order: string[] = [];
+    const delay = (ms: number) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, ms);
+      return promise;
+    };
+    const getMe = vi.fn().mockImplementation(async () => {
+      order.push("getMe");
+      await delay(20);
+      throw new ApiError("unauthorized", 401, "Unauthorized");
+    });
+    const listWorkspaces = vi.fn().mockImplementation(async () => {
+      order.push("listWorkspaces");
+      await delay(5);
+      throw new ApiError("unauthorized", 401, "Unauthorized");
+    });
+    const { onLogout } = renderInitializer({ api: makeApi({ getMe, listWorkspaces }) });
+
+    await waitFor(() => {
+      expect(useAuthStore.getState().status).toBe("unauthenticated");
+    });
+    // Parallel: workspace fetch started before the slower identity probe
+    // finished; either 401 path ends the session exactly once.
+    expect(order).toEqual(["listWorkspaces", "getMe"]);
+    expect(onLogout).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the ended session when getMe fails after a parallel workspaces 401", async () => {
+    const delay = (ms: number) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, ms);
+      return promise;
+    };
+    // Parallel race: workspaces 401s first (ends the session), then getMe
+    // fails with a 500. Without the settled guard the catch would publish
+    // "recovering" over the ended session and the spinner would never clear.
+    const listWorkspaces = vi.fn().mockImplementation(async () => {
+      await delay(5);
+      throw new ApiError("unauthorized", 401, "Unauthorized");
+    });
+    const getMe = vi.fn().mockImplementation(async () => {
+      await delay(20);
+      throw new ApiError("boom", 500, "Internal Server Error");
+    });
+    const { onLogout } = renderInitializer({ api: makeApi({ getMe, listWorkspaces }) });
+
+    await waitFor(() => {
+      expect(useAuthStore.getState().status).toBe("unauthenticated");
+    });
+    // Settles as ended, not recovering; exactly one teardown.
+    expect(useAuthStore.getState().status).toBe("unauthenticated");
+    expect(useAuthStore.getState().isLoading).toBe(false);
+    expect(onLogout).toHaveBeenCalledOnce();
+  });
+
   it("publishes web auth independently when workspace loading fails", async () => {
     const listWorkspaces = vi
       .fn()
@@ -378,7 +434,6 @@ describe("AuthInitializer recovery", () => {
       cookieAuth: true,
       platform: "web",
     });
-
     await waitFor(() => {
       expect(useAuthStore.getState().status).toBe("authenticated");
       expect(queryClient.getQueryState(workspaceKeys.list())?.status).toBe(

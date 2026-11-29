@@ -271,6 +271,12 @@ export function AuthInitializer({
       }, delay);
     };
 
+    // M-396: fired in parallel with the identity probe below instead of
+    // after it, collapsing one serial wave. Same credential, so a 401 still
+    // rejects the session; anything else stays in the workspace query for
+    // React Query's own retry. Idempotent with rejectSession: a parallel
+    // 401 that lands first sets settled, and the post-getMe guard below
+    // refuses to resurrect the session.
     const warmWorkspaces = () => {
       void qc.fetchQuery(workspaceListOptions()).catch((err: unknown) => {
         if (cancelled) return;
@@ -292,9 +298,12 @@ export function AuthInitializer({
       }
       inFlight = true;
 
+      // Identity and workspace loading share one credential and no data
+      // dependency: fire together so boot costs one wave, not two.
+      warmWorkspaces();
       try {
         const user = await api.getMe();
-        if (cancelled) return;
+        if (cancelled || settled) return;
 
         // Identity verification and workspace loading are separate concerns
         // on both platforms. Publish the verified user immediately; route and
@@ -302,9 +311,11 @@ export function AuthInitializer({
         settled = true;
         window.removeEventListener("online", retryNow);
         onAuthSuccess(user);
-        warmWorkspaces();
       } catch (err) {
-        if (cancelled) return;
+        // M-396: a parallel workspaces 401 may already have ended the
+        // session (settled). Never publish "recovering" over it — there is
+        // no retry to schedule and the spinner would never clear.
+        if (cancelled || settled) return;
         if (err instanceof ApiError && err.status === 401) {
           rejectSession();
           return;
