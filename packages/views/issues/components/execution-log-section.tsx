@@ -20,6 +20,7 @@ import {
   TooltipTrigger,
 } from "@multica/ui/components/ui/tooltip";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { useAgentRunName } from "../../common/agent-run-name";
 import { AgentAvatarStack } from "../../agents/components/agent-avatar-stack";
 import { formatDuration } from "../../agents/components/agent-activity-hover-content";
 import { DshSessionButton, TranscriptButton } from "../../common/task-transcript";
@@ -686,6 +687,7 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
   const formatSpend = useFormatSpend();
   const { t: tAgents } = useT("agents");
   const { getActorName } = useActorName();
+  const formatRunName = useAgentRunName();
   const timeAgo = useTimeAgo();
   const label = useStatusLabel(task.status);
   const trigger = useTriggerText(task);
@@ -714,7 +716,7 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
   // failure or cancellation reason earns a second line, since it is the one
   // detail that changes what the reader does next.
   const usage = summarizeTaskUsage(task.usage);
-  const agentName = task.agent_id ? getActorName("agent", task.agent_id) : null;
+  const agentName = task.agent_id ? formatRunName(getActorName("agent", task.agent_id), task) : null;
   const reason = cancellationLabel
     ? [cancellationLabel, failureLabel].filter(Boolean).join(" · ")
     : failureLabel;

@@ -22,6 +22,7 @@ import {
   AlertDialogTitle,
 } from "@multica/ui/components/ui/alert-dialog";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { useAgentRunName } from "../../common/agent-run-name";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
 import { MenuActionGroups, useContextMenuScope } from "../../common/context-menu-scope";
 import { dropdownPrimitives } from "../../common/menu-primitives";
@@ -32,6 +33,8 @@ import { QuickEmojiPicker } from "@multica/ui/components/common/quick-emoji-pick
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useActorName } from "@multica/core/workspace/hooks";
+import { useQuery } from "@tanstack/react-query";
+import { issueTasksOptions } from "@multica/core/issues/queries";
 import { useLocale, useTimeAgo } from "../../i18n";
 import { ContentEditor, type ContentEditorRef, ReadonlyContent, useFileDropZone, FileDropOverlay, Attachment as AttachmentRenderer, AttachmentDownloadProvider, useUploadGate, useComposerSubmit } from "../../editor";
 import { useCommentUploads } from "./use-comment-uploads";
@@ -306,6 +309,33 @@ function retryableAgentFailureComment(entry: TimelineEntry): entry is TimelineEn
     typeof entry.source_task_id === "string" &&
     entry.source_task_id.length > 0
   );
+}
+
+/**
+ * The run behind a comment, used to suffix the author's name with its tier
+ * (M-660). Reads the same issue-tasks cache WakeupSourceChip and the
+ * execution log use, so a comment header costs no extra request.
+ */
+function useSourceRunTask(issueId: string, taskId?: string | null): AgentTask | undefined {
+  const select = useCallback(
+    (tasks: AgentTask[]) => (taskId ? tasks.find((task) => task.id === taskId) : undefined),
+    [taskId],
+  );
+  const { data } = useQuery({ ...issueTasksOptions(issueId), enabled: Boolean(taskId), select });
+  return data;
+}
+
+/**
+ * Comment headers render `{{AgentName}}[tier]` for an Agent run (M-660). The
+ * stored `actor_name` stays the bare author name — the suffix is display-only
+ * and is derived from the run looked up by `source_task_id`.
+ */
+function useCommentAuthorName(issueId: string, entry: TimelineEntry): string {
+  const { getActorName } = useActorName();
+  const formatRunName = useAgentRunName();
+  const sourceTask = useSourceRunTask(issueId, entry.source_task_id);
+  const baseName = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
+  return entry.actor_type === "agent" && sourceTask ? formatRunName(baseName, sourceTask) : baseName;
 }
 
 function TaskCommentRetryButton({
@@ -790,6 +820,7 @@ function CommentRow({
   const locale = useLocale();
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
+  const authorName = useCommentAuthorName(issueId, entry);
 
   const edit = useEditAttachmentState(issueId, entry, onEdit);
 
@@ -861,7 +892,7 @@ function CommentRow({
           showStatusDot
         />
         <span className="cursor-pointer text-body font-medium">
-          {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
+          {authorName}
         </span>
         <Tooltip>
           <TooltipTrigger
@@ -1016,7 +1047,7 @@ function CommentRow({
       ) : (
         <>
           <div tabIndex={currentUserId ? 0 : undefined} role="group"
-            aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
+            aria-label={t(($) => $.reply.annotations.source_label, { name: authorName })}
             data-comment-content={entry.id} data-find-unit={entry.id} className="pl-12 pr-4 max-md:pl-3 max-md:pr-3 text-body leading-relaxed text-foreground">
             <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
           </div>
@@ -1180,6 +1211,7 @@ function CommentCardImpl({
   const locale = useLocale();
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
+  const rootAuthorName = useCommentAuthorName(issueId, entry);
   const replyTarget = useCommentDraftStore((s) => s.drafts[`reply:${issueId}:${entry.id}`]?.replyTarget);
   const replyTargetId = replyTarget?.commentId ?? entry.id;
   // A deleted target's tombstone is as gone as a removed row.
@@ -1474,7 +1506,7 @@ function CommentCardImpl({
                     showStatusDot
                   />
                   <span className="shrink-0 cursor-pointer text-body font-medium">
-                    {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
+                    {rootAuthorName}
                   </span>
                   <Tooltip>
                     <TooltipTrigger
@@ -1659,7 +1691,7 @@ function CommentCardImpl({
             ) : !noticeRun && (
               <>
                 <div tabIndex={currentUserId ? 0 : undefined} role="group"
-            aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
+            aria-label={t(($) => $.reply.annotations.source_label, { name: rootAuthorName })}
             data-comment-content={entry.id} data-find-unit={entry.id} className="pl-8 max-md:pl-0 text-body leading-relaxed text-foreground">
                   <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
                 </div>

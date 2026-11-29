@@ -106,6 +106,7 @@ import {
   summarizeTaskUsage,
 } from "../../runtimes/utils";
 import { formatBytes } from "../format-bytes";
+import { useAgentRunName } from "../agent-run-name";
 import "../../editor/styles/code.css";
 import "./task-transcript.css";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -329,6 +330,7 @@ export function AgentTranscriptDialog({
 }: AgentTranscriptDialogProps) {
   const { t } = useT("agents");
   const formatSpend = useFormatSpend();
+  const formatRunName = useAgentRunName();
   const locale = useLocale();
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, open);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
@@ -895,7 +897,7 @@ export function AgentTranscriptDialog({
                 </div>
               )}
               <span className="truncate font-medium text-body">
-                {agentName || agentInfo?.name || ""}
+                {formatRunName(agentName || agentInfo?.name || "", task)}
               </span>
             </div>
             {/* Provenance, one muted secondary unit set apart from the agent:

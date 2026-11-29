@@ -114,7 +114,9 @@
     "group_search": "搜尋結果",
     "group_cancelled": "已取消",
     "tier_disabled": "已停用",
-    "tier_list_label": "層級"
+    "tier_owner_only": "僅所有者",
+    "tier_list_label": "層級",
+    "tier_auto": "自動（由解析器選擇）"
   },
   "slash_command": {
     "no_skills_configured": "暫無配置的技能",

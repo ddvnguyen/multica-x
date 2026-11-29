@@ -119,4 +119,16 @@ describe("AssigneePicker roles section", () => {
       assignee_id: "role-1",
     });
   });
+
+  // M-660: Roles are a section of their own; a search that only matches a
+  // Role must not be reported as an empty list.
+  it("does not show No results when only a Role matches", async () => {
+    renderPicker(vi.fn());
+    const user = userEvent.setup();
+
+    await user.type(await screen.findByPlaceholderText("Assign to..."), "Revi");
+
+    expect(await screen.findByText("Reviewer")).toBeTruthy();
+    expect(screen.queryByText("No results")).toBeNull();
+  });
 });

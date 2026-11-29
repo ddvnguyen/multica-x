@@ -22,6 +22,14 @@ interface SuggestionPopupRenderOptions<
     ref: TRef | null | undefined,
     props: SuggestionKeyDownProps,
   ) => boolean;
+  /**
+   * Called once when the picker is dismissed (Esc, outside pointerdown,
+   * focus loss, blur) before the popup is torn down. Hosts use it to undo the
+   * transient text a picker owns — e.g. the `#` that arms the `@Role` tier
+   * pick (M-660). Must be idempotent: a successful command also ends the
+   * suggestion, and the host's undo is a no-op by then.
+   */
+  onDismiss?: (props: SuggestionProps<TItem, TSelected>) => void;
   /** Preferred side; `flip` still moves it when that side lacks room. */
   placement?: "top-start" | "bottom-start";
 }
@@ -37,6 +45,7 @@ export function createSuggestionPopupRender<
   getProps,
   subscribe,
   onKeyDown,
+  onDismiss,
   placement = "top-start",
 }: SuggestionPopupRenderOptions<TItem, TSelected, TRef, TComponentProps>) {
   return () => {
@@ -226,6 +235,7 @@ export function createSuggestionPopupRender<
           // input, comment composer).
           props.event.preventDefault();
           props.event.stopPropagation();
+          if (currentProps) onDismiss?.(currentProps);
           cleanup();
           return true;
         }
@@ -233,6 +243,10 @@ export function createSuggestionPopupRender<
       },
 
       onExit: () => {
+        // Space, a caret move, an outside click and a newline all end the
+        // suggestion without going through the Esc branch above; the host's
+        // dismissal hook still owns whatever transient text it inserted.
+        if (currentProps) onDismiss?.(currentProps);
         cleanup();
       },
     };
