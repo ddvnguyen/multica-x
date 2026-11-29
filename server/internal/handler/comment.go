@@ -2947,7 +2947,11 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 
 func hasAgentOrSquadMention(mentions []util.Mention) bool {
 	for _, m := range mentions {
-		if m.Type == "agent" || m.Type == "squad" {
+		// M-648: a preset mention is an explicit pick — it resolves to its
+		// agent inside resolveMentionedAgentCommentTriggers. Without this a
+		// composer-posted preset mention falls through to the implicit
+		// fallbacks and silently enqueues nothing.
+		if m.Type == "agent" || m.Type == "squad" || m.Type == "preset" {
 			return true
 		}
 	}

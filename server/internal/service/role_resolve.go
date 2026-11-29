@@ -250,7 +250,8 @@ func (s *TaskService) resolveRoleTier(ctx context.Context, role db.Agent, roleKe
 // used at enqueue and again on restamp, so authorization and forced-tier
 // validation are rechecked whenever a queued row retries. Forced picks park on
 // their own tier (no fallback); auto picks park when no candidate has capacity.
-// A one-off runtime+model override or a preset cannot bypass the Role's tier.
+// A one-off runtime+model override, or a preset naming another agent, cannot
+// bypass the Role's tier.
 func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent, workspaceID, issueID pgtype.UUID, properties []byte, override TierTriggerOverride) (res tierResolution, parked pgtype.Bool, queuedOnly bool, err error) {
 	var none tierResolution
 	if err := s.authorizeRoleForRun(ctx, role, workspaceID, override.Requester); err != nil {
@@ -264,34 +265,45 @@ func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent
 		return none, pgtype.Bool{}, false, errRoleUnavailable
 	}
 
-	if !override.IsZero() {
-		if override.RuntimeID.Valid || override.PresetID.Valid {
-			// A Role has no model/runtime config and is not a preset: neither
-			// override can name the run's route.
+	if override.PresetID.Valid {
+		// M-648: a preset bound to a Role is an explicit pick of its tier
+		// under the Role rules checked below (role-keyed list, enabled,
+		// manual-only owner gate, Role access), with no fallback to another
+		// tier. A preset naming another agent, or one without a tier, is
+		// not a pick of this Role.
+		if !override.PresetAgentID.Valid || util.UUIDToString(override.PresetAgentID) != util.UUIDToString(role.ID) {
 			return none, pgtype.Bool{}, false, errUnknownTier
 		}
-		if override.TierID.Valid {
-			tier, terr := s.roleExplicitTier(ctx, role, roleKey, override.TierID, override.Requester)
-			if terr == nil {
-				stamp, serr := s.stampExplicitTier(ctx, tier)
-				if serr == nil {
-					return stamp, pgtype.Bool{}, false, nil
-				}
-				if !errors.Is(serr, errNoExplicitTierCapacity) {
-					return none, pgtype.Bool{}, false, serr
-				}
-				// Park with the forced tier stamped so the row is visible and
-				// claims as the Role once a member slot frees on restamp.
-				return tierResolution{
-					modelOverride:     pgtype.Text{String: tier.Model, Valid: tier.Model != ""},
-					thinkingLevel:     tierTextOrNull(tier.ThinkingLevel),
-					serviceTier:       tierTextOrNull(tier.ServiceTier),
-					tierID:            tier.ID,
-					qualityUnverified: !tier.Quality.Valid,
-				}, pgtype.Bool{Bool: true, Valid: true}, true, nil
-			}
-			return none, pgtype.Bool{}, false, terr
+		if !override.TierID.Valid {
+			return none, pgtype.Bool{}, false, errUnknownTier
 		}
+	}
+	if override.RuntimeID.Valid {
+		// A Role has no model/runtime config, so a raw override can never
+		// name the run's route.
+		return none, pgtype.Bool{}, false, errUnknownTier
+	}
+	if override.TierID.Valid {
+		tier, terr := s.roleExplicitTier(ctx, role, roleKey, override.TierID, override.Requester)
+		if terr == nil {
+			stamp, serr := s.stampExplicitTier(ctx, tier)
+			if serr == nil {
+				return stamp, pgtype.Bool{}, false, nil
+			}
+			if !errors.Is(serr, errNoExplicitTierCapacity) {
+				return none, pgtype.Bool{}, false, serr
+			}
+			// Park with the forced tier stamped so the row is visible and
+			// claims as the Role once a member slot frees on restamp.
+			return tierResolution{
+				modelOverride:     pgtype.Text{String: tier.Model, Valid: tier.Model != ""},
+				thinkingLevel:     tierTextOrNull(tier.ThinkingLevel),
+				serviceTier:       tierTextOrNull(tier.ServiceTier),
+				tierID:            tier.ID,
+				qualityUnverified: !tier.Quality.Valid,
+			}, pgtype.Bool{Bool: true, Valid: true}, true, nil
+		}
+		return none, pgtype.Bool{}, false, terr
 	}
 
 	resolved, rerr := s.resolveRoleTier(ctx, role, roleKey, issueID, properties)
