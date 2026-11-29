@@ -57,9 +57,9 @@ type liveResponse struct {
 	Status string `json:"status"`
 	PID    int    `json:"pid,omitempty"`
 	Commit string `json:"commit,omitempty"`
-	// Version is the stamped build identity (M-155), x.x.x-yyMMMdd.HH.mm —
-	// it sits beside commit so one /health answer names the whole build, not
-	// just the revision.
+	// Version is the stamped build identity (M-155, M-655),
+	// <upstream>-<sha9>-<yyMMMDD>-<HHMM> — it sits beside commit so one /health
+	// answer names the whole build, not just the revision.
 	Version   string `json:"version,omitempty"`
 	StartedAt string `json:"started_at,omitempty"`
 }

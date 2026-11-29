@@ -10,7 +10,7 @@ import { collect } from "../../../scripts/mmx-version.mjs";
 // every run, whenever it runs.
 const mmxBuild = collect({
   now: new Date("2026-01-01T00:00:00Z"),
-  sha: "testsha",
+  sha: "abcdef123",
 });
 
 /**

@@ -1,8 +1,8 @@
 /**
- * The stamped identity of the build a host is running (M-155).
+ * The stamped identity of the build a host is running (M-155, M-655).
  *
- * One string identifies one build — `x.x.x-yyMMMdd.HH.mm`, produced by
- * `scripts/mmx-version.mjs` and injected into the plugin bundle by
+ * One string identifies one build — `<upstream>-<sha9>-<yyMMMDD>-<HHMM>`,
+ * produced by `scripts/mmx-version.mjs` and injected into the plugin bundle by
  * `packages/dsh-plugin/vite.config.ts` as `__MMX_BUILD__` (stamp, the UTC
  * time and short sha behind the badge tooltip, plus the base version).
  *
@@ -16,11 +16,11 @@
 export interface MmxBuild {
   /** The multica version of the fork, from apps/web/package.json. */
   version: string;
-  /** Full string: `x.x.x-yyMMMdd.HH.mm` on the UTC+7 clock. */
+  /** Full string: `<upstream>-<sha9>-<yyMMMDD>-<HHMM>` on the UTC+7 clock. */
   stamp: string;
-  /** The stamp's instant in UTC, minute precision: `2026-10-28T14:58Z`. */
+  /** The stamp's instant in UTC, minute precision: `2026-11-29T07:59Z`. */
   utc: string;
-  /** Short HEAD sha at build time. */
+  /** Nine hex chars of the stamped commit. */
   sha: string;
 }
 

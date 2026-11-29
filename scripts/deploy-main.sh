@@ -75,12 +75,19 @@ done
 [[ "$EXPECTED_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]] || die "expected commit must be a full 40-character SHA"
 [[ "$MAX_DRAIN_SECONDS" =~ ^[0-9]+$ ]] || die "max drain wait must be a non-negative number of seconds (0 = cancel tasks and deploy immediately)"
 
-# Image tags embed the built short SHA by convention (main-<version>-<sha>).
-# A tag whose trailing dash-segment is 7-40 hex chars must match the leading
-# characters of the expected commit, so a stale tag built from an older commit
-# fails fast here instead of shipping mismatched version labels (M-539:
-# tag main-0.11.1-7239fad88 shipped commit 4bdc0890c).
-if [[ "$IMAGE_TAG" =~ -([0-9a-fA-F]{7,40})$ ]]; then
+# Image tags embed the built short SHA as their second dash-segment
+# (<upstream>-<sha9>-<date>-<time>, e.g. 0.11.1-121e81d59-26NOV29-1459). The
+# tag's sha9 must match the leading characters of the expected commit, so a
+# stale tag built from an older commit fails fast here instead of shipping
+# mismatched version labels (M-539: tag main-0.11.1-7239fad88 shipped commit
+# 4bdc0890c). The match is a suffix, not an anchor: a `main-…-<sha>` prefix
+# must never skip both checks (M-655 change 2).
+if [[ "$IMAGE_TAG" =~ -([0-9a-fA-F]{7,40})-[0-9]{2}[A-Z]{3}[0-9]{2}-[0-9]{4}$ ]]; then
+  tag_sha="${BASH_REMATCH[1],,}"
+  commit_prefix="${EXPECTED_COMMIT:0:${#tag_sha}}"
+  commit_prefix="${commit_prefix,,}"
+  [ "$tag_sha" = "$commit_prefix" ] || die "image tag '$IMAGE_TAG' embeds short SHA '${BASH_REMATCH[1]}', which is not a prefix of expected commit $EXPECTED_COMMIT"
+elif [[ "$IMAGE_TAG" =~ -([0-9a-fA-F]{7,40})$ ]]; then
   tag_sha="${BASH_REMATCH[1],,}"
   commit_prefix="${EXPECTED_COMMIT:0:${#tag_sha}}"
   commit_prefix="${commit_prefix,,}"

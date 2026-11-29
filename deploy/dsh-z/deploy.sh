@@ -153,9 +153,9 @@ else
   git -C "$MC_SRC" checkout -q --detach "$MC_SHA"
   log "multica-be sha: $MC_SHA"
 
-  # One version string for this build (M-155): x.x.x-yyMMMdd.HH.mm on the UTC+7
-  # clock, taken from the checked-out commit's committer time so this SHA always
-  # packages the same string — the same script CI asserts against.
+  # One version string for this build (M-155, M-655): <upstream>-<sha9>-<yyMMMDD>-<HHMM>
+  # on the UTC+7 clock, taken from the checked-out commit's committer time so this
+  # SHA always packages the same string — the same script CI asserts against.
   MMX_VERSION="$(node "$MC_SRC/scripts/mmx-version.mjs" --from-git)"
   log "mmx version: $MMX_VERSION"
 

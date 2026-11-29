@@ -84,13 +84,12 @@ backups must remain on `/mnt/workspace`.
 Go to **Actions → Deploy main Multica → Run workflow**. Choose a dispatch ref
 of `multica-moct` or a single-component tag and set:
 
-- **image_tag**: a unique immutable tag; it becomes both the image tag and the
-  backend/daemon version. By convention it embeds the built short SHA
-  (`main-<version>-<short-sha>`, e.g. `main-0.11.1-4bdc0890c`); a tag whose
-  trailing dash-segment is 7-40 hex chars must match the leading characters of
-  `source_ref`'s commit, and `deploy-main.sh` fails preflight otherwise, so a
-  stale tag built from an older commit (M-539: `main-0.11.1-7239fad88` shipped
-  commit `4bdc0890c`) can never deploy.
+- **image_tag**: the exact output of `node scripts/mmx-version.mjs --commit <source_ref>`
+  for the dispatched ref — it becomes both the image tag and the backend/daemon
+  version. The workflow's validate job rejects any other value with the expected
+  string, and `deploy-main.sh` fails preflight when the embedded sha9 differs
+  from `source_ref`'s commit (M-539: `main-0.11.1-7239fad88` shipped commit
+  `4bdc0890c`), so a stale tag from an older commit can never deploy.
 - **source_ref**: `multica-moct` or `refs/tags/<tag>` with no slash in the tag
   name; the workflow records its full commit SHA and builds both images from it.
 - **drain_timeout_seconds**: maximum wait for zero active daemon tasks.

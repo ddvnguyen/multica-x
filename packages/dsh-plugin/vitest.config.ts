@@ -9,7 +9,7 @@ import { collect } from "../../scripts/mmx-version.mjs";
 // assertion never depends on when the suite ran.
 const mmxBuild = collect({
   now: new Date("2026-01-01T00:00:00Z"),
-  sha: "testsha",
+  sha: "abcdef123",
 });
 
 export default defineConfig({
