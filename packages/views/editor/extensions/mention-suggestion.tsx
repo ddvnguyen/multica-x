@@ -16,7 +16,7 @@ import { getCurrentWsId } from "@multica/core/platform";
 import { flattenIssueBuckets, issueKeys } from "@multica/core/issues/queries";
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { agentListOptions, workspaceKeys } from "@multica/core/workspace/queries";
+import { agentListOptions, modelTiersOptions, workspaceKeys } from "@multica/core/workspace/queries";
 import { projectKeys } from "@multica/core/projects/queries";
 import { configStore, featureFlagEnabled } from "@multica/core/config";
 import { docKeys, docTreeOptions } from "@multica/core/docs";
@@ -1221,7 +1221,7 @@ export function createTierPickSuggestion(
   // The preceding agent mention, plus whether it targets a Role. The node
   // carries no subtype (Roles serialize as `mention://agent/<uuid>`), so the
   // Role check resolves the id against the cached agent list.
-  const roleMentionAt = (doc: ProseMirrorNode, from: number): { pos: number; node: ProseMirrorNode; role?: string } | null => {
+  const roleMentionAt = (doc: ProseMirrorNode, from: number): { pos: number; node: ProseMirrorNode; role: string | null } | null => {
     let found: { pos: number; node: ProseMirrorNode } | null = null;
     doc.nodesBetween(Math.max(0, from - 6), from, (node, pos) => {
       if (node.type.name === "mention" && node.attrs.type === "agent") {
@@ -1236,25 +1236,36 @@ export function createTierPickSuggestion(
       !!wsId && featureFlagEnabled(configStore.getState().featureFlags, AGENT_ROLE_TYPE_FLAG);
     const target = cached.find((agent) => agent.id === resolved.node.attrs.id);
     if (!roleTypeEnabled || !target || !isRoleAgent(target)) return null;
-    return { pos: resolved.pos, node: resolved.node, role: target.tier_role || undefined };
+    return { pos: resolved.pos, node: resolved.node, role: target.tier_role || null };
   };
 
   return {
     char: "#",
     pluginKey,
     allowSpaces: false,
-    items: ({ query, editor }) => {
+    items: async ({ query, editor }) => {
       // No range here in v3 — the cursor sits just past the trigger, same
       // spot `shouldShow` gated on, so resolve the preceding Role from it.
       const found = roleMentionAt(editor.state.doc, editor.state.selection.from);
-      if (!found) return [];
+      const wsId = getCurrentWsId();
+      if (!found?.role || !wsId) return [];
+      // The comment composer does not mount the role-scoped query. Fetch it
+      // here so an unloaded list never falls back to unscoped tiers, and a
+      // failed request offers nothing rather than a stale/empty suggestion.
+      try {
+        await qc.fetchQuery(modelTiersOptions(wsId, found.role));
+      } catch {
+        return [];
+      }
       return buildTierPickItems(qc, query, found.role);
     },
-    shouldShow: ({ editor, range }) =>
-      isTriggerArmedAt(editor, range.from) && roleMentionAt(editor.state.doc, range.from) != null,
+    shouldShow: ({ editor, range }) => {
+      const found = roleMentionAt(editor.state.doc, range.from);
+      return isTriggerArmedAt(editor, range.from) && found?.role != null;
+    },
     command: ({ editor, range, props }) => {
       const found = roleMentionAt(editor.state.doc, range.from);
-      if (!found) return;
+      if (!found?.role) return;
       const currentLabel = String(found.node.attrs.label ?? "");
       const base = currentLabel.includes("#") ? currentLabel.slice(0, currentLabel.indexOf("#")) : currentLabel;
       const tr = editor.state.tr;

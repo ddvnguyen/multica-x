@@ -2719,9 +2719,10 @@ func triggerRequesterFor(authorType, authorID, originatorUserID string) pgtype.U
 // resolveExplicitTierID validates an `@Role#tier` name once (M-359, M-647)
 // and returns the tier UUID: the tier must exist in the issue's workspace, be
 // enabled, be in the Role's role-keyed list, and — when manual-only — be
-// picked by a workspace owner. Only a Role may name a tier. Anything else is
-// tier_unavailable (no fallback). Empty name = plain mention, normal resolver.
-func (h *Handler) resolveExplicitTierID(ctx context.Context, issue db.Issue, agent db.Agent, tierName string, requester pgtype.UUID) (pgtype.UUID, error) {
+// picked by a workspace owner. Only a Role may name a tier. A tier inherited
+// from a retired-agent alias (aliasDerived) is server-derived, not a pick,
+// and keeps the pre-M-647 behavior. Empty name = plain mention, normal resolver.
+func (h *Handler) resolveExplicitTierID(ctx context.Context, issue db.Issue, agent db.Agent, tierName string, requester pgtype.UUID, aliasDerived bool) (pgtype.UUID, error) {
 	if tierName == "" {
 		return pgtype.UUID{}, nil
 	}
@@ -2734,9 +2735,12 @@ func (h *Handler) resolveExplicitTierID(ctx context.Context, issue db.Issue, age
 	// M-647: the name lookup above only narrows a Role's list when the legacy
 	// use_tiers flag is on. Production Roles leave it off, so re-check at the
 	// write boundary: plain Agents cannot pick tiers at all, and a Role may
-	// only pick from its own role-keyed list.
-	if _, err := h.TaskService.ValidateExplicitRoleTier(ctx, agent, tier.ID, requester); err != nil {
-		return pgtype.UUID{}, err
+	// only pick from its own role-keyed list. Server-derived alias presets are
+	// exempt — they are not a user pick.
+	if !aliasDerived {
+		if _, err := h.TaskService.ValidateExplicitRoleTier(ctx, agent, tier.ID, requester); err != nil {
+			return pgtype.UUID{}, err
+		}
 	}
 	return tier.ID, nil
 }
@@ -3495,6 +3499,7 @@ func (h *Handler) resolveMentionedAgentCommentTriggers(ctx context.Context, issu
 			continue
 		}
 		presetTierName := ""
+		presetFromAlias := false
 		if m.Type == "preset" {
 			var enabled bool
 			if err := h.DB.QueryRow(ctx, `SELECT settings @> '{"agent_presets_enabled":true}'::jsonb FROM workspace WHERE id = $1`, issue.WorkspaceID).Scan(&enabled); err != nil || !enabled {
@@ -3537,6 +3542,7 @@ func (h *Handler) resolveMentionedAgentCommentTriggers(ctx context.Context, issu
 					continue
 				}
 				agentUUID = canonicalID
+				presetFromAlias = true
 			}
 		}
 		// Load the agent scoped to the current issue's workspace. Using the
@@ -3600,7 +3606,7 @@ func (h *Handler) resolveMentionedAgentCommentTriggers(ctx context.Context, issu
 			tierName = tier
 		}
 		if tierName != "" {
-			tid, verr := h.resolveExplicitTierID(ctx, issue, agent, tierName, triggerRequesterFor(authorType, authorID, opts.OriginatorUserID))
+			tid, verr := h.resolveExplicitTierID(ctx, issue, agent, tierName, triggerRequesterFor(authorType, authorID, opts.OriginatorUserID), presetFromAlias)
 			if verr != nil {
 				blockTarget("agent", m.ID, ReasonTierUnavailable)
 				continue

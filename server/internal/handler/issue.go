@@ -3092,7 +3092,7 @@ func (h *Handler) QuickCreateIssue(w http.ResponseWriter, r *http.Request) {
 		parentIssueUUID = pid
 	}
 
-	override, oerr := h.resolveIssueRunTierOverride(r.Context(), wsUUID, agentUUID, req.TierID, req.PresetID, req.RuntimeID, req.Model, requesterUUID)
+	override, oerr := h.resolveIssueRunTierOverride(r.Context(), wsUUID, agentUUID, req.TierID, req.PresetID, req.RuntimeID, req.Model, requesterUUID, false)
 	if oerr != nil {
 		h.writeTierPickError(w, oerr)
 		return
@@ -4289,6 +4289,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// the identical lineage was accepted on the create path.
 	_, touchedType := rawFields["assignee_type"]
 	_, touchedID := rawFields["assignee_id"]
+	presetFromAlias := false
 	if (touchedType || touchedID) && params.AssigneeType.Valid && params.AssigneeType.String == "agent" && params.AssigneeID.Valid {
 		canonicalID, presetID, aliased, err := h.resolveLegacyAgentAssignee(r.Context(), prevIssue.WorkspaceID, params.AssigneeID)
 		if err != nil {
@@ -4303,6 +4304,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		if aliased {
 			params.AssigneeID = canonicalID
 			req.PresetID = uuidToString(presetID)
+			presetFromAlias = true
 		}
 	}
 
@@ -4511,7 +4513,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		// assignee change itself is already applied above; only the run
 		// is refused, never silently re-resolved.
 		var oerr error
-		override, oerr = h.resolveIssueRunTierOverride(r.Context(), issue.WorkspaceID, tierPickAgentID(issue.AssigneeType.String, issue.AssigneeID), req.TierID, req.PresetID, req.RuntimeID, req.Model, memberActorUserID(actorType, actorID))
+		override, oerr = h.resolveIssueRunTierOverride(r.Context(), issue.WorkspaceID, tierPickAgentID(issue.AssigneeType.String, issue.AssigneeID), req.TierID, req.PresetID, req.RuntimeID, req.Model, memberActorUserID(actorType, actorID), presetFromAlias)
 		if oerr != nil {
 			h.writeTierPickError(w, oerr)
 			return
@@ -5387,7 +5389,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				// M-359: explicit tier / runtime+model pick for this issue's run.
 				// Unknown names fail the whole batch write (409, tier_unavailable).
 				var oerr error
-				override, oerr = h.resolveIssueRunTierOverride(r.Context(), issue.WorkspaceID, tierPickAgentID(issue.AssigneeType.String, issue.AssigneeID), req.Updates.TierID, req.Updates.PresetID, req.Updates.RuntimeID, req.Updates.Model, memberActorUserID(actorType, actorID))
+				override, oerr = h.resolveIssueRunTierOverride(r.Context(), issue.WorkspaceID, tierPickAgentID(issue.AssigneeType.String, issue.AssigneeID), req.Updates.TierID, req.Updates.PresetID, req.Updates.RuntimeID, req.Updates.Model, memberActorUserID(actorType, actorID), false)
 				if oerr != nil {
 					h.writeTierPickError(w, oerr)
 					return

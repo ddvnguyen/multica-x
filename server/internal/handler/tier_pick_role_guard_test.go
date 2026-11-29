@@ -35,6 +35,39 @@ func agentNameForTest(t *testing.T, agentID string) string {
 	return name
 }
 
+// legacyAliasPresetForTest maps a retired agent id to a plain canonical agent
+// and a tier, without a client-supplied pick. These aliases predate M-647 and
+// must keep working unchanged.
+func legacyAliasPresetForTest(t *testing.T, canonicalAgentID, tierID string) string {
+	t.Helper()
+	legacyID := "aaaaaaaa-aaaa-4aaa-8aaa-" + fmt.Sprintf("%012d", time.Now().UnixNano()%1000000000000)
+	if len(legacyID) != 36 {
+		t.Fatalf("bad legacy id %q", legacyID)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent_preset WHERE workspace_id=$1 AND legacy_agent_id=$2`, parseUUID(testWorkspaceID), parseUUID(legacyID))
+	})
+	if _, err := testPool.Exec(context.Background(), `
+		INSERT INTO agent_preset (workspace_id, name, agent_id, tier_id, legacy_agent_id)
+		VALUES ($1, $2, $3, $4, $5)`, parseUUID(testWorkspaceID), "M-647 alias "+legacyID,
+		parseUUID(canonicalAgentID), parseUUID(tierID), parseUUID(legacyID)); err != nil {
+		t.Fatalf("insert legacy alias: %v", err)
+	}
+	return legacyID
+}
+
+func enableAgentPresetsForTest(t *testing.T) {
+	t.Helper()
+	var previous []byte
+	if err := testPool.QueryRow(context.Background(), `SELECT settings FROM workspace WHERE id=$1`, parseUUID(testWorkspaceID)).Scan(&previous); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `UPDATE workspace SET settings=$1 WHERE id=$2`, previous, parseUUID(testWorkspaceID))
+	})
+	testPool.Exec(context.Background(), `UPDATE workspace SET settings=COALESCE(settings,'{}'::jsonb)||'{"agent_presets_enabled":true}'::jsonb WHERE id=$1`, parseUUID(testWorkspaceID))
+}
+
 // TestTierPickPlainAgentRejected covers the issue assign write (the same
 // resolveIssueRunTierOverride helper is shared by quick-create, batch update
 // and chat send). Today the server accepts the pick and queues a run.
@@ -66,11 +99,11 @@ func TestTierPickResolverContract(t *testing.T) {
 	requester := parseUUID(testUserID)
 	target := parseUUID(agentID)
 
-	_, err := testHandler.resolveIssueRunTierOverride(ctx, wsID, target, tierFast, "", "", "", requester)
+	_, err := testHandler.resolveIssueRunTierOverride(ctx, wsID, target, tierFast, "", "", "", requester, false)
 	if !errors.Is(err, service.ErrTierPickRequiresRole) {
 		t.Fatalf("plain Agent tier pick err = %v, want ErrTierPickRequiresRole", err)
 	}
-	override, err := testHandler.resolveIssueRunTierOverride(ctx, wsID, target, "", "", "", "", requester)
+	override, err := testHandler.resolveIssueRunTierOverride(ctx, wsID, target, "", "", "", "", requester, false)
 	if err != nil || !override.IsZero() {
 		t.Fatalf("no-tier pick = %+v, %v; want zero override and no error", override, err)
 	}
@@ -176,5 +209,62 @@ func TestTierPickBatchAndChatPlainAgentRejected(t *testing.T) {
 		})), "sessionId", sessionID)).ResponseRecorder
 	if chatRec.Code != http.StatusBadRequest || !strings.Contains(chatRec.Body.String(), "Agent-Role") {
 		t.Fatalf("chat status = %d, body = %s; want 400 naming Agent-Roles", chatRec.Code, chatRec.Body.String())
+	}
+}
+
+// A retired agent id is a server-derived alias, not a client tier pick: the
+// canonical agent's preset must still route a plain mention.
+func TestLegacyAgentAliasMentionStillWorks(t *testing.T) {
+	agentID, _, _, tierFast, _ := tierAgentFixture(t)
+	legacyID := legacyAliasPresetForTest(t, agentID, tierFast)
+	issueID := dbfx.Issue(t, "M-647 legacy alias mention", testutil.Cols{})
+
+	content := fmt.Sprintf("[@Legacy](mention://agent/%s) please take a look", legacyID)
+	preview := previewCommentTriggersForTest(t, issueID, map[string]any{"content": content})
+	if len(preview.Agents) != 1 || preview.Agents[0].ID != agentID {
+		t.Fatalf("preview agents = %+v, blocked = %+v; want the canonical agent", preview.Agents, preview.Blocked)
+	}
+}
+
+// Same alias rule on the assign write: a retired assignee id resolves to its
+// preset and the run starts even though the canonical agent is not a Role.
+func TestLegacyAgentAliasAssignStillWorks(t *testing.T) {
+	enableAgentPresetsForTest(t)
+	agentID, _, _, tierFast, _ := tierAgentFixture(t)
+	legacyID := legacyAliasPresetForTest(t, agentID, tierFast)
+	issue := createIssueForTest(t, map[string]any{"title": "M-647 legacy alias assign", "status": "todo"})
+
+	var resp IssueResponse
+	testutil.Call(t, testHandler.UpdateIssue,
+		withURLParam(newRequest(http.MethodPut, "/api/issues/"+issue.ID, map[string]any{
+			"assignee_type": "agent", "assignee_id": legacyID,
+		}), "id", issue.ID)).Want(http.StatusOK).JSON(&resp)
+	if resp.RunOutcome == nil || resp.RunOutcome.Status != DispatchQueued {
+		t.Fatalf("run_outcome = %+v, want queued", resp.RunOutcome)
+	}
+	if resp.AssigneeID == nil || *resp.AssigneeID != agentID {
+		t.Fatalf("assignee = %v, want canonical %s", resp.AssigneeID, agentID)
+	}
+}
+
+// A client-supplied preset_id is an explicit pick and must be refused for a
+// plain Agent, unlike the server-derived alias above.
+func TestTierPickClientPresetPlainAgentRejected(t *testing.T) {
+	enableAgentPresetsForTest(t)
+	agentID, _, _, tierFast, _ := tierAgentFixture(t)
+	presetID := dbfx.Insert(t, "agent_preset", testutil.Cols{
+		"workspace_id": testWorkspaceID,
+		"name":         "M-647 client preset " + fmt.Sprint(time.Now().UnixNano()),
+		"agent_id":     agentID,
+		"tier_id":      tierFast,
+	})
+	issue := createIssueForTest(t, map[string]any{"title": "M-647 client preset pick", "status": "todo"})
+
+	rec := testutil.Call(t, testHandler.UpdateIssue,
+		withURLParam(newRequest(http.MethodPut, "/api/issues/"+issue.ID, map[string]any{
+			"assignee_type": "agent", "assignee_id": agentID, "preset_id": presetID,
+		}), "id", issue.ID)).ResponseRecorder
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Agent-Role") {
+		t.Fatalf("status = %d, body = %s; want 400 naming Agent-Roles", rec.Code, rec.Body.String())
 	}
 }

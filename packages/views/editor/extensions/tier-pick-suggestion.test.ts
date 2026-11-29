@@ -24,7 +24,46 @@ vi.mock("./suggestion-trigger-arming", () => ({
 const AGENTS = [
   { id: "agent-1", name: "Helper", subtype: "agent" },
   { id: "role-1", name: "Reviewer", subtype: "role", tier_role: "engineer" },
+  { id: "role-no-tier", name: "Planner", subtype: "role" },
 ];
+
+// The composer has no Role tier query mounted: `#tier` must fetch it itself.
+function fakeQcFetchesRole(tiers: unknown[], roleTiers: unknown[]) {
+  let roleCache: unknown[] | undefined;
+  const fetchQuery = vi.fn(async () => {
+    roleCache = roleTiers;
+    return roleTiers;
+  });
+  const qc = {
+    getQueryData: (key: unknown) => {
+      if (!Array.isArray(key)) return undefined;
+      if (key[key.length - 1] === "agents") return AGENTS;
+      if (key[key.length - 2] === "tiers" && key[key.length - 1] !== "tiers") return roleCache;
+      if (key[key.length - 1] === "tiers") return tiers;
+      return undefined;
+    },
+    fetchQuery,
+    getQueriesData: () => [],
+  } as unknown as QueryClient;
+  return { qc, fetchQuery };
+}
+
+function editorWithMention(agentId: string, label: string) {
+  const mentionNode = { type: { name: "mention" }, attrs: { type: "agent", label, id: agentId } };
+  return {
+    state: {
+      doc: {
+        nodesBetween: (_from: number, _to: number, cb: (node: unknown, pos: number) => void) => {
+          cb(mentionNode, 10);
+        },
+      },
+      selection: { from: 12 },
+      tr: { setNodeMarkup: vi.fn().mockReturnThis(), delete: vi.fn().mockReturnThis() },
+    },
+    view: { dispatch: () => {} },
+    chain: () => ({ focus: () => ({ run: () => {} }) }),
+  };
+}
 
 function fakeQc(tiers: unknown[], roleTiers: unknown[] = []): QueryClient {
   return {
@@ -194,5 +233,32 @@ describe("createTierPickSuggestion command", () => {
   // offered before its list arrives.
   it("offers nothing until the role's tier list has loaded", () => {
     expect(buildTierPickItems(fakeQcRoleNotLoaded(TIERS), "", "engineer")).toEqual([]);
+  });
+
+  // M-647 review: the comment composer never mounts modelTiersOptions(role),
+  // so the suggestion itself must fetch it before offering anything.
+  it("fetches the Role's tier list in the composer before offering items", async () => {
+    const ROLE_TIERS = [{ id: "tier-r", name: "role-fast", enabled: true }];
+    const { qc, fetchQuery } = fakeQcFetchesRole(TIERS, ROLE_TIERS);
+    const config = createTierPickSuggestion(qc);
+    const editor = editorWithMention("role-1", "Reviewer");
+
+    const items = await config.items?.({ query: "", editor: editor as never } as never);
+    expect(fetchQuery).toHaveBeenCalled();
+    expect((items ?? []).map((tier) => tier.name)).toEqual(["role-fast"]);
+  });
+
+  // A Role without a tier_role has no tier list at all: no picker, no unscoped
+  // fallback, because the server would reject every pick from that list.
+  it("offers nothing for a Role without a tier_role", async () => {
+    const { qc } = fakeQcFetchesRole(TIERS, [{ id: "tier-r", name: "role-fast", enabled: true }]);
+    const config = createTierPickSuggestion(qc);
+    const editor = editorWithMention("role-no-tier", "Planner");
+
+    const items = await config.items?.({ query: "", editor: editor as never } as never);
+    expect(items ?? []).toEqual([]);
+    expect(
+      config.shouldShow?.({ editor: editor as never, range: { from: 12, to: 12 } } as never),
+    ).toBe(false);
   });
 });
