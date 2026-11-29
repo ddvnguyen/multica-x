@@ -379,3 +379,44 @@ func TestAntigravityExecuteWithoutMcpWritesNothing(t *testing.T) {
 		t.Fatalf("no McpConfig must write nothing, stat err=%v", err)
 	}
 }
+
+// A start failure must return the error (not fall through to cmd.Process.Pid
+// on a failed Start) and leave neither the per-run log file nor the
+// workspace plugin behind. The executable is a script with a nonexistent
+// interpreter: LookPath accepts it, Start fails, so the startOwnedProcessTree
+// error path is exercised.
+func TestAntigravityExecuteStartFailureCleansLogAndPlugin(t *testing.T) {
+	// No t.Parallel: t.Setenv forbids it. The TMPDIR sandbox makes the log
+	// assertion race-free against the rest of the suite.
+	tmpLogs := t.TempDir()
+	t.Setenv("TMPDIR", tmpLogs)
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte("#!/nonexistent-interpreter-xyz\nexit 0\n"))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatalf("new antigravity backend: %v", err)
+	}
+	cwd := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, err = backend.Execute(ctx, "prompt", ExecOptions{
+		Cwd:       cwd,
+		McpConfig: json.RawMessage(`{"mcpServers":{"ask":{"command":"/bin/multica","args":["askplan-mcp"]}}}`),
+	})
+	if err == nil || !strings.Contains(err.Error(), "start agy") {
+		t.Fatalf("start failure must return the start error, got %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(cwd, ".agents")); !os.IsNotExist(statErr) {
+		t.Fatalf("plugin tree must be removed on start failure, stat err=%v", statErr)
+	}
+	entries, readErr := os.ReadDir(tmpLogs)
+	if readErr != nil {
+		t.Fatalf("read TMPDIR: %v", readErr)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "multica-agy-log-") {
+			t.Fatalf("per-run log file leaked on start failure: %s", e.Name())
+		}
+	}
+}

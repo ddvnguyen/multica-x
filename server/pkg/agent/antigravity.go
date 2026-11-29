@@ -379,6 +379,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		return nil, fmt.Errorf("create agy log file: %w", err)
 	}
 	logPath := logFile.Name()
+	_ = logFile.Close()
 	// Deliver the run's MCP servers (moct, ask/plan, plugin-hook remotes) as a
 	// per-run workspace plugin: agy never reads ExecOptions.McpConfig. The
 	// plugin lives under the task workdir, never the shared user config, so
@@ -421,6 +422,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
+		_ = os.Remove(logPath)
 		_ = removeAntigravityMcpPlugin(mcpPluginDir)
 		return nil, fmt.Errorf("agy stdout pipe: %w", err)
 	}
@@ -431,6 +433,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		cancel()
 		_ = os.Remove(logPath)
 		_ = removeAntigravityMcpPlugin(mcpPluginDir)
+		return nil, fmt.Errorf("start agy: %w", err)
 	}
 
 	b.cfg.Logger.Info("agy started", "pid", cmd.Process.Pid, "cwd", opts.Cwd, "model", opts.Model)
@@ -447,6 +450,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		defer cancel()
 		defer close(msgCh)
 		defer close(resCh)
+		defer os.Remove(logPath)
 		defer func() { _ = removeAntigravityMcpPlugin(mcpPluginDir) }()
 
 		startTime := time.Now()
