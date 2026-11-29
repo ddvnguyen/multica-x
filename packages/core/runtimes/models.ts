@@ -148,6 +148,32 @@ export function staleTimeFor(data: RuntimeModelsResult | undefined): number {
   return data.cached ? 0 : LIVE_MODELS_STALE_TIME_MS;
 }
 
+/**
+ * The catalog's display label for `modelId` on `runtimeId`, or undefined when
+ * that catalog is not in the client cache.
+ *
+ * Freebuff-style runtimes report opaque model ids (`m-8db1ccbba6`), so an id
+ * alone tells a picker nothing (M-660). The label is only available once the
+ * runtime's catalog has been fetched — the tier editor's model picker is the
+ * usual producer — so callers must fall back to the raw id. This is a cache
+ * read on purpose: a picker row must not start a daemon discovery round trip.
+ */
+export function runtimeModelDisplayName(
+  qc: QueryClient,
+  runtimeId: string | null | undefined,
+  modelId: string | null | undefined,
+): string | undefined {
+  if (!runtimeId || !modelId) return undefined;
+  const catalogs = qc.getQueriesData<RuntimeModelsResult>({
+    queryKey: [...runtimeModelsKeys.all(), runtimeId],
+  });
+  for (const [, result] of catalogs) {
+    const label = result?.models?.find((model) => model.id === modelId)?.label?.trim();
+    if (label) return label;
+  }
+  return undefined;
+}
+
 export function runtimeModelsOptions(
   runtimeId: string | null | undefined,
   account?: string,

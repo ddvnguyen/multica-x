@@ -10,13 +10,19 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { getCurrentWsId } from "@multica/core/platform";
 import { flattenIssueBuckets, issueKeys } from "@multica/core/issues/queries";
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { agentListOptions, modelTiersOptions, workspaceKeys } from "@multica/core/workspace/queries";
+import { agentListOptions, modelTierMembersOptions, modelTiersOptions, workspaceKeys } from "@multica/core/workspace/queries";
+import {
+  providerDisplayName,
+  runtimeDisplayLabel,
+  runtimeListOptions,
+  runtimeModelDisplayName,
+} from "@multica/core/runtimes";
 import { projectKeys } from "@multica/core/projects/queries";
 import { configStore, featureFlagEnabled } from "@multica/core/config";
 import { docKeys, docTreeOptions } from "@multica/core/docs";
@@ -37,6 +43,7 @@ import type {
   ListProjectsResponse,
   MemberWithUser,
   Agent,
+  ModelTierMember,
   Squad,
   DocSummary,
   DocTree,
@@ -56,7 +63,7 @@ import {
 import { cn } from "@multica/ui/lib/utils";
 import type { IssueStatus, IssueStatusCategory, ProjectStatus } from "@multica/core/types";
 import { PROJECT_STATUS_CONFIG } from "@multica/core/projects/config";
-import { Extension } from "@tiptap/core";
+import { Extension, type Editor } from "@tiptap/core";
 import Suggestion, { type SuggestionOptions } from "@tiptap/suggestion";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { PluginKey } from "@tiptap/pm/state";
@@ -73,7 +80,7 @@ import {
   isPickerAcceptKey,
   pickerNavigationDirection,
 } from "../../common/picker-keys";
-import { isTriggerArmedAt } from "./suggestion-trigger-arming";
+import { armSuggestionTrigger, isTriggerArmedAt } from "./suggestion-trigger-arming";
 import { blockedReasonLabel } from "../../issues/blocked-trigger-copy";
 
 // Types
@@ -891,6 +898,55 @@ interface MentionSuggestionOptions {
   getContextItems?: () => MentionItem[];
 }
 
+/**
+ * Editors whose current `#` was inserted by the `@Role` pick (M-660), not
+ * typed by the user. Only that `#` may be removed when the tier picker is
+ * dismissed — a `#` the user typed is their own text and stays.
+ */
+const autoTierTriggerEditors = new WeakSet<Editor>();
+
+/**
+ * Remove the transient `#query` a tier pick owns, leaving a plain `@Role `
+ * (M-660). Exported for tests.
+ *
+ * The `#` is only ever a trigger: the explicit pick lives in the mention
+ * label (`name#tier`), so a `#` left behind would be posted as literal text.
+ * Idempotent — a successful pick already deleted the trigger and rewrote the
+ * label, so the text no longer looks like one and nothing happens. Called on
+ * Auto, Esc, Space and outside clicks.
+ */
+export function stripTransientTierTrigger(
+  editor: Editor,
+  range: { from: number; to: number },
+) {
+  const doc = editor.state.doc;
+  if (range.from < 0 || range.to > doc.content.size || range.to <= range.from) return;
+  const text = doc.textBetween(range.from, range.to, "\n", "\n");
+  // Not the trigger any more (a pick consumed it), or a range that now spans
+  // real prose: leave the document alone.
+  if (!text.startsWith("#") || /\s/.test(text)) return;
+  const after = doc.textBetween(range.to, Math.min(range.to + 1, doc.content.size), "\n", "\n");
+  const tr = editor.state.tr.delete(range.from, range.to);
+  // Keep the word break the user's Space would have left behind, and give the
+  // mention its usual trailing space when nothing follows.
+  if (after !== " ") tr.insertText(" ", range.from);
+  editor.view.dispatch(tr);
+}
+
+/**
+ * Esc / Space / outside click on the tier picker (M-660): drop the transient
+ * `#` an `@Role` pick armed. Returns true when this editor's trigger was the
+ * one removed, so a `#` the user typed is never touched. Exported for tests.
+ */
+export function dismissAutoTierTrigger(
+  editor: Editor,
+  range: { from: number; to: number },
+): boolean {
+  if (!autoTierTriggerEditors.delete(editor)) return false;
+  stripTransientTierTrigger(editor, range);
+  return true;
+}
+
 export function createMentionSuggestion(
   qc: QueryClient,
   options: MentionSuggestionOptions = {},
@@ -1046,6 +1102,65 @@ export function createMentionSuggestion(
     return fresh.length > 0 ? [...items, ...fresh] : items;
   }
 
+  /** The Role's tier key when `item` targets an Agent-Role with one. */
+  function roleTierKey(item: MentionItem): string | null {
+    if (!item.isRole) return null;
+    const wsId = getCurrentWsId();
+    if (!wsId) return null;
+    const agents = (qc.getQueryData(workspaceKeys.agents(wsId)) ?? []) as Agent[];
+    return agents.find((agent) => agent.id === item.id)?.tier_role || null;
+  }
+
+  /** Tiptap's default insert: the mention pill followed by one space. */
+  function insertPlainMention(editor: Editor, range: { from: number; to: number }, item: MentionItem) {
+    const nodeAfter = editor.view.state.selection.$to.nodeAfter;
+    const overrideSpace = nodeAfter?.text?.startsWith(" ");
+    const to = overrideSpace ? range.to + 1 : range.to;
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(
+        { from: range.from, to },
+        [
+          { type: "mention", attrs: { id: item.id, label: item.label, type: item.type } },
+          { type: "text", text: " " },
+        ],
+      )
+      .run();
+    window.getSelection()?.collapseToEnd();
+  }
+
+  /**
+   * M-660: a Role lands as `@Role#`, with the `#` armed so the existing
+   * `#tier` suggestion opens immediately (same signal the block handle's
+   * "+" uses, `armSuggestionTrigger`). Its tier catalog is prefetched here so
+   * the list never flashes empty; `buildTierPickItems` refuses to fall back
+   * to unscoped tiers until that query resolves.
+   */
+  function insertRoleWithTierPick(
+    editor: Editor,
+    range: { from: number; to: number },
+    item: MentionItem,
+    tierRole: string,
+  ) {
+    const wsId = getCurrentWsId();
+    if (wsId) void qc.prefetchQuery(modelTiersOptions(wsId, tierRole));
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(range, [
+        { type: "mention", attrs: { id: item.id, label: item.label, type: item.type } },
+        { type: "text", text: "#" },
+      ])
+      .run();
+    autoTierTriggerEditors.add(editor);
+    // A mention is a one-position inline atom, so the `#` just inserted sits
+    // at range.from + 1 — the position the tier suggestion must see armed.
+    const tr = editor.state.tr;
+    armSuggestionTrigger(tr, range.from + 1);
+    editor.view.dispatch(tr);
+  }
+
   return {
     pluginKey,
     allowSpaces: true,
@@ -1066,6 +1181,15 @@ export function createMentionSuggestion(
         return mergeMentionItems(contextItems, buildSyncItems(query));
       }
       return buildSyncItems(query);
+    },
+
+    // M-660: Roles open the tier picker on selection. Plain Agents, members,
+    // squads and presets keep Tiptap's direct insert (decision 01a22183); a
+    // Role with no tier table has nothing to pick and inserts plainly too.
+    command: ({ editor, range, props }) => {
+      const tierRole = roleTierKey(props);
+      if (tierRole) insertRoleWithTierPick(editor, range, props, tierRole);
+      else insertPlainMention(editor, range, props);
     },
 
     render: createSuggestionPopupRender<MentionItem, MentionItem, MentionListRef, MentionListProps>({
@@ -1097,15 +1221,62 @@ export function createMentionSuggestion(
 export interface TierPickItem {
   id: string;
   name: string;
-  /** Harness/provider (M-493): the same model can be served by several. */
+  /** Active member's harness/provider (M-660); absent on the Auto row. */
   provider?: string;
   model?: string;
+  runtimeId?: string;
   disabled: boolean;
+  /** Why a row cannot be picked, for the row's trailing label. */
+  disabledReason?: "disabled" | "owner_only";
+  /**
+   * Row 0 (M-660): no explicit pick. Choosing it — like Esc or Space — drops
+   * the transient `#` and leaves the plain `@Role ` mention.
+   */
+  isAuto?: boolean;
+}
+
+const MAX_TIER_ITEMS = 20;
+
+/**
+ * The member a run would actually use: the first enabled one in pick order
+ * (M-493 position, then creation). Falls back to the first row when every
+ * member is disabled, so the picker can still name the tier's configuration.
+ */
+export function activeTierMember(
+  members: readonly ModelTierMember[] | undefined,
+): ModelTierMember | undefined {
+  if (!members || members.length === 0) return undefined;
+  const ordered = [...members].sort(
+    (a, b) =>
+      a.position - b.position ||
+      a.created_at.localeCompare(b.created_at) ||
+      a.id.localeCompare(b.id),
+  );
+  return ordered.find((member) => member.enabled !== false) ?? ordered[0];
+}
+
+/** The signed-in user's id, or null when no auth store is registered. */
+function currentUserId(): string | null {
+  const readState = (
+    useAuthStore as unknown as { getState?: () => { user?: { id?: string } | null } }
+  ).getState;
+  if (typeof readState !== "function") return null;
+  return readState().user?.id ?? null;
+}
+
+/** Strict workspace owner — the server's rule for picking a manual-only tier. */
+function currentMemberIsOwner(qc: QueryClient, wsId: string): boolean {
+  const userId = currentUserId();
+  if (!userId) return false;
+  const members = (qc.getQueryData(workspaceKeys.members(wsId)) ?? []) as MemberWithUser[];
+  return members.some((member) => member.user_id === userId && member.role === "owner");
 }
 
 /** Exported for tests: filters the cached workspace tiers by name. With a
  * Role key, reads that Role's tier table only — until that query resolves the
- * picker shows nothing rather than offering unscoped tiers outside the Role. */
+ * picker shows nothing rather than offering unscoped tiers outside the Role.
+ * M-660 prepends the resolver row and names each tier by its active member's
+ * runtime and model, not the legacy tier columns. */
 export function buildTierPickItems(qc: QueryClient, query: string, role?: string): TierPickItem[] {
   const wsId = getCurrentWsId();
   if (!wsId) return [];
@@ -1117,27 +1288,52 @@ export function buildTierPickItems(qc: QueryClient, query: string, role?: string
           name: string;
           provider?: string;
           model?: string;
+          runtime_id?: string;
           enabled: boolean;
+          manual_only?: boolean;
         }>
       | undefined;
   const scoped = role ? readTiers([...workspaceKeys.tiers(wsId), role]) : undefined;
+  // M-647: an unloaded Role list must not fall back to the unscoped catalog.
+  if (role && scoped === undefined) return [];
   const tiers = role ? (scoped ?? []) : (readTiers(workspaceKeys.tiers(wsId)) ?? []);
-  return tiers
+  const isOwner = currentMemberIsOwner(qc, wsId);
+  const rows = tiers
     .filter((t) => !q || t.name.toLowerCase().includes(q))
-    .slice(0, 20)
-    .map((t) => ({
-      id: t.id,
-      name: t.name,
-      provider: t.provider,
-      model: t.model,
-      disabled: !t.enabled,
-    }));
+    .slice(0, MAX_TIER_ITEMS - 1)
+    .map((t): TierPickItem => {
+      const member = activeTierMember(
+        qc.getQueryData<ModelTierMember[]>(workspaceKeys.tierMembers(wsId, t.id)),
+      );
+      // Manual-only tiers are owner-picks only (roleExplicitTier refuses the
+      // rest at send), so a member must not be offered one as selectable.
+      const ownerOnly = t.manual_only === true && !isOwner;
+      return {
+        id: t.id,
+        name: t.name,
+        // A tier with no members (older backend) still names itself through
+        // its legacy columns rather than showing an empty row.
+        provider: member?.provider || t.provider,
+        model: member?.model || t.model,
+        runtimeId: member?.runtime_id || t.runtime_id,
+        disabled: !t.enabled || ownerOnly,
+        ...(t.enabled && ownerOnly
+          ? { disabledReason: "owner_only" as const }
+          : !t.enabled
+            ? { disabledReason: "disabled" as const }
+            : {}),
+      };
+    });
+  return [{ id: "auto", name: "", disabled: false, isAuto: true }, ...rows];
 }
 
 export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; command: (item: TierPickItem) => void }>(
   function TierPickList({ items, command }, ref) {
     const { t } = useT("editor");
     const [selected, setSelected] = useState(0);
+    const wsId = getCurrentWsId() ?? "";
+    const qc = useQueryClient();
+    const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
     useEffect(() => setSelected(0), [items]);
     useImperativeHandle(ref, () => ({
       onKeyDown: ({ event }) => {
@@ -1159,6 +1355,25 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
       },
     }));
     if (items.length === 0) return null;
+
+    // M-660: the row names the runtime and model a run would use, so a tier
+    // called "fast" is identifiable without opening Settings. The model label
+    // comes from the runtime catalog when it is cached; otherwise the id is
+    // still the truth (opaque ids only exist on runtimes that publish them).
+    const rowDetail = (item: TierPickItem): string | null => {
+      if (!item.model) return null;
+      const runtime = item.runtimeId
+        ? runtimes.find((candidate) => candidate.id === item.runtimeId)
+        : undefined;
+      const runtimeLabel = runtime
+        ? runtimeDisplayLabel(runtime)
+        : item.provider
+          ? providerDisplayName(item.provider)
+          : null;
+      const modelLabel = runtimeModelDisplayName(qc, item.runtimeId, item.model) ?? item.model;
+      return [runtimeLabel, modelLabel].filter(Boolean).join(" · ");
+    };
+
     return (
       // M-492: share the floating-menu chrome with MentionList and the slash /
       // block menus. Without an opaque `bg-popover` surface, border and shadow
@@ -1186,15 +1401,22 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
             }}
             onMouseEnter={() => setSelected(i)}
           >
-            <span className="font-medium">#{item.name}</span>
-            {item.model ? (
-              <span className="truncate text-muted-foreground">
-                {item.provider ? `${item.provider}/` : ""}
-                {item.model}
-              </span>
-            ) : null}
+            {item.isAuto ? (
+              <span className="font-medium">{t(($) => $.mention.tier_auto)}</span>
+            ) : (
+              <>
+                <span className="shrink-0 font-medium">#{item.name}</span>
+                {rowDetail(item) && (
+                  <span className="truncate text-muted-foreground">{rowDetail(item)}</span>
+                )}
+              </>
+            )}
             {item.disabled ? (
-              <span className="ml-auto text-muted-foreground">{t(($) => $.mention.tier_disabled)}</span>
+              <span className="ml-auto shrink-0 text-muted-foreground">
+                {item.disabledReason === "owner_only"
+                  ? t(($) => $.mention.tier_owner_only)
+                  : t(($) => $.mention.tier_disabled)}
+              </span>
             ) : null}
           </button>
         ))}
@@ -1253,7 +1475,16 @@ export function createTierPickSuggestion(
       // here so an unloaded list never falls back to unscoped tiers, and a
       // failed request offers nothing rather than a stale/empty suggestion.
       try {
-        await qc.fetchQuery(modelTiersOptions(wsId, found.role));
+        const tiers = await qc.fetchQuery(modelTiersOptions(wsId, found.role));
+        // M-660: each row names the active member's runtime and model, so the
+        // member lists must be in the cache before the first paint.
+        // ensureQueryData reads an existing list and fetches a missing one
+        // once — it never re-requests on a keystroke.
+        await Promise.all(
+          tiers.map((tier) =>
+            qc.ensureQueryData(modelTierMembersOptions(wsId, tier.id)).catch(() => []),
+          ),
+        );
       } catch {
         return [];
       }
@@ -1264,8 +1495,17 @@ export function createTierPickSuggestion(
       return isTriggerArmedAt(editor, range.from) && found?.role != null;
     },
     command: ({ editor, range, props }) => {
+      // The trigger is spent either way; dismissing must not touch it again.
+      autoTierTriggerEditors.delete(editor);
       const found = roleMentionAt(editor.state.doc, range.from);
       if (!found?.role) return;
+      if (props.isAuto) {
+        // M-660 Auto: no explicit tier. Drop the transient `#` and leave the
+        // plain `@Role ` mention — the same result as Esc or Space.
+        stripTransientTierTrigger(editor, range);
+        editor.chain().focus().run();
+        return;
+      }
       const currentLabel = String(found.node.attrs.label ?? "");
       const base = currentLabel.includes("#") ? currentLabel.slice(0, currentLabel.indexOf("#")) : currentLabel;
       const tr = editor.state.tr;
@@ -1279,6 +1519,11 @@ export function createTierPickSuggestion(
       component: TierPickList,
       getProps: (props) => ({ items: props.items, query: props.query, command: props.command }),
       onKeyDown: (ref, props) => ref?.onKeyDown(props) ?? false,
+      // M-660: Esc, Space and outside clicks must leave `@Role `, not `@Role#`.
+      // Only the `#` this pick inserted is removed (see autoTierTriggerEditors).
+      onDismiss: (props) => {
+        dismissAutoTierTrigger(props.editor, props.range);
+      },
     }),
   };
 }

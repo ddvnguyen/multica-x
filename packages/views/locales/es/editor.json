@@ -118,7 +118,9 @@
     "group_search": "Resultados de búsqueda",
     "group_cancelled": "Cancelado",
     "tier_disabled": "Desactivado",
-    "tier_list_label": "Tiers"
+    "tier_owner_only": "Solo el propietario",
+    "tier_list_label": "Tiers",
+    "tier_auto": "Auto (el resolvedor elige)"
   },
   "slash_command": {
     "no_skills_configured": "No hay skills configuradas",

@@ -114,7 +114,9 @@
     "group_search": "검색 결과",
     "group_cancelled": "취소됨",
     "tier_disabled": "비활성화됨",
-    "tier_list_label": "티어"
+    "tier_owner_only": "소유자만",
+    "tier_list_label": "티어",
+    "tier_auto": "자동 (리졸버 선택)"
   },
   "code_block": {
     "html_preview": "HTML 미리보기",

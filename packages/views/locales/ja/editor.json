@@ -114,7 +114,9 @@
     "group_search": "検索結果",
     "group_cancelled": "キャンセル済み",
     "tier_disabled": "無効",
-    "tier_list_label": "Tier"
+    "tier_owner_only": "オーナーのみ",
+    "tier_list_label": "Tier",
+    "tier_auto": "自動（リゾルバーが選択）"
   },
   "code_block": {
     "html_preview": "HTML プレビュー",

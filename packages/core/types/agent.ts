@@ -414,11 +414,23 @@ export interface AgentTask {
    * M-359 run record: workspace tier id stamped at enqueue (absent = none).
    * tier_explicit marks a sender's `@agent#tier` / picker pick vs the
    * idx-ranked auto resolver; tier_parked marks a queued row waiting on its
-   * tier's capacity. Resolve the tier NAME from the cached tiers list.
+   * tier's capacity.
+   *
+   * M-660: tier_name is the tier's name AT READ TIME, batch-hydrated by the
+   * server from the workspace catalog, so a rename shows immediately and a
+   * deleted tier leaves it empty (the UI then falls back to the cached tier,
+   * model_override, or the id prefix).
    */
   tier_id?: string;
   tier_explicit?: boolean;
   tier_parked?: boolean;
+  tier_name?: string;
+  /**
+   * M-660: the concrete model this run was stamped with — the tier member's
+   * model at enqueue, or the agent's persistent OpenClaw override when no
+   * tier applied. Run names use it when a run carries no tier name.
+   */
+  model_override?: string;
   /**
    * M-423 quality signal: fallback = stamped tier missed the required floor;
    * unverified = stamped tier has no measured quality. Shown as a badge.

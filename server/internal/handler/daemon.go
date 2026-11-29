@@ -6961,6 +6961,7 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 			resp[i].IssueTitle = label.title
 		}
 	}
+	h.hydrateTaskTierNames(r.Context(), workspaceID, resp)
 	h.hydrateTaskSupplementMetadata(r.Context(), r, issue.WorkspaceID, tasks, resp)
 	// Run rows carry the "Open session" action for dsh-owned runs (M-102).
 	h.hydrateDshSessionURLs(r.Context(), tasks, resp)

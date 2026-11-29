@@ -2541,6 +2541,16 @@ export const AgentTaskSchema = z.object({
   tier_id: z.string().optional(),
   tier_explicit: z.boolean().optional(),
   tier_parked: z.boolean().optional(),
+  // M-660: the run's tier name at read time and the model it was stamped
+  // with. Both are display-only; a missing value degrades the run name to
+  // the cached tier / model / id prefix, never the whole row.
+  tier_name: z.string().optional().catch(undefined),
+  model_override: z.string().optional().catch(undefined),
+  // M-423 quality signals read by TierBadge. They were stored but never
+  // serialized before M-660, which left the badge's fallback/unverified
+  // states dead on the wire.
+  tier_quality_fallback: z.boolean().optional().catch(undefined),
+  tier_quality_unverified: z.boolean().optional().catch(undefined),
   work_dir: z.string().optional().catch(undefined),
   relative_work_dir: z.string().optional().catch(undefined),
   durable_work_dir: z.string().optional().catch(undefined),

@@ -118,8 +118,10 @@
     "group_search": "Search results",
     "group_cancelled": "Cancelled",
     "tier_disabled": "Disabled",
+    "tier_owner_only": "Owner only",
     "tier_list_label": "Tiers",
-    "role_badge": "Role"
+    "role_badge": "Role",
+    "tier_auto": "Auto (resolver picks)"
   },
   "slash_command": {
     "no_skills_configured": "No skills configured",
