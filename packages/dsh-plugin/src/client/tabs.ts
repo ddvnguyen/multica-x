@@ -266,6 +266,7 @@ export function familyOfRoute(route: IslandRoute): string {
       return "issues";
     case "agents":
     case "agent":
+    case "tier-config":
       return "agents";
     case "skills":
     case "skill":

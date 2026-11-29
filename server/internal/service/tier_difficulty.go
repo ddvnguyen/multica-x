@@ -79,7 +79,9 @@ func ensureDifficultyPropertiesTx(ctx context.Context, qtx *db.Queries, workspac
 			byName[name] = def
 		}
 		key := util.UUIDToString(def.ID)
-		if tierPropLevel(bag[key]) != 1 || !isValidDifficultyValue(bag[key]) {
+		// Default only missing or invalid values (M-661): a human-set 2..5 is
+		// valid and must survive plan approval, per the function comment.
+		if !isValidDifficultyValue(bag[key]) {
 			if _, err := qtx.SetIssuePropertyValue(ctx, db.SetIssuePropertyValueParams{
 				Key:         key,
 				Value:       []byte("1"),

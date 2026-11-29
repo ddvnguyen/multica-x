@@ -21,7 +21,10 @@ type RoleRouteMemberResponse struct {
 	RuntimeID         *string `json:"runtime_id"`
 	RuntimeStatus     string  `json:"runtime_status"`
 	RuntimeLastSeenAt *string `json:"runtime_last_seen_at"`
-	FreeSlots         int64   `json:"free_slots"`
+	// Member-level cooldown (M-661): the resolver skips a cooling member even
+	// when its tier is not cooling, so the probe needs this timestamp too.
+	CooldownUntil *string `json:"cooldown_until"`
+	FreeSlots     int64   `json:"free_slots"`
 }
 
 // RoleRouteTierResponse is one role-keyed tier. Disabled, manual-only and
@@ -193,9 +196,16 @@ func (h *Handler) GetAgentRoleRoute(w http.ResponseWriter, r *http.Request) {
 // roleRouteMember renders one member's claimable state. Free slots are the
 // member's provider slots (at least one) minus active runs on its runtime; a
 // member with no resolvable runtime reports "unknown" with zero free slots.
-// A capacity-count error is returned so the caller fails closed with a 500.
+// A cooling member reports its cooldown and zero free slots (M-661), matching
+// the resolver's memberCapacity skip. A capacity-count error is returned so
+// the caller fails closed with a 500.
 func (h *Handler) roleRouteMember(ctx context.Context, m db.ModelTierMember, runtimes map[string]db.AgentRuntime) (RoleRouteMemberResponse, error) {
 	out := RoleRouteMemberResponse{RuntimeStatus: "unknown"}
+	if m.CooldownUntil.Valid && m.CooldownUntil.Time.After(time.Now()) {
+		s := m.CooldownUntil.Time.UTC().Format(time.RFC3339)
+		out.CooldownUntil = &s
+		return out, nil
+	}
 	if m.RuntimeID.Valid {
 		s := uuidToString(m.RuntimeID)
 		out.RuntimeID = &s

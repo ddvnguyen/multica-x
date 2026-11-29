@@ -184,6 +184,35 @@ func TestGetAgentRoleRouteCooldown(t *testing.T) {
 	}
 }
 
+// M-661: a cooling member reports its cooldown and zero free slots, even when
+// its tier is not cooling — the resolver's memberCapacity skips it, so the
+// probe must see it as unusable too.
+func TestGetAgentRoleRouteMemberCooldown(t *testing.T) {
+	fx := setupRoleRoute(t, nil, testutil.Cols{
+		"cooldown_until": testutil.Raw("now() + interval '1 hour'"),
+	}, nil)
+
+	route, code := getRoleRoute(t, testUserID, fx.roleID)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if len(route.Tiers) != 1 || len(route.Tiers[0].Members) != 1 {
+		t.Fatalf("shape changed: %+v", route.Tiers)
+	}
+	m := route.Tiers[0].Members[0]
+	if m.CooldownUntil == nil {
+		t.Fatal("member cooldown_until is null, want future timestamp")
+	}
+	if until, err := time.Parse(time.RFC3339, *m.CooldownUntil); err != nil {
+		t.Fatalf("parse member cooldown_until: %v", err)
+	} else if !until.After(time.Now()) {
+		t.Fatalf("member cooldown_until = %v, want future", until)
+	}
+	if m.FreeSlots != 0 {
+		t.Fatalf("free_slots = %d, want 0 (cooling member)", m.FreeSlots)
+	}
+}
+
 // TestGetAgentRoleRouteManualOnly pins that a manual-only tier is reported
 // verbatim so the probe (not this endpoint) excludes it.
 func TestGetAgentRoleRouteManualOnly(t *testing.T) {
