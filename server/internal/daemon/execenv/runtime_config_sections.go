@@ -9,6 +9,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/initctx"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // This file holds the runtime brief assembler — the post-MUL-3560 path
@@ -837,6 +838,16 @@ func writeIssueStatusRulesForWorkflow(b *strings.Builder, ctx TaskContextForEnv)
 // stops. Chat sessions are live conversations: asking in the chat reply is
 // allowed there; the ban covers issue tasks only.
 func writeAskPlanRule(b *strings.Builder, kind taskKind) {
+	writeAskPlanRuleForProvider(b, kind, "")
+}
+
+// writeAskPlanRuleForProvider is writeAskPlanRule plus the capability
+// fallback: when provider cannot carry MCP servers the native tools are
+// absent from its tool list, so the rule names that fact and the blocked +
+// one-comment fallback instead of telling the agent to call tools it does
+// not have. The daemon warning names the same reason
+// (agent.TaskMCPUnsupportedReason).
+func writeAskPlanRuleForProvider(b *strings.Builder, kind taskKind, provider string) {
 	b.WriteString("## Asking a human\n\n")
 	if kind == kindChat {
 		b.WriteString("This is a chat session: a live conversation with the user. Ask in your chat reply when you need a human decision; there is no issue task to park and no `ask` card to file here.\n\n")
@@ -847,6 +858,14 @@ func writeAskPlanRule(b *strings.Builder, kind taskKind) {
 	}
 	b.WriteString("On an issue task, if you need a human decision, call the native `ask` tool (MCP server `multica`). Plans go through the native `plan` tool. Never ask a human in a comment, in chat text or in your final output. Never end a comment with a question to the Owner. A decision already covered by the approved plan or the Owner's recorded decisions is taken, not asked.\n\n")
 	b.WriteString("This rule wins over any skill, `agent` instruction or workspace text that tells you to post a plan or grilling question for the Owner as a comment. `plan` works only while the issue is `backlog`, `todo` or `planing_2`; move it to `planing_2` with `--no-start` first. Only a human can give a `plan` verdict: a plan that another `agent` approves goes in a comment that mentions that `agent`, never the Owner.\n\n")
+	if provider != "" && !agent.SupportsTaskMCP(provider, "", false) {
+		if reason := agent.TaskMCPUnsupportedReason(provider); reason != "" {
+			fmt.Fprintf(b, "This runtime cannot carry the native `ask` / `plan` tools (%s), so they are not in your tool list. Do not ask in free text: set the issue to `blocked` (or `wait_for_decision` where your workflow has it) and post ONE comment that names the missing tool and states the question. Stop.\n\n", reason)
+		} else {
+			b.WriteString("This runtime cannot carry the native `ask` / `plan` tools, so they are not in your tool list. Do not ask in free text: set the issue to `blocked` (or `wait_for_decision` where your workflow has it) and post ONE comment that names the missing tool and states the question. Stop.\n\n")
+		}
+		return
+	}
 	b.WriteString("If `ask` / `plan` is not in your tool list (runtime cannot call it, task has no issue), do not ask in free text. Set the issue to `blocked` (or `wait_for_decision` where your workflow has it) and post ONE comment that names the missing tool and states the question. Stop.\n\n")
 }
 
@@ -1223,7 +1242,18 @@ func writeInlineBlocksPolicy(b *strings.Builder) {
 // themselves are added per run by the daemon. Desktop prose and quick-create
 // are skipped.
 func writeMemoryNudge(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
+	writeMemoryNudgeForProvider(b, kind, ctx, "")
+}
+
+// writeMemoryNudgeForProvider drops the memory_note instruction when the
+// runtime cannot carry MCP servers: the `moct` tools are absent from its
+// tool list, so the line would tell the agent to call a tool it does not
+// have. Matches the ask/plan fallback above.
+func writeMemoryNudgeForProvider(b *strings.Builder, kind taskKind, ctx TaskContextForEnv, provider string) {
 	if kind == kindQuickCreate || ctx.IsFreebuffDesktop {
+		return
+	}
+	if provider != "" && !agent.SupportsTaskMCP(provider, "", false) {
 		return
 	}
 	b.WriteString("## Memory\n\n")
@@ -1360,7 +1390,7 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) (string, 
 	}
 
 	if kind == kindIssue || kind == kindChat {
-		writeAskPlanRule(&b, kind)
+		writeAskPlanRuleForProvider(&b, kind, provider)
 	}
 
 	if kind == kindIssue {
@@ -1371,7 +1401,7 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) (string, 
 		writeSubIssueCreation(&b, ctx)
 	}
 
-	writeMemoryNudge(&b, kind, ctx)
+	writeMemoryNudgeForProvider(&b, kind, ctx, provider)
 
 	// Every kind, quick-create included. Quick-create used to be skipped here
 	// and carried its own names-only index in the workdir sidecar instead;

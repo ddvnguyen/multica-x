@@ -177,22 +177,65 @@ func SupportsTaskSupplement(provider, version string) bool {
 	return err == nil && !detected.lessThan(floor)
 }
 
+// taskMCPUnsupportedProviders names the providers that cannot carry
+// daemon-injected MCP servers (the per-task overlay: saved agent config,
+// remote broker, moct, ask/plan) and why. Unknown providers default to false
+// (unsupported): a backend that neither consumes ExecOptions.McpConfig nor
+// materialises it via an execenv preparer fails closed rather than silently
+// dropping the run's tools.
+//
+//   - amp, droid reject managed MCP configuration outright (their Execute
+//     fails closed on a non-null McpConfig).
+//   - freebuff's only MCP path is the orchestrator's shared user config
+//     ($HOME/.agents/mcp.json plus $HOME/.freebuff/mcp.json approvals);
+//     overriding HOME would change git/ssh/tool behaviour, so per-run
+//     delivery is unsupported until the orchestrator gains a per-profile or
+//     per-thread option.
+//   - copilot and muse never read McpConfig; a value saved for them would be
+//     silently ignored.
+//   - deveco reads no MCP yet (DEVECO_CONFIG_CONTENT plumbing deferred); the
+//     UI hides its MCP tab in the meantime (mcp-support.ts).
+//   - zeroclaw's ACP server never reads params.mcpServers; MCP lives in its
+//     own config-dir. Its Execute warns and continues.
+//   - museapp drives a remote worker whose wire protocol has no MCP channel;
+//     its Execute logs and continues.
+var taskMCPUnsupportedProviders = map[string]string{
+	"amp":      "amp rejects managed MCP configuration",
+	"droid":    "droid rejects managed MCP configuration",
+	"freebuff": "freebuff MCP comes only from the shared user config ($HOME/.agents/mcp.json); per-run delivery is unsupported",
+	"copilot":  "copilot never reads the managed MCP configuration",
+	"muse":     "muse never reads the managed MCP configuration",
+	"deveco":   "deveco does not inject managed MCP configuration yet",
+	"zeroclaw": "zeroclaw reads MCP only from its own config-dir, not the managed configuration",
+	"museapp":  "museapp drives a remote worker with no MCP channel",
+}
+
 // SupportsTaskMCP reports whether this provider can carry daemon-injected MCP
 // servers (the per-task overlay: saved agent config, remote broker, moct,
-// ask/plan) into a launch without failing it. Every provider consumes the
-// overlay without a version floor except amp and droid, which reject managed
-// MCP configuration, and builtin pi, whose gate lives in
-// pi.go: preparePiMcpExtension refuses to start when the MCP extension needs
-// a Pi newer than piMcpMinVersion, and an unparseable version fails closed
-// there ("could not verify detected version"). Pre-checking the same floor
-// lets the daemon skip the overlay entry and run the task without tools
-// instead of failing the launch — and a custom profile skips the floor
-// entirely (validatePiMcpVersion), so only builtin pi is gated.
+// ask/plan) into a launch without failing it. Every provider outside
+// taskMCPUnsupportedProviders consumes the overlay — directly through
+// ExecOptions.McpConfig (claude, codex, ACP families, …) or via an execenv
+// preparer (cursor, openclaw, omp) — with one version floor: builtin pi,
+// whose gate lives in pi.go (preparePiMcpExtension refuses to start when the
+// MCP extension needs a Pi newer than piMcpMinVersion, and an unparseable
+// version fails closed there). Pre-checking the same floor lets the daemon
+// skip the overlay entry and run the task without tools instead of failing
+// the launch — and a custom profile skips the floor entirely
+// (validatePiMcpVersion), so only builtin pi is gated.
 func SupportsTaskMCP(provider, version string, builtinRuntime bool) bool {
-	if provider == "amp" || provider == "droid" {
+	family := Family(provider)
+	if _, unsupported := taskMCPUnsupportedProviders[family]; unsupported {
 		return false
 	}
-	if provider != "pi" || !builtinRuntime {
+	// Closed world: unknown providers fail closed so a new backend that
+	// ignores McpConfig cannot silently drop the run's tools.
+	if !IsSupportedType(provider) && !IsBuiltinRuntime(provider) {
+		return false
+	}
+	// omp (oh-my-pi) keeps its own project mcp.json and never loads the pi
+	// MCP extension — preparePiMcpExtension returns early for it — so the
+	// pi version floor must not apply. Only builtin pi is gated.
+	if family != "pi" || provider == "omp" || !builtinRuntime {
 		return true
 	}
 	detected, err := parseSemver(version)
@@ -201,6 +244,13 @@ func SupportsTaskMCP(provider, version string, builtinRuntime bool) bool {
 	}
 	floor, _ := parseSemver(piMcpMinVersion)
 	return !detected.lessThan(floor)
+}
+
+// TaskMCPUnsupportedReason returns the human-readable reason a provider
+// cannot carry managed MCP servers, or "" when it can. Used by the daemon
+// warning and the brief fallback so all three name the same cause.
+func TaskMCPUnsupportedReason(provider string) string {
+	return taskMCPUnsupportedProviders[Family(provider)]
 }
 
 // versionRe matches version strings like "2.1.100", "v2.0.0", or

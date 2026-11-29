@@ -8871,7 +8871,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				taskLog.Warn("moct: MCP server not added; running without memory tools")
 			}
 		} else if !agent.SupportsTaskMCP(provider, resolvedVersion, !usesCustomProfileCommand) {
-			taskLog.Warn("moct: MCP server not added; runtime cannot carry MCP servers", "provider", provider)
+			taskLog.Warn("moct: MCP server not added; runtime cannot carry MCP servers", "provider", provider, "reason", agent.TaskMCPUnsupportedReason(provider))
 		} else if merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, moctConfig); mergeErr != nil {
 			taskLog.Warn("moct: could not merge MCP server; running without memory tools", "error", mergeErr)
 		} else {
@@ -8897,7 +8897,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		} else if !agent.SupportsTaskMCP(provider, resolvedVersion, !usesCustomProfileCommand) {
 			taskLog.Warn("ask/plan: MCP server not added; runtime cannot carry MCP servers",
-				"provider", provider, "cli_version", resolvedVersion)
+				"provider", provider, "cli_version", resolvedVersion, "reason", agent.TaskMCPUnsupportedReason(provider))
 		} else if merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, askPlanConfig); mergeErr != nil {
 			taskLog.Warn("ask/plan: could not merge MCP server; running without ask/plan tools", "error", mergeErr)
 		} else {
