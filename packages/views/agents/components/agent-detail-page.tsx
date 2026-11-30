@@ -23,7 +23,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Agent, UpdateAgentRequest } from "@multica/core/types";
 import {
   type AgentPresenceDetail,
-  isAgentRuntimeBound,
+  isAgentRunnable,
   isRoleAgent,
   useAgentRoleTypeEnabled,
   useWorkspacePresenceMap,
@@ -446,9 +446,9 @@ export function AgentDetailPage({ agentId, extraSections }: AgentDetailPageProps
 
   const isArchived = !!agent.archived_at;
   // Roles are model-free: no runtime binding is their normal shape (backend
-  // M-510 exemption). Flag off = byte-identical to today.
-  const roleExempt = roleTypeEnabled && isRoleAgent(agent) && !isArchived;
-  const runtimeBound = roleExempt || isAgentRuntimeBound(agent);
+  // M-510 exemption). Archived Roles keep the plain-Agent rule: passing
+  // `roleTypeEnabled && !isArchived` preserves that byte-for-byte.
+  const runtimeBound = isAgentRunnable(agent, roleTypeEnabled && !isArchived);
   const runtime = runtimeBound
     ? runtimes.find((r) => r.id === agent.runtime_id) ?? null
     : null;

@@ -28,7 +28,12 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
         ],
   }),
 }));
-vi.mock("@multica/core/agents", () => ({ isAgentRuntimeBound: () => true }));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
+vi.mock("@multica/core/agents", () => ({
+  isAgentRuntimeBound: () => true,
+  isAgentRunnable: () => true,
+  useAgentRoleTypeEnabled: () => false,
+}));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => <span /> }));
 vi.mock("../../common/use-viewing-timezone", () => ({ useViewingTimezone: () => "Asia/Shanghai" }));
 

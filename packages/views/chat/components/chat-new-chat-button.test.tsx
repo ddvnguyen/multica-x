@@ -11,6 +11,15 @@ vi.mock("../../common/actor-avatar", () => ({
   ),
 }));
 
+// This test renders without a QueryClientProvider, so keep the workspace flag
+// probe local instead of letting useAgentRoleTypeEnabled call useQuery.
+const roleTypeEnabled = vi.hoisted(() => ({ current: false }));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/agents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/agents")>()),
+  useAgentRoleTypeEnabled: () => roleTypeEnabled.current,
+}));
+
 import { NewChatButton } from "./new-chat-button";
 
 const TEST_RESOURCES = { en: { chat: enChat, issues: enIssues } };
@@ -64,6 +73,25 @@ function renderPicker(onStart = vi.fn()) {
 }
 
 describe("NewChatButton", () => {
+  it("enables an unbound Role row when the role flag is on", async () => {
+    roleTypeEnabled.current = true;
+    const onStart = vi.fn();
+    const role = makeAgent({
+      id: "role-1", name: "Role", owner_id: "user-1", subtype: "role",
+      runtime_id: "", runtime_bound: false,
+    });
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <NewChatButton agents={[role, agents[1]!]} userId="user-1" onStart={onStart} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: NEW_CHAT_LABEL }));
+    const dialog = await screen.findByRole("dialog");
+    const roleRow = within(dialog).getByText("Role").closest("button");
+    expect(roleRow).not.toBeNull();
+    expect(roleRow).not.toBeDisabled();
+  });
+
   it("opens the agent picker below the ⊕ trigger", async () => {
     renderPicker();
 

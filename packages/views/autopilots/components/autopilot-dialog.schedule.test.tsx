@@ -19,6 +19,13 @@ const mockCreateTrigger = vi.hoisted(() => vi.fn());
 const mockUpdateTrigger = vi.hoisted(() => vi.fn());
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
+// The workspace-queries mock below has no workspaceKeys; keep the picker's
+// role-flag probe local instead of calling the real hook.
+vi.mock("@multica/core/agents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/agents")>()),
+  isAgentRunnable: () => true,
+  useAgentRoleTypeEnabled: () => false,
+}));
 vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ name: "Acme" }) }));
 
 vi.mock("@multica/core/workspace/queries", () => ({

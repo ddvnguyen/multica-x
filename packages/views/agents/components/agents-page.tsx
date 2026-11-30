@@ -16,7 +16,7 @@ import {
   type AgentActivity,
   agentRunCounts30dOptions,
   effectiveAccessScope,
-  isAgentRuntimeBound,
+  isAgentRunnable,
   isRoleAgent,
   useAgentRoleTypeEnabled,
   useWorkspaceActivityMap,
@@ -296,7 +296,7 @@ function StatusCell({ row }: { row: AgentListRow }) {
       </>
     );
   }
-  if (!isAgentRuntimeBound(agent)) {
+  if (!isAgentRunnable(agent, roleTypeEnabled)) {
     return (
       <>
         <AlertCircle className="size-3.5 shrink-0 text-amber-500" />
@@ -372,7 +372,7 @@ function RuntimeCell({ row }: { row: AgentListRow }) {
     // runtime of its own, so there is nothing to repeat here.
     return <CollectionEmptyValue />;
   }
-  if (!isAgentRuntimeBound(row.agent)) {
+  if (!isAgentRunnable(row.agent, roleTypeEnabled)) {
     return (
       <span className="truncate text-amber-600 dark:text-amber-400">
         {t(($) => $.row.needs_runtime)}

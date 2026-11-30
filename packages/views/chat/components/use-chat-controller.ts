@@ -15,7 +15,7 @@ import { projectListOptions } from "@multica/core/projects/queries";
 import { canAssignAgent } from "../../issues/components/pickers/assignee-picker";
 import { api, dispatchReasonCode } from "@multica/core/api";
 import {
-  isAgentRuntimeBound as hasAgentRuntime,
+  isAgentRunnable as hasAgentRuntime,
   isRoleAgent,
   useAgentRoleTypeEnabled,
   useAgentPresenceDetail,
@@ -347,10 +347,10 @@ export function useChatController(opts?: { isActive?: boolean }) {
     availableAgents.find((a) => a.id === selectedAgentId) ??
     availableAgents[0] ??
     null;
-  const isAgentRuntimeBound = !!activeAgent && hasAgentRuntime(activeAgent);
   // M-633: tier picking is Role-only. The flag is read here (top level) so
   // the send path below can ignore a stored tier for plain Agents.
   const roleTypeEnabled = useAgentRoleTypeEnabled(wsId);
+  const isAgentRunnable = !!activeAgent && hasAgentRuntime(activeAgent, roleTypeEnabled);
 
   // A session outlives the permission that created it. The agent can be flipped
   // to personal, change owner, or drop this member from its allow-list, and the
@@ -510,7 +510,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
         });
         return false;
       }
-      if (!isAgentRuntimeBound) {
+      if (!isAgentRunnable) {
         toast.error(t(($) => $.input.runtime_required_toast));
         return false;
       }
@@ -671,7 +671,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       isAgentAccessRevoked,
       pendingTask,
       pendingTaskId,
-      isAgentRuntimeBound,
+      isAgentRunnable,
       ensureSession,
       cancelChatTask,
       selectedTierIds,
@@ -884,7 +884,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
     isSessionArchived,
     isAgentArchived,
     isAgentAccessRevoked,
-    isAgentRuntimeBound,
+    isAgentRunnable,
     activeAgent,
     noAgent,
     availability,

@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Bot, CircleDashed } from "@multica/ui/icons";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { isAgentRuntimeBound } from "@multica/core/agents";
+import { isAgentRunnable, useAgentRoleTypeEnabled } from "@multica/core/agents";
 import { agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import type { AutopilotAssigneeType } from "@multica/core/types";
 import { ActorAvatar } from "../../../common/actor-avatar";
@@ -39,6 +39,7 @@ export function AgentPicker({
 }) {
   const { t } = useT("autopilots");
   const wsId = useWorkspaceId();
+  const roleTypeEnabled = useAgentRoleTypeEnabled(wsId ?? "");
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
@@ -129,7 +130,7 @@ export function AgentPicker({
           {filteredAgents.length > 0 && (
             <PickerSection label={t(($) => $.agent_picker.agents_group)}>
               {filteredAgents.map((a) => {
-                const runtimeBound = isAgentRuntimeBound(a);
+                const runtimeBound = isAgentRunnable(a, roleTypeEnabled);
                 return (
                   <PickerItem
                     key={a.id}
@@ -153,7 +154,7 @@ export function AgentPicker({
             <PickerSection label={t(($) => $.agent_picker.squads_group)}>
               {filteredSquads.map((s) => {
                 const leader = agentsById.get(s.leader_id);
-                const runtimeBound = !!leader && isAgentRuntimeBound(leader);
+                const runtimeBound = !!leader && isAgentRunnable(leader, roleTypeEnabled);
                 return (
                   <PickerItem
                     key={s.id}
