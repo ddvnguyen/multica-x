@@ -313,11 +313,27 @@ func (t wakeTarget) key() string {
 }
 
 func resolveWakeTarget(ctx context.Context, q *db.Queries, issue db.Issue) (wakeTarget, error) {
+	return resolveWakeTargetWithRoles(ctx, q, issue, nil)
+}
+
+// resolveWakeTargetWithRoles is resolveWakeTarget plus the M-681 Role
+// admission: a flag-on Role (runtime-less by design) is a runnable target —
+// its tier supplies the route at fire time. Callers without a TaskService
+// pass nil flags and keep the pre-M-681 behavior.
+func resolveWakeTargetWithRoles(ctx context.Context, q *db.Queries, issue db.Issue, tasks *TaskService) (wakeTarget, error) {
 	if !issue.AssigneeType.Valid || !issue.AssigneeID.Valid {
 		return wakeTarget{Type: "none"}, nil
 	}
 	target := wakeTarget{Type: issue.AssigneeType.String, ID: issue.AssigneeID}
-	usable := func(a db.Agent) bool { return a.RuntimeID.Valid && !a.ArchivedAt.Valid }
+	usable := func(a db.Agent) bool {
+		if a.ArchivedAt.Valid {
+			return false
+		}
+		if a.RuntimeID.Valid {
+			return true
+		}
+		return tasks != nil && roleRunEnabled(ctx, tasks, a)
+	}
 	switch target.Type {
 	case "member":
 		return target, nil
@@ -395,7 +411,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	target, err := resolveWakeTarget(ctx, s.Tasks.Queries, snapshot)
+	target, err := resolveWakeTargetWithRoles(ctx, s.Tasks.Queries, snapshot, s.Tasks)
 	if err != nil {
 		return err
 	}
@@ -439,7 +455,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup SET last_error=NULL WHERE id=$1 AND last_error IS NOT NULL", w.ID); err != nil {
 		return err
 	}
-	current, err := resolveWakeTarget(ctx, q, issue)
+	current, err := resolveWakeTargetWithRoles(ctx, q, issue, s.Tasks)
 	if err != nil {
 		return err
 	}
@@ -671,16 +687,31 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err = guardIssueNotInTriage(ctx, q, issue.ID, OriginDerived); err != nil {
 		return err
 	}
+	// M-681: a flag-on Role assignee resolves its tier here, authorized
+	// against the run-as human — the same stamp an ordinary enqueue would
+	// write. Parked (tiers full) still writes the row runtime-less; the
+	// post-commit notify skips the daemon wake so the restamp sweep can
+	// stamp it later. Resolution failures are open errors: receipts stay
+	// pending for the next pass.
+	stamp, _, stampErr := s.wakeupTierStampForAgent(ctx, agent, issue, attr.UserID)
+	if stampErr != nil {
+		return stampErr
+	}
+	runtimeID := agent.RuntimeID
+	if roleRunEnabled(ctx, s.Tasks, agent) {
+		runtimeID = stamp.runtimeID
+	}
 	overlay := s.Tasks.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
 	source, delegatedFrom, _, _ := attributionCreateParams(attr)
 	contextJSON, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_system": SystemRuleChildDone})
 	task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{
-		ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: agent.RuntimeID, IssueID: issue.ID, Priority: priorityToInt(issue.Priority),
+		ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: runtimeID, IssueID: issue.ID, Priority: priorityToInt(issue.Priority),
 		TriggerSummary: pgtype.Text{String: "Wakeup: sub-issues closed", Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true},
 		IsLeaderTask: pgtype.Bool{Bool: current.Type == "squad", Valid: current.Type == "squad"}, SquadID: current.SquadID,
 		OriginatorUserID: attr.UserID, AccountableUserID: attr.AccountableUserID, OriginatorSource: source, DelegatedFromTaskID: delegatedFrom,
 		RuleVersionID: attr.RuleVersionID, TriggerEvidenceKind: pgtype.Text{String: "issue_wakeup", Valid: true}, TriggerEvidenceRefID: w.ID,
 		HeadSha: headSHA, WakeupContext: contextJSON, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps,
+		ModelOverride: stamp.modelOverride, ThinkingLevelOverride: stamp.thinkingLevel, ServiceTierOverride: stamp.serviceTier, TierID: stamp.tierID, TierMemberID: stamp.memberID, TierParked: stamp.parked, TierExplicit: stamp.tierExplicit, TierQualityFallback: stamp.qualityFallback, TierQualityUnverified: stamp.qualityUnverified,
 	})
 	if err != nil {
 		return err
@@ -703,7 +734,12 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		return err
 	}
 	s.Tasks.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
-	s.Tasks.NotifyTaskEnqueued(ctx, task)
+	// M-681: a parked Role row has no runtime yet — broadcast it queued, but
+	// wake no daemon. The tier restamp sweep re-resolves and stamps it when a
+	// slot frees, mirroring the ordinary enqueue.
+	if !task.TierParked {
+		s.Tasks.NotifyTaskEnqueued(ctx, task)
+	}
 	return nil
 }
 

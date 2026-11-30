@@ -373,7 +373,7 @@ func (s *IssueWakeupService) mayJoin(ctx context.Context, q *db.Queries, issue d
 	if !w.Enabled || issuestatus.Effective(ctx, q, issue.WorkspaceID, issue.Status) == "backlog" {
 		return "", false, nil
 	}
-	target, err := resolveWakeTarget(ctx, q, issue)
+	target, err := resolveWakeTargetWithRoles(ctx, q, issue, s.Tasks)
 	if err != nil || target.Agent.ID != task.AgentID {
 		return "", false, err
 	}
