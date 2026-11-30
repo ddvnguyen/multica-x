@@ -47,6 +47,7 @@ vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
 vi.mock("@multica/core/auth", () => ({ useAuthStore: () => ({ id: "user-1" }) }));
 vi.mock("@multica/core/agents", () => ({
   isAgentRuntimeBound: () => true,
+  isAgentRunnable: () => true,
   isRoleAgent: (a: { subtype?: string }) => a?.subtype === "role",
   useAgentRoleTypeEnabled: () => true,
 }));

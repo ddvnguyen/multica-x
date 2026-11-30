@@ -211,6 +211,7 @@ vi.mock("@multica/core/hooks", () => ({
 
 vi.mock("@multica/core/agents", () => ({
   isAgentRuntimeBound: () => true,
+  isAgentRunnable: () => true,
   isRoleAgent: () => false,
   useAgentRoleTypeEnabled: () => false,
 }));

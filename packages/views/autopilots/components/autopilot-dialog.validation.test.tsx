@@ -16,6 +16,13 @@ const mockCreateTrigger = vi.hoisted(() => vi.fn());
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
 vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ name: "Acme" }) }));
+// The workspace-queries mock below has no workspaceKeys, so the real role-flag
+// probe cannot build its query key. Keep the picker's readiness gate local.
+vi.mock("@multica/core/agents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/agents")>()),
+  isAgentRunnable: () => true,
+  useAgentRoleTypeEnabled: () => false,
+}));
 
 vi.mock("@multica/core/workspace/queries", () => ({
   agentListOptions: (wsId: string) => ({
