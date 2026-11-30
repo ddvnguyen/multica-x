@@ -48,6 +48,7 @@ import { buildTimeline } from "../../common/task-transcript";
 import { readCommandInput, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
 import { OnboardingStarterCards } from "./onboarding-starter-cards";
 import { TaskStatusPill } from "./task-status-pill";
+import { TierBadge } from "../../issues/components/tier-badge";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { FOLLOW_EDGE_THRESHOLD } from "../../common/task-transcript/transcript-follow";
 import { LIVE_END_ROW_ATTR, useStickToBottom } from "./stick-to-bottom";
@@ -981,13 +982,25 @@ function MessageFooter({
   const isNoResponse = message.message_kind === "no_response";
   const copyContent = extractCopyText(message, timeline, transformContent);
   const showCopy = !isPending && !isNoResponse && copyContent.trim().length > 0;
-  if (message.elapsed_ms == null && !showCopy) return null;
+  // M-683: name the tier/model of the run behind this reply. Kept out of the
+  // early return below so a legacy row without elapsed_ms still shows it.
+  const showStamp = Boolean(message.tier_id || message.model_override);
+  if (message.elapsed_ms == null && !showCopy && !showStamp) return null;
   return (
     <div className="flex items-center gap-1.5">
       {message.elapsed_ms != null && (
         <ElapsedCaption
           variant={isNoResponse ? "finished" : "replied"}
           elapsedMs={message.elapsed_ms}
+        />
+      )}
+      {showStamp && (
+        <TierBadge
+          tierId={message.tier_id ?? undefined}
+          tierName={message.tier_name}
+          modelOverride={message.model_override}
+          runtimeId={message.runtime_id}
+          showModel
         />
       )}
       {showCopy && (

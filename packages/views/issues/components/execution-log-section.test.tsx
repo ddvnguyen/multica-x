@@ -583,6 +583,49 @@ describe("per-run token usage", () => {
 
     expect(await screen.findByText("fast · waiting")).toBeInTheDocument();
   });
+
+  it("keeps the tier and model stamp on a live row", async () => {
+    vi.useRealTimers();
+    renderRow(
+      makeTask({
+        tier_id: "tier-fast",
+        tier_name: "fast",
+        model_override: "m-8db1ccbba6",
+        runtime_id: "",
+      }),
+    );
+
+    // The chip lives outside RowStatus, so the hover swap to actions cannot
+    // hide which tier and model is doing the work (M-683).
+    expect(await screen.findByText("fast · m-8db1ccbba6")).toBeInTheDocument();
+  });
+});
+
+describe("PastRow — run tier stamp (M-683)", () => {
+  it("keeps the tier and model stamp on a past row", async () => {
+    vi.useRealTimers();
+    const tasks = [
+      makeTask({
+        status: "completed",
+        completed_at: "2026-06-08T08:01:00Z",
+        tier_id: "tier-fast",
+        tier_name: "fast",
+        model_override: "m-8db1ccbba6",
+        runtime_id: "",
+      }),
+    ];
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(issueKeys.tasks("issue-1"), tasks);
+    queryClient.setQueryData([...issueKeys.tasks("issue-1"), "history"], tasks);
+
+    renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ExecutionLogSection issueId="issue-1" identifier="MUL-1" />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("fast · m-8db1ccbba6")).toBeInTheDocument();
+  });
 });
 
 // Header figures stay readable at every supported sidebar width.

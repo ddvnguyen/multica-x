@@ -33,6 +33,14 @@ export interface TimelineEntry {
   resolved_by_type?: CommentAuthorType | null;
   resolved_by_id?: string | null;
   source_task_id?: string | null;
+  /**
+   * M-683: the source run's tier/model stamp, hydrated at read time so the
+   * header can name the run before the issue-tasks cache has loaded.
+   */
+  source_tier_id?: string | null;
+  source_tier_name?: string | null;
+  source_model_override?: string | null;
+  source_runtime_id?: string | null;
   /** Every running turn this comment steered, one receipt per run. */
   supplements?: CommentSupplementReceipt[];
   /** Mirrors the first receipt; servers that predate `supplements` send only these. */

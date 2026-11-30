@@ -71,6 +71,7 @@ import { useAttachmentVersions } from "./deliverables/attachment-versions";
 import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
+import { TierBadge } from "./tier-badge";
 
 const commentActionClassName =
   "text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50";
@@ -329,13 +330,40 @@ function useSourceRunTask(issueId: string, taskId?: string | null): AgentTask | 
  * Comment headers render `{{AgentName}}[tier]` for an Agent run (M-660). The
  * stored `actor_name` stays the bare author name — the suffix is display-only
  * and is derived from the run looked up by `source_task_id`.
+ *
+ * M-683: the comment also carries a read-time tier/model stamp, so a
+ * newly-arrived comment names its run before `issueTasksOptions` resolves.
  */
 function useCommentAuthorName(issueId: string, entry: TimelineEntry): string {
   const { getActorName } = useActorName();
   const formatRunName = useAgentRunName();
   const sourceTask = useSourceRunTask(issueId, entry.source_task_id);
   const baseName = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
-  return entry.actor_type === "agent" && sourceTask ? formatRunName(baseName, sourceTask) : baseName;
+  if (entry.actor_type !== "agent") return baseName;
+  if (sourceTask) return formatRunName(baseName, sourceTask);
+  if (entry.source_tier_id || entry.source_model_override) {
+    return formatRunName(baseName, {
+      tier_id: entry.source_tier_id,
+      tier_name: entry.source_tier_name,
+      model_override: entry.source_model_override,
+    });
+  }
+  return baseName;
+}
+
+/**
+ * The tier/model stamp shown next to an agent comment header. Prefers the
+ * read-time fields on the entry (present even on a cold client) and falls
+ * back to the cached run, mirroring useCommentAuthorName (M-683).
+ */
+function useCommentRunStamp(issueId: string, entry: TimelineEntry) {
+  const sourceTask = useSourceRunTask(issueId, entry.source_task_id);
+  return {
+    tierId: entry.source_tier_id ?? sourceTask?.tier_id ?? undefined,
+    tierName: entry.source_tier_name ?? sourceTask?.tier_name ?? undefined,
+    modelOverride: entry.source_model_override ?? sourceTask?.model_override ?? undefined,
+    runtimeId: entry.source_runtime_id ?? sourceTask?.runtime_id ?? undefined,
+  };
 }
 
 function TaskCommentRetryButton({
@@ -821,6 +849,7 @@ function CommentRow({
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
   const authorName = useCommentAuthorName(issueId, entry);
+  const runStamp = useCommentRunStamp(issueId, entry);
 
   const edit = useEditAttachmentState(issueId, entry, onEdit);
 
@@ -894,6 +923,9 @@ function CommentRow({
         <span className="cursor-pointer text-body font-medium">
           {authorName}
         </span>
+        {entry.actor_type === "agent" && (runStamp.tierId || runStamp.modelOverride) && (
+          <TierBadge {...runStamp} showModel />
+        )}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -1212,6 +1244,7 @@ function CommentCardImpl({
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
   const rootAuthorName = useCommentAuthorName(issueId, entry);
+  const rootRunStamp = useCommentRunStamp(issueId, entry);
   const replyTarget = useCommentDraftStore((s) => s.drafts[`reply:${issueId}:${entry.id}`]?.replyTarget);
   const replyTargetId = replyTarget?.commentId ?? entry.id;
   // A deleted target's tombstone is as gone as a removed row.
@@ -1508,6 +1541,9 @@ function CommentCardImpl({
                   <span className="shrink-0 cursor-pointer text-body font-medium">
                     {rootAuthorName}
                   </span>
+                  {entry.actor_type === "agent" && (rootRunStamp.tierId || rootRunStamp.modelOverride) && (
+                    <TierBadge {...rootRunStamp} showModel />
+                  )}
                   <Tooltip>
                     <TooltipTrigger
                       render={

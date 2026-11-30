@@ -35,6 +35,11 @@ export interface Comment {
   resolved_by_type: CommentAuthorType | null;
   resolved_by_id: string | null;
   source_task_id?: string | null;
+  /** M-683: read-time tier/model stamp of the comment's source run. */
+  source_tier_id?: string | null;
+  source_tier_name?: string | null;
+  source_model_override?: string | null;
+  source_runtime_id?: string | null;
   // The quick action that produced this comment (MUL-5465). A quick action
   // posts an ORDINARY comment and marks it with this id; the collapsed card
   // keys off the id rather than a dedicated `type`, because `type` is

@@ -1285,6 +1285,7 @@ func (h *Handler) ListChatMessages(w http.ResponseWriter, r *http.Request) {
 	for i, m := range messages {
 		resp[i] = chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
 	}
+	h.hydrateChatMessageRunTiers(r.Context(), workspaceID, resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1350,6 +1351,7 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 	for i, m := range messages {
 		resp[i] = chatMessageToResponse(m, groupedAtt[uuidToString(m.ID)])
 	}
+	h.hydrateChatMessageRunTiers(r.Context(), workspaceID, resp)
 	writeJSON(w, http.StatusOK, ChatMessagesPageResponse{
 		Messages:   resp,
 		Limit:      limit,
@@ -1378,6 +1380,13 @@ type PendingChatTaskResponse struct {
 	SupportsQueue bool                     `json:"supports_queue"`
 	CanSupplement bool                     `json:"can_supplement"`
 	QueuedTasks   []QueuedChatTaskResponse `json:"queued_tasks,omitempty"`
+	// Tier/model stamp of the in-flight turn, hydrated at read time from its
+	// agent task so the live "working" row names the run before any task
+	// cache loads (M-683). Omitted when the task carries no tier.
+	TierID        *string `json:"tier_id,omitempty"`
+	TierName      *string `json:"tier_name,omitempty"`
+	ModelOverride *string `json:"model_override,omitempty"`
+	RuntimeID     *string `json:"runtime_id,omitempty"`
 }
 
 // waitReasonForStatus gates the stored hold text on the status it describes.
@@ -1735,7 +1744,7 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 		queued = append(queued, item)
 	}
 
-	writeJSON(w, http.StatusOK, PendingChatTaskResponse{
+	resp := PendingChatTaskResponse{
 		TaskID:        uuidToString(head.ID),
 		Status:        head.Status,
 		CreatedAt:     timestampToString(head.CreatedAt),
@@ -1743,7 +1752,9 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 		SupportsQueue: true,
 		CanSupplement: h.canSupplementChatTask(r, session, head.ID, head.Status),
 		QueuedTasks:   queued,
-	})
+	}
+	h.hydratePendingChatTaskRunTier(r.Context(), workspaceID, &resp)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) canSupplementChatTask(r *http.Request, session db.ChatSession, taskID pgtype.UUID, status string) bool {
@@ -2141,6 +2152,13 @@ type ChatMessageResponse struct {
 	// agent can `multica attachment download <id>` rather than guessing
 	// from a markdown URL that may expire.
 	Attachments []AttachmentResponse `json:"attachments,omitempty"`
+	// Tier/model stamp of the run that produced an assistant turn, hydrated
+	// at read time from TaskID so the bubble names the tier and model even
+	// on a cold client (M-683). Omitted for user rows and legacy runs.
+	TierID        *string `json:"tier_id,omitempty"`
+	TierName      *string `json:"tier_name,omitempty"`
+	ModelOverride *string `json:"model_override,omitempty"`
+	RuntimeID     *string `json:"runtime_id,omitempty"`
 }
 
 func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {

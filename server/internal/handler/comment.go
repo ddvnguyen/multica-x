@@ -41,6 +41,16 @@ type CommentResponse struct {
 	ResolvedByType *string `json:"resolved_by_type"`
 	ResolvedByID   *string `json:"resolved_by_id"`
 	SourceTaskID   *string `json:"source_task_id,omitempty"`
+	// SourceTier* / SourceModelOverride / SourceRuntimeID name the run that
+	// produced this comment, hydrated at read time from its source task
+	// (M-683). They let a comment header show the tier and model immediately,
+	// before the client's issue-task cache has loaded. Display-only: a
+	// deleted tier leaves the name empty and the client falls back to the
+	// model override or the id prefix.
+	SourceTierID        *string `json:"source_tier_id,omitempty"`
+	SourceTierName      *string `json:"source_tier_name,omitempty"`
+	SourceModelOverride *string `json:"source_model_override,omitempty"`
+	SourceRuntimeID     *string `json:"source_runtime_id,omitempty"`
 	// DeletedAt marks a tombstone: a comment deleted while it still had
 	// replies (#8296). Its content is empty and it carries no attachments or
 	// reactions; it stays only so the replies keep their direct parent.
@@ -627,6 +637,11 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 			resp[i].ContentTruncated = &truncated
 		}
 	}
+
+	// Name the run behind each agent comment so a header can show its tier
+	// and model without waiting for the issue-task cache (M-683). One batch
+	// lookup per page, never per row.
+	h.hydrateCommentRunTiers(r.Context(), uuidToString(issue.WorkspaceID), resp)
 
 	// Emit the next cursor as response headers when the page is likely not
 	// the last one. The cursor's meaning is context-dependent: under recent

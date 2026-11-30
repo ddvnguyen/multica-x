@@ -23,6 +23,16 @@ vi.mock("@multica/core/api", () => ({
   },
 }));
 
+vi.mock("@multica/core/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/paths")>();
+  return {
+    ...actual,
+    // The run-name hook only needs a workspace id; skip the workspace-list
+    // query these chip-only tests render without a QueryClient (M-683).
+    useCurrentWorkspace: () => ({ id: "ws", slug: "ws" }),
+  };
+});
+
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({
     getActorName: (_type: string, id: string) =>
@@ -134,6 +144,11 @@ vi.mock("@tanstack/react-query", async () => {
       if (opts.queryKey?.[0] === "issues" && opts.queryKey?.[1] === "tasks") {
         return { data: mockState.tasks };
       }
+      // The run-name hook reads the tier catalog; tests render without a
+      // QueryClient in the chip-only cases, so answer it here (M-683).
+      if (opts.queryKey?.[2] === "tiers" && opts.queryKey.length === 3) {
+        return { data: [], isSuccess: true };
+      }
       return actual.useQuery(opts as Parameters<typeof actual.useQuery>[0]);
     },
   };
@@ -220,6 +235,19 @@ describe("IssueAgentHeaderChip", () => {
     expect(screen.queryByText(/events?/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/\d+[smh]/i)).not.toBeInTheDocument();
     expect(mockState.taskMessagesOptions).not.toHaveBeenCalled();
+  });
+
+  it("names the tier of the run behind the single live agent", () => {
+    mockState.tasks = [
+      makeTask({ tier_id: "tier-fast", tier_name: "fast", model_override: "claude-sonnet-4" }),
+    ];
+
+    renderWithI18n(<IssueAgentHeaderChip issueId="issue-1" />);
+
+    // M-683: the live chip names the run, not just the agent, matching the
+    // `Name[tier]` form used by comment headers and the execution log.
+    expect(screen.getByRole("button", { name: "Walt[fast] is working" })).toBeInTheDocument();
+    expect(screen.getByText("Walt[fast] is working")).toBeInTheDocument();
   });
 
   it("wears the decorative border beam only while an agent is running", () => {

@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Layers } from "@multica/ui/icons";
 import { modelTiersOptions } from "@multica/core/workspace/queries";
+import { runtimeModelsOptions } from "@multica/core/runtimes";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { Badge } from "@multica/ui/components/ui/badge";
 import {
@@ -17,18 +18,39 @@ import { useT } from "../../i18n";
  * TierBadge renders the M-359 run record: which workspace tier stamped a
  * task, whether the sender pinned it (explicit `@agent#tier` / picker pick)
  * or the idx-ranked resolver chose it (auto), and whether the row is parked
- * waiting on that tier's capacity. Renders nothing when the task carries no
- * tier stamp (legacy single-runtime run) or tiers fail to load — the name
- * falls back to the id prefix so an unknown tier never renders blank.
+ * waiting on that tier's capacity.
+ *
+ * `tierName` and `modelOverride` are the run's read-time stamp (M-683): they
+ * let the badge render before `modelTiersOptions` has loaded, and after the
+ * tier has been deleted from the catalog. The catalog remains the fallback
+ * for older payloads that only carry the id, and an opaque model id is
+ * resolved through the runtime's catalog label when `runtimeId` is known.
+ *
+ * `showModel` puts the concrete model on the badge itself (used where the
+ * surrounding surface has no model column); otherwise the model is named in
+ * the tooltip. Renders nothing only when the run carries neither a tier nor a
+ * model stamp (legacy single-runtime run).
  */
 export function TierBadge({
   tierId,
+  tierName,
+  modelOverride,
+  runtimeId,
+  showModel = false,
   explicit,
   parked,
   fallback,
   unverified,
 }: {
   tierId?: string;
+  /** Read-time tier name; survives a deleted tier and a cold tier catalog. */
+  tierName?: string | null;
+  /** Model the run was stamped with, when it differs from the tier default. */
+  modelOverride?: string | null;
+  /** Runtime that served the run; resolves an opaque model id to its label. */
+  runtimeId?: string | null;
+  /** Render the model next to the tier name on the badge itself. */
+  showModel?: boolean;
   explicit?: boolean;
   parked?: boolean;
   /** M-423: stamped tier missed the required quality floor. */
@@ -44,34 +66,51 @@ export function TierBadge({
     () => (tiersQuery.isSuccess ? (tiersQuery.data ?? []) : []),
     [tiersQuery.data, tiersQuery.isSuccess],
   );
-  if (!tierId) return null;
-  const name = tiers.find((tier) => tier.id === tierId)?.name ?? tierId.slice(0, 8);
+  // Cached per runtime, so a list of runs still issues one catalog request.
+  const catalogQuery = useQuery(runtimeModelsOptions(runtimeId));
+  const catalogLabel = catalogQuery.data?.models
+    ?.find((candidate) => candidate.id === modelOverride)
+    ?.label?.trim();
+
+  const name =
+    tierName?.trim() ||
+    tiers.find((tier) => tier.id === tierId)?.name ||
+    (tierId ? tierId.slice(0, 8) : "");
+  const model = catalogLabel || modelOverride?.trim() || "";
+  if (!name && !model) return null;
+
+  const label = name || model;
   const qualityNote = fallback
     ? ` · ${t(($) => $.execution_log.tier_fallback_badge)}`
     : unverified
       ? ` · ${t(($) => $.execution_log.tier_unverified_badge)}`
       : "";
   const detail = parked
-    ? t(($) => $.execution_log.tier_parked_detail, { name })
+    ? t(($) => $.execution_log.tier_parked_detail, { name: label })
     : explicit
-      ? t(($) => $.execution_log.tier_explicit_detail, { name })
-      : t(($) => $.execution_log.tier_auto_detail, { name });
+      ? t(($) => $.execution_log.tier_explicit_detail, { name: label })
+      : t(($) => $.execution_log.tier_auto_detail, { name: label });
   const short = parked
-    ? t(($) => $.execution_log.tier_parked_short, { name })
+    ? t(($) => $.execution_log.tier_parked_short, { name: label })
     : explicit
-      ? t(($) => $.execution_log.tier_explicit_short, { name })
-      : name;
+      ? t(($) => $.execution_log.tier_explicit_short, { name: label })
+      : label;
+  const text = showModel && model ? `${short} · ${model}` : short;
   return (
     <Tooltip>
       <TooltipTrigger
         render={
-          <Badge variant={parked ? "secondary" : "outline"} className="gap-1">
-            <Layers className="size-3" aria-hidden />
-            {short}
+          <Badge variant={parked ? "secondary" : "outline"} className="max-w-full gap-1">
+            <Layers className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">{text}</span>
           </Badge>
         }
       />
-      <TooltipContent>{detail}{qualityNote}</TooltipContent>
+      <TooltipContent>
+        {detail}
+        {model ? ` · ${model}` : ""}
+        {qualityNote}
+      </TooltipContent>
     </Tooltip>
   );
 }

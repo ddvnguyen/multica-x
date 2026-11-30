@@ -315,6 +315,61 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     expect(screen.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
   });
 
+  it("names the tier and model on the live turn", async () => {
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList
+            messages={[]}
+            pendingTask={{
+              task_id: TASK_ID,
+              status: "running",
+              tier_id: "tier-fast",
+              tier_name: "fast",
+              model_override: "m-8db1ccbba6",
+              runtime_id: "",
+            }}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    // The status pill carries the run's tier/model while the turn streams
+    // (M-683), not only once the reply is persisted.
+    expect(await screen.findByText("fast · m-8db1ccbba6")).toBeInTheDocument();
+  });
+
+  it("stamps a settled assistant reply with its tier and model", async () => {
+    // The chat bubble names the run behind the answer, from the read-time
+    // stamp — no task cache entry is seeded here (M-683).
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChatMessageList
+            messages={[{
+              id: "stamped-answer",
+              chat_session_id: "session-1",
+              role: "assistant",
+              content: "Stamped answer",
+              task_id: null,
+              created_at: "2026-09-17T00:00:00Z",
+              tier_id: "tier-fast",
+              tier_name: "fast",
+              model_override: "m-8db1ccbba6",
+              runtime_id: "",
+            }]}
+            pendingTask={null}
+            availability="online"
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByText("Stamped answer")).toBeInTheDocument();
+    expect(screen.getByText("fast · m-8db1ccbba6")).toBeInTheDocument();
+  });
+
   it("renders the canonical settled answer while retaining process narration", async () => {
     const qc = new QueryClient();
     qc.setQueryData(chatKeys.taskMessages(TASK_ID), [
