@@ -58,9 +58,38 @@ const MEMBERS: ModelTierMember[] = [
   },
 ];
 
+// A model served by exactly one runtime: the runtime step would have a single
+// row, so picking the model must pick the tier directly (M-683).
+const SOLO_TIER: ModelTier = {
+  ...TIER,
+  id: "tier-solo",
+  name: "solo-fast",
+  model: "claude-sonnet-4",
+};
+
+const SOLO_MEMBERS: ModelTierMember[] = [
+  {
+    id: "m-solo",
+    tier_id: "tier-solo",
+    position: 0,
+    provider: "freebuff",
+    model: "claude-sonnet-4",
+    runtime_id: "rt-freebuff",
+    provider_slots: 1,
+    enabled: true,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+];
+
 // What each runtime's catalog says the opaque id means.
 const CATALOG = vi.hoisted(() => ({
-  "rt-freebuff": { models: [{ id: "m-8db1ccbba6", label: "DeepSeek V4.1 Flash" }] },
+  "rt-freebuff": {
+    models: [
+      { id: "m-8db1ccbba6", label: "DeepSeek V4.1 Flash" },
+      { id: "claude-sonnet-4", label: "Claude Sonnet 4" },
+    ],
+  },
   "rt-go": { models: [{ id: "m-8db1ccbba6", label: "DeepSeek V4.1 Flash (Go)" }] },
 }));
 
@@ -70,7 +99,9 @@ vi.mock("@tanstack/react-query", () => ({
     queries.map((query) => ({
       data:
         query.queryKey[query.queryKey.length - 1] === "members"
-          ? MEMBERS
+          ? query.queryKey[3] === SOLO_TIER.id
+            ? SOLO_MEMBERS
+            : MEMBERS
           : CATALOG[String(query.queryKey[1]) as keyof typeof CATALOG],
     })),
   useQuery: () => ({
@@ -111,6 +142,18 @@ function renderFlow(onPick: (tierId: string) => void, onAuto?: () => void) {
   );
 }
 
+function renderSoloFlow(onPick: (tierId: string) => void) {
+  return render(
+    <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+      <TierPickFlow
+        tiers={[SOLO_TIER]}
+        membersByTier={new Map([[SOLO_TIER.id, SOLO_MEMBERS]])}
+        onPick={onPick}
+      />
+    </I18nProvider>,
+  );
+}
+
 describe("TierPickFlow", () => {
   // M-660: the harness step is gone (decision 01a20be2) — the model is the
   // only choice, and the runtimes that serve it are the leaf rows.
@@ -141,6 +184,22 @@ describe("TierPickFlow", () => {
     expect(await screen.findByText("OpenCode Go")).toBeTruthy();
     // Each runtime keeps its own catalog label for the same model id.
     expect(await screen.findByText("#deepseek-flash · DeepSeek V4.1 Flash (Go)")).toBeTruthy();
+  });
+
+  it("picks a single-runtime model directly and never opens the runtime step", async () => {
+    const user = userEvent.setup();
+    const onPick = vi.fn();
+    renderSoloFlow(onPick);
+
+    // The row still names the runtime and tier config inline, because the
+    // second step — where that context used to live — is gone.
+    expect(await screen.findByText("Freebuff Desktop · #solo-fast")).toBeTruthy();
+    await user.click(await screen.findByText("Claude Sonnet 4"));
+
+    expect(onPick).toHaveBeenCalledWith("tier-solo");
+    // Still on the model list: no runtime section was rendered.
+    expect(screen.queryByText("Runtime")).toBeNull();
+    expect(screen.queryByText("← Models")).toBeNull();
   });
 
   it("renders the Auto row when the caller allows it", async () => {

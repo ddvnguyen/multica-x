@@ -1168,6 +1168,11 @@ export const ChatMessageSchema = z.object({
   // must not hide the assistant reply that contains it.
   quick_actions: z.array(ChatQuickActionSchema).catch([]).optional().default([]),
   wakeup_id: z.string().nullish().catch(undefined),
+  // M-683: read-time tier/model stamp of the run behind an assistant turn.
+  tier_id: z.string().nullish().catch(undefined),
+  tier_name: z.string().nullish().catch(undefined),
+  model_override: z.string().nullish().catch(undefined),
+  runtime_id: z.string().nullish().catch(undefined),
 }).loose();
 
 export const ChatMessageListSchema = z.array(ChatMessageSchema).default([]);
@@ -1290,6 +1295,12 @@ const TimelineEntrySchema = z.object({
   reactions: z.array(ReactionSchema).optional(),
   attachments: z.array(AttachmentSchema).optional(),
   source_task_id: z.string().nullable().optional(),
+  // M-683: the source run's tier/model stamp, hydrated at read time so a
+  // newly-arrived agent comment names its run before the task cache loads.
+  source_tier_id: z.string().nullable().optional().catch(undefined),
+  source_tier_name: z.string().nullable().optional().catch(undefined),
+  source_model_override: z.string().nullable().optional().catch(undefined),
+  source_runtime_id: z.string().nullable().optional().catch(undefined),
   supplements: CommentSupplementReceiptsSchema,
   supplement_task_id: z.string().optional().catch(undefined),
   supplement_status: z.enum(["pending", "delivering", "delivered", "failed"]).optional().catch(undefined),
@@ -1509,6 +1520,11 @@ export const CommentSchema = z.object({
   updated_at: z.string(),
   revision: z.number().int().positive().optional(),
   source_task_id: z.string().nullable().optional(),
+  // M-683: read-time tier/model stamp of the comment's source run.
+  source_tier_id: z.string().nullable().optional().catch(undefined),
+  source_tier_name: z.string().nullable().optional().catch(undefined),
+  source_model_override: z.string().nullable().optional().catch(undefined),
+  source_runtime_id: z.string().nullable().optional().catch(undefined),
   supplements: CommentSupplementReceiptsSchema,
   supplement_task_id: z.string().optional().catch(undefined),
   supplement_status: z.enum(["pending", "delivering", "delivered", "failed"]).optional().catch(undefined),
@@ -2888,6 +2904,11 @@ export const ChatPendingTaskSchema: z.ZodType<ChatPendingTask> = z.object({
   supports_queue: z.boolean().optional(),
   can_supplement: z.boolean().optional().catch(undefined),
   queued_tasks: ChatQueuedTasksSchema.optional(),
+  // M-683: tier/model stamp of the in-flight turn.
+  tier_id: z.string().nullish().catch(undefined),
+  tier_name: z.string().nullish().catch(undefined),
+  model_override: z.string().nullish().catch(undefined),
+  runtime_id: z.string().nullish().catch(undefined),
 }).loose();
 
 export const EMPTY_CHAT_PENDING_TASK: ChatPendingTask = {};

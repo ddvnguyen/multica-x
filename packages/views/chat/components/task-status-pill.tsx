@@ -7,6 +7,7 @@ import type { AgentAvailability } from "@multica/core/agents";
 import type { ChatPendingTask, TaskMessagePayload } from "@multica/core/types";
 import { formatElapsedSecs } from "../lib/format";
 import { useT } from "../../i18n";
+import { TierBadge } from "../../issues/components/tier-badge";
 
 interface Props {
   /** Server-authoritative pending-task snapshot (`created_at` anchors the timer). */
@@ -221,6 +222,16 @@ export function TaskStatusPill({
         </ShimmerText>
         <span className="opacity-70 tabular-nums"> · {formatElapsedSecs(elapsedSecs)}</span>
       </span>
+      {/* M-683: the live turn names the tier/model it is running on. */}
+      {(pendingTask.tier_id || pendingTask.model_override) && (
+        <TierBadge
+          tierId={pendingTask.tier_id ?? undefined}
+          tierName={pendingTask.tier_name}
+          modelOverride={pendingTask.model_override}
+          runtimeId={pendingTask.runtime_id}
+          showModel
+        />
+      )}
     </div>
   );
 }

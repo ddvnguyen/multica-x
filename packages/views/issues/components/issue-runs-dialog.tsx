@@ -18,6 +18,7 @@ import { TruncatedTooltip } from "@multica/ui/components/common/truncated-toolti
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { useAgentRunName } from "../../common/agent-run-name";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { DshSessionButton, TranscriptButton } from "../../common/task-transcript";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
@@ -46,6 +47,7 @@ import {
 import { RunCumulativeChart } from "./issue-runs-cumulative-chart";
 import { canRetryRun, RetryRunButton } from "./retry-run-button";
 import { RunTriggerLabel } from "./run-trigger-label";
+import { TierBadge } from "./tier-badge";
 import { useFormatSpend, useStatusLabel, useTriggerText } from "./task-run-labels";
 import { InjectedMemoryReport } from "./injected-memory-report";
 
@@ -641,6 +643,7 @@ function RunHoverCard({ run, parts }: { run: TimelineRun; parts: boolean }) {
   const formatSpend = useFormatSpend();
   const partLabel = useCostPartLabel();
   const { getActorName } = useActorName();
+  const formatRunName = useAgentRunName();
   const trigger = useTriggerText(run.task);
   const status = useStatusLabel(run.task.status);
   const locale = useLocale();
@@ -665,7 +668,7 @@ function RunHoverCard({ run, parts }: { run: TimelineRun; parts: boolean }) {
       </RunTriggerLabel>
       <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground">
         <ActorAvatar actorType="agent" actorId={run.task.agent_id} size="xs" />
-        <span className="truncate">{[getActorName("agent", run.task.agent_id), ...facts].join(" · ")}</span>
+        <span className="truncate">{[formatRunName(getActorName("agent", run.task.agent_id), run.task), ...facts].join(" · ")}</span>
       </span>
       <span className="text-micro tabular-nums">
         {run.usage ? (
@@ -783,7 +786,7 @@ const COL = {
   time: "w-10 shrink-0",
   attribution: "w-4 shrink-0",
   arrow: "w-3 shrink-0",
-  agent: "w-24 shrink-0",
+  agent: "w-32 shrink-0",
   model: "w-24 shrink-0",
   status: "w-20 shrink-0",
   tokens: "w-14 shrink-0 text-right",
@@ -878,6 +881,7 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
   const formatSpend = useFormatSpend();
   const locale = useLocale();
   const { getActorName } = useActorName();
+  const formatRunName = useAgentRunName();
   const [expanded, setExpanded] = useState(false);
   const trigger = useTriggerText(run.task);
   const statusLabel = useStatusLabel(run.task.status);
@@ -892,9 +896,11 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
   // (assignment, autopilot, retry labels) read as plain labels, and so do
   // wakeup runs, whose comment id points at the thread the rule lives in.
   const quoted = !task.wakeup_id && !!task.trigger_summary && !!task.trigger_comment_id;
-  const agentName = getActorName("agent", task.agent_id);
+  const agentName = formatRunName(getActorName("agent", task.agent_id), task);
   const label = quoted ? t(($) => $.runs_timeline.quoted, { text: trigger }) : trigger;
-  const model = run.usage?.models[0];
+  // Usage models are absent until the daemon reports a finished run, so the
+  // task's stamped model is the only name a live/queued row has (M-683).
+  const model = run.usage?.models[0] ?? task.model_override;
   const detailsId = `run-details-${task.id}`;
 
   return (
@@ -928,14 +934,24 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
           )}
         </RunTriggerLabel>
         <ArrowRight aria-hidden className={cn(COL.arrow, "size-3 text-faint-foreground")} />
-        <span className={cn(COL.agent, "flex items-center gap-1.5")}>
+        <span className={cn(COL.agent, "flex min-w-0 items-center gap-1.5")}>
           <ActorAvatar actorType="agent" actorId={task.agent_id} size="xs" enableHoverCard />
-          <span className="truncate">{agentName}</span>
+          <span className="min-w-0 truncate">{agentName}</span>
+          <TierBadge
+            tierId={task.tier_id}
+            tierName={task.tier_name}
+            modelOverride={task.model_override}
+            runtimeId={task.runtime_id}
+            explicit={task.tier_explicit}
+            parked={task.tier_parked}
+            fallback={task.tier_quality_fallback}
+            unverified={task.tier_quality_unverified}
+          />
         </span>
         <span className={cn(COL.model, "min-w-0")}>
           {model ? (
             <span
-              title={run.usage!.models.join(", ")}
+              title={run.usage?.models.join(", ") ?? model}
               className="inline-block max-w-full truncate rounded-xs bg-muted px-1.5 py-0.5 align-middle text-micro text-muted-foreground"
             >
               {shortModelName(model)}
@@ -1074,6 +1090,10 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
       : run.active
         ? "text-info"
         : undefined;
+  // A run that has not reported usage still knows the model it was stamped
+  // with; prefer the reported list when present (M-683).
+  const modelLabel =
+    usage && usage.models.length > 0 ? usage.models.join(", ") : run.task.model_override || null;
 
   return (
     <div id={id} className="grid grid-cols-1 gap-x-8 gap-y-4 px-3 pt-2 pb-4 pl-[4.5rem] text-caption md:grid-cols-[minmax(0,1fr)_16rem]">
@@ -1117,10 +1137,10 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] content-start gap-x-3 gap-y-1">
         <dt className="text-muted-foreground">{t(($) => $.runs_timeline.detail_status)}</dt>
         <dd className={cn("min-w-0", statusTone)}>{[statusLabel, reason].filter(Boolean).join(" · ")}</dd>
-        {usage && usage.models.length > 0 && (
+        {modelLabel && (
           <>
             <dt className="text-muted-foreground">{t(($) => $.runs_timeline.detail_model)}</dt>
-            <dd className="min-w-0 break-words">{usage.models.join(", ")}</dd>
+            <dd className="min-w-0 break-words">{modelLabel}</dd>
           </>
         )}
         {usage && hit != null && (

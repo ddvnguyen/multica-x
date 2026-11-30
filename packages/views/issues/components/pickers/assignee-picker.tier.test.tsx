@@ -116,18 +116,18 @@ describe("AssigneePicker tier step", () => {
     });
   });
 
-  // M-660: the harness is derived from the runtime (decision 01a20be2), so
-  // the flow is one step shorter: model, then the runtime that serves it.
-  it("walks model → runtime and writes the tier id once", async () => {
+  // M-683: the harness is derived from the runtime (decision 01a20be2). A
+  // model served by exactly one runtime has nothing to choose on step two, so
+  // the picker writes the tier directly and names the runtime inline.
+  it("picks a single-runtime model directly and writes the tier id", async () => {
     const user = userEvent.setup();
     const onUpdate = vi.fn();
     renderTierPicker(onUpdate);
 
     await openTierStep(user);
+    expect(await screen.findByText("Codebuddy · #fast")).toBeTruthy();
     await user.click(await screen.findByText("model-a"));
-    expect(screen.queryByText("Harness")).toBeNull();
-    expect(await screen.findByText("Runtime")).toBeTruthy();
-    await user.click(await screen.findByText("Codebuddy"));
+    expect(screen.queryByText("Runtime")).toBeNull();
 
     expect(onUpdate).toHaveBeenCalledWith({
       assignee_type: "agent",

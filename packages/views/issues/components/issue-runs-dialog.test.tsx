@@ -402,6 +402,29 @@ describe("IssueRunsDialog", () => {
     expect(within(details).getByText("Total")).toBeInTheDocument();
   });
 
+  it("names the tier on the row and the stamped model before usage lands", () => {
+    // A live/queued run has no usage report yet, so the tier badge and the
+    // Model column must come from the task's own stamp (M-683).
+    open([
+      makeTask({
+        tier_id: "tier-fast",
+        tier_name: "fast",
+        model_override: "m-8db1ccbba6",
+        runtime_id: "",
+      }),
+    ]);
+
+    expect(screen.getByText("Lambda[fast]")).toBeInTheDocument();
+    expect(screen.getByText("fast")).toBeInTheDocument();
+    expect(screen.getByTitle("m-8db1ccbba6")).toHaveTextContent("m-8db1ccbba6");
+
+    const toggle = screen.getByRole("button", { name: "Run details" });
+    fireEvent.click(toggle);
+    const details = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    expect(within(details).getByText("Model")).toBeInTheDocument();
+    expect(within(details).getByText("m-8db1ccbba6")).toBeInTheDocument();
+  });
+
   it("names a wakeup run by its rule, not as a quote", () => {
     // A wakeup run carries the thread's comment id and the rule's instruction
     // as its summary; neither is something a person said.

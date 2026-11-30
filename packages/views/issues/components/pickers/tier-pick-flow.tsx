@@ -160,21 +160,43 @@ export function TierPickFlow({
               <span className="truncate">{autoLabel ?? t(($) => $.pickers.tier.tier_auto)}</span>
             </PickerItem>
           )}
-          {tree.map((candidate) => (
-            <PickerItem
-              key={candidate.key}
-              selected={false}
-              onClick={() => setModel(candidate.key)}
-              tooltip={t(($) => $.pickers.tier.pick_model_count, {
-                count: tierPickModelCount(candidate),
-              })}
-            >
-              <span className="block min-w-0 truncate">
-                {modelLabel(candidate.harnesses[0]?.entries[0]?.runtimeId, candidate.label) ??
-                  candidate.label}
-              </span>
-            </PickerItem>
-          ))}
+          {tree.map((candidate) => {
+            // A model served by exactly one runtime has nothing to choose on
+            // step two, so picking it picks its single tier directly (M-683).
+            const candidateEntries = candidate.harnesses.flatMap((harness) => harness.entries);
+            const singleEntry = candidateEntries.length === 1 ? candidateEntries[0] : undefined;
+            return (
+              <PickerItem
+                key={candidate.key}
+                selected={singleEntry ? selectedTierId === singleEntry.tier.id : false}
+                onClick={() => {
+                  if (singleEntry) onPick(singleEntry.tier.id);
+                  else setModel(candidate.key);
+                }}
+                tooltip={
+                  singleEntry
+                    ? singleEntry.runtimeLabel
+                    : t(($) => $.pickers.tier.pick_model_count, {
+                        count: tierPickModelCount(candidate),
+                      })
+                }
+              >
+                <span className="block min-w-0 flex-1 text-left">
+                  <span className="block truncate text-label font-medium">
+                    {modelLabel(
+                      singleEntry?.runtimeId ?? candidate.harnesses[0]?.entries[0]?.runtimeId,
+                      candidate.label,
+                    ) ?? candidate.label}
+                  </span>
+                  {singleEntry && (
+                    <span className="mt-0.5 block truncate text-micro text-muted-foreground">
+                      {singleEntry.runtimeLabel} · {singleEntry.tierLabel}
+                    </span>
+                  )}
+                </span>
+              </PickerItem>
+            );
+          })}
         </PickerSection>
       </>
     );

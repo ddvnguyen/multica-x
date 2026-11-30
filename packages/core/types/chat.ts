@@ -177,6 +177,14 @@ export interface ChatMessage {
   quick_actions?: ChatQuickAction[];
   /** Set on a wakeup turn's input (message_kind "wakeup"). */
   wakeup_id?: string | null;
+  /**
+   * M-683: read-time tier/model stamp of the run behind an assistant turn,
+   * so the bubble names the tier and model even on a cold client.
+   */
+  tier_id?: string | null;
+  tier_name?: string | null;
+  model_override?: string | null;
+  runtime_id?: string | null;
 }
 
 export interface ChatMessagesCursor {
@@ -322,6 +330,11 @@ export interface ChatPendingTask {
    * database status `queued` before claim, but is never duplicated here.
    */
   queued_tasks?: ChatQueuedTask[];
+  /** M-683: tier/model stamp of the in-flight turn, hydrated at read time. */
+  tier_id?: string | null;
+  tier_name?: string | null;
+  model_override?: string | null;
+  runtime_id?: string | null;
 }
 
 export type ChatWakeupKind = "condition" | "at" | "check";

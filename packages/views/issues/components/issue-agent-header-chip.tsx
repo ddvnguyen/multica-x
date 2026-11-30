@@ -13,6 +13,7 @@ import { BorderBeam } from "@multica/ui/components/common/border-beam";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import type { AgentTask } from "@multica/core/types";
 import { TranscriptButton } from "../../common/task-transcript";
+import { useAgentRunName } from "../../common/agent-run-name";
 import { AgentAvatarStack } from "../../agents/components/agent-avatar-stack";
 import { ActiveTaskRow } from "./execution-log-section";
 import { useT } from "../../i18n";
@@ -141,12 +142,24 @@ function ActiveChip({
 }: ActiveChipProps) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
+  const formatRunName = useAgentRunName();
   const [open, setOpen] = useState(false);
 
   const activeTasks = [...running, ...queued];
   const agentIds = [...new Set(activeTasks.map((task) => task.agent_id))];
   const anyRunning = running.length > 0;
   const isSingle = agentIds.length === 1;
+  // The live chip names the run, not just the agent (M-683): a single agent
+  // may be working on a tiered run, so the label carries `Name[tier]` exactly
+  // like the comment headers and execution log. Prefer the running task when
+  // the agent has both a running and a queued turn.
+  const singleTask = isSingle
+    ? (running.find((task) => task.agent_id === agentIds[0]) ??
+      activeTasks.find((task) => task.agent_id === agentIds[0]))
+    : undefined;
+  const singleName = singleTask
+    ? formatRunName(getActorName("agent", singleTask.agent_id), singleTask)
+    : getActorName("agent", agentIds[0] ?? "");
   // Copy must follow the actual state: "is working" only when something is
   // truly running. With nothing running (queued / dispatched / parked on a
   // path lock) the chip reads "is queued" so a not-yet-started agent isn't
@@ -155,7 +168,7 @@ function ActiveChip({
     ? t(
         ($) =>
           anyRunning ? $.agent_live.is_working : $.agent_live.is_queued,
-        { name: getActorName("agent", agentIds[0] ?? "") },
+        { name: singleName },
       )
     : t(
         ($) =>

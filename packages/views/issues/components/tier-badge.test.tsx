@@ -29,11 +29,36 @@ vi.mock("@multica/core/workspace/queries", () => ({
   }),
 }));
 
+const CATALOG = vi.hoisted(() => ({
+  "rt-a": {
+    models: [
+      { id: "model-a", label: "Model A Display" },
+      { id: "m-8db1ccbba6", label: "DeepSeek V4.1 Flash" },
+    ],
+  },
+}));
+
+vi.mock("@multica/core/runtimes", () => ({
+  runtimeModelsOptions: (runtimeId: string | null | undefined) => ({
+    enabled: Boolean(runtimeId),
+    queryKey: ["runtime-models", runtimeId],
+    queryFn: async () => CATALOG[runtimeId as keyof typeof CATALOG] ?? { models: [] },
+  }),
+}));
+
 vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => ({ id: "ws" }),
 }));
 
-function renderBadge(props: { tierId?: string; explicit?: boolean; parked?: boolean }) {
+function renderBadge(props: {
+  tierId?: string;
+  tierName?: string;
+  modelOverride?: string;
+  runtimeId?: string;
+  showModel?: boolean;
+  explicit?: boolean;
+  parked?: boolean;
+}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -73,5 +98,29 @@ describe("TierBadge", () => {
   it("marks a parked row", async () => {
     renderBadge({ tierId: "tier-a", parked: true });
     expect(await screen.findByText("fast · waiting", {}, { timeout: 2000 })).toBeTruthy();
+  });
+
+  // M-683: the read-time stamp names the run even when the tier catalog has
+  // not loaded or the tier was deleted after the run was stamped.
+  it("renders from the read-time stamp without the catalog", async () => {
+    renderBadge({ tierId: "tier-deleted", tierName: "fast-live", modelOverride: "model-a" });
+    expect(await screen.findByText("fast-live", {}, { timeout: 2000 })).toBeTruthy();
+  });
+
+  it("shows the runtime catalog label for an opaque model id", async () => {
+    renderBadge({
+      tierId: "tier-a",
+      tierName: "fast",
+      modelOverride: "m-8db1ccbba6",
+      runtimeId: "rt-a",
+      showModel: true,
+    });
+    expect(await screen.findByText("fast · DeepSeek V4.1 Flash", {}, { timeout: 2000 })).toBeTruthy();
+    expect(screen.queryByText(/m-8db1ccbba6/)).toBeNull();
+  });
+
+  it("renders the model alone when the run carries no tier", async () => {
+    renderBadge({ modelOverride: "model-a", runtimeId: "rt-a" });
+    expect(await screen.findByText("Model A Display", {}, { timeout: 2000 })).toBeTruthy();
   });
 });

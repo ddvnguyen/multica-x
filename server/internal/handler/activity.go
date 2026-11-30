@@ -46,6 +46,14 @@ type TimelineEntry struct {
 	ResolvedByType *string              `json:"resolved_by_type,omitempty"`
 	ResolvedByID   *string              `json:"resolved_by_id,omitempty"`
 	SourceTaskID   *string              `json:"source_task_id,omitempty"`
+	// SourceTier* / SourceModelOverride / SourceRuntimeID name the run that
+	// produced this comment, hydrated at read time from its source task
+	// (M-683). Display-only; empty when the run carries no stamp or the tier
+	// was deleted.
+	SourceTierID        *string `json:"source_tier_id,omitempty"`
+	SourceTierName      *string `json:"source_tier_name,omitempty"`
+	SourceModelOverride *string `json:"source_model_override,omitempty"`
+	SourceRuntimeID     *string `json:"source_runtime_id,omitempty"`
 	// Set only on a tombstone: a comment deleted while it still had replies.
 	DeletedAt *string `json:"deleted_at,omitempty"`
 	// Supplements lists every running turn this comment steered; the single
@@ -222,6 +230,10 @@ func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entries := h.mergeTimeline(r, comments, activities, !wantWrapped)
+	// Name the run behind each agent comment so its header can show the tier
+	// and model without waiting for the issue-task cache (M-683). One batch
+	// lookup for the whole response, never one per entry.
+	h.hydrateTimelineRunTiers(ctx, uuidToString(issue.WorkspaceID), entries)
 	// The current-member directory deliberately excludes departed members, but
 	// timeline attribution must remain readable after they leave. Hydrate only
 	// the member ids already present in this authorised issue response; lookup

@@ -595,8 +595,20 @@ export function ActiveTaskRow({
         ) : (
           <span className={`${tone} min-w-0 truncate`}>{label}</span>
         )}
-        <TierBadge tierId={task.tier_id} explicit={task.tier_explicit} parked={task.tier_parked} fallback={task.tier_quality_fallback} unverified={task.tier_quality_unverified} />
       </RowStatus>
+      {/* Outside RowStatus: the row swaps its status column for actions on
+          hover, but the tier/model stamp must stay readable (M-683). */}
+      <TierBadge
+        tierId={task.tier_id}
+        tierName={task.tier_name}
+        modelOverride={task.model_override}
+        runtimeId={task.runtime_id}
+        showModel
+        explicit={task.tier_explicit}
+        parked={task.tier_parked}
+        fallback={task.tier_quality_fallback}
+        unverified={task.tier_quality_unverified}
+      />
       <RowActions>
         <RunSteerControls task={task} issueId={issueId} />
         {showTranscript && (
@@ -745,7 +757,6 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
           <TaskCommentCoverage task={task} />
           <RowStatus title={statusTitle} wrap={!!usage?.credits.size}>
             <TaskStatusIcon status={task.status} />
-            <TierBadge tierId={task.tier_id} explicit={task.tier_explicit} parked={task.tier_parked} fallback={task.tier_quality_fallback} unverified={task.tier_quality_unverified} />
             <span className="sr-only">{[label, time].filter(Boolean).join(" · ")}</span>
             {usage ? (
               <span className="tabular-nums">{formatSpend(usage)}</span>
@@ -753,6 +764,19 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
               <span className="text-faint-foreground">—</span>
             )}
           </RowStatus>
+          {/* Past runs keep their tier/model stamp visible while the status
+              column collapses into actions on hover (M-683). */}
+          <TierBadge
+            tierId={task.tier_id}
+            tierName={task.tier_name}
+            modelOverride={task.model_override}
+            runtimeId={task.runtime_id}
+            showModel
+            explicit={task.tier_explicit}
+            parked={task.tier_parked}
+            fallback={task.tier_quality_fallback}
+            unverified={task.tier_quality_unverified}
+          />
           <RowActions>
             <TranscriptButton task={task} agentName="" title={t(($) => $.execution_log.transcript_tooltip)} />
             <DshSessionButton task={task} title={t(($) => $.execution_log.open_session_tooltip)} />
