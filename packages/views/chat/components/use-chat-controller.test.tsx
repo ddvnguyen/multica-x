@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import type { Agent, ChatPendingTask, ChatSession, Project } from "@multica/core/types";
 
 interface QueuedRestore {
@@ -129,11 +130,18 @@ vi.mock("@multica/core/api", () => ({
   // failures have no reason code.
   dispatchReasonCode: () => undefined,
 }));
+const roleTypeEnabledRef = vi.hoisted(() => ({ current: false }));
 vi.mock("@multica/core/agents", () => ({
   isAgentRuntimeBound: (agent: { runtime_id: string; runtime_bound?: boolean }) =>
     agent.runtime_bound !== false && agent.runtime_id.length > 0,
+  isAgentRunnable: (
+    agent: { runtime_id: string; runtime_bound?: boolean; subtype?: string },
+    enabled: boolean,
+  ) =>
+    (enabled && agent?.subtype === "role") ||
+    (agent.runtime_bound !== false && agent.runtime_id.length > 0),
   isRoleAgent: (agent: { subtype?: string } | null | undefined) => agent?.subtype === "role",
-  useAgentRoleTypeEnabled: () => false,
+  useAgentRoleTypeEnabled: () => roleTypeEnabledRef.current,
   useAgentPresenceDetail: () => ({ availability: "online" }),
   useWorkspaceAgentAvailability: () => "available",
 }));
@@ -1180,6 +1188,8 @@ describe("useChatController durable draft restores (#5219)", () => {
 // to an agent, so only `activeSessionId` can answer it.
 describe("useChatController.handleSend — compose target tracking", () => {
   beforeEach(() => {
+    roleTypeEnabledRef.current = false;
+    vi.mocked(toast.error).mockClear();
     h.store.setActiveSession.mockClear();
     h.createSessionMutate.mockClear();
     h.createSessionMutate.mockResolvedValue({ id: "new-session" });
@@ -1265,6 +1275,36 @@ describe("useChatController.handleSend — compose target tracking", () => {
     expect(h.createSessionMutate).not.toHaveBeenCalled();
     expect(api.sendChatMessage).not.toHaveBeenCalled();
     expect(commitInput).not.toHaveBeenCalled();
+  });
+
+  it("sends for a flag-on Role with no runtime and no runtime-required toast", async () => {
+    roleTypeEnabledRef.current = true;
+    h.store.activeSessionId = null;
+    h.store.selectedAgentId = "role-1";
+    h.sessions = [];
+    h.agents = [
+      {
+        ...agentA,
+        id: "role-1",
+        subtype: "role",
+        runtime_id: "",
+        runtime_bound: false,
+      } as unknown as Agent,
+    ];
+    const { result } = renderHook(() => useChatController());
+    const commitInput = vi.fn();
+
+    let sent = true;
+    await act(async () => {
+      sent = await result.current.handleSend("hello", undefined, commitInput);
+    });
+
+    expect(sent).toBe(true);
+    expect(h.createSessionMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ agent_id: "role-1" }),
+    );
+    expect(api.sendChatMessage).toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("scrubs the composer even if the agent picker moved mid-send", async () => {

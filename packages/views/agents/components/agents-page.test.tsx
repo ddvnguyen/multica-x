@@ -97,6 +97,12 @@ vi.mock("sonner", () => ({
 vi.mock("@multica/core/agents", () => ({
   isAgentRuntimeBound: (agent: { runtime_id: string; runtime_bound?: boolean }) =>
     agent.runtime_bound !== false && agent.runtime_id.length > 0,
+  isAgentRunnable: (
+    agent: { runtime_id: string; runtime_bound?: boolean; subtype?: string },
+    enabled: boolean,
+  ) =>
+    (enabled && agent?.subtype === "role") ||
+    (agent.runtime_bound !== false && agent.runtime_id.length > 0),
   isRoleAgent: (agent: { subtype?: string }) => agent?.subtype === "role",
   useAgentRoleTypeEnabled: () => mocks.roleTypeEnabled === true,
   agentRunCounts30dOptions: () => ({ queryKey: ["agent-run-counts"] }),

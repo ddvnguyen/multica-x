@@ -68,7 +68,7 @@ import { ProjectPicker } from "../projects/components/project-picker";
 import { DueDatePicker, PriorityIcon, PriorityPicker } from "../issues/components";
 import { canAssignAgent } from "../issues/components/pickers/assignee-picker";
 import { TierPickFlow } from "../issues/components/pickers/tier-pick-flow";
-import { isAgentRuntimeBound, isRoleAgent, useAgentRoleTypeEnabled } from "@multica/core/agents";
+import { isAgentRunnable, isRoleAgent, useAgentRoleTypeEnabled } from "@multica/core/agents";
 import {
   PropertyPicker,
   PickerItem,
@@ -158,6 +158,9 @@ export function AgentCreatePanel({
     [members, userId],
   );
 
+  // M-633: Role-only — plain Agents and squads route to a leader directly,
+  // only a Role pick shows the tier row (below) and sends `tier_id`.
+  const roleTypeEnabled = useAgentRoleTypeEnabled(wsId);
   // Visible = not archived AND assignable by this user. Squads inherit
   // their leader agent's reachability: the backend always routes a squad
   // pick to the leader, so hiding squads whose leader isn't visible keeps
@@ -167,10 +170,10 @@ export function AgentCreatePanel({
       agents.filter(
         (a) =>
           !a.archived_at &&
-          isAgentRuntimeBound(a) &&
+          isAgentRunnable(a, roleTypeEnabled) &&
           canAssignAgent(a, userId, memberRole),
       ),
-    [agents, userId, memberRole],
+    [agents, userId, memberRole, roleTypeEnabled],
   );
   const visibleAgentIds = useMemo(
     () => new Set(visibleAgents.map((a) => a.id)),
@@ -272,9 +275,6 @@ export function AgentCreatePanel({
     if (actor?.type !== "squad") return undefined;
     return visibleSquads.find((s) => s.id === actor.id);
   }, [actor, visibleSquads]);
-  // M-633: Role-only — plain Agents and squads route to a leader directly,
-  // only a Role pick shows the tier row (below) and sends `tier_id`.
-  const roleTypeEnabled = useAgentRoleTypeEnabled(wsId);
   const isRoleActor = roleTypeEnabled && !!selectedAgent && isRoleAgent(selectedAgent);
   const sendTierId = isRoleActor ? tierId : null;
 

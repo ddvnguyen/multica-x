@@ -15,7 +15,7 @@ import {
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useReducedMotion } from "@multica/core/appearance";
 import { api } from "@multica/core/api";
-import { isAgentRuntimeBound } from "@multica/core/agents";
+import { isAgentRunnable, useAgentRoleTypeEnabled } from "@multica/core/agents";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
@@ -107,7 +107,7 @@ export function ChatWindow() {
   const annotations = useChatAnnotations({
     sessionId: activeSessionId,
     agentName: activeAgent?.name,
-    enabled: !c.isSessionArchived && !c.isAgentArchived && !c.isAgentAccessRevoked && c.isAgentRuntimeBound && !c.noAgent,
+    enabled: !c.isSessionArchived && !c.isAgentArchived && !c.isAgentAccessRevoked && c.isAgentRunnable && !c.noAgent,
   });
 
   // Mount / unmount logging. ChatWindow lives in DashboardLayout, so this
@@ -358,7 +358,7 @@ export function ChatWindow() {
               c.isSessionArchived ||
               c.isAgentArchived ||
               c.isAgentAccessRevoked ||
-              !c.isAgentRuntimeBound ||
+              !c.isAgentRunnable ||
               c.noAgent
             }
             quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
@@ -389,7 +389,7 @@ export function ChatWindow() {
         <AgentAccessRevokedBanner agentName={activeAgent?.name} />
       ) : c.isAgentArchived ? (
         <ArchivedAgentBanner agentName={activeAgent?.name} />
-      ) : !c.isAgentRuntimeBound && activeAgent ? (
+      ) : !c.isAgentRunnable && activeAgent ? (
         <RuntimeRequiredBanner
           agentId={activeAgent.id}
           agentName={activeAgent.name}
@@ -434,12 +434,12 @@ export function ChatWindow() {
           c.isSessionArchived ||
           c.isAgentArchived ||
           c.isAgentAccessRevoked ||
-          !c.isAgentRuntimeBound
+          !c.isAgentRunnable
         }
         noAgent={c.noAgent}
         agentArchived={c.isAgentArchived}
         agentAccessRevoked={c.isAgentAccessRevoked}
-        agentRuntimeRequired={!c.isAgentRuntimeBound}
+        agentRuntimeRequired={!c.isAgentRunnable}
         agentName={activeAgent?.name}
         projects={c.projects}
         projectId={c.activeProjectId}
@@ -586,7 +586,8 @@ function AgentPickerItem({
   onSelect: (agent: Agent) => void;
 }) {
   const { t } = useT("chat");
-  const runtimeBound = isAgentRuntimeBound(agent);
+  const roleTypeEnabled = useAgentRoleTypeEnabled(useWorkspaceId() ?? "");
+  const runtimeBound = isAgentRunnable(agent, roleTypeEnabled);
   return (
     <PickerItem
       selected={isCurrent}

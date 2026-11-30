@@ -108,7 +108,7 @@ export function ChatPage() {
   const annotations = useChatAnnotations({
     sessionId: c.activeSessionId,
     agentName: c.activeAgent?.name,
-    enabled: !c.isSessionArchived && !c.isAgentArchived && !c.isAgentAccessRevoked && c.isAgentRuntimeBound && !c.noAgent,
+    enabled: !c.isSessionArchived && !c.isAgentArchived && !c.isAgentAccessRevoked && c.isAgentRunnable && !c.noAgent,
   });
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
@@ -367,7 +367,7 @@ export function ChatPage() {
             c.isSessionArchived ||
             c.isAgentArchived ||
             c.isAgentAccessRevoked ||
-            !c.isAgentRuntimeBound ||
+            !c.isAgentRunnable ||
             c.noAgent
           }
           onRegenerateQuickActions={(message) =>
@@ -396,7 +396,7 @@ export function ChatPage() {
         <NoAgentBanner />
       ) : c.isAgentArchived ? (
         <ArchivedAgentBanner agentName={c.activeAgent?.name} />
-      ) : !c.isAgentRuntimeBound && c.activeAgent ? (
+      ) : !c.isAgentRunnable && c.activeAgent ? (
         <RuntimeRequiredBanner
           agentId={c.activeAgent.id}
           agentName={c.activeAgent.name}
@@ -437,12 +437,12 @@ export function ChatPage() {
           c.isSessionArchived ||
           c.isAgentArchived ||
           c.isAgentAccessRevoked ||
-          !c.isAgentRuntimeBound
+          !c.isAgentRunnable
         }
         noAgent={c.noAgent}
         agentArchived={c.isAgentArchived}
         agentAccessRevoked={c.isAgentAccessRevoked}
-        agentRuntimeRequired={!c.isAgentRuntimeBound}
+        agentRuntimeRequired={!c.isAgentRunnable}
         agentName={c.activeAgent?.name}
         projects={c.projects}
         projectId={c.activeProjectId}

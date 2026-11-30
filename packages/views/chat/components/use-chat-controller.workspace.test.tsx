@@ -22,6 +22,7 @@ vi.mock("@multica/core/auth", () => ({
 }));
 vi.mock("@multica/core/agents", () => ({
   isAgentRuntimeBound: () => false,
+  isAgentRunnable: () => false,
   isRoleAgent: () => false,
   useAgentRoleTypeEnabled: () => false,
   useAgentPresenceDetail: () => ({ availability: "online" }),

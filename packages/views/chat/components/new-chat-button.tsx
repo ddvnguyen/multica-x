@@ -14,7 +14,8 @@ import {
 } from "../../issues/components/pickers/property-picker";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 import type { Agent } from "@multica/core/types";
-import { isAgentRuntimeBound } from "@multica/core/agents";
+import { useWorkspaceId } from "@multica/core/hooks";
+import { isAgentRunnable, useAgentRoleTypeEnabled } from "@multica/core/agents";
 import { toast } from "sonner";
 import { useT } from "../../i18n";
 
@@ -127,7 +128,8 @@ function AgentPickerItem({
   onSelect: (agent: Agent) => void;
 }) {
   const { t } = useT("chat");
-  const runtimeBound = isAgentRuntimeBound(agent);
+  const roleTypeEnabled = useAgentRoleTypeEnabled(useWorkspaceId() ?? "");
+  const runtimeBound = isAgentRunnable(agent, roleTypeEnabled);
   return (
     <PickerItem
       selected={isCurrent}
@@ -175,6 +177,7 @@ export function NewChatButton({
 }) {
   const { t } = useT("chat");
   const label = t(($) => $.window.new_chat_tooltip);
+  const roleTypeEnabled = useAgentRoleTypeEnabled(useWorkspaceId() ?? "");
 
   if (agents.length <= 1) {
     const only = agents[0] ?? null;
@@ -188,7 +191,7 @@ export function NewChatButton({
               className="text-muted-foreground"
               aria-label={label}
               onClick={() => {
-                if (only && !isAgentRuntimeBound(only)) {
+                if (only && !isAgentRunnable(only, roleTypeEnabled)) {
                   toast.error(t(($) => $.input.runtime_required_toast));
                   return;
                 }

@@ -22,7 +22,8 @@ import { childIssuesOptions, issueDetailOptions, useCreateIssueWakeup } from "@m
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { labelListOptions } from "@multica/core/labels/queries";
 import { propertyListOptions } from "@multica/core/properties/queries";
-import { isAgentRuntimeBound } from "@multica/core/agents";
+import { isAgentRunnable, useAgentRoleTypeEnabled } from "@multica/core/agents";
+import { useWorkspaceId } from "@multica/core/hooks";
 import { ApiError } from "@multica/core/api";
 import { agentListOptions, memberListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import { shortcutMatchesEvent, useShortcut } from "@multica/core/shortcuts";
@@ -641,6 +642,7 @@ function AgentChoice({
 }) {
   const [open, setOpen] = useState(false);
   const { setFilter, matches } = useMatches();
+  const roleTypeEnabled = useAgentRoleTypeEnabled(useWorkspaceId() ?? "");
   const { data = [] } = useQuery(agentListOptions(workspaceId));
   const agents = useMemo(() => data.filter((a) => !a.archived_at), [data]);
   const selected = agents.find((a) => a.id === value);
@@ -684,7 +686,7 @@ function AgentChoice({
             <PickerItem
               key={a.id}
               selected={a.id === value}
-              disabled={!allowAny && !isAgentRuntimeBound(a)}
+              disabled={!allowAny && !isAgentRunnable(a, roleTypeEnabled)}
               onClick={() => pick(a.id)}
             >
               <ActorAvatar actorType="agent" actorId={a.id} size="sm" showStatusDot />

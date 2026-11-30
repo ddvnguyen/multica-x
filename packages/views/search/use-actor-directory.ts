@@ -2,7 +2,12 @@
 
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { isAgentRuntimeBound, useWorkspacePresenceMap, type AgentAvailability } from "@multica/core/agents";
+import {
+  isAgentRunnable,
+  useAgentRoleTypeEnabled,
+  useWorkspacePresenceMap,
+  type AgentAvailability,
+} from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { canAssignAgentToIssue, useCurrentMember } from "@multica/core/permissions";
 import { runtimeDisplayLabel, runtimeListOptions } from "@multica/core/runtimes";
@@ -41,6 +46,7 @@ const EMPTY_MEMBERS: MemberWithUser[] = [];
  */
 export function useActorDirectory(enabled: boolean) {
   const wsId = useWorkspaceId();
+  const roleTypeEnabled = useAgentRoleTypeEnabled(wsId ?? "");
   const { userId, role } = useCurrentMember(wsId);
   const { data: agentsData = EMPTY_AGENTS } = useQuery({ ...agentListOptions(wsId), enabled });
   const { data: squadsData = EMPTY_SQUADS } = useQuery({ ...squadListOptions(wsId), enabled });
@@ -54,7 +60,7 @@ export function useActorDirectory(enabled: boolean) {
       .filter((agent) => !agent.archived_at)
       .map((agent) => {
         const decision = canAssignAgentToIssue(agent, { userId, role });
-        const runtimeBound = isAgentRuntimeBound(agent);
+        const runtimeBound = isAgentRunnable(agent, roleTypeEnabled);
         const runtime = agent.runtime_id ? runtimeById.get(agent.runtime_id) : undefined;
         return {
           agent,
@@ -65,7 +71,7 @@ export function useActorDirectory(enabled: boolean) {
           runtimeLabel: runtime ? runtimeDisplayLabel(runtime) : null,
         };
       });
-  }, [agentsData, byAgent, role, runtimes, userId]);
+  }, [agentsData, byAgent, role, roleTypeEnabled, runtimes, userId]);
 
   const squads = useMemo<SquadEntry[]>(() => {
     const runnable = new Set(agents.filter((entry) => entry.runtimeBound).map((entry) => entry.agent.id));

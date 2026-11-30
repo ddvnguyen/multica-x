@@ -18,7 +18,7 @@ import {
   SquarePen,
   UserPlus,
 } from "@multica/ui/icons";
-import { isAgentRuntimeBound } from "@multica/core/agents";
+import { isAgentRunnable, useAgentRoleTypeEnabled } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
 import type { CommandBarContext } from "@multica/core/command-bar";
 import { useUpdateAutopilot } from "@multica/core/autopilots/mutations";
@@ -112,6 +112,7 @@ export function useAgentCommandGroup(context: ContextOf<"agent"> | null): Palett
   const { t } = useT("search");
   const { t: tAgents } = useT("agents");
   const wsId = useWorkspaceId();
+  const roleTypeEnabled = useAgentRoleTypeEnabled(wsId ?? "");
   const p = useWorkspacePaths();
   const navigation = useNavigation();
   const { userId, role } = useCurrentMember(wsId);
@@ -127,7 +128,7 @@ export function useAgentCommandGroup(context: ContextOf<"agent"> | null): Palett
     const { agent } = context;
     if (agent.archived_at) return null;
     const allowed = canAssignAgentToIssue(agent, { userId, role }).allowed;
-    const runtimeBound = isAgentRuntimeBound(agent);
+    const runtimeBound = isAgentRunnable(agent, roleTypeEnabled);
     // Same gate as the agent page's own buttons: say why instead of opening
     // a chat or a form that cannot start a run.
     const guard = (proceed: () => void) => () => {
@@ -194,7 +195,7 @@ export function useAgentCommandGroup(context: ContextOf<"agent"> | null): Palett
       heading: <ContextHeading label={t(($) => $.context.current_agent)} subject={agent.name} />,
       commands,
     };
-  }, [context, navigation, p, pinAgent, pinnedAgents, role, t, tAgents, unpinAgent, userId]);
+  }, [context, navigation, p, pinAgent, pinnedAgents, role, roleTypeEnabled, t, tAgents, unpinAgent, userId]);
 }
 
 export function useAutopilotCommandGroup(
