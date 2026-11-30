@@ -1427,6 +1427,13 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load agent runtime availability")
 		return
 	}
+	// M-682: runtime-less Roles cannot be projected by the runtime-keyed loader
+	// above (they have no runtime id). Their bucket comes from their tier members.
+	roleAvailabilityByID, err := h.loadRoleRuntimeAvailability(r.Context(), agents, workspaceID, time.Now())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load agent role availability")
+		return
+	}
 
 	// Batch-load skills for all agents to avoid N+1.
 	skillRows, err := h.Queries.ListAgentSkillsByWorkspace(r.Context(), parseUUID(workspaceID))
@@ -1494,6 +1501,9 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		if availability, ok := runtimeAvailabilityByID[resp.RuntimeID]; ok && !a.ArchivedAt.Valid {
 			resp.RuntimeAvailability = availability
 		}
+		if availability, ok := roleAvailabilityByID[resp.ID]; ok {
+			resp.RuntimeAvailability = availability
+		}
 		applyInvocationTargetsToResponse(&resp, targets)
 		if skills, ok := skillMap[resp.ID]; ok {
 			resp.Skills = skills
@@ -1554,6 +1564,14 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if availability, ok := runtimeAvailability[resp.RuntimeID]; ok {
+		resp.RuntimeAvailability = availability
+	}
+	roleAvailability, err := h.loadRoleRuntimeAvailability(r.Context(), []db.Agent{agent}, workspaceID, time.Now())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load agent role availability")
+		return
+	}
+	if availability, ok := roleAvailability[resp.ID]; ok {
 		resp.RuntimeAvailability = availability
 	}
 	if !h.enrichAgentResponseWithTargetsHTTP(w, r, &resp, agent.ID) {
