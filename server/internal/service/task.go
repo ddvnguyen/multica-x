@@ -1173,10 +1173,36 @@ type TierTriggerOverride struct {
 	RuntimeID     pgtype.UUID
 	Model         string
 	Requester     pgtype.UUID
+
+	// M-662 soft thread-tier preference. These fields are deliberately NOT
+	// considered by IsZero: a reused thread tier must never be stamped
+	// tier_explicit or take the explicit pick's park-without-fallback path.
+	// ThreadCommentID is the comment that woke the Role; the resolver walks
+	// that comment's thread to find the preferred tier. ThreadAuthorID is the
+	// comment author's user id only when the author is a member — an agent
+	// author must not spend a manual-only tier a second time.
+	ThreadCommentID pgtype.UUID
+	ThreadAuthorID  pgtype.UUID
 }
 
 func (o TierTriggerOverride) IsZero() bool {
 	return !o.TierID.Valid && !o.PresetID.Valid && !o.RuntimeID.Valid && o.Model == ""
+}
+
+// withRoleThreadTierPreference arms the M-662 soft tier preference for a Role
+// woken by a comment with no explicit tier or preset. Every other trigger —
+// plain Agents, top-level/assignee wakes without a comment, preset picks,
+// runtime overrides and explicit @Role#tier — is left untouched.
+func (s *TaskService) withRoleThreadTierPreference(ctx context.Context, agent db.Agent, triggerCommentID pgtype.UUID, override TierTriggerOverride) TierTriggerOverride {
+	if !roleRunEnabled(ctx, s, agent) || !override.IsZero() || !triggerCommentID.Valid {
+		return override
+	}
+	override.ThreadCommentID = triggerCommentID
+	comment, err := s.Queries.GetComment(ctx, triggerCommentID)
+	if err == nil && comment.AuthorType == "member" {
+		override.ThreadAuthorID = comment.AuthorID
+	}
+	return override
 }
 
 // tierExplicitFlag marks the M-359 run record: the stamp came from a
@@ -1551,6 +1577,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 	if roleRunEnabled(ctx, s, agent) {
 		tierRequester = rolePickRequester(actorUserID, rolePickOriginator)
 	}
+	override = s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, override)
 	tierRes, tierParked, tierQueuedOnly, tierErr := s.applyTierResolutionWithOverride(ctx, agent, issue.ID, issue.Properties, override, tierRequester)
 	tierExplicit := tierExplicitFlag(tierRes.tierID, override)
 	if tierErr != nil {
@@ -1804,6 +1831,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 	if roleRunEnabled(ctx, s, agent) {
 		tierRequester = rolePickRequester(actorUserID, rolePickOriginator)
 	}
+	override = s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, override)
 	tierRes, tierParked, tierQueuedOnly, tierErr := s.applyTierResolutionWithOverride(ctx, agent, issue.ID, issue.Properties, override, tierRequester)
 	tierExplicit := tierExplicitFlag(tierRes.tierID, override)
 	if tierErr != nil {
@@ -5177,6 +5205,15 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 		override := TierTriggerOverride{Requester: task.OriginatorUserID}
 		if task.TierExplicit && task.TierID.Valid {
 			override.TierID = task.TierID
+		} else {
+			// M-662: a parked auto row re-resolves with the same soft thread
+			// preference it had at enqueue, so the tier is not lost on retry.
+			// Gate a manual-only tier on the comment's actual member author,
+			// never on an inherited originator of an agent-authored comment.
+			override.ThreadCommentID = task.TriggerCommentID
+			if comment, cerr := s.Queries.GetComment(ctx, task.TriggerCommentID); cerr == nil && comment.AuthorType == "member" {
+				override.ThreadAuthorID = comment.AuthorID
+			}
 		}
 		var issueProps []byte
 		if task.IssueID.Valid {
