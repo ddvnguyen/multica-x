@@ -613,6 +613,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		finalStatus := "completed"
 		var finalError string
 		usage := make(map[string]TokenUsage)
+		var lastContextTokens int64
 
 		// Pi message_update events can be large (they embed the full message
 		// partial on each delta); the shared stream bound covers that.
@@ -719,6 +720,11 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 					u.CacheReadTokens += msg.Usage.CacheRead
 					u.CacheWriteTokens += msg.Usage.CacheWrite
 					usage[model] = u
+					// Pi reports cumulative turn usage; the final turn_end is
+					// the best available last-request context size (S1).
+					if ctx := msg.Usage.Input + msg.Usage.CacheRead + msg.Usage.CacheWrite; ctx > 0 {
+						lastContextTokens = ctx
+					}
 				}
 				// A turn Pi ends on an error is only terminal when nothing
 				// follows it. Pi emits the same stopReason before an automatic
@@ -931,6 +937,8 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			// precondition keeps this honest against Result.ResumeRejected's
 			// contract rather than relying on Pi never saying it.
 			ResumeRejected: opts.ResumeSessionID != "" && stderrWatch.resumeRefused(),
+			// S1: last turn's context size for the session gate ceiling.
+			LastContextTokens: lastContextTokens,
 		}
 	}()
 

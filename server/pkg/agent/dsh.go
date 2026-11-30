@@ -585,7 +585,8 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 		result := state.result
 		if result == nil {
 			result = &Result{Status: "failed", SessionID: state.sessionID, Usage: state.usage,
-				FirstPromptTokens: state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens}
+				FirstPromptTokens: state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens,
+				LastContextTokens: state.lastPromptTokens}
 			switch {
 			case errors.Is(runCtx.Err(), context.DeadlineExceeded):
 				result.Status = "timeout"
@@ -852,6 +853,7 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 			Status: frame.Status, Output: frame.Output, Error: errorText,
 			SessionID: frame.SessionID, Usage: state.usage, ResumeRejected: frame.ResumeRejected,
 			FirstPromptTokens: state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens,
+			LastContextTokens: state.lastPromptTokens,
 		}
 		if state.result.SessionID == "" {
 			state.result.SessionID = state.sessionID

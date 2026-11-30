@@ -2849,6 +2849,26 @@ func (h *Handler) rerunSessionRetired(ctx context.Context, agentID pgtype.UUID, 
 	return retired
 }
 
+// priorRunTelemetry extracts the S1 (M-667) session-gate telemetry of one
+// source run: its last request's context size and its resolved model. Both
+// come from the result JSONB stamped by a new daemon; older rows carry
+// neither, so context reads 0 (unknown, never small) and the model falls back
+// to the task's override ("" when unset, which also reads as unknown).
+func priorRunTelemetry(result []byte, modelOverride pgtype.Text) (int64, string) {
+	var stamped struct {
+		LastContextTokens int64  `json:"last_context_tokens"`
+		Model             string `json:"model"`
+	}
+	if len(result) > 0 {
+		_ = json.Unmarshal(result, &stamped)
+	}
+	model := strings.TrimSpace(stamped.Model)
+	if model == "" && modelOverride.Valid {
+		model = strings.TrimSpace(modelOverride.String)
+	}
+	return stamped.LastContextTokens, model
+}
+
 func rerunSourceMatchesTaskScope(task, source db.AgentTaskQueue) bool {
 	if task.AgentID != source.AgentID {
 		return false
@@ -3707,6 +3727,15 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					// it cannot have (S1-A1/M-177).
 					resp.PriorSessionPinned = src.Status == "blocked"
 					resumedRunStartedAt = src.StartedAt
+					// S1 (M-667): the gate judges this source's own telemetry,
+					// not the newest row's. A completed source stamped by a
+					// new daemon carries exact context/model; older sources
+					// fall back to the task's override (model) and unknown
+					// (context), which keeps pre-S1 behaviour.
+					resp.PriorSessionContextTokens, resp.PriorSessionModel = priorRunTelemetry(src.Result, src.ModelOverride)
+					if src.CompletedAt.Valid {
+						resp.PriorSessionEndedAt = src.CompletedAt.Time.UTC().Format(time.RFC3339)
+					}
 					// The deltas date from the run we actually resume, which on
 					// this path is the operator-chosen source — routinely NOT
 					// the newest run on the issue. nil unless that run proved it
@@ -3752,6 +3781,12 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					if prior.TerminalAt.Valid {
 						resp.PriorSessionEndedAt = prior.TerminalAt.Time.UTC().Format(time.RFC3339)
 					}
+					// S1 (M-667): per-run telemetry for the unified session
+					// gate. Zero/empty reads as unknown (old daemons, failed
+					// rows); the gate then skips the ceiling/model checks and
+					// keeps pre-S1 behaviour for that row.
+					resp.PriorSessionContextTokens = prior.LastContextTokens
+					resp.PriorSessionModel = prior.PriorModel
 					// Same rule as the rerun path: date the deltas from the run
 					// this session belongs to. GetLastTaskSession skips poisoned
 					// and retired sessions, so `prior` can be an older run than
@@ -5208,6 +5243,15 @@ type TaskCompleteRequest struct {
 	// Absent for every other provider and for daemons that predate it, which
 	// reads as "not measured".
 	SessionStart string `json:"session_start,omitempty"`
+	// Model is the resolved model this run executed with (S1/M-667), stamped
+	// by the daemon so the next claim's session gate can refuse to resume a
+	// session into a cold cache on a different model (Role tier switch).
+	// Absent on older daemons, which reads as unknown rather than empty.
+	Model string `json:"model,omitempty"`
+	// LastContextTokens is the run's last request context size
+	// (input + cache_read + cache_write) for the session gate's ceiling
+	// check (S1/M-667). Absent reads as unknown, never as zero tokens.
+	LastContextTokens int64 `json:"last_context_tokens,omitempty"`
 }
 
 // sanitizeTaskCompleteRequest / sanitizeTaskFailRequest scrub every
@@ -5227,6 +5271,7 @@ func sanitizeTaskCompleteRequest(req *TaskCompleteRequest) {
 	req.BranchName = util.SanitizeTextForPostgres(req.BranchName)
 	req.RetiredSessionID = util.SanitizeTextForPostgres(req.RetiredSessionID)
 	req.SessionStart = util.SanitizeTextForPostgres(req.SessionStart)
+	req.Model = util.SanitizeTextForPostgres(req.Model)
 	req.InitContext = sanitizeEmbeddedJSON(req.InitContext)
 }
 

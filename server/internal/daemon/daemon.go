@@ -293,6 +293,13 @@ type terminalTaskReport struct {
 	// through the outbox for the same reason as initContext: a replayed
 	// callback must not lose the fact the run recorded.
 	sessionStart string
+	// lastContextTokens is the run's last request context size (S1/M-667).
+	// Carried through the outbox for the same reason: a replayed callback
+	// must report the same telemetry as the original attempt.
+	lastContextTokens int64
+	// model is the resolved model the run executed with (S1/M-667), stamped
+	// into the run row's result JSONB. Same outbox rule as above.
+	model string
 }
 
 type terminalReportSendFunc func(context.Context, terminalTaskReport, []time.Duration) error
@@ -6912,6 +6919,8 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			retiredSessionID:      result.RetiredSessionID,
 			initContext:           result.InitContext,
 			sessionStart:          result.SessionStart,
+			lastContextTokens:     result.LastContextTokens,
+			model:                 result.Model,
 		})
 		if err == nil {
 			return
@@ -6962,6 +6971,8 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			retiredSessionID:      result.RetiredSessionID,
 			initContext:           result.InitContext,
 			sessionStart:          result.SessionStart,
+			lastContextTokens:     result.LastContextTokens,
+			model:                 result.Model,
 		}); err != nil {
 			taskLog.Error("report failed task failed", "error", err)
 		}
@@ -7061,7 +7072,7 @@ func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report terminalTask
 	}
 	switch report.kind {
 	case terminalTaskReportComplete:
-		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, report.initContext, report.sessionStart, schedule)
+		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, report.initContext, report.sessionStart, report.lastContextTokens, report.model, schedule)
 	case terminalTaskReportFail:
 		return d.client.failTaskWithRetrySchedule(ctx, report.taskID, report.errorMessage, report.sessionID, report.workDir, report.branchName, report.failureReason, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, schedule)
 	default:
@@ -9457,38 +9468,51 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 
-	// S3-B2 (M-138): how does this dsh run start? Resumed, seeded from a
-	// summary, or fresh — decided here, before the brief and prompt are built,
-	// because a seeded or fresh start must not carry the resume language a
-	// resumed one does. Non-dsh providers keep today's behaviour untouched.
+	// S1 (M-667) + S3-B2 (M-138): how does this dsh run start? Resumed,
+	// seeded from a summary, or fresh — decided here, before the brief and
+	// prompt are built, because a seeded or fresh start must not carry the
+	// resume language a resumed one does. decideSessionStart keeps the dsh
+	// decision and applies the unified policy/model/ceiling overrides on top.
+	// Non-dsh providers are decided below, after the reachability gates, so
+	// the gate and those gates judge the same session with the same answer.
+	sessionGateCfg := defaultSessionGateConfig()
+	sessionGateCfg.Policy = sessionGatePolicyFromEnv(sessionGatePolicyEnv())
 	sessionStart := dshSessionStartPlan{ResumeSessionID: task.PriorSessionID}
 	if provider == "dsh" {
-		sessionStart = decideDshSessionStart(dshSessionStartInput{
-			Now:             time.Now(),
-			Cfg:             d.cfg.DshSummary,
-			Model:           model,
-			StoreRoot:       dshStoreRoot,
-			PriorSessionID:  task.PriorSessionID,
-			PriorEndedAt:    task.PriorSessionEndedAt,
-			PriorWorkDir:    task.PriorWorkDir,
-			PriorPinned:     task.PriorSessionPinned,
-			LinkedSessionID: task.LinkedPriorSessionID,
-			LinkedIssueID:   task.LinkedPriorSessionIssueID,
-			LinkedEndedAt:   task.LinkedPriorSessionEndedAt,
-			LinkedWorkDir:   task.LinkedPriorSessionWorkDir,
-			Trigger:         dshSessionTrigger(task),
+		sessionStart = decideSessionStart(sessionStartInput{
+			Now:                time.Now(),
+			Cfg:                sessionGateCfg,
+			Provider:           provider,
+			Model:              model,
+			PriorSessionID:     task.PriorSessionID,
+			PriorEndedAt:       task.PriorSessionEndedAt,
+			PriorWorkDir:       task.PriorWorkDir,
+			PriorPinned:        task.PriorSessionPinned,
+			PriorContextTokens: task.PriorSessionContextTokens,
+			PriorModel:         task.PriorSessionModel,
+			DshSeed: &dshSessionStartInput{
+				Now:             time.Now(),
+				Cfg:             d.cfg.DshSummary,
+				Model:           model,
+				StoreRoot:       dshStoreRoot,
+				LinkedSessionID: task.LinkedPriorSessionID,
+				LinkedIssueID:   task.LinkedPriorSessionIssueID,
+				LinkedEndedAt:   task.LinkedPriorSessionEndedAt,
+				LinkedWorkDir:   task.LinkedPriorSessionWorkDir,
+				Trigger:         dshSessionTrigger(task),
+				// F19: judge the cache the candidate's last run left behind with
+				// that run's model TTL, not this run's.
+				ReadSummary: func(candidate dshSessionCandidate) (dshSessionSummaryRecord, bool) {
+					return readDshSummarySidecar(dshStoreRoot, candidate.WorkDir, candidate.SessionID)
+				},
+				ReadClockModel: func(candidate dshSessionCandidate) (string, bool) {
+					return readDshSessionClockModel(dshStoreRoot, candidate.WorkDir, candidate.SessionID)
+				},
+			},
 			// F3: the same rule the resume gate below applies, so the verdict
 			// cannot record a resume the gate then drops.
 			Reachable: func(candidate dshSessionCandidate) bool {
 				return dshResumeReachable(env, envReused, candidate.WorkDir)
-			},
-			ReadSummary: func(candidate dshSessionCandidate) (dshSessionSummaryRecord, bool) {
-				return readDshSummarySidecar(dshStoreRoot, candidate.WorkDir, candidate.SessionID)
-			},
-			// F19: judge the cache the candidate's last run left behind with
-			// that run's model TTL, not this run's.
-			ReadClockModel: func(candidate dshSessionCandidate) (string, bool) {
-				return readDshSessionClockModel(dshStoreRoot, candidate.WorkDir, candidate.SessionID)
 			},
 		})
 		taskLog.Info("dsh session start",
@@ -9506,8 +9530,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// without this the run starts fresh while saying "resumed". Runs before
 		// the resume gate, which then judges the candidate the decision picked.
 		applyDshSessionStartPlan(&task, &taskCtx, sessionStart)
+		defer func() { taskResult.SessionStart = sessionStart.Verdict }()
 	}
-	defer func() { taskResult.SessionStart = sessionStart.Verdict }()
 
 	// usesCustomProfileCommand is the same provenance the backend receives as
 	// agent.Config.BuiltinRuntime: it separates the provider's own discovered
@@ -9534,6 +9558,39 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// conversation Codex will silently restart from scratch.
 	if resumeReachable {
 		gateCodexResumeToRolloutPresence(&task, &taskCtx, provider, env.CodexHome, taskLog)
+	}
+	// S1 (M-667): the unified gate for every non-dsh provider. It runs after
+	// the reachability gates so a session they dropped (unreachable store,
+	// missing rollout) is never resurrected here, and their retirement and
+	// disclosure side effects stand. Reachable answers from the gates above:
+	// whatever survived them is reachable, whatever they dropped is gone.
+	if provider != "dsh" {
+		sessionStart = decideSessionStart(sessionStartInput{
+			Now:                time.Now(),
+			Cfg:                sessionGateCfg,
+			Provider:           provider,
+			Model:              model,
+			PriorSessionID:     task.PriorSessionID,
+			PriorEndedAt:       task.PriorSessionEndedAt,
+			PriorWorkDir:       task.PriorWorkDir,
+			PriorPinned:        task.PriorSessionPinned,
+			PriorContextTokens: task.PriorSessionContextTokens,
+			PriorModel:         task.PriorSessionModel,
+			Reachable: func(dshSessionCandidate) bool {
+				return resumeReachable
+			},
+		})
+		taskLog.Info("session start",
+			"provider", provider,
+			"verdict", sessionStart.Verdict,
+			"session_id", sessionStart.Candidate.SessionID,
+			"reason", sessionStart.Reason,
+		)
+		// F2, generalized: the verdict has to reach the task, not only the
+		// run row. A decided resume is executed from these fields; a fresh
+		// verdict clears the pointer the gates above deliberately left.
+		applyDshSessionStartPlan(&task, &taskCtx, sessionStart)
+		defer func() { taskResult.SessionStart = sessionStart.Verdict }()
 	}
 
 	// Build the runtime brief and inject it into the provider-specific
@@ -9862,7 +9919,21 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			taskResult.WorkDir, taskResult.EnvRoot = env.WorkDir, env.RootDir
 		}
 	}()
+	// S1 (M-667): the unified gate above may already have dropped a cold
+	// session the clock check would retire. Re-offer the dropped candidate
+	// so a poisoned (future-timestamped) session is still retired and never
+	// resurrected; a sane clock keeps the unified fresh verdict and the id
+	// is cleared again below. Only plain fresh verdicts qualify — seeded
+	// forks never resume the parent, so its clock is irrelevant.
+	restoredForClockCheck := false
+	if task.PriorSessionID == "" && sessionStart.Verdict == dshSessionStartFresh && sessionStart.Candidate.SessionID != "" {
+		task.PriorSessionID = sessionStart.Candidate.SessionID
+		restoredForClockCheck = true
+	}
 	retiredSessionID = gateOpenCodeResumeToSaneClock(ctx, &task, &taskCtx, provider, backendConfig, env.WorkDir, effectiveMcpConfig, taskLog)
+	if restoredForClockCheck && retiredSessionID == "" {
+		task.PriorSessionID = ""
+	}
 	if retiredSessionID != "" {
 		if freshBrief, briefErr := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx); briefErr != nil {
 			return TaskResult{}, fmt.Errorf("prepare fresh OpenCode session after clock check: %w", briefErr)
@@ -10325,6 +10396,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// when it fires at TTL−margin, if the trigger is reached. Needs the final
 	// result (post-reconcile) so it summarizes the session that actually ran.
 	d.armDshSummaryClock(task, provider, model, result, env.WorkDir, dshStoreRoot, backend)
+	// S1 (M-667): stamp the run's own telemetry for the next claim's session
+	// gate. Deferred so every terminal literal below — completed, blocked,
+	// timeout — carries it; result here is the final reconciled backend
+	// outcome and model the post-selection resolved id. Zero/empty reads as
+	// unknown on the server, never as a small session or an empty model.
+	defer func() {
+		taskResult.LastContextTokens = agent.LastRunContextTokens(result)
+		taskResult.Model = model
+	}()
 
 	elapsed := time.Since(taskStart).Round(time.Second)
 	taskLog.Info("agent finished",

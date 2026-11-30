@@ -232,6 +232,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		sawAsyncLaunch := false
 		usage := make(map[string]TokenUsage)
 		seenUsage := make(map[string]struct{})
+		var lastContextTokens int64
 		rateLimits := newRateLimitTracker(opts.OnRateLimits)
 		eventCount := 0
 		invalidEventCount := 0
@@ -323,6 +324,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				assistantEventCount++
 				turn := b.handleAssistant(msg, msgCh, usage, seenUsage)
 				toolUseCount += turn.toolUses
+				if turn.contextTokens > 0 {
+					lastContextTokens = turn.contextTokens
+				}
 				if !turn.understood {
 					unreadableAssistantCount++
 				}
@@ -365,6 +369,13 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 					lastUsageResult = &usageMsg
 					if !unverifiableBaseline {
 						usage = resultUsage
+					}
+					// The result event's usage is the last request's context
+					// size — the freshest measure of what a resume would re-read.
+					for _, u := range resultUsage {
+						if ctx := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens; ctx > 0 {
+							lastContextTokens = ctx
+						}
 					}
 				}
 				// Keep draining stdout while accepted control replies finish writing.
@@ -541,6 +552,8 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			SessionID:      reportedSessionID,
 			Usage:          usage,
 			ResumeRejected: resumeRejected,
+			// S1: last request's context size for the session gate ceiling.
+			LastContextTokens: lastContextTokens,
 		}
 	}()
 
@@ -582,6 +595,7 @@ func (b *claudeBackend) handleAssistant(msg claudeSDKMessage, ch chan<- Message,
 		u.CacheReadTokens += content.Usage.CacheReadInputTokens
 		u.CacheWriteTokens += content.Usage.CacheCreationInputTokens
 		usage[content.Model] = u
+		turn.contextTokens = content.Usage.InputTokens + content.Usage.CacheReadInputTokens + content.Usage.CacheCreationInputTokens
 	}
 
 	for _, block := range content.Content {

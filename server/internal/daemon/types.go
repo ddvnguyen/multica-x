@@ -165,6 +165,15 @@ type Task struct {
 	// session-start decision resumes a pinned session instead of judging the
 	// cache warmth it cannot measure (S1-A1/M-177). Absent on older servers.
 	PriorSessionPinned bool `json:"prior_session_pinned,omitempty"`
+	// PriorSessionContextTokens is the last request's context size of the run
+	// PriorSessionID belongs to (S1/M-667). Zero reads as unknown, never as
+	// small: old-server rows and failed rows carry no telemetry. Mirror of
+	// internal/handler/agent.go AgentTaskResponse, same JSON name.
+	PriorSessionContextTokens int64 `json:"prior_session_context_tokens,omitempty"`
+	// PriorSessionModel is the resolved model of the run PriorSessionID
+	// belongs to (S1/M-667). Empty reads as unknown (old-server rows keep
+	// pre-S1 behaviour). Same mirror rule as above.
+	PriorSessionModel string `json:"prior_session_model,omitempty"`
 	// LinkedPriorSession* name the newest terminal dsh session on an issue
 	// explicitly linked to this one — its parent or a child (S3-B2/M-138).
 	// Deterministic relevance v1: an explicit parent/child link is the whole
@@ -419,8 +428,18 @@ type TaskResult struct {
 	// one of "resumed warm", "seeded from summary of <session>" or "fresh".
 	// Empty for every other provider and for daemons that predate it, which
 	// reads as "not measured" rather than as one of the three.
-	SessionStart string           `json:"-"`
-	Usage        []TaskUsageEntry `json:"usage,omitempty"` // per-model token usage
+	SessionStart string `json:"-"`
+	// LastContextTokens is this run's last request context size
+	// (input + cache_read + cache_write), from agent.LastRunContextTokens
+	// (S1/M-667). Forwarded on every terminal path and stored in the run
+	// row's result JSONB so the next claim's session gate can judge the
+	// ceiling. Zero reads as unknown, never as small.
+	LastContextTokens int64 `json:"-"`
+	// Model is the resolved model this run executed with (S1/M-667),
+	// stamped into the run row so the next claim's gate can refuse a
+	// Role tier model-switch resume. Empty reads as unknown.
+	Model string `json:"-"`
+	Usage       []TaskUsageEntry `json:"usage,omitempty"` // per-model token usage
 }
 
 // PluginHookTool is one agent-trigger plugin hook, as the agent will see it.

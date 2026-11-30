@@ -352,7 +352,13 @@ type Result struct {
 	// steps, not conversation size.
 	FirstPromptTokens int64
 	LastPromptTokens  int64
-	// ResumeRejected is positive evidence that this run's requested resume
+	// LastContextTokens is the last LLM request's context size
+	// (input + cache_read + cache_write), recorded per run for the S1
+	// session gate's ceiling check. Backends that observe per-request usage
+	// populate it from the final request; backends that only accumulate
+	// totals leave it zero and the gate falls back to LastPromptTokens.
+	LastContextTokens int64
+// ResumeRejected is positive evidence that this run's requested resume
 	// was permanently refused — the transcript is gone, the session belongs to
 	// another provider account, OR the session still exists but its history
 	// can no longer be replayed to the provider (e.g. GH #5975: a stored
@@ -404,6 +410,20 @@ type Result struct {
 	// its model catalog, and that the process tree was reaped afterwards.
 	// Like codexInitializeRetrySafe it is not part of the public contract.
 	codexStartupRefreshRetrySafe bool
+}
+
+// LastRunContextTokens returns the last-request context size for the S1
+// session gate: LastContextTokens when a backend recorded it, else the
+// dsh-style LastPromptTokens, else zero. Backends that only accumulate billed
+// totals in Usage leave both zero so the gate reads "unknown", never a total.
+func LastRunContextTokens(r Result) int64 {
+	if r.LastContextTokens > 0 {
+		return r.LastContextTokens
+	}
+	if r.LastPromptTokens > 0 {
+		return r.LastPromptTokens
+	}
+	return 0
 }
 
 // Config configures a Backend instance.

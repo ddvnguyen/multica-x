@@ -62,6 +62,8 @@ case "$*" in
 			task := Task{
 				ID: "task-droid", WorkspaceID: "ws-droid", RuntimeID: "rt-droid", IssueID: "issue-droid",
 				AgentID: "agent-droid", AuthToken: "mat_droid_fixture", PriorSessionID: "stale-session",
+				// Claim sets this from the prior run's terminal_at (S1/M-667).
+				PriorSessionEndedAt: time.Now().UTC().Format(time.RFC3339),
 				Agent: &AgentData{ID: "agent-droid", Name: "droid-agent", CustomEnv: map[string]string{"DROID_ATTEMPTS": attemptFile}},
 			}
 			prior, err := execenv.Prepare(execenv.PrepareParams{

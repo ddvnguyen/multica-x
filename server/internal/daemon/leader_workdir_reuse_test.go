@@ -58,6 +58,7 @@ func TestRunTaskSquadLeaderReusesWorkdirBeforeGCMetaWritten(t *testing.T) {
 	second.IssueIdentifier = "NEW-6063"
 	second.PriorSessionID = firstResult.SessionID
 	second.PriorWorkDir = firstResult.WorkDir
+	second.PriorSessionEndedAt = time.Now().UTC().Format(time.RFC3339) // claim sets this from the prior run's terminal_at (S1/M-667)
 	secondResult, err := d.runTask(context.Background(), second, "claude", 0, d.logger)
 	if err != nil {
 		t.Fatalf("second runTask: %v", err)
@@ -87,6 +88,7 @@ func TestRunTaskSquadLeaderDoesNotReuseExternalPriorWorkdir(t *testing.T) {
 	task := leaderReuseTestTask("task-external")
 	task.PriorSessionID = "session-leader-reuse"
 	task.PriorWorkDir = externalWorkDir
+	task.PriorSessionEndedAt = time.Now().UTC().Format(time.RFC3339) // claim sets this from the prior run's terminal_at (S1/M-667)
 
 	result, err := d.runTask(context.Background(), task, "claude", 0, d.logger)
 	if err != nil {
@@ -798,6 +800,7 @@ func TestRunTaskCancelledWaitingForThePriorWorkdirStopsInsteadOfPreparing(t *tes
 	second := leaderReuseTestTask("task-second")
 	second.PriorSessionID = firstResult.SessionID
 	second.PriorWorkDir = firstResult.WorkDir
+	second.PriorSessionEndedAt = time.Now().UTC().Format(time.RFC3339) // claim sets this from the prior run's terminal_at (S1/M-667)
 	held, _, _, ok, err := d.lockReusablePriorEnvRoot(context.Background(), second, nil, "")
 	if err != nil || !ok {
 		t.Fatalf("could not hold the prior env root: ok=%v err=%v", ok, err)
@@ -1114,6 +1117,7 @@ func TestRunTaskDeclinesReuseWhenTheClaimedDirectoryIsSwappedBeforeUse(t *testin
 	second := leaderReuseTestTask("task-second")
 	second.PriorSessionID = firstResult.SessionID
 	second.PriorWorkDir = firstResult.WorkDir
+	second.PriorSessionEndedAt = time.Now().UTC().Format(time.RFC3339) // claim sets this from the prior run's terminal_at (S1/M-667)
 	secondResult, err := d.runTask(context.Background(), second, "claude", 0, d.logger)
 	if err != nil {
 		t.Fatalf("second runTask: %v", err)

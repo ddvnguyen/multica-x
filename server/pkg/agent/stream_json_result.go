@@ -16,6 +16,10 @@ import (
 type assistantTurn struct {
 	text     string
 	toolUses int
+	// contextTokens is the last-request context size (input + cache_read +
+	// cache_write) carried by this assistant event, or zero when the event
+	// carried no per-request usage. Execute keeps the latest across events.
+	contextTokens int64
 	// understood is false when the event's message body failed to parse, or
 	// carried a content block type the backend does not handle. In both cases
 	// the backend cannot tell whether the model delivered its answer inside
