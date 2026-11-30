@@ -448,7 +448,9 @@ describe("mountIsland", () => {
       expect(text).toContain(ISSUE.title);
     });
     expect(requests.some((url) => url.includes("issues"))).toBe(true);
-  });
+    // CI note: settle() polls real renders; under parallel-suite load this
+    // case can exceed vitest's 5s default. Neighbouring cases already use 20s.
+  }, 20000);
 
   // CI note: settle() polls real renders; under parallel-suite load on CI one
   // pass can exceed vitest's 5s default (timed out 1/3 PR runs). 20s is

@@ -303,7 +303,9 @@ describe("the island's tab strip (M-197)", () => {
       expect(shadowText(host)).toContain(ISSUE.title);
     });
     expect(selected.at(-1)).toBe("multica");
-  });
+    // CI note: settle() polls real renders; under parallel-suite load this
+    // case can exceed vitest's 5s default. Neighbouring cases already use 20s.
+  }, 20000);
 
   // M-552: a seat mount is not a rail click. The shell follows the strip onto
   // the issue tab's row, and a cell it re-renders or bounces afterwards used to
