@@ -241,6 +241,7 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 		var sessionID string
 		usage := make(map[string]TokenUsage)
 		seenUsage := make(map[string]struct{})
+		var lastContextTokens int64
 		eventCount := 0
 		invalidEventCount := 0
 		assistantEventCount := 0
@@ -276,6 +277,9 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 				assistantEventCount++
 				turn := b.handleAssistant(msg, msgCh, usage, seenUsage)
 				toolUseCount += turn.toolUses
+				if turn.contextTokens > 0 {
+					lastContextTokens = turn.contextTokens
+				}
 				if !turn.understood {
 					unreadableAssistantCount++
 				}
@@ -308,6 +312,11 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 				sessionID = msg.SessionID
 				if resultUsage := codebuddyResultUsage(msg, opts.Model, opts.ResumeSessionID != ""); len(resultUsage) > 0 {
 					usage = resultUsage
+					for _, u := range resultUsage {
+						if ctx := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens; ctx > 0 {
+							lastContextTokens = ctx
+						}
+					}
 				}
 				closeStdin()
 			case "error":
@@ -449,6 +458,8 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 			SessionID:      reportedSessionID,
 			Usage:          usage,
 			ResumeRejected: resumeRejected,
+			// S1: last request's context size for the session gate ceiling.
+			LastContextTokens: lastContextTokens,
 		}
 	}()
 
@@ -487,6 +498,7 @@ func (b *codebuddyBackend) handleAssistant(msg codebuddySDKMessage, ch chan<- Me
 		u.CacheReadTokens += content.Usage.CacheReadInputTokens
 		u.CacheWriteTokens += content.Usage.CacheCreationInputTokens
 		usage[content.Model] = u
+		turn.contextTokens = content.Usage.InputTokens + content.Usage.CacheReadInputTokens + content.Usage.CacheCreationInputTokens
 	}
 
 	for _, block := range content.Content {

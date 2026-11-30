@@ -439,6 +439,8 @@ func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecO
 			DurationMs: duration.Milliseconds(),
 			SessionID:  scanResult.sessionID,
 			Usage:      usage,
+			// S1: final step's context size for the session gate ceiling.
+			LastContextTokens: scanResult.lastStepContext,
 		}
 	}()
 
@@ -454,6 +456,10 @@ type eventResult struct {
 	output           string
 	sessionID        string
 	usage            TokenUsage // accumulated token usage across all steps
+	// lastStepContext is the final step_finish's context size (input +
+	// cache_read + cache_write) — S1's last-request measure. Zero when no
+	// step reported tokens.
+	lastStepContext int64
 	noTerminalSignal bool       // guard fired: the stream ended without evidence the run actually finished
 	// sawTerminalSignal is positive evidence that the run actually finished: a
 	// step_finish closed the last step with no continuation pending and with
@@ -471,6 +477,7 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 	var output strings.Builder
 	var sessionID string
 	var usage TokenUsage
+	var lastStepContext int64
 	separateReasoning := opencodeSeparatesReasoning(b.cfg)
 	finalStatus := "completed"
 	var finalError string
@@ -587,6 +594,15 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 					usage.CacheReadTokens += t.Cache.Read
 					usage.CacheWriteTokens += t.Cache.Write
 				}
+				// S1: this step's context size is the freshest last-request
+				// measure; the final step_finish wins.
+				var cacheRead, cacheWrite int64
+				if t.Cache != nil {
+					cacheRead, cacheWrite = t.Cache.Read, t.Cache.Write
+				}
+				if ctx := t.Input + cacheRead + cacheWrite; ctx > 0 {
+					lastStepContext = ctx
+				}
 			}
 			if stepReportedUsage(&event.Part) {
 				stepProducedOutput = true
@@ -650,6 +666,7 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 		output:           output.String(),
 		sessionID:        sessionID,
 		usage:            usage,
+		lastStepContext:  lastStepContext,
 		noTerminalSignal: noTerminalSignal,
 		// On 2.x a step_finish proves only that an intermediate step closed —
 		// the final one routinely never reports — so the stream never carries

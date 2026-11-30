@@ -714,11 +714,11 @@ func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages
 	}, nil)
 }
 
-func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, initContext json.RawMessage, sessionStart string) error {
-	return c.completeTaskWithRetrySchedule(ctx, taskID, output, branchName, sessionID, workDir, sessionRolloutMissing, retiredSessionID, durableWorkDir, initContext, sessionStart, defaultTerminalRetrySchedule)
+func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, initContext json.RawMessage, sessionStart string, lastContextTokens int64, model string) error {
+	return c.completeTaskWithRetrySchedule(ctx, taskID, output, branchName, sessionID, workDir, sessionRolloutMissing, retiredSessionID, durableWorkDir, initContext, sessionStart, lastContextTokens, model, defaultTerminalRetrySchedule)
 }
 
-func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, initContext json.RawMessage, sessionStart string, schedule []time.Duration) error {
+func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, initContext json.RawMessage, sessionStart string, lastContextTokens int64, model string, schedule []time.Duration) error {
 	body := map[string]any{"output": output}
 	if branchName != "" {
 		body["branch_name"] = branchName
@@ -748,6 +748,14 @@ func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, outp
 	// which the server reads as "not measured".
 	if sessionStart != "" {
 		body["session_start"] = sessionStart
+	}
+	// S1 (M-667): per-run telemetry for the next claim's session gate.
+	// Absent reads as unknown, never as a small session or an empty model.
+	if lastContextTokens > 0 {
+		body["last_context_tokens"] = lastContextTokens
+	}
+	if model != "" {
+		body["model"] = model
 	}
 	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/complete", taskID), body, nil, schedule)
 }

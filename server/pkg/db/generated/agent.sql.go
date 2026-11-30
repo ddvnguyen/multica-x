@@ -5407,15 +5407,30 @@ WITH retired_sessions AS (
         -- Keep this pattern aligned with taskfailure.WithoutCodebuddyProtocolSummary.
         regexp_replace(COALESCE(t.error, ''), '^\[codebuddy protocol: exit_code=-?[0-9]+ stdout_bytes=[0-9]+ stderr_bytes=[0-9]+ event_count=[0-9]+ invalid_event_count=[0-9]+ assistant_event_count=[0-9]+ tool_use_count=[0-9]+ saw_result=(true|false) result_is_error=(true|false) result_bytes=[0-9]+ last_assistant_bytes=[0-9]+ scanner_error=(true|false)\]$', '', 'gn') AS error,
         t.started_at, t.issue_snapshot,
-        COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) AS terminal_at
+        COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) AS terminal_at,
+        -- S1 (M-667): per-run context telemetry + resolved model, persisted in
+        -- result JSONB by new daemons (zero schema migration). Failed/cancelled
+        -- rows carry no result JSONB, so these read the zero value and the
+        -- session gate treats context/model as unknown (age gate still applies).
+        -- Non-null by construction: sqlc must emit plain int64/string, never a
+        -- nullable that a NULL result row would fail to scan into.
+        COALESCE(CASE WHEN t.result->>'last_context_tokens' ~ '^[0-9]+$' THEN (t.result->>'last_context_tokens')::bigint ELSE 0 END, 0)::bigint AS last_context_tokens,
+        -- A non-numeric value would abort the whole claim: only digits
+        -- survive. The daemon only writes ints, so this guards hand-edited
+        -- rows, not a live path.
+        -- Resolved model precedence: the exact model the daemon stamped on the
+        -- run, else the task's override, else the agent's current model. The
+        -- stamp is exact for new daemons; the fallbacks only date old rows.
+        COALESCE(NULLIF(t.result->>'model', ''), NULLIF(t.model_override, ''), NULLIF(a.model, ''), '')::text AS prior_model
     FROM agent_task_queue t
+    JOIN agent a ON a.id = t.agent_id
     WHERE t.agent_id = $1 AND t.issue_id = $2
       AND COALESCE(t.context->>'type', '') <> 'triage'
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
 )
-SELECT session_id, work_dir, runtime_id, status, started_at, issue_snapshot, terminal_at FROM latest_per_session
+SELECT session_id, work_dir, runtime_id, status, started_at, issue_snapshot, terminal_at, last_context_tokens, prior_model FROM latest_per_session
 WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
   AND (
     status IN ('completed', 'cancelled')
@@ -5465,13 +5480,15 @@ type GetLastTaskSessionParams struct {
 }
 
 type GetLastTaskSessionRow struct {
-	SessionID     pgtype.Text        `json:"session_id"`
-	WorkDir       pgtype.Text        `json:"work_dir"`
-	RuntimeID     pgtype.UUID        `json:"runtime_id"`
-	Status        string             `json:"status"`
-	StartedAt     pgtype.Timestamptz `json:"started_at"`
-	IssueSnapshot []byte             `json:"issue_snapshot"`
-	TerminalAt    pgtype.Timestamptz `json:"terminal_at"`
+	SessionID         pgtype.Text        `json:"session_id"`
+	WorkDir           pgtype.Text        `json:"work_dir"`
+	RuntimeID         pgtype.UUID        `json:"runtime_id"`
+	Status            string             `json:"status"`
+	StartedAt         pgtype.Timestamptz `json:"started_at"`
+	IssueSnapshot     []byte             `json:"issue_snapshot"`
+	TerminalAt        pgtype.Timestamptz `json:"terminal_at"`
+	LastContextTokens int64              `json:"last_context_tokens"`
+	PriorModel        string             `json:"prior_model"`
 }
 
 // Find resume context for an agent/issue from completed, failed, or cancelled
@@ -5516,6 +5533,8 @@ func (q *Queries) GetLastTaskSession(ctx context.Context, arg GetLastTaskSession
 		&i.StartedAt,
 		&i.IssueSnapshot,
 		&i.TerminalAt,
+		&i.LastContextTokens,
+		&i.PriorModel,
 	)
 	return i, err
 }

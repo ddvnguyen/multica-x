@@ -662,6 +662,20 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			model := readAntigravitySelectedModel(logPath, streamModel, opts.Model)
 			usageByModel[model] = usage
 		}
+		// S1: the result usage is cumulative across a resumed conversation,
+		// so the last completed step is the freshest per-request context size.
+		// Fall back to the terminal result only when no step reported one.
+		var lastCtx int64
+		for _, step := range streamStepUsage {
+			if ctx := step.InputTokens + step.CacheReadTokens + step.CacheWriteTokens; ctx > lastCtx {
+				lastCtx = ctx
+			}
+		}
+		if lastCtx == 0 && streamResultUsage != nil {
+			if u := streamResultUsage.tokenUsage(); u.InputTokens+u.CacheReadTokens+u.CacheWriteTokens > 0 {
+				lastCtx = u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
+			}
+		}
 
 		// Remove the token-bearing plugin before the result is sent: a
 		// consumer that acts on Result immediately after receive must never
@@ -675,6 +689,8 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			DurationMs: duration.Milliseconds(),
 			SessionID:  sessionID,
 			Usage:      usageByModel,
+			// S1: freshest per-request context size for the gate ceiling.
+			LastContextTokens: lastCtx,
 		}
 	}()
 

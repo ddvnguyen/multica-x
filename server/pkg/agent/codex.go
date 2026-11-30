@@ -1911,6 +1911,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		var usageMap map[string]TokenUsage
 		c.usageMu.Lock()
 		u := c.usage
+		lastCtx := c.lastContextTokens
 		c.usageMu.Unlock()
 
 		// Codex sometimes omits usage from JSON-RPC notifications, and can also
@@ -1928,6 +1929,8 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			DurationMs:                   duration.Milliseconds(),
 			Usage:                        usageMap,
 			codexStartupRefreshRetrySafe: startupRefreshRetrySafe,
+			// S1: freshest per-request context size for the gate ceiling.
+			LastContextTokens: lastCtx,
 		}
 	}()
 
@@ -2479,6 +2482,9 @@ type codexClient struct {
 	// duplicate delivery idempotent while retaining multi-response turns.
 	usageTotal    codexRawTokenUsage
 	usageTotalSet bool
+	// lastContextTokens is the last request's context size (input +
+	// cache_read + cache_write) from the freshest usage snapshot (S1).
+	lastContextTokens int64
 
 	turnErrorMu sync.Mutex
 	turnError   string // captured from turn/completed status=failed or terminal error notifications
@@ -3935,6 +3941,12 @@ func (c *codexClient) updateThreadTokenUsage(params map[string]any) {
 	c.usage.OutputTokens += u.OutputTokens
 	c.usage.CacheReadTokens += u.CacheReadTokens
 	c.usage.CacheWriteTokens += u.CacheWriteTokens
+	// S1: the "last" snapshot is this request's context size — the freshest
+	// measure of what a resume would re-read. Normalize through the same
+	// bucket mapping as the accumulated usage.
+	if lu := codexTokenUsage(codexRawTokenUsageFromV2(last)); lu.InputTokens+lu.CacheReadTokens+lu.CacheWriteTokens > 0 {
+		c.lastContextTokens = lu.InputTokens + lu.CacheReadTokens + lu.CacheWriteTokens
+	}
 	c.usageMu.Unlock()
 }
 
@@ -3989,6 +4001,10 @@ func (c *codexClient) extractUsageFromMap(data map[string]any) {
 	c.usage.OutputTokens += codexInt64(usageMap, "output_tokens", "output", "completion_tokens")
 	c.usage.CacheReadTokens += cacheReadTokens
 	c.usage.CacheWriteTokens += codexInt64(usageMap, "cache_write_tokens", "cache_creation_input_tokens")
+	// S1: this sample's context size supersedes older ones.
+	if cacheWrite := codexInt64(usageMap, "cache_write_tokens", "cache_creation_input_tokens"); inputTokens+cacheReadTokens+cacheWrite > 0 {
+		c.lastContextTokens = inputTokens + cacheReadTokens + cacheWrite
+	}
 }
 
 func codexUncachedInputTokens(inputTokens, cachedInputTokens int64) int64 {

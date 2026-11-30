@@ -1349,3 +1349,71 @@ func TestGetLastTaskSessionExcludesOverflowRetiredSession(t *testing.T) {
 	})
 	requireSessionExcluded(t, prior.SessionID, err)
 }
+
+// TestGetLastTaskSessionReturnsContextTelemetry is the SQL half of S1
+// (M-667): a completed run stamped by a new daemon surfaces its last request
+// context size and resolved model, while a failed row (no result JSONB)
+// reads the zero values the gate treats as unknown.
+func TestGetLastTaskSessionReturnsContextTelemetry(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+
+	issueID, agentID, runtimeID := setupRerunTestFixture(t)
+	t.Cleanup(func() { cleanupRerunFixture(t, issueID) })
+
+	ctx := context.Background()
+
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority, started_at, completed_at, session_id, work_dir, result)
+		VALUES ($1, $2, $3, 'completed', 0, now() - interval '2 minutes', now() - interval '2 minutes', 'STAMPED-SESSION', '/tmp/stamped',
+		        '{"session_start":"resumed warm","last_context_tokens":120000,"model":"claude-opus-5-5"}')
+	`, agentID, runtimeID, issueID); err != nil {
+		t.Fatalf("insert stamped completed task: %v", err)
+	}
+
+	queries := db.New(testPool)
+	prior, err := queries.GetLastTaskSession(ctx, db.GetLastTaskSessionParams{
+		AgentID: pgtype.UUID{Bytes: parseUUIDBytes(agentID), Valid: true},
+		IssueID: pgtype.UUID{Bytes: parseUUIDBytes(issueID), Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("GetLastTaskSession failed: %v", err)
+	}
+	if !prior.SessionID.Valid || prior.SessionID.String != "STAMPED-SESSION" {
+		t.Fatalf("expected STAMPED-SESSION, got %+v", prior.SessionID)
+	}
+	if prior.LastContextTokens != 120000 {
+		t.Fatalf("last_context_tokens = %d, want 120000", prior.LastContextTokens)
+	}
+	if prior.PriorModel != "claude-opus-5-5" {
+		t.Fatalf("prior_model = %q, want claude-opus-5-5", prior.PriorModel)
+	}
+
+	// A failed row for a newer session carries no result JSONB: the gate must
+	// see unknown (zero), never a small session or an empty model blocking a
+	// legitimate resume. The model falls back to the agent's model, which the
+	// fixture leaves empty — so it reads "".
+	if _, err := testPool.Exec(ctx, `
+		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority, started_at, completed_at, session_id, work_dir, failure_reason)
+		VALUES ($1, $2, $3, 'failed', 0, now() - interval '1 minute', now() - interval '1 minute', 'UNSTAMPED-SESSION', '/tmp/unstamped', 'timeout')
+	`, agentID, runtimeID, issueID); err != nil {
+		t.Fatalf("insert unstamped failed task: %v", err)
+	}
+	prior, err = queries.GetLastTaskSession(ctx, db.GetLastTaskSessionParams{
+		AgentID: pgtype.UUID{Bytes: parseUUIDBytes(agentID), Valid: true},
+		IssueID: pgtype.UUID{Bytes: parseUUIDBytes(issueID), Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("GetLastTaskSession failed: %v", err)
+	}
+	if !prior.SessionID.Valid || prior.SessionID.String != "UNSTAMPED-SESSION" {
+		t.Fatalf("expected UNSTAMPED-SESSION, got %+v", prior.SessionID)
+	}
+	if prior.LastContextTokens != 0 {
+		t.Fatalf("last_context_tokens = %d, want 0 (unknown)", prior.LastContextTokens)
+	}
+	if prior.PriorModel != "" {
+		t.Fatalf("prior_model = %q, want empty (unknown)", prior.PriorModel)
+	}
+}

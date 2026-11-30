@@ -82,6 +82,7 @@ cat >/dev/null
 	}
 	task.ID = "followup-task"
 	task.PriorWorkDir, task.PriorSessionID = first.WorkDir, first.SessionID
+	task.PriorSessionEndedAt = time.Now().UTC().Format(time.RFC3339) // claim sets this from the prior run's terminal_at (S1/M-667)
 	retried, err := d.runTask(t.Context(), task, "claude", 0, logger)
 	if err != nil || retried.Status != "completed" || retried.SessionID != "skill-session-3" || retried.RetiredSessionID != first.SessionID {
 		t.Fatalf("resumed run did not retry fresh: %+v, err=%v", retried, err)

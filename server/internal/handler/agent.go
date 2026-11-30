@@ -549,6 +549,18 @@ type AgentTaskResponse struct {
 	// pinned session instead of calling it fresh (S1-A1/M-177).
 	// Mirror field: internal/daemon/types.go, same JSON name.
 	PriorSessionPinned bool `json:"prior_session_pinned,omitempty"`
+	// PriorSessionContextTokens is the last request's context size
+	// (input + cache_read + cache_write) of the run PriorSessionID belongs
+	// to (S1/M-667). Zero means unknown: rows completed by older daemons and
+	// failed rows carry no telemetry, and the gate must not mistake that for
+	// a small session. Mirror field: internal/daemon/types.go, same JSON name.
+	PriorSessionContextTokens int64 `json:"prior_session_context_tokens,omitempty"`
+	// PriorSessionModel is the resolved model of the run PriorSessionID
+	// belongs to (S1/M-667): exact when the daemon stamped it, else the
+	// task's override or the agent's model. The gate starts fresh on a
+	// mismatch (Role tier model-switch). Empty means unknown: old rows only,
+	// which keep the pre-S1 behaviour. Same mirror rule as above.
+	PriorSessionModel string `json:"prior_session_model,omitempty"`
 	// LinkedPriorSession* carry the newest terminal dsh session on an issue
 	// explicitly linked to this one (its parent or a child), with the same
 	// resume guards GetLastTaskSession applies (S3-B2/M-138). Deterministic

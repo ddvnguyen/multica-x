@@ -128,6 +128,7 @@ func RecoverDshDetachedRun(workDir, taskID string) (DshDetachedOutcome, error) {
 	result := Result{
 		Status: "failed", Error: dshDetachedLostError, SessionID: state.sessionID, Usage: state.usage,
 		FirstPromptTokens: state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens,
+		LastContextTokens: state.lastPromptTokens,
 	}
 	result.Error = withAgentStderr(result.Error, "dsh", run.stderrTail())
 	return DshDetachedOutcome{Lost: true, Result: result}, nil
@@ -144,11 +145,11 @@ func finishedDshDetachedResult(run *dshDetachedRun, taskID string, exitCode int)
 			sessionID = result.SessionID
 		}
 		return Result{Status: "failed", Error: withAgentStderr(fmt.Sprintf("dsh exited with error: exit status %d", exitCode), "dsh", run.stderrTail()), SessionID: sessionID, Usage: state.usage,
-			FirstPromptTokens: state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens}
+			FirstPromptTokens: state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens, LastContextTokens: state.lastPromptTokens}
 	}
 	if result == nil {
 		result = &Result{Status: "failed", SessionID: state.sessionID, Usage: state.usage,
-			FirstPromptTokens: state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens}
+			FirstPromptTokens: state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens, LastContextTokens: state.lastPromptTokens}
 		switch {
 		case state.protocolError != "":
 			result.Error = state.protocolError

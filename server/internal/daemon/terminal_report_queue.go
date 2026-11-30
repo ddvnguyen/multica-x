@@ -64,6 +64,12 @@ type persistedTerminalTaskReport struct {
 	// SessionStart is how a dsh run opened its session (S3-B2/M-138), kept so
 	// a replayed callback reports the same verdict as the original attempt.
 	SessionStart string `json:"session_start,omitempty"`
+	// LastContextTokens is the run's last request context size (S1/M-667),
+	// kept so a replayed callback reports the same telemetry.
+	LastContextTokens int64 `json:"last_context_tokens,omitempty"`
+	// Model is the resolved model the run executed with (S1/M-667), kept for
+	// the same reason.
+	Model string `json:"model,omitempty"`
 
 	PermanentRejectionCount   int        `json:"permanent_rejection_count,omitempty"`
 	FirstPermanentRejectionAt *time.Time `json:"first_permanent_rejection_at,omitempty"`
@@ -89,6 +95,8 @@ func sameTerminalReport(a, b terminalTaskReport) bool {
 		a.sessionRolloutMissing == b.sessionRolloutMissing &&
 		a.retiredSessionID == b.retiredSessionID &&
 		a.sessionStart == b.sessionStart &&
+		a.lastContextTokens == b.lastContextTokens &&
+		a.model == b.model &&
 		bytes.Equal(a.initContext, b.initContext)
 }
 
@@ -176,6 +184,8 @@ func persistedTerminalReport(report terminalTaskReport, createdAt time.Time) (pe
 		RetiredSessionID:      report.retiredSessionID,
 		InitContext:           report.initContext,
 		SessionStart:          report.sessionStart,
+		LastContextTokens:     report.lastContextTokens,
+		Model:                 report.model,
 	}, nil
 }
 
@@ -209,6 +219,8 @@ func (record persistedTerminalTaskReport) terminalReport() (terminalTaskReport, 
 		retiredSessionID:      record.RetiredSessionID,
 		initContext:           record.InitContext,
 		sessionStart:          record.SessionStart,
+		lastContextTokens:     record.LastContextTokens,
+		model:                 record.Model,
 	}, nil
 }
 
