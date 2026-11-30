@@ -63,6 +63,15 @@ describe("parseIslandRoute", () => {
     });
   });
 
+  it("reads the tier-config page the Team panel links (M-661)", () => {
+    // `/agents/tiers` serves TierConfigPage in the web app; the panel must
+    // render it instead of an agent detail with id "tiers".
+    expect(parseIslandRoute("/demo/agents/tiers")).toEqual({ view: "tier-config" });
+    expect(islandPathname("demo", { view: "tier-config" })).toBe("/demo/agents/tiers");
+    expect(islandParent({ view: "tier-config" })).toEqual(FAMILY_ROOTS.agents);
+    expect(islandRouteKey({ view: "tier-config" })).toBe("tier-config");
+  });
+
   it("reads the runtime detail depth the Runtimes rows push (M-349)", () => {
     // The shared Runtimes page pushes workspace paths, not the settings
     // query the device tab itself lives at; without these the island refuses

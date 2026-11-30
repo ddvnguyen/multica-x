@@ -49,10 +49,13 @@ var (
 
 // roleTierCandidates loads the Role's auto-pickable tiers from the M-497
 // role-keyed index and returns them ordered by that role's idx (then creation
-// order, then id for a stable tie-break). The index is the single source of
-// truth for a role's ordered tier list; agent_tier selections are deliberately
-// NOT consulted for a Role. The returned idx map is the role-specific order
-// key used by the quality fallback's tie-break.
+// order, then id for a stable tie-break). Eligibility reads the role row's
+// auto_pick (M-661): a tier is a candidate only when its row for this role
+// says auto-pick, mirroring tier_resolve.go's tierRoleConfig rule. The tier
+// row's own (OR-mirrored) auto_pick flag is deliberately NOT consulted.
+// agent_tier selections are deliberately NOT consulted for a Role. The
+// returned idx map is the role-specific order key used by the quality
+// fallback's tie-break.
 func (s *TaskService) roleTierCandidates(ctx context.Context, workspaceID pgtype.UUID, roleKey string) ([]db.ModelTier, map[string]int32, error) {
 	var none []db.ModelTier
 	if roleKey == "" || s == nil || s.Queries == nil {
@@ -62,10 +65,12 @@ func (s *TaskService) roleTierCandidates(ctx context.Context, workspaceID pgtype
 	if err != nil {
 		return none, nil, err
 	}
+	autoPickByTier := make(map[string]bool)
 	idxByTier := make(map[string]int32)
 	for _, row := range indexRows {
 		if row.Role == roleKey {
 			idxByTier[util.UUIDToString(row.TierID)] = row.Idx
+			autoPickByTier[util.UUIDToString(row.TierID)] = row.AutoPick
 		}
 	}
 	if len(idxByTier) == 0 {
@@ -77,12 +82,15 @@ func (s *TaskService) roleTierCandidates(ctx context.Context, workspaceID pgtype
 	}
 	candidates := make([]db.ModelTier, 0, len(idxByTier))
 	for _, tier := range tiers {
-		if !tier.Enabled || tier.ManualOnly || !tier.AutoPick {
+		if !tier.Enabled || tier.ManualOnly {
 			continue
 		}
-		if _, ok := idxByTier[util.UUIDToString(tier.ID)]; ok {
-			candidates = append(candidates, tier)
+		id := util.UUIDToString(tier.ID)
+		autoPick, ok := autoPickByTier[id]
+		if !ok || !autoPick {
+			continue
 		}
+		candidates = append(candidates, tier)
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		ii, jj := idxByTier[util.UUIDToString(candidates[i].ID)], idxByTier[util.UUIDToString(candidates[j].ID)]

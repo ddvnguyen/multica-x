@@ -1054,8 +1054,10 @@ func (h *Handler) CreateTierRole(w http.ResponseWriter, r *http.Request) {
 
 // RenameTierRole renames a registry key (M-498, owner/admin). The tier rows
 // move with it — model_tier_role is the source of truth for a tier's roles and
-// per-role order, and model_tier.roles stays in step for the old binary — so a
-// renamed role keeps every tier it had instead of emptying its tab.
+// per-role order, and model_tier.roles stays in step for the old binary — and
+// live Role agents pointing at the old key move too (M-661), so a renamed role
+// keeps every tier AND every Role it had instead of silently dropping the
+// Role's tier list. All four writes run in one transaction.
 func (h *Handler) RenameTierRole(w http.ResponseWriter, r *http.Request) {
 	workspaceID := strings.TrimSpace(chi.URLParam(r, "id"))
 	if _, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin"); !ok {
@@ -1082,42 +1084,78 @@ func (h *Handler) RenameTierRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "role not found")
 		return
 	}
-	if newKey != oldKey {
-		if _, err := h.Queries.GetTierRole(r.Context(), db.GetTierRoleParams{WorkspaceID: wsUUID, Key: newKey}); err == nil {
+	if newKey == oldKey {
+		h.tierRoleList(w, r, wsUUID)
+		return
+	}
+	if _, err := h.Queries.GetTierRole(r.Context(), db.GetTierRoleParams{WorkspaceID: wsUUID, Key: newKey}); err == nil {
+		writeError(w, http.StatusConflict, "this role already exists")
+		return
+	}
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to rename role")
+		return
+	}
+	qtx := h.Queries.WithTx(tx)
+	rollback := func() { _ = tx.Rollback(r.Context()) }
+	renamed, err := qtx.RenameTierRole(r.Context(), db.RenameTierRoleParams{
+		WorkspaceID: wsUUID, OldKey: oldKey, NewKey: newKey,
+	})
+	if err != nil || renamed == 0 {
+		rollback()
+		if isTierNameConflict(err) {
 			writeError(w, http.StatusConflict, "this role already exists")
 			return
 		}
-		if rows, err := h.Queries.RenameTierRole(r.Context(), db.RenameTierRoleParams{
-			WorkspaceID: wsUUID, OldKey: oldKey, NewKey: newKey,
-		}); err != nil || rows == 0 {
-			if isTierNameConflict(err) {
-				writeError(w, http.StatusConflict, "this role already exists")
-				return
-			}
-			writeError(w, http.StatusInternalServerError, "failed to rename role")
-			return
-		}
-		if err := h.Queries.RenameModelTierRoleKey(r.Context(), db.RenameModelTierRoleKeyParams{
-			WorkspaceID: wsUUID, OldKey: oldKey, NewKey: newKey,
-		}); err != nil {
-			slog.ErrorContext(r.Context(), "tier role rename: per-role rows not moved",
-				"workspace_id", uuidToString(wsUUID), "from", oldKey, "to", newKey, "error", err)
-			writeError(w, http.StatusInternalServerError, "failed to rename role")
-			return
-		}
-		if err := h.Queries.RenameModelTierRoleInTiers(r.Context(), db.RenameModelTierRoleInTiersParams{
-			WorkspaceID: wsUUID, OldKey: oldKey, NewKey: newKey,
-		}); err != nil {
-			slog.WarnContext(r.Context(), "tier role rename: legacy roles array not updated",
-				"workspace_id", uuidToString(wsUUID), "from", oldKey, "to", newKey, "error", err)
-		}
+		writeError(w, http.StatusInternalServerError, "failed to rename role")
+		return
+	}
+	if err := qtx.RenameModelTierRoleKey(r.Context(), db.RenameModelTierRoleKeyParams{
+		WorkspaceID: wsUUID, OldKey: oldKey, NewKey: newKey,
+	}); err != nil {
+		rollback()
+		slog.ErrorContext(r.Context(), "tier role rename: per-role rows not moved",
+			"workspace_id", uuidToString(wsUUID), "from", oldKey, "to", newKey, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to rename role")
+		return
+	}
+	if _, err := tx.Exec(r.Context(),
+		`UPDATE agent SET tier_role = $3, updated_at = now()
+		 WHERE workspace_id = $1 AND subtype = 'role' AND archived_at IS NULL AND tier_role = $2`,
+		wsUUID, oldKey, newKey,
+	); err != nil {
+		rollback()
+		slog.ErrorContext(r.Context(), "tier role rename: role agents not moved",
+			"workspace_id", uuidToString(wsUUID), "from", oldKey, "to", newKey, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to rename role")
+		return
+	}
+	// The legacy model_tier.roles array (M-661 rework) moves inside the same
+	// transaction: the doc contract says all four writes are atomic, and a
+	// post-commit warn-only failure would leave the old binary reading the
+	// old key while every other store has the new one.
+	if err := qtx.RenameModelTierRoleInTiers(r.Context(), db.RenameModelTierRoleInTiersParams{
+		WorkspaceID: wsUUID, OldKey: oldKey, NewKey: newKey,
+	}); err != nil {
+		rollback()
+		slog.ErrorContext(r.Context(), "tier role rename: legacy roles array not updated",
+			"workspace_id", uuidToString(wsUUID), "from", oldKey, "to", newKey, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to rename role")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to rename role")
+		return
 	}
 	h.tierRoleList(w, r, wsUUID)
 }
 
 // DeleteTierRole removes a registry key (M-498, owner/admin). Refused while a
-// tier still carries the role: deleting it would leave those tiers pointing at
-// a list that no longer exists, and the admin can move them first.
+// tier still carries the role (M-661: also refused while a live Role agent
+// points its tier_role at the key): deleting it would leave those tiers — or
+// that Role's tier list — pointing at a role that no longer exists, and the
+// admin can move them first.
 func (h *Handler) DeleteTierRole(w http.ResponseWriter, r *http.Request) {
 	workspaceID := strings.TrimSpace(chi.URLParam(r, "id"))
 	if _, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin"); !ok {
@@ -1137,6 +1175,19 @@ func (h *Handler) DeleteTierRole(w http.ResponseWriter, r *http.Request) {
 	}
 	if inUse > 0 {
 		writeErrorCode(w, http.StatusConflict, "role_in_use", "role is used by a tier")
+		return
+	}
+	var roleAgents int
+	if err := h.DB.QueryRow(r.Context(),
+		`SELECT COUNT(*) FROM agent
+		 WHERE workspace_id = $1 AND subtype = 'role' AND archived_at IS NULL AND tier_role = $2`,
+		wsUUID, key,
+	).Scan(&roleAgents); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read roles")
+		return
+	}
+	if roleAgents > 0 {
+		writeErrorCode(w, http.StatusConflict, "role_in_use", "role is used by a Role")
 		return
 	}
 	rows, err := h.Queries.DeleteTierRole(r.Context(), db.DeleteTierRoleParams{WorkspaceID: wsUUID, Key: key})

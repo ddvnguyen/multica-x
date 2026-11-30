@@ -136,6 +136,7 @@ vi.mock("@multica/core/paths", () => ({
     newAgent: () => "/test-workspace/agents/new",
     newAgentManual: () => "/test-workspace/agents/new/manual",
     agentDetail: (id: string) => `/test-workspace/agents/${id}`,
+    agentTierConfig: () => "/test-workspace/agents/tiers",
     runtimes: () => "/test-workspace/runtimes",
   }),
 }));
@@ -457,6 +458,28 @@ describe("AgentsPage header", () => {
     ).toBeInTheDocument();
     fireEvent.click(within(header).getByRole("button", { name: "New agent" }));
     expect(adapter.push).toHaveBeenCalledWith("/test-workspace/agents/new");
+  });
+
+  it("shows a tier-config entry when the Role flag is on, opening the panel route", () => {
+    mocks.roleTypeEnabled = true;
+    const adapter = renderPage();
+
+    const entry = within(screen.getByRole("banner")).getByRole("button", {
+      name: "Tier config",
+    });
+    fireEvent.click(entry);
+    expect(adapter.push).toHaveBeenCalledWith("/test-workspace/agents/tiers");
+  });
+
+  it("hides the tier-config entry when the Role flag is off", () => {
+    mocks.roleTypeEnabled = false;
+    renderPage();
+
+    expect(
+      within(screen.getByRole("banner")).queryByRole("button", {
+        name: "Tier config",
+      }),
+    ).not.toBeInTheDocument();
   });
 });
 

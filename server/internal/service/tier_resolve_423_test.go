@@ -212,6 +212,37 @@ func TestResolve423_AutoPickIsPerRole(t *testing.T) {
 	}
 }
 
+// M-661: a Role auto-picks from the role-keyed list using the ROLE row's
+// auto_pick, not the tier-wide OR-mirrored flag. A tier with
+// engineer:auto_pick=true, architect:auto_pick=false still auto-picks for
+// the Engineer Role and stays out of the Architect Role's candidates even
+// though the tier row itself says auto-pick (the mirror is the OR).
+func TestRoleTierCandidatesUsePerRoleAutoPick(t *testing.T) {
+	s := tier423Fixture(t)
+	s.svc.FeatureFlags = roleFlagService(true, s.wsID)
+	ctx := context.Background()
+	rt := s.runtime(t, "m661 rt")
+	shared := s.tier(t, "m661-shared-tier", 0, rt, []string{"engineer", "architect"}, false, i32(75))
+	if err := s.qq.SetModelTierRoleAutoPick(ctx, db.SetModelTierRoleAutoPickParams{
+		TierID: shared.ID, Role: "architect", AutoPick: false,
+	}); err != nil {
+		t.Fatalf("set architect row manual: %v", err)
+	}
+	engineer := roleForPilot(t, s, "m661 engineer role", "engineer")
+	architect := roleForPilot(t, s, "m661 architect role", "architect")
+
+	res, err := s.svc.resolveRoleTier(ctx, engineer, "engineer", pgtype.UUID{}, nil)
+	if err != nil {
+		t.Fatalf("engineer role resolve: %v", err)
+	}
+	if got := tierName423(t, s, res.tierID); got != "m661-shared-tier" {
+		t.Fatalf("engineer role resolved %q, want m661-shared-tier", got)
+	}
+	if _, err := s.svc.resolveRoleTier(ctx, architect, "architect", pgtype.UUID{}, nil); err != errNoTierCapacity {
+		t.Fatalf("architect role resolve err = %v, want errNoTierCapacity", err)
+	}
+}
+
 // The difficulty floor drops measured tiers below it; unknown (NULL) quality
 // stays eligible in idx order but stamps unverified.
 func TestResolve423_QualityFloorAndUnknown(t *testing.T) {
@@ -334,6 +365,57 @@ func TestDifficultyFromProperties423(t *testing.T) {
 	gotI, gotC = s.svc.difficultyFromProperties(ctx, wsUUID, fracBytes)
 	if gotI != 1 || gotC != 1 {
 		t.Errorf("fractional/OOR = %d/%d, want 1/1", gotI, gotC)
+	}
+}
+
+// M-661: plan approval must not overwrite a human-set difficulty of 2..5.
+// ensureDifficultyPropertiesTx defaults only missing or invalid values to 1;
+// a valid 2..5 in the bag survives the write.
+func TestEnsureDifficultyKeepsHumanSetValues(t *testing.T) {
+	s := tier423Fixture(t)
+	ctx := context.Background()
+	wsUUID := util.MustParseUUID(s.wsID)
+	issueID := util.MustParseUUID(s.fx.Issue(t, "m661 difficulty issue", testutil.Cols{}))
+	if err := ensureDifficultyPropertiesTx(ctx, s.qq, wsUUID, issueID); err != nil {
+		t.Fatalf("seed difficulty defs: %v", err)
+	}
+	issue, err := s.qq.GetIssue(ctx, issueID)
+	if err != nil {
+		t.Fatalf("load issue: %v", err)
+	}
+	var bag map[string]json.RawMessage
+	if err := json.Unmarshal(issue.Properties, &bag); err != nil {
+		t.Fatalf("decode bag: %v", err)
+	}
+	keys := make([]string, 0, len(bag))
+	for k := range bag {
+		keys = append(keys, k)
+	}
+	if len(keys) != 2 {
+		t.Fatalf("seeded bag has %d keys, want 2", len(keys))
+	}
+	for _, k := range keys {
+		if _, err := s.qq.SetIssuePropertyValue(ctx, db.SetIssuePropertyValueParams{
+			Key: k, Value: []byte("4"), ID: issueID, WorkspaceID: wsUUID,
+		}); err != nil {
+			t.Fatalf("set human difficulty: %v", err)
+		}
+	}
+	if err := ensureDifficultyPropertiesTx(ctx, s.qq, wsUUID, issueID); err != nil {
+		t.Fatalf("re-run difficulty defaults: %v", err)
+	}
+	after, err := s.qq.GetIssue(ctx, issueID)
+	if err != nil {
+		t.Fatalf("reload issue: %v", err)
+	}
+	var kept map[string]json.RawMessage
+	if err := json.Unmarshal(after.Properties, &kept); err != nil {
+		t.Fatalf("decode kept bag: %v", err)
+	}
+	for _, k := range keys {
+		if string(kept[k]) != "4" {
+			t.Fatalf("key %s = %s, want 4 (human-set difficulty overwritten)", k, string(kept[k]))
+		}
 	}
 }
 

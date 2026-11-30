@@ -47,13 +47,17 @@ type WithQuery<Route> = Route & { query?: string };
  *
  * Detail views are their family's single-segment depth (`agents/<id>`); a
  * family without one (`inbox`, `chat`) addresses its state through the query,
- * which is why every member may carry one.
+ * which is why every member may carry one. The tier-config page
+ * (`agents/tiers`, M-661) is an agents-family sibling of the agent detail:
+ * the web app serves TierConfigPage at that path and the panel must render it
+ * instead of an agent with id "tiers".
  */
 export type IslandRoute =
   | WithQuery<{ view: "board" }>
   | WithQuery<{ view: "issue"; issueId: string }>
   | WithQuery<{ view: "agents" }>
   | WithQuery<{ view: "agent"; agentId: string }>
+  | WithQuery<{ view: "tier-config" }>
   | WithQuery<{ view: "skills" }>
   | WithQuery<{ view: "skill"; skillId: string }>
   | WithQuery<{ view: "inbox" }>
@@ -165,6 +169,10 @@ function parseFamilyPath(
       // `agents/new` is the creation flow, which this panel does not render;
       // refusing it is the same scoping decision as the hidden areas above.
       if (id === "new") return null;
+      // Tier config (M-661): the web app serves TierConfigPage at
+      // `agents/tiers`; parse it as the panel route instead of an agent
+      // detail with id "tiers".
+      if (id === "tiers") return { view: "tier-config" };
       return { view: "agent", agentId: decodeURIComponent(id) };
     case "skills":
       if (id === undefined) return { view: "skills" };
@@ -193,6 +201,8 @@ export function islandPathname(slug: string, route: IslandRoute): string {
       return `${base}/agents`;
     case "agent":
       return `${base}/agents/${encodeURIComponent(route.agentId)}`;
+    case "tier-config":
+      return `${base}/agents/tiers`;
     case "skills":
       return `${base}/skills`;
     case "skill":
@@ -233,6 +243,7 @@ export function islandParent(route: IslandRoute): IslandRoute | null {
     case "issue":
       return BOARD_ROUTE;
     case "agent":
+    case "tier-config":
       return FAMILY_ROOTS.agents;
     case "skill":
       return FAMILY_ROOTS.skills;

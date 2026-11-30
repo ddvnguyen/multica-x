@@ -1,4 +1,4 @@
-export { SettingsPage } from "./components";
+export { SettingsPage, TierConfigPage } from "./components";
 export type { ExtraSettingsGroup, ExtraSettingsTab } from "./components";
 export {
   SettingsCard,

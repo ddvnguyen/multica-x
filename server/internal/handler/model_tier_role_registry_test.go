@@ -165,6 +165,58 @@ func TestTierRoleRegistryDeleteRefusesARoleInUse(t *testing.T) {
 	deleteRoleAs(t, admin, "temp").Want(http.StatusNotFound)
 }
 
+// M-661: renaming a role carries live Role agents with it. An Agent-Role
+// pointing its tier_role at the old key must point at the new key after the
+// rename, or its tier list silently empties.
+func TestTierRoleRegistryRenameCarriesRoleAgents(t *testing.T) {
+	_, _ = newTierTestEnv(t)
+	admin := testUserID
+
+	createRoleAs(t, admin, "mover").Want(http.StatusOK)
+	roleID := dbfx.Agent(t, "m661 mover role", "", testutil.Cols{
+		"subtype": "role", "tier_role": "mover", "status": "offline",
+		"use_tiers": false, "permission_mode": "private",
+	})
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, roleID)
+		testPool.Exec(context.Background(), `DELETE FROM tier_role WHERE workspace_id = $1 AND key = 'moved'`, testWorkspaceID)
+		testPool.Exec(context.Background(), `DELETE FROM tier_role WHERE workspace_id = $1 AND key = 'mover'`, testWorkspaceID)
+	})
+
+	renameRoleAs(t, admin, "mover", "moved").Want(http.StatusOK)
+
+	var tierRole string
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT tier_role FROM agent WHERE id = $1`, roleID).Scan(&tierRole); err != nil {
+		t.Fatalf("read role agent tier_role: %v", err)
+	}
+	if tierRole != "moved" {
+		t.Fatalf("role agent tier_role = %q, want moved", tierRole)
+	}
+}
+
+// M-661: deleting a role a live Role agent still references is refused with
+// role_in_use, the same code as the tier-still-uses-it case.
+func TestTierRoleRegistryDeleteRefusesRoleAgentReference(t *testing.T) {
+	_, _ = newTierTestEnv(t)
+	admin := testUserID
+
+	createRoleAs(t, admin, "held").Want(http.StatusOK)
+	roleID := dbfx.Agent(t, "m661 held role", "", testutil.Cols{
+		"subtype": "role", "tier_role": "held", "status": "offline",
+		"use_tiers": false, "permission_mode": "private",
+	})
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, roleID)
+		testPool.Exec(context.Background(), `DELETE FROM tier_role WHERE workspace_id = $1 AND key = 'held'`, testWorkspaceID)
+	})
+
+	rec := deleteRoleAs(t, admin, "held").Want(http.StatusConflict)
+	if body := rec.Body.String(); !strings.Contains(body, "role_in_use") {
+		t.Fatalf("delete held-role body = %s, want role_in_use", body)
+	}
+}
+
 func TestReorderRejectsTiersOutsideTheRole(t *testing.T) {
 	_, _ = newTierTestEnv(t)
 

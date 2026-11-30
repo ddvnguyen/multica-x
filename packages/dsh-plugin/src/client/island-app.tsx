@@ -71,6 +71,7 @@ import {
   SettingsPage,
   SkillDetailPage,
   SkillsPage,
+  TierConfigPage,
   Toaster,
   useWorkspaceList,
   ViewStoreProvider,
@@ -407,6 +408,8 @@ function IslandPage({
           extraSections={extraAgentSections}
         />
       );
+    case "tier-config":
+      return <TierConfigPage />;
     case "skills":
       return <SkillsPage />;
     case "skill":

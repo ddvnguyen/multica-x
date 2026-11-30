@@ -73,6 +73,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "sections.instructions_role_title",
     "page.learn_more",
     "page.search_placeholder",
+    "page.tier_config",
     "scope.archived",
     "tab_body.activity.avg_duration",
     "tab_body.activity.failed_count",
