@@ -174,11 +174,30 @@ SELECT * FROM agent_task_queue WHERE context->>'wakeup_id'= @wakeup_id::text AND
 -- COALESCE keeps the column's gen_random_uuid() default reachable, so a caller
 -- that passes no id still inserts — it just gets a random v4, exactly as before.
 -- The same pattern is used by every INSERT listed in pkg/dbid's write table.
+-- M-681: the enqueue CTE mirrors CreateAgentTask's tier route — a parked Role
+-- row (tier_parked) stamps no runtime so the restamp sweep can claim it later;
+-- a tier/model stamp carries the resolved runtime, like the ordinary enqueue.
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
+    SELECT a.id, CASE
+        WHEN COALESCE(sqlc.narg(tier_parked)::boolean, FALSE) THEN NULL
+        WHEN sqlc.narg(tier_id)::uuid IS NOT NULL
+          OR sqlc.narg(model_override)::text IS NOT NULL
+          OR sqlc.narg(thinking_level_override)::text IS NOT NULL
+          OR sqlc.narg(service_tier_override)::text IS NOT NULL
+        THEN sqlc.narg(runtime_id)::uuid
+        ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid)
+    END AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
-      AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+      AND lock_task_owner_rows(a.id, sqlc.narg(issue_id), CASE
+        WHEN COALESCE(sqlc.narg(tier_parked)::boolean, FALSE) THEN NULL
+        WHEN sqlc.narg(tier_id)::uuid IS NOT NULL
+          OR sqlc.narg(model_override)::text IS NOT NULL
+          OR sqlc.narg(thinking_level_override)::text IS NOT NULL
+          OR sqlc.narg(service_tier_override)::text IS NOT NULL
+        THEN sqlc.narg(runtime_id)::uuid
+        ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid)
+      END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -186,6 +205,9 @@ INSERT INTO agent_task_queue (
     coalesced_comment_ids, trigger_summary, force_fresh_session, is_leader_task, handoff_note,
     squad_id, context, originator_user_id, accountable_user_id, runtime_mcp_overlay, runtime_connected_apps,
     originator_source, delegated_from_task_id, rule_version_id, rerun_of_task_id, trigger_evidence_kind, trigger_evidence_ref_id,
+    model_override, thinking_level_override, service_tier_override, tier_id, tier_member_id,
+    tier_parked, tier_explicit,
+    tier_quality_fallback, tier_quality_unverified,
     workflow_step, id
 )
 SELECT
@@ -211,6 +233,15 @@ SELECT
     sqlc.narg(rerun_of_task_id),
     sqlc.narg(trigger_evidence_kind),
     sqlc.narg(trigger_evidence_ref_id),
+    sqlc.narg(model_override),
+    sqlc.narg(thinking_level_override),
+    sqlc.narg(service_tier_override),
+    sqlc.narg(tier_id),
+    sqlc.narg(tier_member_id),
+    COALESCE(sqlc.narg('tier_parked')::boolean, FALSE),
+    COALESCE(sqlc.narg('tier_explicit')::boolean, FALSE),
+    COALESCE(sqlc.narg('tier_quality_fallback')::boolean, FALSE),
+    COALESCE(sqlc.narg('tier_quality_unverified')::boolean, FALSE),
     -- The workflow step this run works on (MUL-7420). A wakeup continues the
     -- run that registered it, so it keeps that run's step: a status change it
     -- makes after someone else moved the issue is refused like the run's own

@@ -627,8 +627,60 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	return out, nil
 }
 
+// M-681: tier-stamp a Role's wakeup run. Plain Agents keep their own runtime
+// (zero stamp); a flag-on Role resolves its route through the same
+// single-decision-point the comment/assign enqueues use
+// (applyRoleTierResolution), authorized against the rule creator — the human
+// the wakeup's authority derives from. parked=true with queuedOnly=true means
+// "no tier had capacity": the row is written runtime-less so the restamp sweep
+// claims it when a slot frees. Any other error fails the dispatch open: the
+// receipt stays pending for the next pass rather than burning the rule's run
+// cap on a misconfigured Role.
+type wakeupTierStamp struct {
+	runtimeID         pgtype.UUID
+	modelOverride     pgtype.Text
+	thinkingLevel     pgtype.Text
+	serviceTier       pgtype.Text
+	tierID            pgtype.UUID
+	memberID          pgtype.UUID
+	parked            pgtype.Bool
+	tierExplicit      pgtype.Bool
+	qualityFallback   pgtype.Bool
+	qualityUnverified pgtype.Bool
+}
+
+func (s *IssueWakeupService) wakeupTierStampForAgent(ctx context.Context, agent db.Agent, issue db.Issue, requester pgtype.UUID) (wakeupTierStamp, bool, error) {
+	var none wakeupTierStamp
+	if !roleRunEnabled(ctx, s.Tasks, agent) {
+		return none, false, nil
+	}
+	res, parked, queuedOnly, err := s.Tasks.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, issue.ID, issue.Properties, TierTriggerOverride{Requester: requester})
+	if err != nil {
+		return none, false, err
+	}
+	if queuedOnly {
+		return wakeupTierStamp{parked: parked}, true, nil
+	}
+	return wakeupTierStamp{
+		runtimeID:         res.runtimeID,
+		modelOverride:     res.modelOverride,
+		thinkingLevel:     res.thinkingLevel,
+		serviceTier:       res.serviceTier,
+		tierID:            res.tierID,
+		memberID:          res.memberID,
+		qualityFallback:   pgtype.Bool{Bool: res.qualityFallback, Valid: res.qualityFallback},
+		qualityUnverified: pgtype.Bool{Bool: res.qualityUnverified, Valid: res.qualityUnverified},
+	}, false, nil
+}
+
 func (s *IssueWakeupService) authorize(ctx context.Context, q *db.Queries, ws, member pgtype.UUID, a db.Agent) error {
-	if !member.Valid || a.ArchivedAt.Valid || !a.RuntimeID.Valid {
+	// M-681: a runtime-less Role is authorizable while its workspace flag is
+	// on — its tier supplies the route at fire time. Anything else without a
+	// runtime (plain Agent, flag-off Role) stays fail-closed.
+	if a.ArchivedAt.Valid || !member.Valid {
+		return ErrWakeupForbidden
+	}
+	if !a.RuntimeID.Valid && !roleRunEnabled(ctx, s.Tasks, a) {
 		return ErrWakeupForbidden
 	}
 	if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: member, WorkspaceID: ws}); err != nil {
@@ -1020,7 +1072,7 @@ func (s *IssueWakeupService) systemRuleRunWaiting(ctx context.Context, q *db.Que
 	if err != nil {
 		return false, err
 	}
-	target, err := resolveWakeTarget(ctx, q, issue)
+	target, err := resolveWakeTargetWithRoles(ctx, q, issue, s.Tasks)
 	if err != nil || !target.Agent.ID.Valid {
 		return false, err
 	}
@@ -1411,8 +1463,22 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 				squadID = squad.ID
 			}
 		}
+		// M-681: a flag-on Role has no runtime of its own; resolve its tier
+		// here so the row carries the same stamp an ordinary enqueue would.
+		// Parked (tiers full) still writes the row — runtime-less — and the
+		// post-commit notify skips the daemon wake so the restamp sweep can
+		// stamp it later. Resolution failures are open errors: receipts stay
+		// pending for the next pass.
+		stamp, _, stampErr := s.wakeupTierStampForAgent(ctx, agent, issue, w.CreatedBy)
+		if stampErr != nil {
+			return stampErr
+		}
+		runtimeID := agent.RuntimeID
+		if roleRunEnabled(ctx, s.Tasks, agent) {
+			runtimeID = stamp.runtimeID
+		}
 		contextJSON, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_chain": chain})
-		task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{ID: dbid.NewV7(), AgentID: w.AgentID, RuntimeID: agent.RuntimeID, IssueID: w.IssueID, Priority: priorityToInt(issue.Priority), TriggerCommentID: w.ParentCommentID, TriggerSummary: pgtype.Text{String: "Wakeup: " + truncateForSummary(w.Instruction, 160), Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true}, IsLeaderTask: pgtype.Bool{Bool: squadID.Valid, Valid: true}, SquadID: squadID, OriginatorUserID: w.CreatedBy, AccountableUserID: w.CreatedBy, OriginatorSource: pgtype.Text{String: "trigger_owner", Valid: true}, TriggerEvidenceKind: pgtype.Text{String: "issue_wakeup", Valid: true}, TriggerEvidenceRefID: w.ID, DelegatedFromTaskID: w.SourceTaskID, WakeupContext: contextJSON, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
+		task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{ID: dbid.NewV7(), AgentID: w.AgentID, RuntimeID: runtimeID, IssueID: w.IssueID, Priority: priorityToInt(issue.Priority), TriggerCommentID: w.ParentCommentID, TriggerSummary: pgtype.Text{String: "Wakeup: " + truncateForSummary(w.Instruction, 160), Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true}, IsLeaderTask: pgtype.Bool{Bool: squadID.Valid, Valid: true}, SquadID: squadID, OriginatorUserID: w.CreatedBy, AccountableUserID: w.CreatedBy, OriginatorSource: pgtype.Text{String: "trigger_owner", Valid: true}, TriggerEvidenceKind: pgtype.Text{String: "issue_wakeup", Valid: true}, TriggerEvidenceRefID: w.ID, DelegatedFromTaskID: w.SourceTaskID, WakeupContext: contextJSON, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps, ModelOverride: stamp.modelOverride, ThinkingLevelOverride: stamp.thinkingLevel, ServiceTierOverride: stamp.serviceTier, TierID: stamp.tierID, TierMemberID: stamp.memberID, TierParked: stamp.parked, TierExplicit: stamp.tierExplicit, TierQualityFallback: stamp.qualityFallback, TierQualityUnverified: stamp.qualityUnverified})
 		if err == nil {
 			markWakeupRunEnqueued(ctx)
 		}
@@ -1456,7 +1522,12 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		return err
 	}
 	s.Tasks.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
-	s.Tasks.NotifyTaskEnqueued(ctx, task)
+	// M-681: a parked Role row has no runtime yet — broadcast it queued, but
+	// wake no daemon. The tier restamp sweep re-resolves and stamps it when a
+	// slot frees, mirroring the ordinary enqueue.
+	if !task.TierParked {
+		s.Tasks.NotifyTaskEnqueued(ctx, task)
+	}
 	return nil
 }
 
@@ -1554,7 +1625,14 @@ func (s *IssueWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQu
 			return ErrWakeupForbidden
 		}
 		agent, err := s.Tasks.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: task.AgentID, WorkspaceID: w.WorkspaceID})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (agent.ArchivedAt.Valid || !agent.RuntimeID.Valid)) {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrWakeupForbidden
+		}
+		// M-681: a tier-stamped (or parked) Role row claims as the Role — the
+		// ClaimAgentTask fence already lets tier-stamped rows past the agent's
+		// own runtime. A runtime-less plain Agent, or a Role the flag no
+		// longer covers, stays fail-closed.
+		if err == nil && (agent.ArchivedAt.Valid || (!agent.RuntimeID.Valid && !roleRunEnabled(ctx, s.Tasks, agent))) {
 			return ErrWakeupForbidden
 		}
 		return err
