@@ -158,12 +158,12 @@ func (s *TaskService) difficultyFromProperties(ctx context.Context, workspaceID 
 		if d.ArchivedAt.Valid || d.Type != "number" {
 			continue
 		}
-		switch lowerTierPropName(d.Name) {
+		switch key := lowerTierPropName(d.Name); key {
 		case "important_level", "complexity":
 			id := util.UUIDToString(d.ID)
-			if prev, ok := wanted[d.Name]; !ok || id < *prev {
+			if prev, ok := wanted[key]; !ok || id < *prev {
 				c := id
-				wanted[lowerTierPropName(d.Name)] = &c
+				wanted[key] = &c
 			}
 		}
 	}

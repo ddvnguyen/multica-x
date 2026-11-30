@@ -184,6 +184,61 @@ func TestGetAgentRoleRouteCooldown(t *testing.T) {
 	}
 }
 
+// M-661 rework: a cooling member keeps its runtime fields and reports zero
+// free slots, even when its tier is not cooling — the resolver's memberCapacity
+// skips it, so the probe must read no_capacity (not no_online_runtime).
+func TestGetAgentRoleRouteMemberCooldown(t *testing.T) {
+	fx := setupRoleRoute(t, nil, testutil.Cols{
+		"cooldown_until": testutil.Raw("now() + interval '1 hour'"),
+	}, nil)
+
+	route, code := getRoleRoute(t, testUserID, fx.roleID)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if len(route.Tiers) != 1 || len(route.Tiers[0].Members) != 1 {
+		t.Fatalf("shape changed: %+v", route.Tiers)
+	}
+	m := route.Tiers[0].Members[0]
+	if m.CooldownUntil == nil {
+		t.Fatal("member cooldown_until is null, want future timestamp")
+	}
+	if until, err := time.Parse(time.RFC3339, *m.CooldownUntil); err != nil {
+		t.Fatalf("parse member cooldown_until: %v", err)
+	} else if !until.After(time.Now()) {
+		t.Fatalf("member cooldown_until = %v, want future", until)
+	}
+	if m.RuntimeID == nil || *m.RuntimeID != fx.rtID {
+		t.Fatalf("runtime_id = %v, want %s (cooling keeps runtime fields)", m.RuntimeID, fx.rtID)
+	}
+	if m.RuntimeStatus != "online" {
+		t.Fatalf("runtime_status = %q, want online (cooling keeps runtime fields)", m.RuntimeStatus)
+	}
+	if m.FreeSlots != 0 {
+		t.Fatalf("free_slots = %d, want 0 (cooling member)", m.FreeSlots)
+	}
+}
+
+// M-661 rework: a tier whose ROLE row is manual-only reports manual_only for
+// that Role even when the tier-wide flag says auto — otherwise the sweep
+// calls the route ready and the resolver returns errNoTierCapacity.
+func TestGetAgentRoleRoutePerRoleManualOnly(t *testing.T) {
+	fx := setupRoleRoute(t, nil, nil, nil)
+	dbfx.Exec(t, `UPDATE model_tier_role SET auto_pick = false WHERE tier_id = $1 AND role = $2`,
+		fx.tierID, fx.roleKey)
+
+	route, code := getRoleRoute(t, testUserID, fx.roleID)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if len(route.Tiers) != 1 {
+		t.Fatalf("tiers = %d, want 1", len(route.Tiers))
+	}
+	if !route.Tiers[0].ManualOnly {
+		t.Fatalf("tier manual_only = false, want true (role row is manual-only)")
+	}
+}
+
 // TestGetAgentRoleRouteManualOnly pins that a manual-only tier is reported
 // verbatim so the probe (not this endpoint) excludes it.
 func TestGetAgentRoleRouteManualOnly(t *testing.T) {

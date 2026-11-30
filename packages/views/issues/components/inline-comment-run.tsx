@@ -16,6 +16,7 @@ import { useAskDraftStore } from "@multica/core/issues/stores/ask-draft-store";
 import { dispatchReasonCode } from "@multica/core/api";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { useAgentRunName } from "../../common/agent-run-name";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
@@ -83,9 +84,10 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const { t } = useT("issues");
   const { t: tAgents } = useT("agents");
   const { getActorName } = useActorName();
+  const formatRunName = useAgentRunName();
   const locale = useLocale();
   const timeAgo = useTimeAgo();
-  const name = getActorName("agent", task.agent_id);
+  const name = formatRunName(getActorName("agent", task.agent_id), task);
   const status = useStatusLabel(task.status);
   const ended = task.status === "failed" || task.status === "cancelled";
   const cancelled = isCancelledOutcome(task);
@@ -192,6 +194,11 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   </Tooltip>;
   // Before the agent session starts there is no transcript to open.
   const hasTranscript = !PRE_RUN_STATUSES.includes(task.status);
+  // M-660: the status span collapses to sr-only while a run streams, which
+  // used to hide the tier badge with it. Parked / explicit / fallback state is
+  // exactly what a reader needs during that wait, so the badge moves out of
+  // the span in that state and stays visible.
+  const tierBadge = <TierBadge tierId={task.tier_id} explicit={task.tier_explicit} parked={task.tier_parked} fallback={task.tier_quality_fallback} unverified={task.tier_quality_unverified} />;
   if (presentation === "header" && showCommentRunInHeader(run)) {
     return <span className="inline-flex shrink-0" data-comment-actions data-run-id={task.id}>
       {fullLogButton}
@@ -219,7 +226,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
           showProgress && "sr-only")}
           role="status" data-run-status>
           <TaskStatusIcon status={cancelled ? "cancelled" : task.status} />
-          <TierBadge tierId={task.tier_id} explicit={task.tier_explicit} parked={task.tier_parked} fallback={task.tier_quality_fallback} unverified={task.tier_quality_unverified} />
+          {!showProgress && tierBadge}
           {rawError && rawError !== statusText && !needsAction ? <Tooltip>
             <TooltipTrigger render={<span className="truncate">{statusText}</span>} />
             <TooltipContent side="top" className="flex-col items-start">
@@ -230,6 +237,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
             <span className="truncate">{statusText}</span>
           </TruncatedTooltip>}
         </span>
+        {showProgress && tierBadge}
         <button type="button"
           className={cn("flex min-w-0 items-center gap-1.5 rounded-xs py-1 text-left text-label text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             showProgress ? "flex-1 text-body" : "ml-auto shrink-0",

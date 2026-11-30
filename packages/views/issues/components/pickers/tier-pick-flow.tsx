@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { ModelTier, ModelTierMember } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { runtimeDisplayLabel } from "@multica/core/runtimes";
+import { runtimeDisplayLabel, runtimeModelsOptions } from "@multica/core/runtimes";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { modelTierMembersOptions } from "@multica/core/workspace/queries";
 import { useT } from "../../../i18n";
@@ -48,13 +48,18 @@ export function useTierPickData(tiers: readonly ModelTier[]) {
 }
 
 /**
- * M-493: the shared model → harness → runtime step flow for picking one tier.
+ * M-493: the shared model → runtime step flow for picking one tier.
  *
- * The old flat list showed `#tier · model`, which hides that one model can be
- * served by several harnesses and that a tier is now a profile of ordered
- * members. Here the first step picks the model, the second the harness
- * (provider), and the third the runtime — the leaf renders the tier config
- * (`#name`, harness/model, runtime) so the caller only needs the tier id.
+ * A tier is a profile of ordered members, and a member is a (runtime, model)
+ * mapping — the harness is derived from the runtime, so it is not a choice
+ * (decision `01a20be2`, M-554). The first step picks the model, the second the
+ * runtime that serves it; the leaf renders the tier config (`#name` and the
+ * model) so the caller only needs the tier id.
+ *
+ * Model rows prefer the runtime catalog's display label: Freebuff-style
+ * runtimes publish opaque ids (`m-8db1ccbba6`), and an id tells nobody what
+ * model they are about to run (M-660). The id remains the fallback for a
+ * runtime whose catalog is unavailable.
  *
  * The component is presentational: callers supply the already agent-filtered
  * tier list, their member map, and what to do with the pick. `onAuto` renders
@@ -95,17 +100,48 @@ export function TierPickFlow({
     [tiers, effectiveMembers, effectiveRuntimeLabel],
   );
   const [localModel, setLocalModel] = useState<string | null>(null);
-  const [harnessKey, setHarnessKey] = useState<string | null>(null);
 
   const model = selectedModelKey === undefined ? localModel : selectedModelKey;
   const setModel = (next: string | null) => {
     if (selectedModelKey === undefined) setLocalModel(next);
     else onModelChange?.(next);
-    setHarnessKey(null);
   };
 
+  // One catalog per runtime in the tree, so every model row can show the name
+  // the runtime itself uses. Bounded by the number of runtimes, not members.
+  const runtimeIds = useMemo(
+    () =>
+      [
+        ...new Set(
+          tree
+            .flatMap((candidate) => candidate.harnesses.flatMap((harness) => harness.entries))
+            .map((entry) => entry.runtimeId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ].sort(),
+    [tree],
+  );
+  const catalogQueries = useQueries({
+    queries: runtimeIds.map((runtimeId) => runtimeModelsOptions(runtimeId)),
+  });
+  const modelLabel = useCallback(
+    (runtimeId: string | undefined, modelId: string): string | undefined => {
+      if (!runtimeId) return undefined;
+      const index = runtimeIds.indexOf(runtimeId);
+      const catalog = index >= 0 ? catalogQueries[index]?.data : undefined;
+      return catalog?.models?.find((candidate) => candidate.id === modelId)?.label?.trim() || undefined;
+    },
+    [catalogQueries, runtimeIds],
+  );
+
   const currentModel = tree.find((candidate) => candidate.key === model);
-  const harness = currentModel?.harnesses.find((candidate) => candidate.key === harnessKey);
+  const entries = useMemo(
+    () =>
+      [...(currentModel?.harnesses.flatMap((harness) => harness.entries) ?? [])].sort(
+        (a, b) => a.order - b.order,
+      ),
+    [currentModel],
+  );
 
   if (tree.length === 0) {
     return (
@@ -133,28 +169,10 @@ export function TierPickFlow({
                 count: tierPickModelCount(candidate),
               })}
             >
-              <span className="block min-w-0 truncate">{candidate.label}</span>
-            </PickerItem>
-          ))}
-        </PickerSection>
-      </>
-    );
-  }
-
-  if (!harness) {
-    return (
-      <>
-        <PickerItem selected={false} onClick={() => setModel(null)}>
-          <span className="text-muted-foreground">{t(($) => $.pickers.tier.back_to_models)}</span>
-        </PickerItem>
-        <PickerSection label={t(($) => $.pickers.tier.pick_harness)}>
-          {currentModel.harnesses.map((candidate) => (
-            <PickerItem
-              key={candidate.key}
-              selected={false}
-              onClick={() => setHarnessKey(candidate.key)}
-            >
-              <span className="block min-w-0 truncate">{candidate.label}</span>
+              <span className="block min-w-0 truncate">
+                {modelLabel(candidate.harnesses[0]?.entries[0]?.runtimeId, candidate.label) ??
+                  candidate.label}
+              </span>
             </PickerItem>
           ))}
         </PickerSection>
@@ -164,21 +182,21 @@ export function TierPickFlow({
 
   return (
     <>
-      <PickerItem selected={false} onClick={() => setHarnessKey(null)}>
-        <span className="text-muted-foreground">{currentModel.label}</span>
+      <PickerItem selected={false} onClick={() => setModel(null)}>
+        <span className="text-muted-foreground">{t(($) => $.pickers.tier.back_to_models)}</span>
       </PickerItem>
       <PickerSection label={t(($) => $.pickers.tier.pick_runtime)}>
-        {harness.entries.map((entry) => (
+        {entries.map((entry) => (
           <PickerItem
             key={entry.key}
             selected={selectedTierId === entry.tier.id}
             onClick={() => onPick(entry.tier.id)}
-            tooltip={`${entry.provider} · ${entry.model}`}
+            tooltip={entry.runtimeLabel}
           >
             <span className="block min-w-0 flex-1 text-left">
               <span className="block truncate text-label font-medium">{entry.runtimeLabel}</span>
-              <span className="mt-0.5 block truncate font-mono text-micro text-muted-foreground">
-                {entry.tierLabel} · {entry.provider}/{entry.model}
+              <span className="mt-0.5 block truncate text-micro text-muted-foreground">
+                {entry.tierLabel} · {modelLabel(entry.runtimeId, entry.model) ?? entry.modelLabel}
               </span>
             </span>
           </PickerItem>

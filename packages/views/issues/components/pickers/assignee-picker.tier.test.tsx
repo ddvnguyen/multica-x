@@ -65,9 +65,9 @@ vi.mock("../../../common/actor-avatar", () => ({
 
 // M-633: `tierPick` is Role-only. Picking a plain Agent confirms
 // immediately with no tier step and no `tier_id`; picking a Role advances
-// to the model → harness → runtime tier step (Auto default) and confirms
-// role+tier in one update. Disabled tiers are hidden and the list is scoped
-// to the Role's tier_role table.
+// to the model → runtime tier step (Auto default) and confirms role+tier in
+// one update. Disabled tiers are hidden and the list is scoped to the Role's
+// tier_role table.
 describe("AssigneePicker tier step", () => {
   function renderTierPicker(onUpdate: (u: unknown) => void) {
     return render(
@@ -116,17 +116,18 @@ describe("AssigneePicker tier step", () => {
     });
   });
 
-  it("walks model → harness → runtime and writes the tier id once", async () => {
+  // M-660: the harness is derived from the runtime (decision 01a20be2), so
+  // the flow is one step shorter: model, then the runtime that serves it.
+  it("walks model → runtime and writes the tier id once", async () => {
     const user = userEvent.setup();
     const onUpdate = vi.fn();
     renderTierPicker(onUpdate);
 
     await openTierStep(user);
     await user.click(await screen.findByText("model-a"));
-    expect(await screen.findByText("Harness")).toBeTruthy();
-    await user.click(await screen.findByText("Codebuddy"));
+    expect(screen.queryByText("Harness")).toBeNull();
     expect(await screen.findByText("Runtime")).toBeTruthy();
-    await user.click(await screen.findByText(/#fast/));
+    await user.click(await screen.findByText("Codebuddy"));
 
     expect(onUpdate).toHaveBeenCalledWith({
       assignee_type: "agent",

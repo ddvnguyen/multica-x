@@ -96,6 +96,7 @@ export {
   SettingsRow,
   SettingsSection,
   SettingsTab,
+  TierConfigPage,
 } from "@multica/views/settings";
 export type { ExtraSettingsGroup } from "@multica/views/settings";
 export { createMoctGroup, createAgentMemorySections, HIDDEN_SETTINGS_TABS } from "@multica/views/moct";

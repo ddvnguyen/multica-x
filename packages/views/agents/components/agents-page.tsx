@@ -788,6 +788,16 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
               onToggleColumn={(key) => toggleColumn(key as AgentColumnKey)}
               sort={sort}
             />
+            {roleTypeEnabled ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => navigation.push(paths.agentTierConfig())}
+              >
+                {t(($) => $.page.tier_config)}
+              </Button>
+            ) : null}
             <CollectionCreateButton
               label={t(($) => $.page.new_agent)}
               onClick={openCreate}

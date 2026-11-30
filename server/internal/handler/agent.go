@@ -573,10 +573,12 @@ type AgentTaskResponse struct {
 	// action renders on this field alone.
 	DshSessionURL string `json:"dsh_session_url,omitempty"`
 	PriorWorkDir  string `json:"prior_work_dir,omitempty"` // work_dir from a previous task on same issue
-	// ModelOverride snapshots the agent's persistent OpenClaw model override at
-	// claim time. Later config edits affect subsequent claims, not this payload.
-	// Mirrors internal/daemon/types.go with the same JSON name; empty for other
-	// providers.
+	// ModelOverride is the concrete model this run was stamped with: the
+	// tier member's model at enqueue, or the agent's persistent OpenClaw
+	// override when no tier applied. Later config edits affect subsequent
+	// claims, not this payload. UI run names use it when a run carries no
+	// tier name (M-660). Mirrors internal/daemon/types.go with the same JSON
+	// name; empty for other providers.
 	ModelOverride string `json:"model_override,omitempty"`
 	// PriorSessionResumeUnavailable is set when a more recent Codex session was
 	// withheld because its rollout was missing (MUL-5305); PriorSessionID (if
@@ -727,11 +729,22 @@ type AgentTaskResponse struct {
 	// TierID is the workspace tier stamped at enqueue (empty = none: legacy
 	// single-runtime run). TierExplicit marks a sender's `@agent#tier` /
 	// picker pick vs the idx-ranked auto resolver. TierParked marks a queued
-	// row waiting on its tier's capacity (never a silent fallback). The tier
-	// NAME resolves client-side from the cached tiers list. (M-359)
+	// row waiting on its tier's capacity (never a silent fallback). (M-359)
+	//
+	// TierName is the tier's name AT READ TIME, batch-hydrated by the list
+	// handlers from the workspace tier catalog (M-660). It is not stored on
+	// the row, so a rename is reflected immediately; a deleted tier leaves it
+	// empty and the UI falls back to the model override or the id prefix.
 	TierID       string `json:"tier_id,omitempty"`
 	TierExplicit bool   `json:"tier_explicit,omitempty"`
 	TierParked   bool   `json:"tier_parked,omitempty"`
+	TierName     string `json:"tier_name,omitempty"`
+	// TierQuality* are the M-423 quality signals written at enqueue and read
+	// by the run's TierBadge. They were stored but never serialized until
+	// M-660, which made the badge's fallback/unverified states dead on the
+	// wire.
+	TierQualityFallback   bool `json:"tier_quality_fallback,omitempty"`
+	TierQualityUnverified bool `json:"tier_quality_unverified,omitempty"`
 	// Usage is this run's own token consumption, one entry per (provider, model)
 	// it used — the same grain `task_usage` stores and the same grain the client
 	// prices at. Hydrated on issue execution logs and explicit agent-history
@@ -1030,6 +1043,10 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 	if t.BranchName.Valid {
 		branchName = t.BranchName.String
 	}
+	modelOverride := ""
+	if t.ModelOverride.Valid {
+		modelOverride = t.ModelOverride.String
+	}
 	sessionID := ""
 	if t.SessionID.Valid {
 		sessionID = t.SessionID.String
@@ -1096,12 +1113,58 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		Attribution: taskAttributionBase(t),
 		// M-359 run record: which tier stamped this run, whether the sender
 		// pinned it (explicit) or the resolver picked it (auto), and whether
-		// it is parked waiting on that tier's capacity. The tier NAME comes
-		// from the client's cached tiers list (same hook as the pickers) —
-		// no per-task join here.
+		// it is parked waiting on that tier's capacity. TierName is filled by
+		// the list handlers in one batch query (M-660); the single-row claim
+		// paths leave it empty because they do not render a name.
 		TierID:       uuidToString(t.TierID),
 		TierExplicit: t.TierExplicit,
 		TierParked:   t.TierParked,
+		// The run's stamped model. UI surfaces use it as the suffix when a
+		// run carries no tier (or its tier was deleted); the daemon claim
+		// path overwrites it with the OpenClaw fallback when unstamped.
+		ModelOverride:         modelOverride,
+		TierQualityFallback:   t.TierQualityFallback,
+		TierQualityUnverified: t.TierQualityUnverified,
+	}
+}
+
+// tierNameIndex maps a workspace tier catalog to id -> name for the batch
+// hydration of AgentTaskResponse.TierName (M-660). Kept separate so the
+// mapping is testable without a database.
+func tierNameIndex(tiers []db.ModelTier) map[string]string {
+	names := make(map[string]string, len(tiers))
+	for _, tier := range tiers {
+		names[uuidToString(tier.ID)] = tier.Name
+	}
+	return names
+}
+
+// hydrateTaskTierNames fills TierName on a page of run responses from the
+// workspace tier catalog. One query per page, and none at all when no row
+// carries a tier — list endpoints must never query per row (M-660).
+func (h *Handler) hydrateTaskTierNames(ctx context.Context, workspaceID string, resp []AgentTaskResponse) {
+	needed := false
+	for _, row := range resp {
+		if row.TierID != "" {
+			needed = true
+			break
+		}
+	}
+	if !needed || workspaceID == "" {
+		return
+	}
+	tiers, err := h.Queries.ListModelTiers(ctx, parseUUID(workspaceID))
+	if err != nil {
+		// A missing name is cosmetic: the UI falls back to the cached tier,
+		// the model override, or the id prefix. Never fail the run list.
+		slog.Warn("hydrate task tier names failed", "workspace_id", workspaceID, "error", err)
+		return
+	}
+	names := tierNameIndex(tiers)
+	for i := range resp {
+		if resp[i].TierID != "" {
+			resp[i].TierName = names[resp[i].TierID]
+		}
 	}
 }
 
@@ -3697,6 +3760,7 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 			taskIDs[i] = t.ID
 		}
 	}
+	h.hydrateTaskTierNames(r.Context(), workspaceID, resp)
 	if err := h.redactForeignChatTaskContent(r.Context(), requestUserID(r), tasks, resp); err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return
@@ -4044,6 +4108,7 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		resp = append(resp, taskToResponse(t, workspaceID))
 		kept = append(kept, t)
 	}
+	h.hydrateTaskTierNames(r.Context(), workspaceID, resp)
 	if err := h.redactForeignChatTaskContent(r.Context(), requestUserID(r), kept, resp); err != nil {
 		slog.Warn("agent task snapshot: resolve chat owners failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")

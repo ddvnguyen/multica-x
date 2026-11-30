@@ -533,6 +533,7 @@ function AssigneeOptions({
 
       {filteredMembers.length === 0 &&
         filteredAgents.length === 0 &&
+        filteredRoles.length === 0 &&
         filteredSquads.length === 0 &&
         filter && <PickerEmpty />}
     </>
@@ -546,10 +547,10 @@ function AssigneeOptions({
  * directly and never reach here. The list is scoped to the Role's tier_role
  * table; the unscoped list query is kept as the empty-role fallback (a Role
  * with no tier_role set reads today's unscoped list), never for Agents.
- * The flow walks model → harness → runtime through the tier's members; the
- * leaf shows the tier config (`#name`, harness/model, runtime) before the
- * pick is written back as one `tier_id` update. Disabled tiers stay hidden —
- * picking one would only 409 at send.
+ * The flow walks model → runtime through the tier's members; the leaf shows
+ * the tier config (`#name`, model) before the pick is written back as one
+ * `tier_id` update. Disabled tiers stay hidden — picking one would only 409
+ * at send.
  */
 function TierStep({
   agentName,

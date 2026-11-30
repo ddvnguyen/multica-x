@@ -1183,7 +1183,6 @@
       "tier_group": "この実行のtier",
       "tier_auto": "自動（リゾルバーが選択）",
       "pick_model": "モデル",
-      "pick_harness": "ハーネス",
       "pick_runtime": "ランタイム",
       "pick_model_count": "{{count}} 件のマッピング",
       "back_to_models": "← モデル",

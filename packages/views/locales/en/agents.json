@@ -14,7 +14,8 @@
       "archived": "Archived agents"
     },
     "learn_more": "Learn more →",
-    "search_placeholder": "Search agents…"
+    "search_placeholder": "Search agents…",
+    "tier_config": "Tier config"
   },
   "scope": {
     "mine": "Mine",

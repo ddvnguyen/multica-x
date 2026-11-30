@@ -14,7 +14,9 @@ const TIER: ModelTier = {
   name: "deepseek-flash",
   idx: 0,
   provider: "freebuff",
-  model: "deepseek-v4.1-flash",
+  // Freebuff publishes opaque model ids (M-660): the picker must show the
+  // catalog label, not this.
+  model: "m-8db1ccbba6",
   provider_slots: 1,
   enabled: true,
   roles: [],
@@ -35,7 +37,7 @@ const MEMBERS: ModelTierMember[] = [
     tier_id: "tier-a",
     position: 0,
     provider: "freebuff",
-    model: "deepseek-v4.1-flash",
+    model: "m-8db1ccbba6",
     runtime_id: "rt-freebuff",
     provider_slots: 1,
     enabled: true,
@@ -47,7 +49,7 @@ const MEMBERS: ModelTierMember[] = [
     tier_id: "tier-a",
     position: 1,
     provider: "opencode-go",
-    model: "deepseek-v4.1-flash",
+    model: "m-8db1ccbba6",
     runtime_id: "rt-go",
     provider_slots: 1,
     enabled: true,
@@ -56,9 +58,21 @@ const MEMBERS: ModelTierMember[] = [
   },
 ];
 
+// What each runtime's catalog says the opaque id means.
+const CATALOG = vi.hoisted(() => ({
+  "rt-freebuff": { models: [{ id: "m-8db1ccbba6", label: "DeepSeek V4.1 Flash" }] },
+  "rt-go": { models: [{ id: "m-8db1ccbba6", label: "DeepSeek V4.1 Flash (Go)" }] },
+}));
+
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 vi.mock("@tanstack/react-query", () => ({
-  useQueries: ({ queries }: { queries: unknown[] }) => queries.map(() => ({ data: MEMBERS })),
+  useQueries: ({ queries }: { queries: Array<{ queryKey: unknown[] }> }) =>
+    queries.map((query) => ({
+      data:
+        query.queryKey[query.queryKey.length - 1] === "members"
+          ? MEMBERS
+          : CATALOG[String(query.queryKey[1]) as keyof typeof CATALOG],
+    })),
   useQuery: () => ({
     data: [
       { id: "rt-freebuff", name: "Freebuff Desktop", provider: "freebuff" },
@@ -66,6 +80,15 @@ vi.mock("@tanstack/react-query", () => ({
     ],
   }),
 }));
+vi.mock("@multica/core/runtimes", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/runtimes")>();
+  return {
+    ...actual,
+    runtimeModelsOptions: (runtimeId: string) => ({
+      queryKey: ["runtimes", runtimeId, "models"],
+    }),
+  };
+});
 vi.mock("@multica/core/workspace/queries", () => ({
   modelTierMembersOptions: (wsId: string, tierId: string) => ({
     queryKey: ["workspaces", wsId, "tiers", tierId, "members"],
@@ -89,30 +112,35 @@ function renderFlow(onPick: (tierId: string) => void, onAuto?: () => void) {
 }
 
 describe("TierPickFlow", () => {
-  it("walks model → harness → runtime and picks the tier config", async () => {
+  // M-660: the harness step is gone (decision 01a20be2) — the model is the
+  // only choice, and the runtimes that serve it are the leaf rows.
+  it("walks model → runtime and picks the tier config", async () => {
     const user = userEvent.setup();
     const onPick = vi.fn();
     renderFlow(onPick);
 
-    await user.click(await screen.findByText("deepseek-v4.1-flash"));
-    expect(await screen.findByText("Harness")).toBeTruthy();
-    await user.click(await screen.findByText("Freebuff"));
-    expect(await screen.findByText("Runtime")).toBeTruthy();
-    // The leaf shows the runtime name AND the tier config it belongs to.
+    // The catalog label replaces the opaque id in the first step.
+    await user.click(await screen.findByText("DeepSeek V4.1 Flash"));
+    expect(screen.queryByText("Harness")).toBeNull();
     expect(await screen.findByText("Freebuff Desktop")).toBeTruthy();
-    expect(await screen.findByText(/#deepseek-flash · freebuff\/deepseek-v4.1-flash/i)).toBeTruthy();
+    expect(await screen.findByText("OpenCode Go")).toBeTruthy();
+    // The leaf shows the runtime name AND the tier config it belongs to.
+    expect(await screen.findByText("#deepseek-flash · DeepSeek V4.1 Flash")).toBeTruthy();
+    expect(screen.queryByText(/m-8db1ccbba6/)).toBeNull();
     await user.click(await screen.findByText("Freebuff Desktop"));
 
     expect(onPick).toHaveBeenCalledWith("tier-a");
   });
 
-  it("offers the same model under a second harness", async () => {
+  it("offers the same model under a second runtime in the same step", async () => {
     const user = userEvent.setup();
     renderFlow(vi.fn());
-    await user.click(await screen.findByText("deepseek-v4.1-flash"));
+    await user.click(await screen.findByText("DeepSeek V4.1 Flash"));
 
-    expect(await screen.findByText("Freebuff")).toBeTruthy();
-    expect(await screen.findByText("Opencode-go")).toBeTruthy();
+    expect(await screen.findByText("Freebuff Desktop")).toBeTruthy();
+    expect(await screen.findByText("OpenCode Go")).toBeTruthy();
+    // Each runtime keeps its own catalog label for the same model id.
+    expect(await screen.findByText("#deepseek-flash · DeepSeek V4.1 Flash (Go)")).toBeTruthy();
   });
 
   it("renders the Auto row when the caller allows it", async () => {
