@@ -55,7 +55,7 @@ export interface BuildTierPickTreeOptions {
 }
 
 const byOrder = (a: TierPickEntry, b: TierPickEntry): number =>
-  a.order - b.order || a.tier.name.localeCompare(b.tier.name) || a.key.localeCompare(b.key);
+  a.order - b.order || (a.tier?.name ?? "").localeCompare(b.tier?.name ?? "") || (a.key ?? "").localeCompare(b.key ?? "");
 
 /**
  * Group the eligible tiers into model → harness → runtime entries.
@@ -78,7 +78,7 @@ export function buildTierPickTree(
       (member) => options.includeDisabled || member.enabled !== false,
     );
     const orderedMembers = [...members].sort(
-      (a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
+      (a, b) => a.position - b.position || (a.created_at ?? "").localeCompare(b.created_at ?? "") || (a.id ?? "").localeCompare(b.id ?? ""),
     );
     const effectiveMembers: Array<ModelTierMember | undefined> = orderedMembers.length
       ? orderedMembers

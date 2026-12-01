@@ -33,7 +33,7 @@ export function displayDeliverableFiles(files: readonly DeliverableFile[]): Deli
       key: `${file.key}\u0000${attachment.id}`,
       latest: attachment,
     }));
-  }).sort((a, b) => b.latest.created_at.localeCompare(a.latest.created_at) || b.latest.id.localeCompare(a.latest.id));
+  }).sort((a, b) => (b.latest?.created_at ?? "").localeCompare(a.latest?.created_at ?? "") || (b.latest?.id ?? "").localeCompare(a.latest?.id ?? ""));
 }
 export function displayedVersion(file: DeliverableFile): number {
   return file.versions.findIndex((version) => version.id === file.latest.id) + 1;

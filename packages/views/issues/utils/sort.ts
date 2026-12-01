@@ -103,7 +103,7 @@ export function sortIssues(
           new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime()
         );
       case "title":
-        return dir * a.title.localeCompare(b.title);
+        return dir * (a.title ?? "").localeCompare(b.title ?? "");
       case "position":
       default:
         // Manual order is user-defined and always ascending. The server also

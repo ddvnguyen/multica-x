@@ -247,7 +247,7 @@ export function InboxFilterMenu({
         const { type, id } = inboxActorKeyParts(key);
         return { key, type, id, name: getActorName(type, id) };
       })
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
   }, [items, getActorName, archived, facets, filters.actors]);
   const valueCatalog = useFilterValueCatalog(query.length > 0);
 

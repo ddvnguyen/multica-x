@@ -97,7 +97,7 @@ export function buildCommentRunView(
   const priorAnchors = new Map([...previous.values()].flatMap((runs) => runs.map((run) => [run.task.id, run.anchorCommentId] as const)));
   const placements: CommentRun[] = [];
   const parents = new Map<string, string | undefined>();
-  for (const task of [...inlineTasks].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))) {
+  for (const task of [...inlineTasks].sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? "") || (a.id ?? "").localeCompare(b.id ?? ""))) {
     const reply = replies.get(task.id);
     if (isObsoleteCommentRun(task) && !reply) continue;
     let anchorId: string | undefined;
@@ -121,7 +121,7 @@ export function buildCommentRunView(
         ...(supplementalByTask.get(source.id) ?? []),
       ])];
       const candidates = ids.flatMap((id) => id && comments.has(id) ? [comments.get(id)!] : []);
-      const latestCandidateId = () => [...candidates].sort((a, b) => b.created_at.localeCompare(a.created_at)
+      const latestCandidateId = () => [...candidates].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? "")
         || (timelineOrder.get(b.id) ?? -1) - (timelineOrder.get(a.id) ?? -1))[0]?.id;
       // Task events can arrive before their comments. Preserve the intended
       // anchor even when it cannot be rendered yet; it is not an assignment.
@@ -259,7 +259,7 @@ export function orderTimelineWithRuns(
     const left = sortTime(a), right = sortTime(b);
     if (left !== right) return left < right ? -1 : 1;
     const leftRow = slotRow(a), rightRow = slotRow(b);
-    return leftRow.created_at.localeCompare(rightRow.created_at) || leftRow.id.localeCompare(rightRow.id);
+    return (leftRow.created_at ?? "").localeCompare(rightRow.created_at ?? "") || (leftRow.id ?? "").localeCompare(rightRow.id ?? "");
   });
 }
 

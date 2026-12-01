@@ -202,7 +202,7 @@ export function IssueEnvironmentsSection({
   // else the last agent that ran on it; with neither, the reader picks.
   const activeAgents = agents.filter((agent) => !agent.archived_at);
   const agentById = (id: string | null | undefined) => (id ? activeAgents.find((agent) => agent.id === id) ?? null : null);
-  const latestAgentTask = [...tasks].sort((a, b) => b.created_at.localeCompare(a.created_at)).find((task) => agentById(task.agent_id));
+  const latestAgentTask = [...tasks].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? "")).find((task) => agentById(task.agent_id));
   const startAgent = (assigneeType === "agent" ? agentById(assigneeId) : null) ?? agentById(latestAgentTask?.agent_id);
 
   const preparing = preparingRun(tasks, requested);

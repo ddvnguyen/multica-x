@@ -214,7 +214,7 @@ function buildGroups(
     const ordered = Array.from(columns.values()).toSorted((a, b) => {
       if (a.projectId === null) return b.projectId === null ? 0 : -1;
       if (b.projectId === null) return 1;
-      return a.title.localeCompare(b.title);
+      return (a.title ?? "").localeCompare(b.title ?? "");
     });
     return withNoProjectColumn(ordered, projectMap, projectLabels);
   }
@@ -261,7 +261,7 @@ function buildGroups(
     const aOrder = order[a.assigneeType ?? "none"] ?? 99;
     const bOrder = order[b.assigneeType ?? "none"] ?? 99;
     if (aOrder !== bOrder) return aOrder - bOrder;
-    return a.title.localeCompare(b.title);
+    return (a.title ?? "").localeCompare(b.title ?? "");
   });
 }
 
