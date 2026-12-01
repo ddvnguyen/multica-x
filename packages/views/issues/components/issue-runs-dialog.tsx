@@ -786,7 +786,7 @@ const COL = {
   time: "w-10 shrink-0",
   attribution: "w-4 shrink-0",
   arrow: "w-3 shrink-0",
-  agent: "w-32 shrink-0",
+  agent: "w-48 shrink-0",
   model: "w-24 shrink-0",
   status: "w-20 shrink-0",
   tokens: "w-14 shrink-0 text-right",
@@ -881,7 +881,6 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
   const formatSpend = useFormatSpend();
   const locale = useLocale();
   const { getActorName } = useActorName();
-  const formatRunName = useAgentRunName();
   const [expanded, setExpanded] = useState(false);
   const trigger = useTriggerText(run.task);
   const statusLabel = useStatusLabel(run.task.status);
@@ -896,7 +895,9 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
   // (assignment, autopilot, retry labels) read as plain labels, and so do
   // wakeup runs, whose comment id points at the thread the rule lives in.
   const quoted = !task.wakeup_id && !!task.trigger_summary && !!task.trigger_comment_id;
-  const agentName = formatRunName(getActorName("agent", task.agent_id), task);
+  // The tier badge sits under the name, so the row name stays the plain
+  // actor name rather than repeating the tier in brackets (M-683).
+  const agentName = getActorName("agent", task.agent_id);
   const label = quoted ? t(($) => $.runs_timeline.quoted, { text: trigger }) : trigger;
   // Usage models are absent until the daemon reports a finished run, so the
   // task's stamped model is the only name a live/queued row has (M-683).
@@ -936,17 +937,22 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
         <ArrowRight aria-hidden className={cn(COL.arrow, "size-3 text-faint-foreground")} />
         <span className={cn(COL.agent, "flex min-w-0 items-center gap-1.5")}>
           <ActorAvatar actorType="agent" actorId={task.agent_id} size="xs" enableHoverCard />
-          <span className="min-w-0 truncate">{agentName}</span>
-          <TierBadge
-            tierId={task.tier_id}
-            tierName={task.tier_name}
-            modelOverride={task.model_override}
-            runtimeId={task.runtime_id}
-            explicit={task.tier_explicit}
-            parked={task.tier_parked}
-            fallback={task.tier_quality_fallback}
-            unverified={task.tier_quality_unverified}
-          />
+          {/* Name over the tier badge: the badge's own shrink-0 width left a
+              side-by-side name zero room, so a tiered run showed no agent at
+              all (M-683). Two lines keep both readable. */}
+          <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+            <span className="max-w-full truncate">{agentName}</span>
+            <TierBadge
+              tierId={task.tier_id}
+              tierName={task.tier_name}
+              modelOverride={task.model_override}
+              runtimeId={task.runtime_id}
+              explicit={task.tier_explicit}
+              parked={task.tier_parked}
+              fallback={task.tier_quality_fallback}
+              unverified={task.tier_quality_unverified}
+            />
+          </span>
         </span>
         <span className={cn(COL.model, "min-w-0")}>
           {model ? (
