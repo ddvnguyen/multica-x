@@ -300,11 +300,11 @@ export function sidebarProjects<
   );
   switch (settings.ordering) {
     case "name":
-      return shown.sort((a, b) => a.title.localeCompare(b.title));
+      return shown.sort((a, b) => (a.title ?? "").localeCompare(b.title ?? ""));
     case "updated":
       return shown.sort((a, b) => Date.parse(projectLastActivityAt(b)) - Date.parse(projectLastActivityAt(a)));
     case "created":
-      return shown.sort((a, b) => b.created_at.localeCompare(a.created_at));
+      return shown.sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
     case "manual": {
       const rank = new Map(manualOrder.map((id, i) => [id, i]));
       return shown

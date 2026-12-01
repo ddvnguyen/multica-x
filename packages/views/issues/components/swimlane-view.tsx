@@ -386,7 +386,7 @@ function buildProjectLanes(
     if (ai !== undefined && bi !== undefined) return ai - bi;
     if (ai !== undefined) return -1;
     if (bi !== undefined) return 1;
-    return a.title.localeCompare(b.title);
+    return (a.title ?? "").localeCompare(b.title ?? "");
   });
 
   return [
@@ -453,7 +453,7 @@ function buildAssigneeLanes(
     const at = typeOrder[a.actor?.type ?? ""] ?? 99;
     const bt = typeOrder[b.actor?.type ?? ""] ?? 99;
     if (at !== bt) return at - bt;
-    return a.title.localeCompare(b.title);
+    return (a.title ?? "").localeCompare(b.title ?? "");
   });
 
   return [

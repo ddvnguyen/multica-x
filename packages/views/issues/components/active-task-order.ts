@@ -17,5 +17,5 @@ export function compareActiveIssueTasks(a: OrderedTask, b: OrderedTask): number 
   // Queue age belongs to the run, not its latest coalesced comment. Parse
   // timestamps so equivalent instants with different offsets sort identically.
   const ageDiff = Date.parse(a.created_at) - Date.parse(b.created_at);
-  return (Number.isFinite(ageDiff) ? ageDiff : 0) || a.id.localeCompare(b.id);
+  return (Number.isFinite(ageDiff) ? ageDiff : 0) || (a.id ?? "").localeCompare(b.id ?? "");
 }

@@ -163,5 +163,5 @@ export function mergeDeliverableSources(
     if (entry.type === "comment") comments.set(entry.id, entry);
   }
   return [...comments.values()].filter((entry) => !entry.deleted_at)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    .sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? "") || (a.id ?? "").localeCompare(b.id ?? ""));
 }
