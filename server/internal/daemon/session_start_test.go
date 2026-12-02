@@ -212,8 +212,46 @@ func TestSessionGatePolicyFromEnv(t *testing.T) {
 	if got, ok := sessionGatePolicyFromEnv(" always_new "); !ok || got != sessionGateAlwaysNew {
 		t.Fatalf("always_new = %q, override = %v", got, ok)
 	}
+	// resume_within_window is S1's own gate. Naming it locally has to count as
+	// an override, otherwise a server-side always_new/always_resume could not
+	// be undone on this daemon at all.
+	if got, ok := sessionGatePolicyFromEnv("resume_within_window"); !ok || got != sessionGateResumeWithinWindow {
+		t.Fatalf("resume_within_window = %q, override = %v, want an override", got, ok)
+	}
 	if got, ok := sessionGatePolicyFromEnv("bogus"); ok {
 		t.Fatalf("bogus = %q, override = true, want no override", got)
+	}
+}
+
+// resume_max_idle_minutes 0 means "never resume unpinned". A clock that reads a
+// little ahead clamps the age to 0, and 0 > 0 is false, so the window itself has
+// to be rejected rather than compared.
+func TestDecideSessionStartZeroResumeWindowIsFresh(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	cfg := defaultSessionGateConfig()
+	cfg.ResumeMaxIdle = 0
+	for name, endedAt := range map[string]time.Time{
+		"just ended":  now.Add(-time.Minute),
+		"clock ahead": now.Add(time.Minute),
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan := decideSessionStart(sessionStartInput{
+				Now:            now,
+				Cfg:            cfg,
+				Provider:       "claude",
+				Model:          "model-a",
+				PriorSessionID: "sess-prior",
+				PriorEndedAt:   endedAt.Format(time.RFC3339),
+				PriorModel:     "model-a",
+				Reachable:      func(dshSessionCandidate) bool { return true },
+			})
+			if plan.Verdict != dshSessionStartFresh {
+				t.Fatalf("verdict = %q, want fresh (reason %q)", plan.Verdict, plan.Reason)
+			}
+			if !strings.Contains(plan.Reason, "resume window is 0") {
+				t.Fatalf("reason = %q, want the zero window", plan.Reason)
+			}
+		})
 	}
 }
 
@@ -273,10 +311,10 @@ func TestApplyUnifiedOverridesKeepsDshSeed(t *testing.T) {
 		Provider:           "dsh",
 		Model:              "model-a",
 		PriorSessionID:     "sess-prior",
-		PriorEndedAt:        priorEnded.Format(time.RFC3339),
+		PriorEndedAt:       priorEnded.Format(time.RFC3339),
 		PriorWorkDir:       "/work/one",
 		PriorModel:         "model-b", // switched: would force fresh on a resume
-		PriorContextTokens: 500000,   // oversized: would force fresh on a resume
+		PriorContextTokens: 500000,    // oversized: would force fresh on a resume
 		DshSeed: &dshSessionStartInput{
 			Now: now,
 			Cfg: DshSummaryConfig{Enabled: true, TTL: time.Hour, Margin: 15 * time.Minute},

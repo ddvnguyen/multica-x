@@ -74,6 +74,17 @@ func TestResolveEffectiveSessionPolicy(t *testing.T) {
 		t.Fatalf("policy = %v, want the agent's after a broken runtime value", effective.Policy)
 	}
 
+	// A level that decodes but cannot be honoured is ignored too. A stored
+	// auto_compact_tokens: 0 would derive a 33000-token Claude window — a run
+	// no operator asked for — so it must be dropped like a parse failure.
+	effective = resolveEffectiveSessionPolicy(
+		db.AgentRuntime{SessionPolicy: []byte(`{"auto_compact_tokens":0}`)},
+		db.Agent{},
+	)
+	if effective.AutoCompact() != sessionpolicy.DefaultAutoCompactTokens {
+		t.Fatalf("auto-compact = %d, want the built-in after an invalid stored level", effective.AutoCompact())
+	}
+
 	// Both stored levels broken or absent: the built-ins, never a zero policy.
 	effective = resolveEffectiveSessionPolicy(db.AgentRuntime{}, db.Agent{})
 	if effective.Policy == nil || *effective.Policy != sessionpolicy.PolicyResumeWithinWindow {

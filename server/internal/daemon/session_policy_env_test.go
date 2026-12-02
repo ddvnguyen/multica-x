@@ -120,6 +120,19 @@ func TestClaimWithoutSessionPolicyKeepsS1Behaviour(t *testing.T) {
 	}
 }
 
+// A claim with no policy must not pin Codex either: S1 sent no argument, and
+// the built-in 200k trigger is not something an older server asked for.
+func TestSessionPolicyAutoCompactIsZeroWithoutPolicy(t *testing.T) {
+	if got := sessionPolicyAutoCompact(nil); got != 0 {
+		t.Fatalf("nil policy auto-compact = %d, want 0 (no argument)", got)
+	}
+	value := int64(150000)
+	policy := &sessionpolicy.Policy{AutoCompactTokens: &value}
+	if got := sessionPolicyAutoCompact(policy); got != 150000 {
+		t.Fatalf("resolved auto-compact = %d, want 150000", got)
+	}
+}
+
 func TestSessionPolicyNoOps(t *testing.T) {
 	// Claude honours both settings: nothing to report.
 	if noops := sessionPolicyNoOps("claude", sessionPolicyWith(150000, sessionpolicy.CacheWrite5m)); len(noops) != 0 {

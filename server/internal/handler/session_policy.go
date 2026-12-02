@@ -14,6 +14,15 @@ import (
 	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 )
 
+// validateStoredPolicy runs the write-side validation on a value read from
+// storage. nil (nothing set at this level) is valid: it inherits.
+func validateStoredPolicy(p *sessionpolicy.Policy) error {
+	if p == nil {
+		return nil
+	}
+	return p.Validate()
+}
+
 // parseRuntimeSessionPolicy decodes the tri-state PATCH field for
 // agent_runtime.session_policy: JSON null clears the runtime level (back to the
 // built-ins), an object replaces it, and absent (a nil RawMessage) never
@@ -43,15 +52,21 @@ func parseRuntimeSessionPolicy(raw json.RawMessage) ([]byte, error) {
 // resolveEffectiveSessionPolicy merges the two stored levels for one claim
 // (Agent > Runtime > built-ins).
 //
-// A level that fails to parse is logged and ignored rather than failing the
-// claim: one bad stored value must not stop every run on that runtime or
-// agent, and dropping it falls back to exactly the next level an operator
-// would expect. The returned policy is always fully populated.
+// A level that fails to parse OR to validate is logged and ignored rather than
+// failing the claim: one bad stored value must not stop every run on that
+// runtime or agent, and dropping it falls back to exactly the next level an
+// operator would expect. Validation matters as much as decoding here — a stored
+// `auto_compact_tokens: 0` decodes fine but would derive a 33000-token Claude
+// window, which is a run no operator asked for. The returned policy is always
+// fully populated.
 func resolveEffectiveSessionPolicy(runtime db.AgentRuntime, agent db.Agent) *sessionpolicy.Policy {
 	var runtimePolicy *sessionpolicy.Policy
 	parsed, err := sessionpolicy.Decode(runtime.SessionPolicy)
 	if err != nil {
 		slog.Warn("claim: ignoring unreadable runtime session policy",
+			"runtime_id", uuidToString(runtime.ID), "error", err)
+	} else if err := validateStoredPolicy(parsed); err != nil {
+		slog.Warn("claim: ignoring invalid runtime session policy",
 			"runtime_id", uuidToString(runtime.ID), "error", err)
 	} else {
 		runtimePolicy = parsed
@@ -61,6 +76,9 @@ func resolveEffectiveSessionPolicy(runtime db.AgentRuntime, agent db.Agent) *ses
 	parsed, err = sessionpolicy.FromAgentConfig(agent.RuntimeConfig)
 	if err != nil {
 		slog.Warn("claim: ignoring unreadable agent session policy",
+			"agent_id", uuidToString(agent.ID), "error", err)
+	} else if err := validateStoredPolicy(parsed); err != nil {
+		slog.Warn("claim: ignoring invalid agent session policy",
 			"agent_id", uuidToString(agent.ID), "error", err)
 	} else {
 		agentPolicy = parsed

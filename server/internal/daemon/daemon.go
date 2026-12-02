@@ -227,12 +227,15 @@ func sessionPolicyValues(policy *sessionpolicy.Policy) (autoCompact int64, cache
 	return policy.AutoCompact(), cacheWrite
 }
 
-// sessionPolicyAutoCompact is the resolved auto-compact trigger, defaulted for
-// a claim that carries no policy so a run behaves the same against an older
-// server as against one that sends the field.
+// sessionPolicyAutoCompact is the resolved auto-compact trigger for a harness
+// that takes it as an argument. A claim with no policy (an older server) returns
+// 0 so the backend sends nothing at all: S1 pinned no trigger, and inventing the
+// built-in one here would silently change what an older server's run does.
 func sessionPolicyAutoCompact(policy *sessionpolicy.Policy) int64 {
-	autoCompact, _ := sessionPolicyValues(policy)
-	return autoCompact
+	if policy == nil {
+		return 0
+	}
+	return policy.AutoCompact()
 }
 
 // sessionPolicyNoOps names every resolved setting the harness cannot honour,

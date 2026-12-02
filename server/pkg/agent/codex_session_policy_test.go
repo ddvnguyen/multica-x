@@ -35,12 +35,12 @@ func TestBuildCodexArgsAutoCompactFromPolicy(t *testing.T) {
 	}
 }
 
-func TestBuildCodexArgsAutoCompactWinsOverCustomArgs(t *testing.T) {
+func TestBuildCodexArgsCustomArgsWinOverAutoCompact(t *testing.T) {
 	t.Parallel()
 
-	// Codex applies the last `-c` for a key, so the typed setting is appended
-	// after custom_args. A stray custom_args entry must not silently defeat the
-	// value the operator set through the settings contract.
+	// Codex applies the last `-c` for a key. The policy's `-c` goes in before
+	// the operator's args, so custom_args can still override it — the same
+	// precedence Claude has, where custom_env layers over the policy window.
 	args := buildCodexArgs(ExecOptions{
 		AutoCompactTokens: 150000,
 		CustomArgs:        []string{"-c", "model_auto_compact_token_limit=9999"},
@@ -51,7 +51,7 @@ func TestBuildCodexArgsAutoCompactWinsOverCustomArgs(t *testing.T) {
 			last = args[i+1]
 		}
 	}
-	if want := "model_auto_compact_token_limit=150000"; last != want {
-		t.Fatalf("effective auto-compact = %q, want %q (full %v)", last, want, args)
+	if want := "model_auto_compact_token_limit=9999"; last != want {
+		t.Fatalf("effective auto-compact = %q, want the operator's %q (full %v)", last, want, args)
 	}
 }

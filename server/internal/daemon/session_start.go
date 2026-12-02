@@ -28,6 +28,7 @@ import (
 
 	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 )
+
 //
 // dsh keeps its cold summary seeder as a provider hook: after the unified
 // gate, a dsh run whose verdict is fresh for staleness (cold, unknown end,
@@ -135,12 +136,19 @@ func sessionGatePolicyFor(p sessionpolicy.Policy) sessionGatePolicy {
 // reports whether the variable named a policy at all: empty or unrecognised
 // leaves the server-resolved policy in force, so a typo degrades to the
 // setting rather than to a silent behaviour change.
+//
+// resume_within_window is accepted as an override too: it is the one value an
+// operator sets to say "ignore whatever the server resolved, use S1's gate",
+// and without it a server-side always_new/always_resume could not be undone
+// locally at all.
 func sessionGatePolicyFromEnv(raw string) (sessionGatePolicy, bool) {
 	switch sessionGatePolicy(strings.TrimSpace(strings.ToLower(raw))) {
 	case sessionGateAlwaysNew:
 		return sessionGateAlwaysNew, true
 	case sessionGateAlwaysResume:
 		return sessionGateAlwaysResume, true
+	case sessionGateResumeWithinWindow:
+		return sessionGateResumeWithinWindow, true
 	default:
 		return "", false
 	}
@@ -154,12 +162,12 @@ type sessionStartInput struct {
 	Provider string
 	Model    string
 	// Prior* is the same-issue candidate, straight off the claim payload.
-	PriorSessionID       string
-	PriorEndedAt         string
-	PriorWorkDir         string
-	PriorPinned          bool
-	PriorContextTokens   int64
-	PriorModel           string
+	PriorSessionID     string
+	PriorEndedAt       string
+	PriorWorkDir       string
+	PriorPinned        bool
+	PriorContextTokens int64
+	PriorModel         string
 	// DshSeed carries the dsh-only inputs for the cold summary seeder hook.
 	// Nil for every other provider, which never seeds.
 	DshSeed *dshSessionStartInput
@@ -285,6 +293,15 @@ func decideUnifiedSessionStart(in sessionStartInput) dshSessionStartPlan {
 	if prior, current := strings.TrimSpace(in.PriorModel), strings.TrimSpace(in.Model); prior != "" && current != "" && prior != current {
 		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
 			Reason: fmt.Sprintf("fresh: model switched from %s to %s", prior, current)}
+	}
+
+	// A zero resume window means "never resume unpinned". Without this branch
+	// the age comparison below cannot express it: a clock that reads slightly
+	// ahead clamps the age to 0, and `0 > 0` is false, so an operator who asked
+	// for no resume would still get one.
+	if in.Cfg.ResumeMaxIdle <= 0 {
+		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
+			Reason: "cold: resume window is 0 (resume_max_idle_minutes 0)"}
 	}
 
 	age := in.Now.Sub(candidate.EndedAt)
