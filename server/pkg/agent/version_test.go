@@ -16,7 +16,9 @@ func TestTaskSupplementVersionGate(t *testing.T) {
 		{"grok", "1.0.14", true}, {"grok", "1.0.13", false}, {"grok", "0.2.120", false},
 		{"cursor", "2026.10.16-e3cb207", true}, {"cursor", "2026.10.14", true}, {"cursor", "2026.04.17-787b533", false},
 		{"dsh", "0.2.1-rc.2", true}, {"dsh", "0.2.1", true}, {"dsh", "0.2.0-rc.2", false}, {"dsh", "", false},
+		{"antigravity", "1.4.8", true}, {"antigravity", "agy 1.5.13", true}, {"antigravity", "1.4.7", false}, {"antigravity", "", false},
 		{"kiro", "kiro-cli 2.33.0", true}, {"kiro", "2.34.1", true}, {"kiro", "kiro-cli 2.32.9", false},
+		{"hermes", "0.22.3", true}, {"hermes", "0.22.5", true}, {"hermes", "0.22.2", false}, {"hermes", "", false},
 		{"codex", "", false}, {"claude", "dev", false}, {"kimi", "9.0.0", false},
 	} {
 		if got := SupportsTaskSupplement(tc.provider, tc.version); got != tc.want {

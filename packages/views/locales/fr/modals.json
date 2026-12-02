@@ -29,6 +29,15 @@
     "toast_renamed": "Tâche renommée",
     "toast_failed": "Échec du renommage de la tâche"
   },
+  "rename_project": {
+    "title": "Renommer le projet",
+    "placeholder": "Titre du projet",
+    "submit": "Enregistrer",
+    "title_required": "Saisissez un titre",
+    "offline_error": "Vous êtes hors ligne. Reconnectez-vous, puis réessayez de renommer le projet.",
+    "toast_renamed": "Projet renommé",
+    "toast_failed": "Échec du renommage du projet"
+  },
   "feedback": {
     "title": "Faire un retour",
     "placeholder": "Parlez-nous de votre expérience, des bugs rencontrés ou des fonctionnalités que vous aimeriez voir…",
@@ -95,8 +104,6 @@
     "members_optional": "(facultatif)",
     "members_hint": "Le chef peut déléguer des sous-tâches à ces membres.",
     "members_placeholder": "Ajouter des agents ou des membres de l'espace de travail",
-    "members_selected_count_one": "{{count}} sélectionné",
-    "members_selected_count_other": "{{count}} sélectionnés",
     "members_more_count": "+{{count}}",
     "members_remove_aria": "Retirer {{name}}",
     "picker_search_placeholder": "Rechercher des agents et des membres...",
@@ -110,7 +117,9 @@
     "submitting": "Création...",
     "toast_created": "Squad créé",
     "toast_failed": "Échec de la création du squad",
-    "toast_member_add_failed": "Échec de l'ajout de {{name}} : {{error}}"
+    "toast_member_add_failed": "Échec de l'ajout de {{name}} : {{error}}",
+    "members_selected_count_one": "{{count}} sélectionné",
+    "members_selected_count_other": "{{count}} sélectionnés"
   },
   "create_project": {
     "title": "Nouveau projet",
@@ -186,12 +195,16 @@
       "billing_disabled_description": "Attendez la réinitialisation du quota actuel ou contactez l'administrateur de votre espace de travail.",
       "upgrade_action": "Passer à Pro",
       "portal_action": "Ouvrir le portail de facturation",
-      "billing_action": "Voir la facturation"
+      "billing_action": "Voir la facturation",
+      "addon_description": "Achetez des exécutions pour reprendre les exécutions d'autopilot ce mois-ci, ou attendez la réinitialisation de l'allocation.",
+      "contact_addon_description": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions, ou attendez la réinitialisation de l'allocation.",
+      "contact_addon_or_upgrade_description": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions ou de changer de forfait, ou attendez la réinitialisation de l'allocation.",
+      "addon_action": "Acheter des exécutions",
+      "upgrade_business_action": "Passer à Business"
     },
     "toast_link_subissues_all_failed": "Échec de la liaison des sous-tâches",
     "toast_link_subissues_partial": "Échec de la liaison de {{failed}} sous-tâches sur {{total}}",
     "toast_link_labels_failed": "Échec du rattachement des étiquettes",
-    "toast_set_properties_failed": "Impossible de définir {{count}} valeurs de propriétés personnalisées",
     "unavailable_property_removed": "Une propriété personnalisée qui n’est plus disponible a été retirée du brouillon. Vérifiez-le avant de le soumettre à nouveau.",
     "switch_to_agent": "Passer en mode agent",
     "switch_to_agent_tooltip": "Passer à la création avec un agent — décrivez en une ligne et laissez l'agent rédiger la tâche",
@@ -225,8 +238,9 @@
     },
     "agent": {
       "created_by": "Créé par",
-      "select_agent_aria": "Sélectionner un agent",
       "pick_an_agent": "Choisir un agent…",
+      "all_actors": "Tous les agents et squads",
+      "frequent_actors_aria": "Les plus utilisés",
       "no_agents": "Aucun agent ni squad disponible.",
       "search_placeholder": "Rechercher des agents et des squads…",
       "agents_group": "Agents",
@@ -251,8 +265,10 @@
       "error_agent_unavailable_fallback": "L'agent est indisponible. Choisissez-en un autre.",
       "error_daemon_version": "Le CLI du daemon de cet agent ({{current}}) est inférieur au minimum requis {{min}}. Mettez le daemon à jour pour utiliser la création avec un agent.",
       "error_unknown": "Échec de l'envoi. Réessayez.",
-      "sub_issue_of": "Sous-tâche de {{identifier}}"
+      "sub_issue_of": "Sous-tâche de {{identifier}}",
+      "select_agent_aria": "Sélectionner un agent"
     },
+    "toast_set_properties_failed": "Impossible de définir {{count}} valeurs de propriétés personnalisées",
     "tier": {
       "tier_auto_trigger": "Tier auto",
       "tier_auto": "Auto (le résolveur choisit)"
@@ -270,17 +286,10 @@
     "trigger": "Copier les champs du parent",
     "title": "Copier les champs du parent",
     "description": "Depuis {{identifier}}. Remplace une fois les valeurs sélectionnées ; les modifications ultérieures ne sont pas synchronisées.",
-    "apply": "Copier {{count}} champs",
     "no_labels": "Aucune étiquette",
-    "manual_only": "Les étiquettes, la date de début et les propriétés personnalisées ne concernent que la création manuelle."
-  },
-  "rename_project": {
-    "title": "Renommer le projet",
-    "placeholder": "Titre du projet",
-    "submit": "Enregistrer",
-    "title_required": "Saisissez un titre",
-    "offline_error": "Vous êtes hors ligne. Reconnectez-vous, puis réessayez de renommer le projet.",
-    "toast_renamed": "Projet renommé",
-    "toast_failed": "Échec du renommage du projet"
+    "manual_only": "Les étiquettes, la date de début et les propriétés personnalisées ne concernent que la création manuelle.",
+    "apply_one": "Copier {{count}} champ",
+    "apply_other": "Copier {{count}} champs",
+    "apply": "Copier {{count}} champs"
   }
 }

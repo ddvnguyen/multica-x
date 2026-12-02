@@ -149,7 +149,7 @@
     "pick_another": "Encargar a otro agente o squad...",
     "detected": "Instrucción",
     "row": "Encargar a un agente: «{{prompt}}»",
-    "hint": "Creación rápida"
+    "hint": "Crear con agente"
   },
   "best": {
     "assign": "Asignar {{subject}} a {{name}}",

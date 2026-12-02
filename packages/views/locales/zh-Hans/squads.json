@@ -96,6 +96,21 @@
     "visibility": "可见范围",
     "visibility_workspace": "工作区"
   },
+  "handoff": {
+    "section_title": "协作方式",
+    "mode_leader_title": "由队长派活",
+    "mode_leader_description": "每一步都回到队长 {{leader}}，由它决定下一棒。现有小队默认这样。",
+    "mode_direct_title": "成员直接交接",
+    "mode_direct_description": "队长派第一棒、处理异常；成员做完自己选下一步，审查、@ 人确认这类交接不再唤醒队长。",
+    "guard_rounds": "审查来回最多 {{limit}} 轮",
+    "guard_daily": "每个任务每天最多交接 {{limit}} 次",
+    "guard_failed": "运行失败 → 交回队长",
+    "guard_no_next": "没写下一步 → 交回队长",
+    "saved": "协作方式已更新",
+    "brief_title": "成员实际会收到什么",
+    "brief_hint": "每次在这个小队的任务里运行时注入",
+    "brief_empty": "还没有智能体成员"
+  },
   "toasts": {
     "member_added": "已添加成员",
     "member_add_failed": "添加成员失败",
@@ -127,17 +142,6 @@
     "mine": "我的小队",
     "all": "全部小队"
   },
-  "toolbar": {
-    "display": "显示",
-    "sort_by": "排序",
-    "direction_asc": "升序",
-    "direction_desc": "降序",
-    "section_columns": "列",
-    "result_count_title": "当前结果 / 全部小队",
-    "filter_label": "筛选",
-    "filter_active_count_other": "{{count}} 项筛选",
-    "clear_filters": "清除筛选"
-  },
   "intro": {
     "title": "让智能体组队，像团队一样干活",
     "description": "把任务交给小队，队长智能体会读懂需求，按成员的角色分派下一步，并跟进到目标完成。你只需要对接一个入口。",
@@ -167,6 +171,17 @@
       "role_testing": "测试",
       "role_product": "产品"
     }
+  },
+  "toolbar": {
+    "display": "显示",
+    "sort_by": "排序",
+    "direction_asc": "升序",
+    "direction_desc": "降序",
+    "section_columns": "列",
+    "result_count_title": "当前结果 / 全部小队",
+    "filter_label": "筛选",
+    "filter_active_count_other": "{{count}} 项筛选",
+    "clear_filters": "清除筛选"
   },
   "inspector": {
     "details_section": "详情",

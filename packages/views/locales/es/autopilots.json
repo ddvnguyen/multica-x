@@ -13,9 +13,9 @@
       "next_run": "Próxima ejecución",
       "created": "Creado"
     },
-    "last_run_empty": "--",
     "no_matches": "Ninguna automatización coincide",
     "retry": "Reintentar",
+    "last_run_empty": "--",
     "title": "Autopilot",
     "start_blank": "Start from scratch",
     "empty": {
@@ -331,7 +331,6 @@
     "toast_update_partial": "Automatización actualizada, pero no se ha podido guardar la programación",
     "toast_update_partial_with_reason": "Automatización actualizada, pero no se ha podido guardar la programación: {{reason}}",
     "toast_update_failed": "No se ha podido actualizar la automatización",
-    "section_agent": "Agente",
     "section_assignee": "Asignado",
     "select_agent": "Seleccionar agente",
     "select_assignee": "Seleccionar agente o squad",
@@ -341,10 +340,8 @@
     "section_output_mode": "Modo de salida",
     "section_subscribers": "Suscriptores",
     "subscribers_hint": "Suscritos automáticamente a cada tarea que cree esta automatización",
-    "subscribers_empty": "Sin suscriptores: añade un compañero para notificarle en cada ejecución",
     "subscribers_add": "Añadir suscriptor",
     "subscribers_search_placeholder": "Buscar miembros por nombre…",
-    "subscribers_no_results": "Ningún miembro coincide",
     "subscribers_remove_tooltip": "Quitar",
     "section_schedule": "Programación",
     "section_trigger_kind": "Disparador",
@@ -408,6 +405,9 @@
     "event_filter_condition_values_placeholder": "main, release",
     "event_filter_condition_ignore_case": "Ignorar mayúsculas",
     "event_filter_condition_all": "Y el contenido cumple todas las condiciones",
+    "section_agent": "Agente",
+    "subscribers_empty": "Sin suscriptores: añade un compañero para notificarle en cada ejecución",
+    "subscribers_no_results": "Ningún miembro coincide",
     "event_filter_add": "Añadir"
   },
   "schedule_editor": {
@@ -536,7 +536,9 @@
       "warning": "Esta acción no se puede deshacer.",
       "cancel": "Cancelar",
       "confirm": "Eliminar permanentemente",
-      "deleting": "Eliminando…"
+      "deleting": "Eliminando…",
+      "title_multiple": "¿Eliminar {{count}} autopilotos?",
+      "description_single": "Se eliminará permanentemente «{{name}}» y su historial de ejecuciones."
     },
     "selected_one": "{{count}} selected",
     "selected_other": "{{count}} selected",
@@ -566,7 +568,6 @@
     "cancel": "Cancelar",
     "confirm": "Desactivar",
     "disabling": "Desactivando…",
-    "batch_result": "Desactivadas: {{succeeded}}. Fallaron: {{failed}}.",
     "scopes": {
       "active": "Esperando o ejecutando",
       "all": "Todas las reactivaciones",
@@ -642,6 +643,8 @@
       "edit_instruction": "Editar instrucción predeterminada",
       "view_instruction": "Ver instrucción predeterminada"
     },
+    "banner_single": "1 reactivación se pausó automáticamente: {{issue}} «{{condition}}» — {{reason}}",
+    "batch_result": "Desactivadas: {{succeeded}}. Fallaron: {{failed}}.",
     "scope": "Scope",
     "search": "Search issues or agents",
     "empty": "No wakeup rules yet",

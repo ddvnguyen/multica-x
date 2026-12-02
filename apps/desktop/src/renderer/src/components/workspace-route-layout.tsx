@@ -16,6 +16,7 @@ import { VoiceWorkspaceWords } from "@multica/views/voice";
 import { SourceBackfillModal } from "@multica/views/onboarding";
 import { useTabStore } from "@multica/core/tabs";
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
+import { DocumentTitleSync } from "./document-title-sync";
 
 /**
  * Which mounted layout instance currently owns the platform workspace
@@ -177,6 +178,7 @@ export function WorkspaceRouteLayout() {
 
   return (
     <WorkspaceSlugProvider slug={workspaceSlug}>
+      <DocumentTitleSync />
       <WorkspacePresencePrefetch />
       {/* Web and desktop keep the upstream open modes (Full page + Side
           preview): the provider wires the persisted preference through. */}

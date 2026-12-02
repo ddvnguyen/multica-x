@@ -39,6 +39,7 @@ export {
 export { useCommentComposerStore, type CommentImageLayout, type RunningAgentReply } from "./comment-composer-store";
 export { useCommentDraftStore, type CommentDraftKey } from "./comment-draft-store";
 export { useAskDraftStore, ASK_DRAFT_STORAGE_KEY, type AskCardDraft, type AskDraftKey } from "./ask-draft-store";
+export { useCommentDraftStore, type CommentDraftKey, type PendingAnnotationDraft } from "./comment-draft-store";
 export {
   myIssuesViewStore,
   type MyIssuesViewState,
@@ -90,3 +91,10 @@ export {
   type SubIssueRowProperties,
   type SubIssueRowPropertyKey,
 } from "./sub-issue-display-store";
+export {
+  useAssigneePicksStore,
+  selectAssigneePicks,
+  rankAssigneePicks,
+  type AssigneePick,
+  type RankedAssignee,
+} from "./assignee-picks-store";

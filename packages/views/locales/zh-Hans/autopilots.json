@@ -13,9 +13,9 @@
       "next_run": "下次运行",
       "created": "创建时间"
     },
-    "last_run_empty": "--",
     "no_matches": "没有匹配的自动化",
     "retry": "重试",
+    "last_run_empty": "--",
     "title": "自动化",
     "start_blank": "从空白开始",
     "empty": {
@@ -330,7 +330,6 @@
     "toast_update_partial": "自动化已更新，但时间表保存失败",
     "toast_update_partial_with_reason": "自动化已更新，但时间表保存失败：{{reason}}",
     "toast_update_failed": "更新自动化失败",
-    "section_agent": "智能体",
     "section_assignee": "执行方",
     "select_agent": "选择智能体",
     "select_assignee": "选择智能体或小队",
@@ -340,10 +339,8 @@
     "section_output_mode": "输出模式",
     "section_subscribers": "订阅者",
     "subscribers_hint": "每次跑出来的任务默认订阅",
-    "subscribers_empty": "暂无订阅者——添加成员后，每次触发都会通知到他",
     "subscribers_add": "添加订阅者",
     "subscribers_search_placeholder": "按名称搜索成员……",
-    "subscribers_no_results": "没有匹配的成员",
     "subscribers_remove_tooltip": "移除",
     "section_schedule": "时间表",
     "section_trigger_kind": "触发方式",
@@ -407,6 +404,9 @@
       }
     },
     "event_filter_condition_all": "且正文满足全部条件",
+    "section_agent": "智能体",
+    "subscribers_empty": "暂无订阅者——添加成员后，每次触发都会通知到他",
+    "subscribers_no_results": "没有匹配的成员",
     "event_filter_add": "添加"
   },
   "schedule_editor": {
@@ -533,7 +533,9 @@
       "warning": "此操作无法撤销。",
       "cancel": "取消",
       "confirm": "永久删除",
-      "deleting": "删除中…"
+      "deleting": "删除中…",
+      "title_multiple": "删除 {{count}} 个自动化？",
+      "description_single": "将永久删除\"{{name}}\"及其运行历史。"
     },
     "selected_other": "已选 {{count}} 项",
     "clear_selection": "清除选择"
@@ -562,7 +564,6 @@
     "cancel": "取消",
     "confirm": "关闭",
     "disabling": "正在关闭…",
-    "batch_result": "已关闭 {{succeeded}} 项，失败 {{failed}} 项。",
     "scopes": {
       "active": "待唤醒或执行中",
       "all": "全部唤醒",
@@ -636,6 +637,8 @@
       "edit_instruction": "编辑默认指令",
       "view_instruction": "查看默认指令"
     },
+    "banner_single": "1 条唤醒已自动暂停：{{issue}}\"{{condition}}\"——{{reason}}",
+    "batch_result": "已关闭 {{succeeded}} 项，失败 {{failed}} 项。",
     "scope": "范围",
     "search": "搜索任务或智能体",
     "empty": "暂无唤醒规则",

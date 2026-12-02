@@ -55,14 +55,14 @@
     "created": "Created",
     "lock_tooltip": "Read-only — only creator or admin can edit",
     "unused": "— unused",
-    "by_creator": "by {{name}}",
     "source_manual": "Created manually",
     "source_runtime_named": "From {{name}}",
     "source_runtime_provider": "From {{provider}} runtime",
     "source_runtime_unknown": "From a runtime",
     "source_clawhub": "From ClawHub",
     "source_skills_sh": "From Skills.sh",
-    "source_github": "From GitHub"
+    "source_github": "From GitHub",
+    "by_creator": "by {{name}}"
   },
   "actions": {
     "row_menu": "Actions",
@@ -221,6 +221,8 @@
       "permissions_owner": "You can edit and delete this skill. Changes take effect on the next agent run.",
       "permissions_locked_creator": "Only the creator ({{name}}) or a workspace admin can edit this skill.",
       "permissions_locked": "Only the creator or a workspace admin can edit this skill.",
+      "character_count_one": "{{count}} character",
+      "character_count_other": "{{count}} characters",
       "character_count": "{{count}} characters",
       "properties_hint": "These fields stay in sync with the SKILL.md frontmatter.",
       "used_by_one": "Used by {{count}} agent",
@@ -296,15 +298,9 @@
     }
   },
   "create": {
-    "back": "Back",
-    "back_aria": "Back to method chooser",
     "close": "Close",
     "close_aria": "Close",
     "method": {
-      "chooser": {
-        "title": "New skill",
-        "desc": "Choose how to add a skill to this workspace."
-      },
       "manual": {
         "title": "Create manually",
         "desc": "Start from a blank SKILL.md."
@@ -320,6 +316,10 @@
       "runtime": {
         "title": "Copy from runtime",
         "desc": "Promote a skill installed on your local runtime."
+      },
+      "chooser": {
+        "title": "New skill",
+        "desc": "Choose how to add a skill to this workspace."
       }
     },
     "manual": {
@@ -338,8 +338,6 @@
     "local": {
       "choose_folder": "Choose folder",
       "choose_archive": "Choose .skill / .zip",
-      "folder_label": "Folder",
-      "archive_label": "Archive",
       "files_one": "{{count}} file",
       "files_other": "{{count}} files",
       "missing_skill_md": "This folder is not a skill — it has no SKILL.md.",
@@ -363,7 +361,9 @@
       "uncertain_manual": "The result is uncertain and the archive’s skill name is unknown. Check the skills list manually before importing this archive again.",
       "check_failed": "Could not verify the skill list. Imports with uncertain results remain locked. Try checking again or review the list manually.",
       "workspace_changed": "The workspace changed. Remaining imports were stopped. Close this dialog and reopen it in the intended workspace.",
-      "summary": "Imported: {{success}} · Failed or uncertain: {{failed}}"
+      "summary": "Imported: {{success}} · Failed or uncertain: {{failed}}",
+      "folder_label": "Folder",
+      "archive_label": "Archive"
     },
     "url": {
       "url_label": "Skill URL",
@@ -377,7 +377,9 @@
       "fallback_error": "Import failed",
       "cancel": "Cancel",
       "toast_imported": "Skill imported"
-    }
+    },
+    "back": "Back",
+    "back_aria": "Back to method chooser"
   },
   "runtime_import": {
     "runtime_label": "Runtime",
@@ -405,8 +407,6 @@
     "toast_imported": "Skill imported",
     "toast_import_failed": "Failed to import skill",
     "select_all": "Select all ({{count}})",
-    "bulk_ready": "{{count}} skills selected",
-    "bulk_import_button": "Import {{count}} Skills",
     "bulk_progress": "Importing {{completed}} / {{total}}…",
     "bulk_cancel_button": "Cancel",
     "bulk_complete_hint": "Import complete.",
@@ -418,7 +418,6 @@
     "bulk_summary_skipped": "Skipped",
     "bulk_summary_failed": "Failed",
     "conflict_single_title": "A skill with this name already exists",
-    "conflict_bulk_title": "{{count}} skills need a decision",
     "conflict_hint": "Choose whether to overwrite the existing workspace skill, import with a new name, or skip it.",
     "conflict_locked_creator": "This skill was created by {{creator}}. Only the creator can overwrite it from local import; edit it from the Skill detail page if you need to change it.",
     "conflict_locked": "Only the creator can overwrite this skill from local import; edit it from the Skill detail page if you need to change it.",
@@ -429,10 +428,21 @@
     "conflict_overwrite_all": "Overwrite all",
     "conflict_skip_all": "Skip all",
     "conflict_rename_label": "New skill name",
-    "conflict_footer": "{{count}} conflict decisions pending.",
     "conflict_apply_button": "Apply decisions",
     "conflict_missing_resolution": "Choose how to resolve this conflict.",
-    "conflict_name_still_exists": "That name already exists. Choose another name or skip."
+    "conflict_name_still_exists": "That name already exists. Choose another name or skip.",
+    "bulk_ready_one": "{{count}} skill selected",
+    "bulk_ready_other": "{{count}} skills selected",
+    "bulk_import_button_one": "Import {{count}} skill",
+    "bulk_import_button_other": "Import {{count}} skills",
+    "conflict_bulk_title_one": "{{count}} skill needs a decision",
+    "conflict_bulk_title_other": "{{count}} skills need a decision",
+    "conflict_footer_one": "{{count}} conflict decision pending.",
+    "conflict_footer_other": "{{count}} conflict decisions pending.",
+    "bulk_ready": "{{count}} skills selected",
+    "bulk_import_button": "Import {{count}} Skills",
+    "conflict_bulk_title": "{{count}} skills need a decision",
+    "conflict_footer": "{{count}} conflict decisions pending."
   },
   "file_tree": {
     "no_files": "No files",

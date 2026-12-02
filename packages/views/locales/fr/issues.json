@@ -22,11 +22,11 @@
     "load_failed": "Impossible de charger l'activité.",
     "try_again": "Réessayer",
     "empty": "Aucune activité enregistrée pour l'instant.",
-    "show_earlier": "Afficher {{count}} étapes précédentes",
     "full_log": "Ouvrir le journal complet",
     "message": "Message de l'agent",
     "error": "Erreur",
     "waiting_result": "En attente du résultat de l'outil...",
+    "reply_pending_call": "Toujours en cours : en attente de la fin de {{step}}",
     "supplement_failure_turn_ended": "l'exécution s'est terminée avant la livraison",
     "supplement_failure_turn_not_started": "l’agent n’était pas prêt",
     "supplement_failure_provider_rejected": "l’agent a refusé le message",
@@ -41,7 +41,10 @@
     "steer_resend": "Envoyer comme nouvelle exécution",
     "steer_resend_failed": "Impossible de l'envoyer comme nouvelle exécution.",
     "steer_step": "{{name}} a ajouté",
-    "steer_step_read": "Lu"
+    "steer_step_read": "Lu",
+    "show_earlier_one": "Afficher {{count}} étape précédente",
+    "show_earlier_other": "Afficher {{count}} étapes précédentes",
+    "show_earlier": "Afficher {{count}} étapes précédentes"
   },
   "working_filter_error": {
     "title": "Impossible de charger les tâches en cours de traitement par les agents"
@@ -130,13 +133,13 @@
     "use_server": "Utiliser la dernière version"
   },
   "page": {
-    "breadcrumb_title": "Tâches",
-    "breadcrumb_workspace_fallback": "Espace de travail",
     "empty_title": "Aucune tâche pour l'instant",
     "empty_description": "Une tâche est un travail concret confié à un membre ou à un agent. Assignée à un agent, elle démarre seule sur votre runtime.",
     "break_down_with_chat": "Découper avec le chat",
     "break_down_prompt": "Voici ce que je veux accomplir. Posez-moi les questions nécessaires, puis découpez-le en tâches dans cet espace de travail :\n\n",
-    "move_failed": "Échec du déplacement de la tâche"
+    "move_failed": "Échec du déplacement de la tâche",
+    "breadcrumb_title": "Tâches",
+    "breadcrumb_workspace_fallback": "Espace de travail"
   },
   "status": {
     "backlog": "À planifier",
@@ -166,11 +169,11 @@
   },
   "scope": {
     "all_label": "Toutes",
-    "all_description": "Toutes les tâches de cet espace de travail",
     "members_label": "Membres",
     "members_description": "Tâches assignées aux membres de l'équipe",
-    "agents_label": "Agents",
-    "agents_description": "Tâches assignées aux agents IA"
+    "agents_description": "Tâches assignées aux agents IA",
+    "all_description": "Toutes les tâches de cet espace de travail",
+    "agents_label": "Agents"
   },
   "filters": {
     "tooltip": "Filtrer",
@@ -280,6 +283,7 @@
     "advanced_group_hint": "Les conditions de ce groupe sont reliées par « {{word}} »",
     "advanced_add_to_group": "Ajouter au groupe",
     "advanced_turn_into_group": "Transformer en groupe",
+    "relation_blocked": "Bloqué",
     "chip_priority_count_one": "{{count}} priorités",
     "chip_status_count_one": "{{count}} statuts"
   },
@@ -349,8 +353,6 @@
     "toggle_sub_issues": "Afficher ou masquer les sous-tâches",
     "rename_title": "Renommer la tâche",
     "empty_value": "Vide",
-    "quick_create_placeholder": "Ajouter une tâche…",
-    "quick_create_submit": "Ajouter",
     "quick_create_failed": "Échec de la création de la tâche",
     "no_value": "Aucune valeur",
     "unassigned": "Non assigné",
@@ -368,12 +370,10 @@
     "hierarchy": "Hiérarchie",
     "hierarchy_description": "Imbriquer les sous-tâches sous leur parent",
     "group_label": "Regrouper",
-    "group_active": "Regroupement : {{group}}",
     "group_none": "Aucun regroupement",
     "export": "Exporter",
     "export_all": "Tout exporter",
     "export_selected": "Exporter la sélection ({{count}})",
-    "export_success": "{{count}} tâches exportées",
     "export_failed": "Échec de l'export des tâches",
     "columns": {
       "section": "Colonnes",
@@ -406,7 +406,13 @@
       "sum": "Somme",
       "average": "Moyenne",
       "count": "Nombre"
-    }
+    },
+    "export_success_one": "{{count}} tâche exportée",
+    "export_success_other": "{{count}} tâches exportées",
+    "quick_create_placeholder": "Ajouter une tâche…",
+    "quick_create_submit": "Ajouter",
+    "group_active": "Regroupement : {{group}}",
+    "export_success": "{{count}} tâches exportées"
   },
   "gantt": {
     "header_issue": "Tâche",
@@ -505,7 +511,6 @@
     "section_parent_issue": "Tâche parente",
     "section_pull_requests": "Pull requests",
     "section_metadata": "Métadonnées",
-    "section_details": "Détails",
     "sidebar_settings": {
       "open": "Personnaliser la barre latérale",
       "title": "Barre latérale",
@@ -562,9 +567,6 @@
     "prop_project": "Projet",
     "prop_labels": "Étiquettes",
     "add_property_action": "Ajouter une propriété",
-    "prop_created_by": "Créé par",
-    "prop_created": "Création",
-    "prop_updated": "Mise à jour",
     "activity_section": "Activité",
     "subscribe": "S'abonner",
     "unsubscribe": "Se désabonner",
@@ -587,16 +589,10 @@
     "change_subscribers_placeholder": "Modifier les abonnés...",
     "members_group": "Membres",
     "agents_group": "Agents",
-    "mark_done_tooltip": "Marquer comme terminé",
     "archive_tooltip": "Archiver",
-    "pin_tooltip": "Épingler à la barre latérale",
-    "unpin_tooltip": "Détacher de la barre latérale",
     "quick_jump_label": "Navigation rapide",
     "description_nav_label": "Description de la tâche",
     "sub_issues_nav_progress": "{{done}}/{{total}} terminées",
-    "sub_issues_show_more_one": "Afficher {{count}} de plus",
-    "sub_issues_show_more_other": "Afficher {{count}} de plus",
-    "sub_issues_show_less": "Réduire",
     "thread_nav_label": "Aller au fil de commentaires",
     "thread_nav_resolved_label": "{{title}} (résolu)",
     "thread_nav_reply_label": "{{author}} : {{title}}",
@@ -622,6 +618,44 @@
     "workdir_path_copy_failed": "Échec de la copie du chemin du répertoire de travail",
     "workdir_path_unavailable": "Aucun répertoire de travail local — cette tâche n'a pas encore été traitée par un agent local",
     "pull_requests_empty_title": "Aucune pull request associée.",
+    "guest_readonly_note": "Les invités peuvent consulter et commenter, mais pas modifier les propriétés de la tâche.",
+    "open_issue_page": "Ouvrir la page de la tâche",
+    "add_row": {
+      "wakeups": "Ajouter un réveil",
+      "pull_requests": "Ajouter une pull request",
+      "environments": "Ajouter un environnement",
+      "relations": "Ajouter une relation",
+      "pair": "Ajouter {{first}} ou {{second}}",
+      "many": "Ajouter...",
+      "noun": {
+        "wakeups": "un réveil",
+        "pull_requests": "une pull request",
+        "environments": "un environnement",
+        "relations": "une relation"
+      },
+      "menu": {
+        "wakeups": "Réveil",
+        "pull_requests": "Pull request",
+        "environments": "Environnement",
+        "relations": "Relations"
+      }
+    },
+    "footer": {
+      "created": "Créée par {{creator}} · {{date}}",
+      "created_for": "Créée par {{creator}} au nom de {{requester}} · {{date}}",
+      "created_at": "Créée : {{time}}",
+      "updated_at": "Mise à jour : {{time}}"
+    },
+    "section_details": "Détails",
+    "prop_created_by": "Créé par",
+    "prop_created": "Création",
+    "prop_updated": "Mise à jour",
+    "mark_done_tooltip": "Marquer comme terminé",
+    "pin_tooltip": "Épingler à la barre latérale",
+    "unpin_tooltip": "Détacher de la barre latérale",
+    "sub_issues_show_more_one": "Afficher {{count}} de plus",
+    "sub_issues_show_more_other": "Afficher {{count}} de plus",
+    "sub_issues_show_less": "Réduire",
     "restore_to_inbox_tooltip": "Restaurer dans la boîte de réception",
     "owner_decisions": "Décisions du propriétaire",
     "owner_decisions_loading": "Chargement des décisions…",
@@ -666,6 +700,13 @@
     "squad_leader_no_action_reason": "a évalué : aucune action nécessaire ({{reason}})",
     "squad_leader_failed": "évaluation en échec",
     "squad_leader_failed_reason": "évaluation en échec : {{reason}}",
+    "squad_handoff_to": "a passé la main à {{name}}",
+    "squad_handoff_human": "a demandé à {{name}} de décider",
+    "squad_handoff_leader": "a rendu la main à {{name}}",
+    "squad_handoff_round": "tour {{round}}",
+    "squad_handoff_reason_round_limit": "limite de {{limit}} tours atteinte",
+    "squad_handoff_reason_daily_limit": "limite quotidienne de passations atteinte",
+    "squad_handoff_reason_run_failed": "exécution échouée",
     "coalesced_badge": "×{{count}}",
     "activity_count_one": "{{count}} activité",
     "activity_count_other": "{{count}} activités",
@@ -682,8 +723,6 @@
     "pr_auto_complete_enabled": "a de nouveau fait changer le statut de cette tâche à la fusion des PR",
     "wakeup_created": "a ajouté un réveil : {{condition}} · réveiller {{agent}}",
     "wakeup_created_scheduled": "a ajouté un réveil pour {{agent}} : {{condition}}",
-    "wakeup_enabled": "a activé un réveil pour {{agent}} : {{condition}}",
-    "wakeup_updated": "a modifié un réveil pour {{agent}} : {{condition}}",
     "wakeup_triggered": "{{condition}} · {{agent}} réveillé",
     "wakeup_triggered_merged": "{{condition}} · ajouté à l’exécution en attente de {{agent}}",
     "wakeup_triggered_acknowledged": "{{condition}} · déclenché par {{agent}} lui-même ; pas de nouveau réveil",
@@ -699,8 +738,6 @@
     "wakeup_assignee": "le responsable",
     "wakeup_timed_out_wake": "{{condition}} n’est pas arrivé à temps · {{agent}} réveillé pour gérer",
     "wakeup_timed_out_end": "Réveil terminé à échéance : {{condition}}",
-    "wakeup_paused_stale": "Réveil désactivé : aucune activité réelle sur cette tâche depuis 72 heures",
-    "wakeup_paused_project_closed": "Réveil désactivé : le projet de la tâche est annulé ou archivé",
     "wakeup_checkin": "vérification silencieuse : {{note}}",
     "wakeup_checkin_coalesced_one": "{{count}} vérification silencieuse · dernière : {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} vérifications silencieuses · dernière : {{note}}",
@@ -708,7 +745,15 @@
     "wakeup_chip_system": "Règle système",
     "environment_stopped": "a arrêté l'environnement {{name}}",
     "environment_restarted": "a redémarré l'environnement {{name}}",
-    "environment_started": "a démarré l'environnement {{name}}"
+    "environment_started": "a démarré l'environnement {{name}}",
+    "task_completed_single": "a terminé une exécution",
+    "task_failed_single": "l'exécution a échoué",
+    "wakeup_child_done_all_single": "La sous-tâche est terminée",
+    "wakeup_child_done_stage_single": "La sous-tâche de l'étape {{stage}} est terminée",
+    "wakeup_enabled": "a activé un réveil pour {{agent}} : {{condition}}",
+    "wakeup_updated": "a modifié un réveil pour {{agent}} : {{condition}}",
+    "wakeup_paused_stale": "Réveil désactivé : aucune activité réelle sur cette tâche depuis 72 heures",
+    "wakeup_paused_project_closed": "Réveil désactivé : le projet de la tâche est annulé ou archivé"
   },
   "comment": {
     "add_reaction": "Ajouter une réaction",
@@ -764,20 +809,13 @@
     "trigger_source_mention_agent": "@mention",
     "trigger_source_mention_squad_leader": "squad",
     "trigger_source_unknown": "déclencheur",
-    "trigger_skipped_label": "Ignoré",
     "trigger_wont_trigger": "Ne démarrera pas cette fois",
     "trigger_none_will_trigger": "Aucun agent ne démarrera",
     "all_members_notice": "Diffusion aux membres · @all ne démarre aucun agent",
-    "trigger_reason_mention_squad_leader": "Dirige un squad mentionné ici.",
-    "trigger_reason_unknown": "Démarrera à partir de ce commentaire.",
     "trigger_will_start": "Démarrera à l'envoi",
-    "trigger_will_start_count_one": "{{count}} agent démarrera à l'envoi",
-    "trigger_will_start_count_other": "{{count}} agents démarreront à l'envoi",
     "trigger_starts_now": "Démarre immédiatement.",
     "trigger_starts_when_online": "Hors ligne — démarrera dès la reconnexion.",
-    "trigger_click_to_skip": "Cliquez pour ignorer cette fois.",
     "trigger_click_to_manage": "Cliquez pour choisir ce que chaque agent fait de ce message.",
-    "trigger_click_to_restore": "Ne démarrera pas cette fois. Cliquez pour rétablir.",
     "trigger_preview_title": "Destinataires",
     "trigger_chip_aria": "Déclenchement de {{name}} : {{state}}",
     "resolve": {
@@ -816,6 +854,15 @@
     "reply_action": "Répondre",
     "actions_label": "Actions du commentaire",
     "create_issue_from_selection": "Créer une sous-tâche à partir de la sélection",
+    "guest_placeholder": "Répondre… vous pouvez @ mentionner des membres",
+    "guest_hint": "Les invités ne peuvent pas @ mentionner d'agents ni leur assigner de tâches",
+    "trigger_skipped_label": "Ignoré",
+    "trigger_reason_mention_squad_leader": "Dirige un squad mentionné ici.",
+    "trigger_reason_unknown": "Démarrera à partir de ce commentaire.",
+    "trigger_will_start_count_one": "{{count}} agent démarrera à l'envoi",
+    "trigger_will_start_count_other": "{{count}} agents démarreront à l'envoi",
+    "trigger_click_to_skip": "Cliquez pour ignorer cette fois.",
+    "trigger_click_to_restore": "Ne démarrera pas cette fois. Cliquez pour rétablir.",
     "trigger_blocked_tier_waiting_capacity": "Le tier sélectionné est plein ou hors ligne — l'exécution est en file et démarrera dès qu'une place se libère",
     "trigger_blocked_tier_unavailable": "Le tier sélectionné n'existe pas, est désactivé ou n'est pas disponible pour cet agent — corrigez le nom",
     "trigger_blocked_short_tier_waiting_capacity": "Tier plein — en file",
@@ -864,32 +911,44 @@
     "unread_manual": "Marqué comme non lu",
     "empty_hover": "Aucun agent au travail pour l'instant",
     "unknown_hover": "Agents au travail : pas encore chargé",
-    "filter_active_label": "Affichage des tâches avec des agents au travail",
     "tasks_count_one": "{{count}} exécution",
     "tasks_count_other": "{{count}} exécutions",
     "chip_agents_working_one": "{{count}} agent au travail",
     "chip_agents_working_other": "{{count}} agents au travail",
     "issues_count_one": "{{count}} tâche",
     "issues_count_other": "{{count}} tâches",
-    "chip_agents_working_unknown": "Agents au travail : —"
+    "chip_agents_working_unknown": "Agents au travail : —",
+    "filter_active_label": "Affichage des tâches avec des agents au travail"
   },
   "filtered_empty": {
     "title": "Aucune tâche ne correspond à ces filtres",
     "unread_title": "Aucune tâche non lue",
     "clear_button": "Effacer les filtres"
   },
+  "presence": {
+    "viewing_one": "{{count}} présent",
+    "viewing_other": "{{count}} présents",
+    "editing": "En train de modifier",
+    "watching": "Consultent la page",
+    "where": "Dans « {{section}} »",
+    "more_one": "{{count}} de plus : {{names}}",
+    "more_other": "{{count}} de plus : {{names}}",
+    "name_separator": ", ",
+    "jump_hint": "Cliquez sur un nom pour aller à son curseur"
+  },
   "agent_live": {
     "is_working": "{{name}} travaille",
+    "is_working_round": "{{label}} · tour {{round}}",
     "is_queued": "{{name}} est en file d'attente",
+    "fallback_name": "Agent",
+    "stop_tooltip": "Arrêter l'agent",
+    "cancel_failed": "Échec de l'annulation de l'exécution",
     "is_waiting_local_directory": "{{name}} attend le répertoire local",
     "queued_elapsed_prefix": "en file d'attente depuis {{elapsed}}",
-    "fallback_name": "Agent",
     "tool_count_one": "{{count}} outil",
     "tool_count_other": "{{count}} outils",
     "transcript_button": "Voir la transcription",
-    "stop_button": "Arrêter",
-    "stop_tooltip": "Arrêter l'agent",
-    "cancel_failed": "Échec de l'annulation de l'exécution"
+    "stop_button": "Arrêter"
   },
   "execution_log": {
     "latest": "Récentes",
@@ -943,10 +1002,10 @@
     "open_timeline": "Ouvrir la chronologie",
     "more_runs_one": "Afficher {{count}} de plus",
     "more_runs_other": "Afficher {{count}} de plus",
-    "strip_aria": "Coût par exécution — ouvrir la chronologie",
-    "strip_no_usage": "Aucune consommation enregistrée",
     "queued_count_one": "{{count}} en attente",
     "queued_count_other": "{{count}} en attente",
+    "strip_aria": "Coût par exécution — ouvrir la chronologie",
+    "strip_no_usage": "Aucune consommation enregistrée",
     "open_session_tooltip": "Open session",
     "steer_aria": "Envoyer un message à cette exécution",
     "steer_tooltip": "Orienter ou mettre en file un message",
@@ -1002,7 +1061,6 @@
     "title": "Exécutions",
     "stat_spent": "Dépensé",
     "stat_agent_time": "Travail d'agent",
-    "stat_elapsed": "Écoulé",
     "stat_runs": "Exécutions",
     "count_failed_one": "{{count}} en échec",
     "count_failed_other": "{{count}} en échec",
@@ -1066,6 +1124,7 @@
     "cache_hit_value": "{{percent}} · {{amount}} économisés",
     "detail_time": "Heure",
     "detail_branch": "Branche",
+    "stat_elapsed": "Écoulé",
     "detail_session": "Session",
     "detail_session_start": "Démarrage de session",
     "detail_work_dir": "Répertoire de travail",
@@ -1183,6 +1242,8 @@
     "remove_parent_issue": "Retirer la tâche parente",
     "remove_parent_issue_success": "Tâche parente retirée",
     "add_sub_issue": "Ajouter une sous-tâche...",
+    "add_blocker": "Attendre une autre tâche...",
+    "add_blocking": "Bloquer une autre tâche...",
     "delete_issue": "Supprimer la tâche",
     "mark_duplicate": "Marquer comme doublon...",
     "open_in_new_window": "Ouvrir dans une nouvelle fenêtre"
@@ -1214,6 +1275,7 @@
     "assignee": {
       "trigger_unassigned": "Non assigné",
       "search_placeholder": "Assigner à...",
+      "recent_group": "Récents",
       "members_group": "Membres",
       "agents_group": "Agents",
       "squads_group": "Squads",
@@ -1232,9 +1294,9 @@
       "trigger_label": "Ajouter une étiquette",
       "search_placeholder": "Trouver ou créer une étiquette…",
       "manage_action": "Gérer les étiquettes…",
-      "manage_dialog_title": "Gérer les étiquettes",
       "create_action": "Créer",
-      "create_failed": "Échec de la création de l'étiquette"
+      "create_failed": "Échec de la création de l'étiquette",
+      "manage_dialog_title": "Gérer les étiquettes"
     },
     "status": {
       "mark_duplicate": "Marquer comme doublon",
@@ -1253,25 +1315,25 @@
   "labels_panel": {
     "intro": "Créez et gérez des étiquettes pour classer les tâches dans tout votre espace de travail.",
     "new_placeholder": "Nom de la nouvelle étiquette…",
-    "new_aria": "Nom de la nouvelle étiquette",
     "add_action": "Ajouter",
     "loading": "Chargement…",
     "empty": "Aucune étiquette pour l'instant.",
     "name_required": "Le nom de l'étiquette est obligatoire.",
     "color_label": "Couleur",
-    "pick_color_aria": "Choisir une couleur",
     "edit_aria": "Modifier {{name}}",
     "delete_aria": "Supprimer {{name}}",
+    "delete_dialog_title": "Supprimer l'étiquette ?",
+    "create_failed": "Échec de la création de l'étiquette",
+    "update_failed": "Échec de la mise à jour de l'étiquette",
+    "delete_failed": "Échec de la suppression de l'étiquette",
+    "new_aria": "Nom de la nouvelle étiquette",
+    "pick_color_aria": "Choisir une couleur",
     "save_aria": "Enregistrer",
     "cancel_aria": "Annuler",
-    "delete_dialog_title": "Supprimer l'étiquette ?",
     "delete_dialog_desc_prefix": "L'étiquette ",
     "delete_dialog_desc_suffix": " sera retirée de toutes les tâches. Cette action est irréversible.",
     "delete_dialog_cancel": "Annuler",
-    "delete_dialog_confirm": "Supprimer",
-    "create_failed": "Échec de la création de l'étiquette",
-    "update_failed": "Échec de la mise à jour de l'étiquette",
-    "delete_failed": "Échec de la suppression de l'étiquette"
+    "delete_dialog_confirm": "Supprimer"
   },
   "backlog_hint": {
     "title": "L'agent est en pause dans À planifier",
@@ -1330,11 +1392,11 @@
     "hook_succeeded": "{{name}} a terminé.",
     "hook_failed": "{{name}} a échoué.",
     "hook_refused": "{{name}} n'a pas été exécuté.",
-    "hook_activity": "Appels récents",
-    "hook_never_run": "Ce hook n'a encore jamais été exécuté.",
     "surface_loading": "Chargement de {{name}}…",
     "surface_unavailable": "{{name}} n'a pas pu charger son interface. La version installée ne la contient peut-être pas.",
-    "surface_navigated": "{{name}} a tenté de remplacer son panneau par une page chargée depuis une autre source. Il a été arrêté et déconnecté : prévenez l'administrateur de votre espace de travail."
+    "surface_navigated": "{{name}} a tenté de remplacer son panneau par une page chargée depuis une autre source. Il a été arrêté et déconnecté : prévenez l'administrateur de votre espace de travail.",
+    "hook_activity": "Appels récents",
+    "hook_never_run": "Ce hook n'a encore jamais été exécuté."
   },
   "wakeups": {
     "title": "Réveils",
@@ -1376,11 +1438,9 @@
     "at_time": "Réveil à {{time}}",
     "wake_agent": "Réveiller {{agent}}",
     "needs_attention": "Action requise",
-    "turn_off": "Désactiver",
     "ended": "Historique des réveils · {{count}}",
     "waiting_event": "En attente du déclencheur",
     "triggered_by_wakeup": "Déclenché par un réveil",
-    "upcoming": "{{count}} règles de réveil activées",
     "more": "{{count}} de plus",
     "toggle": "Réveil de {{agent}}",
     "enable_error": "Impossible d’activer le réveil. Réessayez.",
@@ -1392,7 +1452,6 @@
     "closed_hint": "Impossible d’activer les réveils pour une tâche terminée ou annulée.",
     "completed": "Terminé",
     "expired": "Expiré",
-    "disabled_state": "Désactivé",
     "agent_subject": "un agent",
     "unknown_event": "Quand l’événement {{event}} se produit",
     "source_actor": "Membre ou agent surveillé",
@@ -1517,7 +1576,6 @@
       "members": "Membres",
       "agents": "Agents",
       "any_agent": "N’importe quel agent",
-      "events_selected": "{{count}} événements",
       "instruction_placeholder": "Par exemple : vérifier le résultat et continuer s’il est correct",
       "trigger_count": "Déclenchements",
       "max_wait": "Attendre au plus",
@@ -1533,6 +1591,7 @@
       "cancel": "Annuler",
       "error": "Impossible de créer le réveil. Vérifiez les réglages et réessayez.",
       "capacity_error": "Cette tâche ou cet espace a atteint le nombre maximal de réveils actifs.",
+      "agent_error": "Vous ne pouvez pas exécuter cet agent. Demandez l’accès à son propriétaire ou choisissez un autre agent.",
       "missing_condition": "Choisissez une condition.",
       "missing_agent": "Choisissez l’agent à réveiller.",
       "missing_events": "Choisissez au moins un événement.",
@@ -1577,19 +1636,15 @@
       "missing_issue": "Choisissez une tâche.",
       "checked": "Cochée",
       "unchecked": "Décochée",
-      "assignee_comment_hint": "{{name}} est le responsable et s’exécute déjà quand un membre commente. Cette règle rejoint cette exécution au lieu d’en lancer une autre ; ajoutez-la seulement pour lui donner une instruction de plus."
+      "assignee_comment_hint": "{{name}} est le responsable et s’exécute déjà quand un membre commente. Cette règle rejoint cette exécution au lieu d’en lancer une autre ; ajoutez-la seulement pour lui donner une instruction de plus.",
+      "events_selected_one": "{{count}} événement",
+      "events_selected_other": "{{count}} événements",
+      "events_selected": "{{count}} événements"
     },
     "system": {
       "badge": "Système",
       "title_stage": "Quand les sous-tâches de l’étape {{stage}} sont toutes terminées",
       "title_all": "Quand toutes les sous-tâches sont terminées",
-      "wake_assignee": "Réveiller le responsable {{name}}",
-      "remaining_one": "encore {{count}}",
-      "remaining_other": "encore {{count}}",
-      "blocked_backlog": "Tâche en backlog ; pas de réveil pour l’instant",
-      "blocked_member": "Responsable humain ; il reçoit une notification",
-      "blocked_none": "Aucun agent responsable ; personne n’est réveillé",
-      "turned_off": "Désactivé pour cette tâche",
       "target_title": "Réveille",
       "target_current": "Responsable (actuellement {{name}})",
       "target_none": "Le responsable : un agent ou une équipe est réveillé, un humain est notifié",
@@ -1604,14 +1659,25 @@
       "save_error": "Impossible d’enregistrer la règle système.",
       "default_on": "Activé par défaut dans cet espace.",
       "default_off": "Désactivé par défaut dans cet espace.",
-      "notify_member": "Notifier {{name}} dans sa boîte de réception",
       "instruction": "Que faire au réveil",
       "instruction_edit": "Modifier l’instruction",
       "instruction_default": "Non définie sur cette tâche ; instruction par défaut :",
       "instruction_placeholder": "Laisser vide pour l’instruction par défaut",
       "instruction_invalid": "Limitez l’instruction à 4 000 octets.",
       "paused": "En pause : {{reason}}",
-      "default_change": "Modifier la valeur par défaut"
+      "default_change": "Modifier la valeur par défaut",
+      "chip_wake": "Réveille {{name}} à la fin",
+      "chip_notify": "Prévient {{name}} à la fin",
+      "chip_assignee": "Réveille le responsable à la fin",
+      "chip_off": "Réveil de fin désactivé",
+      "blocked_backlog": "Tâche en backlog ; pas de réveil pour l’instant",
+      "blocked_none": "Aucun agent responsable ; personne n’est réveillé",
+      "wake_assignee": "Réveiller le responsable {{name}}",
+      "remaining_one": "encore {{count}}",
+      "remaining_other": "encore {{count}}",
+      "blocked_member": "Responsable humain ; il reçoit une notification",
+      "turned_off": "Désactivé pour cette tâche",
+      "notify_member": "Notifier {{name}} dans sa boîte de réception"
     },
     "cond": {
       "status": "Quand cette tâche passe à {{status}}",
@@ -1684,7 +1750,19 @@
       "max_fires": "limite de {{count}} exécutions atteinte",
       "loop": "il réveillait des règles qui le réveillaient à leur tour",
       "rate": "plus de 12 exécutions en une heure"
-    }
+    },
+    "upcoming_one": "{{count}} règle de réveil active",
+    "upcoming_other": "{{count}} règles de réveil activées",
+    "short": {
+      "at_time": "{{time}}",
+      "scheduled_time": "À l’heure prévue",
+      "hourly": "Chaque heure",
+      "every_hours": "Toutes les {{hours}} heures",
+      "every_seconds": "Toutes les {{seconds}} secondes"
+    },
+    "turn_off": "Désactiver",
+    "upcoming": "{{count}} règles de réveil activées",
+    "disabled_state": "Désactivé"
   },
   "duplicates": {
     "banner_prefix": "Doublon de",
@@ -1720,7 +1798,8 @@
     "not_merged_action": "Retirer",
     "all_merged_to": "Toutes les PR sont fusionnées. La prochaine PR fusionnée fera passer la tâche à {{status}}.",
     "issue_disabled": "Les fusions de PR ne changent pas cette tâche",
-    "issue_disabled_action": "Réactiver"
+    "issue_disabled_action": "Réactiver",
+    "on_merge_to": "À la fusion → {{status}}"
   },
   "deliverables": {
     "section_title": "Livrables",
@@ -1780,7 +1859,6 @@
       "new": "Nouveau workflow",
       "projects_one": "{{count}} projet",
       "projects_other": "{{count}} projets",
-      "default_projects": "Projets sans workflow",
       "no_projects": "Pas encore utilisé",
       "edit": "Modifier",
       "delete": "Supprimer",
@@ -1794,7 +1872,6 @@
       "statuses_other": "{{count}} états",
       "handoffs_one": "{{count}} étape de passage",
       "handoffs_other": "{{count}} étapes de passage",
-      "no_handoffs": "Sans passage de relais",
       "usage_default_one": "{{count}} projet + tâches sans projet",
       "usage_default_other": "{{count}} projets + tâches sans projet",
       "usage_default_none": "Tâches sans projet",
@@ -1802,7 +1879,9 @@
       "no_matching_projects": "Aucun projet correspondant",
       "default_covers_no_project": "S'applique aussi aux tâches sans projet",
       "new_blank": "Workflow vide",
-      "from_template": "À partir d’un modèle"
+      "from_template": "À partir d’un modèle",
+      "default_projects": "Projets sans workflow",
+      "no_handoffs": "Sans passage de relais"
     },
     "editor": {
       "create_title": "Nouveau workflow",
@@ -1851,7 +1930,6 @@
       "target_squad": "Squad · le leader répartit",
       "target_member": "Membre",
       "instructions_hint": "Envoyées au responsable avec cette exécution, avec la description et les commentaires de la tâche.",
-      "next_hint": "C’est le responsable qui déplace le ticket, et il ne le renvoie que pour une reprise, pas pour un blocage. La fin d’une exécution ne change jamais l’état.",
       "preview_brief": "Aperçu des consignes de l’agent",
       "preview_title": "Consignes de l’étape « {{status}} »",
       "preview_description": "Ce que reçoit l’exécution du responsable quand une tâche entre dans cette étape. Pas besoin d’enregistrer pour prévisualiser.",
@@ -1867,7 +1945,8 @@
       "step_off": "Désactivé : ce workflow n’utilise pas ce statut. Activez-le dans la liste des étapes pour l’utiliser.",
       "status_new_hint": "Nouveau statut. Il sera ajouté à la bibliothèque de statuts à l’enregistrement.",
       "no_other_status": "Tous les statuts sont déjà des étapes.",
-      "no_handoff_step": "Cette étape ne relaie pas : le responsable ne change pas et aucune exécution ne démarre."
+      "no_handoff_step": "Cette étape ne relaie pas : le responsable ne change pas et aucune exécution ne démarre.",
+      "next_hint": "C’est le responsable qui déplace le ticket, et il ne le renvoie que pour une reprise, pas pour un blocage. La fin d’une exécution ne change jamais l’état."
     },
     "mapping": {
       "title": "Déplacer les tâches vers {{name}}",
@@ -1876,7 +1955,6 @@
       "issues_other": "{{count}} tâches",
       "no_handoff": "Ce déplacement ne confie pas les tâches et ne lance aucune exécution.",
       "confirm": "Déplacer et changer",
-      "confirm_save": "Déplacer et enregistrer",
       "cancel": "Annuler",
       "switch_title": "Passer « {{project}} » à « {{workflow}} » ?",
       "switch_description_one": "{{project}} compte {{count}} tâche. Seules les tâches dont l’état n’existe pas dans « {{workflow}} » doivent changer d’état.",
@@ -1895,7 +1973,8 @@
       "confirm_save_count_other": "Enregistrer et mettre à jour {{count}} tâches",
       "switched_one": "« {{project}} » utilise désormais « {{workflow}} » ; {{count}} tâche mise à jour",
       "switched_other": "« {{project}} » utilise désormais « {{workflow}} » ; {{count}} tâches mises à jour",
-      "nothing_moves": "Chaque tâche a un état présent dans les deux workflows : rien ne bouge."
+      "nothing_moves": "Chaque tâche a un état présent dans les deux workflows : rien ne bouge.",
+      "confirm_save": "Déplacer et enregistrer"
     },
     "project": {
       "label": "Workflow",
@@ -2122,7 +2201,8 @@
       "pending": "En attente",
       "approved": "Approuvé",
       "rejected": "Refusé",
-      "rate_limited": "Limite atteinte"
+      "rate_limited": "Limite atteinte",
+      "quota_exceeded": "Limite mensuelle atteinte"
     }
   },
   "environments": {
@@ -2239,6 +2319,42 @@
     "focus_failed": "Impossible de basculer vers {{name}}",
     "retry": "Réessayer",
     "dismiss": "Ignorer"
+  },
+  "relations": {
+    "title": "Relations",
+    "add": "Ajouter une relation",
+    "wait_title": "Attendre une autre tâche",
+    "block_title": "Bloquer une autre tâche",
+    "blocked_by": "Bloquée par",
+    "blocking": "Bloque",
+    "change_stage": "Changer d'étape",
+    "stage_of": "{{identifier}} est à l'{{stage}}",
+    "add_blocker_hint": "Cette tâche commence quand elle se termine",
+    "add_blocking_hint": "Elle commence quand cette tâche se termine",
+    "mark_duplicate_hint": "Annule cette tâche",
+    "blocking_picker_hint": "Sélectionnez une tâche qui ne peut pas commencer avant la fin de celle-ci."
+  },
+  "waiting": {
+    "remove": "Retirer {{identifier}}",
+    "count": "En attente de {{count}} tâches",
+    "count_one": "En attente de {{count}} tâche",
+    "count_other": "En attente de {{count}} tâches",
+    "hint": "Une fois ces tâches terminées, le responsable démarre automatiquement ou reçoit une notification.",
+    "hint_backlog": "Ne démarrera pas automatiquement tant qu'elle est « À planifier ».",
+    "picker_hint": "Sélectionnez une tâche qui doit se terminer avant celle-ci.",
+    "restricted": "{{count}} prérequis à accès restreint",
+    "ended": "Les tâches attendues sont terminées",
+    "marker_title": "Bloquée par {{count}} tâches",
+    "marker_title_one": "Bloquée par {{count}} tâche",
+    "marker_title_other": "Bloquée par {{count}} tâches",
+    "marker_ended": "{{finished}}/{{total}} terminées",
+    "marker_more": "{{count}} de plus",
+    "marker_more_one": "{{count}} de plus",
+    "marker_more_other": "{{count}} de plus",
+    "marker_auto_start": "{{name}} démarrera automatiquement une fois celles-ci terminées.",
+    "marker_notify": "{{name}} sera notifié une fois celles-ci terminées.",
+    "marker_unavailable": "{{name}} ne peut pas s'exécuter pour l'instant : rien ne démarrera une fois celles-ci terminées.",
+    "marker_unassigned": "Aucun responsable : rien ne démarrera une fois celles-ci terminées."
   },
   "agent_question": {
     "ask_title": "L'agent attend votre réponse",

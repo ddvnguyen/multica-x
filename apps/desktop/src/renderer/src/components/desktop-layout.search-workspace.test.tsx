@@ -5,7 +5,6 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { CoreProvider } from "@multica/core/platform";
 import { useSearchStore } from "@multica/core/command-bar";
 import { useAuthStore } from "@multica/core/auth";
-import { DOCS_V1_FLAG } from "@multica/core/feature-flags";
 import { workspaceListOptions } from "@multica/core/workspace";
 import { RESOURCES } from "@multica/views/locales";
 import { useTabStore } from "@multica/core/tabs";
@@ -62,7 +61,7 @@ const TEST_TIMEOUT = 60_000;
 
 function payloadFor(path: string, workspace: string): unknown {
   if (path === "/api/config") {
-    return { feature_flags: { [DOCS_V1_FLAG]: true }, allow_signup: false };
+    return { feature_flags: {}, allow_signup: false };
   }
   if (path === "/api/me") return {
     id: "synthetic-user", name: "Synthetic user", email: "synthetic@example.test",
@@ -221,9 +220,9 @@ it("cancels an in-flight search when the production router switches workspace", 
   await openSearch();
   holdA = true;
   fireEvent.change(input(), { target: { value: "alpha" } });
-  // Issues and projects: one held search request each. Docs search stays off
-  // because the fixture config leaves docs_v1 disabled.
-  await waitFor(() => expect(held.length).toBe(2), NETWORK_WAIT);
+  // Issues, projects and docs: one held search request each. Docs search runs
+  // on its own debounce, so waiting for only the first two raced its arrival.
+  await waitFor(() => expect(held.length).toBe(3), NETWORK_WAIT);
   await notify("synthetic-b");
   await act(async () => {
     for (const { resolve, payload } of held.splice(0)) resolve(jsonResponse(payload));

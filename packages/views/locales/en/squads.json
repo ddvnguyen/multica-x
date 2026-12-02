@@ -97,6 +97,21 @@
     "visibility": "Visibility",
     "visibility_workspace": "Workspace"
   },
+  "handoff": {
+    "section_title": "Collaboration",
+    "mode_leader_title": "Leader assigns",
+    "mode_leader_description": "Every step returns to the leader, {{leader}}, who picks the next one. The default for existing squads.",
+    "mode_direct_title": "Members hand off directly",
+    "mode_direct_description": "The leader assigns the first step and handles exceptions. Members pick the next step themselves; handing off for review or asking a person no longer wakes the leader.",
+    "guard_rounds": "Back-and-forth: up to {{limit}} rounds",
+    "guard_daily": "Up to {{limit}} handoffs per issue per day",
+    "guard_failed": "Run failed → back to leader",
+    "guard_no_next": "No next step → back to leader",
+    "saved": "Collaboration mode updated",
+    "brief_title": "What members receive",
+    "brief_hint": "Added to every run on an issue assigned to this squad",
+    "brief_empty": "No agent members yet"
+  },
   "toasts": {
     "member_added": "Member added",
     "member_add_failed": "Failed to add member",
@@ -130,18 +145,6 @@
     "mine": "My squads",
     "all": "All squads"
   },
-  "toolbar": {
-    "display": "Display",
-    "sort_by": "Sort by",
-    "direction_asc": "Ascending",
-    "direction_desc": "Descending",
-    "section_columns": "Columns",
-    "result_count_title": "Matching squads / all squads",
-    "filter_label": "Filter",
-    "filter_active_count_one": "{{count}} filter",
-    "filter_active_count_other": "{{count}} filters",
-    "clear_filters": "Clear filters"
-  },
   "intro": {
     "title": "Put agents in a squad and they work like a team",
     "description": "Assign an issue to the squad. Its leader agent reads it, hands each step to the member whose role fits, and follows up until the goal is met. You only deal with one assignee.",
@@ -171,6 +174,18 @@
       "role_testing": "Testing",
       "role_product": "Product"
     }
+  },
+  "toolbar": {
+    "display": "Display",
+    "sort_by": "Sort by",
+    "direction_asc": "Ascending",
+    "direction_desc": "Descending",
+    "section_columns": "Columns",
+    "result_count_title": "Matching squads / all squads",
+    "filter_label": "Filter",
+    "filter_active_count_one": "{{count}} filter",
+    "filter_active_count_other": "{{count}} filters",
+    "clear_filters": "Clear filters"
   },
   "inspector": {
     "details_section": "Details",

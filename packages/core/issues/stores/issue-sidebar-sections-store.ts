@@ -16,12 +16,12 @@ export const ISSUE_SIDEBAR_SECTIONS = [
   "open_questions",
   "sub_issues",
   "duplicates",
+  "relations",
   "pull_requests",
   "environments",
   "deliverables",
   "apps",
   "execution_log",
-  "details",
   "metadata",
 ] as const;
 

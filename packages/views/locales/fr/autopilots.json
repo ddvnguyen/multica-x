@@ -13,9 +13,9 @@
       "next_run": "Prochaine exécution",
       "created": "Création"
     },
-    "last_run_empty": "--",
     "no_matches": "Aucune automatisation correspondante",
     "retry": "Réessayer",
+    "last_run_empty": "--",
     "title": "Automatisation",
     "start_blank": "Partir de zéro",
     "empty": {
@@ -331,7 +331,6 @@
     "toast_update_partial": "Automatisation mise à jour, mais l'enregistrement de la planification a échoué",
     "toast_update_partial_with_reason": "Automatisation mise à jour, mais l'enregistrement de la planification a échoué : {{reason}}",
     "toast_update_failed": "Échec de la mise à jour de l'automatisation",
-    "section_agent": "Agent",
     "section_assignee": "Assigné à",
     "select_agent": "Sélectionner un agent",
     "select_assignee": "Sélectionner un agent ou un squad",
@@ -341,10 +340,8 @@
     "section_output_mode": "Mode de sortie",
     "section_subscribers": "Abonnés",
     "subscribers_hint": "Abonnés automatiquement à chaque tâche créée par cette automatisation",
-    "subscribers_empty": "Aucun abonné — ajoutez un coéquipier pour le notifier à chaque exécution",
     "subscribers_add": "Ajouter un abonné",
     "subscribers_search_placeholder": "Rechercher des membres par nom…",
-    "subscribers_no_results": "Aucun membre correspondant",
     "subscribers_remove_tooltip": "Retirer",
     "section_schedule": "Planification",
     "section_trigger_kind": "Déclencheur",
@@ -408,6 +405,9 @@
       }
     },
     "event_filter_condition_all": "Et la charge utile remplit toutes les conditions",
+    "section_agent": "Agent",
+    "subscribers_empty": "Aucun abonné — ajoutez un coéquipier pour le notifier à chaque exécution",
+    "subscribers_no_results": "Aucun membre correspondant",
     "event_filter_add": "Ajouter"
   },
   "schedule_editor": {
@@ -536,7 +536,9 @@
       "warning": "Cette action est irréversible.",
       "cancel": "Annuler",
       "confirm": "Supprimer définitivement",
-      "deleting": "Suppression…"
+      "deleting": "Suppression…",
+      "title_multiple": "Supprimer {{count}} autopilotes ?",
+      "description_single": "« {{name}} » et son historique d'exécution seront définitivement supprimés."
     },
     "selected_one": "{{count}} sélectionnée",
     "selected_other": "{{count}} sélectionnées",
@@ -566,7 +568,6 @@
     "cancel": "Annuler",
     "confirm": "Désactiver",
     "disabling": "Désactivation…",
-    "batch_result": "Désactivés : {{succeeded}}. Échecs : {{failed}}.",
     "scopes": {
       "active": "En attente ou en cours",
       "all": "Tous les réveils",
@@ -642,6 +643,8 @@
       "edit_instruction": "Modifier l’instruction par défaut",
       "view_instruction": "Voir l’instruction par défaut"
     },
+    "banner_single": "1 réveil a été mis en pause automatiquement : {{issue}} « {{condition}} » — {{reason}}",
+    "batch_result": "Désactivés : {{succeeded}}. Échecs : {{failed}}.",
     "scope": "Périmètre",
     "search": "Rechercher des tâches ou agents",
     "empty": "Aucune règle de réveil",

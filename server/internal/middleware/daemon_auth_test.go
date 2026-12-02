@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/auth"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // TestDaemonAuth_DaemonTokenCacheHit pins the daemon-token cache short-circuit:
@@ -28,7 +27,7 @@ func TestDaemonAuth_DaemonTokenCacheHit(t *testing.T) {
 	}, auth.AuthCacheTTL)
 
 	var gotWS, gotDaemon, gotPath string
-	mw := DaemonAuth(nil, nil, cache, nil) // nil queries — only safe on cache hit
+	mw := DaemonAuth(nil, nil, cache) // nil queries — only safe on cache hit
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotWS = DaemonWorkspaceIDFromContext(r.Context())
 		gotDaemon = DaemonIDFromContext(r.Context())
@@ -67,7 +66,7 @@ func TestDaemonAuth_PATCacheHit(t *testing.T) {
 	cache.Set(context.Background(), hash, "cached-user-id", auth.AuthCacheTTL)
 
 	var gotUserID, gotPath string
-	mw := DaemonAuth(nil, cache, nil, nil)
+	mw := DaemonAuth(nil, cache, nil)
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotUserID = r.Header.Get("X-User-ID")
 		gotPath = DaemonAuthPathFromContext(r.Context())
@@ -91,7 +90,7 @@ func TestDaemonAuth_PATCacheHit(t *testing.T) {
 }
 
 func TestDaemonAuth_MissingAuth(t *testing.T) {
-	mw := DaemonAuth(nil, nil, nil, nil)
+	mw := DaemonAuth(nil, nil, nil)
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("next must not be called")
 	}))
@@ -100,53 +99,6 @@ func TestDaemonAuth_MissingAuth(t *testing.T) {
 	handler.ServeHTTP(w, req)
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", w.Code)
-	}
-}
-
-// TestDaemonAuth_StripsClientSuppliedActorSource mirrors the
-// TestAuth_StripsClientSuppliedActorSource invariant for the daemon
-// auth path: a client supplying X-Actor-Source must NOT leak that
-// header through to the handler. Required for parity between the
-// two middlewares — the regular Auth path strips at the top, and we
-// added the same strip in DaemonAuth so account-level guards (e.g.
-// handler.RequireHumanActor) can trust the header regardless of
-// which auth chain a request arrived on.
-//
-// We exercise an mdt_ token with an attempted forged X-Actor-Source.
-// On the mdt_ path no actor-source stamp is added (daemon tokens
-// aren't a "machine credential" in the billing sense — they're a
-// runtime-bound proof for the daemon API itself), so a clean strip
-// leaves the header empty downstream.
-func TestDaemonAuth_StripsClientSuppliedActorSource(t *testing.T) {
-	rdb := newRedisTestClient(t)
-	cache := auth.NewDaemonTokenCache(rdb)
-
-	const rawToken = "mdt_strip_test"
-	hash := auth.HashToken(rawToken)
-	cache.Set(context.Background(), hash, auth.DaemonTokenIdentity{
-		WorkspaceID: "ws-1",
-		DaemonID:    "daemon-1",
-	}, auth.AuthCacheTTL)
-
-	var gotActorSource string
-	mw := DaemonAuth(nil, nil, cache, nil)
-	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotActorSource = r.Header.Get("X-Actor-Source")
-		w.WriteHeader(http.StatusOK)
-	}))
-
-	req := httptest.NewRequest("POST", "/api/daemon/heartbeat", nil)
-	req.Header.Set("Authorization", "Bearer "+rawToken)
-	// Forged value the client tries to smuggle in.
-	req.Header.Set("X-Actor-Source", "cloud_pat")
-	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
-	}
-	if gotActorSource != "" {
-		t.Fatalf("X-Actor-Source must be cleared on the mdt_ path, got %q", gotActorSource)
 	}
 }
 
@@ -167,7 +119,7 @@ func TestDaemonAuth_StripsForgedAgentIdentityHeaders(t *testing.T) {
 	}, auth.AuthCacheTTL)
 
 	var gotAgentID, gotTaskID string
-	mw := DaemonAuth(nil, nil, cache, nil)
+	mw := DaemonAuth(nil, nil, cache)
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAgentID = r.Header.Get("X-Agent-ID")
 		gotTaskID = r.Header.Get("X-Task-ID")
@@ -207,7 +159,7 @@ func TestDaemonAuth_StripsClientSuppliedUserID(t *testing.T) {
 	patCache.Set(context.Background(), auth.HashToken(rawPAT), "44444444-4444-4444-4444-444444444444", auth.AuthCacheTTL)
 
 	var gotUserID string
-	mw := DaemonAuth(nil, patCache, cache, nil)
+	mw := DaemonAuth(nil, patCache, cache)
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotUserID = r.Header.Get("X-User-ID")
 		w.WriteHeader(http.StatusOK)
@@ -233,7 +185,7 @@ func TestDaemonAuth_StripsClientSuppliedUserID(t *testing.T) {
 }
 
 func TestDaemonAuth_InvalidMDT_NilQueries(t *testing.T) {
-	mw := DaemonAuth(nil, nil, nil, nil) // no caches, no DB
+	mw := DaemonAuth(nil, nil, nil) // no caches, no DB
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("next must not be called")
 	}))
@@ -246,53 +198,28 @@ func TestDaemonAuth_InvalidMDT_NilQueries(t *testing.T) {
 	}
 }
 
-// TestDaemonAuth_MCN_NoVerifierConfigured pins the fail-closed
-// behaviour when MULTICA_CLOUD_URL is empty: an mcn_ token MUST
-// be rejected at the prefix branch with 401, not silently fall
-// through to the mul_/JWT paths (an mcn_ string would never match a
-// valid PAT or JWT, but failing closed makes the contract explicit).
-func TestDaemonAuth_MCN_NoVerifierConfigured(t *testing.T) {
-	mw := DaemonAuth(nil, nil, nil, nil)
+func TestDaemonAuth_StripsClientSuppliedActorSource(t *testing.T) {
+	rdb := newRedisTestClient(t)
+	cache := auth.NewDaemonTokenCache(rdb)
+
+	const rawToken = "mdt_strip_test"
+	hash := auth.HashToken(rawToken)
+	cache.Set(context.Background(), hash, auth.DaemonTokenIdentity{
+		WorkspaceID: "ws-1",
+		DaemonID:    "daemon-1",
+	}, auth.AuthCacheTTL)
+
+	var gotActorSource string
+	mw := DaemonAuth(nil, nil, cache)
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Fatal("next must not be called when verifier is unconfigured")
-	}))
-	req := httptest.NewRequest("POST", "/api/daemon/heartbeat", nil)
-	req.Header.Set("Authorization", "Bearer mcn_anything")
-	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, req)
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 with no verifier, got %d", w.Code)
-	}
-}
-
-// TestDaemonAuth_MCN_ValidTokenSetsUserID confirms that on a successful
-// Fleet verify, DaemonAuth surfaces owner_id as X-User-ID and tags the
-// auth path as cloud_pat for telemetry. We use a stub Fleet here
-// (no Redis) so the test runs without external services.
-func TestDaemonAuth_MCN_ValidTokenSetsUserID(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
-			"valid": true,
-			"owner_id": "01972f7e-7e8d-77ef-a13d-1b0ce3e9c001",
-			"instance_id": "i-01"
-		}`))
-	}))
-	defer srv.Close()
-
-	verifier := auth.NewCloudPATVerifier(auth.CloudPATVerifierConfig{FleetBaseURL: srv.URL})
-
-	var gotUser, gotPath, gotActorSource string
-	mw := DaemonAuth(nil, nil, nil, verifier)
-	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotUser = r.Header.Get("X-User-ID")
-		gotPath = DaemonAuthPathFromContext(r.Context())
 		gotActorSource = r.Header.Get("X-Actor-Source")
 		w.WriteHeader(http.StatusOK)
 	}))
 
 	req := httptest.NewRequest("POST", "/api/daemon/heartbeat", nil)
-	req.Header.Set("Authorization", "Bearer mcn_some_token")
+	req.Header.Set("Authorization", "Bearer "+rawToken)
+	// Forged value the client tries to smuggle in.
+	req.Header.Set("X-Actor-Source", "task_token")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 
@@ -402,6 +329,8 @@ func TestDaemonAuth_MCN_OwnerNotInLocalDB(t *testing.T) {
 
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 when local user is missing, got %d", w.Code)
+	if gotActorSource != "" {
+		t.Fatalf("X-Actor-Source must be cleared on the mdt_ path, got %q", gotActorSource)
 	}
 }
 
