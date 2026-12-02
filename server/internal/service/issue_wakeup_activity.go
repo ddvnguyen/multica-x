@@ -21,6 +21,8 @@ const (
 	wakeupChainLimit         = 32
 	wakeupLoopRepeats        = 2
 	wakeupActivityCreated    = "wakeup_created"
+	wakeupActivityEnabled    = "wakeup_enabled"
+	wakeupActivityUpdated    = "wakeup_updated"
 	wakeupActivityTriggered  = "wakeup_triggered"
 	wakeupActivityTimedOut   = "wakeup_timed_out"
 	wakeupActivityCheckin    = "wakeup_checkin"

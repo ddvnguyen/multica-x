@@ -13,6 +13,8 @@ type ActorName = (type: string, id: string) => string;
 /** Timeline entries the wakeup service and the child-done rule write. */
 export const WAKEUP_ACTIVITY_ACTIONS = new Set([
   "wakeup_created",
+  "wakeup_enabled",
+  "wakeup_updated",
   "wakeup_triggered",
   "wakeup_timed_out",
   "wakeup_paused",
@@ -53,7 +55,7 @@ interface WakeupDetails {
   actor_type?: string;
   actor_id?: string;
   woke?: boolean;
-  reason?: "max_fires" | "loop" | "rate";
+  reason?: "max_fires" | "loop" | "rate" | "stale" | "project_closed";
   limit?: number;
   note?: string;
 }
@@ -105,6 +107,10 @@ export function formatWakeupActivity(
       return preview && !preview.condition && preview.kind !== "event"
         ? t(($) => $.activity.wakeup_created_scheduled, { condition, agent })
         : t(($) => $.activity.wakeup_created, { condition, agent });
+    case "wakeup_enabled":
+      return t(($) => $.activity.wakeup_enabled, { condition, agent });
+    case "wakeup_updated":
+      return t(($) => $.activity.wakeup_updated, { condition, agent });
     case "wakeup_triggered": {
       if (details.rule === "child_done") {
         const count = details.total ?? 1;
@@ -142,6 +148,8 @@ export function formatWakeupActivity(
         ? t(($) => $.activity.wakeup_timed_out_wake, { condition, agent })
         : t(($) => $.activity.wakeup_timed_out_end, { condition });
     case "wakeup_paused":
+      if (details.reason === "stale") return t(($) => $.activity.wakeup_paused_stale);
+      if (details.reason === "project_closed") return t(($) => $.activity.wakeup_paused_project_closed);
       return text.paused({ paused_reason: details.reason ?? "rate", max_fires: details.limit ?? null, fire_count: details.limit ?? 0 }) ?? "";
     case "wakeup_checkin": {
       const count = entry.coalesced_count ?? 1;

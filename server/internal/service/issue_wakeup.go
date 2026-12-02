@@ -283,7 +283,7 @@ type WakeupInstructionInput struct {
 // EditInstruction preserves the subscription revision and queued work. Compare
 // both the revision and the prior text so concurrent edits cannot overwrite one
 // another, without invalidating captured events or rearming a consumed rule.
-func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, member pgtype.UUID, in WakeupInstructionInput) error {
+func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, member, source pgtype.UUID, in WakeupInstructionInput) error {
 	in.Instruction = strings.TrimSpace(in.Instruction)
 	if len(in.Instruction) == 0 || len(in.Instruction) > 12000 || in.Revision < 1 {
 		return fmt.Errorf("%w: instruction must be 1–12000 bytes and revision is required", ErrWakeupInput)
@@ -330,7 +330,18 @@ func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, m
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	var activity wakeupActivity
+	if !source.Valid {
+		w.Instruction = in.Instruction
+		if activity, err = recordWakeupActivity(ctx, q, w, wakeupActivityUpdated, "member", member, nil); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.publishWakeupActivities(activity)
+	return nil
 }
 
 // Enable reads the configuration under Save's locks; clients never round-trip
@@ -596,6 +607,17 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 			return out, e
 		}
 		activities = append(activities, created)
+	} else if !source.Valid {
+		// A person turning a rule on or changing it is activity on the issue.
+		action := wakeupActivityUpdated
+		if enable != nil {
+			action = wakeupActivityEnabled
+		}
+		changed, e := recordWakeupActivity(ctx, q, out, action, "member", member, nil)
+		if e != nil {
+			return out, e
+		}
+		activities = append(activities, changed)
 	}
 	// Subscribe and inspect the concrete source under the same row lock. This
 	// closes the already-terminal race even if the caller exits immediately.
@@ -1150,7 +1172,8 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if authErr != nil && !errors.Is(authErr, ErrWakeupForbidden) {
 			return authErr
 		}
-		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=$2 WHERE id=$1", w.ID, "Wakeup disabled: issue closed or permission unavailable")
+		// A rule that is already off keeps the reason it was turned off for.
+		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=CASE WHEN disabled_at IS NULL THEN $2 ELSE COALESCE(last_error,$2) END WHERE id=$1", w.ID, "Wakeup disabled: issue closed or permission unavailable")
 		if err != nil {
 			return err
 		}
@@ -1350,6 +1373,28 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			}
 		}
 		return commit()
+	}
+	// Every run a rule starts or refreshes passes here (M-706).
+	reason, err := wakeupBlockReason(ctx, tx, issue, receipts, now)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		if timedOut {
+			if err = q.MarkWakeupTimedOut(ctx, w.ID); err != nil {
+				return err
+			}
+		}
+		activity, cancelled, e := dropBlockedWakeup(ctx, tx, q, w, reason)
+		if e != nil {
+			return e
+		}
+		activities = append(activities, activity)
+		if err = commit(); err != nil {
+			return err
+		}
+		s.broadcastCancelledWakeupRuns(ctx, cancelled)
+		return nil
 	}
 	ids := make([]pgtype.UUID, 0, len(receipts))
 	manual := true

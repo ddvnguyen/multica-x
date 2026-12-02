@@ -36,6 +36,12 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_created", { wakeup: reply }, { actor_type: "agent", actor_id: "a" }))).toBe(
       "添加了唤醒：当此任务有新评论时（由 Jiayuan 触发）唤醒 Emacs",
     );
+    expect(read(entry("wakeup_enabled", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "为 Emacs 开启了唤醒：当此任务有新评论时（由 Jiayuan 触发）",
+    );
+    expect(read(entry("wakeup_updated", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "编辑了 Emacs 的唤醒：当此任务有新评论时（由 Jiayuan 触发）",
+    );
     expect(read(entry("wakeup_triggered", { wakeup: { ...reply, condition: { type: "pull_request", event: "checks_finished" } } }))).toBe(
       "当关联 PR 的 CI 结束时，唤醒了 Emacs",
     );
@@ -68,6 +74,8 @@ describe("wakeup timeline entries", () => {
     );
     expect(read(entry("wakeup_timed_out", { wakeup: reply, woke: true }))).toContain("唤醒了 Emacs 处理超时");
     expect(read(entry("wakeup_paused", { wakeup: reply, reason: "loop" }))).toBe("已暂停：与其他唤醒规则互相触发");
+    expect(read(entry("wakeup_paused", { wakeup: reply, reason: "stale" }))).toBe("唤醒已关闭：任务 72 小时内没有实质活动");
+    expect(read(entry("wakeup_paused", { rule: "child_done", reason: "project_closed" }))).toBe("唤醒已关闭：任务所属项目已取消或归档");
     expect(read(entry("wakeup_checkin", { wakeup: reply, note: "进度 72%" }, { actor_type: "agent", actor_id: "g", coalesced_count: 3 }))).toBe(
       "静默检查 3 次 · 最近一次：进度 72%",
     );

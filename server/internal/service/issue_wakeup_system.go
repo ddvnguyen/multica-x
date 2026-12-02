@@ -599,6 +599,22 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		}
 		return commit()
 	}
+	closed, err := wakeupProjectClosed(ctx, tx, issue)
+	if err != nil {
+		return err
+	}
+	if closed {
+		activity, cancelled, err := dropBlockedWakeup(ctx, tx, q, w, wakeupPausedProjectClosed)
+		if err != nil {
+			return err
+		}
+		activities = append(activities, activity)
+		if err = commit(); err != nil {
+			return err
+		}
+		s.broadcastCancelledWakeupRuns(ctx, cancelled)
+		return nil
+	}
 	agent := current.Agent
 	task, err := q.FindPendingWakeupTask(ctx, util.UUIDToString(w.ID))
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {

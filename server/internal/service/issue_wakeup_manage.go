@@ -55,7 +55,7 @@ func lockManagedWakeup(ctx context.Context, tx pgx.Tx, q *db.Queries, issueID, i
 // a queued run and re-checks the creator's permission to invoke the agent. A
 // rule someone turned off, or one the platform stopped for a loop or burst,
 // must be turned on first.
-func (s *IssueWakeupService) Trigger(ctx context.Context, issueID, id, member pgtype.UUID) error {
+func (s *IssueWakeupService) Trigger(ctx context.Context, issueID, id, member, source pgtype.UUID) error {
 	tx, err := s.Tasks.TxStarter.Begin(ctx)
 	if err != nil {
 		return err
@@ -88,8 +88,13 @@ func (s *IssueWakeupService) Trigger(ctx context.Context, issueID, id, member pg
 		return err
 	}
 	key := "manual:" + util.UUIDToString(dbid.NewV7())
-	payload, _ := json.Marshal(map[string]any{"event_id": key, "requested_at": now.UTC().Format(time.RFC3339),
-		"actor_type": "member", "actor_id": util.UUIDToString(member)})
+	input := map[string]any{"event_id": key, "requested_at": now.UTC().Format(time.RFC3339),
+		"actor_type": "member", "actor_id": util.UUIDToString(member)}
+	// An agent asks on its originator's behalf: not the member's own activity.
+	if source.Valid {
+		input[wakeupAgentTaskKey] = util.UUIDToString(source)
+	}
+	payload, _ := json.Marshal(input)
 	if _, err = q.RecordWakeupReceipt(ctx, db.RecordWakeupReceiptParams{ID: dbid.NewV7(), WakeupID: w.ID, Revision: w.Revision, EventKey: key, EventType: wakeupManualEventType, Payload: payload}); err != nil {
 		return err
 	}
