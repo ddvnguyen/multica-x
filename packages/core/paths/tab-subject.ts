@@ -48,7 +48,6 @@ export type TabSubject =
    * `view` the `?view=` tab: the live Inbox, Snoozed, or Archived (each its
    * own list/cache).
    */
-  | { kind: "inbox"; selectedKey: string | null; archived: boolean }
   /** The Decisions container; query selection and state are URL-backed. */
   | { kind: "decisions"; selectedKey: string | null; answered: boolean }
   | { kind: "inbox"; selectedKey: string | null; view: "inbox" | "snoozed" | "archived" }
@@ -192,10 +191,9 @@ export function tabSubjectKey(subject: TabSubject): string {
     case "attachment":
       return `attachment:${subject.id}:${subject.filename ?? ""}`;
     case "inbox":
-      return `inbox:${subject.archived ? "archived" : "inbox"}:${subject.selectedKey ?? ""}`;
+      return `inbox:${subject.view}:${subject.selectedKey ?? ""}`;
     case "decisions":
       return `decisions:${subject.answered ? "answered" : "pending"}:${subject.selectedKey ?? ""}`;
-      return `inbox:${subject.view}:${subject.selectedKey ?? ""}`;
     case "chat":
       return `chat:${subject.sessionId ?? ""}`;
     case "flow":

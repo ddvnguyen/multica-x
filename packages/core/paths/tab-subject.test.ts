@@ -49,9 +49,6 @@ describe("parseTabSubject", () => {
       { kind: "runtime", machineId: "machine-1", runtimeId: "rt-2" },
     ],
     // Containers — selection (and archived sub-list) live in the query string
-    ["/acme/inbox", { kind: "inbox", selectedKey: null, archived: false }],
-    ["/acme/inbox?issue=MUL-9", { kind: "inbox", selectedKey: "MUL-9", archived: false }],
-    ["/acme/inbox?view=archived", { kind: "inbox", selectedKey: null, archived: true }],
     ["/acme/decisions", { kind: "decisions", selectedKey: null, answered: false }],
     [
       "/acme/decisions?state=answered&decision=question%3Acard-9",
