@@ -800,5 +800,66 @@
     "duration_minutes": "{{minutes}} min",
     "duration_hours": "{{hours}} h {{minutes}} min",
     "duration_days": "{{days}} j {{hours}} h"
+  },
+  "session_policy": {
+    "title": "Gestion des sessions",
+    "runtime_hint": "Valeurs héritées par chaque agent de ce runtime. Un agent peut remplacer chaque champ.",
+    "agent_hint": "Les champs vides héritent de la valeur du runtime. Effacez un champ pour hériter à nouveau.",
+    "capability": {
+      "resume": "Reprise",
+      "cache_write": "Écriture de cache",
+      "auto_compact": "Auto-compactage",
+      "fork": "Bifurcation à chaud"
+    },
+    "capability_wired": "Câblé pour ce harness",
+    "capability_not_wired": "Conservé dans la politique ; ce harness ne le câble pas encore",
+    "field": {
+      "policy": "Politique de session",
+      "policy_hint": "Comment une nouvelle exécution réutilise une session précédente.",
+      "scope": "Portée de session",
+      "scope_hint": "Si une session appartient à un ticket ou à un fil.",
+      "resume_max_idle_minutes": "Fenêtre d'inactivité pour reprendre",
+      "resume_hint": "Durée pendant laquelle une session inactive peut être reprise. 0 ne reprend jamais.",
+      "cache_write_policy": "TTL d'écriture du cache",
+      "cache_write_hint": "TTL d'écriture demandé au fournisseur. Claude uniquement.",
+      "fork_when_warm": "Bifurquer à chaud",
+      "fork_hint": "Démarre un nouveau fil depuis une session chaude. Actif par défaut uniquement pour la bifurcation sur nouveau fil.",
+      "fork_max_idle_minutes": "Limite de chaleur pour bifurquer",
+      "fork_max_idle_hint": "Une session plus ancienne n'est pas bifurquée. Vide suit le TTL du cache.",
+      "context_ceiling_tokens": "Plafond de contexte",
+      "ceiling_hint": "Une session au-delà de ce nombre de tokens n'est pas reprise.",
+      "auto_compact_tokens": "Auto-compacter à",
+      "auto_compact_hint": "Claude et Codex compactent à ce nombre de tokens. Limité au plafond."
+    },
+    "modes": {
+      "always_new": "Toujours nouvelle",
+      "resume_within_window": "Reprendre dans la fenêtre",
+      "fork_on_new_thread": "Bifurquer sur nouveau fil",
+      "always_resume": "Toujours reprendre"
+    },
+    "binding": {
+      "issue": "Ticket",
+      "thread": "Fil"
+    },
+    "cache": {
+      "provider_default": "Défaut du fournisseur",
+      "5m": "5 minutes",
+      "1h": "1 heure",
+      "off": "Désactivé"
+    },
+    "unit": {
+      "minutes": "min",
+      "tokens": "tokens"
+    },
+    "inherit_option": "Hériter ({{value}})",
+    "inherit_short": "Hériter",
+    "use_inherited": "Utiliser l'hérité",
+    "overrides_set": "{{count}} remplacements définis",
+    "inheriting_all": "Tout est hérité",
+    "reset_agent": "Réinitialiser à l'hérité",
+    "reset_runtime": "Effacer les valeurs du runtime",
+    "on": "Oui",
+    "off": "Non",
+    "save_failed": "Impossible de mettre à jour la politique de session"
   }
 }

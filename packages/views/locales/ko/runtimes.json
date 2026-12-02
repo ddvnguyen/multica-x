@@ -778,5 +778,66 @@
     "duration_minutes": "{{minutes}}분",
     "duration_hours": "{{hours}}시간 {{minutes}}분",
     "duration_days": "{{days}}일 {{hours}}시간"
+  },
+  "session_policy": {
+    "title": "세션 관리",
+    "runtime_hint": "이 런타임의 모든 에이전트가 상속하는 기본값입니다. 에이전트는 각 필드를 재정의할 수 있습니다.",
+    "agent_hint": "비어 있는 필드는 런타임 값을 상속합니다. 필드를 지우면 다시 상속합니다.",
+    "capability": {
+      "resume": "재개",
+      "cache_write": "캐시 쓰기",
+      "auto_compact": "자동 압축",
+      "fork": "웜 포크"
+    },
+    "capability_wired": "이 하네스에서 연결됨",
+    "capability_not_wired": "정책에 저장되지만 이 하네스는 아직 연결하지 않음",
+    "field": {
+      "policy": "세션 정책",
+      "policy_hint": "새 실행이 이전 세션을 어떻게 재사용하는지.",
+      "scope": "세션 범위",
+      "scope_hint": "세션이 이슈에 속하는지 스레드에 속하는지.",
+      "resume_max_idle_minutes": "재개 유휴 기간",
+      "resume_hint": "유휴 세션을 재개할 수 있는 시간. 0이면 재개하지 않습니다.",
+      "cache_write_policy": "캐시 쓰기 TTL",
+      "cache_write_hint": "하네스가 요청하는 공급자 캐시 쓰기 TTL. Claude 전용.",
+      "fork_when_warm": "웜일 때 포크",
+      "fork_hint": "콜드 대신 웜 세션에서 새 스레드를 시작합니다. 새 스레드 포크에서만 기본으로 켜집니다.",
+      "fork_max_idle_minutes": "포크 웜 제한",
+      "fork_max_idle_hint": "이보다 오래된 세션은 포크하지 않습니다. 비우면 캐시 TTL을 따릅니다.",
+      "context_ceiling_tokens": "컨텍스트 상한",
+      "ceiling_hint": "이 토큰 수를 넘는 세션은 재개하지 않습니다.",
+      "auto_compact_tokens": "자동 압축 시점",
+      "auto_compact_hint": "Claude와 Codex는 이 토큰 수에서 압축합니다. 상한으로 제한됩니다."
+    },
+    "modes": {
+      "always_new": "항상 새로",
+      "resume_within_window": "기간 내 재개",
+      "fork_on_new_thread": "새 스레드에서 포크",
+      "always_resume": "항상 재개"
+    },
+    "binding": {
+      "issue": "이슈",
+      "thread": "스레드"
+    },
+    "cache": {
+      "provider_default": "공급자 기본값",
+      "5m": "5분",
+      "1h": "1시간",
+      "off": "끔"
+    },
+    "unit": {
+      "minutes": "분",
+      "tokens": "토큰"
+    },
+    "inherit_option": "상속 ({{value}})",
+    "inherit_short": "상속",
+    "use_inherited": "상속값 사용",
+    "overrides_set": "{{count}}개 재정의됨",
+    "inheriting_all": "모두 상속",
+    "reset_agent": "상속으로 재설정",
+    "reset_runtime": "런타임 기본값 지우기",
+    "on": "켜짐",
+    "off": "꺼짐",
+    "save_failed": "세션 정책을 업데이트하지 못했습니다"
   }
 }

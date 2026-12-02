@@ -2966,6 +2966,8 @@ export class ApiClient {
       apply_to_machine?: boolean;
       /** Runtime-wide concurrency cap; `null` removes it, omit to leave unchanged. */
       max_concurrent_tasks?: number | null;
+      /** Session-management defaults; `null` clears the level. */
+      session_policy?: Record<string, unknown> | null;
     },
   ): Promise<AgentRuntime> {
     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}`, {

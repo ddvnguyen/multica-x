@@ -313,7 +313,8 @@
     "discard_dialog_title": "Abandonner les modifications non enregistrées ?",
     "discard_dialog_description": "Cet onglet contient des modifications non enregistrées. Les quitter maintenant les abandonnera.",
     "discard_keep": "Continuer à modifier",
-    "discard_confirm": "Abandonner les modifications"
+    "discard_confirm": "Abandonner les modifications",
+    "session_policy": "Gestion des sessions"
   },
   "creation_studio": {
     "title": "Créer un agent",

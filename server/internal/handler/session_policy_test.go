@@ -114,3 +114,61 @@ func TestValidateAgentConfigSessionPolicy(t *testing.T) {
 		t.Fatal("broken JSON accepted")
 	}
 }
+
+// TestAgentConfigWithSessionPolicy covers the agent-level write helper: the
+// override is stored inside runtime_config, but writing it must leave every
+// sibling key alone and must remove only the one key on reset.
+func TestAgentConfigWithSessionPolicy(t *testing.T) {
+	merged, err := agentConfigWithSessionPolicy(nil, json.RawMessage(`{"policy":"always_new"}`))
+	if err != nil {
+		t.Fatalf("set on empty config: %v", err)
+	}
+	policy, err := sessionpolicy.FromAgentConfig(merged)
+	if err != nil || policy == nil || policy.Policy == nil || *policy.Policy != sessionpolicy.PolicyAlwaysNew {
+		t.Fatalf("stored policy = %+v, %v", policy, err)
+	}
+
+	// A gateway token already in the row survives a session-policy write.
+	base := []byte(`{"gateway":{"token":"secret"},"model_override":"x"}`)
+	merged, err = agentConfigWithSessionPolicy(base, json.RawMessage(`{"cache_write_policy":"1h"}`))
+	if err != nil {
+		t.Fatalf("set on populated config: %v", err)
+	}
+	var config map[string]json.RawMessage
+	if err := json.Unmarshal(merged, &config); err != nil {
+		t.Fatalf("decode merged config: %v", err)
+	}
+	if string(config["gateway"]) != `{"token":"secret"}` || string(config["model_override"]) != `"x"` {
+		t.Fatalf("sibling keys were not preserved: %s", merged)
+	}
+
+	// Reset removes only session_policy.
+	merged, err = agentConfigWithSessionPolicy(merged, json.RawMessage(`null`))
+	if err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	var after map[string]any
+	if err := json.Unmarshal(merged, &after); err != nil {
+		t.Fatalf("decode reset config: %v", err)
+	}
+	if _, present := after["session_policy"]; present {
+		t.Fatalf("reset left session_policy in place: %s", merged)
+	}
+	if after["gateway"] == nil {
+		t.Fatalf("reset dropped a sibling key: %s", merged)
+	}
+
+	// A config that held nothing else becomes NULL rather than "{}".
+	if merged, err := agentConfigWithSessionPolicy([]byte(`{"session_policy":{"policy":"always_new"}}`), json.RawMessage(`null`)); err != nil || merged != nil {
+		t.Fatalf("reset of a policy-only config = %q, %v, want nil, nil", merged, err)
+	}
+
+	// Write-side strictness: a typo and a bad value are both refused and
+	// nothing is returned for the caller to store.
+	if _, err := agentConfigWithSessionPolicy(base, json.RawMessage(`{"policy":"always_new","resume_max_idle_minute":5}`)); err == nil {
+		t.Fatal("unknown field accepted")
+	}
+	if _, err := agentConfigWithSessionPolicy(base, json.RawMessage(`{"auto_compact_tokens":0}`)); err == nil {
+		t.Fatal("invalid value accepted")
+	}
+}
