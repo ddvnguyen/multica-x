@@ -414,8 +414,12 @@ describe("IssueRunsDialog", () => {
       }),
     ]);
 
-    expect(screen.getByText("Lambda[fast]")).toBeInTheDocument();
-    expect(screen.getByText("fast")).toBeInTheDocument();
+    // The name stays the plain agent name; the tier is the badge below it, so
+    // both stay readable in a narrow column (M-683 follow-up). Scope to the
+    // day's run list — "Lambda" also appears in the "By agent" summary.
+    const today = within(screen.getByRole("region", { name: "Today" }));
+    expect(today.getByText("Lambda")).toBeInTheDocument();
+    expect(today.getByText("fast")).toBeInTheDocument();
     expect(screen.getByTitle("m-8db1ccbba6")).toHaveTextContent("m-8db1ccbba6");
 
     const toggle = screen.getByRole("button", { name: "Run details" });
