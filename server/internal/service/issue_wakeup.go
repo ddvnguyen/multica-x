@@ -283,7 +283,7 @@ type WakeupInstructionInput struct {
 // EditInstruction preserves the subscription revision and queued work. Compare
 // both the revision and the prior text so concurrent edits cannot overwrite one
 // another, without invalidating captured events or rearming a consumed rule.
-func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, member pgtype.UUID, in WakeupInstructionInput) error {
+func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, member, source pgtype.UUID, in WakeupInstructionInput) error {
 	in.Instruction = strings.TrimSpace(in.Instruction)
 	if len(in.Instruction) == 0 || len(in.Instruction) > 12000 || in.Revision < 1 {
 		return fmt.Errorf("%w: instruction must be 1–12000 bytes and revision is required", ErrWakeupInput)
@@ -330,7 +330,18 @@ func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, m
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	var activity wakeupActivity
+	if !source.Valid {
+		w.Instruction = in.Instruction
+		if activity, err = recordWakeupActivity(ctx, q, w, wakeupActivityUpdated, "member", member, nil); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.publishWakeupActivities(activity)
+	return nil
 }
 
 // Enable reads the configuration under Save's locks; clients never round-trip
@@ -596,6 +607,17 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 			return out, e
 		}
 		activities = append(activities, created)
+	} else if !source.Valid {
+		// A person turning a rule on or changing it is activity on the issue.
+		action := wakeupActivityUpdated
+		if enable != nil {
+			action = wakeupActivityEnabled
+		}
+		changed, e := recordWakeupActivity(ctx, q, out, action, "member", member, nil)
+		if e != nil {
+			return out, e
+		}
+		activities = append(activities, changed)
 	}
 	// Subscribe and inspect the concrete source under the same row lock. This
 	// closes the already-terminal race even if the caller exits immediately.

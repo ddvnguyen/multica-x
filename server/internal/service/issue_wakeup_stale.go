@@ -18,6 +18,8 @@ const (
 	wakeupStaleAfter          = 72 * time.Hour
 	wakeupPausedStale         = "stale"
 	wakeupPausedProjectClosed = "project_closed"
+	// Marks a "wake now" input that an agent's run asked for.
+	wakeupAgentTaskKey = "agent_task_id"
 )
 
 var wakeupBlockMessages = map[string]string{
@@ -44,9 +46,10 @@ func wakeupInputIsActivity(r db.IssueWakeupReceipt) bool {
 	}
 	var payload struct {
 		ActorType string `json:"actor_type"`
+		AgentTask string `json:"agent_task_id"`
 	}
 	_ = json.Unmarshal(r.Payload, &payload)
-	return payload.ActorType == "member"
+	return payload.ActorType == "member" && payload.AgentTask == ""
 }
 
 // issueHasRealActivity reports whether anything after since counts as real
@@ -68,11 +71,13 @@ func issueHasRealActivity(ctx context.Context, tx pgx.Tx, issue db.Issue, receip
    AND (actor_type='member' OR action IN ('status_changed','duplicate_marked','duplicate_unmarked')))
  OR EXISTS(SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND status='completed' AND completed_at>$2
    AND context->>'wakeup_id' IS NULL)
+ OR EXISTS(SELECT 1 FROM issue_wakeup_receipt r JOIN issue_wakeup w ON w.id=r.wakeup_id
+   WHERE w.issue_id=$1 AND r.event_type=$3 AND r.created_at>$2 AND r.payload->>$4::text IS NULL)
  OR EXISTS(SELECT 1 FROM issue_pull_request l JOIN github_pull_request p ON p.id=l.pull_request_id
    WHERE l.issue_id=$1 AND GREATEST(l.linked_at,p.pr_created_at,p.pr_updated_at,p.merged_at,p.closed_at)>$2)
  OR EXISTS(SELECT 1 FROM issue_vcs_pull_request l JOIN vcs_pull_request p ON p.id=l.pull_request_id
    WHERE l.issue_id=$1 AND GREATEST(l.linked_at,p.pr_created_at,p.pr_updated_at,p.merged_at,p.closed_at)>$2)`,
-		issue.ID, since).Scan(&recent)
+		issue.ID, since, wakeupManualEventType, wakeupAgentTaskKey).Scan(&recent)
 	return recent, err
 }
 

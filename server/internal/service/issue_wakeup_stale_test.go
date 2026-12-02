@@ -139,6 +139,85 @@ func TestIssueWakeupRealActivitySourcesKeepIssueFresh(t *testing.T) {
 	}
 }
 
+// A person's change to a rule is activity on its issue; the same change made by
+// an agent's wake run is not.
+func TestIssueWakeupHandChangeByMemberOnlyKeepsRuleFiring(t *testing.T) {
+	changes := map[string]func(context.Context, *IssueWakeupService, db.IssueWakeup, pgtype.UUID, pgtype.UUID) error{
+		"re-enable": func(ctx context.Context, s *IssueWakeupService, w db.IssueWakeup, member, source pgtype.UUID) error {
+			_, err := s.Enable(ctx, w.IssueID, member, source, w.ID, WakeupEnableInput{Revision: w.Revision})
+			return err
+		},
+		"edit": func(ctx context.Context, s *IssueWakeupService, w db.IssueWakeup, member, source pgtype.UUID) error {
+			_, err := s.Save(ctx, w.IssueID, member, source, w.ID, WakeupInput{AgentID: util.UUIDToString(w.AgentID), Kind: "every", Mode: "continuous", IntervalSeconds: 7200, Instruction: "Check later"})
+			return err
+		},
+		"edit instruction": func(ctx context.Context, s *IssueWakeupService, w db.IssueWakeup, member, source pgtype.UUID) error {
+			return s.EditInstruction(ctx, w.IssueID, w.ID, member, source, WakeupInstructionInput{Instruction: "New text", ExpectedInstruction: w.Instruction, Revision: w.Revision})
+		},
+		"wake now": func(ctx context.Context, s *IssueWakeupService, w db.IssueWakeup, member, source pgtype.UUID) error {
+			return s.Trigger(ctx, w.IssueID, w.ID, member, source)
+		},
+	}
+	for name, change := range changes {
+		for _, byAgent := range []bool{false, true} {
+			actor := "member"
+			if byAgent {
+				actor = "agent wake run"
+			}
+			t.Run(name+" by "+actor, func(t *testing.T) {
+				ctx := context.Background()
+				f, s, issue, agent := wakeFixture(t)
+				w := wakeDueTimer(t, f, s, issue, agent)
+				wakeAge(t, f, issue)
+				// Only a rule that was already turned off can be turned on.
+				if name == "re-enable" || name == "edit" {
+					wakeDispatch(t, s, w)
+					wakeAssertBlocked(t, f, w, wakeupPausedStale)
+					wakeAge(t, f, issue)
+				}
+				var source pgtype.UUID
+				if byAgent {
+					var task string
+					if err := f.Pool.QueryRow(ctx, "INSERT INTO agent_task_queue(id,agent_id,issue_id,status,context,completed_at) VALUES(gen_random_uuid(),$1,$2,'completed',$3::jsonb,now()) RETURNING id", agent, issue, `{"wakeup_id":"`+util.UUIDToString(w.ID)+`"}`).Scan(&task); err != nil {
+						t.Fatal(err)
+					}
+					source = parseTestUUID(t, task)
+				}
+				current, err := f.q.GetIssueWakeup(ctx, db.GetIssueWakeupParams{ID: w.ID, WorkspaceID: w.WorkspaceID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = change(ctx, s, current, parseTestUUID(t, f.UserID), source); err != nil {
+					t.Fatal(err)
+				}
+				// The next scheduled firing, after any run the change started.
+				f.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE context->>'wakeup_id'=$1 AND status='queued'", util.UUIDToString(w.ID))
+				f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE id=$1 AND enabled", w.ID)
+				changed, err := f.q.GetIssueWakeup(ctx, db.GetIssueWakeupParams{ID: w.ID, WorkspaceID: w.WorkspaceID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				wakeDispatch(t, s, changed)
+				got, err := f.q.GetIssueWakeup(ctx, db.GetIssueWakeupParams{ID: w.ID, WorkspaceID: w.WorkspaceID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				queued := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE context->>'wakeup_id'=$1 AND status='queued'", util.UUIDToString(w.ID))
+				if byAgent {
+					if got.Enabled || queued != 0 {
+						t.Fatalf("stale rule enabled=%v queued=%d", got.Enabled, queued)
+					}
+					if n := f.Count(t, "SELECT count(*) FROM activity_log WHERE issue_id=$1 AND actor_type='member' AND created_at>now()-interval '1 hour'", issue); n != 0 {
+						t.Fatalf("agent change wrote %d member entries", n)
+					}
+				} else if !got.Enabled || queued != 1 {
+					t.Fatalf("enabled=%v queued=%d last_error=%q", got.Enabled, queued, got.LastError.String)
+				}
+			})
+		}
+	}
+}
+
 func TestIssueWakeupClosedProjectIsDisabled(t *testing.T) {
 	for name, closeProject := range map[string]string{
 		"cancelled": "UPDATE project SET status='cancelled' WHERE id=$1",
