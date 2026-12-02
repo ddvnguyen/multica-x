@@ -695,6 +695,8 @@
     "wakeup_assignee": "the assignee",
     "wakeup_timed_out_wake": "{{condition}} did not happen in time · woke {{agent}} to handle it",
     "wakeup_timed_out_end": "Wakeup ended at its deadline: {{condition}}",
+    "wakeup_paused_stale": "Wakeup turned off: no real activity on this task for 72 hours",
+    "wakeup_paused_project_closed": "Wakeup turned off: the task's project is cancelled or archived",
     "wakeup_checkin": "silent check: {{note}}",
     "wakeup_checkin_coalesced_one": "{{count}} silent check · latest: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} silent checks · latest: {{note}}",

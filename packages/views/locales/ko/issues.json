@@ -678,6 +678,8 @@
     "wakeup_assignee": "담당자",
     "wakeup_timed_out_wake": "기한 내에 일어나지 않음({{condition}}) · {{agent}}을(를) 깨워 처리하게 했습니다",
     "wakeup_timed_out_end": "기한이 되어 깨우기가 종료됨: {{condition}}",
+    "wakeup_paused_stale": "깨우기가 꺼짐: 이 태스크에 72시간 동안 실제 활동이 없습니다",
+    "wakeup_paused_project_closed": "깨우기가 꺼짐: 태스크의 프로젝트가 취소되었거나 보관되었습니다",
     "wakeup_checkin": "조용한 확인: {{note}}",
     "wakeup_checkin_coalesced_other": "조용한 확인 {{count}}회 · 최근: {{note}}",
     "wakeup_chip_created_by": "{{name}} 생성",

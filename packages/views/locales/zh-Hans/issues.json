@@ -678,6 +678,8 @@
     "wakeup_assignee": "负责人",
     "wakeup_timed_out_wake": "等待超时（{{condition}}），唤醒了 {{agent}} 处理超时",
     "wakeup_timed_out_end": "唤醒已到期结束：{{condition}}",
+    "wakeup_paused_stale": "唤醒已关闭：任务 72 小时内没有实质活动",
+    "wakeup_paused_project_closed": "唤醒已关闭：任务所属项目已取消或归档",
     "wakeup_checkin": "静默检查：{{note}}",
     "wakeup_checkin_coalesced_other": "静默检查 {{count}} 次 · 最近一次：{{note}}",
     "wakeup_chip_created_by": "{{name}} 创建",

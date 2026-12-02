@@ -679,6 +679,8 @@
     "wakeup_assignee": "el asignado",
     "wakeup_timed_out_wake": "{{condition}} no ocurrió a tiempo · se activó a {{agent}} para gestionarlo",
     "wakeup_timed_out_end": "La activación terminó en su fecha límite: {{condition}}",
+    "wakeup_paused_stale": "Activación desactivada: la tarea no tiene actividad real desde hace 72 horas",
+    "wakeup_paused_project_closed": "Activación desactivada: el proyecto de la tarea está cancelado o archivado",
     "wakeup_checkin": "comprobación silenciosa: {{note}}",
     "wakeup_checkin_coalesced_one": "{{count}} comprobación silenciosa · última: {{note}}",
     "wakeup_checkin_coalesced_other": "{{count}} comprobaciones silenciosas · última: {{note}}",

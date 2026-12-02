@@ -68,6 +68,8 @@ describe("wakeup timeline entries", () => {
     );
     expect(read(entry("wakeup_timed_out", { wakeup: reply, woke: true }))).toContain("唤醒了 Emacs 处理超时");
     expect(read(entry("wakeup_paused", { wakeup: reply, reason: "loop" }))).toBe("已暂停：与其他唤醒规则互相触发");
+    expect(read(entry("wakeup_paused", { wakeup: reply, reason: "stale" }))).toBe("唤醒已关闭：任务 72 小时内没有实质活动");
+    expect(read(entry("wakeup_paused", { rule: "child_done", reason: "project_closed" }))).toBe("唤醒已关闭：任务所属项目已取消或归档");
     expect(read(entry("wakeup_checkin", { wakeup: reply, note: "进度 72%" }, { actor_type: "agent", actor_id: "g", coalesced_count: 3 }))).toBe(
       "静默检查 3 次 · 最近一次：进度 72%",
     );

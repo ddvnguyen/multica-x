@@ -53,7 +53,7 @@ interface WakeupDetails {
   actor_type?: string;
   actor_id?: string;
   woke?: boolean;
-  reason?: "max_fires" | "loop" | "rate";
+  reason?: "max_fires" | "loop" | "rate" | "stale" | "project_closed";
   limit?: number;
   note?: string;
 }
@@ -142,6 +142,8 @@ export function formatWakeupActivity(
         ? t(($) => $.activity.wakeup_timed_out_wake, { condition, agent })
         : t(($) => $.activity.wakeup_timed_out_end, { condition });
     case "wakeup_paused":
+      if (details.reason === "stale") return t(($) => $.activity.wakeup_paused_stale);
+      if (details.reason === "project_closed") return t(($) => $.activity.wakeup_paused_project_closed);
       return text.paused({ paused_reason: details.reason ?? "rate", max_fires: details.limit ?? null, fire_count: details.limit ?? 0 }) ?? "";
     case "wakeup_checkin": {
       const count = entry.coalesced_count ?? 1;
