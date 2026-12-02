@@ -40,6 +40,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/awakeclock"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
+	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 	"github.com/multica-ai/multica/server/pkg/skillbundle"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
@@ -181,20 +182,79 @@ func taskScopedAuthToken(task Task) (string, error) {
 }
 
 // claudeAutoCompactWindowEnv is Claude Code's auto-compact window in tokens.
-// Claude Code compacts at that window minus 33k: the effective window is the
-// configured window less a 20k output reserve, and compaction fires 13k below
-// that (2.1.333: nxr=20000, Sze=13000). The 20k reserve is what
-// token_usage.total reports, so that number is not the trigger point: the
-// provider default window of 300k reports 280k and compacts at 267k. An agent
-// can raise the bound again through custom_env, which layers on top.
+// Claude Code compacts at that window minus 33k (see
+// sessionpolicy.ClaudeAutoCompactWindowOffset), so the env value is derived
+// from the resolved policy's trigger rather than hard-coded. An agent can
+// raise the bound again through custom_env, which layers on top.
 const claudeAutoCompactWindowEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
-// claudeAutoCompactWindowTokens bounds the context a Claude run accumulates.
-// 233k is chosen for a 200k compaction trigger (233k - 33k). A resumed session
-// re-sends its whole history, so an unbounded one makes every turn pay for the
-// growth and a cold resume re-write the whole prefix at the 2x rate (M-658,
-// M-666).
-const claudeAutoCompactWindowTokens = 233_000
+// claudePromptCacheTTLEnv selects the provider cache-write TTL Claude Code
+// asks for: "5m" or "1h" (M-684 S2). Unset keeps the provider default, and
+// custom_env still wins because it layers on top of this environment.
+const claudePromptCacheTTLEnv = "CLAUDE_CODE_PROMPT_CACHE_TTL"
+
+// applySessionPolicyEnv turns the resolved session policy into the provider
+// environment knobs this daemon can honour (M-684 S2).
+//
+// It writes into the task's base environment, which the agent's custom_env
+// layers on top of, so custom_env still wins — the same precedence the
+// pre-policy auto-compact default had. Settings the harness cannot honour are
+// reported by sessionPolicyNoOps, which the run log records.
+func applySessionPolicyEnv(env map[string]string, provider string, policy *sessionpolicy.Policy) {
+	autoCompact, cacheWrite := sessionPolicyValues(policy)
+	if provider != "claude" {
+		// Codex takes auto-compact as a launch argument; nothing else has a
+		// verified environment knob.
+		return
+	}
+	env[claudeAutoCompactWindowEnv] = strconv.FormatInt(sessionpolicy.ClaudeAutoCompactWindow(autoCompact), 10)
+	if cacheWrite == sessionpolicy.CacheWrite5m || cacheWrite == sessionpolicy.CacheWrite1h {
+		env[claudePromptCacheTTLEnv] = cacheWrite
+	}
+}
+
+// sessionPolicyValues reads the two backend-facing settings off the resolved
+// policy, filling in the built-ins for a claim that carries none.
+func sessionPolicyValues(policy *sessionpolicy.Policy) (autoCompact int64, cacheWrite string) {
+	autoCompact = int64(sessionpolicy.DefaultAutoCompactTokens)
+	cacheWrite = sessionpolicy.CacheWriteProviderDefault
+	if policy == nil {
+		return autoCompact, cacheWrite
+	}
+	if policy.CacheWritePolicy != nil {
+		cacheWrite = *policy.CacheWritePolicy
+	}
+	return policy.AutoCompact(), cacheWrite
+}
+
+// sessionPolicyAutoCompact is the resolved auto-compact trigger, defaulted for
+// a claim that carries no policy so a run behaves the same against an older
+// server as against one that sends the field.
+func sessionPolicyAutoCompact(policy *sessionpolicy.Policy) int64 {
+	autoCompact, _ := sessionPolicyValues(policy)
+	return autoCompact
+}
+
+// sessionPolicyNoOps names every resolved setting the harness cannot honour,
+// so the run log records the no-op instead of the operator believing it took
+// effect. An unset/default setting is not a no-op — there is nothing to wire.
+func sessionPolicyNoOps(provider string, policy *sessionpolicy.Policy) []string {
+	autoCompact, cacheWrite := sessionPolicyValues(policy)
+	var noops []string
+	if provider != "claude" && provider != "codex" && autoCompact != sessionpolicy.DefaultAutoCompactTokens {
+		noops = append(noops, fmt.Sprintf("auto_compact_tokens %d: no verified auto-compact knob for %s", autoCompact, provider))
+	}
+	switch cacheWrite {
+	case sessionpolicy.CacheWriteProviderDefault:
+	case sessionpolicy.CacheWriteOff:
+		noops = append(noops, "cache_write_policy off: no verified cache-disable switch for "+provider)
+	default:
+		if provider != "claude" {
+			noops = append(noops, fmt.Sprintf("cache_write_policy %s: no verified cache-TTL knob for %s", cacheWrite, provider))
+		}
+	}
+	return noops
+}
 
 func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, workspacesRoot, serverURL string, healthPort, slot int, tempDir string) map[string]string {
 	env := map[string]string{
@@ -220,12 +280,7 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		env["MULTICA_QUICK_CREATE_DEFAULT_ASSIGNEE_TYPE"] = assigneeType
 		env["MULTICA_QUICK_CREATE_DEFAULT_ASSIGNEE_ID"] = assigneeID
 	}
-	if provider == "claude" {
-		// Bound the context before the first turn: a run that starts with the
-		// provider's own window compacts only near the model limit, so its
-		// history — and the cost of re-sending it — keeps growing until then.
-		env[claudeAutoCompactWindowEnv] = strconv.Itoa(claudeAutoCompactWindowTokens)
-	}
+	applySessionPolicyEnv(env, provider, task.EffectiveSessionPolicy)
 	if runtime.GOOS != "windows" {
 		return env
 	}
@@ -9497,8 +9552,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// decision and applies the unified policy/model/ceiling overrides on top.
 	// Non-dsh providers are decided below, after the reachability gates, so
 	// the gate and those gates judge the same session with the same answer.
-	sessionGateCfg := defaultSessionGateConfig()
-	sessionGateCfg.Policy = sessionGatePolicyFromEnv(sessionGatePolicyEnv())
+	sessionGateCfg := sessionGateConfigForPolicy(task.EffectiveSessionPolicy)
+	if override, ok := sessionGatePolicyFromEnv(sessionGatePolicyEnv()); ok {
+		sessionGateCfg.Policy = override
+	}
 	sessionStart := dshSessionStartPlan{ResumeSessionID: task.PriorSessionID}
 	if provider == "dsh" {
 		sessionStart = decideSessionStart(sessionStartInput{
@@ -9697,6 +9754,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
+	// A resolved setting this harness has no knob for must be visible: silence
+	// reads as "applied" to whoever set it (M-684 S2).
+	for _, noop := range sessionPolicyNoOps(provider, task.EffectiveSessionPolicy) {
+		taskLog.Warn("session policy not wired for this harness", "reason", noop)
+	}
 	if checkoutMode := repoCheckoutModeFor(provider, runtime.GOOS); checkoutMode != "" {
 		agentEnv[repoCheckoutModeEnv] = checkoutMode
 	}
@@ -10086,6 +10148,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		McpConfig:              mcpConfig,
 		ThinkingLevel:          thinkingLevel,
 		ServiceTier:            serviceTier,
+		// The resolved policy's auto-compact trigger (M-684 S2). Only codex
+		// takes it as an argument; claude reads its window from the task
+		// environment, where custom_env can still override it.
+		AutoCompactTokens:     sessionPolicyAutoCompact(task.EffectiveSessionPolicy),
 		OpenclawMode:           openclawMode,
 		OpenclawModelOverride:  openclawModelOverride,
 		ClaudeSettingsPath:     env.ClaudeSettingsPath,

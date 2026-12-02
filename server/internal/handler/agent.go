@@ -33,6 +33,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
+	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 )
 
 // Mirrors AGENT_DESCRIPTION_MAX_LENGTH in packages/core/agents/constants.ts
@@ -561,6 +562,12 @@ type AgentTaskResponse struct {
 	// mismatch (Role tier model-switch). Empty means unknown: old rows only,
 	// which keep the pre-S1 behaviour. Same mirror rule as above.
 	PriorSessionModel string `json:"prior_session_model,omitempty"`
+	// EffectiveSessionPolicy is the session-management settings resolved for
+	// this run (M-684 S2): Agent > Runtime > built-ins, merged field by field
+	// and clamped, so the daemon never re-implements the precedence. Absent on
+	// servers predating S2, which makes an older daemon keep S1's built-ins.
+	// Mirror field: internal/daemon/types.go, same JSON name.
+	EffectiveSessionPolicy *sessionpolicy.Policy `json:"effective_session_policy,omitempty"`
 	// LinkedPriorSession* carry the newest terminal dsh session on an issue
 	// explicitly linked to this one (its parent or a child), with the same
 	// resume guards GetLastTaskSession applies (S3-B2/M-138). Deterministic
@@ -1917,6 +1924,10 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	if req.RuntimeConfig == nil {
 		rc = []byte("{}")
 	}
+	if err := sessionpolicy.ValidateAgentConfig(rc); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	ce, _ := json.Marshal(req.CustomEnv)
 	if req.CustomEnv == nil {
@@ -2512,6 +2523,14 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		// and silently destroys the real secret (issue #3260).
 		preserveMaskedGatewayToken(req.RuntimeConfig, existing.RuntimeConfig)
 		rc, _ := json.Marshal(req.RuntimeConfig)
+		// M-684 S2: an agent-level session policy is validated on the write, at
+		// the same place the create path validates it. A stored value that
+		// newer server cannot read would be ignored at claim time; refusing it
+		// here is what keeps a typo from becoming a silent no-op.
+		if err := sessionpolicy.ValidateAgentConfig(rc); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		params.RuntimeConfig = rc
 	}
 	if req.CustomArgs != nil {

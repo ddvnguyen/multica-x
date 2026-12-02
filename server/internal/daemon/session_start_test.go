@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 )
 
 func TestDecideSessionStart(t *testing.T) {
@@ -197,17 +199,62 @@ func TestDecideSessionStart(t *testing.T) {
 }
 
 func TestSessionGatePolicyFromEnv(t *testing.T) {
-	if got := sessionGatePolicyFromEnv(""); got != sessionGateResumeWithinWindow {
-		t.Fatalf("empty = %q", got)
+	// M-684 S2: only a value that names a policy is an override, because the
+	// server-resolved policy is otherwise in force. An empty or misspelt value
+	// must therefore report "no override" rather than silently picking the
+	// built-in and discarding the claim's setting.
+	if got, ok := sessionGatePolicyFromEnv(""); ok {
+		t.Fatalf("empty = %q, override = true, want no override", got)
 	}
-	if got := sessionGatePolicyFromEnv("always_resume"); got != sessionGateAlwaysResume {
-		t.Fatalf("always_resume = %q", got)
+	if got, ok := sessionGatePolicyFromEnv("always_resume"); !ok || got != sessionGateAlwaysResume {
+		t.Fatalf("always_resume = %q, override = %v", got, ok)
 	}
-	if got := sessionGatePolicyFromEnv(" always_new "); got != sessionGateAlwaysNew {
-		t.Fatalf("always_new = %q", got)
+	if got, ok := sessionGatePolicyFromEnv(" always_new "); !ok || got != sessionGateAlwaysNew {
+		t.Fatalf("always_new = %q, override = %v", got, ok)
 	}
-	if got := sessionGatePolicyFromEnv("bogus"); got != sessionGateResumeWithinWindow {
-		t.Fatalf("bogus = %q, want default", got)
+	if got, ok := sessionGatePolicyFromEnv("bogus"); ok {
+		t.Fatalf("bogus = %q, override = true, want no override", got)
+	}
+}
+
+// M-684 S2: the claim's resolved policy supplies the gate's policy, resume
+// window and context ceiling. A claim without one must read exactly as S1 did.
+func TestSessionGateConfigForPolicy(t *testing.T) {
+	if cfg := sessionGateConfigForPolicy(nil); cfg.Policy != sessionGateResumeWithinWindow ||
+		cfg.ResumeMaxIdle != 60*time.Minute || cfg.ContextCeiling != 264000 {
+		t.Fatalf("nil policy = %+v, want S1 built-ins", cfg)
+	}
+
+	alwaysNew := sessionpolicy.PolicyAlwaysNew
+	idle := 15
+	ceiling := int64(150000)
+	cfg := sessionGateConfigForPolicy(&sessionpolicy.Policy{
+		Policy:               &alwaysNew,
+		ResumeMaxIdleMinutes: &idle,
+		ContextCeilingTokens: &ceiling,
+	})
+	if cfg.Policy != sessionGateAlwaysNew {
+		t.Fatalf("policy = %q", cfg.Policy)
+	}
+	if cfg.ResumeMaxIdle != 15*time.Minute {
+		t.Fatalf("idle = %s", cfg.ResumeMaxIdle)
+	}
+	if cfg.ContextCeiling != 150000 {
+		t.Fatalf("ceiling = %d", cfg.ContextCeiling)
+	}
+
+	// fork_on_new_thread has no fork in the daemon yet (S3/M-669), so it must
+	// read as resume-within-window rather than quietly changing what resumes.
+	fork := sessionpolicy.PolicyForkOnNewThread
+	if cfg := sessionGateConfigForPolicy(&sessionpolicy.Policy{Policy: &fork}); cfg.Policy != sessionGateResumeWithinWindow {
+		t.Fatalf("fork policy = %q, want resume_within_window in S2", cfg.Policy)
+	}
+
+	// A value a newer server invents must degrade to the built-in, not to a
+	// behaviour nobody chose.
+	bogus := "some_future_policy"
+	if cfg := sessionGateConfigForPolicy(&sessionpolicy.Policy{Policy: &bogus}); cfg.Policy != sessionGateResumeWithinWindow {
+		t.Fatalf("unknown policy = %q", cfg.Policy)
 	}
 }
 

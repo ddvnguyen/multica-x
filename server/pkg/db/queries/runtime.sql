@@ -752,6 +752,18 @@ SET max_concurrent_tasks = sqlc.narg('max_concurrent_tasks'), updated_at = now()
 WHERE id = @id
 RETURNING *;
 
+-- name: UpdateAgentRuntimeSessionPolicy :one
+-- Sets or clears (NULL) the runtime-level session-management defaults
+-- (M-684 S2, migration 766). Kept out of the registration upserts so a daemon
+-- re-registering never clobbers operator settings, and separate from the other
+-- update queries so a PATCH that does not name session_policy leaves the
+-- column alone. Gated at the handler by canEditRuntime, the same permission as
+-- every other runtime setting.
+UPDATE agent_runtime
+SET session_policy = sqlc.narg('session_policy'), updated_at = now()
+WHERE id = @id
+RETURNING *;
+
 -- name: GetAgentRuntimeMaxConcurrentTasks :one
 -- Claim-path read of the runtime cap. Plain read (no row lock), always made
 -- after LockRuntimeClaimCapacity so it sees the latest committed value.

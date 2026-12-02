@@ -2431,6 +2431,52 @@ func (q *Queries) UpdateAgentRuntimeMaxConcurrentTasks(ctx context.Context, arg 
 	return i, err
 }
 
+const updateAgentRuntimeSessionPolicy = `-- name: UpdateAgentRuntimeSessionPolicy :one
+UPDATE agent_runtime
+SET session_policy = $1, updated_at = now()
+WHERE id = $2
+RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, session_policy
+`
+
+type UpdateAgentRuntimeSessionPolicyParams struct {
+	SessionPolicy []byte      `json:"session_policy"`
+	ID            pgtype.UUID `json:"id"`
+}
+
+// Sets or clears (NULL) the runtime-level session-management defaults
+// (M-684 S2, migration 766). Kept out of the registration upserts so a daemon
+// re-registering never clobbers operator settings, and separate from the other
+// update queries so a PATCH that does not name session_policy leaves the
+// column alone. Gated at the handler by canEditRuntime, the same permission as
+// every other runtime setting.
+func (q *Queries) UpdateAgentRuntimeSessionPolicy(ctx context.Context, arg UpdateAgentRuntimeSessionPolicyParams) (AgentRuntime, error) {
+	row := q.db.QueryRow(ctx, updateAgentRuntimeSessionPolicy, arg.SessionPolicy, arg.ID)
+	var i AgentRuntime
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.DaemonID,
+		&i.Name,
+		&i.RuntimeMode,
+		&i.Provider,
+		&i.Status,
+		&i.DeviceInfo,
+		&i.Metadata,
+		&i.LastSeenAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.OwnerID,
+		&i.LegacyDaemonID,
+		&i.Visibility,
+		&i.ProfileID,
+		&i.CustomName,
+		&i.SharedWith,
+		&i.MaxConcurrentTasks,
+		&i.SessionPolicy,
+	)
+	return i, err
+}
+
 const updateAgentRuntimeVisibility = `-- name: UpdateAgentRuntimeVisibility :one
 UPDATE agent_runtime
 SET visibility = $1, shared_with = $2::uuid[], updated_at = now()

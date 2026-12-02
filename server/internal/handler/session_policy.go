@@ -1,0 +1,71 @@
+package handler
+
+// M-684 (S2): the session-management settings at the handler layer — the
+// write-side validation for both levels, and the claim-time merge that turns
+// two stored levels into the one policy a run actually follows.
+
+import (
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
+)
+
+// parseRuntimeSessionPolicy decodes the tri-state PATCH field for
+// agent_runtime.session_policy: JSON null clears the runtime level (back to the
+// built-ins), an object replaces it, and absent (a nil RawMessage) never
+// reaches this function because the handler only calls it for a field the
+// request actually named.
+func parseRuntimeSessionPolicy(raw json.RawMessage) ([]byte, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "null" {
+		return nil, nil
+	}
+	policy, err := sessionpolicy.DecodeStrict(raw)
+	if err != nil {
+		return nil, err
+	}
+	if policy == nil {
+		// An empty object carries no settings; store NULL rather than a JSON
+		// blob that means the same thing, so the column has one "unset" form.
+		return nil, nil
+	}
+	encoded, err := sessionpolicy.Encode(policy)
+	if err != nil {
+		return nil, fmt.Errorf("session_policy: %w", err)
+	}
+	return encoded, nil
+}
+
+// resolveEffectiveSessionPolicy merges the two stored levels for one claim
+// (Agent > Runtime > built-ins).
+//
+// A level that fails to parse is logged and ignored rather than failing the
+// claim: one bad stored value must not stop every run on that runtime or
+// agent, and dropping it falls back to exactly the next level an operator
+// would expect. The returned policy is always fully populated.
+func resolveEffectiveSessionPolicy(runtime db.AgentRuntime, agent db.Agent) *sessionpolicy.Policy {
+	var runtimePolicy *sessionpolicy.Policy
+	parsed, err := sessionpolicy.Decode(runtime.SessionPolicy)
+	if err != nil {
+		slog.Warn("claim: ignoring unreadable runtime session policy",
+			"runtime_id", uuidToString(runtime.ID), "error", err)
+	} else {
+		runtimePolicy = parsed
+	}
+
+	var agentPolicy *sessionpolicy.Policy
+	parsed, err = sessionpolicy.FromAgentConfig(agent.RuntimeConfig)
+	if err != nil {
+		slog.Warn("claim: ignoring unreadable agent session policy",
+			"agent_id", uuidToString(agent.ID), "error", err)
+	} else {
+		agentPolicy = parsed
+	}
+
+	effective := sessionpolicy.Merge(agentPolicy, runtimePolicy)
+	return &effective
+}

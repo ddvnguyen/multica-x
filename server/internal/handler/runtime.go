@@ -22,6 +22,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 )
 
 type AgentRuntimeResponse struct {
@@ -51,9 +52,14 @@ type AgentRuntimeResponse struct {
 	// MaxConcurrentTasks caps tasks running at once across every agent bound
 	// to this runtime (GitHub #9626); null means no runtime-wide cap.
 	MaxConcurrentTasks *int32  `json:"max_concurrent_tasks"`
-	LastSeenAt         *string `json:"last_seen_at"`
-	CreatedAt          string  `json:"created_at"`
-	UpdatedAt          string  `json:"updated_at"`
+	// SessionPolicy is the runtime-level session-management defaults (M-684
+	// S2); null when the runtime sets none and its agents run on the
+	// built-ins. Agents may override any single field, so this is a base, not
+	// an effective value.
+	SessionPolicy any     `json:"session_policy"`
+	LastSeenAt    *string `json:"last_seen_at"`
+	CreatedAt     string  `json:"created_at"`
+	UpdatedAt     string  `json:"updated_at"`
 }
 
 func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {
@@ -63,6 +69,12 @@ func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {
 	}
 	if metadata == nil {
 		metadata = map[string]any{}
+	}
+	// Decoded through the typed contract so a client sees exactly the fields
+	// the claim would apply, not whatever JSON happens to be stored.
+	var sessionPolicy any
+	if policy, err := sessionpolicy.Decode(rt.SessionPolicy); err == nil && policy != nil {
+		sessionPolicy = policy
 	}
 
 	return AgentRuntimeResponse{
@@ -82,6 +94,7 @@ func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {
 		SharedWith:         runtimeSharedWithStrings(rt.SharedWith),
 		ProfileID:          uuidToPtr(rt.ProfileID),
 		MaxConcurrentTasks: int4ToPtr(rt.MaxConcurrentTasks),
+		SessionPolicy:      sessionPolicy,
 		LastSeenAt:         timestampToPtr(rt.LastSeenAt),
 		CreatedAt:          timestampToString(rt.CreatedAt),
 		UpdatedAt:          timestampToString(rt.UpdatedAt),
@@ -482,6 +495,13 @@ type UpdateAgentRuntimeRequest struct {
 	// cap. Absent leaves it unchanged. Owner / workspace admin only.
 	MaxConcurrentTasks json.RawMessage `json:"max_concurrent_tasks,omitempty"`
 	maxConcurrentTasks pgtype.Int4
+	// SessionPolicy sets this runtime's session-management defaults (M-684
+	// S2): an object of typed settings, or null to clear them (back to the
+	// built-ins). Absent leaves them unchanged. Agents on the runtime may
+	// override any single field; the claim merges Agent > Runtime >
+	// built-ins. Same permission as the other runtime settings.
+	SessionPolicy json.RawMessage `json:"session_policy,omitempty"`
+	sessionPolicy []byte
 }
 
 // parseRuntimeMaxConcurrentTasks decodes the tri-state PATCH field: JSON null
@@ -559,6 +579,13 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.MaxConcurrentTasks != nil {
 		req.maxConcurrentTasks, err = parseRuntimeMaxConcurrentTasks(req.MaxConcurrentTasks)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	if req.SessionPolicy != nil {
+		req.sessionPolicy, err = parseRuntimeSessionPolicy(req.SessionPolicy)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -657,6 +684,20 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		if h.TaskService != nil {
 			h.TaskService.NotifyRuntimeCapacityChanged(rt.ID)
 		}
+	}
+
+	if req.SessionPolicy != nil {
+		updated, err := h.Queries.UpdateAgentRuntimeSessionPolicy(r.Context(), db.UpdateAgentRuntimeSessionPolicyParams{
+			SessionPolicy: req.sessionPolicy,
+			ID:            runtimeUUID,
+		})
+		if err != nil {
+			slog.Error("UpdateAgentRuntimeSessionPolicy failed", "error", err, "runtime_id", runtimeID)
+			writeError(w, http.StatusInternalServerError, "failed to update runtime")
+			return
+		}
+		rt = updated
+		changed = true
 	}
 
 	if changed {

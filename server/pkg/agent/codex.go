@@ -387,6 +387,13 @@ func buildCodexArgs(opts ExecOptions, logger *slog.Logger) []string {
 	if opts.ServiceTier == codexFastServiceTier {
 		launchArgs = enforceCodexFastMode(launchArgs, logger)
 	}
+	if opts.AutoCompactTokens > 0 {
+		// The resolved session policy's auto-compact threshold (M-684 S2).
+		// Appended after the user-supplied args because codex applies the last
+		// `-c` for a key: the typed setting is the one owner of this key, so a
+		// stray custom_args entry cannot silently defeat it.
+		launchArgs = append(launchArgs, "-c", fmt.Sprintf("model_auto_compact_token_limit=%d", opts.AutoCompactTokens))
+	}
 	return append(args, launchArgs...)
 }
 
