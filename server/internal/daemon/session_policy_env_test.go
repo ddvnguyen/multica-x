@@ -6,9 +6,11 @@ package daemon
 // matters to an operator: custom_env still wins.
 
 import (
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 )
@@ -86,6 +88,35 @@ func TestCustomEnvWinsOverSessionPolicyEnv(t *testing.T) {
 	}
 	if got, want := env[claudePromptCacheTTLEnv], "1h"; got != want {
 		t.Fatalf("custom %s = %q, want %q", claudePromptCacheTTLEnv, got, want)
+	}
+}
+
+// A claim from a server that predates S2 simply has no field. That must read
+// as nil (S1's built-ins), never as an error and never as a zero policy whose
+// 0m window would disable resume.
+func TestClaimWithoutSessionPolicyKeepsS1Behaviour(t *testing.T) {
+	var legacy Task
+	if err := json.Unmarshal([]byte(`{"id":"t1","provider":"claude"}`), &legacy); err != nil {
+		t.Fatalf("legacy claim: %v", err)
+	}
+	if legacy.EffectiveSessionPolicy != nil {
+		t.Fatalf("legacy claim policy = %+v, want nil", legacy.EffectiveSessionPolicy)
+	}
+	cfg := sessionGateConfigForPolicy(legacy.EffectiveSessionPolicy)
+	if cfg.Policy != sessionGateResumeWithinWindow || cfg.ResumeMaxIdle != 60*time.Minute || cfg.ContextCeiling != 264000 {
+		t.Fatalf("legacy gate = %+v, want S1 built-ins", cfg)
+	}
+
+	var current Task
+	if err := json.Unmarshal([]byte(`{"id":"t2","provider":"claude","effective_session_policy":{"policy":"always_new","context_ceiling_tokens":150000}}`), &current); err != nil {
+		t.Fatalf("current claim: %v", err)
+	}
+	if current.EffectiveSessionPolicy == nil {
+		t.Fatal("current claim dropped its policy")
+	}
+	cfg = sessionGateConfigForPolicy(current.EffectiveSessionPolicy)
+	if cfg.Policy != sessionGateAlwaysNew || cfg.ContextCeiling != 150000 {
+		t.Fatalf("current gate = %+v", cfg)
 	}
 }
 
