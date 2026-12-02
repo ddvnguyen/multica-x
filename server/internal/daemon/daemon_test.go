@@ -644,6 +644,31 @@ func TestTaskMulticaEnvironmentTempPolicy(t *testing.T) {
 	}
 }
 
+func TestTaskMulticaEnvironmentBoundsClaudeContext(t *testing.T) {
+	t.Parallel()
+
+	// Calibrated on Claude Code 2.1.333: a 220k window reports a 200k
+	// token_usage budget (the window less Claude Code's 20k reserve), so the run
+	// compacts at 200k instead of at the model's ~268k.
+	const wantWindow = "220000"
+	env := taskMulticaEnvironment(Task{}, "claude", "", "", "", "", "", 0, 0, "/task/tmp")
+	if got := env[claudeAutoCompactWindowEnv]; got != wantWindow {
+		t.Fatalf("claude %s = %q, want %q", claudeAutoCompactWindowEnv, got, wantWindow)
+	}
+	for _, provider := range []string{"codex", "pi", "opencode", "cursor", "dsh"} {
+		if got, ok := taskMulticaEnvironment(Task{}, provider, "", "", "", "", "", 0, 0, "/task/tmp")[claudeAutoCompactWindowEnv]; ok {
+			t.Errorf("%s must not get a Claude-only window, got %q", provider, got)
+		}
+	}
+
+	custom := map[string]string{claudeAutoCompactWindowEnv: "300000"}
+	env = taskMulticaEnvironment(Task{Agent: &AgentData{CustomEnv: custom}}, "claude", "", "", "", "", "", 0, 0, "/task/tmp")
+	layerCustomEnvAndHermesHome(env, custom, "", nil)
+	if got := env[claudeAutoCompactWindowEnv]; got != "300000" {
+		t.Fatalf("custom_env %s = %q, want the agent's 300000", claudeAutoCompactWindowEnv, got)
+	}
+}
+
 func TestTaskMulticaEnvironmentRespectsClaudeTempOverride(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_TMPDIR", "/user/claude-temp")
 	env := taskMulticaEnvironment(Task{}, "claude", "", "", "", "", "", 0, 0, "/task/tmp")
