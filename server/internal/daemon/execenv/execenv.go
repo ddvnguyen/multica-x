@@ -136,9 +136,15 @@ type PrepareParams struct {
 // TaskContextForEnv is the subset of task context used for writing context files.
 type TaskContextForEnv struct {
 	IsFreebuffDesktop bool // selects the project-standard runtime briefing file
-	IssueID           string
-	TriggerCommentID  string // comment that triggered this task (empty for on_assign)
-	TriggerThreadID   string // root comment ID for the triggering thread; falls back to TriggerCommentID when empty
+	// StaticLayer reports that this run's context-free sections live in the
+	// S4 static layer file (static_layer.go) instead of the brief, so the
+	// brief must not repeat them. Set only when the layer was actually
+	// written and is passed to the provider.
+	StaticLayer bool
+
+	IssueID          string
+	TriggerCommentID string // comment that triggered this task (empty for on_assign)
+	TriggerThreadID  string // root comment ID for the triggering thread; falls back to TriggerCommentID when empty
 	// CommentReplyTargets is set for a comment run that coalesced comments
 	// spanning MORE THAN ONE root thread (MUL-4348). When it has >=2 entries the
 	// workflow's reply step fans out — one reply per thread — instead of the
@@ -322,6 +328,11 @@ type Environment struct {
 	LocalWorktree *LocalWorktree
 	// CodexHome is the path to the per-task CODEX_HOME directory (set only for codex provider).
 	CodexHome string
+	// StaticLayerPath is the S4 (M-668) shared static prompt layer written
+	// under RootDir and passed to Claude Code with
+	// --append-system-prompt-file. Empty means the run keeps the single-file
+	// brief (other providers, an off-switch, or no daemon-owned env root).
+	StaticLayerPath string
 	// ClaudeSettingsPath is a task-local --settings JSON file that applies
 	// disabled runtime-skill policy without mutating the user's Claude config.
 	ClaudeSettingsPath string

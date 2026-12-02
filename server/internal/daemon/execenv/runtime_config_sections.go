@@ -1347,8 +1347,15 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) (string, 
 	// emitting them into this file broke prompt-cache prefix stability on
 	// every resume; they now travel in the per-turn user message
 	// (daemon.BuildPrompt) instead. See MUL-5377.
-	writeHeader(&b, ctx.IsFreebuffDesktop)
-	writeBackgroundTaskSafetySlim(&b)
+	// S4 (M-668): when the daemon wrote the static layer, the context-free
+	// sections below (and the always-use-CLI rule further down) are handed to
+	// the provider once per session
+	// (--append-system-prompt-file) and must not be repeated here — the
+	// layer is the shared cache prefix, the brief is the per-task tail.
+	if !ctx.StaticLayer {
+		writeHeader(&b, ctx.IsFreebuffDesktop)
+		writeBackgroundTaskSafetySlim(&b)
+	}
 	writeAgentIdentity(&b, ctx)
 	writeRequestingUser(&b, ctx)
 	writeWorkspaceContext(&b, ctx)
@@ -1415,7 +1422,9 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) (string, 
 		writeAttachments(&b)
 	}
 
-	writeAlwaysUseCLI(&b)
+	if !ctx.StaticLayer {
+		writeAlwaysUseCLI(&b)
+	}
 	writeOutput(&b, kind, ctx)
 
 	content := b.String()

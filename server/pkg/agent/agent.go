@@ -47,6 +47,13 @@ type ExecOptions struct {
 	// A backend must therefore NOT assume this is populated, and adding a new
 	// backend that only reads SystemPrompt will silently receive nothing.
 	SystemPrompt              string
+	// StaticLayerPath names the daemon-rendered shared static prompt layer
+	// (M-668 S4). Claude Code takes it with --append-system-prompt-file and
+	// --exclude-dynamic-system-prompt-sections so two sessions in different
+	// workdirs share one provider cache prefix. Empty means the run keeps the
+	// single-file CLAUDE.md brief; no other backend reads it.
+	StaticLayerPath string
+
 	ThreadName                string
 	MaxTurns                  int
 	Timeout                   time.Duration
