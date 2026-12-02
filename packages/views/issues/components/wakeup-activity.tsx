@@ -13,6 +13,8 @@ type ActorName = (type: string, id: string) => string;
 /** Timeline entries the wakeup service and the child-done rule write. */
 export const WAKEUP_ACTIVITY_ACTIONS = new Set([
   "wakeup_created",
+  "wakeup_enabled",
+  "wakeup_updated",
   "wakeup_triggered",
   "wakeup_timed_out",
   "wakeup_paused",
@@ -105,6 +107,10 @@ export function formatWakeupActivity(
       return preview && !preview.condition && preview.kind !== "event"
         ? t(($) => $.activity.wakeup_created_scheduled, { condition, agent })
         : t(($) => $.activity.wakeup_created, { condition, agent });
+    case "wakeup_enabled":
+      return t(($) => $.activity.wakeup_enabled, { condition, agent });
+    case "wakeup_updated":
+      return t(($) => $.activity.wakeup_updated, { condition, agent });
     case "wakeup_triggered": {
       if (details.rule === "child_done") {
         const count = details.total ?? 1;

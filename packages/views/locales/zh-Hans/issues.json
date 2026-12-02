@@ -665,6 +665,8 @@
     "pr_auto_complete_enabled": "恢复了此任务合并后改状态",
     "wakeup_created": "添加了唤醒：{{condition}}唤醒 {{agent}}",
     "wakeup_created_scheduled": "为 {{agent}} 添加了唤醒：{{condition}}",
+    "wakeup_enabled": "为 {{agent}} 开启了唤醒：{{condition}}",
+    "wakeup_updated": "编辑了 {{agent}} 的唤醒：{{condition}}",
     "wakeup_triggered": "{{condition}}，唤醒了 {{agent}}",
     "wakeup_triggered_merged": "{{condition}}，并入了 {{agent}} 待开始的运行",
     "wakeup_triggered_acknowledged": "{{condition}}，由 {{agent}} 自己触发，未重复唤醒",

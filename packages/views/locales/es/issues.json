@@ -687,6 +687,8 @@
     "wakeup_chip_created_by": "activación de {{name}}",
     "wakeup_chip_system": "Regla del sistema",
     "wakeup_created_scheduled": "añadió una activación para {{agent}}: {{condition}}",
+    "wakeup_enabled": "activó una activación para {{agent}}: {{condition}}",
+    "wakeup_updated": "editó una activación para {{agent}}: {{condition}}",
     "environment_stopped": "detuvo el entorno {{name}}",
     "environment_restarted": "reinició el entorno {{name}}",
     "environment_started": "inició el entorno {{name}}"

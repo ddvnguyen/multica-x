@@ -36,6 +36,12 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_created", { wakeup: reply }, { actor_type: "agent", actor_id: "a" }))).toBe(
       "添加了唤醒：当此任务有新评论时（由 Jiayuan 触发）唤醒 Emacs",
     );
+    expect(read(entry("wakeup_enabled", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "为 Emacs 开启了唤醒：当此任务有新评论时（由 Jiayuan 触发）",
+    );
+    expect(read(entry("wakeup_updated", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "编辑了 Emacs 的唤醒：当此任务有新评论时（由 Jiayuan 触发）",
+    );
     expect(read(entry("wakeup_triggered", { wakeup: { ...reply, condition: { type: "pull_request", event: "checks_finished" } } }))).toBe(
       "当关联 PR 的 CI 结束时，唤醒了 Emacs",
     );

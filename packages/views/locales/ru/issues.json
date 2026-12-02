@@ -688,6 +688,8 @@
     "pr_auto_complete_enabled": "настроил(а) эту задачу снова менять статус при слиянии PR",
     "wakeup_created": "добавил(а) будильник: {{condition}} · разбудить {{agent}}",
     "wakeup_created_scheduled": "добавил(а) пробуждение для {{agent}}: {{condition}}",
+    "wakeup_enabled": "включил(а) пробуждение для {{agent}}: {{condition}}",
+    "wakeup_updated": "изменил(а) пробуждение для {{agent}}: {{condition}}",
     "wakeup_triggered": "{{condition}} · разбудил {{agent}}",
     "wakeup_triggered_merged": "{{condition}} · присоединился к ожидающему запуску {{agent}}",
     "wakeup_triggered_acknowledged": "{{condition}} · {{agent}} сделал(а) это сам(а); повторно не разбужен(а)",
