@@ -152,17 +152,36 @@ RETURNING *;
 -- Refusing a double submit at the same revision falls out of the CAS (a plan
 -- already in_review matches neither status). Re-checking the planning gate is
 -- the handler's job (it needs issue status + active tasks).
--- task_id is refreshed to the submitting task: after a changes_requested →
--- resume cycle the caller is a NEW task row, and both the block transition
+-- task_id and agent_id are refreshed to the submitting task/agent: after a
+-- changes_requested → resume cycle or cross-agent takeover the caller is a
+-- NEW task row (and possibly a new assignee), and both the block transition
 -- and the cancel-while-parked settle must reach the plan through the task
 -- that is parking NOW, not the original proposer.
 UPDATE agent_plan
 SET status = 'in_review',
     submitted_revision = @revision,
     task_id = @task_id,
+    agent_id = @agent_id,
     updated_at = now()
 WHERE id = $1 AND revision = @revision
   AND status IN ('draft', 'changes_requested')
+RETURNING *;
+
+-- name: RetireOrphanedPlanTask :one
+-- M-708: retire a prior task parked on a plan verdict when a new task
+-- supersedes or adopts the plan. Scoped to trigger_evidence_kind = 'plan_verdict'
+-- so ask-parked tasks are never touched.
+UPDATE agent_task_queue
+SET status = 'cancelled',
+    completed_at = now(),
+    prepare_lease_expires_at = NULL,
+    cancelled_by_type = 'system',
+    cancelled_by_id = NULL,
+    cancelled_by_name = NULL
+WHERE id = $1
+  AND status = 'blocked'
+  AND wait_reason = 'awaiting human answer'
+  AND trigger_evidence_kind = 'plan_verdict'
 RETURNING *;
 
 -- name: RecordAgentPlanReview :one

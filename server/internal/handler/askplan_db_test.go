@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -637,6 +638,354 @@ func TestEmptyParkReportPreservesPinnedSession(t *testing.T) {
 	dbfx.QueryRow(t, `SELECT COALESCE(parked.session_id,'') FROM agent_task_queue resumed JOIN agent_task_queue parked ON parked.id=resumed.rerun_of_task_id WHERE resumed.id=$1`, resumeID).Scan(&sourceSession)
 	if sourceSession != "sess-pinned" {
 		t.Fatalf("resume source session = %q, want sess-pinned", sourceSession)
+	}
+}
+
+func TestPlanTakeoverSupersedesAndRetiresOrphanedBlockedTask(t *testing.T) {
+	f := newAskPlanFixtureWithDaemon(t, "takeover-daemon-a", "Plan Agent A")
+	created := createPlanForTask(t, f, "Agent A plan", []string{"Goal"})
+	var submitted planResponse
+	testutil.Call(t, testHandler.SubmitPlan,
+		agentPlanRequest(t, f, http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/submit", created.ID, map[string]any{
+			"revision": created.Revision,
+		}),
+	).Want(http.StatusAccepted).JSON(&submitted)
+
+	// Agent A's task is now blocked awaiting verdict, with a plan_review inbox row.
+	// Owner requests changes -> resume task A2 enqueued -> A2 fails.
+	testutil.Call(t, testHandler.ReviewPlan,
+		withURLParams(newRequest(http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/verdict", map[string]any{
+			"revision": submitted.Revision,
+			"verdict":  "changes_requested",
+			"note":     "Needs more detail",
+		}), "id", testWorkspaceID, "planId", created.ID),
+	).Want(http.StatusOK)
+
+	var resumeA string
+	dbfx.QueryRow(t, `SELECT id FROM agent_task_queue WHERE rerun_of_task_id=$1`, f.taskID).Scan(&resumeA)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status='running', dispatched_at=now(), started_at=now() WHERE id=$1`, resumeA)
+	if _, err := testHandler.TaskService.FailTask(t.Context(), parseUUID(resumeA), "provider_quota_limit", "", "", "", "provider_quota_limit", false, "", ""); err != nil {
+		t.Fatalf("fail Agent A resume task: %v", err)
+	}
+
+	// Reassign issue to Agent B and start task B1.
+	runtimeB := dbfx.Runtime(t, "takeover-rt-b", testutil.Cols{"provider": "claude", "status": "online", "daemon_id": "takeover-daemon-b"})
+	agentB := dbfx.Agent(t, "Plan Agent B", runtimeB)
+	dbfx.Exec(t, `UPDATE issue SET assignee_type='agent', assignee_id=$1 WHERE id=$2`, agentB, f.issueID)
+	taskB := dbfx.Task(t, agentB, testutil.Cols{"issue_id": f.issueID, "runtime_id": runtimeB, "status": "running"})
+	fB := askPlanFixture{runtimeID: runtimeB, agentID: agentB, issueID: f.issueID, taskID: taskB}
+
+	// Agent B supersedes with a new plan -> Agent A's plan is cancelled and
+	// Agent A's orphaned blocked task is retired cleanly.
+	planB := createPlanForTask(t, fB, "Agent B plan", []string{"Goal"})
+	if planB.ID == created.ID {
+		t.Fatalf("expected new plan id, got %s", planB.ID)
+	}
+	var planAStatus, taskAStatus string
+	dbfx.QueryRow(t, `SELECT status FROM agent_plan WHERE id=$1`, created.ID).Scan(&planAStatus)
+	dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id=$1`, f.taskID).Scan(&taskAStatus)
+	if planAStatus != "cancelled" {
+		t.Fatalf("old plan status = %q, want cancelled", planAStatus)
+	}
+	if taskAStatus != "cancelled" {
+		t.Fatalf("orphaned blocked task status = %q, want cancelled", taskAStatus)
+	}
+
+	// Agent B writes, submits, and Owner approves cleanly.
+	var written planResponse
+	testutil.Call(t, testHandler.WritePlanSection,
+		agentPlanRequest(t, fB, http.MethodPut, "/api/workspaces/"+testWorkspaceID+"/plans/"+planB.ID+"/sections", planB.ID, map[string]any{
+			"base_revision": planB.Revision,
+			"section":       map[string]any{"section_id": "s1", "heading": "Goal", "markdown": "Agent B final plan"},
+		}),
+	).Want(http.StatusOK).JSON(&written)
+	var subB planResponse
+	testutil.Call(t, testHandler.SubmitPlan,
+		agentPlanRequest(t, fB, http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/plans/"+planB.ID+"/submit", planB.ID, map[string]any{
+			"revision": written.Revision,
+		}),
+	).Want(http.StatusAccepted).JSON(&subB)
+
+	var verdictResp map[string]any
+	testutil.Call(t, testHandler.ReviewPlan,
+		withURLParams(newRequest(http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/plans/"+planB.ID+"/verdict", map[string]any{
+			"revision": subB.Revision,
+			"verdict":  "approve",
+		}), "id", testWorkspaceID, "planId", planB.ID),
+	).Want(http.StatusOK).JSON(&verdictResp)
+	resumeB, _ := verdictResp["resume_task"].(string)
+	if resumeB == "" {
+		t.Fatalf("expected resume_task for Agent B, got %#v", verdictResp)
+	}
+	var resumeBAgent string
+	dbfx.QueryRow(t, `SELECT agent_id FROM agent_task_queue WHERE id=$1`, resumeB).Scan(&resumeBAgent)
+	if resumeBAgent != agentB {
+		t.Fatalf("resume task agent_id = %s, want %s", resumeBAgent, agentB)
+	}
+}
+
+func TestPlanDraftAcrossFailedTaskAndTakeoverSubmit(t *testing.T) {
+	f := newAskPlanFixture(t)
+	created := createPlanForTask(t, f, "Draft plan", []string{"Goal"})
+
+	// Task T1 fails before submitting.
+	if _, err := testHandler.TaskService.FailTask(t.Context(), parseUUID(f.taskID), "http_400", "", "", "", "error", false, "", ""); err != nil {
+		t.Fatalf("fail T1: %v", err)
+	}
+
+	// Reassign to Agent B in task T2; T2 writes and submits the existing draft.
+	runtimeB := dbfx.Runtime(t, "draft-rt-b", testutil.Cols{"provider": "claude", "status": "online", "daemon_id": "draft-daemon-b"})
+	agentB := dbfx.Agent(t, "Draft Agent B", runtimeB)
+	dbfx.Exec(t, `UPDATE issue SET assignee_type='agent', assignee_id=$1 WHERE id=$2`, agentB, f.issueID)
+	taskB := dbfx.Task(t, agentB, testutil.Cols{"issue_id": f.issueID, "runtime_id": runtimeB, "status": "running"})
+	fB := askPlanFixture{runtimeID: runtimeB, agentID: agentB, issueID: f.issueID, taskID: taskB}
+
+	var written planResponse
+	testutil.Call(t, testHandler.WritePlanSection,
+		agentPlanRequest(t, fB, http.MethodPut, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/sections", created.ID, map[string]any{
+			"base_revision": created.Revision,
+			"section":       map[string]any{"section_id": "s1", "heading": "Goal", "markdown": "Completed by T2"},
+		}),
+	).Want(http.StatusOK).JSON(&written)
+	var sub planResponse
+	testutil.Call(t, testHandler.SubmitPlan,
+		agentPlanRequest(t, fB, http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/submit", created.ID, map[string]any{
+			"revision": written.Revision,
+		}),
+	).Want(http.StatusAccepted).JSON(&sub)
+
+	// agent_id on agent_plan must now reflect Agent B.
+	var planAgentID string
+	dbfx.QueryRow(t, `SELECT agent_id FROM agent_plan WHERE id=$1`, created.ID).Scan(&planAgentID)
+	if planAgentID != agentB {
+		t.Fatalf("agent_plan.agent_id = %s, want %s", planAgentID, agentB)
+	}
+
+	testutil.Call(t, testHandler.ReviewPlan,
+		withURLParams(newRequest(http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/verdict", map[string]any{
+			"revision": sub.Revision,
+			"verdict":  "approve",
+		}), "id", testWorkspaceID, "planId", created.ID),
+	).Want(http.StatusOK)
+}
+
+func TestPlanVerdictApproveWithPendingTaskRaceCommitsVerdict(t *testing.T) {
+	f := newAskPlanFixture(t)
+	created := createPlanForTask(t, f, "Race plan", []string{"Goal"})
+	var written planResponse
+	testutil.Call(t, testHandler.WritePlanSection,
+		agentPlanRequest(t, f, http.MethodPut, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/sections", created.ID, map[string]any{
+			"base_revision": created.Revision,
+			"section":       map[string]any{"section_id": "s1", "heading": "Goal", "markdown": "Promoted body"},
+		}),
+	).Want(http.StatusOK).JSON(&written)
+	var sub planResponse
+	testutil.Call(t, testHandler.SubmitPlan,
+		agentPlanRequest(t, f, http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/submit", created.ID, map[string]any{
+			"revision": written.Revision,
+		}),
+	).Want(http.StatusAccepted).JSON(&sub)
+
+	// Another queued task already holds the pending slot for (issue, agent).
+	queuedID := dbfx.Task(t, f.agentID, testutil.Cols{
+		"issue_id":   f.issueID,
+		"runtime_id": f.runtimeID,
+		"status":     "queued",
+	})
+
+	var okResp map[string]any
+	testutil.Call(t, testHandler.ReviewPlan,
+		withURLParams(newRequest(http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/verdict", map[string]any{
+			"revision": sub.Revision,
+			"verdict":  "approve",
+		}), "id", testWorkspaceID, "planId", created.ID),
+	).Want(http.StatusOK).JSON(&okResp)
+	if okResp["resume_task"] != queuedID {
+		t.Fatalf("verdict resume_task = %v, want attached queued task %s", okResp["resume_task"], queuedID)
+	}
+
+	var planStatus, desc, evidenceKind, handoff string
+	dbfx.QueryRow(t, `SELECT status FROM agent_plan WHERE id=$1`, created.ID).Scan(&planStatus)
+	dbfx.QueryRow(t, `SELECT description FROM issue WHERE id=$1`, f.issueID).Scan(&desc)
+	dbfx.QueryRow(t, `SELECT COALESCE(trigger_evidence_kind,''), COALESCE(handoff_note,'') FROM agent_task_queue WHERE id=$1`, queuedID).Scan(&evidenceKind, &handoff)
+	if planStatus != "approved" {
+		t.Fatalf("plan status = %q, want approved", planStatus)
+	}
+	if !strings.Contains(desc, "Promoted body") {
+		t.Fatalf("issue description = %q, want Promoted body", desc)
+	}
+	if evidenceKind != "plan_verdict" || !strings.Contains(handoff, "APPROVED") {
+		t.Fatalf("queued task not attached: evidence=%q handoff=%q", evidenceKind, handoff)
+	}
+}
+
+func TestRoleAgentPlanApproveAndAskAnswerResumeAndClaim(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.AgentRoleType, true)
+
+	runtimeID := dbfx.Runtime(t, "role-rt", testutil.Cols{"provider": "claude", "status": "online", "daemon_id": "role-daemon"})
+	roleAgentID := dbfx.Agent(t, "Role Architect Test", runtimeID)
+	dbfx.Exec(t, `UPDATE agent SET subtype='role', runtime_id=NULL WHERE id=$1`, roleAgentID)
+
+	tierID := dbfx.Insert(t, "model_tier", testutil.Cols{
+		"workspace_id":   testWorkspaceID,
+		"name":           "role-test-tier",
+		"idx":            0,
+		"provider":       "claude",
+		"model":          "claude-opus",
+		"provider_slots": 2,
+		"enabled":        true,
+		"manual_only":    false,
+		"auto_pick":      true,
+	})
+	memberID := dbfx.Insert(t, "model_tier_member", testutil.Cols{
+		"tier_id":        tierID,
+		"position":       0,
+		"provider":       "claude",
+		"model":          "claude-opus",
+		"runtime_id":     runtimeID,
+		"provider_slots": 2,
+		"enabled":        true,
+	})
+
+	issueID := dbfx.Issue(t, "role askplan issue", testutil.Cols{"status": "planing_2", "assignee_type": "agent", "assignee_id": roleAgentID})
+	dbfx.Cleanup(t, `DELETE FROM agent_question_card WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, `DELETE FROM agent_plan_comment WHERE plan_id IN (SELECT id FROM agent_plan WHERE issue_id = $1)`, issueID)
+	dbfx.Cleanup(t, `DELETE FROM agent_plan_section_version WHERE plan_id IN (SELECT id FROM agent_plan WHERE issue_id = $1)`, issueID)
+	dbfx.Cleanup(t, `DELETE FROM agent_plan WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, `DELETE FROM agent_plan_review WHERE plan_id IN (SELECT id FROM agent_plan WHERE issue_id = $1)`, issueID)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, issueID)
+
+	// Subcase A: Role agent submits plan -> Owner approves -> resume task stamped & claimable.
+	planTaskID := dbfx.Task(t, roleAgentID, testutil.Cols{
+		"issue_id":       issueID,
+		"runtime_id":     runtimeID,
+		"tier_id":        tierID,
+		"tier_member_id": memberID,
+		"status":         "running",
+	})
+	fPlan := askPlanFixture{runtimeID: runtimeID, agentID: roleAgentID, issueID: issueID, taskID: planTaskID}
+	created := createPlanForTask(t, fPlan, "Role plan", []string{"Goal"})
+	var written planResponse
+	testutil.Call(t, testHandler.WritePlanSection,
+		agentPlanRequest(t, fPlan, http.MethodPut, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/sections", created.ID, map[string]any{
+			"base_revision": created.Revision,
+			"section":       map[string]any{"section_id": "s1", "heading": "Goal", "markdown": "Role plan body"},
+		}),
+	).Want(http.StatusOK).JSON(&written)
+	var sub planResponse
+	testutil.Call(t, testHandler.SubmitPlan,
+		agentPlanRequest(t, fPlan, http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/submit", created.ID, map[string]any{
+			"revision": written.Revision,
+		}),
+	).Want(http.StatusAccepted).JSON(&sub)
+
+	var approveResp map[string]any
+	testutil.Call(t, testHandler.ReviewPlan,
+		withURLParams(newRequest(http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/verdict", map[string]any{
+			"revision": sub.Revision,
+			"verdict":  "approve",
+		}), "id", testWorkspaceID, "planId", created.ID),
+	).Want(http.StatusOK).JSON(&approveResp)
+	planResumeID, _ := approveResp["resume_task"].(string)
+	if planResumeID == "" {
+		t.Fatalf("missing resume_task in Role plan approve: %#v", approveResp)
+	}
+	var gotRT, gotTier, gotMember string
+	dbfx.QueryRow(t, `SELECT runtime_id, tier_id, tier_member_id FROM agent_task_queue WHERE id=$1`, planResumeID).Scan(&gotRT, &gotTier, &gotMember)
+	if gotRT != runtimeID || gotTier != tierID || gotMember != memberID {
+		t.Fatalf("plan resume stamps = (%s,%s,%s), want (%s,%s,%s)", gotRT, gotTier, gotMember, runtimeID, tierID, memberID)
+	}
+	claimed, err := testHandler.Queries.ClaimAgentTask(t.Context(), db.ClaimAgentTaskParams{
+		AgentID:           parseUUID(roleAgentID),
+		RuntimeID:         parseUUID(runtimeID),
+		RuntimeStaleSecs:  300,
+	})
+	if err != nil || uuidToString(claimed.ID) != planResumeID {
+		t.Fatalf("ClaimAgentTask(plan resume) = (%v, %v), want %s", claimed.ID, err, planResumeID)
+	}
+	// Finish claimed task so Subcase B has no active task on the issue.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1`, planResumeID)
+
+	// Subcase B: Role agent submits ask -> Owner answers -> resume task stamped & claimable.
+	askTaskID := dbfx.Task(t, roleAgentID, testutil.Cols{
+		"issue_id":       issueID,
+		"runtime_id":     runtimeID,
+		"tier_id":        tierID,
+		"tier_member_id": memberID,
+		"status":         "running",
+	})
+	fAsk := askPlanFixture{runtimeID: runtimeID, agentID: roleAgentID, issueID: issueID, taskID: askTaskID}
+	var ask askResponse
+	testutil.Call(t, testHandler.SubmitAsk,
+		agentAskRequest(t, fAsk, http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/tasks/"+askTaskID+"/ask", validAskBody()),
+	).Want(http.StatusAccepted).JSON(&ask)
+	var answerResp map[string]any
+	testutil.Call(t, testHandler.AnswerQuestionCard,
+		withURLParams(newRequest(http.MethodPost, "/answer", map[string]any{
+			"answers": []map[string]any{{"selected": []int{0}}},
+		}), "id", testWorkspaceID, "cardId", ask.CardID),
+	).Want(http.StatusOK).JSON(&answerResp)
+	askResumeID, _ := answerResp["resume_task"].(string)
+	if askResumeID == "" {
+		t.Fatalf("missing resume_task in Role ask answer: %#v", answerResp)
+	}
+	claimedAsk, err := testHandler.Queries.ClaimAgentTask(t.Context(), db.ClaimAgentTaskParams{
+		AgentID:          parseUUID(roleAgentID),
+		RuntimeID:        parseUUID(runtimeID),
+		RuntimeStaleSecs: 300,
+	})
+	if err != nil || uuidToString(claimedAsk.ID) != askResumeID {
+		t.Fatalf("ClaimAgentTask(ask resume) = (%v, %v), want %s", claimedAsk.ID, err, askResumeID)
+	}
+}
+
+func TestPlanVerdictPostCommitResumeFailureArchivedAgent(t *testing.T) {
+	f := newAskPlanFixture(t)
+	created := createPlanForTask(t, f, "Archive test plan", []string{"Goal"})
+	var written planResponse
+	testutil.Call(t, testHandler.WritePlanSection,
+		agentPlanRequest(t, f, http.MethodPut, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/sections", created.ID, map[string]any{
+			"base_revision": created.Revision,
+			"section":       map[string]any{"section_id": "s1", "heading": "Goal", "markdown": "Archived agent promoted body"},
+		}),
+	).Want(http.StatusOK).JSON(&written)
+	var sub planResponse
+	testutil.Call(t, testHandler.SubmitPlan,
+		agentPlanRequest(t, f, http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/submit", created.ID, map[string]any{
+			"revision": written.Revision,
+		}),
+	).Want(http.StatusAccepted).JSON(&sub)
+
+	// Archive the agent before Owner clicks Approve.
+	dbfx.Exec(t, `UPDATE agent SET archived_at = now() WHERE id = $1`, f.agentID)
+
+	var errResp map[string]any
+	testutil.Call(t, testHandler.ReviewPlan,
+		withURLParams(newRequest(http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/plans/"+created.ID+"/verdict", map[string]any{
+			"revision": sub.Revision,
+			"verdict":  "approve",
+		}), "id", testWorkspaceID, "planId", created.ID),
+	).Want(http.StatusConflict).JSON(&errResp)
+	if errResp["code"] != "parked_agent_archived" {
+		t.Fatalf("verdict error = %#v, want code=parked_agent_archived", errResp)
+	}
+
+	var planStatus, desc string
+	var unarchivedInbox int
+	dbfx.QueryRow(t, `SELECT status FROM agent_plan WHERE id=$1`, created.ID).Scan(&planStatus)
+	dbfx.QueryRow(t, `SELECT description FROM issue WHERE id=$1`, f.issueID).Scan(&desc)
+	dbfx.QueryRow(t, `SELECT count(*) FROM inbox_item WHERE issue_id=$1 AND type='plan_review' AND archived=false`, f.issueID).Scan(&unarchivedInbox)
+	if planStatus != "approved" {
+		t.Fatalf("plan status = %q, want approved", planStatus)
+	}
+	if !strings.Contains(desc, "Archived agent promoted body") {
+		t.Fatalf("issue description = %q, want promoted body", desc)
+	}
+	if unarchivedInbox != 0 {
+		t.Fatalf("unarchived plan_review inbox rows = %d, want 0", unarchivedInbox)
 	}
 }
 
