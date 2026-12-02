@@ -245,30 +245,6 @@ function LinkHoverCard({
                 onMouseEnter={onCardEnter}
                 onMouseLeave={onCardLeave}
               >
-                {truncateUrl(href)}
-              </span>
-              <IconButton
-                size="icon-xs"
-                variant="ghost"
-                className="text-muted-foreground"
-                onClick={handleCopy}
-                label={t(($) => $.link_hover.copy_link)}
-              >
-                <Copy className="size-3.5" />
-              </IconButton>
-              <IconButton
-                size="icon-xs"
-                variant="ghost"
-                className="text-muted-foreground"
-                onClick={handleOpen}
-                label={t(($) => $.link_hover.open_link)}
-              >
-                <ExternalLink className="size-3.5" />
-              </IconButton>
-            </div>,
-            portalContainer ?? document.body,
-          )
-        : null}
                 <span
                   className="min-w-0 flex-1 truncate text-caption text-muted-foreground px-1"
                   title={href}
