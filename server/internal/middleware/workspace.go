@@ -371,6 +371,8 @@ func (c *slugCache) set(slug, uuid string, err error, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.m[slug] = slugCacheEntry{uuid: uuid, err: err, expires: time.Now().Add(ttl)}
+}
+
 // cappedRoleMessage explains a refusal caused by the machine-credential cap
 // rather than the account's own role, so an agent can tell its user who has to
 // act instead of retrying.
