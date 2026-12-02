@@ -180,6 +180,22 @@ func taskScopedAuthToken(task Task) (string, error) {
 	return token, nil
 }
 
+// claudeAutoCompactWindowEnv is Claude Code's auto-compact window in tokens.
+// Claude Code compacts at that window minus 33k: the effective window is the
+// configured window less a 20k output reserve, and compaction fires 13k below
+// that (2.1.333: nxr=20000, Sze=13000). The 20k reserve is what
+// token_usage.total reports, so that number is not the trigger point: the
+// provider default window of 300k reports 280k and compacts at 267k. An agent
+// can raise the bound again through custom_env, which layers on top.
+const claudeAutoCompactWindowEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+// claudeAutoCompactWindowTokens bounds the context a Claude run accumulates.
+// 233k is chosen for a 200k compaction trigger (233k - 33k). A resumed session
+// re-sends its whole history, so an unbounded one makes every turn pay for the
+// growth and a cold resume re-write the whole prefix at the 2x rate (M-658,
+// M-666).
+const claudeAutoCompactWindowTokens = 233_000
+
 func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, workspacesRoot, serverURL string, healthPort, slot int, tempDir string) map[string]string {
 	env := map[string]string{
 		"MULTICA_TOKEN":        token,
@@ -203,6 +219,12 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		}
 		env["MULTICA_QUICK_CREATE_DEFAULT_ASSIGNEE_TYPE"] = assigneeType
 		env["MULTICA_QUICK_CREATE_DEFAULT_ASSIGNEE_ID"] = assigneeID
+	}
+	if provider == "claude" {
+		// Bound the context before the first turn: a run that starts with the
+		// provider's own window compacts only near the model limit, so its
+		// history — and the cost of re-sending it — keeps growing until then.
+		env[claudeAutoCompactWindowEnv] = strconv.Itoa(claudeAutoCompactWindowTokens)
 	}
 	if runtime.GOOS != "windows" {
 		return env
