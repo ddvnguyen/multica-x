@@ -3076,6 +3076,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			"error_runtime_access_denied", http.StatusForbidden, "private runtime does not permit task agent",
 		)
 	}
+	// S2 (M-684): resolve the session-management settings for this run once,
+	// server-side, so every daemon gets the same Agent > Runtime > built-ins
+	// answer and none of them re-implements the precedence. Sent on every
+	// claim; an older daemon ignores the field.
+	resp.EffectiveSessionPolicy = resolveEffectiveSessionPolicy(runtime, agent)
 	// M-499 slice 3: an Agent that implements a Role inherits the Role's
 	// instructions and enabled skills. Resolve it once here so the instruction
 	// and skill paths below compose from the same, already-authorized Role.

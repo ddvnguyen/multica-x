@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 )
 
 func TestDecideSessionStart(t *testing.T) {
@@ -197,17 +199,100 @@ func TestDecideSessionStart(t *testing.T) {
 }
 
 func TestSessionGatePolicyFromEnv(t *testing.T) {
-	if got := sessionGatePolicyFromEnv(""); got != sessionGateResumeWithinWindow {
-		t.Fatalf("empty = %q", got)
+	// M-684 S2: only a value that names a policy is an override, because the
+	// server-resolved policy is otherwise in force. An empty or misspelt value
+	// must therefore report "no override" rather than silently picking the
+	// built-in and discarding the claim's setting.
+	if got, ok := sessionGatePolicyFromEnv(""); ok {
+		t.Fatalf("empty = %q, override = true, want no override", got)
 	}
-	if got := sessionGatePolicyFromEnv("always_resume"); got != sessionGateAlwaysResume {
-		t.Fatalf("always_resume = %q", got)
+	if got, ok := sessionGatePolicyFromEnv("always_resume"); !ok || got != sessionGateAlwaysResume {
+		t.Fatalf("always_resume = %q, override = %v", got, ok)
 	}
-	if got := sessionGatePolicyFromEnv(" always_new "); got != sessionGateAlwaysNew {
-		t.Fatalf("always_new = %q", got)
+	if got, ok := sessionGatePolicyFromEnv(" always_new "); !ok || got != sessionGateAlwaysNew {
+		t.Fatalf("always_new = %q, override = %v", got, ok)
 	}
-	if got := sessionGatePolicyFromEnv("bogus"); got != sessionGateResumeWithinWindow {
-		t.Fatalf("bogus = %q, want default", got)
+	// resume_within_window is S1's own gate. Naming it locally has to count as
+	// an override, otherwise a server-side always_new/always_resume could not
+	// be undone on this daemon at all.
+	if got, ok := sessionGatePolicyFromEnv("resume_within_window"); !ok || got != sessionGateResumeWithinWindow {
+		t.Fatalf("resume_within_window = %q, override = %v, want an override", got, ok)
+	}
+	if got, ok := sessionGatePolicyFromEnv("bogus"); ok {
+		t.Fatalf("bogus = %q, override = true, want no override", got)
+	}
+}
+
+// resume_max_idle_minutes 0 means "never resume unpinned". A clock that reads a
+// little ahead clamps the age to 0, and 0 > 0 is false, so the window itself has
+// to be rejected rather than compared.
+func TestDecideSessionStartZeroResumeWindowIsFresh(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	cfg := defaultSessionGateConfig()
+	cfg.ResumeMaxIdle = 0
+	for name, endedAt := range map[string]time.Time{
+		"just ended":  now.Add(-time.Minute),
+		"clock ahead": now.Add(time.Minute),
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan := decideSessionStart(sessionStartInput{
+				Now:            now,
+				Cfg:            cfg,
+				Provider:       "claude",
+				Model:          "model-a",
+				PriorSessionID: "sess-prior",
+				PriorEndedAt:   endedAt.Format(time.RFC3339),
+				PriorModel:     "model-a",
+				Reachable:      func(dshSessionCandidate) bool { return true },
+			})
+			if plan.Verdict != dshSessionStartFresh {
+				t.Fatalf("verdict = %q, want fresh (reason %q)", plan.Verdict, plan.Reason)
+			}
+			if !strings.Contains(plan.Reason, "resume window is 0") {
+				t.Fatalf("reason = %q, want the zero window", plan.Reason)
+			}
+		})
+	}
+}
+
+// M-684 S2: the claim's resolved policy supplies the gate's policy, resume
+// window and context ceiling. A claim without one must read exactly as S1 did.
+func TestSessionGateConfigForPolicy(t *testing.T) {
+	if cfg := sessionGateConfigForPolicy(nil); cfg.Policy != sessionGateResumeWithinWindow ||
+		cfg.ResumeMaxIdle != 60*time.Minute || cfg.ContextCeiling != 264000 {
+		t.Fatalf("nil policy = %+v, want S1 built-ins", cfg)
+	}
+
+	alwaysNew := sessionpolicy.PolicyAlwaysNew
+	idle := 15
+	ceiling := int64(150000)
+	cfg := sessionGateConfigForPolicy(&sessionpolicy.Policy{
+		Policy:               &alwaysNew,
+		ResumeMaxIdleMinutes: &idle,
+		ContextCeilingTokens: &ceiling,
+	})
+	if cfg.Policy != sessionGateAlwaysNew {
+		t.Fatalf("policy = %q", cfg.Policy)
+	}
+	if cfg.ResumeMaxIdle != 15*time.Minute {
+		t.Fatalf("idle = %s", cfg.ResumeMaxIdle)
+	}
+	if cfg.ContextCeiling != 150000 {
+		t.Fatalf("ceiling = %d", cfg.ContextCeiling)
+	}
+
+	// fork_on_new_thread has no fork in the daemon yet (S3/M-669), so it must
+	// read as resume-within-window rather than quietly changing what resumes.
+	fork := sessionpolicy.PolicyForkOnNewThread
+	if cfg := sessionGateConfigForPolicy(&sessionpolicy.Policy{Policy: &fork}); cfg.Policy != sessionGateResumeWithinWindow {
+		t.Fatalf("fork policy = %q, want resume_within_window in S2", cfg.Policy)
+	}
+
+	// A value a newer server invents must degrade to the built-in, not to a
+	// behaviour nobody chose.
+	bogus := "some_future_policy"
+	if cfg := sessionGateConfigForPolicy(&sessionpolicy.Policy{Policy: &bogus}); cfg.Policy != sessionGateResumeWithinWindow {
+		t.Fatalf("unknown policy = %q", cfg.Policy)
 	}
 }
 
@@ -226,10 +311,10 @@ func TestApplyUnifiedOverridesKeepsDshSeed(t *testing.T) {
 		Provider:           "dsh",
 		Model:              "model-a",
 		PriorSessionID:     "sess-prior",
-		PriorEndedAt:        priorEnded.Format(time.RFC3339),
+		PriorEndedAt:       priorEnded.Format(time.RFC3339),
 		PriorWorkDir:       "/work/one",
 		PriorModel:         "model-b", // switched: would force fresh on a resume
-		PriorContextTokens: 500000,   // oversized: would force fresh on a resume
+		PriorContextTokens: 500000,    // oversized: would force fresh on a resume
 		DshSeed: &dshSessionStartInput{
 			Now: now,
 			Cfg: DshSummaryConfig{Enabled: true, TTL: time.Hour, Margin: 15 * time.Minute},

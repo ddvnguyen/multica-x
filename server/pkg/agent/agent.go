@@ -150,6 +150,14 @@ type ExecOptions struct {
 	// routing; empty means inherit local Codex config.
 	// Other providers ignore this field.
 	ServiceTier string
+	// AutoCompactTokens is the context size at which the harness should
+	// compact (M-684 S2, from the resolved session policy). Zero keeps the
+	// provider default. Honoured by the codex backend as
+	// `-c model_auto_compact_token_limit`; the claude backend gets the same
+	// setting as CLAUDE_CODE_AUTO_COMPACT_WINDOW from the daemon's task
+	// environment, where custom_env can still override it. Harnesses without a
+	// verified knob ignore it rather than guess.
+	AutoCompactTokens int64
 	// OpenclawMode chooses between local (embedded) and gateway routing for
 	// the openclaw backend. "" or "local" keeps the historical behaviour —
 	// the daemon spawns `openclaw agent --local …` and the agent loop runs

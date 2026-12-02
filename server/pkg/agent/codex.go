@@ -387,6 +387,14 @@ func buildCodexArgs(opts ExecOptions, logger *slog.Logger) []string {
 	if opts.ServiceTier == codexFastServiceTier {
 		launchArgs = enforceCodexFastMode(launchArgs, logger)
 	}
+	if opts.AutoCompactTokens > 0 {
+		// The resolved session policy's auto-compact threshold (M-684 S2).
+		// Prepended: codex applies the last `-c` for a key, so the operator's
+		// extra_args and custom_args still come after it and still win — the
+		// same precedence Claude has, where custom_env layers over the policy's
+		// CLAUDE_CODE_AUTO_COMPACT_WINDOW.
+		launchArgs = append([]string{"-c", fmt.Sprintf("model_auto_compact_token_limit=%d", opts.AutoCompactTokens)}, launchArgs...)
+	}
 	return append(args, launchArgs...)
 }
 

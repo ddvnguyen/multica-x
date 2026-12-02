@@ -6,6 +6,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
+	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 )
 
 // AgentEntry describes a single available agent CLI.
@@ -174,6 +175,12 @@ type Task struct {
 	// belongs to (S1/M-667). Empty reads as unknown (old-server rows keep
 	// pre-S1 behaviour). Same mirror rule as above.
 	PriorSessionModel string `json:"prior_session_model,omitempty"`
+	// EffectiveSessionPolicy is the server-resolved session-management policy
+	// for this run (M-684 S2): Agent > Runtime > built-ins, already merged and
+	// clamped, so the daemon never re-implements the precedence. Nil means the
+	// server predates the field, and every consumer keeps S1's built-ins.
+	// Mirror field: internal/handler/agent.go AgentTaskResponse, same JSON name.
+	EffectiveSessionPolicy *sessionpolicy.Policy `json:"effective_session_policy,omitempty"`
 	// LinkedPriorSession* name the newest terminal dsh session on an issue
 	// explicitly linked to this one — its parent or a child (S3-B2/M-138).
 	// Deterministic relevance v1: an explicit parent/child link is the whole

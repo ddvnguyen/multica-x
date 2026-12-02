@@ -25,7 +25,10 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 )
+
 //
 // dsh keeps its cold summary seeder as a provider hook: after the unified
 // gate, a dsh run whose verdict is fresh for staleness (cold, unknown end,
@@ -35,11 +38,14 @@ import (
 // model switch does not invalidate it — but always_new is an explicit
 // operator "no continuity" and a pinned run already resumed above.
 //
-// Until S2 delivers the Runtime > Agent typed settings contract, the gate
-// runs on built-in defaults (Owner decision 01a22817-b615 for the numbers):
-// policy resume_within_window, 60m window, 264000-token ceiling, with the
-// MULTICA_SESSION_POLICY daemon off-switch (always_resume restores legacy
-// behaviour, always_new disables resume outright).
+// The gate runs on the server-resolved settings contract (M-684 S2): the
+// claim carries effective_session_policy, already merged Agent > Runtime >
+// built-ins, and supplies the policy, the resume window and the context
+// ceiling. A claim without the field (an older server) keeps S1's built-ins
+// (Owner decision 01a22817-b615): policy resume_within_window, 60m window,
+// 264000-token ceiling. MULTICA_SESSION_POLICY stays the local off-switch
+// (always_resume restores legacy behaviour, always_new disables resume
+// outright) and wins over the server setting when it names a policy.
 
 // sessionGatePolicy names how the unified gate chooses a session.
 type sessionGatePolicy string
@@ -59,21 +65,24 @@ const (
 	sessionGateAlwaysResume sessionGatePolicy = "always_resume"
 )
 
-// Built-in S1 defaults (S2 replaces these with the Runtime > Agent contract).
+// Built-in S1 defaults. S2's resolved policy replaces these per run; they stay
+// the fallback for a claim that carries no policy (an older server) and are
+// the values the shared contract itself defaults to, so the two cannot drift.
 const (
 	// sessionGateDefaultResumeMaxIdle bounds how long an idle session may be
 	// resumed. Independent of any cache-write TTL: a 5m write policy does not
 	// imply a 5m resume cutoff.
-	sessionGateDefaultResumeMaxIdle = 60 * time.Minute
+	sessionGateDefaultResumeMaxIdle = sessionpolicy.DefaultResumeMaxIdleMinutes * time.Minute
 	// sessionGateDefaultContextCeiling is the hard resume ceiling across all
 	// harnesses (Owner decision 01a22817-b615): a session at or above this
 	// size starts fresh.
-	sessionGateDefaultContextCeiling = 264000
+	sessionGateDefaultContextCeiling = sessionpolicy.DefaultContextCeilingTokens
 )
 
-// sessionGateConfig is the resolved S1 gate configuration. S2 resolves this
-// per (runtime, agent) from the typed settings contract; until then every run
-// shares the built-ins, optionally overridden by MULTICA_SESSION_POLICY.
+// sessionGateConfig is the resolved gate configuration. The server resolves it
+// per (runtime, agent) from the typed settings contract and sends it on the
+// claim as effective_session_policy; MULTICA_SESSION_POLICY remains the local
+// off-switch.
 type sessionGateConfig struct {
 	Policy         sessionGatePolicy
 	ResumeMaxIdle  time.Duration
@@ -89,17 +98,59 @@ func defaultSessionGateConfig() sessionGateConfig {
 	}
 }
 
-// sessionGatePolicyFromEnv reads the S1 daemon off-switch. Empty or
-// unrecognised keeps the built-in policy so a typo degrades to the default
-// rather than to a silent behaviour change.
-func sessionGatePolicyFromEnv(raw string) sessionGatePolicy {
-	switch sessionGatePolicy(strings.TrimSpace(strings.ToLower(raw))) {
-	case sessionGateAlwaysNew:
+// sessionGateConfigForPolicy turns the server-resolved policy into the gate's
+// configuration. A nil policy (an older server that does not send the field)
+// keeps the built-ins, which is exactly S1's behaviour.
+//
+// fork_on_new_thread resumes within the window today: S3 (M-669) adds the fork
+// itself, and until then the only safe reading of the policy is the one that
+// does not silently change which sessions continue.
+func sessionGateConfigForPolicy(p *sessionpolicy.Policy) sessionGateConfig {
+	cfg := defaultSessionGateConfig()
+	if p == nil {
+		return cfg
+	}
+	cfg.Policy = sessionGatePolicyFor(*p)
+	cfg.ResumeMaxIdle = p.ResumeMaxIdle()
+	cfg.ContextCeiling = p.ContextCeiling()
+	return cfg
+}
+
+// sessionGatePolicyFor maps the wire value onto the gate's policy. An unknown
+// value (a newer server's new policy) keeps the built-in rather than guessing.
+func sessionGatePolicyFor(p sessionpolicy.Policy) sessionGatePolicy {
+	if p.Policy == nil {
+		return sessionGateResumeWithinWindow
+	}
+	switch *p.Policy {
+	case sessionpolicy.PolicyAlwaysNew:
 		return sessionGateAlwaysNew
-	case sessionGateAlwaysResume:
+	case sessionpolicy.PolicyAlwaysResume:
 		return sessionGateAlwaysResume
 	default:
 		return sessionGateResumeWithinWindow
+	}
+}
+
+// sessionGatePolicyFromEnv reads the S1 daemon off-switch. The second result
+// reports whether the variable named a policy at all: empty or unrecognised
+// leaves the server-resolved policy in force, so a typo degrades to the
+// setting rather than to a silent behaviour change.
+//
+// resume_within_window is accepted as an override too: it is the one value an
+// operator sets to say "ignore whatever the server resolved, use S1's gate",
+// and without it a server-side always_new/always_resume could not be undone
+// locally at all.
+func sessionGatePolicyFromEnv(raw string) (sessionGatePolicy, bool) {
+	switch sessionGatePolicy(strings.TrimSpace(strings.ToLower(raw))) {
+	case sessionGateAlwaysNew:
+		return sessionGateAlwaysNew, true
+	case sessionGateAlwaysResume:
+		return sessionGateAlwaysResume, true
+	case sessionGateResumeWithinWindow:
+		return sessionGateResumeWithinWindow, true
+	default:
+		return "", false
 	}
 }
 
@@ -111,12 +162,12 @@ type sessionStartInput struct {
 	Provider string
 	Model    string
 	// Prior* is the same-issue candidate, straight off the claim payload.
-	PriorSessionID       string
-	PriorEndedAt         string
-	PriorWorkDir         string
-	PriorPinned          bool
-	PriorContextTokens   int64
-	PriorModel           string
+	PriorSessionID     string
+	PriorEndedAt       string
+	PriorWorkDir       string
+	PriorPinned        bool
+	PriorContextTokens int64
+	PriorModel         string
 	// DshSeed carries the dsh-only inputs for the cold summary seeder hook.
 	// Nil for every other provider, which never seeds.
 	DshSeed *dshSessionStartInput
@@ -242,6 +293,15 @@ func decideUnifiedSessionStart(in sessionStartInput) dshSessionStartPlan {
 	if prior, current := strings.TrimSpace(in.PriorModel), strings.TrimSpace(in.Model); prior != "" && current != "" && prior != current {
 		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
 			Reason: fmt.Sprintf("fresh: model switched from %s to %s", prior, current)}
+	}
+
+	// A zero resume window means "never resume unpinned". Without this branch
+	// the age comparison below cannot express it: a clock that reads slightly
+	// ahead clamps the age to 0, and `0 > 0` is false, so an operator who asked
+	// for no resume would still get one.
+	if in.Cfg.ResumeMaxIdle <= 0 {
+		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
+			Reason: "cold: resume window is 0 (resume_max_idle_minutes 0)"}
 	}
 
 	age := in.Now.Sub(candidate.EndedAt)
