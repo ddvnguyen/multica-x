@@ -1150,7 +1150,8 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if authErr != nil && !errors.Is(authErr, ErrWakeupForbidden) {
 			return authErr
 		}
-		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=$2 WHERE id=$1", w.ID, "Wakeup disabled: issue closed or permission unavailable")
+		// A rule that is already off keeps the reason it was turned off for.
+		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=CASE WHEN disabled_at IS NULL THEN $2 ELSE COALESCE(last_error,$2) END WHERE id=$1", w.ID, "Wakeup disabled: issue closed or permission unavailable")
 		if err != nil {
 			return err
 		}
@@ -1350,6 +1351,28 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			}
 		}
 		return commit()
+	}
+	// Every run a rule starts or refreshes passes here (M-706).
+	reason, err := wakeupBlockReason(ctx, tx, issue, receipts, now)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		if timedOut {
+			if err = q.MarkWakeupTimedOut(ctx, w.ID); err != nil {
+				return err
+			}
+		}
+		activity, cancelled, e := dropBlockedWakeup(ctx, tx, q, w, reason)
+		if e != nil {
+			return e
+		}
+		activities = append(activities, activity)
+		if err = commit(); err != nil {
+			return err
+		}
+		s.broadcastCancelledWakeupRuns(ctx, cancelled)
+		return nil
 	}
 	ids := make([]pgtype.UUID, 0, len(receipts))
 	manual := true

@@ -233,6 +233,33 @@ func TestChildDoneRecordsWithoutAssignee(t *testing.T) {
 	}
 }
 
+// A parent in a cancelled project is not woken (M-706). The platform rule
+// stays on: nobody could turn it back on.
+func TestChildDoneHeldInCancelledProject(t *testing.T) {
+	fx := newChildDoneFixture(t, "in_progress")
+	setIssueAssigneeDirect(t, fx.parent.ID, "agent", handlerTestAgentID(t))
+	var project string
+	if err := testPool.QueryRow(context.Background(), `INSERT INTO project(workspace_id, title, status)
+		VALUES($1, 'M-706', 'cancelled') RETURNING id`, testWorkspaceID).Scan(&project); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, `DELETE FROM project WHERE id = $1`, project)
+	dbfx.Exec(t, `UPDATE issue SET project_id = $2 WHERE id = $1`, fx.parent.ID, project)
+
+	updateChildStatus(t, fx.child.ID, "done")
+
+	if runs := childDoneRuns(t, fx.parent.ID); len(runs) != 0 {
+		t.Fatalf("runs = %+v, want none", runs)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM activity_log WHERE issue_id = $1
+		AND action = 'wakeup_paused' AND details->>'reason' = 'project_closed'`, fx.parent.ID); n != 1 {
+		t.Fatalf("%d timeline entries name the closed project", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM issue_wakeup WHERE issue_id = $1 AND system_rule = 'child_done' AND enabled`, fx.parent.ID); n != 1 {
+		t.Fatalf("platform rule enabled = %d, want 1", n)
+	}
+}
+
 // Re-saving an already-done child is not a new fact.
 func TestChildDoneNotificationIsIdempotent(t *testing.T) {
 	fx := newChildDoneFixture(t, "in_progress")
