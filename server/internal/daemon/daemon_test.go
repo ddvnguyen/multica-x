@@ -647,10 +647,11 @@ func TestTaskMulticaEnvironmentTempPolicy(t *testing.T) {
 func TestTaskMulticaEnvironmentBoundsClaudeContext(t *testing.T) {
 	t.Parallel()
 
-	// Calibrated on Claude Code 2.1.333: a 220k window reports a 200k
-	// token_usage budget (the window less Claude Code's 20k reserve), so the run
-	// compacts at 200k instead of at the model's ~268k.
-	const wantWindow = "220000"
+	// Calibrated on Claude Code 2.1.333: compaction fires at the configured
+	// window less 33k (a 20k output reserve plus a 13k buffer), so a 233k window
+	// compacts at 200k. token_usage.total reports the window less only the 20k
+	// reserve, so 213k is the reported budget, not the trigger point.
+	const wantWindow = "233000"
 	env := taskMulticaEnvironment(Task{}, "claude", "", "", "", "", "", 0, 0, "/task/tmp")
 	if got := env[claudeAutoCompactWindowEnv]; got != wantWindow {
 		t.Fatalf("claude %s = %q, want %q", claudeAutoCompactWindowEnv, got, wantWindow)
