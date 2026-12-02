@@ -13,8 +13,6 @@ import (
 
 	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/pelletier/go-toml/v2"
-
-	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // runtimeLocalMcpServerSummary is the intentionally non-secret inventory
@@ -367,21 +365,9 @@ func loadRuntimeMcpServerConfigs(provider, cliVersion string) (map[string]any, b
 	for name, entry := range configured {
 		// OpenCode 2.x uses disabled, but the task adapters only read
 		// enabled. Keep disabled entries in inventory, not in task config.
-		if server, ok := entry.(map[string]any); provider == "opencode" && ok && server["disabled"] == true {
+		if server, ok := entry.(map[string]any); (provider == "opencode" || provider == "opencode2") && ok && server["disabled"] == true {
 			continue
 		}
-		if configured, ok := runtimeMcpServersForProvider(provider, key, cfg); ok {
-			for name, entry := range configured {
-				// OpenCode 2.x uses disabled, but the task adapters only read
-				// enabled. Keep disabled entries in inventory, not in task config.
-				if server, ok := entry.(map[string]any); ok && (provider == "opencode" || provider == "opencode2") && server["disabled"] == true {
-					continue
-				}
-				servers[name] = normalizeRuntimeMcpEntry(provider, entry)
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, true, fmt.Errorf("read runtime MCP config: %w", err)
 		servers[name] = normalizeRuntimeMcpEntry(provider, entry)
 	}
 
@@ -598,14 +584,6 @@ func listClaudePluginMcpServers(home string) []runtimeLocalMcpServerSummary {
 	return out
 }
 
-// runtimeMcpServersForProvider resolves the user-scope MCP server map for a
-// provider. OpenCode is the only provider that stores the same field under two
-// shapes depending on which version wrote the config file, so it gets a
-// dedicated resolver; every other provider uses the dotted-key lookup. The
-// opencode2 identity shares the opencode family's config root.
-func runtimeMcpServersForProvider(provider, key string, cfg map[string]any) (map[string]any, bool) {
-	if provider == "opencode" || provider == "opencode2" {
-		return opencodeNativeMcpServers(cfg, key)
 func readRuntimeMcpDocument(path, format string) (map[string]any, error) {
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {

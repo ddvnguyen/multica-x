@@ -1065,7 +1065,8 @@ func discoverOpenCode2Models(ctx context.Context, runtimeCmd Command) ([]Model, 
 	if runtimeCmd.Path == "" {
 		runtimeCmd.Path = opencode2RuntimeID
 	}
-	return discoverOpenCodeModels(ctx, runtimeCmd)
+	catalog, err := discoverOpenCodeModels(ctx, runtimeCmd)
+	return catalog.Models, err
 }
 
 // discoverOpenCodeModels reads model metadata using the installed CLI's contract:

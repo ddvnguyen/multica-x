@@ -2178,8 +2178,8 @@ func TestInjectRuntimeConfigAntigravity(t *testing.T) {
 	}
 
 	s := readAntigravityRuleFiles(t, dir)
-	if len(strings.TrimRight(s, "\n")) != len(strings.TrimRight(brief, "\n")) {
-		t.Fatalf("rule files carry %d bytes, want the brief's %d:\n%s", len(s), len(brief), s)
+	if len(strings.TrimRight(s, "\n")) != len(strings.TrimRight(brief.Content, "\n")) {
+		t.Fatalf("rule files carry %d bytes, want the brief's %d:\n%s", len(s), len(brief.Content), s)
 	}
 	if !strings.Contains(s, "Multica Agent Runtime") {
 		t.Error("rule files missing meta skill header")

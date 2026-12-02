@@ -214,21 +214,17 @@ func InjectRuntimeConfig(workDir, provider string, ctx TaskContextForEnv) (Runti
 				Note:     parts.ProjectNote,
 			},
 		},
-func InjectRuntimeConfig(workDir, provider string, ctx TaskContextForEnv) (string, error) {
+	}
 	if runtimeBriefInRuleFiles(provider) {
-		content, segments := buildMetaSkillSegments(provider, ctx)
+		segmented, segments := buildMetaSkillSegments(provider, ctx)
 		// Drop the previous run's parts and any brief block an older daemon
 		// appended to AGENTS.md before writing the current parts.
 		if err := CleanupRuntimeConfig(workDir, provider); err != nil {
-			return content, err
+			return brief, err
 		}
-		return content, writeAntigravityRuleFiles(workDir, segments)
-	}
-	content := buildMetaSkillContent(provider, ctx)
-	path := runtimeConfigPath(workDir, provider)
-	if path == "" {
-		// Unknown provider — skip config injection, prompt-only mode.
-		return content, nil
+		brief.Content = segmented
+		brief.SHA256 = initctx.Hash(runtimeConfigBlock(segmented))
+		return brief, writeAntigravityRuleFiles(workDir, segments)
 	}
 	path := runtimeConfigPathForTask(workDir, provider, ctx)
 	if path == "" {
@@ -561,7 +557,6 @@ func CleanupRuntimeConfigForTask(workDir, provider string, ctx TaskContextForEnv
 		}
 		// Fall through: AGENTS.md may still carry a block from an older daemon.
 	}
-	path := runtimeConfigPath(workDir, provider)
 	if path == "" {
 		return nil
 	}

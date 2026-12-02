@@ -5120,9 +5120,10 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 	// account on that account's environment and the results are merged; a
 	// failing account is skipped unless every account fails.
 	var (
-		models      []agent.Model
-		unavailable []agent.UnavailableModel
-		fallback    bool
+		models           []agent.Model
+		unavailable      []agent.UnavailableModel
+		fallback         bool
+		effortIncomplete bool
 	)
 	baseCmd := agent.NewCommand(execPath, fixedArgs)
 	if len(accounts) == 0 {
@@ -5135,6 +5136,7 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 			return
 		}
 		models, unavailable, fallback = cat.Models, cat.Unavailable, cat.Fallback
+		effortIncomplete = cat.EffortDiscoveryIncomplete
 	} else {
 		merged, err := discoverAccountCatalogs(ctx, rt.Provider, baseCmd, accounts)
 		if err != nil {
@@ -5148,6 +5150,7 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 			d.logger.Warn("model discovery failed for account", "runtime_id", rt.ID, "account", id, "error", ferr)
 		}
 		models, unavailable, fallback = merged.Models, merged.Unavailable, merged.Fallback
+		effortIncomplete = merged.EffortDiscoveryIncomplete
 	}
 	if fallback {
 		d.logger.Warn("model discovery fell back to a static catalog; reporting it as non-authoritative",
@@ -5263,9 +5266,8 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 		// Additive field: the models are still worth rendering, but the server
 		// must not persist them as this runtime's real catalog (MUL-5549).
 		// Older servers ignore it and keep the previous behaviour.
-		"fallback": fallback,
-		"fallback":                    catalog.Fallback,
-		"effort_discovery_incomplete": catalog.EffortDiscoveryIncomplete,
+		"fallback":                    fallback,
+		"effort_discovery_incomplete": effortIncomplete,
 	})
 }
 
@@ -10124,13 +10126,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
-	if isFreebuffDesktopRuntime(entry.Path, task) {
-		// Set after custom environment layering so callers cannot select a
-		// different task's conversation scope.
-		agentEnv["FREEBUFF_DESKTOP_SCOPE"] = freebuffDesktopScope(task)
-	}
-	if managedFreebuffLaunchID != "" {
-		applyManagedFreebuffDesktopEnv(agentEnv, task.Agent.AccountEndpoint, task.Agent.AccountCredentialRef, managedFreebuffLaunchID)
 	// In the user's repository, keep the runtime brief's rule files out of
 	// the agent's own `git add -A`. After custom env, which may carry its own
 	// GIT_CONFIG_* entries.
@@ -10138,6 +10133,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if err := execenv.ExcludeRuntimeRuleFilesFromGit(agentEnv, env.WorkDir, env.RootDir); err != nil {
 			return TaskResult{}, fmt.Errorf("exclude runtime brief rule files from git: %w", err)
 		}
+	}
+	if isFreebuffDesktopRuntime(entry.Path, task) {
+		// Set after custom environment layering so callers cannot select a
+		// different task's conversation scope.
+		agentEnv["FREEBUFF_DESKTOP_SCOPE"] = freebuffDesktopScope(task)
+	}
+	if managedFreebuffLaunchID != "" {
+		applyManagedFreebuffDesktopEnv(agentEnv, task.Agent.AccountEndpoint, task.Agent.AccountCredentialRef, managedFreebuffLaunchID)
 	}
 	if provider == "reasonix" {
 		reasonixStateHome, err := prepareReasonixTaskStateHome(d.cfg.Profile, task.RuntimeID, task.AgentID)
@@ -10340,7 +10343,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		SkillInvocation:            skillInvocation,
 		EnableTaskSupplement:       taskSupplementNegotiated,
 		Ask:                        askChannel,
-		CursorHookCommand:          cursorHookCommand,
 		SupplementHookCommand:      supplementHookCommand,
 		Cwd:                        env.WorkDir,
 		PiSkillPaths:               env.PiSkillPaths,
@@ -10391,7 +10393,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		OpenclawModelOverride:  openclawModelOverride,
 		ClaudeSettingsPath:     env.ClaudeSettingsPath,
 		QwenpawWorkspace:       env.QwenpawWorkspace,
-		WarmPoolBriefHash:      agent.HashWarmBrief(runtimeBrief),
+		WarmPoolBriefHash:      agent.HashWarmBrief(runtimeBrief.Content),
 	}
 	if detachedState != nil {
 		execOpts.DetachedStarted = func() { detachedState.started.Store(true) }
@@ -10647,7 +10649,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		sessionStart = dshSessionStartPlan{Verdict: dshSessionStartFresh, Reason: "fresh-session retry"}
 		seedPart = initctx.SeedPart()
 		initContext = newInitContext(provider, runtimeBrief, memoryPart, freshPrompt, memoryBlock, task, seedPart)
-		execOpts.WarmPoolBriefHash = agent.HashWarmBrief(runtimeBrief)
+		execOpts.WarmPoolBriefHash = agent.HashWarmBrief(runtimeBrief.Content)
 
 		receiptInput.Prompt = freshPrompt
 		receiptInput.RuntimeBrief = freshBrief.Content

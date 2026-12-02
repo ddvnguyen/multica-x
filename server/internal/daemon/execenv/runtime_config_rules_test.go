@@ -61,8 +61,8 @@ func TestAntigravityRuleFilesCarryLongBriefUnderCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InjectRuntimeConfig: %v", err)
 	}
-	if len(brief) < 2*24000 {
-		t.Fatalf("fixture brief is only %d bytes; it must span several rule files", len(brief))
+	if len(brief.Content) < 2*24000 {
+		t.Fatalf("fixture brief is only %d bytes; it must span several rule files", len(brief.Content))
 	}
 	files := readAntigravityRuleFileList(t, dir)
 	if len(files) < 3 {

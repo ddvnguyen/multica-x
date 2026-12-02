@@ -593,6 +593,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.SessionPolicy != nil {
+		var err error
 		req.sessionPolicy, err = parseRuntimeSessionPolicy(req.SessionPolicy)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())

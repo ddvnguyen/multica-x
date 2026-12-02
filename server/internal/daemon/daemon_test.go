@@ -4817,7 +4817,7 @@ func TestExecuteAndDrain_LogsEffectiveIdleWatchdog(t *testing.T) {
 			log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 			_, _, err := d.executeAndDrain(context.Background(), backend, "p",
-				agent.ExecOptions{IdleWatchdogTimeout: tt.override}, log, "t-idle-log", "", new(atomic.Int32))
+				agent.ExecOptions{IdleWatchdogTimeout: tt.override}, log, "t-idle-log", "", new(atomic.Int32), false)
 			if err != nil {
 				t.Fatalf("run backend: %v", err)
 			}

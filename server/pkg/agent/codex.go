@@ -1811,11 +1811,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 
 		// Build usage map from accumulated codex usage.
 		// First check JSON-RPC notifications (often empty for Codex).
-		var usageMap map[string]TokenUsage
-		c.usageMu.Lock()
-		u := c.usage
 		lastCtx := c.lastContextTokens
-		c.usageMu.Unlock()
 
 		// Codex sometimes omits usage from JSON-RPC notifications, and can also
 		// omit the configured model when the agent relies on Codex's default.

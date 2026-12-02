@@ -135,15 +135,6 @@ func (h *Handler) invokeAgentDecision(ctx context.Context, q *db.Queries, agent 
 	// member-/team-scoped private-ish allow-list and can never smuggle itself
 	// onto someone's specific-people grant.
 	workspaceBroad := actorType == "agent" || actorType == "system"
-	isWorkspaceMember := false
-	if effectiveUser != "" {
-		userUUID, userErr := util.ParseUUID(effectiveUser)
-		workspaceUUID, workspaceErr := util.ParseUUID(workspaceID)
-		if userErr == nil && workspaceErr == nil {
-			_, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: userUUID, WorkspaceID: workspaceUUID})
-			isWorkspaceMember = err == nil
-		}
-	}
 
 	for _, t := range targets {
 		switch t.TargetType {

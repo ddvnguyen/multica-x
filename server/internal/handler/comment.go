@@ -2589,15 +2589,16 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 		}
 		return commentMergeError
 	}
-	overlay, connectedApps, err := h.TaskService.BuildRuntimeMCPOverlayForMerge(ctx, attr.UserID, trigger.Agent)
-	if err != nil {
-		// The new originator's overlay cannot be sealed in this process.
-		// Merging would replace the task's stored overlay with nothing, so the
-		// merge is not performed.
-		slog.Warn("comment merge: runtime overlay cannot be sealed",
+	// The overlay is sealed: a seal failure aborts the merge instead of
+	// replacing the pending task's stored overlay with nothing (the SQL sets
+	// the column unconditionally from the passed value).
+	overlay, connectedApps, overlayErr := h.TaskService.BuildRuntimeMCPOverlayForMerge(ctx, attr.UserID, trigger.Agent)
+	if overlayErr != nil {
+		slog.Warn("refused comment merge: runtime mcp overlay failed",
 			"issue_id", uuidToString(issue.ID),
 			"agent_id", uuidToString(trigger.Agent.ID),
-			"error", err)
+			"new_trigger_comment_id", uuidToString(newTriggerCommentID),
+			"error", overlayErr)
 		return commentMergeError
 	}
 	var leaderSquadID pgtype.UUID

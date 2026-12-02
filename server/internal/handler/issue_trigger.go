@@ -42,13 +42,9 @@ func (h *Handler) issueRoleRequester(r *http.Request, actorType, actorID string)
 // private or restricted agent the caller is not allowed to invoke. The
 // self-loop check needs the request's X-Task-ID header.
 func (h *Handler) issueTriggerWriteProbe(r *http.Request, actorType, actorID, workspaceID string, issue db.Issue) service.IssueTriggerProbe {
-	originatorUserID := h.invokeOriginatorFromRequest(r, actorType, actorID)
 	return service.IssueTriggerProbe{
 		CanAccessAgent: nil, // allow-all; gate lives at the write boundary
 		RoleRequester:  h.issueRoleRequester(r, actorType, actorID),
-		CanAccessAgent: func(agent db.Agent) bool {
-			return h.canInvokeAgent(r.Context(), agent, actorType, actorID, originatorUserID, workspaceID)
-		},
 		IsSelfLoop: func(targetAgentID pgtype.UUID) bool {
 			return h.isAgentRunningOnIssue(r, actorType, issue, targetAgentID)
 		},
@@ -138,17 +134,13 @@ type IssueRunOutcome struct {
 // result. willRun is the predicate's decision before suppress_run; a write
 // that could not have started a run (no reason either) reports nothing.
 //
-// The write probe admits every caller, so a promotion can start a private
-// agent the caller may not invoke. Its outcome would then expose that agent's
-// readiness, so the caller gets no outcome; the server log keeps the cause.
-func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger service.IssueRunTrigger, willRun, suppressRun bool, actorType, actorID, workspaceID, handoffNote string, override service.TierTriggerOverride) *IssueRunOutcome {
 // When the caller cannot invoke the assigned agent (for example, promoting a
 // backlog issue assigned to someone else's private agent), the write probe
 // declines the run. The caller then gets invocation_not_allowed whatever the
 // underlying cause, so the response never reveals the agent's readiness, and
 // the issue gets a system notice so the status change is not read as a run
 // that silently failed to start.
-func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger service.IssueRunTrigger, willRun, suppressRun bool, actorType, actorID, workspaceID, handoffNote string) *IssueRunOutcome {
+func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger service.IssueRunTrigger, willRun, suppressRun bool, actorType, actorID, workspaceID, handoffNote string, override service.TierTriggerOverride) *IssueRunOutcome {
 	if issue.AssigneeType.String != "agent" && issue.AssigneeType.String != "squad" {
 		return nil
 	}
@@ -164,7 +156,6 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 		}
 	case willRun:
 		status, reason = h.dispatchIssueRun(r.Context(), issue, trigger, actorType, actorID, handoffNote, override)
-		status, reason = h.dispatchIssueRun(r.Context(), issue, trigger, actorType, actorID, handoffNote)
 		if reason == ReasonInvocationNotAllowed {
 			if err := h.Queries.DismissIssueBlockerRelease(r.Context(), issue.ID); err != nil {
 				slog.Warn("dismiss blocker release failed", "issue_id", uuidToString(issue.ID), "error", err)

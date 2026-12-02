@@ -757,7 +757,6 @@ func main() {
 	heartbeatScheduler.RecoveryNotifier = h
 
 	srv := newMainHTTPServer(listenAddr(bindHost, port), r)
-	srv := newMainHTTPServer(":"+port, r)
 	collabCallbackServer := newCollabCallbackServer(h, os.Getenv("COLLAB_CALLBACK_ADDR"))
 	profilingServer := profiling.NewServer()
 	maintenanceServer, maintenanceErr := maintenance.NewServer(os.Getenv("MAINTENANCE_PORT"), maintenance.NewService(pool, maintenance.StatusCategory{}))
@@ -1056,6 +1055,7 @@ func main() {
 					slog.Error("portal login listener shutdown interrupted", "error", err)
 					_ = portalLoginServer.Close()
 				}
+			}
 			if collabCallbackServer != nil {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				if err := collabCallbackServer.Shutdown(ctx); err != nil {

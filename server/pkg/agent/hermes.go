@@ -1101,7 +1101,9 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 
 	session := &Session{Messages: msgCh, Result: resCh}
 	if opts.EnableTaskSupplement {
-		session.Supplement = supplements.send
+		session.Supplement = func(ctx context.Context, text string, _ string) error {
+			return supplements.send(ctx, text)
+		}
 		session.SupplementReady = supplements.ready
 	}
 	return session, nil

@@ -376,7 +376,7 @@ func TestFailTaskTraeDisconnectNeedsToolHistory(t *testing.T) {
 			issue := fx.Issue(t, tc.name)
 			id := fx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issue, "status": "running", "max_attempts": 2})
 			t.Cleanup(func() { fx.Exec(t, `DELETE FROM agent_task_queue WHERE parent_task_id = $1`, id) })
-			failed, _, err := svc.FailTaskWithTransition(context.Background(), util.MustParseUUID(id), protocol.TaskFailRequest{
+			failed, _, err := svc.FailTaskWithReport(context.Background(), util.MustParseUUID(id), protocol.TaskFailRequest{
 				Error: disconnect, SessionID: "test-session", FailureReason: tc.reason, NoToolCallsStarted: tc.noToolCallsStarted,
 			})
 			if err != nil {

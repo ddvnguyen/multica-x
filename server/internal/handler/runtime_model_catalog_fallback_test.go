@@ -252,7 +252,7 @@ func TestModelCatalogCacheDecision(t *testing.T) {
 func TestReportModelListResult_PartialHermesReportProvidesConfirmedEffort(t *testing.T) {
 	ctx := context.Background()
 	cache := withModelListStores(t)
-	request, err := testHandler.ModelListStore.Create(ctx, testRuntimeID)
+	request, err := testHandler.ModelListStore.Create(ctx, testRuntimeID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

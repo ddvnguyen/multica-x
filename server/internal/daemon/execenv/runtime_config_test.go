@@ -2860,12 +2860,16 @@ func TestBriefCarriesMemoryNoteNudge(t *testing.T) {
 	} {
 		if got := buildMetaSkillContent("claude", ctx); strings.Contains(got, want) {
 			t.Errorf("brief for %+v must not carry the memory nudge", ctx)
+		}
+	}
+}
+
 // A doc discussion run delivers into the discussion, not onto an issue
 // (MUL-9933): its brief must not send the agent to `multica issue comment add`.
 func TestDocCommentBriefDeliversIntoDiscussion(t *testing.T) {
 	t.Parallel()
 
-	brief := buildMetaSkillContentSlim("claude", TaskContextForEnv{DocID: "doc-1", AgentID: "a-1", AgentName: "Eve", DocsEnabled: true})
+	brief, _ := buildMetaSkillContentSlim("claude", TaskContextForEnv{DocID: "doc-1", AgentID: "a-1", AgentName: "Eve", DocsEnabled: true})
 	for _, want := range []string{"discussion on a Multica doc", "`multica doc comment add`", "## Mentions"} {
 		if !strings.Contains(brief, want) {
 			t.Fatalf("doc brief missing %q:\n%s", want, brief)

@@ -2265,6 +2265,8 @@ func printContinuationReminder(result map[string]any) {
 		return
 	}
 	fmt.Fprintf(os.Stderr, "Note: %s\n", note)
+}
+
 // fetchIssueDescription reads an issue's description and its revision. The
 // revision is nil when the server does not report one.
 func fetchIssueDescription(ctx context.Context, client *cli.APIClient, issueID string) (string, *int64, error) {

@@ -213,6 +213,6 @@ func (h *Handler) createRoleAgent(
 	actorType, actorID := h.resolveActor(r, ownerID, workspaceID)
 	h.publish(protocol.EventAgentCreated, workspaceID, actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
 	obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.AgentCreated(ownerID, workspaceID, uuidToString(created.ID), "", "", req.Template, isFirstAgent))
-	redactAgentResponseForActor(&resp, actorType)
+	redactAgentResponseForActor(&resp, r, actorType)
 	writeJSON(w, http.StatusCreated, resp)
 }

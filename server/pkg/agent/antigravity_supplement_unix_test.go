@@ -105,7 +105,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-steer","statu
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- session.Supplement(t.Context(), "Prefer the smaller fix.") }()
+	go func() { done <- session.Supplement(t.Context(), "Prefer the smaller fix.", "steer") }()
 	var injected []string
 	var reply map[string]any
 	for len(injected) == 0 && time.Now().Before(deadline) {
@@ -233,7 +233,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-own-hooks","s
 	if session.Supplement == nil || !session.SupplementReady() {
 		t.Fatal("negotiated run must settle supplements instead of leaving them pending")
 	}
-	if err := session.Supplement(t.Context(), "guidance"); err == nil || !strings.Contains(err.Error(), "hooks unavailable") {
+	if err := session.Supplement(t.Context(), "guidance", "steer"); err == nil || !strings.Contains(err.Error(), "hooks unavailable") {
 		t.Fatalf("Supplement = %v, want hooks-unavailable failure", err)
 	}
 	if err := os.WriteFile(filepath.Join(cwd, "release"), nil, 0o600); err != nil {

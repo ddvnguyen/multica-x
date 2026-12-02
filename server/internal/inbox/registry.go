@@ -55,13 +55,6 @@ var typeGroups = map[string]string{
 	"quick_create_unconfirmed": "",
 	"autopilot_paused":         "",
 	"autopilot_quota_exceeded": "",
-	"children_done":            "",
-	"project_owner_joined":     "",
-	// Fork ask/plan rows: the agent is stopped until a person answers.
-	// Always delivered, matching the pre-sync CreateIfEligible path which
-	// never consulted mute preferences for these blocking states.
-	"agent_question": "",
-	"plan_review":    "",
 	// The workspace used its monthly app calls (MUL-10047); owners and admins.
 	"app_tool_calls_quota_exceeded": "",
 	"children_done":                 "",
@@ -71,6 +64,11 @@ var typeGroups = map[string]string{
 	"app_action_requested":  "",
 	"app_action_reminder":   "",
 	"app_connect_requested": "",
+	// Fork ask/plan rows: the agent is stopped until a person answers.
+	// Always delivered, matching the pre-sync CreateIfEligible path which
+	// never consulted mute preferences for these blocking states.
+	"agent_question": "",
+	"plan_review":    "",
 	// M-570: a pending memory record waits for a human decision the same way
 	// a parked run does — muting must not hide it.
 	"memory_pending": "",

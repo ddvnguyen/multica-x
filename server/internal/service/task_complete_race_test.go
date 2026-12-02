@@ -156,7 +156,7 @@ func TestFailTask_AlreadyFinalized(t *testing.T) {
 				Bus:     events.New(),
 			}
 
-			got, transitioned, err := svc.FailTaskWithTransition(context.Background(), taskID, protocol.TaskFailRequest{Error: "agent crashed"})
+			got, transitioned, err := svc.FailTaskWithReport(context.Background(), taskID, protocol.TaskFailRequest{Error: "agent crashed"})
 			if err != nil {
 				t.Fatalf("expected no error, got %v", err)
 			}

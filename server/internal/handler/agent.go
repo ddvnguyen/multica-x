@@ -2619,6 +2619,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Subtype != nil {
 		params.Subtype = pgtype.Text{String: *req.Subtype, Valid: true}
+	}
 	if req.ToolDetailsVisibility != nil {
 		if !validToolDetailsVisibility(*req.ToolDetailsVisibility) {
 			writeError(w, http.StatusBadRequest, `tool_details_visibility must be "everyone" or "restricted"`)
@@ -3200,10 +3201,6 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Runtime binding and subtype conversion both need a transaction. Hold the
-	// runtime lock until commit (a preflight-only check is stale as soon as a
-	// public runtime becomes private) and hold the agent row FOR UPDATE across
-	// the conversion guards so a concurrent enqueue cannot slip a task in.
 	// Paid feature check after every permission and validation check above.
 	var invocationAdmission featureAdmission
 	if invocationAddition {
@@ -3228,30 +3225,6 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		defer updateTx.Rollback(r.Context())
 		updateQueries = h.Queries.WithTx(updateTx)
-		defer bindingTx.Rollback(r.Context())
-		updateQueries = h.Queries.WithTx(bindingTx)
-		if _, err := updateQueries.LockWorkspaceForChatSessionCreate(r.Context(), existing.WorkspaceID); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				writeError(w, http.StatusNotFound, "workspace not found")
-			} else {
-				writeError(w, http.StatusInternalServerError, "failed to lock workspace")
-			}
-			return
-		}
-		runtime, err := updateQueries.LockAgentRuntimeForAccessChange(r.Context(), params.RuntimeID)
-		if err != nil || runtime.WorkspaceID != existing.WorkspaceID {
-			writeError(w, http.StatusBadRequest, "invalid runtime_id")
-			return
-		}
-		if !h.canUseRuntimeForAgent(r, member, runtime) {
-			writeError(w, http.StatusForbidden, "this runtime is private; ask its owner to grant you access before moving agents onto it")
-			return
-		}
-		if runtime.Visibility == "private" && !service.RuntimeAllowsUser(runtime, existing.OwnerID) {
-			writeError(w, http.StatusForbidden, "the agent owner does not have access to this runtime")
-			return
-		}
-		params.RuntimeMode = pgtype.Text{String: runtime.RuntimeMode, Valid: true}
 
 		if req.RuntimeID != nil {
 			member, ok := h.workspaceMember(w, r, uuidToString(existing.WorkspaceID))
@@ -3271,7 +3244,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "invalid runtime_id")
 				return
 			}
-			if !canUseRuntimeForAgent(member, runtime) {
+			if !h.canUseRuntimeForAgent(r, member, runtime) {
 				writeError(w, http.StatusForbidden, "this runtime is private; ask its owner to grant you access before moving agents onto it")
 				return
 			}
@@ -3780,7 +3753,7 @@ func (h *Handler) acpThinkingDecision(ctx context.Context, provider string, runt
 	if !agent.UsesACPCatalogThinking(provider) {
 		return acpEffortPresent
 	}
-	snapshot, partial := h.currentModelCatalog(ctx, uuidToString(runtimeID), provider)
+	snapshot, partial := h.currentModelCatalog(ctx, uuidToString(runtimeID), uuidToString(runtimeID), provider)
 	if partial {
 		for _, entry := range snapshot.Models {
 			if model == "" && !entry.Default || model != "" && entry.ID != model {
@@ -4047,7 +4020,6 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.hydrateTaskTierNames(r.Context(), workspaceID, resp)
-	if err := h.redactForeignChatTaskContent(r.Context(), requestUserID(r), tasks, resp); err != nil {
 	if err := h.redactForeignChatTaskContent(r.Context(), h.privateViewerID(r), tasks, resp); err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return
@@ -4437,7 +4409,6 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		kept = append(kept, t)
 	}
 	h.hydrateTaskTierNames(r.Context(), workspaceID, resp)
-	if err := h.redactForeignChatTaskContent(r.Context(), requestUserID(r), kept, resp); err != nil {
 	if err := h.redactForeignChatTaskContent(r.Context(), h.privateViewerID(r), kept, resp); err != nil {
 		slog.Warn("agent task snapshot: resolve chat owners failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")

@@ -932,21 +932,6 @@ func Brief(in BriefInput) string {
 	return b.String()
 }
 
-// isOwnerHandoff reports whether a step hands an issue off to a human owner
-// (a member, the creator, or the project lead) rather than to an agent or
-// squad. Such handoffs are "Wait for decision" style moves: they should only
-// happen when an owner decision is genuinely needed. The review column is not
-// one of them: delivered work normally goes to the owner for acceptance.
-func isOwnerHandoff(s Step) bool {
-	if s.StatusKey == issuestatus.InReview {
-		return false
-	}
-	switch s.Handler.Type {
-	case HandlerMember, HandlerCreator, HandlerProjectLead:
-		// Project leads may be agents; treat as owner-facing by default.
-		return true
-	}
-	return false
 func writeBriefTitle(b *strings.Builder, in BriefInput) {
 	title := briefLine(in.Workflow.Name)
 	if project := briefLine(in.ProjectName); project != "" {
@@ -1025,6 +1010,23 @@ func (in BriefInput) atTerminal() bool {
 
 // briefLine keeps a user-authored name on one line of a brief: line breaks
 // and tabs become single spaces and other control characters are dropped.
+// isOwnerHandoff reports whether a step hands an issue off to a human owner
+// (a member, the creator, or the project lead) rather than to an agent or
+// squad. Such handoffs are "Wait for decision" style moves: they should only
+// happen when an owner decision is genuinely needed. The review column is not
+// one of them: delivered work normally goes to the owner for acceptance.
+func isOwnerHandoff(s Step) bool {
+	if s.StatusKey == issuestatus.InReview {
+		return false
+	}
+	switch s.Handler.Type {
+	case HandlerMember, HandlerCreator, HandlerProjectLead:
+		// Project leads may be agents; treat as owner-facing by default.
+		return true
+	}
+	return false
+}
+
 func briefLine(s string) string {
 	return strings.Join(strings.Fields(briefText(s)), " ")
 }

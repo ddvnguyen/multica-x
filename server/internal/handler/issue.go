@@ -4644,6 +4644,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote, override)
+	if issueRunTriggeredAgent(resp.RunOutcome) {
+		h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID)
+	}
 	// Jev shadow mode (M-592): observe the routing decision without touching
 	// it. SnapshotRoute filters to Leader/Orchestrator reassigns; everything
 	// else returns nil. Post-commit, asynchronous through the pool — never in
@@ -4652,9 +4655,6 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		shadow.AssessRoute(shadow.SnapshotRoute(r.Context(), issue,
 			prevIssue.AssigneeType.String, uuidToString(prevIssue.AssigneeID),
 			actorType, actorID, false, handoff != nil))
-	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote)
-	if issueRunTriggeredAgent(resp.RunOutcome) {
-		h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID)
 	}
 
 	// Sub-issue rules on the parent (the child_done system rule and sub-issue
@@ -5561,15 +5561,15 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, workspaceID, batchHandoffNote, override)
+			if issueRunTriggeredAgent(runOutcome) {
+				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID)
+			}
 			// Jev shadow mode (M-592): same observation as the single-update
 			// path. Nil-safe no-op when the flag is off.
 			if shadow := h.TaskService.JevShadow; shadow != nil && shadow.Enabled() && trigger.Source == service.RunSourceAssign {
 				shadow.AssessRoute(shadow.SnapshotRoute(r.Context(), issue,
 					prevIssue.AssigneeType.String, uuidToString(prevIssue.AssigneeID),
 					actorType, actorID, false, handoff != nil))
-			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, workspaceID, batchHandoffNote)
-			if issueRunTriggeredAgent(runOutcome) {
-				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID)
 			}
 
 			// No status change — not even → cancelled — cancels active tasks here,
