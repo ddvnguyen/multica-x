@@ -1,0 +1,180 @@
+package service
+
+// M-695: the provider-reset parser behind the tier cooldown. Every row of the
+// decision the Architect approved is here: the four clock forms, the duration
+// form, and each fallback back to DefaultTierCooldown.
+
+import (
+	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
+)
+
+func TestTierResetAt(t *testing.T) {
+	// 2026-12-01T16:00Z is 2026-12-01 23:00 in Asia/Ho_Chi_Minh (+07).
+	now := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
+	hanoi := func(y int, mo time.Month, d, h, mi int) time.Time {
+		return time.Date(y, mo, d, h, mi, 0, 0, time.FixedZone("ICT", 7*60*60)).UTC()
+	}
+
+	cases := []struct {
+		name string
+		msg  string
+		want time.Time
+		ok   bool
+	}{
+		{
+			// The form M-175's Role runs actually carried.
+			name: "weekly limit with a dated clock",
+			msg:  "You've hit your weekly limit · resets Dec 2, 5am (Asia/Ho_Chi_Minh)",
+			want: hanoi(2026, 12, 2, 5, 0),
+			ok:   true,
+		},
+		{
+			name: "clock with minutes, next occurrence",
+			msg:  "You've hit your 5-hour limit · resets 2:10am (Asia/Ho_Chi_Minh)",
+			want: hanoi(2026, 12, 2, 2, 10),
+			ok:   true,
+		},
+		{
+			name: "clock without minutes, next occurrence",
+			msg:  "You've hit your weekly limit · resets 5am (Asia/Ho_Chi_Minh)",
+			want: hanoi(2026, 12, 2, 5, 0),
+			ok:   true,
+		},
+		{
+			name: "pm clock in UTC rolls to tomorrow when already past",
+			msg:  "rate limited · resets 2pm (UTC)",
+			want: time.Date(2026, 12, 2, 14, 0, 0, 0, time.UTC),
+			ok:   true,
+		},
+		{
+			name: "noon and midnight edges",
+			msg:  "resets 12am (UTC)",
+			want: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC),
+			ok:   true,
+		},
+		{
+			name: "duration form, days and hours",
+			msg:  "429 OpenCode Go usage limit reached (monthly, resets in 3d 15h)",
+			want: now.Add(3*24*time.Hour + 15*time.Hour),
+			ok:   true,
+		},
+		{
+			name: "duration form, minutes",
+			msg:  "resets in 45m",
+			want: now.Add(45 * time.Minute),
+			ok:   true,
+		},
+
+		// Fallbacks: each keeps DefaultTierCooldown.
+		{
+			name: "no reset text at all",
+			msg:  "opencode model selection failed: model not found",
+			ok:   false,
+		},
+		{
+			name: "unknown zone",
+			msg:  "resets 5am (Mars/Olympus)",
+			ok:   false,
+		},
+		{
+			name: "dated clock already past",
+			msg:  "resets Dec 2, 5am (Asia/Ho_Chi_Minh)",
+			ok:   false,
+		},
+		{
+			name: "dated clock beyond the horizon",
+			msg:  "resets Dec 20, 5am (UTC)",
+			ok:   false,
+		},
+		{
+			name: "duration beyond the horizon",
+			msg:  "resets in 20d",
+			ok:   false,
+		},
+		{
+			name: "clock without a zone",
+			msg:  "resets 5am",
+			ok:   false,
+		},
+		{
+			name: "impossible hour",
+			msg:  "resets 13am (UTC)",
+			ok:   false,
+		},
+		{
+			name: "no number after resets in",
+			msg:  "resets in",
+			ok:   false,
+		},
+		{
+			name: "prose that is not a reset",
+			msg:  "resets soon",
+			ok:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// The "dated clock already past" row needs a now after the date.
+			reference := now
+			if tc.name == "dated clock already past" {
+				reference = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+			}
+			got, ok := tierResetAt(tc.msg, reference)
+			if ok != tc.ok {
+				t.Fatalf("ok = %v, want %v (got %s)", ok, tc.ok, got)
+			}
+			if !ok {
+				return
+			}
+			if !got.Equal(tc.want) {
+				t.Fatalf("reset = %s, want %s", got.UTC(), tc.want.UTC())
+			}
+		})
+	}
+}
+
+// TestTierResetAtHorizonBoundary pins the 8-day rule from both sides: exactly
+// at the horizon is honored, a minute past it falls back.
+func TestTierResetAtHorizonBoundary(t *testing.T) {
+	now := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
+	if got, ok := tierResetAt("resets in 8d", now); !ok || !got.Equal(now.Add(tierResetMaxHorizon)) {
+		t.Fatalf("8d = %s, %v; want the horizon honored", got, ok)
+	}
+	if _, ok := tierResetAt("resets in 8d 1m", now); ok {
+		t.Fatal("8d 1m must fall back to the default cooldown")
+	}
+}
+
+// TestTierCooldownUntil pins which reasons honor a stated reset and which keep
+// the blind default.
+func TestTierCooldownUntil(t *testing.T) {
+	now := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
+	msg := "You've hit your weekly limit · resets Dec 2, 5am (Asia/Ho_Chi_Minh)"
+	want := time.Date(2026, 12, 1, 22, 0, 0, 0, time.UTC) // 05:00 +07 on Dec 2
+
+	for _, reason := range []string{
+		taskfailure.ReasonAgentProviderQuotaLimit.String(),
+		taskfailure.ReasonAgentProviderCapacityOrRateLimit.String(),
+	} {
+		if got := tierCooldownUntil(reason, msg, now); !got.Equal(want) {
+			t.Errorf("%s: cooldown = %s, want the stated reset %s", reason, got, want)
+		}
+	}
+
+	// A missing model is a property of the member, not a quota window: it keeps
+	// the short default even when the text happens to name a reset.
+	got := tierCooldownUntil(taskfailure.ReasonAgentModelNotFoundOrUnavailable.String(), msg, now)
+	if !got.Equal(now.Add(DefaultTierCooldown)) {
+		t.Fatalf("model_not_found cooldown = %s, want default %s", got, now.Add(DefaultTierCooldown))
+	}
+
+	// Unparsable text on a resetting reason keeps the default too.
+	got = tierCooldownUntil(taskfailure.ReasonAgentProviderQuotaLimit.String(), "quota exceeded", now)
+	if !got.Equal(now.Add(DefaultTierCooldown)) {
+		t.Fatalf("unparsable cooldown = %s, want default %s", got, now.Add(DefaultTierCooldown))
+	}
+}
