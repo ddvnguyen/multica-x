@@ -6180,8 +6180,12 @@ func (s *TaskService) FailTaskWithTransition(ctx context.Context, taskID pgtype.
 		// M-481: cooldown is per member. A 429 on one provider must not block
 		// another member of the same tier. Legacy tasks (no member_id) keep the
 		// old tier-level cooldown.
+		//
+		// M-695: a provider that states its reset gets that instant, not the
+		// blind 15m default — otherwise a weekly quota failure re-selects the
+		// exhausted tier minutes later while the window still has days to run.
 		if tierCooldownReasons[failureReason] {
-			until := pgtype.Timestamptz{Time: time.Now().Add(DefaultTierCooldown), Valid: true}
+			until := pgtype.Timestamptz{Time: tierCooldownUntil(failureReason, errMsg, time.Now()), Valid: true}
 			if t.TierMemberID.Valid {
 				if err := qtx.SetModelTierMemberCooldown(ctx, db.SetModelTierMemberCooldownParams{
 					ID:            t.TierMemberID,
@@ -6516,6 +6520,16 @@ func (s *TaskService) FailTaskWithTransition(ctx context.Context, taskID pgtype.
 	// was persisted in the chat transcript. A retry-pending attempt stays silent
 	// because its child reports the eventual terminal outcome.
 	s.broadcastTaskFailedEvent(ctx, task, errMsg, failureReason, retried != nil)
+
+	// M-695: an auto-resolved tier run that died on a provider quota/capacity
+	// refusal hands the work to the agent's next tier. It runs after the
+	// failure is broadcast, so the replacement's queued event follows it, and
+	// after the auto-retry decision, because a created retry child is already
+	// the successor this failure gets. The resolver bounds it (no eligible
+	// member left → no run) and it never turns this failure into an error.
+	if tierFailoverEligible(task, failureReason, retried != nil) {
+		s.failoverTierRun(ctx, task, failureReason)
+	}
 
 	// M-351: failing frees a provider slot — same restamp trigger as complete.
 	s.RestampRuntimelessTierTasks(ctx)
