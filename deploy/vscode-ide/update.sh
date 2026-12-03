@@ -12,6 +12,9 @@ VERSIONS="${HOME}/.local/lib/code-server-versions"
 CURRENT="${HOME}/.local/lib/code-server-current"
 SERVICE="${CODESERVER_SERVICE:-code-server.service}"
 HEALTH="${CODESERVER_HEALTH:-http://127.0.0.1:8096/healthz}"
+# Pin a release ("v4.146.0") instead of taking the latest, and to rehearse the
+# rollback branch against a deliberately broken build. Empty means latest.
+PINNED_TAG="${CODESERVER_TAG:-}"
 
 log() { printf '%s %s\n' "$(date -Is)" "$*"; }
 
@@ -20,8 +23,11 @@ if [ -L "$CURRENT" ]; then
   previous="$(readlink -f "$CURRENT")"
 fi
 
-tag="$(curl -fsSL https://api.github.com/repos/coder/code-server/releases/latest \
-  | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
+tag="$PINNED_TAG"
+if [ -z "$tag" ]; then
+  tag="$(curl -fsSL https://api.github.com/repos/coder/code-server/releases/latest \
+    | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
+fi
 if [ -z "$tag" ]; then
   log "could not read the latest code-server release"
   exit 1

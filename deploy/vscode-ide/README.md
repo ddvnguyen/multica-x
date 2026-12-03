@@ -76,6 +76,7 @@ it, and VSIX installs come from Open VSX or an unpacked directory.
 ~/.config/code-server/config.yaml              bind address + password (0600)
 ~/.config/code-server/multica.env              MULTICA_VSCODE_TOKEN (0600)
 ~/.config/systemd/user/code-server.service     the unit (this directory)
+~/.config/systemd/user/code-server-update.*     the daily updater (this directory)
 ~/.local/share/multica-ide/update.sh           the updater (this directory)
 ~/.local/share/code-server/extensions/         installed extensions
 ```
@@ -92,8 +93,10 @@ curl -fsSL "https://github.com/coder/code-server/releases/download/$TAG/code-ser
   | tar -xz -C ~/.local/lib/code-server-versions/$VER --strip-components=1
 ln -sfn ~/.local/lib/code-server-versions/$VER ~/.local/lib/code-server-current
 
-# 1. The unit and the updater.
+# 1. The units and the updater.
 install -Dm644 deploy/vscode-ide/code-server.service ~/.config/systemd/user/code-server.service
+install -Dm644 deploy/vscode-ide/code-server-update.service ~/.config/systemd/user/code-server-update.service
+install -Dm644 deploy/vscode-ide/code-server-update.timer ~/.config/systemd/user/code-server-update.timer
 install -Dm755 deploy/vscode-ide/update.sh ~/.local/share/multica-ide/update.sh
 
 # 2. The token the panels authenticate with (never committed).
@@ -118,6 +121,7 @@ JSON
 
 systemctl --user daemon-reload
 systemctl --user enable --now code-server.service
+systemctl --user enable --now code-server-update.timer
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8096/healthz
 ```
 
@@ -141,8 +145,27 @@ command that asked for it.
 
 From a shell: `bash ~/.local/share/multica-ide/update.sh`.
 
+The unattended path is `code-server-update.timer`: `OnCalendar=daily` with a 2 h
+`RandomizedDelaySec`, `Persistent=true`, running the oneshot
+`code-server-update.service`. It is enabled the same way the server is
+(`systemctl --user enable --now code-server-update.timer`).
+
 Either way the previous version stays on disk; the script rolls back if the new
-build does not answer `/healthz` within 30 seconds.
+build does not answer `/healthz` within 30 seconds. `CODESERVER_TAG=v4.145.2`
+pins a release instead of taking the latest, which is also how the rollback branch
+is rehearsed.
+
+Proven end to end on 2026-12-04 against the live unit:
+
+```
+latest, already installed  switching to 4.146.0 -> healthy (1 s)
+pinned download            downloading 4.145.2 -> switching -> healthy (9 s, 699 MB)
+broken build               switching to 0.0.0-broken -> did not become healthy in 30 s
+                           -> rolling back to 4.145.2 -> healthz 200, exit 1
+```
+
+The timer itself shows up in `systemctl --user list-timers` with the next run
+scheduled; its first fired run is the first line above's code path.
 
 ## Verified (2026-12-04, code-server 4.146.0 / Code 1.146.0)
 
