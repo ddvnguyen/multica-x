@@ -77,6 +77,18 @@ var guestRoutes = compileGuestRoutes([]string{
 	"PUT /api/projects/*/subscription",
 	"DELETE /api/projects/*/subscription",
 
+	// Fork surfaces the workspace shell and the issue page read on every
+	// load: the Decisions queue, the tier and role registry a picker offers
+	// (member-visible reads, like "GET /api/agents"), agent presets, and the
+	// ask/plan panel the issue page opens.
+	"GET /api/workspaces/*/decisions",
+	"GET /api/workspaces/*/decisions/*/*",
+	"GET /api/workspaces/*/tiers",
+	"GET /api/workspaces/*/tiers/roles",
+	"GET /api/workspaces/*/presets",
+	"GET /api/workspaces/*/issues/*/ask-plan",
+	"GET /api/issues/*/decision-records",
+
 	// What an issue page needs to render.
 	"GET /api/labels",
 	"GET /api/issue-statuses",
