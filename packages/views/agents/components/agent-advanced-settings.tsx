@@ -30,6 +30,7 @@ import { McpConfigTab } from "./tabs/mcp-config-tab";
 import { AgentAppsTab } from "./tabs/agent-apps-tab";
 import { QoderAgentTab } from "./tabs/qoder-agent-tab";
 import { RuntimeConfigTab } from "./tabs/runtime-config-tab";
+import { AgentLifecycleSection } from "./agent-lifecycle-section";
 import { SessionPolicyEditor } from "../../session-policy/session-policy-editor";
 import { AgentDetailInspector } from "./agent-detail-inspector";
 import { AgentAccessSettings } from "./agent-access-settings";
@@ -94,6 +95,8 @@ interface AgentAdvancedSettingsProps {
   /** The open section, or `null` when the dialog is closed. */
   section: AdvancedSection | null;
   onSectionChange: (section: AdvancedSection | null) => void;
+  /** Present when the caller may archive or restore this agent. */
+  lifecycle?: { onArchive: () => void; onRestore: () => void };
 }
 
 /**
@@ -111,6 +114,7 @@ export function AgentAdvancedSettings({
   canEdit,
   section,
   onSectionChange,
+  lifecycle,
 }: AgentAdvancedSettingsProps) {
   const { t } = useT("agents");
   const composioMCPAppsEnabled = useFeatureEnabled(
@@ -269,6 +273,15 @@ export function AgentAdvancedSettings({
                       currentUserId={currentUserId}
                       canEdit={canEdit}
                       onUpdate={onUpdate}
+                      footer={
+                        lifecycle ? (
+                          <AgentLifecycleSection
+                            archived={!!agent.archived_at}
+                            onArchive={lifecycle.onArchive}
+                            onRestore={lifecycle.onRestore}
+                          />
+                        ) : null
+                      }
                     />
                   )}
                   {active.id === "access" && (
@@ -276,6 +289,7 @@ export function AgentAdvancedSettings({
                       agent={agent}
                       members={members}
                       currentUserId={currentUserId}
+                      canEdit={canEdit}
                       onDirtyChange={setDirty}
                       onUpdate={onUpdate}
                     />

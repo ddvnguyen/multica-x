@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,6 +24,10 @@ import (
 var ErrWakeupInput = errors.New("invalid wakeup")
 var ErrWakeupConflict = errors.New("wakeup changed; refresh and retry")
 var ErrWakeupForbidden = errors.New("wakeup permission denied")
+
+// ErrWakeupAgentNotInvocable is the ErrWakeupForbidden case where the rule's
+// target agent cannot be invoked by this caller, so the run could never start.
+var ErrWakeupAgentNotInvocable = fmt.Errorf("%w: the agent cannot be run", ErrWakeupForbidden)
 
 // WakeupEventTypes is independent of plugin availability. These facts have
 // transactional capture into matching receipts, including non-HTTP writers.
@@ -103,7 +108,10 @@ func (s *IssueWakeupService) Expiry(in *WakeupInput, now time.Time) (pgtype.Time
 	return pgtype.Timestamptz{Time: at, Valid: true}, pgtype.Int8{}, nil
 }
 
-type IssueWakeupService struct{ Tasks *TaskService }
+type IssueWakeupService struct {
+	Tasks              *TaskService
+	blockersBackfilled atomic.Bool
+}
 
 func (s *IssueWakeupService) Validate(in *WakeupInput, now time.Time) (pgtype.Timestamptz, error) {
 	bad := func(msg string) (pgtype.Timestamptz, error) {
@@ -476,7 +484,13 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	}
 	agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: agentID, WorkspaceID: issue.WorkspaceID})
 	if err != nil {
-		return out, ErrWakeupForbidden
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The rule's target does not resolve in this workspace: report
+			// it as an agent that cannot be run, so the form can point at
+			// the agent instead of a bare permission refusal.
+			return out, ErrWakeupAgentNotInvocable
+		}
+		return out, err
 	}
 	if err = s.authorize(ctx, q, issue.WorkspaceID, member, agent); err != nil {
 		return out, err
@@ -699,11 +713,14 @@ func (s *IssueWakeupService) authorize(ctx context.Context, q *db.Queries, ws, m
 	// M-681: a runtime-less Role is authorizable while its workspace flag is
 	// on — its tier supplies the route at fire time. Anything else without a
 	// runtime (plain Agent, flag-off Role) stays fail-closed.
-	if a.ArchivedAt.Valid || !member.Valid {
+	if !member.Valid {
 		return ErrWakeupForbidden
 	}
+	if a.ArchivedAt.Valid {
+		return ErrWakeupAgentNotInvocable
+	}
 	if !a.RuntimeID.Valid && !roleRunEnabled(ctx, s.Tasks, a) {
-		return ErrWakeupForbidden
+		return ErrWakeupAgentNotInvocable
 	}
 	if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: member, WorkspaceID: ws}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -712,7 +729,7 @@ func (s *IssueWakeupService) authorize(ctx context.Context, q *db.Queries, ws, m
 		return err
 	}
 	if !CanMemberInvokeAgent(ctx, q, a, member, ws) {
-		return ErrWakeupForbidden
+		return ErrWakeupAgentNotInvocable
 	}
 	return nil
 }
@@ -1118,7 +1135,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	}
 	var overlay runtimeMCPOverlayData
 	if candidate.ID.Valid && s.authorize(ctx, s.Tasks.Queries, prev.WorkspaceID, prev.CreatedBy, candidate) == nil {
-		overlay = s.Tasks.buildRuntimeMCPOverlay(ctx, prev.CreatedBy, candidate)
+		o, oerr := s.Tasks.buildRuntimeMCPOverlay(ctx, prev.CreatedBy, candidate)
+		if oerr != nil {
+			return oerr
+		}
+		overlay = o
 	}
 	tx, err := s.Tasks.TxStarter.Begin(ctx)
 	if err != nil {
@@ -1246,7 +1267,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			if next, err = s.pollCondition(ctx, tx, q, w, now); err != nil {
 				return err
 			}
-		} else if _, _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
+		} else if _, _, _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
 			return err
 		}
 	}
@@ -1415,6 +1436,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			return err
 		}
 		if self {
+			// An acknowledged event leaves the rule waiting for its first run.
+			// An acknowledged condition has already been satisfied.
+			if w.Kind == "event" && w.Mode == "once" && len(w.Condition) == 0 && !timedOut {
+				enabled = w.Enabled
+			}
 			if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
 				return err
 			}

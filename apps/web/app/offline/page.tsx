@@ -1,4 +1,5 @@
 "use client";
+/* eslint-disable no-restricted-syntax -- standalone PWA offline fallback page */
 
 import Link from "next/link";
 

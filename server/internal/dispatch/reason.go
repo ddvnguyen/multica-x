@@ -19,6 +19,11 @@ const (
 	ReasonQueued    ReasonCode = "queued"
 	ReasonCoalesced ReasonCode = "coalesced"
 	ReasonDeferred  ReasonCode = "deferred"
+	// ReasonRunSuppressed: an issue write would have started a run, and the
+	// caller's suppress_run (the CLI's --no-start) held it back. Kept apart from
+	// deferred, which backlog parking also reports, so a client can tell a run
+	// the caller declined from one that was never on the table.
+	ReasonRunSuppressed ReasonCode = "run_suppressed"
 	// ReasonSteered: the comment went into the target's running turn.
 	ReasonSteered ReasonCode = "steered"
 
@@ -109,6 +114,10 @@ const (
 	// IS queued (tier_parked) and runs when capacity frees — never silently
 	// moved to another tier.
 	ReasonTierWaitingCapacity ReasonCode = "tier_waiting_capacity"
+	// ReasonHandedToLeader: a squad member handed the issue to another member,
+	// but the squad's handoff guard (round or daily limit) sent it to the squad
+	// leader instead. The leader's run covers the comment.
+	ReasonHandedToLeader ReasonCode = "handed_to_leader"
 	// ReasonInternalError: an unexpected server error prevented a clean decision.
 	ReasonInternalError ReasonCode = "internal_error"
 )

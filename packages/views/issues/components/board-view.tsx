@@ -8,7 +8,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
   useSensor,
   useSensors,
   type DragStartEvent,
@@ -30,7 +29,7 @@ import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { propertyIdFromViewKey } from "@multica/core/issues/stores/view-store";
 import { propertyListOptions, useSetIssueProperty, useUnsetIssueProperty } from "@multica/core/properties";
 import { useWorkspaceId } from "@multica/core/hooks";
-import type { IssueGrouping } from "@multica/core/issues/stores/view-store";
+import type { IssueGrouping, StaticSortField } from "@multica/core/issues/stores/view-store";
 import { useActorName } from "@multica/core/workspace/hooks";
 import {
   BoardColumn,
@@ -65,7 +64,9 @@ import type {
   IssueGroupBranches,
   IssueGroupPageState,
 } from "../surface/use-issue-group-branches";
+import { SORT_LABEL_KEY } from "../utils/sort-label";
 import { useDragSettle } from "./use-drag-settle";
+import { createIssueDropAnimation, ISSUE_DRAG_OVERLAY_CLASS } from "./drag-drop-animation";
 import { useIssuePeekActions } from "../surface/peek-context";
 import { useBoardDragPan } from "./use-board-drag-pan";
 import { useRestoredScrollRef } from "../../platform";
@@ -84,6 +85,7 @@ import {
   getMoveUpdates,
   propertyGroupId,
   projectGroupId,
+  IssueCardPointerSensor,
 } from "../utils/drag-utils";
 import { useStatusLabel } from "../utils/status-label";
 
@@ -362,13 +364,12 @@ function BoardViewImpl({
     },
     [setIssuePropertyMutation, t, unsetIssuePropertyMutation],
   );
-  const sortFieldKey = sortBy === "created_at" ? "created" : sortBy;
   const sortPropertyId = propertyIdFromViewKey(sortBy);
   const sortLabel = sortBy !== "position"
     ? t(($) => $.board.ordered_by, {
         field: sortPropertyId
           ? workspaceProperties.find((p) => p.id === sortPropertyId)?.name ?? ""
-          : t(($) => $.display[`sort_${sortFieldKey}` as keyof typeof $.display]),
+          : t(($) => $.display[SORT_LABEL_KEY[sortBy as StaticSortField]]),
       })
     : null;
   const { getActorName } = useActorName();
@@ -510,6 +511,8 @@ function BoardViewImpl({
 
   // --- Drag state ---
   const [activeIssue, setActiveIssue] = useState<Issue | null>(null);
+  const skipDropAnimationRef = useRef(false);
+  const dropAnimation = useMemo(() => createIssueDropAnimation(skipDropAnimationRef), []);
   const [pendingHandoff, setPendingHandoff] = useState<{
     issue: Issue;
     status: IssueStatus;
@@ -600,7 +603,7 @@ function BoardViewImpl({
   }
 
   const sensors = useSensors(
-    useSensor(PointerSensor, {
+    useSensor(IssueCardPointerSensor, {
       activationConstraint: { distance: 5 },
     })
   );
@@ -633,6 +636,7 @@ function BoardViewImpl({
 
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {
+      skipDropAnimationRef.current = false;
       isDraggingRef.current = true;
       const issue = issueMapRef.current.get(event.active.id as string) ?? null;
       setActiveIssue(issue);
@@ -683,8 +687,10 @@ function BoardViewImpl({
       isDraggingRef.current = false;
       setActiveIssue(null);
 
-      const resetColumns = () =>
+      const resetColumns = () => {
+        skipDropAnimationRef.current = true;
         setColumns(buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
+      };
 
       if (!over) {
         resetColumns();
@@ -862,6 +868,7 @@ function BoardViewImpl({
   // column mirror resyncing with the cache afterwards — see the same handler in
   // list-view for the touch path that makes this routine (MUL-6240).
   const handleDragCancel = useCallback(() => {
+    skipDropAnimationRef.current = true;
     isDraggingRef.current = false;
     setActiveIssue(null);
     setColumns(buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
@@ -1003,9 +1010,9 @@ function BoardViewImpl({
         )}
       </div>
 
-      <DragOverlay dropAnimation={null}>
+      <DragOverlay dropAnimation={dropAnimation}>
         {activeIssue ? (
-          <div style={{ width: BOARD_CARD_WIDTH }} className="rotate-1 cursor-grabbing opacity-90 shadow-lg shadow-black/10">
+          <div style={{ width: BOARD_CARD_WIDTH }} className={ISSUE_DRAG_OVERLAY_CLASS}>
             <BoardCardContent
               issue={activeIssue}
               childProgress={childProgressMap.get(activeIssue.id)}

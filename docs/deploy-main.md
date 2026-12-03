@@ -130,8 +130,9 @@ The script reads `BACKEND_PORT` and `FRONTEND_PORT` from the stack `.env`,
 defaulting to `3702` and `3180`. The `MULTICA_IMAGE_TAG` update only rewrites
 that one line, so operator-set flags such as `FF_AGENT_ROLE_TYPE=true` survive
 every deploy — but the flag only reaches the backend if the stack's
-`compose.yml` maps it (`FF_AGENT_ROLE_TYPE: ${FF_AGENT_ROLE_TYPE:-}` under the
-backend `environment`, mirroring `docker-compose.selfhost.yml`). Keep both the
+`compose.yml` maps it (`FF_AGENT_ROLE_TYPE:` under the backend `environment`,
+a bare flag like the other `FF_` ones so an unset value stays absent instead of
+being pinned off, mirroring `docker-compose.selfhost.yml`). Keep both the
 `.env` value and the compose mapping, or the next deploy serves the Role UI
 dark despite the flag (M-539).
 

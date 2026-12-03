@@ -104,3 +104,10 @@ describe("onDefaultStorageAdapterChanged", () => {
     setDefaultStorage(defaultStorage);
   });
 });
+
+it("enumerates stored entries rather than the Storage implementation's methods", () => {
+  localStorage.setItem("preference:one", "first");
+  localStorage.setItem("preference:two", "second");
+
+  expect(defaultStorage.keys?.().sort()).toEqual(["preference:one", "preference:two"]);
+});

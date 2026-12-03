@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { useIssueOpeningStore, type IssueOpenMode } from "@multica/core/issues/stores/issue-opening-store";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
 
 export type SidePreviewOpenTarget =
@@ -122,7 +122,7 @@ export function IssueOpeningCapabilityProvider({
 
   const openIssueInTab = useCallback((issueId: string, activate = true) => {
     if (!supportsTabs || !navigation.openInNewTab) return false;
-    navigation.openInNewTab(paths.issueDetail(issueId), issueId, { activate });
+    navigation.openInNewTab(paths.issueDetail(issueRouteRef({ id: issueId, identifier: null })), issueId, { activate });
     return true;
   }, [supportsTabs, navigation, paths]);
 

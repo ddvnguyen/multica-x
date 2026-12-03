@@ -1,7 +1,7 @@
 {
   "name": "@multica/desktop",
   "productName": "Multica",
-  "version": "0.11.1",
+  "version": "0.14.0",
   "private": true,
   "description": "Multica Desktop — native desktop client for the Multica platform.",
   "homepage": "https://multica.ai",
@@ -48,6 +48,7 @@
     "@tanstack/react-query": "catalog:",
     "electron-updater": "^6.8.3",
     "fix-path": "^5.0.0",
+    "motion": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-router-dom": "^7.6.0",

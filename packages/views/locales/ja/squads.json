@@ -96,6 +96,21 @@
     "visibility": "公開範囲",
     "visibility_workspace": "ワークスペース"
   },
+  "handoff": {
+    "section_title": "連携方法",
+    "mode_leader_title": "リーダーが割り振る",
+    "mode_leader_description": "各ステップはリーダー {{leader}} に戻り、次の担当をリーダーが決めます。既存のスクワッドの既定です。",
+    "mode_direct_title": "メンバーが直接引き継ぐ",
+    "mode_direct_description": "リーダーは最初の担当と例外対応を受け持ちます。メンバーは次のステップを自分で選び、レビューや人への確認の引き継ぎではリーダーを起こしません。",
+    "guard_rounds": "レビューの往復は最大 {{limit}} 回",
+    "guard_daily": "1 タスクあたり 1 日最大 {{limit}} 回の引き継ぎ",
+    "guard_failed": "実行失敗 → リーダーに戻す",
+    "guard_no_next": "次の担当なし → リーダーに戻す",
+    "saved": "連携方法を更新しました",
+    "brief_title": "メンバーが受け取る内容",
+    "brief_hint": "このスクワッドのタスクで実行するたびに追加されます",
+    "brief_empty": "エージェントメンバーはまだいません"
+  },
   "toasts": {
     "member_added": "メンバーを追加しました",
     "member_add_failed": "メンバーを追加できませんでした",
@@ -111,14 +126,14 @@
   },
   "profile_card": {
     "unavailable": "スクワッドを利用できません",
-    "detail_link": "詳細 →",
+    "detail_link": "詳細を見る →",
     "archived": "アーカイブ済み",
     "member_count_other": "メンバー {{count}}名",
     "members_section": "メンバー",
     "more_members_other": "他 {{count}}名"
   },
   "instructions_tab": {
-    "description": "リーダーは、このスクワッドに割り当てられたタスクを処理するたびにこの指示を読みます。",
+    "description": "リーダーとすべてのエージェントメンバーは、このスクワッドに割り当てられたタスクを処理するたびにこの指示を読みます。",
     "unsaved_changes": "保存していない変更",
     "save_button": "保存",
     "placeholder": "例：必ず失敗するテストから始める。コミットは小さく独立させる。"
@@ -126,17 +141,6 @@
   "scope": {
     "mine": "自分のスクワッド",
     "all": "すべてのスクワッド"
-  },
-  "toolbar": {
-    "display": "表示",
-    "sort_by": "並び替え",
-    "direction_asc": "昇順",
-    "direction_desc": "降順",
-    "section_columns": "列",
-    "result_count_title": "該当スカッド / すべてのスカッド",
-    "filter_label": "フィルター",
-    "filter_active_count_other": "{{count}} 件のフィルター",
-    "clear_filters": "フィルターをクリア"
   },
   "intro": {
     "title": "エージェントをスクワッドにして、チームとして動かす",
@@ -167,6 +171,17 @@
       "role_testing": "テスト",
       "role_product": "プロダクト"
     }
+  },
+  "toolbar": {
+    "display": "表示",
+    "sort_by": "並び替え",
+    "direction_asc": "昇順",
+    "direction_desc": "降順",
+    "section_columns": "列",
+    "result_count_title": "該当スカッド / すべてのスカッド",
+    "filter_label": "フィルター",
+    "filter_active_count_other": "{{count}} 件のフィルター",
+    "clear_filters": "フィルターをクリア"
   },
   "inspector": {
     "details_section": "詳細",

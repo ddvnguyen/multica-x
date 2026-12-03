@@ -119,7 +119,9 @@ func StaticLayerInputForTask(ctx TaskContextForEnv) StaticLayerInput {
 func BuildStaticLayer(input StaticLayerInput) string {
 	var b strings.Builder
 	writeHeader(&b, input.desktop)
-	writeBackgroundTaskSafetySlim(&b)
+	// Only Claude Code gets the layer (see StaticLayerProvider), so the
+	// provider-specific task-safety branch cannot fire here.
+	writeBackgroundTaskSafetySlim(&b, "claude")
 	writeWorkspaceContextText(&b, input.workspaceContext)
 	if input.kind == kindQuickCreate {
 		writeAvailableCommandsQuickCreate(&b)
@@ -128,8 +130,9 @@ func BuildStaticLayer(input StaticLayerInput) string {
 		// the next cannot, so the layer always lists the workspace catalog
 		// and names the per-turn [Project workflow] block as the override
 		// (writeWorkflowStatusPointer).
-		writeCommandsCatalogue(&b, input.desktop, input.docsEnabled, input.statuses, input.statusesOmitted, false, true)
+		writeCommandsCatalogue(&b, input.desktop, input.docsEnabled, input.statuses, input.statusesOmitted, false, false, true)
 	}
+	writeShellSafety(&b, input.kind)
 	writeIssueBodyFormatting(&b)
 	if input.kind == kindIssue {
 		writeCommentFormatting(&b, input.desktop)
