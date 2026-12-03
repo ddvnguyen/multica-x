@@ -464,7 +464,7 @@ function ToggleRow({
           <input
             type="checkbox"
             aria-label={label}
-            className="size-4 rounded border-input"
+            className="size-4 rounded-sm border-input"
             checked={value ?? inherited}
             disabled={disabled}
             onChange={(event) => onCommit(event.target.checked)}
