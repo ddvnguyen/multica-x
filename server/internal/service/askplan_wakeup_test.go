@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -118,5 +119,43 @@ func TestAskAnswerByAgentDoesNotWakeAnsweringAgent(t *testing.T) {
 	}
 	if got := f.Count(t, `SELECT count(*) FROM agent_task_queue WHERE context->>'wakeup_id'=$1`, util.UUIDToString(w.ID)); got != 0 {
 		t.Fatalf("agent's own answer started an extra run: %d wakeup runs", got)
+	}
+}
+
+// M-691: the answer CAS commits before the resume enqueue, so a resume failure
+// must not take the thread record with it. Archiving the parked agent makes the
+// resume enqueue return ErrParkedAgentArchived; the answer still needs exactly
+// one system mirror and the member-filtered wakeup that mirror fires.
+func TestAskAnswerMirrorsWhenResumeEnqueueFails(t *testing.T) {
+	f, wakeSvc, issue, agent, card, capture := askAnswerFixture(t)
+	waker := f.privateAgentOwnedBy(t, f.UserID, "ask-waker")
+	w := wakeCreate(t, f, wakeSvc, issue, WakeupInput{
+		AgentID: waker, Kind: "event", EventTypes: []string{"comment.created"},
+		FilterActorType: "member", FilterActorID: f.UserID,
+		Instruction: "continue after the Owner's answer",
+	})
+	f.Exec(t, `UPDATE agent SET archived_at=now() WHERE id=$1`, agent)
+
+	answers := json.RawMessage(`[{"selected":[0],"text":""}]`)
+	_, resume, err := f.svc.TaskSvc.AnswerQuestionCard(context.Background(),
+		parseTestUUID(t, card), issue, parseTestUUID(t, f.UserID), AnsweredByMember, answers)
+	if !errors.Is(err, ErrParkedAgentArchived) {
+		t.Fatalf("AnswerQuestionCard error = %v, want ErrParkedAgentArchived", err)
+	}
+	if resume != nil {
+		t.Fatalf("resume task = %+v, want none after a failed enqueue", resume)
+	}
+
+	if got := f.Count(t, `SELECT count(*) FROM comment WHERE issue_id=$1 AND content LIKE '%answered this question card%'`,
+		util.UUIDToString(issue)); got != 1 {
+		t.Fatalf("system mirrors = %d, want exactly 1", got)
+	}
+	assertSystemMirror(t, f, issue)
+	if capture.event == nil || capture.event.ActorType != "member" || capture.event.ActorID != f.UserID {
+		t.Fatalf("mirror event actor = %+v, want member/%s", capture.event, f.UserID)
+	}
+	wakeDispatch(t, wakeSvc, w)
+	if got := f.Count(t, `SELECT count(*) FROM agent_task_queue WHERE context->>'wakeup_id'=$1`, util.UUIDToString(w.ID)); got != 1 {
+		t.Fatalf("member-filtered wakeup runs = %d, want 1", got)
 	}
 }
