@@ -139,7 +139,7 @@
     "docs": "Docs",
     "inbox": "Inbox",
     "invitation_from": "{{name}} invited you",
-    "decisions": "Decisions"
+    "decisions": "Decide"
   },
   "bottom_bar": {
     "label": "Status bar",

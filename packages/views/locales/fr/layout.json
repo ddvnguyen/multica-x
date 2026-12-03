@@ -138,7 +138,7 @@
     "workspace_meta_other": "{{slug}} · {{count}} membres",
     "docs": "Docs",
     "inbox": "Boîte",
-    "decisions": "Décisions",
+    "decisions": "Décider",
     "invitation_from": "{{name}} vous a invité"
   },
   "bottom_bar": {

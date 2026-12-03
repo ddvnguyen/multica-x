@@ -347,7 +347,13 @@ test.describe("as a guest", () => {
     const seen = await openAsGuest(page, `/${slug}/inbox`);
     await expect(page.getByRole("region", { name: "Inbox" })).toBeVisible({ timeout: 30_000 });
 
-    await page.keyboard.press("Shift+Slash");
+    // The shell paints the page before its global shortcut listener attaches;
+    // a key pressed in that window is lost, and no retrying assertion brings
+    // it back, so press until the sheet opens.
+    await expect(async () => {
+      await page.keyboard.press("Shift+Slash");
+      await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 15_000, intervals: [200, 500, 1000] });
     const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(sheet.getByText("Go to Inbox", { exact: true })).toBeVisible();
     await expect(sheet.getByText("Reply", { exact: true })).toBeVisible();
