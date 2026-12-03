@@ -48,7 +48,6 @@ export function SessionPolicyEditor({
   const { t } = useT("runtimes");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const inheritedResolved = resolveSessionPolicy(null, inherited);
   const capabilities = sessionCapabilities(provider);
   const overrideCount = Object.keys(level ?? {}).length;
 
@@ -109,8 +108,8 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.policy)}
           hint={t(($) => $.session_policy.field.policy_hint)}
           value={level?.policy ?? ""}
-          inherited={inheritedResolved.policy}
-          inheritedLabel={t(($) => $.session_policy.modes[inheritedResolved.policy])}
+          inherited={resolveSessionPolicy(setPolicyField(level, "policy", null), inherited).policy}
+          inheritedLabel={t(($) => $.session_policy.modes[resolveSessionPolicy(setPolicyField(level, "policy", null), inherited).policy])}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("policy", null)}
@@ -124,8 +123,8 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.scope)}
           hint={t(($) => $.session_policy.field.scope_hint)}
           value={level?.scope ?? ""}
-          inherited={inheritedResolved.scope}
-          inheritedLabel={t(($) => $.session_policy.binding[inheritedResolved.scope])}
+          inherited={resolveSessionPolicy(setPolicyField(level, "scope", null), inherited).scope}
+          inheritedLabel={t(($) => $.session_policy.binding[resolveSessionPolicy(setPolicyField(level, "scope", null), inherited).scope])}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("scope", null)}
@@ -139,7 +138,7 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.resume_max_idle_minutes)}
           hint={t(($) => $.session_policy.field.resume_hint)}
           value={level?.resume_max_idle_minutes ?? null}
-          inherited={inheritedResolved.resume_max_idle_minutes}
+          inherited={resolveSessionPolicy(setPolicyField(level, "resume_max_idle_minutes", null), inherited).resume_max_idle_minutes}
           unit={t(($) => $.session_policy.unit.minutes)}
           max={SESSION_POLICY_IDLE_MAX}
           canEdit={canEdit}
@@ -151,8 +150,8 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.cache_write_policy)}
           hint={t(($) => $.session_policy.field.cache_write_hint)}
           value={level?.cache_write_policy ?? ""}
-          inherited={inheritedResolved.cache_write_policy}
-          inheritedLabel={t(($) => $.session_policy.cache[inheritedResolved.cache_write_policy])}
+          inherited={resolveSessionPolicy(setPolicyField(level, "cache_write_policy", null), inherited).cache_write_policy}
+          inheritedLabel={t(($) => $.session_policy.cache[resolveSessionPolicy(setPolicyField(level, "cache_write_policy", null), inherited).cache_write_policy])}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("cache_write_policy", null)}
@@ -166,7 +165,7 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.fork_when_warm)}
           hint={t(($) => $.session_policy.field.fork_hint)}
           value={level?.fork_when_warm ?? null}
-          inherited={inheritedResolved.fork_when_warm}
+          inherited={resolveSessionPolicy(setPolicyField(level, "fork_when_warm", null), inherited).fork_when_warm}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("fork_when_warm", null)}
@@ -177,8 +176,7 @@ export function SessionPolicyEditor({
           hint={t(($) => $.session_policy.field.fork_max_idle_hint)}
           value={level?.fork_max_idle_minutes ?? null}
           inherited={
-            inherited?.fork_max_idle_minutes ??
-            inheritedResolved.resume_max_idle_minutes
+            resolveSessionPolicy(setPolicyField(level, "fork_max_idle_minutes", null), inherited).fork_max_idle_minutes
           }
           unit={t(($) => $.session_policy.unit.minutes)}
           max={SESSION_POLICY_IDLE_MAX}
@@ -191,7 +189,7 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.context_ceiling_tokens)}
           hint={t(($) => $.session_policy.field.ceiling_hint)}
           value={level?.context_ceiling_tokens ?? null}
-          inherited={inheritedResolved.context_ceiling_tokens}
+          inherited={resolveSessionPolicy(setPolicyField(level, "context_ceiling_tokens", null), inherited).context_ceiling_tokens}
           unit={t(($) => $.session_policy.unit.tokens)}
           max={SESSION_POLICY_TOKENS_MAX}
           min={1}
@@ -204,7 +202,7 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.auto_compact_tokens)}
           hint={t(($) => $.session_policy.field.auto_compact_hint)}
           value={level?.auto_compact_tokens ?? null}
-          inherited={inheritedResolved.auto_compact_tokens}
+          inherited={resolveSessionPolicy(setPolicyField(level, "auto_compact_tokens", null), inherited).auto_compact_tokens}
           unit={t(($) => $.session_policy.unit.tokens)}
           max={SESSION_POLICY_TOKENS_MAX}
           min={1}

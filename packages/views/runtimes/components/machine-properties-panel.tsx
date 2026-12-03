@@ -9,6 +9,7 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { ObjectPanelSection, ObjectProperty } from "../../layout/object-page";
 import { useT, useTimeAgo } from "../../i18n";
 import type { RuntimeMachine } from "./runtime-machines";
+import { runtimeRowLabel } from "./runtime-machines";
 import { HealthIcon, ProviderIconStack, shortDaemonId, useHealthLabel } from "./shared";
 import { SessionPolicyEditor } from "../../session-policy/session-policy-editor";
 
@@ -115,19 +116,20 @@ export function MachinePropertiesPanel({
           <div className="px-3 py-2.5 space-y-2">
             {machine.runtimes.length > 1 && (
               <select
-                aria-label="runtime"
+                aria-label={t(($) => $.detail.fact_runtime)}
                 className={selectClass}
                 value={selectedRuntimeIndex}
                 onChange={(event) => setSelectedRuntimeIndex(Number(event.target.value))}
               >
                 {machine.runtimes.map((rt, index) => (
                   <option key={rt.id} value={index}>
-                    {rt.provider} · {rt.id}
+                    {runtimeRowLabel(rt, machine.title)}
                   </option>
                 ))}
               </select>
             )}
             <SessionPolicyEditor
+              key={runtime.id}
               level={runtime.session_policy ?? null}
               inherited={null}
               provider={runtime.provider}

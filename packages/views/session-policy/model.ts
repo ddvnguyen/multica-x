@@ -47,6 +47,7 @@ export type ResolvedSessionPolicy = {
   resume_max_idle_minutes: NonNullable<SessionPolicy["resume_max_idle_minutes"]>;
   cache_write_policy: NonNullable<SessionPolicy["cache_write_policy"]>;
   fork_when_warm: boolean;
+  fork_max_idle_minutes: number;
   context_ceiling_tokens: NonNullable<SessionPolicy["context_ceiling_tokens"]>;
   auto_compact_tokens: NonNullable<SessionPolicy["auto_compact_tokens"]>;
 };
@@ -71,9 +72,22 @@ export function resolveSessionPolicy(
       DEFAULT_SESSION_POLICY.auto_compact_tokens) as number,
     ceiling,
   );
+  const cacheWritePolicy = (level?.cache_write_policy ??
+    inherited?.cache_write_policy ??
+    DEFAULT_SESSION_POLICY.cache_write_policy) as NonNullable<SessionPolicy["cache_write_policy"]>;
   const forkWhenWarm = (level?.fork_when_warm ??
     inherited?.fork_when_warm ??
     policy === "fork_on_new_thread") as boolean;
+  const forkMaxIdle =
+    level?.fork_max_idle_minutes ??
+    inherited?.fork_max_idle_minutes ??
+    null;
+  const resolvedForkMaxIdle =
+    forkMaxIdle !== null && forkMaxIdle !== undefined
+      ? forkMaxIdle
+      : cacheWritePolicy === "1h"
+        ? 60
+        : 5;
 
   return {
     policy,
@@ -82,11 +96,9 @@ export function resolveSessionPolicy(
       (level?.resume_max_idle_minutes ??
       inherited?.resume_max_idle_minutes ??
       DEFAULT_SESSION_POLICY.resume_max_idle_minutes) as number,
-    cache_write_policy:
-      (level?.cache_write_policy ??
-      inherited?.cache_write_policy ??
-      DEFAULT_SESSION_POLICY.cache_write_policy) as NonNullable<SessionPolicy["cache_write_policy"]>,
+    cache_write_policy: cacheWritePolicy,
     fork_when_warm: forkWhenWarm,
+    fork_max_idle_minutes: resolvedForkMaxIdle,
     context_ceiling_tokens: ceiling,
     auto_compact_tokens: autoCompact,
   };
