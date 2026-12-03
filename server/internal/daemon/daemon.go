@@ -9676,13 +9676,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 
 	// S4 (M-668): write the shared static prompt layer, then tell the brief to
-	// leave those context-free sections out. The layer is written fresh on every
-	// run (same bytes), under the env root rather than the workdir, so a second
-	// session in another workdir appends an identical system-prompt block and a
-	// warm provider cache can serve it. A failure here is non-fatal: the run
-	// simply keeps the pre-S4 single-file brief.
+	// leave those workspace-static sections out. The layer is written fresh on
+	// every run (same bytes), under the env root rather than the workdir, so a
+	// second session in another workdir appends an identical system-prompt
+	// block and a warm provider cache can serve it. StaticLayerInputForTask
+	// copies only workspace-static fields, so no per-agent or per-issue value
+	// can reach the layer. A failure here is non-fatal: the run simply keeps
+	// the pre-S4 single-file brief.
 	if execenv.StaticLayerProvider(provider) && !execenv.StaticLayerDisabled() && env.RootDir != "" {
-		layerPath, layerErr := execenv.WriteStaticLayer(env.RootDir, taskCtx.IsFreebuffDesktop)
+		layerInput := execenv.StaticLayerInputForTask(taskCtx)
+		layerPath, layerErr := execenv.WriteStaticLayer(env.RootDir, layerInput)
 		if layerErr != nil {
 			taskLog.Warn("execenv: write static layer failed (using single-file brief)", "error", layerErr)
 		} else if layerPath != "" {
@@ -9690,7 +9693,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			taskCtx.StaticLayer = true
 			taskLog.Info("static layer",
 				"path", layerPath,
-				"sha256", execenv.StaticLayerSHA256(taskCtx.IsFreebuffDesktop))
+				"sha256", execenv.StaticLayerSHA256(layerInput))
 		}
 	}
 
@@ -10176,8 +10179,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		AutoCompactTokens:     sessionPolicyAutoCompact(task.EffectiveSessionPolicy),
 		OpenclawMode:          openclawMode,
 		OpenclawModelOverride: openclawModelOverride,
-		ClaudeSettingsPath:     env.ClaudeSettingsPath,
-		QwenpawWorkspace:       env.QwenpawWorkspace,
+		ClaudeSettingsPath:    env.ClaudeSettingsPath,
+		QwenpawWorkspace:      env.QwenpawWorkspace,
 	}
 	// S4 (M-668): the shared static prompt layer written above. Set after the
 	// literal so the field stays a one-line addition: a comment inside the
