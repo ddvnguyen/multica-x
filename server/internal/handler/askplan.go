@@ -758,7 +758,7 @@ func (h *Handler) AnswerQuestionCard(w http.ResponseWriter, r *http.Request) {
 			writeErrorCode(w, http.StatusConflict, "resume_enqueue_failed", "the answer was recorded, but the resume run could not be queued: "+err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "failed to record the answer: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "failed to record the answer")
 		return
 	}
 	var resumeTaskID string
@@ -950,7 +950,7 @@ func (h *Handler) LeadAnswerQuestionCard(w http.ResponseWriter, r *http.Request)
 			writeErrorCode(w, http.StatusConflict, "resume_enqueue_failed", "the answer was recorded, but the resume run could not be queued: "+err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "failed to record the answer: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "failed to record the answer")
 		return
 	}
 	var resumeTaskID string
@@ -1062,7 +1062,7 @@ func (h *Handler) ReviewPlan(w http.ResponseWriter, r *http.Request) {
 			writeErrorCode(w, http.StatusConflict, "resume_enqueue_failed", "the verdict was recorded, but the resume run could not be queued: "+err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "failed to record the verdict: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "failed to record the verdict")
 		return
 	}
 	var resumeTaskID string
