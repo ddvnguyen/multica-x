@@ -66,7 +66,9 @@ func StaticLayerDisabled() bool {
 func BuildStaticLayer(desktop bool) string {
 	var b strings.Builder
 	writeHeader(&b, desktop)
-	writeBackgroundTaskSafetySlim(&b)
+	// Only Claude Code gets the layer (see StaticLayerProvider), so the
+	// provider-specific task-safety branch cannot fire here.
+	writeBackgroundTaskSafetySlim(&b, "claude")
 	writeAlwaysUseCLI(&b)
 	return b.String()
 }

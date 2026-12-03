@@ -59,7 +59,7 @@ func (h *Handler) applyIssueWorkflow(ctx context.Context, q *db.Queries, prev db
 		if !statusChanging {
 			return nil, nil
 		}
-		outside, err := issueworkflow.OutsideProject(ctx, h.Queries, prev.WorkspaceID)
+		outside, err := issueworkflow.OutsideProject(ctx, q, prev.WorkspaceID)
 		if err != nil {
 			return nil, err
 		}
@@ -109,7 +109,7 @@ func (h *Handler) applyIssueWorkflow(ctx context.Context, q *db.Queries, prev db
 		return nil, nil
 	}
 	assigneeType, assigneeID, ok := issueworkflow.ResolveHandler(step, project, prev.CreatorType, prev.CreatorID)
-	if !ok || h.handoffTargetRetired(ctx, prev.WorkspaceID, assigneeType, assigneeID) {
+	if !ok || handoffTargetRetired(ctx, q, prev.WorkspaceID, assigneeType, assigneeID) {
 		return nil, nil
 	}
 	params.AssigneeType = pgtype.Text{String: assigneeType, Valid: true}
@@ -121,23 +121,27 @@ func (h *Handler) applyIssueWorkflow(ctx context.Context, q *db.Queries, prev db
 // work: an archived agent or squad, a squad without an active leader, or a
 // user who left the workspace. The step then behaves like a relative handler
 // with nobody to resolve to.
-func (h *Handler) handoffTargetRetired(ctx context.Context, workspaceID pgtype.UUID, assigneeType string, assigneeID pgtype.UUID) bool {
+//
+// q is the caller's querier, not the handler's pool: a write that holds a
+// transaction (the decision response) would otherwise wait for a second pool
+// connection while holding its only one.
+func handoffTargetRetired(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, assigneeType string, assigneeID pgtype.UUID) bool {
 	switch assigneeType {
 	case "agent":
-		agent, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: assigneeID, WorkspaceID: workspaceID})
+		agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: assigneeID, WorkspaceID: workspaceID})
 		return errors.Is(err, pgx.ErrNoRows) || (err == nil && agent.ArchivedAt.Valid)
 	case "squad":
-		squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{ID: assigneeID, WorkspaceID: workspaceID})
+		squad, err := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{ID: assigneeID, WorkspaceID: workspaceID})
 		if err != nil {
 			return errors.Is(err, pgx.ErrNoRows)
 		}
 		if squad.ArchivedAt.Valid {
 			return true
 		}
-		leader, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: squad.LeaderID, WorkspaceID: workspaceID})
+		leader, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: squad.LeaderID, WorkspaceID: workspaceID})
 		return errors.Is(err, pgx.ErrNoRows) || (err == nil && leader.ArchivedAt.Valid)
 	case "member":
-		_, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: assigneeID, WorkspaceID: workspaceID})
+		_, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: assigneeID, WorkspaceID: workspaceID})
 		return errors.Is(err, pgx.ErrNoRows)
 	}
 	return false

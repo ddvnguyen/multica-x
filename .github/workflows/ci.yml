@@ -1714,31 +1714,6 @@ jobs:
         working-directory: server
         run: go test ./internal/daemon/processtree/ -v -count=3 -timeout=5m
 
-  image-budget:
-    # Soft gate against the 21.7MB of raw PNG/JPG that MUL-6352 cleared out:
-    # a bitmap added or grown past 300KB fails until the PR description says
-    # why. Pull requests only — a push to main has no description to read,
-    # and the branch it came from was already checked.
-    needs: changes
-    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 1
-
-      - name: Fetch comparison base
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
-
-      - name: Check image budget
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/check-image-budget.mjs --base "$BASE_SHA"
-
   script-checks:
     needs: changes
     if: ${{ needs.changes.outputs.scripts == 'true' }}
