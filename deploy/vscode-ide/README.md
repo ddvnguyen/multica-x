@@ -1,13 +1,47 @@
 # VS Code service (M-719)
 
 `code-server` as a **user** systemd unit on this host, bound to `127.0.0.1:8096`.
-It is reached over the **tailnet at a root origin**, which is the only exposure
-that works:
+That loopback origin is the only one that works out of the box today, because a
+Multica panel is a VS Code **webview**, and webviews need a trusted secure
+origin. Two things must be true at once:
+
+1. **secure context** — webviews use `crypto.subtle`, which browsers remove from
+   `http://<ip>` origins;
+2. **trusted certificate** — the webview bootstrap is a service worker, and a
+   service worker script cannot be registered behind a certificate the browser
+   rejects.
+
+Measured on 2026-12-04 with a real Chromium against this unit:
+
+| origin | workbench loads | Multica panel renders | why |
+| --- | --- | --- | --- |
+| `http://127.0.0.1:8096` | yes | **yes** | localhost is a secure context |
+| `http://100.127.245.31:8096` (tailnet IP) | yes | no | `crypto.subtle` unavailable: code-server warns "insecure context — web views may not work" |
+| `https://100.127.245.31:8096` (self-signed `cert: true`) | yes | no | service worker script fails cert validation |
+
+So a tailnet-capable origin needs TLS that the *device* trusts. Two ways:
+
+**Tailscale-terminated HTTPS (recommended).** One root-time step, then it can be
+re-run unprivileged:
 
 ```bash
+sudo tailscale set --operator="$USER"      # once per host
 sudo tailscale serve --bg --https=8443 http://127.0.0.1:8096
-# -> https://ddv-server-00.zubron-denebola.ts.net:8443/
+# -> https://ddv-server-00.zubron-denebola.ts.net:8443/  (trusted cert)
 ```
+
+Revert the unit to `--bind-addr 127.0.0.1:8096` (its committed value) and keep
+`cert: false` when serving this way; `tailscale serve` owns the TLS.
+**SSH port-forward (no root, works today).** From the other device:
+
+```bash
+ssh -N -L 8096:127.0.0.1:8096 ddv@100.127.245.31
+# then open http://127.0.0.1:8096 on that device -- loopback, so webviews work
+```
+
+Both of those are **not live on this host yet**: `request_elevation` fails here
+(`pkexec must be setuid root`), so the `tailscale serve` binding above has to be
+run by a person. Until then the service is reachable only on the host itself.
 
 **Why not the portal's `/p/8096/` path gateway** (tried 2026-12-04): code-server
 must be proxied at the root. Its workbench resolves relative URLs against the
@@ -15,21 +49,21 @@ document and then navigates the document to `/`, so a path prefix escapes to the
 portal root and every asset misses. Its own docs say the same: *"code-server
 always listens at the root, you need a reverse proxy to rewrite the path."* A
 portal tab for this service would need a dedicated hostname (Cloudflare ingress +
-Access), not a gateway path.
-
-The tailnet origin must be HTTPS, not the tailnet IP over plain HTTP: webview
-panels rely on a service worker, which browsers only provide in a secure
-context.
+Access), not a gateway path. The portal entry added for that attempt was
+reverted; `ports.yaml` is unchanged.
 
 Why code-server and not another VS Code server:
 
 | | code-server 4.146 | `code serve-web` 1.149 | openvscode-server 1.109.5 |
 | --- | --- | --- | --- |
-| Serves under a path prefix without a base-path flag | yes (all URLs relative) | needs `--server-base-path` and a prefix-preserving proxy | needs `--server-base-path` |
+| Path-prefix hosting (portal `/p/<port>/`) | no: the workbench navigates the document to `/` | yes, with `--server-base-path` behind a prefix-preserving proxy | yes, with `--server-base-path` |
 | Password auth built in | yes | connection token only | none |
 | License | MIT | proprietary, single-user internal only | MIT |
 | Marketplace | Open VSX | Microsoft (proprietary extensions) | Open VSX |
 | Still released | yes | yes | no release since 2026-02 |
+
+code-server loses the path-prefix row, which is why it is served from a root
+origin rather than through the portal; the remaining rows are why it wins.
 
 The extension's `engines.vscode` is `^1.100`, so code-server's Code 1.146 runs
 it, and VSIX installs come from Open VSX or an unpacked directory.
@@ -112,7 +146,8 @@ build does not answer `/healthz` within 30 seconds.
 
 ## Verified (2026-12-04, code-server 4.146.0 / Code 1.146.0)
 
-Driven through a real Chromium over CDP against this unit:
+Driven through a real Chromium against this unit on its loopback origin, and
+re-checked after a service restart:
 
 - board panel renders live workspace data;
 - `Multica: Open Issue…` opens M-719 in its own tab (title and body correct);
@@ -125,11 +160,31 @@ Driven through a real Chromium over CDP against this unit:
 Not verified here: VS Code Desktop, and a real kanban drag (`.vsix` install and
 the bridge were exercised; drag interaction was left to a human).
 
-## Disk cleanup (deferred)
+## Disk cleanup
 
-Deleting the old Coder server needs root for its system unit:
-`sudo systemctl disable --now coder.service && sudo rm /etc/systemd/system/coder.service`,
-then `rm -rf ~/.config/coderv2 ~/.cache/coder` (~1.3 GB). The podman reclaim that
-looked safe (4.5 GB dangling images, 2.5 GB unused volumes) is mostly still-held
-layers of *stopped* containers belonging to other services, so `podman image
-prune` removes nothing; deleting those containers is a separate decision.
+Reclaimed so far (2026-12-04, `df -h /`):
+
+```
+before  /dev/nvme1n1p2  228G  214G   12G  96%  /
+after   /dev/nvme1n1p2  228G  213G   13G  95%  /
+```
+
+1,151,041,536 bytes (1.07 GiB) freed by deleting `~/.cache/coder`, the old
+server's CLI cache. Nothing live used it.
+
+Still held by the old Coder server, and **needs root** because `coder.service`
+is a system unit (`/etc/systemd/system/coder.service`, enabled, running):
+
+```bash
+sudo systemctl disable --now coder.service
+sudo rm -f /etc/systemd/system/coder.service /etc/systemd/system/coder-workspace-proxy.service
+sudo rm -f /usr/bin/coder                     # 382 MB binary
+sudo systemctl daemon-reload
+rm -rf ~/.config/coderv2 ~/.cache/coder       # 155 MB embedded Postgres data
+# ~537 MB more back
+```
+
+The podman reclaim that looked safe (4.5 GB dangling images, 2.5 GB unused
+volumes) is mostly still-held layers of *stopped* containers belonging to other
+services, so `podman image prune` removes nothing; deleting those containers is
+a separate decision.
