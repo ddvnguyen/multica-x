@@ -1046,3 +1046,127 @@ func TestRunTaskStripsMcpForUnsupportedProvider(t *testing.T) {
 		t.Fatalf("per-entry warnings must stay silent on the strip path:\n%s", buf.String())
 	}
 }
+
+func TestOpenCodeGlobalMCPReadsJSONC(t *testing.T) {
+	tests := []struct {
+		name           string
+		cliVersion     string
+		base           string
+		overlay        string
+		wantURL        string
+		wantKey        string
+		wantOffInTask  bool
+		wantOffEnabled bool
+	}{
+		{
+			name:       "v1 keeps fields from the JSON base",
+			cliVersion: "1.19.4",
+			base:       `{"mcp":{"keep":{"type":"remote","url":"https://base.example/mcp","headers":{"Test-Key":"fixture"}},"off":{"type":"local","command":["fixture"]}}}`,
+			overlay: `{"mcp":{
+				// Override the URL and keep the other fields from the base.
+				"keep":{"type":"remote","url":"https://overlay.example/mcp"},
+				"off":{"enabled":false},
+				"added":{"type":"local","command":["fixture"]},
+			}}`,
+			wantURL: "https://overlay.example/mcp", wantKey: "fixture", wantOffInTask: true,
+		},
+		{
+			name:       "v2 replaces named servers",
+			cliVersion: "opencode v2.2.0",
+			base:       `{"mcp":{"servers":{"keep":{"type":"remote","url":"https://base.example/mcp","headers":{"Test-Key":"fixture"}},"off":{"type":"local","command":["fixture"]}}}}`,
+			overlay: `{"mcp":{"timeout":{"catalog":5000},
+				"added":{"type":"local","command":["fixture"]},
+				"keep":{"type":"remote","url":"https://legacy.example/mcp"},"servers":{
+				// Replace this server without inheriting the old headers.
+				"keep":{"type":"remote","url":"https://overlay.example/mcp"},
+				"off":{"type":"local","command":["fixture"],"disabled":true},
+			}}}`,
+			wantURL: "https://overlay.example/mcp",
+		},
+		{
+			name:       "v2 replaces legacy entries and ignores enabled-only overrides",
+			cliVersion: "opencode v2.2.0",
+			base:       `{"mcp":{"keep":{"type":"remote","url":"https://base.example/mcp","headers":{"Test-Key":"fixture"}},"off":{"type":"local","command":["fixture"]}}}`,
+			overlay: `{"mcp":{
+				"keep":{"type":"remote","url":"https://overlay.example/mcp"},
+				"off":{"enabled":false},
+				"ignored":{"enabled":true},
+				"added":{"type":"local","command":["fixture"]},
+			}}`,
+			wantURL: "https://overlay.example/mcp", wantOffInTask: true, wantOffEnabled: true,
+		},
+		{
+			name:       "v2 JSONC alone skips legacy overrides and disables typed legacy servers",
+			cliVersion: "2.2.0",
+			overlay: `{"mcp":{
+				"keep":{"type":"remote","url":"https://overlay.example/mcp"},
+				"off":{"type":"local","command":["fixture"],"enabled":false},
+				"ignored":{"enabled":false},
+				"added":{"type":"local","command":["fixture"]},
+			}}`,
+			wantURL: "https://overlay.example/mcp",
+		},
+		{
+			name: "unknown version JSONC alone uses legacy rules",
+			overlay: `{"mcp":{
+				// A standalone global JSONC file.
+				"keep":{"type":"remote","url":"https://overlay.example/mcp"},
+				"off":{"type":"local","command":["fixture"],"enabled":false},
+				"added":{"type":"local","command":["fixture"]},
+			}}`,
+			wantURL: "https://overlay.example/mcp", wantOffInTask: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			redirectTestHome(t, t.TempDir())
+			configHome := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", configHome)
+			dir := filepath.Join(configHome, "opencode")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for filename, body := range map[string]string{"opencode.json": tc.base, "opencode.jsonc": tc.overlay} {
+				if body != "" {
+					if err := os.WriteFile(filepath.Join(dir, filename), []byte(body), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			inventory, supported, err := listRuntimeLocalMcpServers("opencode", tc.cliVersion)
+			if err != nil || !supported {
+				t.Fatalf("list MCP inventory: supported=%v, err=%v", supported, err)
+			}
+			if len(inventory) != 3 || inventory[0].Name != "added" || inventory[1].Name != "keep" || inventory[2].Name != "off" || inventory[2].Enabled != tc.wantOffEnabled {
+				t.Fatalf("inventory did not reflect the JSONC layer: %+v", inventory)
+			}
+
+			merged, err := mergeRuntimeAndAgentMcpConfig("opencode", tc.cliVersion, json.RawMessage(`{"mcpServers":{"managed":{"command":"managed-server"}}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var taskConfig struct {
+				Servers map[string]any `json:"mcpServers"`
+			}
+			if err := json.Unmarshal(merged, &taskConfig); err != nil {
+				t.Fatal(err)
+			}
+			servers := taskConfig.Servers
+			if servers["managed"] == nil || servers["added"] == nil || servers["ignored"] != nil {
+				t.Fatalf("unexpected task servers: %+v", servers)
+			}
+			if _, hasOff := servers["off"]; hasOff != tc.wantOffInTask {
+				t.Fatalf("task config contains server \"off\": %v, want %v", hasOff, tc.wantOffInTask)
+			}
+			keep, ok := servers["keep"].(map[string]any)
+			if !ok || keep["url"] != tc.wantURL {
+				t.Fatalf("unexpected merged server: %+v", keep)
+			}
+			headers, _ := keep["headers"].(map[string]any)
+			gotKey, _ := headers["Test-Key"].(string)
+			if gotKey != tc.wantKey {
+				t.Fatalf("header = %q, want %q", gotKey, tc.wantKey)
+			}
+		})
+	}
+}

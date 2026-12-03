@@ -29,8 +29,7 @@
       "other_machine": "Autre machine ou serveur",
       "other_machine_hint": "Exécutez deux commandes sur cette machine",
       "cloud_services": "Services cloud",
-      "qoder_manage_hint": "Connecté · gérer la connexion",
-      "cloud_runtime_hint": "Créer un nœud cloud hébergé par Multica"
+      "qoder_manage_hint": "Connecté · gérer la connexion"
     },
     "columns": {
       "name": "Nom",
@@ -67,10 +66,7 @@
       "offline": "Hors ligne"
     },
     "learn_more": "En savoir plus →",
-    "search_placeholder": "Rechercher…",
-    "connect_remote": "Ajouter une machine",
-    "live_tooltip": "Mises à jour en temps réel · détection de déconnexion jusqu'à 75 s",
-    "filter_all_description": "Tous les runtimes de cette vue"
+    "search_placeholder": "Rechercher…"
   },
   "mika_setup": {
     "title": "Votre runtime est prêt. Commencez avec Mika.",
@@ -101,13 +97,7 @@
       "workload_hint": "{{running}} en cours · {{queued}} en attente",
       "cli": "CLI",
       "cloud_worker": "Nœud cloud",
-      "local_daemon": "Daemon local",
-      "runtimes_hint_one": "{{count}} en ligne",
-      "runtimes_hint_other": "{{count}} en ligne",
-      "health_clear": "Aucune anomalie",
-      "health_issues_one": "{{count}} anomalie",
-      "health_issues_other": "{{count}} anomalies",
-      "workload_value_idle": "Au repos"
+      "local_daemon": "Daemon local"
     },
     "rename": "Renommer la machine",
     "rename_dialog": {
@@ -123,18 +113,7 @@
       "toast_failed": "Échec du renommage de la machine"
     },
     "runtime_count_one": "{{count}} runtime",
-    "runtime_count_other": "{{count}} runtimes",
-    "section_local": "Local",
-    "section_remote": "Distant",
-    "section_cloud": "Cloud",
-    "local_badge": "Local · cette machine",
-    "pending_custom_runtimes": "Runtimes personnalisés en attente",
-    "busy_count_one": "{{count}} occupé",
-    "busy_count_other": "{{count}} occupés",
-    "no_matches_title": "Aucune machine",
-    "no_matches_hint": "Aucune machine ne correspond à la recherche ou au filtre actuel.",
-    "select_machine": "Sélectionnez une machine pour inspecter ses runtimes.",
-    "select_runtime": "Les runtimes intégrés apparaissent automatiquement. Sélectionnez-en un pour ses paramètres, ou ajoutez une commande personnalisée."
+    "runtime_count_other": "{{count}} runtimes"
   },
   "health": {
     "online": {
@@ -366,9 +345,7 @@
     "pending_health_error": "Erreur d'enregistrement",
     "pending_health_disabled": "Désactivé",
     "pending_cli_unknown": "en attente",
-    "col_rate_limits": "Limites",
-    "cli_managed_badge": "Desktop",
-    "delete_admin_hint": "Seuls le propriétaire du runtime et les administrateurs de l'espace de travail peuvent supprimer un runtime."
+    "col_rate_limits": "Limites"
   },
   "profiles": {
     "cta": "Ajouter un runtime",
@@ -665,10 +642,6 @@
       "remote": {
         "title": "Une autre machine, deux commandes",
         "description": "Installez la CLI sur un serveur ou un autre ordinateur, puis lancez multica setup pour le connecter."
-      },
-      "cloud": {
-        "title": "Ou un nœud cloud",
-        "description": "Pas envie de gérer des machines ? Créez un nœud cloud hébergé par Multica."
       }
     },
     "art": {
@@ -770,45 +743,6 @@
     "engine_version_aria": "Version du moteur pour {{label}}",
     "engine_default": "Par défaut",
     "engine_version_note": "S’applique après la fin des tâches en cours de ce compte et le redémarrage de son moteur."
-  },
-  "cloud_runtime": {
-    "action": "Cloud Runtime",
-    "title": "Cloud Runtime",
-    "description": "Créez un runtime cloud.",
-    "create_title": "Nouveau nœud",
-    "nodes_title": "Nœuds Fleet",
-    "refresh": "Actualiser",
-    "nodes_empty": "Aucun nœud cloud",
-    "nodes_failed": "Cloud Runtime indisponible",
-    "nodes_failed_hint": "Impossible de charger les nœuds cloud. Réessayez.",
-    "node_fallback_name": "Nœud cloud",
-    "create": "Créer le nœud",
-    "creating": "Création...",
-    "cancel": "Annuler",
-    "toast_created": "Nœud Cloud Runtime créé",
-    "toast_create_failed": "Échec de la création du nœud Cloud Runtime",
-    "delete": "Supprimer le nœud",
-    "delete_confirm": "Voulez-vous vraiment supprimer ce nœud cloud ? Cette action est irréversible.",
-    "toast_deleted": "Nœud cloud supprimé",
-    "toast_delete_failed": "Échec de la suppression du nœud cloud",
-    "fields": {
-      "name": "Nom",
-      "instance_type": "Type d'instance",
-      "region": "Région",
-      "disk_size": "Taille du disque (Gio)",
-      "image_id": "ID d'AMI",
-      "subnet_id": "ID de sous-réseau",
-      "key_name": "Paire de clés",
-      "bootstrap_pat": "PAT d'amorçage"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "instance_type_required": "Le type d'instance est obligatoire",
-      "disk_size_invalid": "La taille du disque doit être un entier positif"
-    }
   },
   "session_policy": {
     "title": "Gestion des sessions",

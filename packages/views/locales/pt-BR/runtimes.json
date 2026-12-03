@@ -674,5 +674,66 @@
     "duration_minutes": "{{minutes}}m",
     "duration_hours": "{{hours}}h {{minutes}}m",
     "duration_days": "{{days}}d {{hours}}h"
+  },
+  "session_policy": {
+    "title": "Gerenciamento de sessões",
+    "runtime_hint": "Padrão que todo agente deste runtime herda. Um agente pode substituir qualquer campo individual.",
+    "agent_hint": "Campos vazios herdam o valor do runtime. Limpe um campo para herdá-lo novamente.",
+    "capability": {
+      "resume": "Retomar",
+      "cache_write": "Gravação de cache",
+      "auto_compact": "Compactação automática",
+      "fork": "Fork quente"
+    },
+    "capability_wired": "Ligado para este executor",
+    "capability_not_wired": "Presente na política; este executor ainda não o liga",
+    "field": {
+      "policy": "Política de sessão",
+      "policy_hint": "Como uma nova execução reutiliza uma sessão anterior.",
+      "scope": "Escopo da sessão",
+      "scope_hint": "Se uma sessão pertence a uma tarefa ou a um tópico.",
+      "resume_max_idle_minutes": "Janela de ociosidade para retomar",
+      "resume_hint": "Por quanto tempo uma sessão ociosa pode ser retomada. 0 nunca retoma.",
+      "cache_write_policy": "TTL de gravação de cache",
+      "cache_write_hint": "TTL de gravação de cache do provedor solicitado pelo executor. Apenas Claude.",
+      "fork_when_warm": "Fork quando quente",
+      "fork_hint": "Iniciar um novo tópico a partir de uma sessão quente em vez de uma fria. Ativado por padrão apenas para fork em novo tópico.",
+      "fork_max_idle_minutes": "Limite de aquecimento do fork",
+      "fork_max_idle_hint": "Uma sessão mais antiga que isto não sofre fork. Vazio segue o TTL de gravação de cache.",
+      "context_ceiling_tokens": "Teto de contexto",
+      "ceiling_hint": "Uma sessão acima desta quantidade de tokens não é retomada.",
+      "auto_compact_tokens": "Compactação automática em",
+      "auto_compact_hint": "Claude e Codex compactam nesta contagem de tokens. Limitado ao teto."
+    },
+    "modes": {
+      "always_new": "Sempre nova",
+      "resume_within_window": "Retomar dentro da janela",
+      "fork_on_new_thread": "Fork em novo tópico",
+      "always_resume": "Sempre retomar"
+    },
+    "binding": {
+      "issue": "Tarefa",
+      "thread": "Tópico"
+    },
+    "cache": {
+      "provider_default": "Padrão do provedor",
+      "5m": "5 minutos",
+      "1h": "1 hora",
+      "off": "Desativado"
+    },
+    "unit": {
+      "minutes": "min",
+      "tokens": "tokens"
+    },
+    "inherit_option": "Herdar ({{value}})",
+    "inherit_short": "Herdar",
+    "use_inherited": "Usar herdado",
+    "overrides_set": "{{count}} substituições definidas",
+    "inheriting_all": "Tudo é herdado",
+    "reset_agent": "Redefinir para herdado",
+    "reset_runtime": "Limpar padrões do runtime",
+    "on": "Ativado",
+    "off": "Desativado",
+    "save_failed": "Não foi possível atualizar a política de sessão"
   }
 }

@@ -29,8 +29,7 @@
       "other_machine": "其他机器或服务器",
       "other_machine_hint": "在那台机器上运行两条命令",
       "cloud_services": "云服务",
-      "qoder_manage_hint": "已连接 · 管理连接",
-      "cloud_runtime_hint": "创建一台 Multica 托管的云节点"
+      "qoder_manage_hint": "已连接 · 管理连接"
     },
     "columns": {
       "name": "名称",
@@ -67,10 +66,7 @@
       "offline": "离线"
     },
     "learn_more": "了解更多 →",
-    "search_placeholder": "搜索...",
-    "connect_remote": "添加机器",
-    "live_tooltip": "实时更新 · 离线检测 75 秒以内",
-    "filter_all_description": "当前视图下的所有运行时"
+    "search_placeholder": "搜索..."
   },
   "mika_setup": {
     "title": "运行时已准备好，和 Mika 开始。",
@@ -101,11 +97,7 @@
       "workload_hint": "{{running}} 个运行中 · {{queued}} 个排队中",
       "cli": "CLI",
       "cloud_worker": "云端节点",
-      "local_daemon": "本地守护进程",
-      "runtimes_hint_other": "{{count}} 个在线",
-      "health_clear": "无异常",
-      "health_issues_other": "{{count}} 个异常",
-      "workload_value_idle": "空闲"
+      "local_daemon": "本地守护进程"
     },
     "rename": "重命名机器",
     "rename_dialog": {
@@ -120,17 +112,7 @@
       "toast_cleared": "已清除机器名称",
       "toast_failed": "重命名机器失败"
     },
-    "runtime_count_other": "{{count}} 个运行时",
-    "section_local": "本机",
-    "section_remote": "远程",
-    "section_cloud": "云端",
-    "local_badge": "本地 · 这台机器",
-    "pending_custom_runtimes": "待注册自定义运行时",
-    "busy_count_other": "{{count}} 个忙碌",
-    "no_matches_title": "没有机器",
-    "no_matches_hint": "没有机器匹配当前搜索或筛选。",
-    "select_machine": "选择一台机器查看它的运行时。",
-    "select_runtime": "内置运行时会自动出现。选择一项查看设置，或添加自定义命令。"
+    "runtime_count_other": "{{count}} 个运行时"
   },
   "health": {
     "online": {
@@ -352,9 +334,7 @@
     "pending_health_error": "注册错误",
     "pending_health_disabled": "已禁用",
     "pending_cli_unknown": "等待中",
-    "col_rate_limits": "额度",
-    "cli_managed_badge": "桌面端",
-    "delete_admin_hint": "只有运行时所有者和工作区管理员可以删除运行时。"
+    "col_rate_limits": "额度"
   },
   "profiles": {
     "cta": "添加运行时",
@@ -643,10 +623,6 @@
       "remote": {
         "title": "其他机器，两条命令",
         "description": "在服务器或另一台电脑上装好 CLI，运行 multica setup 就连上了。"
-      },
-      "cloud": {
-        "title": "或者用云端节点",
-        "description": "不想自己管机器？创建一台 Multica 托管的云节点。"
       }
     },
     "art": {
@@ -748,45 +724,6 @@
     "engine_version_aria": "{{label}}的引擎版本",
     "engine_default": "默认",
     "engine_version_note": "此账户正在运行的任务结束且引擎重启后生效。"
-  },
-  "cloud_runtime": {
-    "action": "云端运行时",
-    "title": "云端运行时",
-    "description": "创建云端运行环境。",
-    "create_title": "新节点",
-    "nodes_title": "Fleet 节点",
-    "refresh": "刷新",
-    "nodes_empty": "还没有云端节点",
-    "nodes_failed": "云端运行时不可用",
-    "nodes_failed_hint": "无法加载云端节点，请重试。",
-    "node_fallback_name": "云端节点",
-    "create": "创建节点",
-    "creating": "创建中...",
-    "cancel": "取消",
-    "toast_created": "云端节点已创建",
-    "toast_create_failed": "创建云端节点失败",
-    "delete": "删除节点",
-    "delete_confirm": "确定要删除此云节点吗？此操作无法撤销。",
-    "toast_deleted": "云节点已删除",
-    "toast_delete_failed": "删除云节点失败",
-    "fields": {
-      "name": "名称",
-      "instance_type": "实例规格",
-      "region": "Region",
-      "disk_size": "磁盘大小 GiB",
-      "image_id": "AMI ID",
-      "subnet_id": "Subnet ID",
-      "key_name": "Key pair",
-      "bootstrap_pat": "Bootstrap PAT"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "instance_type_required": "实例规格不能为空",
-      "disk_size_invalid": "磁盘大小必须是正整数"
-    }
   },
   "session_policy": {
     "title": "会话管理",

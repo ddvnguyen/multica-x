@@ -31,6 +31,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "creation_studio.type_role",
     "columns.type",
     "detail.back_to_agents",
+    "tabs.session_policy",
     "detail.updated",
     "empty.description",
     "empty.title",
@@ -522,6 +523,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "machine.runtime_count_count",
     "page.learn_more",
     "page.search_placeholder",
+    "session_policy",
   ],
   search: [
     "delegate.context_aria",

@@ -273,7 +273,8 @@
     "discard_dialog_title": "Descartar alterações não salvas?",
     "discard_dialog_description": "Você tem alterações não salvas nesta aba. Sair agora vai descartá-las.",
     "discard_keep": "Continuar editando",
-    "discard_confirm": "Descartar alterações"
+    "discard_confirm": "Descartar alterações",
+    "session_policy": "Gerenciamento de sessões"
   },
   "creation_studio": {
     "title": "Criar um agente",

@@ -2092,12 +2092,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// Admin-level access
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
-					r.Put("/", h.UpdateWorkspace)
-					r.Patch("/", h.UpdateWorkspace)
 					r.Put("/interactions", h.UpdateInteractions)
 					r.Put("/moct", h.UpdateMoctSettings)
 					r.Put("/turn-end-router", h.UpdateTurnEndRouterSettings)
-					r.Post("/members", h.CreateInvitation)
 					// Workspace settings, the shared MCP library and runtime
 					// profiles decide what every agent runs, so only a human
 					// changes them: a run of an admin's own agent may be
@@ -2118,9 +2115,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// Curating the shared MCP library is an admin action.
 					// Creating an entry binds it to no agent; an agent owner
 					// adds it to their own agent through the agent routes.
-					r.Post("/mcp-servers", h.CreateWorkspaceMcpServer)
-					r.Put("/mcp-servers/{serverId}", h.UpdateWorkspaceMcpServer)
-					r.Delete("/mcp-servers/{serverId}", h.DeleteWorkspaceMcpServer)
 					// Model tiers (M-350). Curating the tier list is an admin
 					// action; agents pick from it in M-351.
 					r.Post("/tiers", h.CreateModelTier)
@@ -2139,14 +2133,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/tiers/{tierId}/members/{memberId}", h.DeleteModelTierMember)
 					r.Put("/tiers/{tierId}", h.UpdateModelTier)
 					r.Delete("/tiers/{tierId}", h.DeleteModelTier)
-					r.Post("/share-links", h.CreateShareLink)
-					r.Delete("/share-links/{linkId}", h.RevokeShareLink)
-					r.Get("/share-links", h.ListShareLinks)
 					// Custom runtime profile mutations (admin-only).
-					r.Post("/runtime-profiles", h.CreateRuntimeProfile)
-					r.Patch("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
-					r.Put("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
-					r.Delete("/runtime-profiles/{profileId}", h.DeleteRuntimeProfile)
 					// Per-workspace accounts (freebuff-desktop).
 					r.Post("/accounts", h.CreateWorkspaceAccount)
 					r.Route("/accounts/{accountId}", func(r chi.Router) {
