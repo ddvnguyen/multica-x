@@ -508,7 +508,7 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 			b.WriteString("You are running as a local coding agent for a Multica workspace.\n\n")
 		}
 		fmt.Fprintf(&b, "Your assigned issue ID is: %s\n\n[WAKEUP]\n%s\n\n", task.IssueID, task.HandoffNote)
-		fmt.Fprintf(&b, "Start by running `multica issue get %s --output json`, then read current run/comment state. Decide whether the instruction's goal is met; the trigger reports a fact, not business completion. This is an ordinary run with normal result delivery, except where the [WAKEUP] block offers a check-in.\n", task.IssueID)
+		fmt.Fprintf(&b, "Read the issue (`multica issue get %s --output json`) and current run/comment state together in one turn. Decide whether the instruction's goal is met; the trigger reports a fact, not business completion. This is an ordinary run with normal result delivery, except where the [WAKEUP] block offers a check-in.\n", task.IssueID)
 		fmt.Fprintf(&b, "Scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json`, then expand relevant threads with `--thread <id> --tail 30`.\n", task.IssueID)
 		if task.WakeupSystemRule != "" {
 			// Platform rules belong to the issue, not to a run; members manage them.
@@ -596,7 +596,8 @@ func buildAskPlanResumePrompt(task Task) string {
 	// run already read its body. Say so, so the run posts into the asking
 	// thread without re-executing the old trigger.
 	if task.TriggerCommentID != "" {
-		fmt.Fprintf(&b, "Post your result using `multica issue comment add %s --parent %s --content-file ./reply.md --output table && rm ./reply.md`. This is the original delivery thread, not a new comment trigger: the comment that triggered the parked run was already addressed before it asked the question.\n", task.IssueID, task.TriggerCommentID)
+		b.WriteString(execenv.BuildWakeupReplyInstructions(task.IssueID, task.TriggerCommentID))
+		b.WriteString("The comment that triggered the parked run was already addressed before it asked the question.\n")
 	}
 	return b.String()
 }

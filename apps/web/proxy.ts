@@ -1,5 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
-import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
+import { NextRequest, NextResponse, type NextFetchEvent } from "next/server";
 import { buildAiVisitRecord, reportAiVisit, type AiVisitFormat } from "@multica/core/ai-traffic";
 import { LOCALE_COOKIE, type SupportedLocale } from "@multica/core/i18n";
 import {
@@ -163,12 +162,7 @@ function recordAiVisit(req: NextRequest, response: NextResponse, event?: NextFet
 // NextResponse / cookies / matcher) is identical; the only behavioral
 // change is the runtime — proxy is forced to nodejs and cannot opt into
 // edge.
-export async function proxy(req: NextRequest) {
-  return proxyInner(req);
-}
-
-async function proxyInner(req: NextRequest, passthroughCookies?: string[]): Promise<NextResponse> {
-export function proxy(req: NextRequest, event?: NextFetchEvent) {
+export function proxy(req: NextRequest, event?: NextFetchEvent): NextResponse | Promise<NextResponse> {
   const { pathname } = req.nextUrl;
   // Lane-z auth bypass (M-404): no session cookie on a page route means the
   // server signs the fixed Owner account in through the normal code flow
@@ -188,37 +182,46 @@ export function proxy(req: NextRequest, event?: NextFetchEvent) {
     !pathname.startsWith("/_next/") &&
     !pathname.includes(".");
   if (bypassRefused === null && isPageRoute && !req.cookies.has("multica_logged_in")) {
-    const freshCookies = await handleAuthBypass(req);
-    if (freshCookies) {
-      // Continue the SAME request authenticated: the backend session is
-      // server-side (HttpOnly), so replay its Set-Cookie headers onto the
-      // request the rest of this function routes — /login then resolves
-      // the workspace list, legacy URLs redirect with last_workspace_slug.
-      // The readable marker the session checks read travels the same way.
-      const headers = new Headers(req.headers);
-      const names = new Set(
-        freshCookies.map((c) => c.split("=", 1)[0]?.trim().toLowerCase()),
-      );
-      const kept = (headers.get("cookie") ?? "")
-        .split(";")
-        .map((p) => p.trim())
-        .filter((p) => p && !names.has(p.split("=", 1)[0]?.trim().toLowerCase()));
-      const jar = freshCookies.map((c) => c.split(";", 1)[0]?.trim()).filter(Boolean);
-      const merged = [...kept, ...jar, "multica_logged_in=1"].join("; ");
-      headers.set("cookie", merged);
-      const authed = new NextRequest(req.nextUrl.clone(), { headers });
-      const res = await proxyInner(authed);
-      for (const cookie of freshCookies) {
-        res.headers.append("set-cookie", cookie);
-      }
-      res.headers.append(
-        "set-cookie",
-        `multica_logged_in=1; Path=/; Max-Age=31536000; SameSite=Lax`,
-      );
-      return res;
-    }
+    return proxyWithAuthBypass(req, event);
   }
+  return proxySync(req, event);
+}
 
+async function proxyWithAuthBypass(req: NextRequest, event?: NextFetchEvent): Promise<NextResponse> {
+  const freshCookies = await handleAuthBypass(req);
+  if (freshCookies) {
+    // Continue the SAME request authenticated: the backend session is
+    // server-side (HttpOnly), so replay its Set-Cookie headers onto the
+    // request the rest of this function routes — /login then resolves
+    // the workspace list, legacy URLs redirect with last_workspace_slug.
+    // The readable marker the session checks read travels the same way.
+    const headers = new Headers(req.headers);
+    const names = new Set(
+      freshCookies.map((c) => c.split("=", 1)[0]?.trim().toLowerCase()),
+    );
+    const kept = (headers.get("cookie") ?? "")
+      .split(";")
+      .map((p) => p.trim())
+      .filter((p) => p && !names.has(p.split("=", 1)[0]?.trim().toLowerCase()));
+    const jar = freshCookies.map((c) => c.split(";", 1)[0]?.trim()).filter(Boolean);
+    const merged = [...kept, ...jar, "multica_logged_in=1"].join("; ");
+    headers.set("cookie", merged);
+    const authed = new NextRequest(req.nextUrl.clone(), { headers });
+    const res = proxySync(authed, event);
+    for (const cookie of freshCookies) {
+      res.headers.append("set-cookie", cookie);
+    }
+    res.headers.append(
+      "set-cookie",
+      `multica_logged_in=1; Path=/; Max-Age=31536000; SameSite=Lax`,
+    );
+    return res;
+  }
+  return proxySync(req, event);
+}
+
+function proxySync(req: NextRequest, event?: NextFetchEvent): NextResponse {
+  const { pathname } = req.nextUrl;
   const runtimeDestination = runtimeRewriteDestination(pathname, process.env);
   if (runtimeDestination) {
     const url = new URL(runtimeDestination);
@@ -226,7 +229,6 @@ export function proxy(req: NextRequest, event?: NextFetchEvent) {
     return NextResponse.rewrite(url);
   }
 
-  const hasSession = req.cookies.has("multica_logged_in") || passthroughCookies !== undefined;
   const response = CRAWLER_FILES[pathname] ? NextResponse.next() : routeRequest(req);
   recordAiVisit(req, response, event);
   return response;
@@ -327,7 +329,6 @@ async function handleAuthBypass(req: NextRequest): Promise<string[] | null> {
     });
     if (!verify.ok) return null;
     const setCookies = verify.headers.getSetCookie?.() ?? [];
-    // eslint-disable-next-line no-console
     console.log(`[mmx-auth-bypass] signed in ${BYPASS_EMAIL}`);
     return setCookies;
   } catch {

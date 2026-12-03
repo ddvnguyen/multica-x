@@ -247,42 +247,8 @@ export function ChatBar() {
 
   return (
     <div ref={rootRef} data-slot="chat-bar" className="flex min-w-0 shrink-0 items-center gap-0.5">
-      {chips.map((item) => {
-        const title = titleOf(item.session);
-        const state = stateOf(item);
-        return (
-          <span key={item.session.id} className="group/chip relative flex shrink-0">
-            <TooltipHint label={state ? `${title} · ${state}` : title}>
-              <button
-                type="button"
-                data-chat-anchor={item.session.id}
-                aria-pressed={item.open}
-                aria-label={state ? `${title}, ${state}` : title}
-                onClick={() => toggleSession(item.session)}
-                className={cn(BOTTOM_BAR_ITEM_CLASS, "gap-1 pl-1.5")}
-              >
-                <SessionMark item={item} />
-                {/* The close button sits over the end of the title rather than
-                    beside it, so showing it never changes the chip's width. */}
-                <span className="max-w-32 truncate group-focus-within/chip:[mask-image:linear-gradient(to_right,black_calc(100%-26px),transparent_calc(100%-14px))] group-hover/chip:[mask-image:linear-gradient(to_right,black_calc(100%-26px),transparent_calc(100%-14px))]">
-                  {title}
-                </span>
-              </button>
-            </TooltipHint>
-            <button
-              type="button"
-              aria-label={t(($) => $.bar.close_chip, { title })}
-              onClick={() => closeChip(item)}
-              className="absolute top-1 right-1 flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 outline-none transition-opacity hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring group-hover/chip:opacity-100 [&_svg]:size-3"
-            >
-              <X aria-hidden />
-            </button>
-          </span>
-        );
-      })}
-      {!sessionsInHeader && overflow.length > 0 && (
       <AnimatePresence initial={false}>
-        {visible.map((item) => {
+        {chips.map((item) => {
           const title = titleOf(item.session);
           const state = stateOf(item);
           return (
@@ -298,7 +264,7 @@ export function ChatBar() {
           );
         })}
       </AnimatePresence>
-      {overflow.length > 0 && (
+      {!sessionsInHeader && overflow.length > 0 && (
         <DropdownMenu>
           <DropdownMenuTrigger
             aria-label={t(($) => $.bar.more, { count: overflow.length })}

@@ -422,6 +422,5 @@ export function useSettingsSearchIndex(
       ...pageEntries,
       ...rows.filter((row) => row.anchor || row.integration),
     ].filter((entry) => visible.has(entry.tab));
-  }, [pages, t, issueOpeningCapability.supportsTabs, issueOpeningCapability.supportsPeek]);
-  }, [pages, t, commentsOn]);
+  }, [pages, t, issueOpeningCapability.supportsTabs, issueOpeningCapability.supportsPeek, commentsOn]);
 }

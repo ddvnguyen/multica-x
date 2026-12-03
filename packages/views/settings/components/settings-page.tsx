@@ -210,7 +210,6 @@ export function SettingsPage({
   ): SettingsEntry => ({ value, label, icon, content, ...options });
 
   const builtGroups: SettingsScopeGroup[] = [
-  const scopeGroups: SettingsScopeGroup[] = [
     {
       key: "personal",
       label: t(($) => $.page.groups.personal),
@@ -344,9 +343,12 @@ export function SettingsPage({
         ]
       : []),
   ];
+  const filteredGroups = isGuest
+    ? builtGroups.filter((group) => group.key !== "workspace")
+    : builtGroups;
   const groups = visibleGroups(
     [
-      ...builtGroups,
+      ...filteredGroups,
       ...extraGroups.map((group) => ({
         key: group.key,
         label: group.label,
@@ -357,9 +359,6 @@ export function SettingsPage({
     ],
     hiddenTabs,
   );
-  const groups = isGuest
-    ? scopeGroups.filter((group) => group.key !== "workspace")
-    : scopeGroups;
   const allEntries = groups.flatMap((group) =>
     group.subgroups.flatMap((subgroup) => subgroup.entries),
   );

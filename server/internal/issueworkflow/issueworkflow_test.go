@@ -377,7 +377,7 @@ func TestBriefSaysWhenAnOwnerMoveNeedsADecision(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			brief := Brief(BriefInput{Workflow: tc.workflow, StatusKey: tc.statusKey, IssueIdentifier: "MUL-7"})
+			brief := Brief(BriefInput{Workflow: tc.workflow, StatusKey: tc.statusKey, IssueIdentifier: "MUL-7", StepCommands: true})
 			moveAt := strings.Index(brief, tc.wantMove)
 			if moveAt < 0 {
 				t.Fatalf("brief is missing %q:\n%s", tc.wantMove, brief)

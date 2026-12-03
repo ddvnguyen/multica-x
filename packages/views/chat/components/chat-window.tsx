@@ -251,7 +251,7 @@ export function ChatWindow() {
     <AgentAccessRevokedBanner agentName={activeAgent?.name} />
   ) : c.isAgentArchived ? (
     <ArchivedAgentBanner agentName={activeAgent?.name} />
-  ) : !c.isAgentRuntimeBound && activeAgent ? (
+  ) : !c.isAgentRunnable && activeAgent ? (
     <RuntimeRequiredBanner agentId={activeAgent.id} agentName={activeAgent.name} />
   ) : c.availability === "offline" || c.availability === "unstable" ? (
     <OfflineBanner agentName={activeAgent?.name} availability={c.availability} />

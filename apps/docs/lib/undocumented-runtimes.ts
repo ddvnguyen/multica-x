@@ -14,4 +14,10 @@ export const undocumentedRuntimes: Record<string, RuntimeExemption> = {
     reason:
       "Muse app remote receptionist (#9155). Whether it is publicly documented awaits a product decision.",
   },
+  freebuff: {
+    reason: "Fork-only local HTTP runtime for Freebuff.",
+  },
+  opencode2: {
+    reason: "Fork-only OpenCode 2.x built-in runtime.",
+  },
 };

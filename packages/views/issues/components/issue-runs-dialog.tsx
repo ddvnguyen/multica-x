@@ -1073,6 +1073,8 @@ function readWorkDir(result: unknown): string | null {
   if (!result || typeof result !== "object") return null;
   const raw = (result as { work_dir?: unknown }).work_dir;
   return typeof raw === "string" && raw ? raw : null;
+}
+
 function RunDetailsDisclosure({ open, children }: { open: boolean; children: React.ReactNode }) {
   const reduceMotion = useReducedMotion();
   return (

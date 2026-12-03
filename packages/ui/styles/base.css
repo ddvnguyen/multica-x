@@ -658,6 +658,7 @@ html[data-resizing] [data-right-sidebar-panel] {
  * plan page's comment rail still shows every quote. */
 ::highlight(plan-comment) {
   background-color: var(--plan-comment-highlight);
+}
 /* Doc discussions (packages/views/docs): the quoted text of each open
    discussion, and a stronger tint for the one being read. */
 ::highlight(doc-comment) {

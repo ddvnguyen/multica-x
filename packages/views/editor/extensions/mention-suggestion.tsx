@@ -25,7 +25,8 @@ import {
 } from "@multica/core/runtimes";
 import { projectKeys } from "@multica/core/projects/queries";
 import { docKeys, docTreeOptions } from "@multica/core/docs";
-import { AGENT_ROLE_TYPE_FLAG, DOCS_V1_FLAG } from "@multica/core/feature-flags";
+import { AGENT_ROLE_TYPE_FLAG } from "@multica/core/feature-flags";
+import { configStore, featureFlagEnabled } from "@multica/core/config";
 import { useAuthStore } from "@multica/core/auth";
 import { canAssignAgentToIssue } from "@multica/core/permissions";
 import { isAgentRuntimeBound, isRoleAgent } from "@multica/core/agents";

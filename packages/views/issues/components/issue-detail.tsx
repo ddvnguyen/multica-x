@@ -7,6 +7,7 @@ import {
   issueStatusCategory,
 } from "@multica/core/issues";
 import { IssueAppRequests } from "../../common/app-requests";
+import { IssueFlowCard } from "../../workflows/issue-flow-card";
 import { useStatusLabel } from "../utils/status-label";
 import { formatActivity, latestSquadHandoffRound, squadHandoffNote, type ActivityT } from "./activity-text";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -20,17 +21,12 @@ import {
   useHostStorage,
 } from "@multica/ui/components/ui/host-storage";
 import { AppLink, useBackOrReplace } from "../../navigation";
+import { IssueRelationsSection } from "./issue-blockers";
 import { IssueDuplicateBanner, IssueDuplicatesSection, isDuplicateIssue } from "./issue-duplicates";
 import { OpenQuestionsSection } from "./open-questions-section";
 import {
   AlertTriangle,
-  Archive,
-  ArrowDown,
   ArrowUpDown,
-import { IssueRelationsSection } from "./issue-blockers";
-import { IssueDuplicateBanner, isDuplicateIssue } from "./issue-duplicates";
-import {
-  AlertTriangle,
   Calendar,
   CalendarClock,
   FolderKanban,
@@ -46,6 +42,7 @@ import {
   PanelRight,
   Plus,
   SlidersHorizontal,
+  Tag,
   Unlink,
   Users,
   ArrowUpRight,
@@ -96,8 +93,7 @@ import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
 import { TimelineHandoff } from "../../workflows/timeline-handoff";
 import { PropertyIcon } from "../../common/property-icon";
-import type { Attachment, Issue, IssueDecisionRecord, IssueProperty, IssueStatus, IssueStatusCategory, IssuePriority, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
-import type { Attachment, InboxItem, Issue, IssueProperty, IssueStatus, IssueStatusCategory, IssuePriority, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
+import type { Attachment, InboxItem, Issue, IssueDecisionRecord, IssueProperty, IssueStatus, IssueStatusCategory, IssuePriority, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { formatDateOnly, isPastDateOnly } from "@multica/core/issues/date";
@@ -107,15 +103,18 @@ import { errorCode } from "@multica/core/api";
 import { StatusIcon } from "./status-icon";
 import { PriorityIcon } from "./priority-icon";
 import { StatusPicker } from "./pickers/status-picker";
-import { maxSiblingStage } from "./pickers/stage-picker";
-import { IssuePropertiesSection } from "./issue-properties-section";
+import { PriorityPicker } from "./pickers/priority-picker";
+import { StagePicker, maxSiblingStage } from "./pickers/stage-picker";
+import { StartDatePicker } from "./pickers/start-date-picker";
 import { DueDatePicker } from "./pickers/due-date-picker";
 import { AssigneePicker } from "./pickers/assignee-picker";
-import { CustomPropertyValueDisplay } from "./pickers/custom-property-picker";
+import { LabelPicker } from "./pickers/label-picker";
+import { CustomPropertyValueEditor, CustomPropertyValueDisplay } from "./pickers/custom-property-picker";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { IssueActionsDropdown, useIssuePageMenu, useIssueActions, useArchivedInboxItemId, IssueActionsContextMenu, IssueContextMenuProvider } from "../actions";
 import { LabelChip } from "../../labels/label-chip";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
+import { IssueProjectPicker } from "../../projects/components/issue-project-picker";
 import { SubIssuesAgentWorkingChip } from "./sub-issues-agent-working-chip";
 import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
@@ -172,6 +171,8 @@ import { useModalStore } from "@multica/core/modals";
 import { issueListOptions, issueDetailOptions, issueDecisionRecordsOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import { ProjectIcon } from "../../projects/components/project-icon";
+import { useProjectWorkflow } from "@multica/core/issue-workflows";
+import { issueLabelsOptions } from "@multica/core/labels";
 import { propertyListOptions } from "@multica/core/properties";
 import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
 import {
@@ -515,40 +516,6 @@ function shallowEqualEntries(a: TimelineEntry[], b: TimelineEntry[]): boolean {
   return true;
 }
 
-function JumpToLatestButton({
-  onClick,
-  label,
-  hasNew = false,
-}: {
-  onClick: () => void;
-  label: string;
-  /** New comments arrived while the reader was away; `label` counts them. */
-  hasNew?: boolean;
-}) {
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      onClick={onClick}
-      className="absolute bottom-full left-1/2 mb-6 -translate-x-1/2 bg-background shadow-md dark:bg-background dark:hover:bg-muted"
-    >
-      {hasNew ? (
-        <>
-          <span aria-hidden="true" className="size-1.5 rounded-full bg-brand" />
-          {label}
-          <ArrowDown />
-        </>
-      ) : (
-        <>
-          <ArrowDown />
-          {label}
-        </>
-      )}
-    </Button>
-  );
-}
-
 // Reading-order toggle for the Activity timeline: oldest-first (default,
 // long-standing behaviour) vs newest-first for long-running issues where the
 // latest entry is what matters. Sits in the Activity section header so it is
@@ -751,8 +718,7 @@ function ActivityBlock({
           <span>{t(($) => $.activity.activity_count, { count: entries.length })}</span>
         </button>
       )}
-      {hiddenOlderCount > 0 && !newestFirst && (
-      {expanded && hiddenOlderCount > 0 && (
+      {expanded && hiddenOlderCount > 0 && !newestFirst && (
         <button
           type="button"
           onClick={onToggleShowOlder}
@@ -762,8 +728,7 @@ function ActivityBlock({
           <span>{t(($) => $.activity.show_more_activities, { count: hiddenOlderCount })}</span>
         </button>
       )}
-      {orderedVisibleEntries.map((entry) => {
-      {expanded && visibleEntries.map((entry) => {
+      {expanded && orderedVisibleEntries.map((entry) => {
         const details = (entry.details ?? {}) as Record<string, string>;
         // Duplicate rows replace the status rows of the same write, so they
         // carry the status glyph those rows would have had.
@@ -1407,13 +1372,6 @@ export function IssueDetailSkeleton({
   trailing,
   sidebar = true,
   layoutId = ISSUE_DETAIL_LAYOUT_ID,
-}: { leading?: ReactNode; trailing?: ReactNode; sidebar?: boolean; layoutId?: string } = {}) {
-  const { defaultLayout } = useDefaultLayout({
-    id: layoutId,
-    // A host on a shared origin (the dsh island) keeps the layout in its own
-    // namespaced store; `undefined` keeps the library's `localStorage` default.
-    storage: useHostStorage(),
-  });
   inboxItem,
 }: {
   leading?: ReactNode;
@@ -1422,7 +1380,12 @@ export function IssueDetailSkeleton({
   layoutId?: string;
   inboxItem?: InboxItem | null;
 } = {}) {
-  const { defaultLayout } = useDefaultLayout({ id: layoutId });
+  const { defaultLayout } = useDefaultLayout({
+    id: layoutId,
+    // A host on a shared origin (the dsh island) keeps the layout in its own
+    // namespaced store; `undefined` keeps the library's `localStorage` default.
+    storage: useHostStorage(),
+  });
   const sidebarOpen = sidebar && getAnimatedRightSidebarInitialOpen(true, defaultLayout);
 
   return (
@@ -1540,7 +1503,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // editor already strips `blob:` before serializing and binds ids on the
   // later save). It still needs the failure toast, or a failed upload just
   // erases its own placeholder and the file disappears unexplained.
-  const { uploadWithToast } = useEditorUpload();
   const hostStorage = useHostStorage();
   const {
     uploadWithToast,
@@ -1579,9 +1541,18 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
   }, [isMobile]);
   const sidebarOpen = isMobile ? mobileSidebarOpen : desktopSidebarOpen;
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [parentIssueOpen, setParentIssueOpen] = useState(true);
+  const [sidebarSubIssuesOpen, setSidebarSubIssuesOpen] = useState(true);
+  const [sidebarSubIssuesExpanded, setSidebarSubIssuesExpanded] = useState(false);
+  const sidebarSubIssuesListId = useId();
+  const [visibleOptionalProps, setVisibleOptionalProps] = useState<Set<OptionalPropKey>>(
+    () => new Set(),
+  );
+  const [visibleCustomProps, setVisibleCustomProps] = useState<Set<string>>(() => new Set());
+  const [autoOpenCustomProp, setAutoOpenCustomProp] = useState<string | null>(null);
+  const [autoOpenProp, setAutoOpenProp] = useState<OptionalPropKey | null>(null);
+  const [addPropPopoverOpen, setAddPropPopoverOpen] = useState(false);
   // An empty section the reader picked from the add row, shown until its form closes.
   const [sidebarReveal, setSidebarReveal] = useState<IssueSidebarAddable | null>(null);
   useEffect(() => setSidebarReveal(null), [id]);
@@ -2755,6 +2726,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     });
   }, [setSubIssuesCollapsed, scrollContainerEl]);
   const doneChildCount = childIssues.filter((child) => issueBehavesAs(child, "done")).length;
+  const sidebarChildIssues = useMemo(() => {
+    let ordered = groupSubIssuesByStage(childIssues).flatMap(({ items }) => items);
+    if (ordered.length > SIDEBAR_SUB_ISSUES_LIMIT) {
+      const unfinished = ordered.filter((child) => !issueBehavesAsAny(child, ["done", "closed"]));
+      const finished = ordered.filter((child) => issueBehavesAsAny(child, ["done", "closed"]));
+      ordered = [...unfinished, ...finished];
+    }
+    return sidebarSubIssuesExpanded ? ordered : ordered.slice(0, SIDEBAR_SUB_ISSUES_LIMIT);
+  }, [childIssues, sidebarSubIssuesExpanded]);
 
   // The sub-issue list owns its selection, reset per issue. Rows, select-all
   // and the inline batch toolbar must read the same one: a peek renders this
@@ -3156,6 +3136,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const archivedInboxItemId = useArchivedInboxItemId(id, !inbox);
   const pageMenu = useIssuePageMenu();
 
+  const { data: attachedLabels = [] } = useQuery(issueLabelsOptions(wsId, id));
+  const attachedLabelsCount = attachedLabels.length;
+
   // Custom property catalog. Includes archived definitions: an issue can
   // still carry a value written before the archive, and that row must stay
   // renderable (read-only) until someone clears it.
@@ -3174,6 +3157,78 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         .filter((p): p is IssueProperty => !!p),
     [subIssueRowPropertyIds, activeWorkspaceProperties],
   );
+
+  const seededIssueIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!issue) return;
+    if (seededIssueIdRef.current !== issue.id) {
+      seededIssueIdRef.current = issue.id;
+      setAutoOpenProp(null);
+      setAutoOpenCustomProp(null);
+      const seed = new Set<OptionalPropKey>();
+      for (const k of OPTIONAL_PROP_KEYS) {
+        if (isOptionalPropSet(issue, k, attachedLabelsCount)) seed.add(k);
+      }
+      setVisibleOptionalProps(seed);
+      setVisibleCustomProps(new Set(Object.keys(issue.properties ?? {})));
+      return;
+    }
+    setVisibleOptionalProps((prev) => {
+      let next = prev;
+      for (const k of OPTIONAL_PROP_KEYS) {
+        if (isOptionalPropSet(issue, k, attachedLabelsCount) && !next.has(k)) {
+          if (next === prev) next = new Set(prev);
+          next.add(k);
+        }
+      }
+      return next;
+    });
+    setVisibleCustomProps((prev) => {
+      let next = prev;
+      for (const propertyId of Object.keys(issue.properties ?? {})) {
+        if (!next.has(propertyId)) {
+          if (next === prev) next = new Set(prev);
+          next.add(propertyId);
+        }
+      }
+      return next;
+    });
+  }, [issue, attachedLabelsCount]);
+
+  const addOptionalProp = useCallback(
+    (key: OptionalPropKey) => {
+      setVisibleOptionalProps((prev) => {
+        if (prev.has(key)) return prev;
+        const next = new Set(prev);
+        next.add(key);
+        return next;
+      });
+      setAutoOpenProp(key);
+      setAddPropPopoverOpen(false);
+    },
+    [],
+  );
+
+  const addCustomProp = useCallback((propertyId: string) => {
+    setVisibleCustomProps((prev) => {
+      if (prev.has(propertyId)) return prev;
+      const next = new Set(prev);
+      next.add(propertyId);
+      return next;
+    });
+    setAutoOpenCustomProp(propertyId);
+    setAddPropPopoverOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (autoOpenProp === null) return;
+    setAutoOpenProp(null);
+  }, [autoOpenProp]);
+
+  useEffect(() => {
+    if (autoOpenCustomProp === null) return;
+    setAutoOpenCustomProp(null);
+  }, [autoOpenCustomProp]);
 
   const handleToggleSidebar = useCallback(() => {
     if (isMobile) {
@@ -3311,8 +3366,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   };
   queueDescriptionSaveRef.current = queueDescriptionSave;
 
-  const sidebarSections: Record<IssueSidebarSection, ReactNode> = {
-    properties: <IssuePropertiesSection issue={issue} maxStage={maxSiblingStage(parentChildIssues)} />,
   const canAddProperty = OPTIONAL_PROP_KEYS.some(
     (key) => !visibleOptionalProps.has(key) && (key !== "stage" || issue.parent_issue_id != null),
   ) || workspaceProperties.some(
@@ -3642,7 +3695,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {sidebarChildIssues.map((child) => (
               <li key={child.id}>
                 <AppLink
-                  href={paths.issueDetail(child.id)}
+                  href={paths.issueDetail(issueRouteRef(child))}
                   title={`${child.identifier} ${child.title}`}
                   aria-label={`${child.identifier} ${child.title}, ${resolveStatusLabel(child.status)}`}
                   className="group flex min-w-0 items-center gap-1.5 rounded-md px-2 py-2 text-label transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -4746,17 +4799,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               composer's top edge. With the sticky composer it rides the
               composer itself; without it, a zero-height sticky anchor pins
               it to the viewport bottom until the composer scrolls in. */}
-          {!stickyComposer && !timelineNewestFirst && jumpToLatest.visible && (
-            <div className="sticky bottom-0 z-10 h-0">
-              <JumpToLatestButton onClick={onJumpToLatest} label={jumpToLatestLabel} hasNew={!!firstNewCommentId} />
-              corners would otherwise leak scrolled text), a 16px gradient
-              fade above (exactly the mt-4 gap, so at rest it sits over the
-              page background and is invisible), and pb-4 so the card floats
-              off the viewport edge. The negative bottom margin swallows the
-              column's whole bottom padding, so pb-4 is the only gap below the
-              card at the end of the scroll too — any padding left under a
-              sticky box lifts it off its pinned spot over the last stretch
-              of scroll. */}
           {/* The composer dock: the Inbox's group and "Jump to latest"
               (MUL-8324, MUL-8951) float just above the composer's top edge.
               With the sticky composer the dock rides the composer itself;
@@ -4778,9 +4820,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             ref={composerRef}
             data-comment-images={commentImageLayout}
             className={cn(
-              "mt-2",
-              stickyComposer &&
-                "sticky bottom-0 z-10 -mb-2 bg-background pb-2 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-2 before:bg-gradient-to-t before:from-background before:to-transparent",
               !inboxBar ? "mt-4" : stickyComposer ? "mt-18" : "mt-3",
               stickyComposer &&
                 "sticky bottom-0 z-10 bg-background pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
@@ -4793,8 +4832,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 keeps the previous issue's in-memory content and the
                 next keystroke would flush it into the new issue's
                 draft key. */}
-            {stickyComposer && !timelineNewestFirst && jumpToLatest.visible && (
-              <JumpToLatestButton onClick={onJumpToLatest} label={jumpToLatestLabel} hasNew={!!firstNewCommentId} />
             {stickyComposer && (
               <ComposerDock className="bottom-full mb-3" inboxBar={inboxBar} jump={jumpToLatestButton} />
             )}
@@ -4948,4 +4985,24 @@ function IssueDetailActionsDropdown({
 }: Omit<ComponentProps<typeof IssueActionsDropdown>, "onShowInSidebar"> & { locateInSidebar: boolean }) {
   const showInSidebar = useShowInSidebar(props.issue);
   return <IssueActionsDropdown {...props} onShowInSidebar={locateInSidebar ? (showInSidebar ?? undefined) : undefined} />;
+}
+
+/** The workflow the issue follows through its project (MUL-7420). */
+function IssueWorkflowPropRow({
+  projectId,
+  status,
+  label,
+}: {
+  projectId: string | null;
+  status: string;
+  label: string;
+}) {
+  const wsId = useWorkspaceId();
+  const workflow = useProjectWorkflow(wsId, projectId);
+  if (!workflow) return null;
+  return (
+    <PropRow label={label}>
+      <IssueFlowCard projectId={projectId} currentStatus={status} />
+    </PropRow>
+  );
 }

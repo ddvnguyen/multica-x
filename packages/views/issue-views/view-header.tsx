@@ -611,20 +611,6 @@ export function IssueViewHeader({
         />
       </PageHeader>
       )}
-      {needsSetup && (
-        <ViewSetupBar
-          filterMenu={
-            <IssueFilterMenu
-              {...filterMenuProps}
-              summaryTitle={undefined}
-              align="start"
-              open={setupFilterOpen}
-              onOpenChange={setSetupFilterOpen}
-              trigger={
-                <Button variant="outline" size="xs" className="bg-background">
-                  <Plus />
-                  {t(($) => $.views.add_filter)}
-                </Button>
       <AnimatePresence initial={false}>
         {needsSetup && (
           <motion.div

@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
-import { NextRequest, type NextResponse } from "next/server";
-import { NextRequest, type NextFetchEvent } from "next/server";
+import { NextRequest, type NextFetchEvent, type NextResponse } from "next/server";
 import { MULTICA_LOCALE_HEADER } from "./lib/locale-routing";
 import { config, proxy } from "./proxy";
 
@@ -507,6 +506,9 @@ describe("proxy MMX auth bypass (M-404)", () => {
     vi.stubGlobal("fetch", fetchSpy);
     await proxy(makeRequest("/inbox"));
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
 describe("proxy AI visit log", () => {
   const CLAUDE_BOT = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)";
   const visit = (path: string, headers: Record<string, string>, host = "www.multica.ai") =>
@@ -518,10 +520,10 @@ describe("proxy AI visit log", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(["/llms.txt", "/robots.txt"])("observes %s without changing the response", (url) => {
+  it.each(["/llms.txt", "/robots.txt"])("observes %s without changing the response", async (url) => {
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(true);
     vi.spyOn(console, "info").mockImplementation(() => {});
-    const res = visit(url, { "user-agent": CLAUDE_BOT });
+    const res = await visit(url, { "user-agent": CLAUDE_BOT });
     expect(res.headers.get("x-middleware-next")).toBe("1");
     expect(res.headers.get("x-middleware-rewrite")).toBeNull();
   });

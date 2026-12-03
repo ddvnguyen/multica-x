@@ -149,7 +149,6 @@ function ActiveChip({
   onTranscriptOpenChange,
 }: ActiveChipProps) {
   const { t } = useT("issues");
-  const { getActorName } = useActorName();
   const formatRunName = useAgentRunName();
   const { getActorName, getActorInitials, getActorAvatarUrl, hasActor } =
     useActorName();
@@ -169,20 +168,16 @@ function ActiveChip({
   const actors = groupedActors.map(({ type, id }) => ({ type, id }));
   const hasSquadGroup = groupedActors.some((group) => group.type === "squad");
   const anyRunning = running.length > 0;
-  const isSingle = agentIds.length === 1;
+  const isSingle = groupedActors.length === 1;
+  const singleActor = groupedActors[0];
   // The live chip names the run, not just the agent (M-683): a single agent
   // may be working on a tiered run, so the label carries `Name[tier]` exactly
   // like the comment headers and execution log. Prefer the running task when
   // the agent has both a running and a queued turn.
-  const singleTask = isSingle
-    ? (running.find((task) => task.agent_id === agentIds[0]) ??
-      activeTasks.find((task) => task.agent_id === agentIds[0]))
+  const singleTask = isSingle && singleActor?.type === "agent"
+    ? (running.find((task) => task.agent_id === singleActor.id) ??
+      activeTasks.find((task) => task.agent_id === singleActor.id))
     : undefined;
-  const singleName = singleTask
-    ? formatRunName(getActorName("agent", singleTask.agent_id), singleTask)
-    : getActorName("agent", agentIds[0] ?? "");
-  const isSingle = groupedActors.length === 1;
-  const singleActor = groupedActors[0];
   // Copy must follow the actual state: "is working" only when something is
   // truly running. With nothing running (queued / dispatched / parked on a
   // path lock) the chip reads "is queued" so a not-yet-started agent or squad
@@ -191,8 +186,11 @@ function ActiveChip({
     ? t(
         ($) =>
           anyRunning ? $.agent_live.is_working : $.agent_live.is_queued,
-        { name: singleName },
-        { name: getActorName(singleActor.type, singleActor.id) },
+        {
+          name: singleTask
+            ? formatRunName(getActorName("agent", singleTask.agent_id), singleTask)
+            : getActorName(singleActor.type, singleActor.id),
+        },
       )
     : null;
   // A member re-handed the issue by its squad shows which round it is on.

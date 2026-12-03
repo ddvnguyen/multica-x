@@ -80,41 +80,6 @@ export function routeContentLinkPath(
     handOffToWorkspaceWindow: (slug: string, openPath?: string) =>
       handOffToWorkspaceWindow(slug, openPath),
   });
-  const store = useTabStore.getState();
-  const slug = workspaceSlugForPath(path);
-  if (slug && slug !== store.activeWorkspaceSlug) {
-    if (!handOffToWorkspaceWindow(slug, path)) store.switchWorkspace(slug, path);
-    return;
-  }
-  if (disposition === "push") {
-    const active = getActiveTab(store);
-    if (active && active.url === path) return;
-    if (tryRouteToPinnedNewTab(path)) return;
-    store.navigateActiveSession(path);
-    return;
-  }
-  // Empty seed title — the tab bar derives the real title from the URL and
-  // cache; a raw path would flash before that resolves.
-  store.openTab(path, "", { activate: disposition === "foreground-tab" });
-}
-
-/**
- * A desktop deep link (an issue or a chat session) explicitly targets its URL,
- * including a new comment or the chat session to select.
- */
-export function routeIssueDeepLinkPath(path: string): void {
-  const store = useTabStore.getState();
-  const slug = workspaceSlugForPath(path);
-  if (!slug) return;
-  if (slug !== store.activeWorkspaceSlug) {
-    if (handOffToWorkspaceWindow(slug, path, { navigate: true })) return;
-    store.switchWorkspace(slug, path);
-  } else {
-    store.openTab(path, "", { activate: true });
-  }
-  // Ordinary opens restore a reused tab's view. A deep link must also apply
-  // this address after deduplication, through the session's history flow.
-  useTabStore.getState().navigateActiveSession(path);
 }
 
 /**

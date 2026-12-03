@@ -387,7 +387,7 @@ export function ChatPage() {
     <NoAgentBanner />
   ) : c.isAgentArchived ? (
     <ArchivedAgentBanner agentName={c.activeAgent?.name} />
-  ) : !c.isAgentRuntimeBound && c.activeAgent ? (
+  ) : !c.isAgentRunnable && c.activeAgent ? (
     <RuntimeRequiredBanner
       agentId={c.activeAgent.id}
       agentName={c.activeAgent.name}

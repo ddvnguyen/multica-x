@@ -11,8 +11,6 @@ import {
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { MulticaBleedMark } from "@multica/ui/components/common/multica-graphics";
-import { useSidebarSafe } from "@multica/ui/components/ui/sidebar";
 import { ApiError, errorCode } from "@multica/core/api";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
@@ -89,10 +87,11 @@ import {
   DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
-import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
-import { PanelHeader } from "../../layout/panel-nav";
+import { useSidebarSafe } from "@multica/ui/components/ui/sidebar";
 import { useAppShell, useListColumnCollapsed } from "../../layout/app-shell-context";
 import { ListColumn } from "../../layout/list-column";
+import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
+import { PanelHeader } from "../../layout/panel-nav";
 import { InboxArchiveAllDialog } from "./inbox-archive-all-dialog";
 import { InboxDeleteDialog } from "./inbox-delete-dialog";
 import { useTimeAgo } from "./inbox-list-item";
@@ -1165,7 +1164,7 @@ export function InboxPage() {
           readsInbox={false}
           // The loaded header falls back to the trigger by itself; the loading
           // and not-found states draw only what they are handed.
-          leadingAction={isCompact ? <CollapsedNavTrigger /> : undefined}
+          leadingAction={isCompact ? <CollapsedNavTrigger /> : (archiveSplit && !listCollapsed ? false : undefined)}
           inbox={inboxHost(detailIssueId)}
           onDelete={() => {
             // Issue deletion CASCADE-deletes the inbox item server-side, and the
@@ -1450,9 +1449,11 @@ export function InboxPage() {
 
   const emptyDetail = (
     <>
-      <PageHeader>
-        <h1 className="text-body font-semibold">{tabLabel}</h1>
-      </PageHeader>
+      {(!archiveSplit || listCollapsed) && (
+        <PageHeader>
+          <h1 className="text-body font-semibold">{tabLabel}</h1>
+        </PageHeader>
+      )}
       {liveFailed ? (
         <div className="flex min-h-0 flex-1 flex-col justify-center">{liveLoadFailed}</div>
       ) : (
@@ -1469,6 +1470,38 @@ export function InboxPage() {
       )}
     </>
   );
+
+  if (archiveSplit) {
+    return (
+      <div className="flex min-h-0 flex-1">
+        <ListColumn collapsed={listCollapsed} width="list">
+          {viewLoading ? (
+            <>
+              <div className="flex h-12 shrink-0 items-center pl-5 pr-2.5">
+                <Skeleton className="h-5 w-16" />
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-1 p-2">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={i} className="flex items-center gap-3 px-2 py-2.5">
+                    <Skeleton className="h-7 w-7 shrink-0 rounded-full" />
+                    <div className="flex-1 space-y-2">
+                      <Skeleton className="h-4 w-3/4" />
+                      <Skeleton className="h-3 w-1/2" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            listPanel
+          )}
+        </ListColumn>
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+          {viewLoading ? null : (detailContent ?? emptyDetail)}
+        </div>
+      </div>
+    );
+  }
 
   if (viewLoading) {
     return (

@@ -14,10 +14,8 @@ import {
   memberListOptions,
   agentListOptions,
   squadListOptions,
-  assigneeFrequencyOptions,
   modelTiersOptions,
 } from "@multica/core/workspace/queries";
-import { memberListOptions, agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import { useAssigneePicksStore, selectAssigneePicks, rankAssigneePicks } from "@multica/core/issues/stores/assignee-picks-store";
 import { ActorAvatar } from "../../../common/actor-avatar";
 import { DeferredPopup } from "../../../common/deferred-popup";
@@ -297,10 +295,8 @@ function useAssigneeChoices(filter: string) {
         .filter((a) => isRoleAgent(a) && !a.archived_at && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)))
         .sort((a, b) => getFreq("agent", b.id) - getFreq("agent", a.id))
     : [];
-  const filteredAgents = agents
-    .filter((a) => !a.archived_at && (!roleTypeEnabled || !isRoleAgent(a)) && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)))
   const filteredAgents = assignableAgents
-    .filter((a) => a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query))
+    .filter((a) => (!roleTypeEnabled || !isRoleAgent(a)) && (a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)))
     .sort((a, b) => getFreq("agent", b.id) - getFreq("agent", a.id));
   const filteredSquads = assignableSquads
     .filter((s) => s.name.toLowerCase().includes(query) || matchesPinyin(s.name, query))
@@ -326,10 +322,6 @@ function useAssigneeChoices(filter: string) {
     (preset.name.toLowerCase().includes(query) || preset.agent_name.toLowerCase().includes(query)),
   );
 
-  return {
-    userId: user?.id ?? null,
-    memberRole,
-    agents,
   // Recent: the top 3 actors this user picked most often on this device in
   // this workspace. Entries whose actor is gone or no longer pickable —
   // member removed, agent/squad archived or hidden above — are skipped so the
@@ -353,6 +345,9 @@ function useAssigneeChoices(filter: string) {
   }
 
   return {
+    userId: user?.id ?? null,
+    memberRole,
+    agents,
     recent,
     filteredMembers,
     filteredAgents,
@@ -389,9 +384,8 @@ function AssigneeOptions({
 }) {
   const [tierAgent, setTierAgent] = useState<{ id: string; name: string } | null>(null);
   const { t } = useT("issues");
-  const { userId, memberRole, agents, filteredMembers, filteredAgents, filteredRoles, filteredSquads, runnableAgentIds, filteredPresets } =
+  const { userId, memberRole, agents, recent, filteredMembers, filteredAgents, filteredRoles, filteredSquads, filteredPresets } =
     choices;
-  const { recent, filteredMembers, filteredAgents, filteredSquads } = choices;
   const recordPick = useRecordAssigneePick();
 
   const isSelected = (type: string, id: string) =>
@@ -570,9 +564,6 @@ function AssigneeOptions({
               </PickerItem>
             );
           })}
-      {filteredAgents.length > 0 && (
-        <PickerSection label={t(($) => $.pickers.assignee.agents_group)}>
-          {filteredAgents.map(renderAgent)}
         </PickerSection>
       )}
 

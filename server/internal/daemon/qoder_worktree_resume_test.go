@@ -107,6 +107,7 @@ done
 				}
 			}
 			task.ID, task.PriorSessionID, task.PriorWorkDir = "task-config-second", first.SessionID, first.WorkDir
+			task.PriorSessionEndedAt = time.Now().UTC().Format(time.RFC3339) // claim sets this from the prior run's terminal_at (S1/M-667)
 			second, err := d.runTask(context.Background(), task, "qoder", 0, logger)
 			if err != nil || second.Status != "completed" || second.BranchName != first.BranchName {
 				t.Fatalf("second turn = %+v, %v", second, err)

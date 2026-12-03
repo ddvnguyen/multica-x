@@ -42,7 +42,6 @@ import { ProjectWorkflowMenuItem, ProjectWorkflowSheet } from "../../workflows/p
 import { IssueSurface } from "../../issues/surface/issue-surface";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
-import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import {
   getHostGroupResizeBehavior,
   useHostStorage,
@@ -330,7 +329,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     // A host on a shared origin (the dsh island) keeps the layout in its own
     // namespaced store; `undefined` keeps the library's `localStorage` default.
-    id: "multica_project_detail_layout",
     storage: hostStorage,
     id: PROJECT_DETAIL_LAYOUT_ID,
   });

@@ -109,7 +109,7 @@ function fetchFixture(input: RequestInfo | URL, init?: RequestInit): Promise<Res
   if (
     holdA &&
     workspace === "synthetic-a" &&
-    (path === "/api/issues/search" || path === "/api/projects/search")
+    (path === "/api/issues/search" || path === "/api/projects/search" || path === "/api/docs/search")
   ) {
     return new Promise((resolve) => held.push({ resolve, payload }));
   }

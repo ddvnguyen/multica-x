@@ -26,7 +26,6 @@ import {
   DESKTOP_EMERGENCY_COPY,
   resolveDesktopEmergencyLocale,
 } from "./components/emergency-copy";
-import { useTabStore } from "./stores/tab-store";
 import { useWindowOverlayStore } from "./stores/window-overlay-store";
 import { useOpenSettingsShortcut } from "./hooks/use-open-settings-shortcut";
 import { useTabSelectionShortcut } from "./hooks/use-tab-selection-shortcut";

@@ -1086,9 +1086,8 @@ function MessageFooter({
   // M-683: name the tier/model of the run behind this reply. Kept out of the
   // early return below so a legacy row without elapsed_ms still shows it.
   const showStamp = Boolean(message.tier_id || message.model_override);
-  if (message.elapsed_ms == null && !showCopy && !showStamp) return null;
   const timeLabel = formatMessageTime(message.created_at, locale);
-  if (message.elapsed_ms == null && !showCopy && !timeLabel) return null;
+  if (message.elapsed_ms == null && !showCopy && !showStamp && !timeLabel) return null;
   return (
     <div className="flex items-center gap-1.5">
       {message.elapsed_ms != null ? (
@@ -1097,7 +1096,9 @@ function MessageFooter({
           elapsedMs={message.elapsed_ms}
           timeLabel={timeLabel || undefined}
         />
-      )}
+      ) : timeLabel ? (
+        <div className="text-caption text-muted-foreground">{timeLabel}</div>
+      ) : null}
       {showStamp && (
         <TierBadge
           tierId={message.tier_id ?? undefined}
@@ -1107,9 +1108,6 @@ function MessageFooter({
           showModel
         />
       )}
-      ) : timeLabel ? (
-        <div className="text-caption text-muted-foreground">{timeLabel}</div>
-      ) : null}
       {showCopy && (
         <MessageCopyButton content={copyContent} />
       )}

@@ -22,7 +22,7 @@ import {
 } from "@multica/core/issues/ask-plan";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useActorName } from "@multica/core/workspace/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -108,7 +108,7 @@ export function DecisionDetail({
           })}
         </span>
         <AppLink
-          href={paths.issueDetail(decision.issue_id)}
+          href={paths.issueDetail(issueRouteRef({ id: decision.issue_id, identifier: null }))}
           className="rounded-xs underline decoration-muted-foreground/30 underline-offset-4 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {t(($) => $.detail.issue_link)}
@@ -184,7 +184,7 @@ function SourceBody({
   const actorLabel = useActorLabel();
   const issueLink = (
     <AppLink
-      href={paths.issueDetail(decision.issue_id)}
+      href={paths.issueDetail(issueRouteRef({ id: decision.issue_id, identifier: null }))}
       className="mt-2 inline-block rounded-xs text-caption underline decoration-muted-foreground/30 underline-offset-4 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       {t(($) => $.detail.issue_link)}

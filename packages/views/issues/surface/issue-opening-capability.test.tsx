@@ -74,7 +74,7 @@ function ClickProbe({ onOpened }: { onOpened: (target: SidePreviewOpenTarget) =>
 function IssueLink() {
   const click = useIssuePeekClick();
   return (
-    <button data-testid="issue-link" onClick={(event) => click("issue-1", event)}>
+    <button data-testid="issue-link" onClick={(event) => click({ id: "issue-1", identifier: "M-1" }, event)}>
       M-1
     </button>
   );

@@ -17,7 +17,6 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { ExternalLink, Copy } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { IconButton } from "@multica/ui/components/common/icon-button";
-import { usePortalContainer } from "@multica/ui/components/ui/portal-container";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useWorkspaceSlug } from "@multica/core/paths";
@@ -145,7 +144,6 @@ function LinkHoverCard({
   onCardEnter: () => void;
   onCardLeave: () => void;
 }) {
-  const portalContainer = usePortalContainer();
   const [pos, setPos] = useState({ top: 0, left: 0 });
   const [positioned, setPositioned] = useState(false);
   const reduceMotion = useReducedMotion();

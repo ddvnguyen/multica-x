@@ -344,10 +344,8 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
           data-testid="comment-composer-shell"
           role="button"
           tabIndex={0}
-          aria-label={t(($) => $.comment.leave_comment_placeholder)}
-          className={cn("min-w-0 flex-1 min-h-0 cursor-text px-3", expanded ? "pt-2" : "py-1.5")}
           aria-label={placeholder}
-          className="flex-1 min-h-0 cursor-text px-3 py-2"
+          className={cn("min-w-0 flex-1 min-h-0 cursor-text px-3", expanded ? "pt-2" : "py-1.5")}
           onClick={() => lazy.activate()}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
@@ -369,13 +367,11 @@ function CommentInput({ issueId, onSubmit, onAccepted, onEditAnnotation, annotat
       <VoiceHud voice={voice} />
       <VoiceSetupDialog voice={voice} />
       <VoiceErrorRow voice={voice} className="mx-2 mb-1" />
-      {expanded && <ComposerToolbar
-        className="px-1.5 pb-1 animate-in fade-in slide-in-from-top-1 duration-150"
       {storageRefusal && (
         <StorageLimitNotice refusal={storageRefusal} onDismiss={dismissStorageRefusal} className="mx-2 mb-1" />
       )}
-      <ComposerToolbar
-        className="px-1.5 pb-1"
+      {expanded && <ComposerToolbar
+        className="px-1.5 pb-1 animate-in fade-in slide-in-from-top-1 duration-150"
         voice={voice}
         hasRecipients={guest || showsTriggerChips}
         recipients={guest ? (

@@ -175,7 +175,6 @@ export const BoardColumn = memo(function BoardColumn({
     !!statusEntry &&
     statusEntry.is_system !== true &&
     !statusEntry.archived_at;
-  const { t: tCommon } = useT("common");
   const reduceMotion = useReducedMotion();
 
   // Resolve IDs to Issue objects, preserving parent-provided order

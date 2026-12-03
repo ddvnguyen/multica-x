@@ -625,6 +625,9 @@ describe("ChatPage mobile keyboard viewport", () => {
     renderPage("session=session-1");
 
     expect(chatPageRoot().style.position).toBe("");
+  });
+});
+
 describe("ChatPage archive and session transitions", () => {
   it("opens an initial deep-linked session with revealKey and no directional transition", () => {
     mockHasMessages.current = true;

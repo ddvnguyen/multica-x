@@ -17,7 +17,6 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useConfigStore } from "@multica/core/config";
 import { tierRolesOptions } from "@multica/core/workspace/queries";
 import { usePaidFeatureAccess } from "@multica/core/billing";
-import { useWorkspaceId } from "@multica/core/hooks";
 import type { MemberWithUser, RuntimeDevice } from "@multica/core/types";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
@@ -111,7 +110,6 @@ export function AgentConfigurationPanel({
   // Role create (M-499 slice 4): a model-free Agent subtype behind the
   // workspace flag. Flag off = this block is inert and the form is
   // byte-identical to today (Agent-only).
-  const wsId = useWorkspaceId();
   const roleTypeEnabled = useAgentRoleTypeEnabled(wsId);
   const isRole = roleTypeEnabled && draft.subtype === "role";
   const { data: tierRoles = [] } = useQuery({
