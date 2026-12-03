@@ -1453,7 +1453,7 @@ func (s *TaskService) EnqueueTaskForIssueWithTierHandoff(ctx context.Context, is
 // EnqueueTaskForIssueWithHandoff (M-604): wasCorrected stamps the task's
 // context so the claim renders the mmx inner-loop line.
 func (s *TaskService) EnqueueTaskForIssueWithHandoffAndCorrection(ctx context.Context, issue db.Issue, handoffNote string, actorUserID pgtype.UUID, wasCorrected bool) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTaskWithCommentPlanAndOverride(ctx, issue, pgtype.UUID{}, nil, false, handoffNote, actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, false, wasCorrected, TierTriggerOverride{})
+	return s.enqueueIssueTaskWithCommentPlanAndOverride(ctx, issue, pgtype.UUID{}, nil, false, handoffNote, actorUserID, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, false, wasCorrected, TierTriggerOverride{}, nil)
 }
 
 // EnqueueTaskForSquadLeaderWithHandoffAndCorrection is the back-step variant
@@ -1513,14 +1513,14 @@ func (s *TaskService) enqueueIssueTask(ctx context.Context, issue db.Issue, trig
 
 // enqueueIssueTaskWithOverride is enqueueIssueTask with an M-359 explicit pick.
 func (s *TaskService) enqueueIssueTaskWithOverride(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, wasCorrected bool, override TierTriggerOverride) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTaskWithCommentPlanAndOverride(ctx, issue, triggerCommentID, nil, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, fireAt, origin, false, wasCorrected, override)
+	return s.enqueueIssueTaskWithCommentPlanAndOverride(ctx, issue, triggerCommentID, nil, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, fireAt, origin, false, wasCorrected, override, nil)
 }
 
 func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun bool) (db.AgentTaskQueue, error) {
-	return s.enqueueIssueTaskWithCommentPlanAndOverride(ctx, issue, triggerCommentID, coalescedCommentIDs, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, fireAt, origin, freshRerun, false, TierTriggerOverride{})
+	return s.enqueueIssueTaskWithCommentPlanAndOverride(ctx, issue, triggerCommentID, coalescedCommentIDs, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, fireAt, origin, freshRerun, false, TierTriggerOverride{}, nil)
 }
 
-func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun bool, wasCorrected bool, override TierTriggerOverride) (db.AgentTaskQueue, error) {
+func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun bool, wasCorrected bool, override TierTriggerOverride, extraContext []byte) (db.AgentTaskQueue, error) {
 	if !issue.AssigneeID.Valid {
 		slog.Error("task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "error", "issue has no assignee")
 		return db.AgentTaskQueue{}, fmt.Errorf("issue has no assignee")
@@ -1632,6 +1632,10 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 		// Stamp the reviewed head so dedup can distinguish this run's target
 		// from a later request against a new HEAD (TEN-356).
 		HeadSha: headShaText(s.ResolveIssueReviewSHA(ctx, issue.ID)),
+		// extraContext is written in the same INSERT as the row: a failover's
+		// inherited wakeup facts must be readable by the first claim, which can
+		// arrive immediately after the enqueue's daemon wakeup.
+		ExtraContext: extraContext,
 	}
 	var task db.AgentTaskQueue
 	if fireAt.Valid {
