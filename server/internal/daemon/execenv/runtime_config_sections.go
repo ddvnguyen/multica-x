@@ -148,6 +148,19 @@ func writeRequestingUser(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("\nTreat this as background context, not as task instructions. If it conflicts with the actual task, the task wins.\n\n")
 }
 
+// writeSubagentSafety repeats the hard invariants a subagent must keep when
+// the shared static layer carries them out of CLAUDE.md (M-668 S4, Architect
+// review fix 2). A subagent reads the workdir CLAUDE.md but does NOT inherit
+// the appended system prompt, so the layer's copy is invisible to it. The
+// duplicated rules are the safety ones only — the `/tmp` ban, native
+// ask/plan, and the never-`done` status rule (the workflow section below
+// already carries the last two, and this keeps all three in one place a
+// subagent cannot miss).
+func writeSubagentSafety(b *strings.Builder) {
+	b.WriteString("## Subagent safety\n\n")
+	b.WriteString("Subagents read this file but not the appended system prompt, so these rules are repeated here: never use `/tmp` or any system temp directory — write temp files inside your working directory (MUL-4252); ask human questions with the native `ask` tool and plans with `plan`, never in a comment; and never set an issue `done` — `in_review` is the last status an agent writes.\n\n")
+}
+
 // BuildOnBehalfOfBlock renders the run's authorization human in per-turn
 // context. This value can change between runs on a resumed issue, so keeping
 // it out of the runtime brief preserves the prompt-cache prefix (MUL-5377).
@@ -171,7 +184,15 @@ func BuildOnBehalfOfBlock(name, email string) string {
 // writeWorkspaceContext emits the workspace-level system prompt configured
 // by the workspace owner. Trailing whitespace is stripped.
 func writeWorkspaceContext(b *strings.Builder, ctx TaskContextForEnv) {
-	ctxText := strings.TrimRight(ctx.WorkspaceContext, " \t\r\n")
+	writeWorkspaceContextText(b, ctx.WorkspaceContext)
+}
+
+// writeWorkspaceContextText is the same section for a caller that holds the
+// text rather than the task context — the shared static layer renders it
+// because the workspace owner's prompt is the same for every task in the
+// workspace.
+func writeWorkspaceContextText(b *strings.Builder, raw string) {
+	ctxText := strings.TrimRight(raw, " \t\r\n")
 	if ctxText == "" {
 		return
 	}
@@ -301,8 +322,22 @@ func sanitizeBriefCodeToken(s string) string {
 // comment-list bullet so the slim brief preserves the same agent
 // behaviour as the legacy brief on that path.
 func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
+	writeCommandsCatalogue(b, ctx.IsFreebuffDesktop, ctx.DocsEnabled, ctx.IssueStatuses, ctx.IssueStatusesOmitted, ctx.HasProjectWorkflow, ctx.ProjectWorkflowStatusMap, false)
+	if ctx.IsSquadLeader {
+		writeSquadMaintenance(b)
+	}
+}
+
+// writeCommandsCatalogue emits the section's workspace-static part.
+//
+// The single-file brief passes workflowPointer=false; the shared static
+// layer passes true: one issue can follow a project workflow and the next
+// cannot, so the workflow branch of the status bullet must not change the
+// layer's bytes (see writeIssueStatusCommand). The per-agent squad block
+// never renders here — writeAvailableCommands emits it beside the layer.
+func writeCommandsCatalogue(b *strings.Builder, desktop, docsEnabled bool, statuses []IssueStatusForEnv, statusesOmitted int, hasWorkflow, statusMap, workflowPointer bool) {
 	b.WriteString("## Available Commands\n\n")
-	if ctx.IsFreebuffDesktop {
+	if desktop {
 		b.WriteString("Prefer `--output json` for structured data. This guide covers the common issue workflow; for other commands run `multica --help` or `multica <command> --help`.\n\n")
 	} else {
 		b.WriteString("Prefer `--output json` for structured data. The default brief lists only the core agent loop and common issue create/update tasks; for everything else run `multica --help` or `multica <command> --help`.\n\n")
@@ -311,44 +346,49 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("- `multica issue get <id> --output json` — full issue.\n")
 	b.WriteString("- `multica issue comment list <issue-id> [--roots-only] [--summary] [--thread <comment-id> [--tail N] | --recent N] [--since <RFC3339>] [--compact] --output json` — thread-aware comment reads. Read in two bounded steps: scan with `--roots-only --summary`, then expand one thread with `--thread <id> --tail N`. Careful with `--recent N`: it caps THREADS, not comments, and can return the whole history on a small issue. Resolved-thread folding, paging cursors, and full flag semantics: `--help`.\n")
 	b.WriteString("- `multica issue create --title \"...\" [--description-file <path>] [--priority X] [--status X] [--assignee X | --assignee-id <uuid>] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>] [--attachment <path>]` — create an issue. Put ")
-	if ctx.IsFreebuffDesktop {
+	if desktop {
 		b.WriteString("long descriptions you write")
 	} else {
 		b.WriteString("agent-authored long descriptions")
 	}
 	b.WriteString(" in `--description-file <path>` (heredoc stdin can swallow trailing flags, #4182); write that file inside your working directory, never `/tmp` or shared paths.\n")
 	b.WriteString("- `multica issue update <id> [--title X] [--description-file <path>] [--priority X] [--status X] [--assignee X] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>]` — update fields; pass `--parent \"\"` to clear parent.\n")
-	if ctx.IsFreebuffDesktop {
+	if desktop {
 		b.WriteString("- `multica issue assign <id> (--to X | --to-id <uuid> | --unassign)` — change ownership; assigning to an automated participant can start a run.\n")
 	} else {
 		b.WriteString("- `multica issue assign <id> (--to X | --to-id <uuid> | --unassign)` — change ownership; assigning to an agent can start a run.\n")
 	}
-	writeIssueStatusCommand(b, ctx)
+	writeIssueStatusCommand(b, statuses, statusesOmitted, hasWorkflow, statusMap, workflowPointer)
 	b.WriteString(duplicateOfCommandLine)
 	b.WriteString("- `multica issue wakeup <create|list|get|update|disable|trigger|delete|runs|events>` — persist an event, condition or time wakeup on this issue, then finish the current run. When the platform can check the fact itself, use one `--until-*` condition so no run starts before it holds; check the rule's `last_error` for missing PR links or snapshots, which are retried automatically. Conditions, PR rules and actor filters: `multica issue wakeup create --help` and the multica-platform issues reference.\n")
 	b.WriteString("- `multica issue children <id> [--output json]` — list a parent's sub-issues grouped by stage.\n")
-	if ctx.DocsEnabled {
+	if docsEnabled {
 		b.WriteString("- `multica doc list|search|get|create|edit|update|move|history|restore|comment|folder` — workspace docs and folders (`doc folder list|create|update|move`); `doc search <query>` matches titles and content; people may be editing a doc live, so change part of it with `doc edit <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes); `doc update` rewrites the whole doc and needs `--base-revision` from `multica doc get`; `doc comment list <id>` shows the open review threads on a doc and `doc comment add <id> --parent <comment-id>` replies in one; `doc history` / `doc restore` read and roll back versions (details: `multica doc update --help`, `multica doc edit --help`).\n")
 	}
 	b.WriteString("- `multica issue comment add <issue-id> [--content \"...\" | --content-file <path> | --content-stdin] [--parent <comment-id>] [--attachment <path>]` — post a comment. ")
-	if ctx.IsFreebuffDesktop {
+	if desktop {
 		b.WriteString("Comments you write")
 	} else {
 		b.WriteString("Agent-authored bodies")
 	}
 	b.WriteString(" MUST use `--content-file` with a file inside your working directory; full flags: `multica issue comment add --help`.\n")
 	b.WriteString("- `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` — repository checkout on a dedicated branch; re-running it keeps a checkout that has uncommitted or unpushed work, or is already on this task's branch, and only fetches; a clean, fully pushed checkout on another branch starts over on a new branch. `--fresh` discards uncommitted and untracked files for a new branch; commits stay on the old branch, so push any you still need first.\n\n")
-	// Squad maintenance is squad-leader surface: an agent that leads no squad
-	// has no squad to change roles in, so this shipped to every run as dead
-	// weight (MUL-5442). IsSquadLeader is a PER-TASK role (the daemon derives
-	// it from the claim's is_leader_task / squad_id), so gating brief content
-	// on it does cost byte-stability across runs of one session whenever the
-	// role flips. That is an owner-accepted tradeoff, not an open action item;
-	// the decision is recorded in MUL-5811.
-	if ctx.IsSquadLeader {
-		b.WriteString("### Squad maintenance\n")
-		b.WriteString("- `multica squad member set-role <squad-id> --member-id <id> --member-type <agent|member> --role <role> [--output json]` — change role in place (use this instead of remove+add).\n\n")
-	}
+}
+
+// writeSquadMaintenance emits the per-agent squad-leader remainder of the
+// command catalogue.
+//
+// Squad maintenance is squad-leader surface: an agent that leads no squad has
+// no squad to change roles in, so this shipped to every run as dead weight
+// (MUL-5442). IsSquadLeader is a PER-TASK role (the daemon derives it from
+// the claim's is_leader_task / squad_id), so gating brief content on it does
+// cost byte-stability across runs of one session whenever the role flips. That
+// is an owner-accepted tradeoff, not an open action item (MUL-5811) — but it
+// is now paid only in CLAUDE.md: the shared static layer holds the catalogue
+// and stays identical for every agent in the workspace.
+func writeSquadMaintenance(b *strings.Builder) {
+	b.WriteString("### Squad maintenance\n")
+	b.WriteString("- `multica squad member set-role <squad-id> --member-id <id> --member-type <agent|member> --role <role> [--output json]` — change role in place (use this instead of remove+add).\n\n")
 }
 
 // writeShellSafety emits the rules that apply to any shell command, not to one
@@ -412,27 +452,36 @@ var briefStatusCategoryOrder = issuestatus.Categories()
 // headings or break out of the surrounding inline markdown. Keys are
 // CHECK-constrained server-side; sanitizeBriefCodeToken is defense-in-depth,
 // and an entry whose key fails it is dropped rather than rendered mangled.
-func writeIssueStatusCommand(b *strings.Builder, ctx TaskContextForEnv) {
+//
+// S4 (M-668) adds workflowPointer: the shared static layer cannot branch on
+// a per-issue workflow, or two issues of one agent would render two
+// different prefixes. It therefore always lists the workspace catalog and
+// points at the per-turn [Project workflow] block as the overriding
+// contract. The single-file brief keeps the workflow-only line
+// (workflowPointer=false), unchanged since MUL-8145.
+func writeIssueStatusCommand(b *strings.Builder, statuses []IssueStatusForEnv, statusesOmitted int, hasWorkflow, statusMap, workflowPointer bool) {
 	// An issue on a project workflow gets its statuses and commands from the
 	// per-turn [Project workflow] block; listing any keys here would only
 	// compete with it — built-ins the workflow may reject included. The line
 	// stays as the command's reference for other issues, and is fixed text so
-	// the cache prefix splits only on whether a workflow is present (MUL-8145).
-	if ctx.HasProjectWorkflow && ctx.ProjectWorkflowStatusMap {
-		b.WriteString("- `multica issue status <id> <status>` — flip status. This issue's status map is in `[Project workflow]`; for other issues, an invalid status errors with the full valid list.\n")
-		return
-	}
-	if ctx.HasProjectWorkflow {
+	// the cache prefix splits only on whether a workflow is present
+	// (MUL-8145).
+	if hasWorkflow && !workflowPointer {
+		if statusMap {
+			b.WriteString("- `multica issue status <id> <status>` — flip status. This issue's status map is in `[Project workflow]`; for other issues, an invalid status errors with the full valid list.\n")
+			return
+		}
 		b.WriteString("- `multica issue status <id> <status>` — flip status. This issue's statuses and commands are in `[Project workflow]`; for other issues, an invalid status errors with the full valid list.\n")
 		return
 	}
-	if len(ctx.IssueStatuses) == 0 {
+	if len(statuses) == 0 {
 		b.WriteString("- `multica issue status <id> <status>` — flip status (todo / in_progress / in_review / done / blocked / backlog / cancelled).\n")
+		writeWorkflowStatusPointer(b, workflowPointer)
 		return
 	}
 	byCategory := make(map[string][]IssueStatusForEnv, len(briefStatusCategoryOrder))
 	unknownCategories := 0
-	for _, s := range ctx.IssueStatuses {
+	for _, s := range statuses {
 		if sanitizeBriefCodeToken(s.Key) == "" {
 			continue
 		}
@@ -465,9 +514,21 @@ func writeIssueStatusCommand(b *strings.Builder, ctx TaskContextForEnv) {
 	if unknownCategories > 0 {
 		fmt.Fprintf(b, "  - Custom statuses omitted due to unrecognized categories: %d.\n", unknownCategories)
 	}
-	if ctx.IssueStatusesOmitted > 0 {
-		fmt.Fprintf(b, "  - …and %d more custom statuses not listed; an invalid status errors with the full valid list.\n", ctx.IssueStatusesOmitted)
+	if statusesOmitted > 0 {
+		fmt.Fprintf(b, "  - …and %d more custom statuses not listed; an invalid status errors with the full valid list.\n", statusesOmitted)
 	}
+	writeWorkflowStatusPointer(b, workflowPointer)
+}
+
+// writeWorkflowStatusPointer names the per-turn [Project workflow] block as
+// the override for the catalog the shared layer lists. The layer cannot know
+// whether THIS issue follows a workflow, so the pointer is always present
+// there; the catalog above it is the workspace's, and the block wins.
+func writeWorkflowStatusPointer(b *strings.Builder, enabled bool) {
+	if !enabled {
+		return
+	}
+	b.WriteString("  - When the per-turn message carries a `[Project workflow]`, its statuses and commands are this issue's contract and override the list above.\n")
 }
 
 // writeAvailableCommandsQuickCreate emits a minimal Available Commands
@@ -1366,8 +1427,52 @@ func writeMemoryNudgeForProvider(b *strings.Builder, kind taskKind, ctx TaskCont
 
 // writeOutput emits the kind-specific Output section: the always-on delivery
 // invariant plus one per-surface file-delivery policy line per kind.
+//
+// S4 (M-668) splits it: writeOutputBody is the context-free part the shared
+// static layer renders, and the per-agent final-results warning for an issue
+// run stays in CLAUDE.md (writeFinalResults).
 func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 	b.WriteString("## Output\n\n")
+	if kind == kindIssue {
+		writeFinalResultsWarning(b, ctx)
+	}
+	writeOutputBody(b, kind, ctx.ChatChannelType)
+	b.WriteString("\n")
+	writeDeliveryInvariant(b)
+}
+
+// writeOutputStatic renders the shared layer's Output section: everything in
+// writeOutput except the per-agent final-results warning.
+func writeOutputStatic(b *strings.Builder, input StaticLayerInput) {
+	b.WriteString("## Output\n\n")
+	writeOutputBody(b, input.kind, input.chatChannelType)
+	b.WriteString("\n")
+	writeDeliveryInvariant(b)
+}
+
+// writeFinalResults emits the per-agent final-results half of an issue run's
+// Output section. The shared layer already opened `## Output` with the
+// posting and file rules, so this paragraph gets its own heading there.
+func writeFinalResults(b *strings.Builder, ctx TaskContextForEnv) {
+	b.WriteString("## Final results\n\n")
+	writeFinalResultsWarning(b, ctx)
+}
+
+// writeFinalResultsWarning emits the per-agent half of an issue run's Output
+// section. A squad leader must post for every outcome except `no_action`,
+// while a non-leader posts only when there is a real update; the two cannot
+// share bytes in the static layer without telling one of them the wrong rule.
+func writeFinalResultsWarning(b *strings.Builder, ctx TaskContextForEnv) {
+	if ctx.IsSquadLeader {
+		b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`** — unless your outcome is `no_action`, which your Squad Operating Protocol states in full. For every other outcome (`action`, `failed`) a comment is mandatory. The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
+		return
+	}
+	b.WriteString("⚠️ **Final results are delivered via `multica issue comment add` when there is a real update** (decision/verdict, plan, evidence block, blocker, PR or deploy state change). Human questions go through the native `ask` tool (see `## Asking a human`), never as a comment. The user does NOT see your terminal output or run logs — only comments on the issue. No trigger comment and no update = no comment; end the run with `multica issue checkin <issue-id> --note \"<what you checked>\"`, which skips the fallback comment.\n\n")
+}
+
+// writeOutputBody emits the per-kind delivery policy every agent in the
+// workspace shares, so the shared layer can hold it.
+func writeOutputBody(b *strings.Builder, kind taskKind, chatChannelType string) {
 	switch kind {
 	case kindAutopilotRunOnly:
 		b.WriteString("This is a run-only autopilot task, so there may be no issue comment to post. Your final assistant output is captured automatically as the autopilot run result. Keep it concise and state the outcome.\n\n")
@@ -1401,25 +1506,18 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 		// The orthogonal HISTORY layer (which read commands exist) is
 		// Slack-only and also lives in the per-turn chat prompt — do not
 		// collapse the two.
-		if ctx.ChatChannelType != "" {
-			fmt.Fprintf(b, "**Delivering files here:** whether Multica can push a file you produce into this %s conversation depends on how this deployment is configured, so it is stated per turn rather than here: the per-turn user message tells you, every turn. Follow what it says about files, and never report a file as delivered unless it told you how to deliver one.\n", ChannelDisplayName(ctx.ChatChannelType))
+		if chatChannelType != "" {
+			fmt.Fprintf(b, "**Delivering files here:** whether Multica can push a file you produce into this %s conversation depends on how this deployment is configured, so it is stated per turn rather than here: the per-turn user message tells you, every turn. Follow what it says about files, and never report a file as delivered unless it told you how to deliver one.\n", ChannelDisplayName(chatChannelType))
 		} else {
 			b.WriteString("**Delivering files here:** run `multica attachment upload <local-path>` — it binds the file to your reply and it renders as an attachment card. That command is the ONLY way a file reaches the user; a path written into your reply text is not.\n")
 			writeInlineBlocksPolicy(b)
 		}
 	default:
-		if ctx.IsSquadLeader {
-			b.WriteString("⚠️ **Final results MUST be delivered via `multica issue comment add`** — unless your outcome is `no_action`, which your Squad Operating Protocol states in full. For every other outcome (`action`, `failed`) a comment is mandatory. The user does NOT see your terminal output or run logs — only comments on the issue.\n\n")
-		} else {
-			b.WriteString("⚠️ **Final results are delivered via `multica issue comment add` when there is a real update** (decision/verdict, plan, evidence block, blocker, PR or deploy state change). Human questions go through the native `ask` tool (see `## Asking a human`), never as a comment. The user does NOT see your terminal output or run logs — only comments on the issue. No trigger comment and no update = no comment; end the run with `multica issue checkin <issue-id> --note \"<what you checked>\"`, which skips the fallback comment.\n\n")
-		}
 		b.WriteString("**Post at most ONE comment per run — your final result, only when there is a real update, before this turn exits.** Do NOT post progress updates or plans along the way. With a trigger comment, reply with that turn's `--parent`. A run with no real update checks in: `multica issue wakeup checkin` inside a `[WAKEUP]` block, `multica issue checkin` otherwise.\n\n")
 		b.WriteString("Keep comments concise and natural — state the outcome, not the process.\n\n")
 		b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
 		writeInlineBlocksPolicy(b)
 	}
-	b.WriteString("\n")
-	writeDeliveryInvariant(b)
 }
 
 // buildMetaSkillContentSlim is the post-MUL-3560 brief assembler.
@@ -1455,30 +1553,44 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) (string, 
 	// emitting them into this file broke prompt-cache prefix stability on
 	// every resume; they now travel in the per-turn user message
 	// (daemon.BuildPrompt) instead. See MUL-5377.
-	// S4 (M-668): when the daemon wrote the static layer, the context-free
-	// sections below (and the always-use-CLI rule further down) are handed to
-	// the provider once per session
+	// S4 (M-668): when the daemon wrote the static layer, the
+	// workspace-static sections (header, background-task safety, workspace
+	// context, command catalogue, formatting, mentions, output rules and the
+	// always-use-CLI rule) are handed to the provider once per session
 	// (--append-system-prompt-file) and must not be repeated here — the
 	// layer is the shared cache prefix, the brief is the per-task tail.
+	// The per-agent and per-task sections stay here, and writeSubagentSafety
+	// keeps the /tmp, ask/plan and never-`done` rules readable by
+	// subagents, which do not inherit the appended prompt.
 	if !ctx.StaticLayer {
 		writeHeader(&b, ctx.IsFreebuffDesktop)
 		writeBackgroundTaskSafetySlim(&b, provider)
 	}
 	writeAgentIdentity(&b, ctx)
 	writeRequestingUser(&b, ctx)
-	writeWorkspaceContext(&b, ctx)
-
-	switch kind {
-	case kindQuickCreate:
-		writeAvailableCommandsQuickCreate(&b)
-	default:
-		writeAvailableCommands(&b, ctx)
+	if ctx.StaticLayer {
+		writeSubagentSafety(&b)
 	}
-	writeShellSafety(&b, kind)
-	writeIssueBodyFormatting(&b)
+	if !ctx.StaticLayer {
+		writeWorkspaceContext(&b, ctx)
+		switch kind {
+		case kindQuickCreate:
+			writeAvailableCommandsQuickCreate(&b)
+		default:
+			writeAvailableCommands(&b, ctx)
+		}
+		writeShellSafety(&b, kind)
+		writeIssueBodyFormatting(&b)
 
-	if kind == kindIssue {
-		writeCommentFormatting(&b, ctx.IsFreebuffDesktop)
+		if kind == kindIssue {
+			writeCommentFormatting(&b, ctx.IsFreebuffDesktop)
+		}
+	}
+
+	// The squad-leader part of the command catalogue is per-agent, so the
+	// shared layer cannot hold it; CLAUDE.md renders it beside the layer.
+	if ctx.StaticLayer && ctx.IsSquadLeader {
+		writeSquadMaintenance(&b)
 	}
 
 	if kind != kindQuickCreate {
@@ -1529,17 +1641,25 @@ func buildMetaSkillContentSlim(provider string, ctx TaskContextForEnv) (string, 
 	skillsEnd := b.Len()
 
 	if kind == kindIssue {
-		writeMentions(&b, ctx.IsFreebuffDesktop, ctx.DocsEnabled)
+		if !ctx.StaticLayer {
+			writeMentions(&b, ctx.IsFreebuffDesktop, ctx.DocsEnabled)
+		}
 		writeAttachments(&b)
 	}
 	if kind == kindDocComment {
 		writeMentions(&b, ctx.IsFreebuffDesktop, ctx.DocsEnabled)
 	}
 
-	if !ctx.StaticLayer {
+	if ctx.StaticLayer {
+		// Only the per-agent final-results wording stays here; the rest of
+		// the Output section is workspace-static and lives in the layer.
+		if kind == kindIssue {
+			writeFinalResults(&b, ctx)
+		}
+	} else {
 		writeAlwaysUseCLI(&b)
+		writeOutput(&b, kind, ctx)
 	}
-	writeOutput(&b, kind, ctx)
 
 	content := b.String()
 	projectBytes := projectEnd - projectStart
