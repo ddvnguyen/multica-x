@@ -108,6 +108,14 @@ func TestBriefStatusCatalogSanitizesAndDiscloses(t *testing.T) {
 	}
 }
 
+// newIssueStatusWriter adapts writeIssueStatusCommand (which takes the
+// workspace-static fields rather than the task context so the shared layer
+// can call it) back to the task-context shape these compatibility tests
+// exercise.
+func newIssueStatusWriter(b *strings.Builder, ctx TaskContextForEnv) {
+	writeIssueStatusCommand(b, ctx.IssueStatuses, ctx.IssueStatusesOmitted, ctx.HasProjectWorkflow, false)
+}
+
 func TestBriefStatusCatalogMixedVersions(t *testing.T) {
 	t.Parallel()
 	stored := []IssueStatusForEnv{
@@ -127,9 +135,9 @@ func TestBriefStatusCatalogMixedVersions(t *testing.T) {
 		legacyRaw bool
 	}{
 		{"stored categories with old daemon reproduce omission", stored, writeLegacyIssueStatusCommand, true},
-		{"stored categories with new daemon", stored, writeIssueStatusCommand, false},
+		{"stored categories with new daemon", stored, newIssueStatusWriter, false},
 		{"wire categories with old daemon", wire, writeLegacyIssueStatusCommand, false},
-		{"wire categories with new daemon", wire, writeIssueStatusCommand, false},
+		{"wire categories with new daemon", wire, newIssueStatusWriter, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var b strings.Builder
@@ -147,8 +155,8 @@ func TestBriefStatusCatalogMixedVersions(t *testing.T) {
 		})
 	}
 	var storedBrief, wireBrief strings.Builder
-	writeIssueStatusCommand(&storedBrief, TaskContextForEnv{IssueStatuses: stored})
-	writeIssueStatusCommand(&wireBrief, TaskContextForEnv{IssueStatuses: wire})
+	newIssueStatusWriter(&storedBrief, TaskContextForEnv{IssueStatuses: stored})
+	newIssueStatusWriter(&wireBrief, TaskContextForEnv{IssueStatuses: wire})
 	if storedBrief.String() != wireBrief.String() {
 		t.Errorf("wire mapping must preserve the new daemon's grouping and output")
 	}
@@ -156,7 +164,7 @@ func TestBriefStatusCatalogMixedVersions(t *testing.T) {
 	// the three spellings not produced for customs by today's WireCategory.
 	for _, category := range legacyStatusCategoryOrder {
 		var b strings.Builder
-		writeIssueStatusCommand(&b, TaskContextForEnv{IssueStatuses: []IssueStatusForEnv{
+		newIssueStatusWriter(&b, TaskContextForEnv{IssueStatuses: []IssueStatusForEnv{
 			{Key: "custom", Name: "Custom", Category: category, Description: "Legacy payload"},
 		}})
 		if strings.Count(b.String(), "`custom` (Custom — Legacy payload)") != 1 {
