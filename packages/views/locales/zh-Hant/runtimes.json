@@ -778,5 +778,66 @@
     "duration_minutes": "{{minutes}} 分鐘",
     "duration_hours": "{{hours}} 小時 {{minutes}} 分",
     "duration_days": "{{days}} 天 {{hours}} 小時"
+  },
+  "session_policy": {
+    "title": "工作階段管理",
+    "runtime_hint": "此執行環境上所有代理繼承的預設值。代理可覆寫任一欄位。",
+    "agent_hint": "空白欄位繼承執行環境的值。清除欄位即可重新繼承。",
+    "capability": {
+      "resume": "恢復",
+      "cache_write": "快取寫入",
+      "auto_compact": "自動壓縮",
+      "fork": "熱分叉"
+    },
+    "capability_wired": "此執行環境已接上",
+    "capability_not_wired": "已保存在策略中；此執行環境尚未接上",
+    "field": {
+      "policy": "工作階段策略",
+      "policy_hint": "新執行如何重複使用先前的的工作階段。",
+      "scope": "工作階段範圍",
+      "scope_hint": "工作階段屬於 issue 還是討論串。",
+      "resume_max_idle_minutes": "恢復閒置視窗",
+      "resume_hint": "閒置工作階段可被恢復的時長。0 表示從不恢復。",
+      "cache_write_policy": "快取寫入 TTL",
+      "cache_write_hint": "執行環境向供應商要求的快取寫入 TTL。僅 Claude。",
+      "fork_when_warm": "熱工作階段時分叉",
+      "fork_hint": "從熱工作階段而非冷工作階段開始新討論串。僅「新討論串分叉」預設開啟。",
+      "fork_max_idle_minutes": "分叉熱度上限",
+      "fork_max_idle_hint": "更舊的工作階段不分叉。留空則跟隨快取 TTL。",
+      "context_ceiling_tokens": "內容上限",
+      "ceiling_hint": "超過此 token 數的工作階段不再恢復。",
+      "auto_compact_tokens": "自動壓縮閾值",
+      "auto_compact_hint": "Claude 與 Codex 在此 token 數壓縮。會被限制在上限以內。"
+    },
+    "modes": {
+      "always_new": "一律新建",
+      "resume_within_window": "視窗內恢復",
+      "fork_on_new_thread": "新討論串分叉",
+      "always_resume": "一律恢復"
+    },
+    "binding": {
+      "issue": "Issue",
+      "thread": "討論串"
+    },
+    "cache": {
+      "provider_default": "供應商預設",
+      "5m": "5 分鐘",
+      "1h": "1 小時",
+      "off": "關閉"
+    },
+    "unit": {
+      "minutes": "分鐘",
+      "tokens": "tokens"
+    },
+    "inherit_option": "繼承（{{value}}）",
+    "inherit_short": "繼承",
+    "use_inherited": "使用繼承值",
+    "overrides_set": "已覆寫 {{count}} 項",
+    "inheriting_all": "全部繼承",
+    "reset_agent": "重設為繼承",
+    "reset_runtime": "清除執行環境預設值",
+    "on": "開",
+    "off": "關",
+    "save_failed": "無法更新工作階段策略"
   }
 }

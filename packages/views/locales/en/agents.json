@@ -366,7 +366,8 @@
     "discard_keep": "Keep editing",
     "discard_confirm": "Discard changes",
     "overview": "Overview",
-    "page_navigation_aria": "Agent page"
+    "page_navigation_aria": "Agent page",
+    "session_policy": "Session management"
   },
   "creation_studio": {
     "title": "Create an agent",

@@ -300,7 +300,8 @@
     "discard_confirm": "Descartar cambios",
     "qoder_agent": "Qoder Cloud Agents",
     "overview": "Overview",
-    "page_navigation_aria": "Agent page"
+    "page_navigation_aria": "Agent page",
+    "session_policy": "Gestión de sesiones"
   },
   "creation_studio": {
     "title": "Crear un agente",

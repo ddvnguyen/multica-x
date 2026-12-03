@@ -91,7 +91,12 @@ type AgentResponse struct {
 	AvatarURL          *string         `json:"avatar_url"`
 	RuntimeMode        string          `json:"runtime_mode"`
 	RuntimeConfig      any             `json:"runtime_config"`
-	CustomArgs         []string        `json:"custom_args"`
+	// SessionPolicy is this agent's own session-management override (M-684
+	// S2b), read out of runtime_config.session_policy. Null means every field
+	// inherits the runtime's defaults; clients show the runtime value next to
+	// an empty field so an override is visibly different from an inheritance.
+	SessionPolicy *sessionpolicy.Policy `json:"session_policy"`
+	CustomArgs    []string              `json:"custom_args"`
 	McpConfig          json.RawMessage `json:"mcp_config"`
 	// custom_env is intentionally NOT serialized on agent resources. The
 	// agent_list/get/create/update/archive/restore responses and WS events
@@ -232,6 +237,16 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 	// owner-only gate below can decide.
 	composioAllowlist := a.ComposioToolkitAllowlist
 
+	// The agent-level session policy lives in runtime_config; a value this
+	// server cannot read is logged and shown as "no override" rather than
+	// failing the read (the claim path does the same).
+	var sessionPolicy *sessionpolicy.Policy
+	if parsed, err := sessionpolicy.FromAgentConfig(a.RuntimeConfig); err != nil {
+		slog.Warn("failed to unmarshal agent session policy", "agent_id", uuidToString(a.ID), "error", err)
+	} else {
+		sessionPolicy = parsed
+	}
+
 	return AgentResponse{
 		ID:                       uuidToString(a.ID),
 		WorkspaceID:              uuidToString(a.WorkspaceID),
@@ -246,6 +261,7 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 		AvatarURL:                h.resolveAvatarURLPtr(textToPtr(a.AvatarUrl)),
 		RuntimeMode:              a.RuntimeMode,
 		RuntimeConfig:            rc,
+		SessionPolicy:            sessionPolicy,
 		CustomArgs:               customArgs,
 		McpConfig:                mcpConfig,
 		HasCustomEnv:             envKeyCount > 0,
@@ -2128,6 +2144,14 @@ type UpdateAgentRequest struct {
 	AvatarURL            *string                     `json:"avatar_url"`
 	RuntimeID            *string                     `json:"runtime_id"`
 	RuntimeConfig        any                         `json:"runtime_config"`
+	// SessionPolicy is this agent's session-management override (M-684 S2b),
+	// tri-state like thinking_level: absent leaves the stored override
+	// unchanged, null clears it (every field inherits the runtime), and an
+	// object replaces it. It is stored under runtime_config.session_policy so
+	// the claim path reads one place, but it is written through its own field
+	// so a caller never has to round-trip the rest of runtime_config (whose
+	// gateway token is masked in responses).
+	SessionPolicy json.RawMessage `json:"session_policy"`
 	// custom_env is intentionally NOT updatable through this endpoint.
 	// Use `PUT /api/agents/{id}/env` for env changes — that path admits
 	// the agent owner or a workspace owner/admin, denies agent actors,
@@ -2532,6 +2556,21 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.RuntimeConfig = rc
+	}
+	if req.SessionPolicy != nil {
+		// Overlay the override onto whatever runtime_config is in force after
+		// this request, so a session-policy write never drops a sibling key
+		// (custom args, gateway, ...) the caller did not send.
+		base := existing.RuntimeConfig
+		if params.RuntimeConfig != nil {
+			base = params.RuntimeConfig
+		}
+		merged, err := agentConfigWithSessionPolicy(base, req.SessionPolicy)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		params.RuntimeConfig = merged
 	}
 	if req.CustomArgs != nil {
 		ca, _ := json.Marshal(*req.CustomArgs)

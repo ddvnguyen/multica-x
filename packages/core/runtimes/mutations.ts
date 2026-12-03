@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
+import type { SessionPolicy } from "@multica/core/types";
 import { runtimeKeys } from "./queries";
 import { workspaceKeys } from "../workspace/queries";
 import { agentTaskSnapshotKeys } from "../agents/queries";
@@ -92,6 +93,7 @@ export function useUpdateRuntime(wsId: string) {
         apply_to_machine?: boolean;
         // null removes the runtime-wide concurrency cap; omit to leave unchanged.
         max_concurrent_tasks?: number | null;
+        session_policy?: SessionPolicy | null;
       };
     }) => api.updateRuntime(runtimeId, patch),
     onSettled: () => {

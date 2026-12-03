@@ -778,5 +778,66 @@
     "duration_minutes": "{{minutes}} 分钟",
     "duration_hours": "{{hours}} 小时 {{minutes}} 分",
     "duration_days": "{{days}} 天 {{hours}} 小时"
+  },
+  "session_policy": {
+    "title": "会话管理",
+    "runtime_hint": "此运行环境上所有代理继承的默认值。代理可覆盖任一字段。",
+    "agent_hint": "空字段继承运行环境的值。清除字段即可重新继承。",
+    "capability": {
+      "resume": "恢复",
+      "cache_write": "缓存写入",
+      "auto_compact": "自动压缩",
+      "fork": "热分叉"
+    },
+    "capability_wired": "此执行环境已接入",
+    "capability_not_wired": "已保存在策略中；此执行环境尚未接入",
+    "field": {
+      "policy": "会话策略",
+      "policy_hint": "新运行如何复用先前的会话。",
+      "scope": "会话范围",
+      "scope_hint": "会话属于 issue 还是线程。",
+      "resume_max_idle_minutes": "恢复空闲窗口",
+      "resume_hint": "空闲会话可被恢复的时长。0 表示从不恢复。",
+      "cache_write_policy": "缓存写入 TTL",
+      "cache_write_hint": "执行环境向提供方请求的缓存写入 TTL。仅 Claude。",
+      "fork_when_warm": "热会话时分叉",
+      "fork_hint": "从热会话而不是冷会话开始新线程。仅“新线程分叉”默认开启。",
+      "fork_max_idle_minutes": "分叉热度上限",
+      "fork_max_idle_hint": "更旧的会话不分叉。留空则跟随缓存 TTL。",
+      "context_ceiling_tokens": "上下文上限",
+      "ceiling_hint": "超过此 token 数的会话不再恢复。",
+      "auto_compact_tokens": "自动压缩阈值",
+      "auto_compact_hint": "Claude 与 Codex 在此 token 数压缩。会被限制在上限以内。"
+    },
+    "modes": {
+      "always_new": "始终新建",
+      "resume_within_window": "窗口内恢复",
+      "fork_on_new_thread": "新线程分叉",
+      "always_resume": "始终恢复"
+    },
+    "binding": {
+      "issue": "Issue",
+      "thread": "线程"
+    },
+    "cache": {
+      "provider_default": "提供方默认",
+      "5m": "5 分钟",
+      "1h": "1 小时",
+      "off": "关闭"
+    },
+    "unit": {
+      "minutes": "分钟",
+      "tokens": "tokens"
+    },
+    "inherit_option": "继承（{{value}}）",
+    "inherit_short": "继承",
+    "use_inherited": "使用继承值",
+    "overrides_set": "已覆盖 {{count}} 项",
+    "inheriting_all": "全部继承",
+    "reset_agent": "重置为继承",
+    "reset_runtime": "清除运行环境默认值",
+    "on": "开",
+    "off": "关",
+    "save_failed": "无法更新会话策略"
   }
 }
