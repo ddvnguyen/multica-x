@@ -12,11 +12,6 @@ on:
         required: true
         default: multica-moct
         type: string
-      drain_timeout_seconds:
-        description: Max seconds to wait for active daemon tasks before cancelling them; 0 = no wait, cancel and deploy immediately
-        required: true
-        default: "0"
-        type: string
       image_source:
         description: Build images on this host or use images already staged there
         required: true
@@ -25,18 +20,13 @@ on:
         options:
           - build
           - staged
-      force:
-        description: Stop the daemon and cancel remaining tasks after the drain timeout
-        required: true
-        default: false
-        type: boolean
       dry_run:
         description: Run preflight and print the complete plan without changing the stack
         required: true
         default: false
         type: boolean
 
-run-name: Deploy Multica ${{ inputs.image_tag }} from ${{ inputs.source_ref }} (drain=${{ inputs.drain_timeout_seconds }}s, force=${{ inputs.force }}, dry_run=${{ inputs.dry_run }})
+run-name: Deploy Multica ${{ inputs.image_tag }} from ${{ inputs.source_ref }} (dry_run=${{ inputs.dry_run }})
 
 concurrency:
   group: multica-main-production-deploy
@@ -67,7 +57,6 @@ jobs:
           DISPATCH_REF: ${{ github.ref }}
           SOURCE_REF: ${{ inputs.source_ref }}
           IMAGE_TAG: ${{ inputs.image_tag }}
-          DRAIN_TIMEOUT: ${{ inputs.drain_timeout_seconds }}
           IMAGE_SOURCE: ${{ inputs.image_source }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
@@ -119,9 +108,6 @@ jobs:
             echo "::error::image_tag '$IMAGE_TAG' does not equal the generated tag '$expected_tag' for $SOURCE_REF; run: node scripts/mmx-version.mjs --commit $SOURCE_REF"
             exit 1;
           }
-          [[ "$DRAIN_TIMEOUT" =~ ^[0-9]+$ ]] || {
-            echo "::error::drain_timeout_seconds must be a non-negative integer (0 = cancel tasks and deploy immediately)"; exit 1;
-          }
           if [[ "$DRY_RUN" == "true" && "$IMAGE_SOURCE" != "staged" ]]; then
             echo "::error::dry_run requires image_source=staged so it does not build or mutate host images"; exit 1
           fi
@@ -148,7 +134,7 @@ jobs:
         run: bash scripts/ci-green-run.sh "${{ github.repository }}" CI multica-moct "${{ inputs.source_ref }}"
 
   deploy:
-    name: Deploy Multica stack (drain=${{ inputs.drain_timeout_seconds }}s, force=${{ inputs.force }})
+    name: Deploy Multica stack
     needs: [validate, green-ci]
     if: ${{ needs.validate.result == 'success' && needs.green-ci.result == 'success' }}
     runs-on: [self-hosted, linux, x64, multica-main]
@@ -176,7 +162,6 @@ jobs:
           IMAGE_TAG: ${{ inputs.image_tag }}
           SOURCE_REF: ${{ inputs.source_ref }}
           IMAGE_SOURCE: ${{ inputs.image_source }}
-          FORCE: ${{ inputs.force }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
@@ -199,8 +184,8 @@ jobs:
           printf 'commit=%s\nbackend=%s\nweb=%s\n' "$commit" "$backend" "$web" >> "$GITHUB_OUTPUT"
           {
             printf '### Main deployment approval summary\n\n'
-            printf -- '- Image tag: `%s`\n- Source ref: `%s`\n- Commit: `%s`\n- Image source: `%s`\n- Force (cancel remaining tasks after drain timeout): `%s`\n- Dry run: `%s`\n' \
-              "$IMAGE_TAG" "$SOURCE_REF" "$commit" "$IMAGE_SOURCE" "$FORCE" "$DRY_RUN"
+            printf -- '- Image tag: `%s`\n- Source ref: `%s`\n- Commit: `%s`\n- Image source: `%s`\n- Task drain: none (running tasks are cancelled)\n- Dry run: `%s`\n' \
+              "$IMAGE_TAG" "$SOURCE_REF" "$commit" "$IMAGE_SOURCE" "$DRY_RUN"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build and tag backend and web images
@@ -248,13 +233,12 @@ jobs:
         env:
           IMAGE_TAG: ${{ inputs.image_tag }}
           EXPECTED_COMMIT: ${{ steps.buildmeta.outputs.commit }}
-          DRAIN_TIMEOUT: ${{ inputs.drain_timeout_seconds }}
-          FORCE: ${{ inputs.force }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          args=("$IMAGE_TAG" "$EXPECTED_COMMIT" "$DRAIN_TIMEOUT")
-          if [[ "$FORCE" == "true" ]]; then args+=(--force); fi
+          # M-715 (Owner directive 2026-12-03): never drain; always force.
+          # Deliberately not dispatch inputs. See docs/deploy-main.md.
+          args=("$IMAGE_TAG" "$EXPECTED_COMMIT" 0 --force)
           if [[ "$DRY_RUN" == "true" ]]; then args+=(--dry-run); fi
           bash scripts/deploy-main.sh "${args[@]}"
 
