@@ -57,9 +57,13 @@ func (s *TaskService) PrepareIssueHandoff(ctx context.Context, issue db.Issue, a
 	if tierErr != nil {
 		return PreparedIssueHandoff{}, tierErr
 	}
+	overlay, overlayErr := s.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
+	if overlayErr != nil {
+		return PreparedIssueHandoff{}, overlayErr
+	}
 	return PreparedIssueHandoff{
 		agent: agent, attr: attr,
-		overlay:       s.buildRuntimeMCPOverlay(ctx, attr.UserID, agent),
+		overlay:       overlay,
 		head:          headShaText(s.ResolveIssueReviewSHA(ctx, issue.ID)),
 		tierRuntimeID: tierRes.runtimeID, tierModel: tierRes.modelOverride, tierThinking: tierRes.thinkingLevel,
 		tierService: tierRes.serviceTier, tierID: tierRes.tierID, tierQueuedOnly: tierQueuedOnly,

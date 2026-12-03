@@ -21,6 +21,10 @@ const h = vi.hoisted(() => ({
   trialVisible: false,
 }));
 
+vi.mock("@multica/core/permissions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/permissions")>()),
+  useIsGuest: () => false,
+}));
 vi.mock("@multica/core/chat", () => ({
   useChatStore: Object.assign(
     (selector: (state: typeof h.chat) => unknown) => selector(h.chat),
@@ -94,7 +98,7 @@ describe("AppBottomBar", () => {
     renderBar();
 
     expect(
-      screen.getByRole("link", { name: "3 tasks waiting on an offline runtime" }),
+      screen.getByRole("link", { name: "3 runs waiting on an offline runtime" }),
     ).toHaveAttribute("href", "/acme/agents");
   });
 
@@ -116,7 +120,7 @@ describe("AppBottomBar", () => {
 
     expect(screen.queryByTestId("chat-bar")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "1 task waiting on an offline runtime" }),
+      screen.getByRole("link", { name: "1 run waiting on an offline runtime" }),
     ).toBeInTheDocument();
   });
 

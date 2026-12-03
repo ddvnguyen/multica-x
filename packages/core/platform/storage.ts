@@ -72,6 +72,9 @@ export const defaultStorage: StorageAdapter = {
   keys: () => {
     if (backing !== null) return backing.keys?.() ?? browserKeys();
     return browserKeys();
+    if (typeof window === "undefined") return [];
+    return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
+      .filter((key): key is string => key !== null);
   },
 };
 

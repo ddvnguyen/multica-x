@@ -7,6 +7,13 @@ export type AgentRuntimeMode = "local" | "cloud";
 
 export type AgentVisibility = "workspace" | "private";
 
+/**
+ * Who can read the inputs and outputs of an agent's tool calls in its run
+ * logs: everyone who can see the run, or only the agent's owner and workspace
+ * owners/admins.
+ */
+export type AgentToolDetailsVisibility = "everyone" | "restricted";
+
 // Agent invocation permissions (MUL-3963)
 //
 // `permission_mode` + `invocation_targets` are the AUTHORITATIVE gate for who
@@ -55,6 +62,60 @@ export interface AgentInvocationTargetInput {
 // the fallback.
 export type RuntimeVisibility = "private" | "public";
 
+
+/**
+ * Session-management settings for a runtime or an agent (M-684 S2).
+ *
+ * Every field is optional: an agent field left out inherits the runtime's
+ * value, and a runtime field left out falls back to the built-in below. That
+ * tri-state (absent = inherit) is what makes reset-to-inherited possible
+ * without deleting the whole object. The server merges Agent > Runtime >
+ * built-ins at claim time.
+ */
+export interface SessionPolicy {
+  /** How a new run reuses an earlier session. */
+  policy?:
+    | "always_new"
+    | "resume_within_window"
+    | "fork_on_new_thread"
+    | "always_resume"
+    | null;
+  /** Whether a session belongs to an issue or to a thread (M-669 wires it). */
+  scope?: "issue" | "thread" | null;
+  /** How long an idle session may be resumed. 0 disables resume. */
+  resume_max_idle_minutes?: number | null;
+  /** Provider cache-write TTL the harness asks for. */
+  cache_write_policy?: "provider_default" | "5m" | "1h" | "off" | null;
+  /** Fork a new thread from a warm session. Defaults to true only for fork_on_new_thread. */
+  fork_when_warm?: boolean | null;
+  /** Strict warmth bound for forking; unset follows the cache-write TTL. */
+  fork_max_idle_minutes?: number | null;
+  /** Context ceiling that stops resuming a session. */
+  context_ceiling_tokens?: number | null;
+  /** Token count that triggers auto-compact; clamped to the ceiling server-side. */
+  auto_compact_tokens?: number | null;
+}
+
+/** The built-ins every unset session-policy field falls back to. */
+export const DEFAULT_SESSION_POLICY: Required<
+  Pick<
+    SessionPolicy,
+    | "policy"
+    | "scope"
+    | "resume_max_idle_minutes"
+    | "cache_write_policy"
+    | "context_ceiling_tokens"
+    | "auto_compact_tokens"
+  >
+> = {
+  policy: "resume_within_window",
+  scope: "issue",
+  resume_max_idle_minutes: 60,
+  cache_write_policy: "provider_default",
+  context_ceiling_tokens: 264000,
+  auto_compact_tokens: 200000,
+};
+
 export interface RuntimeDevice {
   id: string;
   workspace_id: string;
@@ -92,6 +153,12 @@ export interface RuntimeDevice {
    * own limit still applies. Older backends omit the field.
    */
   max_concurrent_tasks?: number | null;
+  /**
+   * Session-management defaults every agent on this runtime inherits
+   * (M-684 S2). Null/absent means the built-ins apply. Older backends
+   * omit the field.
+   */
+  session_policy?: SessionPolicy | null;
   last_seen_at: string | null;
   created_at: string;
   updated_at: string;
@@ -345,6 +412,9 @@ export interface AgentTask {
   dispatched_at: string | null;
   started_at: string | null;
   completed_at: string | null;
+  /** Set once an admin has cleared this run's log; absent otherwise. */
+  transcript_purged_at?: string | null;
+  transcript_purged_by?: string;
   result: unknown;
   error: string | null;
   // Empty string when the task is not in a failed state (the backend uses
@@ -366,6 +436,14 @@ export interface AgentTask {
   chat_session_id?: string;
   /** Non-empty when the task was spawned by an autopilot run. */
   autopilot_run_id?: string;
+  /** Non-empty when this task belongs to a squad execution chain (leader or delegated member). */
+  squad_id?: string;
+  /** True when this task runs the agent as a squad leader. */
+  is_leader_task?: boolean;
+  /** Non-empty when an agent was asked for in a doc discussion. */
+  doc_id?: string;
+  /** The doc discussion (its first comment's id) the run answers. */
+  doc_thread_id?: string;
   /** Set when this task was created as an auto-retry of a parent task. */
   parent_task_id?: string;
   /** 1-based attempt counter; >1 means this is a retry. */
@@ -409,7 +487,7 @@ export interface AgentTask {
    * remains quick_create after its result issue is linked, so consumers can
    * distinguish creation work from later direct runs on that issue.
    */
-  kind?: "comment" | "autopilot" | "chat" | "quick_create" | "direct";
+  kind?: "comment" | "autopilot" | "chat" | "quick_create" | "doc_comment" | "direct";
   /**
    * M-359 run record: workspace tier id stamped at enqueue (absent = none).
    * tier_explicit marks a sender's `@agent#tier` / picker pick vs the
@@ -587,6 +665,13 @@ export interface ContextReceipt {
   sources: ContextReceiptSource[];
 }
 
+/** What clearing a run's log leaves on the run. */
+export interface TaskTranscriptPurge {
+  transcript_purged_at: string | null;
+  transcript_purged_by: string;
+  messages_deleted: number;
+}
+
 export interface TaskContextReceiptResponse {
   /** Null when the run has none: an older daemon, or a run that never launched. */
   receipt: ContextReceipt | null;
@@ -732,7 +817,19 @@ export interface Agent {
   avatar_url: string | null;
   runtime_mode: AgentRuntimeMode;
   runtime_config: Record<string, unknown>;
+  /**
+   * This agent's own session-management override (M-684 S2), stored under
+   * `runtime_config.session_policy`. Null/absent = every field inherits the
+   * runtime's value. Older backends omit the field.
+   */
+  session_policy?: SessionPolicy | null;
   custom_args: string[];
+  /**
+   * True when the server replaced credential values in `custom_args` with
+   * "****" because the caller lacks permission to see secrets. Sending the
+   * list back unchanged keeps the stored values.
+   */
+  custom_args_redacted?: boolean;
   /**
    * Coarse metadata signalling whether the agent has any custom env
    * vars configured, without exposing the keys or values. Reads of
@@ -791,6 +888,12 @@ export interface Agent {
    * field; treat `undefined` as false.
    */
   composio_toolkit_allowlist_redacted?: boolean;
+  /**
+   * Who can read the inputs and outputs of the agent's tool calls in its run
+   * logs. Older backends omit it; anything but "restricted" means everyone
+   * who can see the run.
+   */
+  tool_details_visibility?: AgentToolDetailsVisibility;
   visibility: AgentVisibility;
   /**
    * Authoritative invocation permission mode (MUL-3963). The `visibility`
@@ -1026,6 +1129,8 @@ export interface UpdateAgentRequest {
   name?: string;
   description?: string;
   instructions?: string;
+  /** Agent owner or workspace owner/admin only. See `Agent.tool_details_visibility`. */
+  tool_details_visibility?: AgentToolDetailsVisibility;
   conversation_starters?: AgentConversationStarter[];
   avatar_url?: string;
   runtime_id?: string;
@@ -1111,6 +1216,12 @@ export interface UpdateAgentRequest {
    *     runtime's provider enum, rejected with 400 if not recognised
    */
   thinking_level?: string;
+  /**
+   * Session override (M-684 S2), tri-state: omitted leaves it unchanged,
+   * `null` clears it so every field inherits, an object replaces it. The
+   * server validates it and stores it under runtime_config.session_policy.
+   */
+  session_policy?: SessionPolicy | null;
   /**
    * Codex service-tier override. Omitted preserves the saved value, `""`
    * clears it, and a non-empty value stores a runtime-catalog ID.
@@ -1477,6 +1588,27 @@ export interface DashboardUsageByAgent {
   task_count: number;
 }
 
+// Per-(squad, agent, model) token totals for the workspace dashboard.
+// squad_id is "" for standalone (non-squad-triggered) agent runs.
+export interface DashboardUsageBySquad extends DashboardUsageByAgent {
+  squad_id: string;
+}
+
+// Per-(squad, agent) terminal-task run-time + counts for the workspace dashboard.
+// squad_id is "" for standalone (non-squad-triggered) agent runs.
+export interface DashboardSquadRunTime extends DashboardAgentRunTime {
+  squad_id: string;
+}
+
+// Per-(squad, agent, failure_reason) terminal-task counts for the Errors tab.
+// squad_id is "" for standalone (non-squad-triggered) agent runs.
+export interface DashboardFailureBySquad {
+  squad_id: string;
+  agent_id: string;
+  failure_reason: string;
+  task_count: number;
+}
+
 // Per-agent total terminal-task run-time + counts. Powers the workspace
 // dashboard's "time by agent" list. failed_count is a subset of
 // task_count (failed tasks still contribute to total_seconds because
@@ -1538,10 +1670,15 @@ export interface DashboardFailureByAgent {
 
 export type RuntimeUpdateStatus =
   | "pending"
+  // The daemon is busy and installs once its last agent task finishes.
+  | "scheduled"
   | "running"
   | "completed"
   | "failed"
-  | "timeout";
+  | "timeout"
+  | "cancelled"
+  // The machine did not become idle within 24 hours.
+  | "expired";
 
 export interface RuntimeUpdate {
   id: string;
@@ -1550,6 +1687,10 @@ export interface RuntimeUpdate {
   target_version: string;
   output?: string;
   error?: string;
+  /** Agent tasks the daemon is waiting for while `scheduled`. */
+  active_tasks?: number;
+  /** True until installation starts. */
+  cancellable: boolean;
   created_at: string;
   updated_at: string;
 }

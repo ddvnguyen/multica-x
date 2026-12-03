@@ -79,6 +79,26 @@ user systemd manager. Confirm its process tree is independent of
 `multica-daemon.service`. All action workspaces, caches, temp files, and deploy
 backups must remain on `/mnt/workspace`.
 
+## No task drain (Owner directive, M-715, 2026-12-03)
+
+Production deploys never drain and are always forced: the workflow calls
+`scripts/deploy-main.sh <tag> <sha> 0 --force`. The daemon stops at once and
+running agent tasks are cancelled.
+
+- `deploy-main.yml` has no `drain_timeout_seconds` or `force` input. Do not
+  pass them (GitHub rejects unknown inputs) and do not add them back.
+  `scripts/deploy-main.test.sh` fails if either returns.
+- Do not pass a positive drain value when running the script by hand.
+- Reason: draining caused more failures than it prevented. For example, runs
+  46693578376 and 46868175423 aborted after 600 s with tasks still active, and
+  46848705512 lost the drain lease. Each needed another dispatch.
+- Cost: every run in flight is cancelled, including the one that dispatched the
+  deploy if its daemon is on this stack. Dispatch, then verify from a later run
+  (an expiring wakeup); do not block on `gh run watch`.
+
+The drain code in the script and daemon is still present but unused by CI.
+Restoring it as an option needs a new Owner decision.
+
 ## Dispatch
 
 Go to **Actions → Deploy main Multica → Run workflow**. Choose a dispatch ref
@@ -92,19 +112,14 @@ of `multica-moct` or a single-component tag and set:
   `4bdc0890c`), so a stale tag from an older commit can never deploy.
 - **source_ref**: `multica-moct` or `refs/tags/<tag>` with no slash in the tag
   name; the workflow records its full commit SHA and builds both images from it.
-- **drain_timeout_seconds**: maximum wait for zero active daemon tasks.
 - **image_source**: `build` (default) builds locally after environment approval;
   `staged` uses local images that already carry matching OCI revision and
   version labels.
-- **force**: defaults to false. The pending job title and approval summary show
-  this value. If true, the script stops the daemon after the drain timeout,
-  cancelling tasks that remain.
 - **dry_run**: defaults to false. Set it to true to build/validate the selected
   staged images and print the complete deploy plan without building images,
   backups, or service changes. `dry_run=true` requires `image_source=staged`.
 
-The default path aborts on a drain timeout without making changes. The script
-also refuses to run when its process ancestry or cgroup identifies
+The script refuses to run when its process ancestry or cgroup identifies
 `multica-daemon.service`. On success it checks backend commit/version, migration
 readiness at `/healthz`, web HTTP 200, and daemon CLI version. Rollback restores
 the previous `.env` and daemon binary and brings the stack back up. It retains
@@ -115,13 +130,11 @@ The script reads `BACKEND_PORT` and `FRONTEND_PORT` from the stack `.env`,
 defaulting to `3702` and `3180`. The `MULTICA_IMAGE_TAG` update only rewrites
 that one line, so operator-set flags such as `FF_AGENT_ROLE_TYPE=true` survive
 every deploy — but the flag only reaches the backend if the stack's
-`compose.yml` maps it (`FF_AGENT_ROLE_TYPE: ${FF_AGENT_ROLE_TYPE:-}` under the
-backend `environment`, mirroring `docker-compose.selfhost.yml`). Keep both the
+`compose.yml` maps it (`FF_AGENT_ROLE_TYPE:` under the backend `environment`,
+a bare flag like the other `FF_` ones so an unset value stays absent instead of
+being pinned off, mirroring `docker-compose.selfhost.yml`). Keep both the
 `.env` value and the compose mapping, or the next deploy serves the Role UI
-dark despite the flag (M-539). A task can arrive after the last zero-task
-poll and before the daemon service stops; the script stops the daemon directly
-after draining to keep that interval small, but it cannot make the poll and
-service stop atomic.
+dark despite the flag (M-539).
 
 ## Dry run and rollback
 
@@ -130,7 +143,7 @@ backend and web images with `org.opencontainers.image.revision` and
 `org.opencontainers.image.version` labels, then run:
 
 ```sh
-bash scripts/deploy-main.sh <image-tag> <full-40-character-commit-sha> 600 --dry-run
+bash scripts/deploy-main.sh <image-tag> <full-40-character-commit-sha> 0 --force --dry-run
 ```
 
 The dry run performs the read-only preflight and prints the ordered deploy and

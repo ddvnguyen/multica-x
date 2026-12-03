@@ -34,6 +34,15 @@ vi.mock("@multica/core/workspace/hooks", () => ({
 // useWorkspaceId derives from the URL slug context, which this test does not
 // mount. Pin it so the comment header's workspace-scoped reads resolve.
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
+vi.mock("@multica/core/auth", () => {
+  const state = { user: { id: "user-1" } };
+  return {
+    useAuthStore: Object.assign(
+      (selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state),
+      { getState: () => state },
+    ),
+  };
+});
 
 // Cold caches: no tier rows, no tasks, and no runtime catalog lookup beyond
 // the one that names the opaque model id.

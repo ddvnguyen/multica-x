@@ -8,6 +8,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -47,13 +48,20 @@ type ExecOptions struct {
 	// A backend must therefore NOT assume this is populated, and adding a new
 	// backend that only reads SystemPrompt will silently receive nothing.
 	SystemPrompt              string
+	// StaticLayerPath names the daemon-rendered shared static prompt layer
+	// (M-668 S4). Claude Code takes it with --append-system-prompt-file and
+	// --exclude-dynamic-system-prompt-sections so two sessions in different
+	// workdirs share one provider cache prefix. Empty means the run keeps the
+	// single-file CLAUDE.md brief; no other backend reads it.
+	StaticLayerPath string
+
 	ThreadName                string
 	MaxTurns                  int
 	Timeout                   time.Duration
 	SemanticInactivityTimeout time.Duration
 	// FirstTurnNoProgressTimeout optionally overrides the Codex first-turn
-	// no-progress ceiling — the window a turn may stay completely silent after
-	// the app-server reports turn/started before the watchdog fails it. Zero
+	// no-progress ceiling — the window a turn may go without model progress
+	// after the app-server accepts turn/start before the watchdog fails it. Zero
 	// keeps the provider default and the existing behaviour where
 	// SemanticInactivityTimeout can only shrink that ceiling; a positive value
 	// sets it explicitly, upward included. This answers a different question than
@@ -92,6 +100,9 @@ type ExecOptions struct {
 	// Seed is the summary+trigger text the forked child inherits. Ignored when
 	// ForkParent is empty or the bridge cannot fork.
 	Seed string
+	// RelocatePiSessionCwd retargets a managed native Pi transcript to the
+	// prepared local worktree before resuming. Other runtimes ignore it.
+	RelocatePiSessionCwd bool
 	// ResumeExpected records that this task intended to continue a prior
 	// conversation, independent of ResumeSessionID (which a fallback retry may
 	// clear). When it is true but the backend ends up on a fresh thread — the
@@ -188,6 +199,12 @@ type ExecOptions struct {
 	// decision and resume it with the answer. Nil means the backend keeps its
 	// ask tool disabled rather than blocking without an answer channel.
 	Ask Asker
+	// SupplementHookCommand is the argv of the provider's multica hook relay
+	// (the daemon's own binary followed by CursorHookHelperArg or
+	// AntigravityHookHelperArg). The cursor and antigravity backends need it,
+	// with EnableTaskSupplement, to accept additional messages; other
+	// providers ignore it.
+	SupplementHookCommand []string
 	// OnUsage optionally receives the backend's cumulative usage snapshot while
 	// the run is still live, keyed exactly like Result.Usage so a mid-run flush
 	// and the terminal report upsert the same (task, provider, model) rows
@@ -208,6 +225,12 @@ type ExecOptions struct {
 	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
 	// NOT block.
 	OnRateLimits func(RateLimitSnapshot)
+	// WarmPoolBriefHash optionally fingerprints the workdir runtime brief
+	// (AGENTS.md / CLAUDE.md) for warm session pool invalidation. When the brief
+	// changes between turns (e.g. edited persona, skills, or workspace context),
+	// the pool evicts the stale warm process and spawns fresh so the provider
+	// loads the updated instructions.
+	WarmPoolBriefHash string
 	// piMcpExtensionPath is set by piBackend.Execute after it writes the
 	// temporary MCP extension. The daemon does not fill it.
 	piMcpExtensionPath string
@@ -225,6 +248,11 @@ func runContext(ctx context.Context, timeout time.Duration) (context.Context, co
 	}
 	return context.WithCancel(ctx)
 }
+
+// ErrSupplementTurnEnded is returned (wrapped) by a Session.Supplement whose
+// target turn finished before the provider accepted the message. The daemon
+// reports it as turn_ended rather than as a provider rejection.
+var ErrSupplementTurnEnded = errors.New("turn ended before the message was accepted")
 
 // Session represents a running agent execution.
 type Session struct {
@@ -367,6 +395,10 @@ type Result struct {
 	// totals leave it zero and the gate falls back to LastPromptTokens.
 	LastContextTokens int64
 // ResumeRejected is positive evidence that this run's requested resume
+	// NoToolCallsStarted is set only for a failed prompt whose complete native
+	// turn history was observed without a tool call. Missing evidence is false.
+	NoToolCallsStarted bool
+	// ResumeRejected is positive evidence that this run's requested resume
 	// was permanently refused — the transcript is gone, the session belongs to
 	// another provider account, OR the session still exists but its history
 	// can no longer be replayed to the provider (e.g. GH #5975: a stored
@@ -468,6 +500,10 @@ type Config struct {
 	// Command boundary applies it to every process the package spawns, task
 	// launches and CLI probes alike. Backends never read it directly.
 	LaunchPrefix []string
+	// WarmPool optionally enables warm provider process reuse across turns of
+	// the same conversation for supported backends (Codex, Claude Code). Nil
+	// disables pooling and preserves one-process-per-turn behavior.
+	WarmPool *WarmSessionPool
 }
 
 // New creates a Backend for the given agent type.

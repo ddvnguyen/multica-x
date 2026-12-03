@@ -164,6 +164,18 @@ func (h *Handler) createRoleAgent(
 		return
 	}
 	qtx := h.Queries.WithTx(tx)
+	ce, ceSealed, err := h.sealAgentCustomEnv(wsUUID, agentEnvPlaceholder)
+	if err != nil {
+		_ = tx.Rollback(r.Context())
+		writeError(w, http.StatusInternalServerError, "failed to seal Role env")
+		return
+	}
+	ca, caSealed, err := h.sealAgentCustomArgs(wsUUID, agentArgsPlaceholder)
+	if err != nil {
+		_ = tx.Rollback(r.Context())
+		writeError(w, http.StatusInternalServerError, "failed to seal Role args")
+		return
+	}
 	created, err := qtx.CreateAgent(r.Context(), db.CreateAgentParams{
 		WorkspaceID:          wsUUID,
 		Name:                 req.Name,
@@ -177,8 +189,10 @@ func (h *Handler) createRoleAgent(
 		PermissionMode:       perm.mode,
 		MaxConcurrentTasks:   req.MaxConcurrentTasks,
 		OwnerID:              parseUUID(ownerID),
-		CustomEnv:            []byte("{}"),
-		CustomArgs:           []byte("[]"),
+		CustomEnv:            ce,
+		CustomArgs:           ca,
+		CustomEnvSealed:      ceSealed,
+		CustomArgsSealed:     caSealed,
 		ConversationStarters: sp,
 		AccountMode:          "default",
 		Subtype:              "role",
@@ -213,6 +227,6 @@ func (h *Handler) createRoleAgent(
 	actorType, actorID := h.resolveActor(r, ownerID, workspaceID)
 	h.publish(protocol.EventAgentCreated, workspaceID, actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
 	obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.AgentCreated(ownerID, workspaceID, uuidToString(created.ID), "", "", req.Template, isFirstAgent))
-	redactAgentResponseForActor(&resp, actorType)
+	redactAgentResponseForActor(&resp, r, actorType)
 	writeJSON(w, http.StatusCreated, resp)
 }

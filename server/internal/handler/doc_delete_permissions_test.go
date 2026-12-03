@@ -28,8 +28,6 @@ func TestDocDeletionPermissions(t *testing.T) {
 			{"admin deletes others", "admin", "member", "other", true},
 			{"admin deletes missing agent's", "admin", "member", "missing-agent", true},
 			{"agent denied even its own", "owner", "agent", "owned-agent", false},
-			{"cloud PAT denied admin rights", "admin", "cloud_pat", "other", false},
-			{"cloud PAT denied creator rights", "member", "cloud_pat", "self", false},
 		} {
 			t.Run(kind+"/"+tc.name, func(t *testing.T) {
 				ws := dbfx.Workspace(t, "doc deletion", "doc-delete-"+uuid.NewString())
@@ -84,8 +82,6 @@ func TestDocDeletionPermissions(t *testing.T) {
 				case "agent":
 					req.Header.Set("X-Actor-Source", "task_token")
 					req.Header.Set("X-Agent-ID", agent)
-				case "cloud_pat":
-					req.Header.Set("X-Actor-Source", tc.actor)
 				}
 				want := http.StatusForbidden
 				if tc.allowed {

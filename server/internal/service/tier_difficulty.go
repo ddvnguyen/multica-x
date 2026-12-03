@@ -31,7 +31,7 @@ func ensureDifficultyPropertiesTx(ctx context.Context, qtx *db.Queries, workspac
 	if err != nil {
 		return err
 	}
-	byName := map[string]db.ListIssuePropertiesRow{}
+	byName := map[string]db.IssueProperty{}
 	for _, d := range defs {
 		if d.ArchivedAt.Valid || d.Type != "number" {
 			continue
@@ -70,7 +70,7 @@ func ensureDifficultyPropertiesTx(ctx context.Context, qtx *db.Queries, workspac
 			if err != nil {
 				return err
 			}
-			def = db.ListIssuePropertiesRow{
+			def = db.IssueProperty{
 				ID:          made.ID,
 				WorkspaceID: made.WorkspaceID,
 				Name:        made.Name,

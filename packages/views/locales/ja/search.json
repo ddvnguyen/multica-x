@@ -134,6 +134,8 @@
     "type_to_find_people": "入力してメンバーとエージェントを検索"
   },
   "delegate": {
+    "row": "エージェントに依頼：「{{prompt}}」",
+    "hint": "エージェントで作成",
     "heading": "エージェントに依頼",
     "create_and_assign": "タスクを作成して {{name}} に割り当て",
     "squad": "スクワッド",
@@ -141,9 +143,7 @@
     "parent": "{{identifier}} の配下",
     "pick_crumb": "選択",
     "pick_another": "別のエージェントやスクワッドに依頼...",
-    "detected": "指示として認識",
-    "row": "エージェントに依頼：「{{prompt}}」",
-    "hint": "クイック作成"
+    "detected": "指示として認識"
   },
   "best": {
     "assign": "{{subject}} を {{name}} に割り当て",
@@ -162,12 +162,12 @@
     "navigate": "選択",
     "select": "実行",
     "open_in_new_tab": "新しいタブで開く",
-    "delegate": "作成して {{name}} に依頼",
-    "search_instead": "キーワードとして検索",
     "back": "戻る",
     "prefix_commands": "コマンド",
     "prefix_issues": "タスク",
-    "prefix_people": "メンバーとエージェント"
+    "prefix_people": "メンバーとエージェント",
+    "delegate": "作成して {{name}} に依頼",
+    "search_instead": "キーワードとして検索"
   },
   "trigger": {
     "label": "検索..."

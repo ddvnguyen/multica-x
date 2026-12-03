@@ -1,13 +1,10 @@
 {
   "page": {
     "title": "Runtimes",
-    "connect_remote": "Ajouter une machine",
     "scope_mine": "Les miens",
     "scope_all": "Tous",
     "live": "En direct",
-    "live_tooltip": "Mises à jour en temps réel · détection de déconnexion jusqu'à 75 s",
     "filter_all": "Tous",
-    "filter_all_description": "Tous les runtimes de cette vue",
     "empty": {
       "title": "Aucun runtime pour l'instant",
       "hint": "Desktop détecte cet ordinateur automatiquement. Ajoutez d’autres machines ici."
@@ -32,12 +29,11 @@
       "other_machine": "Autre machine ou serveur",
       "other_machine_hint": "Exécutez deux commandes sur cette machine",
       "cloud_services": "Services cloud",
-      "qoder_manage_hint": "Connecté · gérer la connexion",
-      "cloud_runtime_hint": "Créer un nœud cloud hébergé par Multica"
+      "qoder_manage_hint": "Connecté · gérer la connexion"
     },
     "columns": {
       "name": "Nom",
-      "harness": "Harness",
+      "harness": "CLI",
       "agents": "Agents",
       "workload": "Charge",
       "status": "Statut"
@@ -87,44 +83,27 @@
       "online": "En ligne",
       "issues": "Anomalies"
     },
-    "section_local": "Local",
-    "section_remote": "Distant",
-    "section_cloud": "Cloud",
-    "this_machine": "Cet appareil",
-    "local_badge": "Local · cette machine",
-    "pending_custom_runtimes": "Runtimes personnalisés en attente",
+    "this_machine": "Cette machine",
     "daemon_title": "Daemon",
-    "busy_count_one": "{{count}} occupé",
-    "busy_count_other": "{{count}} occupés",
-    "no_matches_title": "Aucune machine",
-    "no_matches_hint": "Aucune machine ne correspond à la recherche ou au filtre actuel.",
-    "select_machine": "Sélectionnez une machine pour inspecter ses runtimes.",
-    "select_runtime": "Les runtimes intégrés apparaissent automatiquement. Sélectionnez-en un pour ses paramètres, ou ajoutez une commande personnalisée.",
     "no_runtimes_title": "Aucun runtime enregistré",
     "no_runtimes_hint": "Démarrez ou reconnectez le daemon de cette machine. Ses runtimes CLI installés apparaîtront ici automatiquement.",
     "not_found_title": "Machine introuvable",
     "not_found_hint": "Elle est peut-être hors ligne, supprimée, ou n'est plus accessible.",
     "metrics": {
       "runtimes": "Runtimes",
-      "runtimes_hint_one": "{{count}} en ligne",
-      "runtimes_hint_other": "{{count}} en ligne",
       "health": "Santé",
-      "health_clear": "Aucune anomalie",
-      "health_issues_one": "{{count}} anomalie",
-      "health_issues_other": "{{count}} anomalies",
       "workload": "Charge",
-      "workload_value_idle": "Au repos",
       "workload_idle": "Tous au repos",
       "workload_hint": "{{running}} en cours · {{queued}} en attente",
       "cli": "CLI",
-      "cloud_worker": "Worker cloud",
+      "cloud_worker": "Nœud cloud",
       "local_daemon": "Daemon local"
     },
     "rename": "Renommer la machine",
     "rename_dialog": {
       "title": "Renommer la machine",
       "description": "Utilisé pour cette machine et tous ses runtimes.",
-      "placeholder": "ex. MacBook de Bohan",
+      "placeholder": "MacBook professionnel",
       "hint": "Laissez vide pour utiliser le nom par défaut de l'appareil.",
       "cancel": "Annuler",
       "save": "Enregistrer",
@@ -139,7 +118,7 @@
   "health": {
     "online": {
       "label": "En ligne",
-      "description": "Signal reçu au cours des 45 dernières secondes. Prêt à recevoir des exécutions."
+      "description": "Connecté et prêt à accepter des exécutions."
     },
     "recently_lost": {
       "label": "Perdu récemment",
@@ -147,11 +126,11 @@
     },
     "offline": {
       "label": "Hors ligne",
-      "description": "Aucun battement depuis plus de 5 minutes. Redémarrez le daemon ou examinez l'hôte."
+      "description": "Déconnecté depuis plus de 5 minutes. Redémarrez le daemon sur cette machine ou vérifiez son réseau."
     },
     "long_offline": {
       "label": "Hors ligne depuis longtemps",
-      "description": "Aucun signal depuis au moins 6 jours. Si cette machine doit rester hors ligne, associez ses agents à un autre runtime ou supprimez celui-ci."
+      "description": "Déconnecté depuis plus de 6 jours. Si cette machine ne revient pas en ligne, réassociez ses agents à un autre runtime ou supprimez ce runtime."
     }
   },
   "detail": {
@@ -161,7 +140,7 @@
     "last_seen": "vu pour la dernière fois {{when}}",
     "never_seen": "jamais connecté",
     "fact_owner": "Propriétaire",
-    "fact_device": "Appareil",
+    "fact_device": "Machine",
     "fact_runtime": "Runtime",
     "fact_daemon_cli": "CLI du daemon",
     "fact_daemon_id": "ID du daemon",
@@ -218,7 +197,7 @@
       "self_heal_notice": "Ce runtime est géré par un daemon local en cours d'exécution. Sa suppression aboutira, mais le daemon en réenregistrera un nouveau en quelques secondes — arrêtez d'abord le processus du daemon pour le supprimer définitivement.",
       "profile_backed_notice": "Ce runtime a été enregistré depuis un profil de runtime personnalisé. Sa suppression ne retire que l'instance actuelle ; un daemon en cours d'exécution peut l'enregistrer de nouveau tant que le profil subsiste. Supprimez le profil dans Runtimes personnalisés pour l'éliminer définitivement.",
       "light": {
-        "title": "Supprimer le runtime ?",
+        "title": "Supprimer ce runtime ?",
         "description": "Voulez-vous vraiment supprimer « {{name}} » ? Cette action est irréversible.",
         "cancel": "Annuler",
         "confirm": "Supprimer le runtime",
@@ -300,45 +279,6 @@
     "view_runtime": "Voir le runtime",
     "create_agent": "Créer un agent"
   },
-  "cloud_runtime": {
-    "action": "Cloud Runtime",
-    "title": "Cloud Runtime",
-    "description": "Créez un runtime cloud.",
-    "create_title": "Nouveau nœud",
-    "nodes_title": "Nœuds Fleet",
-    "refresh": "Actualiser",
-    "nodes_empty": "Aucun nœud cloud",
-    "nodes_failed": "Cloud Runtime indisponible",
-    "nodes_failed_hint": "Impossible de charger les nœuds cloud. Réessayez.",
-    "node_fallback_name": "Nœud cloud",
-    "create": "Créer le nœud",
-    "creating": "Création...",
-    "cancel": "Annuler",
-    "toast_created": "Nœud Cloud Runtime créé",
-    "toast_create_failed": "Échec de la création du nœud Cloud Runtime",
-    "delete": "Supprimer le nœud",
-    "delete_confirm": "Voulez-vous vraiment supprimer ce nœud cloud ? Cette action est irréversible.",
-    "toast_deleted": "Nœud cloud supprimé",
-    "toast_delete_failed": "Échec de la suppression du nœud cloud",
-    "fields": {
-      "name": "Nom",
-      "instance_type": "Type d'instance",
-      "region": "Région",
-      "disk_size": "Taille du disque (Gio)",
-      "image_id": "ID d'AMI",
-      "subnet_id": "ID de sous-réseau",
-      "key_name": "Paire de clés",
-      "bootstrap_pat": "PAT d'amorçage"
-    },
-    "placeholders": {
-      "name": "cloud-dev-01",
-      "key_name": "dev-key"
-    },
-    "validation": {
-      "instance_type_required": "Le type d'instance est obligatoire",
-      "disk_size_invalid": "La taille du disque doit être un entier positif"
-    }
-  },
   "update": {
     "cli_version_label": "Version du CLI :",
     "version_unknown": "inconnue",
@@ -352,10 +292,19 @@
     "available": "disponible",
     "action": "Mettre à jour",
     "retry": "Réessayer",
+    "cancel": "Annuler",
+    "cancel_failed": "Impossible de confirmer l’annulation : la mise à jour peut encore s’exécuter. Réessayez.",
+    "cancel_conflict": "Annulation impossible : l’installation a déjà commencé.",
     "unknown_error": "Erreur inconnue",
     "initiate_failed": "Échec du lancement de la mise à jour",
+    "scheduled_tasks": "{{running}} en cours",
+    "note_no_interrupt": "Les tâches en cours ne seront pas interrompues.",
+    "expired_note": "Expirée après 24 heures d'attente sans que la machine soit inactive.",
+    "busy_note": "La machine était occupée, la mise à jour n'a donc pas démarré. Réessayez quand elle sera inactive.",
+    "another_update_note": "Une autre mise à jour est déjà en file d'attente ou en cours d'installation sur cette machine.",
     "status": {
       "pending": "En attente du daemon...",
+      "scheduled": "Mise à jour à l'inactivité",
       "running": "Mise à jour...",
       "completed": "Mise à jour terminée. Le daemon redémarre...",
       "failed": "Échec de la mise à jour",
@@ -382,13 +331,11 @@
     "col_cost": "Coût · 7 j",
     "col_cli": "CLI",
     "cost_delta_flat": "stable",
-    "cli_managed_badge": "Desktop",
     "row_actions_aria": "Actions de la ligne",
     "edit_action": "Modifier le runtime personnalisé",
     "delete_action": "Supprimer",
     "delete_profile_action": "Supprimer de l'espace de travail",
     "delete_permission_hint": "Seuls le propriétaire du runtime et les administrateurs de l'espace de travail peuvent supprimer ce runtime",
-    "delete_admin_hint": "Seuls le propriétaire du runtime et les administrateurs de l'espace de travail peuvent supprimer un runtime.",
     "badge_builtin": "Intégré",
     "badge_custom": "Personnalisé",
     "badge_registering": "Enregistrement",
@@ -412,21 +359,21 @@
     "learn_more": "Voir le guide de configuration",
     "close": "Fermer",
     "add_new": "Nouveau runtime personnalisé",
-    "list_title": "Backends de runtime",
+    "list_title": "Runtimes de base",
     "custom_section_title": "Runtimes personnalisés ({{count}})",
     "custom_section_aria": "Runtimes personnalisés",
-    "builtin_section_title": "Protocoles de base pris en charge ({{count}})",
-    "builtin_section_hint": "Les familles intégrées sont des options de référence en lecture seule.",
+    "builtin_section_title": "Runtimes intégrés ({{count}})",
+    "builtin_section_hint": "Les runtimes intégrés sont des options de référence en lecture seule.",
     "builtin_section_aria": "Familles de protocoles intégrées prises en charge",
     "builtin_reference": "Référence",
     "empty_title": "Créez votre premier runtime personnalisé",
-    "empty_description": "Choisissez une famille de protocoles de base, puis indiquez à Multica la commande à exécuter.",
+    "empty_description": "Choisissez un runtime de base compatible, puis indiquez à Multica la commande à exécuter.",
     "badge_builtin": "Intégré",
     "badge_custom": "Personnalisé",
     "badge_disabled": "Désactivé",
     "builtin_detail": {
-      "title": "Famille de protocoles intégrée",
-      "description": "{{family}} est une famille de protocoles intégrée. Elle ne peut être ni modifiée ni supprimée.",
+      "title": "Runtime intégré",
+      "description": "{{family}} est un runtime intégré. Il ne peut être ni modifié ni supprimé.",
       "read_only": "Lecture seule"
     },
     "detail": {
@@ -546,71 +493,11 @@
     "table_cache_w": "Cache É",
     "no_data": "Aucune donnée de consommation pour l'instant"
   },
-  "freebuff": {
-    "title": "Comptes Freebuff-CLI",
-    "add_account": "Ajouter un compte",
-    "empty": "Aucun compte Freebuff pour l'instant. Ajoutez-en un pour vous connecter.",
-    "new_account": "Nouveau compte",
-    "default_badge": "Par défaut",
-    "state_requested": "Démarrage de la connexion…",
-    "state_awaiting_login": "En attente de votre connexion",
-    "state_signed_out": "Déconnecté",
-    "state_failed": "Échec de la connexion",
-    "state_removing": "Suppression…",
-    "state_unknown": "Non connecté",
-    "make_default": "Définir par défaut",
-    "sign_in_again": "Se reconnecter",
-    "remove": "Supprimer",
-    "confirm_remove": "Confirmer la suppression",
-    "cancel": "Annuler",
-    "open_link_hint": "Ouvrez ce lien dans n'importe quel navigateur et connectez-vous à Freebuff. Cette page se met à jour quand vous avez terminé.",
-    "link_expires": "Expire à {{time}}",
-    "link_label": "Lien de connexion",
-    "copy_link": "Copier",
-    "open_link": "Ouvrir",
-    "link_copied": "Lien copié",
-    "link_copy_failed": "Impossible de copier le lien",
-    "toast_add_failed": "Impossible d'ajouter le compte",
-    "toast_action_failed": "Échec de l'opération. Réessayez.",
-    "session_title": "Session",
-    "session_state": "{{state}}",
-    "session_remaining": "{{time}} restantes",
-    "session_none": "Aucun créneau de session ouvert",
-    "credit_title": "Crédits",
-    "credit_daily": "{{remaining}} Freebucks restants sur {{limit}} aujourd'hui",
-    "credit_total": "{{total}} Freebucks au total",
-    "prices_title": "Prix par modèle",
-    "engine_title": "Version du moteur",
-    "engine_default": "Par défaut",
-    "engine_none": "Aucune version du moteur installée. Installez-en une sur la machine du runtime avec `multica runtime freebuff install-version`.",
-    "engine_pinned_note": "Appliqué à la prochaine exécution.",
-    "engine_select_failed": "Impossible de définir la version du moteur"
-  },
-  "accounts": {
-    "title": "Comptes",
-    "description": "Les agents de ce runtime peuvent utiliser n’importe lequel de ces comptes. La référence d’identifiants est un nom que le daemon résout sur sa propre machine, jamais un secret.",
-    "empty": "Aucun compte pour l’instant.",
-    "no_endpoint": "Point d’accès par défaut",
-    "enabled_aria": "Activer {{label}}",
-    "delete_aria": "Supprimer {{label}}",
-    "label_placeholder": "Libellé",
-    "endpoint_placeholder": "Point d’accès (http://hôte:4320)",
-    "credential_placeholder": "Référence d’identifiants",
-    "add": "Ajouter un compte",
-    "retry": "Réessayer",
-    "advanced": "Avancé",
-    "copy_login_url_aria": "Copier le lien de connexion",
-    "open_login_url_aria": "Ouvrir le lien de connexion",
-    "toast_failed": "Impossible de mettre à jour le compte",
-    "engine_version_aria": "Version du moteur pour {{label}}",
-    "engine_default": "Par défaut",
-    "engine_version_note": "S’applique après la fin des tâches en cours de ce compte et le redémarrage de son moteur."
-  },
   "qoder": {
     "title": "Environnement Qoder Cloud Agents",
     "description": "Connectez Qoder Cloud Agents. Multica gère l’exécution et chiffre les identifiants. Les administrateurs de l’espace de travail peuvent modifier cette configuration.",
     "loading": "Chargement…",
-    "unavailable": "Configuration serveur requise : définissez MULTICA_VCS_SECRET_KEY.",
+    "unavailable": "Qoder Cloud Agents n'est pas encore activé sur ce serveur. Un administrateur serveur doit configurer le chiffrement des identifiants (MULTICA_VCS_SECRET_KEY).",
     "online": "En ligne",
     "error": "Erreur de connexion",
     "starting": "Démarrage",
@@ -755,15 +642,11 @@
       "remote": {
         "title": "Une autre machine, deux commandes",
         "description": "Installez la CLI sur un serveur ou un autre ordinateur, puis lancez multica setup pour le connecter."
-      },
-      "cloud": {
-        "title": "Ou un nœud cloud",
-        "description": "Pas envie de gérer des machines ? Créez un nœud cloud hébergé par Multica."
       }
     },
     "art": {
       "this_computer": "Cet ordinateur · Bureau",
-      "detected": "Harness détectés",
+      "detected": "Runtimes détectés",
       "run_there": "À lancer sur cette machine",
       "connected": "{{name}} connecté à Multica"
     }
@@ -800,5 +683,126 @@
     "duration_minutes": "{{minutes}} min",
     "duration_hours": "{{hours}} h {{minutes}} min",
     "duration_days": "{{days}} j {{hours}} h"
+  },
+  "freebuff": {
+    "title": "Comptes Freebuff-CLI",
+    "add_account": "Ajouter un compte",
+    "empty": "Aucun compte Freebuff pour l'instant. Ajoutez-en un pour vous connecter.",
+    "new_account": "Nouveau compte",
+    "default_badge": "Par défaut",
+    "state_requested": "Démarrage de la connexion…",
+    "state_awaiting_login": "En attente de votre connexion",
+    "state_signed_out": "Déconnecté",
+    "state_failed": "Échec de la connexion",
+    "state_removing": "Suppression…",
+    "state_unknown": "Non connecté",
+    "make_default": "Définir par défaut",
+    "sign_in_again": "Se reconnecter",
+    "remove": "Supprimer",
+    "confirm_remove": "Confirmer la suppression",
+    "cancel": "Annuler",
+    "open_link_hint": "Ouvrez ce lien dans n'importe quel navigateur et connectez-vous à Freebuff. Cette page se met à jour quand vous avez terminé.",
+    "link_expires": "Expire à {{time}}",
+    "link_label": "Lien de connexion",
+    "copy_link": "Copier",
+    "open_link": "Ouvrir",
+    "link_copied": "Lien copié",
+    "link_copy_failed": "Impossible de copier le lien",
+    "toast_add_failed": "Impossible d'ajouter le compte",
+    "toast_action_failed": "Échec de l'opération. Réessayez.",
+    "session_title": "Session",
+    "session_state": "{{state}}",
+    "session_remaining": "{{time}} restantes",
+    "session_none": "Aucun créneau de session ouvert",
+    "credit_title": "Crédits",
+    "credit_daily": "{{remaining}} Freebucks restants sur {{limit}} aujourd'hui",
+    "credit_total": "{{total}} Freebucks au total",
+    "prices_title": "Prix par modèle",
+    "engine_title": "Version du moteur",
+    "engine_default": "Par défaut",
+    "engine_none": "Aucune version du moteur installée. Installez-en une sur la machine du runtime avec `multica runtime freebuff install-version`.",
+    "engine_pinned_note": "Appliqué à la prochaine exécution.",
+    "engine_select_failed": "Impossible de définir la version du moteur"
+  },
+  "accounts": {
+    "title": "Comptes",
+    "description": "Les agents de ce runtime peuvent utiliser n’importe lequel de ces comptes. La référence d’identifiants est un nom que le daemon résout sur sa propre machine, jamais un secret.",
+    "empty": "Aucun compte pour l’instant.",
+    "no_endpoint": "Point d’accès par défaut",
+    "enabled_aria": "Activer {{label}}",
+    "delete_aria": "Supprimer {{label}}",
+    "label_placeholder": "Libellé",
+    "endpoint_placeholder": "Point d’accès (http://hôte:4320)",
+    "credential_placeholder": "Référence d’identifiants",
+    "add": "Ajouter un compte",
+    "retry": "Réessayer",
+    "advanced": "Avancé",
+    "copy_login_url_aria": "Copier le lien de connexion",
+    "open_login_url_aria": "Ouvrir le lien de connexion",
+    "toast_failed": "Impossible de mettre à jour le compte",
+    "engine_version_aria": "Version du moteur pour {{label}}",
+    "engine_default": "Par défaut",
+    "engine_version_note": "S’applique après la fin des tâches en cours de ce compte et le redémarrage de son moteur."
+  },
+  "session_policy": {
+    "title": "Gestion des sessions",
+    "runtime_hint": "Valeurs héritées par chaque agent de ce runtime. Un agent peut remplacer chaque champ.",
+    "agent_hint": "Les champs vides héritent de la valeur du runtime. Effacez un champ pour hériter à nouveau.",
+    "capability": {
+      "resume": "Reprise",
+      "cache_write": "Écriture de cache",
+      "auto_compact": "Auto-compactage",
+      "fork": "Bifurcation à chaud"
+    },
+    "capability_wired": "Câblé pour ce harness",
+    "capability_not_wired": "Conservé dans la politique ; ce harness ne le câble pas encore",
+    "field": {
+      "policy": "Politique de session",
+      "policy_hint": "Comment une nouvelle exécution réutilise une session précédente.",
+      "scope": "Portée de session",
+      "scope_hint": "Si une session appartient à un ticket ou à un fil.",
+      "resume_max_idle_minutes": "Fenêtre d'inactivité pour reprendre",
+      "resume_hint": "Durée pendant laquelle une session inactive peut être reprise. 0 ne reprend jamais.",
+      "cache_write_policy": "TTL d'écriture du cache",
+      "cache_write_hint": "TTL d'écriture demandé au fournisseur. Claude uniquement.",
+      "fork_when_warm": "Bifurquer à chaud",
+      "fork_hint": "Démarre un nouveau fil depuis une session chaude. Actif par défaut uniquement pour la bifurcation sur nouveau fil.",
+      "fork_max_idle_minutes": "Limite de chaleur pour bifurquer",
+      "fork_max_idle_hint": "Une session plus ancienne n'est pas bifurquée. Vide suit le TTL du cache.",
+      "context_ceiling_tokens": "Plafond de contexte",
+      "ceiling_hint": "Une session au-delà de ce nombre de tokens n'est pas reprise.",
+      "auto_compact_tokens": "Auto-compacter à",
+      "auto_compact_hint": "Claude et Codex compactent à ce nombre de tokens. Limité au plafond."
+    },
+    "modes": {
+      "always_new": "Toujours nouvelle",
+      "resume_within_window": "Reprendre dans la fenêtre",
+      "fork_on_new_thread": "Bifurquer sur nouveau fil",
+      "always_resume": "Toujours reprendre"
+    },
+    "binding": {
+      "issue": "Ticket",
+      "thread": "Fil"
+    },
+    "cache": {
+      "provider_default": "Défaut du fournisseur",
+      "5m": "5 minutes",
+      "1h": "1 heure",
+      "off": "Désactivé"
+    },
+    "unit": {
+      "minutes": "min",
+      "tokens": "tokens"
+    },
+    "inherit_option": "Hériter ({{value}})",
+    "inherit_short": "Hériter",
+    "use_inherited": "Utiliser l'hérité",
+    "overrides_set": "{{count}} remplacements définis",
+    "inheriting_all": "Tout est hérité",
+    "reset_agent": "Réinitialiser à l'hérité",
+    "reset_runtime": "Effacer les valeurs du runtime",
+    "on": "Oui",
+    "off": "Non",
+    "save_failed": "Impossible de mettre à jour la politique de session"
   }
 }

@@ -3,9 +3,12 @@ package middleware
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
+	"slices"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -248,6 +251,20 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []str
 				writeError(w, http.StatusNotFound, "workspace not found")
 				return
 			}
+			ownRole := member.Role
+			member, err = CapMachineRole(r.Context(), queries, member)
+			if errors.Is(err, ErrTaskRunPersonNotMember) {
+				writeError(w, http.StatusForbidden, err.Error())
+				return
+			}
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to resolve workspace role")
+				return
+			}
+			if member.Role == "guest" && !GuestMayRequest(r) {
+				RefuseGuest(w, r)
+				return
+			}
 
 			if len(roles) > 0 {
 				allowed := false
@@ -258,6 +275,10 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []str
 					}
 				}
 				if !allowed {
+					if slices.Contains(roles, ownRole) {
+						writeError(w, http.StatusForbidden, cappedRoleMessage(member.Role, roles))
+						return
+					}
 					writeError(w, http.StatusForbidden, "insufficient permissions")
 					return
 				}
@@ -350,4 +371,11 @@ func (c *slugCache) set(slug, uuid string, err error, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.m[slug] = slugCacheEntry{uuid: uuid, err: err, expires: time.Now().Add(ttl)}
+}
+
+// cappedRoleMessage explains a refusal caused by the machine-credential cap
+// rather than the account's own role, so an agent can tell its user who has to
+// act instead of retrying.
+func cappedRoleMessage(cappedRole string, required []string) string {
+	return fmt.Sprintf("this agent run is limited to the %s role: a run takes the lowest workspace role among the people behind it (the runtime owner, the agent owner and whoever triggered it), and a run no person triggered is limited to member. This action needs %s; ask someone with that role to do it directly in Multica", cappedRole, strings.Join(required, " or "))
 }

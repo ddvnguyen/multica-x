@@ -397,6 +397,7 @@ func TestBuildClaudeArgsInheritsMCPByDefault(t *testing.T) {
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
 		"--verbose",
+		"--include-partial-messages",
 		"--permission-mode", "bypassPermissions",
 		"--disallowedTools", "AskUserQuestion",
 	}
@@ -434,6 +435,29 @@ func TestBuildClaudeArgsIgnoresSystemPrompt(t *testing.T) {
 	}
 	if slices.Contains(args, brief) {
 		t.Fatalf("SystemPrompt leaked into args: %v", args)
+	}
+}
+
+// M-668 S4: the daemon hands Claude Code a file rather than inline text, and
+// the pair of flags travels together — the file alone would still have a
+// per-workdir dynamic banner against it, so the prefix would not be shared.
+func TestBuildClaudeArgsStaticLayer(t *testing.T) {
+	t.Parallel()
+
+	plain := buildClaudeArgs(ExecOptions{}, slog.Default())
+	if slices.Contains(plain, "--append-system-prompt-file") ||
+		slices.Contains(plain, "--exclude-dynamic-system-prompt-sections") {
+		t.Fatalf("no static layer must mean no layer flags: %v", plain)
+	}
+
+	const path = "/var/lib/multica/envs/task/runtime-static-layer.md"
+	args := buildClaudeArgs(ExecOptions{StaticLayerPath: path}, slog.Default())
+	fileAt := slices.Index(args, "--append-system-prompt-file")
+	if fileAt < 0 || fileAt+1 >= len(args) || args[fileAt+1] != path {
+		t.Fatalf("expected --append-system-prompt-file %q in args: %v", path, args)
+	}
+	if !slices.Contains(args, "--exclude-dynamic-system-prompt-sections") {
+		t.Fatalf("layer flags must travel together: %v", args)
 	}
 }
 
@@ -629,7 +653,7 @@ func TestBuildClaudeArgsFiltersBlockedCustomArgs(t *testing.T) {
 func TestBuildClaudeInputEncodesUserMessage(t *testing.T) {
 	t.Parallel()
 
-	data, err := buildClaudeInput("say pong")
+	data, err := buildClaudeInput("", "say pong")
 	if err != nil {
 		t.Fatalf("buildClaudeInput: %v", err)
 	}

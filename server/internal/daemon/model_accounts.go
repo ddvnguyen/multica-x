@@ -38,6 +38,10 @@ type accountCatalog struct {
 	// Failed maps an account id to its discovery error. A failing account never
 	// fails the request unless every account fails.
 	Failed map[string]error
+	// EffortDiscoveryIncomplete is true when any account's catalog came back
+	// with partial per-model effort metadata, so the server must not persist
+	// it as the runtime's authoritative catalog.
+	EffortDiscoveryIncomplete bool
 }
 
 // discoverAccountCatalogs runs model discovery once per account — one at a
@@ -79,6 +83,9 @@ func discoverAccountCatalogs(
 		}
 		if cat.Fallback {
 			out.Fallback = true
+		}
+		if cat.EffortDiscoveryIncomplete {
+			out.EffortDiscoveryIncomplete = true
 		}
 		for _, m := range cat.Models {
 			if i, ok := index[m.ID]; ok {

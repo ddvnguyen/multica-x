@@ -326,7 +326,7 @@ func TestDifficultyFromProperties423(t *testing.T) {
 	s := tier423Fixture(t)
 	ctx := context.Background()
 	wsUUID := util.MustParseUUID(s.wsID)
-	mkDef := func(name, typ string) db.ListIssuePropertiesRow {
+	mkDef := func(name, typ string) db.IssueProperty {
 		made, err := s.qq.CreateIssueProperty(ctx, db.CreateIssuePropertyParams{
 			WorkspaceID: wsUUID, Name: name, Type: typ,
 			Config: []byte(`{}`),
@@ -334,7 +334,7 @@ func TestDifficultyFromProperties423(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create def %s: %v", name, err)
 		}
-		return db.ListIssuePropertiesRow{ID: made.ID, WorkspaceID: made.WorkspaceID, Name: made.Name, Type: made.Type}
+		return db.IssueProperty{ID: made.ID, WorkspaceID: made.WorkspaceID, Name: made.Name, Type: made.Type}
 	}
 	imp := mkDef("Important_Level", "number")
 	cpx := mkDef("COMPLEXITY", "number")

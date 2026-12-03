@@ -33,11 +33,15 @@ vi.mock("../../navigation", () => ({
   }),
 }));
 
-vi.mock("@multica/core/paths", () => ({
-  useWorkspacePaths: () => ({
-    issueDetail: (id: string) => `/acme/issues/${id}`,
-  }),
-}));
+vi.mock("@multica/core/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/paths")>();
+  return {
+    ...actual,
+    useWorkspacePaths: () => ({
+      issueDetail: (id: string) => `/acme/issues/${id}`,
+    }),
+  };
+});
 
 function Probe() {
   const capability = useIssueOpeningCapability();
@@ -74,7 +78,7 @@ function ClickProbe({ onOpened }: { onOpened: (target: SidePreviewOpenTarget) =>
 function IssueLink() {
   const click = useIssuePeekClick();
   return (
-    <button data-testid="issue-link" onClick={(event) => click("issue-1", event)}>
+    <button data-testid="issue-link" onClick={(event) => click({ id: "issue-1", identifier: "M-1" }, event)}>
       M-1
     </button>
   );
@@ -149,7 +153,7 @@ describe("host-owned side preview", () => {
       const link = screen.getByTestId("issue-link");
       fireEvent.click(link);
       expect(open).toHaveBeenCalledWith("issue-1");
-      expect(openInNewTab).toHaveBeenCalledWith("/acme/issues/issue-1", "issue-1", { activate: true });
+      expect(openInNewTab).toHaveBeenCalledWith("/acme/issues/M-1", "M-1", { activate: true });
     } finally {
       nav.openInNewTab = undefined;
     }
@@ -315,8 +319,8 @@ describe("web dashboard (tabs and an in-place page)", () => {
       renderWeb(<IssueLink />);
       expect(fireEvent.click(screen.getByTestId("issue-link"))).toBe(false);
       expect(openInNewTab).toHaveBeenCalledWith(
-        "/acme/issues/issue-1",
-        "issue-1",
+        "/acme/issues/M-1",
+        "M-1",
         { activate: true },
       );
     } finally {
@@ -335,8 +339,8 @@ describe("web dashboard (tabs and an in-place page)", () => {
       const link = screen.getByTestId("issue-link");
       fireEvent.click(link, { metaKey: true });
       expect(openInNewTab).toHaveBeenLastCalledWith(
-        "/acme/issues/issue-1",
-        "issue-1",
+        "/acme/issues/M-1",
+        "M-1",
         { activate: false },
       );
     } finally {

@@ -619,6 +619,12 @@ export function PlanReviewPanel({
           onRecorded?.();
         },
         onError: (cause) => {
+          const status = (cause as { status?: unknown } | null)?.status;
+          if (status === 409) {
+            void queryClient.invalidateQueries({
+              queryKey: issueKeys.askPlan(wsId, issueId),
+            });
+          }
           onRejected?.();
           setError(
             cause instanceof Error && cause.message !== ""

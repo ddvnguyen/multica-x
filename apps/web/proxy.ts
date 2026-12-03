@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, type NextFetchEvent } from "next/server";
+import { buildAiVisitRecord, reportAiVisit, type AiVisitFormat } from "@multica/core/ai-traffic";
 import { LOCALE_COOKIE, type SupportedLocale } from "@multica/core/i18n";
 import {
   isSupportedLocale,
@@ -10,6 +11,7 @@ import {
   landingPathLocale,
   localizeHref,
   splitLandingLocale,
+  stripLandingLocale,
 } from "./lib/landing-locale-path";
 import { runtimeRewriteDestination } from "./config/runtime-urls";
 import { isOfficialMarketingHost } from "./lib/public-host";
@@ -127,15 +129,40 @@ function routeLandingLocale(
   return nextWithLocale(req, landingPathLocale(resolved) === "en" ? resolved : "en");
 }
 
+/** Root files AI crawlers read; they pass through untouched and are only observed. */
+const CRAWLER_FILES: Readonly<Record<string, AiVisitFormat>> = {
+  "/llms.txt": "markdown",
+  "/robots.txt": "text",
+};
+
+// AI visits to the public site, recorded on the official host only so
+// self-hosted instances stay quiet; retained in PostHog when configured. `/docs` is logged by the docs app.
+// `next start` reports its own bind address as `nextUrl.hostname`, so the
+// Host header decides; a spoofed one can only add a log line.
+function recordAiVisit(req: NextRequest, response: NextResponse, event?: NextFetchEvent) {
+  const { pathname } = req.nextUrl;
+  const host = req.headers.get("host")?.replace(/:\d+$/, "") ?? req.nextUrl.hostname;
+  if (!isOfficialMarketingHost(host)) return;
+  const format = CRAWLER_FILES[pathname] ?? (isLandingPath(stripLandingLocale(pathname)) ? "html" : null);
+  if (!format) return;
+  reportAiVisit(
+    buildAiVisitRecord({
+      app: "web",
+      method: req.method,
+      pathname,
+      headers: req.headers,
+      format,
+      status: response.headers.has("location") ? response.status : null,
+    }),
+    { env: process.env, waitUntil: event && ((promise) => event.waitUntil(promise)) },
+  );
+}
+
 // Next.js 16 renamed `middleware` → `proxy`. API surface (NextRequest /
 // NextResponse / cookies / matcher) is identical; the only behavioral
 // change is the runtime — proxy is forced to nodejs and cannot opt into
 // edge.
-export async function proxy(req: NextRequest) {
-  return proxyInner(req);
-}
-
-async function proxyInner(req: NextRequest, passthroughCookies?: string[]): Promise<NextResponse> {
+export function proxy(req: NextRequest, event?: NextFetchEvent): NextResponse | Promise<NextResponse> {
   const { pathname } = req.nextUrl;
   // Lane-z auth bypass (M-404): no session cookie on a page route means the
   // server signs the fixed Owner account in through the normal code flow
@@ -155,37 +182,46 @@ async function proxyInner(req: NextRequest, passthroughCookies?: string[]): Prom
     !pathname.startsWith("/_next/") &&
     !pathname.includes(".");
   if (bypassRefused === null && isPageRoute && !req.cookies.has("multica_logged_in")) {
-    const freshCookies = await handleAuthBypass(req);
-    if (freshCookies) {
-      // Continue the SAME request authenticated: the backend session is
-      // server-side (HttpOnly), so replay its Set-Cookie headers onto the
-      // request the rest of this function routes — /login then resolves
-      // the workspace list, legacy URLs redirect with last_workspace_slug.
-      // The readable marker the session checks read travels the same way.
-      const headers = new Headers(req.headers);
-      const names = new Set(
-        freshCookies.map((c) => c.split("=", 1)[0]?.trim().toLowerCase()),
-      );
-      const kept = (headers.get("cookie") ?? "")
-        .split(";")
-        .map((p) => p.trim())
-        .filter((p) => p && !names.has(p.split("=", 1)[0]?.trim().toLowerCase()));
-      const jar = freshCookies.map((c) => c.split(";", 1)[0]?.trim()).filter(Boolean);
-      const merged = [...kept, ...jar, "multica_logged_in=1"].join("; ");
-      headers.set("cookie", merged);
-      const authed = new NextRequest(req.nextUrl.clone(), { headers });
-      const res = await proxyInner(authed);
-      for (const cookie of freshCookies) {
-        res.headers.append("set-cookie", cookie);
-      }
-      res.headers.append(
-        "set-cookie",
-        `multica_logged_in=1; Path=/; Max-Age=31536000; SameSite=Lax`,
-      );
-      return res;
-    }
+    return proxyWithAuthBypass(req, event);
   }
+  return proxySync(req, event);
+}
 
+async function proxyWithAuthBypass(req: NextRequest, event?: NextFetchEvent): Promise<NextResponse> {
+  const freshCookies = await handleAuthBypass(req);
+  if (freshCookies) {
+    // Continue the SAME request authenticated: the backend session is
+    // server-side (HttpOnly), so replay its Set-Cookie headers onto the
+    // request the rest of this function routes — /login then resolves
+    // the workspace list, legacy URLs redirect with last_workspace_slug.
+    // The readable marker the session checks read travels the same way.
+    const headers = new Headers(req.headers);
+    const names = new Set(
+      freshCookies.map((c) => c.split("=", 1)[0]?.trim().toLowerCase()),
+    );
+    const kept = (headers.get("cookie") ?? "")
+      .split(";")
+      .map((p) => p.trim())
+      .filter((p) => p && !names.has(p.split("=", 1)[0]?.trim().toLowerCase()));
+    const jar = freshCookies.map((c) => c.split(";", 1)[0]?.trim()).filter(Boolean);
+    const merged = [...kept, ...jar, "multica_logged_in=1"].join("; ");
+    headers.set("cookie", merged);
+    const authed = new NextRequest(req.nextUrl.clone(), { headers });
+    const res = proxySync(authed, event);
+    for (const cookie of freshCookies) {
+      res.headers.append("set-cookie", cookie);
+    }
+    res.headers.append(
+      "set-cookie",
+      `multica_logged_in=1; Path=/; Max-Age=31536000; SameSite=Lax`,
+    );
+    return res;
+  }
+  return proxySync(req, event);
+}
+
+function proxySync(req: NextRequest, event?: NextFetchEvent): NextResponse {
+  const { pathname } = req.nextUrl;
   const runtimeDestination = runtimeRewriteDestination(pathname, process.env);
   if (runtimeDestination) {
     const url = new URL(runtimeDestination);
@@ -193,7 +229,14 @@ async function proxyInner(req: NextRequest, passthroughCookies?: string[]): Prom
     return NextResponse.rewrite(url);
   }
 
-  const hasSession = req.cookies.has("multica_logged_in") || passthroughCookies !== undefined;
+  const response = CRAWLER_FILES[pathname] ? NextResponse.next() : routeRequest(req);
+  recordAiVisit(req, response, event);
+  return response;
+}
+
+function routeRequest(req: NextRequest): NextResponse {
+  const { pathname } = req.nextUrl;
+  const hasSession = req.cookies.has("multica_logged_in");
   const lastSlug = req.cookies.get("last_workspace_slug")?.value;
 
   // --- Legacy URL redirect: /issues/... → /{slug}/issues/... ---
@@ -286,7 +329,6 @@ async function handleAuthBypass(req: NextRequest): Promise<string[] | null> {
     });
     if (!verify.ok) return null;
     const setCookies = verify.headers.getSetCookie?.() ?? [];
-    // eslint-disable-next-line no-console
     console.log(`[mmx-auth-bypass] signed in ${BYPASS_EMAIL}`);
     return setCookies;
   } catch {
@@ -307,6 +349,9 @@ export const config = {
     "/auth/:path*",
     "/docs/:path*",
     "/ws",
+    "/collab",
+    "/llms.txt",
+    "/robots.txt",
     "/((?!api|v1|_next/static|_next/image|favicon.ico|.*\\.).*)",
   ],
 };

@@ -5,7 +5,7 @@ import type { Decision } from "@multica/core/decisions";
 import { decisionKey } from "@multica/core/decisions";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -98,7 +98,7 @@ export function DecisionList({
           <section key={group.issueId} className="mb-1 last:mb-0">
             <div className="px-2 pb-1 pt-2">
               <AppLink
-                href={paths.issueDetail(group.issueId)}
+                href={paths.issueDetail(issueRouteRef({ id: group.issueId, identifier: null }))}
                 className="block min-w-0 truncate rounded-xs text-caption font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {group.issueTitle}

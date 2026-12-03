@@ -24,7 +24,7 @@ import (
 // owner triggered the task. This table drives the credential matrix and the
 // allowed path; TestEveryInboxRouteDeniesMachineCredentialsWithoutOwnerTrigger
 // (cmd/server) walks the router so every /api/inbox route, new ones included,
-// denies the other human's run and cloud-node credentials.
+// denies the other human's run.
 type inboxOwnerEndpoint struct {
 	name, method string
 	// path receives the inbox item and its issue; param names the chi URL
