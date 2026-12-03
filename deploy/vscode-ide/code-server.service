@@ -1,0 +1,20 @@
+[Unit]
+Description=code-server (VS Code in the browser) for Multica
+Documentation=https://coder.com/docs/code-server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The Multica token the extension ships with. 0600, outside the repo, and the
+# only copy: `Multica: Sign In` replaces the secret in SecretStorage without
+# touching this file.
+EnvironmentFile=%h/.config/code-server/multica.env
+ExecStart=%h/.local/lib/code-server-current/bin/code-server --bind-addr 127.0.0.1:8096 --disable-telemetry --disable-update-check
+Restart=always
+RestartSec=2
+# The editor holds long-lived WebSockets; give it room to close them.
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target
