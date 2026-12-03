@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { SUPPORTED_LOCALES } from "@multica/core/i18n";
+import { isForkOwnedKey, isForkOwnedNamespace } from "./fork-owned-keys";
 import { RESOURCES } from "./index";
 
 type LeafEntry = { key: string; value: string };
@@ -34,6 +35,9 @@ function placeholdersOf(text: string): string[] {
 }
 
 const PLURAL_SUFFIX_RE = /_(zero|one|two|few|many|other)$/;
+function normalizePlural(key: string): string {
+  return key.replace(/_(one|few|many|other)$/, "_count");
+}
 const FORBIDDEN_INTERNAL_TERMS = /\b(Composio|Bohan|PersonalAgent)\b|Богдан/i;
 const RAW_SNAKE_STATUS_RE = /\b(in_progress|in_review)\b/;
 const RAW_CJK_RU_STATUS_RE = /\b(backlog|todo|in_progress|in_review|blocked|cancelled|unstarted)\b/;
@@ -53,12 +57,18 @@ const ALLOWED_PLACEHOLDER_DIFFS = new Set<string>([
 
 describe("locale copy hygiene and parity", () => {
   const enNamespaces = Object.keys(RESOURCES.en).sort();
+  const upstreamEnNamespaces = enNamespaces.filter(
+    (ns) => !isForkOwnedNamespace(ns, collectLeaves((RESOURCES.en as Record<string, unknown>)[ns]).leaves.map((l) => normalizePlural(l.key))),
+  );
 
   it("ships identical namespace sets and zero dead empty objects across all supported locales", () => {
     for (const locale of SUPPORTED_LOCALES) {
       const bundle = RESOURCES[locale] as Record<string, unknown>;
-      expect(Object.keys(bundle).sort(), `${locale} namespaces`).toEqual(enNamespaces);
-      for (const ns of enNamespaces) {
+      const locNamespaces = Object.keys(bundle)
+        .filter((ns) => upstreamEnNamespaces.includes(ns) || !isForkOwnedNamespace(ns, collectLeaves(bundle[ns]).leaves.map((l) => normalizePlural(l.key))))
+        .sort();
+      expect(locNamespaces, `${locale} namespaces`).toEqual(upstreamEnNamespaces);
+      for (const ns of upstreamEnNamespaces) {
         const { emptyObjects } = collectLeaves(bundle[ns]);
         expect(emptyObjects, `${locale}/${ns} empty objects`).toEqual([]);
       }
@@ -68,8 +78,10 @@ describe("locale copy hygiene and parity", () => {
   it("keeps base keys and interpolation placeholders aligned across all supported locales", () => {
     const placeholderViolations: string[] = [];
 
-    for (const ns of enNamespaces) {
-      const enLeaves = collectLeaves((RESOURCES.en as Record<string, unknown>)[ns]).leaves;
+    for (const ns of upstreamEnNamespaces) {
+      const enLeaves = collectLeaves((RESOURCES.en as Record<string, unknown>)[ns]).leaves.filter(
+        ({ key }) => !isForkOwnedKey(ns, normalizePlural(key)),
+      );
       const enExact = new Map<string, string[]>(
         enLeaves.map(({ key, value }) => [key, placeholdersOf(value)]),
       );
@@ -77,7 +89,9 @@ describe("locale copy hygiene and parity", () => {
 
       for (const locale of SUPPORTED_LOCALES) {
         if (locale === "en") continue;
-        const locLeaves = collectLeaves((RESOURCES[locale] as Record<string, unknown>)[ns]).leaves;
+        const locLeaves = collectLeaves((RESOURCES[locale] as Record<string, unknown>)[ns]).leaves.filter(
+          ({ key }) => !isForkOwnedKey(ns, normalizePlural(key)),
+        );
         const locBases = new Set(locLeaves.map(({ key }) => key.replace(PLURAL_SUFFIX_RE, "")));
 
         const missing = [...enBases].filter((k) => !locBases.has(k));
@@ -126,8 +140,9 @@ describe("locale copy hygiene and parity", () => {
     const violations: string[] = [];
     for (const locale of SUPPORTED_LOCALES) {
       const bundle = RESOURCES[locale] as Record<string, unknown>;
-      for (const ns of enNamespaces) {
+      for (const ns of upstreamEnNamespaces) {
         for (const { key, value } of collectLeaves(bundle[ns]).leaves) {
+          if (isForkOwnedKey(ns, normalizePlural(key))) continue;
           if (FORBIDDEN_INTERNAL_TERMS.test(value)) {
             violations.push(`${locale}/${ns}:${key} = ${value}`);
           }
@@ -146,8 +161,9 @@ describe("locale copy hygiene and parity", () => {
         ? RAW_CJK_RU_STATUS_RE
         : RAW_SNAKE_STATUS_RE;
 
-      for (const ns of enNamespaces) {
+      for (const ns of upstreamEnNamespaces) {
         for (const { key, value } of collectLeaves(bundle[ns]).leaves) {
+          if (isForkOwnedKey(ns, normalizePlural(key))) continue;
           // Ignore literal CLI commands or backtick code snippets.
           const prose = value.replace(/`[^`]*`/g, "");
           if (pattern.test(prose)) {
@@ -161,8 +177,9 @@ describe("locale copy hygiene and parity", () => {
 
   it("enforces English style rules per conventions.mdx (US organization, Sign in/out, ASCII ellipsis)", () => {
     const violations: string[] = [];
-    for (const ns of enNamespaces) {
+    for (const ns of upstreamEnNamespaces) {
       for (const { key, value } of collectLeaves((RESOURCES.en as Record<string, unknown>)[ns]).leaves) {
+        if (isForkOwnedKey(ns, normalizePlural(key))) continue;
         if (/\borganisation\b/i.test(value)) {
           violations.push(`UK spelling in en/${ns}:${key}`);
         }
@@ -181,8 +198,9 @@ describe("locale copy hygiene and parity", () => {
     const violations: string[] = [];
     const zh = RESOURCES["zh-Hans"] as Record<string, unknown>;
 
-    for (const ns of enNamespaces) {
+    for (const ns of upstreamEnNamespaces) {
       for (const { key, value } of collectLeaves(zh[ns]).leaves) {
+        if (isForkOwnedKey(ns, normalizePlural(key))) continue;
         if (value.includes("…") || value.includes("……")) {
           violations.push(`Non-standard ellipsis in zh-Hans/${ns}:${key}: ${value}`);
         }

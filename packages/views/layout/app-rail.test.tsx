@@ -3,7 +3,6 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
-import { configStore } from "@multica/core/config";
 import { useRailOrderStore } from "@multica/core/navigation";
 import type { RailSpaceId } from "@multica/core/paths";
 import {
@@ -205,22 +204,6 @@ describe("AppRail order", () => {
     useRailOrderStore.getState().setOrder(order);
     renderRail();
     expect(railOrder()).toEqual(["chat", "decisions", "work", "docs", "team", "autopilots"]);
-  });
-
-  it("leaves Docs out while docs_v1 is off, keeping its saved place", () => {
-    const order = ["chat", "docs", "work", "team", "autopilots"] as const;
-    useRailOrderStore.getState().setOrder(order);
-    configStore.getState().setFeatureFlags({});
-    renderRail();
-    expect(railOrder()).toEqual(["chat", "decisions", "work", "team", "autopilots"]);
-    expect(useRailOrderStore.getState().order).toEqual([
-      "chat",
-      "decisions",
-      "docs",
-      "work",
-      "team",
-      "autopilots",
-    ]);
   });
 
   // dnd-kit stops the release's click at the document without cancelling

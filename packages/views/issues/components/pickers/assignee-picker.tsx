@@ -550,10 +550,7 @@ function AssigneeOptions({
                   if (!allowed) return;
                   // M-633: plain Agents never pick tiers — only Roles do.
                   // Assign directly even when `tierPick` is on.
-                  onPick({
-                    assignee_type: "agent",
-                    assignee_id: a.id,
-                  });
+                  pickActor("agent", a.id);
                 }}
               >
                 <ActorAvatar actorType="agent" actorId={a.id} size="sm" showStatusDot />

@@ -161,7 +161,7 @@ func TestIssueWakeupSystemRuleWakesRoleAssignee(t *testing.T) {
 		"status":        "in_progress",
 	}))
 	child1 := s.fx.Issue(t, "m681 sys child 1", testutil.Cols{"parent_issue_id": util.UUIDToString(parentID), "stage": 1, "status": "in_progress"})
-	s.fx.Issue(t, "m681 sys child 2", testutil.Cols{"parent_issue_id": util.UUIDToString(parentID), "stage": 2, "status": "todo"})
+	s.fx.Issue(t, "m681 sys child 2", testutil.Cols{"parent_issue_id": util.UUIDToString(parentID), "stage": 2, "status": "backlog"})
 	if err := ws.ProcessChildEvents(ctx, parentID); err != nil {
 		t.Fatalf("process attach events: %v", err)
 	}

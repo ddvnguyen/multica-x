@@ -432,7 +432,6 @@ function ActivityText({ entry, text }: { entry: TimelineEntry; text: string }) {
 // new array on every render and bust React.memo on CommentCard / ResolvedThreadBar.
 const EMPTY_REPLIES: TimelineEntry[] = [];
 
-const SIDEBAR_SUB_ISSUES_LIMIT = 10;
 // Sidebar progressive disclosure
 //
 // Properties shown in the sidebar split into two groups:
@@ -1543,9 +1542,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const sidebarOpen = isMobile ? mobileSidebarOpen : desktopSidebarOpen;
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [parentIssueOpen, setParentIssueOpen] = useState(true);
-  const [sidebarSubIssuesOpen, setSidebarSubIssuesOpen] = useState(true);
-  const [sidebarSubIssuesExpanded, setSidebarSubIssuesExpanded] = useState(false);
-  const sidebarSubIssuesListId = useId();
   const [visibleOptionalProps, setVisibleOptionalProps] = useState<Set<OptionalPropKey>>(
     () => new Set(),
   );
@@ -2726,15 +2722,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     });
   }, [setSubIssuesCollapsed, scrollContainerEl]);
   const doneChildCount = childIssues.filter((child) => issueBehavesAs(child, "done")).length;
-  const sidebarChildIssues = useMemo(() => {
-    let ordered = groupSubIssuesByStage(childIssues).flatMap(({ items }) => items);
-    if (ordered.length > SIDEBAR_SUB_ISSUES_LIMIT) {
-      const unfinished = ordered.filter((child) => !issueBehavesAsAny(child, ["done", "closed"]));
-      const finished = ordered.filter((child) => issueBehavesAsAny(child, ["done", "closed"]));
-      ordered = [...unfinished, ...finished];
-    }
-    return sidebarSubIssuesExpanded ? ordered : ordered.slice(0, SIDEBAR_SUB_ISSUES_LIMIT);
-  }, [childIssues, sidebarSubIssuesExpanded]);
 
   // The sub-issue list owns its selection, reset per issue. Rows, select-all
   // and the inline batch toolbar must read the same one: a peek renders this
@@ -3668,72 +3655,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             </div>
           </div></IssueSidebarCollapsible>
         </div>
-    ),
-    sub_issues: childIssuesLoaded && childIssues.length > 0 && (
-      <div>
-        <IssueSidebarSectionHeader
-          title={t(($) => $.detail.sub_issues_label)}
-          open={sidebarSubIssuesOpen}
-          onOpenChange={setSidebarSubIssuesOpen}
-          status={
-            <span
-              role="progressbar"
-              aria-label={t(($) => $.detail.sub_issues_label)}
-              aria-valuemin={0}
-              aria-valuemax={childIssues.length}
-              aria-valuenow={doneChildCount}
-              aria-valuetext={t(($) => $.detail.sub_issues_nav_progress, { done: doneChildCount, total: childIssues.length })}
-              className="inline-flex shrink-0 items-center gap-1.5 pr-2 text-caption tabular-nums text-muted-foreground"
-            >
-              <ProgressRing done={doneChildCount} total={childIssues.length} size={11} />
-              <span>{doneChildCount}/{childIssues.length}</span>
-            </span>
-          }
-        />
-        {sidebarSubIssuesOpen && (
-          <ul id={sidebarSubIssuesListId} className="px-2">
-            {sidebarChildIssues.map((child) => (
-              <li key={child.id}>
-                <AppLink
-                  href={paths.issueDetail(issueRouteRef(child))}
-                  title={`${child.identifier} ${child.title}`}
-                  aria-label={`${child.identifier} ${child.title}, ${resolveStatusLabel(child.status)}`}
-                  className="group flex min-w-0 items-center gap-1.5 rounded-md px-2 py-2 text-label transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span role="img" aria-label={resolveStatusLabel(child.status)} className="shrink-0">
-                    <StatusIcon
-                      status={child.status}
-                      color={resolveStatusColor(child.status)}
-                      icon={resolveStatusIcon(child.status)}
-                      category={issueStatusCategory(child) ?? undefined}
-                      className="h-3.5 w-3.5"
-                    />
-                  </span>
-                  <span className="max-w-[45%] shrink-0 truncate text-muted-foreground">{child.identifier}</span>
-                  <span className="min-w-0 truncate group-hover:text-foreground">{child.title}</span>
-                </AppLink>
-              </li>
-            ))}
-            {childIssues.length > SIDEBAR_SUB_ISSUES_LIMIT && (
-              <li>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="w-full justify-start text-muted-foreground"
-                  aria-expanded={sidebarSubIssuesExpanded}
-                  aria-controls={sidebarSubIssuesListId}
-                  onClick={() => setSidebarSubIssuesExpanded((expanded) => !expanded)}
-                >
-                  {sidebarSubIssuesExpanded
-                    ? t(($) => $.detail.sub_issues_show_less)
-                    : t(($) => $.detail.sub_issues_show_more, { count: childIssues.length - SIDEBAR_SUB_ISSUES_LIMIT })}
-                </Button>
-              </li>
-            )}
-          </ul>
-        )}
-      </div>
     ),
     duplicates: <IssueDuplicatesSection issueId={issue.id} />,
     // Open questions — a run parked on a decision, so this sits high in the

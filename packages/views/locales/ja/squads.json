@@ -126,14 +126,14 @@
   },
   "profile_card": {
     "unavailable": "スクワッドを利用できません",
-    "detail_link": "詳細 →",
+    "detail_link": "詳細を見る →",
     "archived": "アーカイブ済み",
     "member_count_other": "メンバー {{count}}名",
     "members_section": "メンバー",
     "more_members_other": "他 {{count}}名"
   },
   "instructions_tab": {
-    "description": "リーダーは、このスクワッドに割り当てられたタスクを処理するたびにこの指示を読みます。",
+    "description": "リーダーとすべてのエージェントメンバーは、このスクワッドに割り当てられたタスクを処理するたびにこの指示を読みます。",
     "unsaved_changes": "保存していない変更",
     "save_button": "保存",
     "placeholder": "例：必ず失敗するテストから始める。コミットは小さく独立させる。"

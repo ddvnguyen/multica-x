@@ -54,9 +54,14 @@ vi.mock("@multica/core/auth", () => {
     ),
   };
 });
-vi.mock("@multica/core/agents", () => ({
-  isAgentRuntimeBound: (a: { runtime_id: string | null }) => !!a.runtime_id,
-}));
+vi.mock("@multica/core/agents", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/agents")>();
+  return {
+    ...actual,
+    isAgentRuntimeBound: (a: { runtime_id: string | null }) => !!a.runtime_id,
+    useAgentRoleTypeEnabled: () => false,
+  };
+});
 vi.mock("@multica/core/permissions", async () => ({
   canAssignAgentToIssue: (await import("@multica/core/permissions/rules")).canAssignAgentToIssue,
 }));

@@ -127,7 +127,7 @@
   },
   "profile_card": {
     "unavailable": "Squad indisponible",
-    "detail_link": "Détail →",
+    "detail_link": "Voir les détails →",
     "archived": "Archivé",
     "member_count_one": "{{count}} membre",
     "member_count_other": "{{count}} membres",
@@ -136,7 +136,7 @@
     "more_members_other": "+{{count}} de plus"
   },
   "instructions_tab": {
-    "description": "Le chef lit ces instructions chaque fois qu’il travaille sur une tâche assignée à ce squad.",
+    "description": "Le chef et chaque agent membre lisent ces instructions chaque fois qu’ils travaillent sur une tâche assignée à ce squad.",
     "unsaved_changes": "Modifications non enregistrées",
     "save_button": "Enregistrer",
     "placeholder": "Par exemple : commencez toujours par écrire un test qui échoue. Privilégiez des commits petits et atomiques."

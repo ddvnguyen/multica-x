@@ -484,7 +484,13 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	}
 	agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: agentID, WorkspaceID: issue.WorkspaceID})
 	if err != nil {
-		return out, ErrWakeupForbidden
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The rule's target does not resolve in this workspace: report
+			// it as an agent that cannot be run, so the form can point at
+			// the agent instead of a bare permission refusal.
+			return out, ErrWakeupAgentNotInvocable
+		}
+		return out, err
 	}
 	if err = s.authorize(ctx, q, issue.WorkspaceID, member, agent); err != nil {
 		return out, err
@@ -707,11 +713,14 @@ func (s *IssueWakeupService) authorize(ctx context.Context, q *db.Queries, ws, m
 	// M-681: a runtime-less Role is authorizable while its workspace flag is
 	// on — its tier supplies the route at fire time. Anything else without a
 	// runtime (plain Agent, flag-off Role) stays fail-closed.
-	if a.ArchivedAt.Valid || !member.Valid {
+	if !member.Valid {
 		return ErrWakeupForbidden
 	}
+	if a.ArchivedAt.Valid {
+		return ErrWakeupAgentNotInvocable
+	}
 	if !a.RuntimeID.Valid && !roleRunEnabled(ctx, s.Tasks, a) {
-		return ErrWakeupForbidden
+		return ErrWakeupAgentNotInvocable
 	}
 	if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: member, WorkspaceID: ws}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -720,7 +729,7 @@ func (s *IssueWakeupService) authorize(ctx context.Context, q *db.Queries, ws, m
 		return err
 	}
 	if !CanMemberInvokeAgent(ctx, q, a, member, ws) {
-		return ErrWakeupForbidden
+		return ErrWakeupAgentNotInvocable
 	}
 	return nil
 }
@@ -1427,6 +1436,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			return err
 		}
 		if self {
+			// An acknowledged event leaves the rule waiting for its first run.
+			// An acknowledged condition has already been satisfied.
+			if w.Kind == "event" && w.Mode == "once" && len(w.Condition) == 0 && !timedOut {
+				enabled = w.Enabled
+			}
 			if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
 				return err
 			}

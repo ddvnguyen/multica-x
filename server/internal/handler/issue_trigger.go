@@ -42,9 +42,12 @@ func (h *Handler) issueRoleRequester(r *http.Request, actorType, actorID string)
 // private or restricted agent the caller is not allowed to invoke. The
 // self-loop check needs the request's X-Task-ID header.
 func (h *Handler) issueTriggerWriteProbe(r *http.Request, actorType, actorID, workspaceID string, issue db.Issue) service.IssueTriggerProbe {
+	originatorUserID := h.invokeOriginatorFromRequest(r, actorType, actorID)
 	return service.IssueTriggerProbe{
-		CanAccessAgent: nil, // allow-all; gate lives at the write boundary
-		RoleRequester:  h.issueRoleRequester(r, actorType, actorID),
+		CanAccessAgent: func(agent db.Agent) bool {
+			return h.canInvokeAgent(r.Context(), agent, actorType, actorID, originatorUserID, workspaceID)
+		},
+		RoleRequester: h.issueRoleRequester(r, actorType, actorID),
 		IsSelfLoop: func(targetAgentID pgtype.UUID) bool {
 			return h.isAgentRunningOnIssue(r, actorType, issue, targetAgentID)
 		},
@@ -171,11 +174,16 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 	default:
 		return nil
 	}
-	if reason == ReasonInvocationNotAllowed && !suppressRun {
-		h.noteTriggerFailure(r.Context(), issue, issueRunInvocationDeniedNotice, pgtype.UUID{})
-	}
+	// The caller's own invocation right is the last word on the outcome: a
+	// move by someone who may not invoke the assignee is blocked even when the
+	// assignee itself is ready. The notice therefore follows this gate —
+	// emitting it earlier leaves the promotion tests' denied notice missing
+	// whenever only the caller (not the target) is the reason.
 	if !h.callerCanInvokeIssueAssignee(r, issue, actorType, actorID, workspaceID) {
 		status, reason = DispatchBlocked, ReasonInvocationNotAllowed
+	}
+	if reason == ReasonInvocationNotAllowed && !suppressRun {
+		h.noteTriggerFailure(r.Context(), issue, issueRunInvocationDeniedNotice, pgtype.UUID{})
 	}
 	return &IssueRunOutcome{
 		TargetType: issue.AssigneeType.String,

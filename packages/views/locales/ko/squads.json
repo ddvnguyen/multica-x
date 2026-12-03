@@ -126,14 +126,14 @@
   },
   "profile_card": {
     "unavailable": "스쿼드를 사용할 수 없습니다",
-    "detail_link": "자세히 →",
+    "detail_link": "자세히 보기 →",
     "archived": "보관됨",
     "member_count_other": "멤버 {{count}}명",
     "members_section": "멤버",
     "more_members_other": "+{{count}}명 더 보기"
   },
   "instructions_tab": {
-    "description": "리더는 이 스쿼드에 할당된 태스크를 처리할 때마다 이 지침을 읽습니다.",
+    "description": "리더와 모든 에이전트 멤버는 이 스쿼드에 할당된 태스크를 처리할 때마다 이 지침을 읽습니다.",
     "unsaved_changes": "저장하지 않은 변경사항",
     "save_button": "저장",
     "placeholder": "예: 항상 실패하는 테스트부터 작성합니다. 커밋은 작고 독립적으로 유지합니다."

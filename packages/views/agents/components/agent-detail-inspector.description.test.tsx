@@ -27,6 +27,10 @@ vi.mock("./inspector/runtime-picker", () => ({
 vi.mock("./inspector/thinking-prop-row", () => ({
   ThinkingSettingField: () => <div data-testid="thinking-field" />,
 }));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
+vi.mock("./inspector/agent-preset-editor", () => ({
+  AgentPresetEditor: () => <div data-testid="agent-preset-editor" />,
+}));
 vi.mock("./inspector/service-tier-setting-field", () => ({
   ServiceTierSettingField: () => <div data-testid="service-tier-field" />,
 }));

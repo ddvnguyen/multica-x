@@ -120,7 +120,7 @@ describe("AppBottomBar", () => {
 
     expect(screen.queryByTestId("chat-bar")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "1 task waiting on an offline runtime" }),
+      screen.getByRole("link", { name: "1 run waiting on an offline runtime" }),
     ).toBeInTheDocument();
   });
 

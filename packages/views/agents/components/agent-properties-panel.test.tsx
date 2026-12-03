@@ -163,7 +163,6 @@ describe("AgentPropertiesPanel", () => {
       "Properties",
       "Status",
       "Owner",
-      "Harness",
       "Runtime",
       "CLI",
       "Model",

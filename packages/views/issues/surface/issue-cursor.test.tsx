@@ -10,6 +10,7 @@ import { useModalStore } from "@multica/core/modals";
 import type { Issue } from "@multica/core/types";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { IssueCursorProvider, useIsIssueCursor } from "./issue-cursor";
+import { IssueOpeningCapabilityProvider } from "./issue-opening-capability";
 import {
   IssuePeekActionsContext,
   IssuePeekColumnsContext,
@@ -99,6 +100,7 @@ function Harness({
   );
   return (
     <NavigationProvider value={navigation}>
+    <IssueOpeningCapabilityProvider supportsPeek>
     <IssuePeekActionsContext.Provider value={actions}>
       <IssuePeekIdContext.Provider value={peekId}>
         <IssuePeekColumnsContext.Provider value={columns}>
@@ -117,6 +119,7 @@ function Harness({
         </IssuePeekColumnsContext.Provider>
       </IssuePeekIdContext.Provider>
     </IssuePeekActionsContext.Provider>
+    </IssueOpeningCapabilityProvider>
     </NavigationProvider>
   );
 }
@@ -212,7 +215,7 @@ describe("IssueCursorProvider", () => {
   });
 
   it("peeks with Enter where issues open in the peek, and with Space anywhere", () => {
-    useIssueOpeningStore.setState({ openMode: "peek" });
+    useIssueOpeningStore.setState({ openMode: "peek", hasUserChoice: true });
     render(<Harness columns={LIST} />);
     press("j");
     press("Enter");

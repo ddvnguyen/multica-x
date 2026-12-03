@@ -309,7 +309,7 @@ describe("DraggableBoardCard on the web dashboard", () => {
     useIssueOpeningStore.setState({ openMode: "page", hasUserChoice: true });
     renderCard(web);
     fireEvent.click(link());
-    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/issue-1");
+    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/MUL-1");
     expect(navigation.openInNewTab).not.toHaveBeenCalled();
   });
 
@@ -318,7 +318,7 @@ describe("DraggableBoardCard on the web dashboard", () => {
     renderCard(web);
     expect(useIssueOpeningStore.getState().openMode).toBe("page");
     fireEvent.click(link());
-    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/issue-1");
+    expect(navigation.push).toHaveBeenCalledWith("/acme/issues/MUL-1");
     expect(navigation.openInNewTab).not.toHaveBeenCalled();
   });
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -226,6 +227,19 @@ func squadHandoffRound(history []db.ActivityLog, from, to pgtype.UUID) int {
 	return round
 }
 
+func agentEnqueuedNonBlocked(enqueued map[string]commentEnqueueResult, agentID string) bool {
+	if res, ok := enqueued[agentID]; ok && res.status != DispatchBlocked {
+		return true
+	}
+	prefix := agentID + ":"
+	for k, res := range enqueued {
+		if strings.HasPrefix(k, prefix) && res.status != DispatchBlocked {
+			return true
+		}
+	}
+	return false
+}
+
 // recordSquadHandoffs writes the plan's squad_handoff rows after the comment's
 // routing ran. A record whose agent did not get a run (refused, unchecked in
 // the composer) is not a handoff. Re-routing the same comment — an edit — does
@@ -249,11 +263,8 @@ func (h *Handler) recordSquadHandoffs(ctx context.Context, issue db.Issue, comme
 		}
 	}
 	for _, rec := range plan.records {
-		if rec.agentID.Valid {
-			res, ok := enqueued[uuidToString(rec.agentID)]
-			if !ok || res.status == DispatchBlocked {
-				continue
-			}
+		if rec.agentID.Valid && !agentEnqueuedNonBlocked(enqueued, uuidToString(rec.agentID)) {
+			continue
 		}
 		details := map[string]string{
 			"squad_id":   uuidToString(plan.author.squad.ID),

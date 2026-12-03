@@ -13,7 +13,7 @@ const SAVED_ORDER = [
   "properties", "quick_actions", "wakeups", "plugins", "parent", "sub_issues", "waiting", "duplicates",
   "pull_requests", "environments", "deliverables", "apps", "execution_log", "details", "metadata",
 ];
-const RETIRED = new Set(["details", "waiting"]);
+const RETIRED = new Set(["sub_issues", "details", "waiting"]);
 
 async function reloadPreferences() {
   const saved = localStorage.getItem(STORAGE_KEY)!;
@@ -46,10 +46,10 @@ describe("issue sidebar persisted preferences", () => {
     // ahead of Sub-issues, in both the default order and hydrated saves.
     expect(order.indexOf("open_questions")).toBe(order.indexOf("parent") + 1);
     expect(order.indexOf("relations")).toBe(order.indexOf("duplicates") + 1);
-    expect(state.hidden).toEqual(["parent", "sub_issues", "apps"]);
+    expect(state.hidden).toEqual(["parent", "apps"]);
     await reloadPreferences();
     expect(selectIssueSidebarOrder(useIssueSidebarSectionsStore.getState())).toEqual(order);
-    expect(useIssueSidebarSectionsStore.getState().hidden).toEqual(["parent", "sub_issues", "apps"]);
+    expect(useIssueSidebarSectionsStore.getState().hidden).toEqual(["parent", "apps"]);
   });
 
   it("persists hiding and reordering, then restores defaults", async () => {

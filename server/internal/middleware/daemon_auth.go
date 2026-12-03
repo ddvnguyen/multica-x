@@ -98,6 +98,13 @@ func WithDaemonContext(ctx context.Context, workspaceID, daemonID string) contex
 	return ctx
 }
 
+// daemonRequestCancellation reports a lookup that was cancelled together with
+// its request. Independent cancellation, deadlines and unrelated failures keep
+// their 401 handling.
+func daemonRequestCancellation(r *http.Request, err error) bool {
+	return errors.Is(r.Context().Err(), context.Canceled) && errors.Is(err, context.Canceled)
+}
+
 // DaemonAuth validates daemon auth tokens (mdt_ prefix) or falls back to
 // JWT/PAT validation for backward compatibility with daemons that
 // authenticate via user tokens.
@@ -291,6 +298,14 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 				}
 				pat, err := queries.GetPersonalAccessTokenByHash(r.Context(), hash)
 				if err != nil {
+					// A lookup that failed because its request was abandoned is
+					// not a credential verdict: report the client disconnect
+					// instead of a 401 the client will never read, and keep the
+					// invalid-PAT warning for lookups that failed on their own.
+					if daemonRequestCancellation(r, err) {
+						w.WriteHeader(StatusClientClosedRequest)
+						return
+					}
 					slog.Warn("daemon_auth: invalid PAT", "path", r.URL.Path, "error", err)
 					writeError(w, http.StatusUnauthorized, "invalid token")
 					return

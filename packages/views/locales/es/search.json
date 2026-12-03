@@ -140,6 +140,8 @@
     "system": "Sistema"
   },
   "delegate": {
+    "row": "Encargar a un agente: «{{prompt}}»",
+    "hint": "Crear con agente",
     "heading": "Encargar a un agente",
     "create_and_assign": "Nueva tarea y asignar a {{name}}",
     "squad": "Squad",
@@ -147,9 +149,7 @@
     "parent": "Bajo {{identifier}}",
     "pick_crumb": "Elegir",
     "pick_another": "Encargar a otro agente o squad...",
-    "detected": "Instrucción",
-    "row": "Encargar a un agente: «{{prompt}}»",
-    "hint": "Crear con agente"
+    "detected": "Instrucción"
   },
   "best": {
     "assign": "Asignar {{subject}} a {{name}}",
@@ -168,12 +168,12 @@
     "navigate": "Navegar",
     "select": "Selección",
     "open_in_new_tab": "Abrir en una pestaña nueva",
-    "delegate": "Crear y encargar a {{name}}",
-    "search_instead": "Buscar como palabras clave",
     "back": "Atrás",
     "prefix_commands": "Comandos",
     "prefix_issues": "Tareas",
-    "prefix_people": "Personas y agentes"
+    "prefix_people": "Personas y agentes",
+    "delegate": "Crear y encargar a {{name}}",
+    "search_instead": "Buscar como palabras clave"
   },
   "untitled_doc": "Sin título"
 }

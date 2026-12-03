@@ -138,7 +138,7 @@
   },
   "delegate": {
     "row": "Hand to agent: “{{prompt}}”",
-    "hint": "Quick create",
+    "hint": "Create with agent",
     "heading": "Hand to agent",
     "create_and_assign": "New issue and assign to {{name}}",
     "squad": "Squad",
