@@ -14,7 +14,7 @@ first, then moves the `production` tag; the lane picks the pin up within ~60s.
 A lane z failure is reported and retried on its own timer — it never fails or
 rolls back production. Rollback is a new release run with the previous SHA
 (see below); there is deliberately no per-merge production deploy, because a
-production deploy cancels running agent tasks after the drain timeout.
+production deploy cancels running agent tasks immediately (no drain, M-715).
 
 Every tick is one script, one lock, one log file:
 
