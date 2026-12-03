@@ -321,6 +321,7 @@ import type {
   CreateCommentSubIssueRequest,
 } from "../types";
 import type { OnboardingCompletionPath } from "../onboarding/types";
+import type { SessionPolicy } from "../types";
 import type { AgentAnswerDraft } from "../issues/agent-question";
 import {
   EMPTY_ISSUE_ASK_PLAN,
@@ -2967,7 +2968,7 @@ export class ApiClient {
       /** Runtime-wide concurrency cap; `null` removes it, omit to leave unchanged. */
       max_concurrent_tasks?: number | null;
       /** Session-management defaults; `null` clears the level. */
-      session_policy?: Record<string, unknown> | null;
+      session_policy?: SessionPolicy | null;
     },
   ): Promise<AgentRuntime> {
     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}`, {

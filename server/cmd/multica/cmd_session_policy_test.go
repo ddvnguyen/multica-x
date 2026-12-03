@@ -177,7 +177,7 @@ func TestAgentSessionPolicySetAndReset(t *testing.T) {
 				"id":             "rt-1",
 				"session_policy": map[string]any{"cache_write_policy": "1h"},
 			}})
-		case r.Method == http.MethodPatch && r.URL.Path == "/api/agents/a-1":
+		case r.Method == http.MethodPut && r.URL.Path == "/api/agents/a-1":
 			body := map[string]any{}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Fatalf("decode patch: %v", err)

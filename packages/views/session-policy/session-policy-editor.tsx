@@ -48,7 +48,7 @@ export function SessionPolicyEditor({
   const { t } = useT("runtimes");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const resolved = resolveSessionPolicy(level, inherited);
+  const inheritedResolved = resolveSessionPolicy(null, inherited);
   const capabilities = sessionCapabilities(provider);
   const overrideCount = Object.keys(level ?? {}).length;
 
@@ -56,7 +56,11 @@ export function SessionPolicyEditor({
     setError(null);
     setSaving(true);
     try {
-      await onSave(next === null ? null : sessionPolicyForWrite(next));
+      const payload =
+        next === null || Object.keys(next).length === 0
+          ? null
+          : sessionPolicyForWrite(next);
+      await onSave(payload);
     } catch (err) {
       setError(
         err instanceof Error && err.message
@@ -105,8 +109,8 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.policy)}
           hint={t(($) => $.session_policy.field.policy_hint)}
           value={level?.policy ?? ""}
-          inherited={resolved.policy}
-          inheritedLabel={t(($) => $.session_policy.modes[resolved.policy])}
+          inherited={inheritedResolved.policy}
+          inheritedLabel={t(($) => $.session_policy.modes[inheritedResolved.policy])}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("policy", null)}
@@ -120,8 +124,8 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.scope)}
           hint={t(($) => $.session_policy.field.scope_hint)}
           value={level?.scope ?? ""}
-          inherited={resolved.scope}
-          inheritedLabel={t(($) => $.session_policy.binding[resolved.scope])}
+          inherited={inheritedResolved.scope}
+          inheritedLabel={t(($) => $.session_policy.binding[inheritedResolved.scope])}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("scope", null)}
@@ -135,7 +139,7 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.resume_max_idle_minutes)}
           hint={t(($) => $.session_policy.field.resume_hint)}
           value={level?.resume_max_idle_minutes ?? null}
-          inherited={resolved.resume_max_idle_minutes}
+          inherited={inheritedResolved.resume_max_idle_minutes}
           unit={t(($) => $.session_policy.unit.minutes)}
           max={SESSION_POLICY_IDLE_MAX}
           canEdit={canEdit}
@@ -147,8 +151,8 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.cache_write_policy)}
           hint={t(($) => $.session_policy.field.cache_write_hint)}
           value={level?.cache_write_policy ?? ""}
-          inherited={resolved.cache_write_policy}
-          inheritedLabel={t(($) => $.session_policy.cache[resolved.cache_write_policy])}
+          inherited={inheritedResolved.cache_write_policy}
+          inheritedLabel={t(($) => $.session_policy.cache[inheritedResolved.cache_write_policy])}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("cache_write_policy", null)}
@@ -162,7 +166,7 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.fork_when_warm)}
           hint={t(($) => $.session_policy.field.fork_hint)}
           value={level?.fork_when_warm ?? null}
-          inherited={resolved.fork_when_warm}
+          inherited={inheritedResolved.fork_when_warm}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("fork_when_warm", null)}
@@ -173,9 +177,8 @@ export function SessionPolicyEditor({
           hint={t(($) => $.session_policy.field.fork_max_idle_hint)}
           value={level?.fork_max_idle_minutes ?? null}
           inherited={
-            level?.fork_max_idle_minutes ??
             inherited?.fork_max_idle_minutes ??
-            resolved.resume_max_idle_minutes
+            inheritedResolved.resume_max_idle_minutes
           }
           unit={t(($) => $.session_policy.unit.minutes)}
           max={SESSION_POLICY_IDLE_MAX}
@@ -188,9 +191,10 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.context_ceiling_tokens)}
           hint={t(($) => $.session_policy.field.ceiling_hint)}
           value={level?.context_ceiling_tokens ?? null}
-          inherited={resolved.context_ceiling_tokens}
+          inherited={inheritedResolved.context_ceiling_tokens}
           unit={t(($) => $.session_policy.unit.tokens)}
           max={SESSION_POLICY_TOKENS_MAX}
+          min={1}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("context_ceiling_tokens", null)}
@@ -200,9 +204,10 @@ export function SessionPolicyEditor({
           label={t(($) => $.session_policy.field.auto_compact_tokens)}
           hint={t(($) => $.session_policy.field.auto_compact_hint)}
           value={level?.auto_compact_tokens ?? null}
-          inherited={resolved.auto_compact_tokens}
+          inherited={inheritedResolved.auto_compact_tokens}
           unit={t(($) => $.session_policy.unit.tokens)}
           max={SESSION_POLICY_TOKENS_MAX}
+          min={1}
           canEdit={canEdit}
           disabled={saving}
           onClear={() => set("auto_compact_tokens", null)}
@@ -320,7 +325,11 @@ function SelectRow({
           className={selectClass}
           value={value}
           disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (value === "") onClear();
+            else onChange(value);
+          }}
         >
           <option value="">
             {t(($) => $.session_policy.inherit_option, { value: inheritedLabel || inherited })}
@@ -345,6 +354,7 @@ function NumberRow({
   inherited,
   unit,
   max,
+  min = 0,
   canEdit,
   disabled,
   onCommit,
@@ -356,6 +366,7 @@ function NumberRow({
   inherited: number;
   unit: string;
   max: number;
+  min?: number;
   canEdit: boolean;
   disabled: boolean;
   onCommit: (value: number) => void;
@@ -373,7 +384,7 @@ function NumberRow({
       return;
     }
     const next = Number(trimmed);
-    if (!Number.isInteger(next) || next < 0 || next > max) {
+    if (!Number.isInteger(next) || next < min || next > max) {
       setDraft(value === null ? "" : String(value));
       return;
     }
@@ -395,7 +406,7 @@ function NumberRow({
             aria-label={label}
             type="number"
             inputMode="numeric"
-            min={0}
+            min={min}
             max={max}
             className="h-8 w-32 font-mono tabular-nums"
             placeholder={String(inherited)}

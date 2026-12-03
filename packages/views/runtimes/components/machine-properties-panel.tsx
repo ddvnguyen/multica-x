@@ -1,6 +1,7 @@
 "use client";
 
-import type { MemberWithUser } from "@multica/core/types";
+import { useState } from "react";
+import type { MemberWithUser, SessionPolicy } from "@multica/core/types";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useUpdateRuntime } from "@multica/core/runtimes/mutations";
@@ -10,6 +11,9 @@ import { useT, useTimeAgo } from "../../i18n";
 import type { RuntimeMachine } from "./runtime-machines";
 import { HealthIcon, ProviderIconStack, shortDaemonId, useHealthLabel } from "./shared";
 import { SessionPolicyEditor } from "../../session-policy/session-policy-editor";
+
+const selectClass =
+  "h-8 w-full rounded-md border border-input bg-transparent px-2 text-caption focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 
 export function MachinePropertiesPanel({
   machine,
@@ -25,7 +29,8 @@ export function MachinePropertiesPanel({
   const wsId = useWorkspaceId();
   const currentUserId = useAuthStore((state) => state.user?.id);
   const updateRuntime = useUpdateRuntime(wsId);
-  const ownerId = machine.runtimes[0]?.owner_id ?? null;
+  const [selectedRuntimeIndex, setSelectedRuntimeIndex] = useState(0);
+  const ownerId = machine.runtimes[selectedRuntimeIndex]?.owner_id ?? machine.runtimes[0]?.owner_id ?? null;
   const owner = ownerId
     ? members.find((member) => member.user_id === ownerId) ?? null
     : null;
@@ -35,11 +40,14 @@ export function MachinePropertiesPanel({
   const currentMember = currentUserId
     ? members.find((member) => member.user_id === currentUserId)
     : null;
+  const isRuntimeOwner = ownerId !== null && currentUserId === ownerId;
   const canEdit =
-    currentMember?.role === "owner" || currentMember?.role === "admin";
-  const runtime = machine.runtimes[0] ?? null;
+    currentMember?.role === "owner" ||
+    currentMember?.role === "admin" ||
+    isRuntimeOwner;
+  const runtime = machine.runtimes[selectedRuntimeIndex] ?? machine.runtimes[0] ?? null;
 
-  const handleSave = async (next: any) => {
+  const handleSave = async (next: SessionPolicy | null) => {
     if (!runtime) return;
     await updateRuntime.mutateAsync({
       runtimeId: runtime.id,
@@ -104,13 +112,27 @@ export function MachinePropertiesPanel({
       </ObjectPanelSection>
       {runtime && (
         <ObjectPanelSection title={t(($) => $.session_policy.title)}>
-          <div className="px-3 py-2.5">
+          <div className="px-3 py-2.5 space-y-2">
+            {machine.runtimes.length > 1 && (
+              <select
+                aria-label="runtime"
+                className={selectClass}
+                value={selectedRuntimeIndex}
+                onChange={(event) => setSelectedRuntimeIndex(Number(event.target.value))}
+              >
+                {machine.runtimes.map((rt, index) => (
+                  <option key={rt.id} value={index}>
+                    {rt.provider} · {rt.id}
+                  </option>
+                ))}
+              </select>
+            )}
             <SessionPolicyEditor
               level={runtime.session_policy ?? null}
               inherited={null}
               provider={runtime.provider}
               canEdit={canEdit}
-              onSave={handleSave as any}
+              onSave={handleSave}
             />
           </div>
         </ObjectPanelSection>

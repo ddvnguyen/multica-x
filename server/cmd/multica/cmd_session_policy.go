@@ -276,7 +276,7 @@ func runAgentSessionPolicy(cmd *cobra.Command, args []string) error {
 	// sibling keys (gateway token and friends) are never round-tripped here.
 	body := map[string]any{"session_policy": next}
 	var updated map[string]any
-	if err := client.PatchJSON(ctx, "/api/agents/"+agentID, body, &updated); err != nil {
+	if err := client.PutJSON(ctx, "/api/agents/"+agentID, body, &updated); err != nil {
 		return fmt.Errorf("update agent session policy: %w", err)
 	}
 	saved, err := sessionPolicyFromJSON(updated["session_policy"])
