@@ -192,6 +192,7 @@ MULTICA_APPS_SECRET_KEY              remote MCP apps run inside Connected Apps, 
 LOCAL_UPLOAD_DIR                     uploads must stay on the backend_uploads volume mounted at /app/data/uploads
 MULTICA_SERVER_URL                   the server only writes this name into agent setup commands; the daemon sets it
 MULTICA_WORKSPACE_ID                 the server only writes this name into agent setup commands; the daemon sets it
+MULTICA_BIND_HOST                    the backend listens on all interfaces (PORT 8080) so the frontend container reaches it; deploy/dsh-z runs the server on the host and sets the bind address there
 CHANNEL_WS_LEASE_BACKEND             Redis channel leases are for multi-replica deployments; compose runs one backend on the PostgreSQL lease backend
 CHANNEL_WS_LEASE_ERROR_RETRY_INTERVAL  Redis channel lease timing; see CHANNEL_WS_LEASE_BACKEND
 CHANNEL_WS_LEASE_EXPIRY_SAFETY_MARGIN  Redis channel lease timing; see CHANNEL_WS_LEASE_BACKEND
