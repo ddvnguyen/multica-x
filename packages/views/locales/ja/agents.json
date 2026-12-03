@@ -308,7 +308,8 @@
     "discard_keep": "編集を続ける",
     "discard_confirm": "変更を破棄",
     "overview": "概要",
-    "page_navigation_aria": "エージェントページ"
+    "page_navigation_aria": "エージェントページ",
+    "session_policy": "セッション管理"
   },
   "create_dialog": {
     "name_label": "名前",

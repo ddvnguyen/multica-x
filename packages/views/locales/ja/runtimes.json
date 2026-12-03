@@ -29,7 +29,8 @@
       "other_machine": "他のマシンまたはサーバー",
       "other_machine_hint": "そのマシンで 2 つのコマンドを実行",
       "cloud_services": "クラウドサービス",
-      "qoder_manage_hint": "接続済み · 接続を管理"
+      "qoder_manage_hint": "接続済み · 接続を管理",
+      "cloud_runtime_hint": "Multica がホストするクラウドノードを作成"
     },
     "columns": {
       "name": "名前",
@@ -66,7 +67,10 @@
       "offline": "オフライン"
     },
     "learn_more": "詳しく見る →",
-    "search_placeholder": "検索…"
+    "search_placeholder": "検索…",
+    "connect_remote": "マシンを追加",
+    "live_tooltip": "リアルタイム更新 · オフライン検出は最大 75 秒",
+    "filter_all_description": "このビューのすべてのランタイム"
   },
   "mika_setup": {
     "title": "ランタイムの準備ができました。Mika と始めましょう。",
@@ -97,7 +101,11 @@
       "workload_hint": "実行中 {{running}} 件 · キュー待ち {{queued}} 件",
       "cli": "CLI",
       "cloud_worker": "クラウドノード",
-      "local_daemon": "ローカルデーモン"
+      "local_daemon": "ローカルデーモン",
+      "runtimes_hint_other": "オンライン {{count}} 個",
+      "health_clear": "問題なし",
+      "health_issues_other": "問題 {{count}} 件",
+      "workload_value_idle": "アイドル"
     },
     "rename": "マシンの名前を変更",
     "rename_dialog": {
@@ -112,7 +120,17 @@
       "toast_cleared": "マシン名をクリアしました",
       "toast_failed": "マシンの名前変更に失敗しました"
     },
-    "runtime_count_other": "ランタイム {{count}} 個"
+    "runtime_count_other": "ランタイム {{count}} 個",
+    "section_local": "ローカル",
+    "section_remote": "リモート",
+    "section_cloud": "クラウド",
+    "local_badge": "ローカル · このマシン",
+    "pending_custom_runtimes": "登録待ちのカスタムランタイム",
+    "busy_count_other": "使用中 {{count}} 個",
+    "no_matches_title": "マシンなし",
+    "no_matches_hint": "現在の検索またはフィルターに一致するマシンがありません。",
+    "select_machine": "マシンを選択して、そのランタイムを確認してください。",
+    "select_runtime": "組み込みランタイムは自動的に表示されます。設定を見るか、カスタムコマンドを追加してください。"
   },
   "health": {
     "online": {
@@ -334,7 +352,9 @@
     "pending_health_error": "登録エラー",
     "pending_health_disabled": "無効",
     "pending_cli_unknown": "待機中",
-    "col_rate_limits": "上限"
+    "col_rate_limits": "上限",
+    "cli_managed_badge": "デスクトップ",
+    "delete_admin_hint": "ランタイムの所有者とワークスペース管理者のみが、ランタイムを削除できます。"
   },
   "profiles": {
     "cta": "ランタイムを追加",
@@ -623,6 +643,10 @@
       "remote": {
         "title": "ほかのマシンはコマンド 2 つ",
         "description": "サーバーや別のコンピューターに CLI をインストールし、multica setup を実行すれば接続できます。"
+      },
+      "cloud": {
+        "title": "クラウドノードも使える",
+        "description": "マシンを自分で管理したくないなら、Multica がホストするクラウドノードを作成できます。"
       }
     },
     "art": {
@@ -724,5 +748,105 @@
     "engine_version_aria": "{{label}}のエンジンバージョン",
     "engine_default": "デフォルト",
     "engine_version_note": "このアカウントの実行中タスクが完了し、エンジンが再起動した後に適用されます。"
+  },
+  "cloud_runtime": {
+    "action": "クラウドランタイム",
+    "title": "クラウドランタイム",
+    "description": "クラウドランタイムを作成します。",
+    "create_title": "新規ノード",
+    "nodes_title": "Fleet ノード",
+    "refresh": "更新",
+    "nodes_empty": "クラウドノードなし",
+    "nodes_failed": "クラウドランタイムを利用できません",
+    "nodes_failed_hint": "クラウドノードを読み込めません。再試行してください。",
+    "node_fallback_name": "クラウドノード",
+    "create": "ノードを作成",
+    "creating": "作成中...",
+    "cancel": "キャンセル",
+    "toast_created": "クラウドランタイムノードを作成しました",
+    "toast_create_failed": "クラウドランタイムノードを作成できませんでした",
+    "delete": "ノードを削除",
+    "delete_confirm": "このクラウドノードを削除してもよろしいですか? この操作は元に戻せません。",
+    "toast_deleted": "クラウドノードを削除しました",
+    "toast_delete_failed": "クラウドノードを削除できませんでした",
+    "fields": {
+      "name": "名前",
+      "instance_type": "インスタンスタイプ",
+      "region": "リージョン",
+      "disk_size": "ディスクサイズ GiB",
+      "image_id": "AMI ID",
+      "subnet_id": "Subnet ID",
+      "key_name": "キーペア",
+      "bootstrap_pat": "Bootstrap PAT"
+    },
+    "placeholders": {
+      "name": "cloud-dev-01",
+      "key_name": "dev-key"
+    },
+    "validation": {
+      "instance_type_required": "インスタンスタイプは必須です",
+      "disk_size_invalid": "ディスクサイズは正の整数である必要があります"
+    }
+  },
+  "session_policy": {
+    "title": "セッション管理",
+    "runtime_hint": "このランタイムのすべてのエージェントが継承する既定値です。エージェントは各項目を上書きできます。",
+    "agent_hint": "空の項目はランタイムの値を継承します。項目をクリアすると再び継承します。",
+    "capability": {
+      "resume": "再開",
+      "cache_write": "キャッシュ書き込み",
+      "auto_compact": "自動圧縮",
+      "fork": "ウォームフォーク"
+    },
+    "capability_wired": "このハーネスで有効",
+    "capability_not_wired": "ポリシーには保存されますが、このハーネスでは未対応です",
+    "field": {
+      "policy": "セッションポリシー",
+      "policy_hint": "新しい実行が以前のセッションをどう再利用するか。",
+      "scope": "セッションの範囲",
+      "scope_hint": "セッションが issue に属するかスレッドに属するか。",
+      "resume_max_idle_minutes": "再開のアイドル時間",
+      "resume_hint": "アイドル状態のセッションを再開できる時間。0 は再開しません。",
+      "cache_write_policy": "キャッシュ書き込み TTL",
+      "cache_write_hint": "ハーネスが要求するプロバイダーのキャッシュ書き込み TTL。Claude のみ。",
+      "fork_when_warm": "ウォーム時にフォーク",
+      "fork_hint": "コールドではなくウォームセッションから新しいスレッドを開始します。新しいスレッドでフォークする場合のみ既定で有効です。",
+      "fork_max_idle_minutes": "フォークのウォーム上限",
+      "fork_max_idle_hint": "これより古いセッションはフォークしません。空欄はキャッシュ TTL に従います。",
+      "context_ceiling_tokens": "コンテキスト上限",
+      "ceiling_hint": "このトークン数を超えたセッションは再開しません。",
+      "auto_compact_tokens": "自動圧縮のしきい値",
+      "auto_compact_hint": "Claude と Codex はこのトークン数で圧縮します。上限にクランプされます。"
+    },
+    "modes": {
+      "always_new": "常に新規",
+      "resume_within_window": "ウィンドウ内で再開",
+      "fork_on_new_thread": "新しいスレッドでフォーク",
+      "always_resume": "常に再開"
+    },
+    "binding": {
+      "issue": "Issue",
+      "thread": "スレッド"
+    },
+    "cache": {
+      "provider_default": "プロバイダー既定",
+      "5m": "5 分",
+      "1h": "1 時間",
+      "off": "オフ"
+    },
+    "unit": {
+      "minutes": "分",
+      "tokens": "トークン"
+    },
+    "inherit_option": "継承 ({{value}})",
+    "inherit_short": "継承",
+    "use_inherited": "継承値を使用",
+    "overrides_set": "{{count}} 件を上書き",
+    "inheriting_all": "すべて継承",
+    "reset_agent": "継承に戻す",
+    "reset_runtime": "ランタイム既定値をクリア",
+    "on": "オン",
+    "off": "オフ",
+    "save_failed": "セッションポリシーを更新できませんでした"
   }
 }

@@ -15,9 +15,11 @@ import type {
   Agent,
   MemberWithUser,
   RuntimeProfile,
+  SessionPolicy,
 } from "@multica/core/types";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useUpdateRuntime } from "@multica/core/runtimes/mutations";
 import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
 import {
   deriveRuntimeHealth,
@@ -61,6 +63,7 @@ import { RateLimitSection } from "./rate-limit-section";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { RuntimeAccessEditor, RuntimeAccessReadout } from "./runtime-access-editor";
 import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
+import { SessionPolicyEditor } from "../../session-policy/session-policy-editor";
 import { DeleteRuntimeProfileDialog } from "./delete-runtime-profile-dialog";
 import { runtimeRowLabel } from "./runtime-machines";
 import { useT, useTimeAgo } from "../../i18n";
@@ -350,6 +353,14 @@ function RuntimeProperties({
   const { t: tLayout } = useT("layout");
   const healthLabel = useHealthLabel();
   const daemonShort = shortDaemonId(runtime.daemon_id);
+  const wsId = useWorkspaceId();
+  const updateRuntime = useUpdateRuntime(wsId);
+  const handleSave = async (next: SessionPolicy | null) => {
+    await updateRuntime.mutateAsync({
+      runtimeId: runtime.id,
+      patch: { session_policy: next },
+    });
+  };
 
   return (
     <div className="space-y-5">
@@ -413,6 +424,17 @@ function RuntimeProperties({
       <ObjectPanelSection title={t(($) => $.detail.concurrency_title)}>
         <div className="pr-0.5 pt-1">
           <RuntimeConcurrencyField runtime={runtime} canEdit={canEditRuntime} />
+        </div>
+      </ObjectPanelSection>
+      <ObjectPanelSection title={t(($) => $.session_policy.title)}>
+        <div className="px-3 py-2.5">
+          <SessionPolicyEditor
+            level={runtime.session_policy ?? null}
+            inherited={null}
+            provider={runtime.provider}
+            canEdit={canEditRuntime}
+            onSave={handleSave}
+          />
         </div>
       </ObjectPanelSection>
     </div>

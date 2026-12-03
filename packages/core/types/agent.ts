@@ -62,6 +62,60 @@ export interface AgentInvocationTargetInput {
 // the fallback.
 export type RuntimeVisibility = "private" | "public";
 
+
+/**
+ * Session-management settings for a runtime or an agent (M-684 S2).
+ *
+ * Every field is optional: an agent field left out inherits the runtime's
+ * value, and a runtime field left out falls back to the built-in below. That
+ * tri-state (absent = inherit) is what makes reset-to-inherited possible
+ * without deleting the whole object. The server merges Agent > Runtime >
+ * built-ins at claim time.
+ */
+export interface SessionPolicy {
+  /** How a new run reuses an earlier session. */
+  policy?:
+    | "always_new"
+    | "resume_within_window"
+    | "fork_on_new_thread"
+    | "always_resume"
+    | null;
+  /** Whether a session belongs to an issue or to a thread (M-669 wires it). */
+  scope?: "issue" | "thread" | null;
+  /** How long an idle session may be resumed. 0 disables resume. */
+  resume_max_idle_minutes?: number | null;
+  /** Provider cache-write TTL the harness asks for. */
+  cache_write_policy?: "provider_default" | "5m" | "1h" | "off" | null;
+  /** Fork a new thread from a warm session. Defaults to true only for fork_on_new_thread. */
+  fork_when_warm?: boolean | null;
+  /** Strict warmth bound for forking; unset follows the cache-write TTL. */
+  fork_max_idle_minutes?: number | null;
+  /** Context ceiling that stops resuming a session. */
+  context_ceiling_tokens?: number | null;
+  /** Token count that triggers auto-compact; clamped to the ceiling server-side. */
+  auto_compact_tokens?: number | null;
+}
+
+/** The built-ins every unset session-policy field falls back to. */
+export const DEFAULT_SESSION_POLICY: Required<
+  Pick<
+    SessionPolicy,
+    | "policy"
+    | "scope"
+    | "resume_max_idle_minutes"
+    | "cache_write_policy"
+    | "context_ceiling_tokens"
+    | "auto_compact_tokens"
+  >
+> = {
+  policy: "resume_within_window",
+  scope: "issue",
+  resume_max_idle_minutes: 60,
+  cache_write_policy: "provider_default",
+  context_ceiling_tokens: 264000,
+  auto_compact_tokens: 200000,
+};
+
 export interface RuntimeDevice {
   id: string;
   workspace_id: string;
@@ -99,6 +153,12 @@ export interface RuntimeDevice {
    * own limit still applies. Older backends omit the field.
    */
   max_concurrent_tasks?: number | null;
+  /**
+   * Session-management defaults every agent on this runtime inherits
+   * (M-684 S2). Null/absent means the built-ins apply. Older backends
+   * omit the field.
+   */
+  session_policy?: SessionPolicy | null;
   last_seen_at: string | null;
   created_at: string;
   updated_at: string;
@@ -757,6 +817,12 @@ export interface Agent {
   avatar_url: string | null;
   runtime_mode: AgentRuntimeMode;
   runtime_config: Record<string, unknown>;
+  /**
+   * This agent's own session-management override (M-684 S2), stored under
+   * `runtime_config.session_policy`. Null/absent = every field inherits the
+   * runtime's value. Older backends omit the field.
+   */
+  session_policy?: SessionPolicy | null;
   custom_args: string[];
   /**
    * True when the server replaced credential values in `custom_args` with
@@ -1150,6 +1216,12 @@ export interface UpdateAgentRequest {
    *     runtime's provider enum, rejected with 400 if not recognised
    */
   thinking_level?: string;
+  /**
+   * Session override (M-684 S2), tri-state: omitted leaves it unchanged,
+   * `null` clears it so every field inherits, an object replaces it. The
+   * server validates it and stores it under runtime_config.session_policy.
+   */
+  session_policy?: SessionPolicy | null;
   /**
    * Codex service-tier override. Omitted preserves the saved value, `""`
    * clears it, and a non-empty value stores a runtime-catalog ID.

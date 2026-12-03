@@ -1300,11 +1300,108 @@ func (q *Queries) ResolveAgentPlanComment(ctx context.Context, arg ResolveAgentP
 	return i, err
 }
 
+const retireOrphanedPlanTask = `-- name: RetireOrphanedPlanTask :one
+UPDATE agent_task_queue
+SET status = 'cancelled',
+    completed_at = now(),
+    prepare_lease_expires_at = NULL,
+    cancelled_by_type = 'system',
+    cancelled_by_id = NULL,
+    cancelled_by_name = NULL
+WHERE id = $1
+  AND status = 'blocked'
+  AND wait_reason = 'awaiting human answer'
+  AND trigger_evidence_kind = 'plan_verdict'
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id
+`
+
+// M-708: retire a prior task parked on a plan verdict when a new task
+// supersedes or adopts the plan. Scoped to trigger_evidence_kind = 'plan_verdict'
+// so ask-parked tasks are never touched.
+func (q *Queries) RetireOrphanedPlanTask(ctx context.Context, id pgtype.UUID) (AgentTaskQueue, error) {
+	row := q.db.QueryRow(ctx, retireOrphanedPlanTask, id)
+	var i AgentTaskQueue
+	err := row.Scan(
+		&i.ID,
+		&i.AgentID,
+		&i.IssueID,
+		&i.Status,
+		&i.Priority,
+		&i.DispatchedAt,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.Result,
+		&i.Error,
+		&i.CreatedAt,
+		&i.Context,
+		&i.RuntimeID,
+		&i.SessionID,
+		&i.WorkDir,
+		&i.TriggerCommentID,
+		&i.ChatSessionID,
+		&i.AutopilotRunID,
+		&i.Attempt,
+		&i.MaxAttempts,
+		&i.ParentTaskID,
+		&i.FailureReason,
+		&i.TriggerSummary,
+		&i.ForceFreshSession,
+		&i.IsLeaderTask,
+		&i.WaitReason,
+		&i.InitiatorUserID,
+		&i.HandoffNote,
+		&i.PrepareLeaseExpiresAt,
+		&i.SquadID,
+		&i.RuntimeMcpOverlay,
+		&i.EscalationForTaskID,
+		&i.FireAt,
+		&i.OriginatorUserID,
+		&i.RuntimeConnectedApps,
+		&i.CoalescedCommentIds,
+		&i.DeliveredCommentIds,
+		&i.ChatInputTaskID,
+		&i.ChatFinalizeDeferredAt,
+		&i.OriginatorSource,
+		&i.DelegatedFromTaskID,
+		&i.RetryOfTaskID,
+		&i.RerunOfTaskID,
+		&i.RuleVersionID,
+		&i.TriggerEvidenceKind,
+		&i.TriggerEvidenceRefID,
+		&i.AccountableUserID,
+		&i.SessionRolloutMissing,
+		&i.RetiredSessionID,
+		&i.QuickActionsDisabled,
+		&i.RegenerateQuickActionsFor,
+		&i.BranchName,
+		&i.DurableWorkDir,
+		&i.ChannelContextRevision,
+		&i.CommentThreadID,
+		&i.CancelledByType,
+		&i.CancelledByID,
+		&i.CancelledByName,
+		&i.IssueSnapshot,
+		&i.WorkflowStep,
+		&i.AccountID,
+		&i.ModelOverride,
+		&i.ThinkingLevelOverride,
+		&i.ServiceTierOverride,
+		&i.TierID,
+		&i.TierParked,
+		&i.TierExplicit,
+		&i.TierQualityFallback,
+		&i.TierQualityUnverified,
+		&i.TierMemberID,
+	)
+	return i, err
+}
+
 const submitAgentPlan = `-- name: SubmitAgentPlan :one
 UPDATE agent_plan
 SET status = 'in_review',
     submitted_revision = $2,
     task_id = $3,
+    agent_id = $4,
     updated_at = now()
 WHERE id = $1 AND revision = $2
   AND status IN ('draft', 'changes_requested')
@@ -1315,18 +1412,25 @@ type SubmitAgentPlanParams struct {
 	ID       pgtype.UUID `json:"id"`
 	Revision pgtype.Int4 `json:"revision"`
 	TaskID   pgtype.UUID `json:"task_id"`
+	AgentID  pgtype.UUID `json:"agent_id"`
 }
 
 // submit: draft or changes_requested -> in_review, fenced by revision.
 // Refusing a double submit at the same revision falls out of the CAS (a plan
 // already in_review matches neither status). Re-checking the planning gate is
 // the handler's job (it needs issue status + active tasks).
-// task_id is refreshed to the submitting task: after a changes_requested →
-// resume cycle the caller is a NEW task row, and both the block transition
+// task_id and agent_id are refreshed to the submitting task/agent: after a
+// changes_requested → resume cycle or cross-agent takeover the caller is a
+// NEW task row (and possibly a new assignee), and both the block transition
 // and the cancel-while-parked settle must reach the plan through the task
 // that is parking NOW, not the original proposer.
 func (q *Queries) SubmitAgentPlan(ctx context.Context, arg SubmitAgentPlanParams) (AgentPlan, error) {
-	row := q.db.QueryRow(ctx, submitAgentPlan, arg.ID, arg.Revision, arg.TaskID)
+	row := q.db.QueryRow(ctx, submitAgentPlan,
+		arg.ID,
+		arg.Revision,
+		arg.TaskID,
+		arg.AgentID,
+	)
 	var i AgentPlan
 	err := row.Scan(
 		&i.ID,

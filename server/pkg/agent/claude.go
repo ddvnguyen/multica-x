@@ -1574,6 +1574,19 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 	// Claude Code loads the per-task CLAUDE.md the daemon writes into the
 	// workdir, so inlining the same runtime brief would duplicate it on every
 	// turn. Verified against Claude Code 2.1.220 (MUL-5392).
+	//
+	// StaticLayerPath is the exception and a different payload: the daemon
+	// keeps the context-free sections out of CLAUDE.md and hands them here as
+	// a file, so every session on this machine appends the same bytes to the
+	// system prompt. --exclude-dynamic-system-prompt-sections drops Claude
+	// Code's own cwd / git-status banner, which would otherwise differ between
+	// two workdirs and break the shared prefix (M-668 S4).
+	if opts.StaticLayerPath != "" {
+		args = append(args,
+			"--append-system-prompt-file", opts.StaticLayerPath,
+			"--exclude-dynamic-system-prompt-sections",
+		)
+	}
 	if opts.ResumeSessionID != "" {
 		args = append(args, "--resume", opts.ResumeSessionID)
 	}

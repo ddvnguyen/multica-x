@@ -322,7 +322,8 @@
     "discard_keep": "Continuer à modifier",
     "discard_confirm": "Abandonner les modifications",
     "overview": "Vue d'ensemble",
-    "page_navigation_aria": "Page de l'agent"
+    "page_navigation_aria": "Page de l'agent",
+    "session_policy": "Gestion des sessions"
   },
   "creation_studio": {
     "title": "Créer un agent",

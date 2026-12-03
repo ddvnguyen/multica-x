@@ -31,6 +31,7 @@ import { AgentAppsTab } from "./tabs/agent-apps-tab";
 import { QoderAgentTab } from "./tabs/qoder-agent-tab";
 import { RuntimeConfigTab } from "./tabs/runtime-config-tab";
 import { AgentLifecycleSection } from "./agent-lifecycle-section";
+import { SessionPolicyEditor } from "../../session-policy/session-policy-editor";
 import { AgentDetailInspector } from "./agent-detail-inspector";
 import { AgentAccessSettings } from "./agent-access-settings";
 import { useT } from "../../i18n";
@@ -41,6 +42,7 @@ export type AdvancedSection =
   | "env"
   | "custom_args"
   | "runtime_config"
+  | "session_policy"
   | "skills"
   | "mcp_config"
   | "composio_mcp";
@@ -51,6 +53,7 @@ type SectionLabelKey =
   | "environment"
   | "custom_args"
   | "runtime_config"
+  | "session_policy"
   | "qoder_agent"
   | "skills"
   | "mcp_config"
@@ -64,6 +67,7 @@ const SETTINGS_SECTIONS: SectionDef[] = [
   { id: "env", labelKey: "environment" },
   { id: "custom_args", labelKey: "custom_args" },
   { id: "runtime_config", labelKey: "runtime_config" },
+  { id: "session_policy", labelKey: "session_policy" },
 ];
 
 const CAPABILITY_SECTIONS: SectionDef[] = [
@@ -317,6 +321,16 @@ export function AgentAdvancedSettings({
                         onDirtyChange={setDirty}
                       />
                     ))}
+                  {active.id === "session_policy" && (
+                    <SessionPolicyEditor
+                      level={agent.session_policy ?? null}
+                      inherited={runtime?.session_policy ?? null}
+                      provider={runtime?.provider}
+                      canEdit={canEdit}
+                      isAgentLevel
+                      onSave={(next) => save({ session_policy: next })}
+                    />
+                  )}
                   {active.id === "skills" && (
                     <SkillsTab
                       agent={agent}

@@ -227,3 +227,112 @@ func TestClaimTask_CarriesMergedSessionPolicy(t *testing.T) {
 		t.Fatalf("fork_when_warm = %v, want false for always_new", policy.ForkWhenWarm)
 	}
 }
+
+// TestUpdateAgent_SessionPolicyFieldMergesAndResets covers the dedicated
+// tri-state agent field (S2b): it is stored inside runtime_config so the claim
+// path reads one place, but a write must never round-trip — and therefore must
+// never clobber — the rest of that object.
+func TestUpdateAgent_SessionPolicyFieldMergesAndResets(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	agentID, ownerID := allowlistFixture(t)
+
+	if _, err := testPool.Exec(ctx,
+		`UPDATE agent SET runtime_config = $2 WHERE id = $1`,
+		agentID, `{"gateway":{"token":"keep-me"},"model_override":"m"}`); err != nil {
+		t.Fatalf("seed runtime_config: %v", err)
+	}
+	readConfig := func() map[string]json.RawMessage {
+		t.Helper()
+		var raw []byte
+		if err := testPool.QueryRow(ctx,
+			`SELECT runtime_config FROM agent WHERE id = $1`, agentID).Scan(&raw); err != nil {
+			t.Fatalf("read agent runtime_config: %v", err)
+		}
+		var config map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &config); err != nil {
+			t.Fatalf("decode runtime_config: %v", err)
+		}
+		return config
+	}
+	patch := func(policy any) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		testHandler.UpdateAgent(w, withURLParam(newRequestAs(
+			ownerID, http.MethodPut, "/api/agents/"+agentID,
+			map[string]any{"session_policy": policy},
+		), "id", agentID))
+		return w
+	}
+
+	w := patch(map[string]any{"policy": "always_new", "cache_write_policy": "1h"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("set: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp AgentResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.SessionPolicy == nil || resp.SessionPolicy.Policy == nil || *resp.SessionPolicy.Policy != sessionpolicy.PolicyAlwaysNew {
+		t.Fatalf("response session_policy = %+v, want always_new", resp.SessionPolicy)
+	}
+	config := readConfig()
+	if compactJSON(config["gateway"]) != `{"token":"keep-me"}` || compactJSON(config["model_override"]) != `"m"` {
+		t.Fatalf("sibling keys were clobbered: %v", config)
+	}
+	stored, err := sessionpolicy.FromAgentConfig(encodeRuntimeConfigForTest(t, config))
+	if err != nil || stored == nil || stored.CacheWritePolicy == nil || *stored.CacheWritePolicy != sessionpolicy.CacheWrite1h {
+		t.Fatalf("stored agent policy = %+v, %v", stored, err)
+	}
+
+	// An invalid value is refused and the stored override is untouched.
+	if w := patch(map[string]any{"policy": "sometimes"}); w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid: expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+	stored, _ = sessionpolicy.FromAgentConfig(encodeRuntimeConfigForTest(t, readConfig()))
+	if stored == nil || stored.Policy == nil || *stored.Policy != sessionpolicy.PolicyAlwaysNew {
+		t.Fatalf("rejected value changed the stored policy: %+v", stored)
+	}
+
+	// Null resets the whole override; the siblings stay.
+	w = patch(nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("reset: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var resetResp AgentResponse
+	if err := json.NewDecoder(w.Body).Decode(&resetResp); err != nil {
+		t.Fatalf("decode reset response: %v", err)
+	}
+	if resetResp.SessionPolicy != nil {
+		t.Fatalf("reset response still carries an override: %+v", resetResp.SessionPolicy)
+	}
+	config = readConfig()
+	if _, present := config["session_policy"]; present {
+		t.Fatalf("reset left session_policy stored: %v", config)
+	}
+	if compactJSON(config["gateway"]) != `{"token":"keep-me"}` {
+		t.Fatalf("reset dropped a sibling key: %v", config)
+	}
+}
+
+func encodeRuntimeConfigForTest(t *testing.T, config map[string]json.RawMessage) []byte {
+	t.Helper()
+	raw, err := json.Marshal(config)
+	if err != nil {
+		t.Fatalf("encode runtime_config: %v", err)
+	}
+	return raw
+}
+
+func compactJSON(b []byte) string {
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		return string(b)
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return string(b)
+	}
+	return string(out)
+}

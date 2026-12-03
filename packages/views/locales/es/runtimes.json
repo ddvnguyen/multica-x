@@ -743,5 +743,66 @@
     "engine_version_aria": "Engine version for {{label}}",
     "engine_default": "Default",
     "engine_version_note": "Applies after this account's running tasks finish and its engine restarts."
+  },
+  "session_policy": {
+    "title": "Gestión de sesiones",
+    "runtime_hint": "Valores que hereda cada agente de este runtime. Un agente puede sobrescribir cualquier campo.",
+    "agent_hint": "Los campos vacíos heredan el valor del runtime. Borra un campo para volver a heredarlo.",
+    "capability": {
+      "resume": "Reanudar",
+      "cache_write": "Escritura de caché",
+      "auto_compact": "Autocompactar",
+      "fork": "Bifurcación en caliente"
+    },
+    "capability_wired": "Conectado para este harness",
+    "capability_not_wired": "Se guarda en la política; este harness aún no lo conecta",
+    "field": {
+      "policy": "Política de sesión",
+      "policy_hint": "Cómo reutiliza una ejecución nueva una sesión anterior.",
+      "scope": "Ámbito de sesión",
+      "scope_hint": "Si una sesión pertenece a un issue o a un hilo.",
+      "resume_max_idle_minutes": "Ventana de inactividad para reanudar",
+      "resume_hint": "Cuánto tiempo se puede reanudar una sesión inactiva. 0 nunca reanuda.",
+      "cache_write_policy": "TTL de escritura de caché",
+      "cache_write_hint": "TTL de escritura de caché que pide el harness. Solo Claude.",
+      "fork_when_warm": "Bifurcar en caliente",
+      "fork_hint": "Inicia un hilo nuevo desde una sesión caliente en lugar de fría. Solo se activa por defecto con bifurcación en hilo nuevo.",
+      "fork_max_idle_minutes": "Límite de calidez para bifurcar",
+      "fork_max_idle_hint": "Una sesión más antigua no se bifurca. Vacío sigue el TTL de caché.",
+      "context_ceiling_tokens": "Techo de contexto",
+      "ceiling_hint": "Una sesión por encima de este número de tokens no se reanuda.",
+      "auto_compact_tokens": "Autocompactar en",
+      "auto_compact_hint": "Claude y Codex compactan en este número de tokens. Se limita al techo."
+    },
+    "modes": {
+      "always_new": "Siempre nueva",
+      "resume_within_window": "Reanudar en la ventana",
+      "fork_on_new_thread": "Bifurcar en hilo nuevo",
+      "always_resume": "Reanudar siempre"
+    },
+    "binding": {
+      "issue": "Issue",
+      "thread": "Hilo"
+    },
+    "cache": {
+      "provider_default": "Predeterminado del proveedor",
+      "5m": "5 minutos",
+      "1h": "1 hora",
+      "off": "Desactivado"
+    },
+    "unit": {
+      "minutes": "min",
+      "tokens": "tokens"
+    },
+    "inherit_option": "Heredar ({{value}})",
+    "inherit_short": "Heredar",
+    "use_inherited": "Usar heredado",
+    "overrides_set": "{{count}} valores sobrescritos",
+    "inheriting_all": "Todo se hereda",
+    "reset_agent": "Restablecer a heredado",
+    "reset_runtime": "Borrar valores del runtime",
+    "on": "Sí",
+    "off": "No",
+    "save_failed": "No se pudo actualizar la política de sesión"
   }
 }

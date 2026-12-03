@@ -308,7 +308,8 @@
     "discard_keep": "繼續編輯",
     "discard_confirm": "放棄修改",
     "overview": "概覽",
-    "page_navigation_aria": "智慧體頁面"
+    "page_navigation_aria": "智慧體頁面",
+    "session_policy": "工作階段管理"
   },
   "creation_studio": {
     "title": "建立 AI 代理",

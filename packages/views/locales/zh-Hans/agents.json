@@ -308,7 +308,8 @@
     "discard_keep": "继续编辑",
     "discard_confirm": "放弃修改",
     "overview": "概览",
-    "page_navigation_aria": "智能体页面"
+    "page_navigation_aria": "智能体页面",
+    "session_policy": "会话管理"
   },
   "creation_studio": {
     "title": "创建智能体",

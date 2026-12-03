@@ -455,7 +455,7 @@ func (h *Handler) CreatePlan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to encode sections")
 		return
 	}
-	plan, err := h.Queries.CreateAgentPlan(r.Context(), db.CreateAgentPlanParams{
+	createParams := db.CreateAgentPlanParams{
 		ID:          dbid.NewV7(),
 		WorkspaceID: workspaceID,
 		IssueID:     task.IssueID,
@@ -463,7 +463,8 @@ func (h *Handler) CreatePlan(w http.ResponseWriter, r *http.Request) {
 		AgentID:     task.AgentID,
 		Title:       req.Title,
 		Sections:    sectionsJSON,
-	})
+	}
+	plan, err := h.Queries.CreateAgentPlan(r.Context(), createParams)
 	if err != nil {
 		// idx_ap_one_open: another open plan on this issue.
 		var pgErr *pgconn.PgError
@@ -471,23 +472,20 @@ func (h *Handler) CreatePlan(w http.ResponseWriter, r *http.Request) {
 			openPlan, loadErr := h.Queries.GetOpenAgentPlanByIssue(r.Context(), task.IssueID)
 			if loadErr == nil && openPlan.TaskID != task.ID && openPlan.IssueID == task.IssueID &&
 				openPlan.WorkspaceID == workspaceID && h.isCurrentIssueAssignee(r, task.IssueID, task.AgentID) {
-				// A reassigned issue can be restarted as a new task. Let its current
-				// assignee replace the abandoned run's open plan, freeing the
-				// one-open-plan-per-issue index before creating the replacement.
-				if _, cancelErr := h.Queries.CancelAgentPlan(r.Context(), openPlan.ID); cancelErr == nil {
-					plan, err = h.Queries.CreateAgentPlan(r.Context(), db.CreateAgentPlanParams{
-						ID:          dbid.NewV7(),
-						WorkspaceID: workspaceID,
-						IssueID:     task.IssueID,
-						TaskID:      task.ID,
-						AgentID:     task.AgentID,
-						Title:       req.Title,
-						Sections:    sectionsJSON,
-					})
-					if err == nil {
-						writeJSON(w, http.StatusCreated, planToResponse(plan))
-						return
+				// A reassigned issue can be restarted as a new task. Atomically
+				// cancel the abandoned open plan, retire its orphaned blocked task,
+				// and create the replacement plan.
+				createParams.ID = dbid.NewV7()
+				superseded, supErr := h.TaskService.SupersedeOpenPlan(r.Context(), openPlan.ID, openPlan.TaskID, createParams)
+				if supErr == nil {
+					if archErr := inbox.ArchiveResolvedAskPlan(r.Context(), h.Queries, h.Bus,
+						uuidToString(workspaceID), uuidToString(task.IssueID),
+						[]string{uuidToString(openPlan.TaskID)}); archErr != nil {
+						slog.Warn("create plan takeover: archive plan inbox rows failed",
+							"plan_id", uuidToString(openPlan.ID), "error", archErr)
 					}
+					writeJSON(w, http.StatusCreated, planToResponse(superseded))
+					return
 				}
 			}
 			writeError(w, http.StatusConflict, "the issue already has an open plan")
@@ -539,8 +537,12 @@ func (h *Handler) WritePlanSection(w http.ResponseWriter, r *http.Request) {
 	}
 	// The current issue assignee may take over an earlier plan; unrelated issues
 	// and stale assignees remain fenced out.
-	if plan.IssueID != task.IssueID || !h.isCurrentIssueAssignee(r, plan.IssueID, task.AgentID) {
-		writeError(w, http.StatusForbidden, "this plan belongs to another agent")
+	if plan.IssueID != task.IssueID {
+		writeError(w, http.StatusForbidden, "this plan belongs to another issue")
+		return
+	}
+	if !h.isCurrentIssueAssignee(r, plan.IssueID, task.AgentID) {
+		writeError(w, http.StatusForbidden, "this plan belongs to another agent; reassign the issue to the taking-over agent before editing or submitting its plan")
 		return
 	}
 	if isFinalPlanStatus(plan.Status) {
@@ -619,8 +621,12 @@ func (h *Handler) SubmitPlan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "plan not found")
 		return
 	}
-	if plan.IssueID != task.IssueID || !h.isCurrentIssueAssignee(r, plan.IssueID, task.AgentID) {
-		writeError(w, http.StatusForbidden, "this plan belongs to another task")
+	if plan.IssueID != task.IssueID {
+		writeError(w, http.StatusForbidden, "this plan belongs to another issue")
+		return
+	}
+	if !h.isCurrentIssueAssignee(r, plan.IssueID, task.AgentID) {
+		writeError(w, http.StatusForbidden, "this plan belongs to another agent; reassign the issue to the taking-over agent before editing or submitting its plan")
 		return
 	}
 	if isFinalPlanStatus(plan.Status) {
@@ -631,10 +637,12 @@ func (h *Handler) SubmitPlan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, gateErr.Error())
 		return
 	}
+	prevTaskID := plan.TaskID
 	submitted, err := h.Queries.SubmitAgentPlan(r.Context(), db.SubmitAgentPlanParams{
 		ID:       planID,
 		Revision: pgtype.Int4{Int32: req.Revision, Valid: true},
 		TaskID:   task.ID,
+		AgentID:  task.AgentID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		latest, loadErr := h.Queries.GetAgentPlan(r.Context(), planID)
@@ -653,6 +661,18 @@ func (h *Handler) SubmitPlan(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("submit plan failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to submit plan")
 		return
+	}
+	if prevTaskID != task.ID {
+		if _, retireErr := h.Queries.RetireOrphanedPlanTask(r.Context(), prevTaskID); retireErr != nil && !errors.Is(retireErr, pgx.ErrNoRows) {
+			slog.Warn("submit plan takeover: retire prior parked task failed",
+				"plan_id", uuidToString(planID), "prev_task_id", uuidToString(prevTaskID), "error", retireErr)
+		}
+		if archErr := inbox.ArchiveResolvedAskPlan(r.Context(), h.Queries, h.Bus,
+			uuidToString(workspaceID), uuidToString(task.IssueID),
+			[]string{uuidToString(prevTaskID)}); archErr != nil {
+			slog.Warn("submit plan takeover: archive prior plan inbox rows failed",
+				"plan_id", uuidToString(planID), "prev_task_id", uuidToString(prevTaskID), "error", archErr)
+		}
 	}
 	issue, err := h.Queries.GetIssue(r.Context(), task.IssueID)
 	if err != nil {
@@ -724,14 +744,30 @@ func (h *Handler) AnswerQuestionCard(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusConflict, "run_already_queued", "the answer was recorded but a run is already queued for this issue; the queued run carries the answer")
 		return
 	}
+	if errors.Is(err, service.ErrParkedAgentArchived) {
+		writeErrorCode(w, http.StatusConflict, "parked_agent_archived", "the answer was recorded, but the parked agent is archived so a resume run could not be queued")
+		return
+	}
+	if errors.Is(err, service.ErrParkedAgentNoRuntime) {
+		writeErrorCode(w, http.StatusConflict, "parked_agent_no_runtime", "the answer was recorded, but the parked agent has no available runtime or tier to resume")
+		return
+	}
 	if err != nil {
 		slog.Warn("answer question card failed", "error", err)
+		if answered.ID.Valid {
+			writeErrorCode(w, http.StatusConflict, "resume_enqueue_failed", "the answer was recorded, but the resume run could not be queued: "+err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to record the answer")
 		return
 	}
+	var resumeTaskID string
+	if resumeTask != nil {
+		resumeTaskID = uuidToString(resumeTask.ID)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"card":        cardToResponse(answered),
-		"resume_task": uuidToString(resumeTask.ID),
+		"resume_task": resumeTaskID,
 	})
 }
 
@@ -900,14 +936,30 @@ func (h *Handler) LeadAnswerQuestionCard(w http.ResponseWriter, r *http.Request)
 		writeErrorCode(w, http.StatusConflict, "run_already_queued", "the answer was recorded but a run is already queued for this issue; the queued run carries the answer")
 		return
 	}
+	if errors.Is(err, service.ErrParkedAgentArchived) {
+		writeErrorCode(w, http.StatusConflict, "parked_agent_archived", "the answer was recorded, but the parked agent is archived so a resume run could not be queued")
+		return
+	}
+	if errors.Is(err, service.ErrParkedAgentNoRuntime) {
+		writeErrorCode(w, http.StatusConflict, "parked_agent_no_runtime", "the answer was recorded, but the parked agent has no available runtime or tier to resume")
+		return
+	}
 	if err != nil {
 		slog.Warn("lead answer question card failed", "error", err)
+		if answered.ID.Valid {
+			writeErrorCode(w, http.StatusConflict, "resume_enqueue_failed", "the answer was recorded, but the resume run could not be queued: "+err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to record the answer")
 		return
 	}
+	var resumeTaskID string
+	if resumeTask != nil {
+		resumeTaskID = uuidToString(resumeTask.ID)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"card":        cardToResponse(answered),
-		"resume_task": uuidToString(resumeTask.ID),
+		"resume_task": resumeTaskID,
 	})
 }
 
@@ -956,6 +1008,20 @@ func (h *Handler) ReviewPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	reviewedBy := parseUUID(requestUserID(r))
 	reviewed, resumeTask, promoted, err := h.TaskService.ReviewPlan(r.Context(), planID, workspaceID, reviewedBy, req.Revision, req.Verdict, commentsJSON, req.Note)
+	if promoted != nil {
+		// The description write went through the service transaction; publish
+		// the same issue:updated shape the UpdateIssue handler publishes so the
+		// activity listener records description_updated and clients refresh —
+		// even if post-commit resume enqueue fails.
+		prefix := ""
+		if ws, wsErr := h.Queries.GetWorkspace(r.Context(), workspaceID); wsErr == nil {
+			prefix = issuePrefixForWorkspace(ws)
+		}
+		h.publish(protocol.EventIssueUpdated, uuidToString(workspaceID), "member", requestUserID(r), map[string]any{
+			"issue":               issueToResponse(*promoted, prefix),
+			"description_changed": true,
+		})
+	}
 	switch {
 	case errors.Is(err, service.ErrPlanClosed):
 		writeErrorCode(w, http.StatusConflict, "plan_closed", "the plan is final and no longer changes")
@@ -984,27 +1050,28 @@ func (h *Handler) ReviewPlan(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, service.ErrDuplicatePendingTask):
 		writeErrorCode(w, http.StatusConflict, "run_already_queued", "the verdict was recorded but a run is already queued for this issue; the queued run carries the verdict")
 		return
+	case errors.Is(err, service.ErrParkedAgentArchived):
+		writeErrorCode(w, http.StatusConflict, "parked_agent_archived", "the verdict was recorded, but the parked agent is archived so a resume run could not be queued")
+		return
+	case errors.Is(err, service.ErrParkedAgentNoRuntime):
+		writeErrorCode(w, http.StatusConflict, "parked_agent_no_runtime", "the verdict was recorded, but the parked agent has no available runtime or tier to resume")
+		return
 	case err != nil:
 		slog.Warn("review plan failed", "error", err)
+		if reviewed.ID.Valid {
+			writeErrorCode(w, http.StatusConflict, "resume_enqueue_failed", "the verdict was recorded, but the resume run could not be queued: "+err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to record the verdict")
 		return
 	}
-	if promoted != nil {
-		// The description write went through the service transaction; publish
-		// the same issue:updated shape the UpdateIssue handler publishes so the
-		// activity listener records description_updated and clients refresh.
-		prefix := ""
-		if ws, wsErr := h.Queries.GetWorkspace(r.Context(), workspaceID); wsErr == nil {
-			prefix = issuePrefixForWorkspace(ws)
-		}
-		h.publish(protocol.EventIssueUpdated, uuidToString(workspaceID), "member", requestUserID(r), map[string]any{
-			"issue":               issueToResponse(*promoted, prefix),
-			"description_changed": true,
-		})
+	var resumeTaskID string
+	if resumeTask != nil {
+		resumeTaskID = uuidToString(resumeTask.ID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"plan":        planToResponse(reviewed),
-		"resume_task": uuidToString(resumeTask.ID),
+		"resume_task": resumeTaskID,
 	})
 }
 

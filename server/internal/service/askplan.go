@@ -86,6 +86,8 @@ var (
 	ErrPlanNeedsComment   = errors.New("changes_requested needs at least one comment or a note")
 	ErrPlanNotPlanning    = errors.New("a plan is proposed only while the issue is backlog, todo or planing_2 with no other active task")
 	ErrTaskNotRunning     = errors.New("task is not running")
+	ErrParkedAgentArchived  = errors.New("parked agent is archived; resume run cannot be enqueued")
+	ErrParkedAgentNoRuntime = errors.New("parked agent has no runtime; resume run cannot be enqueued")
 )
 
 // BlockTaskForAskPlan parks a running task: running → blocked, settling any
@@ -443,6 +445,28 @@ func renderAnswerThreadSummary(card db.AgentQuestionCard, answers json.RawMessag
 	return b.String()
 }
 
+// SupersedeOpenPlan atomically cancels an abandoned open plan, retires its
+// orphaned plan-verdict-parked task (if still blocked), and creates the
+// replacement plan.
+func (s *TaskService) SupersedeOpenPlan(ctx context.Context, openPlanID, openPlanTaskID pgtype.UUID, createParams db.CreateAgentPlanParams) (db.AgentPlan, error) {
+	var created db.AgentPlan
+	err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		if _, err := qtx.CancelAgentPlan(ctx, openPlanID); err != nil {
+			return err
+		}
+		if _, err := qtx.RetireOrphanedPlanTask(ctx, openPlanTaskID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		p, err := qtx.CreateAgentPlan(ctx, createParams)
+		if err != nil {
+			return err
+		}
+		created = p
+		return nil
+	})
+	return created, err
+}
+
 // ReviewPlan applies one human verdict to an in_review plan and, on every
 // verdict, enqueues the resume run. approve additionally renders the plan into
 // the issue description (ExpectedRevision optimistic fence) in the same
@@ -452,9 +476,11 @@ func renderAnswerThreadSummary(card db.AgentQuestionCard, answers json.RawMessag
 // description_changed flag the activity listener reads.
 func (s *TaskService) ReviewPlan(ctx context.Context, planID, workspaceID, reviewedBy pgtype.UUID, planRevision int32, verdict string, comments json.RawMessage, note string) (db.AgentPlan, *db.AgentTaskQueue, *db.Issue, error) {
 	var (
-		plan       db.AgentPlan
-		resumeTask *db.AgentTaskQueue
-		promoted   *db.Issue
+		plan     db.AgentPlan
+		parked   db.AgentTaskQueue
+		issue    db.Issue
+		pending  []db.AgentPlanComment
+		promoted *db.Issue
 	)
 	err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		current, err := qtx.GetAgentPlan(ctx, planID)
@@ -475,7 +501,7 @@ func (s *TaskService) ReviewPlan(ctx context.Context, planID, workspaceID, revie
 		// settled here, in the verdict's own transaction, and their bodies ride
 		// the flat list agent_plan_review.comments still stores — the Answered
 		// view and the S1-A1 Go tests keep their contract.
-		pending, err := qtx.ListUndeliveredAgentPlanComments(ctx, planID)
+		pending, err = qtx.ListUndeliveredAgentPlanComments(ctx, planID)
 		if err != nil {
 			return fmt.Errorf("load pending plan comments: %w", err)
 		}
@@ -526,21 +552,21 @@ func (s *TaskService) ReviewPlan(ctx context.Context, planID, workspaceID, revie
 			}
 			plan = approved
 			if body := renderPlanBody(approved.Sections); body != "" {
-				issue, err := qtx.GetIssue(ctx, approved.IssueID)
+				targetIssue, err := qtx.GetIssue(ctx, approved.IssueID)
 				if err != nil {
 					return fmt.Errorf("load issue for promotion: %w", err)
 				}
 				updated, err := qtx.UpdateIssue(ctx, db.UpdateIssueParams{
 					ID:               approved.IssueID,
 					Description:      pgtype.Text{String: body, Valid: true},
-					ExpectedRevision: pgtype.Int8{Int64: issue.Revision, Valid: true},
-					AssigneeType:     issue.AssigneeType,
-					AssigneeID:       issue.AssigneeID,
-					StartDate:        issue.StartDate,
-					DueDate:          issue.DueDate,
-					ParentIssueID:    issue.ParentIssueID,
-					ProjectID:        issue.ProjectID,
-					Stage:            issue.Stage,
+					ExpectedRevision: pgtype.Int8{Int64: targetIssue.Revision, Valid: true},
+					AssigneeType:     targetIssue.AssigneeType,
+					AssigneeID:       targetIssue.AssigneeID,
+					StartDate:        targetIssue.StartDate,
+					DueDate:          targetIssue.DueDate,
+					ParentIssueID:    targetIssue.ParentIssueID,
+					ProjectID:        targetIssue.ProjectID,
+					Stage:            targetIssue.Stage,
 				})
 				if errors.Is(err, pgx.ErrNoRows) {
 					return ErrIssueRevisionConflict
@@ -549,17 +575,6 @@ func (s *TaskService) ReviewPlan(ctx context.Context, planID, workspaceID, revie
 					return fmt.Errorf("promote plan into issue description: %w", err)
 				}
 				promoted = &updated
-				// M-423: planning sets difficulty. After the promotion (so
-				// the property writes below cannot trip its ExpectedRevision
-				// fence — SetIssuePropertyValue bumps revision on change),
-				// ensure the two number definitions exist and default
-				// missing/invalid issue values to 1, in the same
-				// transaction as the verdict. Human-set 2..5 values are
-				// never overwritten.
-				if derr := ensureDifficultyPropertiesTx(ctx, qtx, workspaceID, approved.IssueID); derr != nil {
-					slog.Warn("plan approve: difficulty defaults failed",
-						"plan_id", util.UUIDToString(planID), "error", derr)
-				}
 			}
 		case "changes_requested":
 			changed, err := qtx.RequestAgentPlanChanges(ctx, db.RequestAgentPlanChangesParams{
@@ -586,50 +601,36 @@ func (s *TaskService) ReviewPlan(ctx context.Context, planID, workspaceID, revie
 			return fmt.Errorf("unknown plan verdict %q", verdict)
 		}
 
-		parked, err := qtx.GetAgentTask(ctx, plan.TaskID)
+		parked, err = qtx.GetAgentTask(ctx, plan.TaskID)
 		if err != nil {
 			return fmt.Errorf("load parked task: %w", err)
 		}
-		issue, err := qtx.GetIssue(ctx, parked.IssueID)
+		issue, err = qtx.GetIssue(ctx, parked.IssueID)
 		if err != nil {
 			return fmt.Errorf("load issue: %w", err)
 		}
-		handoff := renderPlanVerdictHandoffWithComments(plan, verdict, comments, note, pending)
-		txService := &TaskService{Queries: qtx}
-		task, err := txService.enqueueAskPlanResumeTask(ctx, issue, parked, EvidencePlanVerdict, plan.ID, handoff, reviewedBy, verdict == "changes_requested")
-		if errors.Is(err, ErrDuplicatePendingTask) {
-			// M-500: same lost-verdict shape as the answer path. The verdict
-			// tx commits below, so the verdict always lands; the already-queued
-			// run carries the handoff instead. qtx is aborted by the failed
-			// insert, so the attach runs on the pool handle.
-			attached, attachErr := s.attachAskPlanHandoffToPendingTask(ctx, s.Queries, issue, parked.AgentID, EvidencePlanVerdict, plan.ID, handoff)
-			if attachErr != nil {
-				return attachErr
-			}
-			if attached == nil {
-				retry, retryErr := txService.enqueueAskPlanResumeTask(ctx, issue, parked, EvidencePlanVerdict, plan.ID, handoff, reviewedBy, verdict == "changes_requested")
-				if retryErr != nil {
-					return retryErr
-				}
-				task = retry
-			} else {
-				task = *attached
-			}
-		} else if err != nil {
-			return err
-		}
-		resumeTask = &task
 		return nil
 	})
 	if err != nil {
 		return db.AgentPlan{}, nil, nil, err
 	}
-	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, *resumeTask)
-	s.NotifyTaskEnqueued(ctx, *resumeTask)
+
+	// M-423 / M-708: run difficulty property defaults post-commit so a property
+	// write failure cannot abort the verdict tx, and refresh promoted so
+	// EventIssueUpdated carries the latest issue revision.
+	if verdict == "approve" && promoted != nil {
+		if derr := ensureDifficultyPropertiesTx(ctx, s.Queries, workspaceID, plan.IssueID); derr != nil {
+			slog.Warn("plan approve: difficulty defaults failed",
+				"plan_id", util.UUIDToString(planID), "error", derr)
+		} else if refreshed, rerr := s.Queries.GetIssue(ctx, plan.IssueID); rerr == nil {
+			promoted = &refreshed
+		}
+	}
+
 	// M-333: the verdict moved the plan out of in_review, so its plan_review
-	// inbox rows are stale for every member. Archive them post-commit with the
-	// parked task id, which also resolves the plan's timeout-escalation row.
-	// A failure leaves the rows for the lazy sweep on list.
+	// inbox rows are stale for every member. Archive them before attempting the
+	// post-commit resume enqueue so a resume failure never leaves stale inbox
+	// rows behind.
 	if err := inbox.ArchiveResolvedAskPlan(ctx, s.Queries, s.Bus,
 		util.UUIDToString(plan.WorkspaceID), util.UUIDToString(plan.IssueID),
 		[]string{util.UUIDToString(plan.TaskID)}); err != nil {
@@ -637,7 +638,31 @@ func (s *TaskService) ReviewPlan(ctx context.Context, planID, workspaceID, revie
 			"plan_id", util.UUIDToString(plan.ID),
 			"issue_id", util.UUIDToString(plan.IssueID), "error", err)
 	}
-	return plan, resumeTask, promoted, nil
+
+	// M-500 / M-708: enqueue the resume run post-commit on s (preserving
+	// s.FeatureFlags for roleRunEnabled) so an ErrDuplicatePendingTask unique
+	// violation never aborts the verdict transaction.
+	handoff := renderPlanVerdictHandoffWithComments(plan, verdict, comments, note, pending)
+	task, err := s.enqueueAskPlanResumeTask(ctx, issue, parked, EvidencePlanVerdict, plan.ID, handoff, reviewedBy, verdict == "changes_requested")
+	if errors.Is(err, ErrDuplicatePendingTask) {
+		attached, attachErr := s.attachAskPlanHandoffToPendingTask(ctx, s.Queries, issue, parked.AgentID, EvidencePlanVerdict, plan.ID, handoff)
+		if attachErr != nil {
+			return plan, nil, promoted, attachErr
+		}
+		if attached == nil {
+			retry, retryErr := s.enqueueAskPlanResumeTask(ctx, issue, parked, EvidencePlanVerdict, plan.ID, handoff, reviewedBy, verdict == "changes_requested")
+			if retryErr != nil {
+				return plan, nil, promoted, retryErr
+			}
+			task = retry
+		} else {
+			task = *attached
+		}
+	} else if err != nil {
+		return plan, nil, promoted, err
+	}
+	postAskPlanResumeCommit(ctx, s, task)
+	return plan, &task, promoted, nil
 }
 
 // enqueueAskPlanResumeTask builds the resume run: a normal issue task for the
@@ -661,10 +686,55 @@ func (s *TaskService) enqueueAskPlanResumeTask(ctx context.Context, issue db.Iss
 		return db.AgentTaskQueue{}, fmt.Errorf("load parked agent: %w", err)
 	}
 	if agent.ArchivedAt.Valid {
-		return db.AgentTaskQueue{}, fmt.Errorf("parked agent %s is archived; resume run cannot be enqueued", agent.Name)
+		return db.AgentTaskQueue{}, fmt.Errorf("%w: %s", ErrParkedAgentArchived, agent.Name)
 	}
-	if !agent.RuntimeID.Valid {
-		return db.AgentTaskQueue{}, fmt.Errorf("parked agent %s has no runtime; resume run cannot be enqueued", agent.Name)
+	runtimeID := parked.RuntimeID
+	tierID := parked.TierID
+	tierMemberID := parked.TierMemberID
+	tierExplicit := parked.TierExplicit
+	modelOverride := parked.ModelOverride
+	thinkingLevelOverride := parked.ThinkingLevelOverride
+	serviceTierOverride := parked.ServiceTierOverride
+
+	// M-708: Role / runtimeless tiered agents have agent.RuntimeID = NULL while
+	// the parked task carries the resolved runtime_id + tier_id + tier_member_id.
+	// Prefer parked.RuntimeID when valid (and tier_id is present when ClaimAgentTask
+	// requires it); otherwise fall back to agent.RuntimeID or tier resolution.
+	needsResolve := !runtimeID.Valid || (!agent.RuntimeID.Valid && !tierID.Valid)
+	if needsResolve {
+		if agent.UseTiers || roleRunEnabled(ctx, s, agent) {
+			override := TierTriggerOverride{
+				TierID: parked.TierID,
+				Model:  parked.ModelOverride.String,
+			}
+			res, _, _, resErr := s.applyTierResolutionWithOverride(ctx, agent, issue.ID, issue.Properties, override, actorUserID)
+			if resErr != nil {
+				return db.AgentTaskQueue{}, fmt.Errorf("%w: %v", ErrParkedAgentNoRuntime, resErr)
+			}
+			if res.runtimeID.Valid {
+				runtimeID = res.runtimeID
+			}
+			if res.tierID.Valid {
+				tierID = res.tierID
+			}
+			if res.memberID.Valid {
+				tierMemberID = res.memberID
+			}
+			if res.modelOverride.Valid {
+				modelOverride = res.modelOverride
+			}
+			if res.thinkingLevel.Valid {
+				thinkingLevelOverride = res.thinkingLevel
+			}
+			if res.serviceTier.Valid {
+				serviceTierOverride = res.serviceTier
+			}
+		} else if !runtimeID.Valid && agent.RuntimeID.Valid {
+			runtimeID = agent.RuntimeID
+		}
+	}
+	if !runtimeID.Valid {
+		return db.AgentTaskQueue{}, fmt.Errorf("%w: %s", ErrParkedAgentNoRuntime, agent.Name)
 	}
 	attr := s.attributionForIssueTask(ctx, issue, pgtype.UUID{}, attribution.SourceCommentSource, actorUserID)
 	attr, err = s.applyAttributionFallback(ctx, attr, agent)
@@ -679,14 +749,16 @@ func (s *TaskService) enqueueAskPlanResumeTask(ctx context.Context, issue db.Iss
 	task, err := s.Queries.CreateAgentTask(ctx, db.CreateAgentTaskParams{
 		ID:        dbid.NewV7(),
 		AgentID:   parked.AgentID,
-		RuntimeID: agent.RuntimeID,
+		RuntimeID: runtimeID,
 		// M-351: a parked resume replays the parked run's own session, so it
 		// inherits the parked row's tier stamp instead of re-resolving.
 		// Tier change mid-conversation starts a fresh provider session.
-		ModelOverride:         parked.ModelOverride,
-		ThinkingLevelOverride: parked.ThinkingLevelOverride,
-		ServiceTierOverride:   parked.ServiceTierOverride,
-		TierID:                parked.TierID,
+		ModelOverride:         modelOverride,
+		ThinkingLevelOverride: thinkingLevelOverride,
+		ServiceTierOverride:   serviceTierOverride,
+		TierID:                tierID,
+		TierMemberID:          tierMemberID,
+		TierExplicit:          pgtype.Bool{Bool: tierExplicit, Valid: tierExplicit},
 		IssueID:               parked.IssueID,
 		Priority:              priorityToInt(issue.Priority),
 		HandoffNote:           pgtype.Text{String: handoffNote, Valid: handoffNote != ""},

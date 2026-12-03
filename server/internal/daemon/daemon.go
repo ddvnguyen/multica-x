@@ -9884,6 +9884,25 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		defer func() { taskResult.SessionStart = sessionStart.Verdict }()
 	}
 
+	// S4 (M-668): write the shared static prompt layer, then tell the brief to
+	// leave those context-free sections out. The layer is written fresh on every
+	// run (same bytes), under the env root rather than the workdir, so a second
+	// session in another workdir appends an identical system-prompt block and a
+	// warm provider cache can serve it. A failure here is non-fatal: the run
+	// simply keeps the pre-S4 single-file brief.
+	if execenv.StaticLayerProvider(provider) && !execenv.StaticLayerDisabled() && env.RootDir != "" {
+		layerPath, layerErr := execenv.WriteStaticLayer(env.RootDir, taskCtx.IsFreebuffDesktop)
+		if layerErr != nil {
+			taskLog.Warn("execenv: write static layer failed (using single-file brief)", "error", layerErr)
+		} else if layerPath != "" {
+			env.StaticLayerPath = layerPath
+			taskCtx.StaticLayer = true
+			taskLog.Info("static layer",
+				"path", layerPath,
+				"sha256", execenv.StaticLayerSHA256(taskCtx.IsFreebuffDesktop))
+		}
+	}
+
 	// Build the runtime brief and inject it into the provider-specific
 	// instruction file when supported.
 	runtimeBrief, err := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx)
@@ -10389,12 +10408,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// takes it as an argument; claude reads its window from the task
 		// environment, where custom_env can still override it.
 		AutoCompactTokens:     sessionPolicyAutoCompact(task.EffectiveSessionPolicy),
-		OpenclawMode:           openclawMode,
-		OpenclawModelOverride:  openclawModelOverride,
+		OpenclawMode:          openclawMode,
+		OpenclawModelOverride: openclawModelOverride,
 		ClaudeSettingsPath:     env.ClaudeSettingsPath,
 		QwenpawWorkspace:       env.QwenpawWorkspace,
 		WarmPoolBriefHash:      agent.HashWarmBrief(runtimeBrief.Content),
 	}
+	// S4 (M-668): the shared static prompt layer written above. Set after the
+	// literal so the field stays a one-line addition: a comment inside the
+	// literal re-aligns every field after it for no behaviour change.
+	execOpts.StaticLayerPath = env.StaticLayerPath
 	if detachedState != nil {
 		execOpts.DetachedStarted = func() { detachedState.started.Store(true) }
 		execOpts.PreserveDetached = detachedState.preserve

@@ -485,4 +485,28 @@ describe("PlanReviewPanel", () => {
       }),
     );
   });
+
+  it("displays the server error message and invalidates askPlan on 409 verdict failure", async () => {
+    vi.mocked(api.reviewPlan).mockRejectedValue(
+      new ApiError("the verdict was recorded, but a run is already queued", 409, "Conflict"),
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <PlanReviewPanel plan={PLAN} issueId="issue-3" />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Approve plan" }));
+
+    expect(
+      await screen.findByText("the verdict was recorded, but a run is already queued"),
+    ).toBeInTheDocument();
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["issues", "ws-1", "ask-plan", "issue-3"],
+    });
+  });
 });

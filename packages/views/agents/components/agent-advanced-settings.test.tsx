@@ -272,6 +272,7 @@ describe("AgentAdvancedSettings section lists", () => {
       "Access",
       "Environment",
       "Custom Args",
+      "Session management",
       "Skills",
       "MCP",
     ]);
@@ -284,7 +285,7 @@ describe("AgentAdvancedSettings section lists", () => {
 
   it("drops what the Qoder bridge rejects and names the Qoder Cloud Agents section", () => {
     renderDialog([makeRuntime("qoder_cloud")]);
-    expect(sectionNames()).toEqual(["General", "Access", "Qoder Cloud Agents"]);
+    expect(sectionNames()).toEqual(["General", "Access", "Qoder Cloud Agents", "Session management"]);
   });
 
   it("keeps channel management out of Qoder advanced settings", async () => {
@@ -297,6 +298,7 @@ describe("AgentAdvancedSettings section lists", () => {
       "General",
       "Access",
       "Qoder Cloud Agents",
+      "Session management",
     ]);
   });
 

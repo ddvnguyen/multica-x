@@ -5,6 +5,7 @@ package handler
 // two stored levels into the one policy a run actually follows.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -47,6 +48,47 @@ func parseRuntimeSessionPolicy(raw json.RawMessage) ([]byte, error) {
 		return nil, fmt.Errorf("session_policy: %w", err)
 	}
 	return encoded, nil
+}
+
+// agentConfigWithSessionPolicy returns runtime_config bytes with its
+// session_policy key replaced by raw, or removed when raw is null/empty. Every
+// other key is carried through untouched: the agent write path stores the
+// override inside runtime_config, but callers must not have to round-trip the
+// whole object (whose gateway token is masked on read).
+//
+// "Removed" is what reset-to-inherited means at the agent level: the field
+// falls through to the runtime's value during the claim merge.
+func agentConfigWithSessionPolicy(base []byte, raw json.RawMessage) ([]byte, error) {
+	policy, err := sessionpolicy.DecodeStrict(raw)
+	if err != nil {
+		return nil, err
+	}
+	config := map[string]json.RawMessage{}
+	if trimmed := bytes.TrimSpace(base); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := json.Unmarshal(trimmed, &config); err != nil {
+			return nil, fmt.Errorf("decode runtime_config: %w", err)
+		}
+	}
+	if policy == nil {
+		delete(config, "session_policy")
+	} else {
+		if err := policy.Validate(); err != nil {
+			return nil, err
+		}
+		encoded, err := json.Marshal(policy)
+		if err != nil {
+			return nil, fmt.Errorf("encode session_policy: %w", err)
+		}
+		config["session_policy"] = encoded
+	}
+	if len(config) == 0 {
+		return nil, nil
+	}
+	merged, err := json.Marshal(config)
+	if err != nil {
+		return nil, fmt.Errorf("encode runtime_config: %w", err)
+	}
+	return merged, nil
 }
 
 // resolveEffectiveSessionPolicy merges the two stored levels for one claim

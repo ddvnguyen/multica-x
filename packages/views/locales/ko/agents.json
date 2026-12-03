@@ -308,7 +308,8 @@
     "discard_keep": "계속 편집",
     "discard_confirm": "변경사항 버리기",
     "overview": "개요",
-    "page_navigation_aria": "에이전트 페이지"
+    "page_navigation_aria": "에이전트 페이지",
+    "session_policy": "세션 관리"
   },
   "create_dialog": {
     "name_label": "이름",

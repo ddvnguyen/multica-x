@@ -743,5 +743,66 @@
     "engine_version_aria": "Engine version for {{label}}",
     "engine_default": "Default",
     "engine_version_note": "Applies after this account's running tasks finish and its engine restarts."
+  },
+  "session_policy": {
+    "title": "Session management",
+    "runtime_hint": "Defaults every agent on this runtime inherits. An agent may override any single field.",
+    "agent_hint": "Empty fields inherit the runtime's value. Clear a field to inherit it again.",
+    "capability": {
+      "resume": "Resume",
+      "cache_write": "Cache write",
+      "auto_compact": "Auto-compact",
+      "fork": "Warm fork"
+    },
+    "capability_wired": "Wired for this harness",
+    "capability_not_wired": "Carried in the policy; this harness does not wire it yet",
+    "field": {
+      "policy": "Session policy",
+      "policy_hint": "How a new run reuses an earlier session.",
+      "scope": "Session scope",
+      "scope_hint": "Whether a session belongs to an issue or to a thread.",
+      "resume_max_idle_minutes": "Resume idle window",
+      "resume_hint": "How long an idle session may be resumed. 0 never resumes.",
+      "cache_write_policy": "Cache write TTL",
+      "cache_write_hint": "Provider cache-write TTL the harness asks for. Claude only.",
+      "fork_when_warm": "Fork when warm",
+      "fork_hint": "Start a new thread from a warm session instead of cold. Defaults on only for fork on new thread.",
+      "fork_max_idle_minutes": "Fork warmth bound",
+      "fork_max_idle_hint": "A session older than this is not forked. Empty follows the cache-write TTL.",
+      "context_ceiling_tokens": "Context ceiling",
+      "ceiling_hint": "A session above this many tokens is not resumed.",
+      "auto_compact_tokens": "Auto-compact at",
+      "auto_compact_hint": "Claude and Codex compact at this token count. Clamped to the ceiling."
+    },
+    "modes": {
+      "always_new": "Always new",
+      "resume_within_window": "Resume within window",
+      "fork_on_new_thread": "Fork on new thread",
+      "always_resume": "Always resume"
+    },
+    "binding": {
+      "issue": "Issue",
+      "thread": "Thread"
+    },
+    "cache": {
+      "provider_default": "Provider default",
+      "5m": "5 minutes",
+      "1h": "1 hour",
+      "off": "Off"
+    },
+    "unit": {
+      "minutes": "min",
+      "tokens": "tokens"
+    },
+    "inherit_option": "Inherit ({{value}})",
+    "inherit_short": "Inherit",
+    "use_inherited": "Use inherited",
+    "overrides_set": "{{count}} overrides set",
+    "inheriting_all": "Everything inherits",
+    "reset_agent": "Reset to inherited",
+    "reset_runtime": "Clear runtime defaults",
+    "on": "On",
+    "off": "Off",
+    "save_failed": "Could not update the session policy"
   }
 }
