@@ -88,7 +88,7 @@ func (h *Handler) invokeAgentDecision(ctx context.Context, q *db.Queries, agent 
 
 	isWorkspaceMember := false
 	if effectiveUser != "" {
-		m, err := h.getWorkspaceMember(ctx, effectiveUser, workspaceID)
+		m, err := h.getWorkspaceMemberWithQueries(ctx, q, effectiveUser, workspaceID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The human behind the chain has left the workspace. Nothing
 			// they started may trigger new runs, including a server-side

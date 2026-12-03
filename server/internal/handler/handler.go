@@ -1061,6 +1061,10 @@ func countOwners(members []db.Member) int {
 }
 
 func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID string) (db.Member, error) {
+	return h.getWorkspaceMemberWithQueries(ctx, h.Queries, userID, workspaceID)
+}
+
+func (h *Handler) getWorkspaceMemberWithQueries(ctx context.Context, q *db.Queries, userID, workspaceID string) (db.Member, error) {
 	userUUID, err := util.ParseUUID(userID)
 	if err != nil {
 		return db.Member{}, err
@@ -1069,7 +1073,7 @@ func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID st
 	if err != nil {
 		return db.Member{}, err
 	}
-	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+	member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		UserID:      userUUID,
 		WorkspaceID: wsUUID,
 	})
@@ -1078,7 +1082,7 @@ func (h *Handler) getWorkspaceMember(ctx context.Context, userID, workspaceID st
 	}
 	// A machine credential authenticates as its owner; its role is capped at
 	// what the people behind it could do.
-	return middleware.CapMachineRole(ctx, h.Queries, member)
+	return middleware.CapMachineRole(ctx, q, member)
 }
 
 func (h *Handler) requireWorkspaceMember(w http.ResponseWriter, r *http.Request, workspaceID, notFoundMsg string) (db.Member, bool) {

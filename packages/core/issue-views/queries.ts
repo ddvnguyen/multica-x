@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 
 /** The (scope_type, scope_id) container a surface's views live in. */
 export interface IssueViewScope {
@@ -20,11 +20,16 @@ export const issueViewKeys = {
 export function issueViewEverywhereOptions(wsId: string) {
   return queryOptions({
     queryKey: issueViewKeys.everywhere(wsId),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       try {
         return await api.listIssueViews({ scope_type: "all" });
-      } catch {
-        // Backends without the cross-scope list reject scope_type=all.
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        // Backends without the cross-scope list reject scope_type=all with 400;
+        // do not fan out on aborted/network errors (e.g. during page unload).
+        if (!(err instanceof ApiError) || err.status !== 400) {
+          throw err;
+        }
         const [workspace, my] = await Promise.all([
           api.listIssueViews({ scope_type: "workspace" }),
           api.listIssueViews({ scope_type: "my" }),
