@@ -216,6 +216,10 @@ func init() {
 	agentUpdateCmd.Flags().String("permission-mode", "", "New invocation permission mode: private or public_to. Authoritative over --visibility. Owner-only.")
 	agentUpdateCmd.Flags().Bool("public-to-workspace", false, "public_to: allow every workspace member to invoke this agent.")
 	agentUpdateCmd.Flags().StringSlice("public-to-member", nil, "public_to: allow the given member user id(s) to invoke this agent. Repeatable.")
+	// Trusted-automation opt-ins. The server admits only the workspace owner
+	// signed in themselves; an agent run cannot set them.
+	agentUpdateCmd.Flags().Bool("allow-human-triggered-admin", false, "Let this agent's runs that a person started administer the workspace (--allow-human-triggered-admin=false to turn off). Workspace owner only.")
+	agentUpdateCmd.Flags().Bool("allow-cross-workspace", false, "Let this agent's runs that a person started act in other workspaces everyone behind the run belongs to (--allow-cross-workspace=false to turn off). Workspace owner only.")
 	agentUpdateCmd.Flags().String("status", "", "New status")
 	// Account selection (M-153): a thin pass-through to the account_mode /
 	// account_id fields the server already validates for freebuff-desktop
@@ -887,6 +891,15 @@ func runAgentUpdate(cmd *cobra.Command, args []string) error {
 		body["visibility"] = v
 	}
 	applyAgentPermissionFlags(cmd, body)
+	for flag, field := range map[string]string{
+		"allow-human-triggered-admin": "allow_human_triggered_admin",
+		"allow-cross-workspace":       "allow_cross_workspace",
+	} {
+		if cmd.Flags().Changed(flag) {
+			v, _ := cmd.Flags().GetBool(flag)
+			body[field] = v
+		}
+	}
 	if cmd.Flags().Changed("status") {
 		v, _ := cmd.Flags().GetString("status")
 		body["status"] = v
@@ -938,7 +951,7 @@ func runAgentUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(body) == 0 {
-		return fmt.Errorf("no fields to update; use --name, --description, --instructions, --conversation-starters, --runtime-id, --runtime-config, --model, --thinking-level, --service-tier, --custom-args, --mcp-config, --visibility, --status, --account-mode, --account-id, or --max-concurrent-tasks (env vars now live behind `multica agent env set <id>`)")
+		return fmt.Errorf("no fields to update; use --name, --description, --instructions, --conversation-starters, --runtime-id, --runtime-config, --model, --thinking-level, --service-tier, --custom-args, --mcp-config, --visibility, --allow-human-triggered-admin, --allow-cross-workspace, --status, --account-mode, --account-id, or --max-concurrent-tasks (env vars now live behind `multica agent env set <id>`)")
 	}
 
 	ctx, cancel := cli.APIContext(context.Background())
