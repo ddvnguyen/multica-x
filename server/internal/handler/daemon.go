@@ -4044,7 +4044,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// nothing else set it: the fork needs the parent's cwd, and
 			// PriorSessionID stays empty so the brief never claims a resume
 			// this run does not have.
-			if threadScopedSessionPolicy(resp.EffectiveSessionPolicy) {
+			// A task with no comment thread was already looked up issue-wide
+			// above, so there is no separate parent to fetch.
+			if threadScopedSessionPolicy(resp.EffectiveSessionPolicy) && task.CommentThreadID.Valid {
 				if parent, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
 					AgentID: task.AgentID,
 					IssueID: task.IssueID,

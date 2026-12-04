@@ -1577,8 +1577,6 @@ WITH retired_sessions AS (
     WHERE t.agent_id = $1 AND t.issue_id = $2
       AND COALESCE(t.context->>'type', '') <> 'triage'
       AND t.session_id IS NOT NULL
-      AND (sqlc.narg('comment_thread_id')::uuid IS NULL
-           OR t.comment_thread_id = sqlc.narg('comment_thread_id')::uuid)
       AND t.status IN ('completed', 'failed', 'cancelled')
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
 )
@@ -1598,6 +1596,19 @@ WITH retired_sessions AS (
 -- a summary beside the session is younger than the run that ended it.
 SELECT session_id, work_dir, runtime_id, status, started_at, issue_snapshot, terminal_at, last_context_tokens, prior_model FROM latest_per_session
 WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
+  -- S3 (M-669): thread membership is judged here, after latest_per_session, so
+  -- a newer run of the same session from outside the thread (no comment, or
+  -- another thread) still decides whether that session is safe to resume.
+  AND (
+    sqlc.narg('comment_thread_id')::uuid IS NULL
+    OR EXISTS (
+      SELECT 1 FROM agent_task_queue m
+      WHERE m.agent_id = $1 AND m.issue_id = $2
+        AND m.session_id = latest_per_session.session_id
+        AND m.comment_thread_id = sqlc.narg('comment_thread_id')::uuid
+        AND COALESCE(m.context->>'type', '') <> 'triage'
+    )
+  )
   AND (
     status IN ('completed', 'cancelled')
     OR (
