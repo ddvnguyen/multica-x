@@ -184,7 +184,7 @@ Dans la liste **Paramètres → Serveurs MCP**, chaque serveur indique « Utilis
 
 - **La configuration est en écriture seule.** Une fois enregistrées, les URL, commandes, en-têtes et valeurs d'environnement ne sont plus jamais affichés, à personne, owners compris. Pour les changer, cliquez sur **Remplacer la configuration** et saisissez une configuration complète. Renommer conserve la configuration et toutes les assignations.
 - **La suppression touche tous les agents.** Supprimer un serveur dans les paramètres le retire aussi de tous les agents auxquels il était assigné, à partir de leur prochaine exécution. Pour qu'un seul agent cesse de l'utiliser, désactivez-le ou retirez-le dans l'onglet **MCP** de cet agent.
-- **Permissions.** Les membres voient la liste mais ne peuvent ni ajouter ni modifier de serveur. Assigner ou retirer un serveur sur un agent demande d'être owner de cet agent, ou `owner` ou `admin` de l'espace de travail. Un agent en cours d'exécution ne peut ni ajouter de serveur ni changer les assignations via le CLI.
+- **Permissions.** Les membres voient la liste mais ne peuvent ni ajouter ni modifier de serveur. Assigner ou retirer un serveur sur un agent demande d'être owner de cet agent, ou `owner` ou `admin` de l'espace de travail. Un agent en cours d'exécution ne peut pas changer les assignations via le CLI, et ne peut ajouter de serveur qu'avec l'[Automatisation de confiance](/auth-tokens).
 
 Le CLI permet les mêmes opérations. Les configurations contiennent souvent des jetons : passez-les par un fichier ou par stdin plutôt qu'en argument de ligne de commande.
 
