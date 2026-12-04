@@ -70,7 +70,8 @@ func (q *Queries) DeleteTaskTokensByTask(ctx context.Context, taskID pgtype.UUID
 }
 
 const getTaskTokenByHash = `-- name: GetTaskTokenByHash :one
-SELECT tt.id, tt.token_hash, tt.task_id, tt.agent_id, tt.workspace_id, tt.user_id, tt.expires_at, tt.created_at, q.originator_user_id, q.accountable_user_id, a.owner_id AS agent_owner_id
+SELECT tt.id, tt.token_hash, tt.task_id, tt.agent_id, tt.workspace_id, tt.user_id, tt.expires_at, tt.created_at, q.originator_user_id, q.accountable_user_id, a.owner_id AS agent_owner_id,
+       a.allow_human_triggered_admin, a.allow_cross_workspace
 FROM task_token tt
 JOIN agent_task_queue q ON q.id = tt.task_id
 JOIN agent a ON a.id = tt.agent_id
@@ -80,17 +81,19 @@ WHERE tt.token_hash = $1
 `
 
 type GetTaskTokenByHashRow struct {
-	ID                pgtype.UUID        `json:"id"`
-	TokenHash         string             `json:"token_hash"`
-	TaskID            pgtype.UUID        `json:"task_id"`
-	AgentID           pgtype.UUID        `json:"agent_id"`
-	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
-	UserID            pgtype.UUID        `json:"user_id"`
-	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
-	CreatedAt         pgtype.Timestamptz `json:"created_at"`
-	OriginatorUserID  pgtype.UUID        `json:"originator_user_id"`
-	AccountableUserID pgtype.UUID        `json:"accountable_user_id"`
-	AgentOwnerID      pgtype.UUID        `json:"agent_owner_id"`
+	ID                       pgtype.UUID        `json:"id"`
+	TokenHash                string             `json:"token_hash"`
+	TaskID                   pgtype.UUID        `json:"task_id"`
+	AgentID                  pgtype.UUID        `json:"agent_id"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	UserID                   pgtype.UUID        `json:"user_id"`
+	ExpiresAt                pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	OriginatorUserID         pgtype.UUID        `json:"originator_user_id"`
+	AccountableUserID        pgtype.UUID        `json:"accountable_user_id"`
+	AgentOwnerID             pgtype.UUID        `json:"agent_owner_id"`
+	AllowHumanTriggeredAdmin bool               `json:"allow_human_triggered_admin"`
+	AllowCrossWorkspace      bool               `json:"allow_cross_workspace"`
 }
 
 // A token authenticates only while its task is live. Terminal task rows never
@@ -100,6 +103,8 @@ type GetTaskTokenByHashRow struct {
 // delete it, and the per-task deletes are best-effort (GitHub #11378).
 // originator_user_id, accountable_user_id and agent_owner_id are the other
 // people behind the run; authorization caps the token's authority at theirs.
+// The agent's trusted-automation flags ride along so authorization reads them
+// without a query of its own.
 func (q *Queries) GetTaskTokenByHash(ctx context.Context, tokenHash string) (GetTaskTokenByHashRow, error) {
 	row := q.db.QueryRow(ctx, getTaskTokenByHash, tokenHash)
 	var i GetTaskTokenByHashRow
@@ -115,6 +120,8 @@ func (q *Queries) GetTaskTokenByHash(ctx context.Context, tokenHash string) (Get
 		&i.OriginatorUserID,
 		&i.AccountableUserID,
 		&i.AgentOwnerID,
+		&i.AllowHumanTriggeredAdmin,
+		&i.AllowCrossWorkspace,
 	)
 	return i, err
 }

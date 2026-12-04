@@ -2098,9 +2098,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// Workspace settings, the shared MCP library and runtime
 					// profiles decide what every agent runs, so only a human
 					// changes them: a run of an admin's own agent may be
-					// steered by the content it works on.
-					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
-					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
+					// steered by the content it works on. The exception is an
+					// agent the workspace owner opted in, on a run a person
+					// prompted (AllowTrustedHumanTriggeredAgent).
+					r.With(h.AllowTrustedHumanTriggeredAgent).Put("/", h.UpdateWorkspace)
+					r.With(h.AllowTrustedHumanTriggeredAgent).Patch("/", h.UpdateWorkspace)
 					// Who belongs to the workspace, and with what role, is decided by a
 					// human: an agent run would otherwise manage members with its
 					// runtime owner's authority.
@@ -2141,17 +2143,17 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 						r.Put("/", h.UpdateWorkspaceAccount)
 						r.Delete("/", h.DeleteWorkspaceAccount)
 					})
-					r.With(handler.RequireHumanActor).Post("/mcp-servers", h.CreateWorkspaceMcpServer)
-					r.With(handler.RequireHumanActor).Put("/mcp-servers/{serverId}", h.UpdateWorkspaceMcpServer)
-					r.With(handler.RequireHumanActor).Delete("/mcp-servers/{serverId}", h.DeleteWorkspaceMcpServer)
+					r.With(h.AllowTrustedHumanTriggeredAgent).Post("/mcp-servers", h.CreateWorkspaceMcpServer)
+					r.With(h.AllowTrustedHumanTriggeredAgent).Put("/mcp-servers/{serverId}", h.UpdateWorkspaceMcpServer)
+					r.With(h.AllowTrustedHumanTriggeredAgent).Delete("/mcp-servers/{serverId}", h.DeleteWorkspaceMcpServer)
 					r.With(handler.RequireHumanActor).Post("/share-links", h.CreateShareLink)
 					r.With(handler.RequireHumanActor).Delete("/share-links/{linkId}", h.RevokeShareLink)
 					r.With(handler.RequireHumanActor).Get("/share-links", h.ListShareLinks)
 					// Custom runtime profile mutations (admin-only).
-					r.With(handler.RequireHumanActor).Post("/runtime-profiles", h.CreateRuntimeProfile)
-					r.With(handler.RequireHumanActor).Patch("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
-					r.With(handler.RequireHumanActor).Put("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
-					r.With(handler.RequireHumanActor).Delete("/runtime-profiles/{profileId}", h.DeleteRuntimeProfile)
+					r.With(h.AllowTrustedHumanTriggeredAgent).Post("/runtime-profiles", h.CreateRuntimeProfile)
+					r.With(h.AllowTrustedHumanTriggeredAgent).Patch("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
+					r.With(h.AllowTrustedHumanTriggeredAgent).Put("/runtime-profiles/{profileId}", h.UpdateRuntimeProfile)
+					r.With(h.AllowTrustedHumanTriggeredAgent).Delete("/runtime-profiles/{profileId}", h.DeleteRuntimeProfile)
 					// Publishing. The author uploads an artifact bundle and we
 					// store it; a version is immutable once published, so
 					// there is no update route here by design.
@@ -2535,9 +2537,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Put("/properties/{propertyId}", h.SetIssueProperty)
 					r.Delete("/properties/{propertyId}", h.DeleteIssueProperty)
 					r.Get("/environments", h.ListIssueEnvironments)
-					r.With(handler.RequireHumanActor).Post("/environments/start", h.StartIssueEnvironment)
-					r.With(handler.RequireHumanActor).Post("/environments/{environmentId}/stop", h.StopIssueEnvironment)
-					r.With(handler.RequireHumanActor).Post("/environments/{environmentId}/restart", h.RestartIssueEnvironment)
+					r.With(h.AllowTrustedHumanTriggeredAgent).Post("/environments/start", h.StartIssueEnvironment)
+					r.With(h.AllowTrustedHumanTriggeredAgent).Post("/environments/{environmentId}/stop", h.StopIssueEnvironment)
+					r.With(h.AllowTrustedHumanTriggeredAgent).Post("/environments/{environmentId}/restart", h.RestartIssueEnvironment)
 					r.Post("/environments/{environmentId}/logs", h.ReadIssueEnvironmentLogs)
 					r.Get("/environment-commands/{commandId}", h.GetIssueEnvironmentCommand)
 					r.Get("/pull-requests", h.ListPullRequestsForIssue)

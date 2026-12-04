@@ -59,15 +59,17 @@ type Agent struct {
 	// AES-256-GCM sealed custom_args JSON (agentsecret v1). Authoritative when non-NULL; custom_args then holds '[]'.
 	CustomArgsSealed []byte `json:"custom_args_sealed"`
 	// AES-256-GCM sealed mcp_config JSON (agentsecret v1). Authoritative when non-NULL; mcp_config then holds NULL.
-	McpConfigSealed       []byte      `json:"mcp_config_sealed"`
-	ToolDetailsVisibility string      `json:"tool_details_visibility"`
-	AccountMode           string      `json:"account_mode"`
-	AccountID             pgtype.UUID `json:"account_id"`
-	UseTiers              bool        `json:"use_tiers"`
-	Role                  pgtype.Text `json:"role"`
-	Subtype               string      `json:"subtype"`
-	ImplementsRoleID      pgtype.UUID `json:"implements_role_id"`
-	TierRole              pgtype.Text `json:"tier_role"`
+	McpConfigSealed          []byte      `json:"mcp_config_sealed"`
+	ToolDetailsVisibility    string      `json:"tool_details_visibility"`
+	AccountMode              string      `json:"account_mode"`
+	AccountID                pgtype.UUID `json:"account_id"`
+	UseTiers                 bool        `json:"use_tiers"`
+	Role                     pgtype.Text `json:"role"`
+	Subtype                  string      `json:"subtype"`
+	ImplementsRoleID         pgtype.UUID `json:"implements_role_id"`
+	TierRole                 pgtype.Text `json:"tier_role"`
+	AllowHumanTriggeredAdmin bool        `json:"allow_human_triggered_admin"`
+	AllowCrossWorkspace      bool        `json:"allow_cross_workspace"`
 }
 
 type AgentApp struct {
