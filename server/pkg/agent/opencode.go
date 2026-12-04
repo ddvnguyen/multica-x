@@ -228,6 +228,11 @@ func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecO
 	}
 	if opts.ResumeSessionID != "" {
 		args = append(args, "--session", opts.ResumeSessionID)
+	} else if opts.ForkParent != "" {
+		// S3 (M-669): a warm new-thread fork. OpenCode creates a NEW
+		// session id and reads the parent's prompt cache through --fork,
+		// instead of writing the parent's history into a cold session.
+		args = append(args, "--session", opts.ForkParent, "--fork")
 	}
 	args = append(args, filterCustomArgs(opts.CustomArgs, opencodeBlockedArgs, b.cfg.Logger)...)
 	// The task prompt is delivered on stdin, never argv — see the StdinPipe

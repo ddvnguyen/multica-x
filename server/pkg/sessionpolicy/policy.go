@@ -49,6 +49,11 @@ const (
 	DefaultResumeMaxIdleMinutes = 60
 	DefaultContextCeilingTokens = 264000
 	DefaultAutoCompactTokens    = 200000
+	// DefaultForkMaxIdleMinutes is the built-in warmth bound for forking
+	// (S3/M-669): the provider's short prompt-cache write window. It is
+	// independent of DefaultResumeMaxIdleMinutes, and a 1h cache write
+	// resolves to 60 through ResolvedForkMaxIdleMinutes.
+	DefaultForkMaxIdleMinutes = 5
 
 	// ClaudeAutoCompactWindowOffset converts an auto-compact trigger into the
 	// CLAUDE_CODE_AUTO_COMPACT_WINDOW value that produces it. Claude Code
@@ -274,7 +279,20 @@ func (p Policy) ResolvedForkMaxIdleMinutes() int {
 	if p.CacheWritePolicy != nil && *p.CacheWritePolicy == CacheWrite1h {
 		return 60
 	}
-	return 5
+	return DefaultForkMaxIdleMinutes
+}
+
+// ThreadScope reports whether this policy keys sessions by comment thread
+// (S3/M-669). An unset scope is the built-in issue-level key, so a policy
+// written before S3 keeps resuming the issue's session.
+func (p Policy) ThreadScope() bool {
+	return p.Scope != nil && *p.Scope == ScopeThread
+}
+
+// ForkMaxIdle is ResolvedForkMaxIdleMinutes as a duration, so the daemon's
+// warmth bound and the stored setting cannot drift apart.
+func (p Policy) ForkMaxIdle() time.Duration {
+	return time.Duration(p.ResolvedForkMaxIdleMinutes()) * time.Minute
 }
 
 // ResumeMaxIdle is ResumeMaxIdleMinutes as a duration. An unset value is the

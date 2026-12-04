@@ -44,6 +44,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/dshsession"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
+	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 	"github.com/multica-ai/multica/server/pkg/skillbundle"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
@@ -3988,8 +3989,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// prompt.go defends against inheriting the prior turn's "Done."
 			// marker, and GetLastTaskSession already excludes poisoned sessions.
 			if prior, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
-				AgentID: task.AgentID,
-				IssueID: task.IssueID,
+				AgentID:         task.AgentID,
+				IssueID:         task.IssueID,
+				CommentThreadID: priorSessionThreadFilter(task, resp.EffectiveSessionPolicy),
 			}); err == nil && prior.SessionID.Valid {
 				if prior.RuntimeID == task.RuntimeID {
 					resp.PriorSessionID = prior.SessionID.String
@@ -4032,6 +4034,32 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				IssueID: task.IssueID,
 			}); err == nil && missing {
 				resp.PriorSessionResumeUnavailable = true
+			}
+			// S3 (M-669): under the thread scope a run on a NEW comment thread
+			// forks the issue's own warm session instead of starting cold.
+			// Resolved here, server-side, so the parent carries the same resume
+			// guards as the thread lookup (GetLastTaskSession skips poisoned
+			// and retired sessions) and the daemon only has to judge warmth.
+			// The claim's PriorWorkDir also points at the parent's workdir when
+			// nothing else set it: the fork needs the parent's cwd, and
+			// PriorSessionID stays empty so the brief never claims a resume
+			// this run does not have.
+			if threadScopedSessionPolicy(resp.EffectiveSessionPolicy) {
+				if parent, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
+					AgentID: task.AgentID,
+					IssueID: task.IssueID,
+				}); err == nil && parent.SessionID.Valid && parent.RuntimeID == task.RuntimeID {
+					resp.PriorForkParentSessionID = parent.SessionID.String
+					resp.PriorForkParentWorkDir = parent.WorkDir.String
+					if parent.TerminalAt.Valid {
+						resp.PriorForkParentEndedAt = parent.TerminalAt.Time.UTC().Format(time.RFC3339)
+					}
+					resp.PriorForkParentContextTokens = parent.LastContextTokens
+					resp.PriorForkParentModel = parent.PriorModel
+					if resp.PriorWorkDir == "" && parent.WorkDir.Valid {
+						resp.PriorWorkDir = parent.WorkDir.String
+					}
+				}
 			}
 		} else if task.RetryOfTaskID.Valid {
 			// Automatic retry that must start a fresh session: continue in the
@@ -6417,6 +6445,24 @@ func (h *Handler) taskRuntimeProvider(ctx context.Context, runtimeID pgtype.UUID
 	provider := strings.ToLower(strings.TrimSpace(rt.Provider))
 	runtimeProviderCache.Store(key, provider)
 	return provider
+}
+
+// threadScopedSessionPolicy reports whether a claim's resolved policy keys
+// sessions by comment thread (S3/M-669). A nil policy (an older server), an
+// absent field and the issue scope all read as false: the pre-S3 lookup.
+func threadScopedSessionPolicy(policy *sessionpolicy.Policy) bool {
+	return policy != nil && policy.ThreadScope()
+}
+
+// priorSessionThreadFilter returns the thread a thread-scoped resume lookup
+// must be limited to. Null for an issue-scoped claim, for a task with no
+// comment thread, and for a claim without a resolved policy, which keep the
+// issue-level lookup exactly as it was.
+func priorSessionThreadFilter(task *db.AgentTaskQueue, policy *sessionpolicy.Policy) pgtype.UUID {
+	if !threadScopedSessionPolicy(policy) || !task.CommentThreadID.Valid {
+		return pgtype.UUID{}
+	}
+	return task.CommentThreadID
 }
 
 // linkedPriorSessionCandidate is the newest terminal dsh session on an issue

@@ -393,7 +393,14 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 	sessionPath := opts.ResumeSessionID
 	var sessionDir string
 	var sessionLock *os.File
-	if label == "omp" && sessionPath == "" {
+	if sessionPath == "" && opts.ForkParent != "" && label == "pi" {
+		// S3 (M-669): a warm new-thread fork. Pi refuses --fork combined
+		// with --session, so the child is named with --session-id and written
+		// into the daemon's session dir; its timestamped path is resolved
+		// after the run (findPiForkSessionFile). No lock and no pre-created
+		// file: the CLI creates both the file and the new session id.
+		opts.piForkSessionID = fmt.Sprintf("multica-fork-%d", time.Now().UTC().UnixNano())
+	} else if label == "omp" && sessionPath == "" {
 		dir, err := piSessionDir()
 		if err != nil {
 			return nil, fmt.Errorf("%s session directory: %w", label, err)
@@ -942,6 +949,21 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				finalError = fmt.Sprintf("omp session file: %v", sessionErr)
 			}
 		}
+		if opts.piForkSessionID != "" {
+			// The fork's child name is only known once Pi created it: the
+			// CLI prefixes its own timestamp to the --session-id. Report
+			// the real path so the next run resumes the child; a completed
+			// run that cannot find it must not claim a session it has no
+			// pointer to.
+			forkPath, forkErr := findPiForkSessionFile(opts.piForkSessionID)
+			if forkErr != nil && finalStatus == "completed" {
+				finalStatus = "failed"
+				finalError = fmt.Sprintf("pi fork session file: %v", forkErr)
+			}
+			if forkPath != "" {
+				sessionPath = forkPath
+			}
+		}
 		if cleanupErr != nil {
 			finalStatus = "cleanup_unconfirmed"
 			finalError = fmt.Sprintf("%s process cleanup unconfirmed: %v; background processes may still be running. Check them before manually rerunning this task. %s", label, cleanupErr, finalError)
@@ -1266,7 +1288,18 @@ func buildPiArgsFor(label, sessionPath string, opts ExecOptions, logger *slog.Lo
 	if opts.EnableTaskSupplement {
 		args = []string{"--mode", "rpc"}
 	}
-	if sessionPath != "" {
+	if opts.ForkParent != "" && sessionPath == "" {
+		// S3 (M-669): a warm new-thread fork. --fork cannot be combined
+		// with --session, so the child is named with --session-id and
+		// written into the daemon's session dir.
+		args = append(args, "--fork", opts.ForkParent)
+		if opts.piForkSessionID != "" {
+			args = append(args, "--session-id", opts.piForkSessionID)
+		}
+		if dir, err := piSessionDir(); err == nil {
+			args = append(args, "--session-dir", dir)
+		}
+	} else if sessionPath != "" {
 		args = append(args, "--session", sessionPath)
 	}
 	// The selector goes to --model whole, and --provider is never synthesized.
@@ -1510,6 +1543,24 @@ func piSessionDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".multica", "pi-sessions"), nil
+}
+
+// findPiForkSessionFile resolves the child session file a `pi --fork
+// --session-id <id>` created: the CLI prefixes its own timestamp, so the
+// daemon can only locate the file by the id it chose (S3/M-669).
+func findPiForkSessionFile(id string) (string, error) {
+	dir, err := piSessionDir()
+	if err != nil {
+		return "", err
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, "*_"+id+".jsonl"))
+	if err != nil {
+		return "", err
+	}
+	if len(matches) == 0 {
+		return "", fmt.Errorf("no forked session file matching %q in %s", id, dir)
+	}
+	return matches[0], nil
 }
 
 func newPiSessionPath() (string, error) {

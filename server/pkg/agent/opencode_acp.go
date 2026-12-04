@@ -546,7 +546,30 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 					"requested", opts.ResumeSessionID, "actual", sessionID)
 			}
 			sessionResult = loaded
-		} else {
+		} else if opts.ForkParent != "" && acpSessionForkSupported(initResult) {
+			// S3 (M-669): a warm new-thread fork. session/fork creates a NEW
+			// session id that inherits the parent's history and reads its
+			// prompt cache instead of writing it into a cold session. A
+			// runtime that did not advertise sessionCapabilities.fork never
+			// reaches this branch and starts fresh.
+			forked, err := c.request(runCtx, "session/fork", map[string]any{
+				"cwd":        cwd,
+				"sessionId":  opts.ForkParent,
+				"mcpServers": mcpServers,
+			})
+			if err != nil {
+				b.cfg.Logger.Warn("opencode session/fork failed; starting a fresh session",
+					"parent_session_id", opts.ForkParent, "error", err)
+			} else if sessionID = extractACPSessionID(forked); sessionID == "" {
+				b.cfg.Logger.Warn("opencode session/fork returned no session ID; starting a fresh session",
+					"parent_session_id", opts.ForkParent)
+			} else {
+				sessionResult = forked
+				b.cfg.Logger.Info("opencode session forked",
+					"parent_session_id", opts.ForkParent, "session_id", sessionID)
+			}
+		}
+		if sessionID == "" {
 			created, err := c.request(runCtx, "session/new", map[string]any{
 				"cwd":        cwd,
 				"mcpServers": mcpServers,
@@ -836,4 +859,23 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	return l.buf.Write(p)
+}
+
+// acpSessionForkSupported reports whether the ACP agent advertised
+// sessionCapabilities.fork in its initialize response (S3/M-669). OpenCode
+// 2.3.0 advertises it; a runtime that does not gets a cold session/new
+// instead of a session/fork it would reject. A malformed response reads as
+// false — starting cold is always correct, while a fork the runtime does not
+// implement fails the run.
+func acpSessionForkSupported(result json.RawMessage) bool {
+	var r struct {
+		AgentCapabilities struct {
+			SessionCapabilities map[string]json.RawMessage `json:"sessionCapabilities"`
+		} `json:"agentCapabilities"`
+	}
+	if err := json.Unmarshal(result, &r); err != nil {
+		return false
+	}
+	_, ok := r.AgentCapabilities.SessionCapabilities["fork"]
+	return ok
 }
