@@ -467,6 +467,10 @@ LIMIT @page_limit;
 -- that passes no id still inserts — it just gets a random v4, exactly as before.
 -- The same pattern is used by every INSERT listed in pkg/dbid's write table.
 -- Workflow handoffs pass their original step and source revision explicitly.
+-- extra_context merges caller-owned JSONB keys into the row's context at insert
+-- time, so a value that must be visible to the first claim (a failover's
+-- inherited wakeup facts, M-699) never races the daemon wakeup that follows
+-- the INSERT.
 -- A fire_at value admits a durable deferred task outside the pending slot;
 -- existing callers omit it and continue to insert queued tasks.
 -- Lock the selected agent tuple so a rebind that commits during the owner-fence
@@ -540,7 +544,7 @@ SELECT
         WHEN request_meta.preset_fallback_reason <> ''
         THEN jsonb_build_object('preset_fallback_reason', request_meta.preset_fallback_reason)
         ELSE '{}'::jsonb
-    END, '{}'::jsonb),
+    END || COALESCE(sqlc.narg('extra_context')::jsonb, '{}'::jsonb), '{}'::jsonb),
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
     sqlc.narg(runtime_mcp_overlay),

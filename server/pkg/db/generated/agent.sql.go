@@ -3187,24 +3187,24 @@ func (q *Queries) CreateAgentBuilder(ctx context.Context, arg CreateAgentBuilder
 const createAgentTask = `-- name: CreateAgentTask :one
 WITH enqueue_agent AS MATERIALIZED (
     SELECT a.id, CASE
-        WHEN COALESCE($32::boolean, FALSE) THEN NULL
-        WHEN $30::uuid IS NOT NULL
-          OR $27::text IS NOT NULL
+        WHEN COALESCE($33::boolean, FALSE) THEN NULL
+        WHEN $31::uuid IS NOT NULL
           OR $28::text IS NOT NULL
           OR $29::text IS NOT NULL
-        THEN $41::uuid
-        ELSE COALESCE(a.runtime_id, $41::uuid)
+          OR $30::text IS NOT NULL
+        THEN $42::uuid
+        ELSE COALESCE(a.runtime_id, $42::uuid)
     END AS runtime_id
     FROM agent a
     WHERE a.id = $1
       AND lock_task_owner_rows(a.id, $2, CASE
-        WHEN COALESCE($32::boolean, FALSE) THEN NULL
-        WHEN $30::uuid IS NOT NULL
-          OR $27::text IS NOT NULL
+        WHEN COALESCE($33::boolean, FALSE) THEN NULL
+        WHEN $31::uuid IS NOT NULL
           OR $28::text IS NOT NULL
           OR $29::text IS NOT NULL
-        THEN $41::uuid
-        ELSE COALESCE(a.runtime_id, $41::uuid)
+          OR $30::text IS NOT NULL
+        THEN $42::uuid
+        ELSE COALESCE(a.runtime_id, $42::uuid)
       END)
     FOR KEY SHARE OF a
 )
@@ -3254,8 +3254,7 @@ SELECT
         WHEN request_meta.preset_fallback_reason <> ''
         THEN jsonb_build_object('preset_fallback_reason', request_meta.preset_fallback_reason)
         ELSE '{}'::jsonb
-    END, '{}'::jsonb),
-    $17,
+    END || COALESCE($17::jsonb, '{}'::jsonb), '{}'::jsonb),
     $18,
     $19,
     $20,
@@ -3265,23 +3264,24 @@ SELECT
     $24,
     $25,
     $26,
-    $27::text,
+    $27,
     $28::text,
     $29::text,
-    $30::uuid,
+    $30::text,
     $31::uuid,
-    COALESCE($32::boolean, FALSE),
+    $32::uuid,
     COALESCE($33::boolean, FALSE),
     COALESCE($34::boolean, FALSE),
     COALESCE($35::boolean, FALSE),
+    COALESCE($36::boolean, FALSE),
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
-    COALESCE($36::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
+    COALESCE($37::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
     $3,
-    COALESCE($37::uuid, gen_random_uuid())
+    COALESCE($38::uuid, gen_random_uuid())
 FROM enqueue_agent
-CROSS JOIN (SELECT $38::uuid AS requested_preset_id,
-                   $39::uuid AS requested_tier_id,
-                   COALESCE($40::text, '') AS preset_fallback_reason) AS request_meta
+CROSS JOIN (SELECT $39::uuid AS requested_preset_id,
+                   $40::uuid AS requested_tier_id,
+                   COALESCE($41::text, '') AS preset_fallback_reason) AS request_meta
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id
 `
 
@@ -3302,6 +3302,7 @@ type CreateAgentTaskParams struct {
 	FreshRerun              pgtype.Bool        `json:"fresh_rerun"`
 	WasCorrected            pgtype.Bool        `json:"was_corrected"`
 	WorkflowHandoffRevision pgtype.Int8        `json:"workflow_handoff_revision"`
+	ExtraContext            []byte             `json:"extra_context"`
 	OriginatorUserID        pgtype.UUID        `json:"originator_user_id"`
 	AccountableUserID       pgtype.UUID        `json:"accountable_user_id"`
 	RuntimeMcpOverlay       []byte             `json:"runtime_mcp_overlay"`
@@ -3349,6 +3350,10 @@ type CreateAgentTaskParams struct {
 // that passes no id still inserts — it just gets a random v4, exactly as before.
 // The same pattern is used by every INSERT listed in pkg/dbid's write table.
 // Workflow handoffs pass their original step and source revision explicitly.
+// extra_context merges caller-owned JSONB keys into the row's context at insert
+// time, so a value that must be visible to the first claim (a failover's
+// inherited wakeup facts, M-699) never races the daemon wakeup that follows
+// the INSERT.
 // A fire_at value admits a durable deferred task outside the pending slot;
 // existing callers omit it and continue to insert queued tasks.
 // Lock the selected agent tuple so a rebind that commits during the owner-fence
@@ -3371,6 +3376,7 @@ func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams
 		arg.FreshRerun,
 		arg.WasCorrected,
 		arg.WorkflowHandoffRevision,
+		arg.ExtraContext,
 		arg.OriginatorUserID,
 		arg.AccountableUserID,
 		arg.RuntimeMcpOverlay,

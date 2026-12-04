@@ -309,6 +309,10 @@ func (s *TaskService) AutoApproveParkedQuestionCard(ctx context.Context, cardID 
 // path shares: the resume run (or the pending-slot handoff), the queued-event
 // broadcast, inbox archival and the thread mirror.
 func (s *TaskService) resumeAnsweredQuestionCard(ctx context.Context, card db.AgentQuestionCard, answers json.RawMessage, answeredBy pgtype.UUID) (*db.AgentTaskQueue, error) {
+	// M-691: the answer is committed from here on, so every return path must
+	// leave the thread record. Defer the mirror so it runs once, after the
+	// resume attempt, on success and failure alike.
+	defer s.mirrorQuestionAnswerToThread(ctx, card, answers)
 	parked, err := s.Queries.GetAgentTask(ctx, card.TaskID)
 	if err != nil {
 		return nil, fmt.Errorf("load parked task: %w", err)
@@ -367,10 +371,7 @@ func (s *TaskService) resumeAnsweredQuestionCard(ctx context.Context, card db.Ag
 			"card_id", util.UUIDToString(card.ID),
 			"issue_id", util.UUIDToString(card.IssueID), "error", err)
 	}
-	// M-500: mirror the answer into the issue thread so the record survives
-	// context loss and other agents see it. Best-effort like every inbox
-	// housekeeping path.
-	s.mirrorQuestionAnswerToThread(ctx, card, answers)
+	// M-500: mirror is now deferred at the top of this function (M-691).
 	return &resumeTask, nil
 }
 
