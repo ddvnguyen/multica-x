@@ -10,6 +10,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -349,45 +350,110 @@ func TestTierFailover_ChainTerminates(t *testing.T) {
 	}
 }
 
-// TestTierFailover_ReplacementPassesWakeupClaim covers the wakeup case: a run a
-// wakeup fired fails on quota, and its replacement must still be claimable.
-//
-// The replacement deliberately carries no wakeup context, so its claim is
-// authorized as an ordinary derived tier run. That is what keeps it claimable
-// after the wakeup is disabled or has spent its last fire — the state the failed
-// run is already in here (its wakeup id does not resolve), which is exactly why
-// copying the context would have produced a dead replacement.
-func TestTierFailover_ReplacementPassesWakeupClaim(t *testing.T) {
-	f := newTierFailoverFixture(t)
+// asRole turns the fixture's agent into a flag-on Role whose tiers come from
+// the role-keyed index. A Role has no runtime of its own, and it is the only
+// kind of run a wakeup tier-stamps (M-681) — so it is the only kind where a
+// wakeup-fired run is a failover candidate at all (M-695).
+func (f *tierFailoverFixture) asRole(t *testing.T) {
+	t.Helper()
 	ctx := context.Background()
-
-	first, err := f.svc.EnqueueTaskForIssue(ctx, f.issue)
-	if err != nil {
-		t.Fatalf("enqueue: %v", err)
+	agentID := util.MustParseUUID(f.agentID)
+	// A Role is model-free (M-501): clear the runtime the fixture gave it.
+	if _, err := f.pool.Exec(ctx, `UPDATE agent SET runtime_id = NULL WHERE id = $1`, agentID); err != nil {
+		t.Fatalf("clear runtime: %v", err)
 	}
-	// Make the run look like a wakeup fire whose rule is gone.
-	wakeupContext, err := json.Marshal(map[string]any{
-		"wakeup_id":       util.UUIDToString(util.MustParseUUID("01a235c4-9928-7d04-8362-4c829966c9c6")),
-		"wakeup_revision": 1,
+	agent, err := f.q.UpdateAgent(ctx, db.UpdateAgentParams{
+		ID:       agentID,
+		Subtype:  pgtype.Text{String: "role", Valid: true},
+		TierRole: pgtype.Text{String: "engineer", Valid: true},
+		UseTiers: pgtype.Bool{Bool: false, Valid: true},
 	})
 	if err != nil {
-		t.Fatalf("marshal wakeup context: %v", err)
+		t.Fatalf("make role: %v", err)
 	}
-	if _, err := f.pool.Exec(ctx,
-		`UPDATE agent_task_queue SET context = $2::jsonb WHERE id = $1`, first.ID, wakeupContext); err != nil {
-		t.Fatalf("stamp wakeup context: %v", err)
+	f.agent = agent
+	// A real Role is model-free and carries no agent_tier rows (M-499): its
+	// tiers are the role-keyed index below. Clearing the fixture's rows keeps
+	// the test on the same resolver production uses, so a failover that only
+	// looks at agent_tier finds nothing here — as it would in production.
+	if _, err := f.q.SetAgentTiers(ctx, agentID); err != nil {
+		t.Fatalf("clear agent tiers: %v", err)
 	}
-	failed, err := f.q.GetAgentTask(ctx, first.ID)
-	if err != nil {
-		t.Fatalf("reload failed run: %v", err)
+	for idx, tierID := range []string{f.tierA, f.tierB} {
+		if _, err := f.q.UpsertModelTierRole(ctx, db.UpsertModelTierRoleParams{
+			WorkspaceID: util.MustParseUUID(f.workspaceID),
+			TierID:      util.MustParseUUID(tierID),
+			Role:        "engineer",
+			Idx:         int32(idx),
+		}); err != nil {
+			t.Fatalf("role tier %s: %v", tierID, err)
+		}
 	}
+	f.svc.FeatureFlags = roleFlagService(true, f.workspaceID)
+}
 
+// TestTierFailover_WakeupReplacementKeepsInstruction is the M-699 acceptance
+// case: a run a `once` wakeup fired fails on quota, and the replacement the
+// daemon claims still carries the instruction the wakeup was woken to do.
+//
+// The rule is turned off while that run is in flight, so the replacement must
+// inherit the prompt payload (handoff note and wakeup_evidence) but not the
+// wakeup identity: a row carrying wakeup_id is refused once the rule is
+// disabled, and the work would be lost exactly when failover is needed.
+func TestTierFailover_WakeupReplacementKeepsInstruction(t *testing.T) {
+	f := newTierFailoverFixture(t)
+	f.asRole(t)
+	ctx := context.Background()
 	wakeupSvc := &IssueWakeupService{Tasks: f.svc}
-	if cerr := wakeupSvc.CheckClaim(ctx, failed); cerr == nil {
-		t.Fatal("precondition: the failed run's wakeup is gone, so its own claim must be refused")
+
+	const instruction = "Read the new M-699 review and post the verdict on the card."
+	at := time.Now().Add(-time.Minute)
+	w, err := wakeupSvc.Create(ctx,
+		util.MustParseUUID(f.issueID), util.MustParseUUID(f.fx.UserID), pgtype.UUID{},
+		WakeupInput{AgentID: f.agentID, Kind: "at", At: &at, Instruction: instruction})
+	if err != nil {
+		t.Fatalf("create wakeup: %v", err)
+	}
+	if err := wakeupSvc.dispatch(ctx, w); err != nil {
+		t.Fatalf("dispatch wakeup: %v", err)
 	}
 
+	// The once rule is spent by its own fire: off, with the fired run as its
+	// last task. A failover must not re-arm or re-fire it.
+	w, err = f.q.GetIssueWakeup(ctx, db.GetIssueWakeupParams{ID: w.ID, WorkspaceID: w.WorkspaceID})
+	if err != nil {
+		t.Fatalf("reload wakeup: %v", err)
+	}
+	if w.Enabled {
+		t.Fatal("precondition: a once wakeup must be spent after firing")
+	}
+	if !w.LastTaskID.Valid {
+		t.Fatal("precondition: the fired wakeup has no run")
+	}
+	firedID := w.LastTaskID
+
+	first, err := f.q.GetAgentTask(ctx, firedID)
+	if err != nil {
+		t.Fatalf("load fired run: %v", err)
+	}
+	if got := util.UUIDToString(first.TierID); got != f.tierA {
+		t.Fatalf("precondition: wakeup run on tier %s, want idx-0 tier %s", got, f.tierA)
+	}
+	if !strings.Contains(first.HandoffNote.String, instruction) {
+		t.Fatalf("precondition: wakeup run note = %q, want the instruction", first.HandoffNote.String)
+	}
+
+	// The rule is turned off while its run is in flight, the lifecycle end
+	// state a replacement has to survive. Disable cancels unstarted wakeup
+	// rows, so the run is marked running first, as a daemon would have it.
 	f.runTask(t, first.ID)
+	if _, err := wakeupSvc.Disable(ctx, util.MustParseUUID(f.issueID), w.ID, util.MustParseUUID(f.fx.UserID)); err != nil {
+		t.Fatalf("disable wakeup: %v", err)
+	}
+	if err := wakeupSvc.CheckClaim(ctx, first); err == nil {
+		t.Fatal("precondition: a disabled wakeup must no longer authorize its run")
+	}
+
 	f.failTask(t, first.ID, tierFailoverQuotaMsg, taskfailure.ReasonAgentProviderQuotaLimit.String())
 
 	queued := f.queuedTasks(t)
@@ -395,8 +461,52 @@ func TestTierFailover_ReplacementPassesWakeupClaim(t *testing.T) {
 		t.Fatalf("runnable runs after failover = %d, want exactly 1", len(queued))
 	}
 	replacement := queued[0]
+	if got := util.UUIDToString(replacement.TierID); got != f.tierB {
+		t.Fatalf("replacement tier = %s, want the next tier %s", got, f.tierB)
+	}
+
+	// The prompt context the daemon renders on claim still holds the wakeup
+	// instruction, and the structured facts ride along.
+	if got := replacement.HandoffNote.String; !strings.Contains(got, instruction) {
+		t.Fatalf("replacement note = %q, want the wakeup instruction", got)
+	}
+	var inherited struct {
+		WakeupID   string `json:"wakeup_id"`
+		FailoverOf string `json:"failover_of_task_id"`
+		Evidence   struct {
+			Instruction string `json:"instruction"`
+		} `json:"wakeup_evidence"`
+	}
+	if err := json.Unmarshal(replacement.Context, &inherited); err != nil {
+		t.Fatalf("replacement context is not JSON: %v", err)
+	}
+	if inherited.WakeupID != "" {
+		t.Fatalf("replacement copied wakeup identity %q; the disabled rule would make it unclaimable", inherited.WakeupID)
+	}
+	if inherited.FailoverOf != util.UUIDToString(first.ID) {
+		t.Fatalf("replacement failover_of_task_id = %q, want %s", inherited.FailoverOf, util.UUIDToString(first.ID))
+	}
+	if inherited.Evidence.Instruction != instruction {
+		t.Fatalf("replacement wakeup_evidence.instruction = %q, want %q", inherited.Evidence.Instruction, instruction)
+	}
+
+	// Claimable with the once rule already off — the whole point.
 	if err := wakeupSvc.CheckClaim(ctx, replacement); err != nil {
 		t.Fatalf("replacement claim authorization = %v, want nil", err)
+	}
+
+	// The failover neither re-fires nor re-arms the rule, and it is not
+	// recorded as the wakeup's own run.
+	after, err := f.q.GetIssueWakeup(ctx, db.GetIssueWakeupParams{ID: w.ID, WorkspaceID: w.WorkspaceID})
+	if err != nil {
+		t.Fatalf("reload wakeup after failover: %v", err)
+	}
+	if after.Enabled || !after.DisabledAt.Valid || after.LastTaskID != firedID {
+		t.Fatalf("failover touched the wakeup: enabled=%v disabled_at=%v last_task=%s, want off on %s",
+			after.Enabled, after.DisabledAt, util.UUIDToString(after.LastTaskID), util.UUIDToString(firedID))
+	}
+	if after.FireCount != w.FireCount {
+		t.Fatalf("wakeup fire count = %d, want %d (no re-fire)", after.FireCount, w.FireCount)
 	}
 }
 

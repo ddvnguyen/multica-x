@@ -15,6 +15,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 
@@ -57,10 +58,20 @@ func tierFailoverEligible(task db.AgentTaskQueue, failureReason string, retried 
 //
 // The replacement keeps the issue, the trigger comment, the coalesced comments
 // and the originator, so it is the same turn of work continued on another
-// provider rather than a new request. It deliberately carries no wakeup context:
-// a failover is not another fire of a wakeup, so its run is authorized as an
-// ordinary derived tier run and stays claimable even once that wakeup is
-// disabled or has spent its last fire.
+// provider rather than a new request.
+//
+// M-699: when the failed run was fired by a wakeup, its prompt context is the
+// wakeup, not the trigger comment — the instruction and trigger facts live in
+// handoff_note and context.wakeup_evidence. Both are carried over, or the next
+// tier would not know what it was woken to do. The wakeup's *identity*
+// (wakeup_id, wakeup_revision) is deliberately not copied: this replacement is
+// not another fire of the rule. A row that claims to be one is refused once
+// the rule is disabled (CheckClaim and ClaimAgentTask both gate on
+// disabled_at), is cancelled as an unstarted wakeup run by Disable or an issue
+// close, and would absorb the next fire's inputs through JoinWaitingWakeups
+// instead of letting the rule start its own run. That is why the auto-retry
+// path's verbatim context clone (CreateRetryTask) is not reused here: it
+// copies the identity too, which is exactly what breaks this case.
 //
 // Every exit is best-effort: the failed task's own status is already committed,
 // and a failover that cannot be enqueued must never turn that into an error.
@@ -90,7 +101,7 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 	// eligible (enabled, online, not cooling, with a free slot), so asking it
 	// before enqueueing is what makes "no eligible member → no new run" exact:
 	// it reports errNoTierCapacity once the whole selected set is cooling.
-	if _, rerr := s.resolveAgentTierForIssue(ctx, agent, issue.ID, issue.Properties); rerr != nil {
+	if rerr := s.resolveFailoverTier(ctx, agent, issue, failed.TriggerCommentID, failed.OriginatorUserID); rerr != nil {
 		if !errors.Is(rerr, errNoTierCapacity) {
 			slog.Warn("tier failover: resolve next tier failed",
 				"task_id", util.UUIDToString(failed.ID), "error", rerr)
@@ -120,13 +131,18 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 		return
 	}
 
+	// M-699: a wakeup-fired run's prompt is its wakeup note, not the trigger
+	// comment. Carry the rendered note and the structured facts, minus the
+	// wakeup identity (see the doc comment).
+	handoffNote, extraContext := failoverInheritedWakeupContext(failed)
+
 	replacement, err := s.enqueueIssueTaskWithCommentPlanAndOverride(
 		ctx,
 		issue,
 		failed.TriggerCommentID,
 		failed.CoalescedCommentIds,
 		false, // forceFreshSession: the new tier has no session to resume
-		"",    // handoffNote: the trigger's own note belongs to the failed run
+		handoffNote,
 		failed.OriginatorUserID,
 		pgtype.UUID{},        // rerunOfTaskID: a failover is not a manual rerun
 		pgtype.Timestamptz{}, // fireAt: dispatch now
@@ -134,6 +150,7 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 		false,                // freshRerun
 		false,                // wasCorrected
 		TierTriggerOverride{},
+		extraContext,
 	)
 	if err != nil {
 		switch {
@@ -165,4 +182,55 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 		"replacement_member_id", util.UUIDToString(replacement.TierMemberID),
 		"failure_reason", failureReason,
 	)
+}
+
+// resolveFailoverTier asks the same decision point the replacement enqueue
+// uses whether an eligible tier member remains, and reports errNoTierCapacity
+// when none does. A Role's tiers come from the role-keyed index (M-499), not
+// agent_tier, so resolving it through the use_tiers-only resolver would always
+// look empty and silently disable failover for exactly the Role runs the
+// feature exists for. The trigger comment carries the M-662 soft thread
+// preference, so the check sees the tier the enqueue would actually pick.
+func (s *TaskService) resolveFailoverTier(ctx context.Context, agent db.Agent, issue db.Issue, triggerCommentID, requester pgtype.UUID) error {
+	override := s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, TierTriggerOverride{})
+	// queuedOnly is the resolver's "no member has capacity": the enqueue would
+	// still insert a parked row, which is not a replacement run.
+	_, _, queuedOnly, err := s.applyTierResolutionWithOverride(ctx, agent, issue.ID, issue.Properties, override, requester)
+	if err != nil {
+		return err
+	}
+	if queuedOnly {
+		return errNoTierCapacity
+	}
+	return nil
+}
+
+// failoverInheritedWakeupContext returns the prompt context a replacement must
+// inherit from a wakeup-fired run: the rendered handoff note (instruction plus
+// trigger facts) and the structured wakeup_evidence, tagged with the task it
+// came from. It returns nothing for an ordinary run, whose trigger comment is
+// already carried and whose note belongs to the failed run.
+//
+// wakeup_id/wakeup_revision/wakeup_chain are intentionally omitted: CheckClaim
+// treats a context with wakeup_id as a live wakeup run and refuses it once the
+// rule is spent or disabled, and the wakeup lifecycle queries cancel unstarted
+// rows that carry it. The payload is what the replacement needs; the
+// authorization was already spent by the run that failed.
+func failoverInheritedWakeupContext(failed db.AgentTaskQueue) (string, []byte) {
+	var source struct {
+		WakeupID string          `json:"wakeup_id"`
+		Evidence json.RawMessage `json:"wakeup_evidence"`
+	}
+	if err := json.Unmarshal(failed.Context, &source); err != nil || source.WakeupID == "" {
+		return "", nil
+	}
+	inherited := map[string]any{"failover_of_task_id": util.UUIDToString(failed.ID)}
+	if len(source.Evidence) > 0 && string(source.Evidence) != "null" {
+		inherited["wakeup_evidence"] = source.Evidence
+	}
+	raw, err := json.Marshal(inherited)
+	if err != nil {
+		return "", nil
+	}
+	return failed.HandoffNote.String, raw
 }
