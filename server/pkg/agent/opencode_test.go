@@ -1332,6 +1332,63 @@ printf '{"type":"step_finish","timestamp":3,"sessionID":"ses_fake","part":{"type
 `
 }
 
+// TestOpencodeBackendForkArgs pins the run transport's fork flags: a fork sends
+// the parent with --fork, and a resume of the thread's own session wins.
+func TestOpencodeBackendForkArgs(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		resume   string
+		session  string
+		wantFork bool
+	}{
+		{name: "fork", session: "ses_parent", wantFork: true},
+		{name: "resume wins", resume: "ses_thread", session: "ses_thread"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tempDir := t.TempDir()
+			argsFile := filepath.Join(tempDir, "argv.txt")
+			fakePath := filepath.Join(tempDir, "opencode")
+			writeTestExecutable(t, fakePath, []byte(fakeOpencodeScript()))
+			backend, err := New("opencode", Config{
+				ExecutablePath: fakePath,
+				Logger:         slog.Default(),
+				Env:            map[string]string{"OPENCODE_ARGS_FILE": argsFile},
+			})
+			if err != nil {
+				t.Fatalf("new opencode backend: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			session, err := backend.Execute(ctx, "prompt", ExecOptions{
+				Cwd:             t.TempDir(),
+				Timeout:         5 * time.Second,
+				ResumeSessionID: tc.resume,
+				ForkParent:      "ses_parent",
+			})
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			go func() {
+				for range session.Messages {
+				}
+			}()
+			<-session.Result
+
+			raw, err := os.ReadFile(argsFile)
+			if err != nil {
+				t.Fatalf("read args file: %v", err)
+			}
+			args := strings.Split(strings.TrimSpace(string(raw)), "\n")
+			if !containsPair(args, "--session", tc.session) || containsString(args, "--fork") != tc.wantFork {
+				t.Fatalf("args = %v, want --session %s, fork=%v", args, tc.session, tc.wantFork)
+			}
+		})
+	}
+}
+
 func containsString(items []string, want string) bool {
 	for _, item := range items {
 		if item == want {

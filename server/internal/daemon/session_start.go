@@ -353,14 +353,17 @@ func decideThreadSessionStart(in sessionStartInput) dshSessionStartPlan {
 			EndedAt:   parseDshSessionEndedAt(in.PriorEndedAt),
 			WorkDir:   in.PriorWorkDir,
 		}
-		plan := decideResumeCandidate(in, candidate, in.PriorContextTokens, in.PriorModel, false)
+		plan := decideResumeCandidate(in, candidate, in.PriorContextTokens, in.PriorModel, in.PriorPinned)
 		if plan.Verdict == dshSessionStartResumed {
 			return plan
 		}
 		// The thread's session cannot carry this turn. A warm fork of the
 		// issue-level parent still beats a cold start, and the warmth guard
 		// rejects the same dead session when it is the newest one.
-		if fork, ok := decideWarmFork(in); ok {
+		// Only a fork that actually happens replaces the thread's verdict. A
+		// rejected parent leaves the plan as it is: its NewThread mark would
+		// hide that this existing thread lost its continuity.
+		if fork, ok := decideWarmFork(in); ok && fork.Verdict == sessionStartForkedWarm {
 			fork.Reason = plan.Reason + "; " + fork.Reason
 			return fork
 		}

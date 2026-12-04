@@ -6,6 +6,8 @@ package daemon
 // ceiling, the Role model-switch guard, and the dsh cold-seed preservation.
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -569,6 +571,17 @@ func TestDecideThreadForkSessionStart(t *testing.T) {
 			wantReason:  "cold:",
 		},
 		{
+			// An answered ask/plan rerun parks with no end time: only the
+			// pin makes its thread session resumable.
+			name: "pinned thread session resumes without an end time",
+			mutate: func(in *sessionStartInput) {
+				in.PriorSessionID = threadID
+				in.PriorPinned = true
+			},
+			wantVerdict: dshSessionStartResumed,
+			wantResume:  threadID,
+		},
+		{
 			name: "always_new never forks",
 			mutate: func(in *sessionStartInput) {
 				in.Cfg.Policy = sessionGateAlwaysNew
@@ -609,5 +622,77 @@ func TestDecideThreadForkSessionStart(t *testing.T) {
 	unreachableCase.ForkReachable = false
 	if plan := decideSessionStart(unreachableCase); plan.Verdict != dshSessionStartFresh {
 		t.Fatalf("verdict = %q, want fresh with an unreachable parent", plan.Verdict)
+	}
+}
+
+// TestRejectedThreadSessionKeepsContinuityLoss pins that a thread which had a
+// session, and cannot fork either, is not reported as a new thread: that mark
+// would suppress the lost-continuity disclosure.
+func TestRejectedThreadSessionKeepsContinuityLoss(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	cfg := defaultSessionGateConfig()
+	cfg.Scope = sessionGateScopeThread
+	cfg.Policy = sessionGateForkOnNewThread
+	cfg.ForkWhenWarm = true
+	for _, forkSupported := range []bool{true, false} {
+		plan := decideSessionStart(sessionStartInput{
+			Now:                 now,
+			Cfg:                 cfg,
+			Provider:            "claude",
+			PriorSessionID:      "sess-thread",
+			PriorEndedAt:        now.Add(-90 * time.Minute).Format(time.RFC3339),
+			ForkParentSessionID: "sess-parent",
+			ForkParentEndedAt:   now.Add(-90 * time.Minute).Format(time.RFC3339),
+			ForkSupported:       forkSupported,
+			ForkReachable:       true,
+		})
+		if plan.Verdict != dshSessionStartFresh || plan.NewThread || plan.Candidate.SessionID != "sess-thread" {
+			t.Fatalf("fork supported=%v: plan = %+v, want the thread's own fresh verdict", forkSupported, plan)
+		}
+	}
+}
+
+// TestForkParentReachable pins that a fork parent is judged on its own store:
+// Codex needs the parent's rollout, and Pi needs the parent's recorded cwd.
+func TestForkParentReachable(t *testing.T) {
+	workDir := t.TempDir()
+	codexHome := t.TempDir()
+	sessions := filepath.Join(codexHome, "sessions")
+	if err := os.MkdirAll(sessions, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rollout := filepath.Join(sessions, "rollout-2026-12-04T12-00-00-sess-present.jsonl")
+	if err := os.WriteFile(rollout, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	piSession := filepath.Join(t.TempDir(), "parent.jsonl")
+	header := `{"type":"session","cwd":"` + filepath.ToSlash(filepath.Join(workDir, "gone")) + `"}` + "\n"
+	if err := os.WriteFile(piSession, []byte(header), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name           string
+		provider       string
+		parent         string
+		parentWorkDir  string
+		refusesMissing bool
+		want           bool
+	}{
+		{name: "no parent", provider: "claude", parentWorkDir: workDir},
+		{name: "claude same workdir", provider: "claude", parent: "sess", parentWorkDir: workDir, want: true},
+		{name: "claude other workdir", provider: "claude", parent: "sess", parentWorkDir: t.TempDir()},
+		{name: "codex rollout present", provider: "codex", parent: "sess-present", parentWorkDir: workDir, want: true},
+		{name: "codex rollout missing", provider: "codex", parent: "sess-absent", parentWorkDir: workDir},
+		{name: "pi parent cwd gone", provider: "pi", parent: piSession, refusesMissing: true},
+		{name: "pi tolerant runtime", provider: "pi", parent: piSession, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := forkParentReachable(tc.provider, tc.parent, tc.parentWorkDir, workDir, codexHome, true, tc.refusesMissing, false)
+			if got != tc.want {
+				t.Fatalf("forkParentReachable = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

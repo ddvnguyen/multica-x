@@ -103,6 +103,25 @@ func TestBuildClaudeArgsForkParent(t *testing.T) {
 	}
 }
 
+// TestBuildPiArgsForkParent pins Pi's fork flags: --fork names the parent and
+// --session-id the child, and neither travels with a resume's --session.
+func TestBuildPiArgsForkParent(t *testing.T) {
+	t.Parallel()
+
+	forkArgs := buildPiArgsFor("pi", "", ExecOptions{ForkParent: "parent.jsonl", piForkSessionID: "child"}, slog.Default())
+	if !containsPair(forkArgs, "--fork", "parent.jsonl") || !containsPair(forkArgs, "--session-id", "child") {
+		t.Fatalf("fork args = %v, want --fork parent.jsonl --session-id child", forkArgs)
+	}
+	if slices.Contains(forkArgs, "--session") {
+		t.Fatalf("fork args = %v must not resume as well", forkArgs)
+	}
+
+	resumeArgs := buildPiArgsFor("pi", "thread.jsonl", ExecOptions{ForkParent: "parent.jsonl"}, slog.Default())
+	if !containsPair(resumeArgs, "--session", "thread.jsonl") || slices.Contains(resumeArgs, "--fork") {
+		t.Fatalf("resume args = %v, want --session thread.jsonl without --fork", resumeArgs)
+	}
+}
+
 // containsPair reports whether args holds flag immediately followed by value.
 func containsPair(args []string, flag, value string) bool {
 	for i := 0; i+1 < len(args); i++ {
