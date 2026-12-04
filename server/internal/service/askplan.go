@@ -68,10 +68,13 @@ const WaitReasonAskPlan = "awaiting human answer"
 
 // Who decided a question card (agent_question_card.answered_by_type).
 // AnsweredByAgent is the project lead answering on the Owner's behalf after
-// the M-332 escalation; everything else is a member's own answer.
+// the M-332 escalation; AnsweredByAutoDefault is the M-709 timeout sweeper
+// applying the asker's own declared defaults (no person decided; answered_by
+// stays NULL); everything else is a member's own answer.
 const (
-	AnsweredByMember = "member"
-	AnsweredByAgent  = "agent"
+	AnsweredByMember      = "member"
+	AnsweredByAgent       = "agent"
+	AnsweredByAutoDefault = "auto_default"
 )
 
 // ErrQuestionCardClosed / ErrPlanClosed / ErrPlanStaleRevision are business
@@ -79,13 +82,13 @@ const (
 // or the caller fenced on an older revision (port of team-room's
 // stale_doc_revision). Handlers map them to 409 with the current value.
 var (
-	ErrQuestionCardClosed = errors.New("question card is no longer open")
-	ErrPlanClosed         = errors.New("plan is final and no longer changes")
-	ErrPlanStaleRevision  = errors.New("plan changed since this revision")
-	ErrPlanNotInReview    = errors.New("plan is not awaiting a verdict")
-	ErrPlanNeedsComment   = errors.New("changes_requested needs at least one comment or a note")
-	ErrPlanNotPlanning    = errors.New("a plan is proposed only while the issue is backlog, todo or planing_2 with no other active task")
-	ErrTaskNotRunning     = errors.New("task is not running")
+	ErrQuestionCardClosed   = errors.New("question card is no longer open")
+	ErrPlanClosed           = errors.New("plan is final and no longer changes")
+	ErrPlanStaleRevision    = errors.New("plan changed since this revision")
+	ErrPlanNotInReview      = errors.New("plan is not awaiting a verdict")
+	ErrPlanNeedsComment     = errors.New("changes_requested needs at least one comment or a note")
+	ErrPlanNotPlanning      = errors.New("a plan is proposed only while the issue is backlog, todo or planing_2 with no other active task")
+	ErrTaskNotRunning       = errors.New("task is not running")
 	ErrParkedAgentArchived  = errors.New("parked agent is archived; resume run cannot be enqueued")
 	ErrParkedAgentNoRuntime = errors.New("parked agent has no runtime; resume run cannot be enqueued")
 )
@@ -186,8 +189,11 @@ func SettleParkedAskPlanForTasks(ctx context.Context, q *db.Queries, tasks []db.
 // the handler orders the calls and rolls nothing back on block failure (a
 // task that finished mid-ask keeps its card, which a human can still read —
 // answering it then fails the CAS, which is honest).
-func (s *TaskService) CreateQuestionCard(ctx context.Context, task db.AgentTaskQueue, workspaceID pgtype.UUID, contextText string, questions json.RawMessage) (db.AgentQuestionCard, error) {
-	card, err := s.Queries.CreateAgentQuestionCard(ctx, db.CreateAgentQuestionCardParams{
+func (s *TaskService) CreateQuestionCard(ctx context.Context, task db.AgentTaskQueue, workspaceID pgtype.UUID, contextText string, questions json.RawMessage, timeoutAction string, timeoutSeconds *int32) (db.AgentQuestionCard, error) {
+	if timeoutAction != "auto_approve" {
+		timeoutAction = "wait"
+	}
+	params := db.CreateAgentQuestionCardParams{
 		ID:               dbid.NewV7(),
 		WorkspaceID:      workspaceID,
 		IssueID:          task.IssueID,
@@ -196,7 +202,12 @@ func (s *TaskService) CreateQuestionCard(ctx context.Context, task db.AgentTaskQ
 		Context:          pgtype.Text{String: contextText, Valid: contextText != ""},
 		Questions:        questions,
 		TriggerCommentID: task.TriggerCommentID,
-	})
+		TimeoutAction:    timeoutAction,
+	}
+	if timeoutSeconds != nil {
+		params.TimeoutSeconds = pgtype.Int4{Int32: *timeoutSeconds, Valid: true}
+	}
+	card, err := s.Queries.CreateAgentQuestionCard(ctx, params)
 	if err != nil {
 		return db.AgentQuestionCard{}, fmt.Errorf("create question card: %w", err)
 	}
@@ -220,7 +231,9 @@ func (s *TaskService) CreateQuestionCard(ctx context.Context, task db.AgentTaskQ
 // M-332 escalation. It travels to the row so the resumed run and the Decisions
 // surfaces never present a lead's pick as the Owner's own.
 func (s *TaskService) AnswerQuestionCard(ctx context.Context, cardID, workspaceID, answeredBy pgtype.UUID, answeredByType string, answers json.RawMessage) (db.AgentQuestionCard, *db.AgentTaskQueue, error) {
-	if answeredByType != AnsweredByAgent {
+	switch answeredByType {
+	case AnsweredByAgent, AnsweredByAutoDefault:
+	default:
 		answeredByType = AnsweredByMember
 	}
 	answered, err := s.Queries.AnswerAgentQuestionCard(ctx, db.AnswerAgentQuestionCardParams{
@@ -236,21 +249,77 @@ func (s *TaskService) AnswerQuestionCard(ctx context.Context, cardID, workspaceI
 		return db.AgentQuestionCard{}, nil, fmt.Errorf("answer question card: %w", err)
 	}
 	card := answered
-	// M-691: the answer is committed from here on, so every return path must
-	// leave the thread record. The mirror used to run only after a successful
-	// resume enqueue, so a failure there (e.g. ErrParkedAgentArchived) lost the
-	// answer's mirror, its member-filtered wakeup, and the thread record. Defer
-	// it so it runs once, after the resume attempt, on success and failure
-	// alike; it is best-effort like the other post-commit housekeeping.
-	defer s.mirrorQuestionAnswerToThread(ctx, card, answers)
+	resumeTask, err := s.resumeAnsweredQuestionCard(ctx, card, answers, answeredBy)
+	if err != nil {
+		return card, nil, err
+	}
+	return card, resumeTask, nil
+}
 
+// AutoApproveParkedQuestionCard is M-709's opt-in timeout path: an open
+// 'auto_approve' card whose deadline has passed is answered with the default
+// option each question declared. The status CAS in AnswerAgentQuestionCard is
+// the first-answer-wins gate, so an Owner answer that commits first makes this
+// a clean no-op. answered_by stays NULL and answered_by_type records
+// 'auto_default': no person decided. The resume, mirror and inbox housekeeping
+// are shared with every other answer path.
+func (s *TaskService) AutoApproveParkedQuestionCard(ctx context.Context, cardID pgtype.UUID) (bool, error) {
+	card, err := s.Queries.GetAgentQuestionCard(ctx, cardID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("load question card: %w", err)
+	}
+	if card.Status != "open" || card.TimeoutAction != "auto_approve" {
+		return false, nil
+	}
+	answers, err := buildDefaultAnswers(card.Questions)
+	if err != nil {
+		// Fail closed: a malformed card is never auto-answered.
+		slog.Warn("ask auto-approve skipped: cannot build defaults",
+			"card_id", util.UUIDToString(card.ID), "error", err)
+		return false, nil
+	}
+	answered, err := s.Queries.AnswerAgentQuestionCard(ctx, db.AnswerAgentQuestionCardParams{
+		ID:             card.ID,
+		Answers:        answers,
+		AnsweredBy:     pgtype.UUID{Valid: false},
+		AnsweredByType: AnsweredByAutoDefault,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// The Owner answered first; this is the documented no-op.
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("auto-approve question card: %w", err)
+	}
+	if _, err := s.resumeAnsweredQuestionCard(ctx, answered, answers, pgtype.UUID{Valid: false}); err != nil {
+		return true, err
+	}
+	slog.Info("ask card auto-approved its defaults",
+		"card_id", util.UUIDToString(answered.ID),
+		"issue_id", util.UUIDToString(answered.IssueID),
+		"task_id", util.UUIDToString(answered.TaskID),
+	)
+	return true, nil
+}
+
+// resumeAnsweredQuestionCard runs the post-answer side effects every answer
+// path shares: the resume run (or the pending-slot handoff), the queued-event
+// broadcast, inbox archival and the thread mirror.
+func (s *TaskService) resumeAnsweredQuestionCard(ctx context.Context, card db.AgentQuestionCard, answers json.RawMessage, answeredBy pgtype.UUID) (*db.AgentTaskQueue, error) {
+	// M-691: the answer is committed from here on, so every return path must
+	// leave the thread record. Defer the mirror so it runs once, after the
+	// resume attempt, on success and failure alike.
+	defer s.mirrorQuestionAnswerToThread(ctx, card, answers)
 	parked, err := s.Queries.GetAgentTask(ctx, card.TaskID)
 	if err != nil {
-		return db.AgentQuestionCard{}, nil, fmt.Errorf("load parked task: %w", err)
+		return nil, fmt.Errorf("load parked task: %w", err)
 	}
 	issue, err := s.Queries.GetIssue(ctx, parked.IssueID)
 	if err != nil {
-		return db.AgentQuestionCard{}, nil, fmt.Errorf("load issue: %w", err)
+		return nil, fmt.Errorf("load issue: %w", err)
 	}
 	narrator := ""
 	if card.AnsweredByType == AnsweredByAgent {
@@ -272,7 +341,7 @@ func (s *TaskService) AnswerQuestionCard(ctx context.Context, cardID, workspaceI
 			// handoff to that run instead of losing the answer.
 			attached, attachErr := s.attachAskPlanHandoffToPendingTask(ctx, s.Queries, issue, parked.AgentID, EvidenceQuestionAnswer, card.ID, note)
 			if attachErr != nil {
-				return card, nil, attachErr
+				return nil, attachErr
 			}
 			if attached == nil {
 				// The pending run drained between the enqueue and the
@@ -280,14 +349,14 @@ func (s *TaskService) AnswerQuestionCard(ctx context.Context, cardID, workspaceI
 				// still resumes a run.
 				retry, retryErr := s.enqueueAskPlanResumeTask(ctx, issue, parked, EvidenceQuestionAnswer, card.ID, note, answeredBy, false)
 				if retryErr != nil {
-					return card, nil, retryErr
+					return nil, retryErr
 				}
 				resumeTask = retry
 			} else {
 				resumeTask = *attached
 			}
 		} else {
-			return card, nil, err
+			return nil, err
 		}
 	}
 	postAskPlanResumeCommit(ctx, s, resumeTask)
@@ -302,7 +371,43 @@ func (s *TaskService) AnswerQuestionCard(ctx context.Context, cardID, workspaceI
 			"card_id", util.UUIDToString(card.ID),
 			"issue_id", util.UUIDToString(card.IssueID), "error", err)
 	}
-	return card, &resumeTask, nil
+	// M-500: mirror is now deferred at the top of this function (M-691).
+	return &resumeTask, nil
+}
+
+// buildDefaultAnswers turns a card's declared default options into the answers
+// JSON the answer path stores. It fails closed: a question with no default, or
+// a single-choice question with more than one, is not auto-answered.
+func buildDefaultAnswers(questions json.RawMessage) (json.RawMessage, error) {
+	var qs []struct {
+		Multiple bool `json:"multiple"`
+		Options  []struct {
+			Default bool `json:"default"`
+		} `json:"options"`
+	}
+	if err := json.Unmarshal(questions, &qs); err != nil {
+		return nil, err
+	}
+	if len(qs) == 0 {
+		return nil, errors.New("card has no questions")
+	}
+	answers := make([]askPlanAnswer, len(qs))
+	for i, q := range qs {
+		selected := make([]int, 0, 1)
+		for idx, o := range q.Options {
+			if o.Default {
+				selected = append(selected, idx)
+			}
+		}
+		if len(selected) == 0 {
+			return nil, fmt.Errorf("question %d has no default option", i+1)
+		}
+		if !q.Multiple && len(selected) > 1 {
+			return nil, fmt.Errorf("question %d has more than one default option", i+1)
+		}
+		answers[i] = askPlanAnswer{Selected: selected}
+	}
+	return json.Marshal(answers)
 }
 
 // postAskPlanResumeCommit runs the post-commit side effects every ask/plan
@@ -353,12 +458,18 @@ func (s *TaskService) mirrorQuestionAnswerToThread(ctx context.Context, card db.
 		return
 	}
 	comment := created.Comment()
+	actorType, actorID := card.AnsweredByType, util.UUIDToString(card.AnsweredBy)
+	if card.AnsweredByType == AnsweredByAutoDefault {
+		// No person decided: stay a system fact so no member-filtered
+		// subscription mistakes the auto-approval for the Owner's reply.
+		actorType, actorID = "system", ""
+	}
 	if s.Bus != nil {
 		s.Bus.Publish(events.Event{
 			Type:        protocol.EventCommentCreated,
 			WorkspaceID: util.UUIDToString(card.WorkspaceID),
-			ActorType:   card.AnsweredByType,
-			ActorID:     util.UUIDToString(card.AnsweredBy),
+			ActorType:   actorType,
+			ActorID:     actorID,
 			Payload: map[string]any{
 				"comment": map[string]any{
 					"id":          util.UUIDToString(comment.ID),
@@ -401,8 +512,12 @@ func (s *TaskService) createAskAnswerMirrorComment(ctx context.Context, card db.
 		return db.CreateCommentRow{}, fmt.Errorf("begin ask answer mirror: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `SELECT set_config('multica.actor_type',$1,true),set_config('multica.actor_id',$2,true),set_config('multica.ask_answer_actor','true',true)`, card.AnsweredByType, util.UUIDToString(card.AnsweredBy)); err != nil {
-		return db.CreateCommentRow{}, fmt.Errorf("set ask answer mirror actor: %w", err)
+	// An auto-approved answer has no person behind it: leave the platform
+	// comment attributed as system, with no borrowed actor.
+	if card.AnsweredByType != AnsweredByAutoDefault {
+		if _, err = tx.Exec(ctx, `SELECT set_config('multica.actor_type',$1,true),set_config('multica.actor_id',$2,true),set_config('multica.ask_answer_actor','true',true)`, card.AnsweredByType, util.UUIDToString(card.AnsweredBy)); err != nil {
+			return db.CreateCommentRow{}, fmt.Errorf("set ask answer mirror actor: %w", err)
+		}
 	}
 	created, err := s.Queries.WithTx(tx).CreateComment(ctx, params)
 	if err != nil {
@@ -422,8 +537,11 @@ func renderAnswerThreadSummary(card db.AgentQuestionCard, answers json.RawMessag
 	_ = json.Unmarshal(card.Questions, &qs)
 	_ = json.Unmarshal(answers, &as)
 	who := "The Owner"
-	if card.AnsweredByType == AnsweredByAgent {
+	switch card.AnsweredByType {
+	case AnsweredByAgent:
 		who = "The project lead, on the Owner's behalf"
+	case AnsweredByAutoDefault:
+		who = "The platform, auto-approving the declared defaults (no human answer)"
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s answered this question card (%s):", who, util.UUIDToString(card.ID))
@@ -858,9 +976,12 @@ func renderQuestionAnswerHandoff(card db.AgentQuestionCard, answers json.RawMess
 	_ = json.Unmarshal(card.Questions, &qs)
 	_ = json.Unmarshal(answers, &as)
 	var b strings.Builder
-	if strings.TrimSpace(byAgent) != "" {
+	switch {
+	case card.AnsweredByType == AnsweredByAutoDefault:
+		b.WriteString("No human answer arrived before this card's deadline, so the platform auto-approved the defaults you declared for it. This run resumes the session that asked the question; continue with the answers below and note in your result that they were auto-approved defaults, not a human decision.\n\n")
+	case strings.TrimSpace(byAgent) != "":
 		fmt.Fprintf(&b, "Your question was answered by %s, the project lead, on the Owner's behalf: the Owner did not answer it directly. This run resumes the session that asked it; treat the answers below as the decision to continue with, and say in your result that the lead decided it on the Owner's behalf.\n\n", strings.TrimSpace(byAgent))
-	} else {
+	default:
 		b.WriteString("Your question was answered by a human. This run resumes the session that asked it; treat the answers below as the human's reply and continue the task accordingly.\n\n")
 	}
 	if card.Context.Valid && strings.TrimSpace(card.Context.String) != "" {

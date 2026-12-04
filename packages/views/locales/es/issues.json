@@ -2379,7 +2379,10 @@
     "sent": "Answer sent",
     "failed": "Could not send your answer. Try again.",
     "multiline_hint": "Intro para una línea nueva. ⌘/Ctrl+Intro envía.",
-    "submit_shortcut": "⌘/Ctrl+Intro envía"
+    "submit_shortcut": "⌘/Ctrl+Intro envía",
+    "default_badge": "Predeterminada",
+    "auto_approve_hint": "Aprobará la opción predeterminada a las {{time}} si no respondes",
+    "wait_hint": "Esperando tu respuesta — seguirá abierta hasta que respondas"
   },
   "ask_plan": {
     "plan_draft": "The agent is preparing this plan — there is nothing to review yet.",

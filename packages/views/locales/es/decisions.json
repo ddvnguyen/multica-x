@@ -36,6 +36,7 @@
     "answered": "Respondido {{age}}",
     "by": "{{actor}}",
     "by_lead": "{{actor}} en nombre del propietario",
+    "by_auto_default": "Opción predeterminada aprobada automáticamente (sin respuesta humana)",
     "unknown_actor": "Un miembro",
     "loading": "Cargando la solicitud…",
     "error_title": "No se ha podido cargar esta solicitud",

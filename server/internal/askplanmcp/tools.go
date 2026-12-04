@@ -26,6 +26,10 @@ const (
 	AskLabelLimit = 40
 	// AskDescriptionLimit bounds one option description, in characters.
 	AskDescriptionLimit = 200
+	// AskTimeoutMinSeconds/AskTimeoutMaxSeconds bound the opt-in
+	// auto-approve deadline; the built-in default stays 300s.
+	AskTimeoutMinSeconds = 60
+	AskTimeoutMaxSeconds = 86400
 	// PlanTitleLimit bounds the plan title. It mirrors the literal 200 in
 	// handler/askplan.go SubmitPlan — that edge has no named constant, so
 	// this one is pinned by the tool's own tests instead of the parity test.
@@ -43,7 +47,7 @@ func toolDescriptors() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "ask",
-			"description": "Ask the human a decision question instead of blocking in prose or guessing. One card carries 1 to 6 questions, each with 2 to 4 options (a short label plus a one-sentence description of what happens) and always a written answer field too. The call returns immediately after the card is created: this task then ends its run as blocked (\"awaiting human\") and the answer arrives in the resumed run's prompt — stop working after the call succeeds, before any step no one can undo. A failed call is a tool error and does NOT park the task; fix the argument or carry on without the card.",
+			"description": "Ask the human a decision question instead of blocking in prose or guessing. One card carries 1 to 6 questions, each with 2 to 4 options (a short label plus a one-sentence description of what happens) and always a written answer field too. The call returns immediately after the card is created: this task then ends its run as blocked (\"awaiting human\") and the answer arrives in the resumed run's prompt — stop working after the call succeeds, before any step no one can undo. A failed call is a tool error and does NOT park the task; fix the argument or carry on without the card. By default the card waits for the human indefinitely (timeout_action \"wait\"). Set timeout_action \"auto_approve\" ONLY for reversible, routine decisions with a safe default: then mark exactly one option default:true per single-choice question (every question needs one), and after timeout_seconds (60..86400, default the project's ask timeout) the platform answers with those defaults and resumes you. Use \"wait\" for Owner-only, irreversible or product-direction decisions.",
 			"inputSchema": map[string]any{
 				"type":     "object",
 				"required": []string{"questions"},
@@ -52,6 +56,17 @@ func toolDescriptors() []map[string]any {
 						"type":        "string",
 						"maxLength":   AskContextLimit,
 						"description": "Optional background the human needs to answer, at most 1200 characters.",
+					},
+					"timeout_action": map[string]any{
+						"type":        "string",
+						"enum":        []string{"wait", "auto_approve"},
+						"description": "wait (default): the card stays open until the human answers, with no agent run on timeout. auto_approve: at the deadline the platform answers with each question's declared default:true option and resumes this run. Only for reversible decisions.",
+					},
+					"timeout_seconds": map[string]any{
+						"type":        "integer",
+						"minimum":     AskTimeoutMinSeconds,
+						"maximum":     AskTimeoutMaxSeconds,
+						"description": "Auto-approve deadline in seconds, 60 to 86400. Omit to use the project's effective ask timeout.",
 					},
 					"questions": map[string]any{
 						"type":        "array",
@@ -91,6 +106,10 @@ func toolDescriptors() []map[string]any {
 												"type":        "string",
 												"maxLength":   AskDescriptionLimit,
 												"description": "One sentence on what happens if it is picked, at most 200 characters.",
+											},
+											"default": map[string]any{
+												"type":        "boolean",
+												"description": "true marks the option the platform applies on an auto_approve timeout (and the recommended option the human sees first). Required on exactly one option per single-choice question when timeout_action is auto_approve.",
 											},
 										},
 									},

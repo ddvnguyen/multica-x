@@ -232,20 +232,19 @@ func TestRenderAnswerThreadSummary(t *testing.T) {
 	}
 }
 
-// M-500: the escalation comment names the waiting decision and says leaving
-// the card for the Owner is valid.
-func TestRenderAskPlanEscalationCommentNamesDecision(t *testing.T) {
-	var task db.AgentTaskQueue
-	task.TriggerEvidenceKind = pgtype.Text{String: EvidenceQuestionAnswer, Valid: true}
-	got := renderAskPlanEscalationComment(task, 300, "built-in default", "agent", "Claude Architect", true, "Q1: Which release day?")
+// M-709: the auto-approve handoff is explicit that no human answered, so the
+// resumed run can say its choices were defaults rather than a decision.
+func TestRenderQuestionAnswerHandoffAutoDefault(t *testing.T) {
+	card := questionCardForTest(json.RawMessage(`[{"prompt":"Which release day?","options":[{"label":"Thursday","default":true},{"label":"Friday"}]}]`))
+	card.AnsweredByType = AnsweredByAutoDefault
+	got := renderQuestionAnswerHandoff(card, json.RawMessage(`[{"selected":[0]}]`), "")
 	for _, want := range []string{
-		"waited 300s",
-		"Q1: Which release day?",
-		"leaving the card for the Owner is a valid outcome",
-		"Claude Architect",
+		"auto-approved the defaults",
+		"not a human decision",
+		"Thursday",
 	} {
 		if !strings.Contains(got, want) {
-			t.Errorf("escalation comment missing %q:\n%s", want, got)
+			t.Errorf("auto-default handoff missing %q:\n%s", want, got)
 		}
 	}
 }

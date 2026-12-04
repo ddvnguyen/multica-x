@@ -27,6 +27,8 @@ func TestAskPlanMCPToolLimitsMatchHandler(t *testing.T) {
 		{"askContextLimit", askContextLimit, askplanmcp.AskContextLimit},
 		{"askLabelLimit", askLabelLimit, askplanmcp.AskLabelLimit},
 		{"askDescriptionLimit", askDescriptionLimit, askplanmcp.AskDescriptionLimit},
+		{"askTimeoutMinSeconds", askTimeoutMinSeconds, askplanmcp.AskTimeoutMinSeconds},
+		{"askTimeoutMaxSeconds", askTimeoutMaxSeconds, askplanmcp.AskTimeoutMaxSeconds},
 		{"planMaxSections", planMaxSections, askplanmcp.PlanMaxSections},
 		{"planSectionCharMax", planSectionCharMax, askplanmcp.PlanSectionCharMax},
 	}

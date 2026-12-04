@@ -123,6 +123,46 @@ func TestSubmitAskParksTaskAndCreatesCard(t *testing.T) {
 	}
 }
 
+// M-709: an auto_approve ask stores its policy and the resolved deadline, so
+// the sweeper and the UI read the same number.
+func TestSubmitAskAutoApproveStoresPolicy(t *testing.T) {
+	f := newAskPlanFixture(t)
+	body := validAskBody()
+	body["timeout_action"] = "auto_approve"
+	body["questions"] = []map[string]any{{
+		"prompt":  "Which release day?",
+		"options": []map[string]any{{"label": "Thursday", "default": true}, {"label": "Friday"}},
+	}}
+	var resp askResponse
+	testutil.Call(t, testHandler.SubmitAsk,
+		agentAskRequest(t, f, http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/tasks/"+f.taskID+"/ask", body),
+	).Want(http.StatusAccepted).JSON(&resp)
+
+	var action string
+	var seconds int
+	dbfx.QueryRow(t, `SELECT timeout_action, timeout_seconds FROM agent_question_card WHERE id=$1`, resp.CardID).Scan(&action, &seconds)
+	if action != "auto_approve" {
+		t.Fatalf("timeout_action = %q, want auto_approve", action)
+	}
+	if seconds <= 0 {
+		t.Fatalf("timeout_seconds = %d, want the resolved effective timeout", seconds)
+	}
+}
+
+// M-709: the edge refuses an auto_approve card whose question declares no
+// default, before anything is created or parked.
+func TestSubmitAskAutoApproveRequiresDefault(t *testing.T) {
+	f := newAskPlanFixture(t)
+	body := validAskBody()
+	body["timeout_action"] = "auto_approve"
+	testutil.Call(t, testHandler.SubmitAsk,
+		agentAskRequest(t, f, http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/tasks/"+f.taskID+"/ask", body),
+	).Want(http.StatusBadRequest)
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_question_card WHERE task_id=$1`, f.taskID); n != 0 {
+		t.Fatalf("cards created = %d, want 0 after a rejected ask", n)
+	}
+}
+
 func TestAnswerQuestionCardEnqueuesResumeTask(t *testing.T) {
 	f := newAskPlanFixture(t)
 	var ask askResponse
@@ -899,9 +939,9 @@ func TestRoleAgentPlanApproveAndAskAnswerResumeAndClaim(t *testing.T) {
 		t.Fatalf("plan resume stamps = (%s,%s,%s), want (%s,%s,%s)", gotRT, gotTier, gotMember, runtimeID, tierID, memberID)
 	}
 	claimed, err := testHandler.Queries.ClaimAgentTask(t.Context(), db.ClaimAgentTaskParams{
-		AgentID:           parseUUID(roleAgentID),
-		RuntimeID:         parseUUID(runtimeID),
-		RuntimeStaleSecs:  300,
+		AgentID:          parseUUID(roleAgentID),
+		RuntimeID:        parseUUID(runtimeID),
+		RuntimeStaleSecs: 300,
 	})
 	if err != nil || uuidToString(claimed.ID) != planResumeID {
 		t.Fatalf("ClaimAgentTask(plan resume) = (%v, %v), want %s", claimed.ID, err, planResumeID)

@@ -8,10 +8,12 @@
 -- name: CreateAgentQuestionCard :one
 INSERT INTO agent_question_card (
     id, workspace_id, issue_id, task_id, agent_id,
-    status, context, questions, trigger_comment_id
+    status, context, questions, trigger_comment_id,
+    timeout_action, timeout_seconds
 ) VALUES (
     @id, @workspace_id, @issue_id, @task_id, @agent_id,
-    'open', sqlc.narg('context'), @questions, sqlc.narg('trigger_comment_id')
+    'open', sqlc.narg('context'), @questions, sqlc.narg('trigger_comment_id'),
+    @timeout_action, sqlc.narg('timeout_seconds')
 )
 RETURNING *;
 
@@ -29,7 +31,9 @@ ORDER BY created_at DESC;
 -- handler maps it to 409. answers is stored verbatim in question order.
 -- answered_by_type says WHO decided: 'member' for the Owner (or any workspace
 -- member), 'agent' for the project lead answering on the Owner's behalf after
--- the M-332 escalation (answered_by is that agent's id).
+-- the M-332 escalation (answered_by is that agent's id), and 'auto_default'
+-- when the M-709 timeout sweeper applied the card's declared defaults
+-- (answered_by stays NULL — no person decided).
 UPDATE agent_question_card
 SET status = 'answered',
     answers = @answers,
@@ -253,18 +257,28 @@ WHERE issue_id = $1
 -- created immediately before the block, and SubmitAgentPlan sets the plan's
 -- updated_at as its last write before the block. Both joins ride their partial
 -- indexes (idx_aqc_task WHERE status='open', idx_ap_task WHERE status IN
--- ('draft','in_review','changes_requested')), so the scan touches live evidence
--- only. M-332: a live row that was already escalated is not a candidate — the
--- ladder escalates once and then waits for the Owner.
--- Settings come along because the effective timeout is per project; the
--- escalation judgment itself happens in Go, one row at a time.
+-- ('draft','in_review','change_requested')), so the scan touches live evidence
+-- only.
+--
+-- M-709: the ladder no longer escalates to an agent at the full timeout, so a
+-- candidate is a live park that has not been handled yet. The reminder stamp
+-- rides along so the sweeper can skip a second reminder attempt; it must NOT
+-- drop the row, because a reminded 'wait' card/plan is still settled (silently)
+-- at its full timeout. Settings come along because the effective timeout is per
+-- project; the judgment itself happens in Go, one row at a time.
 SELECT
     t.id AS task_id,
     t.issue_id,
     i.workspace_id,
     i.project_id,
+    i.status AS issue_status,
+    p.status AS project_status,
     w.settings AS workspace_settings,
     p.settings AS project_settings,
+    c.id AS card_id,
+    c.timeout_action,
+    c.timeout_seconds,
+    COALESCE(c.reminded_at, pl.reminded_at) AS reminded_at,
     COALESCE(c.created_at, pl.updated_at) AS parked_at
 FROM agent_task_queue t
 JOIN issue i ON i.id = t.issue_id
@@ -274,8 +288,8 @@ LEFT JOIN agent_question_card c ON c.task_id = t.id AND c.status = 'open'
 LEFT JOIN agent_plan pl ON pl.task_id = t.id AND pl.status = 'in_review'
 WHERE t.status = 'blocked'
   AND t.wait_reason = 'awaiting human answer'
-  AND ((c.id IS NOT NULL AND c.escalated_at IS NULL)
-       OR (pl.id IS NOT NULL AND pl.escalated_at IS NULL))
+  AND ((c.id IS NOT NULL AND c.status = 'open' AND c.escalated_at IS NULL)
+       OR (pl.id IS NOT NULL AND pl.status = 'in_review' AND pl.escalated_at IS NULL))
 ORDER BY COALESCE(c.created_at, pl.updated_at) ASC
 LIMIT $1;
 

@@ -279,7 +279,14 @@ export function AgentQuestionCard({
                             />
                           )}
                           <span className="min-w-0">
-                            <span className="block text-foreground">{option.label}</span>
+                            <span className="block text-foreground">
+                              {option.label}
+                              {option.default === true && (
+                                <span className="ml-1.5 rounded-xs bg-brand/10 px-1 py-0.5 text-micro text-brand">
+                                  {t(($) => $.agent_question.default_badge)}
+                                </span>
+                              )}
+                            </span>
                             {option.description !== undefined && (
                               <span className="block text-micro text-muted-foreground">{option.description}</span>
                             )}

@@ -36,6 +36,7 @@
     "answered": "Répondu {{age}}",
     "by": "{{actor}}",
     "by_lead": "{{actor}} au nom du propriétaire",
+    "by_auto_default": "Option par défaut validée automatiquement (sans réponse humaine)",
     "unknown_actor": "Un membre",
     "loading": "Chargement de la demande…",
     "error_title": "Impossible de charger cette demande",

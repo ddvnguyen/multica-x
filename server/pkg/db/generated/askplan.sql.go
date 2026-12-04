@@ -20,7 +20,7 @@ SET status = 'answered',
     answered_at = now(),
     updated_at = now()
 WHERE id = $1 AND status = 'open'
-RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at
+RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds
 `
 
 type AnswerAgentQuestionCardParams struct {
@@ -35,7 +35,9 @@ type AnswerAgentQuestionCardParams struct {
 // handler maps it to 409. answers is stored verbatim in question order.
 // answered_by_type says WHO decided: 'member' for the Owner (or any workspace
 // member), 'agent' for the project lead answering on the Owner's behalf after
-// the M-332 escalation (answered_by is that agent's id).
+// the M-332 escalation (answered_by is that agent's id), and 'auto_default'
+// when the M-709 timeout sweeper applied the card's declared defaults
+// (answered_by stays NULL — no person decided).
 func (q *Queries) AnswerAgentQuestionCard(ctx context.Context, arg AnswerAgentQuestionCardParams) (AgentQuestionCard, error) {
 	row := q.db.QueryRow(ctx, answerAgentQuestionCard,
 		arg.ID,
@@ -63,6 +65,8 @@ func (q *Queries) AnswerAgentQuestionCard(ctx context.Context, arg AnswerAgentQu
 		&i.EscalatedAt,
 		&i.AnsweredByType,
 		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
 	)
 	return i, err
 }
@@ -473,12 +477,14 @@ const createAgentQuestionCard = `-- name: CreateAgentQuestionCard :one
 
 INSERT INTO agent_question_card (
     id, workspace_id, issue_id, task_id, agent_id,
-    status, context, questions, trigger_comment_id
+    status, context, questions, trigger_comment_id,
+    timeout_action, timeout_seconds
 ) VALUES (
     $1, $2, $3, $4, $5,
-    'open', $6, $7, $8
+    'open', $6, $7, $8,
+    $9, $10
 )
-RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at
+RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds
 `
 
 type CreateAgentQuestionCardParams struct {
@@ -490,6 +496,8 @@ type CreateAgentQuestionCardParams struct {
 	Context          pgtype.Text `json:"context"`
 	Questions        []byte      `json:"questions"`
 	TriggerCommentID pgtype.UUID `json:"trigger_comment_id"`
+	TimeoutAction    string      `json:"timeout_action"`
+	TimeoutSeconds   pgtype.Int4 `json:"timeout_seconds"`
 }
 
 // S1-A1 (M-118) ask/plan queries: question cards (585) and revisioned plans
@@ -508,6 +516,8 @@ func (q *Queries) CreateAgentQuestionCard(ctx context.Context, arg CreateAgentQu
 		arg.Context,
 		arg.Questions,
 		arg.TriggerCommentID,
+		arg.TimeoutAction,
+		arg.TimeoutSeconds,
 	)
 	var i AgentQuestionCard
 	err := row.Scan(
@@ -529,6 +539,8 @@ func (q *Queries) CreateAgentQuestionCard(ctx context.Context, arg CreateAgentQu
 		&i.EscalatedAt,
 		&i.AnsweredByType,
 		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
 	)
 	return i, err
 }
@@ -592,7 +604,7 @@ UPDATE agent_question_card
 SET escalated_at = now(),
     updated_at = now()
 WHERE id = $1 AND status = 'open' AND escalated_at IS NULL
-RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at
+RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds
 `
 
 // M-332 escalation, once per card. The CAS on 'escalated_at IS NULL' is the
@@ -621,6 +633,8 @@ func (q *Queries) EscalateAgentQuestionCard(ctx context.Context, id pgtype.UUID)
 		&i.EscalatedAt,
 		&i.AnsweredByType,
 		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
 	)
 	return i, err
 }
@@ -714,7 +728,7 @@ func (q *Queries) GetAgentPlanForUpdate(ctx context.Context, id pgtype.UUID) (Ag
 }
 
 const getAgentQuestionCard = `-- name: GetAgentQuestionCard :one
-SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at FROM agent_question_card WHERE id = $1
+SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds FROM agent_question_card WHERE id = $1
 `
 
 func (q *Queries) GetAgentQuestionCard(ctx context.Context, id pgtype.UUID) (AgentQuestionCard, error) {
@@ -739,12 +753,14 @@ func (q *Queries) GetAgentQuestionCard(ctx context.Context, id pgtype.UUID) (Age
 		&i.EscalatedAt,
 		&i.AnsweredByType,
 		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
 	)
 	return i, err
 }
 
 const getAgentQuestionCardForUpdate = `-- name: GetAgentQuestionCardForUpdate :one
-SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at FROM agent_question_card WHERE id = $1 FOR UPDATE
+SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds FROM agent_question_card WHERE id = $1 FOR UPDATE
 `
 
 // M-131 expiry gate (amendment 2): the sweep transaction locks the evidence
@@ -774,6 +790,8 @@ func (q *Queries) GetAgentQuestionCardForUpdate(ctx context.Context, id pgtype.U
 		&i.EscalatedAt,
 		&i.AnsweredByType,
 		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
 	)
 	return i, err
 }
@@ -943,7 +961,7 @@ func (q *Queries) ListAgentPlanSectionVersionsUpto(ctx context.Context, arg List
 }
 
 const listOpenQuestionCardsByIssue = `-- name: ListOpenQuestionCardsByIssue :many
-SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at FROM agent_question_card
+SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds FROM agent_question_card
 WHERE issue_id = $1 AND status = 'open'
 ORDER BY created_at DESC
 `
@@ -976,6 +994,8 @@ func (q *Queries) ListOpenQuestionCardsByIssue(ctx context.Context, issueID pgty
 			&i.EscalatedAt,
 			&i.AnsweredByType,
 			&i.RemindedAt,
+			&i.TimeoutAction,
+			&i.TimeoutSeconds,
 		); err != nil {
 			return nil, err
 		}
@@ -993,8 +1013,14 @@ SELECT
     t.issue_id,
     i.workspace_id,
     i.project_id,
+    i.status AS issue_status,
+    p.status AS project_status,
     w.settings AS workspace_settings,
     p.settings AS project_settings,
+    c.id AS card_id,
+    c.timeout_action,
+    c.timeout_seconds,
+    COALESCE(c.reminded_at, pl.reminded_at) AS reminded_at,
     COALESCE(c.created_at, pl.updated_at) AS parked_at
 FROM agent_task_queue t
 JOIN issue i ON i.id = t.issue_id
@@ -1004,8 +1030,8 @@ LEFT JOIN agent_question_card c ON c.task_id = t.id AND c.status = 'open'
 LEFT JOIN agent_plan pl ON pl.task_id = t.id AND pl.status = 'in_review'
 WHERE t.status = 'blocked'
   AND t.wait_reason = 'awaiting human answer'
-  AND ((c.id IS NOT NULL AND c.escalated_at IS NULL)
-       OR (pl.id IS NOT NULL AND pl.escalated_at IS NULL))
+  AND ((c.id IS NOT NULL AND c.status = 'open' AND c.escalated_at IS NULL)
+       OR (pl.id IS NOT NULL AND pl.status = 'in_review' AND pl.escalated_at IS NULL))
 ORDER BY COALESCE(c.created_at, pl.updated_at) ASC
 LIMIT $1
 `
@@ -1015,8 +1041,14 @@ type ListParkedAskPlanSweepCandidatesRow struct {
 	IssueID           pgtype.UUID        `json:"issue_id"`
 	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
 	ProjectID         pgtype.UUID        `json:"project_id"`
+	IssueStatus       string             `json:"issue_status"`
+	ProjectStatus     pgtype.Text        `json:"project_status"`
 	WorkspaceSettings []byte             `json:"workspace_settings"`
 	ProjectSettings   []byte             `json:"project_settings"`
+	CardID            pgtype.UUID        `json:"card_id"`
+	TimeoutAction     pgtype.Text        `json:"timeout_action"`
+	TimeoutSeconds    pgtype.Int4        `json:"timeout_seconds"`
+	RemindedAt        pgtype.Timestamptz `json:"reminded_at"`
 	ParkedAt          pgtype.Timestamptz `json:"parked_at"`
 }
 
@@ -1028,11 +1060,15 @@ type ListParkedAskPlanSweepCandidatesRow struct {
 // created immediately before the block, and SubmitAgentPlan sets the plan's
 // updated_at as its last write before the block. Both joins ride their partial
 // indexes (idx_aqc_task WHERE status='open', idx_ap_task WHERE status IN
-// ('draft','in_review','changes_requested')), so the scan touches live evidence
-// only. M-332: a live row that was already escalated is not a candidate — the
-// ladder escalates once and then waits for the Owner.
-// Settings come along because the effective timeout is per project; the
-// escalation judgment itself happens in Go, one row at a time.
+// ('draft','in_review','change_requested')), so the scan touches live evidence
+// only.
+//
+// M-709: the ladder no longer escalates to an agent at the full timeout, so a
+// candidate is a live park that has not been handled yet. The reminder stamp
+// rides along so the sweeper can skip a second reminder attempt; it must NOT
+// drop the row, because a reminded 'wait' card/plan is still settled (silently)
+// at its full timeout. Settings come along because the effective timeout is per
+// project; the judgment itself happens in Go, one row at a time.
 func (q *Queries) ListParkedAskPlanSweepCandidates(ctx context.Context, limit int32) ([]ListParkedAskPlanSweepCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, listParkedAskPlanSweepCandidates, limit)
 	if err != nil {
@@ -1047,8 +1083,14 @@ func (q *Queries) ListParkedAskPlanSweepCandidates(ctx context.Context, limit in
 			&i.IssueID,
 			&i.WorkspaceID,
 			&i.ProjectID,
+			&i.IssueStatus,
+			&i.ProjectStatus,
 			&i.WorkspaceSettings,
 			&i.ProjectSettings,
+			&i.CardID,
+			&i.TimeoutAction,
+			&i.TimeoutSeconds,
+			&i.RemindedAt,
 			&i.ParkedAt,
 		); err != nil {
 			return nil, err
@@ -1188,7 +1230,7 @@ UPDATE agent_question_card
 SET reminded_at = now(),
     updated_at = now()
 WHERE id = $1 AND status = 'open' AND reminded_at IS NULL
-RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at
+RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds
 `
 
 // M-362 reminder, once per card. The CAS on 'reminded_at IS NULL' is the
@@ -1217,6 +1259,8 @@ func (q *Queries) RemindAgentQuestionCard(ctx context.Context, id pgtype.UUID) (
 		&i.EscalatedAt,
 		&i.AnsweredByType,
 		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
 	)
 	return i, err
 }

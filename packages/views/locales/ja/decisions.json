@@ -36,6 +36,7 @@
     "answered": "{{age}} に回答",
     "by": "{{actor}}",
     "by_lead": "{{actor}}（オーナー代理）",
+    "by_auto_default": "既定の選択肢を自動承認（人による回答なし）",
     "unknown_actor": "メンバー",
     "loading": "リクエストを読み込み中…",
     "error_title": "このリクエストを読み込めませんでした",

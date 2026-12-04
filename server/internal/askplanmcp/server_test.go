@@ -244,6 +244,20 @@ func TestSchemaBoundsMatchLimits(t *testing.T) {
 	if got := oProps["description"].(map[string]any)["maxLength"]; got != AskDescriptionLimit {
 		t.Errorf("schema option description.maxLength = %v, want %d", got, AskDescriptionLimit)
 	}
+	if _, ok := oProps["default"]; !ok {
+		t.Error("schema option is missing the default marker")
+	}
+	timeoutSeconds := props["timeout_seconds"].(map[string]any)
+	if got := timeoutSeconds["minimum"]; got != AskTimeoutMinSeconds {
+		t.Errorf("schema timeout_seconds.minimum = %v, want %d", got, AskTimeoutMinSeconds)
+	}
+	if got := timeoutSeconds["maximum"]; got != AskTimeoutMaxSeconds {
+		t.Errorf("schema timeout_seconds.maximum = %v, want %d", got, AskTimeoutMaxSeconds)
+	}
+	timeoutAction := props["timeout_action"].(map[string]any)["enum"].([]string)
+	if len(timeoutAction) != 2 || timeoutAction[0] != "wait" || timeoutAction[1] != "auto_approve" {
+		t.Errorf("schema timeout_action.enum = %v", timeoutAction)
+	}
 
 	plan := byName["plan"]
 	pProps := plan["properties"].(map[string]any)
@@ -318,6 +332,14 @@ func TestAskValidationIsToolErrorWithoutHTTP(t *testing.T) {
 			strings.Repeat("x", 201)), "option descriptions must be at most 200 characters"},
 		{"long context", fmt.Sprintf(`{"context":"%s","questions":[{"prompt":"Q","options":[{"label":"a"},{"label":"b"}]}]}`,
 			strings.Repeat("x", 1201)), "context is too long (max 1200)"},
+		{"unknown timeout action", `{"timeout_action":"sometimes","questions":[{"prompt":"Q","options":[{"label":"a"},{"label":"b"}]}]}`,
+			"timeout_action must be"},
+		{"timeout below the floor", `{"timeout_action":"auto_approve","timeout_seconds":59,"questions":[{"prompt":"Q","options":[{"label":"a","default":true},{"label":"b"}]}]}`,
+			"timeout_seconds must be 60 to 86400"},
+		{"auto approve without a default", `{"timeout_action":"auto_approve","questions":[{"prompt":"Q","options":[{"label":"a"},{"label":"b"}]}]}`,
+			"needs a default:true option"},
+		{"two defaults on a single choice", `{"questions":[{"prompt":"Q","options":[{"label":"a","default":true},{"label":"b","default":true}]}]}`,
+			"more than one default option"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

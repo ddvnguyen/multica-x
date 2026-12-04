@@ -2274,7 +2274,10 @@
     "sent": "回答を送信しました",
     "failed": "回答を送信できませんでした。もう一度お試しください。",
     "multiline_hint": "改行はEnter。⌘/Ctrl+Enterで送信。",
-    "submit_shortcut": "⌘/Ctrl+Enterで送信"
+    "submit_shortcut": "⌘/Ctrl+Enterで送信",
+    "default_badge": "既定",
+    "auto_approve_hint": "{{time}} に回答がなければ既定の選択肢を自動承認します",
+    "wait_hint": "回答待ち — 回答があるまで開いたままです"
   },
   "ask_plan": {
     "plan_draft": "エージェントがこの計画を準備中です。まだレビューできる段階ではありません。",

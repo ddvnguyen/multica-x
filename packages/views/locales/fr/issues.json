@@ -2370,7 +2370,10 @@
     "sent": "Réponse envoyée",
     "failed": "Impossible d'envoyer votre réponse. Réessayez.",
     "multiline_hint": "Entrée pour une nouvelle ligne. ⌘/Ctrl+Entrée envoie.",
-    "submit_shortcut": "⌘/Ctrl+Entrée envoie"
+    "submit_shortcut": "⌘/Ctrl+Entrée envoie",
+    "default_badge": "Par défaut",
+    "auto_approve_hint": "Validera l'option par défaut à {{time}} si vous ne répondez pas",
+    "wait_hint": "En attente de votre réponse — reste ouverte jusqu'à votre réponse"
   },
   "ask_plan": {
     "plan_draft": "L'agent prépare ce plan — il n'y a encore rien à relire.",
