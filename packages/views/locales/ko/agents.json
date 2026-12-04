@@ -166,6 +166,13 @@
     "updated": "{{when}} 업데이트됨"
   },
   "inspector": {
+    "trusted_automation": {
+      "title": "신뢰할 수 있는 자동화",
+      "admin_label": "워크스페이스 관리",
+      "admin_desc": "사람이 시작한 실행이며 실행에 관련된 모든 사람이 워크스페이스 소유자 또는 관리자일 때만 적용됩니다.",
+      "cross_workspace_label": "다른 워크스페이스에서 작업",
+      "cross_workspace_desc": "사람이 시작한 실행에만, 실행에 관련된 모든 사람이 속한 워크스페이스에서 적용됩니다."
+    },
     "section_profile": "프로필",
     "section_execution": "실행 설정",
     "qoder_execution_note": "모델, 도구, 스킬은 Qoder Cloud Agents의 에이전트에서 설정합니다.",

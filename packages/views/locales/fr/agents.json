@@ -175,6 +175,13 @@
     "updated": "Mis à jour {{when}}"
   },
   "inspector": {
+    "trusted_automation": {
+      "title": "Automatisation de confiance",
+      "admin_label": "Administrer l’espace de travail",
+      "admin_desc": "S’applique uniquement aux exécutions lancées par une personne, lorsque toutes les personnes à l’origine de l’exécution sont propriétaires ou administrateurs de l’espace de travail.",
+      "cross_workspace_label": "Agir dans d’autres espaces de travail",
+      "cross_workspace_desc": "S’applique uniquement aux exécutions lancées par une personne, dans les espaces de travail dont toutes les personnes à l’origine de l’exécution sont membres."
+    },
     "section_profile": "Profil",
     "section_execution": "Exécution",
     "qoder_execution_note": "Le modèle, les outils et les skills se configurent sur l’agent dans Qoder Cloud Agents.",

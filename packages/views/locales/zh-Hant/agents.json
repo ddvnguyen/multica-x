@@ -166,6 +166,13 @@
     "updated": "{{when}}更新"
   },
   "inspector": {
+    "trusted_automation": {
+      "title": "受信任的自動化",
+      "admin_label": "管理工作區",
+      "admin_desc": "僅適用於由人發起的執行，且執行背後的每個人都是工作區擁有者或管理員。",
+      "cross_workspace_label": "在其他工作區操作",
+      "cross_workspace_desc": "僅適用於由人發起的執行，且限於執行背後的每個人都加入的工作區。"
+    },
     "section_profile": "資料",
     "section_execution": "執行配置",
     "qoder_execution_note": "模型、工具和 skill 在 Qoder Cloud Agents 中的 AI 代理上設定。",

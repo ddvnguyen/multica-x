@@ -179,6 +179,13 @@
     "updated": "Updated {{when}}"
   },
   "inspector": {
+    "trusted_automation": {
+      "title": "Trusted automation",
+      "admin_label": "Administer the workspace",
+      "admin_desc": "Applies only to runs a person started, when everyone behind the run is a workspace owner or admin.",
+      "cross_workspace_label": "Act in other workspaces",
+      "cross_workspace_desc": "Applies only to runs a person started, in workspaces everyone behind the run belongs to."
+    },
     "section_profile": "Profile",
     "section_execution": "Execution",
     "qoder_execution_note": "Model, tools and skills are set on the agent in Qoder Cloud Agents.",
