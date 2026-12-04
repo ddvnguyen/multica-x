@@ -17,7 +17,10 @@
  * - `useChatTabState` + `ChatTabLeading` — the running spinner and unread dot
  *   a conversation's tab carries, read from the same caches the Chat surfaces
  *   use rather than from a separate list of open chats.
- * - `HeaderChatControls` — start a quick chat, or find an old one.
+ *
+ * The strip has no chat controls of its own (M-711): starting or finding a
+ * conversation lives on the Chat surfaces, and a conversation still reaches
+ * the strip as a tab from a DM, a team panel click, a deep link or `Cmd+K`.
  *
  * The placement context survives because a shell that lists chats in the strip
  * has no room for the footer's quick-chat chips as well: the bottom bar reads
@@ -26,18 +29,14 @@
 
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, MessageSquarePlus } from "@multica/ui/icons";
-import { useChatStore } from "@multica/core/chat";
+import { Loader2 } from "@multica/ui/icons";
 import {
   chatSessionsOptions,
   pendingChatTasksOptions,
 } from "@multica/core/chat/queries";
-import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentWorkspace } from "@multica/core/paths";
 import { chatSessionIdForUrl, useTabStore } from "@multica/core/tabs";
 import type { ChatSession } from "@multica/core/types";
-import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
-import { useT } from "../i18n";
-import { ChatBarHistory } from "../chat/components/chat-bar-history";
 
 const ChatTabsInHeaderContext = createContext(false);
 
@@ -162,71 +161,5 @@ export function ChatTabLeading({
         />
       )}
     </span>
-  );
-}
-
-/**
- * The strip's end of the chat: start a new one, or find an old one. These
- * lived in the bottom bar's Ask Multica + history until the footer went away
- * with the merge (M-413 round 2) — the strip is now the shell's only bar, so
- * starting a conversation has to be reachable from it.
- */
-export function HeaderChatControls() {
-  const inHeader = useChatTabsInHeader();
-  if (!inHeader) return null;
-  return <HeaderChatControlsInner />;
-}
-
-function HeaderChatControlsInner() {
-  const { t } = useT("chat");
-  const wsId = useCurrentWorkspace()?.id ?? "";
-  const chatHref = useWorkspacePaths().chat();
-  const { data: sessions = EMPTY_SESSIONS } = useQuery(chatSessionsOptions(wsId));
-  const { data: pending } = useQuery(pendingChatTasksOptions(wsId));
-  const runningSessionIds = useMemo(
-    () => new Set((pending?.tasks ?? []).map((task) => task.chat_session_id)),
-    [pending],
-  );
-  const isOpen = useChatStore((s) => s.isOpen);
-  const activeSessionId = useChatStore((s) => s.activeSessionId);
-  const setOpen = useChatStore((s) => s.setOpen);
-  const startNewChat = useChatStore((s) => s.startNewChat);
-  // A brand-new chat has no session yet, so no conversation tab reads as
-  // current and the floating window is the only place it lives. Skimming the
-  // strip's conversations draws the same line the bottom bar drew for Ask
-  // Multica.
-  const fresh = isOpen && !activeSessionId;
-  const newChatLabel = t(($) => $.window.new_chat_tooltip);
-
-  const openSession = (session: ChatSession) => {
-    // The conversation is about to be the page, so a floating window over it
-    // would be a second copy of what the strip just opened.
-    if (isOpen) setOpen(false);
-    openChatSessionTab(chatHref, session);
-  };
-
-  return (
-    <div
-      data-slot="header-chat-controls"
-      className="flex shrink-0 items-center gap-0.5 pr-1"
-    >
-      <TooltipHint label={newChatLabel} side="bottom">
-        <button
-          type="button"
-          data-chat-anchor="new"
-          aria-pressed={fresh}
-          aria-label={newChatLabel}
-          onClick={() => startNewChat()}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-faint-foreground transition-colors hover:bg-muted/50 hover:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-muted aria-pressed:text-foreground [&_svg]:size-3.5"
-        >
-          <MessageSquarePlus aria-hidden />
-        </button>
-      </TooltipHint>
-      <ChatBarHistory
-        sessions={sessions}
-        runningSessionIds={runningSessionIds}
-        onSelect={openSession}
-      />
-    </div>
   );
 }
