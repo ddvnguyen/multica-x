@@ -103,6 +103,62 @@ func TestBuildClaudeArgsForkParent(t *testing.T) {
 	}
 }
 
+// TestBuildPiArgsForkParent pins the Pi fork flags (S3/M-669). Pi refuses
+// `--fork` together with `--session`, so the child is named with --session-id
+// and never carries the parent's path; a resumed run keeps --session and must
+// not fork. Any of these wrong is either a CLI usage error (the run never
+// starts) or a silent cold start that claims continuity it does not have.
+func TestBuildPiArgsForkParent(t *testing.T) {
+	t.Parallel()
+
+	fork := buildPiArgsFor("pi", "", ExecOptions{ForkParent: "sess-parent", piForkSessionID: "fork-1"}, slog.Default())
+	if !containsPair(fork, "--fork", "sess-parent") {
+		t.Fatalf("fork args = %v, want --fork sess-parent", fork)
+	}
+	if !containsPair(fork, "--session-id", "fork-1") {
+		t.Fatalf("fork args = %v, want --session-id fork-1", fork)
+	}
+	if slices.Contains(fork, "--session") {
+		t.Fatalf("fork args = %v must not also --session (Pi rejects the pair)", fork)
+	}
+
+	resume := buildPiArgsFor("pi", "/sessions/fork-1.jsonl", ExecOptions{ResumeSessionID: "/sessions/fork-1.jsonl", ForkParent: "sess-parent"}, slog.Default())
+	if !containsPair(resume, "--session", "/sessions/fork-1.jsonl") {
+		t.Fatalf("resume args = %v, want --session /sessions/fork-1.jsonl", resume)
+	}
+	if slices.Contains(resume, "--fork") {
+		t.Fatalf("resume args = %v must not fork as well", resume)
+	}
+
+	// omp shares the pi protocol family and has no --fork: the backend must
+	// not hand it one even when a parent reaches ExecOptions.
+	omp := buildPiArgsFor("omp", "", ExecOptions{ForkParent: "sess-parent", piForkSessionID: "fork-1"}, slog.Default())
+	if slices.Contains(omp, "--fork") {
+		t.Fatalf("omp args = %v must not fork", omp)
+	}
+}
+
+// TestOpenCodeSessionArgs pins the OpenCode run session flags (S3/M-669):
+// `--session <id> --fork` for a warm new-thread fork, `--session <id>` alone
+// for a resume, and neither for a cold start.
+func TestOpenCodeSessionArgs(t *testing.T) {
+	t.Parallel()
+
+	fork := opencodeSessionArgs(ExecOptions{ForkParent: "sess-parent"})
+	if len(fork) != 3 || fork[0] != "--session" || fork[1] != "sess-parent" || fork[2] != "--fork" {
+		t.Fatalf("fork args = %v, want [--session sess-parent --fork]", fork)
+	}
+
+	resume := opencodeSessionArgs(ExecOptions{ResumeSessionID: "sess-thread", ForkParent: "sess-parent"})
+	if len(resume) != 2 || resume[0] != "--session" || resume[1] != "sess-thread" {
+		t.Fatalf("resume args = %v, want [--session sess-thread] and no --fork", resume)
+	}
+
+	if plain := opencodeSessionArgs(ExecOptions{}); len(plain) != 0 {
+		t.Fatalf("plain args = %v, want none", plain)
+	}
+}
+
 // containsPair reports whether args holds flag immediately followed by value.
 func containsPair(args []string, flag, value string) bool {
 	for i := 0; i+1 < len(args); i++ {

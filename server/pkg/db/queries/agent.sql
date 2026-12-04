@@ -1517,9 +1517,12 @@ LIMIT 1;
 --
 -- S3 (M-669): the optional comment_thread_id narrows the lookup to one
 -- comment thread under the thread scope, so a thread resumes only the
--- conversation that belongs to it. Omitted (NULL) keeps the issue-level
--- lookup every caller had before S3, and older servers that never send it
--- keep it too.
+-- conversation that belongs to it. It is applied to WHICH SESSIONS qualify,
+-- in the outer WHERE, not inside latest_per_session: a session's latest row
+-- is its state for every thread that used it, so narrowing the per-session
+-- reduction would hide a newer poisoned failure recorded outside this thread.
+-- Omitted (NULL) keeps the issue-level lookup every caller had before S3, and
+-- older servers that never send it keep it too.
 --
 -- S1-A1: 'blocked' rows are deliberately invisible here — the (agent, issue)
 -- fallback must never resurrect a parked session behind the answer's back; a
@@ -1577,8 +1580,6 @@ WITH retired_sessions AS (
     WHERE t.agent_id = $1 AND t.issue_id = $2
       AND COALESCE(t.context->>'type', '') <> 'triage'
       AND t.session_id IS NOT NULL
-      AND (sqlc.narg('comment_thread_id')::uuid IS NULL
-           OR t.comment_thread_id = sqlc.narg('comment_thread_id')::uuid)
       AND t.status IN ('completed', 'failed', 'cancelled')
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
 )
@@ -1598,6 +1599,24 @@ WITH retired_sessions AS (
 -- a summary beside the session is younger than the run that ended it.
 SELECT session_id, work_dir, runtime_id, status, started_at, issue_snapshot, terminal_at, last_context_tokens, prior_model FROM latest_per_session
 WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
+  -- S3 (M-669): the thread filter picks WHICH sessions this thread may
+  -- resume; it must not narrow which of a session's runs is its latest.
+  -- Session state is shared by every run that used the id, so a poison or a
+  -- model change recorded by a run outside this thread (an issue-level or
+  -- another thread's trigger, comment_thread_id NULL or different) is still
+  -- this session's state. Filtering inside latest_per_session hid those newer
+  -- rows and returned an older healthy row — the wormhole GH #5975 closed,
+  -- reopened by the thread scope.
+  AND (
+    sqlc.narg('comment_thread_id')::uuid IS NULL
+    OR EXISTS (
+      SELECT 1 FROM agent_task_queue m
+      WHERE m.agent_id = $1 AND m.issue_id = $2
+        AND m.session_id = latest_per_session.session_id
+        AND m.comment_thread_id = sqlc.narg('comment_thread_id')::uuid
+        AND COALESCE(m.context->>'type', '') <> 'triage'
+    )
+  )
   AND (
     status IN ('completed', 'cancelled')
     OR (

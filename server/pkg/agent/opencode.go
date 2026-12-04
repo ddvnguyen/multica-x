@@ -37,7 +37,7 @@ var opencodeBlockedArgs = map[string]blockedArgMode{
 	"--format":                       blockedWithValue,  // json output format for daemon communication
 	"--dir":                          blockedWithValue,  // task workdir anchor for skill / AGENTS.md discovery
 	"--variant":                      blockedWithValue,  // owned by agent.thinking_level
-	"--standalone":                    blockedStandalone, // 2.x always runs on a private server for per-run env
+	"--standalone":                   blockedStandalone, // 2.x always runs on a private server for per-run env
 	"--dangerously-skip-permissions": blockedStandalone, // daemon manages non-interactive permission prompts
 }
 
@@ -151,6 +151,22 @@ func openCodeEnvironment(cfg Config, opts ExecOptions) ([]string, error) {
 	return env, nil
 }
 
+// opencodeSessionArgs returns the session-selection flags for one run: this
+// thread's own session when there is one, otherwise a fork of the parent
+// (S3/M-669). The two are mutually exclusive — `--fork` copies the parent's
+// cached prefix into a NEW session id, so pairing it with a resume would fork
+// a session the run is not continuing. Extracted from Execute so the flag
+// pairing is pinned by a test rather than by reading the call site.
+func opencodeSessionArgs(opts ExecOptions) []string {
+	if opts.ResumeSessionID != "" {
+		return []string{"--session", opts.ResumeSessionID}
+	}
+	if opts.ForkParent != "" {
+		return []string{"--session", opts.ForkParent, "--fork"}
+	}
+	return nil
+}
+
 func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
 	execPath, err := resolveOpenCodeExecutable(b.cfg)
 	if err != nil {
@@ -226,14 +242,7 @@ func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecO
 	if opts.MaxTurns > 0 {
 		b.cfg.Logger.Warn("opencode does not support --max-turns; ignoring", "maxTurns", opts.MaxTurns)
 	}
-	if opts.ResumeSessionID != "" {
-		args = append(args, "--session", opts.ResumeSessionID)
-	} else if opts.ForkParent != "" {
-		// S3 (M-669): a warm new-thread fork. OpenCode creates a NEW
-		// session id and reads the parent's prompt cache through --fork,
-		// instead of writing the parent's history into a cold session.
-		args = append(args, "--session", opts.ForkParent, "--fork")
-	}
+	args = append(args, opencodeSessionArgs(opts)...)
 	args = append(args, filterCustomArgs(opts.CustomArgs, opencodeBlockedArgs, b.cfg.Logger)...)
 	// The task prompt is delivered on stdin, never argv — see the StdinPipe
 	// wiring below. `opencode run` merges its variadic [message..] positional
@@ -456,16 +465,16 @@ func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecO
 
 // eventResult holds the accumulated state from processing the event stream.
 type eventResult struct {
-	status           string
-	errMsg           string
-	output           string
-	sessionID        string
-	usage            TokenUsage // accumulated token usage across all steps
+	status    string
+	errMsg    string
+	output    string
+	sessionID string
+	usage     TokenUsage // accumulated token usage across all steps
 	// lastStepContext is the final step_finish's context size (input +
 	// cache_read + cache_write) — S1's last-request measure. Zero when no
 	// step reported tokens.
-	lastStepContext int64
-	noTerminalSignal bool       // guard fired: the stream ended without evidence the run actually finished
+	lastStepContext  int64
+	noTerminalSignal bool // guard fired: the stream ended without evidence the run actually finished
 	// sawTerminalSignal is positive evidence that the run actually finished: a
 	// step_finish closed the last step with no continuation pending and with
 	// something to show for it. It is NOT the negation of noTerminalSignal — a

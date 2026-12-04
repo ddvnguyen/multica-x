@@ -3988,39 +3988,48 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// context across turns. The "Focus on THIS comment" guard in
 			// prompt.go defends against inheriting the prior turn's "Done."
 			// marker, and GetLastTaskSession already excludes poisoned sessions.
+			// Kept for the fork-parent resolution below: when this claim carries
+			// no comment thread the thread filter was NULL, so this IS the
+			// issue-level lookup and the second query below would return the
+			// same row.
+			var issueSession db.GetLastTaskSessionRow
+			issueSessionLoaded := false
 			if prior, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
 				AgentID:         task.AgentID,
 				IssueID:         task.IssueID,
 				CommentThreadID: priorSessionThreadFilter(task, resp.EffectiveSessionPolicy),
-			}); err == nil && prior.SessionID.Valid {
-				if prior.RuntimeID == task.RuntimeID {
-					resp.PriorSessionID = prior.SessionID.String
-					resumedRunStartedAt = prior.StartedAt
-					// S3-B2 (M-138): the dsh seeded-session decision measures
-					// cache warmth from when this session's run ended, not from
-					// the new trigger — an issue can sit untouched for hours and
-					// its provider cache still expire. Unset on rows that never
-					// recorded a terminal timestamp, which reads as "age
-					// unknown" and can never be called warm.
-					if prior.TerminalAt.Valid {
-						resp.PriorSessionEndedAt = prior.TerminalAt.Time.UTC().Format(time.RFC3339)
+			}); err == nil {
+				issueSession, issueSessionLoaded = prior, true
+				if prior.SessionID.Valid {
+					if prior.RuntimeID == task.RuntimeID {
+						resp.PriorSessionID = prior.SessionID.String
+						resumedRunStartedAt = prior.StartedAt
+						// S3-B2 (M-138): the dsh seeded-session decision measures
+						// cache warmth from when this session's run ended, not from
+						// the new trigger — an issue can sit untouched for hours and
+						// its provider cache still expire. Unset on rows that never
+						// recorded a terminal timestamp, which reads as "age
+						// unknown" and can never be called warm.
+						if prior.TerminalAt.Valid {
+							resp.PriorSessionEndedAt = prior.TerminalAt.Time.UTC().Format(time.RFC3339)
+						}
+						// S1 (M-667): per-run telemetry for the unified session
+						// gate. Zero/empty reads as unknown (old daemons, failed
+						// rows); the gate then skips the ceiling/model checks and
+						// keeps pre-S1 behaviour for that row.
+						resp.PriorSessionContextTokens = prior.LastContextTokens
+						resp.PriorSessionModel = prior.PriorModel
+						// Same rule as the rerun path: date the deltas from the run
+						// this session belongs to. GetLastTaskSession skips poisoned
+						// and retired sessions, so `prior` can be an older run than
+						// the newest one on the issue; it also accepts failed and
+						// cancelled rows, which keep the session resumable but prove
+						// nothing about delivery (MUL-7344).
+						resumeAnchor = newResumedRunAnchor(prior.Status, prior.StartedAt, prior.IssueSnapshot)
 					}
-					// S1 (M-667): per-run telemetry for the unified session
-					// gate. Zero/empty reads as unknown (old daemons, failed
-					// rows); the gate then skips the ceiling/model checks and
-					// keeps pre-S1 behaviour for that row.
-					resp.PriorSessionContextTokens = prior.LastContextTokens
-					resp.PriorSessionModel = prior.PriorModel
-					// Same rule as the rerun path: date the deltas from the run
-					// this session belongs to. GetLastTaskSession skips poisoned
-					// and retired sessions, so `prior` can be an older run than
-					// the newest one on the issue; it also accepts failed and
-					// cancelled rows, which keep the session resumable but prove
-					// nothing about delivery (MUL-7344).
-					resumeAnchor = newResumedRunAnchor(prior.Status, prior.StartedAt, prior.IssueSnapshot)
-				}
-				if prior.WorkDir.Valid {
-					resp.PriorWorkDir = prior.WorkDir.String
+					if prior.WorkDir.Valid {
+						resp.PriorWorkDir = prior.WorkDir.String
+					}
 				}
 			}
 			// MUL-5305: if the most recent terminal task withheld its Codex
@@ -4045,10 +4054,19 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// PriorSessionID stays empty so the brief never claims a resume
 			// this run does not have.
 			if threadScopedSessionPolicy(resp.EffectiveSessionPolicy) {
-				if parent, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
-					AgentID: task.AgentID,
-					IssueID: task.IssueID,
-				}); err == nil && parent.SessionID.Valid && parent.RuntimeID == task.RuntimeID {
+				// With no comment thread the lookup above was not filtered, so it
+				// already returned the issue-level row: reuse it instead of asking
+				// the same question twice on every claim.
+				parent, ok := issueSession, issueSessionLoaded
+				if task.CommentThreadID.Valid {
+					if got, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
+						AgentID: task.AgentID,
+						IssueID: task.IssueID,
+					}); err == nil {
+						parent, ok = got, true
+					}
+				}
+				if ok && parent.SessionID.Valid && parent.RuntimeID == task.RuntimeID {
 					resp.PriorForkParentSessionID = parent.SessionID.String
 					resp.PriorForkParentWorkDir = parent.WorkDir.String
 					if parent.TerminalAt.Valid {
@@ -6763,11 +6781,11 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 			// in order, so the conversion is checked by the compiler and breaks
 			// loudly if the query ever stops returning the whole row.
 			h.Bus.Publish(events.Event{
-				Type:               protocol.EventTaskMessage,
-				WorkspaceID:        workspaceID,
-				ActorType:          "system",
-				TaskID:             taskID,
-				ChatSessionID:      chatSessionID,
+				Type:                  protocol.EventTaskMessage,
+				WorkspaceID:           workspaceID,
+				ActorType:             "system",
+				TaskID:                taskID,
+				ChatSessionID:         chatSessionID,
 				ChatSessionOwnerID:    scope.ChatSessionOwnerID,
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
 				ToolDetailsRestricted: audience.restricted,

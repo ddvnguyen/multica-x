@@ -1288,10 +1288,15 @@ func buildPiArgsFor(label, sessionPath string, opts ExecOptions, logger *slog.Lo
 	if opts.EnableTaskSupplement {
 		args = []string{"--mode", "rpc"}
 	}
-	if opts.ForkParent != "" && sessionPath == "" {
+	if opts.ForkParent != "" && sessionPath == "" && label == "pi" {
 		// S3 (M-669): a warm new-thread fork. --fork cannot be combined
 		// with --session, so the child is named with --session-id and
 		// written into the daemon's session dir.
+		//
+		// Only Pi has --fork: OMP shares the protocol family and would
+		// reject the flag (SessionForkSupported says so), so the label is
+		// checked here as well as on the daemon side. A caller that set
+		// ForkParent for OMP gets a plain cold run, not a usage error.
 		args = append(args, "--fork", opts.ForkParent)
 		if opts.piForkSessionID != "" {
 			args = append(args, "--session-id", opts.piForkSessionID)

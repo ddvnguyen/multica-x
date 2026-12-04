@@ -9881,14 +9881,27 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// the resume candidate, so it needs its own reachability judgement
 		// with the same store rules. resumeReachable above was computed for
 		// task.PriorSessionID (the thread's session under the thread
-		// scope), never for the parent.
+		// scope), never for the parent — so none of that session's own relief
+		// may be reused here: transcriptMigrated copied THIS candidate's
+		// transcript, and piResumeRelocation checked THIS candidate's recorded
+		// cwd. Either one would judge the parent by a fact about another
+		// session and could fork a parent the CLI cannot open. Both therefore
+		// pass false, and Codex gets the rollout-presence check the resume path
+		// gets in gateCodexResumeToRolloutPresence.
 		forkReachable := false
 		if forkParent := strings.TrimSpace(task.PriorForkParentSessionID); forkParent != "" {
 			forkReachable = sessionStoreReachable(provider, forkParent, task.PriorForkParentWorkDir, env.WorkDir,
 				sessionHomeReachable(provider, env, envReused),
-				providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand) && !piResumeRelocation,
+				providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand),
 				provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx)),
-				transcriptMigrated)
+				false)
+			if forkReachable && provider == "codex" && env.CodexHome != "" {
+				if !execenv.CodexResumeRolloutPresent(env.CodexHome, forkParent) {
+					forkReachable = false
+					taskLog.Warn("dropping codex fork parent: rollout not present in task CODEX_HOME; starting a fresh thread",
+						"session_id", forkParent, "codex_home", env.CodexHome)
+				}
+			}
 		}
 		// A custom runtime profile wraps a binary this package did not choose,
 		// so its fork support cannot be established from the provider name

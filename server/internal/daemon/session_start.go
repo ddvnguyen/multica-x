@@ -25,9 +25,12 @@ package daemon
 //	prior session store not reachable from here         → fresh
 //	otherwise                                           → resumed warm
 //
-// Under the thread scope the same table judges the thread's own session first.
-// When that verdict is not a resume, a new-thread fork of the issue-level
-// parent is considered (policy fork_on_new_thread only):
+// Under the thread scope the same table judges the thread's own session first
+// (a pinned candidate keeps the pinned lane). Only when that verdict is not a
+// resume AND the fork below is actually taken does the run switch to the fork
+// verdict; a rejected fork keeps the thread's own fresh verdict, so a thread
+// whose conversation was dropped still discloses the loss. The fork of the
+// issue-level parent is considered under policy fork_on_new_thread only:
 //
 //	fork parent empty                                   → fresh (no parent to fork)
 //	harness has no native fork                          → fresh (fork unsupported)
@@ -353,16 +356,31 @@ func decideThreadSessionStart(in sessionStartInput) dshSessionStartPlan {
 			EndedAt:   parseDshSessionEndedAt(in.PriorEndedAt),
 			WorkDir:   in.PriorWorkDir,
 		}
-		plan := decideResumeCandidate(in, candidate, in.PriorContextTokens, in.PriorModel, false)
+		// Pinned travels with the thread's session exactly as it does on the
+		// issue scope: an answered ask/plan rerun resumes the conversation the
+		// run parked on. A pinned candidate has no end time (it was parked, not
+		// finished), so without this it fell through EndedAt.IsZero() and
+		// restarted cold every time.
+		plan := decideResumeCandidate(in, candidate, in.PriorContextTokens, in.PriorModel, in.PriorPinned)
 		if plan.Verdict == dshSessionStartResumed {
 			return plan
 		}
 		// The thread's session cannot carry this turn. A warm fork of the
 		// issue-level parent still beats a cold start, and the warmth guard
 		// rejects the same dead session when it is the newest one.
+		//
+		// Only a fork that actually happens takes the new-thread lane. A
+		// rejected fork (cold/oversized/unreachable parent, or a harness with
+		// no fork) keeps THIS thread's fresh verdict and its NewThread=false:
+		// the thread already had a conversation, so the run must still disclose
+		// that its context was lost. NewThread=true is for a thread that never
+		// had one to lose.
 		if fork, ok := decideWarmFork(in); ok {
-			fork.Reason = plan.Reason + "; " + fork.Reason
-			return fork
+			if fork.Verdict == sessionStartForkedWarm {
+				fork.Reason = plan.Reason + "; " + fork.Reason
+				return fork
+			}
+			plan.Reason += "; " + fork.Reason
 		}
 		return plan
 	}

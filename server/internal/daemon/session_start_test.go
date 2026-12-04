@@ -434,61 +434,75 @@ func TestDecideThreadForkSessionStart(t *testing.T) {
 		wantResume  string
 		wantFork    string
 		wantReason  string
+		// alsoReason must be present in the reason too, for the verdicts that
+		// carry a rejected lane's explanation beside the one that won.
+		alsoReason string
+		// wantNewThread marks the run as belonging to a brand-new comment
+		// thread, which suppresses the continuity-loss notice. A rejected fork
+		// on an EXISTING thread must leave it false or the loss goes unsaid.
+		wantNewThread bool
 	}{
 		{
-			name:        "warm parent forks",
-			mutate:      func(*sessionStartInput) {},
-			wantVerdict: sessionStartForkedWarm,
-			wantFork:    parentID,
-			wantReason:  "forked warm:",
+			name:          "warm parent forks",
+			mutate:        func(*sessionStartInput) {},
+			wantVerdict:   sessionStartForkedWarm,
+			wantFork:      parentID,
+			wantReason:    "forked warm:",
+			wantNewThread: true,
 		},
 		{
 			name: "cold parent starts fresh",
 			mutate: func(in *sessionStartInput) {
 				in.ForkParentEndedAt = now.Add(-16 * time.Minute).Format(time.RFC3339)
 			},
-			wantVerdict: dshSessionStartFresh,
-			wantReason:  "cold parent:",
+			wantVerdict:   dshSessionStartFresh,
+			wantReason:    "cold parent:",
+			wantNewThread: true,
 		},
 		{
 			name: "parent idle exactly at the bound forks",
 			mutate: func(in *sessionStartInput) {
 				in.ForkParentEndedAt = now.Add(-15 * time.Minute).Format(time.RFC3339)
 			},
-			wantVerdict: sessionStartForkedWarm,
-			wantFork:    parentID,
+			wantVerdict:   sessionStartForkedWarm,
+			wantFork:      parentID,
+			wantNewThread: true,
 		},
 		{
 			name: "model-switched parent starts fresh",
 			mutate: func(in *sessionStartInput) {
 				in.ForkParentModel = "claude-sonnet-5-5"
 			},
-			wantVerdict: dshSessionStartFresh,
-			wantReason:  "model switched",
+			wantVerdict:   dshSessionStartFresh,
+			wantReason:    "model switched",
+			wantNewThread: true,
 		},
 		{
 			name: "oversized parent starts fresh",
 			mutate: func(in *sessionStartInput) {
 				in.ForkParentContextTokens = 264000
 			},
-			wantVerdict: dshSessionStartFresh,
-			wantReason:  "at/above ceiling",
+			wantVerdict:   dshSessionStartFresh,
+			wantReason:    "at/above ceiling",
+			wantNewThread: true,
 		},
 		{
 			name: "unknown parent end starts fresh",
 			mutate: func(in *sessionStartInput) {
 				in.ForkParentEndedAt = ""
 			},
-			wantVerdict: dshSessionStartFresh,
-			wantReason:  "parent end time unknown",
+			wantVerdict:   dshSessionStartFresh,
+			wantReason:    "parent end time unknown",
+			wantNewThread: true,
 		},
 		{
 			name: "unreachable parent starts fresh",
 			mutate: func(in *sessionStartInput) {
 				in.ForkReachable = false
 			},
-			wantVerdict: dshSessionStartFresh,
-			wantReason:  "parent session store not reachable",
+			wantVerdict:   dshSessionStartFresh,
+			wantReason:    "parent session store not reachable",
+			wantNewThread: true,
 		},
 		{
 			name: "unsupported harness degrades to fresh",
@@ -496,8 +510,9 @@ func TestDecideThreadForkSessionStart(t *testing.T) {
 				in.Provider = "omp"
 				in.ForkSupported = false
 			},
-			wantVerdict: sessionStartFreshForkUnsupported,
-			wantReason:  "fork unsupported",
+			wantVerdict:   sessionStartFreshForkUnsupported,
+			wantReason:    "fork unsupported",
+			wantNewThread: true,
 		},
 		{
 			name: "fork_when_warm disabled starts fresh",
@@ -528,8 +543,50 @@ func TestDecideThreadForkSessionStart(t *testing.T) {
 			mutate: func(in *sessionStartInput) {
 				in.Cfg.ForkMaxIdle = 0
 			},
+			wantVerdict:   dshSessionStartFresh,
+			wantReason:    "fork window is 0",
+			wantNewThread: true,
+		},
+		{
+			name: "fork-less harness on an existing thread discloses the loss",
+			mutate: func(in *sessionStartInput) {
+				in.PriorSessionID = threadID
+				in.PriorEndedAt = now.Add(-90 * time.Minute).Format(time.RFC3339)
+				in.PriorWorkDir = "/work/one"
+				in.PriorModel = "claude-opus-5-5"
+				in.Provider = "omp"
+				in.ForkSupported = false
+			},
 			wantVerdict: dshSessionStartFresh,
-			wantReason:  "fork window is 0",
+			wantReason:  "cold:",
+			alsoReason:  "fork unsupported",
+		},
+		{
+			name: "pinned thread session resumes with no end time",
+			mutate: func(in *sessionStartInput) {
+				in.PriorSessionID = threadID
+				in.PriorPinned = true
+				in.PriorEndedAt = ""
+				in.PriorWorkDir = "/work/one"
+				in.PriorContextTokens = 260000
+				in.PriorModel = "claude-opus-5-5"
+			},
+			wantVerdict: dshSessionStartResumed,
+			wantResume:  threadID,
+			wantReason:  "pinned:",
+		},
+		{
+			name: "unreachable pinned thread session does not resume",
+			mutate: func(in *sessionStartInput) {
+				in.PriorSessionID = threadID
+				in.PriorPinned = true
+				in.PriorEndedAt = ""
+				in.PriorWorkDir = "/work/one"
+				in.Reachable = unreachable
+				in.ForkParentSessionID = ""
+			},
+			wantVerdict: dshSessionStartFresh,
+			wantReason:  "pinned: session store not reachable",
 		},
 		{
 			name: "warm thread session resumes instead of forking",
@@ -552,9 +609,10 @@ func TestDecideThreadForkSessionStart(t *testing.T) {
 				in.PriorWorkDir = "/work/one"
 				in.PriorModel = "claude-opus-5-5"
 			},
-			wantVerdict: sessionStartForkedWarm,
-			wantFork:    parentID,
-			wantReason:  "cold:",
+			wantVerdict:   sessionStartForkedWarm,
+			wantFork:      parentID,
+			wantReason:    "cold:",
+			wantNewThread: true,
 		},
 		{
 			name: "cold thread session with no warm parent starts fresh",
@@ -594,6 +652,12 @@ func TestDecideThreadForkSessionStart(t *testing.T) {
 			}
 			if tc.wantReason != "" && !strings.Contains(plan.Reason, tc.wantReason) {
 				t.Fatalf("reason = %q, want substring %q", plan.Reason, tc.wantReason)
+			}
+			if tc.alsoReason != "" && !strings.Contains(plan.Reason, tc.alsoReason) {
+				t.Fatalf("reason = %q, want substring %q too", plan.Reason, tc.alsoReason)
+			}
+			if plan.NewThread != tc.wantNewThread {
+				t.Fatalf("new thread = %v, want %v (verdict %q, reason %q)", plan.NewThread, tc.wantNewThread, plan.Verdict, plan.Reason)
 			}
 		})
 	}
