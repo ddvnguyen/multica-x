@@ -1515,6 +1515,12 @@ LIMIT 1;
 -- execution tasks. Manual rerun uses its exact source task instead; its fresh
 -- flag also protects older claim handlers during mixed-version deployment.
 --
+-- S3 (M-669): the optional comment_thread_id narrows the lookup to one
+-- comment thread under the thread scope, so a thread resumes only the
+-- conversation that belongs to it. Omitted (NULL) keeps the issue-level
+-- lookup every caller had before S3, and older servers that never send it
+-- keep it too.
+--
 -- S1-A1: 'blocked' rows are deliberately invisible here — the (agent, issue)
 -- fallback must never resurrect a parked session behind the answer's back; a
 -- parked task resumes ONLY through its named rerun source (rerun_of_task_id).
@@ -1571,6 +1577,8 @@ WITH retired_sessions AS (
     WHERE t.agent_id = $1 AND t.issue_id = $2
       AND COALESCE(t.context->>'type', '') <> 'triage'
       AND t.session_id IS NOT NULL
+      AND (sqlc.narg('comment_thread_id')::uuid IS NULL
+           OR t.comment_thread_id = sqlc.narg('comment_thread_id')::uuid)
       AND t.status IN ('completed', 'failed', 'cancelled')
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
 )

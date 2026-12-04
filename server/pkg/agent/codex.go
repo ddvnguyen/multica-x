@@ -1923,6 +1923,62 @@ func codexThreadConfig() map[string]any {
 // turn/start calls must reference, and resumed indicates whether the prior
 // thread was picked up (only useful for logging).
 func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions, logger *slog.Logger) (string, bool, error) {
+	// S3 (M-669): a warm new-thread fork. thread/fork creates a NEW thread
+	// that inherits the parent's history, so the parent's prompt cache is
+	// read instead of rewritten; only a thread that is not also being
+	// resumed can fork, so the two are mutually exclusive here.
+	if forkParent := opts.ForkParent; forkParent != "" && opts.ResumeSessionID == "" {
+		// developerInstructions stays nil for the same reason as
+		// thread/start below: the per-task AGENTS.md in cwd already carries
+		// the runtime brief.
+		forkParams := map[string]any{
+			"threadId":              forkParent,
+			"cwd":                   opts.Cwd,
+			"model":                 nilIfEmpty(opts.Model),
+			"config":                codexThreadConfig(),
+			"developerInstructions": nil,
+			// Only omit history from the response, not the forked context.
+			"excludeTurns": true,
+		}
+		applyCodexReasoningEffort(forkParams, opts.ThinkingLevel)
+		applyCodexServiceTier(forkParams, opts.ServiceTier)
+		c.threadSetupMethod = "thread/fork"
+		c.threadSetupStarted = time.Now()
+		logger.Info("codex lifecycle",
+			"phase", "thread_fork_sent",
+			"task_id", c.cfg.TaskID,
+			"runtime_id", c.cfg.RuntimeID,
+			"pid", c.pid,
+			"attempt", c.attempt,
+			"active_launches", c.activeLaunches,
+			"method", c.threadSetupMethod,
+		)
+		forkResult, err := c.request(ctx, "thread/fork", forkParams)
+		if err == nil {
+			if threadID := extractThreadID(forkResult); threadID != "" {
+				logger.Info("codex lifecycle",
+					"phase", "thread_fork_response",
+					"task_id", c.cfg.TaskID,
+					"runtime_id", c.cfg.RuntimeID,
+					"pid", c.pid,
+					"attempt", c.attempt,
+					"active_launches", c.activeLaunches,
+					"method", c.threadSetupMethod,
+					"parent_thread_id", forkParent,
+					"latency", time.Since(c.threadSetupStarted).Round(time.Millisecond).String(),
+					"latency_ms", time.Since(c.threadSetupStarted).Milliseconds(),
+				)
+				c.trySetThreadName(ctx, threadID, opts.ThreadName, logger)
+				return threadID, false, nil
+			}
+			logger.Warn("codex thread/fork returned no thread ID; falling back to thread/start", "parent_thread_id", forkParent)
+		} else {
+			// A failed fork must not fail the run: the parent is warm and its
+			// history is still readable, but a fresh thread is always correct
+			// and never copies a cache the fork could not use.
+			logger.Warn("codex thread/fork failed; falling back to thread/start", "parent_thread_id", forkParent, "error", err)
+		}
+	}
 	if priorThreadID := opts.ResumeSessionID; priorThreadID != "" {
 		// thread/resume reuses the thread's persisted model and reasoning
 		// effort; only override fields the daemon actually cares about.

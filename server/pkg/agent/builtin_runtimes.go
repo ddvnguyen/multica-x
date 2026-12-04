@@ -142,6 +142,20 @@ func IsBuiltinRuntime(id string) bool {
 	return ok
 }
 
+// SessionForkSupported reports whether a runtime identity has a verified
+// native session fork (S3/M-669). The daemon only hands a fork parent to a
+// harness listed here; every other harness degrades a warm new-thread fork to
+// `fresh` and records that in the run row. Keyed by identity, not family:
+// omp shares the pi protocol family but `omp --help` has no --fork, so it
+// starts fresh rather than receiving a flag it would reject.
+func SessionForkSupported(provider string) bool {
+	switch provider {
+	case "claude", "opencode", opencode2RuntimeID, "codex", "pi", "dsh":
+		return true
+	}
+	return false
+}
+
 // Family maps a runtime identity to the protocol family that executes it: a
 // built-in runtime identity (e.g. "opencode2") resolves to its descriptor's
 // family ("opencode"), and a protocol family resolves to itself.

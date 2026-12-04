@@ -51,6 +51,16 @@ const (
 	// without an end time we cannot tell whether the cache is warm or whether a
 	// summary is newer than the session's end.
 	dshSessionStartReasonEndUnknown = "fresh: session end time unknown"
+	// sessionStartForkedWarm is the run-row verdict for a new-thread run that
+	// forked a warm issue-level parent (S3/M-669): the child gets its own
+	// session id and reads the parent's prompt cache instead of re-writing
+	// its history into a cold session.
+	sessionStartForkedWarm = "forked warm"
+	// sessionStartFreshForkUnsupported is the run-row verdict for a
+	// new-thread run whose harness has no verified native fork: it starts
+	// fresh and says why, rather than silently resuming a parent the thread
+	// did not ask to continue.
+	sessionStartFreshForkUnsupported = "fresh (fork unsupported)"
 )
 
 // dshSeedTokenCap is the ceiling on the whole seed — summary plus trigger —
@@ -163,6 +173,11 @@ type dshSessionStartPlan struct {
 	// Reason explains the verdict in one phrase. It goes to the daemon log,
 	// never to the run row (the run row carries the verdict alone).
 	Reason string
+	// NewThread marks a verdict from the thread-scope fork lane (S3/M-669):
+	// a fresh verdict there starts a NEW comment thread, so it loses no
+	// conversation the user was continuing and must not disclose a resume
+	// failure. False on every issue-scope and thread-session verdict.
+	NewThread bool
 }
 
 // decideDshSessionStart runs the decision table. It is pure: the clock, the
@@ -298,7 +313,7 @@ func applyDshSessionStartPlan(task *Task, taskCtx *execenv.TaskContextForEnv, pl
 		// reachability question ahead of it. A linked candidate is another
 		// issue's conversation: a fresh start here loses nothing the user was
 		// continuing, and a seeded one carries it in the seed.
-		if plan.Verdict == dshSessionStartFresh && plan.Candidate.SessionID != "" && plan.Candidate.IssueID == "" {
+		if plan.Verdict == dshSessionStartFresh && !plan.NewThread && plan.Candidate.SessionID != "" && plan.Candidate.IssueID == "" {
 			task.PriorSessionResumeUnavailable = true
 		}
 		return

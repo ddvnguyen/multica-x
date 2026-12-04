@@ -7603,23 +7603,8 @@ func copyFileAtomically(dst string, r io.Reader) error {
 }
 
 func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv, provider, envWorkDir string, sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible, transcriptMigrated bool, taskLog *slog.Logger) bool {
-	var reachable bool
-	if providerUsesPiSessionFile(provider) {
-		reachable = piSessionResumable(task.PriorSessionID, refusesMissingSessionCwd)
-	} else if provider == "hermes" || provider == "antigravity" {
-		reachable = sessionHomeReachable
-	} else if provider == "codex" && codexWorktreeResumeEligible {
-		reachable = sessionHomeReachable
-	} else if transcriptMigrated {
-		reachable = sessionHomeReachable
-	} else {
-		// Compare the directories, not the spelling. Reuse runs in the canonical
-		// path it validated and locked, which need not be character-identical to
-		// the PriorWorkDir the server sent — a symlinked workspaces root is enough
-		// to make them differ. A string compare would then silently drop the prior
-		// session on every follow-up task in that installation.
-		reachable = task.PriorWorkDir != "" && sameExistingDir(envWorkDir, task.PriorWorkDir) && sessionHomeReachable
-	}
+	reachable := sessionStoreReachable(provider, task.PriorSessionID, task.PriorWorkDir, envWorkDir,
+		sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible, transcriptMigrated)
 	if !reachable && task.PriorSessionID != "" {
 		taskLog.Info("dropping prior session: session store not reachable from this run",
 			"provider", provider,
@@ -7638,6 +7623,30 @@ func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv
 		task.PriorSessionResumeUnavailable = true
 	}
 	return reachable
+}
+
+// sessionStoreReachable reports whether this run can actually continue (or
+// fork) a candidate session, using the store the provider resolves it from.
+// Extracted from the resume gate so a fork parent — a different session from
+// the resume candidate — is judged by exactly the same rules (S3/M-669).
+func sessionStoreReachable(provider, sessionID, priorWorkDir, envWorkDir string, sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible, transcriptMigrated bool) bool {
+	switch {
+	case providerUsesPiSessionFile(provider):
+		return piSessionResumable(sessionID, refusesMissingSessionCwd)
+	case provider == "hermes" || provider == "antigravity":
+		return sessionHomeReachable
+	case provider == "codex" && codexWorktreeResumeEligible:
+		return sessionHomeReachable
+	case transcriptMigrated:
+		return sessionHomeReachable
+	default:
+		// Compare the directories, not the spelling. Reuse runs in the canonical
+		// path it validated and locked, which need not be character-identical to
+		// the PriorWorkDir the server sent — a symlinked workspaces root is enough
+		// to make them differ. A string compare would then silently drop the prior
+		// session on every follow-up task in that installation.
+		return priorWorkDir != "" && sameExistingDir(envWorkDir, priorWorkDir) && sessionHomeReachable
+	}
 }
 
 func providerUsesPiSessionFile(provider string) bool {
@@ -9868,17 +9877,41 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// disclosure side effects stand. Reachable answers from the gates above:
 	// whatever survived them is reachable, whatever they dropped is gone.
 	if provider != "dsh" {
+		// S3 (M-669): a new-thread fork parent is a different session from
+		// the resume candidate, so it needs its own reachability judgement
+		// with the same store rules. resumeReachable above was computed for
+		// task.PriorSessionID (the thread's session under the thread
+		// scope), never for the parent.
+		forkReachable := false
+		if forkParent := strings.TrimSpace(task.PriorForkParentSessionID); forkParent != "" {
+			forkReachable = sessionStoreReachable(provider, forkParent, task.PriorForkParentWorkDir, env.WorkDir,
+				sessionHomeReachable(provider, env, envReused),
+				providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand) && !piResumeRelocation,
+				provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx)),
+				transcriptMigrated)
+		}
+		// A custom runtime profile wraps a binary this package did not choose,
+		// so its fork support cannot be established from the provider name
+		// (the same rule piSessionResumable applies to a custom command).
+		forkSupported := !usesCustomProfileCommand && agent.SessionForkSupported(provider)
 		sessionStart = decideSessionStart(sessionStartInput{
-			Now:                time.Now(),
-			Cfg:                sessionGateCfg,
-			Provider:           provider,
-			Model:              model,
-			PriorSessionID:     task.PriorSessionID,
-			PriorEndedAt:       task.PriorSessionEndedAt,
-			PriorWorkDir:       task.PriorWorkDir,
-			PriorPinned:        task.PriorSessionPinned,
-			PriorContextTokens: task.PriorSessionContextTokens,
-			PriorModel:         task.PriorSessionModel,
+			Now:                     time.Now(),
+			Cfg:                     sessionGateCfg,
+			Provider:                provider,
+			Model:                   model,
+			PriorSessionID:          task.PriorSessionID,
+			PriorEndedAt:            task.PriorSessionEndedAt,
+			PriorWorkDir:            task.PriorWorkDir,
+			PriorPinned:             task.PriorSessionPinned,
+			PriorContextTokens:      task.PriorSessionContextTokens,
+			PriorModel:              task.PriorSessionModel,
+			ForkParentSessionID:     task.PriorForkParentSessionID,
+			ForkParentEndedAt:       task.PriorForkParentEndedAt,
+			ForkParentWorkDir:       task.PriorForkParentWorkDir,
+			ForkParentContextTokens: task.PriorForkParentContextTokens,
+			ForkParentModel:         task.PriorForkParentModel,
+			ForkSupported:           forkSupported,
+			ForkReachable:           forkReachable,
 			Reachable: func(dshSessionCandidate) bool {
 				return resumeReachable
 			},
@@ -10318,7 +10351,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// parent session is idle and its armed clock would summarize it for a
 	// conversation this run already copied into the child. Disarm by the
 	// candidate's id, which is NOT task.PriorSessionID on a seeded run.
-	if sessionStart.ForkParent != "" {
+	// A non-dsh fork parent is not a dsh session: its summary clock was never
+	// armed, and cancelling by an id from another harness means nothing here.
+	if provider == "dsh" && sessionStart.ForkParent != "" {
 		d.dshSummary.Cancel(sessionStart.ForkParent)
 	}
 
@@ -10735,7 +10770,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// what actually happened rather than what was planned. The verdict stays
 	// inside the closed set: a dropped seed is a resume, which is exactly what
 	// every pre-S3-B2 daemon did.
-	if sessionStart.ForkParent != "" && !result.DshForkUsed {
+	// Dsh-only: DshForkUsed is the dsh bridge's own negotiation, and a dsh
+	// bridge that did not fork resumed the parent instead. Every other
+	// backend either forks or fails the run (claude, opencode, pi), or falls
+	// back to a fresh session itself (codex, ACP), which is still fresh.
+	if provider == "dsh" && sessionStart.ForkParent != "" && !result.DshForkUsed {
 		taskLog.Warn("dsh seed dropped: the run resumed the candidate session instead of forking",
 			"session_id", sessionStart.ForkParent)
 		sessionStart = dshSessionStartPlan{

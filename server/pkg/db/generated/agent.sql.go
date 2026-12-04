@@ -5825,6 +5825,8 @@ WITH retired_sessions AS (
     WHERE t.agent_id = $1 AND t.issue_id = $2
       AND COALESCE(t.context->>'type', '') <> 'triage'
       AND t.session_id IS NOT NULL
+      AND ($3::uuid IS NULL
+           OR t.comment_thread_id = $3::uuid)
       AND t.status IN ('completed', 'failed', 'cancelled')
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
 )
@@ -5873,8 +5875,9 @@ LIMIT 1
 `
 
 type GetLastTaskSessionParams struct {
-	AgentID pgtype.UUID `json:"agent_id"`
-	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID         pgtype.UUID `json:"agent_id"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	CommentThreadID pgtype.UUID `json:"comment_thread_id"`
 }
 
 type GetLastTaskSessionRow struct {
@@ -5892,6 +5895,12 @@ type GetLastTaskSessionRow struct {
 // Find resume context for an agent/issue from completed, failed, or cancelled
 // execution tasks. Manual rerun uses its exact source task instead; its fresh
 // flag also protects older claim handlers during mixed-version deployment.
+//
+// S3 (M-669): the optional comment_thread_id narrows the lookup to one
+// comment thread under the thread scope, so a thread resumes only the
+// conversation that belongs to it. Omitted (NULL) keeps the issue-level
+// lookup every caller had before S3, and older servers that never send it
+// keep it too.
 //
 // S1-A1: 'blocked' rows are deliberately invisible here — the (agent, issue)
 // fallback must never resurrect a parked session behind the answer's back; a
@@ -5921,7 +5930,7 @@ type GetLastTaskSessionRow struct {
 // to know how long the session has been idle (cache warm vs cold) and whether
 // a summary beside the session is younger than the run that ended it.
 func (q *Queries) GetLastTaskSession(ctx context.Context, arg GetLastTaskSessionParams) (GetLastTaskSessionRow, error) {
-	row := q.db.QueryRow(ctx, getLastTaskSession, arg.AgentID, arg.IssueID)
+	row := q.db.QueryRow(ctx, getLastTaskSession, arg.AgentID, arg.IssueID, arg.CommentThreadID)
 	var i GetLastTaskSessionRow
 	err := row.Scan(
 		&i.SessionID,

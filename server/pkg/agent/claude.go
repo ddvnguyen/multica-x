@@ -1589,6 +1589,11 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 	}
 	if opts.ResumeSessionID != "" {
 		args = append(args, "--resume", opts.ResumeSessionID)
+	} else if opts.ForkParent != "" {
+		// S3 (M-669): a warm new-thread fork. Claude creates a NEW session
+		// id and reads the parent's prompt cache through --fork-session,
+		// instead of writing the parent's history into a cold session.
+		args = append(args, "--resume", opts.ForkParent, "--fork-session")
 	}
 	blockedArgs := claudeBlockedArgs
 	if opts.ClaudeSettingsPath != "" {

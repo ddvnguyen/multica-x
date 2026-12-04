@@ -91,14 +91,18 @@ type ExecOptions struct {
 	// HandshakeTimeout; when both are zero Codex uses separate built-in defaults.
 	ThreadHandshakeTimeout time.Duration
 	ResumeSessionID        string // if non-empty, resume a previous agent session
-	// ForkParent names a dsh session to fork instead of resuming (S3-B2/M-138):
-	// the new session inherits a seed built from that session's summary and is
-	// linked to it as its parent. Sent only when the bridge advertises the
-	// `fork` capability on its ready frame; otherwise the backend resumes
-	// ForkParent, which is the behaviour every bridge before S3-B2 had.
+	// ForkParent names a session to fork instead of resuming (S3/M-669);
+	// empty for every run that resumes or starts fresh. S3-B2 (M-138) sent it
+	// to dsh only, with Seed; S3 generalized it to every harness with a
+	// verified native fork (`claude --resume <id> --fork-session`,
+	// `opencode2 run --session <id> --fork` or ACP `session/fork`, codex
+	// `thread/fork`, pi `--fork <id>`). The child gets a NEW session id and
+	// reads the parent's prompt cache; the daemon never sets it for a
+	// harness without a native fork (SessionForkSupported).
 	ForkParent string
-	// Seed is the summary+trigger text the forked child inherits. Ignored when
-	// ForkParent is empty or the bridge cannot fork.
+	// Seed is the summary+trigger text the forked dsh child inherits. Ignored
+	// when ForkParent is empty, and ignored by every other backend: their
+	// native fork copies the parent's cache, not a text summary.
 	Seed string
 	// RelocatePiSessionCwd retargets a managed native Pi transcript to the
 	// prepared local worktree before resuming. Other runtimes ignore it.
@@ -234,6 +238,11 @@ type ExecOptions struct {
 	// piMcpExtensionPath is set by piBackend.Execute after it writes the
 	// temporary MCP extension. The daemon does not fill it.
 	piMcpExtensionPath string
+	// piForkSessionID is set by piBackend.Execute for a warm new-thread
+	// fork: Pi refuses --fork with --session, so the child session is named
+	// with --session-id and its timestamped path is resolved after the run
+	// (S3/M-669). The daemon does not fill it.
+	piForkSessionID string
 }
 
 // runContext derives the execution context for an agent subprocess from the

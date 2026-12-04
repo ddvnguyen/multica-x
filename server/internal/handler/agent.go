@@ -597,6 +597,18 @@ type AgentTaskResponse struct {
 	LinkedPriorSessionIssueID string `json:"linked_prior_session_issue_id,omitempty"`
 	LinkedPriorSessionEndedAt string `json:"linked_prior_session_ended_at,omitempty"`
 	LinkedPriorSessionWorkDir string `json:"linked_prior_session_work_dir,omitempty"`
+	// PriorForkParent* name the issue-level session a run on a new comment
+	// thread may fork instead of starting cold (S3/M-669), under the thread
+	// scope only. The server resolves it with the same resume guards it
+	// applies to the resume candidate, so a poisoned or retired session
+	// never arrives here. Empty when the issue has no session, when the
+	// resolved scope is issue, or on a server predating the fields.
+	// Mirror field: internal/daemon/types.go, same JSON names.
+	PriorForkParentSessionID     string `json:"prior_fork_parent_session_id,omitempty"`
+	PriorForkParentEndedAt       string `json:"prior_fork_parent_ended_at,omitempty"`
+	PriorForkParentWorkDir       string `json:"prior_fork_parent_work_dir,omitempty"`
+	PriorForkParentContextTokens int64  `json:"prior_fork_parent_context_tokens,omitempty"`
+	PriorForkParentModel         string `json:"prior_fork_parent_model,omitempty"`
 	// SessionID is the provider session this run writes to, pinned by the
 	// daemon as soon as the provider reports it (M-136). It is the only
 	// session key a live turn can be matched on: PriorSessionID names the

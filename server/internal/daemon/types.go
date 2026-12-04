@@ -195,6 +195,17 @@ type Task struct {
 	LinkedPriorSessionIssueID     string                 `json:"linked_prior_session_issue_id,omitempty"`
 	LinkedPriorSessionEndedAt     string                 `json:"linked_prior_session_ended_at,omitempty"`
 	LinkedPriorSessionWorkDir     string                 `json:"linked_prior_session_work_dir,omitempty"`
+	// PriorForkParent* name the issue-level session a run on a new comment
+	// thread may fork instead of starting cold (S3/M-669), under the thread
+	// scope only. The server resolves it with the same resume guards it
+	// applies to the resume candidate, so a poisoned or retired session
+	// never arrives here. Empty when the issue has no session, when the
+	// resolved scope is issue, or on a server predating the fields.
+	PriorForkParentSessionID     string `json:"prior_fork_parent_session_id,omitempty"`
+	PriorForkParentEndedAt       string `json:"prior_fork_parent_ended_at,omitempty"`
+	PriorForkParentWorkDir       string `json:"prior_fork_parent_work_dir,omitempty"`
+	PriorForkParentContextTokens int64  `json:"prior_fork_parent_context_tokens,omitempty"`
+	PriorForkParentModel         string `json:"prior_fork_parent_model,omitempty"`
 	PriorWorkDir                  string                 `json:"prior_work_dir,omitempty"`                   // work_dir from a previous task on this issue
 	PriorSessionResumeUnavailable bool                   `json:"prior_session_resume_unavailable,omitempty"` // MUL-5305: server signals a more recent Codex session was withheld (rollout missing) and PriorSessionID (if any) is an older fallback; the run must disclose the continuity gap even if that older session resumes cleanly. Absent/false on old servers.
 	TriggerCommentID              string                 `json:"trigger_comment_id,omitempty"`               // comment that triggered this task

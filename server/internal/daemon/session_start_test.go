@@ -281,11 +281,38 @@ func TestSessionGateConfigForPolicy(t *testing.T) {
 		t.Fatalf("ceiling = %d", cfg.ContextCeiling)
 	}
 
-	// fork_on_new_thread has no fork in the daemon yet (S3/M-669), so it must
-	// read as resume-within-window rather than quietly changing what resumes.
+	// fork_on_new_thread is S3's policy: it must reach the gate as itself,
+	// with the fork controls, and never change what an issue-scoped run
+	// resumes.
 	fork := sessionpolicy.PolicyForkOnNewThread
-	if cfg := sessionGateConfigForPolicy(&sessionpolicy.Policy{Policy: &fork}); cfg.Policy != sessionGateResumeWithinWindow {
-		t.Fatalf("fork policy = %q, want resume_within_window in S2", cfg.Policy)
+	warm := true
+	forkIdle := 15
+	forkCfg := sessionGateConfigForPolicy(&sessionpolicy.Policy{
+		Policy:             &fork,
+		ForkWhenWarm:       &warm,
+		ForkMaxIdleMinutes: &forkIdle,
+	})
+	if forkCfg.Policy != sessionGateForkOnNewThread {
+		t.Fatalf("fork policy = %q", forkCfg.Policy)
+	}
+	if forkCfg.Scope != sessionGateScopeIssue {
+		t.Fatalf("fork scope = %q, want issue", forkCfg.Scope)
+	}
+	if !forkCfg.ForkWhenWarm {
+		t.Fatal("fork_when_warm not carried")
+	}
+	if forkCfg.ForkMaxIdle != 15*time.Minute {
+		t.Fatalf("fork idle = %s", forkCfg.ForkMaxIdle)
+	}
+
+	// Scope = thread must select the thread lookup key; an unset scope keeps
+	// the issue key S1 shipped with.
+	thread := sessionpolicy.ScopeThread
+	if cfg := sessionGateConfigForPolicy(&sessionpolicy.Policy{Scope: &thread}); cfg.Scope != sessionGateScopeThread {
+		t.Fatalf("thread scope = %q", cfg.Scope)
+	}
+	if cfg := sessionGateConfigForPolicy(&sessionpolicy.Policy{}); cfg.Scope != sessionGateScopeIssue {
+		t.Fatalf("unset scope = %q, want issue", cfg.Scope)
 	}
 
 	// A value a newer server invents must degrade to the built-in, not to a
@@ -362,5 +389,225 @@ func TestApplyUnifiedOverridesForcesFreshOnDshResume(t *testing.T) {
 	}
 	if !strings.Contains(plan.Reason, "model switched") {
 		t.Fatalf("reason = %q", plan.Reason)
+	}
+}
+
+// S3 (M-669): thread scope and warm-only fork. Every row of the fork table in
+// session_start.go gets one case, plus the thread-session table, so a cold,
+// oversized, model-switched, unreachable or unsupported fork can never be
+// silently used.
+func TestDecideThreadForkSessionStart(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	const (
+		threadID = "sess-thread"
+		parentID = "sess-parent"
+	)
+	reachable := func(dshSessionCandidate) bool { return true }
+	unreachable := func(dshSessionCandidate) bool { return false }
+
+	base := func() sessionStartInput {
+		cfg := defaultSessionGateConfig()
+		cfg.Scope = sessionGateScopeThread
+		cfg.Policy = sessionGateForkOnNewThread
+		cfg.ForkWhenWarm = true
+		cfg.ForkMaxIdle = 15 * time.Minute
+		return sessionStartInput{
+			Now:                     now,
+			Cfg:                     cfg,
+			Provider:                "claude",
+			Model:                   "claude-opus-5-5",
+			ForkParentSessionID:     parentID,
+			ForkParentEndedAt:       now.Add(-10 * time.Minute).Format(time.RFC3339),
+			ForkParentWorkDir:       "/work/one",
+			ForkParentContextTokens: 120000,
+			ForkParentModel:         "claude-opus-5-5",
+			ForkSupported:           true,
+			ForkReachable:           true,
+			Reachable:               reachable,
+		}
+	}
+
+	cases := []struct {
+		name        string
+		mutate      func(*sessionStartInput)
+		wantVerdict string
+		wantResume  string
+		wantFork    string
+		wantReason  string
+	}{
+		{
+			name:        "warm parent forks",
+			mutate:      func(*sessionStartInput) {},
+			wantVerdict: sessionStartForkedWarm,
+			wantFork:    parentID,
+			wantReason:  "forked warm:",
+		},
+		{
+			name: "cold parent starts fresh",
+			mutate: func(in *sessionStartInput) {
+				in.ForkParentEndedAt = now.Add(-16 * time.Minute).Format(time.RFC3339)
+			},
+			wantVerdict: dshSessionStartFresh,
+			wantReason:  "cold parent:",
+		},
+		{
+			name: "parent idle exactly at the bound forks",
+			mutate: func(in *sessionStartInput) {
+				in.ForkParentEndedAt = now.Add(-15 * time.Minute).Format(time.RFC3339)
+			},
+			wantVerdict: sessionStartForkedWarm,
+			wantFork:    parentID,
+		},
+		{
+			name: "model-switched parent starts fresh",
+			mutate: func(in *sessionStartInput) {
+				in.ForkParentModel = "claude-sonnet-5-5"
+			},
+			wantVerdict: dshSessionStartFresh,
+			wantReason:  "model switched",
+		},
+		{
+			name: "oversized parent starts fresh",
+			mutate: func(in *sessionStartInput) {
+				in.ForkParentContextTokens = 264000
+			},
+			wantVerdict: dshSessionStartFresh,
+			wantReason:  "at/above ceiling",
+		},
+		{
+			name: "unknown parent end starts fresh",
+			mutate: func(in *sessionStartInput) {
+				in.ForkParentEndedAt = ""
+			},
+			wantVerdict: dshSessionStartFresh,
+			wantReason:  "parent end time unknown",
+		},
+		{
+			name: "unreachable parent starts fresh",
+			mutate: func(in *sessionStartInput) {
+				in.ForkReachable = false
+			},
+			wantVerdict: dshSessionStartFresh,
+			wantReason:  "parent session store not reachable",
+		},
+		{
+			name: "unsupported harness degrades to fresh",
+			mutate: func(in *sessionStartInput) {
+				in.Provider = "omp"
+				in.ForkSupported = false
+			},
+			wantVerdict: sessionStartFreshForkUnsupported,
+			wantReason:  "fork unsupported",
+		},
+		{
+			name: "fork_when_warm disabled starts fresh",
+			mutate: func(in *sessionStartInput) {
+				in.Cfg.ForkWhenWarm = false
+			},
+			wantVerdict: dshSessionStartFresh,
+			wantReason:  "no warm parent to fork",
+		},
+		{
+			name: "resume_within_window does not fork",
+			mutate: func(in *sessionStartInput) {
+				in.Cfg.Policy = sessionGateResumeWithinWindow
+			},
+			wantVerdict: dshSessionStartFresh,
+			wantReason:  "no warm parent to fork",
+		},
+		{
+			name: "no fork parent starts fresh",
+			mutate: func(in *sessionStartInput) {
+				in.ForkParentSessionID = ""
+			},
+			wantVerdict: dshSessionStartFresh,
+			wantReason:  "no warm parent to fork",
+		},
+		{
+			name: "zero fork window starts fresh",
+			mutate: func(in *sessionStartInput) {
+				in.Cfg.ForkMaxIdle = 0
+			},
+			wantVerdict: dshSessionStartFresh,
+			wantReason:  "fork window is 0",
+		},
+		{
+			name: "warm thread session resumes instead of forking",
+			mutate: func(in *sessionStartInput) {
+				in.PriorSessionID = threadID
+				in.PriorEndedAt = now.Add(-5 * time.Minute).Format(time.RFC3339)
+				in.PriorWorkDir = "/work/one"
+				in.PriorContextTokens = 100000
+				in.PriorModel = "claude-opus-5-5"
+			},
+			wantVerdict: dshSessionStartResumed,
+			wantResume:  threadID,
+			wantReason:  "warm:",
+		},
+		{
+			name: "cold thread session forks the warm parent",
+			mutate: func(in *sessionStartInput) {
+				in.PriorSessionID = threadID
+				in.PriorEndedAt = now.Add(-90 * time.Minute).Format(time.RFC3339)
+				in.PriorWorkDir = "/work/one"
+				in.PriorModel = "claude-opus-5-5"
+			},
+			wantVerdict: sessionStartForkedWarm,
+			wantFork:    parentID,
+			wantReason:  "cold:",
+		},
+		{
+			name: "cold thread session with no warm parent starts fresh",
+			mutate: func(in *sessionStartInput) {
+				in.PriorSessionID = threadID
+				in.PriorEndedAt = now.Add(-90 * time.Minute).Format(time.RFC3339)
+				in.PriorWorkDir = "/work/one"
+				in.PriorModel = "claude-opus-5-5"
+				in.ForkParentSessionID = ""
+			},
+			wantVerdict: dshSessionStartFresh,
+			wantReason:  "cold:",
+		},
+		{
+			name: "always_new never forks",
+			mutate: func(in *sessionStartInput) {
+				in.Cfg.Policy = sessionGateAlwaysNew
+			},
+			wantVerdict: dshSessionStartFresh,
+			wantReason:  "policy always_new",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := base()
+			tc.mutate(&in)
+			plan := decideSessionStart(in)
+			if plan.Verdict != tc.wantVerdict {
+				t.Fatalf("verdict = %q, want %q (reason %q)", plan.Verdict, tc.wantVerdict, plan.Reason)
+			}
+			if plan.ResumeSessionID != tc.wantResume {
+				t.Fatalf("resume = %q, want %q (reason %q)", plan.ResumeSessionID, tc.wantResume, plan.Reason)
+			}
+			if plan.ForkParent != tc.wantFork {
+				t.Fatalf("fork parent = %q, want %q (reason %q)", plan.ForkParent, tc.wantFork, plan.Reason)
+			}
+			if tc.wantReason != "" && !strings.Contains(plan.Reason, tc.wantReason) {
+				t.Fatalf("reason = %q, want substring %q", plan.Reason, tc.wantReason)
+			}
+		})
+	}
+
+	// Unreachable is judged for the fork parent, not for the thread
+	// candidate: the same closure returns resumeReachable for the resume lane,
+	// which a new thread does not have.
+	if plan := decideSessionStart(base()); plan.Verdict != sessionStartForkedWarm {
+		t.Fatalf("verdict = %q, want forked warm", plan.Verdict)
+	}
+	unreachableCase := base()
+	unreachableCase.Reachable = unreachable
+	unreachableCase.ForkReachable = false
+	if plan := decideSessionStart(unreachableCase); plan.Verdict != dshSessionStartFresh {
+		t.Fatalf("verdict = %q, want fresh with an unreachable parent", plan.Verdict)
 	}
 }
