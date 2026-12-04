@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { RAIL_SPACES } from "../packages/core/paths/spaces";
 import { loginAsDefault, reloadAppPage } from "./helpers";
 
 const railOrder = (page: Page) =>
@@ -24,31 +25,31 @@ test("rail spaces reorder by drag and keep their order", async ({ page }) => {
   await page.evaluate(() => localStorage.removeItem("multica_rail_order"));
   await reloadAppPage(page);
 
-  expect(await railOrder(page)).toEqual(["work", "team", "chat", "autopilots"]);
+  expect(await railOrder(page)).toEqual([...RAIL_SPACES]);
 
-  // A drag that starts but moves nothing must not open Chat on release.
-  const chat = await page.locator("[data-slot='app-rail'] [data-rail-item='chat']").boundingBox();
-  if (!chat) throw new Error("rail item is not on screen");
-  await page.mouse.move(chat.x + chat.width / 2, chat.y + chat.height / 2);
+  // A drag that starts but moves nothing must not open the space on release.
+  const team = await page.locator("[data-slot='app-rail'] [data-rail-item='team']").boundingBox();
+  if (!team) throw new Error("rail item is not on screen");
+  await page.mouse.move(team.x + team.width / 2, team.y + team.height / 2);
   await page.mouse.down();
-  await page.mouse.move(chat.x + chat.width / 2, chat.y + chat.height / 2 + 10, { steps: 5 });
+  await page.mouse.move(team.x + team.width / 2, team.y + team.height / 2 + 10, { steps: 5 });
   await page.mouse.up();
   await page.waitForTimeout(300);
-  expect(await railOrder(page)).toEqual(["work", "team", "chat", "autopilots"]);
+  expect(await railOrder(page)).toEqual([...RAIL_SPACES]);
   await expect(page).toHaveURL(new RegExp(`/${slug}/issues`));
 
-  // Dropping Chat on Work must not also open Chat.
-  await dragOnto(page, "chat", "work");
-  expect(await railOrder(page)).toEqual(["chat", "work", "team", "autopilots"]);
+  // Dropping Team on Work must not also open Team.
+  await dragOnto(page, "team", "work");
+  expect(await railOrder(page)).toEqual(["team", "work", "docs", "decisions", "autopilots"]);
   await expect(page).toHaveURL(new RegExp(`/${slug}/issues`));
 
   await dragOnto(page, "work", "autopilots");
-  expect(await railOrder(page)).toEqual(["chat", "team", "autopilots", "work"]);
+  expect(await railOrder(page)).toEqual(["team", "docs", "decisions", "autopilots", "work"]);
 
   await reloadAppPage(page);
-  expect(await railOrder(page)).toEqual(["chat", "team", "autopilots", "work"]);
+  expect(await railOrder(page)).toEqual(["team", "docs", "decisions", "autopilots", "work"]);
 
   // A plain click after a drag still works.
-  await page.locator("[data-rail-item='chat'] a").click();
-  await expect(page).toHaveURL(new RegExp(`/${slug}/chat`));
+  await page.locator("[data-rail-item='work'] a").click();
+  await expect(page).toHaveURL(new RegExp(`/${slug}/issues`));
 });

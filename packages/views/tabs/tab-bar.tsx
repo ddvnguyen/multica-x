@@ -52,7 +52,6 @@ import { paths, parseTabSubject } from "@multica/core/paths";
 import { useT } from "../i18n";
 import {
   ChatTabLeading,
-  HeaderChatControls,
   useChatSessionState,
   type ChatTabState,
 } from "./chat-tabs";
@@ -828,9 +827,9 @@ export function TabBar({
           shouldReduceMotion={shouldReduceMotion}
         />
       </div>
-      {/* The strip is the shell's only bar now, so the chat's two entry
-          points — start one, find an old one — live at its end (M-413). */}
-      <HeaderChatControls />
+      {/* No chat controls at the strip's end (M-711): a conversation reaches
+          the strip as an ordinary tab, never from a "new chat" or "history"
+          button here. */}
       {group && <NewTabButton />}
     </div>
   );

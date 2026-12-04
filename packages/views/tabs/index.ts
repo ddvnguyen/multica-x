@@ -38,7 +38,6 @@ export {
   ChatTabLeading,
   ChatTabsInHeaderProvider,
   useChatSessionState,
-  HeaderChatControls,
   chatSessionHref,
   openChatSessionTab,
   useChatTabState,

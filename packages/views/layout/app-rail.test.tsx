@@ -19,15 +19,11 @@ const state = vi.hoisted(() => ({
   pathname: "/acme/issues",
   search: "",
   inboxItems: undefined as InboxItem[] | undefined,
-  appForeground: true,
   inboxUnread: 0,
   decisionsPending: 0,
-  chatSessions: [] as { id: string; unread_count?: number }[],
-  chat: { activeSessionId: null as string | null, isOpen: false },
   stuck: [] as unknown[],
   desktop: false,
   markAllInboxRead: vi.fn(),
-  markAllChatsRead: vi.fn(),
 }));
 
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
@@ -57,9 +53,6 @@ vi.mock("../navigation", () => ({
 vi.mock("@multica/core/inbox/mutations", () => ({
   useMarkAllInboxRead: () => ({ mutate: state.markAllInboxRead }),
 }));
-vi.mock("@multica/core/chat/mutations", () => ({
-  useMarkAllChatSessionsRead: () => ({ mutate: state.markAllChatsRead }),
-}));
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
   return {
@@ -85,23 +78,7 @@ vi.mock("@multica/core/decisions", () => ({
   }),
 }));
 vi.mock("@multica/core/inbox/use-snooze-wake", () => ({ useInboxSnoozeWake: () => {} }));
-vi.mock("@multica/core/chat/queries", () => ({
-  chatSessionsOptions: (wsId: string) => ({
-    queryKey: ["chat", wsId, "sessions"],
-    queryFn: async () => state.chatSessions,
-  }),
-}));
-// Callable-store shape (selectorFn + getState) per the repo testing rules.
-vi.mock("@multica/core/chat", () => ({
-  useChatStore: Object.assign(
-    (selector: (s: typeof state.chat) => unknown) => selector(state.chat),
-    { getState: () => state.chat },
-  ),
-}));
 vi.mock("@multica/core/shortcuts", () => ({ useShortcut: () => null }));
-vi.mock("../common/use-app-foreground", () => ({
-  useAppForeground: () => state.appForeground,
-}));
 vi.mock("./panels/team-status", () => ({
   useTeamAgentStatus: () => ({ stuck: state.stuck }),
 }));
@@ -125,7 +102,6 @@ function renderRail(children?: ReactNode, rail: ReactNode = <AppRail />) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
-  client.setQueryData(["chat", "ws-1", "sessions"], state.chatSessions);
   if (state.inboxItems) client.setQueryData(["inbox", "ws-1", "list"], state.inboxItems);
   client.setQueryData(["decisions", "ws-1", { state: "pending" }], {
     pages: [{ items: [], pending_count: state.decisionsPending, next_cursor: null }],
@@ -158,15 +134,11 @@ beforeEach(() => {
   state.pathname = "/acme/issues";
   state.search = "";
   state.inboxItems = undefined;
-  state.appForeground = true;
   state.inboxUnread = 0;
   state.decisionsPending = 0;
-  state.chatSessions = [];
-  state.chat = { activeSessionId: null, isOpen: false };
   state.stuck = [];
   state.desktop = false;
   state.markAllInboxRead.mockReset();
-  state.markAllChatsRead.mockReset();
   useRailOrderStore.setState({ order: null });
   useSidebarTreeStore.setState({ inboxSettings: DEFAULT_SIDEBAR_INBOX_SETTINGS });
   useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
@@ -186,40 +158,50 @@ describe("AppRail global actions", () => {
 describe("AppRail order", () => {
   it("lists the spaces in the default order", () => {
     renderRail();
-    expect(railOrder()).toEqual(["work", "docs", "team", "chat", "decisions", "autopilots"]);
+    expect(railOrder()).toEqual(["work", "docs", "team", "decisions", "autopilots"]);
   });
 
   it("follows the saved order", () => {
-    const order = ["chat", "decisions", "work", "docs", "team", "autopilots"] as const;
+    const order = ["decisions", "work", "docs", "team", "autopilots"] as const;
     useRailOrderStore.getState().setOrder(order);
     renderRail();
-    expect(railOrder()).toEqual(["chat", "decisions", "work", "docs", "team", "autopilots"]);
+    expect(railOrder()).toEqual(["decisions", "work", "docs", "team", "autopilots"]);
   });
 
   it("slots newly added spaces after their default neighbours", () => {
     // A saved order from before Decisions and Docs existed (and before Inbox
     // moved into Work): the store inserts each new space after the one it
     // follows by default and drops the retired id.
-    const order = ["chat", "inbox", "work", "team", "autopilots"] as unknown as readonly RailSpaceId[];
+    const order = ["inbox", "work", "team", "autopilots"] as unknown as readonly RailSpaceId[];
     useRailOrderStore.getState().setOrder(order);
     renderRail();
-    expect(railOrder()).toEqual(["chat", "decisions", "work", "docs", "team", "autopilots"]);
+    expect(railOrder()).toEqual(["work", "docs", "team", "decisions", "autopilots"]);
+  });
+
+  // M-711: Chat lost its rail tile; a saved order that still names it must
+  // not bring the tile back.
+  it("drops the retired Chat space from a saved order", () => {
+    const order = ["chat", "work", "docs", "team", "autopilots"] as unknown as readonly RailSpaceId[];
+    useRailOrderStore.getState().setOrder(order);
+    renderRail();
+    expect(railOrder()).toEqual(["work", "docs", "team", "decisions", "autopilots"]);
+    expect(link("/acme/chat")).toBeNull();
   });
 
   // dnd-kit stops the release's click at the document without cancelling
   // it, so the link would navigate natively even though React never sees it.
   it("does not open the space released at the end of a drag", async () => {
     renderRail();
-    const chat = link("/acme/chat")!;
+    const decisions = link("/acme/decisions")!;
     const pointer = { isPrimary: true, button: 0, clientX: 30, clientY: 300 };
-    fireEvent.pointerDown(chat, pointer);
+    fireEvent.pointerDown(decisions, pointer);
     fireEvent.pointerMove(document, { ...pointer, clientY: 310 });
     fireEvent.pointerUp(document, { ...pointer, clientY: 310 });
 
-    expect(fireEvent.click(chat)).toBe(false);
+    expect(fireEvent.click(decisions)).toBe(false);
 
     await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(fireEvent.click(chat)).toBe(true);
+    expect(fireEvent.click(decisions)).toBe(true);
   });
 });
 
@@ -228,7 +210,7 @@ describe("AppRail spaces", () => {
     state.pathname = "/acme/projects/p-1";
     renderRail();
 
-    for (const href of ["/acme/issues", "/acme/agents", "/acme/chat", "/acme/decisions", "/acme/autopilots"]) {
+    for (const href of ["/acme/issues", "/acme/agents", "/acme/decisions", "/acme/autopilots"]) {
       expect(link(href)).not.toBeNull();
     }
     // Projects belong to the work space, which links to Issues.
@@ -277,15 +259,15 @@ describe("AppRail label disclosure", () => {
 
   it("names a space whose label is cut off even when it is already the full name", async () => {
     renderRail();
-    const chat = link("/acme/chat")!;
-    clipLabel(within(chat).getByText("Chat"));
-    await act(async () => chat.focus());
-    expect(tooltip()).toHaveTextContent("Chat");
+    const docs = link("/acme/docs")!;
+    clipLabel(within(docs).getByText("Docs"));
+    await act(async () => docs.focus());
+    expect(tooltip()).toHaveTextContent("Docs");
   });
 
   it("stays quiet when the full-name label fits", async () => {
     renderRail();
-    await act(async () => link("/acme/chat")!.focus());
+    await act(async () => link("/acme/docs")!.focus());
     expect(tooltip()).toBeNull();
   });
 });
@@ -396,61 +378,6 @@ describe("AppRail decisions badge", () => {
 });
 
 
-describe("AppRail chat badge", () => {
-  const chatBadge = () => countBadge("/acme/chat");
-
-  it("sums unread messages across sessions", () => {
-    state.chatSessions = [
-      { id: "a", unread_count: 3 },
-      { id: "b", unread_count: 2 },
-      { id: "c", unread_count: 0 },
-    ];
-    renderRail();
-    expect(chatBadge()).toHaveAttribute("aria-label", "5");
-  });
-
-  it("shows nothing when every session is read", () => {
-    state.chatSessions = [{ id: "a", unread_count: 0 }, { id: "b" }];
-    renderRail();
-    expect(chatBadge()).toBeNull();
-  });
-
-  // The thread list zeroes the open session's row; the aggregate must
-  // follow, or a reply landing there flashes a count with no matching row.
-  it("excludes the session being read on the chat route", () => {
-    state.chatSessions = [{ id: "a", unread_count: 2 }, { id: "b", unread_count: 3 }];
-    state.pathname = "/acme/chat";
-    state.chat = { activeSessionId: "a", isOpen: false };
-    renderRail();
-    expect(chatBadge()).toHaveAttribute("aria-label", "3");
-  });
-
-  it("excludes the session open in the floating window off-route", () => {
-    state.chatSessions = [{ id: "a", unread_count: 2 }, { id: "b", unread_count: 3 }];
-    state.chat = { activeSessionId: "a", isOpen: true };
-    renderRail();
-    expect(chatBadge()).toHaveAttribute("aria-label", "3");
-  });
-
-  it("still counts a remembered selection no chat surface is showing", () => {
-    state.chatSessions = [{ id: "a", unread_count: 2 }, { id: "b", unread_count: 3 }];
-    state.chat = { activeSessionId: "a", isOpen: false };
-    renderRail();
-    expect(chatBadge()).toHaveAttribute("aria-label", "5");
-  });
-
-  // Backgrounded, auto mark-read is suppressed (MUL-4485): the reply stays
-  // unread and must badge, or the notification is eaten while away.
-  it("counts the open session while the app is backgrounded", () => {
-    state.chatSessions = [{ id: "a", unread_count: 2 }, { id: "b", unread_count: 3 }];
-    state.pathname = "/acme/chat";
-    state.chat = { activeSessionId: "a", isOpen: true };
-    state.appForeground = false;
-    renderRail();
-    expect(chatBadge()).toHaveAttribute("aria-label", "5");
-  });
-});
-
 describe("AppRail space menu", () => {
   const openMenu = async (href: string) => {
     fireEvent.contextMenu(link(href)!, { clientX: 30, clientY: 300 });
@@ -462,31 +389,11 @@ describe("AppRail space menu", () => {
     state.desktop = true;
   });
 
-  it("marks every unread chat read from Chat", async () => {
-    state.chatSessions = [
-      { id: "a", unread_count: 3 },
-      { id: "b", unread_count: 0 },
-      { id: "c", unread_count: 22 },
-    ];
-    renderRail();
-    fireEvent.click(markAllRead(await openMenu("/acme/chat"))!);
-    expect(state.markAllChatsRead).toHaveBeenCalledWith(["a", "c"], expect.anything());
-    expect(state.markAllInboxRead).not.toHaveBeenCalled();
-  });
-
-  it("offers no Mark all as read on Chat when every chat is read", async () => {
-    state.chatSessions = [{ id: "a", unread_count: 0 }];
-    renderRail();
-    expect(markAllRead(await openMenu("/acme/chat"))).toBeNull();
-  });
-
   it("marks the inbox read from Work", async () => {
     state.inboxUnread = 4;
-    state.chatSessions = [{ id: "a", unread_count: 3 }];
     renderRail();
     fireEvent.click(markAllRead(await openMenu("/acme/issues"))!);
     expect(state.markAllInboxRead).toHaveBeenCalledTimes(1);
-    expect(state.markAllChatsRead).not.toHaveBeenCalled();
   });
 });
 
@@ -516,10 +423,6 @@ describe("AppRail panel peek", () => {
       vi.advanceTimersByTime(500);
     });
     expect(peek).toBe("team");
-
-    // Chat keeps its list in its page but still previews.
-    hover("/acme/chat");
-    expect(peek).toBe("chat");
   });
 });
 

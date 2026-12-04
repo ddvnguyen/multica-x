@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatSessionsOptions, pendingChatTasksOptions } from "@multica/core/chat/queries";
 import { useTabStore } from "@multica/core/tabs";
@@ -10,7 +10,6 @@ import { ChatBar } from "../chat/components/chat-bar";
 import {
   ChatTabLeading,
   ChatTabsInHeaderProvider,
-  HeaderChatControls,
   openChatSessionTab,
   useChatTabState,
 } from "./chat-tabs";
@@ -133,82 +132,6 @@ describe("chat tabs (M-413 round 5)", () => {
     const second = openChatSessionTab("/acme/chat", { id: "Read and done", title: "Read and done" });
     expect(second).toBe(first);
     expect(chatTabs()).toHaveLength(1);
-  });
-
-  // The strip's history used to add a chip beside the page; now it opens the
-  // conversation's tab and leaves the page the reader was on alone.
-  it("opens a conversation's tab from the strip's history without retargeting the page", () => {
-    const pageTabId = group()?.activeTabId;
-    renderIn(
-      <ChatTabsInHeaderProvider>
-        <HeaderChatControls />
-      </ChatTabsInHeaderProvider>,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Chat history" }));
-    fireEvent.click(screen.getByRole("button", { name: /Read and done/ }));
-
-    expect(group()?.tabs.map((tab) => tab.url)).toEqual([
-      "/acme/issues",
-      "/acme/chat?session=Read%20and%20done",
-    ]);
-    expect(group()?.tabs.find((tab) => tab.id === pageTabId)?.url).toBe("/acme/issues");
-    expect(adapter.push).not.toHaveBeenCalled();
-  });
-
-  it("focuses the tab the Chat list already opened for the same session", () => {
-    const chatTabId = openChatSessionTab("/acme/chat", {
-      id: "Read and done",
-      title: "Read and done",
-    });
-    // Opening from the list activates the conversation; go back to the page so
-    // the history click has something to focus.
-    useTabStore.getState().setActiveTab(group()?.tabs[0]?.id ?? "");
-
-    renderIn(
-      <ChatTabsInHeaderProvider>
-        <HeaderChatControls />
-      </ChatTabsInHeaderProvider>,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Chat history" }));
-    fireEvent.click(screen.getByRole("button", { name: /Read and done/ }));
-
-    expect(chatTabs()).toHaveLength(1);
-    expect(group()?.activeTabId).toBe(chatTabId);
-  });
-
-  it("closes the floating window when a conversation becomes the page", () => {
-    h.chat.isOpen = true;
-    renderIn(
-      <ChatTabsInHeaderProvider>
-        <HeaderChatControls />
-      </ChatTabsInHeaderProvider>,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Chat history" }));
-    fireEvent.click(screen.getByRole("button", { name: /Read and done/ }));
-
-    expect(h.chat.setOpen).toHaveBeenCalledWith(false);
-  });
-
-  // M-413 round 2: the footer is gone in this shell, so starting a chat and
-  // finding an old one have to be reachable from the strip.
-  it("starts a new chat from the strip's control", () => {
-    renderIn(
-      <ChatTabsInHeaderProvider>
-        <HeaderChatControls />
-      </ChatTabsInHeaderProvider>,
-    );
-
-    const start = screen.getByRole("button", { name: "New chat" });
-    fireEvent.click(start);
-    expect(h.chat.startNewChat).toHaveBeenCalledTimes(1);
-    // The floating window anchors to the control that started it.
-    expect(start).toHaveAttribute("data-chat-anchor", "new");
-  });
-
-  it("renders no chat controls in a shell without the header placement", () => {
-    renderIn(<HeaderChatControls />);
-    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
   });
 
   it("takes the sessions out of the bottom bar it merged into", () => {
