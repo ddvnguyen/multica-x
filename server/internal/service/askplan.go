@@ -236,6 +236,13 @@ func (s *TaskService) AnswerQuestionCard(ctx context.Context, cardID, workspaceI
 		return db.AgentQuestionCard{}, nil, fmt.Errorf("answer question card: %w", err)
 	}
 	card := answered
+	// M-691: the answer is committed from here on, so every return path must
+	// leave the thread record. The mirror used to run only after a successful
+	// resume enqueue, so a failure there (e.g. ErrParkedAgentArchived) lost the
+	// answer's mirror, its member-filtered wakeup, and the thread record. Defer
+	// it so it runs once, after the resume attempt, on success and failure
+	// alike; it is best-effort like the other post-commit housekeeping.
+	defer s.mirrorQuestionAnswerToThread(ctx, card, answers)
 
 	parked, err := s.Queries.GetAgentTask(ctx, card.TaskID)
 	if err != nil {
@@ -295,10 +302,6 @@ func (s *TaskService) AnswerQuestionCard(ctx context.Context, cardID, workspaceI
 			"card_id", util.UUIDToString(card.ID),
 			"issue_id", util.UUIDToString(card.IssueID), "error", err)
 	}
-	// M-500: mirror the answer into the issue thread so the record survives
-	// context loss and other agents see it. Best-effort like every inbox
-	// housekeeping path.
-	s.mirrorQuestionAnswerToThread(ctx, card, answers)
 	return card, &resumeTask, nil
 }
 
