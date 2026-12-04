@@ -29,12 +29,24 @@ package daemon
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // askPlanMCPServerName is the name the `askplan-mcp` server gets in a task's
 // MCP config, and the name its initialize reports. A bare TOML key, which
 // Codex's config writer requires (same constraint as moct).
 const askPlanMCPServerName = "multica"
+
+// askQuestionChannelCapable reports whether the legacy 5-minute-expiring
+// AskUserQuestion channel (DaemonCapabilityQuestionsV1) should be advertised.
+// M-709: when the durable ask/plan MCP server is mounted, the legacy channel
+// would only offer a card that hides itself after 5 minutes and pushes the
+// agent back to free-text questions, so it stays off. Chat tasks and runtimes
+// whose config cannot carry the MCP server keep it.
+func askQuestionChannelCapable(provider string, askPlanMCPMounted bool) bool {
+	return agent.SupportsAsk(provider) && !askPlanMCPMounted
+}
 
 // askPlanMCPConfig builds the MCP overlay entry that gives a run the ask and
 // plan tools, or ok=false when the entry must stay out of this run's config.

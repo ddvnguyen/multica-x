@@ -135,6 +135,52 @@ describe("AskPlanPanel", () => {
     await waitFor(() => expect(screen.queryByTestId("ask-plan-panel")).toBeNull());
   });
 
+  it("badges a declared default and says a wait card stays open", async () => {
+    vi.mocked(api.getIssueAskPlan).mockResolvedValue({
+      question_cards: [
+        {
+          ...CARD_STATE.question_cards[0]!,
+          timeout_action: "wait",
+          questions: [
+            {
+              prompt: "Which lane ships first?",
+              multiple: false,
+              options: [
+                { label: "Web", description: "The Next.js app", default: true },
+                { label: "Mobile" },
+              ],
+            },
+          ],
+        },
+      ],
+      plan: null,
+    });
+
+    renderPanel();
+    await screen.findByText("Which lane ships first?");
+    expect(screen.getByText("Default")).toBeInTheDocument();
+    expect(
+      screen.getByText("Waiting for your answer — stays open until answered"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the auto-approve deadline on an auto_approve card", async () => {
+    vi.mocked(api.getIssueAskPlan).mockResolvedValue({
+      question_cards: [
+        {
+          ...CARD_STATE.question_cards[0]!,
+          timeout_action: "auto_approve",
+          auto_approve_at: new Date(2026, 11, 4, 15, 30).toISOString(),
+        },
+      ],
+      plan: null,
+    });
+
+    renderPanel();
+    await screen.findByText("Which lane ships first?");
+    expect(screen.getByText(/Auto-approves the default at/)).toBeInTheDocument();
+  });
+
   it("reports the server's refusal instead of claiming the answer went through", async () => {
     vi.mocked(api.getIssueAskPlan).mockResolvedValue(CARD_STATE);
     vi.mocked(api.answerQuestionCard).mockRejectedValue(

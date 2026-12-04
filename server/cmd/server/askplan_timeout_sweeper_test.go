@@ -51,9 +51,16 @@ type askPlanSweepOpts struct {
 	workspaceSettings string
 	projectSettings   string
 	// leadType: "" (none), "member" (the fixture user), "agent" (the
-	// integration test agent).
+	// integration test agent). Kept so the old lead-era fixtures still build;
+	// M-709 no longer wakes a lead on timeout.
 	leadType string
 	triage   bool
+	// autoApprove marks the card timeout_action='auto_approve' and marks the
+	// defaultOption-th option as its declared default.
+	autoApprove   bool
+	defaultOption int
+	// issueStatus overrides the fixture issue's status (default "todo").
+	issueStatus string
 }
 
 type askPlanSweepFixture struct {
@@ -137,14 +144,18 @@ func setupAskPlanSweepFixture(t *testing.T, opts askPlanSweepOpts) askPlanSweepF
 	if opts.triage {
 		triage = "pending"
 	}
+	issueStatus := opts.issueStatus
+	if issueStatus == "" {
+		issueStatus = "todo"
+	}
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO issue (workspace_id, title, status, priority, creator_type, creator_id,
 			project_id, position, number, triage_state)
-		VALUES ($1, 'M-131 sweep issue', 'todo', 'none', 'member', $2, $3, 0,
+		VALUES ($1, 'M-131 sweep issue', $5, 'none', 'member', $2, $3, 0,
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1),
 		        $4)
 		RETURNING id
-	`, testWorkspaceID, testUserID, fx.projectID, triage).Scan(&fx.issueID); err != nil {
+	`, testWorkspaceID, testUserID, fx.projectID, triage, issueStatus).Scan(&fx.issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
@@ -184,17 +195,29 @@ func setupAskPlanSweepFixture(t *testing.T, opts askPlanSweepOpts) askPlanSweepF
 		if opts.answered {
 			cardStatus = "answered"
 		}
+		questions := `[{"prompt":"Pick one?","options":[{"label":"Thursday"},{"label":"Friday"}]}]`
+		timeoutAction := "wait"
+		var timeoutSeconds any
+		if opts.autoApprove {
+			if opts.defaultOption != 0 {
+				questions = `[{"prompt":"Pick one?","options":[{"label":"Thursday"},{"label":"Friday","default":true}]}]`
+			} else {
+				questions = `[{"prompt":"Pick one?","options":[{"label":"Thursday","default":true},{"label":"Friday"}]}]`
+			}
+			timeoutAction = "auto_approve"
+			timeoutSeconds = 300
+		}
 		if err := testPool.QueryRow(ctx, `
 			INSERT INTO agent_question_card (id, workspace_id, issue_id, task_id, agent_id,
-				status, questions, answers, answered_by, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6,
-			        '[{"prompt":"Pick one?","options":[{"label":"Thursday"},{"label":"Friday"}]}]'::jsonb,
+				status, questions, answers, answered_by, created_at, updated_at,
+				timeout_action, timeout_seconds)
+			VALUES ($1, $2, $3, $4, $5, $6, $9::jsonb,
 			        CASE WHEN $6 = 'answered' THEN '[{"selected":[1]}]'::jsonb ELSE NULL END,
 			        CASE WHEN $6 = 'answered' THEN $7::uuid ELSE NULL END,
 			        now() - make_interval(secs => $8),
-			        now() - make_interval(secs => $8))
+			        now() - make_interval(secs => $8), $10, $11)
 			RETURNING id
-		`, evidenceID, testWorkspaceID, fx.issueID, taskID, fx.parkedAgentID, cardStatus, testUserID, age).Scan(&fx.cardID); err != nil {
+		`, evidenceID, testWorkspaceID, fx.issueID, taskID, fx.parkedAgentID, cardStatus, testUserID, age, questions, timeoutAction, timeoutSeconds).Scan(&fx.cardID); err != nil {
 			t.Fatalf("create question card: %v", err)
 		}
 	}
@@ -322,17 +345,16 @@ func askPlanResumeTask(t *testing.T, issueID, parkedTaskID string) (resumeID, no
 	return id, handoff.String
 }
 
-// Overdue ask, no overrides, agent lead: the deadline escalates once — the card
-// stays open, the parked task stays blocked, one durable comment names the
-// built-in default and the lead's rule, and exactly one run is queued for the
-// lead whose trigger is that comment. A second round does nothing at all.
-func TestAskPlanEscalation_OverdueAskEscalatesOnceAndKeepsCardOpen(t *testing.T) {
+// Overdue 'wait' ask: the deadline settles once — the card stays open, the
+// parked task stays blocked, and nothing is woken or posted. A second round
+// finds no candidate.
+func TestAskPlanTimeout_WaitAskSettlesSilentlyOnce(t *testing.T) {
 	fx := setupAskPlanSweepFixture(t, askPlanSweepOpts{
 		parkAge:  320 * time.Second, // default timeout is 300s
 		leadType: "agent",
 	})
-	if escalated := sweepAskPlanRound(t); escalated != 1 {
-		t.Fatalf("escalated = %d, want 1", escalated)
+	if handled := sweepAskPlanRound(t); handled != 1 {
+		t.Fatalf("handled = %d, want 1", handled)
 	}
 	if status, by := askPlanTaskStatus(t, fx.taskID); status != "blocked" || by != "" {
 		t.Fatalf("task status = %q by %q, want blocked and NOT cancelled", status, by)
@@ -346,62 +368,39 @@ func TestAskPlanEscalation_OverdueAskEscalatesOnceAndKeepsCardOpen(t *testing.T)
 		t.Fatalf("card status = %q, want open (the Owner still has to answer)", cardStatus)
 	}
 	if escalatedAt == nil {
-		t.Fatal("card escalated_at is NULL after the sweep")
+		t.Fatal("card escalated_at is NULL after the settle")
 	}
-	comment := askPlanSystemComment(t, fx.issueID)
-	if comment == "" {
-		t.Fatal("expected a system comment")
+	if comment := askPlanSystemComment(t, fx.issueID); comment != "" {
+		t.Fatalf("a wait card must post no comment on timeout, got:\n%s", comment)
 	}
-	if !contains(comment, "built-in default") {
-		t.Fatalf("comment must name the governing source, got:\n%s", comment)
-	}
-	if !contains(comment, "stays open") || !contains(comment, "stays parked") {
-		t.Fatalf("comment must say nothing was cancelled, got:\n%s", comment)
-	}
-	if !contains(comment, "multica question-card answer") {
-		t.Fatalf("comment must hand the lead the command, got:\n%s", comment)
-	}
-	if !contains(comment, "Escalated to the project lead") {
-		t.Fatalf("comment must name the escalation, got:\n%s", comment)
-	}
-	if contains(comment, "mention://") {
-		t.Fatalf("system comment must carry no mention links:\n%s", comment)
-	}
-	queued := askPlanQueuedFor(t, fx.issueID)
-	if len(queued) != 1 {
-		t.Fatalf("queued tasks = %d, want 1 (the lead's run)", len(queued))
-	}
-	if queued[0][0] == fx.taskID {
-		t.Fatal("the parked task must not be the queued run")
-	}
-	if queued[0][1] == "" {
-		t.Fatal("lead run must carry the escalation comment as its trigger")
+	if queued := askPlanQueuedFor(t, fx.issueID); len(queued) != 0 {
+		t.Fatalf("queued tasks = %d, want 0 (no agent is woken on timeout)", len(queued))
 	}
 	if resumeID, _ := askPlanResumeTask(t, fx.issueID, fx.taskID); resumeID != "" {
 		t.Fatal("the sweep must not resume the parked run")
 	}
 
-	// Second round: already escalated, so it is no longer a candidate.
-	if escalated := sweepAskPlanRound(t); escalated != 0 {
-		t.Fatalf("second round escalated = %d, want 0", escalated)
+	// Second round: already settled, so it is no longer a candidate.
+	if handled := sweepAskPlanRound(t); handled != 0 {
+		t.Fatalf("second round handled = %d, want 0", handled)
 	}
-	if n := askPlanSystemCommentCount(t, fx.issueID); n != 1 {
-		t.Fatalf("system comments = %d, want 1 (escalation happens once)", n)
+	if n := askPlanSystemCommentCount(t, fx.issueID); n != 0 {
+		t.Fatalf("system comments = %d, want 0", n)
 	}
-	if q := askPlanQueuedFor(t, fx.issueID); len(q) != 1 {
-		t.Fatalf("queued tasks after the second round = %d, want 1", len(q))
+	if q := askPlanQueuedFor(t, fx.issueID); len(q) != 0 {
+		t.Fatalf("queued tasks after the second round = %d, want 0", len(q))
 	}
 }
 
 // A park inside its timeout is nobody's business: untouched row, open card,
 // no comment, no trigger.
-func TestAskPlanEscalation_FreshAskUntouched(t *testing.T) {
+func TestAskPlanTimeout_FreshAskUntouched(t *testing.T) {
 	fx := setupAskPlanSweepFixture(t, askPlanSweepOpts{
 		parkAge:  10 * time.Second,
 		leadType: "agent",
 	})
-	if escalated := sweepAskPlanRound(t); escalated != 0 {
-		t.Fatalf("escalated = %d, want 0", escalated)
+	if handled := sweepAskPlanRound(t); handled != 0 {
+		t.Fatalf("handled = %d, want 0", handled)
 	}
 	if status, _ := askPlanTaskStatus(t, fx.taskID); status != "blocked" {
 		t.Fatalf("task status = %q, want blocked", status)
@@ -416,42 +415,41 @@ func TestAskPlanEscalation_FreshAskUntouched(t *testing.T) {
 
 // First answer wins at the candidate level: an answered park sits 'blocked'
 // forever in this schema, so the live-evidence join must not see it, and a
-// direct escalation call must leave it alone too.
-func TestAskPlanEscalation_AnsweredParkIsNeverEscalated(t *testing.T) {
+// direct settle call must leave it alone too.
+func TestAskPlanTimeout_AnsweredParkIsNeverSettled(t *testing.T) {
 	fx := setupAskPlanSweepFixture(t, askPlanSweepOpts{
 		parkAge:  320 * time.Second,
 		answered: true,
 		leadType: "agent",
 	})
-	if escalated := sweepAskPlanRound(t); escalated != 0 {
-		t.Fatalf("escalated = %d, want 0 (answered parks are not candidates)", escalated)
+	if handled := sweepAskPlanRound(t); handled != 0 {
+		t.Fatalf("handled = %d, want 0 (answered parks are not candidates)", handled)
 	}
 	// Direct call too: the gate reads the evidence row and refuses.
-	done, err := askPlanTaskService().EscalateParkedAskPlanTask(context.Background(), parseUUID(fx.taskID), 300, "built-in default")
+	done, err := askPlanTaskService().SettleParkedAskPlanTask(context.Background(), parseUUID(fx.taskID), false)
 	if err != nil {
-		t.Fatalf("EscalateParkedAskPlanTask: %v", err)
+		t.Fatalf("SettleParkedAskPlanTask: %v", err)
 	}
 	if done {
-		t.Fatal("answered park must not escalate")
+		t.Fatal("answered park must not settle")
 	}
 	if status, _ := askPlanTaskStatus(t, fx.taskID); status != "blocked" {
-		t.Fatalf("task status = %q, want blocked after refused escalation", status)
+		t.Fatalf("task status = %q, want blocked after refused settle", status)
 	}
 	if comment := askPlanSystemComment(t, fx.issueID); comment != "" {
-		t.Fatalf("refused escalation must not comment, got:\n%s", comment)
+		t.Fatalf("refused settle must not comment, got:\n%s", comment)
 	}
 }
 
-// Rung 3, the Owner answers late: after the escalation the card is still open, so
-// the Owner's answer records and resumes the ORIGINAL parked run — the run the
-// lead never got to.
-func TestAskPlanEscalation_OwnerAnswerAfterEscalationResumesTheParkedRun(t *testing.T) {
+// The Owner answers late: after the silent deadline the card is still open, so
+// the Owner's answer records and resumes the ORIGINAL parked run.
+func TestAskPlanTimeout_OwnerAnswerAfterSettleResumesTheParkedRun(t *testing.T) {
 	fx := setupAskPlanSweepFixture(t, askPlanSweepOpts{
 		parkAge:  320 * time.Second,
 		leadType: "agent",
 	})
-	if escalated := sweepAskPlanRound(t); escalated != 1 {
-		t.Fatalf("escalated = %d, want 1", escalated)
+	if handled := sweepAskPlanRound(t); handled != 1 {
+		t.Fatalf("handled = %d, want 1", handled)
 	}
 	card, resume, err := askPlanTaskService().AnswerQuestionCard(
 		context.Background(),
@@ -462,7 +460,7 @@ func TestAskPlanEscalation_OwnerAnswerAfterEscalationResumesTheParkedRun(t *test
 		json.RawMessage(`[{"selected":[0],"text":""}]`),
 	)
 	if err != nil {
-		t.Fatalf("AnswerQuestionCard after escalation: %v", err)
+		t.Fatalf("AnswerQuestionCard after settle: %v", err)
 	}
 	if card.Status != "answered" || card.AnsweredByType != service.AnsweredByMember {
 		t.Fatalf("card = status %q by-type %q, want answered/member", card.Status, card.AnsweredByType)
@@ -475,16 +473,15 @@ func TestAskPlanEscalation_OwnerAnswerAfterEscalationResumesTheParkedRun(t *test
 	}
 }
 
-// Rung 2: the lead answers on the Owner's behalf. The answer is stored as the
-// lead's (never laundered into the Owner's), the original parked run resumes,
-// and the handoff note tells that run who decided.
-func TestAskPlanEscalation_LeadAnswerResumesTheParkedRunAsTheLead(t *testing.T) {
+// An explicit lead answer still works after the deadline (Owner-delegated
+// intervention): the answer is stored as the lead's and resumes the parked run.
+func TestAskPlanTimeout_LeadAnswerResumesTheParkedRunAsTheLead(t *testing.T) {
 	fx := setupAskPlanSweepFixture(t, askPlanSweepOpts{
 		parkAge:  320 * time.Second,
 		leadType: "agent",
 	})
-	if escalated := sweepAskPlanRound(t); escalated != 1 {
-		t.Fatalf("escalated = %d, want 1", escalated)
+	if handled := sweepAskPlanRound(t); handled != 1 {
+		t.Fatalf("handled = %d, want 1", handled)
 	}
 	card, resume, err := askPlanTaskService().AnswerQuestionCard(
 		context.Background(),
@@ -529,20 +526,25 @@ func TestAskPlanEscalation_LeadAnswerResumesTheParkedRunAsTheLead(t *testing.T) 
 }
 
 // Resolution order, amendment 1 wired end to end: a project override of 60s
-// escalates a 120s park even when the workspace says 86400, and the comment
-// names the override as the source that governed — while the task stays parked.
-func TestAskPlanEscalation_ProjectOverrideGoverns(t *testing.T) {
+// settles a 120s park even when the workspace says 86400 — silently.
+func TestAskPlanTimeout_ProjectOverrideGoverns(t *testing.T) {
 	fx := setupAskPlanSweepFixture(t, askPlanSweepOpts{
 		parkAge:           120 * time.Second,
 		workspaceSettings: `{"ask_plan_timeout_seconds": 86400}`,
 		projectSettings:   `{"ask_plan_timeout_seconds": 60}`,
 	})
-	if escalated := sweepAskPlanRound(t); escalated != 1 {
-		t.Fatalf("escalated = %d, want 1 (project override 60s governs)", escalated)
+	if handled := sweepAskPlanRound(t); handled != 1 {
+		t.Fatalf("handled = %d, want 1 (project override 60s governs)", handled)
 	}
-	comment := askPlanSystemComment(t, fx.issueID)
-	if !contains(comment, "project override") {
-		t.Fatalf("comment must name the project override as the source, got:\n%s", comment)
+	var escalatedAt *time.Time
+	if err := testPool.QueryRow(context.Background(), `SELECT escalated_at FROM agent_question_card WHERE id = $1`, fx.cardID).Scan(&escalatedAt); err != nil {
+		t.Fatalf("read card: %v", err)
+	}
+	if escalatedAt == nil {
+		t.Fatal("card escalated_at is NULL after the settle")
+	}
+	if comment := askPlanSystemComment(t, fx.issueID); comment != "" {
+		t.Fatalf("no comment expected, got:\n%s", comment)
 	}
 	if status, _ := askPlanTaskStatus(t, fx.taskID); status != "blocked" {
 		t.Fatalf("task status = %q, want blocked", status)
@@ -551,13 +553,13 @@ func TestAskPlanEscalation_ProjectOverrideGoverns(t *testing.T) {
 
 // The mirror: same 120s park, workspace default 86400 and no override — the
 // park waits, because the workspace value is the effective timeout.
-func TestAskPlanEscalation_WorkspaceDefaultSparesThePark(t *testing.T) {
+func TestAskPlanTimeout_WorkspaceDefaultSparesThePark(t *testing.T) {
 	fx := setupAskPlanSweepFixture(t, askPlanSweepOpts{
 		parkAge:           120 * time.Second,
 		workspaceSettings: `{"ask_plan_timeout_seconds": 86400}`,
 	})
-	if escalated := sweepAskPlanRound(t); escalated != 0 {
-		t.Fatalf("escalated = %d, want 0 (workspace default 86400s)", escalated)
+	if handled := sweepAskPlanRound(t); handled != 0 {
+		t.Fatalf("handled = %d, want 0 (workspace default 86400s)", handled)
 	}
 	if status, _ := askPlanTaskStatus(t, fx.taskID); status != "blocked" {
 		t.Fatalf("task status = %q, want blocked", status)
@@ -567,64 +569,15 @@ func TestAskPlanEscalation_WorkspaceDefaultSparesThePark(t *testing.T) {
 	}
 }
 
-// Member lead: an action-required inbox row addressed to them, no task queued
-// for anyone, comment names them — and the card still waits, open.
-func TestAskPlanEscalation_MemberLeadGetsInboxNotTask(t *testing.T) {
-	fx := setupAskPlanSweepFixture(t, askPlanSweepOpts{
-		parkAge:  320 * time.Second,
-		leadType: "member",
-	})
-	if escalated := sweepAskPlanRound(t); escalated != 1 {
-		t.Fatalf("escalated = %d, want 1", escalated)
-	}
-	if n := askPlanInboxCount(t, fx.issueID, testUserID); n != 1 {
-		t.Fatalf("member lead inbox items = %d, want 1", n)
-	}
-	if queued := askPlanQueuedFor(t, fx.issueID); len(queued) != 0 {
-		t.Fatalf("queued tasks = %d, want 0 for a member lead", len(queued))
-	}
-	if comment := askPlanSystemComment(t, fx.issueID); !contains(comment, "Escalated to the project lead") {
-		t.Fatalf("comment must record the escalation, got:\n%s", comment)
-	}
-	var cardStatus string
-	if err := testPool.QueryRow(context.Background(), `SELECT status FROM agent_question_card WHERE id = $1`, fx.cardID).Scan(&cardStatus); err != nil {
-		t.Fatalf("read card: %v", err)
-	}
-	if cardStatus != "open" {
-		t.Fatalf("card status = %q, want open", cardStatus)
-	}
-}
-
-// Triage: the comment is still delivered, but the agent-lead task is refused by
-// the triage guard — OriginDerived, not OriginNamed, so the guard is not
-// bypassed. The escalation is still recorded once.
-func TestAskPlanEscalation_TriageHoldsTheAgentLeadTask(t *testing.T) {
-	fx := setupAskPlanSweepFixture(t, askPlanSweepOpts{
-		parkAge:  320 * time.Second,
-		leadType: "agent",
-		triage:   true,
-	})
-	if escalated := sweepAskPlanRound(t); escalated != 1 {
-		t.Fatalf("escalated = %d, want 1 (the park still escalates)", escalated)
-	}
-	if comment := askPlanSystemComment(t, fx.issueID); comment == "" {
-		t.Fatal("comment must be posted even in triage")
-	}
-	if queued := askPlanQueuedFor(t, fx.issueID); len(queued) != 0 {
-		t.Fatalf("queued tasks = %d, want 0 (triage guard holds the lead task)", len(queued))
-	}
-}
-
-// Overdue plan: it stays in review, the run stays parked, the comment says plan
-// and "the Owner's verdict resumes it" — and with no project lead, only the
-// comment: nothing invented.
-func TestAskPlanEscalation_OverduePlanStaysInReview(t *testing.T) {
+// Overdue plan: it stays in review, the run stays parked, and nothing is
+// posted or woken — a plan verdict stays the Owner's alone.
+func TestAskPlanTimeout_OverduePlanStaysInReview(t *testing.T) {
 	fx := setupAskPlanSweepFixture(t, askPlanSweepOpts{
 		plan:    true,
 		parkAge: 320 * time.Second,
 	})
-	if escalated := sweepAskPlanRound(t); escalated != 1 {
-		t.Fatalf("escalated = %d, want 1", escalated)
+	if handled := sweepAskPlanRound(t); handled != 1 {
+		t.Fatalf("handled = %d, want 1", handled)
 	}
 	var planStatus string
 	var escalatedAt *time.Time
@@ -635,20 +588,13 @@ func TestAskPlanEscalation_OverduePlanStaysInReview(t *testing.T) {
 		t.Fatalf("plan status = %q, want in_review (waits for the Owner)", planStatus)
 	}
 	if escalatedAt == nil {
-		t.Fatal("plan escalated_at is NULL after the sweep")
+		t.Fatal("plan escalated_at is NULL after the settle")
 	}
 	if status, by := askPlanTaskStatus(t, fx.taskID); status != "blocked" || by != "" {
 		t.Fatalf("task status = %q by %q, want blocked and NOT cancelled", status, by)
 	}
-	comment := askPlanSystemComment(t, fx.issueID)
-	if !contains(comment, "plan") || !contains(comment, "No project lead is set") {
-		t.Fatalf("comment must say plan + no-lead, got:\n%s", comment)
-	}
-	if !contains(comment, "the Owner's verdict") {
-		t.Fatalf("comment must say the Owner's verdict resumes it, got:\n%s", comment)
-	}
-	if !contains(comment, "no lead verdict path") {
-		t.Fatalf("comment must record the plan-verdict gap, got:\n%s", comment)
+	if comment := askPlanSystemComment(t, fx.issueID); comment != "" {
+		t.Fatalf("a plan must post no comment on timeout, got:\n%s", comment)
 	}
 	if queued := askPlanQueuedFor(t, fx.issueID); len(queued) != 0 {
 		t.Fatalf("queued tasks = %d, want 0", len(queued))
@@ -656,9 +602,78 @@ func TestAskPlanEscalation_OverduePlanStaysInReview(t *testing.T) {
 	if n := askPlanInboxCount(t, fx.issueID, testUserID); n != 0 {
 		t.Fatalf("inbox items = %d, want 0", n)
 	}
-	// A second round leaves the escalated plan alone.
-	if escalated := sweepAskPlanRound(t); escalated != 0 {
-		t.Fatalf("second round escalated = %d, want 0", escalated)
+	// A second round leaves the settled plan alone.
+	if handled := sweepAskPlanRound(t); handled != 0 {
+		t.Fatalf("second round handled = %d, want 0", handled)
+	}
+}
+
+// Opt-in auto_approve: at the deadline the card is answered with the declared
+// default, recorded as auto_default with no person, and the parked run resumes
+// with an explicit auto-default handoff.
+func TestAskPlanTimeout_AutoApproveAppliesDeclaredDefaults(t *testing.T) {
+	fx := setupAskPlanSweepFixture(t, askPlanSweepOpts{
+		parkAge:     320 * time.Second,
+		autoApprove: true,
+	})
+	if handled := sweepAskPlanRound(t); handled != 1 {
+		t.Fatalf("handled = %d, want 1", handled)
+	}
+	var cardStatus, byType, answeredBy, answers string
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT status, answered_by_type, COALESCE(answered_by::text, ''), COALESCE(answers::text, '')
+		FROM agent_question_card WHERE id = $1
+	`, fx.cardID).Scan(&cardStatus, &byType, &answeredBy, &answers); err != nil {
+		t.Fatalf("read card: %v", err)
+	}
+	if cardStatus != "answered" || byType != service.AnsweredByAutoDefault {
+		t.Fatalf("card = %q by-type %q, want answered/auto_default", cardStatus, byType)
+	}
+	if answeredBy != "" {
+		t.Fatalf("answered_by = %q, want NULL (no person decided)", answeredBy)
+	}
+	if !contains(answers, "0") {
+		t.Fatalf("answers = %s, want the default option index", answers)
+	}
+	resumeID, note := askPlanResumeTask(t, fx.issueID, fx.taskID)
+	if resumeID == "" {
+		t.Fatal("the auto-approved answer must resume the parked run")
+	}
+	if !contains(note, "auto-approved") || !contains(note, "Thursday") {
+		t.Fatalf("handoff note must say auto-approved with the chosen default, got:\n%s", note)
+	}
+	comment := askPlanSystemComment(t, fx.issueID)
+	if !contains(comment, "auto-approving the declared defaults") {
+		t.Fatalf("mirror comment must record the auto-approval, got:\n%s", comment)
+	}
+	if handled := sweepAskPlanRound(t); handled != 0 {
+		t.Fatalf("second round handled = %d, want 0 (card is answered)", handled)
+	}
+}
+
+// A closed issue never has its auto_approve deadline resume work: the card is
+// left open and the park is settled quietly.
+func TestAskPlanTimeout_AutoApproveSkipsClosedIssue(t *testing.T) {
+	fx := setupAskPlanSweepFixture(t, askPlanSweepOpts{
+		parkAge:     320 * time.Second,
+		autoApprove: true,
+		issueStatus: "done",
+	})
+	if handled := sweepAskPlanRound(t); handled != 1 {
+		t.Fatalf("handled = %d, want 1 (settled without resuming)", handled)
+	}
+	var cardStatus, byType string
+	if err := testPool.QueryRow(context.Background(), `SELECT status, answered_by_type FROM agent_question_card WHERE id = $1`, fx.cardID).Scan(&cardStatus, &byType); err != nil {
+		t.Fatalf("read card: %v", err)
+	}
+	if cardStatus != "open" {
+		t.Fatalf("card status = %q, want open (closed work is not auto-answered)", cardStatus)
+	}
+	if byType != "member" {
+		t.Fatalf("answered_by_type = %q, want the untouched default", byType)
+	}
+	if resumeID, _ := askPlanResumeTask(t, fx.issueID, fx.taskID); resumeID != "" {
+		t.Fatal("closed work must not be resumed")
 	}
 }
 

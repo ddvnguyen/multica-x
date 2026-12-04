@@ -2385,7 +2385,10 @@
     "sent": "Answer sent",
     "failed": "Could not send your answer. Try again.",
     "multiline_hint": "Enter for a new line. ⌘/Ctrl+Enter sends.",
-    "submit_shortcut": "⌘/Ctrl+Enter sends"
+    "submit_shortcut": "⌘/Ctrl+Enter sends",
+    "default_badge": "Default",
+    "auto_approve_hint": "Auto-approves the default at {{time}} unless you answer",
+    "wait_hint": "Waiting for your answer — stays open until answered"
   },
   "ask_plan": {
     "plan_draft": "The agent is preparing this plan — there is nothing to review yet.",

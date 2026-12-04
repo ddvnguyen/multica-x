@@ -163,7 +163,7 @@ func TestUnrelatedAgentReadRefusedWithClearMessage(t *testing.T) {
 	}
 }
 
-// An answered card is never escalated: no lead run, no escalation comment.
+// An answered card is never settled or escalated: no lead run, no comment.
 func TestEscalationSkipsAnsweredCard(t *testing.T) {
 	f := newAskPlanFixture(t)
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1 AND author_type = 'system'`, f.issueID)
@@ -174,12 +174,12 @@ func TestEscalationSkipsAnsweredCard(t *testing.T) {
 	).Want(http.StatusAccepted).JSON(&ask)
 	answerAsHuman(t, ask.CardID, map[string]any{"answers": []map[string]any{{"selected": []int{0}}}})
 
-	done, err := testHandler.TaskService.EscalateParkedAskPlanTask(context.Background(), util.MustParseUUID(f.taskID), 300, "built-in default")
+	done, err := testHandler.TaskService.SettleParkedAskPlanTask(context.Background(), util.MustParseUUID(f.taskID), false)
 	if err != nil {
-		t.Fatalf("escalate answered park: %v", err)
+		t.Fatalf("settle answered park: %v", err)
 	}
 	if done {
-		t.Fatalf("escalate answered park = true, want false: the answer already resumed the run")
+		t.Fatalf("settle answered park = true, want false: the answer already resumed the run")
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE issue_id = $1 AND content LIKE '%Ask/plan escalation%'`, f.issueID); n != 0 {
 		t.Fatalf("escalation comments = %d, want 0 for an answered card", n)

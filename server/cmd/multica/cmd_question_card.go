@@ -73,12 +73,15 @@ type questionCardPayload struct {
 	AnsweredBy     string `json:"answered_by"`
 	AnsweredByType string `json:"answered_by_type"`
 	AnsweredAt     string `json:"answered_at"`
+	TimeoutAction  string `json:"timeout_action"`
+	AutoApproveAt  string `json:"auto_approve_at"`
 	Questions      []struct {
 		Prompt   string `json:"prompt"`
 		Multiple bool   `json:"multiple"`
 		Options  []struct {
 			Label       string `json:"label"`
 			Description string `json:"description"`
+			Default     bool   `json:"default"`
 		} `json:"options"`
 	} `json:"questions"`
 	Answers []struct {
@@ -121,14 +124,28 @@ func runQuestionCardShow(cmd *cobra.Command, args []string) error {
 	}
 	if card.Status == "answered" {
 		who := "the Owner"
-		if card.AnsweredByType == "agent" {
+		switch card.AnsweredByType {
+		case "agent":
 			who = "the project lead, on the Owner's behalf"
+		case "auto_default":
+			who = "the platform, auto-approving the declared defaults (no human answer)"
 		}
 		when := strings.TrimSpace(card.AnsweredAt)
 		if when != "" {
 			fmt.Printf("Answered by %s at %s\n", who, when)
 		} else {
 			fmt.Printf("Answered by %s\n", who)
+		}
+	} else if card.Status == "open" {
+		switch card.TimeoutAction {
+		case "auto_approve":
+			if at := strings.TrimSpace(card.AutoApproveAt); at != "" {
+				fmt.Printf("Auto-approves the declared default at %s unless answered\n", at)
+			} else {
+				fmt.Println("Auto-approves the declared default when the timeout ends unless answered")
+			}
+		default:
+			fmt.Println("Waiting for an answer — stays open until answered")
 		}
 	}
 	for i, question := range card.Questions {
@@ -141,6 +158,9 @@ func runQuestionCardShow(cmd *cobra.Command, args []string) error {
 			line := fmt.Sprintf("   [%d] %s", j+1, option.Label)
 			if option.Description != "" {
 				line += " — " + option.Description
+			}
+			if option.Default {
+				line += " (default)"
 			}
 			fmt.Println(line)
 		}

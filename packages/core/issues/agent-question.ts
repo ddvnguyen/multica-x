@@ -20,6 +20,8 @@ import type { TaskMessagePayload } from "../types/events";
 export interface AgentQuestionOption {
   label: string;
   description?: string;
+  /** The option an auto_approve card applies when the deadline passes. */
+  default?: boolean;
 }
 
 export interface AgentQuestion {

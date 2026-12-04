@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -24,49 +25,42 @@ const (
 	askPlanTimeoutSweepBatch = 50
 )
 
-// runAskPlanTimeoutSweeper is M-131/M-332: it escalates each parked ask/plan
-// whose effective timeout has passed to the project lead, once, and then leaves
-// the card open and the task parked until the Owner answers. Started beside the
-// other background sweepers, bound to sweepCtx so shutdown cancels it like the
-// rest.
+// runAskPlanTimeoutSweeper is M-131, reshaped by M-709: at ~50% of the
+// effective timeout it delivers the human-only inbox reminder (zero agent
+// tokens); at the full timeout it either settles a 'wait' card or plan quietly
+// (no agent run, no comment) or applies an opt-in 'auto_approve' card's
+// declared defaults. Started beside the other background sweepers, bound to
+// sweepCtx so shutdown cancels it like the rest.
 func runAskPlanTimeoutSweeper(ctx context.Context, queries *db.Queries, taskSvc *service.TaskService) {
 	runPeriodicSweep(ctx, askPlanTimeoutSweepInterval, func() {
-		expired, err := sweepExpiredAskPlanParks(ctx, queries, taskSvc)
+		handled, err := sweepExpiredAskPlanParks(ctx, queries, taskSvc)
 		if err != nil {
 			slog.Warn("ask/plan timeout sweeper: round failed", "error", err)
 			return
 		}
-		if expired > 0 {
-			slog.Info("ask/plan timeout sweeper: escalated overdue parks", "count", expired)
+		if handled > 0 {
+			slog.Info("ask/plan timeout sweeper: handled overdue parks", "count", handled)
 		}
 	})
 }
 
-// sweepExpiredAskPlanParks is one round: candidates with live, not-yet-escalated
-// evidence, oldest park first, each judged against its own project's effective
-// timeout — resolved by the same handler.EffectiveAskPlanTimeoutSeconds the
-// settings surfaces answer, so what the panel shows is exactly what escalates
-// here. A row that fails is logged and left for the next tick; it never aborts
-// the round. Escalating does not remove the park from the workspace — it only
-// marks the evidence row, so the next round sees it as already escalated and
-// leaves it for the Owner.
+// sweepExpiredAskPlanParks is one round over candidates whose evidence is still
+// live and still has work to do, oldest park first. A row that fails is logged
+// and left for the next tick; it never aborts the round.
 func sweepExpiredAskPlanParks(ctx context.Context, queries *db.Queries, taskSvc *service.TaskService) (int, error) {
-	expired, _, err := sweepAskPlanParks(ctx, queries, taskSvc)
-	return expired, err
+	handled, _, err := sweepAskPlanParks(ctx, queries, taskSvc)
+	return handled, err
 }
 
 // sweepAskPlanParks is one round with two independent branches per candidate:
-// the M-362 reminder at ~50% of the effective timeout (fires once, never
-// after resolution) and the M-131/M-332 escalation past the full timeout.
-// The candidate set only holds live, not-yet-escalated evidence with the park
-// clock in ParkedAt, so both branches judge against the same per-project
-// effective timeout — resolved by the same
-// handler.EffectiveAskPlanTimeoutSeconds the settings surfaces answer. A row
-// that fails is logged and left for the next tick; it never aborts the
-// round. Escalating only marks the evidence row, so the next round sees it as
-// already escalated and leaves it for the Owner; reminding only stamps
-// reminded_at, so a reminded row never re-reminds.
-func sweepAskPlanParks(ctx context.Context, queries *db.Queries, taskSvc *service.TaskService) (expired, reminded int, err error) {
+// the M-362 reminder at ~50% of the effective timeout (fires once), and at the
+// full timeout either the M-709 silent settle (wait card or plan) or the
+// opt-in auto-approve of a question card's declared defaults. The candidate
+// set only holds live evidence with work left, so both branches judge against
+// the same per-project effective timeout — a card's own timeout_seconds wins
+// when it carries one. A row that fails is logged and left for the next tick;
+// it never aborts the round.
+func sweepAskPlanParks(ctx context.Context, queries *db.Queries, taskSvc *service.TaskService) (handled, reminded int, err error) {
 	candidates, err := queries.ListParkedAskPlanSweepCandidates(ctx, askPlanTimeoutSweepBatch)
 	if err != nil {
 		return 0, 0, err
@@ -78,9 +72,12 @@ func sweepAskPlanParks(ctx context.Context, queries *db.Queries, taskSvc *servic
 			// treat an unknown clock as expired — never reap what we cannot date.
 			continue
 		}
-		seconds, source := handler.EffectiveAskPlanTimeoutSeconds(c.ProjectSettings, c.WorkspaceSettings)
+		seconds, _ := handler.EffectiveAskPlanTimeoutSeconds(c.ProjectSettings, c.WorkspaceSettings)
+		if c.TimeoutSeconds.Valid {
+			seconds = int(c.TimeoutSeconds.Int32)
+		}
 		elapsed := now.Sub(c.ParkedAt.Time)
-		if elapsed >= time.Duration(seconds)*time.Second/2 && elapsed < time.Duration(seconds)*time.Second {
+		if !c.RemindedAt.Valid && elapsed >= time.Duration(seconds)*time.Second/2 && elapsed < time.Duration(seconds)*time.Second {
 			done, rerr := taskSvc.RemindParkedAskPlanTask(ctx, c.TaskID, seconds)
 			if rerr != nil {
 				slog.Warn("ask/plan timeout sweeper: remind failed",
@@ -94,17 +91,63 @@ func sweepAskPlanParks(ctx context.Context, queries *db.Queries, taskSvc *servic
 		if elapsed < time.Duration(seconds)*time.Second {
 			continue
 		}
-		done, err := taskSvc.EscalateParkedAskPlanTask(ctx, c.TaskID, seconds, source.String())
+
+		if c.CardID.Valid && c.TimeoutAction.String == "auto_approve" {
+			if askPlanTargetClosed(c.IssueStatus, c.ProjectStatus) {
+				// The work is closed; apply nothing and stop re-scanning.
+				done, serr := taskSvc.SettleParkedAskPlanTask(ctx, c.TaskID, true)
+				if serr != nil {
+					slog.Warn("ask/plan timeout sweeper: settle closed auto-approve card failed",
+						"task_id", util.UUIDToString(c.TaskID),
+						"issue_id", util.UUIDToString(c.IssueID),
+						"error", serr)
+				} else if done {
+					handled++
+				}
+				continue
+			}
+			done, aerr := taskSvc.AutoApproveParkedQuestionCard(ctx, c.CardID)
+			if aerr != nil {
+				slog.Warn("ask/plan timeout sweeper: auto-approve failed",
+					"task_id", util.UUIDToString(c.TaskID),
+					"issue_id", util.UUIDToString(c.IssueID),
+					"card_id", util.UUIDToString(c.CardID),
+					"error", aerr)
+				continue
+			}
+			if done {
+				handled++
+			}
+			continue
+		}
+
+		done, err := taskSvc.SettleParkedAskPlanTask(ctx, c.TaskID, false)
 		if err != nil {
-			slog.Warn("ask/plan timeout sweeper: expire failed",
+			slog.Warn("ask/plan timeout sweeper: settle failed",
 				"task_id", util.UUIDToString(c.TaskID),
 				"issue_id", util.UUIDToString(c.IssueID),
 				"error", err)
 			continue
 		}
 		if done {
-			expired++
+			handled++
 		}
 	}
-	return expired, reminded, nil
+	return handled, reminded, nil
+}
+
+// askPlanTargetClosed reports whether the ask/plan's work is already closed, so
+// an auto-approve deadline must not resume it.
+func askPlanTargetClosed(issueStatus string, projectStatus pgtype.Text) bool {
+	switch issueStatus {
+	case "done", "cancelled":
+		return true
+	}
+	if projectStatus.Valid {
+		switch projectStatus.String {
+		case "cancelled", "completed":
+			return true
+		}
+	}
+	return false
 }

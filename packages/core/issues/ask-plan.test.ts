@@ -72,6 +72,21 @@ describe("cardQuestionsToAgentQuestions", () => {
     expect(mapped[1]?.multiSelect).toBe(true);
   });
 
+  it("carries the declared default onto the option so the form can badge it", () => {
+    const [mapped] = cardQuestionsToAgentQuestions(
+      card({
+        questions: [
+          {
+            prompt: "Pick one",
+            multiple: false,
+            options: [{ label: "Web", default: true }, { label: "Mobile" }],
+          },
+        ],
+      }),
+    );
+    expect(mapped?.options).toEqual([{ label: "Web", default: true }, { label: "Mobile" }]);
+  });
+
   it("treats a blank option description as absent so the form omits the line", () => {
     const [mapped] = cardQuestionsToAgentQuestions(
       card({

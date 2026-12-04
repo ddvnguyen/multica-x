@@ -76,6 +76,20 @@ describe("decision detail readers", () => {
     expect(detail?.answeredByType).toBe("agent");
   });
 
+  it("keeps an auto-approved answer distinct from a person's (M-709)", () => {
+    const detail = parseDecisionQuestion({
+      id: "card-1",
+      issue_id: "issue-1",
+      status: "answered",
+      questions: [{ prompt: "Which store?", multiple: false, options: [{ label: "Postgres" }] }],
+      answers: [{ selected: [0] }],
+      answered_by_type: "auto_default",
+      answered_at: "2026-12-04T10:00:00Z",
+    });
+    expect(detail?.answeredBy).toBeNull();
+    expect(detail?.answeredByType).toBe("auto_default");
+  });
+
   it("refuses a body that is not a card, rather than rendering an empty one", () => {
     expect(parseDecisionQuestion({ id: "", issue_id: "issue-1" })).toBeNull();
     expect(parseDecisionQuestion({ id: "card-1" })).toBeNull();

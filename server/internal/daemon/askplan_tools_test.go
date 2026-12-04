@@ -175,3 +175,27 @@ func TestAskPlanMCPConfigMergesAlongsideMoct(t *testing.T) {
 	// The two entries share one blob by design. The boundary that matters is
 	// checked in the askplanmcp package: it imports neither MOCT package.
 }
+
+// M-709: the durable ask/plan MCP server replaces CodeBuddy's legacy
+// 5-minute-expiring question channel on issue tasks, but the channel stays for
+// providers without the MCP tools.
+func TestAskQuestionChannelCapable(t *testing.T) {
+	cases := []struct {
+		name        string
+		provider    string
+		mcpMounted  bool
+		wantCapable bool
+	}{
+		{"codebuddy without the ask MCP server", "codebuddy", false, true},
+		{"codebuddy with the ask MCP server", "codebuddy", true, false},
+		{"a provider that never had the channel", "claude", false, false},
+		{"a provider that never had the channel, MCP irrelevant", "claude", true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := askQuestionChannelCapable(tc.provider, tc.mcpMounted); got != tc.wantCapable {
+				t.Fatalf("askQuestionChannelCapable(%q, %v) = %v, want %v", tc.provider, tc.mcpMounted, got, tc.wantCapable)
+			}
+		})
+	}
+}

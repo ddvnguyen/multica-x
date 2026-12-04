@@ -197,6 +197,8 @@ type AgentQuestionCard struct {
 	EscalatedAt      pgtype.Timestamptz `json:"escalated_at"`
 	AnsweredByType   string             `json:"answered_by_type"`
 	RemindedAt       pgtype.Timestamptz `json:"reminded_at"`
+	TimeoutAction    string             `json:"timeout_action"`
+	TimeoutSeconds   pgtype.Int4        `json:"timeout_seconds"`
 }
 
 type AgentRuntime struct {

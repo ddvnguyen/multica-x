@@ -53,6 +53,10 @@ const (
 	planMaxComments       = 50
 	planCommentQuoteMax   = 280 // team-room docQuote's DOC_QUOTE_LIMIT
 	planSectionHeadingMax = 300
+	// M-709: the opt-in auto-approve deadline bounds; a card defaults to the
+	// project/workspace effective timeout when the caller omits the value.
+	askTimeoutMinSeconds = 60
+	askTimeoutMaxSeconds = 86400
 )
 
 // ---- request/response shapes ----
@@ -60,6 +64,7 @@ const (
 type askOptionRequest struct {
 	Label       string `json:"label"`
 	Description string `json:"description"`
+	Default     bool   `json:"default"`
 }
 
 type askQuestionRequest struct {
@@ -69,8 +74,10 @@ type askQuestionRequest struct {
 }
 
 type askRequest struct {
-	Context   string               `json:"context"`
-	Questions []askQuestionRequest `json:"questions"`
+	Context        string               `json:"context"`
+	TimeoutAction  string               `json:"timeout_action"`
+	TimeoutSeconds *int32               `json:"timeout_seconds"`
+	Questions      []askQuestionRequest `json:"questions"`
 }
 
 type askResponse struct {
@@ -243,6 +250,12 @@ type cardResponse struct {
 	AnsweredBy     *string `json:"answered_by,omitempty"`
 	AnsweredByType *string `json:"answered_by_type,omitempty"`
 	AnsweredAt     *string `json:"answered_at,omitempty"`
+	// M-709: the timeout policy the asker chose, and — for an open
+	// auto_approve card — when the platform will apply its defaults.
+	TimeoutAction  string  `json:"timeout_action"`
+	TimeoutSeconds *int32  `json:"timeout_seconds,omitempty"`
+	AutoApproveAt  *string `json:"auto_approve_at,omitempty"`
+	CreatedAt      string  `json:"created_at"`
 }
 
 type askPlanStateResponse struct {
@@ -283,12 +296,23 @@ func planToResponseWithComments(p db.AgentPlan, comments []db.AgentPlanComment) 
 
 func cardToResponse(c db.AgentQuestionCard) cardResponse {
 	resp := cardResponse{
-		ID:        uuidToString(c.ID),
-		IssueID:   uuidToString(c.IssueID),
-		TaskID:    uuidToString(c.TaskID),
-		AgentID:   uuidToString(c.AgentID),
-		Status:    c.Status,
-		Questions: json.RawMessage(c.Questions),
+		ID:            uuidToString(c.ID),
+		IssueID:       uuidToString(c.IssueID),
+		TaskID:        uuidToString(c.TaskID),
+		AgentID:       uuidToString(c.AgentID),
+		Status:        c.Status,
+		Questions:     json.RawMessage(c.Questions),
+		TimeoutAction: c.TimeoutAction,
+	}
+	if resp.TimeoutAction == "" {
+		resp.TimeoutAction = "wait"
+	}
+	if c.CreatedAt.Valid {
+		resp.CreatedAt = c.CreatedAt.Time.UTC().Format(time.RFC3339Nano)
+	}
+	if c.TimeoutSeconds.Valid {
+		v := c.TimeoutSeconds.Int32
+		resp.TimeoutSeconds = &v
 	}
 	if c.TriggerCommentID.Valid {
 		s := uuidToString(c.TriggerCommentID)
@@ -311,6 +335,14 @@ func cardToResponse(c db.AgentQuestionCard) cardResponse {
 	if c.AnsweredAt.Valid {
 		s := c.AnsweredAt.Time.UTC().Format(time.RFC3339Nano)
 		resp.AnsweredAt = &s
+	}
+	if c.Status == "open" && resp.TimeoutAction == "auto_approve" && c.CreatedAt.Valid {
+		seconds := int32(interactionsDefaultTimeoutSeconds)
+		if c.TimeoutSeconds.Valid {
+			seconds = c.TimeoutSeconds.Int32
+		}
+		s := c.CreatedAt.Time.Add(time.Duration(seconds) * time.Second).UTC().Format(time.RFC3339Nano)
+		resp.AutoApproveAt = &s
 	}
 	return resp
 }
@@ -383,8 +415,21 @@ func (h *Handler) SubmitAsk(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to encode questions")
 		return
 	}
+	timeoutAction := req.TimeoutAction
+	if timeoutAction == "" {
+		timeoutAction = "wait"
+	}
+	var timeoutSeconds *int32
+	if req.TimeoutSeconds != nil {
+		timeoutSeconds = req.TimeoutSeconds
+	} else if timeoutAction == "auto_approve" {
+		// Persist the resolved deadline so the sweeper and the UI read the
+		// same number the project's settings page shows.
+		resolved := int32(h.effectiveAskPlanTimeoutForIssue(r, task.IssueID))
+		timeoutSeconds = &resolved
+	}
 
-	card, err := h.TaskService.CreateQuestionCard(r.Context(), task, workspaceID, req.Context, questionsJSON)
+	card, err := h.TaskService.CreateQuestionCard(r.Context(), task, workspaceID, req.Context, questionsJSON, timeoutAction, timeoutSeconds)
 	if err != nil {
 		slog.Warn("create question card failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to create question card")
@@ -1616,6 +1661,12 @@ func (h *Handler) workspaceIDFromURL(w http.ResponseWriter, r *http.Request) (pg
 }
 
 func validateAskRequest(req askRequest) error {
+	if req.TimeoutAction != "" && req.TimeoutAction != "wait" && req.TimeoutAction != "auto_approve" {
+		return errors.New("timeout_action must be \"wait\" or \"auto_approve\"")
+	}
+	if req.TimeoutSeconds != nil && (*req.TimeoutSeconds < askTimeoutMinSeconds || *req.TimeoutSeconds > askTimeoutMaxSeconds) {
+		return errors.New("timeout_seconds must be " + strconv.Itoa(askTimeoutMinSeconds) + " to " + strconv.Itoa(askTimeoutMaxSeconds))
+	}
 	if len(req.Context) > askContextLimit {
 		return errors.New("context is too long (max " + strconv.Itoa(askContextLimit) + ")")
 	}
@@ -1637,8 +1688,44 @@ func validateAskRequest(req askRequest) error {
 				return errors.New("option descriptions must be at most " + strconv.Itoa(askDescriptionLimit) + " characters")
 			}
 		}
+		defaults := 0
+		for _, o := range q.Options {
+			if o.Default {
+				defaults++
+			}
+		}
+		if !q.Multiple && defaults > 1 {
+			return errors.New("question " + strconv.Itoa(i+1) + " marks more than one default option")
+		}
+		if req.TimeoutAction == "auto_approve" && defaults == 0 {
+			return errors.New("question " + strconv.Itoa(i+1) + " needs a default:true option when timeout_action is auto_approve")
+		}
 	}
 	return nil
+}
+
+// effectiveAskPlanTimeoutForIssue resolves the same per-project timeout the
+// settings surfaces and the sweeper use, so an auto_approve card created
+// without an explicit deadline stores exactly the number that will govern it.
+func (h *Handler) effectiveAskPlanTimeoutForIssue(r *http.Request, issueID pgtype.UUID) int {
+	issue, err := h.Queries.GetIssue(r.Context(), issueID)
+	if err != nil {
+		return interactionsDefaultTimeoutSeconds
+	}
+	var projectSettings, workspaceSettings []byte
+	if issue.ProjectID.Valid {
+		if project, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+			ID:          issue.ProjectID,
+			WorkspaceID: issue.WorkspaceID,
+		}); err == nil {
+			projectSettings = project.Settings
+		}
+	}
+	if ws, err := h.Queries.GetWorkspace(r.Context(), issue.WorkspaceID); err == nil {
+		workspaceSettings = ws.Settings
+	}
+	seconds, _ := EffectiveAskPlanTimeoutSeconds(projectSettings, workspaceSettings)
+	return seconds
 }
 
 // validateCardAnswers enforces one answer per question in order, with the

@@ -241,6 +241,7 @@ func (s *Server) notConfigured() error {
 type askOption struct {
 	Label       string `json:"label"`
 	Description string `json:"description,omitempty"`
+	Default     bool   `json:"default,omitempty"`
 }
 
 type askQuestion struct {
@@ -250,8 +251,10 @@ type askQuestion struct {
 }
 
 type askArgs struct {
-	Context   string        `json:"context"`
-	Questions []askQuestion `json:"questions"`
+	Context        string        `json:"context"`
+	TimeoutAction  string        `json:"timeout_action,omitempty"`
+	TimeoutSeconds *int32        `json:"timeout_seconds,omitempty"`
+	Questions      []askQuestion `json:"questions"`
 }
 
 // ask validates, then POSTs the card to S1-A1's /tasks/{taskId}/ask.
@@ -292,6 +295,12 @@ func (s *Server) ask(ctx context.Context, args json.RawMessage) (string, error) 
 // whether the check fired here or on the server — the numbers are the ones
 // TestAskPlanMCPToolLimitsMatchHandler pins to the handler's constants.
 func validateAsk(in askArgs) error {
+	if in.TimeoutAction != "" && in.TimeoutAction != "wait" && in.TimeoutAction != "auto_approve" {
+		return fmt.Errorf("timeout_action must be \"wait\" or \"auto_approve\"")
+	}
+	if in.TimeoutSeconds != nil && (*in.TimeoutSeconds < AskTimeoutMinSeconds || *in.TimeoutSeconds > AskTimeoutMaxSeconds) {
+		return fmt.Errorf("timeout_seconds must be %d to %d", AskTimeoutMinSeconds, AskTimeoutMaxSeconds)
+	}
 	if len(in.Context) > AskContextLimit {
 		return fmt.Errorf("context is too long (max %d)", AskContextLimit)
 	}
@@ -312,6 +321,18 @@ func validateAsk(in askArgs) error {
 			if len(o.Description) > AskDescriptionLimit {
 				return fmt.Errorf("option descriptions must be at most %d characters", AskDescriptionLimit)
 			}
+		}
+		defaults := 0
+		for _, o := range q.Options {
+			if o.Default {
+				defaults++
+			}
+		}
+		if !q.Multiple && defaults > 1 {
+			return fmt.Errorf("question %d marks more than one default option", i+1)
+		}
+		if in.TimeoutAction == "auto_approve" && defaults == 0 {
+			return fmt.Errorf("question %d needs a default:true option when timeout_action is auto_approve", i+1)
 		}
 	}
 	return nil

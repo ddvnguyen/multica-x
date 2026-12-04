@@ -200,8 +200,9 @@ function SourceBody({
           <StoredAnswers
             questions={parsed.questions}
             answers={parsed.answers}
-            actor={actorLabel(parsed.answeredBy, parsed.answeredByType)}
+            actor={actorLabel(parsed.answeredBy, parsed.answeredByType === "auto_default" ? undefined : parsed.answeredByType)}
             onBehalfOfOwner={parsed.answeredByType === "agent"}
+            autoDefault={parsed.answeredByType === "auto_default"}
             at={parsed.answeredAt}
             hint={t(($) => $.detail.answered_hint)}
           />
@@ -524,6 +525,7 @@ function StoredAnswers({
   answers,
   actor,
   onBehalfOfOwner = false,
+  autoDefault = false,
   at,
   hint,
 }: {
@@ -536,6 +538,8 @@ function StoredAnswers({
    * never read back as the Owner's own.
    */
   onBehalfOfOwner?: boolean;
+  /** The deadline applied the declared defaults; no person decided. */
+  autoDefault?: boolean;
   at: string | null;
   hint: string;
 }) {
@@ -591,13 +595,17 @@ function StoredAnswers({
           );
         })}
       </ol>
-      {actor !== null && (
+      {autoDefault ? (
+        <p className="text-caption text-muted-foreground" data-answered-auto-default="">
+          {t(($) => $.detail.by_auto_default)}
+        </p>
+      ) : actor !== null ? (
         <p className="text-caption text-muted-foreground" data-answered-on-behalf={onBehalfOfOwner ? "" : undefined}>
           {onBehalfOfOwner
             ? t(($) => $.detail.by_lead, { actor })
             : t(($) => $.detail.by, { actor })}
         </p>
-      )}
+      ) : null}
       <p className="text-caption text-muted-foreground">{hint}</p>
     </div>
   );

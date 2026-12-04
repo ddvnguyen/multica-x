@@ -259,6 +259,7 @@ func sessionPolicyNoOps(provider string, policy *sessionpolicy.Policy) []string 
 	}
 	return noops
 }
+
 // taskMessageFlushInterval bounds how often live transcript chunks are batched
 // to the server. First visible output still flushes immediately via firstVisible.
 var taskMessageFlushInterval = 150 * time.Millisecond
@@ -9098,6 +9099,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			remoteMCPConfig = merged
 		}
 	}
+	// askPlanMCPMounted records that this run's MCP config carries the durable
+	// `multica` ask/plan server after stripping. M-709 uses it to keep the
+	// legacy 5-minute-expiring AskUserQuestion channel off issue tasks that
+	// already have the durable ask tool.
+	askPlanMCPMounted := false
 	if task.Agent != nil {
 		agentMcpConfig = task.Agent.McpConfig
 		effectiveMcpConfig = agentMcpConfig
@@ -9177,8 +9183,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			taskLog.Warn("ask/plan: could not merge MCP server; running without ask/plan tools", "error", mergeErr)
 		} else {
 			effectiveMcpConfig = merged
+			askPlanMCPMounted = true
 		}
 		effectiveMcpConfig = stripUnsupportedMcpConfig(effectiveMcpConfig, provider, resolvedVersion, !usesCustomProfileCommand, taskLog)
+		if !hasMergedMcpServers(effectiveMcpConfig) {
+			// The provider cannot carry MCP servers (or the strip removed the
+			// whole overlay): the durable ask tool is not actually available.
+			askPlanMCPMounted = false
+		}
 		if provider == "cursor" {
 			cursorMcpAuthSource = strings.TrimSpace(task.Agent.CustomEnv[execenv.CursorMcpAuthSourceEnv])
 			cursorMcpAuthStore = execenv.CursorMcpAuthStorePath(d.cfg.Profile, task.AgentID)
@@ -9676,7 +9688,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// offers the ask tool when a channel exists. Offering it is what makes the
 	// server echo it back; an older server ignores the unknown capability and
 	// the run keeps today's behaviour (AskUserQuestion disallowed).
-	if agent.SupportsAsk(provider) {
+	if askQuestionChannelCapable(provider, askPlanMCPMounted) {
 		taskCapabilities = append(taskCapabilities, protocol.DaemonCapabilityQuestionsV1)
 	}
 	startCapabilities, err := d.client.StartTask(prepareCtx, task, taskCapabilities...)
@@ -10383,9 +10395,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// falls back to resuming it, which is why ResumeSessionID above is left
 		// empty only for a seeded run and the backend restores it on the
 		// fallback path. Seed is the summary+trigger text the child inherits.
-		ForkParent: sessionStart.ForkParent,
-		Seed:       sessionStart.Seed,
-		RelocatePiSessionCwd:       piResumeRelocation,
+		ForkParent:           sessionStart.ForkParent,
+		Seed:                 sessionStart.Seed,
+		RelocatePiSessionCwd: piResumeRelocation,
 		// Post-gate intent: PriorSessionID here already reflects the pre-flight
 		// resume gates (a dropped resume is surfaced via the prompt instead). If it
 		// survived to here, the backend must disclose the loss when the live
@@ -10413,9 +10425,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		AutoCompactTokens:     sessionPolicyAutoCompact(task.EffectiveSessionPolicy),
 		OpenclawMode:          openclawMode,
 		OpenclawModelOverride: openclawModelOverride,
-		ClaudeSettingsPath:     env.ClaudeSettingsPath,
-		QwenpawWorkspace:       env.QwenpawWorkspace,
-		WarmPoolBriefHash:      agent.HashWarmBrief(runtimeBrief.Content),
+		ClaudeSettingsPath:    env.ClaudeSettingsPath,
+		QwenpawWorkspace:      env.QwenpawWorkspace,
+		WarmPoolBriefHash:     agent.HashWarmBrief(runtimeBrief.Content),
 	}
 	// S4 (M-668): the shared static prompt layer written above. Set after the
 	// literal so the field stays a one-line addition: a comment inside the

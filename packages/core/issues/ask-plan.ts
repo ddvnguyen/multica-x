@@ -30,12 +30,19 @@ export interface AskPlanQuestionCard {
   questions: AskPlanQuestion[];
   /** Present only once answered, which this read never returns. */
   answers?: AgentAnswerDraft[];
+  /** `wait` (default) or the opt-in `auto_approve`. */
+  timeout_action?: "wait" | "auto_approve";
+  /** The card's own deadline in seconds, when it carries one. */
+  timeout_seconds?: number;
+  /** RFC3339 deadline for an open auto_approve card. */
+  auto_approve_at?: string | null;
+  created_at?: string;
 }
 
 export interface AskPlanQuestion {
   prompt: string;
   multiple: boolean;
-  options: { label: string; description?: string }[];
+  options: { label: string; description?: string; default?: boolean }[];
 }
 
 /** One plan section. `sectionId` is camelCase inside an otherwise snake_case
@@ -215,11 +222,13 @@ export function cardQuestionsToAgentQuestions(
   return card.questions.map((question, index) => ({
     id: `${card.id}:${index + 1}`,
     question: question.prompt,
-    options: question.options.map((option) =>
-      option.description === undefined || option.description === ""
-        ? { label: option.label }
-        : { label: option.label, description: option.description },
-    ),
+    options: question.options.map((option) => ({
+      label: option.label,
+      ...(option.description === undefined || option.description === ""
+        ? {}
+        : { description: option.description }),
+      ...(option.default === true ? { default: true } : {}),
+    })),
     multiSelect: question.multiple === true,
   }));
 }
