@@ -5620,6 +5620,31 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	// M-729: same re-route for a provider usage-policy refusal (Freebuff
+	// declines agent-driven jobs with "did not send this message to the model
+	// ... Driven by another agent", reported as the run's "answer"). A
+	// current daemon classifies this before calling /complete; an old one
+	// would otherwise persist the refusal as the agent's reply AND keep the
+	// dead session as the resume pointer. req.RetiredSessionID stays as the
+	// caller sent it: a current daemon already retired the session, an old
+	// one sends nothing and the fail path below still records the
+	// resume-unsafe reason.
+	if taskfailure.PromptPolicyRefusedCompletion(req.Output) {
+		slog.Warn("complete task: output is a provider usage-policy refusal, recording as failed",
+			"task_id", taskID,
+			"failure_reason", taskfailure.ReasonPromptPolicyRefused,
+		)
+		h.failTask(w, r, taskID, workspaceID, protocol.TaskFailRequest{
+			Error:            req.Output,
+			FailureReason:    string(taskfailure.ReasonPromptPolicyRefused),
+			SessionID:        req.SessionID,
+			WorkDir:          req.WorkDir,
+			DurableWorkDir:   req.DurableWorkDir,
+			BranchName:       req.BranchName,
+			RetiredSessionID: req.RetiredSessionID,
+		})
+		return
+	}
 
 	result, _ := json.Marshal(req)
 	// MUL-5305: SessionRolloutMissing is applied inside CompleteTask's terminal
@@ -6765,11 +6790,11 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 			// in order, so the conversion is checked by the compiler and breaks
 			// loudly if the query ever stops returning the whole row.
 			h.Bus.Publish(events.Event{
-				Type:               protocol.EventTaskMessage,
-				WorkspaceID:        workspaceID,
-				ActorType:          "system",
-				TaskID:             taskID,
-				ChatSessionID:      chatSessionID,
+				Type:                  protocol.EventTaskMessage,
+				WorkspaceID:           workspaceID,
+				ActorType:             "system",
+				TaskID:                taskID,
+				ChatSessionID:         chatSessionID,
 				ChatSessionOwnerID:    scope.ChatSessionOwnerID,
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
 				ToolDetailsRestricted: audience.restricted,

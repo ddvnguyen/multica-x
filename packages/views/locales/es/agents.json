@@ -1116,6 +1116,7 @@
       "iteration_limit": "Se alcanzó el límite de iteraciones",
       "agent_blocked": "Esperando entrada humana",
       "api_invalid_request": "Rechazada por la API del modelo",
+      "prompt_policy_refused": "El proveedor rechazó el turno por su política de uso",
       "skill_bundle_unavailable": "No se han podido descargar las skills del agente",
       "runtime_cli_timeout": "La CLI del runtime local agotó el tiempo",
       "environment_prepare_failed": "No se ha podido preparar el entorno de ejecución",

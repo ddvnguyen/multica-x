@@ -34,9 +34,15 @@ const tierResetMaxHorizon = 8 * 24 * time.Hour
 // tierResettingReasons are the failures whose text states a provider reset. A
 // missing model is a property of the tier member, not a quota window, so it
 // keeps the short default (M-634).
+//
+// M-729's usage-policy refusal is a member of the set for a different reason:
+// failover must hand the work to the next tier, but the refusal names no
+// reset, so tierCooldownUntil arms the long horizon below instead of parsing
+// one from the text.
 var tierResettingReasons = map[string]bool{
 	taskfailure.ReasonAgentProviderQuotaLimit.String():          true,
 	taskfailure.ReasonAgentProviderCapacityOrRateLimit.String(): true,
+	taskfailure.ReasonPromptPolicyRefused.String():              true,
 }
 
 var (
@@ -49,10 +55,20 @@ var (
 	tierResetDurationPattern = regexp.MustCompile(`(?i)resets?\s+in\s+(?:(\d+)\s*d(?:ays?)?)?\s*(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?`)
 )
 
+// promptPolicyRefusedCooldown arms a long cooldown for a usage-policy
+// refusal: the tier does not become usable again after 15 minutes, so the
+// short default would re-offer the same Freebuff tier to the next trigger.
+// Capped under tierResetMaxHorizon so a single refusal cannot silently take
+// workspace capacity away for longer than a quota window could.
+const promptPolicyRefusedCooldown = 7 * 24 * time.Hour
+
 // tierCooldownUntil is the cooldown deadline to arm after reason's failure:
 // the provider's stated reset when the message carries one, DefaultTierCooldown
 // otherwise.
 func tierCooldownUntil(reason, errMsg string, now time.Time) time.Time {
+	if reason == taskfailure.ReasonPromptPolicyRefused.String() {
+		return now.Add(promptPolicyRefusedCooldown)
+	}
 	if tierResettingReasons[reason] {
 		if reset, ok := tierResetAt(errMsg, now); ok {
 			return reset
