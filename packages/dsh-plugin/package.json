@@ -47,7 +47,7 @@
   },
   "dependencies": {
     "sonner": "catalog:",
-    "ws": "^8.18.3"
+    "ws": "catalog:"
   },
   "devDependencies": {
     "@multica/core": "workspace:*",
@@ -62,7 +62,7 @@
     "@testing-library/react": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
-    "@types/ws": "^8.18.1",
+    "@types/ws": "catalog:",
     "@vitejs/plugin-react": "catalog:",
     "eslint": "catalog:",
     "jsdom": "catalog:",
