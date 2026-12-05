@@ -8,7 +8,7 @@
   "license": "Apache-2.0",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Other"],
-  "main": "./src/extension.js",
+  "main": "./dist/extension.js",
   "capabilities": { "untrustedWorkspaces": { "supported": true } },
   "activationEvents": ["onView:freebuff.menu", "onCommand:freebuff.open"],
   "contributes": {
@@ -26,10 +26,12 @@
     } }
   },
   "scripts": {
-    "vscode:prepublish": "echo ok",
+    "vscode:prepublish": "pnpm run build",
+    "build": "esbuild src/extension.js --bundle --platform=node --format=cjs --target=node20 --external:vscode --external:bufferutil --external:utf-8-validate --outfile=dist/extension.js",
     "test": "node --test",
     "typecheck": "node --check src/extension.js && node --check src/lib.js",
-    "package": "vsce package --no-dependencies"
+    "package": "pnpm run build && vsce package --no-dependencies"
   },
-  "dependencies": { "ws": "catalog:" }
+  "dependencies": { "ws": "catalog:" },
+  "devDependencies": { "esbuild": "catalog:" }
 }

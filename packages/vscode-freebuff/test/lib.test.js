@@ -56,6 +56,10 @@ test('finds on-demand chunks and absolute asset literals in a script', () => {
   assert.deepEqual(refsFromJs(js, '/assets/index-abc.js').sort(), ['/assets/abap-BdImnpbu.js', '/assets/chime-CMcx1zyv.mp3', '/wallpapers/desert.webp'])
 })
 
+test('ignores interpolated asset paths from template literals', () => {
+  assert.deepEqual(refsFromJs('x=`/wallpapers/${e}.webp`;y="/fonts/a.ttf"', '/assets/i.js').sort(), ['/fonts/a.ttf'])
+})
+
 test('rewrites only static asset paths to webview resource URLs', () => {
   const base = 'https://host/vscode-resource/global/freebuff-ui/serve'
   assert.equal(rewriteStaticPaths('x="/assets/a.js" y="/api/threads"', base), `x="${base}/assets/a.js" y="/api/threads"`)

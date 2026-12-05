@@ -17,6 +17,8 @@ function isRootRelative(value) {
 function normalizeStaticRef(ref) {
   if (typeof ref !== 'string') return null
   const clean = ref.split('#')[0].split('?')[0]
+  if (clean.endsWith('/')) return null
+  if (clean.includes('$') || clean.includes('{') || clean.includes('}')) return null
   return STATIC_PATH_RE.test(clean) ? clean : null
 }
 

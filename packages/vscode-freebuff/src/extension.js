@@ -113,7 +113,11 @@ async function mirrorUi(context, version) {
         if (seen.has(ref)) return
         seen.add(ref)
         const res = await fetch(base + ref)
-        if (!res.ok) throw new Error(ref + ' answered ' + res.status)
+        if (!res.ok) {
+          // Optional assets can 404 on a stripped runtime; the UI still runs.
+          if (res.status !== 404) throw new Error(ref + ' answered ' + res.status)
+          return
+        }
         const buf = Buffer.from(await res.arrayBuffer())
         const dest = path.join(dir, ref.replace(/^\/+/, ''))
         fs.mkdirSync(path.dirname(dest), { recursive: true })
