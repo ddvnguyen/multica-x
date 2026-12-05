@@ -9,6 +9,10 @@
   "engines": {
     "vscode": "^1.100.0"
   },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/host/extension.js",
   "activationEvents": [
     "onWebviewPanel:multica.panel",
     "onStartupFinished"
