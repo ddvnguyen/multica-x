@@ -158,6 +158,19 @@ pnpm -C packages/vscode-extension build
 systemctl --user restart code-server.service
 ```
 
+## Workspace trust
+
+The unit runs with `--disable-workspace-trust`. The workspace here is `$HOME`,
+and VS Code disables any extension whose install location is inside an untrusted
+workspace folder — `_isDisabledByWorkspaceTrust()` in the workbench answers true
+before it looks at `capabilities.untrustedWorkspaces`. User extensions live in
+`~/.local/share/code-server/extensions`, which is inside `$HOME`, so every fresh
+browser profile opened in Restricted Mode hid Multica's commands from the
+Command Palette even though the manifest declares
+`"untrustedWorkspaces": { "supported": true }`. The folder is the account's own
+home on a single-user host, so the prompt protects nothing. Drop the flag only
+if the workspace moves outside the extensions directory.
+
 ## Updates
 
 From the editor: Command Palette → **Multica: Update VS Code Server**. It runs

@@ -16,7 +16,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": true,
-      "description": "Panels read the Multica server through the extension host; they never run code from the open folder. The server address and update command are machine-scoped, so a workspace setting cannot redirect the token or choose a shell command."
+      "description": "Panels read the Multica server through the extension host; they never run code from the open folder. The server address and update command are application-scoped, so a workspace setting cannot redirect the token or choose a shell command."
     }
   },
   "contributes": {
@@ -53,7 +53,7 @@
         "multica.serverUrl": {
           "type": "string",
           "default": "",
-          "scope": "machine",
+          "scope": "application",
           "description": "Base URL of the Multica server the panels read, for example http://192.168.7.99:3702."
         },
         "multica.workspaceSlug": {
@@ -64,7 +64,7 @@
         "multica.updateCommand": {
           "type": "string",
           "default": "",
-          "scope": "machine",
+          "scope": "application",
           "description": "Command the \"Update VS Code Server\" command runs. Empty hides the command's action."
         }
       }

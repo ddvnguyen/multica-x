@@ -10,17 +10,25 @@ import * as vscode from "vscode";
  * keyring to answer a prompt: the unit reads a 0600 `EnvironmentFile`, and the
  * sign-in command overwrites the secret whenever a person does paste one.
  *
- * `multica.serverUrl` and `multica.updateCommand` are machine-scoped: only the
- * user (global) value or the manifest default counts. A folder's
- * `.vscode/settings.json` must never redirect the token or choose the shell
- * command the update action runs, so a cloned repository cannot take over the
- * editor. `multica.workspaceSlug` stays folder-overridable by design.
+ * `multica.serverUrl` and `multica.updateCommand` are application-scoped: only
+ * the user value or the manifest default counts, and VS Code refuses to let a
+ * workspace or folder set them at all. A folder's `.vscode/settings.json` must
+ * never redirect the token or choose the shell command the update action runs,
+ * so a cloned repository cannot take over the editor.
+ *
+ * `machine` scope looks like the obvious choice, but code-server runs the
+ * extension host remotely: when the workbench rewrites `settings.json` (any
+ * preference change, including the colour theme) the machine layer is not
+ * re-sent to the host, and `inspect()` drops back to `{ defaultValue: "" }`
+ * for the rest of the session. `application` is user-only and still forwarded,
+ * so it keeps both properties. `multica.workspaceSlug` stays overridable by
+ * design.
  */
 
 export const SECRET_KEY = "multica.token";
 export const STORAGE_KEY = "multica.panel-storage";
 
-/** The fields `inspect()` exposes that a machine-scoped setting may use. */
+/** The fields `inspect()` exposes that a user-scoped setting may use. */
 export interface InspectedSetting {
   globalValue?: unknown;
   defaultValue?: unknown;
@@ -29,10 +37,10 @@ export interface InspectedSetting {
 }
 
 /**
- * Pick a machine-scoped value. Workspace and workspace-folder values are
- * deliberately ignored: only the user value, or the manifest default, counts.
+ * Pick the user value. Workspace and workspace-folder values are deliberately
+ * ignored: only the user value, or the manifest default, counts.
  */
-export function machineValue(
+export function userValue(
   inspected: InspectedSetting | undefined,
   fallback = "",
 ): string {
@@ -41,7 +49,7 @@ export function machineValue(
 }
 
 function setting(key: string): string {
-  return machineValue(vscode.workspace.getConfiguration("multica").inspect<string>(key));
+  return userValue(vscode.workspace.getConfiguration("multica").inspect<string>(key));
 }
 
 export function serverUrl(): string {

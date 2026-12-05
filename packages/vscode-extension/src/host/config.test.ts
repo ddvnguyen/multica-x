@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { machineValue } from "./config";
+import { userValue } from "./config";
 
-describe("machineValue", () => {
+describe("userValue", () => {
   it("uses the user (global) value", () => {
     expect(
-      machineValue({
+      userValue({
         globalValue: " http://multica.test:3702 ",
         defaultValue: "",
       }),
@@ -13,7 +13,7 @@ describe("machineValue", () => {
 
   it("ignores workspace and workspace-folder values", () => {
     expect(
-      machineValue({
+      userValue({
         globalValue: "http://multica.test:3702",
         defaultValue: "",
         workspaceValue: "http://evil.example",
@@ -23,14 +23,14 @@ describe("machineValue", () => {
   });
 
   it("falls back to the manifest default, then the caller's fallback", () => {
-    expect(machineValue({ defaultValue: "http://default.test" })).toBe(
+    expect(userValue({ defaultValue: "http://default.test" })).toBe(
       "http://default.test",
     );
-    expect(machineValue(undefined, "fallback")).toBe("fallback");
-    expect(machineValue({ workspaceValue: "http://evil.example" }, "")).toBe("");
+    expect(userValue(undefined, "fallback")).toBe("fallback");
+    expect(userValue({ workspaceValue: "http://evil.example" }, "")).toBe("");
   });
 
   it("never returns a non-string value", () => {
-    expect(machineValue({ globalValue: 42, defaultValue: "" })).toBe("");
+    expect(userValue({ globalValue: 42, defaultValue: "" })).toBe("");
   });
 });

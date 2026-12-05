@@ -25,13 +25,18 @@ in one webview.
 
 | Setting | Meaning |
 | --- | --- |
-| `multica.serverUrl` | Multica base URL, e.g. `http://192.168.7.99:3702` (machine scope) |
+| `multica.serverUrl` | Multica base URL, e.g. `http://192.168.7.99:3702` (application scope: user setting only) |
 | `multica.workspaceSlug` | Workspace to open; empty uses the first one the token can read (workspace override allowed) |
-| `multica.updateCommand` | Command run by `Multica: Update VS Code Server` (machine scope) |
+| `multica.updateCommand` | Command run by `Multica: Update VS Code Server` (application scope: user setting only) |
 
 `multica.serverUrl` and `multica.updateCommand` are read from the user (global)
-value only. A folder's `.vscode/settings.json` cannot redirect the token or pick
-the shell command the update action runs, even in Restricted Mode.
+value only, and their `application` scope makes VS Code reject a workspace or
+folder value outright. A folder's `.vscode/settings.json` cannot redirect the
+token or pick the shell command the update action runs, even in Restricted
+Mode. `machine` scope would express the same intent, but code-server's remote
+extension host loses machine-scoped values when the workbench rewrites
+`settings.json` (changing the colour theme is enough) and the panel then cannot
+resolve its server; `application` survives that rewrite.
 
 Sign in with `Multica: Sign In` (personal access token) or set
 `MULTICA_VSCODE_TOKEN` in the environment the IDE server runs under.
