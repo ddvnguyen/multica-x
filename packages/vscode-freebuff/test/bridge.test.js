@@ -145,6 +145,7 @@ test('fetch resolves a real Response fed by streamed chunks', async () => {
   const textP = resp.body.pipeThrough(new TextDecoderStream()).getReader()
   page.deliver({ type: 'fb-http-chunk', id: msg.id, chunkB64: Buffer.from('hello ').toString('base64') })
   page.deliver({ type: 'fb-http-chunk', id: msg.id, chunkB64: Buffer.from('world').toString('base64') })
+  page.deliver({ type: 'fb-http-chunk', id: msg.id, chunkB64: Buffer.from(' Tiếng Việt 中文 🎉', 'utf8').toString('base64') })
   page.deliver({ type: 'fb-http-done', id: msg.id })
   let out = ''
   for (;;) {
@@ -152,7 +153,7 @@ test('fetch resolves a real Response fed by streamed chunks', async () => {
     if (done) break
     out += value
   }
-  assert.equal(out, 'hello world')
+  assert.equal(out, 'hello world Tiếng Việt 中文 🎉')
 })
 
 test('React-style setAttribute src is bridged', async () => {
