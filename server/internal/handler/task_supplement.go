@@ -258,9 +258,33 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 		}
 		// Some trigger routes (a worker's reply reaching its assigned leader)
 		// do not pass the invoke gate, so an agent author is re-checked here.
-		if actorType == "agent" && !h.agentMaySteer(ctx, trigger.Agent, actorID, originatorUserID, uuidToString(issue.WorkspaceID)) {
-			kept = append(kept, trigger)
-			continue
+		if actorType == "agent" {
+			if !h.agentMaySteer(ctx, trigger.Agent, actorID, originatorUserID, uuidToString(issue.WorkspaceID)) {
+				kept = append(kept, trigger)
+				continue
+			}
+			// M-752 R4: agent text must not enter a protected agent's running
+			// turn. An agent author steers one only when the run it writes from
+			// is itself a trusted run; otherwise the comment takes the normal
+			// follow-up path, where its chain is not human-prompted either.
+			protected, err := h.protectedAgent(ctx, trigger.Agent)
+			if err != nil {
+				slog.Warn("resolve protected steer target failed",
+					"issue_id", uuidToString(issue.ID), "agent_id", agentID, "error", err)
+				kept = append(kept, trigger)
+				continue
+			}
+			if protected {
+				admitted, err := h.trustedRunAdmitted(ctx, issue.WorkspaceID)
+				if err != nil {
+					slog.Warn("resolve steering run access failed",
+						"issue_id", uuidToString(issue.ID), "agent_id", agentID, "error", err)
+				}
+				if err != nil || !admitted {
+					kept = append(kept, trigger)
+					continue
+				}
+			}
 		}
 		// The comment is its own request id: it binds to a turn at most once.
 		var leaderSquadID pgtype.UUID

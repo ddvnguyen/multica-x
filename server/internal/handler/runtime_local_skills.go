@@ -892,6 +892,11 @@ func (h *Handler) ReportLocalSkillImportResult(w http.ResponseWriter, r *http.Re
 			writeError(w, http.StatusInternalServerError, failMsg)
 			return
 		}
+		// Overwriting is a content write to the target, so a skill a protected
+		// agent is told by keeps the same guard (M-752 R5).
+		if h.refuseProtectedSkillWrite(w, r, targetUUID) {
+			return
+		}
 		resp, oerr := h.overwriteSkillWithFiles(r.Context(), skillOverwriteInput{
 			WorkspaceID:   rt.WorkspaceID,
 			TargetSkillID: targetUUID,

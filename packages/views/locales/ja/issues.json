@@ -950,6 +950,8 @@
       "on_behalf_of": "{{name}} の代理として",
       "someone": "あるメンバー",
       "source_direct_human": "メンバーの直接操作",
+      "source_agent_run": "エージェント実行による開始",
+      "source_creator_fallback": "課題作成者からの派生",
       "source_delegation": "別の実行から委任",
       "source_comment_source": "コメントスレッドから",
       "source_trigger_owner": "オートパイロットのトリガー作成者",

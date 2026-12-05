@@ -70,6 +70,12 @@ export function AttributionBadge({
     case "direct_human":
       sourceLabel = t(($) => $.execution_log.attribution.source_direct_human);
       break;
+    case "agent_run":
+      sourceLabel = t(($) => $.execution_log.attribution.source_agent_run);
+      break;
+    case "creator_fallback":
+      sourceLabel = t(($) => $.execution_log.attribution.source_creator_fallback);
+      break;
     case "delegation":
       sourceLabel = t(($) => $.execution_log.attribution.source_delegation);
       break;

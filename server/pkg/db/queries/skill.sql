@@ -178,6 +178,28 @@ WHERE agent_id = $1 AND skill_id = $2;
 -- name: RemoveAllAgentSkills :exec
 DELETE FROM agent_skill WHERE agent_id = $1;
 
+-- name: SkillHasProtectedAgent :one
+-- M-752 R5: whether a protected agent is told by this skill's content, so a
+-- machine credential that is not a trusted agent run may not change it. A
+-- protected agent is one with either trusted-automation opt-in on, or a Role
+-- such an agent implements; only enabled bindings count, because a disabled
+-- binding does not reach the agent's prompt.
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_skill ask
+    JOIN agent a ON a.id = ask.agent_id
+    LEFT JOIN agent role ON role.id = a.implements_role_id
+                        AND role.workspace_id = a.workspace_id
+    WHERE ask.skill_id = sqlc.arg(skill_id)
+      AND ask.enabled
+      AND (
+          a.allow_human_triggered_admin
+          OR a.allow_cross_workspace
+          OR (a.implements_role_id IS NOT NULL
+              AND (role.allow_human_triggered_admin OR role.allow_cross_workspace))
+      )
+) AS protected;
+
 -- name: ListAgentSkillsByWorkspace :many
 SELECT ask.agent_id, s.id, s.name, s.description, ask.enabled
 FROM agent_skill ask

@@ -1089,6 +1089,13 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	// rule version names whoever actually authorized the edit (MUL-7108).
 	userID := uuidToString(actor.UserID)
 
+	// M-752 R6: an autopilot's description is the task text a human "run now"
+	// turns into a prompted run, so a protected assignee — old or new — is
+	// changed only by a person or a trusted agent run.
+	if h.refuseProtectedAssigneeWrite(w, r, prev.WorkspaceID, prev.AssigneeType, prev.AssigneeID) {
+		return
+	}
+
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed to read request body")
@@ -1185,6 +1192,11 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		// versa.
 		if typeSent && !idSent && nextType != prev.AssigneeType {
 			writeError(w, http.StatusBadRequest, "assignee_id is required when changing assignee_type")
+			return
+		}
+		// M-752 R6: retargeting onto a protected assignee is the same write.
+		if (nextType != prev.AssigneeType || nextID != prev.AssigneeID) &&
+			h.refuseProtectedAssigneeWrite(w, r, prev.WorkspaceID, nextType, nextID) {
 			return
 		}
 		if typeSent {

@@ -990,6 +990,8 @@
       "on_behalf_of": "Au nom de {{name}}",
       "someone": "quelqu'un",
       "source_direct_human": "Action directe d'un membre",
+      "source_agent_run": "Lancé par une exécution d'agent",
+      "source_creator_fallback": "Dérivé du créateur du ticket",
       "source_delegation": "Délégué depuis une autre exécution",
       "source_comment_source": "Depuis un fil de commentaires",
       "source_trigger_owner": "Créateur du déclencheur d'automatisation",

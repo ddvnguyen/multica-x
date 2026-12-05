@@ -950,6 +950,8 @@
       "on_behalf_of": "代表 {{name}}",
       "someone": "某位成員",
       "source_direct_human": "成員直接操作",
+      "source_agent_run": "由智能體執行發起",
+      "source_creator_fallback": "源自議題建立者",
       "source_delegation": "由其他執行委託",
       "source_comment_source": "來自評論執行緒",
       "source_trigger_owner": "自動化觸發器建立者",

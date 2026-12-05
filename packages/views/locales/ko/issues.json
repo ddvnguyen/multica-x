@@ -950,6 +950,8 @@
       "on_behalf_of": "{{name}} 님을 대신하여",
       "someone": "어떤 멤버",
       "source_direct_human": "멤버 직접 작업",
+      "source_agent_run": "에이전트 실행으로 시작됨",
+      "source_creator_fallback": "이슈 작성자에서 파생됨",
       "source_delegation": "다른 실행에서 위임됨",
       "source_comment_source": "댓글 스레드에서",
       "source_trigger_owner": "오토파일럿 트리거 작성자",

@@ -63,11 +63,15 @@ func seedAttributionFixture(t *testing.T, pool *pgxpool.Pool) (workspaceID, user
 	return workspaceID, userID, agentID, issueID
 }
 
-// TestEnqueueTaskForIssueStampsDirectHumanAttribution is the acceptance test for
-// the Phase 1 foundation (MUL-4302 §11): a member-assigned run must land with a
-// non-empty, correct attribution — source=direct_human, the accountable human
-// equal to the issue creator, and evidence pointing back at the issue.
-func TestEnqueueTaskForIssueStampsDirectHumanAttribution(t *testing.T) {
+// TestEnqueueTaskForIssueStampsCreatorFallbackAttribution is the acceptance test
+// for the Phase 1 foundation (MUL-4302 §11) as narrowed by M-752 R1: a run
+// derived from a member-created issue, with no actor and no trigger comment,
+// must land with a non-empty, correct attribution — source=creator_fallback (the
+// creator is named, but no person acted), the accountable human equal to the
+// issue creator, and evidence pointing back at the issue. The actor case, where
+// a person's own assign still stamps direct_human, is covered by
+// TestEnqueueTaskForIssueByActorAttributesToActor.
+func TestEnqueueTaskForIssueStampsCreatorFallbackAttribution(t *testing.T) {
 	pool := newResolveOriginatorPool(t)
 	ctx := context.Background()
 	q := db.New(pool)
@@ -98,8 +102,8 @@ func TestEnqueueTaskForIssueStampsDirectHumanAttribution(t *testing.T) {
 		t.Fatalf("read stored attribution: %v", err)
 	}
 
-	if source.String != string(attribution.SourceDirectHuman) {
-		t.Errorf("originator_source = %q, want direct_human", source.String)
+	if source.String != string(attribution.SourceCreatorFallback) {
+		t.Errorf("originator_source = %q, want creator_fallback", source.String)
 	}
 	if !originator.Valid || originator.Bytes != util.MustParseUUID(userID).Bytes {
 		t.Errorf("originator_user_id = %s, want %s", util.UUIDToString(originator), userID)

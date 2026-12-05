@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -124,9 +125,20 @@ func acknowledgedBySelf(ctx context.Context, q *db.Queries, w db.IssueWakeup, ag
 
 // hasWaitingRun reports whether a run of the agent that runs as this person
 // is waiting to start on the issue. A firing then keeps its inputs for it.
+// A protected agent's runs never hold a wakeup (M-752 R4): the rule fires its
+// own run, whose enqueue the attribution choke point labels agent_run.
 func hasWaitingRun(ctx context.Context, q *db.Queries, issueID, agentID, runAs pgtype.UUID) (bool, error) {
 	if !runAs.Valid {
 		return false, nil
+	}
+	if agent, err := q.GetAgent(ctx, agentID); err == nil {
+		protected, perr := middleware.ProtectedAgent(ctx, q, agent)
+		if perr != nil {
+			return false, perr
+		}
+		if protected {
+			return false, nil
+		}
 	}
 	_, err := q.FindWaitingIssueRun(ctx, db.FindWaitingIssueRunParams{IssueID: issueID, AgentID: agentID, OriginatorUserID: runAs})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -357,6 +369,12 @@ func (s *IssueWakeupService) mayJoin(ctx context.Context, q *db.Queries, issue d
 	}
 	if err != nil {
 		return "", false, err
+	}
+	// M-752 R4: a protected agent's runs never join a rule's inputs, so agent
+	// text cannot enter a trusted run through a wakeup. The rule fires its own
+	// run instead, which the attribution choke point labels agent_run.
+	if protected, perr := middleware.ProtectedAgent(ctx, q, agent); perr != nil || protected {
+		return "", false, perr
 	}
 	if !w.SystemRule.Valid {
 		if w.AgentID != task.AgentID || w.CreatedBy != task.OriginatorUserID || (w.Mode == "once" && w.LastTaskID.Valid) {

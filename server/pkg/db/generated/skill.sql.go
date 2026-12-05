@@ -906,6 +906,36 @@ func (q *Queries) SetAgentSkillEnabled(ctx context.Context, arg SetAgentSkillEna
 	return result.RowsAffected(), nil
 }
 
+const skillHasProtectedAgent = `-- name: SkillHasProtectedAgent :one
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_skill ask
+    JOIN agent a ON a.id = ask.agent_id
+    LEFT JOIN agent role ON role.id = a.implements_role_id
+                        AND role.workspace_id = a.workspace_id
+    WHERE ask.skill_id = $1
+      AND ask.enabled
+      AND (
+          a.allow_human_triggered_admin
+          OR a.allow_cross_workspace
+          OR (a.implements_role_id IS NOT NULL
+              AND (role.allow_human_triggered_admin OR role.allow_cross_workspace))
+      )
+) AS protected
+`
+
+// M-752 R5: whether a protected agent is told by this skill's content, so a
+// machine credential that is not a trusted agent run may not change it. A
+// protected agent is one with either trusted-automation opt-in on, or a Role
+// such an agent implements; only enabled bindings count, because a disabled
+// binding does not reach the agent's prompt.
+func (q *Queries) SkillHasProtectedAgent(ctx context.Context, skillID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, skillHasProtectedAgent, skillID)
+	var protected bool
+	err := row.Scan(&protected)
+	return protected, err
+}
+
 const touchSkill = `-- name: TouchSkill :one
 UPDATE skill SET updated_at = now(), revision = revision + 1
 WHERE id = $1 AND workspace_id = $2

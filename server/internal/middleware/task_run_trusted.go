@@ -89,6 +89,33 @@ func ResolveEnqueuedAttribution(ctx context.Context, attr attribution.Result) at
 	return attribution.CreatorFallback(attr)
 }
 
+// ProtectedAgent reports whether agent needs a person's own action — or a
+// trusted agent run's — to change what it is told to do (M-752 R5). That is an
+// agent with either trusted-automation opt-in on, or a Role such an agent
+// implements: a Role's instructions and skills are handed to every agent that
+// implements it, so changing the Role changes those agents. One predicate, so
+// the agent routes, the skill and squad routes and the wakeup join cannot drift
+// apart.
+func ProtectedAgent(ctx context.Context, q *db.Queries, agent db.Agent) (bool, error) {
+	if agent.AllowHumanTriggeredAdmin || agent.AllowCrossWorkspace {
+		return true, nil
+	}
+	if agent.Subtype != "agent" || !agent.ImplementsRoleID.Valid {
+		return false, nil
+	}
+	role, err := q.GetAgent(ctx, agent.ImplementsRoleID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if role.WorkspaceID != agent.WorkspaceID {
+		return false, nil
+	}
+	return role.AllowHumanTriggeredAdmin || role.AllowCrossWorkspace, nil
+}
+
 // mayCrossWorkspace is the part of the cross-workspace opt-in that needs no
 // query. authorizeWorkspaceTarget checks the rest.
 func (run TaskRun) mayCrossWorkspace() bool {
