@@ -24,8 +24,9 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
-	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -91,17 +92,17 @@ type AgentResponse struct {
 	SystemKey string `json:"system_key,omitempty"`
 	// SystemInstructions is the read-only product half of a system agent's
 	// prompt, filled from the server binary. Empty for ordinary agents.
-	SystemInstructions string          `json:"system_instructions,omitempty"`
-	AvatarURL          *string         `json:"avatar_url"`
-	RuntimeMode        string          `json:"runtime_mode"`
-	RuntimeConfig      any             `json:"runtime_config"`
+	SystemInstructions string  `json:"system_instructions,omitempty"`
+	AvatarURL          *string `json:"avatar_url"`
+	RuntimeMode        string  `json:"runtime_mode"`
+	RuntimeConfig      any     `json:"runtime_config"`
 	// SessionPolicy is this agent's own session-management override (M-684
 	// S2b), read out of runtime_config.session_policy. Null means every field
 	// inherits the runtime's defaults; clients show the runtime value next to
 	// an empty field so an override is visibly different from an inheritance.
 	SessionPolicy *sessionpolicy.Policy `json:"session_policy"`
 	CustomArgs    []string              `json:"custom_args"`
-	McpConfig          json.RawMessage `json:"mcp_config"`
+	McpConfig     json.RawMessage       `json:"mcp_config"`
 	// custom_env is intentionally NOT serialized on agent resources. The
 	// agent_list/get/create/update/archive/restore responses and WS events
 	// only expose coarse metadata (has_custom_env, custom_env_key_count) so
@@ -168,8 +169,8 @@ type AgentResponse struct {
 	// members infer another member's integration footprint. Redacted to
 	// `nil` + `composio_toolkit_allowlist_redacted=true` for non-owners,
 	// mirroring the existing mcp_config redaction contract.
-	ComposioToolkitAllowlist         []string               `json:"composio_toolkit_allowlist,omitempty"`
-	ComposioToolkitAllowlistRedacted bool                   `json:"composio_toolkit_allowlist_redacted,omitempty"`
+	ComposioToolkitAllowlist         []string `json:"composio_toolkit_allowlist,omitempty"`
+	ComposioToolkitAllowlistRedacted bool     `json:"composio_toolkit_allowlist_redacted,omitempty"`
 	// ToolDetailsVisibility is who can read the inputs and outputs of the
 	// agent's tool calls in its run logs: "everyone" who can see the run, or
 	// "restricted" to the agent's owner and workspace owners/admins.
@@ -471,12 +472,12 @@ type AgentTaskResponse struct {
 	CancelledBy              *TaskCancellationActor `json:"cancelled_by,omitempty"`
 	ContinuationReminder     string                 `json:"continuation_reminder,omitempty"`
 
-	ID                   string                 `json:"id"`
-	AgentID              string                 `json:"agent_id"`
-	RuntimeID            string                 `json:"runtime_id"`
-	IssueID              string                 `json:"issue_id"`
-	WorkspaceID          string                 `json:"workspace_id"`
-	WorkspaceSlug        string                 `json:"workspace_slug,omitempty"`
+	ID              string `json:"id"`
+	AgentID         string `json:"agent_id"`
+	RuntimeID       string `json:"runtime_id"`
+	IssueID         string `json:"issue_id"`
+	WorkspaceID     string `json:"workspace_id"`
+	WorkspaceSlug   string `json:"workspace_slug,omitempty"`
 	IssueIdentifier string `json:"issue_identifier,omitempty"`
 	IssueTitle      string `json:"issue_title,omitempty"`
 	// IssueDescription is the issue body's head, sent with the title so the
@@ -3433,10 +3434,10 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			}
 			// Exactly one activity row per conversion, in the same tx.
 			details, _ := json.Marshal(map[string]any{
-				"agent_id":    uuidToString(existing.ID),
-				"agent_name":  existing.Name,
+				"agent_id":     uuidToString(existing.ID),
+				"agent_name":   existing.Name,
 				"from_subtype": existing.Subtype,
-				"to_subtype":  targetSubtype,
+				"to_subtype":   targetSubtype,
 			})
 			if _, err := updateQueries.CreateActivity(r.Context(), db.CreateActivityParams{
 				ID:          dbid.NewV7(),
@@ -4092,10 +4093,17 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	tasks, err := h.Queries.ListAgentTasks(r.Context(), db.ListAgentTasksParams{
-		AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
-		PageLimit: int32(limit + 1),
-	})
+	// Run history is a display read the client refetches after task events, so
+	// it reads the replica when one is configured; the access checks above and
+	// the redaction below still read primary. A lagging replica can show a run's
+	// previous state until the next task event refetches it.
+	tasks, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessAgentTasks, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+			return q.ListAgentTasks(ctx, db.ListAgentTasksParams{
+				AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
+				PageLimit: int32(limit + 1),
+			})
+		})
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return

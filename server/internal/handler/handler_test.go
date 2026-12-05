@@ -2380,7 +2380,9 @@ func TestVerifyCode(t *testing.T) {
 	}
 
 	// Verify DB never persisted the plaintext code
-	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, email)
+	dbCode, err := testHandler.Queries.GetLatestVerificationCode(ctx, db.GetLatestVerificationCodeParams{
+		Email: email, Purpose: auth.VerificationPurposeLogin,
+	})
 	if err != nil {
 		t.Fatalf("GetLatestVerificationCode: %v", err)
 	}

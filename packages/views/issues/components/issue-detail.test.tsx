@@ -1635,7 +1635,10 @@ describe("IssueDetail (shared)", () => {
       created_at: "2026-01-15T00:00:00Z",
       details: null,
     };
-    function renderWithArchive(onArchive: () => void = () => {}, { item = inboxItem as InboxItem | null } = {}) {
+    function renderWithArchive(
+      onArchive: () => void = () => {},
+      { item = inboxItem as InboxItem | null, barHidden = false } = {},
+    ) {
       const queryClient = createTestQueryClient();
       return render(
         <I18nProvider locale="en" resources={TEST_RESOURCES}>
@@ -1644,6 +1647,7 @@ describe("IssueDetail (shared)", () => {
               issueId="issue-1"
               inbox={{
                 item: item ?? undefined,
+                barHidden,
                 bar: (issueActions) =>
                   item ? (
                     <InboxOpenBar issueActions={issueActions}>
@@ -1700,6 +1704,22 @@ describe("IssueDetail (shared)", () => {
       expect(within(bar).getByText(enIssues.status.in_progress)).toBeInTheDocument();
       expect(container.querySelector("header")).not.toHaveTextContent(enInbox.context_menu.archive);
       expect(screen.queryByRole("button", { name: "Mark as done" })).not.toBeInTheDocument();
+    });
+
+    it("moves the issue's actions into the header when Settings hides the floating group", async () => {
+      const { container } = renderWithArchive(() => {}, { barHidden: true });
+
+      const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
+      const bar = archive.closest<HTMLElement>("[data-inbox-bar]")!;
+      expect(within(bar).queryByText(enIssues.status.in_progress)).toBeNull();
+      // The Inbox opens the detail with the properties sidebar closed.
+      fireEvent.click(screen.getByRole("button", { name: enIssues.detail.sidebar_tooltip }));
+      const headerActions = await waitFor(() => {
+        const el = container.querySelector<HTMLElement>('[data-testid="issue-header-actions"]');
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      expect(within(headerActions).getByText(enIssues.status.in_progress)).toBeInTheDocument();
     });
 
     it("gives the group its own room above a composer that rides the timeline, clear of the last comment", async () => {
@@ -5130,6 +5150,34 @@ describe("IssueDetail (shared)", () => {
     } else {
       expect(linkPos).toBeGreaterThan(edgePos);
     }
+  });
+
+  // MUL-10549: a babysitter's scheduled checks that leave no comment fold
+  // into one line instead of a card each.
+  it("folds consecutive runs that left no comment into one line", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "comment", id: "ask", actor_type: "member", actor_id: "user-1",
+        content: "Keep an eye on QA", parent_id: null,
+        created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
+      },
+    ]);
+    const quiet = (id: string, minute: number) => ({
+      id, agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1", kind: "issue", status: "completed", priority: 0,
+      dispatched_at: `2026-01-17T01:${minute}:00Z`, started_at: `2026-01-17T01:${minute}:00Z`,
+      completed_at: `2026-01-17T01:${minute}:30Z`, result: null, error: null,
+      created_at: `2026-01-17T01:${minute}:00Z`, delivered_comment_ids: [],
+    });
+    mockApiObj.listTasksByIssue.mockResolvedValue([quiet("check-1", 10), quiet("check-2", 40), quiet("check-3", 50)]);
+
+    const { container } = renderIssueDetail();
+    const fold = await screen.findByRole("button", { name: /ran 3 times without commenting/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector('[data-run-slot-id="check-1"]')).toBeNull();
+
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(container.querySelectorAll("[data-run-slot-id^='check-']")).toHaveLength(3));
   });
 
 });

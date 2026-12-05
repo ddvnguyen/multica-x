@@ -44,7 +44,7 @@ func TestAgentRoleSubtypeMigrationRoundtrip(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("create temporary agent table: %v", err)
 	}
-	applyMigrationFile(t, ctx, conn.Conn(), "813_agent_role_subtype.up.sql")
+	applyMigrationFile(t, ctx, conn.Conn(), "829_agent_role_subtype.up.sql")
 
 	// The default shape is the legacy Agent; Role-only columns are Role-scoped
 	// and the CHECKs backstop the API validations.
@@ -69,7 +69,7 @@ func TestAgentRoleSubtypeMigrationRoundtrip(t *testing.T) {
 		t.Fatal("a Role linking to another Role was accepted, want CHECK violation")
 	}
 
-	down := readMigrationFile(t, "813_agent_role_subtype.down.sql")
+	down := readMigrationFile(t, "829_agent_role_subtype.down.sql")
 	if _, err := conn.Exec(ctx, down); err == nil || !strings.Contains(err.Error(), "M-501 down aborted") {
 		t.Fatalf("down migration with a live Role: got %v, want abort", err)
 	}
