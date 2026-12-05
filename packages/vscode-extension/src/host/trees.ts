@@ -170,38 +170,45 @@ export class ShellTrees implements vscode.Disposable {
     go: ShellNode[];
   }> {
     const go = SECTION_CHILDREN.go ?? [];
-    let needs: ShellNode[] = SECTION_CHILDREN.needs ?? [];
-    let mine: ShellNode[] = [];
-    let unread = 0;
-    let pendingDecisions = 0;
-    try {
-      const [inbox, decisions, mine_] = await Promise.all([
-        listInbox(this.context),
-        listDecisions(this.context, "pending"),
-        listMyIssues(this.context),
-      ]);
-      unread = inbox.filter((item) => !item.read).length;
-      // The server's pending_count is authoritative: the page only carries
-      // the first window, so counting rows undercounts the queue.
-      pendingDecisions = decisions.pending_count;
-      needs = [
-        ...(SECTION_CHILDREN.needs ?? []),
-        ...inbox.slice(0, 10).map((item) => toInboxNode(item)),
-        ...decisions.items.slice(0, 10).map((item) => toDecisionNode(item)),
-      ];
-      mine = groupMine(mine_);
-      return { signedIn: true, unread, pendingDecisions, needs, mine, go };
-    } catch {
-      // opening anything surfaces the sign-in error from the host client.
+    const sectionNeeds = SECTION_CHILDREN.needs ?? [];
+    const [inboxResult, decisionsResult, mineResult] = await Promise.allSettled([
+      listInbox(this.context),
+      listDecisions(this.context, "pending"),
+      listMyIssues(this.context),
+    ]);
+    const inbox = inboxResult.status === "fulfilled" ? inboxResult.value : null;
+    const decisions =
+      decisionsResult.status === "fulfilled" ? decisionsResult.value : null;
+    const mine = mineResult.status === "fulfilled" ? mineResult.value : null;
+    // Signed in means the token reads something: one failed list must
+    // neither blank the others nor flip the status bar to "sign in". All
+    // three need the token, so all three failing is the signed-out signal.
+    if (inbox === null && decisions === null && mine === null) {
       return {
         signedIn: false,
         unread: 0,
         pendingDecisions: 0,
-        needs,
+        needs: sectionNeeds,
         mine: [],
         go,
       };
     }
+    let needs = sectionNeeds;
+    let mineNodes: ShellNode[] = [];
+    let unread = 0;
+    let pendingDecisions = 0;
+    if (inbox !== null) {
+      unread = inbox.filter((item) => !item.read).length;
+      needs = [...needs, ...inbox.slice(0, 10).map((item) => toInboxNode(item))];
+    }
+    if (decisions !== null) {
+      // The server's pending_count is authoritative: the page only carries
+      // the first window, so counting rows undercounts the queue.
+      pendingDecisions = decisions.pending_count;
+      needs = [...needs, ...decisions.items.slice(0, 10).map((item) => toDecisionNode(item))];
+    }
+    if (mine !== null) mineNodes = groupMine(mine);
+    return { signedIn: true, unread, pendingDecisions, needs, mine: mineNodes, go };
   }
 }
 

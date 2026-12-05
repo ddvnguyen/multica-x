@@ -38,6 +38,24 @@ describe("ShellTrees.refresh (review item 5)", () => {
     vi.restoreAllMocks();
   });
 
+  it("keeps the good lists and stays signed in when one read fails", async () => {
+    vi.spyOn(api, "listInbox").mockResolvedValue([
+      { id: "i-1", title: "Mentioned you", read: false, issue_id: "x", issue_identifier: "M-1" },
+    ]);
+    // The regression: decisions answered 400 on the slug and blanked the
+    // whole shell. One failed read must not blank the others.
+    vi.spyOn(api, "listDecisions").mockRejectedValue(new Error("400"));
+    vi.spyOn(api, "listMyIssues").mockResolvedValue([
+      { id: "a", identifier: "M-4", title: "Mine", status: "in_progress" },
+    ]);
+    const trees = new ShellTrees(context(), socket());
+    await trees.refresh();
+    expect(trees.isSignedIn()).toBe(true);
+    expect(trees.getUnread()).toBe(1);
+    expect(trees.getPendingDecisions()).toBe(0);
+    vi.restoreAllMocks();
+  });
+
   it("stays signed out when the API refuses", async () => {
     vi.spyOn(api, "listInbox").mockRejectedValue(new Error("nope"));
     vi.spyOn(api, "listDecisions").mockRejectedValue(new Error("nope"));

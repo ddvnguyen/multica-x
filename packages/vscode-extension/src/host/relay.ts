@@ -160,10 +160,13 @@ export class Relay {
     const existing = this.shared.get(url);
     if (existing !== undefined) {
       existing.members.set(id, post);
-      // The joiner gets the handshake its WSClient expects; its auth frame
-      // is consumed here and never forwarded upstream.
-      const local = namespace === "" ? id : id.slice(namespace.length);
-      post({ kind: "ws-open", id: local });
+      // A joiner on an open socket missed the handshake, so hand it over
+      // now. A connecting socket has not fired `open` yet: its handler fans
+      // out to every member, joiner included, so posting now would double it.
+      if (existing.socket.readyState === WebSocket.OPEN) {
+        const local = namespace === "" ? id : id.slice(namespace.length);
+        post({ kind: "ws-open", id: local });
+      }
       return;
     }
     const members = new Map<string, Post>([[id, post]]);

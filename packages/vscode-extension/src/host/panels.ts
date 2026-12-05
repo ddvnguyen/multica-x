@@ -97,13 +97,17 @@ export class PanelManager implements vscode.Disposable {
     panel: vscode.WebviewPanel,
     route: RouteDescriptor,
     key: string,
+    record = true,
   ): Promise<void> {
     this.namespaces += 1;
     const namespace = `p${this.namespaces}:`;
     const entry: Entry = { panel, route, namespace, disposables: [] };
     this.entries.set(key, entry);
     void this.retitle(key, entry);
-    this.persist();
+    // Revival reattaches tabs VS Code rebuilt from the saved list: persisting
+    // one revived tab would overwrite that list with a subset. Only fresh
+    // opens (and disposes) rewrite it.
+    if (record) this.persist();
 
     panel.webview.html = renderWebviewHtml(
       panel.webview,
@@ -127,7 +131,7 @@ export class PanelManager implements vscode.Disposable {
   /** Rebuild a tab VS Code revived after a reload; skips global restore. */
   async revive(panel: vscode.WebviewPanel, route: RouteDescriptor): Promise<void> {
     const canonical = await this.canonicalize(route);
-    await this.attach(panel, canonical, panelKey(canonical));
+    await this.attach(panel, canonical, panelKey(canonical), false);
   }
 
   /** Every open panel re-reads its boot payload (after sign-in or sign-out). */

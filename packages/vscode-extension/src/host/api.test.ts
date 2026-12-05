@@ -27,23 +27,37 @@ afterEach(() => {
 });
 
 describe("host api workspace", () => {
-  it("sends the workspace slug on inbox when no slug is configured", async () => {
-    __setConfig({ serverUrl: "http://127.0.0.1:9" });
+  it("calls decisions under the workspace id, not the slug", async () => {
+    __setConfig({ serverUrl: "http://127.0.0.1:9", workspaceSlug: "moct" });
     const seen: string[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string, init?: RequestInit) => {
+      vi.fn(async (url: string) => {
         seen.push(url);
+        if (url.endsWith("/api/workspaces")) {
+          return json([{ id: "11111111-1111-1111-1111-111111111111", slug: "moct", name: "Moct" }]);
+        }
+        return json({ items: [], pending_count: 0 });
+      }),
+    );
+    await listDecisions(context());
+    const decisions = seen.find((url) => url.includes("/decisions"));
+    expect(decisions).toContain("/api/workspaces/11111111-1111-1111-1111-111111111111/decisions?");
+    expect(decisions).not.toContain("moct");
+  });
+
+  it("resolves an unknown configured slug to a signed-in failure", async () => {
+    __setConfig({ serverUrl: "http://127.0.0.1:9", workspaceSlug: "nope" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
         if (url.endsWith("/api/workspaces")) {
           return json([{ id: "ws-1", slug: "moct", name: "Moct" }]);
         }
-        const headers = new Headers(init?.headers as HeadersInit);
-        expect(headers.get("X-Workspace-Slug")).toBe("moct");
         return json([]);
       }),
     );
-    await listInbox(context());
-    expect(seen.some((url) => url.endsWith("/api/inbox"))).toBe(true);
+    await expect(listDecisions(context())).rejects.toBeInstanceOf(MulticaApiError);
   });
 
   it("prefers the configured slug and reports failures as MulticaApiError", async () => {

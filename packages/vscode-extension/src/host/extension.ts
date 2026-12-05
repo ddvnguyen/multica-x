@@ -173,9 +173,29 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   shell.register();
-  void manager.restore();
+  // The serializer owns reload revival: VS Code rebuilds those tabs itself
+  // and `revive()` attaches them. `restore()` is the folder-switch path. Run
+  // it only when the window holds no Multica tab yet, so serializer revival
+  // and a global restore never open the same tab twice.
+  if (!hasMulticaTabs()) {
+    void manager.restore();
+  }
   void socket.refresh();
   void shell.refresh().then(paintStatus, paintStatus);
+}
+
+/** True when VS Code already rebuilt a Multica tab (reload path). */
+export function hasMulticaTabs(): boolean {
+  try {
+    const groups = vscode.window.tabGroups;
+    const tabs = groups?.all?.flatMap((group) => group.tabs) ?? [];
+    return tabs.some((tab) => tab.input instanceof vscode.TabInputWebview &&
+      tab.input.viewType === "multica.panel");
+  } catch {
+    // `tabGroups` is unavailable in older hosts: run the restore instead of
+    // silently opening nothing.
+    return false;
+  }
 }
 
 export function deactivate(): void {

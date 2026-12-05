@@ -9,10 +9,10 @@
   "engines": {
     "vscode": "^1.100.0"
   },
-  "categories": [
-    "Other"
+  "activationEvents": [
+    "onWebviewPanel:multica.panel",
+    "onStartupFinished"
   ],
-  "main": "./dist/host/extension.js",
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": true,

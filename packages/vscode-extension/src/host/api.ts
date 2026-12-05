@@ -48,6 +48,7 @@ interface Context {
   base: string;
   headers: Record<string, string>;
   slug: string;
+  id: string;
 }
 
 const AUTH_COOKIE = "multica_auth";
@@ -71,36 +72,44 @@ async function context(
   if (token === null) {
     throw new MulticaApiError("Multica is not signed in.");
   }
-  // One workspace for every call: the configured slug wins, else the first
-  // workspace the token can read. Without it the server cannot route.
-  const slug = await resolveSlug(extensionContext, base, token);
+  // One identity for every call: the workspace id the server routes on (the
+  // `{id}` the handlers parse as a UUID). The configured slug wins; else the
+  // first workspace the token can read. The id also rides the header the
+  // other endpoints route on, so one failed list never reads as signed out.
+  const { id, slug } = await resolveWorkspace(extensionContext, base, token);
   const headers: Record<string, string> = {
     authorization: `Bearer ${token}`,
     cookie: `${AUTH_COOKIE}=${token}`,
     accept: "application/json",
     "X-Workspace-Slug": slug,
   };
-  return { base, headers, slug };
+  return { base, headers, slug, id };
 }
 
-async function resolveSlug(
+async function resolveWorkspace(
   extensionContext: vscode.ExtensionContext,
   base: string,
   token: string,
-): Promise<string> {
+): Promise<{ id: string; slug: string }> {
   const configured = workspaceSlug().trim();
-  if (configured !== "") return configured;
   const workspaces = await authedGet<HostWorkspace[]>(
     base,
     token,
     "/api/workspaces",
   );
   void extensionContext;
+  if (configured !== "") {
+    const match = workspaces.find((workspace) => workspace.slug === configured);
+    if (match === undefined) {
+      throw new MulticaApiError(`Workspace "${configured}" is not visible to this token.`);
+    }
+    return { id: match.id, slug: match.slug };
+  }
   const first = workspaces[0];
   if (first === undefined) {
     throw new MulticaApiError("This token can read no workspace.");
   }
-  return first.slug;
+  return { id: first.id, slug: first.slug };
 }
 
 async function get<T>(
@@ -191,14 +200,16 @@ export async function listDecisions(
   extensionContext: vscode.ExtensionContext,
   state: "pending" | "answered" = "pending",
 ): Promise<{ items: HostDecisionItem[]; pending_count: number }> {
-  const { slug } = await context(extensionContext);
+  // The `{id}` segment is a UUID the server parses (askplan.go); a slug
+  // answers 400 and would blank the whole shell snapshot.
+  const { id } = await context(extensionContext);
   const params = new URLSearchParams({ state, limit: "50" });
   return get<{
     items: HostDecisionItem[];
     pending_count: number;
   }>(
     extensionContext,
-    `/api/workspaces/${encodeURIComponent(slug)}/decisions?${params}`,
+    `/api/workspaces/${encodeURIComponent(id)}/decisions?${params}`,
   );
 }
 

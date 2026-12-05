@@ -35,7 +35,29 @@ export type Event<T> = (listener: (value: T) => void) => { dispose(): void };
 export interface Disposable {
   dispose(): void;
 }
-export const window = {};
+/** Mutable editor surface tests control: tabs, serializer registration. */
+export interface MockTab {
+  input?: { viewType: string };
+}
+export const __windowState: {
+  tabs: MockTab[][];
+  registeredSerializer?: { viewType: string };
+} = { tabs: [] };
+export function __setTabGroups(groups: MockTab[][]): void {
+  __windowState.tabs = groups;
+}
+export class TabInputWebview {
+  constructor(public readonly viewType: string) {}
+}
+export const window = {
+  get tabGroups(): { all: Array<{ tabs: MockTab[] }> } {
+    return { all: __windowState.tabs.map((tabs) => ({ tabs })) };
+  },
+  registerWebviewPanelSerializer: (viewType: string) => {
+    __windowState.registeredSerializer = { viewType };
+    return { dispose: () => {} };
+  },
+};
 export const Uri = {
   parse: (value: string) => ({ toString: () => value }),
   joinPath: (...parts: unknown[]) => parts,
