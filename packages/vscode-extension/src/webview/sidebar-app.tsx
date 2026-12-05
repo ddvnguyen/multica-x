@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   CoreProvider,
   ErrorBoundary,
@@ -105,13 +105,15 @@ function SidebarWorkspaceGate({
     return workspaces.find((entry) => entry.slug === preferred) ?? null;
   }, [boot.workspaceSlug, workspaces]);
 
-  useEffect(() => {
-    const slug = workspace?.slug;
-    const id = workspace?.id;
+  const slug = workspace?.slug;
+  const id = workspace?.id;
+  const [armed, setArmed] = useState<{ slug: string; id: string } | null>(null);
+  useLayoutEffect(() => {
     if (slug === undefined || id === undefined) return;
     setCurrentWorkspace(slug, id);
+    setArmed({ slug, id });
     return () => setCurrentWorkspace(null, null);
-  }, [workspace]);
+  }, [slug, id]);
 
   if (!ready) return null;
   if (workspace === null) {
@@ -125,6 +127,9 @@ function SidebarWorkspaceGate({
         </p>
       </div>
     );
+  }
+  if (armed === null || armed.slug !== workspace.slug || armed.id !== workspace.id) {
+    return null;
   }
 
   return (
