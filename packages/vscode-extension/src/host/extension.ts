@@ -51,11 +51,13 @@ export function activate(context: vscode.ExtensionContext): void {
   updateStatus(statusItem, shell);
   statusItem.show();
 
+  const paintStatus = (): void => {
+    if (statusItem !== undefined) updateStatus(statusItem, shell);
+  };
   const refreshShell = (): void => {
     void manager.reload();
     void socket?.refresh();
-    void shell.refresh();
-    if (statusItem !== undefined) updateStatus(statusItem, shell);
+    void shell.refresh().then(paintStatus, paintStatus);
   };
 
   context.subscriptions.push(
@@ -173,9 +175,7 @@ export function activate(context: vscode.ExtensionContext): void {
   shell.register();
   void manager.restore();
   void socket.refresh();
-  void shell.refresh().then(() => {
-    if (statusItem !== undefined) updateStatus(statusItem, shell);
-  });
+  void shell.refresh().then(paintStatus, paintStatus);
 }
 
 export function deactivate(): void {

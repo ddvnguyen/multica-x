@@ -4,9 +4,9 @@ import { issueTabTitle, panelKey } from "../shared/routes";
 import {
   getIssue,
   listDecisions,
+  type HostDecisionItem,
   listInbox,
   listMyIssues,
-  type HostDecisionItem,
   type HostInboxItem,
   type HostIssueSummary,
 } from "./api";
@@ -56,16 +56,6 @@ const SECTION_CHILDREN: Record<string, ShellNode[]> = {
     },
   ],
 };
-
-const PENDING_DECISION_STATUS: Record<string, true> = {
-  pending: true,
-  open: true,
-  queued: true,
-};
-
-function isPendingDecision(item: HostDecisionItem): boolean {
-  return PENDING_DECISION_STATUS[item.status] === true;
-}
 
 function toIssueNode(
   identifier: string,
@@ -191,7 +181,9 @@ export class ShellTrees implements vscode.Disposable {
         listMyIssues(this.context),
       ]);
       unread = inbox.filter((item) => !item.read).length;
-      pendingDecisions = decisions.items.filter(isPendingDecision).length;
+      // The server's pending_count is authoritative: the page only carries
+      // the first window, so counting rows undercounts the queue.
+      pendingDecisions = decisions.pending_count;
       needs = [
         ...(SECTION_CHILDREN.needs ?? []),
         ...inbox.slice(0, 10).map((item) => toInboxNode(item)),
@@ -227,12 +219,12 @@ function toInboxNode(item: HostInboxItem): ShellNode {
 }
 
 function toDecisionNode(item: HostDecisionItem): ShellNode {
-  const key = `${item.kind}:${item.source_id}`;
+  // The tab is the issue itself; kind/source only disambiguate the label.
   return {
     kind: "issue",
     label: issueTabTitle(item.issue_id, item.issue_title),
     description: item.kind,
-    route: { view: "issue", issueId: key },
+    route: { view: "issue", issueId: item.issue_id },
     read: item.status !== "pending",
   };
 }
@@ -247,14 +239,27 @@ function groupMine(issues: HostIssueSummary[]): ShellNode[] {
     else bucket.push(issue);
   }
   const order = ["in_progress", "todo", "backlog", "in_review", "blocked", "done"];
-  const keys = [...groups.keys()].sort(
-    (a, b) => order.indexOf(a) - order.indexOf(b),
-  );
-  return keys.map((status) => ({
-    kind: "section",
-    id: `mine:${status}`,
-    label: `${status} (${groups.get(status)?.length ?? 0})`,
-  }));
+  const keys = [...groups.keys()].sort((a, b) => {
+    const ai = order.indexOf(a);
+    const bi = order.indexOf(b);
+    if (ai === -1 && bi === -1) return a.localeCompare(b);
+    if (ai === -1) return 1;
+    if (bi === -1) return -1;
+    return ai - bi;
+  });
+  const nodes: ShellNode[] = [];
+  for (const status of keys) {
+    const bucket = groups.get(status) ?? [];
+    nodes.push({
+      kind: "section",
+      id: `mine:${status}`,
+      label: `${status} (${bucket.length})`,
+    });
+    for (const issue of bucket.slice(0, 20)) {
+      nodes.push(toIssueNode(issue.identifier, issue.title));
+    }
+  }
+  return nodes;
 }
 
 /** Resolve an issue title for tab naming; failures keep the raw key. */

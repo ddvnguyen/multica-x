@@ -52,21 +52,55 @@ interface Context {
 
 const AUTH_COOKIE = "multica_auth";
 
+export class MulticaApiError extends Error {
+  readonly httpStatus?: number;
+  constructor(message: string, httpStatus?: number) {
+    super(message);
+    this.httpStatus = httpStatus;
+  }
+}
+
 async function context(
   extensionContext: vscode.ExtensionContext,
 ): Promise<Context> {
   const base = serverUrl().replace(/\/+$/, "");
-  if (base === "") throw new Error("Set multica.serverUrl first.");
+  if (base === "") {
+    throw new MulticaApiError("Set multica.serverUrl first.");
+  }
   const token = await readToken(extensionContext);
-  if (token === null) throw new Error("Multica is not signed in.");
-  const slug = workspaceSlug();
+  if (token === null) {
+    throw new MulticaApiError("Multica is not signed in.");
+  }
+  // One workspace for every call: the configured slug wins, else the first
+  // workspace the token can read. Without it the server cannot route.
+  const slug = await resolveSlug(extensionContext, base, token);
   const headers: Record<string, string> = {
     authorization: `Bearer ${token}`,
     cookie: `${AUTH_COOKIE}=${token}`,
     accept: "application/json",
+    "X-Workspace-Slug": slug,
   };
-  if (slug !== "") headers["X-Workspace-Slug"] = slug;
   return { base, headers, slug };
+}
+
+async function resolveSlug(
+  extensionContext: vscode.ExtensionContext,
+  base: string,
+  token: string,
+): Promise<string> {
+  const configured = workspaceSlug().trim();
+  if (configured !== "") return configured;
+  const workspaces = await authedGet<HostWorkspace[]>(
+    base,
+    token,
+    "/api/workspaces",
+  );
+  void extensionContext;
+  const first = workspaces[0];
+  if (first === undefined) {
+    throw new MulticaApiError("This token can read no workspace.");
+  }
+  return first.slug;
 }
 
 async function get<T>(
@@ -79,35 +113,57 @@ async function get<T>(
     redirect: "manual",
   });
   if (!response.ok) {
-    throw new Error(`Multica responded ${response.status} to ${path}`);
+    throw new MulticaApiError(
+      `Multica responded ${response.status} to ${path}`,
+      response.status,
+    );
   }
   return (await response.json()) as T;
 }
 
-async function resolveWorkspaceId(
-  extensionContext: vscode.ExtensionContext,
-): Promise<string> {
-  const { slug } = await context(extensionContext);
-  const workspaces = await get<HostWorkspace[]>(
-    extensionContext,
-    "/api/workspaces",
-  );
-  if (slug !== "") {
-    const match = workspaces.find((entry) => entry.slug === slug);
-    if (match === undefined) {
-      throw new Error(`Workspace "${slug}" is not readable with this token.`);
-    }
-    return match.id;
+
+
+async function authedGet<T>(
+  base: string,
+  token: string,
+  path: string,
+): Promise<T> {
+  const response = await fetch(`${base}${path}`, {
+    headers: {
+      authorization: `Bearer ${token}`,
+      cookie: `${AUTH_COOKIE}=${token}`,
+      accept: "application/json",
+    },
+    redirect: "manual",
+  });
+  if (!response.ok) {
+    throw new MulticaApiError(
+      `Multica responded ${response.status} to ${path}`,
+      response.status,
+    );
   }
-  const first = workspaces[0];
-  if (first === undefined) throw new Error("This token can read no workspace.");
-  return first.id;
+  return (await response.json()) as T;
+}
+
+async function authedContext(
+  extensionContext: vscode.ExtensionContext,
+): Promise<{ base: string; token: string }> {
+  const base = serverUrl().replace(/\/+$/, "");
+  if (base === "") {
+    throw new MulticaApiError("Set multica.serverUrl first.");
+  }
+  const token = await readToken(extensionContext);
+  if (token === null) {
+    throw new MulticaApiError("Multica is not signed in.");
+  }
+  return { base, token };
 }
 
 export async function listWorkspaces(
   extensionContext: vscode.ExtensionContext,
 ): Promise<HostWorkspace[]> {
-  return get<HostWorkspace[]>(extensionContext, "/api/workspaces");
+  const { base, token } = await authedContext(extensionContext);
+  return authedGet<HostWorkspace[]>(base, token, "/api/workspaces");
 }
 
 export async function listMyIssues(
@@ -135,14 +191,14 @@ export async function listDecisions(
   extensionContext: vscode.ExtensionContext,
   state: "pending" | "answered" = "pending",
 ): Promise<{ items: HostDecisionItem[]; pending_count: number }> {
-  const workspaceId = await resolveWorkspaceId(extensionContext);
+  const { slug } = await context(extensionContext);
   const params = new URLSearchParams({ state, limit: "50" });
   return get<{
     items: HostDecisionItem[];
     pending_count: number;
   }>(
     extensionContext,
-    `/api/workspaces/${encodeURIComponent(workspaceId)}/decisions?${params}`,
+    `/api/workspaces/${encodeURIComponent(slug)}/decisions?${params}`,
   );
 }
 
@@ -197,7 +253,10 @@ export async function createIssue(
     redirect: "manual",
   });
   if (!response.ok) {
-    throw new Error(`Multica responded ${response.status} to POST /api/issues`);
+    throw new MulticaApiError(
+      "Multica responded with an error to POST /api/issues",
+      response.status,
+    );
   }
   return (await response.json()) as HostIssueSummary;
 }

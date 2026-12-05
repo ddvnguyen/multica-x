@@ -125,6 +125,12 @@
       ]
     },
     "menus": {
+      "commandPalette": [
+        {
+          "command": "multica.openRoute",
+          "when": "false"
+        }
+      ],
       "view/title": [
         {
           "command": "multica.openInbox",

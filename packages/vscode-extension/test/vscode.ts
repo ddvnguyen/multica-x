@@ -2,10 +2,32 @@
  * The editor API stub Vitest resolves `vscode` to. Host unit tests exercise
  * pure helpers only; nothing here talks to a running editor.
  */
+const __store: Record<string, unknown> = {};
+
+/** Test seam: set the user-level settings the host reads. */
+export function __setConfig(values: Record<string, unknown>): void {
+  for (const key of Object.keys(__store)) delete __store[key];
+  for (const [key, value] of Object.entries(values)) {
+    __store[key.includes(".") ? key : `multica.${key}`] = value;
+  }
+}
+
 export const workspace = {
-  getConfiguration: () => ({
-    get: (_key: string, fallback?: unknown) => fallback,
-    inspect: () => undefined,
+  getConfiguration: (_section?: string) => ({
+    get: (key: string, fallback?: unknown) => {
+      const names = [key, `multica.${key}`];
+      for (const name of names) {
+        if (name in __store) return __store[name];
+      }
+      return fallback;
+    },
+    inspect: (key: string) => {
+      const names = [key, `multica.${key}`];
+      for (const name of names) {
+        if (name in __store) return { globalValue: __store[name] };
+      }
+      return undefined;
+    },
   }),
 };
 

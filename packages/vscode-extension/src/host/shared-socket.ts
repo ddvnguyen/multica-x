@@ -1,21 +1,19 @@
 import type * as vscode from "vscode";
 import WebSocket from "ws";
-import { readToken, serverUrl } from "./config";
+import { readToken, serverUrl, workspaceSlug } from "./config";
+import { listWorkspaces } from "./api";
 
 /**
  * The host's shared realtime socket.
  *
- * The panels each bridged their own socket through the relay; with N tabs
- * open that is N upstream connections plus N copies of every event. One
- * shared socket serves the native shell instead: it subscribes with the same
- * `{"type":"auth","payload":{"token"}}` first frame the WSClient sends, fans
- * every incoming frame out to host listeners (trees, badges, status bar), and
- * reconnects with backoff. Panels keep their own bridged sockets for their
- * queries — the shared socket never speaks the bridge protocol, it only feeds
- * the parts of the host that are plain host code.
+ * One upstream connection for the whole host: it carries the workspace id or
+ * slug the server requires (else the upgrade answers 400), authenticates with
+ * the same cookie/token the relay uses, fans every incoming frame out to host
+ * listeners (trees, badges, status bar), and reconnects with backoff.
  *
  * Signed-out (or unconfigured) means disconnected: listeners see "offline"
- * rather than a failed socket.
+ * rather than a failed socket. Cookie auth has no `auth_ack` frame — the
+ * open event means connected and resets backoff.
  */
 
 export type SharedSocketStatus = "offline" | "connecting" | "connected" | "reconnecting";
@@ -94,13 +92,38 @@ export class SharedSocket {
       this.setStatus("offline");
       return;
     }
+    // The server requires workspace_id or workspace_slug on the upgrade
+    // (hub.go: 400 otherwise). The cookie alone is not enough.
+    const workspace = await this.workspaceQuery(context);
+    if (workspace === null) {
+      this.setStatus("offline");
+      return;
+    }
     const target = base.startsWith("https:") ? `wss:${base.slice(6)}` : `ws:${base.slice(5)}`;
-    this.connect(`${target}/ws`, token);
+    const url = new URL(`${target}/ws`);
+    for (const [name, value] of workspace) url.searchParams.set(name, value);
+    url.searchParams.set("client_platform", "vscode");
+    this.connect(url.toString(), token);
   }
 
   dispose(): void {
     this.cancelReconnect();
     this.close(1000, "dispose");
+  }
+
+  private async workspaceQuery(
+    context: vscode.ExtensionContext,
+  ): Promise<Array<[string, string]> | null> {
+    const slug = workspaceSlug().trim();
+    if (slug !== "") return [["workspace_slug", slug]];
+    try {
+      const workspaces = await listWorkspaces(context);
+      const first = workspaces[0];
+      if (first === undefined) return null;
+      return [["workspace_id", first.id]];
+    } catch {
+      return null;
+    }
   }
 
   private connect(url: string, token: string): void {
@@ -118,7 +141,11 @@ export class SharedSocket {
         socket.close();
         return;
       }
+      // Cookie auth completes at upgrade: connected now, no auth_ack follows.
+      // Token auth completes on the first frame below; the send starts it.
       socket.send(authFrame(token));
+      this.reconnectAttempt = 0;
+      this.setStatus("connected");
     });
     socket.on("message", (data) => {
       if (generation !== this.connectGeneration) return;

@@ -14,25 +14,26 @@ function socket() {
   } as never;
 }
 
-describe("ShellTrees.refresh", () => {
-  it("shows inbox and decision rows and an unread badge", async () => {
+describe("ShellTrees.refresh (review item 5)", () => {
+  it("lists issues under their status and counts pending_count", async () => {
     vi.spyOn(api, "listInbox").mockResolvedValue([
       { id: "i-1", title: "Mentioned you", read: false, issue_id: "x", issue_identifier: "M-1" },
-      { id: "i-2", title: "Done", read: true, issue_id: "y", issue_identifier: "M-2" },
     ]);
     vi.spyOn(api, "listDecisions").mockResolvedValue({
       items: [
-        { kind: "question", source_id: "s-1", issue_id: "M-3", issue_title: "Pick", status: "pending" },
+        { kind: "question", source_id: "s-1", issue_id: "M-3", issue_title: "Pick", status: "answered" },
+        { kind: "question", source_id: "s-2", issue_id: "M-4", issue_title: "Pick 2", status: "answered" },
       ],
-      pending_count: 1,
+      pending_count: 7,
     });
     vi.spyOn(api, "listMyIssues").mockResolvedValue([
       { id: "a", identifier: "M-4", title: "Mine", status: "in_progress" },
     ]);
     const trees = new ShellTrees(context(), socket());
     await trees.refresh();
+    // pending_count wins even when the visible window is all-answered.
+    expect(trees.getPendingDecisions()).toBe(7);
     expect(trees.getUnread()).toBe(1);
-    expect(trees.getPendingDecisions()).toBe(1);
     expect(trees.isSignedIn()).toBe(true);
     vi.restoreAllMocks();
   });

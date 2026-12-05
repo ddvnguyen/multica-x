@@ -123,14 +123,29 @@ export class Relay {
     }
   }
 
-  async connect(message: ConnectMessage, post: Post): Promise<void> {
+  async connect(
+    message: ConnectMessage,
+    post: Post,
+    namespace = "",
+  ): Promise<void> {
+    const id = `${namespace}${message.id}`;
+    const reply: Post = (outgoing) => {
+      // Bridge ids are panel-local; re-address frames to this panel's id.
+      if ("id" in outgoing) {
+        const local = outgoing as { id: string };
+        if (local.id.startsWith(namespace)) {
+          local.id = local.id.slice(namespace.length);
+        }
+      }
+      post(outgoing);
+    };
     try {
       const token = await this.credential();
       const target = this.resolve(message.url);
       const url = `${target.protocol === "https:" ? "wss:" : "ws:"}//${target.host}${target.pathname}${target.search}`;
-      this.attach(url, token, message.id, target, post);
+      this.attach(url, token, id, target, reply, namespace);
     } catch (error) {
-      post({ kind: "ws-error", id: message.id, message: describe(error) });
+      reply({ kind: "ws-error", id: message.id, message: describe(error) });
     }
   }
 
@@ -140,11 +155,15 @@ export class Relay {
     id: string,
     target: URL,
     post: Post,
+    namespace: string,
   ): void {
     const existing = this.shared.get(url);
     if (existing !== undefined) {
       existing.members.set(id, post);
-      post({ kind: "ws-open", id });
+      // The joiner gets the handshake its WSClient expects; its auth frame
+      // is consumed here and never forwarded upstream.
+      const local = namespace === "" ? id : id.slice(namespace.length);
+      post({ kind: "ws-open", id: local });
       return;
     }
     const members = new Map<string, Post>([[id, post]]);
@@ -181,24 +200,48 @@ export class Relay {
     });
   }
 
-  send(id: string, data: string): void {
+  send(id: string, data: string, namespace = ""): void {
+    const key = `${namespace}${id}`;
+    // A joiner's auth frame authenticates its bridge only; it is consumed
+    // here and never forwarded upstream (the socket already authenticated).
+    if (isAuthFrame(data)) return;
     for (const upstream of this.shared.values()) {
-      if (!upstream.members.has(id)) continue;
+      if (!upstream.members.has(key)) continue;
       if (upstream.socket.readyState === WebSocket.OPEN) upstream.socket.send(data);
       return;
     }
   }
 
-  close(id: string): void {
+  /** Drop one panel's ids (on dispose) without touching other panels. */
+  detach(namespace: string): void {
+    if (namespace === "") return;
     for (const [url, upstream] of this.shared) {
-      if (!upstream.members.has(id)) continue;
-      upstream.members.delete(id);
+      for (const key of [...upstream.members.keys()]) {
+        if (key.startsWith(namespace)) upstream.members.delete(key);
+      }
+      if (upstream.members.size === 0) {
+        upstream.socket.close();
+        this.shared.delete(url);
+      }
+    }
+  }
+
+  close(id: string, namespace = ""): void {
+    const key = `${namespace}${id}`;
+    for (const [url, upstream] of this.shared) {
+      if (!upstream.members.has(key)) continue;
+      upstream.members.delete(key);
       if (upstream.members.size === 0) {
         upstream.socket.close();
         this.shared.delete(url);
       }
       return;
     }
+  }
+
+  /** Number of live upstream sockets; tests prove the sharing claim. */
+  upstreamCount(): number {
+    return this.shared.size;
   }
 
   /** Fetch one attachment for a save dialog; the panel never sees the bytes. */
@@ -215,6 +258,20 @@ export class Relay {
       throw new Error(`download responded ${response.status}`);
     }
     return response.arrayBuffer();
+  }
+}
+
+function isAuthFrame(data: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(data);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "type" in parsed &&
+      parsed.type === "auth"
+    );
+  } catch {
+    return false;
   }
 }
 
