@@ -1,7 +1,11 @@
 import * as vscode from "vscode";
-import { BOARD_ROUTE, parseRoute } from "../shared/routes";
+import { BOARD_ROUTE, issueTabTitle, parseRoute } from "../shared/routes";
+import type { RouteDescriptor } from "../shared/protocol";
 import { SECRET_KEY } from "./config";
 import { PanelManager } from "./panels";
+import { SharedSocket } from "./shared-socket";
+import { ShellTrees, resolveIssueTitle } from "./trees";
+import { createIssue, searchIssues } from "./api";
 import { updateServer } from "./update";
 
 /**
@@ -9,24 +13,66 @@ import { updateServer } from "./update";
  *
  * The extension is a thin host: it owns the token, the relay and the panel
  * lifecycle. Every pixel comes from `@multica/views`, the same components the
- * web and desktop apps render, so a change to a page reaches all three.
+ * web and desktop apps render, so a change to a page reaches all three. The
+ * Activity Bar trees, the status bar item and the quick picks are plain host
+ * code that read through the host API client and refresh off the shared
+ * socket.
  */
 
 let panels: PanelManager | undefined;
+let socket: SharedSocket | undefined;
+let statusItem: vscode.StatusBarItem | undefined;
+
+const SINGLETON_COMMANDS: Array<{ command: string; route: RouteDescriptor }> = [
+  { command: "multica.openBoard", route: BOARD_ROUTE },
+  { command: "multica.openInbox", route: { view: "inbox" } },
+  { command: "multica.openDecisions", route: { view: "decisions" } },
+  { command: "multica.openMyIssues", route: { view: "my-issues" } },
+];
 
 export function activate(context: vscode.ExtensionContext): void {
   const log = vscode.window.createOutputChannel("Multica");
-  const manager = new PanelManager(context, log);
+  socket = new SharedSocket({
+    getContext: () => context,
+    log: (message) => log.appendLine(message),
+  });
+  const manager = new PanelManager(context, log, {
+    resolveTitle: (issueId) => resolveIssueTitle(context, issueId),
+  });
   panels = manager;
+  const shell = new ShellTrees(context, socket);
+
+  statusItem = vscode.window.createStatusBarItem(
+    vscode.StatusBarAlignment.Left,
+    100,
+  );
+  statusItem.command = "multica.openInbox";
+  statusItem.name = "Multica";
+  updateStatus(statusItem, shell);
+  statusItem.show();
+
+  const refreshShell = (): void => {
+    void manager.reload();
+    void socket?.refresh();
+    void shell.refresh();
+    if (statusItem !== undefined) updateStatus(statusItem, shell);
+  };
 
   context.subscriptions.push(
     log,
     manager,
+    shell,
+    socket,
+    ...(statusItem !== undefined ? [statusItem] : []),
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration("multica")) void manager.reload();
+      if (event.affectsConfiguration("multica")) refreshShell();
     }),
-    vscode.commands.registerCommand("multica.openBoard", () =>
-      manager.open(BOARD_ROUTE),
+    vscode.commands.registerCommand(
+      "multica.openRoute",
+      (route: RouteDescriptor) => manager.open(route),
+    ),
+    ...SINGLETON_COMMANDS.map(({ command, route }) =>
+      vscode.commands.registerCommand(command, () => manager.open(route)),
     ),
     vscode.commands.registerCommand("multica.openIssue", async () => {
       const value = await vscode.window.showInputBox({
@@ -43,6 +89,54 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       await manager.open(route);
     }),
+    vscode.commands.registerCommand("multica.searchIssues", async () => {
+      const query = await vscode.window.showInputBox({
+        title: "Search Multica issues",
+        prompt: "Title, key, or words",
+        ignoreFocusOut: true,
+      });
+      if (query === undefined || query.trim() === "") return;
+      let matches;
+      try {
+        matches = await searchIssues(context, query);
+      } catch (error) {
+        await vscode.window.showErrorMessage(
+          error instanceof Error ? error.message : String(error),
+        );
+        return;
+      }
+      if (matches.length === 0) {
+        await vscode.window.showInformationMessage("No Multica issues match.");
+        return;
+      }
+      const picked = await vscode.window.showQuickPick(
+        matches.map((issue) => ({
+          label: issueTabTitle(issue.identifier, issue.title),
+          description: issue.status,
+          issue,
+        })),
+        { title: "Multica issues", ignoreFocusOut: true },
+      );
+      if (picked === undefined) return;
+      await manager.open({ view: "issue", issueId: picked.issue.identifier });
+    }),
+    vscode.commands.registerCommand("multica.createIssue", async () => {
+      const title = await vscode.window.showInputBox({
+        title: "New Multica issue",
+        prompt: "Title",
+        ignoreFocusOut: true,
+      });
+      if (title === undefined || title.trim() === "") return;
+      try {
+        const issue = await createIssue(context, title.trim());
+        await shell.refresh();
+        await manager.open({ view: "issue", issueId: issue.identifier });
+      } catch (error) {
+        await vscode.window.showErrorMessage(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }),
     vscode.commands.registerCommand("multica.signIn", async () => {
       const token = await vscode.window.showInputBox({
         title: "Multica personal access token",
@@ -52,23 +146,62 @@ export function activate(context: vscode.ExtensionContext): void {
       });
       if (token === undefined || token.trim() === "") return;
       await context.secrets.store(SECRET_KEY, token.trim());
-      await manager.reload();
+      refreshShell();
       await vscode.window.showInformationMessage("Multica signed in.");
     }),
     vscode.commands.registerCommand("multica.signOut", async () => {
       await context.secrets.delete(SECRET_KEY);
-      await manager.reload();
+      refreshShell();
       await vscode.window.showInformationMessage("Multica signed out.");
     }),
     vscode.commands.registerCommand("multica.updateServer", () =>
       updateServer(log),
     ),
   );
+
+  if (vscode.window.registerWebviewPanelSerializer !== undefined) {
+    context.subscriptions.push(
+      vscode.window.registerWebviewPanelSerializer("multica.panel", {
+        deserializeWebviewPanel: (panel, state) => {
+          const route = (state as { route?: RouteDescriptor } | undefined)?.route;
+          return manager.revive(panel, route ?? BOARD_ROUTE);
+        },
+      }),
+    );
+  }
+
+  shell.register();
+  void manager.restore();
+  void socket.refresh();
+  void shell.refresh().then(() => {
+    if (statusItem !== undefined) updateStatus(statusItem, shell);
+  });
 }
 
 export function deactivate(): void {
   panels?.dispose();
   panels = undefined;
+  socket = undefined;
+  statusItem = undefined;
+}
+
+function updateStatus(item: vscode.StatusBarItem, shell: ShellTrees): void {
+  const unread = shell.getUnread();
+  const pending = shell.getPendingDecisions();
+  if (!shell.isSignedIn()) {
+    item.text = "$(organization) Multica: sign in";
+    item.tooltip = "Multica is not signed in";
+    item.command = "multica.signIn";
+    return;
+  }
+  item.command = "multica.openInbox";
+  if (unread > 0 || pending > 0) {
+    item.text = `$(inbox) Multica (${unread + pending})`;
+    item.tooltip = `${unread} unread · ${pending} pending decisions`;
+  } else {
+    item.text = "$(inbox) Multica";
+    item.tooltip = "Multica inbox";
+  }
 }
 
 /**

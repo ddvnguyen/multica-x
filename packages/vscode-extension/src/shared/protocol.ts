@@ -7,9 +7,12 @@
  * frames and file transfers are therefore plain messages, never a local port.
  */
 
-/** A place a panel can show. */
+/** A place a panel can show: one board, one issue, or one singleton list. */
 export type RouteDescriptor =
   | { view: "board"; query?: string }
+  | { view: "inbox"; query?: string }
+  | { view: "decisions"; query?: string }
+  | { view: "my-issues"; query?: string }
   | { view: "issue"; issueId: string; query?: string };
 
 export interface FormField {

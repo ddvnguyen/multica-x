@@ -9,6 +9,35 @@ export const workspace = {
   }),
 };
 
+export type Event<T> = (listener: (value: T) => void) => { dispose(): void };
+export interface Disposable {
+  dispose(): void;
+}
 export const window = {};
-export const Uri = {};
+export const Uri = {
+  parse: (value: string) => ({ toString: () => value }),
+  joinPath: (...parts: unknown[]) => parts,
+};
 export const env = {};
+export class TreeItem {
+  constructor(
+    public label: string | undefined,
+    public collapsibleState?: number,
+  ) {}
+  description?: string;
+  command?: unknown;
+  iconPath?: unknown;
+  contextValue?: string;
+  resourceUri?: unknown;
+}
+export const TreeItemCollapsibleState = { None: 0, Collapsed: 1, Expanded: 2 };
+export class ThemeIcon {
+  constructor(public id: string) {}
+}
+export class EventEmitter<T = void> {
+  event = (_listener: (value: T) => void): { dispose(): void } => ({
+    dispose: () => {},
+  });
+  fire(): void {}
+  dispose(): void {}
+}

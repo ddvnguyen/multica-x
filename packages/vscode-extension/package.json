@@ -27,8 +27,38 @@
         "category": "Multica"
       },
       {
+        "command": "multica.openInbox",
+        "title": "Open Inbox",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openDecisions",
+        "title": "Open Decisions",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openMyIssues",
+        "title": "Open My Issues",
+        "category": "Multica"
+      },
+      {
         "command": "multica.openIssue",
-        "title": "Open Issue…",
+        "title": "Open Issue\u2026",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openRoute",
+        "title": "Open Multica View",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.searchIssues",
+        "title": "Search Issues\u2026",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.createIssue",
+        "title": "New Issue\u2026",
         "category": "Multica"
       },
       {
@@ -68,6 +98,45 @@
           "description": "Command the \"Update VS Code Server\" command runs. Empty hides the command's action."
         }
       }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "multica",
+          "title": "Multica",
+          "icon": "resources/multica.svg"
+        }
+      ]
+    },
+    "views": {
+      "multica": [
+        {
+          "id": "multica.needs",
+          "name": "Needs me"
+        },
+        {
+          "id": "multica.mine",
+          "name": "My issues"
+        },
+        {
+          "id": "multica.goto",
+          "name": "Go to"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "multica.openInbox",
+          "when": "view == multica.needs",
+          "group": "navigation"
+        },
+        {
+          "command": "multica.createIssue",
+          "when": "view == multica.mine",
+          "group": "navigation"
+        }
+      ]
     }
   },
   "scripts": {

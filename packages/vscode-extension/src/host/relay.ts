@@ -13,8 +13,11 @@ import type {
  * `vscode-webview://…`, so nothing it sends could carry a Multica cookie even if
  * it wanted to; the token never enters that document.
  *
- * One relay serves one panel. Sockets therefore need no cross-panel id
- * namespacing, and a closed panel takes its upstream connections with it.
+ * One relay serves one PanelManager: HTTP requests stay per-panel, while
+ * WebSocket connects to the same upstream URL share one socket and fan every
+ * frame out to each bridge id, so 6 open tabs hold 1 realtime connection.
+ * Closing a panel's bridge id unsubscribes that id only; closing the manager
+ * takes the upstream sockets with it.
  */
 
 type Post = (message: WebviewMessage) => void;
@@ -40,8 +43,14 @@ export interface RelayOptions {
   log(message: string): void;
 }
 
+interface SharedUpstream {
+  socket: WebSocket;
+  members: Map<string, Post>;
+}
+
 export class Relay {
-  private readonly sockets = new Map<string, WebSocket>();
+  /** Upstream URL → the one live socket plus the bridge ids fed from it. */
+  private readonly shared = new Map<string, SharedUpstream>();
   private readonly options: RelayOptions;
 
   constructor(options: RelayOptions) {
@@ -49,8 +58,8 @@ export class Relay {
   }
 
   dispose(): void {
-    for (const socket of this.sockets.values()) socket.terminate();
-    this.sockets.clear();
+    for (const upstream of this.shared.values()) upstream.socket.terminate();
+    this.shared.clear();
   }
 
   /** The URL the panel addressed, resolved against the configured server. */
@@ -119,50 +128,77 @@ export class Relay {
       const token = await this.credential();
       const target = this.resolve(message.url);
       const url = `${target.protocol === "https:" ? "wss:" : "ws:"}//${target.host}${target.pathname}${target.search}`;
-      const socket = new WebSocket(url, {
-        headers: {
-          authorization: `Bearer ${token}`,
-          cookie: `${AUTH_COOKIE}=${token}`,
-          origin: target.origin,
-        },
-      });
-      this.sockets.set(message.id, socket);
-      socket.on("open", () => {
-        this.options.log(`ws connected ${target.pathname}`);
-        post({ kind: "ws-open", id: message.id });
-      });
-      socket.on("message", (data) =>
-        post({ kind: "ws-message", id: message.id, data: data.toString() }),
-      );
-      socket.on("close", (code, reason) => {
-        this.options.log(`ws closed ${code} ${reason.toString()}`);
-        this.sockets.delete(message.id);
-        post({
-          kind: "ws-closed",
-          id: message.id,
-          code,
-          reason: reason.toString(),
-        });
-      });
-      socket.on("error", (error) => {
-        this.options.log(`ws error: ${describe(error)}`);
-        post({ kind: "ws-error", id: message.id, message: describe(error) });
-      });
+      this.attach(url, token, message.id, target, post);
     } catch (error) {
       post({ kind: "ws-error", id: message.id, message: describe(error) });
     }
   }
 
+  private attach(
+    url: string,
+    token: string,
+    id: string,
+    target: URL,
+    post: Post,
+  ): void {
+    const existing = this.shared.get(url);
+    if (existing !== undefined) {
+      existing.members.set(id, post);
+      post({ kind: "ws-open", id });
+      return;
+    }
+    const members = new Map<string, Post>([[id, post]]);
+    const socket = new WebSocket(url, {
+      headers: {
+        authorization: `Bearer ${token}`,
+        cookie: `${AUTH_COOKIE}=${token}`,
+        origin: target.origin,
+      },
+    });
+    this.shared.set(url, { socket, members });
+    socket.on("open", () => {
+      this.options.log(`ws connected ${target.pathname}`);
+      for (const [memberId, send] of members) send({ kind: "ws-open", id: memberId });
+    });
+    socket.on("message", (data) => {
+      const text = data.toString();
+      for (const [memberId, send] of members) {
+        send({ kind: "ws-message", id: memberId, data: text });
+      }
+    });
+    socket.on("close", (code, reason) => {
+      this.options.log(`ws closed ${code} ${reason.toString()}`);
+      this.shared.delete(url);
+      for (const [memberId, send] of members) {
+        send({ kind: "ws-closed", id: memberId, code, reason: reason.toString() });
+      }
+    });
+    socket.on("error", (error) => {
+      this.options.log(`ws error: ${describe(error)}`);
+      for (const [memberId, send] of members) {
+        send({ kind: "ws-error", id: memberId, message: describe(error) });
+      }
+    });
+  }
+
   send(id: string, data: string): void {
-    const socket = this.sockets.get(id);
-    if (socket?.readyState === WebSocket.OPEN) socket.send(data);
+    for (const upstream of this.shared.values()) {
+      if (!upstream.members.has(id)) continue;
+      if (upstream.socket.readyState === WebSocket.OPEN) upstream.socket.send(data);
+      return;
+    }
   }
 
   close(id: string): void {
-    const socket = this.sockets.get(id);
-    if (socket === undefined) return;
-    this.sockets.delete(id);
-    socket.close();
+    for (const [url, upstream] of this.shared) {
+      if (!upstream.members.has(id)) continue;
+      upstream.members.delete(id);
+      if (upstream.members.size === 0) {
+        upstream.socket.close();
+        this.shared.delete(url);
+      }
+      return;
+    }
   }
 
   /** Fetch one attachment for a save dialog; the panel never sees the bytes. */

@@ -29,6 +29,13 @@ export interface PanelOptions {
 /** Only ordinary web and mail links may leave the editor. */
 const EXTERNAL_SCHEMES = new Set(["http", "https", "mailto"]);
 
+/** Global-state key for the open tab list; global so folder switches keep it. */
+export const OPEN_TABS_KEY = "multica.openTabs";
+
+export interface PanelManagerOptions {
+  /** Resolve an issue title for `M-123 · title` tab names. */
+  resolveTitle?: (issueId: string) => Promise<string | undefined>;
+}
 interface Entry {
   panel: vscode.WebviewPanel;
   route: RouteDescriptor;
@@ -40,16 +47,18 @@ export class PanelManager implements vscode.Disposable {
   private readonly entries = new Map<string, Entry>();
   private readonly context: vscode.ExtensionContext;
   private readonly log: vscode.OutputChannel;
-
-  constructor(context: vscode.ExtensionContext, log: vscode.OutputChannel) {
+  private readonly resolveTitle?: (issueId: string) => Promise<string | undefined>;
+  constructor(context: vscode.ExtensionContext, log: vscode.OutputChannel, options: PanelManagerOptions = {}) {
     this.context = context;
     this.log = log;
+    this.resolveTitle = options.resolveTitle;
   }
 
   async open(route: RouteDescriptor, options: PanelOptions = {}): Promise<void> {
     const key = panelKey(route);
     const existing = this.entries.get(key);
     if (existing !== undefined) {
+      void this.retitle(key, existing);
       existing.panel.reveal(existing.panel.viewColumn, options.activate === false);
       return;
     }
@@ -78,6 +87,8 @@ export class PanelManager implements vscode.Disposable {
     });
     const entry: Entry = { panel, route, relay, disposables: [] };
     this.entries.set(key, entry);
+    void this.retitle(key, entry);
+    this.persist();
 
     panel.webview.html = renderWebviewHtml(
       panel.webview,
@@ -93,8 +104,47 @@ export class PanelManager implements vscode.Disposable {
         entry.relay.dispose();
         for (const disposable of entry.disposables) disposable.dispose();
         this.entries.delete(key);
+        this.persist();
       }),
     );
+  }
+
+  /** Rebuild a tab VS Code revived after a reload. */
+  async revive(panel: vscode.WebviewPanel, route: RouteDescriptor): Promise<void> {
+    const key = panelKey(route);
+    const relay = new Relay({
+      serverUrl,
+      workspaceSlug,
+      token: () => readToken(this.context),
+      log: (message) => this.log.appendLine(`${key}: ${message}`),
+    });
+    const entry: Entry = { panel, route, relay, disposables: [] };
+    this.entries.set(key, entry);
+    void this.retitle(key, entry);
+    this.persist();
+
+    panel.webview.html = renderWebviewHtml(
+      panel.webview,
+      this.context,
+      await this.boot(route),
+    );
+
+    entry.disposables.push(
+      panel.webview.onDidReceiveMessage((message: HostMessage) => {
+        void this.onMessage(entry, message);
+      }),
+      panel.onDidDispose(() => {
+        entry.relay.dispose();
+        for (const disposable of entry.disposables) disposable.dispose();
+        this.entries.delete(key);
+        this.persist();
+      }),
+    );
+  }
+
+  /** The routes VS Code may revive, for the serializer. */
+  routes(): RouteDescriptor[] {
+    return [...this.entries.values()].map((entry) => entry.route);
   }
 
   /** Every open panel re-reads its boot payload (after sign-in or sign-out). */
@@ -104,6 +154,15 @@ export class PanelManager implements vscode.Disposable {
         kind: "boot",
         payload: await this.boot(entry.route),
       } satisfies WebviewMessage);
+    }
+  }
+
+  /** Reopen the tabs the extension saved in global state. */
+  async restore(): Promise<void> {
+    const saved = this.context.globalState.get<RouteDescriptor[]>(OPEN_TABS_KEY) ?? [];
+    for (const route of saved) {
+      if (route.view === "issue" && typeof route.issueId !== "string") continue;
+      await this.open(route, { activate: false });
     }
   }
 
@@ -127,6 +186,24 @@ export class PanelManager implements vscode.Disposable {
         (this.context.extension.packageJSON as { version?: string }).version ?? "0.0.0",
       ),
     };
+  }
+
+  private async retitle(key: string, entry: Entry): Promise<void> {
+    if (entry.route.view !== "issue") return;
+    if (this.resolveTitle === undefined) return;
+    try {
+      const title = await this.resolveTitle(entry.route.issueId);
+      if (title === undefined) return;
+      if (!this.entries.has(key)) return;
+      entry.panel.title = `${entry.route.issueId} · ${title}`;
+    } catch {
+      // A title is decoration; a failed lookup keeps the raw key.
+    }
+  }
+
+  private persist(): void {
+    const routes = [...this.entries.values()].map((entry) => entry.route);
+    void this.context.globalState.update(OPEN_TABS_KEY, routes);
   }
 
   private async onMessage(entry: Entry, message: HostMessage): Promise<void> {
