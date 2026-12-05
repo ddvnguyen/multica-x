@@ -25,9 +25,13 @@ in one webview.
 
 | Setting | Meaning |
 | --- | --- |
-| `multica.serverUrl` | Multica base URL, e.g. `http://192.168.7.99:3702` |
-| `multica.workspaceSlug` | Workspace to open; empty uses the first one the token can read |
-| `multica.updateCommand` | Command run by `Multica: Update VS Code Server` |
+| `multica.serverUrl` | Multica base URL, e.g. `http://192.168.7.99:3702` (machine scope) |
+| `multica.workspaceSlug` | Workspace to open; empty uses the first one the token can read (workspace override allowed) |
+| `multica.updateCommand` | Command run by `Multica: Update VS Code Server` (machine scope) |
+
+`multica.serverUrl` and `multica.updateCommand` are read from the user (global)
+value only. A folder's `.vscode/settings.json` cannot redirect the token or pick
+the shell command the update action runs, even in Restricted Mode.
 
 Sign in with `Multica: Sign In` (personal access token) or set
 `MULTICA_VSCODE_TOKEN` in the environment the IDE server runs under.
@@ -41,8 +45,16 @@ pnpm -C packages/vscode-extension test
 ```
 
 `dist/host` is the extension host (CommonJS), `dist/webview` the Vite bundle the
-panels load. See `deploy/vscode-ide/` for the code-server unit, the updater and
-the portal wiring this POC was verified against.
+panels load. The build does **not** produce a VSIX; package one with `vsce`
+after it:
+
+```bash
+(cd packages/vscode-extension && \
+  pnpm dlx @vscode/vsce package --no-dependencies --out multica-vscode-0.1.0.vsix)
+```
+
+See `deploy/vscode-ide/` for the code-server unit, the gateway, the updater and
+the install steps this POC was verified against.
 
 ## Not in this slice
 

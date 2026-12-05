@@ -41,7 +41,14 @@ ssh -N -L 8096:127.0.0.1:8096 ddv@100.127.245.31
 
 Both of those are **not live on this host yet**: `request_elevation` fails here
 (`pkexec must be setuid root`), so the `tailscale serve` binding above has to be
-run by a person. Until then the service is reachable only on the host itself.
+run by a person. Until then the tailnet address stays closed.
+
+**The public route works** (M-738, 2026-12-04): the Cloudflare tunnel reaches the
+origin as `host.containers.internal:8096` = `10.88.0.1`, so
+`code-server-gateway.service` forwards only that podman bridge address to
+`127.0.0.1:8096` with socat. `code.ddvnguyen.com` stays behind Cloudflare Access;
+the LAN, tailnet and virbr0 addresses are refused. Do not install the server
+unit without the gateway: loopback alone would break the public URL.
 
 **Why not the portal's `/p/8096/` path gateway** (tried 2026-12-04): code-server
 must be proxied at the root. Its workbench resolves relative URLs against the
@@ -76,6 +83,7 @@ it, and VSIX installs come from Open VSX or an unpacked directory.
 ~/.config/code-server/config.yaml              bind address + password (0600)
 ~/.config/code-server/multica.env              MULTICA_VSCODE_TOKEN (0600)
 ~/.config/systemd/user/code-server.service     the unit (this directory)
+~/.config/systemd/user/code-server-gateway.service  tunnel forwarder (this directory)
 ~/.config/systemd/user/code-server-update.*     the daily updater (this directory)
 ~/.local/share/multica-ide/update.sh           the updater (this directory)
 ~/.local/share/code-server/extensions/         installed extensions
@@ -95,6 +103,7 @@ ln -sfn ~/.local/lib/code-server-versions/$VER ~/.local/lib/code-server-current
 
 # 1. The units and the updater.
 install -Dm644 deploy/vscode-ide/code-server.service ~/.config/systemd/user/code-server.service
+install -Dm644 deploy/vscode-ide/code-server-gateway.service ~/.config/systemd/user/code-server-gateway.service
 install -Dm644 deploy/vscode-ide/code-server-update.service ~/.config/systemd/user/code-server-update.service
 install -Dm644 deploy/vscode-ide/code-server-update.timer ~/.config/systemd/user/code-server-update.timer
 install -Dm755 deploy/vscode-ide/update.sh ~/.local/share/multica-ide/update.sh
@@ -121,19 +130,31 @@ JSON
 
 systemctl --user daemon-reload
 systemctl --user enable --now code-server.service
+systemctl --user enable --now code-server-gateway.service
 systemctl --user enable --now code-server-update.timer
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8096/healthz
 ```
 
+The gateway needs `socat` (`/usr/bin/socat`) on the host. It binds `10.88.0.1`,
+which only exists while the `podman0` bridge is up; `StartLimitIntervalSec=0`
+and `Restart=on-failure` keep it retrying through a boot race instead of
+failing permanently.
+
 ## Extensions
 
-The Multica extension installs from a VSIX (the build produces one) or from a
-directory placed in code-server's extensions dir:
+`pnpm -C packages/vscode-extension build` only writes `dist/host` and
+`dist/webview`; it does **not** produce a VSIX. Package one with `vsce` after
+the build, or install straight from the directory:
 
 ```bash
 pnpm -C packages/vscode-extension build
+
+# VSIX (the file `code-server --install-extension` takes)
+(cd packages/vscode-extension && \
+  pnpm dlx @vscode/vsce package --no-dependencies --out multica-vscode-0.1.0.vsix)
 ~/.local/lib/code-server-current/bin/code-server --install-extension \
   packages/vscode-extension/multica-vscode-0.1.0.vsix --force
+
 systemctl --user restart code-server.service
 ```
 

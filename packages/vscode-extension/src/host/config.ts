@@ -9,17 +9,43 @@ import * as vscode from "vscode";
  * deployment seam for a systemd-managed IDE, where nobody is sitting at a
  * keyring to answer a prompt: the unit reads a 0600 `EnvironmentFile`, and the
  * sign-in command overwrites the secret whenever a person does paste one.
+ *
+ * `multica.serverUrl` and `multica.updateCommand` are machine-scoped: only the
+ * user (global) value or the manifest default counts. A folder's
+ * `.vscode/settings.json` must never redirect the token or choose the shell
+ * command the update action runs, so a cloned repository cannot take over the
+ * editor. `multica.workspaceSlug` stays folder-overridable by design.
  */
 
 export const SECRET_KEY = "multica.token";
 export const STORAGE_KEY = "multica.panel-storage";
 
+/** The fields `inspect()` exposes that a machine-scoped setting may use. */
+export interface InspectedSetting {
+  globalValue?: unknown;
+  defaultValue?: unknown;
+  workspaceValue?: unknown;
+  workspaceFolderValue?: unknown;
+}
+
+/**
+ * Pick a machine-scoped value. Workspace and workspace-folder values are
+ * deliberately ignored: only the user value, or the manifest default, counts.
+ */
+export function machineValue(
+  inspected: InspectedSetting | undefined,
+  fallback = "",
+): string {
+  const value = inspected?.globalValue ?? inspected?.defaultValue ?? fallback;
+  return typeof value === "string" ? value.trim() : fallback;
+}
+
+function setting(key: string): string {
+  return machineValue(vscode.workspace.getConfiguration("multica").inspect<string>(key));
+}
+
 export function serverUrl(): string {
-  const value = vscode.workspace
-    .getConfiguration("multica")
-    .get<string>("serverUrl", "")
-    .trim();
-  return value.replace(/\/+$/, "");
+  return setting("serverUrl").replace(/\/+$/, "");
 }
 
 export function workspaceSlug(): string {
@@ -30,10 +56,7 @@ export function workspaceSlug(): string {
 }
 
 export function updateCommand(): string {
-  return vscode.workspace
-    .getConfiguration("multica")
-    .get<string>("updateCommand", "")
-    .trim();
+  return setting("updateCommand");
 }
 
 export async function readToken(

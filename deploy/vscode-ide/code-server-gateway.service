@@ -1,0 +1,15 @@
+[Unit]
+Description=code-server gateway (podman bridge 10.88.0.1:8096 -> 127.0.0.1:8096)
+After=code-server.service
+Wants=code-server.service
+PartOf=code-server.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/socat -d TCP-LISTEN:8096,bind=10.88.0.1,reuseaddr,fork,backlog=128,nodelay TCP:127.0.0.1:8096,nodelay
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

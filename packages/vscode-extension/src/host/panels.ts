@@ -26,6 +26,9 @@ export interface PanelOptions {
   beside?: boolean;
 }
 
+/** Only ordinary web and mail links may leave the editor. */
+const EXTERNAL_SCHEMES = new Set(["http", "https", "mailto"]);
+
 interface Entry {
   panel: vscode.WebviewPanel;
   route: RouteDescriptor;
@@ -151,9 +154,15 @@ export class PanelManager implements vscode.Disposable {
           activate: message.activate !== false,
         });
         return;
-      case "open-external":
-        await vscode.env.openExternal(vscode.Uri.parse(message.url));
+      case "open-external": {
+        const uri = vscode.Uri.parse(message.url);
+        if (!EXTERNAL_SCHEMES.has(uri.scheme.toLowerCase())) {
+          this.log.appendLine(`refused external URL scheme: ${uri.scheme}`);
+          return;
+        }
+        await vscode.env.openExternal(uri);
         return;
+      }
       case "download":
         await this.download(entry, message.url, message.filename);
         return;

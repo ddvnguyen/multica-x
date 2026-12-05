@@ -3,6 +3,7 @@
 # dist/host/extension.js. Sources, tests and build config stay in the repo.
 src/**
 scripts/**
+test/**
 node_modules/**
 dist/webview/*.map
 tsconfig.json

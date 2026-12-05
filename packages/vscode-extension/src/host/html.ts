@@ -44,12 +44,25 @@ export function renderWebviewHtml(
   ].join("; ");
 
   const bootScript = `window.__MULTICA_BOOT__ = ${JSON.stringify(boot).replace(/</g, "\\u003c")};`;
-  return html
-    .replace(
-      "<head>",
-      `<head>\n<meta http-equiv="Content-Security-Policy" content="${csp};" />\n<script nonce="${nonce}">${bootScript}</script>`,
-    )
-    .replace("</body>", `<script nonce="${nonce}">${THEME_SCRIPT}</script></body>`);
+  const withBoot = injectAt(
+    html,
+    "<head>",
+    `<head>\n<meta http-equiv="Content-Security-Policy" content="${csp};" />\n<script nonce="${nonce}">${bootScript}</script>`,
+  );
+  return injectAt(
+    withBoot,
+    "</body>",
+    `<script nonce="${nonce}">${THEME_SCRIPT}</script></body>`,
+  );
+}
+
+/**
+ * Insert `content` at the first `marker`. The replacement is a function so
+ * `$&`, `$'` and friends in stored values (drafts) stay literal instead of
+ * being expanded by `String.replace`.
+ */
+export function injectAt(html: string, marker: string, content: string): string {
+  return html.replace(marker, () => content);
 }
 
 /**
