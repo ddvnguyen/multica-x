@@ -2040,7 +2040,9 @@ WHERE t.id = $1::uuid
   AND a.id = $2::uuid
   AND a.workspace_id = $3::uuid
   AND t.originator_user_id IS NOT NULL
-  AND t.originator_source = 'direct_human'
+  -- M-752 R1: a run the creator fallback resolved still answers a person's
+  -- own request; agent_run (a machine credential enqueued it) does not.
+  AND t.originator_source IN ('direct_human', 'creator_fallback')
   AND ($4::text = 'quick_create'
        OR ($4::text = 'agent_create' AND t.trigger_evidence_kind = 'chat'))
 `

@@ -791,7 +791,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if overlayErr != nil {
 		return overlayErr
 	}
-	source, delegatedFrom, _, _ := attributionCreateParams(attr)
+	source, delegatedFrom, _, _ := attributionCreateParams(ctx, attr)
 	usageSquadID := current.SquadID
 	if !usageSquadID.Valid {
 		// System wakeups use the issue's origin for run identity. Usage

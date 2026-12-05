@@ -2542,6 +2542,12 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	if !h.canManageAgent(w, r, existing) {
 		return
 	}
+	// M-752 R5: a machine credential that is not a trusted agent run may not
+	// change a protected agent at all — no field list, so runtime_id, tiers,
+	// role and every field added later are refused without an enumeration.
+	if h.refuseProtectedAgentWrite(w, r, existing) {
+		return
+	}
 	// Resolved once: the subtype conversion writes its own activity row inside
 	// the update transaction, and the response broadcast reuses the same actor.
 	userID := requestUserID(r)

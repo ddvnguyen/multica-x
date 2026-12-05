@@ -3766,10 +3766,10 @@ SELECT
     TRUE, p.is_leader_task, p.squad_id, p.usage_squad_id,
     $1, $1,
     $2, $3,
-    'direct_human', p.id, $4
+    $4, $5, $6
 FROM agent_task_queue p
 LEFT JOIN agent a ON a.id = p.agent_id
-WHERE p.id = $5
+WHERE p.id = $7
   AND p.status = 'failed'
   AND p.issue_id IS NULL
   AND p.chat_session_id IS NULL
@@ -3782,12 +3782,16 @@ type CreateManualQuickCreateRetryTaskParams struct {
 	ActorUserID          pgtype.UUID `json:"actor_user_id"`
 	RuntimeMcpOverlay    []byte      `json:"runtime_mcp_overlay"`
 	RuntimeConnectedApps []byte      `json:"runtime_connected_apps"`
+	OriginatorSource     pgtype.Text `json:"originator_source"`
+	DelegatedFromTaskID  pgtype.UUID `json:"delegated_from_task_id"`
 	NewTaskID            pgtype.UUID `json:"new_task_id"`
 	SourceTaskID         pgtype.UUID `json:"source_task_id"`
 }
 
-// A human retry of an issue-less quick-create is a new direct_human run, not
-// an automatic retry. It preserves the immutable quick-create context JSON
+// A human retry of an issue-less quick-create is a new run, not an automatic
+// retry. It used to hard-code direct_human; M-752 passes the label in so the
+// caller can route the write through the attribution choke point, which stamps
+// agent_run when a machine task credential performs the retry. It preserves the immutable quick-create context JSON
 // (including source_context_id), but deliberately starts a fresh session and
 // records rerun_of_task_id so attribution/reporting can distinguish the human
 // action from CreateRetryTask's retry_of_task_id lineage.
@@ -3801,6 +3805,8 @@ func (q *Queries) CreateManualQuickCreateRetryTask(ctx context.Context, arg Crea
 		arg.ActorUserID,
 		arg.RuntimeMcpOverlay,
 		arg.RuntimeConnectedApps,
+		arg.OriginatorSource,
+		arg.DelegatedFromTaskID,
 		arg.NewTaskID,
 		arg.SourceTaskID,
 	)

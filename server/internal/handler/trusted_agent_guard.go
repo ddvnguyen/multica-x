@@ -16,6 +16,8 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+const protectedAgentRefusedMessage = "this agent is trusted: only a person, or an agent the workspace owner allowed to administer on human-prompted runs, can change what it is told to do; ask the user to do it themselves in Multica"
+
 const trustedAgentRefusedMessage = "this needs a person, or an agent the workspace owner allowed to administer on human-prompted runs: the run must have been started by a person's own action and every person behind it must be a workspace owner or admin; ask the user to do it themselves in Multica"
 
 type trustedAgentContextKey struct{}
@@ -99,7 +101,7 @@ func (h *Handler) authorizeTrustedAgent(r *http.Request, workspaceID pgtype.UUID
 	if !ok || !run.AllowHumanTriggeredAdmin {
 		return false, nil
 	}
-	prompted, err := run.HumanPrompted(r.Context(), h.Queries)
+	prompted, err := run.HumanPrompted(r.Context(), h.Queries, middleware.PromptOptInAdmin)
 	if err != nil || !prompted {
 		return false, err
 	}
@@ -127,4 +129,54 @@ func (h *Handler) authorizeTrustedAgent(r *http.Request, workspaceID pgtype.UUID
 		"path", r.URL.Path,
 	)
 	return true, nil
+}
+
+// protectedAgent reports whether agent needs a person's own action — or a
+// trusted agent run's — to change what it is told to do (M-752 R5). That is an
+// agent with either trusted-automation opt-in on, or a Role such an agent
+// implements: a Role's instructions and skills are handed to every agent that
+// implements it, so changing the Role changes those agents.
+func (h *Handler) protectedAgent(ctx context.Context, agent db.Agent) (bool, error) {
+	if agent.AllowHumanTriggeredAdmin || agent.AllowCrossWorkspace {
+		return true, nil
+	}
+	if agent.Subtype != "agent" || !agent.ImplementsRoleID.Valid {
+		return false, nil
+	}
+	role, err := h.Queries.GetAgent(ctx, agent.ImplementsRoleID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if role.WorkspaceID != agent.WorkspaceID {
+		return false, nil
+	}
+	return role.AllowHumanTriggeredAdmin || role.AllowCrossWorkspace, nil
+}
+
+// refuseProtectedAgentWrite refuses a machine credential that is not a trusted
+// agent run the wrapper admitted from changing a protected agent at all — no
+// field list, so a field added later is guarded without anyone remembering to
+// add it (M-752 R5). A person always passes. It returns true when it has
+// written a refusal.
+func (h *Handler) refuseProtectedAgentWrite(w http.ResponseWriter, r *http.Request, agent db.Agent) bool {
+	if !isMachineCredentialActor(r) {
+		return false
+	}
+	if isTrustedAgentRequest(r) {
+		return false
+	}
+	protected, err := h.protectedAgent(r.Context(), agent)
+	if err != nil {
+		slog.Warn("resolve protected agent failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to resolve access")
+		return true
+	}
+	if !protected {
+		return false
+	}
+	writeError(w, http.StatusForbidden, protectedAgentRefusedMessage)
+	return true
 }

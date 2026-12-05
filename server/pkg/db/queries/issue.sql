@@ -761,6 +761,8 @@ WHERE t.id = sqlc.arg(origin_id)::uuid
   AND a.id = sqlc.arg(creator_id)::uuid
   AND a.workspace_id = sqlc.arg(workspace_id)::uuid
   AND t.originator_user_id IS NOT NULL
-  AND t.originator_source = 'direct_human'
+  -- M-752 R1: a run the creator fallback resolved still answers a person's
+  -- own request; agent_run (a machine credential enqueued it) does not.
+  AND t.originator_source IN ('direct_human', 'creator_fallback')
   AND (sqlc.arg(origin_type)::text = 'quick_create'
        OR (sqlc.arg(origin_type)::text = 'agent_create' AND t.trigger_evidence_kind = 'chat'));
