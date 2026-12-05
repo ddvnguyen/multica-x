@@ -17,7 +17,11 @@ describe("restore (review items 3+4)", () => {
   });
   it("revival skips persist so a lazy tab cannot overwrite the list", () => {
     const panels = readFileSync("src/host/panels.ts", "utf8");
-    expect(panels).toContain("await this.attach(panel, canonical, panelKey(canonical), false)");
+    expect(panels).toContain("await this.attach(panel, canonical, key, false)");
+  });
+  it("revival closes the spare when restore already opened the tab", () => {
+    const panels = readFileSync("src/host/panels.ts", "utf8");
+    expect(panels).toContain("if (this.entries.has(key))");
   });
   it("restore skips when tabs already exist; serializer owns reload revival", () => {
     const extension = readFileSync("src/host/extension.ts", "utf8");

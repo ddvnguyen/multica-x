@@ -131,7 +131,17 @@ export class PanelManager implements vscode.Disposable {
   /** Rebuild a tab VS Code revived after a reload; skips global restore. */
   async revive(panel: vscode.WebviewPanel, route: RouteDescriptor): Promise<void> {
     const canonical = await this.canonicalize(route);
-    await this.attach(panel, canonical, panelKey(canonical), false);
+    const key = panelKey(canonical);
+    // Reload activates on the panel event before the tabs exist, so the
+    // skip-restore check in activate() misses and restore() opens the saved
+    // list while the serializer revives the same tabs. One key holds one
+    // panel: the restore path already booted the live one, so the revived
+    // spare closes instead of orphaning it into a visible duplicate.
+    if (this.entries.has(key)) {
+      panel.dispose();
+      return;
+    }
+    await this.attach(panel, canonical, key, false);
   }
 
   /** Every open panel re-reads its boot payload (after sign-in or sign-out). */
