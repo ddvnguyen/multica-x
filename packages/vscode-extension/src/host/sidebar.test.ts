@@ -13,9 +13,10 @@ import {
   SIDEBAR_VIEW_IDS,
   SidebarHost,
   refreshBadges,
-  sidebarStateKey,
 } from "./sidebar";
+import { STORAGE_KEY } from "./config";
 import * as api from "./api";
+import type { SidebarMessage } from "../shared/protocol";
 
 function panels() {
   return {
@@ -48,37 +49,32 @@ describe("SidebarHost registration (one view per Activity Bar container)", () =>
     for (const h of hosts) h.dispose();
   });
 
-  it("persists collapse under a per-area key so folder switches keep it", async () => {
+  it("keeps no per-area host state: collapse persists through the shared store", async () => {
+    // The dead path is gone: no per-area state key, no `setCollapsed`, no
+    // `collapsed` in the boot payload, no `sidebar-set-collapsed` message.
+    const sidebar = await import("./sidebar");
+    expect("sidebarStateKey" in sidebar).toBe(false);
+    expect(typeof (SidebarHost.prototype as { setCollapsed?: unknown }).setCollapsed).toBe(
+      "undefined",
+    );
     const context = __context() as never;
+    // Collapse rides `storage-set` like every other `HostStorageProvider`
+    // write: the webview reads it back from boot storage, and the host posts
+    // nothing to the view in return.
     const work = host("work", context);
     work.register();
     __resolveSidebarView(SIDEBAR_VIEW_IDS.work);
-    await work.setCollapsed("inbox", true);
-    const saved = (
-      context as {
-        globalState: { get: (key: string) => { collapsed: Record<string, boolean> } };
+    const onMessage = (
+      work as unknown as {
+        onMessage: (message: { kind: string; key?: string; value?: string }) => Promise<void>;
       }
-    ).globalState.get(sidebarStateKey("work"));
-    expect(saved.collapsed).toEqual({ inbox: true });
-    // The Docs side bar keeps its own state: no cross-area leak.
-    const docs = host("docs", context);
-    docs.register();
-    __resolveSidebarView(SIDEBAR_VIEW_IDS.docs);
-    await docs.setCollapsed("inbox", false);
-    const docsSaved = (
-      context as {
-        globalState: { get: (key: string) => { collapsed: Record<string, boolean> } };
-      }
-    ).globalState.get(sidebarStateKey("docs"));
-    expect(docsSaved.collapsed).toEqual({ inbox: false });
-    const workKept = (
-      context as {
-        globalState: { get: (key: string) => { collapsed: Record<string, boolean> } };
-      }
-    ).globalState.get(sidebarStateKey("work"));
-    expect(workKept.collapsed).toEqual({ inbox: true });
+    ).onMessage.bind(work);
+    await onMessage({ kind: "storage-set", key: "sidebar:work:inbox", value: "1" });
+    const stored = (
+      context as { globalState: { get: (key: string) => Record<string, string> } }
+    ).globalState.get(STORAGE_KEY);
+    expect(stored["sidebar:work:inbox"]).toBe("1");
     work.dispose();
-    docs.dispose();
   });
 });
 
@@ -155,20 +151,38 @@ describe("SidebarHost review items (M-740 round 4, folded into rev-4)", () => {
     h.dispose();
   });
 
-  it("pushes section collapse to the open view so the preference sticks", async () => {
+  it("round-trips collapse flags through the shared store, not a host message", async () => {
+    // The dead path is gone end to end: `SidebarMessage` carries only
+    // `sidebar-open-route` and `sidebar-reload`; assigning the removed
+    // `sidebar-set-collapsed` kind is a type error.
+    const onlyLive: SidebarMessage[] = [
+      { kind: "sidebar-open-route", route: { view: "inbox" } },
+      { kind: "sidebar-reload" },
+    ];
+    expect(onlyLive).toHaveLength(2);
     const context = __context() as never;
     const h = host("work", context);
     h.register();
     __resolveSidebarView(SIDEBAR_VIEW_IDS.work);
     __windowState.postedToSidebar.length = 0;
-    await h.setCollapsed("inbox", true);
-    expect(__windowState.postedToSidebar).toEqual([
-      { kind: "collapsed", section: "inbox", collapsed: true },
-    ]);
-    const saved = (
-      context as { globalState: { get: (key: string) => { collapsed: Record<string, boolean> } } }
-    ).globalState.get(sidebarStateKey("work"));
-    expect(saved.collapsed).toEqual({ inbox: true });
+    const onMessage = (
+      h as unknown as {
+        onMessage: (message: { kind: string; key?: string; value?: string; section?: string; collapsed?: boolean }) => Promise<void>;
+      }
+    ).onMessage.bind(h);
+    // Collapse rides `storage-set` like every other `HostStorageProvider`
+    // write: the webview reads it back from boot storage, and the host posts
+    // nothing to the view in return.
+    await onMessage({ kind: "storage-set", key: "sidebar:work:inbox", value: "1" });
+    const stored = (
+      context as { globalState: { get: (key: string) => Record<string, string> } }
+    ).globalState.get(STORAGE_KEY);
+    expect(stored["sidebar:work:inbox"]).toBe("1");
+    // The host no longer answers section collapse itself: sending the
+    // removed message kind is ignored, never a per-section post back.
+    await onMessage({ kind: "sidebar-set-collapsed", section: "inbox", collapsed: true });
+    expect(__windowState.postedToSidebar).toEqual([]);
+    await onMessage({ kind: "storage-delete", key: "sidebar:work:inbox" });
     h.dispose();
   });
 
@@ -201,13 +215,13 @@ describe("SidebarHost review items (M-740 round 4, folded into rev-4)", () => {
     // the boot payload the host builds, not the document text.
     const boot = await (
       h as unknown as {
-        boot: (state: { collapsed: Record<string, boolean> }) => Promise<{
+        boot: () => Promise<{
           signedIn: boolean;
           route: { view: string };
           sidebar?: { area: string; activeRoute: { view: string } | null };
         }>;
       }
-    ).boot({ collapsed: {} });
+    ).boot();
     expect(boot.signedIn).toBe(false);
     expect(boot.route).toEqual({ view: "inbox" });
     expect(boot.sidebar?.area).toBe("work");

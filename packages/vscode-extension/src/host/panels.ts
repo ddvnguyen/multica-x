@@ -86,6 +86,16 @@ export class PanelManager implements vscode.Disposable {
     const key = panelKey(canonical);
     const existing = this.entries.get(key);
     if (existing !== undefined) {
+      const changed =
+        JSON.stringify(existing.route) !== JSON.stringify(canonical);
+      existing.route = canonical;
+      if (changed) {
+        existing.panel.webview.postMessage({
+          kind: "boot",
+          payload: await this.boot(canonical),
+        } satisfies WebviewMessage);
+        this.persist();
+      }
       void this.retitle(key, existing);
       existing.panel.reveal(existing.panel.viewColumn, options.activate === false);
       if (options.activate !== false) this.noteActive(key);
@@ -315,6 +325,16 @@ export class PanelManager implements vscode.Disposable {
       case "ws-close":
         this.relay.close(message.id, entry.namespace);
         return;
+      case "route-change": {
+        const changed =
+          JSON.stringify(entry.route) !== JSON.stringify(message.route);
+        entry.route = message.route;
+        if (changed) {
+          this.persist();
+          this.onActiveChange?.();
+        }
+        return;
+      }
       case "open-panel":
         await this.open(message.route, {
           activate: message.activate !== false,

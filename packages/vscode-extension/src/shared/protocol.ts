@@ -35,17 +35,11 @@ export type RequestBody =
 
 /** What a side bar asks the host to do. A side bar never navigates itself. */
 export type SidebarMessage =
-  | { kind: "sidebar-set-collapsed"; section: string; collapsed: boolean }
   | { kind: "sidebar-open-route"; route: RouteDescriptor }
   | { kind: "sidebar-reload" };
 
 /** A side bar's fixed area: one Activity Bar icon and side bar per area. */
 export type SidebarFixedArea = "work" | "docs" | "team";
-
-/** A side bar's persisted state: each panel section's open/closed flag. */
-export interface SidebarState {
-  collapsed: Record<string, boolean>;
-}
 
 /** What the panel asks the host to do. */
 export type HostMessage =
@@ -62,6 +56,7 @@ export type HostMessage =
   | { kind: "ws-send"; id: string; data: string }
   | { kind: "ws-close"; id: string }
   | { kind: "open-panel"; route: RouteDescriptor; activate?: boolean }
+  | { kind: "route-change"; route: RouteDescriptor }
   | { kind: "open-external"; url: string }
   | { kind: "download"; url: string; filename: string }
   | { kind: "storage-set"; key: string; value: string }
@@ -85,7 +80,6 @@ export type WebviewMessage =
   | { kind: "ws-error"; id: string; message: string }
   | { kind: "ws-closed"; id: string; code: number; reason: string }
   | { kind: "boot"; payload: BootPayload }
-  | { kind: "collapsed"; section: string; collapsed: boolean };
 
 /**
  * What a panel needs before its first render.
@@ -100,10 +94,9 @@ export interface BootPayload {
   storage: Record<string, string>;
   signedIn: boolean;
   version: string;
-  /** Present only in a side bar: its fixed area, section state, active tab. */
+  /** Present only in a side bar: its fixed area and the active tab. */
   sidebar?: {
     area: SidebarFixedArea;
-    collapsed: Record<string, boolean>;
     activeRoute: RouteDescriptor | null;
     activeSlug: string;
   };

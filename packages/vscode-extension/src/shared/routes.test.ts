@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { issueTabTitle, panelKey, panelTitle, parseRoute, routePath, singletonPath } from "./routes";
+import { issueTabTitle, panelKey, panelTitle, parseRoute, routePath, sidebarActivePath, singletonPath, splitRoutePath } from "./routes";
 describe("parseRoute", () => {
   it("reads the board and its query", () => {
     expect(parseRoute("/multica/issues")).toEqual({ view: "board" });
@@ -91,5 +91,22 @@ describe("panelKey", () => {
     expect(issueTabTitle("M-719")).toBe("Multica M-719");
     expect(issueTabTitle("M-719", "Fix the crash")).toBe("M-719 · Fix the crash");
     expect(issueTabTitle("M-719", "  ")).toBe("Multica M-719");
+  });
+});
+
+describe("sidebarActivePath", () => {
+  it("keeps the query out of the pathname the panel matches rows against", () => {
+    expect(splitRoutePath("/moct/inbox?issue=B")).toEqual({
+      pathname: "/moct/inbox",
+      search: "issue=B",
+    });
+    expect(splitRoutePath("/moct/issues")).toEqual({ pathname: "/moct/issues", search: "" });
+    expect(
+      sidebarActivePath({ view: "inbox", query: "issue=B" }, "moct", "moct"),
+    ).toEqual({ pathname: "/moct/inbox", search: "issue=B" });
+  });
+
+  it("reports an empty path when no Multica tab is open", () => {
+    expect(sidebarActivePath(null, "moct", "")).toEqual({ pathname: "", search: "" });
   });
 });

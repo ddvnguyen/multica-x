@@ -68,6 +68,55 @@ describe("PanelManager active route (M-740 round 4)", () => {
     vi.unstubAllGlobals();
   });
 
+  it("forwards a second row's query to the live tab instead of dropping it", async () => {
+    __resetWindowState();
+    __setConfig({ serverUrl: "http://127.0.0.1:9" });
+    const manager = new PanelManager(__context() as never, log());
+    await manager.open({ view: "inbox" });
+    const first = __panels()[0];
+    if (first === undefined) throw new Error("expected one panel");
+    const seen: unknown[] = [];
+    first.webview.postMessage = (message: unknown) => {
+      seen.push(message);
+    };
+    await manager.open({ view: "inbox", query: "issue=B" });
+    expect(__panels()).toHaveLength(1);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toEqual({
+      kind: "boot",
+      payload: expect.objectContaining({ route: { view: "inbox", query: "issue=B" } }),
+    });
+    expect(manager.activeRoute()).toEqual({ view: "inbox", query: "issue=B" });
+    manager.dispose();
+  });
+
+  it("records an in-tab route change so the highlight follows the tab", async () => {
+    __resetWindowState();
+    __setConfig({ serverUrl: "http://127.0.0.1:9" });
+    let calls = 0;
+    const manager = new PanelManager(__context() as never, log(), {
+      onActiveChange: () => {
+        calls += 1;
+      },
+    });
+    await manager.open({ view: "board" });
+    expect(manager.activeRoute()).toEqual({ view: "board" });
+    expect(calls).toBe(1);
+    // Same-tab filter change without a focus event: the webview posts
+    // `route-change`; the host records it and re-highlights.
+    const messageHandler = (
+      manager as unknown as {
+        onMessage: (entry: unknown, message: unknown) => Promise<void>;
+      }
+    ).onMessage.bind(manager);
+    const entries = (manager as unknown as { entries: Map<string, unknown> }).entries;
+    const entry = entries.get("board");
+    await messageHandler(entry, { kind: "route-change", route: { view: "board", query: "view=list" } });
+    expect(manager.activeRoute()).toEqual({ view: "board", query: "view=list" });
+    expect(calls).toBe(2);
+    manager.dispose();
+  });
+
   it("shares one upstream socket between panels and the side bar", async () => {
     __resetWindowState();
     const { WebSocketServer } = await import("ws");

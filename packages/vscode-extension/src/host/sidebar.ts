@@ -21,7 +21,6 @@ import type {
   RouteDescriptor,
   SidebarFixedArea,
   SidebarMessage,
-  SidebarState,
   WebviewMessage,
 } from "../shared/protocol";
 import { getUnreadCount, listDecisions } from "./api";
@@ -38,11 +37,6 @@ export const SIDEBAR_VIEW_IDS: Record<SidebarFixedArea, string> = {
   team: "multica.teamSidebar",
 };
 
-/** Global-state key for a side bar's own state; global so folder switches keep it. */
-export function sidebarStateKey(area: SidebarFixedArea): string {
-  return `multica.sidebarState.${area}`;
-}
-
 /** The host tells the side bar which tab is active; the side bar never navigates itself. */
 export type ActiveTab = { route: RouteDescriptor; slug: string } | null;
 
@@ -52,13 +46,6 @@ interface SidebarHostOptions {
   relay?: Relay;
 }
 
-function stateOf(
-  context: vscode.ExtensionContext,
-  area: SidebarFixedArea,
-): SidebarState {
-  const saved = context.globalState.get<SidebarState>(sidebarStateKey(area));
-  return { collapsed: saved?.collapsed ?? {} };
-}
 
 export class SidebarHost implements vscode.Disposable {
   private view: vscode.WebviewView | undefined;
@@ -151,14 +138,6 @@ export class SidebarHost implements vscode.Disposable {
     });
   }
 
-  /** Persist one panel section's open/closed state; called from the webview. */
-  async setCollapsed(section: string, collapsed: boolean): Promise<void> {
-    const state = stateOf(this.context, this.area);
-    state.collapsed[section] = collapsed;
-    await this.context.globalState.update(sidebarStateKey(this.area), state);
-    void this.post({ kind: "collapsed", section, collapsed });
-  }
-
   dispose(): void {
     for (const disposable of this.disposables) disposable.dispose();
     this.disposables.length = 0;
@@ -190,8 +169,7 @@ export class SidebarHost implements vscode.Disposable {
   private async render(): Promise<void> {
     const view = this.view;
     if (view === undefined) return;
-    const state = stateOf(this.context, this.area);
-    const boot = await this.boot(state);
+    const boot = await this.boot();
     // The view may have disposed while the boot payload resolved; dropping
     // the frame beats writing HTML into a dead view.
     if (this.view !== view) return;
@@ -204,7 +182,7 @@ export class SidebarHost implements vscode.Disposable {
     this.paintBadge();
   }
 
-  private async boot(state: SidebarState): Promise<BootPayload> {
+  private async boot(): Promise<BootPayload> {
     const token = await readToken(this.context);
     const manager = this.panels();
     const active = typeof manager?.activeRoute === "function" ? (manager.activeRoute() ?? null) : null;
@@ -217,7 +195,6 @@ export class SidebarHost implements vscode.Disposable {
       version: "0.0.0",
       sidebar: {
         area: this.area,
-        collapsed: state.collapsed,
         activeRoute: active,
         activeSlug: active === null ? "" : workspaceSlug(),
       },
@@ -255,9 +232,6 @@ export class SidebarHost implements vscode.Disposable {
         return;
       case "ws-close":
         this.relay.close(message.id, this.namespace);
-        return;
-      case "sidebar-set-collapsed":
-        await this.setCollapsed(message.section, message.collapsed);
         return;
       case "sidebar-open-route":
         await this.panels()?.open(message.route, { activate: true });
@@ -299,11 +273,11 @@ export class SidebarHost implements vscode.Disposable {
     }
   }
 
-  private async post(
-    message:
-      | { kind: "active-tab"; route: RouteDescriptor | null; slug: string }
-      | { kind: "collapsed"; section: string; collapsed: boolean },
-  ): Promise<void> {
+  private async post(message: {
+    kind: "active-tab";
+    route: RouteDescriptor | null;
+    slug: string;
+  }): Promise<void> {
     if (this.view === undefined) return;
     await this.view.webview.postMessage(message);
   }

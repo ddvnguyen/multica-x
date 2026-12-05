@@ -111,6 +111,32 @@ export function routePath(slug: string, route: RouteDescriptor): string {
     : `${pathname}?${route.query}`;
 }
 
+/**
+ * Split a full route path into the query-free pathname a panel matches rows
+ * against and the raw query a page filters by. The adapters must keep the
+ * two apart: a pathname carrying `?…` matches no row and an empty
+ * `searchParams` hides the open filter.
+ */
+export function splitRoutePath(full: string): { pathname: string; search: string } {
+  const mark = full.indexOf("?");
+  if (mark === -1) return { pathname: full, search: "" };
+  return { pathname: full.slice(0, mark), search: full.slice(mark + 1) };
+}
+
+/**
+ * What the side bar reports for the active tab. A null route (no Multica tab
+ * open) reports an empty pathname so no row lights — never the board
+ * fallback, which would light "All issues" beside Welcome.
+ */
+export function sidebarActivePath(
+  route: RouteDescriptor | null,
+  slug: string,
+  activeSlug: string,
+): { pathname: string; search: string } {
+  if (route === null) return { pathname: "", search: "" };
+  return splitRoutePath(routePath(activeSlug === "" ? slug : activeSlug, route));
+}
+
 /** The path a route shows before its workspace is known. */
 export function routeTail(route: RouteDescriptor): string {
   return routePath("w", route);

@@ -19,7 +19,7 @@ import {
 import type { NavigationAdapter, StorageAdapter } from "../fork";
 import type { AppSpaceId } from "../fork";
 import type { BootPayload, RouteDescriptor, SidebarFixedArea } from "../shared/protocol";
-import { parseRoute, routePath } from "../shared/routes";
+import { parseRoute, sidebarActivePath } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
 import { installImageBridge } from "./image-bridge";
 
@@ -160,7 +160,6 @@ function SidebarSurface({
     const areaMessage = (event: MessageEvent): void => {
       const data = event.data as
         | { kind: "active-tab"; route: RouteDescriptor | null; slug: string }
-        | { kind: "collapsed"; section: string; collapsed: boolean }
         | undefined;
       if (data === undefined || typeof data !== "object") return;
       if (!("kind" in data)) return;
@@ -169,23 +168,13 @@ function SidebarSurface({
         setActiveRoute(data.route);
         setActiveSlug(data.slug);
       }
-      if (data.kind === "collapsed") {
-        try {
-          storage.setItem(data.section, data.collapsed ? "1" : "0");
-        } catch {
-          // A blocked store costs the preference, never the panel.
-        }
-      }
     };
     window.addEventListener("message", areaMessage);
     return () => window.removeEventListener("message", areaMessage);
   }, [slug, storage]);
 
-  const activePathname = useMemo(
-    () =>
-      activeRoute === null
-        ? routePath(slug, { view: "board" })
-        : routePath(activeSlug === "" ? slug : activeSlug, activeRoute),
+  const activePath = useMemo(
+    () => sidebarActivePath(activeRoute, slug, activeSlug),
     [activeRoute, activeSlug, slug],
   );
 
@@ -202,11 +191,12 @@ function SidebarSurface({
       createSidebarNavigation({
         slug,
         serverUrl: boot.serverUrl,
-        activePathname,
+        activePathname: activePath.pathname,
+        activeSearch: activePath.search,
         onUnmapped: (path) =>
           setNotice(`“${labelForUnmapped(path)}” is not available yet.`),
       }),
-    [activePathname, boot.serverUrl, slug],
+    [activePath, boot.serverUrl, slug],
   );
 
   const viewStore = useState(() => createIssueViewStore(`vscode-sidebar-${area}`))[0];
@@ -217,7 +207,7 @@ function SidebarSurface({
         <NavigationProvider value={navigation}>
           <PageChromeProvider>
             <SidebarProvider storage={storage} className="contents">
-              <ErrorBoundary resetKeys={[area, activePathname]}>
+              <ErrorBoundary resetKeys={[area, activePath.pathname, activePath.search]}>
                 <div className="flex h-full min-h-0 flex-col bg-app-shell">
                   {notice !== null && (
                     <div className="shrink-0 border-b px-4 py-2 text-caption text-muted-foreground">
@@ -253,6 +243,7 @@ function createSidebarNavigation(options: {
   slug: string;
   serverUrl: string;
   activePathname: string;
+  activeSearch: string;
   onUnmapped: (path: string) => void;
 }): NavigationAdapter {
   void options.slug;
@@ -281,7 +272,7 @@ function createSidebarNavigation(options: {
       return options.activePathname;
     },
     get searchParams() {
-      return new URLSearchParams();
+      return new URLSearchParams(options.activeSearch);
     },
     hash: "",
     // No openInNewTab: AppLink renders the shareable URL in the DOM whenever

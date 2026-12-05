@@ -71,7 +71,10 @@
         "command": "multica.openSettings",
         "title": "Open Settings",
         "category": "Multica",
-        "icon": "resources/settings.svg"
+        "icon": {
+          "light": "resources/settings-light.svg",
+          "dark": "resources/settings-dark.svg"
+        }
       },
       {
         "command": "multica.signIn",
