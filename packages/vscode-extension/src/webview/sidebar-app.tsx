@@ -181,8 +181,22 @@ function SidebarSurface({
     [activeRoute, activeSlug, slug],
   );
 
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (notice === null) return;
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   const navigation = useMemo<NavigationAdapter>(
-    () => createSidebarNavigation({ slug, serverUrl: boot.serverUrl, activePathname }),
+    () =>
+      createSidebarNavigation({
+        slug,
+        serverUrl: boot.serverUrl,
+        activePathname,
+        onUnmapped: (path) => setNotice(`“${labelForUnmapped(path)}” opens in slice 2 — nothing here yet.`),
+      }),
     [activePathname, boot.serverUrl, slug],
   );
 
@@ -196,6 +210,11 @@ function SidebarSurface({
             <SidebarProvider storage={storage} className="contents">
               <ErrorBoundary resetKeys={[shown, activePathname]}>
                 <div className="flex h-full min-h-0 flex-col bg-app-shell">
+                  {notice !== null && (
+                    <div className="shrink-0 border-b px-4 py-2 text-caption text-muted-foreground">
+                      {notice}
+                    </div>
+                  )}
                   <SpacePanelContent space={shown} />
                 </div>
               </ErrorBoundary>
@@ -209,6 +228,12 @@ function SidebarSurface({
   );
 }
 
+/** A human label for a route the tabs cannot show yet (slice 2 owns it). */
+function labelForUnmapped(path: string): string {
+  const segment = path.split(/[?#]/)[0]?.split("/").filter(Boolean)[1] ?? "";
+  return segment === "" ? "This page" : segment[0]?.toUpperCase() + segment.slice(1);
+}
+
 /**
  * The side bar reads the route like a page but never takes one: any
  * navigation opens (or focuses) its tab through the host instead.
@@ -219,11 +244,17 @@ function createSidebarNavigation(options: {
   slug: string;
   serverUrl: string;
   activePathname: string;
+  onUnmapped: (path: string) => void;
 }): NavigationAdapter {
   void options.slug;
   const openThroughHost = (path: string): void => {
     const route = parseRoute(path);
-    if (route === null) return;
+    // Slice 2 owns the pages the tabs cannot show yet; the row answers with
+    // a visible message, never nothing and never an external browser.
+    if (route === null) {
+      options.onUnmapped(path);
+      return;
+    }
     post({ kind: "sidebar-open-route", route });
   };
 
@@ -244,9 +275,10 @@ function createSidebarNavigation(options: {
       return new URLSearchParams();
     },
     hash: "",
-    openInNewTab(path, _title, _opts) {
-      openThroughHost(path);
-    },
+    // No openInNewTab: AppLink renders the shareable URL in the DOM whenever
+    // the adapter defines it, which would turn every row into an external
+    // link. Without it the href stays route-relative and every click —
+    // left, middle or modifier — runs through push/openThroughHost below.
     getShareableUrl(path) {
       return options.serverUrl === "" ? path : `${options.serverUrl}${path}`;
     },
