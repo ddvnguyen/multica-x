@@ -47,8 +47,8 @@ func (r *portalSessionUserRow) Scan(dest ...interface{}) error {
 	if r.err != nil {
 		return r.err
 	}
-	if len(dest) != 18 {
-		return fmt.Errorf("portalSessionUserRow: got %d destinations, want 18", len(dest))
+	if len(dest) != 19 {
+		return fmt.Errorf("portalSessionUserRow: got %d destinations, want 19", len(dest))
 	}
 	setters := []func() error{
 		func() error {
@@ -193,6 +193,14 @@ func (r *portalSessionUserRow) Scan(dest ...interface{}) error {
 				return fmt.Errorf("dest[17] is %T, want *pgtype.Timestamptz", dest[17])
 			}
 			*v = r.user.StarPromptStarredAt
+			return nil
+		},
+		func() error {
+			v, ok := dest[18].(*pgtype.Timestamptz)
+			if !ok {
+				return fmt.Errorf("dest[18] is %T, want *pgtype.Timestamptz", dest[18])
+			}
+			*v = r.user.DeletedAt
 			return nil
 		},
 	}
