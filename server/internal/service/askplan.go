@@ -866,7 +866,7 @@ func (s *TaskService) enqueueAskPlanResumeTask(ctx context.Context, issue db.Iss
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
-	attrSource, attrDelegatedFrom, _, _ := attributionCreateParams(attr)
+	attrSource, attrDelegatedFrom, _, _ := attributionCreateParams(ctx, attr)
 	task, err := s.Queries.CreateAgentTask(ctx, db.CreateAgentTaskParams{
 		ID:        dbid.NewV7(),
 		AgentID:   parked.AgentID,

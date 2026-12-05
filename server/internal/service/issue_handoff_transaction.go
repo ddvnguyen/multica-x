@@ -93,7 +93,7 @@ func (s *TaskService) EnqueuePreparedIssueHandoffInTx(ctx context.Context, q *db
 	if !agent.RuntimeID.Valid && !agent.UseTiers && !roleRunEnabled(ctx, s, agent) {
 		return db.AgentTaskQueue{}, fmt.Errorf("handoff agent changed during preparation")
 	}
-	source, delegated, kind, ref := attributionCreateParams(prepared.attr)
+	source, delegated, kind, ref := attributionCreateParams(ctx, prepared.attr)
 	task, err := q.CreateAgentTask(ctx, db.CreateAgentTaskParams{
 		ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: prepared.tierRuntimeID, IssueID: issue.ID,
 		ModelOverride: prepared.tierModel, ThinkingLevelOverride: prepared.tierThinking,

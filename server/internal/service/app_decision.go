@@ -54,6 +54,11 @@ func (s *TaskService) EnqueueAppDecisionRun(ctx context.Context, issueID, agentI
 	if err != nil {
 		return err
 	}
+	// M-752 R2: the last literal direct_human stamp. It goes through the same
+	// attribution choke point as every other write, so a decision posted by a
+	// machine task credential becomes agent_run.
+	decisionSource, decisionDelegatedFrom, decisionEvidenceKind, decisionEvidenceRef := attributionCreateParams(ctx,
+		attribution.DirectHumanRun(actorID, "app_action_request", requestID))
 	task, err := s.Queries.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{
 		ID:                   dbid.NewV7(),
 		AgentID:              agent.ID,
@@ -64,9 +69,10 @@ func (s *TaskService) EnqueueAppDecisionRun(ctx context.Context, issueID, agentI
 		HandoffNote:          pgtype.Text{String: note, Valid: true},
 		OriginatorUserID:     actorID,
 		AccountableUserID:    actorID,
-		OriginatorSource:     pgtype.Text{String: string(attribution.SourceDirectHuman), Valid: true},
-		TriggerEvidenceKind:  pgtype.Text{String: "app_action_request", Valid: true},
-		TriggerEvidenceRefID: requestID,
+		OriginatorSource:     decisionSource,
+		TriggerEvidenceKind:  decisionEvidenceKind,
+		TriggerEvidenceRefID: decisionEvidenceRef,
+		DelegatedFromTaskID:  decisionDelegatedFrom,
 		RuntimeMcpOverlay:    overlay.Overlay,
 		RuntimeConnectedApps: overlay.ConnectedApps,
 	})

@@ -3027,6 +3027,10 @@ func (h *Handler) SetAgentSkillEnabled(w http.ResponseWriter, r *http.Request) {
 	if !h.canManageAgent(w, r, agent) {
 		return
 	}
+	// M-752 R5: a skill binding is one of a protected agent's inputs.
+	if h.refuseProtectedAgentWrite(w, r, agent) {
+		return
+	}
 
 	skillID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "skillId"), "skill_id")
 	if !ok {
@@ -3063,6 +3067,10 @@ func (h *Handler) RemoveAgentSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.canManageAgent(w, r, agent) {
+		return
+	}
+	// M-752 R5: a skill binding is one of a protected agent's inputs.
+	if h.refuseProtectedAgentWrite(w, r, agent) {
 		return
 	}
 	skillID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "skillId"), "skill_id")

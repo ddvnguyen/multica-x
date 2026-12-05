@@ -364,8 +364,15 @@ SELECT EXISTS(
 -- A lineage truncated by a deleted ancestor, or by that limit, reports the hop
 -- label it stopped on, never a root label, so the caller reads it as "not
 -- proven" instead of assuming a human asked.
+-- M-752 also loads whether every DELEGATOR in the lineage holds each
+-- trusted-automation opt-in, so HumanPrompted can refuse a chain a non-trusted
+-- run handed a trusted agent into: a flag on the run's own agent is checked by
+-- the caller, but a hop's agent never was. The two aggregates are computed
+-- over the same walk (depth > 0), so subscription behaviour, which reads only
+-- the first two columns, is unchanged.
 WITH RECURSIVE lineage AS (
-    SELECT atq.id, atq.originator_user_id, atq.originator_source, atq.delegated_from_task_id, 0 AS depth
+    SELECT atq.id, atq.originator_user_id, atq.originator_source, atq.delegated_from_task_id,
+           a.allow_human_triggered_admin, a.allow_cross_workspace, 0 AS depth
     FROM agent_task_queue atq
     JOIN agent a ON a.id = atq.agent_id
     WHERE atq.id = sqlc.arg(origin_task_id) AND a.workspace_id = sqlc.arg(workspace_id)
@@ -373,7 +380,9 @@ WITH RECURSIVE lineage AS (
     UNION ALL
 
     SELECT parent.id, parent.originator_user_id, parent.originator_source,
-           parent.delegated_from_task_id, child.depth + 1
+           parent.delegated_from_task_id,
+           parent_agent.allow_human_triggered_admin, parent_agent.allow_cross_workspace,
+           child.depth + 1
     FROM lineage child
     JOIN agent_task_queue parent ON parent.id = child.delegated_from_task_id
     JOIN agent parent_agent ON parent_agent.id = parent.agent_id
@@ -384,7 +393,16 @@ WITH RECURSIVE lineage AS (
 chain_root AS (
     SELECT originator_source FROM lineage ORDER BY depth DESC LIMIT 1
 )
-SELECT origin.originator_user_id, chain_root.originator_source AS root_source
+SELECT origin.originator_user_id,
+       chain_root.originator_source AS root_source,
+       NOT EXISTS (
+           SELECT 1 FROM lineage delegator
+           WHERE delegator.depth > 0 AND NOT delegator.allow_human_triggered_admin
+       ) AS delegators_all_admin,
+       NOT EXISTS (
+           SELECT 1 FROM lineage delegator
+           WHERE delegator.depth > 0 AND NOT delegator.allow_cross_workspace
+       ) AS delegators_all_cross
 FROM lineage origin
 CROSS JOIN chain_root
 WHERE origin.depth = 0;

@@ -66,7 +66,7 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 	if err != nil {
 		return db.AgentTaskQueue{}, false, err
 	}
-	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
+	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(ctx, attr)
 	contextJSON, err := json.Marshal(DocCommentContext{Type: DocCommentContextType, WorkspaceID: util.UUIDToString(doc.WorkspaceID)})
 	if err != nil {
 		return db.AgentTaskQueue{}, false, fmt.Errorf("marshal doc comment context: %w", err)

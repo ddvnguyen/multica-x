@@ -90,6 +90,10 @@ func (h *Handler) SetAgentRuntimeSkillEnabled(w http.ResponseWriter, r *http.Req
 	if !h.canManageAgent(w, r, agent) {
 		return
 	}
+	// M-752 R5: a runtime skill switch is another of a protected agent's inputs.
+	if h.refuseProtectedAgentWrite(w, r, agent) {
+		return
+	}
 
 	var req struct {
 		RuntimeID string `json:"runtime_id"`

@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -2646,6 +2647,10 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 	if trigger.Squad != nil {
 		leaderSquadID = trigger.Squad.ID
 	}
+	// M-752 R2: the merge writes attribution onto a queued run, so it passes
+	// the same choke point as every other write. A merge performed by a machine
+	// task credential must not leave direct_human on the row.
+	attr = middleware.ResolveEnqueuedAttribution(ctx, attr)
 	row, err := h.Queries.MergeCommentIntoPendingTask(ctx, db.MergeCommentIntoPendingTaskParams{
 		NewLeaderSquadID:        leaderSquadID,
 		IssueID:                 issue.ID,

@@ -936,8 +936,10 @@ RETURNING *;
 UPDATE agent_task_queue SET workflow_step = @workflow_step WHERE id = @id;
 
 -- name: CreateManualQuickCreateRetryTask :one
--- A human retry of an issue-less quick-create is a new direct_human run, not
--- an automatic retry. It preserves the immutable quick-create context JSON
+-- A human retry of an issue-less quick-create is a new run, not an automatic
+-- retry. It used to hard-code direct_human; M-752 passes the label in so the
+-- caller can route the write through the attribution choke point, which stamps
+-- agent_run when a machine task credential performs the retry. It preserves the immutable quick-create context JSON
 -- (including source_context_id), but deliberately starts a fresh session and
 -- records rerun_of_task_id so attribution/reporting can distinguish the human
 -- action from CreateRetryTask's retry_of_task_id lineage.
@@ -958,7 +960,7 @@ SELECT
     TRUE, p.is_leader_task, p.squad_id, p.usage_squad_id,
     sqlc.arg(actor_user_id), sqlc.arg(actor_user_id),
     sqlc.narg(runtime_mcp_overlay), sqlc.narg(runtime_connected_apps),
-    'direct_human', p.id, sqlc.arg(new_task_id)
+    sqlc.arg(originator_source), sqlc.narg(delegated_from_task_id), sqlc.arg(new_task_id)
 FROM agent_task_queue p
 LEFT JOIN agent a ON a.id = p.agent_id
 WHERE p.id = sqlc.arg(source_task_id)

@@ -534,3 +534,56 @@ func TestHumanActionOnlyForTheActingMember(t *testing.T) {
 		t.Errorf("member comment HumanActedAt = %v, want the comment's created_at", got)
 	}
 }
+
+// M-752 R1: an agent-run relabel keeps the person the resolving rule found, so
+// authorization does not move, but it is terminal and no human acted.
+func TestAgentRunRelabelsWithoutDroppingThePerson(t *testing.T) {
+	base := DirectHumanRun(human, EvidenceComment, comment)
+	got := AgentRun(base, srcTask)
+	if got.Source != SourceAgentRun {
+		t.Fatalf("Source = %q, want %q", got.Source, SourceAgentRun)
+	}
+	if got.UserID != human || got.AccountableUserID != human {
+		t.Fatalf("person changed: originator %v accountable %v, want both %v", got.UserID, got.AccountableUserID, human)
+	}
+	if got.EvidenceKind != EvidenceComment || got.EvidenceRefID != comment {
+		t.Fatalf("evidence changed: %v %v", got.EvidenceKind, got.EvidenceRefID)
+	}
+	if got.DelegatedFromTaskID != srcTask {
+		t.Fatalf("DelegatedFromTaskID = %v, want the enqueuing run", got.DelegatedFromTaskID)
+	}
+	if got.HumanAction || got.HumanActedAt.Valid {
+		t.Fatalf("agent run claims a human acted: %v %v", got.HumanAction, got.HumanActedAt.Valid)
+	}
+	if got.Source.Precise() || got.Source.HumanAnswered() {
+		t.Fatalf("agent_run is precise or answers a person")
+	}
+}
+
+// M-752 R1: a direct_human result nobody acted on is the creator fallback;
+// a result a person did act on passes through unchanged.
+func TestCreatorFallbackRelabelsOnlyDerivedRuns(t *testing.T) {
+	derived := ClassifyDirect(DirectFacts{IssueID: issue, CreatorType: "member", CreatorID: human})
+	if !derived.Source.HumanAnswered() || derived.HumanAction {
+		t.Fatalf("precondition: issue-creator fallback should be direct_human without an action, got %q", derived.Source)
+	}
+	got := CreatorFallback(derived)
+	if got.Source != SourceCreatorFallback {
+		t.Fatalf("Source = %q, want %q", got.Source, SourceCreatorFallback)
+	}
+	if got.UserID != human {
+		t.Fatalf("creator fallback lost the person")
+	}
+	if got.Source.Precise() || !got.Source.HumanAnswered() {
+		t.Fatalf("creator_fallback should be degraded but still answer a person")
+	}
+
+	acted := DirectHumanRun(human, EvidenceIssueAssignment, issue)
+	if got := CreatorFallback(acted); got.Source != SourceDirectHuman || !got.HumanAction {
+		t.Fatalf("a person's own action was relabelled: %q action=%v", got.Source, got.HumanAction)
+	}
+	delegated := ClassifyDirect(DirectFacts{OriginType: "agent_create", OriginTaskID: originTk, OriginOriginator: human})
+	if got := CreatorFallback(delegated); got.Source != SourceDelegation {
+		t.Fatalf("delegation was relabelled: %q", got.Source)
+	}
+}

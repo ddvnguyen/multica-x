@@ -599,7 +599,8 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		// task. Inserting both rows through qtx makes the unique-index winner
 		// deterministic: any observer that can discover the committed issue also
 		// sees the inert deferred task and must merge into it.
-		assignedTask, err = s.TaskService.createDeferredChannelIssueTaskWithQueries(ctx, qtx, issue, opts.AssignedAgentRunFireAt)
+		assignedTask, err = s.TaskService.createDeferredChannelIssueTaskWithActor(ctx, qtx, issue, opts.AssignedAgentRunFireAt,
+			memberActorUserID(p.CreatorType, opts.ActorID))
 		if err != nil {
 			return IssueCreateResult{}, fmt.Errorf("create deferred channel issue task: %w", err)
 		}
@@ -960,6 +961,21 @@ func (s *IssueService) createWorkflow(ctx context.Context, qtx *db.Queries, p Is
 	return def, err
 }
 
+// memberActorUserID returns the acting member's id when the actor is a member,
+// and an invalid id otherwise (M-752 R1). It lets a create/assign path name the
+// person who acted, so the run it enqueues is direct_human rather than the
+// creator fallback that no longer counts as prompted.
+func memberActorUserID(actorType, actorID string) pgtype.UUID {
+	if actorType != "member" || actorID == "" {
+		return pgtype.UUID{}
+	}
+	id, err := util.ParseUUID(actorID)
+	if err != nil {
+		return pgtype.UUID{}
+	}
+	return id
+}
+
 func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue, creatorType, actorID string, agentRunFireAt time.Time) pgtype.UUID {
 	if !issue.AssigneeType.Valid || !issue.AssigneeID.Valid {
 		return pgtype.UUID{}
@@ -984,10 +1000,13 @@ func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue,
 	if admitted {
 		var task db.AgentTaskQueue
 		var err error
+		// M-752 R1: the member who created/assigned the issue is the actor, so
+		// the run is a person's own action rather than a creator fallback.
+		actor := memberActorUserID(creatorType, actorID)
 		if agentRunFireAt.IsZero() {
-			task, err = s.TaskService.EnqueueTaskForIssue(ctx, issue)
+			task, err = s.TaskService.EnqueueTaskForIssueByActor(ctx, issue, actor)
 		} else {
-			task, err = s.TaskService.EnqueueDeferredChannelIssueTask(ctx, issue, agentRunFireAt)
+			task, err = s.TaskService.EnqueueDeferredChannelIssueTaskByActor(ctx, issue, agentRunFireAt, actor)
 		}
 		if err != nil {
 			slog.Warn("enqueue agent task on create failed",
@@ -1100,7 +1119,9 @@ func (s *IssueService) enqueueSquadLeaderTask(ctx context.Context, issue db.Issu
 	if err != nil || hasPending {
 		return
 	}
-	if _, err := s.TaskService.EnqueueTaskForSquadLeader(ctx, issue, squad.LeaderID, squad.ID, triggerCommentID, OriginDerived); err != nil {
+	// M-752 R1: a member creating an issue assigned to a squad is the actor, so
+	// the leader's run is that person's own action, not a creator fallback.
+	if _, err := s.TaskService.EnqueueTaskForSquadLeaderByActor(ctx, issue, squad.LeaderID, squad.ID, memberActorUserID(authorType, authorID)); err != nil {
 		slog.Warn("enqueue squad leader task on create failed",
 			"issue_id", util.UUIDToString(issue.ID),
 			"squad_id", util.UUIDToString(squad.ID),
