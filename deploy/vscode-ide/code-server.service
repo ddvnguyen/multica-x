@@ -13,15 +13,7 @@ EnvironmentFile=%h/.config/code-server/multica.env
 # Loopback only (M-738). The Cloudflare tunnel reaches the origin as
 # host.containers.internal:8096 = 10.88.0.1, so code-server-gateway.service
 # forwards that one bridge address to 127.0.0.1. LAN and tailnet get nothing.
-#
-# --disable-workspace-trust: the workspace is $HOME, and VS Code disables any
-# extension whose install location is inside an untrusted workspace folder
-# (`_isDisabledByWorkspaceTrust` in the workbench) no matter what the extension
-# declares. User extensions live in ~/.local/share/code-server/extensions, so
-# Restricted Mode would hide Multica's commands from the palette on every new
-# browser profile. The folder is the user's own home on a single-user host, so
-# there is nothing for the trust prompt to protect.
-ExecStart=%h/.local/lib/code-server-current/bin/code-server --bind-addr 127.0.0.1:8096 --disable-telemetry --disable-update-check --disable-workspace-trust
+ExecStart=%h/.local/lib/code-server-current/bin/code-server --bind-addr 127.0.0.1:8096 --disable-telemetry --disable-update-check
 Restart=always
 RestartSec=2
 # The editor holds long-lived WebSockets; give it room to close them.
