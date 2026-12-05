@@ -5,7 +5,7 @@ import { serverUrl, workspaceSlug, readToken } from "./config";
  * The host's own Multica client for the native shell.
  *
  * The panels talk to Multica through the relay (fetch + sockets bridged from
- * each webview); the trees, badges, status bar and quick picks are plain host
+ * each webview); the side bar, badges, status bar and quick picks are plain host
  * code and need plain REST. One thin client keeps that honest: same auth
  * (SecretStorage token, then `MULTICA_VSCODE_TOKEN`), same `X-Workspace-Slug`
  * header, and the workspace id resolved once per call from the slug the

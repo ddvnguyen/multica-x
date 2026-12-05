@@ -9,7 +9,7 @@ import { listWorkspaces } from "./api";
  * One upstream connection for the whole host: it carries the workspace id or
  * slug the server requires (else the upgrade answers 400), authenticates with
  * the same cookie/token the relay uses, fans every incoming frame out to host
- * listeners (trees, badges, status bar), and reconnects with backoff.
+ * listeners (side bar, badges, status bar), and reconnects with backoff.
  *
  * Signed-out (or unconfigured) means disconnected: listeners see "offline"
  * rather than a failed socket. Cookie auth has no `auth_ack` frame — the

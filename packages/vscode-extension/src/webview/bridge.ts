@@ -3,6 +3,7 @@ import type {
   BootPayload,
   HostMessage,
   RequestBody,
+  SidebarMessage,
   WebviewMessage,
 } from "../shared/protocol";
 
@@ -57,7 +58,7 @@ const bootListeners = new Set<(payload: BootPayload) => void>();
 let bootPromise: Promise<BootPayload> | null = null;
 let resolveBoot: ((payload: BootPayload) => void) | null = null;
 
-export function post(message: HostMessage): void {
+export function post(message: HostMessage | SidebarMessage): void {
   api.postMessage(message);
 }
 

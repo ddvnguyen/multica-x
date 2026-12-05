@@ -17,9 +17,10 @@ export function renderWebviewHtml(
   webview: vscode.Webview,
   context: vscode.ExtensionContext,
   boot: BootPayload,
+  entry = "index.html",
 ): string {
   const distUri = vscode.Uri.joinPath(context.extensionUri, "dist", "webview");
-  const indexPath = path.join(context.extensionPath, "dist", "webview", "index.html");
+  const indexPath = path.join(context.extensionPath, "dist", "webview", entry);
   const nonce = randomBytes(16).toString("base64");
 
   let html = fs.readFileSync(indexPath, "utf8");

@@ -35,26 +35,94 @@ export type Event<T> = (listener: (value: T) => void) => { dispose(): void };
 export interface Disposable {
   dispose(): void;
 }
-/** Mutable editor surface tests control: tabs, serializer registration. */
+/** Mutable editor surface tests control: tabs, serializer and sidebar registration. */
 export interface MockTab {
   input?: { viewType: string };
+}
+export interface MockWebviewView {
+  viewType: string;
+  webview: {
+    html: string;
+    options?: unknown;
+    asWebviewUri: (uri: unknown) => unknown;
+    cspSource: string;
+    onDidReceiveMessage: (listener: (message: never) => void) => { dispose: () => void };
+    postMessage: (message: unknown) => Promise<boolean>;
+  };
+  title?: string;
+  description?: string;
+  badge?: { value: number; tooltip: string };
+  visible: boolean;
+  show: () => void;
+  onDidDispose: (listener: () => void) => { dispose: () => void };
+  onDidChangeVisibility: (listener: () => void) => { dispose: () => void };
+}
+export interface MockViewProvider {
+  resolveWebviewView: (view: MockWebviewView) => void | Promise<void>;
 }
 export const __windowState: {
   tabs: MockTab[][];
   registeredSerializer?: { viewType: string };
-} = { tabs: [] };
+  registeredViews: Record<string, { provider: MockViewProvider }>;
+  resolvedViews: MockWebviewView[];
+  postedToSidebar: unknown[];
+  tabChangeListeners: Array<() => void>;
+} = { tabs: [], registeredViews: {}, resolvedViews: [], postedToSidebar: [], tabChangeListeners: [] };
 export function __setTabGroups(groups: MockTab[][]): void {
   __windowState.tabs = groups;
 }
 export class TabInputWebview {
   constructor(public readonly viewType: string) {}
 }
+export function __resetWindowState(): void {
+  __windowState.tabs = [];
+  __windowState.registeredSerializer = undefined;
+  __windowState.registeredViews = {};
+  __windowState.resolvedViews = [];
+  __windowState.postedToSidebar = [];
+  __windowState.tabChangeListeners = [];
+}
+export function __resolveSidebarView(viewType = "multica.sidebar"): MockWebviewView {
+  const entry = __windowState.registeredViews[viewType];
+  if (entry === undefined) throw new Error(`no view provider registered for ${viewType}`);
+  const received: Array<(message: never) => void> = [];
+  const view: MockWebviewView = {
+    viewType,
+    webview: {
+      html: "",
+      asWebviewUri: (uri: unknown) => uri,
+      cspSource: "",
+      onDidReceiveMessage: (listener: (message: never) => void) => {
+        received.push(listener);
+        return { dispose: () => {} };
+      },
+      postMessage: (message: unknown) => {
+        __windowState.postedToSidebar.push(message);
+        return Promise.resolve(true);
+      },
+    },
+    visible: true,
+    show: () => {},
+    onDidDispose: () => ({ dispose: () => {} }),
+    onDidChangeVisibility: () => ({ dispose: () => {} }),
+  };
+  void entry.provider.resolveWebviewView(view);
+  __windowState.resolvedViews.push(view);
+  return view;
+}
 export const window = {
   get tabGroups(): { all: Array<{ tabs: MockTab[] }> } {
     return { all: __windowState.tabs.map((tabs) => ({ tabs })) };
   },
+  get activeTabGroup() {
+    return { activeTab: undefined };
+  },
   registerWebviewPanelSerializer: (viewType: string) => {
     __windowState.registeredSerializer = { viewType };
+    return { dispose: () => {} };
+  },
+  registerWebviewViewProvider: (viewId: string, provider: MockViewProvider) => {
+    __windowState.registeredViews[viewId] = { provider };
     return { dispose: () => {} };
   },
   createWebviewPanel: (
@@ -63,7 +131,16 @@ export const window = {
     _showOptions: unknown,
     _options: unknown,
   ) => makePanel(),
+  get onDidChangeActiveTabGroup() {
+    return (listener: () => void) => {
+      __windowState.tabChangeListeners.push(listener);
+      return { dispose: () => {} };
+    };
+  },
 };
+export function __fireTabChange(): void {
+  for (const listener of __windowState.tabChangeListeners) listener();
+}
 interface MockPanel {
   webview: {
     html: string;

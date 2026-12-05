@@ -3,7 +3,7 @@ export { AppBottomBar } from "./bottom-bar";
 export { AppShellProvider, useAppShell } from "./app-shell-context";
 export { CompactNavSheet } from "./compact-nav-sheet";
 export { ShellRouteDataPrefetch } from "./route-data-prefetch";
-export { SpacePanel } from "./space-panel";
+export { SpacePanel, SpacePanelContent } from "./space-panel";
 export {
   CollectionCreateButton,
   CollectionDisplayButton,

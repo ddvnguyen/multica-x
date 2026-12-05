@@ -1,10 +1,11 @@
 import * as vscode from "vscode";
 import { BOARD_ROUTE, issueTabTitle, parseRoute } from "../shared/routes";
 import type { RouteDescriptor } from "../shared/protocol";
-import { SECRET_KEY } from "./config";
+import { SECRET_KEY, workspaceSlug } from "./config";
+import { getIssue } from "./api";
 import { PanelManager } from "./panels";
 import { SharedSocket } from "./shared-socket";
-import { ShellTrees, resolveIssueTitle } from "./trees";
+import { SidebarHost, refreshBadges, type SidebarArea } from "./sidebar";
 import { createIssue, searchIssues } from "./api";
 import { updateServer } from "./update";
 
@@ -14,20 +15,31 @@ import { updateServer } from "./update";
  * The extension is a thin host: it owns the token, the relay and the panel
  * lifecycle. Every pixel comes from `@multica/views`, the same components the
  * web and desktop apps render, so a change to a page reaches all three. The
- * Activity Bar trees, the status bar item and the quick picks are plain host
- * code that read through the host API client and refresh off the shared
- * socket.
+ * side bar shows the web's own space panels, the status bar item and the
+ * quick picks are plain host code that read through the host API client and
+ * refresh off the shared socket.
  */
 
 let panels: PanelManager | undefined;
 let socket: SharedSocket | undefined;
+let sidebar: SidebarHost | undefined;
 let statusItem: vscode.StatusBarItem | undefined;
+let badgeCounts = { unread: 0, pending: 0 };
+let signedIn = true;
 
 const SINGLETON_COMMANDS: Array<{ command: string; route: RouteDescriptor }> = [
   { command: "multica.openBoard", route: BOARD_ROUTE },
   { command: "multica.openInbox", route: { view: "inbox" } },
   { command: "multica.openDecisions", route: { view: "decisions" } },
   { command: "multica.openMyIssues", route: { view: "my-issues" } },
+];
+
+const SIDEBAR_AREA_COMMANDS: Array<{ command: string; area: SidebarArea }> = [
+  { command: "multica.sidebarWork", area: "work" },
+  { command: "multica.sidebarDocs", area: "docs" },
+  { command: "multica.sidebarTeam", area: "team" },
+  { command: "multica.sidebarDecisions", area: "decisions" },
+  { command: "multica.sidebarAutopilots", area: "autopilots" },
 ];
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -40,7 +52,10 @@ export function activate(context: vscode.ExtensionContext): void {
     resolveTitle: (issueId) => resolveIssueTitle(context, issueId),
   });
   panels = manager;
-  const shell = new ShellTrees(context, socket);
+  const host = new SidebarHost(context, {
+    panels: () => panels,
+  });
+  sidebar = host;
 
   statusItem = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Left,
@@ -48,22 +63,20 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   statusItem.command = "multica.openInbox";
   statusItem.name = "Multica";
-  updateStatus(statusItem, shell);
+  paintStatus(statusItem);
   statusItem.show();
 
-  const paintStatus = (): void => {
-    if (statusItem !== undefined) updateStatus(statusItem, shell);
-  };
   const refreshShell = (): void => {
     void manager.reload();
     void socket?.refresh();
-    void shell.refresh().then(paintStatus, paintStatus);
+    void refreshBadges(context, sidebar).then(paintStatusFromCounts, paintStatusFromCounts);
   };
+
 
   context.subscriptions.push(
     log,
     manager,
-    shell,
+    host,
     socket,
     ...(statusItem !== undefined ? [statusItem] : []),
     vscode.workspace.onDidChangeConfiguration((event) => {
@@ -71,10 +84,25 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand(
       "multica.openRoute",
-      (route: RouteDescriptor) => manager.open(route),
+      (route: RouteDescriptor) => {
+        void manager.open(route);
+        host.setActiveTab({ route, slug: workspaceSlug() });
+      },
     ),
     ...SINGLETON_COMMANDS.map(({ command, route }) =>
-      vscode.commands.registerCommand(command, () => manager.open(route)),
+      vscode.commands.registerCommand(command, () => {
+        void manager.open(route);
+        host.setActiveTab({ route, slug: workspaceSlug() });
+      }),
+    ),
+    ...SIDEBAR_AREA_COMMANDS.map(({ command, area }) =>
+      vscode.commands.registerCommand(command, () => {
+        if (area === "decisions") {
+          void manager.open({ view: "decisions" });
+          return;
+        }
+        void host.selectArea(area);
+      }),
     ),
     vscode.commands.registerCommand("multica.openIssue", async () => {
       const value = await vscode.window.showInputBox({
@@ -90,6 +118,7 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
       await manager.open(route);
+      host.setActiveTab({ route, slug: workspaceSlug() });
     }),
     vscode.commands.registerCommand("multica.searchIssues", async () => {
       const query = await vscode.window.showInputBox({
@@ -120,7 +149,9 @@ export function activate(context: vscode.ExtensionContext): void {
         { title: "Multica issues", ignoreFocusOut: true },
       );
       if (picked === undefined) return;
-      await manager.open({ view: "issue", issueId: picked.issue.identifier });
+      const route = { view: "issue", issueId: picked.issue.identifier } as const;
+      await manager.open(route);
+      host.setActiveTab({ route, slug: workspaceSlug() });
     }),
     vscode.commands.registerCommand("multica.createIssue", async () => {
       const title = await vscode.window.showInputBox({
@@ -131,8 +162,10 @@ export function activate(context: vscode.ExtensionContext): void {
       if (title === undefined || title.trim() === "") return;
       try {
         const issue = await createIssue(context, title.trim());
-        await shell.refresh();
-        await manager.open({ view: "issue", issueId: issue.identifier });
+        const route = { view: "issue", issueId: issue.identifier } as const;
+        await manager.open(route);
+        host.setActiveTab({ route, slug: workspaceSlug() });
+        refreshShell();
       } catch (error) {
         await vscode.window.showErrorMessage(
           error instanceof Error ? error.message : String(error),
@@ -172,7 +205,7 @@ export function activate(context: vscode.ExtensionContext): void {
     );
   }
 
-  shell.register();
+  host.register();
   // The serializer owns reload revival: VS Code rebuilds those tabs itself
   // and `revive()` attaches them. `restore()` is the folder-switch path. Run
   // it only when the window holds no Multica tab yet, so serializer revival
@@ -180,8 +213,29 @@ export function activate(context: vscode.ExtensionContext): void {
   if (!hasMulticaTabs()) {
     void manager.restore();
   }
+  // The side bar follows the active tab: every tab change re-reports the
+  // route, and the socket refreshes the badge live off any frame.
+  context.subscriptions.push(
+    vscode.window.onDidChangeActiveTextEditor(() => syncActiveTab(host)),
+  );
+  if (vscode.window.tabGroups?.onDidChangeTabs !== undefined) {
+    context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(() => syncActiveTab(host)));
+  }
+  if (socket !== undefined) {
+    context.subscriptions.push(
+      socket.onFrame(() => {
+        void refreshBadges(context, sidebar).then(paintStatusFromCounts, paintStatusFromCounts);
+      }),
+      socket.onStatus((status) => {
+        if (status === "connected") {
+          void refreshBadges(context, sidebar).then(paintStatusFromCounts, paintStatusFromCounts);
+        }
+      }),
+    );
+  }
+  syncActiveTab(host);
   void socket.refresh();
-  void shell.refresh().then(paintStatus, paintStatus);
+  void refreshBadges(context, sidebar).then(paintStatusFromCounts, paintStatusFromCounts);
 }
 
 /** True when VS Code already rebuilt a Multica tab (reload path). */
@@ -204,19 +258,21 @@ export function deactivate(): void {
   panels?.dispose();
   panels = undefined;
   socket = undefined;
+  sidebar?.dispose();
+  sidebar = undefined;
   statusItem = undefined;
 }
 
-function updateStatus(item: vscode.StatusBarItem, shell: ShellTrees): void {
-  const unread = shell.getUnread();
-  const pending = shell.getPendingDecisions();
-  if (!shell.isSignedIn()) {
+function paintStatus(item: vscode.StatusBarItem | undefined): void {
+  if (item === undefined) return;
+  if (!signedIn) {
     item.text = "$(organization) Multica: sign in";
     item.tooltip = "Multica is not signed in";
     item.command = "multica.signIn";
     return;
   }
   item.command = "multica.openInbox";
+  const { unread, pending } = badgeCounts;
   if (unread > 0 || pending > 0) {
     item.text = `$(inbox) Multica (${unread + pending})`;
     item.tooltip = `${unread} unread · ${pending} pending decisions`;
@@ -224,6 +280,14 @@ function updateStatus(item: vscode.StatusBarItem, shell: ShellTrees): void {
     item.text = "$(inbox) Multica";
     item.tooltip = "Multica inbox";
   }
+}
+
+function paintStatusFromCounts(counts: { unread: number; pending: number; ok: boolean }): void {
+  // Both counts failing means the token reads nothing: same signed-out
+  // signal the trees used (all four lists failing).
+  badgeCounts = { unread: counts.unread, pending: counts.pending };
+  signedIn = counts.ok;
+  paintStatus(statusItem);
 }
 
 /**
@@ -242,4 +306,58 @@ function issueRoute(value: string): { view: "issue"; issueId: string } | null {
   return fromPath !== null && fromPath.view === "issue"
     ? { view: "issue", issueId: fromPath.issueId }
     : null;
+}
+/** An issue tab reads `M-123 · title` once the host knows the title. */
+async function resolveIssueTitle(
+  context: vscode.ExtensionContext,
+  issueId: string,
+): Promise<string | undefined> {
+  try {
+    const issue = await getIssue(context, issueId);
+    return issue.title;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Report the active editor tab's route to the side bar so it highlights that
+ * row and follows its area. Multica tabs read `M-123 · title` or the route
+ * tail; anything else clears the highlight.
+ */
+function syncActiveTab(host: SidebarHost): void {
+  try {
+    const tabs = vscode.window.tabGroups?.all?.flatMap((group) => group.tabs) ?? [];
+    const active = tabs.find((tab) => tab.isActive === true);
+    if (active === undefined || typeof active.label !== "string") {
+      host.setActiveTab(null);
+      return;
+    }
+    const slug = workspaceSlug();
+    const bare = active.label.startsWith("Multica ") ? active.label.slice("Multica ".length) : active.label;
+    const issueKey = /^([A-Za-z][A-Za-z0-9]*-\d+)\b/.exec(bare);
+    if (issueKey?.[1] !== undefined) {
+      host.setActiveTab({ route: { view: "issue", issueId: issueKey[1] }, slug });
+      return;
+    }
+    const route = parseRoute(bare.startsWith("/") ? bare : `/${slug}/${bare}`);
+    if (route !== null) {
+      host.setActiveTab({ route, slug });
+      return;
+    }
+    // Tab titles carry the human name, not the route: match the tail.
+    const tail = bare.toLowerCase().replace(/^multica\s+/, "");
+    const singleton = (
+      [
+        ["board", BOARD_ROUTE],
+        ["inbox", { view: "inbox" }],
+        ["decisions", { view: "decisions" }],
+        ["my issues", { view: "my-issues" }],
+        ["my-issues", { view: "my-issues" }],
+      ] as const
+    ).find(([name]) => tail.includes(name));
+    host.setActiveTab(singleton === undefined ? null : { route: singleton[1], slug });
+  } catch {
+    host.setActiveTab(null);
+  }
 }

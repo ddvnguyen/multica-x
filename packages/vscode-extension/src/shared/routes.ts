@@ -46,7 +46,7 @@ export function singletonPath(view: SingletonView): string {
 
 /**
  * An issue tab reads `M-123 · title` once the host knows the title; before
- * that it reads the raw id. One function so panels, trees and quick picks
+ * that it reads the raw id. One function so panels, side bar and quick picks
  * spell it the same way.
  */
 export function issueTabTitle(identifier: string, title?: string): string {

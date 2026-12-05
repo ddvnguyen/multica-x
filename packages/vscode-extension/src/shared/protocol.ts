@@ -33,6 +33,19 @@ export type RequestBody =
   | { kind: "bytes"; bytes: ArrayBuffer; contentType: string }
   | { kind: "form"; fields: FormField[]; files: FormFile[] };
 
+/** What the side bar asks the host to do. The side bar never navigates itself. */
+export type SidebarMessage =
+  | { kind: "sidebar-select-area"; area: string }
+  | { kind: "sidebar-set-collapsed"; section: string; collapsed: boolean }
+  | { kind: "sidebar-open-route"; route: RouteDescriptor }
+  | { kind: "sidebar-reload" };
+
+/** The side bar's persisted state: selected area plus each panel section's open/closed flag. */
+export interface SidebarState {
+  area: string;
+  collapsed: Record<string, boolean>;
+}
+
 /** What the panel asks the host to do. */
 export type HostMessage =
   | { kind: "ready" }
@@ -55,7 +68,6 @@ export type HostMessage =
   | { kind: "sign-in" }
   | { kind: "reload" }
   | { kind: "notify"; level: "info" | "warning" | "error"; message: string };
-
 /** What the host sends back. */
 export type WebviewMessage =
   | {
@@ -86,4 +98,11 @@ export interface BootPayload {
   storage: Record<string, string>;
   signedIn: boolean;
   version: string;
+  /** Present only in the side bar: selected area, section state, active tab. */
+  sidebar?: {
+    area: string;
+    collapsed: Record<string, boolean>;
+    activeRoute: RouteDescriptor | null;
+    activeSlug: string;
+  };
 }
