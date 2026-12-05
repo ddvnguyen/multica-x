@@ -30,7 +30,7 @@ beforeEach(() => {
 
 describe("SidebarHost registration (replaces the native trees)", () => {
   it("registers one webview view under the Multica container", () => {
-    const host = new SidebarHost(__context() as never, { panels: () => undefined });
+    const host = new SidebarHost(__context() as never, () => {}, { panels: () => undefined });
     host.register();
     expect(Object.keys(__windowState.registeredViews)).toEqual([SIDEBAR_VIEW_ID]);
     host.dispose();
@@ -38,7 +38,7 @@ describe("SidebarHost registration (replaces the native trees)", () => {
 
   it("defaults to the Work area and persists the selected area globally", async () => {
     const context = __context() as never;
-    const host = new SidebarHost(context, { panels: () => undefined });
+    const host = new SidebarHost(context, () => {}, { panels: () => undefined });
     host.register();
     __resolveSidebarView();
     await host.selectArea("docs");
@@ -62,7 +62,7 @@ describe("SidebarHost registration (replaces the native trees)", () => {
 
 describe("SidebarHost tabs (active route sync)", () => {
   it("posts the active tab's route so the side bar highlights that row", () => {
-    const host = new SidebarHost(__context() as never, { panels: () => undefined });
+    const host = new SidebarHost(__context() as never, () => {}, { panels: () => undefined });
     host.register();
     __resolveSidebarView();
     host.setActiveTab({ route: { view: "issue", issueId: "M-1" }, slug: "moct" });
@@ -73,7 +73,7 @@ describe("SidebarHost tabs (active route sync)", () => {
   });
 
   it("clears the highlight when no Multica tab is active", () => {
-    const host = new SidebarHost(__context() as never, { panels: () => undefined });
+    const host = new SidebarHost(__context() as never, () => {}, { panels: () => undefined });
     host.register();
     __resolveSidebarView();
     host.setActiveTab(null);
@@ -86,7 +86,7 @@ describe("SidebarHost tabs (active route sync)", () => {
   it("opens the tab the side bar row names", async () => {
     const manager = panels();
     const context = __context() as never;
-    const host = new SidebarHost(context, { panels: () => manager as never });
+    const host = new SidebarHost(context, () => {}, { panels: () => manager as never });
     host.register();
     const view = __resolveSidebarView();
     const listeners: Array<(message: { kind: string; route?: { view: string } }) => void> = [];
@@ -94,9 +94,11 @@ describe("SidebarHost tabs (active route sync)", () => {
       for (const listener of listeners) listener(message as { kind: string; route?: { view: string } });
     });
     // The view resolves with a boot render; drive the row click directly.
+    // A failing-before test for the relay: the side bar speaks the same
+    // bridge protocol as the panels, so its queries reach Multica.
     await (
       host as unknown as {
-        onMessage: (message: { kind: string; route: { view: string } }) => Promise<void>;
+        onMessage: (message: { kind: string; route?: { view: string } }) => Promise<void>;
       }
     ).onMessage({ kind: "sidebar-open-route", route: { view: "inbox" } });
     expect(manager.opened).toEqual([{ route: { view: "inbox" }, activate: true }]);
@@ -104,10 +106,58 @@ describe("SidebarHost tabs (active route sync)", () => {
   });
 });
 
+describe("SidebarHost relay (same bridge as the panels)", () => {
+  it("serves the side bar's queries through the host token", async () => {
+    const { __setConfig, __context } = await import("../../test/vscode");
+    __setConfig({ serverUrl: "http://127.0.0.1:9", workspaceSlug: "moct" });
+    const base = __context() as unknown as {
+      secrets: { get: () => Promise<string | undefined> };
+      globalState: { get: (key: string) => unknown; update: (key: string, value: unknown) => Promise<void> };
+      extensionUri: unknown;
+      extensionPath: string;
+      extension: { packageJSON: Record<string, unknown> };
+    };
+    base.secrets = { get: async () => "test-token" };
+    const context = base as never;
+    const host = new SidebarHost(context, () => {}, { panels: () => undefined });
+    host.register();
+    const view = __resolveSidebarView();
+    const posted: unknown[] = [];
+    view.webview.postMessage = (message: unknown) => {
+      posted.push(message);
+      return Promise.resolve(true);
+    };
+    // Drive a bridge http message the way the webview's fetch sends it.
+    const seen: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        seen.push(String(url));
+        return new Response("[]", { status: 200 });
+      }),
+    );
+    await (
+      host as unknown as {
+        onMessage: (message: { kind: string; id: string; url: string; method: string; headers: Record<string, string> }) => Promise<void>;
+      }
+    ).onMessage({
+      kind: "http",
+      id: "q-1",
+      url: "https://multica.vscode-bridge/api/workspaces",
+      method: "GET",
+      headers: {},
+    });
+    expect(seen.some((url) => url.includes("/api/workspaces"))).toBe(true);
+    expect(posted.some((message) => (message as { kind: string }).kind === "http-result")).toBe(true);
+    vi.unstubAllGlobals();
+    host.dispose();
+  });
+});
+
 describe("SidebarHost badges (server counts, not list lengths)", () => {
   it("paints unread + pending on the Activity Bar view and clears on failure", async () => {
     const context = __context() as never;
-    const host = new SidebarHost(context, { panels: () => undefined });
+    const host = new SidebarHost(context, () => {}, { panels: () => undefined });
     host.register();
     const view = __resolveSidebarView();
     vi.spyOn(api, "getUnreadCount").mockResolvedValue(148);

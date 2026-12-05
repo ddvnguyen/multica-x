@@ -15,12 +15,19 @@
  */
 
 import * as vscode from "vscode";
-import type { BootPayload, SidebarMessage, SidebarState } from "../shared/protocol";
-import type { RouteDescriptor } from "../shared/protocol";
+import type {
+  BootPayload,
+  HostMessage,
+  RouteDescriptor,
+  SidebarMessage,
+  SidebarState,
+  WebviewMessage,
+} from "../shared/protocol";
 import { getUnreadCount, listDecisions } from "./api";
 import { getIssue } from "./api";
-import { readStorage, serverUrl, workspaceSlug } from "./config";
+import { readStorage, readToken, serverUrl, workspaceSlug } from "./config";
 import { renderWebviewHtml } from "./html";
+import { Relay } from "./relay";
 import type { PanelManager } from "./panels";
 
 /** The side bar's view id under the `multica` Activity Bar container. */
@@ -82,12 +89,25 @@ export class SidebarHost implements vscode.Disposable {
   private view: vscode.WebviewView | undefined;
   private readonly disposables: vscode.Disposable[] = [];
   private readonly context: vscode.ExtensionContext;
+  private readonly relay: Relay;
+  private readonly log: (message: string) => void;
   private readonly panels: () => PanelManager | undefined;
   private unread = 0;
   private pendingDecisions = 0;
 
-  constructor(context: vscode.ExtensionContext, options: SidebarHostOptions) {
+  constructor(
+    context: vscode.ExtensionContext,
+    log: (message: string) => void,
+    options: SidebarHostOptions,
+  ) {
     this.context = context;
+    this.relay = new Relay({
+      serverUrl,
+      workspaceSlug,
+      token: () => readToken(this.context),
+      log,
+    });
+    this.log = log;
     this.panels = options.panels;
   }
 
@@ -153,6 +173,8 @@ export class SidebarHost implements vscode.Disposable {
   dispose(): void {
     for (const disposable of this.disposables) disposable.dispose();
     this.disposables.length = 0;
+    this.relay.detach("sidebar:");
+    this.relay.dispose();
     this.view = undefined;
   }
 
@@ -182,7 +204,7 @@ export class SidebarHost implements vscode.Disposable {
       boot,
       "sidebar.html",
     );
-    view.webview.onDidReceiveMessage((message: SidebarMessage) => {
+    view.webview.onDidReceiveMessage((message: HostMessage | SidebarMessage) => {
       void this.onMessage(message);
     });
     this.paintBadge();
@@ -205,8 +227,32 @@ export class SidebarHost implements vscode.Disposable {
     };
   }
 
-  private async onMessage(message: SidebarMessage): Promise<void> {
+  /**
+   * The webview's network half: the same bridge protocol the panels speak
+   * (HTTP + sockets through the host's relay, which owns the token), plus
+   * the side bar's own row/area messages. Namespaced so the shared upstream
+   * socket fans frames to the side bar apart from every tab.
+   */
+  private async onMessage(message: HostMessage | SidebarMessage): Promise<void> {
+    const post = (outgoing: WebviewMessage): void => {
+      void this.view?.webview.postMessage(outgoing);
+    };
     switch (message.kind) {
+      case "ready":
+        await this.render();
+        return;
+      case "http":
+        await this.relay.handleHttp(message, post);
+        return;
+      case "ws-connect":
+        await this.relay.connect(message, post, "sidebar:");
+        return;
+      case "ws-send":
+        this.relay.send(message.id, message.data, "sidebar:");
+        return;
+      case "ws-close":
+        this.relay.close(message.id, "sidebar:");
+        return;
       case "sidebar-select-area":
         await this.selectArea(message.area);
         return;
@@ -219,6 +265,17 @@ export class SidebarHost implements vscode.Disposable {
       case "sidebar-reload":
         await this.render();
         return;
+      case "open-external":
+      case "download":
+      case "storage-set":
+      case "storage-delete":
+      case "sign-in":
+      case "reload":
+      case "notify":
+      case "open-panel": {
+        this.log(`sidebar: ignored message ${message.kind}`);
+        return;
+      }
     }
   }
 

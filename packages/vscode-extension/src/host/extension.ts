@@ -52,7 +52,7 @@ export function activate(context: vscode.ExtensionContext): void {
     resolveTitle: (issueId) => resolveIssueTitle(context, issueId),
   });
   panels = manager;
-  const host = new SidebarHost(context, {
+  const host = new SidebarHost(context, (message) => log.appendLine(message), {
     panels: () => panels,
   });
   sidebar = host;
