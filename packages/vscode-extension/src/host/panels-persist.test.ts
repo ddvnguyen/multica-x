@@ -1,12 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
+// The webview bundle only exists after `vite build` (absent in CI); the
+// merge under test is about the saved list, not the HTML.
+vi.mock("./html", () => ({ renderWebviewHtml: () => "<html></html>" }));
 import { __context, __setConfig } from "../../test/vscode";
 import { OPEN_TABS_KEY, PanelManager } from "./panels";
 import type { RouteDescriptor } from "../shared/protocol";
-
-function log() {
-  return { appendLine: () => {} } as never;
-}
 
 interface TestGlobalState {
   get: (key: string) => RouteDescriptor[] | undefined;
@@ -17,6 +16,10 @@ function savedRoutes(context: unknown): RouteDescriptor[] {
   if (!("globalState" in context)) return [];
   const { globalState } = context as { globalState: TestGlobalState };
   return globalState.get(OPEN_TABS_KEY) ?? [];
+}
+
+function log() {
+  return { appendLine: () => {} } as never;
 }
 
 describe("persist keeps hidden revived tabs", () => {
