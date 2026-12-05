@@ -39,7 +39,7 @@ func requeueChatTaskSupplements(ctx context.Context, q *db.Queries, task db.Agen
 			continue
 		}
 		attr := attribution.DirectHumanRun(row.AuthorID, attribution.EvidenceChat, row.ChatSessionID)
-		source, _, evidenceKind, evidenceRef := attributionCreateParams(attr)
+		source, _, evidenceKind, evidenceRef := attributionCreateParams(ctx, attr)
 		next, err := q.CreateChatTask(ctx, db.CreateChatTaskParams{
 			// Only members create supplements; the requeued turn keeps the
 			// verified member stamp an explicit skill selection requires.

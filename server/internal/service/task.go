@@ -26,6 +26,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
@@ -858,7 +859,15 @@ func (s *TaskService) applyAttributionFallback(ctx context.Context, attr attribu
 // attributionCreateParams maps a resolved attribution onto the CreateAgentTask
 // provenance columns. originator_source is always stamped (never NULL for a new
 // row); delegation lineage and evidence are stamped only when present.
-func attributionCreateParams(attr attribution.Result) (source pgtype.Text, delegatedFrom pgtype.UUID, evidenceKind pgtype.Text, evidenceRef pgtype.UUID) {
+//
+// It is the ONE place a run's attribution is finalized for the queue, so it is
+// where middleware.ResolveEnqueuedAttribution applies the M-752 relabelling:
+// a machine task credential makes the run agent_run, and a direct_human result
+// no person acted on becomes creator_fallback. Every write path — including the
+// comment merge and the quick-create retry that used to bypass it — must come
+// through here, or the run it writes can still claim a person asked.
+func attributionCreateParams(ctx context.Context, attr attribution.Result) (source pgtype.Text, delegatedFrom pgtype.UUID, evidenceKind pgtype.Text, evidenceRef pgtype.UUID) {
+	attr = middleware.ResolveEnqueuedAttribution(ctx, attr)
 	source = pgtype.Text{String: attr.Source.String(), Valid: true}
 	delegatedFrom = attr.DelegatedFromTaskID
 	evidenceKind = pgtype.Text{String: string(attr.EvidenceKind), Valid: attr.EvidenceKind != ""}
@@ -1406,7 +1415,17 @@ func (s *TaskService) EnqueueTaskForIssue(ctx context.Context, issue db.Issue, t
 // crash-safe fallback; the channel router promotes the task as soon as the
 // detached attachment transaction settles.
 func (s *TaskService) EnqueueDeferredChannelIssueTask(ctx context.Context, issue db.Issue, fireAt time.Time) (db.AgentTaskQueue, error) {
-	task, err := s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{Time: fireAt, Valid: true}, OriginDerived)
+	return s.EnqueueDeferredChannelIssueTaskByActor(ctx, issue, fireAt, pgtype.UUID{})
+}
+
+// EnqueueDeferredChannelIssueTaskByActor is the create-with-assignee variant of
+// EnqueueDeferredChannelIssueTask. actorUserID is the member who created the
+// issue with the assignee, and becomes the accountable human for the run
+// (M-752 R1): without it the run fell back to the issue creator and was
+// relabelled creator_fallback, so a person's own create no longer looked like
+// their own action.
+func (s *TaskService) EnqueueDeferredChannelIssueTaskByActor(ctx context.Context, issue db.Issue, fireAt time.Time, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
+	task, err := s.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", actorUserID, pgtype.UUID{}, pgtype.Timestamptz{Time: fireAt, Valid: true}, OriginDerived)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
@@ -1423,8 +1442,14 @@ func (s *TaskService) EnqueueDeferredChannelIssueTask(ctx context.Context, issue
 // claimed while deferred, so the optional external overlay is hydrated after
 // commit without holding database locks across a network call.
 func (s *TaskService) createDeferredChannelIssueTaskWithQueries(ctx context.Context, q *db.Queries, issue db.Issue, fireAt time.Time) (db.AgentTaskQueue, error) {
+	return s.createDeferredChannelIssueTaskWithActor(ctx, q, issue, fireAt, pgtype.UUID{})
+}
+
+// createDeferredChannelIssueTaskWithActor is the create-with-assignee variant
+// that runs inside the issue's transaction (M-752 R1).
+func (s *TaskService) createDeferredChannelIssueTaskWithActor(ctx context.Context, q *db.Queries, issue db.Issue, fireAt time.Time, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
 	txService := &TaskService{Queries: q}
-	return txService.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{Time: fireAt, Valid: true}, OriginDerived)
+	return txService.enqueueIssueTask(ctx, issue, pgtype.UUID{}, false, "", actorUserID, pgtype.UUID{}, pgtype.Timestamptz{Time: fireAt, Valid: true}, OriginDerived)
 }
 
 // hydrateDeferredChannelIssueTaskOverlay fills the optional Composio overlay
@@ -1622,7 +1647,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 	if tierErr != nil {
 		return db.AgentTaskQueue{}, tierErr
 	}
-	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
+	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(ctx, attr)
 	inheritedSquadID := s.resolveInheritedSquadID(ctx, issue, issue.AssigneeID, pgtype.UUID{}, attrDelegatedFrom)
 	// M-604: fold every correction signal known here. A non-fresh manual
 	// rerun resumes the source run to fix it; a member comment on a failed
@@ -1886,7 +1911,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 	if tierErr != nil {
 		return db.AgentTaskQueue{}, tierErr
 	}
-	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
+	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(ctx, attr)
 	resolvedSquadID := s.resolveInheritedSquadID(ctx, issue, agentID, squadID, attrDelegatedFrom)
 	// M-604: same fold as the issue impl — non-fresh rerun, or a member
 	// comment on a failed/sent-back card. Back-step dispatch ORs in below
@@ -2132,7 +2157,7 @@ func (s *TaskService) enqueueQuickCreateTaskWithOverride(ctx context.Context, wo
 	if err := s.guardQuickCreateProjectAccess(ctx, workspaceID, agent, requesterID, attr.AccountableUserID, projectID, parentIssueID); err != nil {
 		return db.AgentTaskQueue{}, err
 	}
-	attrSource, _, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
+	attrSource, _, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(ctx, attr)
 	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, requesterID, agent)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
@@ -2287,12 +2312,19 @@ func (s *TaskService) RetrySourceContextQuickCreate(ctx context.Context, workspa
 	if _, err := qtx.LockAgentForTaskEnqueue(ctx, parent.AgentID); err != nil {
 		return nil, fmt.Errorf("lock source context retry agent: %w", err)
 	}
+	// M-752 R2: this write builds its own INSERT, so it passes the attribution
+	// choke point itself rather than hard-coding the label in SQL. A machine
+	// task credential retrying the item becomes agent_run, not direct_human.
+	retrySource, retryDelegatedFrom, _, _ := attributionCreateParams(ctx,
+		attribution.DirectHumanRun(requesterID, attribution.EvidenceRerun, sourceTaskID))
 	child, err := qtx.CreateManualQuickCreateRetryTask(ctx, db.CreateManualQuickCreateRetryTaskParams{
 		ActorUserID:          requesterID,
 		RuntimeMcpOverlay:    overlay.Overlay,
 		RuntimeConnectedApps: overlay.ConnectedApps,
 		NewTaskID:            dbid.NewV7(),
 		SourceTaskID:         sourceTaskID,
+		OriginatorSource:     retrySource,
+		DelegatedFromTaskID:  retryDelegatedFrom,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create source context manual retry: %w", err)
@@ -2416,7 +2448,7 @@ func (s *TaskService) PrepareChatTaskEnqueue(
 			"agent_id", util.UUIDToString(agentID))
 		return PreparedChatTaskEnqueue{}, err
 	}
-	attrSource, _, attrEvidenceKind, _ := attributionCreateParams(attr)
+	attrSource, _, attrEvidenceKind, _ := attributionCreateParams(ctx, attr)
 	runtimeOverlay, err := s.buildRuntimeMCPOverlay(ctx, initiatorUserID, agent)
 	if err != nil {
 		return PreparedChatTaskEnqueue{}, err
@@ -2966,7 +2998,7 @@ func (s *TaskService) sendDirectChatMessageWithOverride(
 	if err != nil {
 		return nil, err
 	}
-	attrSource, _, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
+	attrSource, _, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(ctx, attr)
 
 	var out DirectChatSendResult
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {

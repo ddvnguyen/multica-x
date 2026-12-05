@@ -15,6 +15,11 @@
 // Hard invariant (MUL-4302 §1.3): the accountable human is "on behalf of", never
 // blame. The SOURCE label is provenance only — no permission decision reads it.
 //
+// ONE exception, from M-752: a trusted agent's admin rights are gated on
+// TaskRun.HumanPrompted, which reads the chain root's source. That is why
+// agent_run and creator_fallback are TERMINAL — every rule that labels a chain
+// must fail closed there unless it can prove a person's own action started it.
+//
 // The originator (Result.UserID) IS the authorization value, and since MUL-6951
 // this package decides it for autopilot runs: TriggerOwner names the human an
 // armed autopilot acts as, which canInvokeAgent then honors. That grant is exactly
@@ -78,6 +83,23 @@ const (
 	// applied. Distinct from a NULL (pre-migration) source: it is an explicit
 	// "we looked and found no human in the chain" marker.
 	SourceUnattributed Source = "unattributed"
+	// SourceCreatorFallback — the resolving rule named the issue creator, but
+	// no human ACTED: nobody clicked anything, the run was derived on a
+	// human's behalf (an agent closing the last child of a member-created
+	// parent, an agent assigning a member-created issue). M-752 R1. It is
+	// terminal: the chain walk stops here, and it never counts as
+	// human-prompted. Kept separate from owner_fallback so the audit trail
+	// still names the person whose issue the run derives from.
+	SourceCreatorFallback Source = "creator_fallback"
+	// SourceAgentRun — a machine credential enqueued the run, so no person's
+	// own action started it, whatever the resolving rule would have said.
+	// M-752 substituted it at the write choke point for every run enqueued
+	// with a task token: the eight quick-create / chat / trigger /
+	// assign / rerun paths that used to stamp direct_human. It carries the
+	// originator the resolving rule found (authorization is unchanged), but
+	// it is TERMINAL — the chain walk stops here, and HumanPrompted reads
+	// it as "not a person's own action".
+	SourceAgentRun Source = "agent_run"
 )
 
 // Precise reports whether src is a compliance-grade (non-degraded) attribution.
@@ -90,6 +112,15 @@ func (src Source) Precise() bool {
 	default:
 		return false
 	}
+}
+
+// HumanAnswered reports whether src is proof that a person's own action asked for
+// the chain of runs that carries it: direct_human, or the creator fallback that
+// R1 split out of it. Notification rules read this; authorization reads the
+// originator instead, and HumanPrompted is the stricter gate for a trusted
+// agent's admin rights.
+func (src Source) HumanAnswered() bool {
+	return src == SourceDirectHuman || src == SourceCreatorFallback
 }
 
 // String returns the raw source label (defaults to unattributed when empty) so
@@ -183,8 +214,14 @@ type Result struct {
 	// enqueue: a member comment, an assign/promote/manual trigger/rerun by an
 	// actor, a chat message, a quick-create. It is false for runs derived on a
 	// human's behalf (issue-creator fallback for system wakeups, delegation,
-	// trigger_owner), even though some of those also carry SourceDirectHuman.
-	// Activity reporting only — never consulted for authorization.
+	// trigger_owner), even though some of those also carry SourceDirectHuman
+	// before the write choke point relabels them.
+	//
+	// Since M-752 it is ALSO an input to the trust decision: the write choke
+	// point keeps direct_human only when this is true, and relabels the rest
+	// creator_fallback or agent_run. So a new source constructor must set it
+	// honestly — it still never decides authorization, but it now decides
+	// whether a run counts as human-prompted.
 	HumanAction bool
 	// HumanActedAt is when that action happened, when it is known to differ from
 	// the enqueue time (a member comment folded or re-enqueued later). Invalid
@@ -378,6 +415,41 @@ func DirectHumanRun(userID pgtype.UUID, evidenceKind EvidenceKind, evidenceRefID
 	})
 }
 
+// AgentRun relabels base for a run enqueued with a machine task credential
+// (M-752). It keeps the person the resolving rule found, so authorization —
+// and the composio overlay — behave exactly as before, and records which run
+// enqueued it. Only the label changes, and it changes to a TERMINAL one: the
+// chain walk stops here, so HumanPrompted reads the run as not prompted,
+// however much the labels below it claim a person acted.
+//
+// It is applied at the ONE write choke point for every attribution written
+// while middleware.TaskRunFromContext is present, rather than at each of the
+// eight paths that used to stamp direct_human, so a new path cannot reopen
+// the hole.
+func AgentRun(base Result, enqueuingTaskID pgtype.UUID) Result {
+	base.Source = SourceAgentRun
+	if enqueuingTaskID.Valid {
+		base.DelegatedFromTaskID = enqueuingTaskID
+	}
+	base.HumanAction = false
+	base.HumanActedAt = pgtype.Timestamptz{}
+	return finalizeAttribution(base)
+}
+
+// CreatorFallback relabels a direct_human result that no human acted on —
+// HumanAction is false — as the terminal creator_fallback (M-752 R1). A run
+// derived on a human's behalf (an agent closing the last child of a
+// member-created parent) keeps the issue creator as its person, but must not
+// pass as one the person asked for. A result any human did act on, or one
+// another rule already resolved, passes through unchanged.
+func CreatorFallback(r Result) Result {
+	if r.Source != SourceDirectHuman || r.HumanAction {
+		return r
+	}
+	r.Source = SourceCreatorFallback
+	return finalizeAttribution(r)
+}
+
 // Unattributed builds an explicit "no human resolved" result for an enqueue path
 // that currently carries no accountable human — today only the autopilot run_only
 // dispatch, whose precise rule_owner attribution (accountable = the active rule
@@ -506,7 +578,11 @@ func DelegatedSubscriber(f SubscriptionFacts) (pgtype.UUID, string, bool) {
 	if f.CreatorType != "agent" || !f.OriginOriginator.Valid {
 		return pgtype.UUID{}, "", false
 	}
-	if f.OriginRootSource != SourceDirectHuman {
+	// R1 split "the run carries a person" from "a person asked": a run the
+	// creator fallback resolved still answers a person's own request for
+	// notifications, while an agent-run prefix (a machine credential enqueued
+	// it) does not.
+	if !f.OriginRootSource.HumanAnswered() {
 		return pgtype.UUID{}, "", false
 	}
 	switch f.OriginType {
