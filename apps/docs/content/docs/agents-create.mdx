@@ -186,7 +186,7 @@ In the **Settings → MCP servers** list, each server shows "Used by N agents" o
 
 - **Configuration is write-only.** Once saved, URLs, commands, headers, and environment values are never shown again, to anyone, owners included. To change them, click **Replace configuration** and enter a complete new configuration. Renaming keeps the configuration and every assignment.
 - **Deleting affects every agent.** Removing a server in Settings also removes it from every agent it was assigned to, starting with each agent's next run. To stop just one agent from using it, switch it off or remove it on that agent's **MCP** tab.
-- **Permissions.** Members can see the list but can't add or change servers. Assigning or removing a server on an agent takes that agent's owner or a workspace `owner` or `admin`. An agent can't add servers or change assignments through the CLI while it runs.
+- **Permissions.** Members can see the list but can't add or change servers. Assigning or removing a server on an agent takes that agent's owner or a workspace `owner` or `admin`. An agent can't change assignments through the CLI while it runs, and can add servers only under [Trusted automation](/auth-tokens).
 
 The CLI does the same. Configurations usually contain tokens, so pass them from a file or stdin rather than as a command-line argument:
 

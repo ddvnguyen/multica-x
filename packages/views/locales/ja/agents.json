@@ -166,6 +166,13 @@
     "updated": "{{when}}に更新"
   },
   "inspector": {
+    "trusted_automation": {
+      "title": "信頼された自動化",
+      "admin_label": "ワークスペースを管理する",
+      "admin_desc": "人が開始した実行で、実行に関わる全員がワークスペースのオーナーまたは管理者の場合にのみ適用されます。",
+      "cross_workspace_label": "他のワークスペースで操作する",
+      "cross_workspace_desc": "人が開始した実行で、実行に関わる全員が所属するワークスペースにのみ適用されます。"
+    },
     "section_profile": "プロフィール",
     "section_execution": "実行設定",
     "qoder_execution_note": "モデル、ツール、スキルは Qoder Cloud Agents のエージェントで設定します。",
@@ -951,6 +958,7 @@
       "iteration_limit": "反復回数の上限に達しました",
       "agent_blocked": "人による入力を待機中",
       "api_invalid_request": "モデル API に拒否されました",
+      "prompt_policy_refused": "利用ポリシーによりプロバイダーがターンを拒否しました",
       "skill_bundle_unavailable": "エージェントのスキルをダウンロードできませんでした",
       "runtime_cli_timeout": "ローカルランタイム CLI がタイムアウトしました",
       "environment_prepare_failed": "実行環境を準備できませんでした",

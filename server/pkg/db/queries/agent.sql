@@ -178,6 +178,8 @@ UPDATE agent SET
     conversation_starters = COALESCE(sqlc.narg('conversation_starters'), conversation_starters),
     composio_toolkit_allowlist = COALESCE(sqlc.narg('composio_toolkit_allowlist')::text[], composio_toolkit_allowlist),
     tool_details_visibility = COALESCE(sqlc.narg('tool_details_visibility'), tool_details_visibility),
+    allow_human_triggered_admin = COALESCE(sqlc.narg('allow_human_triggered_admin')::boolean, allow_human_triggered_admin),
+    allow_cross_workspace = COALESCE(sqlc.narg('allow_cross_workspace')::boolean, allow_cross_workspace),
     updated_at = now()
 WHERE id = $1
 RETURNING *;
@@ -1727,14 +1729,8 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
     status IN ('completed', 'cancelled')
     OR (
       status = 'failed'
-      AND COALESCE(failure_reason, '') NOT IN ('iteration_limit', 'agent_fallback_message', 'codex_semantic_inactivity', 'agent_error.context_overflow', 'codex_resume_oversized', 'opencode_clock_skew')
-      -- Older daemons also labeled an explicit provider filter api_invalid_request.
-      -- Only override the generic 400 guard; independent history failures still apply.
-      AND CASE WHEN error ILIKE '%400%' AND error ILIKE '%invalid_request_error%'
-               THEN error ~* $filter$(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))$filter$
-                    AND NOT starts_with(lower(error), 'claude ended the turn with stop_reason=refusal')
-               ELSE COALESCE(failure_reason, '') <> 'api_invalid_request'
-          END
+      AND COALESCE(failure_reason, '') NOT IN ('iteration_limit', 'agent_fallback_message', 'api_invalid_request', 'codex_semantic_inactivity', 'agent_error.context_overflow', 'codex_resume_oversized', 'opencode_clock_skew', 'prompt_policy_refused')
+      AND NOT (COALESCE(error, '') ILIKE '%400%' AND COALESCE(error, '') ILIKE '%invalid_request_error%')
       AND NOT (COALESCE(error, '') ILIKE '%image dimensions exceed max allowed size%' AND COALESCE(error, '') ILIKE '%image.source.base64.data%')
       -- A provider credential-resolution failure ("Could not resolve
       -- authentication method...") is deterministic on resume: the missing

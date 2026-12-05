@@ -156,6 +156,13 @@
     "id_copied_toast": "ID do agente copiado"
   },
   "inspector": {
+    "trusted_automation": {
+      "title": "Automação confiável",
+      "admin_label": "Administrar o espaço de trabalho",
+      "admin_desc": "Vale apenas para execuções iniciadas por uma pessoa, quando todas as pessoas por trás da execução são proprietárias ou administradoras do espaço de trabalho.",
+      "cross_workspace_label": "Atuar em outros espaços de trabalho",
+      "cross_workspace_desc": "Vale apenas para execuções iniciadas por uma pessoa, em espaços de trabalho dos quais todas as pessoas por trás da execução são membros."
+    },
     "section_profile": "Perfil",
     "section_execution": "Execução",
     "qoder_execution_note": "Modelo, ferramentas e skills são definidos no agente no Qoder Cloud Agents.",
@@ -1006,6 +1013,7 @@
       "iteration_limit": "Limite de iterações atingido",
       "agent_blocked": "Aguardando resposta humana",
       "api_invalid_request": "Rejeitada pela API do modelo",
+      "prompt_policy_refused": "Provedor recusou a vez pela sua política de uso",
       "skill_bundle_unavailable": "Não foi possível baixar as skills do agente",
       "runtime_cli_timeout": "Tempo limite da CLI do runtime local excedido",
       "environment_prepare_failed": "Não foi possível preparar o ambiente de execução",

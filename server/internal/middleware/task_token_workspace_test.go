@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -31,13 +32,22 @@ const (
 	ttSlugDBError = "ws-db-error"
 )
 
-// fakeTaskTokenDB is a minimal db.DBTX that answers the two queries the
-// task-token auth path issues: GetTaskTokenByHash and GetWorkspaceBySlug.
-// Anything else fails the test, so an unexpected query on this path is
-// caught rather than silently returning zero values.
+// fakeTaskTokenDB is a minimal db.DBTX that answers the queries the
+// task-token path issues: GetTaskTokenByHash and GetWorkspaceBySlug, and for
+// a cross-workspace target GetDelegatedSubscriptionFacts and
+// GetMemberByUserAndWorkspace. Anything else fails the test, so an unexpected
+// query on this path is caught rather than silently returning zero values.
 type fakeTaskTokenDB struct {
 	t         *testing.T
 	lookupErr error
+
+	originatorID        string
+	agentOwnerID        string
+	allowCrossWorkspace bool
+	// rootSource labels the first run of the chain; empty means no such run.
+	rootSource string
+	// roles maps a user and a workspace to the user's role there.
+	roles map[[2]string]string
 }
 
 func (f *fakeTaskTokenDB) Exec(context.Context, string, ...interface{}) (pgconn.CommandTag, error) {
@@ -65,6 +75,32 @@ func (f *fakeTaskTokenDB) QueryRow(_ context.Context, sql string, args ...interf
 			*dest[3].(*pgtype.UUID) = util.MustParseUUID(ttAgentID)
 			*dest[4].(*pgtype.UUID) = util.MustParseUUID(ttWorkspaceA)
 			*dest[5].(*pgtype.UUID) = util.MustParseUUID(ttUserID)
+			if f.originatorID != "" {
+				*dest[8].(*pgtype.UUID) = util.MustParseUUID(f.originatorID)
+			}
+			if f.agentOwnerID != "" {
+				*dest[10].(*pgtype.UUID) = util.MustParseUUID(f.agentOwnerID)
+			}
+			*dest[12].(*bool) = f.allowCrossWorkspace
+		}}
+	case strings.Contains(sql, "name: GetDelegatedSubscriptionFacts"):
+		if f.rootSource == "" {
+			return fakeRow{err: pgx.ErrNoRows}
+		}
+		return fakeRow{scan: func(dest ...any) {
+			*dest[0].(*pgtype.UUID) = util.MustParseUUID(f.originatorID)
+			*dest[1].(*pgtype.Text) = pgtype.Text{String: f.rootSource, Valid: true}
+		}}
+	case strings.Contains(sql, "name: GetMemberByUserAndWorkspace "):
+		user, workspace := args[0].(pgtype.UUID), args[1].(pgtype.UUID)
+		role, ok := f.roles[[2]string{util.UUIDToString(user), util.UUIDToString(workspace)}]
+		if !ok {
+			return fakeRow{err: pgx.ErrNoRows}
+		}
+		return fakeRow{scan: func(dest ...any) {
+			*dest[1].(*pgtype.UUID) = workspace
+			*dest[2].(*pgtype.UUID) = user
+			*dest[3].(*string) = role
 		}}
 	case strings.Contains(sql, "name: GetWorkspaceBySlug"):
 		var id string
@@ -288,5 +324,169 @@ func TestAuth_JWTWorkspaceSelectorUntouched(t *testing.T) {
 	}
 	if gotWorkspace != ttWorkspaceB {
 		t.Fatalf("X-Workspace-ID = %q, want client value %q", gotWorkspace, ttWorkspaceB)
+	}
+}
+
+const (
+	ttOriginatorID = "55555555-0000-4000-8000-000000000005"
+	ttAgentOwnerID = "66666666-0000-4000-8000-000000000006"
+)
+
+// crossWorkspaceDB is a run allowed to act in workspace B: its agent opted
+// in, a person prompted it, and everyone behind it is a member there.
+func crossWorkspaceDB(t *testing.T) *fakeTaskTokenDB {
+	return &fakeTaskTokenDB{
+		t:                   t,
+		originatorID:        ttOriginatorID,
+		agentOwnerID:        ttAgentOwnerID,
+		allowCrossWorkspace: true,
+		rootSource:          "direct_human",
+		roles: map[[2]string]string{
+			{ttUserID, ttWorkspaceA}:       "owner",
+			{ttOriginatorID, ttWorkspaceA}: "owner",
+			{ttAgentOwnerID, ttWorkspaceA}: "owner",
+			{ttUserID, ttWorkspaceB}:       "owner",
+			{ttOriginatorID, ttWorkspaceB}: "member",
+			{ttAgentOwnerID, ttWorkspaceB}: "admin",
+		},
+	}
+}
+
+// crossWorkspaceDenials each remove one condition of crossWorkspaceDB.
+var crossWorkspaceDenials = []struct {
+	name     string
+	change   func(*fakeTaskTokenDB)
+	wantBody string
+}{
+	{"agent did not opt in", func(f *fakeTaskTokenDB) { f.allowCrossWorkspace = false }, errTaskTokenWorkspaceMismatch},
+	{"no originator", func(f *fakeTaskTokenDB) { f.originatorID = "" }, errTaskTokenWorkspaceMismatch},
+	{"armed trigger started the chain", func(f *fakeTaskTokenDB) { f.rootSource = "trigger_owner" }, errTaskTokenWorkspaceMismatch},
+	{"chain start unknown", func(f *fakeTaskTokenDB) { f.rootSource = "" }, errTaskTokenWorkspaceMismatch},
+	{"runtime owner not a member", func(f *fakeTaskTokenDB) { delete(f.roles, [2]string{ttUserID, ttWorkspaceB}) }, ErrTaskRunPersonNotMember.Error()},
+	{"agent owner not a member", func(f *fakeTaskTokenDB) { delete(f.roles, [2]string{ttAgentOwnerID, ttWorkspaceB}) }, ErrTaskRunPersonNotMember.Error()},
+	{"originator not a member", func(f *fakeTaskTokenDB) { delete(f.roles, [2]string{ttOriginatorID, ttWorkspaceB}) }, ErrTaskRunPersonNotMember.Error()},
+}
+
+func serveTaskToken(handler http.Handler, target string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("GET", target, nil)
+	req.Header.Set("Authorization", "Bearer "+ttTestToken)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	return w
+}
+
+func TestAuth_TaskTokenCrossWorkspaceSelectors(t *testing.T) {
+	serve := func(fake *fakeTaskTokenDB, target string, headers map[string]string) (*httptest.ResponseRecorder, string) {
+		var got string
+		handler := Auth(db.New(fake), nil, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Get("X-Workspace-ID")
+		}))
+		return serveTaskToken(handler, target, headers), got
+	}
+
+	allowed := []struct {
+		name    string
+		target  string
+		headers map[string]string
+		want    string
+	}{
+		{"no selector stays bound", "/api/projects", nil, ttWorkspaceA},
+		{"header id", "/api/projects", map[string]string{"X-Workspace-ID": ttWorkspaceB}, ttWorkspaceB},
+		{"header slug", "/api/projects", map[string]string{"X-Workspace-Slug": ttSlugB}, ttWorkspaceB},
+		{"query id", "/api/projects?workspace_id=" + ttWorkspaceB, nil, ttWorkspaceB},
+		{"query slug", "/api/projects?workspace_slug=" + ttSlugB, nil, ttWorkspaceB},
+		{"agreeing selectors", "/api/projects?workspace_id=" + ttWorkspaceB, map[string]string{"X-Workspace-Slug": ttSlugB}, ttWorkspaceB},
+	}
+	for _, tc := range allowed {
+		t.Run(tc.name, func(t *testing.T) {
+			w, got := serve(crossWorkspaceDB(t), tc.target, tc.headers)
+			if w.Code != http.StatusOK || got != tc.want {
+				t.Fatalf("status = %d, workspace = %q, want 200 and %q (body %s)", w.Code, got, tc.want, w.Body.String())
+			}
+		})
+	}
+
+	for _, tc := range crossWorkspaceDenials {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := crossWorkspaceDB(t)
+			tc.change(fake)
+			w, got := serve(fake, "/api/projects", map[string]string{"X-Workspace-ID": ttWorkspaceB})
+			if w.Code != http.StatusForbidden || got != "" || !strings.Contains(w.Body.String(), tc.wantBody) {
+				t.Fatalf("status = %d, body %s, want 403 %q before the handler", w.Code, w.Body.String(), tc.wantBody)
+			}
+		})
+	}
+
+	conflicts := []struct {
+		name    string
+		target  string
+		headers map[string]string
+	}{
+		{"header A, query B", "/api/projects?workspace_id=" + ttWorkspaceB, map[string]string{"X-Workspace-ID": ttWorkspaceA}},
+		{"header B, slug A", "/api/projects", map[string]string{"X-Workspace-ID": ttWorkspaceB, "X-Workspace-Slug": ttSlugA}},
+		{"query B then A", "/api/projects?workspace_id=" + ttWorkspaceB + "&workspace_id=" + ttWorkspaceA, nil},
+	}
+	for _, tc := range conflicts {
+		t.Run(tc.name, func(t *testing.T) {
+			w, got := serve(crossWorkspaceDB(t), tc.target, tc.headers)
+			if w.Code != http.StatusForbidden || got != "" {
+				t.Fatalf("status = %d, want 403 before the handler (body %s)", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+// A route that names its workspace in the URL picks the target for a request
+// that sent no selector.
+func TestWorkspaceMiddleware_TaskTokenCrossWorkspaceURL(t *testing.T) {
+	serve := func(fake *fakeTaskTokenDB, workspaceID string, headers map[string]string, roles ...string) (*httptest.ResponseRecorder, string) {
+		queries := db.New(fake)
+		var got string
+		router := chi.NewRouter()
+		router.Use(Auth(queries, nil, nil, nil))
+		gate := RequireWorkspaceMemberFromURL(queries, "id")
+		if len(roles) > 0 {
+			gate = RequireWorkspaceRoleFromURL(queries, "id", roles...)
+		}
+		router.With(gate).Get("/api/workspaces/{id}", func(w http.ResponseWriter, r *http.Request) {
+			member, _ := MemberFromContext(r.Context())
+			got = r.Header.Get("X-Workspace-ID") + " " + member.Role
+		})
+		return serveTaskToken(router, "/api/workspaces/"+workspaceID, headers), got
+	}
+
+	t.Run("bound workspace", func(t *testing.T) {
+		w, got := serve(crossWorkspaceDB(t), ttWorkspaceA, nil)
+		if w.Code != http.StatusOK || got != ttWorkspaceA+" owner" {
+			t.Fatalf("status = %d, got %q (body %s)", w.Code, got, w.Body.String())
+		}
+	})
+	t.Run("other workspace at the lowest role behind the run", func(t *testing.T) {
+		w, got := serve(crossWorkspaceDB(t), ttWorkspaceB, nil)
+		if w.Code != http.StatusOK || got != ttWorkspaceB+" member" {
+			t.Fatalf("status = %d, got %q (body %s)", w.Code, got, w.Body.String())
+		}
+		if w, _ := serve(crossWorkspaceDB(t), ttWorkspaceB, nil, "owner", "admin"); w.Code != http.StatusForbidden {
+			t.Fatalf("admin route status = %d, want 403", w.Code)
+		}
+	})
+	t.Run("selector for the bound workspace", func(t *testing.T) {
+		w, _ := serve(crossWorkspaceDB(t), ttWorkspaceB, map[string]string{"X-Workspace-ID": ttWorkspaceA})
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403 (body %s)", w.Code, w.Body.String())
+		}
+	})
+	for _, tc := range crossWorkspaceDenials {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := crossWorkspaceDB(t)
+			tc.change(fake)
+			w, got := serve(fake, ttWorkspaceB, nil)
+			if w.Code != http.StatusForbidden || got != "" || !strings.Contains(w.Body.String(), tc.wantBody) {
+				t.Fatalf("status = %d, body %s, want 403 %q before the handler", w.Code, w.Body.String(), tc.wantBody)
+			}
+		})
 	}
 }

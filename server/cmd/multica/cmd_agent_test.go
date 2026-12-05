@@ -2460,3 +2460,31 @@ func TestParseConversationStarters(t *testing.T) {
 		}
 	})
 }
+
+func TestAgentUpdateSendsTrustedAutomationOptIns(t *testing.T) {
+	for _, flag := range []string{"allow-human-triggered-admin", "allow-cross-workspace"} {
+		if agentUpdateCmd.Flag(flag) == nil {
+			t.Fatalf("agent update must expose --%s", flag)
+		}
+	}
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"id": "agent-123", "name": "TestAgent"})
+	}))
+	defer srv.Close()
+	cmd := newAgentUpdateTestCmd(t, srv.URL)
+	cmd.Flags().Bool("allow-human-triggered-admin", false, "")
+	cmd.Flags().Bool("allow-cross-workspace", false, "")
+	if err := cmd.Flags().Set("allow-cross-workspace", "false"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runAgentUpdate(cmd, []string{"agent-123"}); err != nil {
+		t.Fatalf("runAgentUpdate: %v", err)
+	}
+	if len(gotBody) != 1 || gotBody["allow_cross_workspace"] != false {
+		t.Fatalf("body = %v, want only allow_cross_workspace=false", gotBody)
+	}
+}

@@ -122,14 +122,14 @@ func (h *Handler) ListWorkspaceMcpServers(w http.ResponseWriter, r *http.Request
 
 // requireWorkspaceMcpWriter enforces the write gate. The router already
 // restricts these routes to owner/admin, but an agent actor running under an
-// owner's PAT would satisfy that gate: adding a shared MCP server has to stay a
-// human admin action.
+// owner's PAT would satisfy that gate: adding a shared MCP server stays a human
+// admin action, or that of a trusted agent run the route admitted.
 func (h *Handler) requireWorkspaceMcpWriter(w http.ResponseWriter, r *http.Request, workspaceID string) bool {
 	member, ok := h.workspaceMember(w, r, workspaceID)
 	if !ok {
 		return false
 	}
-	if actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID); actsAsAgent(r, actorType) {
+	if actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID); actsAsAgent(r, actorType) && !isTrustedAgentRequest(r) {
 		writeError(w, http.StatusForbidden, "agents cannot modify the workspace MCP servers")
 		return false
 	}

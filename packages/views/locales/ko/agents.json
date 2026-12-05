@@ -166,6 +166,13 @@
     "updated": "{{when}} 업데이트됨"
   },
   "inspector": {
+    "trusted_automation": {
+      "title": "신뢰할 수 있는 자동화",
+      "admin_label": "워크스페이스 관리",
+      "admin_desc": "사람이 시작한 실행이며 실행에 관련된 모든 사람이 워크스페이스 소유자 또는 관리자일 때만 적용됩니다.",
+      "cross_workspace_label": "다른 워크스페이스에서 작업",
+      "cross_workspace_desc": "사람이 시작한 실행에만, 실행에 관련된 모든 사람이 속한 워크스페이스에서 적용됩니다."
+    },
     "section_profile": "프로필",
     "section_execution": "실행 설정",
     "qoder_execution_note": "모델, 도구, 스킬은 Qoder Cloud Agents의 에이전트에서 설정합니다.",
@@ -951,6 +958,7 @@
       "iteration_limit": "반복 횟수 제한에 도달함",
       "agent_blocked": "사용자 입력 대기 중",
       "api_invalid_request": "모델 API에서 요청을 거부함",
+      "prompt_policy_refused": "사용 정책에 따라 제공자가 턴을 거부함",
       "skill_bundle_unavailable": "에이전트 스킬을 다운로드할 수 없음",
       "runtime_cli_timeout": "로컬 런타임 CLI 시간 초과",
       "environment_prepare_failed": "실행 환경을 준비하지 못함",

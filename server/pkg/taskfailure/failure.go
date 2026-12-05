@@ -119,7 +119,16 @@ const (
 	// resume lookup. Written by classifyPoisonedError in daemon/poisoned.go.
 	ReasonAPIInvalidRequest Reason = "api_invalid_request"
 
-	// ReasonSkillBundleUnavailable: the daemon could not download the
+	// ReasonPromptPolicyRefused: the provider refused to run the turn under its
+	// usage policy (M-729: Freebuff declines agent-driven jobs with "Freebuff
+	// did not send this message to the model ... Driven by another agent").
+	// Platform-side: the turn never reached a model, so this is not a provider
+	// error to retry. The session is resume-unsafe (the refusal is replayed on
+	// resume) and the tier cools long so the next run resolves elsewhere.
+	// Written by the daemon completed-output classifier and mirrored at the
+	// server /complete boundary (shared PromptPolicyRefusedCompletion witness).
+	ReasonPromptPolicyRefused Reason = "prompt_policy_refused"
+
 	// agent's skill bundles from the control plane during task
 	// preparation — the agent process was never launched. Platform-side
 	// because nothing the agent did caused it: the usual triggers are a
@@ -323,6 +332,7 @@ var allReasons = []Reason{
 	ReasonAgentBlocked,
 	ReasonAPIInvalidRequest,
 	ReasonSkillBundleUnavailable,
+	ReasonPromptPolicyRefused,
 	ReasonRuntimeCLITimeout,
 	ReasonEnvironmentPrepareFailed,
 	ReasonLocalDirectoryMissing,

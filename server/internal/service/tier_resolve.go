@@ -71,6 +71,11 @@ var tierCooldownReasons = map[string]bool{
 	// of sending every run into the same "model not found in runtime catalog"
 	// failure. Tier-less runs still arm nothing (see FailTask below).
 	taskfailure.ReasonAgentModelNotFoundOrUnavailable.String(): true,
+	// M-729: a usage-policy refusal is not a window that resets — the tier
+	// does not become usable again after 15 minutes. Cooling the member lets
+	// the next resolve fall over to a non-Freebuff tier; tierCooldownUntil
+	// arms the long horizon below.
+	taskfailure.ReasonPromptPolicyRefused.String(): true,
 }
 
 // tierSlotID maps a task row (or trigger override) onto the pending slot

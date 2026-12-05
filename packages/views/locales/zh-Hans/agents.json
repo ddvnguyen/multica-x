@@ -166,6 +166,13 @@
     "updated": "{{when}}更新"
   },
   "inspector": {
+    "trusted_automation": {
+      "title": "受信任的自动化",
+      "admin_label": "管理工作区",
+      "admin_desc": "仅适用于由人发起的运行，且运行背后的每个人都是工作区所有者或管理员。",
+      "cross_workspace_label": "在其他工作区操作",
+      "cross_workspace_desc": "仅适用于由人发起的运行，且限于运行背后的每个人都加入的工作区。"
+    },
     "section_profile": "资料",
     "section_execution": "执行配置",
     "qoder_execution_note": "模型、工具和 skill 在 Qoder Cloud Agents 中的智能体上设置。",
@@ -1103,6 +1110,7 @@
       "iteration_limit": "达到迭代次数上限",
       "agent_blocked": "等待人工输入",
       "api_invalid_request": "模型 API 拒绝了请求",
+      "prompt_policy_refused": "提供方依据使用政策拒绝了本轮请求",
       "skill_bundle_unavailable": "无法下载智能体的 skill",
       "runtime_cli_timeout": "本地运行时 CLI 超时",
       "environment_prepare_failed": "无法准备执行环境",

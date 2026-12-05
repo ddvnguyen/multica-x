@@ -10925,6 +10925,36 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				Usage:     usageEntries,
 			}, nil
 		}
+		// M-729: the provider refused the turn under its usage policy and the
+		// backend reports it as the run's "answer" on a clean success
+		// (Freebuff declines agent-driven jobs with "did not send this
+		// message to the model ... Driven by another agent"). Re-route it to
+		// the blocked path with prompt_policy_refused so the run fails, the
+		// session is retired (the refusal replays on resume), the tier cools
+		// long, and failover hands the work to the next tier. The shared
+		// witness caps length so a real result that merely quotes the refusal
+		// is untouched. Checked before the poisoned-output markers: a refusal
+		// is the provider speaking, not the agent's fallback.
+		if taskfailure.PromptPolicyRefusedCompletion(result.Output) {
+			taskLog.Warn("agent turn refused under provider usage policy, classifying as blocked",
+				"failure_reason", taskfailure.ReasonPromptPolicyRefused,
+			)
+			if retiredSessionID == "" {
+				retiredSessionID = result.SessionID
+				if retiredSessionID == "" {
+					retiredSessionID = task.PriorSessionID
+				}
+			}
+			return TaskResult{
+				Status:        "blocked",
+				Comment:       result.Output,
+				SessionID:     result.SessionID,
+				WorkDir:       env.WorkDir,
+				EnvRoot:       env.RootDir,
+				Usage:         usageEntries,
+				FailureReason: string(taskfailure.ReasonPromptPolicyRefused),
+			}, nil
+		}
 		// Detect "poisoned" terminal output: the agent didn't reach a real
 		// conclusion but emitted a known fallback marker (iteration limit,
 		// fallback meta message). Route through the blocked path with a
@@ -10932,6 +10962,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// from the (agent_id, issue_id) resume lookup — otherwise a manual
 		// rerun would inherit the same poisoned session and reproduce the
 		// same bad output.
+
 		if reason, ok := classifyPoisonedOutput(result.Output); ok {
 			taskLog.Warn("agent finished with poisoned fallback output, classifying as blocked",
 				"failure_reason", reason,

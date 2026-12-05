@@ -31,9 +31,23 @@ type TaskRun struct {
 	// role but never makes the run act as that person.
 	AccountableID pgtype.UUID
 
+	// TaskID is the run, and BoundWorkspaceID the workspace its token was
+	// issued for. A cross-workspace request targets another one.
+	TaskID           pgtype.UUID
+	BoundWorkspaceID pgtype.UUID
+	// AllowHumanTriggeredAdmin and AllowCrossWorkspace are the agent's
+	// trusted-automation opt-ins. Neither grants anything unless a person's
+	// own action started the run (HumanPrompted).
+	AllowHumanTriggeredAdmin bool
+	AllowCrossWorkspace      bool
+
 	// recordedFor is the trigger a request was moved onto by ForTrigger;
 	// invalid until then.
 	recordedFor pgtype.UUID
+
+	// explicitWorkspace records that the request named its target workspace
+	// with a selector, so a URL parameter may not name another.
+	explicitWorkspace bool
 
 	roles *taskRunRoles
 }

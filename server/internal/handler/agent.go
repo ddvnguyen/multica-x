@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -173,14 +174,16 @@ type AgentResponse struct {
 	// ToolDetailsVisibility is who can read the inputs and outputs of the
 	// agent's tool calls in its run logs: "everyone" who can see the run, or
 	// "restricted" to the agent's owner and workspace owners/admins.
-	ToolDetailsVisibility string                 `json:"tool_details_visibility"`
-	OwnerID               *string                `json:"owner_id"`
-	Skills                []AgentSkillSummary    `json:"skills"`
-	DisabledRuntimeSkills []DisabledRuntimeSkill `json:"disabled_runtime_skills"`
-	CreatedAt             string                 `json:"created_at"`
-	UpdatedAt             string                 `json:"updated_at"`
-	ArchivedAt            *string                `json:"archived_at"`
-	ArchivedBy            *string                `json:"archived_by"`
+	ToolDetailsVisibility    string                 `json:"tool_details_visibility"`
+	AllowHumanTriggeredAdmin bool                   `json:"allow_human_triggered_admin"`
+	AllowCrossWorkspace      bool                   `json:"allow_cross_workspace"`
+	OwnerID                  *string                `json:"owner_id"`
+	Skills                   []AgentSkillSummary    `json:"skills"`
+	DisabledRuntimeSkills    []DisabledRuntimeSkill `json:"disabled_runtime_skills"`
+	CreatedAt                string                 `json:"created_at"`
+	UpdatedAt                string                 `json:"updated_at"`
+	ArchivedAt               *string                `json:"archived_at"`
+	ArchivedBy               *string                `json:"archived_by"`
 }
 
 // runtimeConfigGatewayTokenMask is the placeholder the API substitutes for
@@ -282,6 +285,8 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 		AccountID:                uuidToString(a.AccountID),
 		ComposioToolkitAllowlist: composioAllowlist,
 		ToolDetailsVisibility:    a.ToolDetailsVisibility,
+		AllowHumanTriggeredAdmin: a.AllowHumanTriggeredAdmin,
+		AllowCrossWorkspace:      a.AllowCrossWorkspace,
 		OwnerID:                  uuidToPtr(a.OwnerID),
 		Skills:                   []AgentSkillSummary{},
 		DisabledRuntimeSkills:    decodeDisabledRuntimeSkills(a.DisabledRuntimeSkills),
@@ -2339,6 +2344,10 @@ type UpdateAgentRequest struct {
 	// change it: it decides who reads the agent's tool calls, so neither the
 	// agent itself nor any other machine credential gets to widen that.
 	ToolDetailsVisibility *string `json:"tool_details_visibility"`
+	// The trusted-automation opt-ins. Only the workspace owner, signed in
+	// themselves, may send either.
+	AllowHumanTriggeredAdmin *bool `json:"allow_human_triggered_admin"`
+	AllowCrossWorkspace      *bool `json:"allow_cross_workspace"`
 }
 
 // workspaceAlwaysRedactSecrets reports whether the workspace has opted
@@ -2557,16 +2566,39 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "custom_env is no longer accepted on this endpoint; use PUT /api/agents/{id}/env (or `multica agent env set`)")
 		return
 	}
-	// What an agent executes is set by a person. An agent run, even one its
-	// owner started, may be steered by the content it works on.
-	// encoding/json matches keys case-insensitively, so a field counts as sent
-	// under any casing of its name.
-	if isMachineCredentialActor(r) {
-		sent := req.McpConfig != nil || req.CustomArgs != nil
-		for key := range rawFields {
-			sent = sent || strings.EqualFold(key, "mcp_config") || strings.EqualFold(key, "custom_args")
+	// Only the workspace owner, signed in themselves, decides which agents are
+	// trusted. No machine credential may, a trusted agent run included.
+	if sentField(rawFields, "allow_human_triggered_admin") || sentField(rawFields, "allow_cross_workspace") {
+		if !h.requireTrustedAutomationOwner(w, r, actorType, uuidToString(existing.WorkspaceID)) {
+			return
 		}
-		if sent {
+	}
+	// trustedRun reports whether this is a trusted agent run, which may make
+	// the changes below that are otherwise reserved to a person. ok is false
+	// when it has written an error response.
+	resolveTrust := sync.OnceValues(func() (bool, error) {
+		return h.authorizeTrustedAgent(r, existing.WorkspaceID)
+	})
+	trustedRun := func() (trusted, ok bool) {
+		trusted, err := resolveTrust()
+		if err != nil {
+			slog.Warn("resolve trusted agent access failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
+			writeError(w, http.StatusInternalServerError, "failed to resolve access")
+			return false, false
+		}
+		return trusted, true
+	}
+	// What an agent executes is set by a person or a trusted agent run. Any
+	// other run, even one its owner started, may be steered by the content it
+	// works on. encoding/json matches keys case-insensitively, so a field
+	// counts as sent under any casing of its name.
+	if isMachineCredentialActor(r) && (req.McpConfig != nil || req.CustomArgs != nil ||
+		sentField(rawFields, "mcp_config") || sentField(rawFields, "custom_args")) {
+		trusted, ok := trustedRun()
+		if !ok {
+			return
+		}
+		if !trusted {
 			writeError(w, http.StatusForbidden, "mcp_config and custom_args can only be changed by a person, not by an agent run")
 			return
 		}
@@ -2644,6 +2676,12 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	params := db.UpdateAgentParams{
 		ID: existing.ID,
 	}
+	if req.AllowHumanTriggeredAdmin != nil {
+		params.AllowHumanTriggeredAdmin = pgtype.Bool{Bool: *req.AllowHumanTriggeredAdmin, Valid: true}
+	}
+	if req.AllowCrossWorkspace != nil {
+		params.AllowCrossWorkspace = pgtype.Bool{Bool: *req.AllowCrossWorkspace, Valid: true}
+	}
 	if tierRoleValue != "" {
 		params.TierRole = pgtype.Text{String: tierRoleValue, Valid: true}
 	}
@@ -2662,9 +2700,15 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, `tool_details_visibility must be "everyone" or "restricted"`)
 			return
 		}
-		if actorType, _ := h.resolveActor(r, requestUserID(r), uuidToString(existing.WorkspaceID)); isMachineCredentialActor(r) || actorType != "member" {
-			writeError(w, http.StatusForbidden, "only a person can change who sees this agent's tool details")
-			return
+		if isMachineCredentialActor(r) || actorType != "member" {
+			trusted, ok := trustedRun()
+			if !ok {
+				return
+			}
+			if !trusted {
+				writeError(w, http.StatusForbidden, "only a person can change who sees this agent's tool details")
+				return
+			}
 		}
 		params.ToolDetailsVisibility = pgtype.Text{String: *req.ToolDetailsVisibility, Valid: true}
 	}
@@ -2898,6 +2942,13 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	if permissionTouched {
 		isAgentOwner := h.requestIsUser(r, existing.OwnerID)
 		machine := isMachineCredentialActor(r)
+		if machine {
+			trusted, ok := trustedRun()
+			if !ok {
+				return
+			}
+			machine = !trusted
+		}
 		if !isAgentOwner || machine {
 			changed, permErr := h.permissionInputChangesAgent(r.Context(), existing, req, hasPermissionMode, hasTargets)
 			if permErr != nil {

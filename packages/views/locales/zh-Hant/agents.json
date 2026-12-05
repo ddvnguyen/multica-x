@@ -166,6 +166,13 @@
     "updated": "{{when}}更新"
   },
   "inspector": {
+    "trusted_automation": {
+      "title": "受信任的自動化",
+      "admin_label": "管理工作區",
+      "admin_desc": "僅適用於由人發起的執行，且執行背後的每個人都是工作區擁有者或管理員。",
+      "cross_workspace_label": "在其他工作區操作",
+      "cross_workspace_desc": "僅適用於由人發起的執行，且限於執行背後的每個人都加入的工作區。"
+    },
     "section_profile": "資料",
     "section_execution": "執行配置",
     "qoder_execution_note": "模型、工具和 skill 在 Qoder Cloud Agents 中的 AI 代理上設定。",
@@ -1103,6 +1110,7 @@
       "iteration_limit": "達到迭代次數上限",
       "agent_blocked": "等待人工輸入",
       "api_invalid_request": "模型 API 拒絕了請求",
+      "prompt_policy_refused": "提供方依據使用政策拒絕了本輪請求",
       "skill_bundle_unavailable": "無法下載 AI 代理的 skill",
       "runtime_cli_timeout": "本地執行時 CLI 超時",
       "environment_prepare_failed": "無法準備執行環境",

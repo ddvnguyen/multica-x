@@ -40,7 +40,12 @@ func (h *Handler) taskRun(r *http.Request) (middleware.TaskRun, bool) {
 	if err != nil {
 		return middleware.TaskRun{}, false
 	}
-	return middleware.NewTaskRun(runtimeOwner, agent.OwnerID, task.OriginatorUserID, task.AccountableUserID), true
+	run := middleware.NewTaskRun(runtimeOwner, agent.OwnerID, task.OriginatorUserID, task.AccountableUserID)
+	run.TaskID = task.ID
+	run.BoundWorkspaceID = agent.WorkspaceID
+	run.AllowHumanTriggeredAdmin = agent.AllowHumanTriggeredAdmin
+	run.AllowCrossWorkspace = agent.AllowCrossWorkspace
+	return run, true
 }
 
 // isTaskTokenRequest reports whether r is an agent run. The membership cache
