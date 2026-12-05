@@ -22,7 +22,9 @@
     "menus": { "view/title": [{ "command": "freebuff.switchRuntime", "when": "view == freebuff.menu", "group": "navigation" }] },
     "configuration": { "title": "Freebuff", "properties": {
       "freebuff.runtimeUrl": { "type": "string", "default": "http://127.0.0.1:4320", "description": "Primary Freebuff runtime base URL (loopback)." },
-      "freebuff.extraRuntimeUrls": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Extra Freebuff runtime base URLs to probe for the selector." }
+      "freebuff.extraRuntimeUrls": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Extra Freebuff runtime base URLs to probe for the selector." },
+      "freebuff.enginePortRange": { "type": "string", "default": "4330-4339", "description": "Loopback port range probed for multi-engine runtimes (at most 100 ports)." },
+      "freebuff.cacheDir": { "type": "string", "default": "", "description": "UI mirror cache directory. Empty means the VS Code global storage. Set it to a workspace-disk path such as /mnt/workspace/cache/freebuff-ui for tests." }
     } }
   },
   "scripts": {

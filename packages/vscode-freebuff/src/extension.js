@@ -14,6 +14,11 @@ const {
   buildCsp,
   isSupportedVersion,
   healthyRuntimes,
+  parsePortRange,
+  engineUrls,
+  resolveCacheDir,
+  escapeHtml,
+  isAllowedExternalUrl,
 } = require('./lib')
 
 const SUPPORTED_VERSION = '0.0.188'
@@ -46,8 +51,14 @@ function runtimeOrigin() {
     return runtimeUrl()
   }
 }
+function enginePortRange() {
+  const raw = cfg().get('enginePortRange')
+  return parsePortRange(typeof raw === 'string' ? raw : '') || [4330, 4339]
+}
 function candidateRuntimes() {
   const set = new Set(['http://127.0.0.1:4320', runtimeUrl()])
+  const [start, end] = enginePortRange()
+  for (const u of engineUrls(start, end)) set.add(u)
   for (const u of extraRuntimeUrls()) set.add(u)
   return [...set]
 }
@@ -76,7 +87,8 @@ async function readVersion(base) {
 }
 
 function storageDir(context) {
-  const dir = path.join(context.globalStorageUri.fsPath, 'freebuff-ui')
+  const configured = cfg().get('cacheDir')
+  const dir = resolveCacheDir(typeof configured === 'string' ? configured : '', path.join(context.globalStorageUri.fsPath, 'freebuff-ui'))
   fs.mkdirSync(dir, { recursive: true })
   return dir
 }
@@ -171,14 +183,33 @@ function bridgeScript(origin) {
   return `(function () {
   var RUNTIME_ORIGIN = ${JSON.stringify(origin)};
   var resolveRuntimeUrl = ${resolveRuntimeUrl.toString()};
+  // Unique per page load: after a reload or runtime switch, late messages
+  // from the previous page can no longer match a pending id.
+  var PAGE = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  var pageLoc = window.location || {};
+  var WEBVIEW_ORIGIN = pageLoc.origin || ((pageLoc.protocol || 'https:') + '//' + (pageLoc.host || ''));
+  function toRuntimePath(url) {
+    return resolveRuntimeUrl(url, RUNTIME_ORIGIN, WEBVIEW_ORIGIN);
+  }
   var vscodeApi = null;
   function api() { if (!vscodeApi && window.acquireVsCodeApi) vscodeApi = window.acquireVsCodeApi(); return vscodeApi; }
   function post(m) { var a = api(); if (a) a.postMessage(m); else setTimeout(function () { post(m); }, 50); }
   var seq = 0;
   var pendingFetch = {};
   var pendingWs = {};
+  function isBufferLike(v) {
+    if (!v || typeof v.byteLength !== 'number') return false;
+    if (v instanceof ArrayBuffer) return true;
+    if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(v)) return true;
+    // Cross-realm ArrayBuffers fail instanceof; fall back to the brand check.
+    try { return Object.prototype.toString.call(v) === '[object ArrayBuffer]'; }
+    catch (e) { return false; }
+  }
   function bytesToB64(src) {
-    var b = src instanceof ArrayBuffer ? new Uint8Array(src) : new Uint8Array(src.buffer, src.byteOffset, src.byteLength);
+    var b;
+    if (src instanceof Uint8Array) b = src;
+    else if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(src)) b = new Uint8Array(src.buffer, src.byteOffset, src.byteLength);
+    else b = new Uint8Array(src);
     var s = '';
     for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
     return btoa(s);
@@ -189,62 +220,73 @@ function bridgeScript(origin) {
     for (var i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
     return b;
   }
+  // Serialize any BodyInit the way a browser would send it, so FormData
+  // uploads (multipart boundary included) arrive intact.
+  function serializeBody(bodyInit, method) {
+    if (bodyInit == null) return Promise.resolve(null);
+    if (typeof bodyInit === 'string') return Promise.resolve({ text: bodyInit });
+    if (typeof URLSearchParams !== 'undefined' && bodyInit instanceof URLSearchParams) {
+      return Promise.resolve({ text: bodyInit.toString(), contentType: 'application/x-www-form-urlencoded;charset=UTF-8' });
+    }
+    if (isBufferLike(bodyInit)) return Promise.resolve({ b64: bytesToB64(bodyInit) });
+    try {
+      var req = new Request('https://bridge.invalid/', { method: (method && method !== 'GET' && method !== 'HEAD') ? method : 'POST', body: bodyInit, duplex: 'half' });
+      return req.arrayBuffer().then(function (buf) {
+        return { b64: bytesToB64(buf), contentType: req.headers.get('content-type') };
+      });
+    } catch (e) {
+      try {
+        var req2 = new Request('https://bridge.invalid/', { method: (method && method !== 'GET' && method !== 'HEAD') ? method : 'POST', body: bodyInit });
+        return req2.arrayBuffer().then(function (buf) {
+          return { b64: bytesToB64(buf), contentType: req2.headers.get('content-type') };
+        });
+      } catch (e2) { return Promise.reject(e2); }
+    }
+  }
+  function headersHaveContentType(headers) {
+    if (!headers) return false;
+    if (typeof headers.has === 'function') { try { return headers.has('content-type'); } catch (e) { return false; } }
+    for (var k in headers) { if (Object.prototype.hasOwnProperty.call(headers, k) && String(k).toLowerCase() === 'content-type') return true; }
+    return false;
+  }
   window.fetch = function (input, init) {
     var url = typeof input === 'string' ? input : (input && input.url);
-    if (input instanceof URL) url = input.toString();
+    if (typeof URL !== 'undefined' && input instanceof URL) url = input.toString();
     var method = (init && init.method) || (input && input.method) || 'GET';
     var headers = (init && init.headers) || ((input && input.headers) || {});
     if (headers && typeof headers.forEach === 'function') { var flat = {}; try { headers.forEach(function (v, k) { flat[k] = v; }); } catch (e) {} headers = flat; }
-    var bodyText = null, bodyB64 = null;
     var bodyInit = (init && init.body !== undefined) ? init.body : (input && input.body);
-    if (typeof bodyInit === 'string') bodyText = bodyInit;
-    else if (bodyInit instanceof URLSearchParams) bodyText = bodyInit.toString();
-    else if (bodyInit instanceof ArrayBuffer) bodyB64 = bytesToB64(bodyInit);
-    else if (ArrayBuffer.isView(bodyInit)) bodyB64 = bytesToB64(bodyInit);
     var signal = (init && init.signal) || (input && input.signal) || null;
     var keepalive = !!(init && init.keepalive);
-    var id = 'f' + (++seq);
-    return new Promise(function (resolve, reject) {
-      var run = function (b64) {
-        if (b64) bodyB64 = b64;
-        pendingFetch[id] = { resolve: resolve, reject: reject };
+    var id = PAGE + '-f' + (++seq);
+    return serializeBody(bodyInit, method).then(function (ser) {
+      var bodyText = ser && ser.text != null ? ser.text : null;
+      var bodyB64 = ser && ser.b64 ? ser.b64 : null;
+      var outHeaders = headers;
+      if (ser && ser.contentType && !headersHaveContentType(headers)) {
+        outHeaders = {};
+        for (var k in headers) { if (Object.prototype.hasOwnProperty.call(headers, k)) outHeaders[k] = headers[k]; }
+        outHeaders['content-type'] = ser.contentType;
+      }
+      return new Promise(function (resolve, reject) {
+        var controllerRef = { current: null };
+        var stream = null;
+        try { stream = new ReadableStream({ start: function (c) { controllerRef.current = c; } }); } catch (e) { stream = null; }
+        var entry = { resolve: resolve, reject: reject, controllerRef: controllerRef, stream: stream, chunks: [], status: 0, statusText: '', headers: {}, url: url, responded: false };
+        pendingFetch[id] = entry;
         var target;
-        try { target = resolveRuntimeUrl(url, RUNTIME_ORIGIN); } catch (e) { delete pendingFetch[id]; reject(e); return; }
+        try { target = toRuntimePath(url); } catch (e) { delete pendingFetch[id]; reject(e); return; }
         if (signal) {
           if (signal.aborted) { delete pendingFetch[id]; reject(signal.reason || new Error('aborted')); return; }
           try { signal.addEventListener('abort', function () { post({ type: 'fb-http-abort', id: id }); }); } catch (e) {}
         }
-        post({ type: 'fb-http', id: id, url: target, method: method, headers: headers, body: bodyText, bodyB64: bodyB64, keepalive: keepalive });
-        setTimeout(function () { if (pendingFetch[id]) { delete pendingFetch[id]; reject(new Error('bridge timeout ' + url)); } }, 120000);
-      };
-      if (typeof Blob !== 'undefined' && bodyInit instanceof Blob) {
-        var r = new FileReader();
-        r.onload = function () { run(bytesToB64(r.result)); };
-        r.onerror = function () { reject(r.error); };
-        r.readAsArrayBuffer(bodyInit);
-      } else { run(null); }
-    }).then(function (r) {
-      var bytes = r.bodyB64 ? b64ToBytes(r.bodyB64) : new Uint8Array(0);
-      var headerMap = r.headers || {};
-      var ct = headerMap['content-type'] || '';
-      var resp = {
-        ok: r.status >= 200 && r.status < 300,
-        status: r.status,
-        statusText: r.statusText || '',
-        url: url,
-        redirected: false,
-        type: 'basic',
-        headers: { get: function (n) { return headerMap[String(n).toLowerCase()] || null; }, has: function (n) { return !!headerMap[String(n).toLowerCase()]; } },
-        text: function () { return Promise.resolve(new TextDecoder('utf-8').decode(bytes)); },
-        json: function () { return Promise.resolve().then(function () { return JSON.parse(new TextDecoder('utf-8').decode(bytes) || 'null'); }); },
-        arrayBuffer: function () { return Promise.resolve(bytes.buffer); },
-        blob: function () { return Promise.resolve(new Blob([bytes], { type: ct })); },
-      };
-      return resp;
+        post({ type: 'fb-http', id: id, url: target, method: method, headers: outHeaders, body: bodyText, bodyB64: bodyB64, keepalive: keepalive });
+        setTimeout(function () { var p = pendingFetch[id]; if (p) { delete pendingFetch[id]; if (p.responded && p.controllerRef.current) { try { p.controllerRef.current.error(new Error('bridge timeout ' + url)); } catch (e) {} } else p.reject(new Error('bridge timeout ' + url)); } }, 120000);
+      });
     });
   };
   function BridgeEventSource(url) {
-    var id = 'e' + (++seq);
+    var id = PAGE + '-e' + (++seq);
     var self = this;
     this.url = String(url); this.readyState = 0; this.onmessage = null; this.onopen = null; this.onerror = null; this._listeners = {};
     this.addEventListener = function (t, fn) { (self._listeners[t] = self._listeners[t] || []).push(fn); };
@@ -252,14 +294,14 @@ function bridgeScript(origin) {
     this.close = function () { self.readyState = 2; post({ type: 'fb-sse-close', id: id }); };
     pendingWs[id] = this;
     var target;
-    try { target = resolveRuntimeUrl(String(url), RUNTIME_ORIGIN); } catch (e) { setTimeout(function () { if (self.onerror) self.onerror({}); }, 0); return; }
+    try { target = toRuntimePath(String(url)); } catch (e) { setTimeout(function () { if (self.onerror) self.onerror({}); }, 0); return; }
     post({ type: 'fb-sse-open', id: id, url: target });
   }
   window.EventSource = BridgeEventSource;
   function BridgeSocket(url, protocols) {
-    var id = 'w' + (++seq);
+    var id = PAGE + '-w' + (++seq);
     var self = this;
-    this.url = String(url); this.readyState = 0; this.protocol = ''; this.onmessage = null; this.onopen = null; this.onerror = null; this.onclose = null; this._listeners = {};
+    this.url = String(url); this.readyState = BridgeSocket.CONNECTING; this.protocol = ''; this.onmessage = null; this.onopen = null; this.onerror = null; this.onclose = null; this._listeners = {};
     this.binaryType = 'arraybuffer';
     this.addEventListener = function (t, fn) { (self._listeners[t] = self._listeners[t] || []).push(fn); };
     this.removeEventListener = function (t, fn) { self._listeners[t] = (self._listeners[t] || []).filter(function (f) { return f !== fn; }); };
@@ -267,32 +309,62 @@ function bridgeScript(origin) {
       if (typeof d === 'string') post({ type: 'fb-ws-send', id: id, data: d, binary: false });
       else if (d instanceof ArrayBuffer || ArrayBuffer.isView(d)) post({ type: 'fb-ws-send', id: id, data: bytesToB64(d), binary: true });
     };
-    this.close = function () { self.readyState = 2; post({ type: 'fb-ws-close', id: id }); };
+    this.close = function () { self.readyState = BridgeSocket.CLOSING; post({ type: 'fb-ws-close', id: id }); };
     pendingWs[id] = this;
     var target;
-    try { target = resolveRuntimeUrl(String(url), RUNTIME_ORIGIN); } catch (e) { setTimeout(function () { if (self.onerror) self.onerror({}); }, 0); return; }
+    try { target = toRuntimePath(String(url)); } catch (e) { setTimeout(function () { if (self.onerror) self.onerror({}); }, 0); return; }
     post({ type: 'fb-ws-open', id: id, url: target });
   }
+  BridgeSocket.CONNECTING = 0;
+  BridgeSocket.OPEN = 1;
+  BridgeSocket.CLOSING = 2;
+  BridgeSocket.CLOSED = 3;
+  BridgeSocket.prototype.CONNECTING = 0;
+  BridgeSocket.prototype.OPEN = 1;
+  BridgeSocket.prototype.CLOSING = 2;
+  BridgeSocket.prototype.CLOSED = 3;
   window.WebSocket = BridgeSocket;
   window.open = function (u) { post({ type: 'fb-open-external', url: String(u) }); return null; };
   // Images the app points at the runtime (avatars, ad creatives) are fetched
-  // through the bridge and handed to the page as blob URLs.
-  var imgSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
-  if (imgSrc && imgSrc.set) {
+  // through the bridge and handed to the page as blob URLs. React sets src
+  // with setAttribute, so both paths are covered.
+  function bridgeImageSrc(el, value) {
+    window.fetch(value).then(function (res) {
+      if (!res.ok) return null;
+      return res.blob().then(function (blob) { setSrcDirect(el, URL.createObjectURL(blob)); });
+    }).catch(function () {});
+  }
+  function setSrcDirect(el, value) {
+    try {
+      if (typeof setSrcDirect.orig === 'function') setSrcDirect.orig.call(el, value);
+      else setSrcDirect.orig.set.call(el, value);
+    } catch (e) {
+      try { el.setAttribute('src', value); } catch (e2) {}
+    }
+  }
+  var imgSrcDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+  if (imgSrcDesc && imgSrcDesc.set) {
+    setSrcDirect.orig = imgSrcDesc.set;
     Object.defineProperty(HTMLImageElement.prototype, 'src', {
       configurable: true,
-      get: function () { return imgSrc.get.call(this); },
+      get: function () { return imgSrcDesc.get.call(this); },
       set: function (value) {
-        var el = this;
         var target = typeof value === 'string' && value.charAt(0) === '/' && value.charAt(1) !== '/';
-        if (!target) { imgSrc.set.call(el, value); return; }
-        fetch(value).then(function (res) {
-          if (!res.ok) return null;
-          return res.blob().then(function (blob) { imgSrc.set.call(el, URL.createObjectURL(blob)); });
-        }).catch(function () {});
+        if (!target) { imgSrcDesc.set.call(this, value); return; }
+        bridgeImageSrc(this, value);
       },
     });
+  } else {
+    setSrcDirect.orig = null;
   }
+  var origSetAttribute = HTMLImageElement.prototype.setAttribute;
+  HTMLImageElement.prototype.setAttribute = function (name, value) {
+    if (String(name).toLowerCase() === 'src' && typeof value === 'string' && value.charAt(0) === '/' && value.charAt(1) !== '/') {
+      bridgeImageSrc(this, value);
+      return;
+    }
+    return origSetAttribute.call(this, name, value);
+  };
   function dispatch(obj, type, ev) {
     try { if (type === 'message' && obj.onmessage) obj.onmessage(ev); } catch (e) {}
     try { if (type === 'open' && obj.onopen) obj.onopen(ev); } catch (e) {}
@@ -300,16 +372,68 @@ function bridgeScript(origin) {
     try { if (type === 'close' && obj.onclose) obj.onclose(ev); } catch (e) {}
     (obj._listeners[type] || []).forEach(function (fn) { try { fn(ev); } catch (e) {} });
   }
+  function nullBodyStatus(status) { return status === 204 || status === 205 || status === 304; }
   window.addEventListener('message', function (e) {
     var m = e.data;
     if (!m || !m.type) return;
-    if (m.type === 'fb-http-result') { var p = pendingFetch[m.id]; if (p) { delete pendingFetch[m.id]; p.resolve(m); } return; }
-    if (m.type === 'fb-http-error') { var q = pendingFetch[m.id]; if (q) { delete pendingFetch[m.id]; q.reject(new Error(m.message)); } return; }
+    if (m.type === 'fb-http-result') {
+      var p = pendingFetch[m.id];
+      if (!p) return;
+      p.status = m.status;
+      p.statusText = m.statusText || '';
+      p.headers = m.headers || {};
+      p.responded = true;
+      if (!p.stream) return;
+      try {
+        var resp = nullBodyStatus(m.status)
+          ? new Response(null, { status: m.status, statusText: p.statusText, headers: p.headers })
+          : new Response(p.stream, { status: m.status, statusText: p.statusText, headers: p.headers });
+        try { Object.defineProperty(resp, 'url', { value: p.url }); } catch (e2) {}
+        p.resolve(resp);
+      } catch (e3) { delete pendingFetch[m.id]; p.reject(e3); }
+      return;
+    }
+    if (m.type === 'fb-http-chunk') {
+      var pc = pendingFetch[m.id];
+      if (!pc) return;
+      var bytes = m.chunkB64 ? b64ToBytes(m.chunkB64) : new Uint8Array(0);
+      if (pc.controllerRef.current) { try { pc.controllerRef.current.enqueue(bytes); } catch (e4) {} }
+      else pc.chunks.push(bytes);
+      return;
+    }
+    if (m.type === 'fb-http-done') {
+      var pd = pendingFetch[m.id];
+      if (!pd) return;
+      delete pendingFetch[m.id];
+      if (pd.controllerRef.current) { try { pd.controllerRef.current.close(); } catch (e5) {} return; }
+      if (!pd.stream) {
+        var total = 0, i;
+        for (i = 0; i < pd.chunks.length; i++) total += pd.chunks[i].length;
+        var all = new Uint8Array(total), off = 0;
+        for (i = 0; i < pd.chunks.length; i++) { all.set(pd.chunks[i], off); off += pd.chunks[i].length; }
+        try {
+          var r2 = nullBodyStatus(pd.status)
+            ? new Response(null, { status: pd.status, statusText: pd.statusText, headers: pd.headers })
+            : new Response(all, { status: pd.status, statusText: pd.statusText, headers: pd.headers });
+          try { Object.defineProperty(r2, 'url', { value: pd.url }); } catch (e6) {}
+          pd.resolve(r2);
+        } catch (e7) { pd.reject(e7); }
+      }
+      return;
+    }
+    if (m.type === 'fb-http-error') {
+      var q = pendingFetch[m.id];
+      if (!q) return;
+      delete pendingFetch[m.id];
+      var err = new Error(m.message || 'bridge error');
+      if (q.responded && q.controllerRef.current) { try { q.controllerRef.current.error(err); } catch (e8) {} }
+      else q.reject(err);
+      return;
+    }
     if (m.type === 'fb-ev-open') { var s = pendingWs[m.id]; if (s) { s.readyState = 1; dispatch(s, 'open', {}); } return; }
     if (m.type === 'fb-ev-message') { var s2 = pendingWs[m.id]; if (s2) { var data = m.binary ? b64ToBytes(m.data).buffer : m.data; dispatch(s2, m.event || 'message', { data: data, type: m.event || 'message' }); } return; }
     if (m.type === 'fb-ev-error') { var s3 = pendingWs[m.id]; if (s3) dispatch(s3, 'error', {}); return; }
     if (m.type === 'fb-ev-close') { var s4 = pendingWs[m.id]; if (s4) { s4.readyState = 3; dispatch(s4, 'error', {}); dispatch(s4, 'close', {}); delete pendingWs[m.id]; } return; }
-    if (m.type === 'fb-cmd' && m.action === 'reload') { location.reload(); return; }
   });
 })();`
 }
@@ -335,16 +459,19 @@ function errorPage(message) {
   return `<body style="font:13px var(--vscode-font-family);padding:16px;color:var(--vscode-foreground)">${message}</body>`
 }
 
-function hostFetch(id, rawUrl, method, headers, body, bodyB64) {
+const CHUNK_BYTES = 65536
+
+function streamHttp(webview, m) {
   let target
   try {
-    target = resolveHostTarget(runtimeUrl(), rawUrl)
+    target = resolveHostTarget(runtimeUrl(), m.url)
   } catch (e) {
-    return Promise.resolve({ ok: false, message: String(e.message) })
+    webview.postMessage({ type: 'fb-http-error', id: m.id, message: String(e.message) })
+    return
   }
   const hh = {}
-  if (headers && typeof headers === 'object') {
-    for (const [k, v] of Object.entries(headers)) {
+  if (m.headers && typeof m.headers === 'object') {
+    for (const [k, v] of Object.entries(m.headers)) {
       const l = k.toLowerCase()
       if (l === 'host' || l === 'origin' || l === 'referer' || l === 'content-length' || l === 'accept-encoding') continue
       hh[l] = v
@@ -354,44 +481,87 @@ function hostFetch(id, rawUrl, method, headers, body, bodyB64) {
   hh.host = u.host
   hh.origin = runtimeOrigin()
   const ctl = new AbortController()
-  if (id) httpCtls.set(id, ctl)
+  httpCtls.set(m.id, { ctl, webview })
+  const method = m.method || 'GET'
   let bodyBuf
-  if (bodyB64) bodyBuf = Buffer.from(bodyB64, 'base64')
-  else if (method && method !== 'GET' && method !== 'HEAD' && body != null) bodyBuf = body
-  return fetch(target, {
-    method: method || 'GET',
+  if (m.bodyB64) bodyBuf = Buffer.from(m.bodyB64, 'base64')
+  else if (method !== 'GET' && method !== 'HEAD' && m.body != null) bodyBuf = m.body
+  fetch(target, {
+    method,
     headers: hh,
     body: method !== 'GET' && method !== 'HEAD' ? bodyBuf : undefined,
     signal: ctl.signal,
   })
     .then(async (r) => {
-      const buf = Buffer.from(await r.arrayBuffer())
       const rh = {}
       r.headers.forEach((v, k) => {
         rh[k.toLowerCase()] = v
       })
-      return { ok: true, status: r.status, statusText: r.statusText, headers: rh, bodyB64: buf.toString('base64') }
+      webview.postMessage({ type: 'fb-http-result', id: m.id, status: r.status, statusText: r.statusText, headers: rh })
+      if (!r.body) {
+        webview.postMessage({ type: 'fb-http-done', id: m.id })
+        return
+      }
+      const reader = r.body.getReader()
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        for (let off = 0; off < value.length; off += CHUNK_BYTES) {
+          webview.postMessage({ type: 'fb-http-chunk', id: m.id, chunkB64: Buffer.from(value.subarray(off, off + CHUNK_BYTES)).toString('base64') })
+        }
+      }
+      webview.postMessage({ type: 'fb-http-done', id: m.id })
     })
-    .catch((e) => ({ ok: false, message: String((e && e.message) || e) }))
+    .catch((e) => {
+      if (String((e && e.name) || '') === 'AbortError') return
+      webview.postMessage({ type: 'fb-http-error', id: m.id, message: String((e && e.message) || e) })
+    })
     .finally(() => {
-      if (id) httpCtls.delete(id)
+      httpCtls.delete(m.id)
     })
+}
+
+// Every bridged connection is tagged with its webview so a tab close,
+// reload or runtime switch cannot leak the old runtime's stream into the
+// new page.
+function closeWebviewConnections(webview) {
+  for (const [id, c] of httpCtls) {
+    if (!webview || c.webview === webview) {
+      try {
+        c.ctl.abort()
+      } catch (e) {}
+      httpCtls.delete(id)
+    }
+  }
+  for (const [id, c] of sseClients) {
+    if (!webview || c.webview === webview) {
+      try {
+        c.ctl.abort()
+      } catch (e) {}
+      sseClients.delete(id)
+    }
+  }
+  for (const [id, c] of wsClients) {
+    if (!webview || c.webview === webview) {
+      try {
+        c.ws.close()
+      } catch (e) {}
+      wsClients.delete(id)
+    }
+  }
 }
 
 function handleBridgeMessage(webview, m) {
   if (!m || !m.type) return
   if (m.type === 'fb-http') {
-    hostFetch(m.id, m.url, m.method, m.headers, m.body, m.bodyB64).then((r) => {
-      if (r.ok) webview.postMessage({ type: 'fb-http-result', id: m.id, status: r.status, statusText: r.statusText, headers: r.headers, bodyB64: r.bodyB64 })
-      else webview.postMessage({ type: 'fb-http-error', id: m.id, message: r.message })
-    })
+    streamHttp(webview, m)
     return
   }
   if (m.type === 'fb-http-abort') {
     const c = httpCtls.get(m.id)
     if (c) {
       try {
-        c.abort()
+        c.ctl.abort()
       } catch (e) {}
       httpCtls.delete(m.id)
     }
@@ -472,9 +642,13 @@ function handleBridgeMessage(webview, m) {
       const ws = new Ws(target, { headers: { host: u.host, origin: runtimeOrigin() } })
       wsClients.set(m.id, { webview, ws })
       ws.on('open', () => webview.postMessage({ type: 'fb-ev-open', id: m.id }))
-      ws.on('message', (d) => {
-        if (typeof d === 'string') webview.postMessage({ type: 'fb-ev-message', id: m.id, data: d, binary: false })
-        else webview.postMessage({ type: 'fb-ev-message', id: m.id, data: Buffer.from(d).toString('base64'), binary: true })
+      // ws 8 delivers text frames as Buffer; the isBinary flag tells them apart.
+      ws.on('message', (data, isBinary) => {
+        if (isBinary === false || typeof data === 'string') {
+          webview.postMessage({ type: 'fb-ev-message', id: m.id, data: typeof data === 'string' ? data : Buffer.from(data).toString('utf8'), binary: false })
+        } else {
+          webview.postMessage({ type: 'fb-ev-message', id: m.id, data: Buffer.from(data).toString('base64'), binary: true })
+        }
       })
       ws.on('error', () => webview.postMessage({ type: 'fb-ev-error', id: m.id }))
       ws.on('close', () => {
@@ -506,7 +680,7 @@ function handleBridgeMessage(webview, m) {
     return
   }
   if (m.type === 'fb-open-external') {
-    if (m.url) {
+    if (m.url && isAllowedExternalUrl(m.url)) {
       try {
         vscode.env.openExternal(vscode.Uri.parse(String(m.url)))
       } catch (e) {}
@@ -516,6 +690,9 @@ function handleBridgeMessage(webview, m) {
 
 async function loadTab(context) {
   const panel = ensureTab(context)
+  // Drop the previous page's streams first: ids are unique per page load,
+  // but the old runtime's socket must not keep feeding the new page.
+  closeWebviewConnections(panel.webview)
   try {
     const html = await buildHtml(context, panel.webview)
     if (tabPanel === panel) panel.webview.html = html
@@ -539,6 +716,7 @@ function ensureTab(context) {
     retainContextWhenHidden: true,
   })
   tabPanel.onDidDispose(() => {
+    if (tabPanel) closeWebviewConnections(tabPanel.webview)
     tabPanel = null
   })
   tabPanel.webview.onDidReceiveMessage((m) => {
@@ -553,7 +731,7 @@ function openTab(context) {
 }
 
 function sidebarHtml() {
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';"><style>
     body { font: 13px var(--vscode-font-family); color: var(--vscode-foreground); padding: 10px; }
     .row { display: flex; gap: 8px; align-items: center; padding: 6px; border-radius: 4px; cursor: pointer; }
     .row:hover { background: var(--vscode-list-hoverBackground); }
@@ -568,6 +746,7 @@ function sidebarHtml() {
     <div id="runtimes"><p class="empty">Looking for runtimes…</p></div>
     <script>
       const vscode = acquireVsCodeApi();
+      function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;'; }); }
       document.getElementById('open').onclick = () => vscode.postMessage({ type: 'open' });
       document.getElementById('runtimes').addEventListener('click', (e) => {
         const row = e.target.closest('.row');
@@ -579,8 +758,8 @@ function sidebarHtml() {
         const host = document.getElementById('runtimes');
         if (!m.items.length) { host.innerHTML = '<p class="empty">No healthy runtime found.</p>'; return; }
         host.innerHTML = m.items.map((r) =>
-          '<div class="row' + (r.current ? ' current' : '') + '" data-url="' + r.url + '" title="' + r.url + '">' +
-          '<span class="url">' + r.url + '</span><span class="version">' + (r.version || '') + '</span></div>').join('');
+          '<div class="row' + (r.current ? ' current' : '') + '" data-url="' + esc(r.url) + '" title="' + esc(r.url) + '">' +
+          '<span class="url">' + esc(r.url) + '</span><span class="version">' + esc(r.version || '') + '</span></div>').join('');
       });
       vscode.postMessage({ type: 'refresh' });
     </script>
@@ -631,7 +810,8 @@ function activate(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand('freebuff.open', () => openTab(context)),
     vscode.commands.registerCommand('freebuff.reload', () => {
-      if (tabPanel) tabPanel.webview.postMessage({ type: 'fb-cmd', action: 'reload' })
+      // Re-render from the host so the old page's streams are closed first.
+      if (tabPanel) loadTab(context)
     }),
     vscode.commands.registerCommand('freebuff.switchRuntime', async () => {
       const primary = runtimeUrl()
@@ -669,3 +849,8 @@ function deactivate() {
 }
 
 module.exports = { activate, deactivate }
+
+// Test hooks: the page bridge plus the host handlers that need a live
+// runtime. Tests stub `vscode` and drive these directly; the packaged
+// extension uses only activate/deactivate.
+module.exports.__test = { bridgeScript, streamHttp, handleBridgeMessage, closeWebviewConnections, UnsupportedVersion }

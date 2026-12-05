@@ -23,7 +23,11 @@ function normalizeStaticRef(ref) {
 }
 
 // Runs inside the webview (injected with Function#toString) and in tests.
-function resolveRuntimeUrl(raw, runtimeOrigin) {
+// `webviewOrigin` is the page's own origin inside the webview. The UI builds
+// some URLs (the terminal socket) from the page's own host, so those are
+// mapped back to the runtime only when they target the /api/ surface.
+// Everything else off-runtime is still refused.
+function resolveRuntimeUrl(raw, runtimeOrigin, webviewOrigin) {
   if (typeof raw !== 'string') throw new Error('refused non-string address')
   if (raw.charAt(0) === '/' && raw.charAt(1) !== '/') return raw
   var url
@@ -32,8 +36,19 @@ function resolveRuntimeUrl(raw, runtimeOrigin) {
   } catch (e) {
     throw new Error('bad address: ' + raw)
   }
-  if (url.origin !== runtimeOrigin) throw new Error('refused non-runtime address: ' + url.origin)
-  return url.pathname + url.search
+  if (url.origin === runtimeOrigin) return url.pathname + url.search
+  if (webviewOrigin) {
+    // The terminal socket is built as ws(s)://<page host>/api/..., whose
+    // origin is opaque ("null"), so compare hosts instead of origins.
+    let webHost = null
+    try {
+      webHost = new URL(webviewOrigin).host
+    } catch (e) {}
+    if (webHost && url.host === webHost && url.pathname.indexOf('/api/') === 0) {
+      return url.pathname + url.search
+    }
+  }
+  throw new Error('refused non-runtime address: ' + url.origin)
 }
 
 // Host-side guard: every bridged request must land on the selected runtime.
@@ -83,6 +98,15 @@ function refsFromJs(js, filePath) {
     const ref = normalizeStaticRef('/' + joined.replace(/^\/+/, ''))
     if (ref) out.add(ref)
   }
+  // Wallpaper thumbnails are derived at runtime with
+  // `path.replace('/wallpapers/', '/wallpapers/thumbs/')`, so they never
+  // appear as literals. Derive them statically for every wallpaper found.
+  for (const ref of [...out]) {
+    if (ref.indexOf('/wallpapers/') === 0 && ref.indexOf('/wallpapers/thumbs/') !== 0) {
+      const thumb = normalizeStaticRef(ref.replace('/wallpapers/', '/wallpapers/thumbs/'))
+      if (thumb) out.add(thumb)
+    }
+  }
   return [...out]
 }
 
@@ -120,6 +144,56 @@ function isSupportedVersion(version, supported) {
   return typeof version === 'string' && version.trim() === supported
 }
 
+// Multi-engine runtimes listen on 127.0.0.1:4330 and up. The probed range
+// comes from the `freebuff.enginePortRange` setting ("4330-4339"); nothing
+// here reads registries or env files.
+function parsePortRange(raw) {
+  if (typeof raw !== 'string') return null
+  const m = raw.trim().match(/^(\d{1,5})\s*-\s*(\d{1,5})$/)
+  if (!m) return null
+  const start = Number(m[1])
+  const end = Number(m[2])
+  if (start < 1 || end > 65535 || start > end || end - start > 99) return null
+  return [start, end]
+}
+
+function engineUrls(start, end) {
+  const out = []
+  const s = Number(start)
+  const e = Number(end)
+  if (!Number.isInteger(s) || !Number.isInteger(e) || s < 1 || e > 65535 || s > e) return out
+  for (let p = s; p <= e; p++) out.push('http://127.0.0.1:' + p)
+  return out
+}
+
+// Cache location: the `freebuff.cacheDir` setting when set, else the host
+// default (VS Code global storage). No host path is hardcoded here.
+function resolveCacheDir(configured, fallback) {
+  if (typeof configured === 'string' && configured.trim()) return configured.trim()
+  return fallback
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => {
+    if (c === '&') return '&amp;'
+    if (c === '<') return '&lt;'
+    if (c === '>') return '&gt;'
+    if (c === '"') return '&quot;'
+    return '&#39;'
+  })
+}
+
+// The bridge opens ad links in the user's browser. Only web schemes go out.
+function isAllowedExternalUrl(raw) {
+  let u
+  try {
+    u = new URL(String(raw))
+  } catch (e) {
+    return false
+  }
+  return u.protocol === 'http:' || u.protocol === 'https:' || u.protocol === 'mailto:'
+}
+
 // Selector input: healthy runtimes only, primary first, no duplicates.
 function healthyRuntimes(probes, primary) {
   const seen = new Set()
@@ -147,4 +221,9 @@ module.exports = {
   buildCsp,
   isSupportedVersion,
   healthyRuntimes,
+  parsePortRange,
+  engineUrls,
+  resolveCacheDir,
+  escapeHtml,
+  isAllowedExternalUrl,
 }
