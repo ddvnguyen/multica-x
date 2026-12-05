@@ -148,7 +148,11 @@ export class SidebarHost implements vscode.Disposable {
     return this;
   }
 
-  /** The side bar's badge: unread inbox + pending decisions, cleared when signed out. */
+  /**
+   * The side bar's badge: unread inbox + pending decisions, cleared when signed out.
+   * Counts are stored on every refresh and painted when the view resolves;
+   * the Activity Bar badge appears on first open, not before.
+   */
   setBadge(unread: number, pendingDecisions: number): void {
     this.unread = unread;
     this.pendingDecisions = pendingDecisions;
