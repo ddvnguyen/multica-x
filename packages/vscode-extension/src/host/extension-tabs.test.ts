@@ -10,7 +10,10 @@ describe("hasMulticaTabs (reload vs folder-switch)", () => {
   });
 
   it("reports a rebuilt Multica tab so restore stands down", () => {
-    const input = new TabInputWebview("multica.panel");
+    // The runtime reports webview tabs as `mainThreadWebview-<viewType>`
+    // (verified in the code-server 4.146.0 bundle), so the bare viewType
+    // match never fired and restore duplicated every reload.
+    const input = new TabInputWebview("mainThreadWebview-multica.panel");
     __setTabGroups([[{ input }]]);
     expect(hasMulticaTabs()).toBe(true);
     __setTabGroups([]);

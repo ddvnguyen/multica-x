@@ -189,8 +189,10 @@ export function hasMulticaTabs(): boolean {
   try {
     const groups = vscode.window.tabGroups;
     const tabs = groups?.all?.flatMap((group) => group.tabs) ?? [];
+    // The runtime reports a webview tab as `mainThreadWebview-<viewType>`
+    // (verified in the code-server 4.146.0 bundle), not the bare viewType.
     return tabs.some((tab) => tab.input instanceof vscode.TabInputWebview &&
-      tab.input.viewType === "multica.panel");
+      tab.input.viewType.endsWith("multica.panel"));
   } catch {
     // `tabGroups` is unavailable in older hosts: run the restore instead of
     // silently opening nothing.

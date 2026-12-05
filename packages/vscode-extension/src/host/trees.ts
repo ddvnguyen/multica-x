@@ -3,6 +3,7 @@ import type { RouteDescriptor } from "../shared/protocol";
 import { issueTabTitle, panelKey } from "../shared/routes";
 import {
   getIssue,
+  getUnreadCount,
   listDecisions,
   type HostDecisionItem,
   listInbox,
@@ -171,19 +172,23 @@ export class ShellTrees implements vscode.Disposable {
   }> {
     const go = SECTION_CHILDREN.go ?? [];
     const sectionNeeds = SECTION_CHILDREN.needs ?? [];
-    const [inboxResult, decisionsResult, mineResult] = await Promise.allSettled([
-      listInbox(this.context),
-      listDecisions(this.context, "pending"),
-      listMyIssues(this.context),
-    ]);
+    const [inboxResult, unreadResult, decisionsResult, mineResult] =
+      await Promise.allSettled([
+        listInbox(this.context),
+        getUnreadCount(this.context),
+        listDecisions(this.context, "pending"),
+        listMyIssues(this.context),
+      ]);
     const inbox = inboxResult.status === "fulfilled" ? inboxResult.value : null;
+    const unread =
+      unreadResult.status === "fulfilled" ? unreadResult.value : null;
     const decisions =
       decisionsResult.status === "fulfilled" ? decisionsResult.value : null;
     const mine = mineResult.status === "fulfilled" ? mineResult.value : null;
     // Signed in means the token reads something: one failed list must
     // neither blank the others nor flip the status bar to "sign in". All
-    // three need the token, so all three failing is the signed-out signal.
-    if (inbox === null && decisions === null && mine === null) {
+    // four need the token, so all four failing is the signed-out signal.
+    if (inbox === null && unread === null && decisions === null && mine === null) {
       return {
         signedIn: false,
         unread: 0,
@@ -195,21 +200,62 @@ export class ShellTrees implements vscode.Disposable {
     }
     let needs = sectionNeeds;
     let mineNodes: ShellNode[] = [];
-    let unread = 0;
-    let pendingDecisions = 0;
     if (inbox !== null) {
-      unread = inbox.filter((item) => !item.read).length;
-      needs = [...needs, ...inbox.slice(0, 10).map((item) => toInboxNode(item))];
+      // Same shape as the app list: skip archived/snoozed, one row per
+      // issue, so the Needs me rows match the Inbox panel (148, not 718).
+      needs = [...needs, ...visibleInboxRows(inbox).slice(0, 10).map((item) => toInboxNode(item))];
     }
+    let pendingDecisions = 0;
     if (decisions !== null) {
       // The server's pending_count is authoritative: the page only carries
       // the first window, so counting rows undercounts the queue.
       pendingDecisions = decisions.pending_count;
-      needs = [...needs, ...decisions.items.slice(0, 10).map((item) => toDecisionNode(item))];
+      const resolved = await resolveDecisionRows(
+        this.context,
+        decisions.items.slice(0, 10),
+      );
+      needs = [
+        ...needs,
+        ...decisions.items
+          .slice(0, 10)
+          .map((item, index) => toDecisionNode(item, resolved[index])),
+      ];
     }
     if (mine !== null) mineNodes = groupMine(mine);
-    return { signedIn: true, unread, pendingDecisions, needs, mine: mineNodes, go };
+    return {
+      signedIn: true,
+      unread: unread ?? 0,
+      pendingDecisions,
+      needs,
+      mine: mineNodes,
+      go,
+    };
   }
+}
+
+/** The rows the app list shows: visible, one per issue, newest first. */
+export function visibleInboxRows(items: HostInboxItem[]): HostInboxItem[] {
+  const now = Date.now();
+  const groups = new Map<string, HostInboxItem[]>();
+  for (const item of items) {
+    // Mirrors deduplicateInboxItems (core/inbox/queries.ts): archived rows
+    // and rows snoozed past now never render; the rest group by issue.
+    if (item.archived || snoozedPast(item, now)) continue;
+    const key = item.issue_id ?? item.id;
+    const group = groups.get(key);
+    if (group !== undefined) group.push(item);
+    else groups.set(key, [item]);
+  }
+  const newest = (group: HostInboxItem[]): HostInboxItem =>
+    group.sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at))[0] as HostInboxItem;
+  return [...groups.values()].map(newest).sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at));
+}
+
+function snoozedPast(item: HostInboxItem, now: number): boolean {
+  const until = item.snoozed_until;
+  if (until === null || until === undefined) return false;
+  const at = new Date(until).getTime();
+  return Number.isFinite(at) && at > now;
 }
 
 function toInboxNode(item: HostInboxItem): ShellNode {
@@ -225,15 +271,39 @@ function toInboxNode(item: HostInboxItem): ShellNode {
   return toIssueNode(identifier, item.title, { read: item.read });
 }
 
-function toDecisionNode(item: HostDecisionItem): ShellNode {
-  // The tab is the issue itself; kind/source only disambiguate the label.
+function toDecisionNode(item: HostDecisionItem, resolved?: { identifier: string; title: string }): ShellNode {
+  // The server row carries no identifier (issue_id is a UUID): callers
+  // resolve it in readSnapshot, so the row reads "M-123 · title" like the
+  // app instead of a raw UUID.
+  const identifier = resolved?.identifier ?? item.issue_id;
+  const title = resolved?.title ?? item.issue_title;
   return {
     kind: "issue",
-    label: issueTabTitle(item.issue_id, item.issue_title),
+    label: issueTabTitle(identifier, title),
     description: item.kind,
-    route: { view: "issue", issueId: item.issue_id },
+    route: { view: "issue", issueId: identifier },
     read: item.status !== "pending",
   };
+}
+
+/** Resolve decision rows to keys/titles; failures keep the raw row. */
+export async function resolveDecisionRows(
+  context: vscode.ExtensionContext,
+  items: HostDecisionItem[],
+): Promise<Array<{ identifier: string; title: string } | undefined>> {
+  return Promise.all(
+    items.map(async (item) => {
+      if (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(item.issue_id)) {
+        return { identifier: item.issue_id, title: item.issue_title };
+      }
+      try {
+        const issue = await getIssue(context, item.issue_id);
+        return { identifier: issue.identifier, title: issue.title };
+      } catch {
+        return undefined;
+      }
+    }),
+  );
 }
 
 function groupMine(issues: HostIssueSummary[]): ShellNode[] {

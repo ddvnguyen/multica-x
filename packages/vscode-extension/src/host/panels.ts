@@ -142,6 +142,10 @@ export class PanelManager implements vscode.Disposable {
       return;
     }
     await this.attach(panel, canonical, key, false);
+    // Revival is the tab coming back, not the user closing one: merge it
+    // into the saved list so unrevived tabs stay saved when another tab
+    // opens or closes and persists the live subset.
+    this.persist();
   }
 
   /** Every open panel re-reads its boot payload (after sign-in or sign-out). */
@@ -237,7 +241,18 @@ export class PanelManager implements vscode.Disposable {
   private persist(): void {
     // Disposal during shutdown must not erase the list being restored.
     if (this.shuttingDown || this.restoring) return;
-    const routes = [...this.entries.values()].map((entry) => entry.route);
+    // Union with the saved list: revived-but-hidden tabs are live tabs VS
+    // Code has not handed back yet, and persisting the live subset alone
+    // would drop them.
+    const saved = this.context.globalState.get<RouteDescriptor[]>(OPEN_TABS_KEY) ?? [];
+    const seen = new Set<string>();
+    const routes: RouteDescriptor[] = [];
+    for (const route of [...this.entries.values()].map((entry) => entry.route).concat(saved)) {
+      const key = panelKey(route);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      routes.push(route);
+    }
     void this.context.globalState.update(OPEN_TABS_KEY, routes);
   }
 

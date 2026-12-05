@@ -26,6 +26,9 @@ export interface HostInboxItem {
   id: string;
   title: string;
   read: boolean;
+  archived: boolean;
+  created_at: string;
+  snoozed_until?: string | null;
   issue_id: string | null;
   issue_identifier?: string | null;
 }
@@ -179,9 +182,11 @@ export async function listMyIssues(
   extensionContext: vscode.ExtensionContext,
 ): Promise<HostIssueSummary[]> {
   const me = await get<{ id: string }>(extensionContext, "/api/me");
+  // All non-done work, no limit: a capped window fills with one status
+  // (in_review) and hides the rest of the queue.
   const params = new URLSearchParams({
     involves_user_id: me.id,
-    limit: "100",
+    open_only: "true",
   });
   const response = await get<{ issues: HostIssueSummary[] }>(
     extensionContext,
@@ -240,13 +245,19 @@ export async function getIssue(
 export async function getUnreadCount(
   extensionContext: vscode.ExtensionContext,
 ): Promise<number> {
+  // Server-computed, same newest-per-issue rule as the list the badge
+  // describes: deriving it from listInbox() would count raw rows.
+  const { id } = await context(extensionContext);
   const rows = await get<Array<{ workspace_id: string; count: number }>>(
     extensionContext,
     "/api/inbox/unread-summary",
   );
-  return rows.reduce(
-    (total, row) => total + (Number.isFinite(row.count) ? row.count : 0),
-    0,
+  return (
+    rows.find((row) => row.workspace_id === id)?.count ??
+    rows.reduce(
+      (total, row) => total + (Number.isFinite(row.count) ? row.count : 0),
+      0,
+    )
   );
 }
 
