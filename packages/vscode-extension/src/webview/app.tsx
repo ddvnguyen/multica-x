@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CoreProvider,
+  DecisionsPage,
   ErrorBoundary,
   HostStorageProvider,
+  InboxPage,
   IssueDetailRoute,
   IssuesPage,
   ModalRegistry,
+  MyIssuesPage,
   NavigationProvider,
   PageChromeProvider,
   RESOURCES,
@@ -17,6 +20,7 @@ import {
   setCurrentWorkspace,
   useWorkspaceList,
 } from "../fork";
+import type { StorageAdapter } from "../fork";
 import type { BootPayload, RouteDescriptor } from "../shared/protocol";
 import { panelKey } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
@@ -133,7 +137,7 @@ function PanelSurface({
   slug,
 }: {
   boot: BootPayload;
-  storage: ReturnType<typeof createPanelStorage>;
+  storage: StorageAdapter;
   slug: string;
 }) {
   const [route, setRoute] = useState<RouteDescriptor>(boot.route);
@@ -162,8 +166,14 @@ function PanelSurface({
                 <div className="flex h-full min-h-0 flex-col">
                   {route.view === "board" ? (
                     <IssuesPage />
-                  ) : (
+                  ) : route.view === "issue" ? (
                     <IssueDetailRoute routeId={route.issueId} />
+                  ) : route.view === "inbox" ? (
+                    <InboxPage />
+                  ) : route.view === "decisions" ? (
+                    <DecisionsPage />
+                  ) : (
+                    <MyIssuesPage />
                   )}
                 </div>
               </ErrorBoundary>

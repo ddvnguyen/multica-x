@@ -13,6 +13,10 @@
     "Other"
   ],
   "main": "./dist/host/extension.js",
+  "activationEvents": [
+    "onWebviewPanel:multica.panel",
+    "onStartupFinished"
+  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": true,
@@ -27,9 +31,71 @@
         "category": "Multica"
       },
       {
-        "command": "multica.openIssue",
-        "title": "Open Issue…",
+        "command": "multica.openInbox",
+        "title": "Open Inbox",
         "category": "Multica"
+      },
+      {
+        "command": "multica.openDecisions",
+        "title": "Open Decisions",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openMyIssues",
+        "title": "Open My Issues",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openIssue",
+        "title": "Open Issue\u2026",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openRoute",
+        "title": "Open Multica View",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.searchIssues",
+        "title": "Search Issues\u2026",
+        "category": "Multica",
+        "icon": "$(search)"
+      },
+      {
+        "command": "multica.createIssue",
+        "title": "New Issue\u2026",
+        "category": "Multica",
+        "icon": "$(add)"
+      },
+      {
+        "command": "multica.sidebarWork",
+        "title": "Work",
+        "category": "Multica",
+        "icon": "$(circle-dot)"
+      },
+      {
+        "command": "multica.sidebarDocs",
+        "title": "Docs",
+        "category": "Multica",
+        "icon": "$(book)"
+      },
+      {
+        "command": "multica.sidebarTeam",
+        "title": "Team",
+        "category": "Multica",
+        "icon": "$(organization)"
+      },
+      {
+        "command": "multica.sidebarDecisions",
+        "title": "Decisions",
+        "category": "Multica",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "multica.sidebarAutopilots",
+        "title": "Autopilots",
+        "category": "Multica",
+        "icon": "$(zap)"
       },
       {
         "command": "multica.signIn",
@@ -68,6 +134,69 @@
           "description": "Command the \"Update VS Code Server\" command runs. Empty hides the command's action."
         }
       }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "multica",
+          "title": "Multica",
+          "icon": "resources/multica.svg"
+        }
+      ]
+    },
+    "views": {
+      "multica": [
+        {
+          "id": "multica.sidebar",
+          "name": "Multica",
+          "type": "webview"
+        }
+      ]
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "multica.openRoute",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "multica.sidebarWork",
+          "when": "view == multica.sidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "multica.sidebarDocs",
+          "when": "view == multica.sidebar",
+          "group": "navigation@2"
+        },
+        {
+          "command": "multica.sidebarTeam",
+          "when": "view == multica.sidebar",
+          "group": "navigation@3"
+        },
+        {
+          "command": "multica.sidebarDecisions",
+          "when": "view == multica.sidebar",
+          "group": "navigation@4"
+        },
+        {
+          "command": "multica.sidebarAutopilots",
+          "when": "view == multica.sidebar",
+          "group": "navigation@5"
+        },
+        {
+          "command": "multica.searchIssues",
+          "when": "view == multica.sidebar",
+          "group": "navigation@6"
+        },
+        {
+          "command": "multica.createIssue",
+          "when": "view == multica.sidebar",
+          "group": "navigation@7"
+        }
+      ]
     }
   },
   "scripts": {

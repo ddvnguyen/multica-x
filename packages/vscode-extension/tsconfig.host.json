@@ -7,6 +7,14 @@
     "outDir": "dist",
     "rootDir": "src"
   },
-  "include": ["src/host", "src/shared"],
-  "exclude": ["node_modules", "dist", "src/webview"]
+  "include": [
+    "src/host",
+    "src/shared"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src/webview",
+    "**/*.test.ts"
+  ]
 }

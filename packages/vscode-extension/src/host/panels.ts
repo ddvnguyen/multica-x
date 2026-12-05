@@ -5,6 +5,7 @@ import * as vscode from "vscode";
 import type { BootPayload, HostMessage, RouteDescriptor, WebviewMessage } from "../shared/protocol";
 import { panelKey, panelTitle } from "../shared/routes";
 import { readStorage, readToken, serverUrl, workspaceSlug, writeStorage } from "./config";
+import { getIssue } from "./api";
 import { renderWebviewHtml } from "./html";
 import { Relay, describe } from "./relay";
 
@@ -29,10 +30,17 @@ export interface PanelOptions {
 /** Only ordinary web and mail links may leave the editor. */
 const EXTERNAL_SCHEMES = new Set(["http", "https", "mailto"]);
 
+/** Global-state key for the open tab list; global so folder switches keep it. */
+export const OPEN_TABS_KEY = "multica.openTabs";
+
+export interface PanelManagerOptions {
+  /** Resolve an issue title for `M-123 · title` tab names. */
+  resolveTitle?: (issueId: string) => Promise<string | undefined>;
+}
 interface Entry {
   panel: vscode.WebviewPanel;
   route: RouteDescriptor;
-  relay: Relay;
+  namespace: string;
   disposables: vscode.Disposable[];
 }
 
@@ -40,23 +48,36 @@ export class PanelManager implements vscode.Disposable {
   private readonly entries = new Map<string, Entry>();
   private readonly context: vscode.ExtensionContext;
   private readonly log: vscode.OutputChannel;
-
-  constructor(context: vscode.ExtensionContext, log: vscode.OutputChannel) {
+  private readonly relay: Relay;
+  private readonly resolveTitle?: (issueId: string) => Promise<string | undefined>;
+  private namespaces = 0;
+  private restoring = false;
+  private shuttingDown = false;
+  constructor(context: vscode.ExtensionContext, log: vscode.OutputChannel, options: PanelManagerOptions = {}) {
     this.context = context;
     this.log = log;
+    this.relay = new Relay({
+      serverUrl,
+      workspaceSlug,
+      token: () => readToken(this.context),
+      log: (message) => this.log.appendLine(message),
+    });
+    this.resolveTitle = options.resolveTitle;
   }
 
   async open(route: RouteDescriptor, options: PanelOptions = {}): Promise<void> {
-    const key = panelKey(route);
+    const canonical = await this.canonicalize(route);
+    const key = panelKey(canonical);
     const existing = this.entries.get(key);
     if (existing !== undefined) {
+      void this.retitle(key, existing);
       existing.panel.reveal(existing.panel.viewColumn, options.activate === false);
       return;
     }
 
     const panel = vscode.window.createWebviewPanel(
       "multica.panel",
-      panelTitle(route),
+      panelTitle(canonical),
       {
         viewColumn: options.beside === true ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active,
         preserveFocus: options.activate === false,
@@ -69,15 +90,24 @@ export class PanelManager implements vscode.Disposable {
         ],
       },
     );
+    await this.attach(panel, canonical, key);
+  }
 
-    const relay = new Relay({
-      serverUrl,
-      workspaceSlug,
-      token: () => readToken(this.context),
-      log: (message) => this.log.appendLine(`${key}: ${message}`),
-    });
-    const entry: Entry = { panel, route, relay, disposables: [] };
+  private async attach(
+    panel: vscode.WebviewPanel,
+    route: RouteDescriptor,
+    key: string,
+    record = true,
+  ): Promise<void> {
+    this.namespaces += 1;
+    const namespace = `p${this.namespaces}:`;
+    const entry: Entry = { panel, route, namespace, disposables: [] };
     this.entries.set(key, entry);
+    void this.retitle(key, entry);
+    // Revival reattaches tabs VS Code rebuilt from the saved list: persisting
+    // one revived tab would overwrite that list with a subset. Only fresh
+    // opens (and disposes) rewrite it.
+    if (record) this.persist();
 
     panel.webview.html = renderWebviewHtml(
       panel.webview,
@@ -90,11 +120,32 @@ export class PanelManager implements vscode.Disposable {
         void this.onMessage(entry, message);
       }),
       panel.onDidDispose(() => {
-        entry.relay.dispose();
+        this.relay.detach(entry.namespace);
         for (const disposable of entry.disposables) disposable.dispose();
         this.entries.delete(key);
+        this.persist();
       }),
     );
+  }
+
+  /** Rebuild a tab VS Code revived after a reload; skips global restore. */
+  async revive(panel: vscode.WebviewPanel, route: RouteDescriptor): Promise<void> {
+    const canonical = await this.canonicalize(route);
+    const key = panelKey(canonical);
+    // Reload activates on the panel event before the tabs exist, so the
+    // skip-restore check in activate() misses and restore() opens the saved
+    // list while the serializer revives the same tabs. One key holds one
+    // panel: the restore path already booted the live one, so the revived
+    // spare closes instead of orphaning it into a visible duplicate.
+    if (this.entries.has(key)) {
+      panel.dispose();
+      return;
+    }
+    await this.attach(panel, canonical, key, false);
+    // Revival is the tab coming back, not the user closing one: merge it
+    // into the saved list so unrevived tabs stay saved when another tab
+    // opens or closes and persists the live subset.
+    this.persist();
   }
 
   /** Every open panel re-reads its boot payload (after sign-in or sign-out). */
@@ -107,12 +158,34 @@ export class PanelManager implements vscode.Disposable {
     }
   }
 
+  /**
+   * Reopen the tabs the extension saved in global state. The serializer owns
+   * reload revival (VS Code rebuilds those tabs itself); this is the folder
+   * switch path, and a no-op while a restore is already running.
+   */
+  async restore(): Promise<void> {
+    if (this.restoring || this.entries.size > 0) return;
+    this.restoring = true;
+    try {
+      const saved = this.context.globalState.get<RouteDescriptor[]>(OPEN_TABS_KEY) ?? [];
+      for (const route of saved) {
+        if (route.view === "issue" && typeof route.issueId !== "string") continue;
+        await this.open(route, { activate: false });
+      }
+    } finally {
+      this.restoring = false;
+    }
+  }
+
   dispose(): void {
+    this.shuttingDown = true;
     for (const entry of this.entries.values()) {
-      entry.relay.dispose();
+      this.relay.detach(entry.namespace);
+      for (const disposable of entry.disposables) disposable.dispose();
       entry.panel.dispose();
     }
     this.entries.clear();
+    this.relay.dispose();
   }
 
   private async boot(route: RouteDescriptor): Promise<BootPayload> {
@@ -129,6 +202,60 @@ export class PanelManager implements vscode.Disposable {
     };
   }
 
+  /**
+   * Resolve an issue to its identifier before keying: a UUID tab and a key
+   * tab for the same issue share `panelKey`, so there is one tab per issue.
+   */
+  private async canonicalize(route: RouteDescriptor): Promise<RouteDescriptor> {
+    if (route.view !== "issue") return route;
+    if (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(route.issueId)) return route;
+    // A UUID (older links, board payloads) must key the same panel as the
+    // key: resolve to the identifier first, so there is one tab per issue.
+    try {
+      const issue = await getIssue(this.context, route.issueId);
+      const identifier = issue.identifier.trim();
+      if (identifier !== "") {
+        return route.query === undefined
+          ? { view: "issue", issueId: identifier }
+          : { view: "issue", issueId: identifier, query: route.query };
+      }
+    } catch {
+      // A failed lookup keeps the raw id; the panel still opens.
+    }
+    return route;
+  }
+
+  private async retitle(key: string, entry: Entry): Promise<void> {
+    if (entry.route.view !== "issue") return;
+    if (this.resolveTitle === undefined) return;
+    try {
+      const title = await this.resolveTitle(entry.route.issueId);
+      if (title === undefined) return;
+      if (!this.entries.has(key)) return;
+      entry.panel.title = `${entry.route.issueId} · ${title}`;
+    } catch {
+      // A title is decoration; a failed lookup keeps the raw key.
+    }
+  }
+
+  private persist(): void {
+    // Disposal during shutdown must not erase the list being restored.
+    if (this.shuttingDown || this.restoring) return;
+    // Union with the saved list: revived-but-hidden tabs are live tabs VS
+    // Code has not handed back yet, and persisting the live subset alone
+    // would drop them.
+    const saved = this.context.globalState.get<RouteDescriptor[]>(OPEN_TABS_KEY) ?? [];
+    const seen = new Set<string>();
+    const routes: RouteDescriptor[] = [];
+    for (const route of [...this.entries.values()].map((entry) => entry.route).concat(saved)) {
+      const key = panelKey(route);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      routes.push(route);
+    }
+    void this.context.globalState.update(OPEN_TABS_KEY, routes);
+  }
+
   private async onMessage(entry: Entry, message: HostMessage): Promise<void> {
     const post = (outgoing: WebviewMessage) => {
       void entry.panel.webview.postMessage(outgoing);
@@ -138,16 +265,16 @@ export class PanelManager implements vscode.Disposable {
         post({ kind: "boot", payload: await this.boot(entry.route) });
         return;
       case "http":
-        await entry.relay.handleHttp(message, post);
+        await this.relay.handleHttp(message, post);
         return;
       case "ws-connect":
-        await entry.relay.connect(message, post);
+        await this.relay.connect(message, post, entry.namespace);
         return;
       case "ws-send":
-        entry.relay.send(message.id, message.data);
+        this.relay.send(message.id, message.data, entry.namespace);
         return;
       case "ws-close":
-        entry.relay.close(message.id);
+        this.relay.close(message.id, entry.namespace);
         return;
       case "open-panel":
         await this.open(message.route, {
@@ -191,13 +318,13 @@ export class PanelManager implements vscode.Disposable {
     }
   }
 
-  private async download(entry: Entry, url: string, filename: string): Promise<void> {
+  private async download(_entry: Entry, url: string, filename: string): Promise<void> {
     try {
       const target = await vscode.window.showSaveDialog({
         defaultUri: vscode.Uri.file(path.join(os.homedir(), filename)),
       });
       if (target === undefined) return;
-      const bytes = await entry.relay.fetchBytes(url);
+      const bytes = await this.relay.fetchBytes(url);
       await fs.writeFile(target.fsPath, Buffer.from(bytes));
       await vscode.window.showInformationMessage(`Saved ${filename}`);
     } catch (error) {
