@@ -1054,6 +1054,8 @@
       "on_behalf_of": "От имени {{name}}",
       "someone": "кого-то",
       "source_direct_human": "Прямое действие участника",
+      "source_agent_run": "Запущено выполнением агента",
+      "source_creator_fallback": "Производное от автора задачи",
       "source_delegation": "Делегировано из другого запуска",
       "source_comment_source": "Из треда комментариев",
       "source_trigger_owner": "Создатель триггера автопилота",

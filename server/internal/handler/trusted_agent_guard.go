@@ -97,29 +97,11 @@ func (h *Handler) requireTrustedAutomationOwner(w http.ResponseWriter, r *http.R
 // every person behind it is an owner or admin there. Each admission is written
 // to the audit log, so call it only for an action that needs it.
 func (h *Handler) authorizeTrustedAgent(r *http.Request, workspaceID pgtype.UUID) (bool, error) {
-	run, ok := h.taskRun(r)
-	if !ok || !run.AllowHumanTriggeredAdmin {
-		return false, nil
+	allowed, err := h.trustedRunAdmitted(r.Context(), workspaceID)
+	if err != nil || !allowed {
+		return allowed, err
 	}
-	prompted, err := run.HumanPrompted(r.Context(), h.Queries, middleware.PromptOptInAdmin)
-	if err != nil || !prompted {
-		return false, err
-	}
-	member, err := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
-		UserID: run.RuntimeOwnerID, WorkspaceID: workspaceID,
-	})
-	if err == nil {
-		member, err = run.CapRole(r.Context(), h.Queries, member)
-	}
-	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, middleware.ErrTaskRunPersonNotMember) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !roleAllowed(member.Role, "owner", "admin") {
-		return false, nil
-	}
+	run, _ := h.taskRun(r)
 	slog.Info("audit: trusted agent admin action",
 		"agent_id", r.Header.Get("X-Agent-ID"),
 		"task_id", r.Header.Get("X-Task-ID"),
@@ -131,29 +113,61 @@ func (h *Handler) authorizeTrustedAgent(r *http.Request, workspaceID pgtype.UUID
 	return true, nil
 }
 
-// protectedAgent reports whether agent needs a person's own action — or a
-// trusted agent run's — to change what it is told to do (M-752 R5). That is an
-// agent with either trusted-automation opt-in on, or a Role such an agent
-// implements: a Role's instructions and skills are handed to every agent that
-// implements it, so changing the Role changes those agents.
-func (h *Handler) protectedAgent(ctx context.Context, agent db.Agent) (bool, error) {
-	if agent.AllowHumanTriggeredAdmin || agent.AllowCrossWorkspace {
-		return true, nil
-	}
-	if agent.Subtype != "agent" || !agent.ImplementsRoleID.Valid {
+// trustedRunAdmitted reports whether the run behind ctx may administer
+// workspaceID: its agent opted in, a person's own action started the run, and
+// every person behind it is an owner or admin there. authorizeTrustedAgent
+// reports the same from a request and writes the audit entry; the steer and
+// wakeup guards, which hold a context rather than a request, call this.
+func (h *Handler) trustedRunAdmitted(ctx context.Context, workspaceID pgtype.UUID) (bool, error) {
+	run, ok := middleware.TaskRunFromContext(ctx)
+	if !ok || !run.AllowHumanTriggeredAdmin {
 		return false, nil
 	}
-	role, err := h.Queries.GetAgent(ctx, agent.ImplementsRoleID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	prompted, err := run.HumanPrompted(ctx, h.Queries, middleware.PromptOptInAdmin)
+	if err != nil || !prompted {
+		return false, err
+	}
+	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID: run.RuntimeOwnerID, WorkspaceID: workspaceID,
+	})
+	if err == nil {
+		member, err = run.CapRole(ctx, h.Queries, member)
+	}
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, middleware.ErrTaskRunPersonNotMember) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if role.WorkspaceID != agent.WorkspaceID {
-		return false, nil
+	return roleAllowed(member.Role, "owner", "admin"), nil
+}
+
+// requireTrustedAgentWrite refuses a machine credential that is not a trusted
+// agent run the run itself proves, for a change to what a protected agent is
+// told to do (M-752 R5/R6). The route wrapper is only a fast path; a route it
+// does not wrap still passes the same proof here, and the check fails closed.
+// It returns true when it has written a refusal.
+func (h *Handler) requireTrustedAgentWrite(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID) bool {
+	if !isMachineCredentialActor(r) || isTrustedAgentRequest(r) {
+		return false
 	}
-	return role.AllowHumanTriggeredAdmin || role.AllowCrossWorkspace, nil
+	admitted, err := h.trustedRunAdmitted(r.Context(), workspaceID)
+	if err != nil {
+		slog.Warn("resolve trusted agent write failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to resolve access")
+		return true
+	}
+	if admitted {
+		return false
+	}
+	writeError(w, http.StatusForbidden, protectedAgentRefusedMessage)
+	return true
+}
+
+// protectedAgent reports whether agent needs a person's own action — or a
+// trusted agent run's — to change what it is told to do (M-752 R5).
+func (h *Handler) protectedAgent(ctx context.Context, agent db.Agent) (bool, error) {
+	return middleware.ProtectedAgent(ctx, h.Queries, agent)
 }
 
 // refuseProtectedAgentWrite refuses a machine credential that is not a trusted
@@ -177,6 +191,121 @@ func (h *Handler) refuseProtectedAgentWrite(w http.ResponseWriter, r *http.Reque
 	if !protected {
 		return false
 	}
-	writeError(w, http.StatusForbidden, protectedAgentRefusedMessage)
-	return true
+	return h.requireTrustedAgentWrite(w, r, agent.WorkspaceID)
+}
+
+// refuseProtectedSquadWrite refuses a machine credential that is not a trusted
+// agent run from changing a squad whose leader is a protected agent (M-752 R6):
+// the squad's instructions and membership are appended to the leader's prompt at
+// claim, so editing either changes what that agent is told to do. A person
+// always passes. It returns true when it has written a refusal.
+func (h *Handler) refuseProtectedSquadWrite(w http.ResponseWriter, r *http.Request, squad db.Squad) bool {
+	if !isMachineCredentialActor(r) || isTrustedAgentRequest(r) {
+		return false
+	}
+	protected, err := h.protectedSquadLeader(r.Context(), squad)
+	if err != nil {
+		slog.Warn("resolve protected squad leader failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to resolve access")
+		return true
+	}
+	if !protected {
+		return false
+	}
+	return h.requireTrustedAgentWrite(w, r, squad.WorkspaceID)
+}
+
+// protectedSquadLeader reports whether the squad's leader is a protected agent
+// (M-752 R6).
+func (h *Handler) protectedSquadLeader(ctx context.Context, squad db.Squad) (bool, error) {
+	if !squad.LeaderID.Valid {
+		return false, nil
+	}
+	leader, err := h.Queries.GetAgent(ctx, squad.LeaderID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return h.protectedAgent(ctx, leader)
+}
+
+// refuseProtectedAssigneeWrite refuses a machine credential that is not a
+// trusted agent run from changing an autopilot in workspaceID whose old or
+// new assignee is a
+// protected agent — or a squad with a protected leader (M-752 R6). The
+// autopilot's description is the task text a human "run now" turns into a
+// prompted run. A person always passes. It returns true when it has written a
+// refusal.
+func (h *Handler) refuseProtectedAssigneeWrite(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID, assigneeType string, assigneeID pgtype.UUID) bool {
+	if !isMachineCredentialActor(r) || isTrustedAgentRequest(r) {
+		return false
+	}
+	protected, err := h.protectedAssignee(r.Context(), assigneeType, assigneeID)
+	if err != nil {
+		slog.Warn("resolve protected autopilot assignee failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to resolve access")
+		return true
+	}
+	if !protected {
+		return false
+	}
+	return h.requireTrustedAgentWrite(w, r, workspaceID)
+}
+
+// protectedAssignee reports whether a run assignee — an agent, or a squad
+// whose leader is a protected agent — is protected (M-752 R6).
+func (h *Handler) protectedAssignee(ctx context.Context, assigneeType string, assigneeID pgtype.UUID) (bool, error) {
+	if !assigneeID.Valid {
+		return false, nil
+	}
+	switch assigneeType {
+	case "agent":
+		agent, err := h.Queries.GetAgent(ctx, assigneeID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return h.protectedAgent(ctx, agent)
+	case "squad":
+		squad, err := h.Queries.GetSquad(ctx, assigneeID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return h.protectedSquadLeader(ctx, squad)
+	}
+	return false, nil
+}
+
+// refuseProtectedSkillWrite refuses a machine credential that is not a trusted
+// agent run from changing a skill a protected agent is told by (M-752 R5): the
+// skill's content is part of what that agent knows, so writing it changes what
+// the agent is told to do. A person always passes. It returns true when it has
+// written a refusal.
+func (h *Handler) refuseProtectedSkillWrite(w http.ResponseWriter, r *http.Request, skillID pgtype.UUID) bool {
+	if !isMachineCredentialActor(r) || isTrustedAgentRequest(r) {
+		return false
+	}
+	protected, err := h.Queries.SkillHasProtectedAgent(r.Context(), skillID)
+	if err != nil {
+		slog.Warn("resolve protected skill failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to resolve access")
+		return true
+	}
+	if !protected {
+		return false
+	}
+	skill, err := h.Queries.GetSkill(r.Context(), skillID)
+	if err != nil {
+		slog.Warn("load protected skill failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to resolve access")
+		return true
+	}
+	return h.requireTrustedAgentWrite(w, r, skill.WorkspaceID)
 }

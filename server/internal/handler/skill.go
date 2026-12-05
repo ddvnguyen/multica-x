@@ -667,6 +667,11 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 	if !h.canManageSkill(w, r, skill) {
 		return
 	}
+	// A skill a protected agent is told by may only be changed by a person or
+	// a trusted agent run (M-752 R5).
+	if h.refuseProtectedSkillWrite(w, r, skill.ID) {
+		return
+	}
 
 	var req UpdateSkillRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -810,6 +815,11 @@ func (h *Handler) DeleteSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.canManageSkill(w, r, skill) {
+		return
+	}
+	// A skill a protected agent is told by may only be changed by a person or
+	// a trusted agent run (M-752 R5).
+	if h.refuseProtectedSkillWrite(w, r, skill.ID) {
 		return
 	}
 
@@ -2385,6 +2395,11 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 			})
 			return
 		}
+		// Overwriting is a content write to the target, so a skill a protected
+		// agent is told by keeps the same guard (M-752 R5).
+		if h.refuseProtectedSkillWrite(w, r, existing.ID) {
+			return
+		}
 		resp, err := h.overwriteSkillWithFiles(r.Context(), skillOverwriteInput{
 			WorkspaceID:   workspaceUUID,
 			TargetSkillID: existing.ID,
@@ -2672,6 +2687,11 @@ func (h *Handler) UpsertSkillFile(w http.ResponseWriter, r *http.Request) {
 	if !h.canManageSkill(w, r, skill) {
 		return
 	}
+	// A skill a protected agent is told by may only be changed by a person or
+	// a trusted agent run (M-752 R5).
+	if h.refuseProtectedSkillWrite(w, r, skill.ID) {
+		return
+	}
 
 	var req UpsertSkillFileRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -2771,6 +2791,11 @@ func (h *Handler) DeleteSkillFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.canManageSkill(w, r, skill) {
+		return
+	}
+	// A skill a protected agent is told by may only be changed by a person or
+	// a trusted agent run (M-752 R5).
+	if h.refuseProtectedSkillWrite(w, r, skill.ID) {
 		return
 	}
 
@@ -2915,6 +2940,10 @@ func (h *Handler) SetAgentSkills(w http.ResponseWriter, r *http.Request) {
 	if !h.canManageAgent(w, r, agent) {
 		return
 	}
+	// M-752 R5: a skill binding is one of a protected agent's inputs.
+	if h.refuseProtectedAgentWrite(w, r, agent) {
+		return
+	}
 
 	var req SetAgentSkillsRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -2972,6 +3001,10 @@ func (h *Handler) AddAgentSkills(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.canManageAgent(w, r, agent) {
+		return
+	}
+	// M-752 R5: a skill binding is one of a protected agent's inputs.
+	if h.refuseProtectedAgentWrite(w, r, agent) {
 		return
 	}
 

@@ -393,6 +393,12 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
+	// The squad's instructions and membership are appended to its leader's
+	// prompt at claim, so a protected leader keeps the same guard as the agent
+	// itself (M-752 R6).
+	if h.refuseProtectedSquadWrite(w, r, squad) {
+		return
+	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
 	if !ok {
 		return
@@ -464,6 +470,10 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 	if req.LeaderID != nil {
 		lid, ok := parseUUIDOrBadRequest(w, *req.LeaderID, "leader_id")
 		if !ok {
+			return
+		}
+		// A rotation onto a protected agent is the same write (M-752 R6).
+		if h.refuseProtectedAssigneeWrite(w, r, squad.WorkspaceID, "agent", lid) {
 			return
 		}
 		// Stabilize runtime_id through commit. Runtime teardown takes FOR UPDATE
@@ -547,6 +557,12 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
+		return
+	}
+	// The squad's instructions and membership are appended to its leader's
+	// prompt at claim, so a protected leader keeps the same guard as the agent
+	// itself (M-752 R6).
+	if h.refuseProtectedSquadWrite(w, r, squad) {
 		return
 	}
 
@@ -864,6 +880,12 @@ func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
+	// The squad's instructions and membership are appended to its leader's
+	// prompt at claim, so a protected leader keeps the same guard as the agent
+	// itself (M-752 R6).
+	if h.refuseProtectedSquadWrite(w, r, squad) {
+		return
+	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
 	if !ok {
 		return
@@ -988,6 +1010,12 @@ func (h *Handler) RemoveSquadMember(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}
+	// The squad's instructions and membership are appended to its leader's
+	// prompt at claim, so a protected leader keeps the same guard as the agent
+	// itself (M-752 R6).
+	if h.refuseProtectedSquadWrite(w, r, squad) {
+		return
+	}
 
 	var req struct {
 		MemberType string `json:"member_type"`
@@ -1042,6 +1070,12 @@ func (h *Handler) UpdateSquadMemberRole(w http.ResponseWriter, r *http.Request) 
 	}
 	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
+		return
+	}
+	// The squad's instructions and membership are appended to its leader's
+	// prompt at claim, so a protected leader keeps the same guard as the agent
+	// itself (M-752 R6).
+	if h.refuseProtectedSquadWrite(w, r, squad) {
 		return
 	}
 

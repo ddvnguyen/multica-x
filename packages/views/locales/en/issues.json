@@ -990,6 +990,8 @@
       "on_behalf_of": "On behalf of {{name}}",
       "someone": "someone",
       "source_direct_human": "Direct member action",
+      "source_agent_run": "Started by an agent run",
+      "source_creator_fallback": "Derived from the issue creator",
       "source_delegation": "Delegated from another run",
       "source_comment_source": "From a comment thread",
       "source_trigger_owner": "Autopilot trigger creator",

@@ -972,6 +972,8 @@
       "on_behalf_of": "En nombre de {{name}}",
       "someone": "alguien",
       "source_direct_human": "Acción directa de un miembro",
+      "source_agent_run": "Iniciado por una ejecución de agente",
+      "source_creator_fallback": "Derivado del creador de la incidencia",
       "source_delegation": "Delegada desde otra ejecución",
       "source_comment_source": "Desde una conversación de comentarios",
       "source_trigger_owner": "Creador del disparador de la automatización",

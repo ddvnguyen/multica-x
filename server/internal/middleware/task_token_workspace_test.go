@@ -46,6 +46,12 @@ type fakeTaskTokenDB struct {
 	allowCrossWorkspace bool
 	// rootSource labels the first run of the chain; empty means no such run.
 	rootSource string
+	// delegatorsMissingAdmin / delegatorsMissingCross model a delegator in
+	// the lineage that does not hold the opt-in. No delegation is modelled
+	// by default, so the facts read as "every delegator holds it" — what the
+	// query returns when there are no delegators at all (M-752 R3).
+	delegatorsMissingAdmin bool
+	delegatorsMissingCross bool
 	// roles maps a user and a workspace to the user's role there.
 	roles map[[2]string]string
 }
@@ -90,6 +96,8 @@ func (f *fakeTaskTokenDB) QueryRow(_ context.Context, sql string, args ...interf
 		return fakeRow{scan: func(dest ...any) {
 			*dest[0].(*pgtype.UUID) = util.MustParseUUID(f.originatorID)
 			*dest[1].(*pgtype.Text) = pgtype.Text{String: f.rootSource, Valid: true}
+			*dest[2].(*bool) = !f.delegatorsMissingAdmin
+			*dest[3].(*bool) = !f.delegatorsMissingCross
 		}}
 	case strings.Contains(sql, "name: GetMemberByUserAndWorkspace "):
 		user, workspace := args[0].(pgtype.UUID), args[1].(pgtype.UUID)

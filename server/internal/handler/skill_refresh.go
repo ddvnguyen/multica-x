@@ -142,6 +142,11 @@ func (h *Handler) RefreshSkill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only the skill creator or a workspace admin can update this skill from its source")
 		return
 	}
+	// A skill a protected agent is told by may only be changed by a person or
+	// a trusted agent run (M-752 R5).
+	if h.refuseProtectedSkillWrite(w, r, skill.ID) {
+		return
+	}
 
 	origin, ok := parseSkillOrigin(skill.Config)
 	if !ok {

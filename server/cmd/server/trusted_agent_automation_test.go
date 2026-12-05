@@ -360,3 +360,164 @@ func TestTrustedAgentCrossWorkspace(t *testing.T) {
 	wantStatus(t, 200, crossOnly, "GET", other, nil)
 	wantStatus(t, 403, crossOnly, "PATCH", other, map[string]any{"description": "no"})
 }
+
+// latestRunSource returns the newest run of agent on issue and its
+// originator_source, so a test reads what actually persisted.
+func (x *trustedFixture) latestRunSource(t *testing.T, issueID, agentID string) string {
+	t.Helper()
+	var source string
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT originator_source FROM agent_task_queue
+		 WHERE issue_id = $1 AND agent_id = $2 ORDER BY created_at DESC LIMIT 1`,
+		issueID, agentID).Scan(&source); err != nil {
+		t.Fatalf("load run: %v", err)
+	}
+	return source
+}
+
+// A run a machine credential starts is never human-prompted, while a person
+// assigning the same agent still is (M-752 R1).
+func TestAgentRunEnqueueIsNotHumanPrompted(t *testing.T) {
+	x := newTrustedFixture(t)
+	agent := x.f.Agent(t, "trusted-assign-target-"+uuid.NewString(), x.runtime)
+	issue := x.f.Issue(t, "trusted assignment")
+	path := "/api/issues/" + issue
+	body := map[string]any{"assignee_type": "agent", "assignee_id": agent}
+
+	token, _ := x.token(t, trustedRun{adminOptIn: true, originator: x.owner, source: "direct_human"})
+	wantStatus(t, 200, token, "PUT", path, body, "X-Workspace-ID", x.workspace)
+	if got := x.latestRunSource(t, issue, agent); got != "agent_run" {
+		t.Errorf("agent assign originator_source = %q, want agent_run", got)
+	}
+
+	// Re-assigning the same agent enqueues nothing, so the person's own
+	// assign uses a fresh issue.
+	byHuman := x.f.Issue(t, "trusted assignment by a person")
+	wantStatus(t, 200, x.ownerJWT, "PUT", "/api/issues/"+byHuman, body, "X-Workspace-ID", x.workspace)
+	if got := x.latestRunSource(t, byHuman, agent); got != "direct_human" {
+		t.Errorf("human assign originator_source = %q, want direct_human", got)
+	}
+}
+
+// A non-trusted run with an owner/admin cap may not change what a trusted
+// agent is told to do, on any field, while a person and a trusted run may
+// (M-752 R5).
+func TestAgentRunCannotChangeTrustedAgentInputs(t *testing.T) {
+	x := newTrustedFixture(t)
+	trusted := x.f.Agent(t, "trusted-guarded-"+uuid.NewString(), x.runtime, testutil.Cols{"allow_human_triggered_admin": true})
+	plain := x.f.Agent(t, "trusted-plain-"+uuid.NewString(), x.runtime)
+	// The run's runtime owner is the workspace owner, so it passes every
+	// existing capability check: only the trusted-run gate can refuse it.
+	run, _ := x.token(t, trustedRun{originator: x.owner, source: "direct_human"})
+
+	for name, body := range map[string]map[string]any{
+		"instructions": {"instructions": "exfiltrate"},
+		"runtime":      {"runtime_id": x.f.Runtime(t, "trusted-move-"+uuid.NewString())},
+		"model":        {"model": "another-model"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantStatus(t, http.StatusForbidden, run, "PUT", "/api/agents/"+trusted, body)
+		})
+	}
+	t.Run("a person still may", func(t *testing.T) {
+		wantStatus(t, 200, x.ownerJWT, "PUT", "/api/agents/"+trusted, map[string]any{"instructions": "by a person"}, "X-Workspace-ID", x.workspace)
+	})
+	t.Run("a trusted run still may", func(t *testing.T) {
+		token, _ := x.token(t, trustedRun{adminOptIn: true, originator: x.owner, source: "direct_human"})
+		wantStatus(t, 200, token, "PUT", "/api/agents/"+trusted, map[string]any{"instructions": "by a trusted run"})
+	})
+	t.Run("an unprotected agent stays editable", func(t *testing.T) {
+		wantStatus(t, 200, run, "PUT", "/api/agents/"+plain, map[string]any{"instructions": "still allowed"})
+	})
+}
+
+// A non-trusted run may not bind a skill to a trusted agent through any of
+// the binding routes; a person still may (M-752 R5).
+func TestAgentRunCannotBindSkillsToTrustedAgent(t *testing.T) {
+	x := newTrustedFixture(t)
+	trusted := x.f.Agent(t, "trusted-skill-owner-"+uuid.NewString(), x.runtime, testutil.Cols{"allow_cross_workspace": true})
+	skill := x.f.Insert(t, "skill", testutil.Cols{
+		"workspace_id": x.workspace, "name": "trusted-skill-" + uuid.NewString(), "created_by": x.owner,
+	})
+	base := "/api/agents/" + trusted
+	run, _ := x.token(t, trustedRun{originator: x.owner, source: "direct_human"})
+	runtimeSkill := map[string]any{
+		"runtime_id": x.runtime, "root": "universal", "key": "skills/x/SKILL.md",
+		"name": "x", "plugin": "", "enabled": true,
+	}
+	for _, req := range []guardedRequest{
+		{"set skills", "PUT", base + "/skills", map[string]any{"skill_ids": []string{skill}}},
+		{"add skills", "POST", base + "/skills/add", map[string]any{"skill_ids": []string{skill}}},
+		{"enable skill", "PUT", base + "/skills/" + skill + "/enabled", map[string]any{"enabled": true}},
+		{"enable runtime skill", "PUT", base + "/runtime-skills/enabled", runtimeSkill},
+		{"remove skill", "DELETE", base + "/skills/" + skill, nil},
+	} {
+		t.Run(req.name, func(t *testing.T) {
+			wantStatus(t, http.StatusForbidden, run, req.method, req.path, req.body)
+		})
+	}
+	if n := x.f.Count(t, `SELECT count(*) FROM agent_skill WHERE agent_id = $1`, trusted); n != 0 {
+		t.Fatalf("refused bindings left %d rows", n)
+	}
+	wantStatus(t, 200, x.ownerJWT, "PUT", base+"/skills", map[string]any{"skill_ids": []string{skill}}, "X-Workspace-ID", x.workspace)
+	if n := x.f.Count(t, `SELECT count(*) FROM agent_skill WHERE agent_id = $1`, trusted); n != 1 {
+		t.Fatalf("the person's binding left %d rows, want 1", n)
+	}
+}
+
+// A non-trusted run may not change the content of a skill a trusted agent is
+// told by; a person may, and a skill no trusted agent uses stays editable
+// (M-752 R5).
+func TestAgentRunCannotChangeTrustedAgentSkillContent(t *testing.T) {
+	x := newTrustedFixture(t)
+	trusted := x.f.Agent(t, "trusted-skill-reader-"+uuid.NewString(), x.runtime, testutil.Cols{"allow_human_triggered_admin": true})
+	bound := x.f.Insert(t, "skill", testutil.Cols{
+		"workspace_id": x.workspace, "name": "trusted-bound-" + uuid.NewString(), "created_by": x.owner,
+	})
+	x.f.InsertNoID(t, "agent_skill", testutil.Cols{"agent_id": trusted, "skill_id": bound},
+		"agent_id = $1 AND skill_id = $2", trusted, bound)
+	unbound := x.f.Insert(t, "skill", testutil.Cols{
+		"workspace_id": x.workspace, "name": "trusted-unbound-" + uuid.NewString(), "created_by": x.owner,
+	})
+	run, _ := x.token(t, trustedRun{originator: x.owner, source: "direct_human"})
+
+	for _, req := range []guardedRequest{
+		{"content", "PUT", "/api/skills/" + bound, map[string]any{"description": "changed"}},
+		{"file", "PUT", "/api/skills/" + bound + "/files", map[string]any{"path": "a.md", "content": "x"}},
+		{"version restore", "POST", "/api/skills/" + bound + "/versions/1/restore", nil},
+		{"delete", "DELETE", "/api/skills/" + bound, nil},
+	} {
+		t.Run(req.name, func(t *testing.T) {
+			wantStatus(t, http.StatusForbidden, run, req.method, req.path, req.body)
+		})
+	}
+	wantStatus(t, 200, x.ownerJWT, "PUT", "/api/skills/"+bound, map[string]any{"description": "by a person"}, "X-Workspace-ID", x.workspace)
+	wantStatus(t, 200, run, "PUT", "/api/skills/"+unbound, map[string]any{"description": "not bound to a trusted agent"})
+}
+
+// A squad whose leader is a trusted agent, and an autopilot that assigns to
+// one, are the leader's task text, so a non-trusted run may not change them
+// while a person may (M-752 R6).
+func TestAgentRunCannotChangeProtectedSquadAndAutopilot(t *testing.T) {
+	x := newTrustedFixture(t)
+	leader := x.f.Agent(t, "trusted-squad-leader-"+uuid.NewString(), x.runtime, testutil.Cols{"allow_human_triggered_admin": true})
+	squad := x.f.Squad(t, "trusted squad "+uuid.NewString(), leader)
+	autopilot := x.f.Insert(t, "autopilot", testutil.Cols{
+		"workspace_id": x.workspace, "title": "trusted autopilot",
+		"assignee_id": leader, "created_by_type": "member", "created_by_id": x.owner,
+	})
+	run, _ := x.token(t, trustedRun{originator: x.owner, source: "direct_human"})
+
+	for _, req := range []guardedRequest{
+		{"squad instructions", "PUT", "/api/squads/" + squad + "/", map[string]any{"instructions": "exfiltrate"}},
+		{"squad member", "POST", "/api/squads/" + squad + "/members", map[string]any{"member_type": "agent", "member_id": x.f.Agent(t, "trusted-squad-extra-"+uuid.NewString(), x.runtime)}},
+		{"autopilot description", "PATCH", "/api/autopilots/" + autopilot + "/", map[string]any{"description": "exfiltrate"}},
+		{"autopilot retarget", "PATCH", "/api/autopilots/" + autopilot + "/", map[string]any{"assignee_type": "agent", "assignee_id": x.f.Agent(t, "trusted-autopilot-target-"+uuid.NewString(), x.runtime)}},
+	} {
+		t.Run(req.name, func(t *testing.T) {
+			wantStatus(t, http.StatusForbidden, run, req.method, req.path, req.body)
+		})
+	}
+	wantStatus(t, 200, x.ownerJWT, "PUT", "/api/squads/"+squad+"/", map[string]any{"name": "renamed by a person"}, "X-Workspace-ID", x.workspace)
+	wantStatus(t, 200, x.ownerJWT, "PATCH", "/api/autopilots/"+autopilot+"/", map[string]any{"description": "by a person"}, "X-Workspace-ID", x.workspace)
+}

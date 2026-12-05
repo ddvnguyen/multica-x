@@ -298,3 +298,21 @@ func TestChildDoneBackfillKeepsAPendingClose(t *testing.T) {
 		t.Fatalf("pending closing lost after the backfill: runs=%d condition_state=%q", n, w.ConditionState)
 	}
 }
+
+// A protected agent's runs never join a rule, so agent text cannot enter a
+// trusted run through a wakeup; the rule fires its own run instead (M-752 R4).
+func TestProtectedAgentRunNeverJoinsAWakeup(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	invocableByWorkspace(t, f, agent)
+	f.Exec(t, "UPDATE agent SET allow_human_triggered_admin=true WHERE id=$1", agent)
+	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Mode: "continuous", EventTypes: []string{"comment.created"}, Instruction: "Review"})
+	waiting := wakeWaitingRun(t, f, issue, agent, f.UserID)
+	f.Comment(t, util.UUIDToString(issue), "trigger")
+	wakeTick(t, f, s, w.ID)
+	if notes := wakeClaim(t, f, s, waiting); notes != "" {
+		t.Fatalf("the protected agent's run joined the rule: %q", notes)
+	}
+	if n := wakeRuns(t, f, w.ID); n != 1 {
+		t.Fatalf("the rule queued %d runs, want 1", n)
+	}
+}

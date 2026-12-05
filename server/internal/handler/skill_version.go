@@ -277,6 +277,11 @@ func (h *Handler) RestoreSkillVersion(w http.ResponseWriter, r *http.Request) {
 	if !h.canManageSkill(w, r, skill) {
 		return
 	}
+	// A skill a protected agent is told by may only be changed by a person or
+	// a trusted agent run (M-752 R5).
+	if h.refuseProtectedSkillWrite(w, r, skill.ID) {
+		return
+	}
 	if !isVersionedSkill(skill) {
 		writeError(w, http.StatusUnprocessableEntity, "plugin skills do not keep version history")
 		return
