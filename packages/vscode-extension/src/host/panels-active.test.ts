@@ -89,7 +89,7 @@ describe("PanelManager active route (M-740 round 4)", () => {
       });
       const { SidebarHost } = await import("./sidebar");
       const manager = new PanelManager(context, log(), { relay: relay as never });
-      const host = new SidebarHost(context, () => {}, {
+      const host = new SidebarHost(context, "work", () => {}, {
         panels: () => manager as never,
         relay: relay as never,
       });
@@ -102,7 +102,7 @@ describe("PanelManager active route (M-740 round 4)", () => {
       await relay.connect(
         { kind: "ws-connect", id: "ws-1", url: "wss://multica.vscode-bridge/ws" },
         post as never,
-        "sidebar:",
+        "sidebar-work:",
       );
       expect(relay.upstreamCount()).toBe(1);
       manager.dispose();

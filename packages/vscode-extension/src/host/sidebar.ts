@@ -1,13 +1,13 @@
 /**
- * The sidebar host: one Multica webview view in the Activity Bar container.
+ * A sidebar host: one Multica webview view in one Activity Bar container.
  *
- * The side bar is not a tab: it never navigates itself. It shows the web's
- * own space panel for the selected area (`SpacePanelContent` from
- * `@multica/views/layout`, reached through `../fork` on the webview half),
- * and every row click opens or focuses an editor tab through the shared
- * `PanelManager`. The host tells the side bar the active tab's route so it
- * can highlight that row and follow its area; pressing an area icon changes
- * only the side bar.
+ * Work, Docs and Team each get their own container and host; the webview
+ * shows the web's own space panel for that fixed area (`SpacePanelContent`
+ * from `@multica/views/layout`, reached through `../fork` on the webview
+ * half). A row click opens or focuses an editor tab through the shared
+ * `PanelManager`; pressing an Activity Bar icon never opens a tab. The host
+ * tells the side bar the active tab's route so it highlights the matching
+ * row; switching tabs never switches the side bar.
  *
  * Host-side this module stays a fork consumer's host half: plain REST through
  * `./api`, no `@multica/*` import (the provenance gate forbids it). Space
@@ -19,77 +19,50 @@ import type {
   BootPayload,
   HostMessage,
   RouteDescriptor,
+  SidebarFixedArea,
   SidebarMessage,
   SidebarState,
   WebviewMessage,
 } from "../shared/protocol";
 import { getUnreadCount, listDecisions } from "./api";
-import { getIssue } from "./api";
 import { readStorage, readToken, serverUrl, workspaceSlug, writeStorage } from "./config";
 import { renderWebviewHtml } from "./html";
 import { EXTERNAL_SCHEMES } from "./panels";
 import { Relay } from "./relay";
 import type { PanelManager } from "./panels";
 
-/** The side bar's view id under the `multica` Activity Bar container. */
-export const SIDEBAR_VIEW_ID = "multica.sidebar";
+/** View ids, one per Activity Bar container. */
+export const SIDEBAR_VIEW_IDS: Record<SidebarFixedArea, string> = {
+  work: "multica.workSidebar",
+  docs: "multica.docsSidebar",
+  team: "multica.teamSidebar",
+};
 
-/** Global-state key for the side bar's own state; global so folder switches keep it. */
-export const SIDEBAR_STATE_KEY = "multica.sidebarState";
-
-/** Areas the side bar header offers (the web rail, minus Settings in this slice). */
-export const SIDEBAR_AREAS = ["work", "docs", "team", "decisions", "autopilots"] as const;
-export type SidebarArea = (typeof SIDEBAR_AREAS)[number];
+/** Global-state key for a side bar's own state; global so folder switches keep it. */
+export function sidebarStateKey(area: SidebarFixedArea): string {
+  return `multica.sidebarState.${area}`;
+}
 
 /** The host tells the side bar which tab is active; the side bar never navigates itself. */
 export type ActiveTab = { route: RouteDescriptor; slug: string } | null;
 
 interface SidebarHostOptions {
   panels: () => PanelManager | undefined;
-  /** Share one upstream socket between the panels and the side bar. */
+  /** Share one upstream socket between the panels and every side bar. */
   relay?: Relay;
 }
 
-/**
- * Resolve decision rows to `M-123 · title` labels. The server item carries no
- * identifier, only `issue_id`, so look it up once per row; failures keep the
- * raw row and the side bar still opens the tab.
- */
-export async function resolveSidebarDecisionTitles(
+function stateOf(
   context: vscode.ExtensionContext,
-  items: Array<{ issue_id: string; issue_title: string }>,
-): Promise<Array<string | undefined>> {
-  return Promise.all(
-    items.map(async (item) => {
-      try {
-        const issue = await getIssue(context, item.issue_id);
-        const identifier = issue.identifier.trim();
-        if (identifier === "") return undefined;
-        const title = issue.title?.trim();
-        return title ? `${identifier} · ${title}` : identifier;
-      } catch {
-        return undefined;
-      }
-    }),
-  );
-}
-
-function stateOf(context: vscode.ExtensionContext): SidebarState {
-  const saved = context.globalState.get<SidebarState>(SIDEBAR_STATE_KEY);
-  const areas: readonly string[] = SIDEBAR_AREAS;
-  const area: SidebarArea =
-    saved !== undefined && areas.includes(saved.area) ? (saved.area as SidebarArea) : "work";
-  const collapsed = saved?.collapsed ?? {};
-  return { area, collapsed };
-}
-
-function isSidebarArea(value: string): value is SidebarArea {
-  const areas: readonly string[] = SIDEBAR_AREAS;
-  return areas.includes(value);
+  area: SidebarFixedArea,
+): SidebarState {
+  const saved = context.globalState.get<SidebarState>(sidebarStateKey(area));
+  return { collapsed: saved?.collapsed ?? {} };
 }
 
 export class SidebarHost implements vscode.Disposable {
   private view: vscode.WebviewView | undefined;
+  private readonly area: SidebarFixedArea;
   private readonly disposables: vscode.Disposable[] = [];
   private readonly context: vscode.ExtensionContext;
   private readonly relay: Relay;
@@ -97,12 +70,15 @@ export class SidebarHost implements vscode.Disposable {
   private readonly panels: () => PanelManager | undefined;
   private unread = 0;
   private pendingDecisions = 0;
+  private readonly namespace: string;
 
   constructor(
     context: vscode.ExtensionContext,
+    area: SidebarFixedArea,
     log: (message: string) => void,
     options: SidebarHostOptions,
   ) {
+    this.area = area;
     this.context = context;
     this.relay =
       options.relay ??
@@ -114,6 +90,12 @@ export class SidebarHost implements vscode.Disposable {
       });
     this.log = log;
     this.panels = options.panels;
+    this.namespace = `sidebar-${area}:`;
+  }
+
+  /** The fixed area this host serves. */
+  fixedArea(): SidebarFixedArea {
+    return this.area;
   }
 
   register(): this {
@@ -140,7 +122,7 @@ export class SidebarHost implements vscode.Disposable {
       },
     };
     const registration = vscode.window.registerWebviewViewProvider(
-      SIDEBAR_VIEW_ID,
+      SIDEBAR_VIEW_IDS[this.area],
       provider,
       { webviewOptions: { retainContextWhenHidden: true } },
     );
@@ -150,8 +132,9 @@ export class SidebarHost implements vscode.Disposable {
 
   /**
    * The side bar's badge: unread inbox + pending decisions, cleared when signed out.
-   * Counts are stored on every refresh and painted when the view resolves;
-   * the Activity Bar badge appears on first open, not before.
+   * Only the Work side bar carries a badge. Counts are stored on every refresh
+   * and painted when the view resolves; the Activity Bar badge appears on
+   * first open, not before.
    */
   setBadge(unread: number, pendingDecisions: number): void {
     this.unread = unread;
@@ -159,7 +142,7 @@ export class SidebarHost implements vscode.Disposable {
     this.paintBadge();
   }
 
-  /** Tell the side bar which editor tab is active; it highlights that row and follows its area. */
+  /** Tell the side bar which editor tab is active; it highlights that row. */
   setActiveTab(active: ActiveTab): void {
     void this.post({
       kind: "active-tab",
@@ -168,25 +151,11 @@ export class SidebarHost implements vscode.Disposable {
     });
   }
 
-  /** Persist the selected area; called from the area commands and from the webview. */
-  async selectArea(area: string): Promise<void> {
-    if (!isSidebarArea(area)) return;
-    const state = stateOf(this.context);
-    state.area = area;
-    await this.context.globalState.update(SIDEBAR_STATE_KEY, state);
-    try {
-      await vscode.commands.executeCommand("setContext", "multica.sidebarArea", area);
-    } catch {
-      // Context keys are decoration: a failure keeps the outline icons.
-    }
-    await this.post({ kind: "area", area });
-  }
-
   /** Persist one panel section's open/closed state; called from the webview. */
   async setCollapsed(section: string, collapsed: boolean): Promise<void> {
-    const state = stateOf(this.context);
+    const state = stateOf(this.context, this.area);
     state.collapsed[section] = collapsed;
-    await this.context.globalState.update(SIDEBAR_STATE_KEY, state);
+    await this.context.globalState.update(sidebarStateKey(this.area), state);
     void this.post({ kind: "collapsed", section, collapsed });
   }
 
@@ -195,11 +164,13 @@ export class SidebarHost implements vscode.Disposable {
     this.disposables.length = 0;
     // The relay is shared with the panels (owned by `activate`): dropping
     // the namespace unsubscribes the side bar without closing live tabs.
-    this.relay.detach("sidebar:");
+    this.relay.detach(this.namespace);
     this.view = undefined;
   }
 
   private paintBadge(): void {
+    // Only Work carries a badge; Docs and Team never show one.
+    if (this.area !== "work") return;
     const view = this.view;
     if (view === undefined) return;
     const total = this.unread + this.pendingDecisions;
@@ -219,7 +190,7 @@ export class SidebarHost implements vscode.Disposable {
   private async render(): Promise<void> {
     const view = this.view;
     if (view === undefined) return;
-    const state = stateOf(this.context);
+    const state = stateOf(this.context, this.area);
     const boot = await this.boot(state);
     // The view may have disposed while the boot payload resolved; dropping
     // the frame beats writing HTML into a dead view.
@@ -245,7 +216,7 @@ export class SidebarHost implements vscode.Disposable {
       signedIn: token !== null,
       version: "0.0.0",
       sidebar: {
-        area: state.area,
+        area: this.area,
         collapsed: state.collapsed,
         activeRoute: active,
         activeSlug: active === null ? "" : workspaceSlug(),
@@ -262,8 +233,8 @@ export class SidebarHost implements vscode.Disposable {
   /**
    * The webview's network half: the same bridge protocol the panels speak
    * (HTTP + sockets through the host's relay, which owns the token), plus
-   * the side bar's own row/area messages. Namespaced so the shared upstream
-   * socket fans frames to the side bar apart from every tab.
+   * the side bar's own row messages. Namespaced per area so the shared
+   * upstream socket fans frames to each side bar apart from every tab.
    */
   private async onMessage(message: HostMessage | SidebarMessage): Promise<void> {
     const post = (outgoing: WebviewMessage): void => {
@@ -277,16 +248,13 @@ export class SidebarHost implements vscode.Disposable {
         await this.relay.handleHttp(message, post);
         return;
       case "ws-connect":
-        await this.relay.connect(message, post, "sidebar:");
+        await this.relay.connect(message, post, this.namespace);
         return;
       case "ws-send":
-        this.relay.send(message.id, message.data, "sidebar:");
+        this.relay.send(message.id, message.data, this.namespace);
         return;
       case "ws-close":
-        this.relay.close(message.id, "sidebar:");
-        return;
-      case "sidebar-select-area":
-        await this.selectArea(message.area);
+        this.relay.close(message.id, this.namespace);
         return;
       case "sidebar-set-collapsed":
         await this.setCollapsed(message.section, message.collapsed);
@@ -333,7 +301,6 @@ export class SidebarHost implements vscode.Disposable {
 
   private async post(
     message:
-      | { kind: "area"; area: SidebarArea }
       | { kind: "active-tab"; route: RouteDescriptor | null; slug: string }
       | { kind: "collapsed"; section: string; collapsed: boolean },
   ): Promise<void> {
@@ -342,10 +309,10 @@ export class SidebarHost implements vscode.Disposable {
   }
 }
 
-/** Refresh the sidebar badge from the server counts; also feeds the status bar. */
+/** Refresh the Work badge from the server counts; also feeds the status bar. */
 export async function refreshBadges(
   context: vscode.ExtensionContext,
-  sidebar: SidebarHost | undefined,
+  workSidebar: SidebarHost | undefined,
 ): Promise<{ unread: number; pending: number; ok: boolean }> {
   let unread = 0;
   let pending = 0;
@@ -364,6 +331,6 @@ export async function refreshBadges(
   } catch {
     // Same: failures clear, never freeze.
   }
-  sidebar?.setBadge(unread, pending);
+  workSidebar?.setBadge(unread, pending);
   return { unread, pending, ok: unreadOk || decisionsOk };
 }

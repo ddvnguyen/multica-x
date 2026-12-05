@@ -1,12 +1,12 @@
 import * as vscode from "vscode";
 import { BOARD_ROUTE, issueTabTitle, parseRoute } from "../shared/routes";
-import type { RouteDescriptor } from "../shared/protocol";
+import type { RouteDescriptor, SidebarFixedArea } from "../shared/protocol";
 import { SECRET_KEY, readToken, serverUrl, workspaceSlug } from "./config";
 import { Relay } from "./relay";
 import { getIssue } from "./api";
 import { PanelManager } from "./panels";
 import { SharedSocket } from "./shared-socket";
-import { SidebarHost, refreshBadges, type SidebarArea } from "./sidebar";
+import { SidebarHost, refreshBadges } from "./sidebar";
 import { createIssue, searchIssues } from "./api";
 import { updateServer } from "./update";
 
@@ -23,7 +23,7 @@ import { updateServer } from "./update";
 
 let panels: PanelManager | undefined;
 let socket: SharedSocket | undefined;
-let sidebar: SidebarHost | undefined;
+let sidebars: SidebarHost[] = [];
 let statusItem: vscode.StatusBarItem | undefined;
 let badgeCounts = { unread: 0, pending: 0 };
 let signedIn = true;
@@ -35,27 +35,7 @@ const SINGLETON_COMMANDS: Array<{ command: string; route: RouteDescriptor }> = [
   { command: "multica.openMyIssues", route: { view: "my-issues" } },
 ];
 
-const SIDEBAR_AREA_COMMANDS: Array<{ command: string; area: SidebarArea }> = [
-  { command: "multica.sidebarWork", area: "work" },
-  { command: "multica.sidebarShowWork", area: "work" },
-  { command: "multica.sidebarDocs", area: "docs" },
-  { command: "multica.sidebarShowDocs", area: "docs" },
-  { command: "multica.sidebarTeam", area: "team" },
-  { command: "multica.sidebarShowTeam", area: "team" },
-  { command: "multica.sidebarDecisions", area: "decisions" },
-  { command: "multica.sidebarShowDecisions", area: "decisions" },
-  { command: "multica.sidebarAutopilots", area: "autopilots" },
-  { command: "multica.sidebarShowAutopilots", area: "autopilots" },
-];
-
-/** The header icon for the selected area renders filled; the rest render outline. */
-function setSidebarAreaContext(area: SidebarArea): void {
-  try {
-    void vscode.commands.executeCommand("setContext", "multica.sidebarArea", area);
-  } catch {
-    // Context keys are decoration: a failure keeps the outline icons.
-  }
-}
+const SIDEBAR_AREAS: SidebarFixedArea[] = ["work", "docs", "team"];
 
 export function activate(context: vscode.ExtensionContext): void {
   const log = vscode.window.createOutputChannel("Multica");
@@ -63,15 +43,19 @@ export function activate(context: vscode.ExtensionContext): void {
     getContext: () => context,
     log: (message) => log.appendLine(message),
   });
+  // Highlight only: every side bar shows the active tab's route so the
+  // matching row lights up. Switching tabs never switches a side bar —
+  // each Activity Bar icon keeps its own fixed panel.
   const reportActiveTab = (): void => {
     const manager = panels;
-    const bar = sidebar;
-    if (manager === undefined || bar === undefined) return;
+    if (manager === undefined) return;
     const active = manager.activeRoute();
-    bar.setActiveTab(active === null ? null : { route: active, slug: workspaceSlug() });
+    for (const bar of sidebars) {
+      bar.setActiveTab(active === null ? null : { route: active, slug: workspaceSlug() });
+    }
   };
-  // One upstream socket for every panel and the side bar: the side bar's
-  // bridge ids are namespaced (`sidebar:`), so frames fan out apart from tabs.
+  // One upstream socket for every panel and every side bar: bridge ids are
+  // namespaced per surface, so frames fan out apart from tabs and areas.
   const relay = new Relay({
     serverUrl,
     workspaceSlug,
@@ -84,11 +68,13 @@ export function activate(context: vscode.ExtensionContext): void {
     onActiveChange: () => reportActiveTab(),
   });
   panels = manager;
-  const host = new SidebarHost(context, (message) => log.appendLine(message), {
-    panels: () => panels,
-    relay,
-  });
-  sidebar = host;
+  sidebars = SIDEBAR_AREAS.map(
+    (area) =>
+      new SidebarHost(context, area, (message) => log.appendLine(message), {
+        panels: () => panels,
+        relay,
+      }),
+  );
   statusItem = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Left,
     100,
@@ -98,17 +84,18 @@ export function activate(context: vscode.ExtensionContext): void {
   paintStatus(statusItem);
   statusItem.show();
 
+  const workSidebar = sidebars[0];
   const refreshShell = (): void => {
     void manager.reload();
-    void host.refresh();
+    for (const bar of sidebars) void bar.refresh();
     void socket?.refresh();
-    void refreshBadges(context, sidebar).then(paintStatusFromCounts, paintStatusFromCounts);
+    void refreshBadges(context, workSidebar).then(paintStatusFromCounts, paintStatusFromCounts);
   };
 
   context.subscriptions.push(
     log,
     manager,
-    host,
+    ...sidebars,
     socket,
     ...(statusItem !== undefined ? [statusItem] : []),
     vscode.workspace.onDidChangeConfiguration((event) => {
@@ -118,25 +105,20 @@ export function activate(context: vscode.ExtensionContext): void {
       "multica.openRoute",
       (route: RouteDescriptor) => {
         void manager.open(route);
-        host.setActiveTab({ route, slug: workspaceSlug() });
+        reportActiveTab();
       },
     ),
     ...SINGLETON_COMMANDS.map(({ command, route }) =>
       vscode.commands.registerCommand(command, () => {
         void manager.open(route);
-        host.setActiveTab({ route, slug: workspaceSlug() });
+        reportActiveTab();
       }),
     ),
-    ...SIDEBAR_AREA_COMMANDS.map(({ command, area }) =>
-      vscode.commands.registerCommand(command, () => {
-        if (area === "decisions") {
-          void manager.open({ view: "decisions" });
-          return;
-        }
-        setSidebarAreaContext(area);
-        void host.selectArea(area);
-      }),
-    ),
+    vscode.commands.registerCommand("multica.openSettings", () => {
+      // Slice 2 adds the settings page; until then the gear answers with a
+      // plain message, never nothing and never an external browser.
+      void vscode.window.showInformationMessage("Settings is not available yet.");
+    }),
     vscode.commands.registerCommand("multica.openIssue", async () => {
       const value = await vscode.window.showInputBox({
         title: "Open Multica issue",
@@ -151,7 +133,7 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
       await manager.open(route);
-      host.setActiveTab({ route, slug: workspaceSlug() });
+      reportActiveTab();
     }),
     vscode.commands.registerCommand("multica.searchIssues", async () => {
       const query = await vscode.window.showInputBox({
@@ -184,7 +166,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (picked === undefined) return;
       const route = { view: "issue", issueId: picked.issue.identifier } as const;
       await manager.open(route);
-      host.setActiveTab({ route, slug: workspaceSlug() });
+      reportActiveTab();
     }),
     vscode.commands.registerCommand("multica.createIssue", async () => {
       const title = await vscode.window.showInputBox({
@@ -197,7 +179,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const issue = await createIssue(context, title.trim());
         const route = { view: "issue", issueId: issue.identifier } as const;
         await manager.open(route);
-        host.setActiveTab({ route, slug: workspaceSlug() });
+        reportActiveTab();
         refreshShell();
       } catch (error) {
         await vscode.window.showErrorMessage(
@@ -238,7 +220,7 @@ export function activate(context: vscode.ExtensionContext): void {
     );
   }
 
-  host.register();
+  for (const bar of sidebars) bar.register();
   // The serializer owns reload revival: VS Code rebuilds those tabs itself
   // and `revive()` attaches them. `restore()` is the folder-switch path. Run
   // it only when the window holds no Multica tab yet, so serializer revival
@@ -246,11 +228,9 @@ export function activate(context: vscode.ExtensionContext): void {
   if (!hasMulticaTabs()) {
     void manager.restore();
   }
-  // The side bar follows the active tab: PanelManager reports the route of
-  // the tab the user touched (view-state events), so `keyboard.ts` never
-  // highlights Board and `utf-8.md` never reads as an issue. The tab-group
-  // listener covers tabs the manager never opened (a closed-then-undone tab,
-  // an editor the user split by hand).
+  // Highlight only: PanelManager reports the route of the tab the user
+  // touched (view-state events), so the side bars highlight the matching
+  // row. The tab-group listener covers tabs the manager never opened.
   reportActiveTab();
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor(() => reportActiveTab()),
@@ -259,7 +239,7 @@ export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(() => reportActiveTab()));
   }
   void socket.refresh();
-  void refreshBadges(context, sidebar).then(paintStatusFromCounts, paintStatusFromCounts);
+  void refreshBadges(context, workSidebar).then(paintStatusFromCounts, paintStatusFromCounts);
 }
 
 /** True when VS Code already rebuilt a Multica tab (reload path). */
@@ -282,8 +262,8 @@ export function deactivate(): void {
   panels?.dispose();
   panels = undefined;
   socket = undefined;
-  sidebar?.dispose();
-  sidebar = undefined;
+  for (const bar of sidebars) bar.dispose();
+  sidebars = [];
   statusItem = undefined;
 }
 

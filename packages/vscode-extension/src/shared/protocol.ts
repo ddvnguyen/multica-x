@@ -33,16 +33,17 @@ export type RequestBody =
   | { kind: "bytes"; bytes: ArrayBuffer; contentType: string }
   | { kind: "form"; fields: FormField[]; files: FormFile[] };
 
-/** What the side bar asks the host to do. The side bar never navigates itself. */
+/** What a side bar asks the host to do. A side bar never navigates itself. */
 export type SidebarMessage =
-  | { kind: "sidebar-select-area"; area: string }
   | { kind: "sidebar-set-collapsed"; section: string; collapsed: boolean }
   | { kind: "sidebar-open-route"; route: RouteDescriptor }
   | { kind: "sidebar-reload" };
 
-/** The side bar's persisted state: selected area plus each panel section's open/closed flag. */
+/** A side bar's fixed area: one Activity Bar icon and side bar per area. */
+export type SidebarFixedArea = "work" | "docs" | "team";
+
+/** A side bar's persisted state: each panel section's open/closed flag. */
 export interface SidebarState {
-  area: string;
   collapsed: Record<string, boolean>;
 }
 
@@ -99,9 +100,9 @@ export interface BootPayload {
   storage: Record<string, string>;
   signedIn: boolean;
   version: string;
-  /** Present only in the side bar: selected area, section state, active tab. */
+  /** Present only in a side bar: its fixed area, section state, active tab. */
   sidebar?: {
-    area: string;
+    area: SidebarFixedArea;
     collapsed: Record<string, boolean>;
     activeRoute: RouteDescriptor | null;
     activeSlug: string;
