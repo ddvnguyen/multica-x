@@ -1,0 +1,34 @@
+/*
+ * The panel's stylesheet.
+ *
+ * A VS Code webview is its own document, so the fork's design tokens land on
+ * `:root` as usual and no shadow-root rewrite is needed: this is the same set of
+ * imports the web app and the dsh island use, minus the isolation workarounds.
+ */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@multica/ui/styles/tokens.css";
+@import "@multica/ui/styles/base.css";
+@import "@multica/ui/styles/theme-variables.css";
+@import "@multica/ui/styles/appearance.css";
+
+@source "../../../ui";
+@source "../../../views";
+@source "../../../core";
+@source "./";
+
+@custom-variant dark (&:is(.dark *));
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--background);
+  color: var(--foreground);
+}

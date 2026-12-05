@@ -1,0 +1,22 @@
+# code-server gateway for the rootful podman bridge (M-738).
+# code-server binds 127.0.0.1 only. The Cloudflare tunnel container
+# (10.88.0.2) reaches the origin as host.containers.internal:8096, i.e.
+# 10.88.0.1, so this unit forwards only that address.
+[Unit]
+Description=code-server gateway (podman bridge 10.88.0.1:8096 -> 127.0.0.1:8096)
+After=code-server.service
+Wants=code-server.service
+PartOf=code-server.service
+# No start limit: the bind address 10.88.0.1 only exists after system podman
+# has created podman0. A user unit cannot order after that, so keep retrying
+# until the bridge appears instead of failing permanently at boot.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/socat -d TCP-LISTEN:8096,bind=10.88.0.1,reuseaddr,fork,backlog=128,nodelay TCP:127.0.0.1:8096,nodelay
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

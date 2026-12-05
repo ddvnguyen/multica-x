@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "module": "Node16",
+    "moduleResolution": "Node16",
+    "outDir": "dist",
+    "rootDir": "src"
+  },
+  "include": ["src/host", "src/shared"],
+  "exclude": ["node_modules", "dist", "src/webview"]
+}

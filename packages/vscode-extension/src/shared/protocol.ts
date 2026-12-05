@@ -1,0 +1,86 @@
+/**
+ * Wire protocol between a webview panel and the extension host.
+ *
+ * Every byte the panels exchange with Multica crosses this boundary: the
+ * webview has no network surface of its own (`connect-src 'none'`), and the
+ * extension host is the only half that holds the token. Requests, WebSocket
+ * frames and file transfers are therefore plain messages, never a local port.
+ */
+
+/** A place a panel can show. */
+export type RouteDescriptor =
+  | { view: "board"; query?: string }
+  | { view: "issue"; issueId: string; query?: string };
+
+export interface FormField {
+  name: string;
+  value: string;
+}
+
+export interface FormFile {
+  name: string;
+  filename: string;
+  contentType: string;
+  bytes: ArrayBuffer;
+}
+
+/** A request body after the webview has serialized it for postMessage. */
+export type RequestBody =
+  | { kind: "text"; text: string }
+  | { kind: "bytes"; bytes: ArrayBuffer; contentType: string }
+  | { kind: "form"; fields: FormField[]; files: FormFile[] };
+
+/** What the panel asks the host to do. */
+export type HostMessage =
+  | { kind: "ready" }
+  | {
+      kind: "http";
+      id: string;
+      url: string;
+      method: string;
+      headers: Record<string, string>;
+      body?: RequestBody;
+    }
+  | { kind: "ws-connect"; id: string; url: string }
+  | { kind: "ws-send"; id: string; data: string }
+  | { kind: "ws-close"; id: string }
+  | { kind: "open-panel"; route: RouteDescriptor; activate?: boolean }
+  | { kind: "open-external"; url: string }
+  | { kind: "download"; url: string; filename: string }
+  | { kind: "storage-set"; key: string; value: string }
+  | { kind: "storage-delete"; key: string }
+  | { kind: "sign-in" }
+  | { kind: "reload" }
+  | { kind: "notify"; level: "info" | "warning" | "error"; message: string };
+
+/** What the host sends back. */
+export type WebviewMessage =
+  | {
+      kind: "http-result";
+      id: string;
+      status: number;
+      statusText: string;
+      headers: [string, string][];
+      body: ArrayBuffer | null;
+    }
+  | { kind: "http-error"; id: string; message: string }
+  | { kind: "ws-open"; id: string }
+  | { kind: "ws-message"; id: string; data: string }
+  | { kind: "ws-error"; id: string; message: string }
+  | { kind: "ws-closed"; id: string; code: number; reason: string }
+  | { kind: "boot"; payload: BootPayload };
+
+/**
+ * What a panel needs before its first render.
+ *
+ * The token is deliberately absent: it lives in the host only, and the panels
+ * learn whether one exists, never what it is.
+ */
+export interface BootPayload {
+  route: RouteDescriptor;
+  serverUrl: string;
+  workspaceSlug: string;
+  storage: Record<string, string>;
+  signedIn: boolean;
+  version: string;
+}

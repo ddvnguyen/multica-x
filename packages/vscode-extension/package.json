@@ -1,0 +1,110 @@
+{
+  "name": "multica-vscode",
+  "displayName": "Multica",
+  "description": "Multica board and issue detail inside VS Code tabs.",
+  "version": "0.1.0",
+  "private": true,
+  "publisher": "multica",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/host/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true,
+      "description": "Panels read the Multica server through the extension host; they never run code from the open folder. The server address and update command are application-scoped, so a workspace setting cannot redirect the token or choose a shell command."
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "multica.openBoard",
+        "title": "Open Board",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openIssue",
+        "title": "Open Issue…",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.signIn",
+        "title": "Sign In with Personal Access Token",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.signOut",
+        "title": "Sign Out",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.updateServer",
+        "title": "Update VS Code Server",
+        "category": "Multica"
+      }
+    ],
+    "configuration": {
+      "title": "Multica",
+      "properties": {
+        "multica.serverUrl": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Base URL of the Multica server the panels read, for example http://192.168.7.99:3702."
+        },
+        "multica.workspaceSlug": {
+          "type": "string",
+          "default": "",
+          "description": "Workspace the panels open. Empty opens the first workspace the token can read."
+        },
+        "multica.updateCommand": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Command the \"Update VS Code Server\" command runs. Empty hides the command's action."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "pnpm run clean && tsc -p tsconfig.host.json && pnpm run bundle:host && vite build --logLevel warn",
+    "bundle:host": "esbuild src/host/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=dist/host/extension.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . && node scripts/check-fork-entry.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@multica/core": "workspace:*",
+    "@multica/eslint-config": "workspace:*",
+    "@multica/tsconfig": "workspace:*",
+    "@multica/ui": "workspace:*",
+    "@multica/views": "workspace:*",
+    "@tailwindcss/vite": "catalog:",
+    "@tanstack/react-query": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@types/vscode": "^1.100.0",
+    "@types/ws": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "esbuild": "catalog:",
+    "eslint": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "shadcn": "catalog:",
+    "tailwindcss": "catalog:",
+    "tw-animate-css": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:",
+    "zustand": "catalog:"
+  }
+}

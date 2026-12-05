@@ -24,12 +24,14 @@ catalog:
   '@types/node': ^25.0.10
   '@types/react': ^19.2.0
   '@types/react-dom': ^19.2.0
+  '@types/ws': ^8.18.1
   '@typescript/native': npm:typescript@7.0.2
   '@vitejs/plugin-react': ^6.0.1
   class-variance-authority: ^0.7.1
   clsx: ^2.1.1
   cmdk: ^1.1.1
   entities: ^6.0.1
+  esbuild: ^0.25.12
   eslint: ^9.0.0
   eslint-plugin-i18next: ^6.1.4
   fumadocs-core: ^16.17.8
@@ -70,6 +72,7 @@ catalog:
   typescript: npm:@typescript/typescript6@6.0.2
   unified: ^11.0.5
   vitest: ^4.1.0
+  ws: ^8.18.3
   vite: ^8.0.1
   y-protocols: ^1.0.7
   yaml: ^2.6.0
