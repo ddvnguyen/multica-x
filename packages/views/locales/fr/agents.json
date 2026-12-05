@@ -1141,6 +1141,7 @@
       "iteration_limit": "Limite d'itérations atteinte",
       "agent_blocked": "En attente d'une réponse humaine",
       "api_invalid_request": "Rejetée par l'API du modèle",
+      "prompt_policy_refused": "Tour refusé par le fournisseur en vertu de sa politique d'usage",
       "skill_bundle_unavailable": "Impossible de télécharger les skills de l'agent",
       "runtime_cli_timeout": "Délai du CLI du runtime local dépassé",
       "environment_prepare_failed": "Impossible de préparer l'environnement d'exécution",

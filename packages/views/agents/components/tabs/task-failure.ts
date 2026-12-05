@@ -19,6 +19,7 @@ export const FAILURE_REASON_I18N_KEYS = {
   iteration_limit: "iteration_limit",
   agent_blocked: "agent_blocked",
   api_invalid_request: "api_invalid_request",
+  prompt_policy_refused: "prompt_policy_refused",
   skill_bundle_unavailable: "skill_bundle_unavailable",
   runtime_cli_timeout: "runtime_cli_timeout",
   environment_prepare_failed: "environment_prepare_failed",
