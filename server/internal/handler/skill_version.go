@@ -277,6 +277,9 @@ func (h *Handler) RestoreSkillVersion(w http.ResponseWriter, r *http.Request) {
 	if !h.canManageSkill(w, r, skill) {
 		return
 	}
+	if h.refuseProtectedSkillWrite(w, r, skill) {
+		return
+	}
 	if !isVersionedSkill(skill) {
 		writeError(w, http.StatusUnprocessableEntity, "plugin skills do not keep version history")
 		return

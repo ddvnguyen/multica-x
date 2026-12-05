@@ -185,6 +185,24 @@ JOIN skill s ON s.id = ask.skill_id
 WHERE s.workspace_id = $1
 ORDER BY s.name ASC;
 
+-- name: SkillHasProtectedAgent :one
+-- Whether any agent bound to this skill is protected (M-752 R5): either it
+-- holds a trusted-automation opt-in, or it implements a Role that does. A
+-- skill's content is part of what each bound agent is told to do, so a
+-- non-trusted run must not rewrite it while such an agent uses it.
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_skill ask
+    JOIN agent a ON a.id = ask.agent_id
+    LEFT JOIN agent role
+           ON role.id = a.implements_role_id
+          AND role.workspace_id = a.workspace_id
+    WHERE ask.skill_id = sqlc.arg(skill_id)
+      AND a.subtype = 'agent'
+      AND (a.allow_human_triggered_admin OR a.allow_cross_workspace
+           OR role.allow_human_triggered_admin OR role.allow_cross_workspace)
+) AS protected;
+
 -- Skill versions
 
 -- name: LockSkillForVersioning :one

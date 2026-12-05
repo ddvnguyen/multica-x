@@ -746,9 +746,18 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		}
 		return commit()
 	}
-	waiting, err := hasWaitingRun(ctx, q, issue.ID, agent.ID, attr.UserID)
+	// M-752 R4: a protected agent's runs never take a wakeup along; each rule
+	// fires its own run, whose provenance decides what the agent may do.
+	protected, err := ProtectedAgent(ctx, q, agent)
 	if err != nil {
 		return err
+	}
+	waiting := false
+	if !protected {
+		waiting, err = hasWaitingRun(ctx, q, issue.ID, agent.ID, attr.UserID)
+		if err != nil {
+			return err
+		}
 	}
 	if waiting {
 		return commit()

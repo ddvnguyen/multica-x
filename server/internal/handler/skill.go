@@ -667,6 +667,11 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 	if !h.canManageSkill(w, r, skill) {
 		return
 	}
+	// M-752 R5: a skill bound to a trusted agent is part of what it is told
+	// to do, so a non-trusted machine credential may not rewrite it.
+	if h.refuseProtectedSkillWrite(w, r, skill) {
+		return
+	}
 
 	var req UpdateSkillRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -810,6 +815,9 @@ func (h *Handler) DeleteSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.canManageSkill(w, r, skill) {
+		return
+	}
+	if h.refuseProtectedSkillWrite(w, r, skill) {
 		return
 	}
 
@@ -2385,6 +2393,9 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 			})
 			return
 		}
+		if h.refuseProtectedSkillWrite(w, r, existing) {
+			return
+		}
 		resp, err := h.overwriteSkillWithFiles(r.Context(), skillOverwriteInput{
 			WorkspaceID:   workspaceUUID,
 			TargetSkillID: existing.ID,
@@ -2672,6 +2683,9 @@ func (h *Handler) UpsertSkillFile(w http.ResponseWriter, r *http.Request) {
 	if !h.canManageSkill(w, r, skill) {
 		return
 	}
+	if h.refuseProtectedSkillWrite(w, r, skill) {
+		return
+	}
 
 	var req UpsertSkillFileRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -2771,6 +2785,9 @@ func (h *Handler) DeleteSkillFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.canManageSkill(w, r, skill) {
+		return
+	}
+	if h.refuseProtectedSkillWrite(w, r, skill) {
 		return
 	}
 

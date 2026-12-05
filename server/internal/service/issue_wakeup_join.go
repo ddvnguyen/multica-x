@@ -122,6 +122,25 @@ func acknowledgedBySelf(ctx context.Context, q *db.Queries, w db.IssueWakeup, ag
 	return int(active) == len(causes), nil
 }
 
+// agentRunWaiting reports whether a firing should keep its inputs for a run of
+// the agent that is waiting to start. A protected agent never does (M-752 R4):
+// its runs are the ones whose prompt is trusted, so a wakeup must not ride into
+// one of them — each rule fires its own run, whose provenance is re-derived.
+func (s *IssueWakeupService) agentRunWaiting(ctx context.Context, q *db.Queries, issueID, agentID, runAs pgtype.UUID) (bool, error) {
+	agent, err := q.GetAgent(ctx, agentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	protected, err := ProtectedAgent(ctx, q, agent)
+	if err != nil || protected {
+		return false, err
+	}
+	return hasWaitingRun(ctx, q, issueID, agentID, runAs)
+}
+
 // hasWaitingRun reports whether a run of the agent that runs as this person
 // is waiting to start on the issue. A firing then keeps its inputs for it.
 func hasWaitingRun(ctx context.Context, q *db.Queries, issueID, agentID, runAs pgtype.UUID) (bool, error) {
@@ -174,6 +193,17 @@ type joinedWakeup struct {
 func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.AgentTaskQueue) ([]byte, error) {
 	if !task.IssueID.Valid || !task.OriginatorUserID.Valid || task.Status != "dispatched" {
 		return task.Context, nil
+	}
+	// M-752 R4: a protected agent's run never takes a wakeup along. The rule
+	// keeps its inputs and fires its own run instead, whose chain a person or
+	// a trusted run can prove rather than inheriting this one's prompt.
+	agent, err := s.Tasks.Queries.GetAgent(ctx, task.AgentID)
+	if err != nil {
+		return task.Context, err
+	}
+	protected, err := ProtectedAgent(ctx, s.Tasks.Queries, agent)
+	if err != nil || protected {
+		return task.Context, err
 	}
 	var stored struct {
 		Joined []joinedWakeup `json:"wakeup_joined"`

@@ -415,6 +415,19 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// M-752 R6: a squad's instructions ride in its leader's prompt, so a
+	// machine credential may not change them while the current or the new
+	// leader is a trusted agent.
+	var nextLeader pgtype.UUID
+	if req.LeaderID != nil {
+		if id, err := util.ParseUUID(*req.LeaderID); err == nil {
+			nextLeader = id
+		}
+	}
+	if h.refuseProtectedSquadWrite(w, r, squad, nextLeader) {
+		return
+	}
+
 	params := db.UpdateSquadParams{ID: squad.ID}
 	if req.Name != nil {
 		params.Name = pgtype.Text{String: *req.Name, Valid: true}
@@ -547,6 +560,10 @@ func (h *Handler) DeleteSquad(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.canManageSquad(r, member, squad) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
+		return
+	}
+
+	if h.refuseProtectedSquadWrite(w, r, squad, pgtype.UUID{}) {
 		return
 	}
 
@@ -868,6 +885,9 @@ func (h *Handler) AddSquadMember(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if h.refuseProtectedSquadWrite(w, r, squad, pgtype.UUID{}) {
+		return
+	}
 
 	var req struct {
 		MemberType string `json:"member_type"`
@@ -1003,6 +1023,10 @@ func (h *Handler) RemoveSquadMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.refuseProtectedSquadWrite(w, r, squad, pgtype.UUID{}) {
+		return
+	}
+
 	// Prevent removing the leader.
 	if req.MemberType == "agent" && uuidToString(squad.LeaderID) == req.MemberID {
 		writeError(w, http.StatusBadRequest, "cannot remove the squad leader; change leader first")
@@ -1057,6 +1081,10 @@ func (h *Handler) UpdateSquadMemberRole(w http.ResponseWriter, r *http.Request) 
 
 	memberUUID, ok := parseUUIDOrBadRequest(w, req.MemberID, "member_id")
 	if !ok {
+		return
+	}
+
+	if h.refuseProtectedSquadWrite(w, r, squad, pgtype.UUID{}) {
 		return
 	}
 

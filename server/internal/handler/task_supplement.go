@@ -262,6 +262,18 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 			kept = append(kept, trigger)
 			continue
 		}
+		// M-752 R4: a protected target's running turn is already trusted, so
+		// an agent author may add text to it only from a run whose own agent
+		// opted in and whose chain a person prompted. Otherwise the comment
+		// takes the normal follow-up path, which derives the target's own
+		// rights instead of inheriting this turn's.
+		if actorType == "agent" {
+			protected, err := h.protectedAgent(ctx, trigger.Agent)
+			if err != nil || (protected && !h.trustedRunInContext(ctx)) {
+				kept = append(kept, trigger)
+				continue
+			}
+		}
 		// The comment is its own request id: it binds to a turn at most once.
 		var leaderSquadID pgtype.UUID
 		if trigger.Squad != nil {

@@ -1195,6 +1195,16 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// M-752 R6: the autopilot description is the task text of the run a
+	// person's "run now" makes prompted, so a machine credential may not
+	// change the rule while it targets a trusted agent — before or after the
+	// assignment change.
+	if h.refuseProtectedAutomationWrite(w, r, prev.WorkspaceID,
+		automationTarget{kind: prev.AssigneeType, id: prev.AssigneeID},
+		automationTarget{kind: nextType, id: nextID}) {
+		return
+	}
+
 	// Parse subscriber wire values up-front. Mutable membership is revalidated
 	// under the revocation serialization locks after the transaction starts.
 	var (
@@ -1428,6 +1438,10 @@ func (h *Handler) DeleteAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, ok := h.requireAutopilotWrite(w, r, ap, workspaceID)
 	if !ok {
+		return
+	}
+	// M-752 R6: archiving stops the rule that feeds a trusted agent's runs.
+	if h.refuseProtectedAutomationWrite(w, r, wsUUID, automationTarget{kind: ap.AssigneeType, id: ap.AssigneeID}) {
 		return
 	}
 	userID := uuidToString(actor.UserID)

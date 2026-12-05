@@ -1119,7 +1119,7 @@ func (s *IssueWakeupService) systemRuleRunWaiting(ctx context.Context, q *db.Que
 	if err != nil {
 		return false, err
 	}
-	return hasWaitingRun(ctx, q, issue.ID, target.Agent.ID, runAs.UserID)
+	return s.agentRunWaiting(ctx, q, issue.ID, target.Agent.ID, runAs.UserID)
 }
 
 func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) error {
@@ -1460,7 +1460,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			}
 			return commit()
 		}
-		waiting, err := hasWaitingRun(ctx, q, issue.ID, w.AgentID, w.CreatedBy)
+		waiting, err := s.agentRunWaiting(ctx, q, issue.ID, w.AgentID, w.CreatedBy)
 		if err != nil {
 			return err
 		}

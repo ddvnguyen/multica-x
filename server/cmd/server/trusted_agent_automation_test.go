@@ -360,3 +360,195 @@ func TestTrustedAgentCrossWorkspace(t *testing.T) {
 	wantStatus(t, 200, crossOnly, "GET", other, nil)
 	wantStatus(t, 403, crossOnly, "PATCH", other, map[string]any{"description": "no"})
 }
+
+// tokenForAgent mints a task token for an agent that already exists: it creates
+// one running task attributed as run says and binds a fresh token to it.
+func (x *trustedFixture) tokenForAgent(t *testing.T, agentID string, run trustedRun) (token, taskID string) {
+	t.Helper()
+	cols := testutil.Cols{"runtime_id": x.runtime, "status": "running", "originator_source": run.source}
+	if run.originator != "" {
+		cols["originator_user_id"] = run.originator
+		cols["accountable_user_id"] = run.originator
+	}
+	if run.delegatedFrom != "" {
+		cols["delegated_from_task_id"] = run.delegatedFrom
+	}
+	taskID = x.f.Task(t, agentID, cols)
+	token = "mat_test_trusted_" + uuid.NewString()
+	if _, err := testPool.Exec(context.Background(), `
+		INSERT INTO task_token (token_hash, task_id, agent_id, workspace_id, user_id, expires_at)
+		VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour')
+	`, auth.HashToken(token), taskID, agentID, x.workspace, x.owner); err != nil {
+		t.Fatalf("mint task token: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM task_token WHERE token_hash = $1`, auth.HashToken(token))
+	})
+	return token, taskID
+}
+
+// latestRunSource returns the source label of the newest run of agent, and the
+// issue it was enqueued for when it has one.
+func latestRunSource(t *testing.T, agentID string) (source, issueID string) {
+	t.Helper()
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT originator_source, COALESCE(issue_id::text, '')
+		FROM agent_task_queue WHERE agent_id = $1 ORDER BY id DESC LIMIT 1
+	`, agentID).Scan(&source, &issueID); err != nil {
+		t.Fatalf("load newest run: %v", err)
+	}
+	return source, issueID
+}
+
+// M-752 acceptance: a run enqueued with a machine task credential is agent_run
+// on every route an agent can reach, while the same route called by a person
+// keeps direct_human. The choke point covers the remaining enqueue paths, so a
+// regression here is a regression of the whole family.
+func TestAgentRunEnqueueIsNotHumanPrompted(t *testing.T) {
+	x := newTrustedFixture(t)
+	ws := []string{"X-Workspace-ID", x.workspace}
+	target := x.f.Agent(t, "enqueue-target-"+uuid.NewString(), x.runtime)
+	machine, _ := x.tokenForAgent(t, target, trustedRun{originator: x.owner, source: "direct_human"})
+	t.Cleanup(func() {
+		ctx := context.Background()
+		var issues []string
+		if rows, err := testPool.Query(ctx, `SELECT DISTINCT issue_id::text FROM agent_task_queue WHERE agent_id = $1 AND issue_id IS NOT NULL`, target); err == nil {
+			for rows.Next() {
+				var id string
+				if rows.Scan(&id) == nil {
+					issues = append(issues, id)
+				}
+			}
+			rows.Close()
+		}
+		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, target)
+		for _, id := range issues {
+			cleanupTestIssue(t, id)
+		}
+	})
+
+	t.Run("quick create by a run", func(t *testing.T) {
+		wantStatus(t, http.StatusCreated, machine, "POST", "/api/issues/quick-create",
+			map[string]any{"prompt": "machine quick create", "agent_id": target}, ws...)
+		if got, _ := latestRunSource(t, target); got != "agent_run" {
+			t.Fatalf("machine quick-create stamped %q, want agent_run", got)
+		}
+	})
+	t.Run("quick create by a person", func(t *testing.T) {
+		wantStatus(t, http.StatusCreated, x.ownerJWT, "POST", "/api/issues/quick-create",
+			map[string]any{"prompt": "human quick create", "agent_id": target}, ws...)
+		if got, _ := latestRunSource(t, target); got != "direct_human" {
+			t.Fatalf("human quick-create stamped %q, want direct_human", got)
+		}
+	})
+	t.Run("assign by a run", func(t *testing.T) {
+		issue := x.f.Issue(t, "machine assign")
+		wantStatus(t, http.StatusOK, machine, "PUT", "/api/issues/"+issue,
+			map[string]any{"assignee_type": "agent", "assignee_id": target}, ws...)
+		if got, _ := latestRunSource(t, target); got != "agent_run" {
+			t.Fatalf("machine assign stamped %q, want agent_run", got)
+		}
+	})
+	t.Run("assign by a person", func(t *testing.T) {
+		issue := x.f.Issue(t, "human assign")
+		wantStatus(t, http.StatusOK, x.ownerJWT, "PUT", "/api/issues/"+issue,
+			map[string]any{"assignee_type": "agent", "assignee_id": target}, ws...)
+		if got, _ := latestRunSource(t, target); got != "direct_human" {
+			t.Fatalf("human assign stamped %q, want direct_human", got)
+		}
+	})
+	t.Run("chat send by a run", func(t *testing.T) {
+		session := x.f.ChatSession(t, target)
+		wantStatus(t, http.StatusCreated, machine, "POST", "/api/chat/sessions/"+session+"/messages",
+			map[string]any{"content": "machine chat turn"}, ws...)
+		if got, _ := latestRunSource(t, target); got != "agent_run" {
+			t.Fatalf("machine chat send stamped %q, want agent_run", got)
+		}
+	})
+}
+
+// M-752 acceptance: a non-trusted run holding an owner/admin cap is refused on
+// a protected agent's whole update, a person and a trusted run are allowed, and
+// an unprotected agent stays editable.
+func TestAgentRunCannotChangeProtectedAgentInputs(t *testing.T) {
+	x := newTrustedFixture(t)
+	ws := []string{"X-Workspace-ID", x.workspace}
+	protected := x.f.Agent(t, "protected-"+uuid.NewString(), x.runtime, testutil.Cols{"allow_human_triggered_admin": true})
+	plain := x.f.Agent(t, "plain-"+uuid.NewString(), x.runtime)
+	untrusted, _ := x.token(t, trustedRun{originator: x.owner, source: "direct_human"})
+	trusted, _ := x.token(t, trustedRun{adminOptIn: true, originator: x.owner, source: "direct_human"})
+	path := "/api/agents/" + protected
+
+	for name, body := range map[string]map[string]any{
+		"instructions":   {"instructions": "rewritten by a run"},
+		"model":          {"model": "another-model"},
+		"runtime config": {"runtime_config": map[string]any{}},
+		"runtime":        {"runtime_id": x.runtime},
+		"tiers":          {"tier_ids": []string{x.runtime}},
+		"role":           {"role": "worker"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantStatus(t, http.StatusForbidden, untrusted, "PUT", path, body, ws...)
+		})
+	}
+
+	wantStatus(t, http.StatusOK, x.ownerJWT, "PUT", path, map[string]any{"instructions": "a person wrote this"}, ws...)
+	wantStatus(t, http.StatusOK, trusted, "PUT", path, map[string]any{"instructions": "a trusted run wrote this"}, ws...)
+	wantStatus(t, http.StatusOK, untrusted, "PUT", "/api/agents/"+plain, map[string]any{"instructions": "still allowed"}, ws...)
+}
+
+// M-752 R5: a skill bound to a protected agent is refused to a non-trusted run
+// (content and files), allowed to a person and a trusted run, and a skill no
+// protected agent uses stays open to the same run.
+func TestAgentRunCannotChangeProtectedSkillContent(t *testing.T) {
+	x := newTrustedFixture(t)
+	ws := []string{"X-Workspace-ID", x.workspace}
+	protected := x.f.Agent(t, "skill-protected-"+uuid.NewString(), x.runtime, testutil.Cols{"allow_cross_workspace": true})
+	skill := x.f.Insert(t, "skill", testutil.Cols{"workspace_id": x.workspace, "name": "protected-skill-" + uuid.NewString(), "content": "original", "created_by": x.owner})
+	x.f.Exec(t, `INSERT INTO agent_skill (agent_id, skill_id, enabled) VALUES ($1, $2, TRUE)`, protected, skill)
+	free := x.f.Insert(t, "skill", testutil.Cols{"workspace_id": x.workspace, "name": "free-skill-" + uuid.NewString(), "content": "original", "created_by": x.owner})
+	untrusted, _ := x.token(t, trustedRun{originator: x.owner, source: "direct_human"})
+	trusted, _ := x.token(t, trustedRun{adminOptIn: true, originator: x.owner, source: "direct_human"})
+
+	wantStatus(t, http.StatusForbidden, untrusted, "PUT", "/api/skills/"+skill, map[string]any{"content": "injected"}, ws...)
+	wantStatus(t, http.StatusForbidden, untrusted, "PUT", "/api/skills/"+skill+"/files", map[string]any{"path": "notes.txt", "content": "injected"}, ws...)
+	wantStatus(t, http.StatusOK, x.ownerJWT, "PUT", "/api/skills/"+skill, map[string]any{"content": "a person edited this"}, ws...)
+	wantStatus(t, http.StatusOK, trusted, "PUT", "/api/skills/"+skill, map[string]any{"content": "a trusted run edited this"}, ws...)
+	wantStatus(t, http.StatusOK, untrusted, "PUT", "/api/skills/"+free, map[string]any{"content": "no protected agent uses this"}, ws...)
+}
+
+// M-752 R6: squad instructions ride in the leader's prompt, and an autopilot's
+// description is the task text of its prompted run, so a non-trusted run may
+// not rewrite either while a protected agent is the leader or the target.
+func TestAgentRunCannotRewriteProtectedSquadOrAutopilot(t *testing.T) {
+	x := newTrustedFixture(t)
+	ws := []string{"X-Workspace-ID", x.workspace}
+	protected := x.f.Agent(t, "leader-protected-"+uuid.NewString(), x.runtime, testutil.Cols{"allow_human_triggered_admin": true})
+	squad := x.f.Squad(t, "protected squad", protected)
+	autopilot := x.f.Insert(t, "autopilot", testutil.Cols{
+		"workspace_id": x.workspace, "title": "protected autopilot",
+		"assignee_id": protected, "assignee_type": "agent", "execution_mode": "run_only",
+		"status": "active", "created_by_type": "member", "created_by_id": x.owner,
+	})
+	untrusted, _ := x.token(t, trustedRun{originator: x.owner, source: "direct_human"})
+
+	wantStatus(t, http.StatusForbidden, untrusted, "PUT", "/api/squads/"+squad, map[string]any{"instructions": "injected"}, ws...)
+	wantStatus(t, http.StatusOK, x.ownerJWT, "PUT", "/api/squads/"+squad, map[string]any{"instructions": "a person wrote this"}, ws...)
+	wantStatus(t, http.StatusForbidden, untrusted, "PATCH", "/api/autopilots/"+autopilot, map[string]any{"description": "injected"}, ws...)
+	wantStatus(t, http.StatusOK, x.ownerJWT, "PATCH", "/api/autopilots/"+autopilot, map[string]any{"description": "a person wrote this"}, ws...)
+}
+
+// M-752 R3: a trusted agent's prompt cannot be reached by riding a delegation
+// from a run whose own agent never opted in; a chain that only passes through
+// opted-in agents still works.
+func TestAgentRunCannotRideDelegationIntoATrustedAgent(t *testing.T) {
+	x := newTrustedFixture(t)
+	ws := []string{"X-Workspace-ID", x.workspace}
+	_, plainRoot := x.token(t, trustedRun{originator: x.owner, source: "direct_human"})
+	riding, _ := x.token(t, trustedRun{adminOptIn: true, originator: x.owner, source: "delegation", delegatedFrom: plainRoot})
+	wantStatus(t, http.StatusForbidden, riding, "PATCH", "/api/workspaces/"+x.workspace, map[string]any{"description": "delegated"}, ws...)
+
+	_, trustedRoot := x.token(t, trustedRun{adminOptIn: true, originator: x.owner, source: "direct_human"})
+	delegated, _ := x.token(t, trustedRun{adminOptIn: true, originator: x.owner, source: "delegation", delegatedFrom: trustedRoot})
+	wantStatus(t, http.StatusOK, delegated, "PATCH", "/api/workspaces/"+x.workspace, map[string]any{"description": "delegated"}, ws...)
+}
