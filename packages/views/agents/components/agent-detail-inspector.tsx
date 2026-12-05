@@ -33,6 +33,7 @@ import { useConfigStore } from "@multica/core/config";
 import { isImeComposing } from "@multica/core/utils";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
+import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
 import {
   AlertDialog,
@@ -108,6 +109,47 @@ function combinedSaveStatus(
     if (statuses.includes(status)) return status;
   }
   return "idle";
+}
+
+/** The two opt-ins only the workspace owner can change. */
+function TrustedAutomationSection({
+  agent,
+  canEdit,
+  onUpdate,
+}: {
+  agent: Agent;
+  canEdit: boolean;
+  onUpdate: (data: Record<string, unknown>) => Promise<void>;
+}) {
+  const { t } = useT("agents");
+  const rows = [
+    {
+      field: "allow_human_triggered_admin",
+      label: t(($) => $.inspector.trusted_automation.admin_label),
+      description: t(($) => $.inspector.trusted_automation.admin_desc),
+    },
+    {
+      field: "allow_cross_workspace",
+      label: t(($) => $.inspector.trusted_automation.cross_workspace_label),
+      description: t(($) => $.inspector.trusted_automation.cross_workspace_desc),
+    },
+  ] as const;
+  return (
+    <SettingsSection title={t(($) => $.inspector.trusted_automation.title)}>
+      <SettingsCard>
+        {rows.map((row) => (
+          <SettingsRow key={row.field} label={row.label} description={row.description}>
+            <Switch
+              checked={agent[row.field] === true}
+              disabled={!canEdit}
+              aria-label={row.label}
+              onCheckedChange={(checked) => void onUpdate({ [row.field]: checked })}
+            />
+          </SettingsRow>
+        ))}
+      </SettingsCard>
+    </SettingsSection>
+  );
 }
 
 /**
@@ -578,6 +620,10 @@ export function AgentDetailInspector({
               )}
             </SettingsCard>
           </SettingsSection>
+
+          {members.some((m) => m.user_id === currentUserId && m.role === "owner") ? (
+            <TrustedAutomationSection agent={agent} canEdit={canEdit} onUpdate={update} />
+          ) : null}
 
           {footer}
         </div>

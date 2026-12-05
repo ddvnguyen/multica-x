@@ -58,6 +58,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "inspector.role_execution_note",
     "inspector.role_preview_hint",
     "inspector.role_preview_label",
+    "inspector.trusted_automation",
     "inspector.role_preview_skill_agent",
     "inspector.role_preview_skill_role",
     "inspector.tier_role_hint",

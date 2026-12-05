@@ -216,14 +216,18 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []str
 			// Final task-token binding check: even when the workspace
 			// was resolved from a chi URL parameter
 			// (RequireWorkspaceMemberFromURL), the agent must not be
-			// allowed to operate on a workspace other than the one
-			// stamped into its task token. This is the catch-all
-			// behind resolveWorkspaceUUID's earlier check. MUL-2600.
+			// allowed to operate on a workspace other than the one Auth
+			// settled on (X-Workspace-ID). This is the catch-all behind
+			// resolveWorkspaceUUID's earlier check. MUL-2600. An opted-in
+			// run that sent no selector may pick its target here instead.
 			if r.Header.Get("X-Actor-Source") == "task_token" {
-				bound := r.Header.Get("X-Workspace-ID")
-				if bound == "" || workspaceID != bound {
-					writeError(w, http.StatusForbidden, "task token is bound to a different workspace")
-					return
+				target := r.Header.Get("X-Workspace-ID")
+				if target == "" || workspaceID != target {
+					selected, ok := retargetTaskRun(w, r, queries, workspaceID)
+					if !ok {
+						return
+					}
+					workspaceID = selected
 				}
 			}
 

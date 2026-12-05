@@ -186,7 +186,7 @@ Na lista **Configurações → Servidores MCP**, cada servidor mostra "Usado por
 
 - **A configuração é somente escrita.** Depois de salva, URLs, comandos, cabeçalhos e valores de ambiente nunca mais são exibidos para ninguém, nem mesmo para proprietários. Para alterá-los, clique em **Substituir configuração** e informe uma nova configuração completa. Renomear mantém a configuração e todas as atribuições.
 - **Excluir afeta todos os agentes.** Remover um servidor em Configurações também o remove de todos os agentes aos quais estava atribuído, a partir da próxima execução de cada um. Para impedir que apenas um agente o utilize, desative ou remova o servidor na aba **MCP** daquele agente.
-- **Permissões.** Membros podem ver a lista, mas não podem adicionar nem alterar servidores. Atribuir ou remover um servidor em um agente exige ser o proprietário do agente ou `owner` / `admin` do espaço de trabalho. Um agente não pode adicionar servidores nem alterar atribuições pela CLI durante uma execução.
+- **Permissões.** Membros podem ver a lista, mas não podem adicionar nem alterar servidores. Atribuir ou remover um servidor em um agente exige ser o proprietário do agente ou `owner` / `admin` do espaço de trabalho. Um agente não pode alterar atribuições pela CLI durante uma execução e só pode adicionar servidores com a [Automação confiável](/auth-tokens).
 
 A CLI faz o mesmo. Como as configurações costumam conter tokens, passe-as por arquivo ou stdin em vez de argumento de linha de comando:
 

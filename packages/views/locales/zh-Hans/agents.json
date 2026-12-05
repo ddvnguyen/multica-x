@@ -166,6 +166,13 @@
     "updated": "{{when}}更新"
   },
   "inspector": {
+    "trusted_automation": {
+      "title": "受信任的自动化",
+      "admin_label": "管理工作区",
+      "admin_desc": "仅适用于由人发起的运行，且运行背后的每个人都是工作区所有者或管理员。",
+      "cross_workspace_label": "在其他工作区操作",
+      "cross_workspace_desc": "仅适用于由人发起的运行，且限于运行背后的每个人都加入的工作区。"
+    },
     "section_profile": "资料",
     "section_execution": "执行配置",
     "qoder_execution_note": "模型、工具和 skill 在 Qoder Cloud Agents 中的智能体上设置。",

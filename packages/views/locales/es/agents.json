@@ -175,6 +175,13 @@
     "updated": "Updated {{when}}"
   },
   "inspector": {
+    "trusted_automation": {
+      "title": "Automatización de confianza",
+      "admin_label": "Administrar el espacio de trabajo",
+      "admin_desc": "Solo se aplica a las ejecuciones iniciadas por una persona, cuando todas las personas detrás de la ejecución son propietarias o administradoras del espacio de trabajo.",
+      "cross_workspace_label": "Actuar en otros espacios de trabajo",
+      "cross_workspace_desc": "Solo se aplica a las ejecuciones iniciadas por una persona, en espacios de trabajo a los que pertenecen todas las personas detrás de la ejecución."
+    },
     "section_profile": "Perfil",
     "section_execution": "Ejecución",
     "section_access": "Acceso",

@@ -11,7 +11,10 @@ RETURNING *;
 -- delete it, and the per-task deletes are best-effort (GitHub #11378).
 -- originator_user_id, accountable_user_id and agent_owner_id are the other
 -- people behind the run; authorization caps the token's authority at theirs.
-SELECT tt.*, q.originator_user_id, q.accountable_user_id, a.owner_id AS agent_owner_id
+-- The agent's trusted-automation flags ride along so authorization reads them
+-- without a query of its own.
+SELECT tt.*, q.originator_user_id, q.accountable_user_id, a.owner_id AS agent_owner_id,
+       a.allow_human_triggered_admin, a.allow_cross_workspace
 FROM task_token tt
 JOIN agent_task_queue q ON q.id = tt.task_id
 JOIN agent a ON a.id = tt.agent_id

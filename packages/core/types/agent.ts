@@ -894,6 +894,13 @@ export interface Agent {
    * who can see the run.
    */
   tool_details_visibility?: AgentToolDetailsVisibility;
+  /**
+   * Workspace-owner opt-ins letting runs a person started administer the
+   * workspace, or act in other workspaces. Older backends omit them; only
+   * `true` means on.
+   */
+  allow_human_triggered_admin?: boolean;
+  allow_cross_workspace?: boolean;
   visibility: AgentVisibility;
   /**
    * Authoritative invocation permission mode (MUL-3963). The `visibility`
@@ -1131,6 +1138,9 @@ export interface UpdateAgentRequest {
   instructions?: string;
   /** Agent owner or workspace owner/admin only. See `Agent.tool_details_visibility`. */
   tool_details_visibility?: AgentToolDetailsVisibility;
+  /** Workspace owner only. See `Agent.allow_human_triggered_admin`. */
+  allow_human_triggered_admin?: boolean;
+  allow_cross_workspace?: boolean;
   conversation_starters?: AgentConversationStarter[];
   avatar_url?: string;
   runtime_id?: string;

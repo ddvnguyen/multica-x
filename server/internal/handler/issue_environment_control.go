@@ -150,7 +150,7 @@ func issueEnvironmentCommandToResponse(c db.IssueEnvironmentCommand, now time.Ti
 // restart or start environments on it: a human member who may use the
 // machine. Private machines stay their owner's, as for running agents on them.
 func (h *Handler) environmentControlChecker(r *http.Request, issue db.Issue) func(pgtype.UUID) bool {
-	if isMachineCredentialActor(r) {
+	if isMachineCredentialActor(r) && !isTrustedAgentRequest(r) {
 		return func(pgtype.UUID) bool { return false }
 	}
 	member, err := h.getWorkspaceMember(r.Context(), requestUserID(r), uuidToString(issue.WorkspaceID))
@@ -217,7 +217,7 @@ func (h *Handler) ReadIssueEnvironmentLogs(w http.ResponseWriter, r *http.Reques
 
 func (h *Handler) commandIssueEnvironment(w http.ResponseWriter, r *http.Request, action string) {
 	control := action != "logs"
-	if control && isMachineCredentialActor(r) {
+	if control && isMachineCredentialActor(r) && !isTrustedAgentRequest(r) {
 		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
@@ -287,7 +287,7 @@ func (h *Handler) commandIssueEnvironment(w http.ResponseWriter, r *http.Request
 // StartIssueEnvironment starts an environment the latest run on a machine
 // declared, in that run's directory.
 func (h *Handler) StartIssueEnvironment(w http.ResponseWriter, r *http.Request) {
-	if isMachineCredentialActor(r) {
+	if isMachineCredentialActor(r) && !isTrustedAgentRequest(r) {
 		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
@@ -346,6 +346,10 @@ func (h *Handler) queueEnvironmentCommand(w http.ResponseWriter, r *http.Request
 	params.RuntimeID = rt.ID
 	params.ActorType = "member"
 	params.ActorID = optionalActorUUID(requestUserID(r))
+	if isTrustedAgentRequest(r) {
+		params.ActorType = "agent"
+		params.ActorID = optionalActorUUID(r.Header.Get("X-Agent-ID"))
+	}
 	cmd, err := h.Queries.CreateIssueEnvironmentCommand(r.Context(), params)
 	if err != nil {
 		slog.Warn("queue environment command failed", append(logger.RequestAttrs(r), "error", err, "action", params.Action)...)

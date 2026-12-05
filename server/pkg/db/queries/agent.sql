@@ -178,6 +178,8 @@ UPDATE agent SET
     conversation_starters = COALESCE(sqlc.narg('conversation_starters'), conversation_starters),
     composio_toolkit_allowlist = COALESCE(sqlc.narg('composio_toolkit_allowlist')::text[], composio_toolkit_allowlist),
     tool_details_visibility = COALESCE(sqlc.narg('tool_details_visibility'), tool_details_visibility),
+    allow_human_triggered_admin = COALESCE(sqlc.narg('allow_human_triggered_admin')::boolean, allow_human_triggered_admin),
+    allow_cross_workspace = COALESCE(sqlc.narg('allow_cross_workspace')::boolean, allow_cross_workspace),
     updated_at = now()
 WHERE id = $1
 RETURNING *;
