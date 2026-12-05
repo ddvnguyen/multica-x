@@ -32,7 +32,14 @@ func runInboxRead[T any](ctx context.Context, h *Handler, operation string, quer
 // replica when one is configured, falling back to primary when the replica is
 // unavailable. Opt in only for reads whose result may briefly lag a commit.
 func runInboxReplicaRead[T any](ctx context.Context, h *Handler, business dbreader.Business, operation string, query func(context.Context, *db.Queries) (T, error)) (T, error) {
-	return dbreader.ReadTx(ctx, h.ReadSelector, business, dbreader.EventualConsistency, h.TxStarter,
+	return runInboxReplicaReadConsistency(ctx, h, business, dbreader.EventualConsistency, operation, query)
+}
+
+// runInboxReplicaReadConsistency is runInboxReplicaRead with an explicit
+// consistency: a read that must see a commit made earlier in the same request
+// asks for strong consistency (primary) while stays replicable otherwise.
+func runInboxReplicaReadConsistency[T any](ctx context.Context, h *Handler, business dbreader.Business, consistency dbreader.Consistency, operation string, query func(context.Context, *db.Queries) (T, error)) (T, error) {
+	return dbreader.ReadTx(ctx, h.ReadSelector, business, consistency, h.TxStarter,
 		func(ctx context.Context, starter dbreader.TxStarter) (T, error) {
 			return runInboxReadOn(ctx, h, operation, starter, query)
 		})

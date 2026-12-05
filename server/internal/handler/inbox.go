@@ -253,16 +253,21 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	// listing, so a resolved ask never renders. Best-effort: a failure logs
 	// and lists anyway. The helper publishes inbox:batch-archived for this
 	// recipient so the reader's other clients drop the rows too.
-	if err := inbox.ArchiveStaleAskPlanForMember(r.Context(), h.Queries, h.Bus,
-		workspaceID, userID); err != nil {
+	archived, archiveErr := inbox.ArchiveStaleAskPlanForMember(r.Context(), h.Queries, h.Bus,
+		workspaceID, userID)
+	if archiveErr != nil {
 		slog.Warn("lazy archive of resolved ask/plan inbox rows failed",
-			"workspace_id", workspaceID, "recipient_id", userID, "error", err)
+			"workspace_id", workspaceID, "recipient_id", userID, "error", archiveErr)
 	}
 
-	// The archive above is a read-your-writes step: a resolved ask/plan row
-	// must not come back from this list, so it stays on the primary instead of
-	// the read replica runInboxReplicaRead would use here.
-	items, err := runInboxRead(r.Context(), h, "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
+	// The archive above is a read-your-writes step: a resolved ask/plan row it
+	// just archived must not come back from this list. Only a call that wrote
+	// forces primary; the replica is safe whenever there was nothing to archive.
+	consistency := dbreader.EventualConsistency
+	if archived > 0 {
+		consistency = dbreader.StrongConsistency
+	}
+	items, err := runInboxReplicaReadConsistency(r.Context(), h, dbreader.BusinessInboxList, consistency, "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
 		return q.ListInboxItems(ctx, db.ListInboxItemsParams{
 			WorkspaceID:      wsUUID,
 			RecipientType:    "member",

@@ -65,27 +65,29 @@ func ArchiveResolvedAskPlan(ctx context.Context, queries *db.Queries, bus *event
 // evidence is no longer open — the lazy half of M-333, called before the
 // member's inbox list is read so rows created before their resolution was
 // archived never render. It publishes inbox:batch-archived for this recipient
-// so the member's other connected clients drop the rows too.
-func ArchiveStaleAskPlanForMember(ctx context.Context, queries *db.Queries, bus *events.Bus, workspaceID, recipientID string) error {
+// so the member's other connected clients drop the rows too. The count says
+// whether this call archived anything, so a caller that then reads the list
+// can keep that read on the primary when it has new writes to see.
+func ArchiveStaleAskPlanForMember(ctx context.Context, queries *db.Queries, bus *events.Bus, workspaceID, recipientID string) (int, error) {
 	if workspaceID == "" || recipientID == "" {
-		return nil
+		return 0, nil
 	}
 	rows, err := queries.ArchiveStaleAskPlanInboxForMember(ctx, db.ArchiveStaleAskPlanInboxForMemberParams{
 		WorkspaceID: util.MustParseUUID(workspaceID),
 		RecipientID: util.MustParseUUID(recipientID),
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if len(rows) == 0 {
-		return nil
+		return 0, nil
 	}
 	counts := map[string]int64{}
 	for _, recipientID := range rows {
 		addMemberCount(counts, "member", recipientID)
 	}
 	publishBatchArchived(bus, workspaceID, "", counts, "askplan_lazy")
-	return nil
+	return len(rows), nil
 }
 
 // addMemberCount counts one archived row for its member recipient. Non-member

@@ -20,6 +20,8 @@ import (
 //     (the fork never spent 694).
 //   - v0.14.0 put upstream on 697–762, so the fork's 697–766 moved to 763–831;
 //     v0.14.1 then spent 763–778, so the fork's 763–832 moved to 779–848.
+//   - M-712 landed 833 after that layout and collided with the renumbered
+//     range, so it moved to 849.
 //
 // The generations chain: a lane that never took v0.8.1 still records 595-stems
 // and lands on 697 directly, while a lane already on 658-stems (lane z) makes
@@ -293,6 +295,8 @@ var forkMigrationRenames = [][2]string{
 	{"830_ask_answer_wakeup_actor", "846_ask_answer_wakeup_actor"},
 	{"831_agent_runtime_session_policy", "847_agent_runtime_session_policy"},
 	{"832_ask_timeout_policy", "848_ask_timeout_policy"},
+	// M-712 landed its migration after the v0.14.1 renumbering was laid out and
+	// took 833, which the renumbered fork range already uses.
 	{"833_agent_trusted_automation", "849_agent_trusted_automation"},
 }
 
