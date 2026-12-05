@@ -293,6 +293,7 @@ var forkMigrationRenames = [][2]string{
 	{"830_ask_answer_wakeup_actor", "846_ask_answer_wakeup_actor"},
 	{"831_agent_runtime_session_policy", "847_agent_runtime_session_policy"},
 	{"832_ask_timeout_policy", "848_ask_timeout_policy"},
+	{"833_agent_trusted_automation", "849_agent_trusted_automation"},
 }
 
 // forkMigrationRenameOrder applies old stems in descending numeric order.
