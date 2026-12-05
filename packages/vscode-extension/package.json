@@ -13,7 +13,12 @@
     "Other"
   ],
   "main": "./dist/host/extension.js",
-  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true,
+      "description": "Panels read the Multica server through the extension host; they never run code from the open folder."
+    }
+  },
   "contributes": {
     "commands": [
       {

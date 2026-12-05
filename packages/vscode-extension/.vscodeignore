@@ -1,0 +1,13 @@
+# The VSIX ships the built host and webview bundles only: `vsce package
+# --no-dependencies` runs after `pnpm build`, and esbuild inlines `ws` into
+# dist/host/extension.js. Sources, tests and build config stay in the repo.
+src/**
+scripts/**
+node_modules/**
+dist/webview/*.map
+tsconfig.json
+tsconfig.host.json
+vite.config.ts
+vitest.config.ts
+eslint.config.mjs
+FORK.md
