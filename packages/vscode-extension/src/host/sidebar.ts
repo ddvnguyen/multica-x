@@ -25,8 +25,9 @@ import type {
 } from "../shared/protocol";
 import { getUnreadCount, listDecisions } from "./api";
 import { getIssue } from "./api";
-import { readStorage, readToken, serverUrl, workspaceSlug } from "./config";
+import { readStorage, readToken, serverUrl, workspaceSlug, writeStorage } from "./config";
 import { renderWebviewHtml } from "./html";
+import { EXTERNAL_SCHEMES } from "./panels";
 import { Relay } from "./relay";
 import type { PanelManager } from "./panels";
 
@@ -45,6 +46,8 @@ export type ActiveTab = { route: RouteDescriptor; slug: string } | null;
 
 interface SidebarHostOptions {
   panels: () => PanelManager | undefined;
+  /** Share one upstream socket between the panels and the side bar. */
+  relay?: Relay;
 }
 
 /**
@@ -101,12 +104,14 @@ export class SidebarHost implements vscode.Disposable {
     options: SidebarHostOptions,
   ) {
     this.context = context;
-    this.relay = new Relay({
-      serverUrl,
-      workspaceSlug,
-      token: () => readToken(this.context),
-      log,
-    });
+    this.relay =
+      options.relay ??
+      new Relay({
+        serverUrl,
+        workspaceSlug,
+        token: () => readToken(this.context),
+        log,
+      });
     this.log = log;
     this.panels = options.panels;
   }
@@ -121,6 +126,11 @@ export class SidebarHost implements vscode.Disposable {
             vscode.Uri.joinPath(this.context.extensionUri, "dist", "webview"),
           ],
         };
+        // One listener per view: the old per-render subscription stacked a
+        // duplicate handler on every `ready` and ran each row click twice.
+        view.webview.onDidReceiveMessage((message: HostMessage | SidebarMessage) => {
+          void this.onMessage(message);
+        });
         void this.render();
         this.disposables.push(
           view.onDidDispose(() => {
@@ -160,6 +170,11 @@ export class SidebarHost implements vscode.Disposable {
     const state = stateOf(this.context);
     state.area = area;
     await this.context.globalState.update(SIDEBAR_STATE_KEY, state);
+    try {
+      await vscode.commands.executeCommand("setContext", "multica.sidebarArea", area);
+    } catch {
+      // Context keys are decoration: a failure keeps the outline icons.
+    }
     await this.post({ kind: "area", area });
   }
 
@@ -168,26 +183,33 @@ export class SidebarHost implements vscode.Disposable {
     const state = stateOf(this.context);
     state.collapsed[section] = collapsed;
     await this.context.globalState.update(SIDEBAR_STATE_KEY, state);
+    void this.post({ kind: "collapsed", section, collapsed });
   }
 
   dispose(): void {
     for (const disposable of this.disposables) disposable.dispose();
     this.disposables.length = 0;
+    // The relay is shared with the panels (owned by `activate`): dropping
+    // the namespace unsubscribes the side bar without closing live tabs.
     this.relay.detach("sidebar:");
-    this.relay.dispose();
     this.view = undefined;
   }
 
   private paintBadge(): void {
-    if (this.view === undefined) return;
+    const view = this.view;
+    if (view === undefined) return;
     const total = this.unread + this.pendingDecisions;
-    this.view.badge =
-      total > 0
-        ? {
-            value: total,
-            tooltip: `${this.unread} unread · ${this.pendingDecisions} pending decisions`,
-          }
-        : undefined;
+    if (total > 0) {
+      view.badge = {
+        value: total,
+        tooltip: `${this.unread} unread · ${this.pendingDecisions} pending decisions`,
+      };
+      return;
+    }
+    // Clearing a badge the view API never gave still goes through the
+    // assignment path: the mock (and older hosts) may not define the field,
+    // so an explicit clear keeps `setBadge(0, 0)` idempotent there too.
+    if ("badge" in view) view.badge = undefined;
   }
 
   private async render(): Promise<void> {
@@ -204,27 +226,33 @@ export class SidebarHost implements vscode.Disposable {
       boot,
       "sidebar.html",
     );
-    view.webview.onDidReceiveMessage((message: HostMessage | SidebarMessage) => {
-      void this.onMessage(message);
-    });
     this.paintBadge();
   }
 
   private async boot(state: SidebarState): Promise<BootPayload> {
+    const token = await readToken(this.context);
+    const manager = this.panels();
+    const active = typeof manager?.activeRoute === "function" ? (manager.activeRoute() ?? null) : null;
     return {
-      route: { view: "board" },
+      route: active ?? { view: "board" },
       serverUrl: serverUrl(),
       workspaceSlug: workspaceSlug(),
       storage: readStorage(this.context),
-      signedIn: true,
+      signedIn: token !== null,
       version: "0.0.0",
       sidebar: {
         area: state.area,
         collapsed: state.collapsed,
-        activeRoute: null,
-        activeSlug: "",
+        activeRoute: active,
+        activeSlug: active === null ? "" : workspaceSlug(),
       },
     };
+  }
+
+  /** Push the current sign-in/config state into an open side bar. */
+  async refresh(): Promise<void> {
+    if (this.view === undefined) return;
+    await this.render();
   }
 
   /**
@@ -265,13 +293,33 @@ export class SidebarHost implements vscode.Disposable {
       case "sidebar-reload":
         await this.render();
         return;
-      case "open-external":
-      case "download":
+      case "open-external": {
+        const uri = vscode.Uri.parse(message.url);
+        if (!EXTERNAL_SCHEMES.has(uri.scheme.toLowerCase())) {
+          this.log(`sidebar: refused external URL scheme: ${uri.scheme}`);
+          return;
+        }
+        await vscode.env.openExternal(uri);
+        return;
+      }
       case "storage-set":
+        await writeStorage(this.context, message.key, message.value);
+        return;
       case "storage-delete":
+        await writeStorage(this.context, message.key, null);
+        return;
+      case "notify":
+        if (message.level === "error") {
+          await vscode.window.showErrorMessage(message.message);
+        } else if (message.level === "warning") {
+          await vscode.window.showWarningMessage(message.message);
+        } else {
+          await vscode.window.showInformationMessage(message.message);
+        }
+        return;
+      case "download":
       case "sign-in":
       case "reload":
-      case "notify":
       case "open-panel": {
         this.log(`sidebar: ignored message ${message.kind}`);
         return;
@@ -282,7 +330,8 @@ export class SidebarHost implements vscode.Disposable {
   private async post(
     message:
       | { kind: "area"; area: SidebarArea }
-      | { kind: "active-tab"; route: RouteDescriptor | null; slug: string },
+      | { kind: "active-tab"; route: RouteDescriptor | null; slug: string }
+      | { kind: "collapsed"; section: string; collapsed: boolean },
   ): Promise<void> {
     if (this.view === undefined) return;
     await this.view.webview.postMessage(message);

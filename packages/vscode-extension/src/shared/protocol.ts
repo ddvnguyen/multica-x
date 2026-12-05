@@ -83,7 +83,8 @@ export type WebviewMessage =
   | { kind: "ws-message"; id: string; data: string }
   | { kind: "ws-error"; id: string; message: string }
   | { kind: "ws-closed"; id: string; code: number; reason: string }
-  | { kind: "boot"; payload: BootPayload };
+  | { kind: "boot"; payload: BootPayload }
+  | { kind: "collapsed"; section: string; collapsed: boolean };
 
 /**
  * What a panel needs before its first render.

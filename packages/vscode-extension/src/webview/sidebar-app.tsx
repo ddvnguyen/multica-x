@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CoreProvider,
   ErrorBoundary,
@@ -20,7 +20,7 @@ import {
 import type { NavigationAdapter, StorageAdapter } from "../fork";
 import type { AppSpaceId } from "../fork";
 import type { BootPayload, RouteDescriptor } from "../shared/protocol";
-import { parseRoute, routePath } from "../shared/routes";
+import { followArea, parseRoute, routePath } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
 import { installImageBridge } from "./image-bridge";
 
@@ -49,12 +49,15 @@ function bootArea(boot: BootPayload): Area {
 }
 
 /** The area the active tab belongs to, when it has a panel. Decisions opens a tab instead. */
-function areaForTab(route: RouteDescriptor | null, slug: string): Area | null {
+export function areaForTab(route: RouteDescriptor | null, slug: string): Area | null {
   if (route === null) return null;
   const space = spaceForPath(routePath(slug === "" ? "w" : slug, route));
   if (space === null || !isPanelArea(space)) return null;
   return space;
 }
+
+/** Re-exported for the old import path; the decision lives in `shared/routes`. */
+export { followArea };
 
 export function SidebarApp({ initial }: { initial: SidebarBoot }) {
   const [boot, setBoot] = useState(initial);
@@ -151,27 +154,49 @@ function SidebarSurface({
     () => boot.sidebar?.activeRoute ?? null,
   );
   const [activeSlug, setActiveSlug] = useState(() => boot.sidebar?.activeSlug ?? "");
-
+  // Mirrors of the pressed area and the last-followed tab: the message
+  // handler compares without re-subscribing on every press or tab change.
+  const areaRef = useRef(area);
+  const followedRef = useRef<string | null>(null);
+  const pressArea = (next: Area): void => {
+    areaRef.current = next;
+    setArea(next);
+  };
   useEffect(() => {
     const areaMessage = (event: MessageEvent): void => {
       const data = event.data as
         | { kind: "area"; area: string }
         | { kind: "active-tab"; route: RouteDescriptor | null; slug: string }
+        | { kind: "collapsed"; section: string; collapsed: boolean }
         | undefined;
       if (data === undefined || typeof data !== "object") return;
       if (!("kind" in data)) return;
-      if (data.kind === "area" && isPanelArea(data.area)) setArea(data.area);
+      if (data.kind === "area" && isPanelArea(data.area)) pressArea(data.area);
       if (data.kind === "active-tab") {
         setActiveRoute(data.route);
         setActiveSlug(data.slug);
+        const followed = areaForTab(data.route, data.slug === "" ? slug : data.slug);
+        const key = `${data.slug}:${data.route === null ? "" : routePath("w", data.route)}`;
+        const next = followArea(areaRef.current, followed, key, followedRef.current);
+        followedRef.current = next.lastTabKey;
+        if (next.area !== areaRef.current) pressArea(next.area);
+      }
+      if (data.kind === "collapsed") {
+        try {
+          storage.setItem(data.section, data.collapsed ? "1" : "0");
+        } catch {
+          // A blocked store costs the preference, never the panel.
+        }
       }
     };
     window.addEventListener("message", areaMessage);
     return () => window.removeEventListener("message", areaMessage);
-  }, []);
+  }, [slug, storage]);
 
-  const followed = areaForTab(activeRoute, activeSlug === "" ? slug : activeSlug);
-  const shown: Area = followed ?? area;
+  // The panel shown: the last pressed area, replaced only when the active
+  // tab moves to another panel area. Pressing an icon never loses to a tab
+  // that was already open.
+  const shown: Area = area;
 
   const activePathname = useMemo(
     () =>
@@ -180,7 +205,6 @@ function SidebarSurface({
         : routePath(activeSlug === "" ? slug : activeSlug, activeRoute),
     [activeRoute, activeSlug, slug],
   );
-
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -195,7 +219,8 @@ function SidebarSurface({
         slug,
         serverUrl: boot.serverUrl,
         activePathname,
-        onUnmapped: (path) => setNotice(`“${labelForUnmapped(path)}” opens in slice 2 — nothing here yet.`),
+        onUnmapped: (path) =>
+          setNotice(`“${labelForUnmapped(path)}” is not available in the side bar yet.`),
       }),
     [activePathname, boot.serverUrl, slug],
   );

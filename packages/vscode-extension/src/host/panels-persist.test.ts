@@ -46,6 +46,7 @@ describe("persist keeps hidden revived tabs", () => {
       reveal: () => {},
       dispose: () => {},
       onDidDispose: () => ({ dispose: () => {} }),
+      onDidChangeViewState: () => ({ dispose: () => {} }),
     } as never;
     await manager.revive(board, { view: "board" });
     // The live subset (board) plus the still-hidden inbox, not board alone.

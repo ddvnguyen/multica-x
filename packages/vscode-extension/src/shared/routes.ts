@@ -115,3 +115,19 @@ export function routePath(slug: string, route: RouteDescriptor): string {
 export function routeTail(route: RouteDescriptor): string {
   return routePath("w", route);
 }
+
+/**
+ * The side bar's tab-follow decision: follow the tab only when the reported
+ * tab changes (keyed by route+slug), so a second tab in the same area still
+ * pulls the panel back, while a press wins over every re-report of the same
+ * tab. Pure so the webview and its tests share it.
+ */
+export function followArea<Area extends string>(
+  current: Area,
+  followed: Area | null,
+  tabKey: string,
+  lastTabKey: string | null,
+): { area: Area; lastTabKey: string | null } {
+  if (followed === null || tabKey === lastTabKey) return { area: current, lastTabKey };
+  return { area: followed, lastTabKey: tabKey };
+}

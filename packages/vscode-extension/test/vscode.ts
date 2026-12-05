@@ -39,6 +39,26 @@ export interface Disposable {
 export interface MockTab {
   input?: { viewType: string };
 }
+export interface MockPanel {
+  webview: {
+    html: string;
+    asWebviewUri: (uri: unknown) => unknown;
+    cspSource: string;
+    onDidReceiveMessage: () => { dispose: () => void };
+    postMessage: (message: unknown) => void;
+  };
+  title: string;
+  viewColumn?: unknown;
+  active?: boolean;
+  reveal: () => void;
+  dispose: () => void;
+  onDidDispose: (listener: () => void) => { dispose: () => void };
+  onDidChangeViewState: (
+    listener: (event: { webviewPanel: { active: boolean } }) => void,
+  ) => { dispose: () => void };
+  viewStateListeners: Array<(event: { webviewPanel: { active: boolean } }) => void>;
+  disposeListeners: Array<() => void>;
+}
 export interface MockWebviewView {
   viewType: string;
   webview: {
@@ -67,7 +87,11 @@ export const __windowState: {
   resolvedViews: MockWebviewView[];
   postedToSidebar: unknown[];
   tabChangeListeners: Array<() => void>;
-} = { tabs: [], registeredViews: {}, resolvedViews: [], postedToSidebar: [], tabChangeListeners: [] };
+  createdPanels: MockPanel[];
+  executedCommands: Array<{ command: string; args: unknown[] }>;
+  shownMessages: Array<{ level: string; message: string }>;
+  openedExternal: unknown[];
+} = { tabs: [], registeredViews: {}, resolvedViews: [], postedToSidebar: [], tabChangeListeners: [], createdPanels: [], executedCommands: [], shownMessages: [], openedExternal: [] };
 export function __setTabGroups(groups: MockTab[][]): void {
   __windowState.tabs = groups;
 }
@@ -81,6 +105,10 @@ export function __resetWindowState(): void {
   __windowState.resolvedViews = [];
   __windowState.postedToSidebar = [];
   __windowState.tabChangeListeners = [];
+  __windowState.createdPanels = [];
+  __windowState.executedCommands = [];
+  __windowState.shownMessages = [];
+  __windowState.openedExternal = [];
 }
 export function __resolveSidebarView(viewType = "multica.sidebar"): MockWebviewView {
   const entry = __windowState.registeredViews[viewType];
@@ -131,31 +159,31 @@ export const window = {
     _showOptions: unknown,
     _options: unknown,
   ) => makePanel(),
-  get onDidChangeActiveTabGroup() {
-    return (listener: () => void) => {
-      __windowState.tabChangeListeners.push(listener);
-      return { dispose: () => {} };
-    };
+  showInformationMessage: (message: string) => {
+    __windowState.shownMessages.push({ level: "info", message });
+    return Promise.resolve(undefined);
   },
+  showWarningMessage: (message: string) => {
+    __windowState.shownMessages.push({ level: "warning", message });
+    return Promise.resolve(undefined);
+  },
+  showErrorMessage: (message: string) => {
+    __windowState.shownMessages.push({ level: "error", message });
+    return Promise.resolve(undefined);
+  },
+};
+export const commands = {
+  executeCommand: (command: string, ...args: unknown[]) => {
+    __windowState.executedCommands.push({ command, args });
+    return Promise.resolve(undefined);
+  },
+  registerCommand: (_command: string, _handler: (...args: never[]) => unknown) => ({ dispose: () => {} }),
 };
 export function __fireTabChange(): void {
   for (const listener of __windowState.tabChangeListeners) listener();
 }
-interface MockPanel {
-  webview: {
-    html: string;
-    asWebviewUri: (uri: unknown) => unknown;
-    cspSource: string;
-    onDidReceiveMessage: () => { dispose: () => void };
-    postMessage: () => void;
-  };
-  title: string;
-  reveal: () => void;
-  dispose: () => void;
-  onDidDispose: (listener: () => void) => { dispose: () => void };
-}
 function makePanel(): MockPanel {
-  return {
+  const panel: MockPanel = {
     webview: {
       html: "",
       asWebviewUri: (uri: unknown) => uri,
@@ -165,9 +193,32 @@ function makePanel(): MockPanel {
     },
     title: "",
     reveal: () => {},
-    dispose: () => {},
-    onDidDispose: () => ({ dispose: () => {} }),
+    dispose: () => {
+      for (const listener of panel.disposeListeners) listener();
+    },
+    onDidDispose: (listener: () => void) => {
+      panel.disposeListeners.push(listener);
+      return { dispose: () => {} };
+    },
+    onDidChangeViewState: (
+      listener: (event: { webviewPanel: { active: boolean } }) => void,
+    ) => {
+      panel.viewStateListeners.push(listener);
+      return { dispose: () => {} };
+    },
+    viewStateListeners: [],
+    disposeListeners: [],
   };
+  __windowState.createdPanels.push(panel);
+  return panel;
+}
+/** The panels `createWebviewPanel` handed out, oldest first. */
+export function __panels(): MockPanel[] {
+  return __windowState.createdPanels;
+}
+/** Fire a view-state change on a mock panel, as if the user touched its tab. */
+export function __firePanelViewState(panel: MockPanel, active: boolean): void {
+  for (const listener of panel.viewStateListeners) listener({ webviewPanel: { active } });
 }
 /** Test seam: a fake ExtensionContext with in-memory global state. */
 export function __context(initial?: Record<string, unknown>): {
@@ -193,10 +244,18 @@ export function __context(initial?: Record<string, unknown>): {
   };
 }
 export const Uri = {
-  parse: (value: string) => ({ toString: () => value }),
+  parse: (value: string) => ({
+    toString: () => value,
+    scheme: value.split(":")[0] ?? "",
+  }),
   joinPath: (...parts: unknown[]) => parts,
 };
-export const env = {};
+export const env = {
+  openExternal: (uri: unknown) => {
+    __windowState.openedExternal.push(uri);
+    return Promise.resolve(true);
+  },
+};
 export class TreeItem {
   constructor(
     public label: string | undefined,
@@ -219,3 +278,4 @@ export class EventEmitter<T = void> {
   fire(): void {}
   dispose(): void {}
 }
+export const ViewColumn = { Active: 1, Beside: -2 };

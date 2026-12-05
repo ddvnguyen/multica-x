@@ -27,8 +27,8 @@ export interface PanelOptions {
   beside?: boolean;
 }
 
-/** Only ordinary web and mail links may leave the editor. */
-const EXTERNAL_SCHEMES = new Set(["http", "https", "mailto"]);
+/** Only ordinary web and mail links may leave the editor; panels and the side bar share this gate. */
+export const EXTERNAL_SCHEMES = new Set(["http", "https", "mailto"]);
 
 /** Global-state key for the open tab list; global so folder switches keep it. */
 export const OPEN_TABS_KEY = "multica.openTabs";
@@ -36,6 +36,10 @@ export const OPEN_TABS_KEY = "multica.openTabs";
 export interface PanelManagerOptions {
   /** Resolve an issue title for `M-123 · title` tab names. */
   resolveTitle?: (issueId: string) => Promise<string | undefined>;
+  /** Share one upstream socket between every panel and the side bar. */
+  relay?: Relay;
+  /** Fired when another panel becomes the active tab (the side bar re-highlights). */
+  onActiveChange?: () => void;
 }
 interface Entry {
   panel: vscode.WebviewPanel;
@@ -50,19 +54,31 @@ export class PanelManager implements vscode.Disposable {
   private readonly log: vscode.OutputChannel;
   private readonly relay: Relay;
   private readonly resolveTitle?: (issueId: string) => Promise<string | undefined>;
+  private readonly onActiveChange?: () => void;
+  private activeKey: string | null = null;
   private namespaces = 0;
   private restoring = false;
   private shuttingDown = false;
   constructor(context: vscode.ExtensionContext, log: vscode.OutputChannel, options: PanelManagerOptions = {}) {
     this.context = context;
     this.log = log;
-    this.relay = new Relay({
-      serverUrl,
-      workspaceSlug,
-      token: () => readToken(this.context),
-      log: (message) => this.log.appendLine(message),
-    });
+    this.relay =
+      options.relay ??
+      new Relay({
+        serverUrl,
+        workspaceSlug,
+        token: () => readToken(this.context),
+        log: (message) => this.log.appendLine(message),
+      });
     this.resolveTitle = options.resolveTitle;
+    this.onActiveChange = options.onActiveChange;
+  }
+
+  /** The route of the editor tab the user last touched; the side bar highlights it. */
+  activeRoute(): RouteDescriptor | null {
+    const key = this.activeKey;
+    if (key === null) return null;
+    return this.entries.get(key)?.route ?? null;
   }
 
   async open(route: RouteDescriptor, options: PanelOptions = {}): Promise<void> {
@@ -72,6 +88,7 @@ export class PanelManager implements vscode.Disposable {
     if (existing !== undefined) {
       void this.retitle(key, existing);
       existing.panel.reveal(existing.panel.viewColumn, options.activate === false);
+      if (options.activate !== false) this.noteActive(key);
       return;
     }
 
@@ -91,7 +108,16 @@ export class PanelManager implements vscode.Disposable {
       },
     );
     await this.attach(panel, canonical, key);
+    if (options.activate !== false) this.noteActive(key);
   }
+
+  /** Record a newly active tab and tell the side bar, only on change. */
+  private noteActive(key: string): void {
+    if (this.activeKey === key) return;
+    this.activeKey = key;
+    this.onActiveChange?.();
+  }
+
 
   private async attach(
     panel: vscode.WebviewPanel,
@@ -119,10 +145,21 @@ export class PanelManager implements vscode.Disposable {
       panel.webview.onDidReceiveMessage((message: HostMessage) => {
         void this.onMessage(entry, message);
       }),
+      panel.onDidChangeViewState((event) => {
+        if (!event.webviewPanel.active) return;
+        const changed = this.activeKey !== key;
+        this.activeKey = key;
+        if (changed) this.onActiveChange?.();
+      }),
       panel.onDidDispose(() => {
         this.relay.detach(entry.namespace);
         for (const disposable of entry.disposables) disposable.dispose();
+        const wasActive = this.activeKey === key;
         this.entries.delete(key);
+        if (wasActive) {
+          this.activeKey = null;
+          this.onActiveChange?.();
+        }
         this.persist();
       }),
     );
@@ -185,6 +222,8 @@ export class PanelManager implements vscode.Disposable {
       entry.panel.dispose();
     }
     this.entries.clear();
+    // The relay may be shared with the side bar (injected by `activate`);
+    // both are disposed on deactivate, so closing it here is the host's teardown.
     this.relay.dispose();
   }
 

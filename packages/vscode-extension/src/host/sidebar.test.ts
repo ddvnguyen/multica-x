@@ -58,6 +58,16 @@ describe("SidebarHost registration (replaces the native trees)", () => {
   it("exposes the five header areas, without Settings in this slice", () => {
     expect([...SIDEBAR_AREAS]).toEqual(["work", "docs", "team", "decisions", "autopilots"]);
   });
+
+  it("sets the sidebar area context key so the selected icon renders filled", async () => {
+    const context = __context() as never;
+    const host = new SidebarHost(context, () => {}, { panels: () => undefined });
+    await host.selectArea("team");
+    expect(__windowState.executedCommands).toEqual([
+      { command: "setContext", args: ["multica.sidebarArea", "team"] },
+    ]);
+    host.dispose();
+  });
 });
 
 describe("SidebarHost tabs (active route sync)", () => {
@@ -102,6 +112,112 @@ describe("SidebarHost tabs (active route sync)", () => {
       }
     ).onMessage({ kind: "sidebar-open-route", route: { view: "inbox" } });
     expect(manager.opened).toEqual([{ route: { view: "inbox" }, activate: true }]);
+    host.dispose();
+  });
+});
+describe("SidebarHost review items (M-740 round 4)", () => {
+  it("persists panel storage writes so the tree state survives reload", async () => {
+    const { STORAGE_KEY } = await import("./config");
+    const context = __context() as never;
+    const host = new SidebarHost(context, () => {}, { panels: () => undefined });
+    host.register();
+    __resolveSidebarView();
+    const onMessage = (
+      host as unknown as {
+        onMessage: (message: { kind: string; key?: string; value?: string }) => Promise<void>;
+      }
+    ).onMessage.bind(host);
+    await onMessage({ kind: "storage-set", key: "multica_sidebar_tree:w", value: "{}" });
+    const stored = (
+      context as { globalState: { get: (key: string) => Record<string, string> } }
+    ).globalState.get(STORAGE_KEY);
+    expect(stored["multica_sidebar_tree:w"]).toBe("{}");
+    await onMessage({ kind: "storage-delete", key: "multica_sidebar_tree:w" });
+    const cleared = (
+      context as { globalState: { get: (key: string) => Record<string, string> } }
+    ).globalState.get(STORAGE_KEY);
+    expect("multica_sidebar_tree:w" in cleared).toBe(false);
+    host.dispose();
+  });
+
+  it("pushes section collapse to the open view so the preference sticks", async () => {
+    const context = __context() as never;
+    const host = new SidebarHost(context, () => {}, { panels: () => undefined });
+    host.register();
+    __resolveSidebarView();
+    __windowState.postedToSidebar.length = 0;
+    await host.setCollapsed("inbox", true);
+    expect(__windowState.postedToSidebar).toEqual([
+      { kind: "collapsed", section: "inbox", collapsed: true },
+    ]);
+    const saved = (
+      context as { globalState: { get: (key: string) => { collapsed: Record<string, boolean> } } }
+    ).globalState.get(SIDEBAR_STATE_KEY);
+    expect(saved.collapsed).toEqual({ inbox: true });
+    host.dispose();
+  });
+
+  it("opens http(s) links externally and surfaces notifications", async () => {
+    const context = __context() as never;
+    const host = new SidebarHost(context, () => {}, { panels: () => undefined });
+    host.register();
+    __resolveSidebarView();
+    const onMessage = (
+      host as unknown as {
+        onMessage: (message: { kind: string; url?: string; level?: string; message?: string }) => Promise<void>;
+      }
+    ).onMessage.bind(host);
+    await onMessage({ kind: "open-external", url: "https://example.com/w/moct/issues" });
+    expect(__windowState.openedExternal).toHaveLength(1);
+    await onMessage({ kind: "open-external", url: "vscode://evil" });
+    expect(__windowState.openedExternal).toHaveLength(1);
+    await onMessage({ kind: "notify", level: "error", message: "boom" });
+    expect(__windowState.shownMessages).toEqual([{ level: "error", message: "boom" }]);
+    host.dispose();
+  });
+
+  it("boots signed out when no token exists and carries the active panel route", async () => {
+    const { __setConfig } = await import("../../test/vscode");
+    __setConfig({ serverUrl: "http://127.0.0.1:9", workspaceSlug: "moct" });
+    const context = __context() as never;
+    const manager = { activeRoute: () => ({ view: "inbox" as const }) };
+    const host = new SidebarHost(context, () => {}, { panels: () => manager as never });
+    // `renderWebviewHtml` is mocked to static HTML in this file, so assert on
+    // the boot payload the host builds, not the document text.
+    const boot = await (
+      host as unknown as {
+        boot: (state: { area: string; collapsed: Record<string, boolean> }) => Promise<{
+          signedIn: boolean;
+          route: { view: string };
+          sidebar?: { activeRoute: { view: string } | null };
+        }>;
+      }
+    ).boot({ area: "work", collapsed: {} });
+    expect(boot.signedIn).toBe(false);
+    expect(boot.route).toEqual({ view: "inbox" });
+    expect(boot.sidebar?.activeRoute).toEqual({ view: "inbox" });
+    host.dispose();
+  });
+
+  it("registers one message listener per view, not one per render", async () => {
+    const context = __context() as never;
+    const host = new SidebarHost(context, () => {}, { panels: () => undefined });
+    host.register();
+    const view = __resolveSidebarView();
+    let listeners = 0;
+    const original = view.webview.onDidReceiveMessage;
+    view.webview.onDidReceiveMessage = ((listener: (message: never) => void) => {
+      listeners += 1;
+      return original(listener);
+    }) as typeof original;
+    const onMessage = (
+      host as unknown as {
+        onMessage: (message: { kind: string }) => Promise<void>;
+      }
+    ).onMessage.bind(host);
+    await onMessage({ kind: "sidebar-reload" });
+    await onMessage({ kind: "sidebar-reload" });
+    expect(listeners).toBe(0);
     host.dispose();
   });
 });

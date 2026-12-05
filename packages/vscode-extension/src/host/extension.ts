@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
 import { BOARD_ROUTE, issueTabTitle, parseRoute } from "../shared/routes";
 import type { RouteDescriptor } from "../shared/protocol";
-import { SECRET_KEY, workspaceSlug } from "./config";
+import { SECRET_KEY, readToken, serverUrl, workspaceSlug } from "./config";
+import { Relay } from "./relay";
 import { getIssue } from "./api";
 import { PanelManager } from "./panels";
 import { SharedSocket } from "./shared-socket";
@@ -36,11 +37,25 @@ const SINGLETON_COMMANDS: Array<{ command: string; route: RouteDescriptor }> = [
 
 const SIDEBAR_AREA_COMMANDS: Array<{ command: string; area: SidebarArea }> = [
   { command: "multica.sidebarWork", area: "work" },
+  { command: "multica.sidebarShowWork", area: "work" },
   { command: "multica.sidebarDocs", area: "docs" },
+  { command: "multica.sidebarShowDocs", area: "docs" },
   { command: "multica.sidebarTeam", area: "team" },
+  { command: "multica.sidebarShowTeam", area: "team" },
   { command: "multica.sidebarDecisions", area: "decisions" },
+  { command: "multica.sidebarShowDecisions", area: "decisions" },
   { command: "multica.sidebarAutopilots", area: "autopilots" },
+  { command: "multica.sidebarShowAutopilots", area: "autopilots" },
 ];
+
+/** The header icon for the selected area renders filled; the rest render outline. */
+function setSidebarAreaContext(area: SidebarArea): void {
+  try {
+    void vscode.commands.executeCommand("setContext", "multica.sidebarArea", area);
+  } catch {
+    // Context keys are decoration: a failure keeps the outline icons.
+  }
+}
 
 export function activate(context: vscode.ExtensionContext): void {
   const log = vscode.window.createOutputChannel("Multica");
@@ -48,15 +63,32 @@ export function activate(context: vscode.ExtensionContext): void {
     getContext: () => context,
     log: (message) => log.appendLine(message),
   });
+  const reportActiveTab = (): void => {
+    const manager = panels;
+    const bar = sidebar;
+    if (manager === undefined || bar === undefined) return;
+    const active = manager.activeRoute();
+    bar.setActiveTab(active === null ? null : { route: active, slug: workspaceSlug() });
+  };
+  // One upstream socket for every panel and the side bar: the side bar's
+  // bridge ids are namespaced (`sidebar:`), so frames fan out apart from tabs.
+  const relay = new Relay({
+    serverUrl,
+    workspaceSlug,
+    token: () => readToken(context),
+    log: (message) => log.appendLine(message),
+  });
   const manager = new PanelManager(context, log, {
     resolveTitle: (issueId) => resolveIssueTitle(context, issueId),
+    relay,
+    onActiveChange: () => reportActiveTab(),
   });
   panels = manager;
   const host = new SidebarHost(context, (message) => log.appendLine(message), {
     panels: () => panels,
+    relay,
   });
   sidebar = host;
-
   statusItem = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Left,
     100,
@@ -68,10 +100,10 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const refreshShell = (): void => {
     void manager.reload();
+    void host.refresh();
     void socket?.refresh();
     void refreshBadges(context, sidebar).then(paintStatusFromCounts, paintStatusFromCounts);
   };
-
 
   context.subscriptions.push(
     log,
@@ -101,6 +133,7 @@ export function activate(context: vscode.ExtensionContext): void {
           void manager.open({ view: "decisions" });
           return;
         }
+        setSidebarAreaContext(area);
         void host.selectArea(area);
       }),
     ),
@@ -213,27 +246,18 @@ export function activate(context: vscode.ExtensionContext): void {
   if (!hasMulticaTabs()) {
     void manager.restore();
   }
-  // The side bar follows the active tab: every tab change re-reports the
-  // route, and the socket refreshes the badge live off any frame.
+  // The side bar follows the active tab: PanelManager reports the route of
+  // the tab the user touched (view-state events), so `keyboard.ts` never
+  // highlights Board and `utf-8.md` never reads as an issue. The tab-group
+  // listener covers tabs the manager never opened (a closed-then-undone tab,
+  // an editor the user split by hand).
+  reportActiveTab();
   context.subscriptions.push(
-    vscode.window.onDidChangeActiveTextEditor(() => syncActiveTab(host)),
+    vscode.window.onDidChangeActiveTextEditor(() => reportActiveTab()),
   );
   if (vscode.window.tabGroups?.onDidChangeTabs !== undefined) {
-    context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(() => syncActiveTab(host)));
+    context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(() => reportActiveTab()));
   }
-  if (socket !== undefined) {
-    context.subscriptions.push(
-      socket.onFrame(() => {
-        void refreshBadges(context, sidebar).then(paintStatusFromCounts, paintStatusFromCounts);
-      }),
-      socket.onStatus((status) => {
-        if (status === "connected") {
-          void refreshBadges(context, sidebar).then(paintStatusFromCounts, paintStatusFromCounts);
-        }
-      }),
-    );
-  }
-  syncActiveTab(host);
   void socket.refresh();
   void refreshBadges(context, sidebar).then(paintStatusFromCounts, paintStatusFromCounts);
 }
@@ -320,44 +344,4 @@ async function resolveIssueTitle(
   }
 }
 
-/**
- * Report the active editor tab's route to the side bar so it highlights that
- * row and follows its area. Multica tabs read `M-123 · title` or the route
- * tail; anything else clears the highlight.
- */
-function syncActiveTab(host: SidebarHost): void {
-  try {
-    const tabs = vscode.window.tabGroups?.all?.flatMap((group) => group.tabs) ?? [];
-    const active = tabs.find((tab) => tab.isActive === true);
-    if (active === undefined || typeof active.label !== "string") {
-      host.setActiveTab(null);
-      return;
-    }
-    const slug = workspaceSlug();
-    const bare = active.label.startsWith("Multica ") ? active.label.slice("Multica ".length) : active.label;
-    const issueKey = /^([A-Za-z][A-Za-z0-9]*-\d+)\b/.exec(bare);
-    if (issueKey?.[1] !== undefined) {
-      host.setActiveTab({ route: { view: "issue", issueId: issueKey[1] }, slug });
-      return;
-    }
-    const route = parseRoute(bare.startsWith("/") ? bare : `/${slug}/${bare}`);
-    if (route !== null) {
-      host.setActiveTab({ route, slug });
-      return;
-    }
-    // Tab titles carry the human name, not the route: match the tail.
-    const tail = bare.toLowerCase().replace(/^multica\s+/, "");
-    const singleton = (
-      [
-        ["board", BOARD_ROUTE],
-        ["inbox", { view: "inbox" }],
-        ["decisions", { view: "decisions" }],
-        ["my issues", { view: "my-issues" }],
-        ["my-issues", { view: "my-issues" }],
-      ] as const
-    ).find(([name]) => tail.includes(name));
-    host.setActiveTab(singleton === undefined ? null : { route: singleton[1], slug });
-  } catch {
-    host.setActiveTab(null);
-  }
-}
+/** The active-tab route comes from `PanelManager.activeRoute`, not tab labels. */
