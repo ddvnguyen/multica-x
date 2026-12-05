@@ -25,6 +25,11 @@
       "freebuff.extraRuntimeUrls": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Extra Freebuff runtime base URLs to probe for the selector." }
     } }
   },
-  "scripts": { "vscode:prepublish": "echo ok", "package": "vsce package --no-dependencies" },
-  "dependencies": { "ws": "^8.18.3" }
+  "scripts": {
+    "vscode:prepublish": "echo ok",
+    "test": "node --test",
+    "typecheck": "node --check src/extension.js && node --check src/lib.js",
+    "package": "vsce package --no-dependencies"
+  },
+  "dependencies": { "ws": "catalog:" }
 }
