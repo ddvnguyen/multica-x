@@ -706,6 +706,62 @@ jobs:
       - name: Test views shard ${{ matrix.index }}/${{ matrix.total }}
         run: pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
 
+  # The VS Code extension (M-719 POC) is a pnpm workspace package, so the
+  # frontend path filter already selects it. Its build is not turbo's: the host
+  # is bundled by esbuild, the webview by Vite, and scripts/check-fork-entry.mjs
+  # enforces that the webview reaches the fork only through src/fork.ts. Those
+  # three gates (typecheck, lint, tests) plus the build run here, so a package
+  # only the extension imports cannot regress its bundle unnoticed.
+  vscode-extension:
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend == 'true' }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: ${{ needs.changes.outputs.self_hosted != 'true' && 'pnpm' || '' }}
+
+      - name: Configure cache directories
+        env:
+          SELF_HOSTED: ${{ needs.changes.outputs.self_hosted }}
+          UNREVIEWED_DEPS: ${{ needs.changes.outputs.unreviewed_deps }}
+        run: |
+          if [ "$SELF_HOSTED" != "true" ]; then
+            exit 0
+          elif [ "$UNREVIEWED_DEPS" = "true" ]; then
+            store="/mnt/workspace/cache/mmx/scratch/${GITHUB_RUN_ID}/pnpm-store"
+            mkdir -p "$store"
+            echo "PNPM_STORE_DIR=$store" >> "$GITHUB_ENV"
+            echo "npm_config_store_dir=$store" >> "$GITHUB_ENV"
+          else
+            echo "PNPM_STORE_DIR=/mnt/workspace/cache/mmx/pnpm-store" >> "$GITHUB_ENV"
+            echo "npm_config_store_dir=/mnt/workspace/cache/mmx/pnpm-store" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Type check
+        run: pnpm -C packages/vscode-extension typecheck
+
+      - name: Lint
+        run: pnpm -C packages/vscode-extension lint
+
+      - name: Test
+        run: pnpm -C packages/vscode-extension test
+
+      - name: Build host and webview bundles
+        run: pnpm -C packages/vscode-extension build
+
   # The jobs above exclude docs because a per-PR `next build` of the docs site
   # was too heavy (#1279). Its Vitest suite is not: it guards content such as
   # unrendered CJK bold and finishes in seconds. It gets its own scope so a
@@ -873,7 +929,7 @@ jobs:
 
   # Preserve the aggregate check names while validating intentional skips.
   frontend:
-    needs: [changes, frontend-typecheck, frontend-lint, frontend-build, frontend-test, frontend-views-test, frontend-quality, docs-test, e2e]
+    needs: [changes, frontend-typecheck, frontend-lint, frontend-build, frontend-test, frontend-views-test, frontend-quality, vscode-extension, docs-test, e2e]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -882,7 +938,7 @@ jobs:
       - name: Check frontend job results
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          JOB_SCOPES: '{"frontend-typecheck":"frontend","frontend-lint":"frontend","frontend-build":"frontend","frontend-test":"frontend","frontend-views-test":"frontend","frontend-quality":"quality_only","docs-test":"docs","e2e":"e2e"}'
+          JOB_SCOPES: '{"frontend-typecheck":"frontend","frontend-lint":"frontend","frontend-build":"frontend","frontend-test":"frontend","frontend-views-test":"frontend","frontend-quality":"quality_only","vscode-extension":"frontend","docs-test":"docs","e2e":"e2e"}'
         run: node scripts/ci-scope.mjs gate
 
   # The Go caches stay explicit rather than setup-go's `cache: true`: setup-go

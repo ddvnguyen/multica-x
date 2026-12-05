@@ -1,0 +1,11 @@
+[Unit]
+Description=Update code-server for Multica (checks the latest release, restarts, rolls back on failure)
+Documentation=https://coder.com/docs/code-server
+
+[Service]
+Type=oneshot
+# The updater restarts code-server.service itself, so it must not be a part of
+# that unit's cgroup and must survive the restart.
+ExecStart=%h/.local/share/multica-ide/update.sh
+# A cold GitHub download plus the 30 s health window; well under this.
+TimeoutStartSec=15min

@@ -1,0 +1,74 @@
+import type { NavigationAdapter } from "../fork";
+import { post } from "./bridge";
+import type { RouteDescriptor } from "../shared/protocol";
+import { panelKey, parseRoute, routePath } from "../shared/routes";
+
+/**
+ * Navigation across VS Code panels.
+ *
+ * The fork's pages navigate the way they do on web: they push a workspace path.
+ * Here a path means "somewhere" rather than "somewhere in this document" — an
+ * issue path opens (or focuses) that issue's tab, and a path back to the board
+ * is shown by the panel that asked. Refused paths are ignored rather than
+ * mounted, so a stray link in a shared component cannot open a blank tab.
+ */
+export function createPanelNavigation(options: {
+  slug: string;
+  serverUrl: string;
+  getRoute: () => RouteDescriptor;
+  setRoute: (route: RouteDescriptor) => void;
+}): NavigationAdapter {
+  const history: RouteDescriptor[] = [];
+
+  const go = (path: string, replace: boolean): void => {
+    const next = parseRoute(path);
+    if (next === null) return;
+    const current = options.getRoute();
+    if (panelKey(next) !== panelKey(current)) {
+      if (next.view === "issue") {
+        post({ kind: "open-panel", route: next, activate: true });
+        return;
+      }
+      if (!replace) history.push(current);
+    }
+    options.setRoute(next);
+  };
+
+  return {
+    push(path) {
+      go(path, false);
+    },
+    replace(path) {
+      go(path, true);
+    },
+    back() {
+      const previous = history.pop();
+      if (previous !== undefined) options.setRoute(previous);
+    },
+    get pathname() {
+      return routePath(options.slug, options.getRoute());
+    },
+    get searchParams() {
+      return new URLSearchParams(options.getRoute().query ?? "");
+    },
+    hash: "",
+    openInNewTab(path, _title, opts) {
+      const next = parseRoute(path);
+      if (next === null) return;
+      post({
+        kind: "open-panel",
+        route: next,
+        activate: opts?.activate === true,
+      });
+    },
+    getShareableUrl(path) {
+      return options.serverUrl === "" ? path : `${options.serverUrl}${path}`;
+    },
+    canGoBack() {
+      return history.length > 0;
+    },
+    forward() {
+      /* Panels have no forward history of their own; VS Code owns that. */
+    },
+  };
+}

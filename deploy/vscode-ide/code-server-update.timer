@@ -1,0 +1,14 @@
+[Unit]
+Description=Daily code-server update for Multica
+
+[Timer]
+# The server has no in-product updater; this is the unattended path.
+OnCalendar=daily
+# Do not restart the editor at a predictable second: jitter the run, and catch
+# up after the machine was off.
+RandomizedDelaySec=2h
+Persistent=true
+Unit=code-server-update.service
+
+[Install]
+WantedBy=timers.target
