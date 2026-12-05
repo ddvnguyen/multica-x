@@ -653,7 +653,11 @@
     "new_comments_other": "{{count}} comentarios nuevos",
     "order_oldest_first": "Más antiguos primero",
     "order_newest_first": "Más recientes primero",
-    "order_toggle_hint": "Cambiar el orden de la cronología"
+    "order_toggle_hint": "Cambiar el orden de la cronología",
+    "quiet_runs_one": "se ejecutó una vez sin comentar",
+    "quiet_runs_other": "se ejecutó {{count}} veces sin comentar",
+    "quiet_runs_mixed_one": "{{count}} ejecución sin comentarios",
+    "quiet_runs_mixed_other": "{{count}} ejecuciones sin comentarios"
   },
   "activity": {
     "created": "creó esta tarea",
@@ -759,6 +763,8 @@
     "edit_action": "Editar",
     "update_failed": "No se ha podido actualizar el comentario",
     "send_failed": "No se ha podido enviar el comentario",
+    "too_long": "Un comentario puede tener hasta {{max}} caracteres; este tiene {{actual}}. Adjunta el texto más largo como archivo.",
+    "too_large": "Este comentario es demasiado largo para enviarlo. Adjunta el texto más largo como archivo.",
     "posted_partial_trigger_one": "Comentario publicado, pero no se activó {{count}} mención",
     "posted_partial_trigger_other": "Comentario publicado, pero no se activaron {{count}} menciones",
     "posted_partial_trigger_named": "Comentario publicado, pero {{name}} no se activó ({{reason}})",

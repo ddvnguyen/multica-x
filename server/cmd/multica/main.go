@@ -52,6 +52,7 @@ func init() {
 	questionCmd.GroupID = groupCore
 	questionCardCmd.GroupID = groupCore
 	inboxCmd.GroupID = groupCore
+	docCmd.GroupID = groupCore
 	issueStatusCatalogCmd.GroupID = groupCore
 	projectCmd.GroupID = groupCore
 	workflowCmd.GroupID = groupCore
@@ -72,6 +73,7 @@ func init() {
 	runtimeCmd.GroupID = groupRuntime
 	moctMCPCmd.GroupID = groupRuntime
 	askPlanMCPCmd.GroupID = groupRuntime
+	environmentCmd.GroupID = groupRuntime
 
 	// Additional commands
 	authCmd.GroupID = groupAdditional

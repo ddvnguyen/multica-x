@@ -188,7 +188,7 @@ export function SettingsPage({
   const { t } = useT("settings");
   const workspace = useCurrentWorkspace();
   const workspaceName = workspace?.name ?? t(($) => $.page.workspace_fallback);
-  const { role } = useCurrentMember(workspace?.id ?? "");
+  const { role, isLoading: roleLoading } = useCurrentMember(workspace?.id ?? "");
   const isMember = role === "member";
   // A guest (MUL-9420) has personal settings only.
   const isGuest = role === "guest";
@@ -209,7 +209,7 @@ export function SettingsPage({
     options: { wide?: boolean; adminOnly?: boolean } = {},
   ): SettingsEntry => ({ value, label, icon, content, ...options });
 
-  const builtGroups: SettingsScopeGroup[] = [
+  const scopeGroups: SettingsScopeGroup[] = [
     {
       key: "personal",
       label: t(($) => $.page.groups.personal),
@@ -344,8 +344,8 @@ export function SettingsPage({
       : []),
   ];
   const filteredGroups = isGuest
-    ? builtGroups.filter((group) => group.key !== "workspace")
-    : builtGroups;
+    ? scopeGroups.filter((group) => group.key !== "workspace")
+    : scopeGroups;
   const groups = visibleGroups(
     [
       ...filteredGroups,
@@ -707,7 +707,9 @@ export function SettingsPage({
             className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
           >
             <div className="mx-auto w-full max-w-(--settings-column) px-4 py-6 sm:px-6 md:px-10 md:py-8">
-              {active.content}
+              {roleLoading && scopeOf(active.value)?.key === "workspace"
+                ? null
+                : active.content}
             </div>
           </div>
         </SettingsHeaderContext.Provider>
