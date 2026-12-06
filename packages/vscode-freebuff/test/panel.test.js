@@ -1,0 +1,243 @@
+'use strict'
+// Editor-tab lifecycle against a vscode stub that behaves like the real API:
+// `panel.webview` throws once the panel is disposed, and posting to a
+// disposed webview rejects. Covers the close/reopen path and what a tab
+// close may and may not abort.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const http = require('node:http')
+const os = require('node:os')
+const path = require('node:path')
+const Module = require('node:module')
+
+const panels = []
+const commands = new Map()
+let vscodeConfig = {}
+
+function createPanelStub() {
+  const disposeFns = []
+  const messageFns = []
+  let disposed = false
+  const webview = {
+    options: {},
+    html: '',
+    cspSource: 'https://webview.local',
+    asWebviewUri: (uri) => ({ toString: () => 'https://webview.local' + uri.fsPath }),
+    onDidReceiveMessage(fn) {
+      messageFns.push(fn)
+    },
+    postMessage() {
+      return disposed ? Promise.reject(new Error('Webview is disposed')) : Promise.resolve(true)
+    },
+    receive(m) {
+      for (const fn of messageFns) fn(m)
+    },
+  }
+  const panel = {
+    reveal() {},
+    onDidDispose(fn) {
+      disposeFns.push(fn)
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      for (const fn of disposeFns) fn()
+    },
+    get webview() {
+      if (disposed) throw new Error('Webview is disposed')
+      return webview
+    },
+  }
+  panels.push(panel)
+  return panel
+}
+
+const vscodeStub = {
+  workspace: { getConfiguration: () => ({ get: (k) => vscodeConfig[k], update: async () => {} }) },
+  window: {
+    createWebviewPanel: () => createPanelStub(),
+    registerWebviewViewProvider: () => ({ dispose() {} }),
+    showWarningMessage: async () => undefined,
+    showQuickPick: async () => undefined,
+  },
+  commands: {
+    registerCommand: (id, fn) => {
+      commands.set(id, fn)
+      return { dispose() {} }
+    },
+  },
+  env: { openExternal() {} },
+  Uri: { file: (p) => ({ fsPath: p }), parse: (s) => String(s) },
+  ViewColumn: { One: 1 },
+  ConfigurationTarget: { Global: 1 },
+}
+
+const origLoad = Module._load
+Module._load = function (request, ...rest) {
+  if (request === 'vscode') return vscodeStub
+  return origLoad.call(this, request, ...rest)
+}
+const ext = require('../src/extension')
+Module._load = origLoad
+
+function startRuntime() {
+  const state = { sseOpen: 0, sseClosed: 0, posts: [], abortedPosts: 0 }
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x/')
+    if (u.pathname === '/__freebuff/health') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true }))
+      return
+    }
+    if (u.pathname === '/') {
+      // An unsupported title keeps buildHtml away from mirroring.
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<html><head><title>0.0.999</title></head><body></body></html>')
+      return
+    }
+    if (u.pathname === '/api/events') {
+      state.sseOpen++
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write('event: hello\ndata: {}\n\n')
+      req.on('close', () => {
+        state.sseClosed++
+      })
+      return
+    }
+    const parts = []
+    req.on('data', (c) => parts.push(c))
+    req.on('end', () => {
+      const entry = { method: req.method, url: u.pathname, body: Buffer.concat(parts).toString('utf8'), finished: false }
+      state.posts.push(entry)
+      // Hold the response: the page is gone by the time it is written.
+      setTimeout(() => {
+        entry.finished = true
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end('{"ok":true}')
+      }, 250)
+      res.on('close', () => {
+        if (!entry.finished) state.abortedPosts++
+      })
+    })
+  })
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const base = `http://127.0.0.1:${server.address().port}`
+      vscodeConfig = { runtimeUrl: base }
+      resolve({ server, state, base })
+    })
+  })
+}
+
+async function waitFor(fn, label) {
+  const end = Date.now() + 5000
+  for (;;) {
+    const v = await fn()
+    if (v) return v
+    if (Date.now() > end) throw new Error('timed out waiting for ' + label)
+    await new Promise((r) => setTimeout(r, 20))
+  }
+}
+
+async function activateExtension() {
+  // Tab state lives in the module: close whatever an earlier test left open.
+  for (const panel of panels) {
+    try {
+      panel.dispose()
+    } catch (e) {}
+  }
+  panels.length = 0
+  commands.clear()
+  ext.activate({ subscriptions: [], globalStorageUri: { fsPath: path.join(os.tmpdir(), 'freebuff-panel-test') } })
+}
+
+test('closing the tab cleans up without reading the disposed webview', async () => {
+  const { server, state } = await startRuntime()
+  try {
+    await activateExtension()
+    const open = commands.get('freebuff.open')
+    assert.equal(typeof open, 'function')
+    open({})
+    await waitFor(() => panels.length === 1, 'first panel')
+    const first = panels[0]
+
+    ext.__test.handleBridgeMessage(first.webview, { type: 'fb-sse-open', id: 's-close', url: '/api/events' })
+    await waitFor(() => state.sseOpen === 1, 'sse open')
+
+    // A real panel's webview getter throws here; cleanup must still happen.
+    assert.doesNotThrow(() => first.dispose())
+    await waitFor(() => state.sseClosed === 1, 'sse closed by dispose')
+
+    // Reopening must build a fresh tab instead of reusing the disposed one.
+    open({})
+    await waitFor(() => panels.length === 2, 'second panel after reopen')
+    await waitFor(() => panels[1].webview.html.includes('Unsupported Freebuff version'), 'rebuilt page')
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('reload rebuilds the document even when the page is unchanged', async () => {
+  const { server } = await startRuntime()
+  try {
+    await activateExtension()
+    commands.get('freebuff.open')({})
+    await waitFor(() => panels.length === 1, 'panel')
+    await waitFor(() => panels[0].webview.html.includes('Unsupported Freebuff version'), 'first page')
+    const first = panels[0].webview.html
+    commands.get('freebuff.reload')({})
+    await waitFor(() => panels[0].webview.html !== first, 'rebuilt page')
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('a POST already on its way survives the tab close', async () => {
+  const { server, state } = await startRuntime()
+  try {
+    await activateExtension()
+    commands.get('freebuff.open')({})
+    await waitFor(() => panels.length === 1, 'panel')
+    const panel = panels[0]
+    ext.__test.handleBridgeMessage(panel.webview, {
+      type: 'fb-http',
+      id: 'p-exit',
+      url: '/api/ad/engagement',
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"exit":"window_close"}',
+    })
+    await waitFor(() => state.posts.length === 1, 'post received')
+    // The page is gone before the runtime answers.
+    panel.dispose()
+    await waitFor(() => state.posts[0].finished, 'post completed after dispose')
+    assert.equal(state.abortedPosts, 0)
+    assert.equal(state.posts[0].body, '{"exit":"window_close"}')
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('a GET response stream is aborted when its tab closes', async () => {
+  const { server, state } = await startRuntime()
+  try {
+    await activateExtension()
+    commands.get('freebuff.open')({})
+    await waitFor(() => panels.length === 1, 'panel')
+    const panel = panels[0]
+    ext.__test.handleBridgeMessage(panel.webview, { type: 'fb-http', id: 'g-1', url: '/api/events', method: 'GET', headers: {} })
+    await waitFor(() => state.sseClosed === 0 && state.posts.length === 0 && state.sseOpen === 1, 'get open')
+    panel.dispose()
+    await waitFor(() => state.sseClosed === 1, 'get aborted')
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})

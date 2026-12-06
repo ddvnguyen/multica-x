@@ -177,6 +177,23 @@ test('page loads mint unique request ids', async () => {
   assert.notEqual(ida.id, idb.id)
 })
 
+test('a string-body POST is on its way before fetch returns', () => {
+  // pagehide/beforeunload: the exit engagement must already be posted when
+  // the page dies, so no promise boundary may sit in front of postMessage.
+  const page = runBridge(RUNTIME)
+  const p = page.ctx.window.fetch('/api/ad/engagement', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{"exit":"window_close"}',
+  })
+  p.catch(() => {})
+  const msg = page.sent.find((m) => m.type === 'fb-http')
+  assert.ok(msg, 'fb-http was not posted synchronously')
+  assert.equal(msg.method, 'POST')
+  assert.equal(msg.url, '/api/ad/engagement')
+  assert.equal(msg.body, '{"exit":"window_close"}')
+})
+
 function stubHttp(handler) {
   const server = http.createServer(handler)
   return new Promise((resolve) => {

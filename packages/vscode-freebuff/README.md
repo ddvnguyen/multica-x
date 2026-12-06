@@ -4,6 +4,12 @@ VS Code (code-server) extension that shows the full, unchanged Freebuff web UI
 in one editor tab, plus a runtime selector in the Freebuff activity-bar view.
 Slice 2a of M-733; the side-bar menu is slice 2b (M-755), not here.
 
+Closing the tab tears down its streams and sockets. A write the page already
+posted (a string-body POST such as the exit engagement) is not aborted and
+finishes on the host. VS Code drops messages a page posts from `pagehide`
+once the panel is disposed, so the page's own exit engagement is not
+delivered on tab close; the bridge never synthesizes or replays it.
+
 The package ships no Freebuff code: on first use it mirrors the UI files out
 of the selected runtime (assets, fonts, wallpapers, on-demand chunks) and
 bridges `fetch` / `EventSource` / `WebSocket` through the extension host to
@@ -34,10 +40,14 @@ webview-host `/api/` mapping, wallpaper thumbs, engine range, cache dir,
 sidebar escaping, external-URL gate). `test/bridge.test.js` executes the
 injected page bridge in a `vm` context (terminal socket mapping,
 `WebSocket.OPEN`, FormData upload with multipart boundary, streaming
-`Response` with `body`/`clone`, React `setAttribute` images, unique page ids)
-and the host handlers against loopback stub servers (streamed chunks in order,
-upload bytes intact, ws text frames as text, connection cleanup on switch).
-No browser, no `:4320` writes, no ad calls.
+`Response` with `body`/`clone`, React `setAttribute` images, unique page ids,
+string-body POSTs going out before `fetch` returns) and the host handlers
+against loopback stub servers (streamed chunks in order, upload bytes intact,
+ws text frames as text, connection cleanup on switch). `test/panel.test.js`
+drives the editor tab against a `vscode` stub whose `panel.webview` throws
+after dispose: closing the tab cleans up, reopening builds a fresh page, a
+POST already on its way still reaches the runtime, and only response streams
+are aborted. No browser, no `:4320` writes, no ad calls.
 
 ## Install / uninstall (throwaway code-server, 127.0.0.1 only)
 
@@ -48,7 +58,7 @@ code-server --auth none --disable-telemetry \
   --user-data-dir /mnt/workspace/tmp/fb-test/user \
   --extensions-dir /mnt/workspace/tmp/fb-test/ext \
   --socket-path /mnt/workspace/tmp/fb-test/code.sock &
-code-server --install-extension freebuff-vscode-0.0.1.vsix \
+code-server --install-extension freebuff-vscode-0.0.2.vsix \
   --extensions-dir /mnt/workspace/tmp/fb-test/ext
 # uninstall:
 code-server --uninstall-extension multica.freebuff-vscode \
