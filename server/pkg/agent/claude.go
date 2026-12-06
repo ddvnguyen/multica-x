@@ -471,6 +471,8 @@ type claudeTurn struct {
 	assistantEventCount      int
 	toolUseCount             int
 	unreadableAssistantCount int
+	stepIndex                int
+	lastStepTime             time.Time
 }
 
 func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
@@ -484,13 +486,40 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.mu.Unlock()
 	case "assistant":
 		t.assistantEventCount++
+		now := time.Now()
 		turn := t.backend.handleAssistantWithStream(msg, t.msgCh, t.usage, t.seenUsage, t.coalescer)
 		t.toolUseCount += turn.toolUses
 		if !turn.understood {
 			t.unreadableAssistantCount++
 		}
 		t.lastAssistantText = turn.resolveFallback(t.lastAssistantText)
+		// Emit step telemetry for each assistant message with usage.
+		var assistantTelemetry *StepTelemetry
+		if t.opts.OnStepTelemetry != nil && msg.Message != nil {
+			var content claudeMessageContent
+			if err := json.Unmarshal(msg.Message, &content); err == nil && content.Model != "" {
+				stepUsage := t.usage[content.Model]
+				t.stepIndex++
+				var durationMs int64
+				if !t.lastStepTime.IsZero() {
+					durationMs = now.Sub(t.lastStepTime).Milliseconds()
+				}
+				t.lastStepTime = now
+				ctxTokens := stepUsage.InputTokens + stepUsage.CacheReadTokens + stepUsage.CacheWriteTokens
+				assistantTelemetry = &StepTelemetry{
+					StepIndex:    t.stepIndex,
+					EventKind:    "assistant",
+					Model:        content.Model,
+					Usage:        stepUsage,
+					DurationMs:   durationMs,
+					ContextTokens: ctxTokens,
+				}
+			}
+		}
 		t.mu.Unlock()
+		if assistantTelemetry != nil {
+			t.opts.OnStepTelemetry(*assistantTelemetry)
+		}
 	case "user":
 		t.coalescer.flushAll()
 		if t.backend.handleUser(msg, t.msgCh) {
@@ -576,8 +605,39 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 				t.usage = resultUsage
 			}
 		}
+		// Emit step telemetry for the result event (run-level usage snapshot).
+		var resultTelemetry *StepTelemetry
+		if t.opts.OnStepTelemetry != nil && len(t.usage) > 0 {
+			now := time.Now()
+			var durationMs int64
+			if !t.lastStepTime.IsZero() {
+				durationMs = now.Sub(t.lastStepTime).Milliseconds()
+			}
+			var bestModel string
+			var bestCtx int64
+			var bestUsage TokenUsage
+			for model, u := range t.usage {
+				ctx := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
+				if ctx > bestCtx {
+					bestCtx = ctx
+					bestModel = model
+					bestUsage = u
+				}
+			}
+			resultTelemetry = &StepTelemetry{
+				StepIndex:    t.stepIndex,
+				EventKind:    "result",
+				Model:        bestModel,
+				Usage:        bestUsage,
+				DurationMs:   durationMs,
+				ContextTokens: bestCtx,
+			}
+		}
 		failed := t.resultIsError || t.terminalReasonError != ""
 		t.mu.Unlock()
+		if resultTelemetry != nil {
+			t.opts.OnStepTelemetry(*resultTelemetry)
+		}
 		t.resultOnce.Do(func() { close(t.resultCh) })
 		if !t.proc.pooled {
 			// Keep draining stdout while accepted control replies finish

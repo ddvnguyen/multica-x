@@ -23,6 +23,33 @@ type Backend interface {
 	Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error)
 }
 
+// StepTelemetry records a single LLM step (one assistant message or result frame)
+// with its usage, timing, and model. It is the per-step granularity needed for
+// the Trajectory and Context workbench views (Tier-2a data, M-774).
+type StepTelemetry struct {
+	// StepIndex is the 0-based index of this step within the run. Steps are
+	// numbered in the order the backend observes them; a resumed run starts
+	// from 0 again for its own steps.
+	StepIndex int
+	// EventKind classifies the event: "assistant" for a per-message usage frame,
+	// "result" for the final result frame, "compaction" for a context compaction.
+	EventKind string
+	// Model is the model name, empty when the backend does not report per-model.
+	Model string
+	// Usage holds the token counters for this step. For "assistant" events it is
+	// the delta for this message; for "result" it is the run-level usage snapshot.
+	Usage TokenUsage
+	// DurationMs is the wall-clock duration of this step in milliseconds,
+	// measured from the previous step's end. Zero when not measured.
+	DurationMs int64
+	// ContextTokens is the context size (input + cache_read + cache_write) for
+	// this step, recorded so the Context workbench can chart context growth.
+	ContextTokens int64
+	// Metadata carries backend-specific key-value pairs (e.g. session_id,
+	// compaction_reason). Nil when the backend has nothing to report.
+	Metadata map[string]string
+}
+
 // ExecOptions configures a single execution.
 type ExecOptions struct {
 	// DetachedStarted is called after a dsh scope launcher starts successfully.
@@ -220,6 +247,13 @@ type ExecOptions struct {
 	// can trip its idle watchdog. Take the snapshot and report on your own
 	// goroutine.
 	OnUsage func(map[string]TokenUsage)
+	// OnStepTelemetry optionally receives per-step telemetry events as the
+	// backend observes them. Each call carries one StepTelemetry record for a
+	// single LLM step (assistant message, result frame, or compaction event).
+	// The callback runs on the backend's protocol reader goroutine and MUST NOT
+	// block: take a copy and report on your own goroutine. Backends that do not
+	// emit per-step telemetry never call it.
+	OnStepTelemetry func(StepTelemetry)
 	// OnRateLimits optionally receives the account's subscription rate-limit
 	// snapshot each time the agent CLI reports a change (Claude Code's
 	// rate_limit_event, Codex's account/rateLimits/updated). Every call carries
