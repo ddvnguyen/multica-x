@@ -91,6 +91,7 @@ export function IssueBarActions({
         onUpdate={onUpdate}
         align="start"
         side={side}
+        tierPick
         tooltip={
           <>
             {t(($) => $.detail.prop_assignee)}

@@ -54,6 +54,39 @@ export interface BuildTierPickTreeOptions {
   runtimeLabel?: (runtimeId: string) => string | undefined;
 }
 
+
+/**
+ * M-756 gap 4: shared availability check for tier pickers. A tier is hidden
+ * (not just greyed) when it is disabled, cooling down at the tier level, or
+ * when every one of its enabled members is cooling down. Owner-only tiers are
+ * NOT hidden here — they stay greyed (disabled with an "owner only" reason).
+ */
+export function isFutureCooldown(until: string | undefined | null, now: number = Date.now()): boolean {
+  if (!until) return false;
+  const t = new Date(until).getTime();
+  return Number.isFinite(t) && t > now;
+}
+
+export function tierAllMembersCooling(
+  members: readonly { enabled?: boolean; cooldown_until?: string }[] | undefined,
+  now: number = Date.now(),
+): boolean {
+  const enabled = (members ?? []).filter((m) => m.enabled !== false);
+  if (enabled.length === 0) return false;
+  return enabled.every((m) => isFutureCooldown(m.cooldown_until, now));
+}
+
+export function isTierAvailableForPick(
+  tier: { enabled?: boolean; cooldown_until?: string },
+  members: readonly { enabled?: boolean; cooldown_until?: string }[] | undefined,
+  now: number = Date.now(),
+): boolean {
+  if (tier.enabled === false) return false;
+  if (isFutureCooldown(tier.cooldown_until, now)) return false;
+  if (tierAllMembersCooling(members, now)) return false;
+  return true;
+}
+
 const byOrder = (a: TierPickEntry, b: TierPickEntry): number =>
   a.order - b.order || (a.tier?.name ?? "").localeCompare(b.tier?.name ?? "") || (a.key ?? "").localeCompare(b.key ?? "");
 
@@ -74,7 +107,15 @@ export function buildTierPickTree(
   for (const tier of tiers) {
     if (!options.includeDisabled && tier.enabled === false) continue;
 
-    const members = (membersByTier.get(tier.id) ?? []).filter(
+    const rawMembers = membersByTier.get(tier.id) ?? [];
+    // M-756 gap 4: hide cooling tiers and tiers whose enabled members are
+    // all cooling (unless includeDisabled, e.g. admin editors).
+    if (!options.includeDisabled) {
+      if (isFutureCooldown(tier.cooldown_until)) continue;
+      if (tierAllMembersCooling(rawMembers)) continue;
+    }
+
+    const members = rawMembers.filter(
       (member) => options.includeDisabled || member.enabled !== false,
     );
     const orderedMembers = [...members].sort(
