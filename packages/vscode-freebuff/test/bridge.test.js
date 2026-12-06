@@ -31,7 +31,7 @@ Module._load = function (request, ...rest) {
 const ext = require('../src/extension')
 Module._load = origLoad
 
-function runBridge(origin) {
+function runBridge(origin, page = 'test-page') {
   const sent = []
   const listeners = []
   const timers = []
@@ -72,7 +72,7 @@ function runBridge(origin) {
     clearTimeout: () => {},
   }
   vm.createContext(ctx)
-  vm.runInContext(ext.__test.bridgeScript(origin), ctx)
+  vm.runInContext(ext.__test.bridgeScript(origin, page), ctx)
   return {
     sent,
     ctx,
@@ -168,8 +168,8 @@ test('React-style setAttribute src is bridged', async () => {
 })
 
 test('page loads mint unique request ids', async () => {
-  const a = runBridge(RUNTIME)
-  const b = runBridge(RUNTIME)
+  const a = runBridge(RUNTIME, 'page-a')
+  const b = runBridge(RUNTIME, 'page-b')
   a.ctx.window.fetch('/api/a')
   b.ctx.window.fetch('/api/a')
   const ida = await waitFor(() => a.sent.find((m) => m.type === 'fb-http'), 'page a post')
@@ -211,6 +211,13 @@ async function waitFor(fn, label) {
   }
 }
 
+function pageWebview(origin, token = 'pg-1') {
+  const got = []
+  const webview = { postMessage: (m) => got.push(m) && undefined }
+  ext.__test.beginPage(webview, token, origin)
+  return { webview, got, token }
+}
+
 test('host streams response chunks in order', async () => {
   const server = await stubHttp((req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain' })
@@ -220,9 +227,9 @@ test('host streams response chunks in order', async () => {
   })
   try {
     vscodeConfig = { runtimeUrl: `http://127.0.0.1:${server.address().port}` }
-    const got = []
-    const webview = { postMessage: (m) => got.push(m) && undefined }
-    ext.__test.handleBridgeMessage(webview, { type: 'fb-http', id: 't-1', url: '/api/stream', method: 'GET', headers: {} })
+    const page = pageWebview(vscodeConfig.runtimeUrl)
+    ext.__test.handleBridgeMessage(page.webview, { page: page.token, type: 'fb-http', id: 't-1', url: '/api/stream', method: 'GET', headers: {} })
+    const got = page.got
     await waitFor(() => got.some((m) => m.type === 'fb-http-done'), 'done')
     const kinds = got.map((m) => m.type)
     // Chunk boundaries are transport-dependent; order and content are what matter.
@@ -250,15 +257,15 @@ test('host forwards the serialized upload body intact', async () => {
   })
   try {
     vscodeConfig = { runtimeUrl: `http://127.0.0.1:${server.address().port}` }
-    const page = runBridge(vscodeConfig.runtimeUrl)
+    const page = runBridge(vscodeConfig.runtimeUrl, 'pg-upload')
     const fd = new FormData()
     fd.append('file', new Blob(['hello-upload']), 'a.png')
     const p = page.ctx.window.fetch('/api/upload', { method: 'POST', body: fd })
     const msg = await waitFor(() => page.sent.find((m) => m.type === 'fb-http' && m.url === '/api/upload'), 'upload post')
     assert.ok(msg.bodyB64)
-    const got = []
-    const webview = { postMessage: (m) => got.push(m) && undefined }
-    ext.__test.handleBridgeMessage(webview, msg)
+    const host = pageWebview(vscodeConfig.runtimeUrl, 'pg-upload')
+    ext.__test.handleBridgeMessage(host.webview, msg)
+    const got = host.got
     const doneP = waitFor(() => got.some((m) => m.type === 'fb-http-done'), 'upload done')
     page.deliver({ type: 'fb-http-result', id: msg.id, status: 200, statusText: 'OK', headers: {} })
     page.deliver({ type: 'fb-http-done', id: msg.id })
@@ -279,16 +286,144 @@ test('terminal text frames arrive as text', async () => {
   wss.on('connection', (x) => x.send('{"type":"exit"}'))
   try {
     vscodeConfig = { runtimeUrl: `http://127.0.0.1:${wss.address().port}` }
-    const got = []
-    const webview = { postMessage: (m) => got.push(m) && undefined }
-    ext.__test.handleBridgeMessage(webview, { type: 'fb-ws-open', id: 'w-1', url: '/api/terminal?threadId=t' })
-    const ev = await waitFor(() => got.find((m) => m.type === 'fb-ev-message'), 'ws message')
+    const page = pageWebview(vscodeConfig.runtimeUrl, 'pg-ws')
+    ext.__test.handleBridgeMessage(page.webview, { page: page.token, type: 'fb-ws-open', id: 'w-1', url: '/api/terminal?threadId=t' })
+    const ev = await waitFor(() => page.got.find((m) => m.type === 'fb-ev-message'), 'ws message')
     assert.equal(ev.binary, false)
     assert.equal(ev.data, '{"type":"exit"}')
-    ext.__test.closeWebviewConnections(webview)
+    ext.__test.closeWebviewConnections(page.webview)
   } finally {
     wss.close()
   }
+})
+
+test('switching runtime sends the old page exit write to the old runtime only', async () => {
+  const makeStub = () =>
+    new Promise((resolve) => {
+      const hits = []
+      const server = http.createServer((req, res) => {
+        const parts = []
+        req.on('data', (c) => parts.push(c))
+        req.on('end', () => {
+          hits.push(`${req.method} ${req.url}`)
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end('{"ok":true}')
+        })
+      })
+      server.listen(0, '127.0.0.1', () => resolve({ server, hits, base: `http://127.0.0.1:${server.address().port}` }))
+    })
+  const a = await makeStub()
+  const b = await makeStub()
+  try {
+    vscodeConfig = { runtimeUrl: b.base }
+    const page = pageWebview(a.base, 'page-a')
+    // The user switches to B: the page built for A is superseded.
+    ext.__test.beginPageTransition(page.webview)
+    ext.__test.beginPage(page.webview, 'page-b', b.base)
+
+    ext.__test.handleBridgeMessage(page.webview, {
+      page: 'page-a',
+      type: 'fb-http',
+      id: 'page-a-exit',
+      url: '/api/ad/engagement',
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"exit":"window_close"}',
+    })
+    await waitFor(() => a.hits.length === 1, 'old runtime got the exit write')
+    assert.deepEqual(a.hits, ['POST /api/ad/engagement'])
+    assert.deepEqual(b.hits, [])
+  } finally {
+    a.server.close()
+    b.server.close()
+  }
+})
+
+test('a superseded page cannot open new streams or sockets', async () => {
+  const makeStub = () =>
+    new Promise((resolve) => {
+      const hits = []
+      const server = http.createServer((req, res) => {
+        hits.push(`${req.method} ${req.url}`)
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        res.end()
+      })
+      server.listen(0, '127.0.0.1', () => resolve({ server, hits, base: `http://127.0.0.1:${server.address().port}` }))
+    })
+  const a = await makeStub()
+  const b = await makeStub()
+  try {
+    vscodeConfig = { runtimeUrl: b.base }
+    const page = pageWebview(a.base, 'page-a')
+    ext.__test.beginPageTransition(page.webview)
+    ext.__test.beginPage(page.webview, 'page-b', b.base)
+    ext.__test.handleBridgeMessage(page.webview, { page: 'page-a', type: 'fb-http', id: 'g-old', url: '/api/events', method: 'GET', headers: {} })
+    ext.__test.handleBridgeMessage(page.webview, { page: 'page-a', type: 'fb-sse-open', id: 's-old', url: '/api/events' })
+    ext.__test.handleBridgeMessage(page.webview, { page: 'page-a', type: 'fb-ws-open', id: 'w-old', url: '/api/terminal' })
+    await new Promise((r) => setTimeout(r, 200))
+    assert.deepEqual(a.hits, [])
+    assert.deepEqual(b.hits, [])
+  } finally {
+    a.server.close()
+    b.server.close()
+  }
+})
+
+test('a page the host did not build is refused', async () => {
+  const hits = []
+  const server = await stubHttp((req, res) => {
+    hits.push(`${req.method} ${req.url}`)
+    res.writeHead(200)
+    res.end('ok')
+  })
+  try {
+    vscodeConfig = { runtimeUrl: `http://127.0.0.1:${server.address().port}` }
+    const webview = { postMessage: () => Promise.resolve(true) }
+    ext.__test.handleBridgeMessage(webview, { type: 'fb-http', id: 'x-1', url: '/api/anything', method: 'POST', body: 'x' })
+    ext.__test.handleBridgeMessage(webview, { page: 'made-up', type: 'fb-http', id: 'x-2', url: '/api/anything', method: 'POST', body: 'x' })
+    await new Promise((r) => setTimeout(r, 150))
+    assert.deepEqual(hits, [])
+  } finally {
+    server.close()
+  }
+})
+
+test('a page cannot address a runtime it was not built for', async () => {
+  let hitOther = false
+  const other = await stubHttp((req, res) => {
+    hitOther = true
+    res.writeHead(200)
+    res.end('ok')
+  })
+  const own = await stubHttp((req, res) => {
+    res.writeHead(200)
+    res.end('ok')
+  })
+  try {
+    vscodeConfig = { runtimeUrl: `http://127.0.0.1:${own.address().port}` }
+    const page = pageWebview(vscodeConfig.runtimeUrl, 'page-own')
+    ext.__test.handleBridgeMessage(page.webview, {
+      page: 'page-own',
+      type: 'fb-http',
+      id: 'x-other',
+      url: `http://127.0.0.1:${other.address().port}/api/anything`,
+      method: 'GET',
+      headers: {},
+    })
+    const err = await waitFor(() => page.got.find((m) => m.type === 'fb-http-error'), 'refusal')
+    assert.match(err.message, /refused non-runtime address/)
+    await new Promise((r) => setTimeout(r, 100))
+    assert.equal(hitOther, false)
+  } finally {
+    other.close()
+    own.close()
+  }
+})
+
+test('the bridge stamps every message with its page token', () => {
+  const page = runBridge(RUNTIME, 'token-123')
+  page.ctx.window.fetch('/api/ping')
+  assert.equal(page.sent[0].page, 'token-123')
 })
 
 test('switching runtime closes the old connections', async () => {
@@ -301,11 +436,10 @@ test('switching runtime closes the old connections', async () => {
   }))
   try {
     vscodeConfig = { runtimeUrl: `http://127.0.0.1:${wss.address().port}` }
-    const got = []
-    const webview = { postMessage: (m) => got.push(m) && undefined }
-    ext.__test.handleBridgeMessage(webview, { type: 'fb-ws-open', id: 'w-9', url: '/api/terminal' })
-    await waitFor(() => got.some((m) => m.type === 'fb-ev-open'), 'ws open')
-    ext.__test.closeWebviewConnections(webview)
+    const page = pageWebview(vscodeConfig.runtimeUrl, 'pg-switch')
+    ext.__test.handleBridgeMessage(page.webview, { page: page.token, type: 'fb-ws-open', id: 'w-9', url: '/api/terminal' })
+    await waitFor(() => page.got.some((m) => m.type === 'fb-ev-open'), 'ws open')
+    ext.__test.closeWebviewConnections(page.webview)
     await waitFor(() => closed, 'ws closed')
     assert.equal(closed, true)
   } finally {

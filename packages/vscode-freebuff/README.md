@@ -10,6 +10,12 @@ finishes on the host. VS Code drops messages a page posts from `pagehide`
 once the panel is disposed, so the page's own exit engagement is not
 delivered on tab close; the bridge never synthesizes or replays it.
 
+Each page is bound to the runtime it was built from. After a runtime switch,
+a late write from the previous page still goes to the previous runtime; it
+cannot open a stream or socket there, and nothing from it reaches the new
+runtime. A webview the host did not build has no runtime and its messages
+are refused.
+
 The package ships no Freebuff code: on first use it mirrors the UI files out
 of the selected runtime (assets, fonts, wallpapers, on-demand chunks) and
 bridges `fetch` / `EventSource` / `WebSocket` through the extension host to
@@ -58,7 +64,7 @@ code-server --auth none --disable-telemetry \
   --user-data-dir /mnt/workspace/tmp/fb-test/user \
   --extensions-dir /mnt/workspace/tmp/fb-test/ext \
   --socket-path /mnt/workspace/tmp/fb-test/code.sock &
-code-server --install-extension freebuff-vscode-0.0.2.vsix \
+code-server --install-extension freebuff-vscode-0.0.3.vsix \
   --extensions-dir /mnt/workspace/tmp/fb-test/ext
 # uninstall:
 code-server --uninstall-extension multica.freebuff-vscode \

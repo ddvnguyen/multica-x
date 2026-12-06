@@ -161,7 +161,8 @@ test('closing the tab cleans up without reading the disposed webview', async () 
     await waitFor(() => panels.length === 1, 'first panel')
     const first = panels[0]
 
-    ext.__test.handleBridgeMessage(first.webview, { type: 'fb-sse-open', id: 's-close', url: '/api/events' })
+    ext.__test.beginPage(first.webview, 'pg-close', vscodeConfig.runtimeUrl)
+    ext.__test.handleBridgeMessage(first.webview, { page: 'pg-close', type: 'fb-sse-open', id: 's-close', url: '/api/events' })
     await waitFor(() => state.sseOpen === 1, 'sse open')
 
     // A real panel's webview getter throws here; cleanup must still happen.
@@ -203,7 +204,9 @@ test('a POST already on its way survives the tab close', async () => {
     commands.get('freebuff.open')({})
     await waitFor(() => panels.length === 1, 'panel')
     const panel = panels[0]
+    ext.__test.beginPage(panel.webview, 'pg-post', vscodeConfig.runtimeUrl)
     ext.__test.handleBridgeMessage(panel.webview, {
+      page: 'pg-post',
       type: 'fb-http',
       id: 'p-exit',
       url: '/api/ad/engagement',
@@ -231,7 +234,8 @@ test('a GET response stream is aborted when its tab closes', async () => {
     commands.get('freebuff.open')({})
     await waitFor(() => panels.length === 1, 'panel')
     const panel = panels[0]
-    ext.__test.handleBridgeMessage(panel.webview, { type: 'fb-http', id: 'g-1', url: '/api/events', method: 'GET', headers: {} })
+    ext.__test.beginPage(panel.webview, 'pg-get', vscodeConfig.runtimeUrl)
+    ext.__test.handleBridgeMessage(panel.webview, { page: 'pg-get', type: 'fb-http', id: 'g-1', url: '/api/events', method: 'GET', headers: {} })
     await waitFor(() => state.sseClosed === 0 && state.posts.length === 0 && state.sseOpen === 1, 'get open')
     panel.dispose()
     await waitFor(() => state.sseClosed === 1, 'get aborted')

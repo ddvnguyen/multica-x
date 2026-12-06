@@ -75,7 +75,7 @@ Module._load = function (request, ...rest) {
 const ext = require('../src/extension')
 Module._load = origLoad
 
-function runBridge(stub) {
+function runBridge(stub, page) {
   const sent = []
   const listeners = []
   const window = {
@@ -107,7 +107,7 @@ function runBridge(stub) {
     clearTimeout: () => {},
   }
   vm.createContext(ctx)
-  vm.runInContext(ext.__test.bridgeScript(stub), ctx)
+  vm.runInContext(ext.__test.bridgeScript(stub, page), ctx)
   return { sent, ctx, deliver: (m) => listeners.forEach((fn) => fn({ data: m })) }
 }
 
@@ -136,7 +136,7 @@ test('bridged tab makes the same ad calls as a direct browser run', async () => 
     hits.length = 0
 
     vscodeConfig = { runtimeUrl: base }
-    const page = runBridge(base)
+    const page = runBridge(base, 'parity-page')
     const claimed = new Set()
     for (const [method, url, body] of STEPS) {
       const p = page.ctx.window.fetch(url, {
@@ -151,6 +151,7 @@ test('bridged tab makes the same ad calls as a direct browser run', async () => 
       claimed.add(m.id)
       const got = []
       const webview = { postMessage: (x) => got.push(x) && undefined }
+      ext.__test.beginPage(webview, m.page, base)
       ext.__test.handleBridgeMessage(webview, m)
       await waitFor(
         () => got.some((x) => x.type === 'fb-http-done' || x.type === 'fb-http-error'),

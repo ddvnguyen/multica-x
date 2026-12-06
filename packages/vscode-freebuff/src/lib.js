@@ -51,12 +51,21 @@ function resolveRuntimeUrl(raw, runtimeOrigin, webviewOrigin) {
   throw new Error('refused non-runtime address: ' + url.origin)
 }
 
-// Host-side guard: every bridged request must land on the selected runtime.
-function resolveHostTarget(base, raw) {
-  const origin = new URL(base).origin
+// Host-side guard: every bridged request must land on the runtime its page
+// was built for.
+function resolveHostTarget(origin, raw) {
   const url = new URL(String(raw), origin + '/')
   if (url.origin !== origin) throw new Error('refused non-runtime address: ' + url.origin)
   return url.toString()
+}
+
+// Canonical origin of a runtime base URL.
+function originOf(base) {
+  try {
+    return new URL(String(base)).origin
+  } catch (e) {
+    return String(base)
+  }
 }
 
 // /assets/... refs in the HTML the runtime serves.
@@ -212,6 +221,7 @@ module.exports = {
   normalizeStaticRef,
   resolveRuntimeUrl,
   resolveHostTarget,
+  originOf,
   refsFromHtml,
   refsFromCss,
   refsFromJs,
