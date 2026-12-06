@@ -220,15 +220,22 @@ function bridgeScript(origin) {
     for (var i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
     return b;
   }
-  // Serialize any BodyInit the way a browser would send it, so FormData
+  // A body that can be serialized without touching the event loop. On
+  // pagehide/beforeunload the UI posts its exit engagement through fetch and
+  // expects the request to be on its way before the page is gone, so these
+  // are handed to the host synchronously.
+  function syncBody(bodyInit) {
+    if (bodyInit == null) return { ser: null };
+    if (typeof bodyInit === 'string') return { ser: { text: bodyInit } };
+    if (typeof URLSearchParams !== 'undefined' && bodyInit instanceof URLSearchParams) {
+      return { ser: { text: bodyInit.toString(), contentType: 'application/x-www-form-urlencoded;charset=UTF-8' } };
+    }
+    if (isBufferLike(bodyInit)) return { ser: { b64: bytesToB64(bodyInit) } };
+    return null;
+  }
+  // Serialize any other BodyInit the way a browser would send it, so FormData
   // uploads (multipart boundary included) arrive intact.
   function serializeBody(bodyInit, method) {
-    if (bodyInit == null) return Promise.resolve(null);
-    if (typeof bodyInit === 'string') return Promise.resolve({ text: bodyInit });
-    if (typeof URLSearchParams !== 'undefined' && bodyInit instanceof URLSearchParams) {
-      return Promise.resolve({ text: bodyInit.toString(), contentType: 'application/x-www-form-urlencoded;charset=UTF-8' });
-    }
-    if (isBufferLike(bodyInit)) return Promise.resolve({ b64: bytesToB64(bodyInit) });
     try {
       var req = new Request('https://bridge.invalid/', { method: (method && method !== 'GET' && method !== 'HEAD') ? method : 'POST', body: bodyInit, duplex: 'half' });
       return req.arrayBuffer().then(function (buf) {
@@ -249,6 +256,31 @@ function bridgeScript(origin) {
     for (var k in headers) { if (Object.prototype.hasOwnProperty.call(headers, k) && String(k).toLowerCase() === 'content-type') return true; }
     return false;
   }
+  function sendFetch(id, url, method, headers, ser, signal, keepalive) {
+    var bodyText = ser && ser.text != null ? ser.text : null;
+    var bodyB64 = ser && ser.b64 ? ser.b64 : null;
+    var outHeaders = headers;
+    if (ser && ser.contentType && !headersHaveContentType(headers)) {
+      outHeaders = {};
+      for (var k in headers) { if (Object.prototype.hasOwnProperty.call(headers, k)) outHeaders[k] = headers[k]; }
+      outHeaders['content-type'] = ser.contentType;
+    }
+    return new Promise(function (resolve, reject) {
+      var controllerRef = { current: null };
+      var stream = null;
+      try { stream = new ReadableStream({ start: function (c) { controllerRef.current = c; } }); } catch (e) { stream = null; }
+      var entry = { resolve: resolve, reject: reject, controllerRef: controllerRef, stream: stream, chunks: [], status: 0, statusText: '', headers: {}, url: url, responded: false };
+      pendingFetch[id] = entry;
+      var target;
+      try { target = toRuntimePath(url); } catch (e) { delete pendingFetch[id]; reject(e); return; }
+      if (signal) {
+        if (signal.aborted) { delete pendingFetch[id]; reject(signal.reason || new Error('aborted')); return; }
+        try { signal.addEventListener('abort', function () { post({ type: 'fb-http-abort', id: id }); }); } catch (e) {}
+      }
+      post({ type: 'fb-http', id: id, url: target, method: method, headers: outHeaders, body: bodyText, bodyB64: bodyB64, keepalive: keepalive });
+      setTimeout(function () { var p = pendingFetch[id]; if (p) { delete pendingFetch[id]; if (p.responded && p.controllerRef.current) { try { p.controllerRef.current.error(new Error('bridge timeout ' + url)); } catch (e) {} } else p.reject(new Error('bridge timeout ' + url)); } }, 120000);
+    });
+  }
   window.fetch = function (input, init) {
     var url = typeof input === 'string' ? input : (input && input.url);
     if (typeof URL !== 'undefined' && input instanceof URL) url = input.toString();
@@ -259,30 +291,10 @@ function bridgeScript(origin) {
     var signal = (init && init.signal) || (input && input.signal) || null;
     var keepalive = !!(init && init.keepalive);
     var id = PAGE + '-f' + (++seq);
+    var quick = syncBody(bodyInit);
+    if (quick) return sendFetch(id, url, method, headers, quick.ser, signal, keepalive);
     return serializeBody(bodyInit, method).then(function (ser) {
-      var bodyText = ser && ser.text != null ? ser.text : null;
-      var bodyB64 = ser && ser.b64 ? ser.b64 : null;
-      var outHeaders = headers;
-      if (ser && ser.contentType && !headersHaveContentType(headers)) {
-        outHeaders = {};
-        for (var k in headers) { if (Object.prototype.hasOwnProperty.call(headers, k)) outHeaders[k] = headers[k]; }
-        outHeaders['content-type'] = ser.contentType;
-      }
-      return new Promise(function (resolve, reject) {
-        var controllerRef = { current: null };
-        var stream = null;
-        try { stream = new ReadableStream({ start: function (c) { controllerRef.current = c; } }); } catch (e) { stream = null; }
-        var entry = { resolve: resolve, reject: reject, controllerRef: controllerRef, stream: stream, chunks: [], status: 0, statusText: '', headers: {}, url: url, responded: false };
-        pendingFetch[id] = entry;
-        var target;
-        try { target = toRuntimePath(url); } catch (e) { delete pendingFetch[id]; reject(e); return; }
-        if (signal) {
-          if (signal.aborted) { delete pendingFetch[id]; reject(signal.reason || new Error('aborted')); return; }
-          try { signal.addEventListener('abort', function () { post({ type: 'fb-http-abort', id: id }); }); } catch (e) {}
-        }
-        post({ type: 'fb-http', id: id, url: target, method: method, headers: outHeaders, body: bodyText, bodyB64: bodyB64, keepalive: keepalive });
-        setTimeout(function () { var p = pendingFetch[id]; if (p) { delete pendingFetch[id]; if (p.responded && p.controllerRef.current) { try { p.controllerRef.current.error(new Error('bridge timeout ' + url)); } catch (e) {} } else p.reject(new Error('bridge timeout ' + url)); } }, 120000);
-      });
+      return sendFetch(id, url, method, headers, ser, signal, keepalive);
     });
   };
   function BridgeEventSource(url) {
@@ -461,12 +473,26 @@ function errorPage(message) {
 
 const CHUNK_BYTES = 65536
 
+// A disposed webview rejects every postMessage. Host work the page started
+// just before closing (an exit beacon, an upload) still finishes, so its
+// replies must be dropped quietly instead of surfacing as unhandled
+// rejections in the extension host log.
+function postTo(webview, message) {
+  if (!webview) return
+  try {
+    const sent = webview.postMessage(message)
+    if (sent && typeof sent.then === 'function') sent.then(undefined, () => {})
+  } catch (e) {
+    /* the panel is gone */
+  }
+}
+
 function streamHttp(webview, m) {
   let target
   try {
     target = resolveHostTarget(runtimeUrl(), m.url)
   } catch (e) {
-    webview.postMessage({ type: 'fb-http-error', id: m.id, message: String(e.message) })
+    postTo(webview, { type: 'fb-http-error', id: m.id, message: String(e.message) })
     return
   }
   const hh = {}
@@ -481,8 +507,10 @@ function streamHttp(webview, m) {
   hh.host = u.host
   hh.origin = runtimeOrigin()
   const ctl = new AbortController()
-  httpCtls.set(m.id, { ctl, webview })
   const method = m.method || 'GET'
+  // The method decides what a tab close may abort: one-shot writes still
+  // have to reach the runtime.
+  httpCtls.set(m.id, { ctl, webview, method })
   let bodyBuf
   if (m.bodyB64) bodyBuf = Buffer.from(m.bodyB64, 'base64')
   else if (method !== 'GET' && method !== 'HEAD' && m.body != null) bodyBuf = m.body
@@ -497,9 +525,9 @@ function streamHttp(webview, m) {
       r.headers.forEach((v, k) => {
         rh[k.toLowerCase()] = v
       })
-      webview.postMessage({ type: 'fb-http-result', id: m.id, status: r.status, statusText: r.statusText, headers: rh })
+      postTo(webview, { type: 'fb-http-result', id: m.id, status: r.status, statusText: r.statusText, headers: rh })
       if (!r.body) {
-        webview.postMessage({ type: 'fb-http-done', id: m.id })
+        postTo(webview, { type: 'fb-http-done', id: m.id })
         return
       }
       const reader = r.body.getReader()
@@ -507,14 +535,14 @@ function streamHttp(webview, m) {
         const { done, value } = await reader.read()
         if (done) break
         for (let off = 0; off < value.length; off += CHUNK_BYTES) {
-          webview.postMessage({ type: 'fb-http-chunk', id: m.id, chunkB64: Buffer.from(value.subarray(off, off + CHUNK_BYTES)).toString('base64') })
+          postTo(webview, { type: 'fb-http-chunk', id: m.id, chunkB64: Buffer.from(value.subarray(off, off + CHUNK_BYTES)).toString('base64') })
         }
       }
-      webview.postMessage({ type: 'fb-http-done', id: m.id })
+      postTo(webview, { type: 'fb-http-done', id: m.id })
     })
     .catch((e) => {
       if (String((e && e.name) || '') === 'AbortError') return
-      webview.postMessage({ type: 'fb-http-error', id: m.id, message: String((e && e.message) || e) })
+      postTo(webview, { type: 'fb-http-error', id: m.id, message: String((e && e.message) || e) })
     })
     .finally(() => {
       httpCtls.delete(m.id)
@@ -527,10 +555,15 @@ function streamHttp(webview, m) {
 function closeWebviewConnections(webview) {
   for (const [id, c] of httpCtls) {
     if (!webview || c.webview === webview) {
-      try {
-        c.ctl.abort()
-      } catch (e) {}
       httpCtls.delete(id)
+      // The page sends its exit engagement from pagehide as a POST that is
+      // already on its way here. Abort response streams only; a one-shot
+      // write finishes on the host even though the page is gone.
+      if (c.method === 'GET' || c.method === 'HEAD') {
+        try {
+          c.ctl.abort()
+        } catch (e) {}
+      }
     }
   }
   for (const [id, c] of sseClients) {
@@ -572,7 +605,7 @@ function handleBridgeMessage(webview, m) {
     try {
       target = resolveHostTarget(runtimeUrl(), m.url)
     } catch (e) {
-      webview.postMessage({ type: 'fb-ev-error', id: m.id })
+      postTo(webview, { type: 'fb-ev-error', id: m.id })
       return
     }
     const ctl = new AbortController()
@@ -581,10 +614,10 @@ function handleBridgeMessage(webview, m) {
     fetch(target, { headers: { host: u.host, origin: runtimeOrigin(), accept: 'text/event-stream' }, signal: ctl.signal })
       .then(async (r) => {
         if (!r.ok || !r.body) {
-          webview.postMessage({ type: 'fb-ev-error', id: m.id })
+          postTo(webview, { type: 'fb-ev-error', id: m.id })
           return
         }
-        webview.postMessage({ type: 'fb-ev-open', id: m.id })
+        postTo(webview, { type: 'fb-ev-open', id: m.id })
         const reader = r.body.getReader()
         const dec = new TextDecoder()
         let buf = ''
@@ -602,13 +635,13 @@ function handleBridgeMessage(webview, m) {
               if (line.startsWith('event:')) event = line.slice(6).trim()
               else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
             }
-            if (data.length) webview.postMessage({ type: 'fb-ev-message', id: m.id, data: data.join('\n'), event, binary: false })
+            if (data.length) postTo(webview, { type: 'fb-ev-message', id: m.id, data: data.join('\n'), event, binary: false })
           }
         }
-        webview.postMessage({ type: 'fb-ev-close', id: m.id })
+        postTo(webview, { type: 'fb-ev-close', id: m.id })
       })
       .catch(() => {
-        webview.postMessage({ type: 'fb-ev-error', id: m.id })
+        postTo(webview, { type: 'fb-ev-error', id: m.id })
       })
     return
   }
@@ -627,36 +660,36 @@ function handleBridgeMessage(webview, m) {
     try {
       Ws = require('ws')
     } catch (e) {
-      webview.postMessage({ type: 'fb-ev-error', id: m.id })
+      postTo(webview, { type: 'fb-ev-error', id: m.id })
       return
     }
     let target
     try {
       target = resolveHostTarget(runtimeUrl(), m.url).replace(/^http/, 'ws')
     } catch (e) {
-      webview.postMessage({ type: 'fb-ev-error', id: m.id })
+      postTo(webview, { type: 'fb-ev-error', id: m.id })
       return
     }
     const u = new URL(target)
     try {
       const ws = new Ws(target, { headers: { host: u.host, origin: runtimeOrigin() } })
       wsClients.set(m.id, { webview, ws })
-      ws.on('open', () => webview.postMessage({ type: 'fb-ev-open', id: m.id }))
+      ws.on('open', () => postTo(webview, { type: 'fb-ev-open', id: m.id }))
       // ws 8 delivers text frames as Buffer; the isBinary flag tells them apart.
       ws.on('message', (data, isBinary) => {
         if (isBinary === false || typeof data === 'string') {
-          webview.postMessage({ type: 'fb-ev-message', id: m.id, data: typeof data === 'string' ? data : Buffer.from(data).toString('utf8'), binary: false })
+          postTo(webview, { type: 'fb-ev-message', id: m.id, data: typeof data === 'string' ? data : Buffer.from(data).toString('utf8'), binary: false })
         } else {
-          webview.postMessage({ type: 'fb-ev-message', id: m.id, data: Buffer.from(data).toString('base64'), binary: true })
+          postTo(webview, { type: 'fb-ev-message', id: m.id, data: Buffer.from(data).toString('base64'), binary: true })
         }
       })
-      ws.on('error', () => webview.postMessage({ type: 'fb-ev-error', id: m.id }))
+      ws.on('error', () => postTo(webview, { type: 'fb-ev-error', id: m.id }))
       ws.on('close', () => {
-        webview.postMessage({ type: 'fb-ev-close', id: m.id })
+        postTo(webview, { type: 'fb-ev-close', id: m.id })
         wsClients.delete(m.id)
       })
     } catch (e) {
-      webview.postMessage({ type: 'fb-ev-error', id: m.id })
+      postTo(webview, { type: 'fb-ev-error', id: m.id })
     }
     return
   }
@@ -690,18 +723,24 @@ function handleBridgeMessage(webview, m) {
 
 async function loadTab(context) {
   const panel = ensureTab(context)
+  const webview = panel.webview
   // Drop the previous page's streams first: ids are unique per page load,
   // but the old runtime's socket must not keep feeding the new page.
-  closeWebviewConnections(panel.webview)
+  closeWebviewConnections(webview)
+  // VS Code ignores an html assignment that does not change the value, so a
+  // reload of an unchanged page (or of an identical error page) would be a
+  // no-op. The marker comment is inert and only makes the document new.
+  const setPage = (html) => {
+    if (tabPanel === panel) webview.html = html + `\n<!-- freebuff:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)} -->`
+  }
   try {
-    const html = await buildHtml(context, panel.webview)
-    if (tabPanel === panel) panel.webview.html = html
+    setPage(await buildHtml(context, webview))
   } catch (e) {
     if (tabPanel !== panel) return
     if (e instanceof UnsupportedVersion) {
-      panel.webview.html = errorPage(`Unsupported Freebuff version: ${e.message}. This extension supports ${SUPPORTED_VERSION}.`)
+      setPage(errorPage(`Unsupported Freebuff version: ${e.message}. This extension supports ${SUPPORTED_VERSION}.`))
     } else {
-      panel.webview.html = errorPage(`Freebuff runtime unreachable: ${String((e && e.message) || e)}`)
+      setPage(errorPage(`Freebuff runtime unreachable: ${String((e && e.message) || e)}`))
     }
   }
 }
@@ -711,18 +750,22 @@ function ensureTab(context) {
     tabPanel.reveal(vscode.ViewColumn.One, false)
     return tabPanel
   }
-  tabPanel = vscode.window.createWebviewPanel('freebuff.tab', 'Freebuff', vscode.ViewColumn.One, {
+  const panel = vscode.window.createWebviewPanel('freebuff.tab', 'Freebuff', vscode.ViewColumn.One, {
     enableScripts: true,
     retainContextWhenHidden: true,
   })
-  tabPanel.onDidDispose(() => {
-    if (tabPanel) closeWebviewConnections(tabPanel.webview)
-    tabPanel = null
+  // Capture the webview: `panel.webview` throws "Webview is disposed" once
+  // the panel is gone, and dispose is exactly when this webview is needed.
+  const webview = panel.webview
+  tabPanel = panel
+  panel.onDidDispose(() => {
+    closeWebviewConnections(webview)
+    if (tabPanel === panel) tabPanel = null
   })
-  tabPanel.webview.onDidReceiveMessage((m) => {
-    if (m && typeof m.type === 'string' && m.type.startsWith('fb-')) handleBridgeMessage(tabPanel.webview, m)
+  webview.onDidReceiveMessage((m) => {
+    if (m && typeof m.type === 'string' && m.type.startsWith('fb-')) handleBridgeMessage(webview, m)
   })
-  return tabPanel
+  return panel
 }
 
 function openTab(context) {
