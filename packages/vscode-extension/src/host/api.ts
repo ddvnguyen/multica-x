@@ -242,6 +242,40 @@ export async function getIssue(
   );
 }
 
+
+/**
+ * One row of an issue's execution history: only the fields Open worktree
+ * needs. The list endpoint returns the newest runs first.
+ */
+export interface HostIssueRun {
+  id: string;
+  status: string;
+  work_dir?: string;
+  durable_work_dir?: string;
+  branch_name?: string;
+}
+
+export async function listIssueRuns(
+  extensionContext: vscode.ExtensionContext,
+  issueId: string,
+): Promise<HostIssueRun[]> {
+  return get<HostIssueRun[]>(
+    extensionContext,
+    `/api/issues/${encodeURIComponent(issueId)}/task-runs`,
+  );
+}
+
+/** The issue body text, for seeding "new issue from a selection". */
+export async function getIssueDescription(
+  extensionContext: vscode.ExtensionContext,
+  id: string,
+): Promise<string> {
+  const issue = await get<{ description?: string | null }>(
+    extensionContext,
+    `/api/issues/${encodeURIComponent(id)}`,
+  );
+  return issue.description ?? "";
+}
 export async function getUnreadCount(
   extensionContext: vscode.ExtensionContext,
 ): Promise<number> {
@@ -264,6 +298,7 @@ export async function getUnreadCount(
 export async function createIssue(
   extensionContext: vscode.ExtensionContext,
   title: string,
+  description?: string,
 ): Promise<HostIssueSummary> {
   const { base, headers } = await context(extensionContext);
   const { slug } = await context(extensionContext);
@@ -271,7 +306,7 @@ export async function createIssue(
   const response = await fetch(`${base}/api/issues`, {
     method: "POST",
     headers: { ...headers, "content-type": "application/json" },
-    body: JSON.stringify({ title }),
+    body: JSON.stringify(description === undefined ? { title } : { title, description }),
     redirect: "manual",
   });
   if (!response.ok) {

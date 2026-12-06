@@ -33,6 +33,13 @@ export const EXTERNAL_SCHEMES = new Set(["http", "https", "mailto"]);
 /** Global-state key for the open tab list; global so folder switches keep it. */
 export const OPEN_TABS_KEY = "multica.openTabs";
 
+/**
+ * Set once by `activate`: the host's file opener, so panels can open a file
+ * path from an issue. Panels stay decoupled from the opener's imports.
+ */
+export type OpenFileHandler = (path: string, line?: number) => Promise<void>;
+
+
 export interface PanelManagerOptions {
   /** Resolve an issue title for `M-123 · title` tab names. */
   resolveTitle?: (issueId: string) => Promise<string | undefined>;
@@ -49,6 +56,7 @@ interface Entry {
 }
 
 export class PanelManager implements vscode.Disposable {
+  static openFileHandler: OpenFileHandler | undefined;
   private readonly entries = new Map<string, Entry>();
   private readonly context: vscode.ExtensionContext;
   private readonly log: vscode.OutputChannel;
@@ -355,7 +363,17 @@ export class PanelManager implements vscode.Disposable {
         }
         await this.open(message.route, {
           activate: message.activate !== false,
+          beside: message.beside === true,
         });
+        return;
+      }
+      case "open-file": {
+        const openFile = PanelManager.openFileHandler;
+        if (openFile !== undefined) {
+          await openFile(message.path, message.line);
+        } else {
+          this.log.appendLine(`no open-file handler for ${message.path}`);
+        }
         return;
       }
       case "open-external": {

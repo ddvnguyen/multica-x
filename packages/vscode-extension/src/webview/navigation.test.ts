@@ -114,6 +114,7 @@ describe("cross-tab navigation", () => {
       kind: "open-panel",
       route: { view: "page", path: "projects" },
       activate: false,
+      beside: true,
     });
   });
 });

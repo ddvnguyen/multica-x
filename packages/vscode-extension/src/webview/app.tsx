@@ -56,6 +56,7 @@ import { loadLocaleResources } from "../fork-locales";
 import type { BootPayload, RouteDescriptor } from "../shared/protocol";
 import { panelKey } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
+import { installFilePathClicks } from "./file-clicks";
 import { installLinkInterceptor } from "./link-interceptor";
 import { createPanelLocaleAdapter } from "./locale";
 import { createPanelNavigation } from "./navigation";
@@ -252,7 +253,12 @@ function PanelSurface({
   // stopping propagation here keeps internal links in tabs; only untouched
   // external links reach the host's `openExternal` path.
   useEffect(() => {
-    return installLinkInterceptor(navigation, boot.serverUrl);
+    const removeLinks = installLinkInterceptor(navigation, boot.serverUrl);
+    const removeFiles = installFilePathClicks();
+    return () => {
+      removeLinks();
+      removeFiles();
+    };
   }, [navigation, boot.serverUrl]);
 
   return (

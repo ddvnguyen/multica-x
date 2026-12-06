@@ -23,6 +23,7 @@ import type { BootPayload, RouteDescriptor, SidebarFixedArea } from "../shared/p
 import { parseRoute, sidebarActivePath } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
 import { installImageBridge } from "./image-bridge";
+import { installFilePathClicks } from "./file-clicks";
 import { installLinkInterceptor } from "./link-interceptor";
 import { createPanelLocaleAdapter } from "./locale";
 /**
@@ -230,7 +231,12 @@ function SidebarSurface({
   // above. Stopping propagation here keeps them on `sidebar-open-route`;
   // only untouched external links reach the host's `openExternal` path.
   useEffect(() => {
-    return installLinkInterceptor(navigation, boot.serverUrl);
+    const removeLinks = installLinkInterceptor(navigation, boot.serverUrl);
+    const removeFiles = installFilePathClicks();
+    return () => {
+      removeLinks();
+      removeFiles();
+    };
   }, [navigation, boot.serverUrl]);
 
   const viewStore = useState(() => createIssueViewStore(`vscode-sidebar-${area}`))[0];

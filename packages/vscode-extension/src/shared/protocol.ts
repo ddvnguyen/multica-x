@@ -69,7 +69,10 @@ export type HostMessage =
       activate?: boolean;
       /** The sender's own tab is replaced, not left behind beside the new one. */
       replace?: boolean;
+      /** Open beside the sender instead of in the active column. */
+      beside?: boolean;
     }
+  | { kind: "open-file"; path: string; line?: number }
   | { kind: "route-change"; route: RouteDescriptor }
   | { kind: "open-external"; url: string }
   | { kind: "download"; url: string; filename: string }
