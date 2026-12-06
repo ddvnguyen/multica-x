@@ -22,6 +22,7 @@ const {
   isAllowedExternalUrl,
   findAnchorTab,
   rewriteWorkspaceBootstrap,
+  emptyWorkspaceBootstrap,
 } = require('./lib')
 
 const SUPPORTED_VERSION = '0.0.188'
@@ -51,6 +52,10 @@ const SIDEBAR_DENIED_POSTS = new Set([
   '/api/threads/',
   '/api/projects',
   '/api/projects/',
+  '/api/cloud/projects',
+  '/api/cloud/projects/',
+  '/api/thread-scratch',
+  '/api/thread-scratch/',
 ])
 
 class UnsupportedVersion extends Error {}
@@ -66,6 +71,11 @@ function trackSidebarWebview(webview, on = true) {
 let tabPanel = null
 let pendingOpenThread = null
 let pendingPress = null
+// Whether the tab's current page has announced it is listening. Clicks that
+// arrive while the page is still loading are queued; clicks that arrive when
+// it is ready go straight to the page and queue nothing, so a later reload
+// can never replay them.
+let tabPageReady = false
 const sseClients = new Map()
 const wsClients = new Map()
 const httpCtls = new Map()
@@ -619,7 +629,10 @@ function streamHttp(webview, m, origin) {
         try {
           const j = JSON.parse(body)
           const rw = rewriteWorkspaceBootstrap(j)
-          if (rw) body = JSON.stringify(rw)
+          // Never serve the unrewritten reply to the menu copy: the anchor
+          // may have vanished between the host preflight and this fetch, and
+          // the full reply carries a chat pane with counted ads.
+          body = JSON.stringify(rw || emptyWorkspaceBootstrap(j))
         } catch (e) {}
         postTo(webview, { type: 'fb-http-result', id: m.id, status: r.status, statusText: r.statusText, headers: rh })
         const buf = Buffer.from(body, 'utf8')
@@ -736,6 +749,7 @@ function handleBridgeMessage(webview, m) {
   // a later reload would reopen a stale thread or re-press a stale control.
   if (m.type === 'fb-page-ready') {
     if (tabPanel && webview === tabPanel.webview) {
+      tabPageReady = true
       const open = pendingOpenThread
       pendingOpenThread = null
       if (open) postTo(webview, { type: 'fb-open-thread', threadId: open.threadId, projectPath: open.projectPath })
@@ -751,8 +765,14 @@ function handleBridgeMessage(webview, m) {
   }
   if (sidebarWebviews.has(webview) && m.type === 'fb-http') {
     const method = String(m.method || 'GET').toUpperCase()
-    const urlPath = String(m.url || '').split('?')[0]
-    if (method === 'POST' && SIDEBAR_DENIED_POSTS.has(urlPath)) {
+    // Compare on the resolved pathname, i.e. what will actually be sent: a
+    // raw absolute or //-relative URL must not skip the list. Unresolvable
+    // URLs fail closed (streamHttp would refuse them too).
+    let urlPath = null
+    try {
+      urlPath = new URL(resolveHostTarget(origin, m.url)).pathname
+    } catch (e) {}
+    if (method === 'POST' && (urlPath === null || SIDEBAR_DENIED_POSTS.has(urlPath))) {
       postTo(webview, { type: 'fb-http-result', id: m.id, status: 204, statusText: '', headers: {} })
       postTo(webview, { type: 'fb-http-done', id: m.id })
       return
@@ -908,6 +928,9 @@ async function loadTab(context) {
   // records stay: the old page may still deliver a one-shot write.
   closeWebviewConnections(webview)
   beginPageTransition(webview)
+  // A new page is loading: it has not announced readiness, so clicks queue
+  // instead of posting into the old (or no) page.
+  tabPageReady = false
   const base = runtimeUrl()
   const origin = originOf(base)
   const page = newPageToken()
@@ -951,9 +974,10 @@ function ensureTab(context) {
     closeWebviewConnections(webview)
     forgetPages(webview)
     // The tab is gone: a queued thread or press must not fire into
-    // whatever tab opens next.
+    // whatever tab opens next, and nothing may post into the dead page.
     pendingOpenThread = null
     pendingPress = null
+    tabPageReady = false
     if (tabPanel === panel) tabPanel = null
   })
   webview.onDidReceiveMessage((m) => {
@@ -1097,6 +1121,7 @@ async function switchRuntime(context, url) {
   // into the new one would open another runtime's thread.
   pendingOpenThread = null
   pendingPress = null
+  tabPageReady = false
   await cfg().update('runtimeUrl', url, vscode.ConfigurationTarget.Global)
   if (tabPanel) {
     tabPanel.webview.html = errorPage('Switching runtime…')
@@ -1109,9 +1134,15 @@ async function switchRuntime(context, url) {
 
 function openThreadInTab(context, threadId, projectPath) {
   if (!threadId) return
+  if (tabPanel && tabPageReady) {
+    // The page is listening: deliver now and queue nothing, so a later
+    // reload cannot reopen this thread.
+    postTo(tabPanel.webview, { type: 'fb-open-thread', threadId, projectPath })
+    try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
+    return
+  }
   pendingOpenThread = { threadId, projectPath }
   if (tabPanel) {
-    postTo(tabPanel.webview, { type: 'fb-open-thread', threadId, projectPath })
     try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
   } else {
     openTab(context)
@@ -1120,9 +1151,15 @@ function openThreadInTab(context, threadId, projectPath) {
 
 function pressMenuInTab(context, selector) {
   if (PRESS_SELECTORS.indexOf(selector) === -1) return
+  if (tabPanel && tabPageReady) {
+    // The page is listening: deliver now and queue nothing, so a later
+    // reload cannot re-press this control.
+    postTo(tabPanel.webview, { type: 'fb-press', selector })
+    try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
+    return
+  }
   pendingPress = selector
   if (tabPanel) {
-    postTo(tabPanel.webview, { type: 'fb-press', selector })
     try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
   } else {
     openTab(context)

@@ -20,6 +20,7 @@ const {
   isAllowedExternalUrl,
   findAnchorTab,
   rewriteWorkspaceBootstrap,
+  emptyWorkspaceBootstrap,
 } = require('../src/lib')
 
 const RUNTIME = 'http://127.0.0.1:4320'
@@ -204,4 +205,21 @@ test('anchor tab: drafts, file tabs and an empty workspace have no anchor', () =
   assert.equal(findAnchorTab(bootstrapOf([{ draft: true, id: TAB_A, projectPath: '/p', spaceId: SPACE }])), null)
   assert.equal(findAnchorTab(bootstrapOf([{ id: 'file:' + TAB_A + ':x', projectPath: '/p', spaceId: SPACE, file: { threadId: TAB_A, path: 'x' } }])), null)
   assert.equal(findAnchorTab({ workspace: { tabs: 'nope' } }), null)
+})
+
+test('empty workspace bootstrap keeps prefs but depletes tabs and spaces', () => {
+  const boot = bootstrapOf([
+    { id: TAB_A, projectPath: '/p', spaceId: SPACE },
+    { id: TAB_B, projectPath: '/p', spaceId: SPACE },
+  ])
+  boot.prefs = { theme: 'light' }
+  const out = emptyWorkspaceBootstrap(boot)
+  assert.deepEqual(out.workspace.tabs, [])
+  assert.equal(out.workspace.activeId, null)
+  assert.equal(out.workspace.activeSpaceId, null)
+  assert.deepEqual(out.workspace.windows, [])
+  assert.deepEqual(out.workspace.spaces, [])
+  assert.equal(out.prefs.theme, 'light')
+  // The source bootstrap is untouched.
+  assert.equal(boot.workspace.tabs.length, 2)
 })

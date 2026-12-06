@@ -257,22 +257,46 @@ function testContext() {
   return { subscriptions: [], globalStorageUri: { fsPath: path.join(os.tmpdir(), 'freebuff-panel-test') } }
 }
 
-test('queued thread-open and press are delivered exactly once on page-ready', async () => {
+test('ready page: press and open deliver immediately and never replay', async () => {
   const { server } = await startRuntime()
   try {
     await activateExtension()
     const panel = await openTestTab()
     const webview = panel.webview
     ext.__test.beginPage(webview, 'pg-ready', vscodeConfig.runtimeUrl)
+    webview.receive({ page: 'pg-ready', type: 'fb-page-ready' })
     ext.__test.openThreadInTab(testContext(), 'thread-1', '/scratch/demo')
     ext.__test.pressMenuInTab(testContext(), 'button.shell-nav-button[aria-label="Settings"]')
-    webview.receive({ page: 'pg-ready', type: 'fb-page-ready' })
-    // Two immediate posts (the tab was already open) plus one replay each.
-    const first = webview.sent.filter((m) => m.type === 'fb-open-thread' || m.type === 'fb-press')
-    assert.equal(first.length, 4)
+    const direct = () => webview.sent.filter((m) => m.type === 'fb-open-thread' || m.type === 'fb-press')
+    assert.equal(direct().length, 2)
     // A later reload re-announces readiness: nothing must replay.
-    webview.receive({ page: 'pg-ready', type: 'fb-page-ready' })
-    assert.equal(webview.sent.filter((m) => m.type === 'fb-open-thread' || m.type === 'fb-press').length, 4)
+    commands.get('freebuff.reload')({})
+    ext.__test.beginPage(webview, 'pg-reload', vscodeConfig.runtimeUrl)
+    webview.receive({ page: 'pg-reload', type: 'fb-page-ready' })
+    assert.equal(direct().length, 2)
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('loading page: press and open queue exactly one delivery', async () => {
+  const { server } = await startRuntime()
+  try {
+    await activateExtension()
+    const panel = await openTestTab()
+    const webview = panel.webview
+    commands.get('freebuff.reload')({})
+    ext.__test.beginPage(webview, 'pg-loading', vscodeConfig.runtimeUrl)
+    ext.__test.openThreadInTab(testContext(), 'thread-1', '/scratch/demo')
+    ext.__test.pressMenuInTab(testContext(), 'button.shell-nav-button[aria-label="Settings"]')
+    const delivered = () => webview.sent.filter((m) => m.type === 'fb-open-thread' || m.type === 'fb-press')
+    assert.equal(delivered().length, 0)
+    webview.receive({ page: 'pg-loading', type: 'fb-page-ready' })
+    assert.equal(delivered().length, 2)
+    webview.receive({ page: 'pg-loading', type: 'fb-page-ready' })
+    assert.equal(delivered().length, 2)
   } finally {
     ext.__test.closeWebviewConnections()
     server.closeAllConnections()
@@ -286,6 +310,7 @@ test('runtime switch clears queued thread-open and press', async () => {
     await activateExtension()
     const panel = await openTestTab()
     const webview = panel.webview
+    commands.get('freebuff.reload')({})
     ext.__test.beginPage(webview, 'pg-old', vscodeConfig.runtimeUrl)
     ext.__test.openThreadInTab(testContext(), 'thread-1', '/scratch/demo')
     ext.__test.pressMenuInTab(testContext(), 'button.shell-nav-button[aria-label="Settings"]')
@@ -295,6 +320,7 @@ test('runtime switch clears queued thread-open and press', async () => {
     const before = webview.sent.length
     webview.receive({ page: 'pg-new', type: 'fb-page-ready' })
     assert.equal(webview.sent.length, before)
+    assert.equal(webview.sent.filter((m) => m.type === 'fb-open-thread' || m.type === 'fb-press').length, 0)
   } finally {
     ext.__test.closeWebviewConnections()
     server.closeAllConnections()
@@ -307,6 +333,7 @@ test('tab dispose clears queued thread-open and press', async () => {
   try {
     await activateExtension()
     const panel = await openTestTab()
+    commands.get('freebuff.reload')({})
     ext.__test.beginPage(panel.webview, 'pg-gone', vscodeConfig.runtimeUrl)
     ext.__test.openThreadInTab(testContext(), 'thread-1', '/scratch/demo')
     panel.dispose()
@@ -369,12 +396,39 @@ test('sidebar workspace, attention and creation POSTs are denied with 204', asyn
       ['d-attention', '/api/attention'],
       ['d-threads', '/api/threads'],
       ['d-projects', '/api/projects'],
+      ['d-cloud-projects', '/api/cloud/projects'],
+      ['d-thread-scratch', '/api/thread-scratch'],
+      ['d-abs-workspace', vscodeConfig.runtimeUrl + '/api/workspace?x=1'],
     ]) {
       ext.__test.handleBridgeMessage(webview, { page: 'pg-sb', type: 'fb-http', id, url, method: 'POST', headers: {}, body: '{}' })
     }
-    assert.equal(webview.sent.filter((m) => m.status === 204).length, 4)
+    assert.equal(webview.sent.filter((m) => m.status === 204).length, 7)
     await new Promise((r) => setTimeout(r, 300))
     assert.equal(state.posts.length, 0)
+  } finally {
+    ext.__test.trackSidebarWebview(webview, false)
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('sidebar bootstrap without an anchor serves a synthetic empty workspace', async () => {
+  const { server } = await startRuntime()
+  const webview = fakeSidebarWebview()
+  try {
+    await activateExtension()
+    ext.__test.trackSidebarWebview(webview, true)
+    ext.__test.beginPage(webview, 'pg-sb', vscodeConfig.runtimeUrl)
+    // The test stub answers every /api/** with {ok:true}: no anchor tab, so
+    // the rewrite returns null and the host must not serve it unrewritten.
+    ext.__test.handleBridgeMessage(webview, { page: 'pg-sb', type: 'fb-http', id: 'b-1', url: '/api/workspace/bootstrap', method: 'GET', headers: {} })
+    await waitFor(() => webview.sent.some((m) => m.type === 'fb-http-done'), 'bootstrap done')
+    const raw = Buffer.concat(webview.sent.filter((m) => m.type === 'fb-http-chunk').map((m) => Buffer.from(m.chunkB64, 'base64'))).toString('utf8')
+    const body = JSON.parse(raw)
+    const ws = body.workspace || body
+    assert.deepEqual(ws.tabs, [])
+    assert.equal(ws.activeId, null)
   } finally {
     ext.__test.trackSidebarWebview(webview, false)
     ext.__test.closeWebviewConnections()

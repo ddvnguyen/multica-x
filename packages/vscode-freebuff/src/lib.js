@@ -277,6 +277,22 @@ function rewriteWorkspaceBootstrap(bootstrap) {
   return out
 }
 
+// The anchor vanished between the host preflight and the page's own fetch.
+// Serve a synthetic empty workspace instead of the unrewritten reply: the
+// unrewritten reply would put a full chat pane (and its counted ads) in the
+// side bar. Zero tabs means no chat pane; only the policy request fires.
+function emptyWorkspaceBootstrap(bootstrap) {
+  const out = JSON.parse(JSON.stringify(bootstrap || {}))
+  const target = out && out.workspace && typeof out.workspace === 'object' ? out.workspace : out
+  if (!target || typeof target !== 'object') return { workspace: { tabs: [], activeId: null, activeSpaceId: null, windows: [], spaces: [] } }
+  target.tabs = []
+  target.activeId = null
+  target.activeSpaceId = null
+  target.windows = []
+  target.spaces = []
+  return out
+}
+
 module.exports = {
   STATIC_ROOTS,
   isRootRelative,
@@ -301,4 +317,5 @@ module.exports = {
   findAnchorTab,
   anchorTabFromBootstrap,
   rewriteWorkspaceBootstrap,
+  emptyWorkspaceBootstrap,
 }
