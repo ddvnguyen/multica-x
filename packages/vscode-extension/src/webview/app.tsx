@@ -45,6 +45,7 @@ import {
   ViewStoreProvider,
   WorkspaceSlugProvider,
   createIssueViewStore,
+  pickLocale,
   setCurrentWorkspace,
   useWorkspaceList,
 } from "../fork";
@@ -52,6 +53,7 @@ import type { StorageAdapter } from "../fork";
 import type { BootPayload, RouteDescriptor } from "../shared/protocol";
 import { panelKey } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
+import { createPanelLocaleAdapter } from "./locale";
 import { createPanelNavigation } from "./navigation";
 import { pageTarget } from "./page-target";
 
@@ -68,6 +70,12 @@ export function App({ initial }: { initial: BootPayload }) {
   const [boot, setBoot] = useState(initial);
   useEffect(() => onBoot(setBoot), []);
   const storage = useMemo(() => createPanelStorage(boot.storage), [boot]);
+  // The language selector in Settings → Preferences reads its adapter; without
+  // one the tab threw and rendered as the error boundary (M-741 slice 2
+  // review). The choice is stored with the tab's own storage, so it survives a
+  // reopen and is shared across panels by the host.
+  const localeAdapter = useMemo(() => createPanelLocaleAdapter(storage), [storage]);
+  const locale = useMemo(() => pickLocale(localeAdapter), [localeAdapter]);
 
   if (!boot.signedIn) return <SignedOut serverUrl={boot.serverUrl} />;
 
@@ -85,8 +93,11 @@ export function App({ initial }: { initial: BootPayload }) {
         version: boot.version,
         os: detectOs(),
       }}
-      locale="en"
-      resources={{ en: RESOURCES.en }}
+      locale={locale}
+      resources={{ [locale]: RESOURCES[locale] }}
+      localeAdapter={localeAdapter}
+      // Cross-device sync would write the account's language from a tab that
+      // may share no session with the web app; the local choice is enough.
       syncUserLocale={false}
     >
       <WorkspaceGate boot={boot} storage={storage} />

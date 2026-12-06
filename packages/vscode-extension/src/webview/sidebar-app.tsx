@@ -13,6 +13,7 @@ import {
   ViewStoreProvider,
   WorkspaceSlugProvider,
   createIssueViewStore,
+  pickLocale,
   setCurrentWorkspace,
   useWorkspaceList,
 } from "../fork";
@@ -22,6 +23,7 @@ import type { BootPayload, RouteDescriptor, SidebarFixedArea } from "../shared/p
 import { parseRoute, sidebarActivePath } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
 import { installImageBridge } from "./image-bridge";
+import { createPanelLocaleAdapter } from "./locale";
 
 /**
  * One side bar's app: the web's own space panel for its fixed area, not a copy.
@@ -46,6 +48,10 @@ export function SidebarApp({ initial }: { initial: SidebarBoot }) {
   const [boot, setBoot] = useState(initial);
   useEffect(() => onBoot(setBoot), []);
   const storage = useMemo(() => createPanelStorage(boot.storage), [boot]);
+  // Same adapter as the panels: the space panel mounts shared views, and a
+  // view that reads the adapter must not throw in the side bar either.
+  const localeAdapter = useMemo(() => createPanelLocaleAdapter(storage), [storage]);
+  const locale = useMemo(() => pickLocale(localeAdapter), [localeAdapter]);
 
   if (!boot.signedIn) {
     return (
@@ -69,8 +75,9 @@ export function SidebarApp({ initial }: { initial: SidebarBoot }) {
         version: boot.version,
         os: detectOs(),
       }}
-      locale="en"
-      resources={{ en: RESOURCES.en }}
+      locale={locale}
+      resources={{ [locale]: RESOURCES[locale] }}
+      localeAdapter={localeAdapter}
       syncUserLocale={false}
     >
       <SidebarWorkspaceGate boot={boot} storage={storage} />

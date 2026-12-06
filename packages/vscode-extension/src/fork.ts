@@ -25,6 +25,10 @@ export { NavigationProvider } from "@multica/views/navigation";
 export type { NavigationAdapter } from "@multica/views/navigation";
 export { PageChromeProvider } from "@multica/views/layout";
 export { RESOURCES } from "@multica/views/locales";
+// The webview keeps the reader's language in its own storage, the way the dsh
+// island does: same resolution rule (`pickLocale`), no Multica cookie.
+export { pickLocale } from "@multica/core/i18n";
+export type { LocaleAdapter } from "@multica/core/i18n";
 export { SpacePanelContent } from "@multica/views/layout";
 export { spaceForPath } from "@multica/core/paths";
 export type { AppSpaceId } from "@multica/core/paths";
