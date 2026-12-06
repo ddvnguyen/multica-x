@@ -280,4 +280,99 @@ test -f "$TEST_LANE_ROOT/backups/multica_z-pre-eeeeeeeee-20261113T000000Z.dump"
 test ! -e "$TEST_LANE_ROOT/backups/multica_z-pre-ccccccccc-20261111T000000Z.dump"
 test ! -e "$TEST_LANE_ROOT/backups/multica_z-pre-ccccccccc-migrations-20261111T000000Z.txt"
 
+# M-746: a disabled web unit is never restarted; a crash-looping one fails
+# the restart. Sourced helpers run against a mocked systemctl; the settle
+# window is 0 so the tests assert the logic, not the sleep.
+log() { printf '%s\n' "$*"; }
+source "$SANDBOX/bin/lane-lib.sh"
+mkdir -p "$SANDBOX/mock-m746"
+cat > "$SANDBOX/mock-m746/systemctl" <<'MOCKEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$TEST_LANE_ROOT/systemctl.log"
+case "$*" in
+  *is-enabled*) printf '%s\n' "$M746_ENABLED" ;;
+  *ActiveState*NRestarts*|*NRestarts*ActiveState*) printf 'ActiveState=%s\nNRestarts=%s\n' "$M746_STATE" "$M746_NRESTARTS" ;;
+  *ActiveState*) printf 'ActiveState=%s\n' "$M746_STATE" ;;
+  *restart*) printf 'RESTART-CALLED\n' >> "$TEST_LANE_ROOT/systemctl.log" ;;
+esac
+MOCKEOF
+chmod +x "$SANDBOX/mock-m746/systemctl"
+# restart_web_unit probes the lane web URL; answer ok from the mock curl.
+cat > "$SANDBOX/mock-m746/curl" <<'MOCKEOF'
+#!/usr/bin/env bash
+printf 'ok'
+MOCKEOF
+chmod +x "$SANDBOX/mock-m746/curl"
+export PATH="$SANDBOX/mock-m746:$PATH"
+export TEST_LANE_ROOT="$SANDBOX/lane-m746" M746_ENABLED=disabled M746_STATE=active M746_NRESTARTS=0
+mkdir -p "$TEST_LANE_ROOT"
+# web_unit_enabled: only exactly `enabled` passes.
+M746_ENABLED=enabled
+web_unit_enabled dsh-z.service
+M746_ENABLED=disabled
+! web_unit_enabled dsh-z.service
+M746_ENABLED=masked
+! web_unit_enabled dsh-z.service
+# restart_web_unit with a disabled unit: no restart call, exit 2 (skip).
+M746_ENABLED=disabled
+: > "$TEST_LANE_ROOT/systemctl.log"
+export DSH_Z_WEB_UNIT=dsh-z.service DSH_Z_WEB_SETTLE_SECONDS=0
+rc=0; restart_web_unit dsh-z.service "plugin update" || rc=$?
+test "$rc" = 2
+! grep -q RESTART-CALLED "$TEST_LANE_ROOT/systemctl.log"
+# Enabled and stable: restarts once and succeeds.
+M746_ENABLED=enabled M746_STATE=active M746_NRESTARTS=3
+: > "$TEST_LANE_ROOT/systemctl.log"
+restart_web_unit dsh-z.service "plugin update"
+grep -q RESTART-CALLED "$TEST_LANE_ROOT/systemctl.log"
+# Crash loop: restart count moves during the settle window -> failure.
+M746_ENABLED=enabled M746_STATE=active M746_NRESTARTS=7
+: > "$TEST_LANE_ROOT/systemctl.log"
+cat > "$SANDBOX/mock-m746/show-count" <<'MOCKEOF'
+0
+MOCKEOF
+cat > "$SANDBOX/mock-m746/systemctl" <<'MOCKEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$TEST_LANE_ROOT/systemctl.log"
+case "$*" in
+  *is-enabled*) printf '%s\n' "$M746_ENABLED" ;;
+  *ActiveState*)
+    n="$(cat "$(dirname "$0")/show-count")"
+    printf 'ActiveState=%s\nNRestarts=%s\n' "$M746_STATE" "$((M746_NRESTARTS + n))"
+    printf '%s' "$((n + 1))" > "$(dirname "$0")/show-count"
+    ;;
+  *restart*) printf 'RESTART-CALLED\n' >> "$TEST_LANE_ROOT/systemctl.log" ;;
+esac
+MOCKEOF
+chmod +x "$SANDBOX/mock-m746/systemctl"
+rc=0; restart_web_unit dsh-z.service "plugin update" > "$SANDBOX/m746-crash.log" 2>&1 || rc=$?
+test "$rc" -ne 0
+grep -q RESTART-CALLED "$TEST_LANE_ROOT/systemctl.log"
+grep -q 'crash-looping' "$SANDBOX/m746-crash.log"
+# M-746: assert_health with a disabled web unit verifies the backend only and
+# passes without probing the (down-by-choice) web.
+M746_ENABLED=disabled
+export MULTICA_BE_Z_PORT=3180 DRILL_FAIL_HEALTH=0 DSH_Z_WEB_UNIT=dsh-z.service
+cat > "$SANDBOX/mock-m746/curl" <<'MOCKEOF'
+#!/usr/bin/env bash
+set -euo pipefail
+url="${*: -1}"
+printf '%s\n' "$url" >> "$TEST_LANE_ROOT/curl.log"
+case "$url" in
+  *"/healthz") printf '{"status":"ok"}\n' ;;
+  *) printf 'curl: (22) 404 %s\n' "$url" >&2; exit 22 ;;
+esac
+MOCKEOF
+chmod +x "$SANDBOX/mock-m746/curl"
+export PATH="$SANDBOX/mock-m746:$PATH"
+sed -n '/^assert_health() {/,/^}/p' "$SANDBOX/bin/autodeploy.sh" > "$SANDBOX/assert-health-m746.sh"
+# shellcheck source=/dev/null
+source "$SANDBOX/assert-health-m746.sh"
+rm -f "$TEST_LANE_ROOT/curl.log" "$SANDBOX/m746-health.log"
+assert_health "$CURRENT_SHA" > "$SANDBOX/m746-health.log" 2>&1
+grep -q 'skipping web health probes' "$SANDBOX/m746-health.log"
+grep -q '/healthz' "$TEST_LANE_ROOT/curl.log"
+! grep -q 'multica/healthz' "$TEST_LANE_ROOT/curl.log"
+export PATH="$SANDBOX/mock-bin:$PATH"
+
 printf 'autodeploy safety tests passed\n'
