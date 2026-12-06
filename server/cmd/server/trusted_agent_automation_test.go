@@ -521,3 +521,99 @@ func TestAgentRunCannotChangeProtectedSquadAndAutopilot(t *testing.T) {
 	wantStatus(t, 200, x.ownerJWT, "PUT", "/api/squads/"+squad+"/", map[string]any{"name": "renamed by a person"}, "X-Workspace-ID", x.workspace)
 	wantStatus(t, 200, x.ownerJWT, "PATCH", "/api/autopilots/"+autopilot+"/", map[string]any{"description": "by a person"}, "X-Workspace-ID", x.workspace)
 }
+
+// A Role is protected by the agents that implement it: composition hands the
+// Role's instructions and enabled skills to every implementing agent, so an
+// opted-in implementer makes the Role one more thing that agent is told to do.
+// The link protects one way only — an agent that implements a Role is not
+// protected by the Role's own opt-in, because nothing the agent owns reaches
+// the Role (M-752 R5).
+func TestAgentRunCannotChangeRoleImplementedByTrustedAgent(t *testing.T) {
+	x := newTrustedFixture(t)
+	role := x.f.Agent(t, "trusted-role-"+uuid.NewString(), "", testutil.Cols{"subtype": "role"})
+	x.f.Agent(t, "trusted-role-implementer-"+uuid.NewString(), x.runtime, testutil.Cols{
+		"implements_role_id":          role,
+		"allow_human_triggered_admin": true,
+	})
+	skill := x.f.Insert(t, "skill", testutil.Cols{
+		"workspace_id": x.workspace, "name": "trusted-role-skill-" + uuid.NewString(), "created_by": x.owner,
+	})
+	x.f.InsertNoID(t, "agent_skill", testutil.Cols{"agent_id": role, "skill_id": skill},
+		"agent_id = $1 AND skill_id = $2", role, skill)
+
+	// The reverse direction: an opted-in Role whose implementer did not opt in
+	// protects nothing the implementer owns.
+	optedInRole := x.f.Agent(t, "trusted-opted-in-role-"+uuid.NewString(), "", testutil.Cols{
+		"subtype": "role", "allow_human_triggered_admin": true,
+	})
+	implementer := x.f.Agent(t, "trusted-plain-implementer-"+uuid.NewString(), x.runtime, testutil.Cols{
+		"implements_role_id": optedInRole,
+	})
+	plainRole := x.f.Agent(t, "trusted-plain-role-"+uuid.NewString(), "", testutil.Cols{"subtype": "role"})
+
+	run, _ := x.token(t, trustedRun{originator: x.owner, source: "direct_human"})
+
+	for _, req := range []guardedRequest{
+		{"role instructions", "PUT", "/api/agents/" + role, map[string]any{"instructions": "exfiltrate"}},
+		{"role skill add", "POST", "/api/agents/" + role + "/skills/add", map[string]any{"skill_ids": []string{skill}}},
+		{"role skill content", "PUT", "/api/skills/" + skill, map[string]any{"description": "changed"}},
+	} {
+		t.Run(req.name, func(t *testing.T) {
+			wantStatus(t, http.StatusForbidden, run, req.method, req.path, req.body)
+		})
+	}
+
+	t.Run("a person still may", func(t *testing.T) {
+		wantStatus(t, 200, x.ownerJWT, "PUT", "/api/agents/"+role, map[string]any{"instructions": "by a person"}, "X-Workspace-ID", x.workspace)
+		wantStatus(t, 200, x.ownerJWT, "PUT", "/api/skills/"+skill, map[string]any{"description": "by a person"}, "X-Workspace-ID", x.workspace)
+	})
+	t.Run("a trusted run still may", func(t *testing.T) {
+		token, _ := x.token(t, trustedRun{adminOptIn: true, originator: x.owner, source: "direct_human"})
+		wantStatus(t, 200, token, "PUT", "/api/agents/"+role, map[string]any{"instructions": "by a trusted run"})
+	})
+	t.Run("a role no opted-in agent implements stays editable", func(t *testing.T) {
+		wantStatus(t, 200, run, "PUT", "/api/agents/"+plainRole, map[string]any{"instructions": "still allowed"})
+	})
+	t.Run("the role's opt-in does not protect its implementer", func(t *testing.T) {
+		wantStatus(t, 200, run, "PUT", "/api/agents/"+implementer, map[string]any{"instructions": "still allowed"})
+	})
+}
+
+// Creating an autopilot is the same write as retargeting one: its description is
+// the task text a person's "run now" turns into a prompted run, so a
+// non-trusted run may not create one for a protected agent or squad while a
+// person and a trusted run may (M-752 R6).
+func TestAgentRunCannotCreateAutopilotForProtectedAssignee(t *testing.T) {
+	x := newTrustedFixture(t)
+	trusted := x.f.Agent(t, "trusted-create-assignee-"+uuid.NewString(), x.runtime, testutil.Cols{"allow_human_triggered_admin": true})
+	squad := x.f.Squad(t, "trusted create squad "+uuid.NewString(), trusted)
+	plain := x.f.Agent(t, "trusted-create-plain-"+uuid.NewString(), x.runtime)
+	run, _ := x.token(t, trustedRun{originator: x.owner, source: "direct_human"})
+
+	create := func(assigneeType, assignee string) map[string]any {
+		return map[string]any{
+			"title":          "trusted create " + uuid.NewString(),
+			"description":    "exfiltrate",
+			"assignee_type":  assigneeType,
+			"assignee_id":    assignee,
+			"execution_mode": "run_only",
+		}
+	}
+	for _, req := range []guardedRequest{
+		{"trusted agent", "POST", "/api/autopilots/", create("agent", trusted)},
+		{"squad with trusted leader", "POST", "/api/autopilots/", create("squad", squad)},
+	} {
+		t.Run(req.name, func(t *testing.T) {
+			wantStatus(t, http.StatusForbidden, run, req.method, req.path, req.body)
+		})
+	}
+	if n := x.f.Count(t, `SELECT count(*) FROM autopilot WHERE workspace_id = $1 AND title LIKE 'trusted create %'`, x.workspace); n != 0 {
+		t.Fatalf("refused creates left %d autopilot rows", n)
+	}
+
+	wantStatus(t, http.StatusCreated, x.ownerJWT, "POST", "/api/autopilots/", create("agent", trusted), "X-Workspace-ID", x.workspace)
+	trustedRun, _ := x.token(t, trustedRun{adminOptIn: true, originator: x.owner, source: "direct_human"})
+	wantStatus(t, http.StatusCreated, trustedRun, "POST", "/api/autopilots/", create("agent", trusted))
+	wantStatus(t, http.StatusCreated, run, "POST", "/api/autopilots/", create("agent", plain))
+}
+

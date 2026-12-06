@@ -911,15 +911,19 @@ SELECT EXISTS (
     SELECT 1
     FROM agent_skill ask
     JOIN agent a ON a.id = ask.agent_id
-    LEFT JOIN agent role ON role.id = a.implements_role_id
-                        AND role.workspace_id = a.workspace_id
     WHERE ask.skill_id = $1
       AND ask.enabled
       AND (
           a.allow_human_triggered_admin
           OR a.allow_cross_workspace
-          OR (a.implements_role_id IS NOT NULL
-              AND (role.allow_human_triggered_admin OR role.allow_cross_workspace))
+          OR (a.subtype = 'role' AND EXISTS (
+              SELECT 1
+              FROM agent implementer
+              WHERE implementer.implements_role_id = a.id
+                AND implementer.workspace_id = a.workspace_id
+                AND implementer.subtype = 'agent'
+                AND (implementer.allow_human_triggered_admin OR implementer.allow_cross_workspace)
+          ))
       )
 ) AS protected
 `
@@ -927,7 +931,9 @@ SELECT EXISTS (
 // M-752 R5: whether a protected agent is told by this skill's content, so a
 // machine credential that is not a trusted agent run may not change it. A
 // protected agent is one with either trusted-automation opt-in on, or a Role
-// such an agent implements; only enabled bindings count, because a disabled
+// that an opted-in agent implements (role_composition hands the Role's enabled
+// skills to that agent). This is the same predicate as
+// middleware.ProtectedAgent. Only enabled bindings count, because a disabled
 // binding does not reach the agent's prompt.
 func (q *Queries) SkillHasProtectedAgent(ctx context.Context, skillID pgtype.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, skillHasProtectedAgent, skillID)

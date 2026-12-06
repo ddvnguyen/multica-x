@@ -897,6 +897,14 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "assignee_type must be agent or squad")
 		return
 	}
+	// M-752 R6: the description is the task text a person's "run now" turns
+	// into a prompted run, so creating one for a protected assignee is the same
+	// write as retargeting an existing autopilot onto it. UpdateAutopilot
+	// guards the assignee it has and the one it moves to; this guards the
+	// assignee a new autopilot is born with.
+	if h.refuseProtectedAssigneeWrite(w, r, wsUUID, assigneeType, assigneeUUID) {
+		return
+	}
 	projectID, ok := h.parseAutopilotProjectID(w, r, req.ProjectID, wsUUID)
 	if !ok {
 		return
