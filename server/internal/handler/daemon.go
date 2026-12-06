@@ -6913,16 +6913,17 @@ type TaskCancelAckRequest struct {
 
 // StepTelemetryRequest is the wire format for step telemetry.
 type StepTelemetryRequest struct {
-	StepIndex     int               `json:"step_index"`
-	EventKind     string            `json:"event_kind"`
-	Model         string            `json:"model,omitempty"`
-	InputTokens   int64             `json:"input_tokens"`
-	OutputTokens  int64             `json:"output_tokens"`
-	CacheRead     int64             `json:"cache_read"`
-	CacheWrite    int64             `json:"cache_write"`
-	DurationMs    int64             `json:"duration_ms"`
-	ContextTokens int64             `json:"context_tokens"`
-	Metadata      map[string]string `json:"metadata,omitempty"`
+	StepIndex           int               `json:"step_index"`
+	EventKind           string            `json:"event_kind"`
+	Model               string            `json:"model,omitempty"`
+	InputTokens         int64             `json:"input_tokens"`
+	OutputTokens        int64             `json:"output_tokens"`
+	CacheRead           int64             `json:"cache_read"`
+	CacheWrite          int64             `json:"cache_write"`
+	DurationMs          int64             `json:"duration_ms"`
+	ContextTokens       int64             `json:"context_tokens"`
+	OriginalOutputBytes int64             `json:"original_output_bytes,omitempty"`
+	Metadata            map[string]string `json:"metadata,omitempty"`
 }
 
 // ReportStepTelemetry receives step-level telemetry from the daemon.
@@ -6938,26 +6939,37 @@ func (h *Handler) ReportStepTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.EventKind == "" {
+		writeError(w, http.StatusBadRequest, "event_kind is required")
+		return
+	}
+
 	taskUUID, err := util.ParseUUID(taskID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid task id")
 		return
 	}
 
-	metadataBytes, _ := json.Marshal(req.Metadata)
+	// Avoid storing JSON "null" for empty metadata.
+	var metadataBytes []byte
+	if req.Metadata != nil && len(req.Metadata) > 0 {
+		metadataBytes, _ = json.Marshal(req.Metadata)
+	}
+
 	params := db.CreateTaskStepTelemetryParams{
-		TaskID:           taskUUID,
-		Seq:              int32(req.StepIndex),
-		StepIndex:        int32(req.StepIndex),
-		EventKind:        req.EventKind,
-		Model:            pgtype.Text{String: req.Model, Valid: req.Model != ""},
-		InputTokens:      req.InputTokens,
-		OutputTokens:     req.OutputTokens,
-		CacheReadTokens:  req.CacheRead,
-		CacheWriteTokens: req.CacheWrite,
-		DurationMs:       pgtype.Int8{Int64: req.DurationMs, Valid: req.DurationMs > 0},
-		ContextTokens:    req.ContextTokens,
-		Metadata:         metadataBytes,
+		TaskID:              taskUUID,
+		Seq:                 int32(req.StepIndex),
+		StepIndex:           int32(req.StepIndex),
+		EventKind:           req.EventKind,
+		Model:               pgtype.Text{String: req.Model, Valid: req.Model != ""},
+		InputTokens:         req.InputTokens,
+		OutputTokens:        req.OutputTokens,
+		CacheReadTokens:     req.CacheRead,
+		CacheWriteTokens:    req.CacheWrite,
+		DurationMs:          pgtype.Int8{Int64: req.DurationMs, Valid: req.DurationMs > 0},
+		ContextTokens:       req.ContextTokens,
+		OriginalOutputBytes: pgtype.Int8{Int64: req.OriginalOutputBytes, Valid: req.OriginalOutputBytes > 0},
+		Metadata:            metadataBytes,
 	}
 	if _, err := h.Queries.CreateTaskStepTelemetry(r.Context(), params); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to persist telemetry")
@@ -7086,18 +7098,23 @@ func taskMessageToPayload(m db.TaskMessage, taskID, issueID string) protocol.Tas
 	if m.CreatedAt.Valid {
 		createdAt = m.CreatedAt.Time.UTC().Format(time.RFC3339Nano)
 	}
+	var originalOutputBytes int64
+	if m.OriginalOutputBytes.Valid {
+		originalOutputBytes = int64(m.OriginalOutputBytes.Int32)
+	}
 	return protocol.TaskMessagePayload{
-		TaskID:          taskID,
-		IssueID:         issueID,
-		Seq:             int(m.Seq),
-		Type:            m.Type,
-		Tool:            m.Tool.String,
-		CallID:          m.CallID.String,
-		Content:         m.Content.String,
-		Input:           input,
-		Output:          m.Output.String,
-		OutputTruncated: util.BoolToPtr(m.OutputTruncated),
-		CreatedAt:       createdAt,
+		TaskID:              taskID,
+		IssueID:             issueID,
+		Seq:                 int(m.Seq),
+		Type:                m.Type,
+		Tool:                m.Tool.String,
+		CallID:              m.CallID.String,
+		Content:             m.Content.String,
+		Input:               input,
+		Output:              m.Output.String,
+		OutputTruncated:     util.BoolToPtr(m.OutputTruncated),
+		OriginalOutputBytes: originalOutputBytes,
+		CreatedAt:           createdAt,
 	}
 }
 

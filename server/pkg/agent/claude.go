@@ -493,12 +493,20 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 			t.unreadableAssistantCount++
 		}
 		t.lastAssistantText = turn.resolveFallback(t.lastAssistantText)
-		// Emit step telemetry for each assistant message with usage.
+		// Emit step telemetry for each assistant message with per-step usage.
+		// Only emit for top-level messages (no ParentToolUseID) to avoid
+		// double-counting subagent work. Use content.Usage for per-step
+		// tokens, not t.usage which is cumulative.
 		var assistantTelemetry *StepTelemetry
-		if t.opts.OnStepTelemetry != nil && msg.Message != nil {
+		if t.opts.OnStepTelemetry != nil && msg.ParentToolUseID == "" && msg.Message != nil {
 			var content claudeMessageContent
-			if err := json.Unmarshal(msg.Message, &content); err == nil && content.Model != "" {
-				stepUsage := t.usage[content.Model]
+			if err := json.Unmarshal(msg.Message, &content); err == nil && content.Model != "" && content.Usage != nil {
+				stepUsage := TokenUsage{
+					InputTokens:      content.Usage.InputTokens,
+					OutputTokens:     content.Usage.OutputTokens,
+					CacheReadTokens:  content.Usage.CacheReadInputTokens,
+					CacheWriteTokens: content.Usage.CacheCreationInputTokens,
+				}
 				t.stepIndex++
 				var durationMs int64
 				if !t.lastStepTime.IsZero() {
@@ -606,6 +614,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 			}
 		}
 		// Emit step telemetry for the result event (run-level usage snapshot).
+		// Use stepIndex+1 to avoid colliding with the last assistant event.
 		var resultTelemetry *StepTelemetry
 		if t.opts.OnStepTelemetry != nil && len(t.usage) > 0 {
 			now := time.Now()
@@ -625,7 +634,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 				}
 			}
 			resultTelemetry = &StepTelemetry{
-				StepIndex:    t.stepIndex,
+				StepIndex:    t.stepIndex + 1,
 				EventKind:    "result",
 				Model:        bestModel,
 				Usage:        bestUsage,

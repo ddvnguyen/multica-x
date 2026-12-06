@@ -10668,6 +10668,21 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	stopUsageFlush := d.startUsageFlush(ctx, task.ID, &liveUsage, taskLog)
 	defer stopUsageFlush()
 	// M-774: emit step-level telemetry for each agent execution step.
+	// Buffer telemetry in a channel, drain in a dedicated goroutine with a
+	// detached context so the final events survive run cancellation. On
+	// shutdown, signal the goroutine to drain and wait briefly.
+	telemetryCh := make(chan StepTelemetryData, 64)
+	telemetryDone := make(chan struct{})
+	telemetryCtx, telemetryCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer telemetryCancel()
+	go func() {
+		defer close(telemetryDone)
+		for data := range telemetryCh {
+			if err := d.client.ReportStepTelemetry(telemetryCtx, task.ID, data); err != nil {
+				taskLog.Debug("step telemetry report failed", "error", err)
+			}
+		}
+	}()
 	execOpts.OnStepTelemetry = func(telemetry agent.StepTelemetry) {
 		data := StepTelemetryData{
 			StepIndex:     telemetry.StepIndex,
@@ -10681,13 +10696,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			ContextTokens: telemetry.ContextTokens,
 			Metadata:      telemetry.Metadata,
 		}
-		// Fire-and-forget: step telemetry is best-effort, don't block the backend.
-		go func() {
-			if err := d.client.ReportStepTelemetry(ctx, task.ID, data); err != nil {
-				taskLog.Debug("step telemetry report failed", "error", err)
-			}
-		}()
+		select {
+		case telemetryCh <- data:
+		default:
+			// Channel full: drop this telemetry event (best-effort).
+		}
 	}
+	defer func() {
+		close(telemetryCh)
+		<-telemetryDone
+	}()
 	// MUL-9427: forward the account's rate-limit state the CLI reports, so the
 	// runtime pages show how much of the plan's windows is left.
 	observeRateLimits, stopRateLimitFlush := d.startRateLimitFlush(ctx, task.ID, taskLog)
