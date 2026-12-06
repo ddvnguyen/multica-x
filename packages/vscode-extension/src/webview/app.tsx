@@ -54,6 +54,7 @@ import type { BootPayload, RouteDescriptor } from "../shared/protocol";
 import { panelKey } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
 import { createPanelLocaleAdapter } from "./locale";
+import { installLinkCapture } from "./link-capture";
 import { createPanelNavigation } from "./navigation";
 import { pageTarget } from "./page-target";
 
@@ -203,11 +204,23 @@ function PanelSurface({
     [boot.serverUrl, slug],
   );
 
-  // Shared content (issue and doc descriptions, comments, chat) opens its
-  // links by dispatching `multica:navigate` on `window`; without this listener
-  // a relative link in an issue did nothing and an absolute Multica URL went
-  // to the browser (M-741 slice 2 review). Absolute URLs reach the same event:
-  // `getShareableUrl` gives the shared link handler this server's origin.
+  // Rendered anchors (`AppLink`, board rows, settings menus, rich content)
+  // also reach VS Code's webview preload, which posts `did-click-link` on
+  // `window` for every `<a href>` — even when React already navigated. The
+  // document-level capture hides internal clicks from the preload while
+  // letting external links through to `openExternal` (M-741 slice 2 review).
+  // `document` sits after React's root container on the bubble path, so the
+  // app's own handler has already run; a click it cancelled navigates nowhere
+  // twice. Shared content (issue and doc descriptions, comments, chat) opens
+  // its links by dispatching `multica:navigate` on `window`; absolute URLs
+  // reach the same event because `getShareableUrl` gives the shared link
+  // handler this server's origin.
+  useEffect(() => {
+    return installLinkCapture(boot.serverUrl, (href, intent) => {
+      if (intent === "push") navigation.push(href);
+      else navigation.openInNewTab?.(href, undefined, { activate: intent === "foreground-tab" });
+    });
+  }, [boot.serverUrl, navigation]);
   useEffect(() => {
     const onNavigate = (event: Event): void => {
       const detail = (event as CustomEvent<{ path?: unknown; disposition?: unknown }>).detail;
