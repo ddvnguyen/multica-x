@@ -734,6 +734,20 @@ type StepTelemetryData struct {
 	Metadata      map[string]string `json:"metadata,omitempty"`
 }
 
+// TaskTelemetryData represents per-execution telemetry (MUL-148) for reporting to the server.
+type TaskTelemetryData struct {
+	Runtime    string   `json:"runtime"`
+	Model      string   `json:"model,omitempty"`
+	Input      int64    `json:"input"`
+	Output     int64    `json:"output"`
+	CacheRead  int64    `json:"cache_read"`
+	CacheWrite int64    `json:"cache_write"`
+	Total      int64    `json:"total"`
+	CostUSD    *float64 `json:"cost_usd,omitempty"`
+	DurationMs int64    `json:"duration_ms"`
+	SessionID  string   `json:"session_id,omitempty"`
+}
+
 func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages []TaskMessageData) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/messages", taskID), map[string]any{
 		"messages": messages,
@@ -907,6 +921,11 @@ func (c *Client) ReportTaskUsageSnapshot(ctx context.Context, taskID string, usa
 // ReportStepTelemetry posts one step's telemetry row to the server.
 func (c *Client) ReportStepTelemetry(ctx context.Context, taskID string, telemetry StepTelemetryData) error {
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/step-telemetry", taskID), telemetry, nil)
+}
+
+// ReportTaskTelemetry posts per-execution telemetry (MUL-148) to the server.
+func (c *Client) ReportTaskTelemetry(ctx context.Context, taskID string, telemetry TaskTelemetryData) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/telemetry", taskID), telemetry, nil)
 }
 
 func (c *Client) FailTask(ctx context.Context, taskID, errMsg, sessionID, workDir, branchName, failureReason string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) error {

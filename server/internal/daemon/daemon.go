@@ -10706,6 +10706,44 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		close(telemetryCh)
 		<-telemetryDone
 	}()
+
+	// M-774: emit per-execution telemetry (MUL-148) once per Execute attempt.
+	execTelemetryCh := make(chan TaskTelemetryData, 1)
+	execTelemetryDone := make(chan struct{})
+	go func() {
+		defer close(execTelemetryDone)
+		for data := range execTelemetryCh {
+			reqCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if err := d.client.ReportTaskTelemetry(reqCtx, task.ID, data); err != nil {
+				taskLog.Debug("task telemetry report failed", "error", err)
+			}
+			cancel()
+		}
+	}()
+	execOpts.OnTelemetry = func(telemetry agent.TokenUsageTelemetry) {
+		data := TaskTelemetryData{
+			Runtime:    telemetry.Runtime,
+			Model:      telemetry.Model,
+			Input:      telemetry.Input,
+			Output:     telemetry.Output,
+			CacheRead:  telemetry.CacheRead,
+			CacheWrite: telemetry.CacheWrite,
+			Total:      telemetry.Total,
+			CostUSD:    telemetry.CostUSD,
+			DurationMs: telemetry.DurationMs,
+			SessionID:  telemetry.SessionID,
+		}
+		select {
+		case execTelemetryCh <- data:
+		default:
+			// Channel full: drop this telemetry event (best-effort).
+		}
+	}
+	defer func() {
+		close(execTelemetryCh)
+		<-execTelemetryDone
+	}()
+
 	// MUL-9427: forward the account's rate-limit state the CLI reports, so the
 	// runtime pages show how much of the plan's windows is left.
 	observeRateLimits, stopRateLimitFlush := d.startRateLimitFlush(ctx, task.ID, taskLog)

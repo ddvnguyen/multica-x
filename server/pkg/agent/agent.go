@@ -263,6 +263,15 @@ type ExecOptions struct {
 	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
 	// NOT block.
 	OnRateLimits func(RateLimitSnapshot)
+	// OnTelemetry optionally receives one unified execution-unit usage record
+	// per AgentBackend.Execute attempt (MUL-148). Unlike OnUsage, which can
+	// fire many times mid-run, OnTelemetry fires exactly once per Execute call,
+	// after the execution finishes. Backends that cannot compute usage never
+	// call it.
+	//
+	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
+	// NOT block.
+	OnTelemetry func(TokenUsageTelemetry)
 	// WarmPoolBriefHash optionally fingerprints the workdir runtime brief
 	// (AGENTS.md / CLAUDE.md) for warm session pool invalidation. When the brief
 	// changes between turns (e.g. edited persona, skills, or workspace context),
@@ -409,6 +418,36 @@ type TokenUsage struct {
 // reports whole ticks of 1e-10 USD, which keeps sub-cent turn costs exact in
 // int64 all the way to the database instead of drifting through float64.
 const CostUSDTicksPerUSD = 10_000_000_000
+
+// TokenUsageTelemetry is the unified execution-unit usage record (MUL-148).
+// Exactly one is emitted per AgentBackend.Execute attempt via
+// ExecOptions.OnTelemetry. The token counts follow the same mutually-exclusive
+// convention as TokenUsage: InputTokens excludes cache reads and writes, and
+// OutputTokens includes reasoning/thinking.
+type TokenUsageTelemetry struct {
+	// Runtime names the agent backend that produced the record (e.g. "codex",
+	// "opencode", "pi", "dsh", "antigravity").
+	Runtime string
+	// Model is the model identifier when the runtime reports a single model,
+	// or empty when usage spans multiple models.
+	Model string
+	// Input, Output, CacheRead, CacheWrite are the summed token counts across
+	// all models used in the execution.
+	Input       int64
+	Output      int64
+	CacheRead   int64
+	CacheWrite  int64
+	// Total is Input + Output + CacheRead + CacheWrite.
+	Total int64
+	// CostUSD is the provider-reported cost in USD. It is nil when the
+	// runtime does not publish a USD-denominated rate; the daemon-side
+	// computation never calls provider pricing APIs to fill it in.
+	CostUSD *float64
+	// DurationMs is the wall-clock execution time in milliseconds.
+	DurationMs int64
+	// SessionID is the backend session identifier, empty when unavailable.
+	SessionID string
+}
 
 // Result is the final outcome after an agent session completes.
 type Result struct {

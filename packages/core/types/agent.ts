@@ -1965,3 +1965,34 @@ export interface CreateWorkspaceAccountRequest {
 }
 
 export type UpdateWorkspaceAccountRequest = Partial<CreateWorkspaceAccountRequest> & { retry?: boolean };
+
+// Task insights: telemetry rows and summary from GET /api/tasks/:taskId/insights.
+export interface TelemetryEntry {
+  seq: number;
+  step_index: number;
+  event_kind: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  context_tokens: number;
+  duration_ms: number;
+  metadata?: unknown;
+}
+
+export interface TaskInsightsSummary {
+  total_steps: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_cache_read_tokens: number;
+  total_cache_write_tokens: number;
+  max_context_tokens: number;
+  models_used: string[];
+  compaction_count: number;
+}
+
+export interface TaskInsightsResponse {
+  telemetry: TelemetryEntry[];
+  summary: TaskInsightsSummary;
+}

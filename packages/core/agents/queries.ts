@@ -186,3 +186,22 @@ export function taskContextReceiptOptions(wsId: string, taskId: string) {
     staleTime: 60_000,
   });
 }
+
+export const taskInsightsKeys = {
+  all: (wsId: string) => ["workspaces", wsId, "task-insights"] as const,
+  detail: (wsId: string, taskId: string) =>
+    [...taskInsightsKeys.all(wsId), taskId] as const,
+};
+
+/**
+ * Task step telemetry insights (M-774). Returns accumulated token usage,
+ * context size, and compaction events for a task run.
+ */
+export function taskInsightsOptions(wsId: string, taskId: string) {
+  return queryOptions({
+    queryKey: taskInsightsKeys.detail(wsId, taskId),
+    queryFn: () => api.getTaskInsights(taskId),
+    enabled: !!wsId && !!taskId,
+    staleTime: 60_000,
+  });
+}

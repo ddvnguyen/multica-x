@@ -146,6 +146,7 @@ import type {
   TimelineEntry,
   TaskMessagePayload,
   TaskContextReceiptResponse,
+  TaskInsightsResponse,
   TaskMemoryReport,
   MemoryCompareChoice,
   MemoryCompareMark,
@@ -501,6 +502,7 @@ import {
   SubscribersListSchema,
   TaskMessageListSchema,
   TaskContextReceiptResponseSchema,
+  TaskInsightsResponseSchema,
   TaskMemoryReportSchema,
   MemoryCompareMarkSchema,
   WorkspaceMemoryComparisonSchema,
@@ -3858,6 +3860,16 @@ export class ApiClient {
       TaskContextReceiptResponseSchema,
       { receipt: null },
       { endpoint: "GET /api/tasks/:id/context-receipt" },
+    );
+  }
+
+  async getTaskInsights(taskId: string): Promise<TaskInsightsResponse> {
+    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/insights`);
+    return parseWithFallback<TaskInsightsResponse>(
+      raw,
+      TaskInsightsResponseSchema,
+      { telemetry: [], summary: { total_steps: 0, total_input_tokens: 0, total_output_tokens: 0, total_cache_read_tokens: 0, total_cache_write_tokens: 0, max_context_tokens: 0, models_used: [], compaction_count: 0 } },
+      { endpoint: "GET /api/tasks/:id/insights" },
     );
   }
 

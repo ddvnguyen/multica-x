@@ -1820,6 +1820,34 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		taskCodexHome := strings.TrimSpace(b.cfg.Env["CODEX_HOME"])
 		usageMap := codexResultUsageMap(startTime, taskCodexHome, threadID, resumed, opts.Model, u)
 
+		// Emit per-execution telemetry (MUL-148). Must not block.
+		if opts.OnTelemetry != nil {
+			var telIn, telOut, telCR, telCW, telTotal int64
+			for _, tu := range usageMap {
+				telIn += tu.InputTokens
+				telOut += tu.OutputTokens
+				telCR += tu.CacheReadTokens
+				telCW += tu.CacheWriteTokens
+			}
+			telTotal = telIn + telOut + telCR + telCW
+			tel := TokenUsageTelemetry{
+				Runtime:    "codex",
+				Model:      opts.Model,
+				Input:      telIn,
+				Output:     telOut,
+				CacheRead:  telCR,
+				CacheWrite: telCW,
+				Total:      telTotal,
+				DurationMs: duration.Milliseconds(),
+				SessionID:  threadID,
+			}
+			if u.CostUSDTicks > 0 {
+				costUSD := float64(u.CostUSDTicks) / float64(CostUSDTicksPerUSD)
+				tel.CostUSD = &costUSD
+			}
+			opts.OnTelemetry(tel)
+		}
+
 		resCh <- Result{
 			Status:                       finalStatus,
 			Output:                       finalOutput,
