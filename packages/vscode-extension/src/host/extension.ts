@@ -220,6 +220,19 @@ export function activate(context: vscode.ExtensionContext): void {
       await openIssueBeside((route, options) => manager.open(route, options), key);
     }),
     vscode.commands.registerCommand("multica.openFile", async (path?: string, line?: number) => {
+      if (path === undefined) {
+        const editor = vscode.window.activeTextEditor;
+        const selection = editor?.document.getText(editor.selection).trim() ?? "";
+        const typed = await vscode.window.showInputBox({
+          title: "Open file at path",
+          prompt: "File path, optionally with :line or :line:column",
+          value: selection,
+          ignoreFocusOut: true,
+        });
+        if (typed === undefined || typed.trim() === "") return;
+        await openFilePath(typed.trim(), line);
+        return;
+      }
       await openFilePath(path, line);
     }),
     vscode.commands.registerCommand("multica.newIssueFromSelection", async () => {
