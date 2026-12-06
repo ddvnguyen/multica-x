@@ -23,6 +23,7 @@ import type { BootPayload, RouteDescriptor, SidebarFixedArea } from "../shared/p
 import { parseRoute, sidebarActivePath } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
 import { installImageBridge } from "./image-bridge";
+import { installLinkInterceptor } from "./link-interceptor";
 import { createPanelLocaleAdapter } from "./locale";
 
 /**
@@ -205,6 +206,14 @@ function SidebarSurface({
       }),
     [activePath, boot.serverUrl, slug],
   );
+
+  // Same leak as the panels: the host's `did-click-link` fires for row and
+  // in-content clicks the side bar already routed through `openThroughHost`
+  // above. Stopping propagation here keeps them on `sidebar-open-route`;
+  // only untouched external links reach the host's `openExternal` path.
+  useEffect(() => {
+    return installLinkInterceptor(navigation, boot.serverUrl);
+  }, [navigation, boot.serverUrl]);
 
   const viewStore = useState(() => createIssueViewStore(`vscode-sidebar-${area}`))[0];
 

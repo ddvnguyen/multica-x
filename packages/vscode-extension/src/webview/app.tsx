@@ -53,6 +53,7 @@ import type { StorageAdapter } from "../fork";
 import type { BootPayload, RouteDescriptor } from "../shared/protocol";
 import { panelKey } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
+import { installLinkInterceptor } from "./link-interceptor";
 import { createPanelLocaleAdapter } from "./locale";
 import { createPanelNavigation } from "./navigation";
 import { pageTarget } from "./page-target";
@@ -225,6 +226,16 @@ function PanelSurface({
     window.addEventListener("multica:navigate", onNavigate);
     return () => window.removeEventListener("multica:navigate", onNavigate);
   }, [navigation]);
+
+  // VS Code's webview preload posts `did-click-link` for every `<a href>`
+  // click — even handled ones — which used to leak internal navigation to
+  // the browser beside the editor (M-741 slice 2 review). `document` runs
+  // after React's root handler and before the host's `window` listener, so
+  // stopping propagation here keeps internal links in tabs; only untouched
+  // external links reach the host's `openExternal` path.
+  useEffect(() => {
+    return installLinkInterceptor(navigation, boot.serverUrl);
+  }, [navigation, boot.serverUrl]);
 
   return (
     <ViewStoreProvider store={viewStore}>
