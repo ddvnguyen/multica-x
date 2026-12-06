@@ -18,6 +18,9 @@ const {
   resolveCacheDir,
   escapeHtml,
   isAllowedExternalUrl,
+  findAnchorTab,
+  rewriteWorkspaceBootstrap,
+  emptyWorkspaceBootstrap,
 } = require('../src/lib')
 
 const RUNTIME = 'http://127.0.0.1:4320'
@@ -141,4 +144,82 @@ test('external open allows web schemes only', () => {
   for (const raw of ['vscode://x', 'file:///etc/passwd', 'javascript:alert(1)', 'data:text/html,x', 'not a url']) {
     assert.equal(isAllowedExternalUrl(raw), false, raw)
   }
+})
+
+// 0.0.188 bootstrap tabs are `{id, projectPath, spaceId}`: `id` is the
+// thread id. Drafts and `file:<threadId>:<path>` tabs are never anchors.
+const TAB_A = '5cfa6975-cdbd-428d-910f-7f0b4e385024'
+const TAB_B = '1bc49679-4177-40dc-a634-27223daea608'
+const SPACE = 'space-1'
+
+function bootstrapOf(tabs) {
+  return {
+    workspace: { tabs, activeId: tabs[0] && tabs[0].id, windows: [], spaces: [{ id: SPACE, projectPath: '/p', name: 'p', activeId: tabs[0] && tabs[0].id }], activeSpaceId: SPACE },
+    prefs: { theme: 'dark' },
+  }
+}
+
+test('anchor tab: a 0.0.188 chat tab is found by its id', () => {
+  const boot = bootstrapOf([
+    { draft: true, id: 'draft-1', projectPath: '/p', spaceId: SPACE },
+    { id: 'file:' + TAB_A + ':' + TAB_A, projectPath: '/p', spaceId: SPACE, openerId: TAB_A, file: { threadId: TAB_A, path: TAB_A } },
+    { id: TAB_A, projectPath: '/p', spaceId: SPACE },
+  ])
+  const anchor = findAnchorTab(boot)
+  assert.equal(anchor && anchor.id, TAB_A)
+  const out = rewriteWorkspaceBootstrap(boot)
+  assert.equal(out.workspace.tabs.length, 1)
+  assert.deepEqual(out.workspace.tabs[0], {
+    id: 'file:' + TAB_A + ':' + TAB_A,
+    projectPath: '/p',
+    spaceId: SPACE,
+    openerId: TAB_A,
+    file: { threadId: TAB_A, path: TAB_A },
+  })
+  assert.equal(out.workspace.activeId, out.workspace.tabs[0].id)
+  assert.equal(out.workspace.activeSpaceId, SPACE)
+  assert.deepEqual(out.workspace.windows, [])
+})
+
+test('anchor tab: a root thread wins over a tab opened from another thread', () => {
+  const boot = bootstrapOf([
+    { id: TAB_A, projectPath: '/p', spaceId: SPACE, openerId: TAB_B },
+    { id: TAB_B, projectPath: '/p', spaceId: SPACE },
+  ])
+  assert.equal(findAnchorTab(boot).id, TAB_B)
+})
+
+test('anchor tab: a child tab is used when it is the only chat tab', () => {
+  const boot = bootstrapOf([{ id: TAB_A, projectPath: '/p', spaceId: SPACE, openerId: TAB_B }])
+  assert.equal(findAnchorTab(boot).id, TAB_A)
+})
+
+test('anchor tab: legacy threadId and thread.id shapes still work', () => {
+  assert.equal(findAnchorTab(bootstrapOf([{ id: 'x', threadId: TAB_A, projectPath: '/p', spaceId: SPACE }])).threadId, TAB_A)
+  assert.equal(findAnchorTab(bootstrapOf([{ id: 'x', thread: { id: TAB_A }, projectPath: '/p', spaceId: SPACE }])).thread.id, TAB_A)
+})
+
+test('anchor tab: drafts, file tabs and an empty workspace have no anchor', () => {
+  const empty = rewriteWorkspaceBootstrap(bootstrapOf([]))
+  assert.equal(empty, null)
+  assert.equal(findAnchorTab(bootstrapOf([{ draft: true, id: TAB_A, projectPath: '/p', spaceId: SPACE }])), null)
+  assert.equal(findAnchorTab(bootstrapOf([{ id: 'file:' + TAB_A + ':x', projectPath: '/p', spaceId: SPACE, file: { threadId: TAB_A, path: 'x' } }])), null)
+  assert.equal(findAnchorTab({ workspace: { tabs: 'nope' } }), null)
+})
+
+test('empty workspace bootstrap keeps prefs but depletes tabs and spaces', () => {
+  const boot = bootstrapOf([
+    { id: TAB_A, projectPath: '/p', spaceId: SPACE },
+    { id: TAB_B, projectPath: '/p', spaceId: SPACE },
+  ])
+  boot.prefs = { theme: 'light' }
+  const out = emptyWorkspaceBootstrap(boot)
+  assert.deepEqual(out.workspace.tabs, [])
+  assert.equal(out.workspace.activeId, null)
+  assert.equal(out.workspace.activeSpaceId, null)
+  assert.deepEqual(out.workspace.windows, [])
+  assert.deepEqual(out.workspace.spaces, [])
+  assert.equal(out.prefs.theme, 'light')
+  // The source bootstrap is untouched.
+  assert.equal(boot.workspace.tabs.length, 2)
 })

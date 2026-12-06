@@ -215,6 +215,84 @@ function healthyRuntimes(probes, primary) {
   return out.sort((a, b) => (a.url === primary ? -1 : b.url === primary ? 1 : a.url.localeCompare(b.url)))
 }
 
+// A chat tab on 0.0.188 carries only `{id, projectPath, spaceId}` (plus
+// `openerId` when it was opened from another thread); `id` *is* the thread
+// id. File tabs are spelled `file:<threadId>:<path>` and drafts carry
+// `draft: true`. Older/synthetic shapes may also expose `threadId` or a
+// `thread` object, so accept those too.
+function tabThreadId(tab) {
+  if (!tab || typeof tab !== 'object') return null
+  if (tab.threadId) return tab.threadId
+  if (tab.thread && typeof tab.thread === 'object' && tab.thread.id) return tab.thread.id
+  const id = typeof tab.id === 'string' ? tab.id : ''
+  if (!id || id.indexOf('file:') === 0) return null
+  return id
+}
+
+function isFileTab(tab) {
+  if (!tab || typeof tab !== 'object') return true
+  if (tab.file) return true
+  return typeof tab.id === 'string' && tab.id.indexOf('file:') === 0
+}
+
+// Side bar copy (slice 2b): pick the anchor chat tab from a Freebuff
+// workspace bootstrap reply. A draft or file tab is never an anchor. A tab
+// that was opened from another thread (`openerId`) is a child tab, so a
+// root tab is preferred; a child still works when it is the only one.
+function findAnchorTab(bootstrap) {
+  const target = bootstrap && typeof bootstrap === 'object' && bootstrap.workspace && typeof bootstrap.workspace === 'object'
+    ? bootstrap.workspace
+    : bootstrap
+  const tabs = target && Array.isArray(target.tabs) ? target.tabs : []
+  const candidates = tabs.filter((t) => {
+    if (!t || typeof t !== 'object') return false
+    if (t.draft) return false
+    if (isFileTab(t)) return false
+    return !!tabThreadId(t)
+  })
+  return candidates.find((t) => !t.openerId) || candidates[0] || null
+}
+
+function anchorTabFromBootstrap(bootstrap) {
+  return findAnchorTab(bootstrap)
+}
+
+// Rewrite a bootstrap reply so the side bar copy starts on a single file tab
+// (no chat pane). Returns the rewritten object, or null when there is no
+// anchor thread (caller should show a "start a chat in the tab" message).
+function rewriteWorkspaceBootstrap(bootstrap) {
+  const anchor = findAnchorTab(bootstrap)
+  if (!anchor) return null
+  const threadId = tabThreadId(anchor)
+  const projectPath = anchor.projectPath || (anchor.thread && anchor.thread.projectPath)
+  const spaceId = anchor.spaceId
+  const pathVal = anchor.path || anchor.filePath || (anchor.file && anchor.file.path) || threadId
+  const newTab = { id: 'file:' + threadId + ':' + pathVal, projectPath: projectPath, spaceId: spaceId, openerId: threadId, file: { threadId: threadId, path: pathVal } }
+  const out = JSON.parse(JSON.stringify(bootstrap))
+  const target = out && out.workspace && typeof out.workspace === 'object' ? out.workspace : out
+  target.tabs = [newTab]
+  target.activeId = newTab.id
+  target.activeSpaceId = spaceId
+  target.windows = []
+  return out
+}
+
+// The anchor vanished between the host preflight and the page's own fetch.
+// Serve a synthetic empty workspace instead of the unrewritten reply: the
+// unrewritten reply would put a full chat pane (and its counted ads) in the
+// side bar. Zero tabs means no chat pane; only the policy request fires.
+function emptyWorkspaceBootstrap(bootstrap) {
+  const out = JSON.parse(JSON.stringify(bootstrap || {}))
+  const target = out && out.workspace && typeof out.workspace === 'object' ? out.workspace : out
+  if (!target || typeof target !== 'object') return { workspace: { tabs: [], activeId: null, activeSpaceId: null, windows: [], spaces: [] } }
+  target.tabs = []
+  target.activeId = null
+  target.activeSpaceId = null
+  target.windows = []
+  target.spaces = []
+  return out
+}
+
 module.exports = {
   STATIC_ROOTS,
   isRootRelative,
@@ -236,4 +314,8 @@ module.exports = {
   resolveCacheDir,
   escapeHtml,
   isAllowedExternalUrl,
+  findAnchorTab,
+  anchorTabFromBootstrap,
+  rewriteWorkspaceBootstrap,
+  emptyWorkspaceBootstrap,
 }

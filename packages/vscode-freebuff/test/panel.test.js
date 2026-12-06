@@ -22,11 +22,13 @@ function createPanelStub() {
     options: {},
     html: '',
     cspSource: 'https://webview.local',
+    sent: [],
     asWebviewUri: (uri) => ({ toString: () => 'https://webview.local' + uri.fsPath }),
     onDidReceiveMessage(fn) {
       messageFns.push(fn)
     },
-    postMessage() {
+    postMessage(m) {
+      this.sent.push(m)
       return disposed ? Promise.reject(new Error('Webview is disposed')) : Promise.resolve(true)
     },
     receive(m) {
@@ -240,6 +242,195 @@ test('a GET response stream is aborted when its tab closes', async () => {
     panel.dispose()
     await waitFor(() => state.sseClosed === 1, 'get aborted')
   } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+function openTestTab() {
+  commands.get('freebuff.open')({})
+  return waitFor(() => panels.length === 1 && panels[0], 'panel')
+}
+
+function testContext() {
+  return { subscriptions: [], globalStorageUri: { fsPath: path.join(os.tmpdir(), 'freebuff-panel-test') } }
+}
+
+test('ready page: press and open deliver immediately and never replay', async () => {
+  const { server } = await startRuntime()
+  try {
+    await activateExtension()
+    const panel = await openTestTab()
+    const webview = panel.webview
+    ext.__test.beginPage(webview, 'pg-ready', vscodeConfig.runtimeUrl)
+    webview.receive({ page: 'pg-ready', type: 'fb-page-ready' })
+    ext.__test.openThreadInTab(testContext(), 'thread-1', '/scratch/demo')
+    ext.__test.pressMenuInTab(testContext(), 'button.shell-nav-button[aria-label="Settings"]')
+    const direct = () => webview.sent.filter((m) => m.type === 'fb-open-thread' || m.type === 'fb-press')
+    assert.equal(direct().length, 2)
+    // A later reload re-announces readiness: nothing must replay.
+    commands.get('freebuff.reload')({})
+    ext.__test.beginPage(webview, 'pg-reload', vscodeConfig.runtimeUrl)
+    webview.receive({ page: 'pg-reload', type: 'fb-page-ready' })
+    assert.equal(direct().length, 2)
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('loading page: press and open queue exactly one delivery', async () => {
+  const { server } = await startRuntime()
+  try {
+    await activateExtension()
+    const panel = await openTestTab()
+    const webview = panel.webview
+    commands.get('freebuff.reload')({})
+    ext.__test.beginPage(webview, 'pg-loading', vscodeConfig.runtimeUrl)
+    ext.__test.openThreadInTab(testContext(), 'thread-1', '/scratch/demo')
+    ext.__test.pressMenuInTab(testContext(), 'button.shell-nav-button[aria-label="Settings"]')
+    const delivered = () => webview.sent.filter((m) => m.type === 'fb-open-thread' || m.type === 'fb-press')
+    assert.equal(delivered().length, 0)
+    webview.receive({ page: 'pg-loading', type: 'fb-page-ready' })
+    assert.equal(delivered().length, 2)
+    webview.receive({ page: 'pg-loading', type: 'fb-page-ready' })
+    assert.equal(delivered().length, 2)
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('runtime switch clears queued thread-open and press', async () => {
+  const { server } = await startRuntime()
+  try {
+    await activateExtension()
+    const panel = await openTestTab()
+    const webview = panel.webview
+    commands.get('freebuff.reload')({})
+    ext.__test.beginPage(webview, 'pg-old', vscodeConfig.runtimeUrl)
+    ext.__test.openThreadInTab(testContext(), 'thread-1', '/scratch/demo')
+    ext.__test.pressMenuInTab(testContext(), 'button.shell-nav-button[aria-label="Settings"]')
+    // A thread id from runtime A must never be applied after switching.
+    await ext.__test.switchRuntime(testContext(), vscodeConfig.runtimeUrl)
+    ext.__test.beginPage(webview, 'pg-new', vscodeConfig.runtimeUrl)
+    const before = webview.sent.length
+    webview.receive({ page: 'pg-new', type: 'fb-page-ready' })
+    assert.equal(webview.sent.length, before)
+    assert.equal(webview.sent.filter((m) => m.type === 'fb-open-thread' || m.type === 'fb-press').length, 0)
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('tab dispose clears queued thread-open and press', async () => {
+  const { server } = await startRuntime()
+  try {
+    await activateExtension()
+    const panel = await openTestTab()
+    commands.get('freebuff.reload')({})
+    ext.__test.beginPage(panel.webview, 'pg-gone', vscodeConfig.runtimeUrl)
+    ext.__test.openThreadInTab(testContext(), 'thread-1', '/scratch/demo')
+    panel.dispose()
+    commands.get('freebuff.open')({})
+    const reopened = await waitFor(() => panels.length === 2 && panels[1], 'reopened panel')
+    ext.__test.beginPage(reopened.webview, 'pg-fresh', vscodeConfig.runtimeUrl)
+    reopened.webview.receive({ page: 'pg-fresh', type: 'fb-page-ready' })
+    assert.equal(reopened.webview.sent.filter((m) => m.type === 'fb-open-thread' || m.type === 'fb-press').length, 0)
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+function fakeSidebarWebview() {
+  return {
+    sent: [],
+    postMessage(m) {
+      this.sent.push(m)
+      return Promise.resolve(true)
+    },
+  }
+}
+
+test('sidebar rename, archive and pin POSTs pass through to the runtime', async () => {
+  const { server, state } = await startRuntime()
+  const webview = fakeSidebarWebview()
+  try {
+    await activateExtension()
+    ext.__test.trackSidebarWebview(webview, true)
+    ext.__test.beginPage(webview, 'pg-sb', vscodeConfig.runtimeUrl)
+    for (const [id, url, body] of [
+      ['r-rename', '/api/thread/abc/rename', '{"title":"New name"}'],
+      ['r-archive', '/api/thread/abc/archive', '{"archived":true}'],
+      ['r-pin', '/api/settings/ui', '{"pinnedThreads":{"abc":{}}}'],
+    ]) {
+      ext.__test.handleBridgeMessage(webview, { page: 'pg-sb', type: 'fb-http', id, url, method: 'POST', headers: { 'content-type': 'application/json' }, body })
+    }
+    await waitFor(() => state.posts.length === 3, 'all three posts forwarded')
+    assert.deepEqual(state.posts.map((p) => p.url).sort(), ['/api/settings/ui', '/api/thread/abc/archive', '/api/thread/abc/rename'])
+    assert.ok(!webview.sent.some((m) => m.status === 204), 'nothing swallowed')
+  } finally {
+    ext.__test.trackSidebarWebview(webview, false)
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('sidebar workspace, attention and creation POSTs are denied with 204', async () => {
+  const { server, state } = await startRuntime()
+  const webview = fakeSidebarWebview()
+  try {
+    await activateExtension()
+    ext.__test.trackSidebarWebview(webview, true)
+    ext.__test.beginPage(webview, 'pg-sb', vscodeConfig.runtimeUrl)
+    for (const [id, url] of [
+      ['d-workspace', '/api/workspace'],
+      ['d-attention', '/api/attention'],
+      ['d-threads', '/api/threads'],
+      ['d-projects', '/api/projects'],
+      ['d-cloud-projects', '/api/cloud/projects'],
+      ['d-thread-scratch', '/api/thread-scratch'],
+      ['d-abs-workspace', vscodeConfig.runtimeUrl + '/api/workspace?x=1'],
+    ]) {
+      ext.__test.handleBridgeMessage(webview, { page: 'pg-sb', type: 'fb-http', id, url, method: 'POST', headers: {}, body: '{}' })
+    }
+    assert.equal(webview.sent.filter((m) => m.status === 204).length, 7)
+    await new Promise((r) => setTimeout(r, 300))
+    assert.equal(state.posts.length, 0)
+  } finally {
+    ext.__test.trackSidebarWebview(webview, false)
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('sidebar bootstrap without an anchor serves a synthetic empty workspace', async () => {
+  const { server } = await startRuntime()
+  const webview = fakeSidebarWebview()
+  try {
+    await activateExtension()
+    ext.__test.trackSidebarWebview(webview, true)
+    ext.__test.beginPage(webview, 'pg-sb', vscodeConfig.runtimeUrl)
+    // The test stub answers every /api/** with {ok:true}: no anchor tab, so
+    // the rewrite returns null and the host must not serve it unrewritten.
+    ext.__test.handleBridgeMessage(webview, { page: 'pg-sb', type: 'fb-http', id: 'b-1', url: '/api/workspace/bootstrap', method: 'GET', headers: {} })
+    await waitFor(() => webview.sent.some((m) => m.type === 'fb-http-done'), 'bootstrap done')
+    const raw = Buffer.concat(webview.sent.filter((m) => m.type === 'fb-http-chunk').map((m) => Buffer.from(m.chunkB64, 'base64'))).toString('utf8')
+    const body = JSON.parse(raw)
+    const ws = body.workspace || body
+    assert.deepEqual(ws.tabs, [])
+    assert.equal(ws.activeId, null)
+  } finally {
+    ext.__test.trackSidebarWebview(webview, false)
     ext.__test.closeWebviewConnections()
     server.closeAllConnections()
     server.close()

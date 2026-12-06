@@ -20,17 +20,62 @@ const {
   resolveCacheDir,
   escapeHtml,
   isAllowedExternalUrl,
+  findAnchorTab,
+  rewriteWorkspaceBootstrap,
+  emptyWorkspaceBootstrap,
 } = require('./lib')
 
 const SUPPORTED_VERSION = '0.0.188'
 const CACHE_MARKER = 'mirror.json'
-const REFRESH_MS = 15000
+
+// Menu controls the side bar copy may press in the tab. Exact strings only:
+// the side bar cannot ask the tab to click anything else.
+const PRESS_SELECTORS = [
+  '.sidebar-new-chat:not(.sidebar-projects-home)',
+  '.sidebar-projects-home',
+  '.sidebar-search-button',
+  'button.shell-nav-button[aria-label="Home"]',
+  'button.shell-nav-button[aria-label="Sites"]',
+  'button.shell-nav-button[aria-label="Settings"]',
+  'button.shell-nav-button[aria-label="Account"]',
+]
+
+// The side bar copy must never replace the user's open tabs, report
+// presence, or create threads or projects. Everything else passes through
+// untouched: rename, archive and pin live in the side bar (acceptance 4),
+// and no ad call is ever filtered or rewritten. Exact paths only: a regex
+// here once swallowed rename and archive.
+const SIDEBAR_DENIED_POSTS = new Set([
+  '/api/workspace',
+  '/api/attention',
+  '/api/threads',
+  '/api/threads/',
+  '/api/projects',
+  '/api/projects/',
+  '/api/cloud/projects',
+  '/api/cloud/projects/',
+  '/api/thread-scratch',
+  '/api/thread-scratch/',
+])
 
 class UnsupportedVersion extends Error {}
 
 let sidebarView = null
+const sidebarWebviews = new Set()
+
+// Test hook: mark a webview as the side bar copy without a full view Host.
+function trackSidebarWebview(webview, on = true) {
+  if (on) sidebarWebviews.add(webview)
+  else sidebarWebviews.delete(webview)
+}
 let tabPanel = null
-let refreshTimer = null
+let pendingOpenThread = null
+let pendingPress = null
+// Whether the tab's current page has announced it is listening. Clicks that
+// arrive while the page is still loading are queued; clicks that arrive when
+// it is ready go straight to the page and queue nothing, so a later reload
+// can never replay them.
+let tabPageReady = false
 const sseClients = new Map()
 const wsClients = new Map()
 const httpCtls = new Map()
@@ -231,9 +276,13 @@ function bridgeScript(origin, page) {
   var vscodeApi = null;
   function api() { if (!vscodeApi && window.acquireVsCodeApi) vscodeApi = window.acquireVsCodeApi(); return vscodeApi; }
   function post(m) { m.page = PAGE; var a = api(); if (a) a.postMessage(m); else setTimeout(function () { post(m); }, 50); }
+  try { window.__fbPost = post; } catch (e) {}
   var seq = 0;
   var pendingFetch = {};
   var pendingWs = {};
+  // Only these menu controls may be pressed by the host; the side bar copy
+  // forwards its clicks here so the tab is the copy that navigates.
+  var PRESS_OK = ${JSON.stringify(PRESS_SELECTORS)};
   function isBufferLike(v) {
     if (!v || typeof v.byteLength !== 'number') return false;
     if (v instanceof ArrayBuffer) return true;
@@ -483,11 +532,34 @@ function bridgeScript(origin, page) {
     if (m.type === 'fb-ev-message') { var s2 = pendingWs[m.id]; if (s2) { var data = m.binary ? b64ToBytes(m.data).buffer : m.data; dispatch(s2, m.event || 'message', { data: data, type: m.event || 'message' }); } return; }
     if (m.type === 'fb-ev-error') { var s3 = pendingWs[m.id]; if (s3) dispatch(s3, 'error', {}); return; }
     if (m.type === 'fb-ev-close') { var s4 = pendingWs[m.id]; if (s4) { s4.readyState = 3; dispatch(s4, 'error', {}); dispatch(s4, 'close', {}); delete pendingWs[m.id]; } return; }
+    if (m.type === 'fb-open-thread') {
+      var openPayload = { threadId: m.threadId, projectPath: m.projectPath };
+      try {
+        var cb = window.__fbOpenThread;
+        if (typeof cb === 'function') { cb(openPayload); post({ type: 'fb-open-thread-done', threadId: m.threadId }) }
+        else window.__fbPendingOpen = openPayload;
+      } catch (e) {}
+      return;
+    }
+    if (m.type === 'fb-press') {
+      if (PRESS_OK.indexOf(m.selector) === -1) return;
+      (function press(tries) {
+        var el = null;
+        try { el = document.querySelector(m.selector) } catch (e) {}
+        if (el) { try { el.click() } catch (e2) {} return }
+        if (tries > 0) setTimeout(function () { press(tries - 1) }, 400);
+      })(8);
+      return;
+    }
   });
+  // Tell the host the bridge is listening: it may have a thread click that
+  // arrived before this page existed.
+  setTimeout(function () { post({ type: 'fb-page-ready' }) }, 0);
 })();`
 }
 
-async function buildHtml(context, webview, page, base) {
+async function buildHtml(context, webview, page, base, opts) {
+  opts = opts || {}
   const origin = originOf(base)
   const version = await readVersion(base)
   if (version === null) throw new Error('runtime did not answer on ' + base)
@@ -498,6 +570,9 @@ async function buildHtml(context, webview, page, base) {
   await materialize(mirrored.dir, mirrored.html, base, rootUri)
   let out = rewriteHtml(mirrored.html, rootUri)
   const csp = buildCsp(webview.cspSource)
+  if (opts.earlyScript) {
+    out = out.replace('</head>', `<script>${opts.earlyScript}</` + `script>\n</head>`)
+  }
   out = out.replace('</head>', `<meta http-equiv="Content-Security-Policy" content="${csp}">\n</head>`)
   const boot = `<script>${bridgeScript(origin, page)}</` + `script>`
   out = out.includes('</body>') ? out.replace('</body>', `${boot}\n</body>`) : out + boot
@@ -526,11 +601,49 @@ function postTo(webview, message) {
 }
 
 function streamHttp(webview, m, origin) {
+  const isSidebarBootstrap = sidebarWebviews.has(webview) && /\/api\/workspace\/bootstrap(\?|$)/.test(String(m.url || ''))
   let target
   try {
     target = resolveHostTarget(origin, m.url)
   } catch (e) {
     postTo(webview, { type: 'fb-http-error', id: m.id, message: String(e.message) })
+    return
+  }
+  if (isSidebarBootstrap) {
+    const hh = {}
+    if (m.headers && typeof m.headers === 'object') {
+      for (const [k, v] of Object.entries(m.headers)) {
+        const l = k.toLowerCase()
+        if (l === 'host' || l === 'origin' || l === 'referer' || l === 'content-length' || l === 'accept-encoding') continue
+        hh[l] = v
+      }
+    }
+    const u = new URL(target)
+    hh.host = u.host
+    hh.origin = origin
+    fetch(target, { method: 'GET', headers: hh })
+      .then(async (r) => {
+        const rh = {}
+        r.headers.forEach((v, k) => { rh[k.toLowerCase()] = v })
+        let body = await r.text()
+        try {
+          const j = JSON.parse(body)
+          const rw = rewriteWorkspaceBootstrap(j)
+          // Never serve the unrewritten reply to the menu copy: the anchor
+          // may have vanished between the host preflight and this fetch, and
+          // the full reply carries a chat pane with counted ads.
+          body = JSON.stringify(rw || emptyWorkspaceBootstrap(j))
+        } catch (e) {}
+        postTo(webview, { type: 'fb-http-result', id: m.id, status: r.status, statusText: r.statusText, headers: rh })
+        const buf = Buffer.from(body, 'utf8')
+        for (let off = 0; off < buf.length; off += CHUNK_BYTES) {
+          postTo(webview, { type: 'fb-http-chunk', id: m.id, chunkB64: buf.subarray(off, off + CHUNK_BYTES).toString('base64') })
+        }
+        postTo(webview, { type: 'fb-http-done', id: m.id })
+      })
+      .catch((e) => {
+        postTo(webview, { type: 'fb-http-error', id: m.id, message: String((e && e.message) || e) })
+      })
     return
   }
   const hh = {}
@@ -631,6 +744,40 @@ function handleBridgeMessage(webview, m) {
   const page = pageFor(webview, m.page)
   if (!page) return
   const { origin, current } = page
+  // A page that just told the host it is listening gets a thread click that
+  // arrived while it was still loading. Deliver once: anything replayed on
+  // a later reload would reopen a stale thread or re-press a stale control.
+  if (m.type === 'fb-page-ready') {
+    if (tabPanel && webview === tabPanel.webview) {
+      tabPageReady = true
+      const open = pendingOpenThread
+      pendingOpenThread = null
+      if (open) postTo(webview, { type: 'fb-open-thread', threadId: open.threadId, projectPath: open.projectPath })
+      const press = pendingPress
+      pendingPress = null
+      if (press) postTo(webview, { type: 'fb-press', selector: press })
+    }
+    return
+  }
+  if (m.type === 'fb-open-thread-done') {
+    if (tabPanel && webview === tabPanel.webview) pendingOpenThread = null
+    return
+  }
+  if (sidebarWebviews.has(webview) && m.type === 'fb-http') {
+    const method = String(m.method || 'GET').toUpperCase()
+    // Compare on the resolved pathname, i.e. what will actually be sent: a
+    // raw absolute or //-relative URL must not skip the list. Unresolvable
+    // URLs fail closed (streamHttp would refuse them too).
+    let urlPath = null
+    try {
+      urlPath = new URL(resolveHostTarget(origin, m.url)).pathname
+    } catch (e) {}
+    if (method === 'POST' && (urlPath === null || SIDEBAR_DENIED_POSTS.has(urlPath))) {
+      postTo(webview, { type: 'fb-http-result', id: m.id, status: 204, statusText: '', headers: {} })
+      postTo(webview, { type: 'fb-http-done', id: m.id })
+      return
+    }
+  }
   if (m.type === 'fb-http') {
     const method = String(m.method || 'GET').toUpperCase()
     // A superseded page may only finish a one-shot write (its pagehide
@@ -781,6 +928,9 @@ async function loadTab(context) {
   // records stay: the old page may still deliver a one-shot write.
   closeWebviewConnections(webview)
   beginPageTransition(webview)
+  // A new page is loading: it has not announced readiness, so clicks queue
+  // instead of posting into the old (or no) page.
+  tabPageReady = false
   const base = runtimeUrl()
   const origin = originOf(base)
   const page = newPageToken()
@@ -791,7 +941,7 @@ async function loadTab(context) {
     if (tabPanel === panel) webview.html = html + `\n<!-- freebuff:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)} -->`
   }
   try {
-    const html = await buildHtml(context, webview, page, base)
+    const html = await buildHtml(context, webview, page, base, { earlyScript: DESKTOP_SHIM })
     if (tabPanel !== panel) return
     // Register before assigning the document: the page may post its first
     // request immediately.
@@ -823,6 +973,11 @@ function ensureTab(context) {
   panel.onDidDispose(() => {
     closeWebviewConnections(webview)
     forgetPages(webview)
+    // The tab is gone: a queued thread or press must not fire into
+    // whatever tab opens next, and nothing may post into the dead page.
+    pendingOpenThread = null
+    pendingPress = null
+    tabPageReady = false
     if (tabPanel === panel) tabPanel = null
   })
   webview.onDidReceiveMessage((m) => {
@@ -836,56 +991,178 @@ function openTab(context) {
   loadTab(context)
 }
 
-function sidebarHtml() {
+const DESKTOP_SHIM = "window.freebuffDesktop = window.freebuffDesktop || { onMenuCommand: function(){ return function(){}; }, onOpenNeedsYou: function(cb){ window.__fbOpenThread = cb; try { if (window.__fbPendingOpen) { var p = window.__fbPendingOpen; window.__fbPendingOpen = null; setTimeout(function(){ cb(p) }, 0) } } catch (e) {} return function(){}; } };"
+
+const SIDEBAR_SCRIPT = `<script>
+(function () {
+  function post(m) { try { if (window.__fbPost) window.__fbPost(m); } catch (e) {} }
+  function handleThreadClick(e) {
+    var sel = e && e.target && e.target.closest ? e.target.closest('.sidebar-thread-select') : null;
+    if (!sel) return;
+    // Route the click; do not let the menu copy open the chat itself (that
+    // would replace its own tabs and pull ad calls into the side bar).
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    var row = sel.closest('.sidebar-thread');
+    var key = row ? Object.keys(row).find(function (k) { return k.indexOf('__reactFiber') === 0 || k.indexOf('__reactInternalInstance') === 0; }) : null;
+    var cur = key ? row[key] : null;
+    var thread = null, projectPath = null;
+    while (cur) {
+      var props = cur.memoizedProps;
+      if (props && props.thread && props.thread.id) { thread = props.thread; projectPath = props.thread.projectPath || props.projectPath; break; }
+      cur = cur.return;
+    }
+    if (thread) post({ type: 'fb-sidebar-open-thread', threadId: thread.id, projectPath: projectPath });
+  }
+  function pressSelector(el) {
+    if (!el || !el.closest) return null;
+    if (el.closest('.sidebar-projects-home')) return '.sidebar-projects-home';
+    if (el.closest('.sidebar-new-chat')) return '.sidebar-new-chat:not(.sidebar-projects-home)';
+    if (el.closest('.sidebar-search-button')) return '.sidebar-search-button';
+    var nav = el.closest('button.shell-nav-button');
+    if (nav) {
+      var label = nav.getAttribute('aria-label');
+      if (label === 'Home' || label === 'Sites' || label === 'Settings' || label === 'Account') {
+        return 'button.shell-nav-button[aria-label="' + label + '"]';
+      }
+    }
+    return null;
+  }
+  function handleMenuPress(e) {
+    var target = pressSelector(e && e.target);
+    if (!target) return;
+    // The tab opens these pages; the menu copy must not navigate itself.
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    post({ type: 'fb-sidebar-press', selector: target });
+  }
+  document.addEventListener('click', handleThreadClick, true);
+  document.addEventListener('click', handleMenuPress, true);
+  var obs = new MutationObserver(function () {
+    if (document.querySelector('.thread-transcript')) post({ type: 'fb-sidebar-reload' });
+  });
+  try { obs.observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+  function expand() {
+    if (window.innerWidth < 820) {
+      var btn = document.querySelector('.shell-tab-leading button[aria-label="Expand left sidebar"]');
+      if (btn) try { btn.click(); } catch (e) {}
+    }
+  }
+  window.addEventListener('load', expand);
+  setTimeout(expand, 1000);
+})();
+</script>`
+
+async function loadSidebar(context, view) {
+  if (!view) return
+  const webview = view.webview
+  sidebarWebviews.add(webview)
+  closeWebviewConnections(webview)
+  beginPageTransition(webview)
+  const base = runtimeUrl()
+  const origin = originOf(base)
+  // Preflight: is there an anchor thread?
+  let anchor = null
+  try {
+    const r = await fetch(base + '/api/workspace/bootstrap', { signal: AbortSignal.timeout(5000) })
+    if (r.ok) {
+      const j = await r.json().catch(() => null)
+      anchor = findAnchorTab(j)
+    }
+  } catch (e) {}
+  if (!anchor) {
+    try { webview.html = noAnchorPage() } catch (e) {}
+    return
+  }
+  const page = newPageToken()
+  const setPage = (html) => {
+    if (sidebarView === view) {
+      try { webview.html = html + '\\n<!-- freebuff:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + ' -->' } catch (e) {}
+    }
+  }
+  try {
+    const html = await buildHtml(context, webview, page, base, { earlyScript: DESKTOP_SHIM })
+    if (sidebarView !== view) return
+    beginPage(webview, page, origin)
+    let out = html
+    if (out.includes('</body>')) out = out.replace('</body>', SIDEBAR_SCRIPT + '\\n</body>')
+    else out = out + SIDEBAR_SCRIPT
+    setPage(out)
+  } catch (e) {
+    if (sidebarView !== view) return
+    if (e instanceof UnsupportedVersion) {
+      setPage(errorPage('Unsupported Freebuff version: ' + e.message + '. This extension supports ' + SUPPORTED_VERSION + '.'))
+    } else {
+      setPage(errorPage('Freebuff runtime unreachable: ' + String((e && e.message) || e)))
+    }
+  }
+}
+
+function noAnchorPage() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';"><style>
     body { font: 13px var(--vscode-font-family); color: var(--vscode-foreground); padding: 10px; }
-    .row { display: flex; gap: 8px; align-items: center; padding: 6px; border-radius: 4px; cursor: pointer; }
-    .row:hover { background: var(--vscode-list-hoverBackground); }
-    .row.current { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
-    .url { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .version { opacity: .75; }
-    .empty { opacity: .75; }
-    button { width: 100%; padding: 6px 10px; margin-bottom: 10px; background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: none; border-radius: 3px; cursor: pointer; }
+    button { width: 100%; padding: 6px 10px; background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: none; border-radius: 3px; cursor: pointer; }
     button:hover { background: var(--vscode-button-hoverBackground); }
-  </style></head><body>
+    p { opacity: .85; }
+    </style></head><body>
+    <p>No chats yet. Open the Freebuff tab to start one; the menu shows here afterwards.</p>
     <button id="open">Open Freebuff</button>
-    <div id="runtimes"><p class="empty">Looking for runtimes…</p></div>
     <script>
       const vscode = acquireVsCodeApi();
-      function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '"' ? '&quot;' : '&#39;'; }); }
       document.getElementById('open').onclick = () => vscode.postMessage({ type: 'open' });
-      document.getElementById('runtimes').addEventListener('click', (e) => {
-        const row = e.target.closest('.row');
-        if (row && row.dataset.url) vscode.postMessage({ type: 'select', url: row.dataset.url });
-      });
-      window.addEventListener('message', (e) => {
-        const m = e.data;
-        if (!m || m.type !== 'runtimes') return;
-        const host = document.getElementById('runtimes');
-        if (!m.items.length) { host.innerHTML = '<p class="empty">No healthy runtime found.</p>'; return; }
-        host.innerHTML = m.items.map((r) =>
-          '<div class="row' + (r.current ? ' current' : '') + '" data-url="' + esc(r.url) + '" title="' + esc(r.url) + '">' +
-          '<span class="url">' + esc(r.url) + '</span><span class="version">' + esc(r.version || '') + '</span></div>').join('');
-      });
-      vscode.postMessage({ type: 'refresh' });
     </script>
   </body></html>`
 }
 
-async function refreshSidebar() {
-  if (!sidebarView) return
-  const primary = runtimeUrl()
-  const probes = await Promise.all(candidateRuntimes().map((u) => probeRuntime(u)))
-  const items = healthyRuntimes(probes, primary).map((p) => ({ url: p.url, version: p.version, current: p.url === primary }))
-  sidebarView.webview.postMessage({ type: 'runtimes', items, primary }).then(undefined, () => {})
-}
-
 async function switchRuntime(context, url) {
+  // Thread ids and menu presses belong to the old runtime: replaying them
+  // into the new one would open another runtime's thread.
+  pendingOpenThread = null
+  pendingPress = null
+  tabPageReady = false
   await cfg().update('runtimeUrl', url, vscode.ConfigurationTarget.Global)
-  await refreshSidebar()
   if (tabPanel) {
     tabPanel.webview.html = errorPage('Switching runtime…')
     loadTab(context)
+  }
+  if (sidebarView) {
+    loadSidebar(context, sidebarView)
+  }
+}
+
+function openThreadInTab(context, threadId, projectPath) {
+  if (!threadId) return
+  if (tabPanel && tabPageReady) {
+    // The page is listening: deliver now and queue nothing, so a later
+    // reload cannot reopen this thread.
+    postTo(tabPanel.webview, { type: 'fb-open-thread', threadId, projectPath })
+    try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
+    return
+  }
+  pendingOpenThread = { threadId, projectPath }
+  if (tabPanel) {
+    try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
+  } else {
+    openTab(context)
+  }
+}
+
+function pressMenuInTab(context, selector) {
+  if (PRESS_SELECTORS.indexOf(selector) === -1) return
+  if (tabPanel && tabPageReady) {
+    // The page is listening: deliver now and queue nothing, so a later
+    // reload cannot re-press this control.
+    postTo(tabPanel.webview, { type: 'fb-press', selector })
+    try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
+    return
+  }
+  pendingPress = selector
+  if (tabPanel) {
+    try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
+  } else {
+    openTab(context)
   }
 }
 
@@ -895,21 +1172,33 @@ function activate(context) {
       resolveWebviewView(view) {
         sidebarView = view
         view.webview.options = { enableScripts: true }
-        view.webview.html = sidebarHtml()
         view.onDidDispose(() => {
+          sidebarWebviews.delete(view.webview)
           if (sidebarView === view) sidebarView = null
         })
         view.webview.onDidReceiveMessage(async (m) => {
           if (!m || !m.type) return
+          // Side-bar actions travel as fb-* messages but are host UI intents,
+          // not bridge traffic: handle them before the bridge router.
+          if (m.type === 'fb-sidebar-open-thread') {
+            openThreadInTab(context, m.threadId, m.projectPath)
+            return
+          }
+          if (m.type === 'fb-sidebar-press') {
+            pressMenuInTab(context, m.selector)
+            return
+          }
+          if (m.type === 'fb-sidebar-reload') {
+            loadSidebar(context, view)
+            return
+          }
+          if (m.type.startsWith('fb-')) {
+            handleBridgeMessage(view.webview, m)
+            return
+          }
           if (m.type === 'open') openTab(context)
-          else if (m.type === 'select' && m.url) switchRuntime(context, String(m.url))
-          else if (m.type === 'refresh') refreshSidebar()
         })
-        refreshSidebar()
-        if (refreshTimer) clearInterval(refreshTimer)
-        refreshTimer = setInterval(() => {
-          if (sidebarView && sidebarView.visible) refreshSidebar()
-        }, REFRESH_MS)
+        loadSidebar(context, view)
       },
     }),
   )
@@ -938,8 +1227,6 @@ function activate(context) {
 }
 
 function deactivate() {
-  if (refreshTimer) clearInterval(refreshTimer)
-  refreshTimer = null
   for (const [, c] of sseClients) {
     try {
       c.ctl.abort()
@@ -959,4 +1246,4 @@ module.exports = { activate, deactivate }
 // Test hooks: the page bridge plus the host handlers that need a live
 // runtime. Tests stub `vscode` and drive these directly; the packaged
 // extension uses only activate/deactivate.
-module.exports.__test = { bridgeScript, streamHttp, handleBridgeMessage, closeWebviewConnections, beginPage, beginPageTransition, forgetPages, pageFor, newPageToken, UnsupportedVersion }
+module.exports.__test = { bridgeScript, streamHttp, handleBridgeMessage, closeWebviewConnections, beginPage, beginPageTransition, forgetPages, pageFor, newPageToken, UnsupportedVersion, openThreadInTab, pressMenuInTab, switchRuntime, trackSidebarWebview }
