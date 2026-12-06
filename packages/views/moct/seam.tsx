@@ -139,6 +139,10 @@ export function refusalMessage(body: unknown, status: number): string {
  * The body of a refusal is moct-be's `{ok:false,error}` relayed by the host (or
  * the host's own refusal), which is the only thing a reader can act on, so it
  * is carried through instead of a generic failure string.
+ *
+ * Cookie-auth writes must echo one CSRF cookie back in `X-CSRF-Token`
+ * (server/internal/middleware/auth.go), preferring the session-bound value
+ * that survives a sliding renewal — the same binding ApiClient uses.
  */
 export async function callJson<T>(
   path: string,
@@ -146,12 +150,19 @@ export async function callJson<T>(
   init: { method: "GET" | "PUT" | "POST"; body?: unknown } = { method: "GET" },
 ): Promise<Answer<T>> {
   try {
+    const cookies = typeof document === "undefined" ? "" : document.cookie;
+    const readCookie = (name: string): string | null => {
+      const match = cookies.split("; ").find((c) => c.startsWith(`${name}=`));
+      return match ? match.slice(name.length + 1) || null : null;
+    };
+    const csrf = readCookie("multica_csrf_session") ?? readCookie("multica_csrf");
     const response = await fetch(path, {
       method: init.method,
-      headers:
-        init.body === undefined
-          ? { accept: "application/json" }
-          : { accept: "application/json", "content-type": "application/json" },
+      headers: {
+        accept: "application/json",
+        ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+        ...(csrf === null ? {} : { "X-CSRF-Token": csrf }),
+      },
       credentials: "same-origin",
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     });
