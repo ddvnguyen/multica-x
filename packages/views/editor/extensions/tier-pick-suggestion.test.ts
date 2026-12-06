@@ -184,7 +184,7 @@ describe("buildTierPickItems", () => {
   it("returns every tier under a leading Auto row", () => {
     const items = buildTierPickItems(fakeQc(), "");
     expect(items[0]).toMatchObject({ id: "auto", isAuto: true, disabled: false });
-    expect(items.filter((t) => !t.isAuto).map((t) => t.name)).toEqual(["fast", "slow"]);
+    expect(items.filter((t) => !t.isAuto).map((t) => t.name)).toEqual(["fast"]);
   });
 
   it("filters tiers by name but keeps Auto", () => {
@@ -192,10 +192,9 @@ describe("buildTierPickItems", () => {
     expect(items.map((t) => t.name)).toEqual(["", "fast"]);
   });
 
-  it("flags disabled tiers", () => {
+  it("hides disabled tiers", () => {
     const items = buildTierPickItems(fakeQc(), "");
-    expect(items.find((t) => t.name === "slow")?.disabled).toBe(true);
-    expect(items.find((t) => t.name === "slow")?.disabledReason).toBe("disabled");
+    expect(items.find((t) => t.name === "slow")).toBeUndefined();
     expect(items.find((t) => t.name === "fast")?.disabled).toBe(false);
   });
 
