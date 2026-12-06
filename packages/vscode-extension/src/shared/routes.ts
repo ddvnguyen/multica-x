@@ -16,8 +16,44 @@ export function singletonPath(view: SingletonView): string {
   return view === "board" ? "issues" : view;
 }
 
- /** One panel per resource: the board, or one issue. */
- export function panelKey(route: RouteDescriptor): string {
+/**
+ * Every other page the web app routes, by the first segment under the
+ * workspace slug (M-741 slice 2). This is the route table: a path reaches a
+ * tab only if its root is here, so the side bar can never open a tab that
+ * mounts nothing. Issues, Inbox, Decisions and My issues keep their own views
+ * above because they carry filter state of their own.
+ *
+ * `label` is the tab title's noun; `detail` says the page takes a resource id
+ * (the second segment) so the title can name it.
+ */
+export interface PageRootSpec {
+  label: string;
+  detail?: string;
+}
+
+export const PAGE_ROOTS: Record<string, PageRootSpec> = {
+  projects: { label: "Projects", detail: "Project" },
+  autopilots: { label: "Autopilots", detail: "Autopilot" },
+  runtimes: { label: "Runtimes", detail: "Runtime" },
+  docs: { label: "Docs", detail: "Doc" },
+  skills: { label: "Skills", detail: "Skill" },
+  agents: { label: "Agents", detail: "Agent" },
+  members: { label: "Members", detail: "Member" },
+  squads: { label: "Squads", detail: "Squad" },
+  views: { label: "Views" },
+  apps: { label: "Apps", detail: "App" },
+  chat: { label: "Chat" },
+  attachments: { label: "Attachment" },
+  usage: { label: "Usage" },
+  settings: { label: "Settings" },
+};
+
+/**
+ * One panel per resource: the board, one issue, or one page path. A page is
+ * keyed by its whole path, so `squads/<id>` and `squads` are two tabs while a
+ * query forwarded to either stays in the tab that owns it.
+ */
+export function panelKey(route: RouteDescriptor): string {
   switch (route.view) {
     case "board":
     case "inbox":
@@ -26,10 +62,12 @@ export function singletonPath(view: SingletonView): string {
       return route.view;
     case "issue":
       return `issue:${route.issueId}`;
+    case "page":
+      return `page:${route.path}`;
   }
- }
- 
- export function panelTitle(route: RouteDescriptor): string {
+}
+
+export function panelTitle(route: RouteDescriptor): string {
   switch (route.view) {
     case "board":
       return "Multica Board";
@@ -41,7 +79,31 @@ export function singletonPath(view: SingletonView): string {
       return "Multica My issues";
     case "issue":
       return `Multica ${route.issueId}`;
+    case "page":
+      return `Multica ${pageTitle(route.path)}`;
   }
+}
+
+/**
+ * The tab title for a page path: `Projects`, `Project 01a2…`, `Doc history`.
+ * A path outside the table (a deep link nothing mounts) names its own tail
+ * rather than showing an empty title.
+ */
+export function pageTitle(path: string): string {
+  const segments = path.split("/").filter((part) => part !== "");
+  const root = segments[0] === undefined ? "" : segments[0];
+  const spec = PAGE_ROOTS[root];
+  if (spec === undefined) {
+    const tail = segments[segments.length - 1];
+    return tail === undefined ? "Multica" : tail;
+  }
+  if (root === "attachments") return spec.label;
+  const id = segments[1];
+  if (spec.detail === undefined || id === undefined) return spec.label;
+  const last = segments[segments.length - 1] ?? id;
+  if (root === "docs" && last === "history") return `${spec.detail} history`;
+  if (root === "docs" && id === "folders") return "Doc folder";
+  return `${spec.detail} ${decodeURIComponent(last)}`;
 }
 
 /**
@@ -52,7 +114,7 @@ export function singletonPath(view: SingletonView): string {
 export function issueTabTitle(identifier: string, title?: string): string {
   const clean = title?.trim();
   return clean === undefined || clean === "" ? `Multica ${identifier}` : `${identifier} · ${clean}`;
- }
+}
 
 function queryOf(raw: string): string | undefined {
   const query = raw.startsWith("?") ? raw.slice(1) : raw;
@@ -64,9 +126,10 @@ function queryOf(raw: string): string | undefined {
  *
  * `/<slug>/issues` is the board and `/<slug>/issues/<key>` its one depth;
  * `/<slug>/inbox`, `/<slug>/decisions` and `/<slug>/my-issues` are singleton
- * views with no depth. An optional query carries through because each page's
- * own filters live there. `null` is any path this host cannot show; callers
- * refuse it rather than open a blank panel.
+ * views with no depth. Every other page is `page` with the path that follows
+ * the slug when its root is in `PAGE_ROOTS`. An optional query carries through
+ * because each page's own filters live there. `null` is any path this host
+ * cannot show; callers refuse it rather than open a blank panel.
  */
 export function parseRoute(path: string): RouteDescriptor | null {
   const hash = path.indexOf("#");
@@ -94,6 +157,14 @@ export function parseRoute(path: string): RouteDescriptor | null {
     if (parts.length < 2) return null;
     return query === undefined ? { view: tail } : { view: tail, query };
   }
+
+  // The first segment is the workspace slug, so a page is read from the
+  // second one onward; a bare `/<slug>` is not a page.
+  const root = parts[1];
+  if (root !== undefined && PAGE_ROOTS[root] !== undefined) {
+    const page = parts.slice(1).join("/");
+    return query === undefined ? { view: "page", path: page } : { view: "page", path: page, query };
+  }
   return null;
 }
 
@@ -105,7 +176,9 @@ export function routePath(slug: string, route: RouteDescriptor): string {
       ? `${base}/issues`
       : route.view === "issue"
         ? `${base}/issues/${encodeURIComponent(route.issueId)}`
-        : `${base}/${route.view}`;
+        : route.view === "page"
+          ? `${base}/${route.path}`
+          : `${base}/${route.view}`;
   return route.query === undefined || route.query === ""
     ? pathname
     : `${pathname}?${route.query}`;

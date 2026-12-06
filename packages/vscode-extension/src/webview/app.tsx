@@ -1,18 +1,42 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  AgentDetailPage,
+  AttachmentPreviewPage,
+  AgentsPage,
+  AllViewsPage,
+  AppDetailPage,
+  AppsPage,
+  AutopilotDetailPage,
+  AutopilotsPage,
+  ChatPage,
   CoreProvider,
+  DashboardPage,
   DecisionsPage,
+  DocHistoryPage,
+  DocPage,
+  DocsHomePage,
   ErrorBoundary,
   HostStorageProvider,
   InboxPage,
   IssueDetailRoute,
   IssuesPage,
+  MemberDetailPage,
   ModalRegistry,
   MyIssuesPage,
   NavigationProvider,
   PageChromeProvider,
+  ProjectDetail,
+  ProjectsPage,
   RESOURCES,
+  RuntimeDetailPage,
+  RuntimeSettingsPage,
+  RuntimesPage,
+  SettingsPage,
   SidebarProvider,
+  SkillDetailPage,
+  SkillsPage,
+  SquadDetailPage,
+  SquadsPage,
   Toaster,
   ViewStoreProvider,
   WorkspaceSlugProvider,
@@ -172,8 +196,10 @@ function PanelSurface({
                     <InboxPage />
                   ) : route.view === "decisions" ? (
                     <DecisionsPage />
-                  ) : (
+                  ) : route.view === "my-issues" ? (
                     <MyIssuesPage />
+                  ) : (
+                    <PageRoute path={route.path} />
                   )}
                 </div>
               </ErrorBoundary>
@@ -184,6 +210,76 @@ function PanelSurface({
         </NavigationProvider>
       </HostStorageProvider>
     </ViewStoreProvider>
+  );
+}
+
+/**
+ * The page a `page` route names (M-741 slice 2).
+ *
+ * One case per root in the shared route table, so a side-bar link or an in-app
+ * link mounts the web page it points at instead of leaving VS Code. A path the
+ * table accepts but this build cannot mount (an attachment preview) says so
+ * in place, never a blank tab.
+ */
+function PageRoute({ path }: { path: string }) {
+  const segments = path.split("/").filter((part) => part !== "");
+  const root = segments[0] ?? "";
+  const id = segments[1] === undefined ? undefined : decodeURIComponent(segments[1]);
+  const last = segments[segments.length - 1] ?? "";
+  switch (root) {
+    case "projects":
+      return id === undefined ? <ProjectsPage /> : <ProjectDetail projectId={id} />;
+    case "autopilots":
+      return id === undefined ? <AutopilotsPage /> : <AutopilotDetailPage autopilotId={id} />;
+    case "runtimes": {
+      if (id === undefined) return <RuntimesPage />;
+      const runtimeId = segments[3];
+      if (segments[2] === "runtime" && runtimeId !== undefined) {
+        return (
+          <RuntimeSettingsPage machineId={id} runtimeId={decodeURIComponent(runtimeId)} />
+        );
+      }
+      return <RuntimeDetailPage runtimeId={id} />;
+    }
+    case "docs":
+      if (id === undefined) return <DocsHomePage />;
+      if (last === "history") return <DocHistoryPage docId={id} />;
+      return <DocPage docId={id} />;
+    case "skills":
+      return id === undefined ? <SkillsPage /> : <SkillDetailPage skillId={id} />;
+    case "agents":
+      return id === undefined ? <AgentsPage /> : <AgentDetailPage agentId={id} />;
+    case "members":
+      return id === undefined ? <PageUnavailable path={path} /> : <MemberDetailPage userId={id} />;
+    case "squads":
+      return id === undefined ? <SquadsPage /> : <SquadDetailPage />;
+    case "views":
+      return <AllViewsPage />;
+    case "apps":
+      return id === undefined ? <AppsPage /> : <AppDetailPage toolkitSlug={id} />;
+    case "chat":
+      return <ChatPage />;
+    case "settings":
+      return <SettingsPage />;
+    case "usage":
+      return <DashboardPage />;
+    case "attachments":
+      return id === undefined ? (
+        <PageUnavailable path={path} />
+      ) : (
+        <AttachmentPreviewPage attachmentId={id} />
+      );
+    default:
+      return <PageUnavailable path={path} />;
+  }
+}
+
+function PageUnavailable({ path }: { path: string }) {
+  return (
+    <Message
+      title="This page is not in VS Code yet"
+      body={`Multica page “${path}” has no VS Code view in this build. Open it in the web app instead.`}
+    />
   );
 }
 

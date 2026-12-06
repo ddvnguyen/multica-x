@@ -33,6 +33,17 @@ const SINGLETON_COMMANDS: Array<{ command: string; route: RouteDescriptor }> = [
   { command: "multica.openInbox", route: { view: "inbox" } },
   { command: "multica.openDecisions", route: { view: "decisions" } },
   { command: "multica.openMyIssues", route: { view: "my-issues" } },
+  // M-741 slice 2: pages with no side-bar row of their own open from the
+  // Command Palette as one tab per page.
+  { command: "multica.openChat", route: { view: "page", path: "chat" } },
+  { command: "multica.openProjects", route: { view: "page", path: "projects" } },
+  { command: "multica.openAgents", route: { view: "page", path: "agents" } },
+  { command: "multica.openSquads", route: { view: "page", path: "squads" } },
+  { command: "multica.openSkills", route: { view: "page", path: "skills" } },
+  { command: "multica.openRuntimes", route: { view: "page", path: "runtimes" } },
+  { command: "multica.openDocs", route: { view: "page", path: "docs" } },
+  { command: "multica.openAutopilots", route: { view: "page", path: "autopilots" } },
+  { command: "multica.openApps", route: { view: "page", path: "apps" } },
 ];
 
 const SIDEBAR_AREAS: SidebarFixedArea[] = ["work", "docs", "team"];
@@ -115,9 +126,10 @@ export function activate(context: vscode.ExtensionContext): void {
       }),
     ),
     vscode.commands.registerCommand("multica.openSettings", () => {
-      // Slice 2 adds the settings page; until then the gear answers with a
-      // plain message, never nothing and never an external browser.
-      void vscode.window.showInformationMessage("Settings is not available yet.");
+      // M-741 slice 2: the gear in each side-bar header opens the web's own
+      // settings page, with its menu, as a tab.
+      void manager.open({ view: "page", path: "settings" });
+      reportActiveTab();
     }),
     vscode.commands.registerCommand("multica.openIssue", async () => {
       const value = await vscode.window.showInputBox({
