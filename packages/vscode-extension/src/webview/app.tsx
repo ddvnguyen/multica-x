@@ -1,46 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  AgentCreatedPage,
-  AgentDetailPage,
-  AiBuilderSessionPage,
-  AttachmentPreviewPage,
-  AgentsPage,
-  AllViewsPage,
-  AppDetailPage,
-  AppsPage,
-  AutopilotDetailPage,
-  AutopilotsPage,
-  ChatPage,
-  ChooseRuntimePage,
   CoreProvider,
-  DashboardPage,
-  DecisionsPage,
-  DocHistoryPage,
-  DocPage,
-  DocsHomePage,
   ErrorBoundary,
   HostStorageProvider,
-  InboxPage,
-  IssueDetailRoute,
-  IssuesPage,
-  ManualCreateAgentPage,
-  MemberDetailPage,
-  ModalRegistry,
-  MyIssuesPage,
   NavigationProvider,
   PageChromeProvider,
-  ProjectDetail,
-  ProjectsPage,
-  RESOURCES,
-  RuntimeDetailPage,
-  RuntimeSettingsPage,
-  RuntimesPage,
-  SettingsPage,
   SidebarProvider,
-  SkillDetailPage,
-  SkillsPage,
-  SquadDetailPage,
-  SquadsPage,
   Toaster,
   ViewStoreProvider,
   WorkspaceSlugProvider,
@@ -48,8 +13,46 @@ import {
   pickLocale,
   setCurrentWorkspace,
   useWorkspaceList,
-} from "../fork";
-import type { StorageAdapter } from "../fork";
+} from "../fork-core";
+import type { StorageAdapter } from "../fork-core";
+import type { LocaleResources, SupportedLocale } from "../fork-core";
+import {
+  AgentCreatedPage,
+  AgentDetailPage,
+  AgentsPage,
+  AiBuilderSessionPage,
+  AllViewsPage,
+  AppDetailPage,
+  AppsPage,
+  AttachmentPreviewPage,
+  AutopilotDetailPage,
+  AutopilotsPage,
+  ChatPage,
+  ChooseRuntimePage,
+  DashboardPage,
+  DecisionsPage,
+  DocHistoryPage,
+  DocPage,
+  DocsHomePage,
+  InboxPage,
+  IssueDetailRoute,
+  IssuesPage,
+  ManualCreateAgentPage,
+  MemberDetailPage,
+  ModalRegistry,
+  MyIssuesPage,
+  ProjectDetail,
+  ProjectsPage,
+  RuntimeDetailPage,
+  RuntimeSettingsPage,
+  RuntimesPage,
+  SettingsPage,
+  SkillDetailPage,
+  SkillsPage,
+  SquadDetailPage,
+  SquadsPage,
+} from "../fork-pages";
+import { loadLocaleResources } from "../fork-locales";
 import type { BootPayload, RouteDescriptor } from "../shared/protocol";
 import { panelKey } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
@@ -77,6 +80,19 @@ export function App({ initial }: { initial: BootPayload }) {
   // reopen and is shared across panels by the host.
   const localeAdapter = useMemo(() => createPanelLocaleAdapter(storage), [storage]);
   const locale = useMemo(() => pickLocale(localeAdapter), [localeAdapter]);
+  const [resources, setResources] = useState<Record<string, LocaleResources> | null>(null);
+  useEffect(() => {
+    let live = true;
+    // The nine-language map stays out of the entry chunk (M-761): load the
+    // active language alone. English arrives with the shell build, so a
+    // non-English tab paints English for one commit rather than blanking.
+    void loadLocaleResources(locale as SupportedLocale).then((namespaces) => {
+      if (live) setResources({ [locale]: namespaces });
+    });
+    return () => {
+      live = false;
+    };
+  }, [locale]);
 
   if (!boot.signedIn) return <SignedOut serverUrl={boot.serverUrl} />;
 
@@ -95,7 +111,7 @@ export function App({ initial }: { initial: BootPayload }) {
         os: detectOs(),
       }}
       locale={locale}
-      resources={{ [locale]: RESOURCES[locale] }}
+      resources={resources ?? { en: {} }}
       localeAdapter={localeAdapter}
       // Cross-device sync would write the account's language from a tab that
       // may share no session with the web app; the local choice is enough.
@@ -244,35 +260,40 @@ function PanelSurface({
           <PageChromeProvider>
             <SidebarProvider storage={storage} className="contents">
               <ErrorBoundary resetKeys={[panelKey(route)]}>
-                <div className="flex h-full min-h-0 flex-col">
-                  {route.view === "board" ? (
-                    <IssuesPage />
-                  ) : route.view === "issue" ? (
-                    <IssueDetailRoute
-                      routeId={route.issueId}
-                      deliverable={route.deliverable}
-                    />
-                  ) : route.view === "inbox" ? (
-                    <InboxPage />
-                  ) : route.view === "decisions" ? (
-                    <DecisionsPage />
-                  ) : route.view === "my-issues" ? (
-                    <MyIssuesPage />
-                  ) : (
-                    <PageRoute path={route.path} query={route.query} />
-                  )}
-                </div>
+                {/* Pages arrive through React.lazy (M-761): the fallback owns
+                the tab while the route's own chunk loads, never a blank tab. */}
+                <Suspense fallback={<Message title="Loading…" />}>
+                  <div className="flex h-full min-h-0 flex-col">
+                    {route.view === "board" ? (
+                      <IssuesPage />
+                    ) : route.view === "issue" ? (
+                      <IssueDetailRoute
+                        routeId={route.issueId}
+                        deliverable={route.deliverable}
+                      />
+                    ) : route.view === "inbox" ? (
+                      <InboxPage />
+                    ) : route.view === "decisions" ? (
+                      <DecisionsPage />
+                    ) : route.view === "my-issues" ? (
+                      <MyIssuesPage />
+                    ) : (
+                      <PageRoute path={route.path} query={route.query} />
+                    )}
+                  </div>
+                </Suspense>
               </ErrorBoundary>
             </SidebarProvider>
           </PageChromeProvider>
-          <ModalRegistry />
+          <Suspense fallback={null}>
+            <ModalRegistry />
+          </Suspense>
           <Toaster />
         </NavigationProvider>
       </HostStorageProvider>
     </ViewStoreProvider>
   );
 }
-
 /**
  * The page a `page` route names (M-741 slice 2).
  *

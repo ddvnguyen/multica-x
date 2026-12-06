@@ -1,12 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   CoreProvider,
   ErrorBoundary,
   HostStorageProvider,
-  ModalRegistry,
   NavigationProvider,
   PageChromeProvider,
-  RESOURCES,
   SidebarProvider,
   SpacePanelContent,
   Toaster,
@@ -16,16 +14,17 @@ import {
   pickLocale,
   setCurrentWorkspace,
   useWorkspaceList,
-} from "../fork";
-import type { NavigationAdapter, StorageAdapter } from "../fork";
-import type { AppSpaceId } from "../fork";
+} from "../fork-core";
+import type { NavigationAdapter, StorageAdapter } from "../fork-core";
+import type { AppSpaceId, LocaleResources, SupportedLocale } from "../fork-core";
+import { ModalRegistry } from "../fork-pages";
+import { loadLocaleResources } from "../fork-locales";
 import type { BootPayload, RouteDescriptor, SidebarFixedArea } from "../shared/protocol";
 import { parseRoute, sidebarActivePath } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
 import { installImageBridge } from "./image-bridge";
 import { installLinkInterceptor } from "./link-interceptor";
 import { createPanelLocaleAdapter } from "./locale";
-
 /**
  * One side bar's app: the web's own space panel for its fixed area, not a copy.
  *
@@ -53,6 +52,16 @@ export function SidebarApp({ initial }: { initial: SidebarBoot }) {
   // view that reads the adapter must not throw in the side bar either.
   const localeAdapter = useMemo(() => createPanelLocaleAdapter(storage), [storage]);
   const locale = useMemo(() => pickLocale(localeAdapter), [localeAdapter]);
+  const [resources, setResources] = useState<Record<string, LocaleResources> | null>(null);
+  useEffect(() => {
+    let live = true;
+    void loadLocaleResources(locale as SupportedLocale).then((namespaces) => {
+      if (live) setResources({ [locale]: namespaces });
+    });
+    return () => {
+      live = false;
+    };
+  }, [locale]);
 
   if (!boot.signedIn) {
     return (
@@ -77,7 +86,7 @@ export function SidebarApp({ initial }: { initial: SidebarBoot }) {
         os: detectOs(),
       }}
       locale={locale}
-      resources={{ [locale]: RESOURCES[locale] }}
+      resources={resources ?? { en: {} }}
       localeAdapter={localeAdapter}
       syncUserLocale={false}
     >
@@ -235,7 +244,9 @@ function SidebarSurface({
               </ErrorBoundary>
             </SidebarProvider>
           </PageChromeProvider>
-          <ModalRegistry />
+          <Suspense fallback={null}>
+            <ModalRegistry />
+          </Suspense>
           <Toaster />
         </NavigationProvider>
       </HostStorageProvider>

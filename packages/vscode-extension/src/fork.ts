@@ -24,7 +24,9 @@ export { createIssueViewStore } from "@multica/core/issues/stores/view-store";
 export { NavigationProvider } from "@multica/views/navigation";
 export type { NavigationAdapter } from "@multica/views/navigation";
 export { PageChromeProvider } from "@multica/views/layout";
-export { RESOURCES } from "@multica/views/locales";
+// Locales load per active language through `fork-locales.ts` (M-761): the
+// nine-language `RESOURCES` map stays out of the entry chunks.
+export { loadLocaleResources } from "./fork-locales";
 // The webview keeps the reader's language in its own storage, the way the dsh
 // island does: same resolution rule (`pickLocale`), no Multica cookie.
 export { pickLocale } from "@multica/core/i18n";

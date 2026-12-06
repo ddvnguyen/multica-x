@@ -7,11 +7,13 @@ import type { BootPayload } from "../shared/protocol";
 /**
  * Build a panel's HTML from the built webview bundle.
  *
- * Three things have to be true for the app to boot inside a webview: every
+ * Four things have to be true for the app to boot inside a webview: every
  * asset is addressed through `asWebviewUri` (the document's own origin cannot
  * read the extension's files), every script carries the nonce the CSP names,
- * and the boot payload is available before the module runs. Module scripts are
- * deferred, so the inline script in `<head>` lands first.
+ * lazy chunks loaded through `import()` reuse that nonce (M-761: pages and
+ * the modal registry arrive after first paint), and the boot payload is
+ * available before the module runs. Module scripts are deferred, so the
+ * inline script in `<head>` lands first.
  */
 export function renderWebviewHtml(
   webview: vscode.Webview,
@@ -45,10 +47,20 @@ export function renderWebviewHtml(
   ].join("; ");
 
   const bootScript = `window.__MULTICA_BOOT__ = ${JSON.stringify(boot).replace(/</g, "\\u003c")};`;
+  // Dynamic `import()` of a lazy chunk appends a `<script>` without a nonce,
+  // which `script-src 'nonce-…'` blocks. Vite stamps `__VITE_PRELOAD__` only
+  // when `modulePreload` is on (ours is off: the host owns the script tags),
+  // so set the nonce the bundler reads at runtime: rolldown-vite inlines
+  // `document.nonce` lookups, and esbuild-injected chunks read
+  // `window.__esbuild_nonce__` — cover both before any module runs.
+  const nonceScript = [
+    `window.__esbuild_nonce__=${JSON.stringify(nonce)};`,
+    `if("nonce" in document){try{document.nonce=${JSON.stringify(nonce)};}catch(e){}}`,
+  ].join("");
   const withBoot = injectAt(
     html,
     "<head>",
-    `<head>\n<meta http-equiv="Content-Security-Policy" content="${csp};" />\n<script nonce="${nonce}">${bootScript}</script>`,
+    `<head>\n<meta http-equiv="Content-Security-Policy" content="${csp};" />\n<script nonce="${nonce}">${bootScript}${nonceScript}</script>`,
   );
   return injectAt(
     withBoot,
