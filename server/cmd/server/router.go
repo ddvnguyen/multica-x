@@ -1879,6 +1879,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/rate-limits", h.ReportTaskRateLimits)
 		r.Post("/tasks/{taskId}/messages", h.ReportTaskMessages)
 		r.Get("/tasks/{taskId}/messages", h.ListTaskMessages)
+		r.Post("/tasks/{taskId}/step-telemetry", h.ReportStepTelemetry)
 		r.Post("/tasks/{taskId}/cancel-ack", h.AckTaskCancelled)
 
 		// Structured agent questions (M-81). The daemon opens a group when the
