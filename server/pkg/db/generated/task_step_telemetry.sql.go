@@ -12,13 +12,12 @@ import (
 )
 
 const createTaskStepTelemetry = `-- name: CreateTaskStepTelemetry :one
-INSERT INTO task_step_telemetry (id, task_id, seq, step_index, event_kind, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, context_tokens, duration_ms, metadata)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+INSERT INTO task_step_telemetry (task_id, seq, step_index, event_kind, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, context_tokens, duration_ms, metadata)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 RETURNING id, task_id, seq, step_index, event_kind, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, context_tokens, duration_ms, metadata, created_at
 `
 
 type CreateTaskStepTelemetryParams struct {
-	ID               pgtype.UUID `json:"id"`
 	TaskID           pgtype.UUID `json:"task_id"`
 	Seq              int32       `json:"seq"`
 	StepIndex        int32       `json:"step_index"`
@@ -35,7 +34,6 @@ type CreateTaskStepTelemetryParams struct {
 
 func (q *Queries) CreateTaskStepTelemetry(ctx context.Context, arg CreateTaskStepTelemetryParams) (TaskStepTelemetry, error) {
 	row := q.db.QueryRow(ctx, createTaskStepTelemetry,
-		arg.ID,
 		arg.TaskID,
 		arg.Seq,
 		arg.StepIndex,

@@ -496,31 +496,37 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		// Emit step telemetry for each assistant message with per-step usage.
 		// Only emit for top-level messages (no ParentToolUseID) to avoid
 		// double-counting subagent work. Use content.Usage for per-step
-		// tokens, not t.usage which is cumulative.
+		// tokens, not t.usage which is cumulative. Skip messages already
+		// counted by handleAssistantWithStream (tracked in seenUsage) to
+		// avoid duplicate step events.
 		var assistantTelemetry *StepTelemetry
 		if t.opts.OnStepTelemetry != nil && msg.ParentToolUseID == "" && msg.Message != nil {
 			var content claudeMessageContent
 			if err := json.Unmarshal(msg.Message, &content); err == nil && content.Model != "" && content.Usage != nil {
-				stepUsage := TokenUsage{
-					InputTokens:      content.Usage.InputTokens,
-					OutputTokens:     content.Usage.OutputTokens,
-					CacheReadTokens:  content.Usage.CacheReadInputTokens,
-					CacheWriteTokens: content.Usage.CacheCreationInputTokens,
-				}
-				t.stepIndex++
-				var durationMs int64
-				if !t.lastStepTime.IsZero() {
-					durationMs = now.Sub(t.lastStepTime).Milliseconds()
-				}
-				t.lastStepTime = now
-				ctxTokens := stepUsage.InputTokens + stepUsage.CacheReadTokens + stepUsage.CacheWriteTokens
-				assistantTelemetry = &StepTelemetry{
-					StepIndex:    t.stepIndex,
-					EventKind:    "assistant",
-					Model:        content.Model,
-					Usage:        stepUsage,
-					DurationMs:   durationMs,
-					ContextTokens: ctxTokens,
+				// Guard: skip if handleAssistantWithStream already counted this usage.
+				_, alreadyCounted := t.seenUsage[content.ID]
+				if !alreadyCounted {
+					stepUsage := TokenUsage{
+						InputTokens:      content.Usage.InputTokens,
+						OutputTokens:     content.Usage.OutputTokens,
+						CacheReadTokens:  content.Usage.CacheReadInputTokens,
+						CacheWriteTokens: content.Usage.CacheCreationInputTokens,
+					}
+					t.stepIndex++
+					var durationMs int64
+					if !t.lastStepTime.IsZero() {
+						durationMs = now.Sub(t.lastStepTime).Milliseconds()
+					}
+					t.lastStepTime = now
+					ctxTokens := stepUsage.InputTokens + stepUsage.CacheReadTokens + stepUsage.CacheWriteTokens
+					assistantTelemetry = &StepTelemetry{
+						StepIndex:    t.stepIndex,
+						EventKind:    "assistant",
+						Model:        content.Model,
+						Usage:        stepUsage,
+						DurationMs:   durationMs,
+						ContextTokens: ctxTokens,
+					}
 				}
 			}
 		}

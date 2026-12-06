@@ -238,7 +238,8 @@ func buildContextReceipt(in contextReceiptInput) ContextReceipt {
 			Kind:     ReceiptKindMemory,
 			Bytes:    len(in.MemoryBlock),
 			SHA256:   receiptHash(in.MemoryBlock),
-			Delivery: ReceiptDeliveryInline,
+			Delivery: ReceiptDeliveryEmbedded,
+			Parent:   ReceiptKindTaskPrompt,
 			Load:     ReceiptLoadDelivered,
 		})
 	}

@@ -5,7 +5,7 @@
 -- only have ContextReceipt and stream tokens.
 CREATE TABLE task_step_telemetry (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    task_id UUID NOT NULL,
+    task_id UUID NOT NULL REFERENCES agent_task_queue(id) ON DELETE CASCADE,
     seq INTEGER NOT NULL,
     step_index INTEGER NOT NULL,
     event_kind TEXT NOT NULL,

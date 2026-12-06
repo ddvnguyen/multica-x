@@ -10669,18 +10669,18 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	defer stopUsageFlush()
 	// M-774: emit step-level telemetry for each agent execution step.
 	// Buffer telemetry in a channel, drain in a dedicated goroutine with a
-	// detached context so the final events survive run cancellation. On
+	// per-request context so the final events survive run cancellation. On
 	// shutdown, signal the goroutine to drain and wait briefly.
 	telemetryCh := make(chan StepTelemetryData, 64)
 	telemetryDone := make(chan struct{})
-	telemetryCtx, telemetryCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer telemetryCancel()
 	go func() {
 		defer close(telemetryDone)
 		for data := range telemetryCh {
-			if err := d.client.ReportStepTelemetry(telemetryCtx, task.ID, data); err != nil {
+			reqCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if err := d.client.ReportStepTelemetry(reqCtx, task.ID, data); err != nil {
 				taskLog.Debug("step telemetry report failed", "error", err)
 			}
+			cancel()
 		}
 	}()
 	execOpts.OnStepTelemetry = func(telemetry agent.StepTelemetry) {

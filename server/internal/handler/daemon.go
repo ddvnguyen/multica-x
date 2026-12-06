@@ -6920,10 +6920,9 @@ type StepTelemetryRequest struct {
 	OutputTokens        int64             `json:"output_tokens"`
 	CacheRead           int64             `json:"cache_read"`
 	CacheWrite          int64             `json:"cache_write"`
-	DurationMs          int64             `json:"duration_ms"`
-	ContextTokens       int64             `json:"context_tokens"`
-	OriginalOutputBytes int64             `json:"original_output_bytes,omitempty"`
-	Metadata            map[string]string `json:"metadata,omitempty"`
+	DurationMs   int64             `json:"duration_ms"`
+	ContextTokens int64             `json:"context_tokens"`
+	Metadata      map[string]string `json:"metadata,omitempty"`
 }
 
 // ReportStepTelemetry receives step-level telemetry from the daemon.
@@ -6968,8 +6967,7 @@ func (h *Handler) ReportStepTelemetry(w http.ResponseWriter, r *http.Request) {
 		CacheWriteTokens:    req.CacheWrite,
 		DurationMs:          pgtype.Int8{Int64: req.DurationMs, Valid: req.DurationMs > 0},
 		ContextTokens:       req.ContextTokens,
-		OriginalOutputBytes: pgtype.Int8{Int64: req.OriginalOutputBytes, Valid: req.OriginalOutputBytes > 0},
-		Metadata:            metadataBytes,
+		Metadata: metadataBytes,
 	}
 	if _, err := h.Queries.CreateTaskStepTelemetry(r.Context(), params); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to persist telemetry")
