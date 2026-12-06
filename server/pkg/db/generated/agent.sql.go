@@ -11917,6 +11917,36 @@ func (q *Queries) RestoreAgent(ctx context.Context, id pgtype.UUID) (Agent, erro
 	return i, err
 }
 
+const roleHasOptedInImplementer = `-- name: RoleHasOptedInImplementer :one
+SELECT EXISTS (
+    SELECT 1
+    FROM agent implementer
+    WHERE implementer.implements_role_id = $1
+      AND implementer.workspace_id = $2
+      AND implementer.subtype = 'agent'
+      AND (implementer.allow_human_triggered_admin OR implementer.allow_cross_workspace)
+) AS protected
+`
+
+type RoleHasOptedInImplementerParams struct {
+	RoleID      pgtype.UUID `json:"role_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// M-752 R5: whether the Role is implemented by an agent that opted in to
+// trusted automation. An implementing agent inherits the Role's instructions
+// and enabled skills (service/role_composition.go), so changing the Role
+// changes what that trusted agent is told to do. The link only protects this
+// way: an Agent's own content never reaches the Role. Archived implementers
+// count — they hold the link and can be restored — and the workspace check
+// mirrors the composition, which refuses a Role from another workspace.
+func (q *Queries) RoleHasOptedInImplementer(ctx context.Context, arg RoleHasOptedInImplementerParams) (bool, error) {
+	row := q.db.QueryRow(ctx, roleHasOptedInImplementer, arg.RoleID, arg.WorkspaceID)
+	var protected bool
+	err := row.Scan(&protected)
+	return protected, err
+}
+
 const setAgentAccount = `-- name: SetAgentAccount :one
 UPDATE agent SET account_mode = $2, account_id = $3, updated_at = now()
 WHERE id = $1

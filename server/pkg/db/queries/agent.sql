@@ -256,6 +256,23 @@ UPDATE agent SET tier_role = NULL, updated_at = now()
 WHERE id = $1
 RETURNING *;
 
+-- name: RoleHasOptedInImplementer :one
+-- M-752 R5: whether the Role is implemented by an agent that opted in to
+-- trusted automation. An implementing agent inherits the Role's instructions
+-- and enabled skills (service/role_composition.go), so changing the Role
+-- changes what that trusted agent is told to do. The link only protects this
+-- way: an Agent's own content never reaches the Role. Archived implementers
+-- count — they hold the link and can be restored — and the workspace check
+-- mirrors the composition, which refuses a Role from another workspace.
+SELECT EXISTS (
+    SELECT 1
+    FROM agent implementer
+    WHERE implementer.implements_role_id = sqlc.arg('role_id')
+      AND implementer.workspace_id = sqlc.arg('workspace_id')
+      AND implementer.subtype = 'agent'
+      AND (implementer.allow_human_triggered_admin OR implementer.allow_cross_workspace)
+) AS protected;
+
 -- name: ListAgentsImplementingRole :many
 -- M-567: the dependents that must be unlinked before a Role can be converted
 -- back into a plain Agent. Archived rows are excluded — they hold no live
