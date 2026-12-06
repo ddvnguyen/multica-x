@@ -68,6 +68,11 @@ func TestReportTaskMessagesDshSinkKeepsQuestionsOnly(t *testing.T) {
 	ctx := context.Background()
 	taskID := seedDshTask(t, "dsh-sink")
 
+	// Store configured: sink behaviour (M-102) applies.
+	store := t.TempDir()
+	testHandler.dshSessionStore = store
+	t.Cleanup(func() { testHandler.dshSessionStore = "" })
+
 	testutil.Call(t, testHandler.ReportTaskMessages, batchMessagesRequest(t, taskID, []any{
 		map[string]any{"seq": 1, "type": "text", "content": "working on it"},
 		map[string]any{"seq": 2, "type": "tool_use", "tool": "bash", "input": map[string]any{"command": "ls"}},
@@ -85,6 +90,35 @@ func TestReportTaskMessagesDshSinkKeepsQuestionsOnly(t *testing.T) {
 	}
 	if stored[0].Type != "question" || stored[0].Seq != 3 {
 		t.Fatalf("persisted row = type %q seq %d, want the question at seq 3", stored[0].Type, stored[0].Seq)
+	}
+}
+
+// TestReportTaskMessagesDshStoreUnsetKeepsRows (M-764): when the session store
+// is unset (production without the mount), a dsh-runtime task keeps every
+// transcript frame as task_message rows instead of sinking them.
+func TestReportTaskMessagesDshStoreUnsetKeepsRows(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	taskID := seedDshTask(t, "dsh-store-unset")
+
+	testHandler.dshSessionStore = ""
+	t.Cleanup(func() { testHandler.dshSessionStore = "" })
+
+	testutil.Call(t, testHandler.ReportTaskMessages, batchMessagesRequest(t, taskID, []any{
+		map[string]any{"seq": 1, "type": "text", "content": "working on it"},
+		map[string]any{"seq": 2, "type": "tool_use", "tool": "bash", "input": map[string]any{"command": "ls"}},
+		map[string]any{"seq": 3, "type": "question", "content": "Which plan?", "input": map[string]any{
+			"questions": []any{map[string]any{"question": "Approve this plan?"}},
+		}},
+	})).Want(http.StatusOK)
+
+	stored, err := testHandler.Queries.ListTaskMessages(context.Background(), util.MustParseUUID(taskID))
+	if err != nil {
+		t.Fatalf("list task messages: %v", err)
+	}
+	if len(stored) != 3 {
+		t.Fatalf("store-unset persisted %d rows, want all 3", len(stored))
 	}
 }
 
