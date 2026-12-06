@@ -146,6 +146,26 @@ type GitHubConnectResponse struct {
 	Configured   bool   `json:"configured"`
 }
 
+// GitHubDiagnosticsResponse is the JSON shape of the diagnostics endpoint.
+// Every signal is a boolean or a count: env var names are implied by the
+// field names, but secret VALUES never leave the server. Operators use it
+// to tell "GitHub env missing" apart from "App-side misconfiguration"
+// without a log dive (M-768).
+type GitHubDiagnosticsResponse struct {
+	Configured                 bool `json:"configured"`
+	RepositoryBrowseConfigured bool `json:"repository_browse_configured"`
+	AppSlugSet                 bool `json:"app_slug_set"`
+	AppIDSet                   bool `json:"app_id_set"`
+	AppPrivateKeySet           bool `json:"app_private_key_set"`
+	AppClientIDSet             bool `json:"app_client_id_set"`
+	AppClientSecretSet         bool `json:"app_client_secret_set"`
+	WebhookSecretSet           bool `json:"webhook_secret_set"`
+	FrontendOriginConfigured   bool `json:"frontend_origin_configured"`
+	FrontendOriginValid        bool `json:"frontend_origin_valid"`
+	InstallationsCount         int  `json:"installations_count"`
+	PendingInstallationsCount  int  `json:"pending_installations_count"`
+}
+
 type GitHubRepositoryResponse struct {
 	ID            int64   `json:"id"`
 	FullName      string  `json:"full_name"`
@@ -758,6 +778,63 @@ func (h *Handler) ListGitHubInstallations(w http.ResponseWriter, r *http.Request
 		"configured":                   isGitHubConfigured(),
 		"repository_browse_configured": isGitHubRepositoryBrowseConfigured(),
 		"can_manage":                   canManage,
+	})
+}
+
+func githubFrontendOriginValid(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return false
+	}
+	u, err := url.ParseRequestURI(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	if u.Path != "" && u.Path != "/" {
+		return false
+	}
+	return u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
+}
+
+// GetGitHubDiagnostics reports which pieces of the GitHub integration are
+// configured for this deployment and how many installations are visible to
+// the workspace. Member-visible (same bar as ListGitHubInstallations):
+// every signal is a boolean or a count, so no secret value can leak.
+func (h *Handler) GetGitHubDiagnostics(w http.ResponseWriter, r *http.Request) {
+	workspaceID := chi.URLParam(r, "id")
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	rows, err := h.Queries.ListGitHubInstallationsWithConnectedBy(r.Context(), wsUUID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load github diagnostics")
+		return
+	}
+	var pendingCount int
+	if h.DB != nil {
+		if err := h.DB.QueryRow(r.Context(), `SELECT COUNT(*) FROM github_pending_installation`).Scan(&pendingCount); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load github diagnostics")
+			return
+		}
+	}
+	frontendOrigin := strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN"))
+	writeJSON(w, http.StatusOK, GitHubDiagnosticsResponse{
+		Configured:                 isGitHubConfigured(),
+		RepositoryBrowseConfigured: isGitHubRepositoryBrowseConfigured(),
+		AppSlugSet:                 githubAppSlug() != "",
+		AppIDSet:                   strings.TrimSpace(os.Getenv("GITHUB_APP_ID")) != "",
+		AppPrivateKeySet:           strings.TrimSpace(os.Getenv("GITHUB_APP_PRIVATE_KEY")) != "",
+		AppClientIDSet:             githubAppClientID() != "",
+		AppClientSecretSet:         githubAppClientSecret() != "",
+		WebhookSecretSet:           githubWebhookSecret() != "",
+		FrontendOriginConfigured:   frontendOrigin != "",
+		FrontendOriginValid:        githubFrontendOriginValid(frontendOrigin),
+		InstallationsCount:         len(rows),
+		PendingInstallationsCount:  pendingCount,
 	})
 }
 
