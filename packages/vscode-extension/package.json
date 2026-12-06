@@ -13,6 +13,10 @@
     "Other"
   ],
   "main": "./dist/host/extension.js",
+  "activationEvents": [
+    "onWebviewPanel:multica.panel",
+    "onStartupFinished"
+  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": true,
@@ -27,9 +31,50 @@
         "category": "Multica"
       },
       {
-        "command": "multica.openIssue",
-        "title": "Open Issue…",
+        "command": "multica.openInbox",
+        "title": "Open Inbox",
         "category": "Multica"
+      },
+      {
+        "command": "multica.openDecisions",
+        "title": "Open Decisions",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openMyIssues",
+        "title": "Open My Issues",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openIssue",
+        "title": "Open Issue\u2026",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openRoute",
+        "title": "Open Multica View",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.searchIssues",
+        "title": "Search Issues\u2026",
+        "category": "Multica",
+        "icon": "$(search)"
+      },
+      {
+        "command": "multica.createIssue",
+        "title": "New Issue\u2026",
+        "category": "Multica",
+        "icon": "$(add)"
+      },
+      {
+        "command": "multica.openSettings",
+        "title": "Open Settings",
+        "category": "Multica",
+        "icon": {
+          "light": "resources/settings-light.svg",
+          "dark": "resources/settings-dark.svg"
+        }
       },
       {
         "command": "multica.signIn",
@@ -68,6 +113,83 @@
           "description": "Command the \"Update VS Code Server\" command runs. Empty hides the command's action."
         }
       }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "multica-work",
+          "title": "Multica Work",
+          "icon": "resources/work.svg"
+        },
+        {
+          "id": "multica-docs",
+          "title": "Multica Docs",
+          "icon": "resources/docs.svg"
+        },
+        {
+          "id": "multica-team",
+          "title": "Multica Team",
+          "icon": "resources/team.svg"
+        }
+      ]
+    },
+    "views": {
+      "multica-work": [
+        {
+          "id": "multica.workSidebar",
+          "name": "Multica Work",
+          "type": "webview"
+        }
+      ],
+      "multica-docs": [
+        {
+          "id": "multica.docsSidebar",
+          "name": "Multica Docs",
+          "type": "webview"
+        }
+      ],
+      "multica-team": [
+        {
+          "id": "multica.teamSidebar",
+          "name": "Multica Team",
+          "type": "webview"
+        }
+      ]
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "multica.openRoute",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "multica.searchIssues",
+          "when": "view == multica.workSidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "multica.createIssue",
+          "when": "view == multica.workSidebar",
+          "group": "navigation@2"
+        },
+        {
+          "command": "multica.openSettings",
+          "when": "view == multica.workSidebar",
+          "group": "navigation@3"
+        },
+        {
+          "command": "multica.openSettings",
+          "when": "view == multica.docsSidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "multica.openSettings",
+          "when": "view == multica.teamSidebar",
+          "group": "navigation@1"
+        }
+      ]
     }
   },
   "scripts": {

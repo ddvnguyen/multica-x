@@ -109,6 +109,12 @@
     "packages/plugin-sdk": {
       "entry": ["eslint.config.mjs"]
     },
+    // The sidebar entry is reached from its .html file, which knip does not
+    // trace (the panels' entry is already discovered): register it or the
+    // second surface reads as dead code.
+    "packages/vscode-extension": {
+      "entry": ["src/webview/sidebar.tsx"]
+    },
     "packages/eslint-config": {},
     "packages/tsconfig": {},
     "packages/vitest-setup": {}

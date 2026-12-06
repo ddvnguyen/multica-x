@@ -7,9 +7,12 @@
  * frames and file transfers are therefore plain messages, never a local port.
  */
 
-/** A place a panel can show. */
+/** A place a panel can show: one board, one issue, or one singleton list. */
 export type RouteDescriptor =
   | { view: "board"; query?: string }
+  | { view: "inbox"; query?: string }
+  | { view: "decisions"; query?: string }
+  | { view: "my-issues"; query?: string }
   | { view: "issue"; issueId: string; query?: string };
 
 export interface FormField {
@@ -30,6 +33,14 @@ export type RequestBody =
   | { kind: "bytes"; bytes: ArrayBuffer; contentType: string }
   | { kind: "form"; fields: FormField[]; files: FormFile[] };
 
+/** What a side bar asks the host to do. A side bar never navigates itself. */
+export type SidebarMessage =
+  | { kind: "sidebar-open-route"; route: RouteDescriptor }
+  | { kind: "sidebar-reload" };
+
+/** A side bar's fixed area: one Activity Bar icon and side bar per area. */
+export type SidebarFixedArea = "work" | "docs" | "team";
+
 /** What the panel asks the host to do. */
 export type HostMessage =
   | { kind: "ready" }
@@ -45,6 +56,7 @@ export type HostMessage =
   | { kind: "ws-send"; id: string; data: string }
   | { kind: "ws-close"; id: string }
   | { kind: "open-panel"; route: RouteDescriptor; activate?: boolean }
+  | { kind: "route-change"; route: RouteDescriptor }
   | { kind: "open-external"; url: string }
   | { kind: "download"; url: string; filename: string }
   | { kind: "storage-set"; key: string; value: string }
@@ -52,7 +64,6 @@ export type HostMessage =
   | { kind: "sign-in" }
   | { kind: "reload" }
   | { kind: "notify"; level: "info" | "warning" | "error"; message: string };
-
 /** What the host sends back. */
 export type WebviewMessage =
   | {
@@ -68,7 +79,7 @@ export type WebviewMessage =
   | { kind: "ws-message"; id: string; data: string }
   | { kind: "ws-error"; id: string; message: string }
   | { kind: "ws-closed"; id: string; code: number; reason: string }
-  | { kind: "boot"; payload: BootPayload };
+  | { kind: "boot"; payload: BootPayload }
 
 /**
  * What a panel needs before its first render.
@@ -83,4 +94,10 @@ export interface BootPayload {
   storage: Record<string, string>;
   signedIn: boolean;
   version: string;
+  /** Present only in a side bar: its fixed area and the active tab. */
+  sidebar?: {
+    area: SidebarFixedArea;
+    activeRoute: RouteDescriptor | null;
+    activeSlug: string;
+  };
 }

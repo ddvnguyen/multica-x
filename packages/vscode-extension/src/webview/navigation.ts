@@ -31,7 +31,12 @@ export function createPanelNavigation(options: {
       }
       if (!replace) history.push(current);
     }
+    const changed = JSON.stringify(current) !== JSON.stringify(next);
     options.setRoute(next);
+    // Same-tab query changes (second Inbox row, saved view) stay in this
+    // document: tell the host the new route so a later reveal forwards the
+    // fresh filters and the side bar highlight follows this tab.
+    if (changed) post({ kind: "route-change", route: next });
   };
 
   return {

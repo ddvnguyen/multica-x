@@ -25,9 +25,15 @@ export { NavigationProvider } from "@multica/views/navigation";
 export type { NavigationAdapter } from "@multica/views/navigation";
 export { PageChromeProvider } from "@multica/views/layout";
 export { RESOURCES } from "@multica/views/locales";
+export { SpacePanelContent } from "@multica/views/layout";
+export { spaceForPath } from "@multica/core/paths";
+export type { AppSpaceId } from "@multica/core/paths";
 
-// The surfaces this slice mounts, plus the overlays every page assumes.
+// The surfaces slices mount; the overlays every page assumes.
 export { IssuesPage, IssueDetailRoute } from "@multica/views/issues/components";
+export { InboxPage } from "@multica/views/inbox";
+export { DecisionsPage } from "@multica/views/decisions";
+export { MyIssuesPage } from "@multica/views/my-issues";
 export { ModalRegistry } from "@multica/views/modals/registry";
 export { Toaster } from "@multica/ui/components/ui/sonner";
 export { ErrorBoundary } from "@multica/ui/components/common/error-boundary";

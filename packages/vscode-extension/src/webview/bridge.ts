@@ -3,6 +3,7 @@ import type {
   BootPayload,
   HostMessage,
   RequestBody,
+  SidebarMessage,
   WebviewMessage,
 } from "../shared/protocol";
 
@@ -57,7 +58,7 @@ const bootListeners = new Set<(payload: BootPayload) => void>();
 let bootPromise: Promise<BootPayload> | null = null;
 let resolveBoot: ((payload: BootPayload) => void) | null = null;
 
-export function post(message: HostMessage): void {
+export function post(message: HostMessage | SidebarMessage): void {
   api.postMessage(message);
 }
 
@@ -93,6 +94,7 @@ window.addEventListener("message", (event: MessageEvent) => {
       return;
     case "boot":
       window.__MULTICA_BOOT__ = message.payload;
+      rememberRoute(message.payload.route);
       if (resolveBoot !== null) {
         const resolve = resolveBoot;
         resolveBoot = null;
@@ -116,6 +118,7 @@ export function loadBoot(): Promise<BootPayload> {
   if (bootPromise !== null) return bootPromise;
   const injected = window.__MULTICA_BOOT__;
   if (injected !== undefined) {
+    rememberRoute(injected.route);
     bootPromise = Promise.resolve(injected);
     return bootPromise;
   }
@@ -124,6 +127,15 @@ export function loadBoot(): Promise<BootPayload> {
     post({ kind: "ready" });
   });
   return bootPromise;
+}
+
+/** Persist the route so the serializer revives this tab, not the board. */
+function rememberRoute(route: BootPayload["route"]): void {
+  try {
+    api.setState({ route });
+  } catch {
+    // State is a revive hint; a failure keeps the board fallback.
+  }
 }
 
 /** Re-point the app's two network globals and its external-link opener. */
