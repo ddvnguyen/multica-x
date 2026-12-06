@@ -31,6 +31,14 @@ export { NavigationProvider } from "@multica/views/navigation";
 export type { NavigationAdapter } from "@multica/views/navigation";
 export { PageChromeProvider } from "@multica/views/layout";
 export { SpacePanelContent } from "@multica/views/layout";
+export { useAppearanceStore } from "@multica/core/appearance";
+// The build stamp for the About row: injected by vite as __MMX_BUILD__
+// (M-743 slice 4), null on an unstamped local build — same rule as the web.
+export { mmxBuild } from "@multica/views/build-info";
+export type { MmxBuild } from "@multica/views/build-info";
+// The appearance engine: the webviews mount AppearanceSync so fork density
+// and mode follow the same device preferences as the web.
+export { AppearanceSync } from "@multica/views/common/appearance-sync";
 export { spaceForPath } from "@multica/core/paths";
 export type { AppSpaceId } from "@multica/core/paths";
 // island does: same resolution rule (`pickLocale`), no Multica cookie.
