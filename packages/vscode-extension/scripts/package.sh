@@ -11,7 +11,9 @@
 # prerelease text), so install and rollback always use `--force`. The SHA is
 # shown in About and the Output log from the MMX tag instead: pass
 # `--vsix <file>` with the build's `mmx-version.mjs --json` payload, e.g.
-#   node ../../scripts/mmx-version.mjs --commit "$SHA" --json > /tmp/mmx.json
+#   node ../../scripts/mmx-version.mjs --commit "$SHA" --json > ./mmx.json
+#   ./scripts/package.sh --vsix ./mmx.json   (keep the file inside the repo
+#   workdir, never /tmp or another run's shared path)
 # and the tag is embedded into dist/webview/manifest.json for the About row.
 set -euo pipefail
 
@@ -43,17 +45,26 @@ node "$HERE/stamp-version.mjs" --apply >/dev/null
 echo "version: $STAMPED (package.json restored after packaging)"
 
 if [ -n "$VSIX_JSON" ]; then
-  MMX_JSON="$(cat "$VSIX_JSON")"
-  MMX_DEFINE="__MMX_BUILD__:$MMX_JSON"
+  MMX_DEFINE="$(cat "$VSIX_JSON")"
 else
-  MMX_DEFINE="__MMX_BUILD__:null"
+  MMX_DEFINE="null"
 fi
 export MMX_DEFINE
 
 pnpm -C "$PKG" build
 mkdir -p "$PKG/dist/webview"
 if [ -n "$VSIX_JSON" ]; then
-  printf '%s' "$MMX_JSON" > "$PKG/dist/webview/manifest.json"
+  printf '%s' "$MMX_DEFINE" > "$PKG/dist/webview/manifest.json"
+  # The stamped SHA must reach the bundle (review on #466): a prefixed or
+  # malformed MMX_DEFINE leaves mmxBuild() null and the About row hides.
+  # Fail here rather than ship a VSIX that forgot its own commit.
+  SHA="$(node -e "console.log(JSON.parse(process.env.MMX_DEFINE).sha)")"
+  if grep -rq "$SHA" "$PKG/dist/webview/assets/"; then
+    echo "stamp check: $SHA present in dist/webview"
+  else
+    echo "stamp check FAILED: $SHA not found under dist/webview" >&2
+    exit 1
+  fi
 fi
 (cd "$PKG" && pnpm dlx @vscode/vsce package --no-dependencies --out "$OUT")
 echo "packaged: $OUT"

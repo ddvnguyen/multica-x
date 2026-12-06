@@ -307,13 +307,7 @@ export function activate(context: vscode.ExtensionContext): void {
       updateServer(log),
     ),
     vscode.commands.registerCommand("multica.showVersion", () =>
-      showVersion(
-        vscode,
-        log,
-        String(
-          (context.extension.packageJSON as { version?: string }).version ?? "0.0.0",
-        ),
-      ),
+      showVersion(vscode, context, log),
     ),
   );
 

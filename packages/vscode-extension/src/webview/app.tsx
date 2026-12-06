@@ -192,7 +192,6 @@ function WorkspaceGate({
   );
 }
 
-
 function PanelSurface({
   boot,
   storage,
