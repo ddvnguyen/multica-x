@@ -23,6 +23,8 @@ export { createIssueViewStore } from "@multica/core/issues/stores/view-store";
 // Navigation and chrome.
 export { NavigationProvider } from "@multica/views/navigation";
 export type { NavigationAdapter } from "@multica/views/navigation";
+export { resolveClickIntent } from "@multica/views/navigation";
+export type { LinkClickIntent } from "@multica/views/navigation";
 export { PageChromeProvider } from "@multica/views/layout";
 export { RESOURCES } from "@multica/views/locales";
 // The webview keeps the reader's language in its own storage, the way the dsh

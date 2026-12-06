@@ -23,6 +23,7 @@ import type { BootPayload, RouteDescriptor, SidebarFixedArea } from "../shared/p
 import { parseRoute, sidebarActivePath } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
 import { installImageBridge } from "./image-bridge";
+import { installLinkCapture } from "./link-capture";
 import { createPanelLocaleAdapter } from "./locale";
 
 /**
@@ -205,6 +206,15 @@ function SidebarSurface({
       }),
     [activePath, boot.serverUrl, slug],
   );
+
+  // Same preload leak as the panels: without this capture every side-bar row
+  // click also posts `did-click-link` and opens a stray browser tab. The
+  // side bar never navigates itself — pushes open their tab through the host.
+  useEffect(() => {
+    return installLinkCapture(boot.serverUrl, (href) => {
+      navigation.push(href);
+    });
+  }, [boot.serverUrl, navigation]);
 
   const viewStore = useState(() => createIssueViewStore(`vscode-sidebar-${area}`))[0];
 
