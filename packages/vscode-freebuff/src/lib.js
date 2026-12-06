@@ -277,13 +277,6 @@ function rewriteWorkspaceBootstrap(bootstrap) {
   return out
 }
 
-// Aliases for compatibility with callers/tests that use other names.
-const rewriteBootstrap = rewriteWorkspaceBootstrap
-const sidebarBootstrap = rewriteWorkspaceBootstrap
-const bootstrapForSidebar = rewriteWorkspaceBootstrap
-const makeSidebarBootstrap = rewriteWorkspaceBootstrap
-const toSidebarBootstrap = rewriteWorkspaceBootstrap
-
 module.exports = {
   STATIC_ROOTS,
   isRootRelative,
@@ -308,9 +301,4 @@ module.exports = {
   findAnchorTab,
   anchorTabFromBootstrap,
   rewriteWorkspaceBootstrap,
-  rewriteBootstrap,
-  sidebarBootstrap,
-  bootstrapForSidebar,
-  makeSidebarBootstrap,
-  toSidebarBootstrap,
 }
