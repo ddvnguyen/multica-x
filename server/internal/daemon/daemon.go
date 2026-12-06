@@ -10606,6 +10606,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		TaskCtx:              taskCtx,
 		Skills:               env.SkillReceipts(provider, taskCtx.AgentSkills),
 		ExistingInstructions: execenv.ExistingRuntimeConfigContent(env.WorkDir, provider),
+		MemoryBlock:          memoryBlock,
 	}
 	initialReceipt := buildContextReceipt(receiptInput)
 	preLaunchWG.Add(1)
@@ -10666,6 +10667,27 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	stopUsageFlush := d.startUsageFlush(ctx, task.ID, &liveUsage, taskLog)
 	defer stopUsageFlush()
+	// M-774: emit step-level telemetry for each agent execution step.
+	execOpts.OnStepTelemetry = func(telemetry agent.StepTelemetry) {
+		data := StepTelemetryData{
+			StepIndex:     telemetry.StepIndex,
+			EventKind:     telemetry.EventKind,
+			Model:         telemetry.Model,
+			InputTokens:   telemetry.Usage.InputTokens,
+			OutputTokens:  telemetry.Usage.OutputTokens,
+			CacheRead:     telemetry.Usage.CacheReadTokens,
+			CacheWrite:    telemetry.Usage.CacheWriteTokens,
+			DurationMs:    telemetry.DurationMs,
+			ContextTokens: telemetry.ContextTokens,
+			Metadata:      telemetry.Metadata,
+		}
+		// Fire-and-forget: step telemetry is best-effort, don't block the backend.
+		go func() {
+			if err := d.client.ReportStepTelemetry(ctx, task.ID, data); err != nil {
+				taskLog.Debug("step telemetry report failed", "error", err)
+			}
+		}()
+	}
 	// MUL-9427: forward the account's rate-limit state the CLI reports, so the
 	// runtime pages show how much of the plan's windows is left.
 	observeRateLimits, stopRateLimitFlush := d.startRateLimitFlush(ctx, task.ID, taskLog)
@@ -11847,6 +11869,12 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						}
 					}
 					output, outputTruncated := toolOutputPreview(msg.Output)
+					var originalOutputBytes *int32
+					if outputTruncated {
+						// Capture the original size for telemetry before it's lost
+						originalBytes := int32(len(util.SanitizeTextForPostgres(msg.Output)))
+						originalOutputBytes = &originalBytes
+					}
 					mu.Lock()
 					sealPendingLocked()
 					toolName := msg.Tool
@@ -11856,17 +11884,18 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					s := msgSeq.Add(1)
 					taskLog.Info("tool_result observed", "seq", s, "tool", toolName, "call_id", msg.CallID)
 					batch = append(batch, TaskMessageData{
-						Seq:       int(s),
-						Type:      "tool_result",
-						CallID:    transcriptCallID(msg.CallID),
-						Tool:      toolName,
-						Output:    output,
-						CreatedAt: observedAt,
+						Seq:                 int(s),
+						Type:                "tool_result",
+						CallID:              transcriptCallID(msg.CallID),
+						Tool:                toolName,
+						Output:              output,
+						CreatedAt:           observedAt,
 						// Always sent, including false: the reader has to be
 						// able to tell "this record is complete" from "this
 						// record predates the flag", and only a daemon that
 						// measured the output can say the former.
-						OutputTruncated: &outputTruncated,
+						OutputTruncated:     &outputTruncated,
+						OriginalOutputBytes: originalOutputBytes,
 					})
 					mu.Unlock()
 					flushFirstVisible()
