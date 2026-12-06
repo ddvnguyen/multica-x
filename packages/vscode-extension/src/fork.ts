@@ -34,6 +34,32 @@ export { IssuesPage, IssueDetailRoute } from "@multica/views/issues/components";
 export { InboxPage } from "@multica/views/inbox";
 export { DecisionsPage } from "@multica/views/decisions";
 export { MyIssuesPage } from "@multica/views/my-issues";
+export { AllViewsPage } from "@multica/views/issue-views";
+
+// M-741 slice 2: every other page the web app routes, so each one can be its
+// own tab here. Detail pages take the resource id as a prop; the group pages
+// take none.
+export { ProjectsPage, ProjectDetail } from "@multica/views/projects/components";
+export { AutopilotsPage, AutopilotDetailPage } from "@multica/views/autopilots/components";
+export {
+  RuntimesPage,
+  RuntimeDetailPage,
+  RuntimeSettingsPage,
+} from "@multica/views/runtimes";
+export { DocsHomePage, DocHistoryPage, DocPage } from "@multica/views/docs";
+export { SkillsPage, SkillDetailPage } from "@multica/views/skills";
+export { AgentsPage, AgentDetailPage } from "@multica/views/agents";
+export { ChooseRuntimePage } from "@multica/views/agents/choose-runtime-page";
+export { ManualCreateAgentPage } from "@multica/views/agents/manual-create-agent-page";
+export { AgentCreatedPage } from "@multica/views/agents/agent-created-page";
+export { AiBuilderSessionPage } from "@multica/views/agents/ai-builder-session-page";
+export { MemberDetailPage } from "@multica/views/members";
+export { SquadsPage, SquadDetailPage } from "@multica/views/squads/components";
+export { AppsPage, AppDetailPage } from "@multica/views/apps";
+export { ChatPage } from "@multica/views/chat";
+export { SettingsPage } from "@multica/views/settings";
+export { DashboardPage } from "@multica/views/dashboard";
+export { AttachmentPreviewPage } from "@multica/views/attachments";
 export { ModalRegistry } from "@multica/views/modals/registry";
 export { Toaster } from "@multica/ui/components/ui/sonner";
 export { ErrorBoundary } from "@multica/ui/components/common/error-boundary";

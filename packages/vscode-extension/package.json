@@ -46,6 +46,51 @@
         "category": "Multica"
       },
       {
+        "command": "multica.openChat",
+        "title": "Open Chat",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openProjects",
+        "title": "Open Projects",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openAgents",
+        "title": "Open Agents",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openSquads",
+        "title": "Open Squads",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openSkills",
+        "title": "Open Skills",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openRuntimes",
+        "title": "Open Runtimes",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openDocs",
+        "title": "Open Docs",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openAutopilots",
+        "title": "Open Autopilots",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openApps",
+        "title": "Open Apps",
+        "category": "Multica"
+      },
+      {
         "command": "multica.openIssue",
         "title": "Open Issue\u2026",
         "category": "Multica"

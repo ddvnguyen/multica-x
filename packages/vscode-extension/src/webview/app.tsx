@@ -1,18 +1,46 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  AgentCreatedPage,
+  AgentDetailPage,
+  AiBuilderSessionPage,
+  AttachmentPreviewPage,
+  AgentsPage,
+  AllViewsPage,
+  AppDetailPage,
+  AppsPage,
+  AutopilotDetailPage,
+  AutopilotsPage,
+  ChatPage,
+  ChooseRuntimePage,
   CoreProvider,
+  DashboardPage,
   DecisionsPage,
+  DocHistoryPage,
+  DocPage,
+  DocsHomePage,
   ErrorBoundary,
   HostStorageProvider,
   InboxPage,
   IssueDetailRoute,
   IssuesPage,
+  ManualCreateAgentPage,
+  MemberDetailPage,
   ModalRegistry,
   MyIssuesPage,
   NavigationProvider,
   PageChromeProvider,
+  ProjectDetail,
+  ProjectsPage,
   RESOURCES,
+  RuntimeDetailPage,
+  RuntimeSettingsPage,
+  RuntimesPage,
+  SettingsPage,
   SidebarProvider,
+  SkillDetailPage,
+  SkillsPage,
+  SquadDetailPage,
+  SquadsPage,
   Toaster,
   ViewStoreProvider,
   WorkspaceSlugProvider,
@@ -25,6 +53,7 @@ import type { BootPayload, RouteDescriptor } from "../shared/protocol";
 import { panelKey } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
 import { createPanelNavigation } from "./navigation";
+import { pageTarget } from "./page-target";
 
 /**
  * One panel's app.
@@ -143,6 +172,13 @@ function PanelSurface({
   const [route, setRoute] = useState<RouteDescriptor>(boot.route);
   const routeRef = useRef(route);
   routeRef.current = route;
+  // The host reveals an open tab by posting a fresh `boot` with its new route
+  // (second Inbox row, saved view, Settings section). Seeding state once left
+  // those reveals showing the old route (M-741 slice 2 review).
+  const incoming = boot.route;
+  useEffect(() => {
+    setRoute(incoming);
+  }, [incoming]);
 
   const viewStore = useState(() => createIssueViewStore("vscode-issues"))[0];
   const navigation = useMemo(
@@ -156,6 +192,29 @@ function PanelSurface({
     [boot.serverUrl, slug],
   );
 
+  // Shared content (issue and doc descriptions, comments, chat) opens its
+  // links by dispatching `multica:navigate` on `window`; without this listener
+  // a relative link in an issue did nothing and an absolute Multica URL went
+  // to the browser (M-741 slice 2 review). Absolute URLs reach the same event:
+  // `getShareableUrl` gives the shared link handler this server's origin.
+  useEffect(() => {
+    const onNavigate = (event: Event): void => {
+      const detail = (event as CustomEvent<{ path?: unknown; disposition?: unknown }>).detail;
+      const path = detail?.path;
+      if (typeof path !== "string" || path === "") return;
+      const disposition = detail.disposition;
+      if (disposition === "foreground-tab" || disposition === "background-tab") {
+        navigation.openInNewTab?.(path, undefined, {
+          activate: disposition === "foreground-tab",
+        });
+        return;
+      }
+      navigation.push(path);
+    };
+    window.addEventListener("multica:navigate", onNavigate);
+    return () => window.removeEventListener("multica:navigate", onNavigate);
+  }, [navigation]);
+
   return (
     <ViewStoreProvider store={viewStore}>
       <HostStorageProvider storage={storage}>
@@ -167,13 +226,18 @@ function PanelSurface({
                   {route.view === "board" ? (
                     <IssuesPage />
                   ) : route.view === "issue" ? (
-                    <IssueDetailRoute routeId={route.issueId} />
+                    <IssueDetailRoute
+                      routeId={route.issueId}
+                      deliverable={route.deliverable}
+                    />
                   ) : route.view === "inbox" ? (
                     <InboxPage />
                   ) : route.view === "decisions" ? (
                     <DecisionsPage />
-                  ) : (
+                  ) : route.view === "my-issues" ? (
                     <MyIssuesPage />
+                  ) : (
+                    <PageRoute path={route.path} query={route.query} />
                   )}
                 </div>
               </ErrorBoundary>
@@ -184,6 +248,96 @@ function PanelSurface({
         </NavigationProvider>
       </HostStorageProvider>
     </ViewStoreProvider>
+  );
+}
+
+/**
+ * The page a `page` route names (M-741 slice 2).
+ *
+ * The decision is `pageTarget`'s (pure, tested); this only maps it to the
+ * `@multica/views` element, so a side-bar row or an in-app link mounts the web
+ * page it points at instead of leaving VS Code. A path the table accepts but
+ * this build cannot mount says so in place, never a blank tab, and a
+ * creation/folder path mounts its own page rather than a resource named
+ * after the segment.
+ */
+function PageRoute({ path, query }: { path: string; query?: string }) {
+  const target = pageTarget(path);
+  const params = new URLSearchParams(query ?? "");
+  switch (target.page) {
+    case "projects":
+      return <ProjectsPage />;
+    case "project":
+      return <ProjectDetail projectId={target.projectId} />;
+    case "autopilots":
+      return <AutopilotsPage />;
+    case "autopilot":
+      return <AutopilotDetailPage autopilotId={target.autopilotId} />;
+    case "runtimes":
+      return <RuntimesPage />;
+    case "runtime":
+      return <RuntimeDetailPage runtimeId={target.runtimeId} />;
+    case "runtime-settings":
+      return <RuntimeSettingsPage machineId={target.machineId} runtimeId={target.runtimeId} />;
+    case "docs-home":
+      return <DocsHomePage folderId={target.folderId} />;
+    case "doc":
+      return <DocPage docId={target.docId} />;
+    case "doc-history":
+      return <DocHistoryPage docId={target.docId} />;
+    case "skills":
+      return <SkillsPage />;
+    case "skill":
+      return <SkillDetailPage skillId={target.skillId} />;
+    case "agents":
+      return <AgentsPage />;
+    case "agent":
+      return <AgentDetailPage agentId={target.agentId} />;
+    case "agent-choose-runtime":
+      return <ChooseRuntimePage />;
+    case "agent-manual-create":
+      return <ManualCreateAgentPage />;
+    case "agent-created":
+      return <AgentCreatedPage agentId={target.agentId} />;
+    case "agent-ai-builder":
+      return <AiBuilderSessionPage sessionId={target.sessionId} />;
+    case "member":
+      return <MemberDetailPage userId={target.userId} />;
+    case "squads":
+      return <SquadsPage />;
+    case "squad":
+      return <SquadDetailPage />;
+    case "views":
+      return <AllViewsPage />;
+    case "apps":
+      return <AppsPage />;
+    case "app":
+      return <AppDetailPage toolkitSlug={target.toolkitSlug} />;
+    case "chat":
+      return <ChatPage />;
+    case "settings":
+      return <SettingsPage />;
+    case "usage":
+      return <DashboardPage />;
+    case "attachment":
+      return (
+        <AttachmentPreviewPage
+          attachmentId={target.attachmentId}
+          filename={params.get("name") ?? undefined}
+          initialAddress={params.get("loc") ?? undefined}
+        />
+      );
+    default:
+      return <PageUnavailable path={path} />;
+  }
+}
+
+function PageUnavailable({ path }: { path: string }) {
+  return (
+    <Message
+      title="This page is not in VS Code yet"
+      body={`Multica page “${path}” has no VS Code view in this build. Open it in the web app instead.`}
+    />
   );
 }
 

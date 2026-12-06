@@ -7,13 +7,21 @@
  * frames and file transfers are therefore plain messages, never a local port.
  */
 
-/** A place a panel can show: one board, one issue, or one singleton list. */
+/**
+ * A place a panel can show: one board, one issue, one singleton list, or any
+ * other workspace page by its workspace-relative path (M-741 slice 2).
+ *
+ * `page.path` is what follows the workspace slug — `projects`,
+ * `projects/<id>`, `skills/<id>` — so the route table in `routes.ts` decides
+ * which paths are pages and the panel mounts the page that path names.
+ */
 export type RouteDescriptor =
   | { view: "board"; query?: string }
   | { view: "inbox"; query?: string }
   | { view: "decisions"; query?: string }
   | { view: "my-issues"; query?: string }
-  | { view: "issue"; issueId: string; query?: string };
+  | { view: "issue"; issueId: string; deliverable?: string; query?: string }
+  | { view: "page"; path: string; query?: string };
 
 export interface FormField {
   name: string;
@@ -55,7 +63,13 @@ export type HostMessage =
   | { kind: "ws-connect"; id: string; url: string }
   | { kind: "ws-send"; id: string; data: string }
   | { kind: "ws-close"; id: string }
-  | { kind: "open-panel"; route: RouteDescriptor; activate?: boolean }
+  | {
+      kind: "open-panel";
+      route: RouteDescriptor;
+      activate?: boolean;
+      /** The sender's own tab is replaced, not left behind beside the new one. */
+      replace?: boolean;
+    }
   | { kind: "route-change"; route: RouteDescriptor }
   | { kind: "open-external"; url: string }
   | { kind: "download"; url: string; filename: string }

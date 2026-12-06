@@ -1,16 +1,20 @@
 import type { NavigationAdapter } from "../fork";
 import { post } from "./bridge";
 import type { RouteDescriptor } from "../shared/protocol";
-import { panelKey, parseRoute, routePath } from "../shared/routes";
+import { panelKey, parseRoute, routePath, splitRoutePath } from "../shared/routes";
 
 /**
  * Navigation across VS Code panels.
  *
  * The fork's pages navigate the way they do on web: they push a workspace path.
- * Here a path means "somewhere" rather than "somewhere in this document" — an
- * issue path opens (or focuses) that issue's tab, and a path back to the board
- * is shown by the panel that asked. Refused paths are ignored rather than
- * mounted, so a stray link in a shared component cannot open a blank tab.
+ * Here a path means "somewhere" rather than "somewhere in this document" — a
+ * path that names another tab's resource opens (or focuses) that tab, and a
+ * path that stays inside this tab (a second Inbox row, a saved view, a Settings
+ * section) is applied here so the host can forward the fresh query later.
+ *
+ * `pathname` is the query-free path: shared pages build `${pathname}?tab=…`, so
+ * a pathname that already carried a query produced `tab=members?tab=tokens`
+ * and only the first click worked (M-741 slice 2 review).
  */
 export function createPanelNavigation(options: {
   slug: string;
@@ -25,12 +29,13 @@ export function createPanelNavigation(options: {
     if (next === null) return;
     const current = options.getRoute();
     if (panelKey(next) !== panelKey(current)) {
-      if (next.view === "issue") {
-        post({ kind: "open-panel", route: next, activate: true });
-        return;
-      }
-      if (!replace) history.push(current);
+      // Another tab's resource: open or focus it, never mount it here, where
+      // the panel key and the tab title would keep naming the old page. A
+      // `replace` hands its own tab over instead of leaving it behind.
+      post({ kind: "open-panel", route: next, activate: true, replace });
+      return;
     }
+    if (!replace) history.push(current);
     const changed = JSON.stringify(current) !== JSON.stringify(next);
     options.setRoute(next);
     // Same-tab query changes (second Inbox row, saved view) stay in this
@@ -51,7 +56,8 @@ export function createPanelNavigation(options: {
       if (previous !== undefined) options.setRoute(previous);
     },
     get pathname() {
-      return routePath(options.slug, options.getRoute());
+      // Query-free: pages append their own `?…` to this.
+      return splitRoutePath(routePath(options.slug, options.getRoute())).pathname;
     },
     get searchParams() {
       return new URLSearchParams(options.getRoute().query ?? "");
