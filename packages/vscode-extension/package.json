@@ -230,10 +230,6 @@
         {
           "command": "multica.openIssueKey",
           "when": "false"
-        },
-        {
-          "command": "multica.openFile",
-          "when": "false"
         }
       ],
       "view/title": [
