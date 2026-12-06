@@ -16,7 +16,6 @@ import { useAskDraftStore } from "@multica/core/issues/stores/ask-draft-store";
 import { dispatchReasonCode } from "@multica/core/api";
 import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { useAgentRunName } from "../../common/agent-run-name";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
@@ -152,10 +151,9 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const { t } = useT("issues");
   const { t: tAgents } = useT("agents");
   const { getActorName } = useActorName();
-  const formatRunName = useAgentRunName();
   const locale = useLocale();
   const timeAgo = useTimeAgo();
-  const name = formatRunName(getActorName("agent", task.agent_id), task);
+  const name = getActorName("agent", task.agent_id);
   const status = useStatusLabel(task.status);
   const ended = task.status === "failed" || task.status === "cancelled";
   const cancelled = isCancelledOutcome(task);
@@ -256,7 +254,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   // used to hide the tier badge with it. Parked / explicit / fallback state is
   // exactly what a reader needs during that wait, so the badge moves out of
   // the span in that state and stays visible.
-  const tierBadge = <TierBadge tierId={task.tier_id} explicit={task.tier_explicit} parked={task.tier_parked} fallback={task.tier_quality_fallback} unverified={task.tier_quality_unverified} />;
+  const tierBadge = <TierBadge tierId={task.tier_id} tierName={task.tier_name} modelOverride={task.model_override} runtimeId={task.runtime_id} explicit={task.tier_explicit} parked={task.tier_parked} fallback={task.tier_quality_fallback} unverified={task.tier_quality_unverified} />;
   if (presentation === "header" && showCommentRunInHeader(run)) {
     return <span className="inline-flex shrink-0" data-comment-actions data-run-id={task.id}>
       {fullLogButton}

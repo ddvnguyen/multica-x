@@ -21,7 +21,6 @@ import { TruncatedTooltip } from "@multica/ui/components/common/truncated-toolti
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { useAgentRunName } from "../../common/agent-run-name";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { DshSessionButton, TranscriptButton } from "../../common/task-transcript";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
@@ -646,7 +645,6 @@ function RunHoverCard({ run, parts }: { run: TimelineRun; parts: boolean }) {
   const formatSpend = useFormatSpend();
   const partLabel = useCostPartLabel();
   const { getActorName } = useActorName();
-  const formatRunName = useAgentRunName();
   const trigger = useTriggerText(run.task);
   const status = useStatusLabel(run.task.status);
   const locale = useLocale();
@@ -671,7 +669,7 @@ function RunHoverCard({ run, parts }: { run: TimelineRun; parts: boolean }) {
       </RunTriggerLabel>
       <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground">
         <ActorAvatar actorType="agent" actorId={run.task.agent_id} size="xs" />
-        <span className="truncate">{[formatRunName(getActorName("agent", run.task.agent_id), run.task), ...facts].join(" · ")}</span>
+        <span className="truncate">{[getActorName("agent", run.task.agent_id), ...facts].join(" · ")}</span>
       </span>
       <span className="text-micro tabular-nums">
         {run.usage ? (

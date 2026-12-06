@@ -83,6 +83,7 @@ import {
 import { armSuggestionTrigger, isTriggerArmedAt } from "./suggestion-trigger-arming";
 import { blockedReasonLabel } from "../../issues/blocked-trigger-copy";
 import { stripMentionMarkdown } from "../../issues/utils/strip-mention-markdown";
+import { isFutureCooldown, tierAllMembersCooling } from "../../issues/components/pickers/tier-pick-tree";
 
 // Types
 
@@ -1294,6 +1295,7 @@ export function buildTierPickItems(qc: QueryClient, query: string, role?: string
           runtime_id?: string;
           enabled: boolean;
           manual_only?: boolean;
+          cooldown_until?: string;
         }>
       | undefined;
   const scoped = role ? readTiers([...workspaceKeys.tiers(wsId), role]) : undefined;
@@ -1303,6 +1305,13 @@ export function buildTierPickItems(qc: QueryClient, query: string, role?: string
   const isOwner = currentMemberIsOwner(qc, wsId);
   const rows = tiers
     .filter((t) => !q || t.name.toLowerCase().includes(q))
+    .filter((t) => {
+      if (t.enabled === false) return false;
+      if (isFutureCooldown(t.cooldown_until)) return false;
+      const members = qc.getQueryData<ModelTierMember[]>(workspaceKeys.tierMembers(wsId, t.id));
+      if (tierAllMembersCooling(members)) return false;
+      return true;
+    })
     .slice(0, MAX_TIER_ITEMS - 1)
     .map((t): TierPickItem => {
       const member = activeTierMember(
@@ -1359,24 +1368,6 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
     }));
     if (items.length === 0) return null;
 
-    // M-660: the row names the runtime and model a run would use, so a tier
-    // called "fast" is identifiable without opening Settings. The model label
-    // comes from the runtime catalog when it is cached; otherwise the id is
-    // still the truth (opaque ids only exist on runtimes that publish them).
-    const rowDetail = (item: TierPickItem): string | null => {
-      if (!item.model) return null;
-      const runtime = item.runtimeId
-        ? runtimes.find((candidate) => candidate.id === item.runtimeId)
-        : undefined;
-      const runtimeLabel = runtime
-        ? runtimeDisplayLabel(runtime)
-        : item.provider
-          ? providerDisplayName(item.provider)
-          : null;
-      const modelLabel = runtimeModelDisplayName(qc, item.runtimeId, item.model) ?? item.model;
-      return [runtimeLabel, modelLabel].filter(Boolean).join(" · ");
-    };
-
     return (
       // M-492: share the floating-menu chrome with MentionList and the slash /
       // block menus. Without an opaque `bg-popover` surface, border and shadow
@@ -1388,7 +1379,7 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
         data-kind="tier"
         role="listbox"
         aria-label={t(($) => $.mention.tier_list_label)}
-        className="w-72 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto overscroll-contain rounded-md border bg-popover py-1 shadow-md"
+        className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto overscroll-contain rounded-md border bg-popover py-1 shadow-md"
       >
         {items.map((item, i) => (
           <button
@@ -1407,12 +1398,19 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
             {item.isAuto ? (
               <span className="font-medium">{t(($) => $.mention.tier_auto)}</span>
             ) : (
-              <>
-                <span className="shrink-0 font-medium">#{item.name}</span>
-                {rowDetail(item) && (
-                  <span className="truncate text-muted-foreground">{rowDetail(item)}</span>
-                )}
-              </>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">
+                  {runtimeModelDisplayName(qc, item.runtimeId, item.model) ?? item.model ?? item.name}
+                </span>
+                <span className="mt-0.5 block truncate text-micro text-muted-foreground">
+                  #{item.name}
+                  {(() => {
+                    const runtime = item.runtimeId ? runtimes.find((c) => c.id === item.runtimeId) : undefined;
+                    const runtimeLabel = runtime ? runtimeDisplayLabel(runtime) : item.provider ? providerDisplayName(item.provider) : null;
+                    return runtimeLabel ? ` · ${runtimeLabel}` : "";
+                  })()}
+                </span>
+              </span>
             )}
             {item.disabled ? (
               <span className="ml-auto shrink-0 text-muted-foreground">

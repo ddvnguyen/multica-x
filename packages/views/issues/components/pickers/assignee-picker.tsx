@@ -667,7 +667,7 @@ function TierStep({
 
   const eligible = useMemo(() => {
     const source = tierRole ? (roleTiers ?? []) : tiers;
-    return source.filter((tier) => tier.enabled);
+    return source.filter((tier) => tier.enabled && !(tier.cooldown_until && new Date(tier.cooldown_until).getTime() > Date.now()));
   }, [tiers, roleTiers, tierRole]);
 
   return (

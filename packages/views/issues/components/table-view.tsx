@@ -1248,6 +1248,7 @@ function IssueTableBodyCell({
             align="start"
             open={editorOpen}
             onOpenChange={setEditorOpen}
+            tierPick
           />
         </div>
       );

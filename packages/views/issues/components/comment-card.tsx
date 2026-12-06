@@ -24,7 +24,6 @@ import {
   AlertDialogTitle,
 } from "@multica/ui/components/ui/alert-dialog";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { useAgentRunName } from "../../common/agent-run-name";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
 import { MenuActionGroups, useContextMenuScope } from "../../common/context-menu-scope";
 import { dropdownPrimitives } from "../../common/menu-primitives";
@@ -338,20 +337,11 @@ function useSourceRunTask(issueId: string, taskId?: string | null): AgentTask | 
  * M-683: the comment also carries a read-time tier/model stamp, so a
  * newly-arrived comment names its run before `issueTasksOptions` resolves.
  */
-function useCommentAuthorName(issueId: string, entry: TimelineEntry): string {
+function useCommentAuthorName(entry: TimelineEntry): string {
   const { getActorName } = useActorName();
-  const formatRunName = useAgentRunName();
-  const sourceTask = useSourceRunTask(issueId, entry.source_task_id);
   const baseName = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
-  if (entry.actor_type !== "agent") return baseName;
-  if (sourceTask) return formatRunName(baseName, sourceTask);
-  if (entry.source_tier_id || entry.source_model_override) {
-    return formatRunName(baseName, {
-      tier_id: entry.source_tier_id,
-      tier_name: entry.source_tier_name,
-      model_override: entry.source_model_override,
-    });
-  }
+  // M-756 gap 6: the TierBadge now carries the tier/model info beside the
+  // name, so the `[tier]` suffix is no longer appended to the author name.
   return baseName;
 }
 
@@ -852,7 +842,7 @@ function CommentRow({
   const locale = useLocale();
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
-  const authorName = useCommentAuthorName(issueId, entry);
+  const authorName = useCommentAuthorName(entry);
   const runStamp = useCommentRunStamp(issueId, entry);
 
   const edit = useEditAttachmentState(issueId, entry, onEdit);
@@ -1250,7 +1240,7 @@ function CommentCardImpl({
   const locale = useLocale();
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
-  const rootAuthorName = useCommentAuthorName(issueId, entry);
+  const rootAuthorName = useCommentAuthorName(entry);
   const rootRunStamp = useCommentRunStamp(issueId, entry);
   const replyTarget = useCommentDraftStore((s) => s.drafts[`reply:${issueId}:${entry.id}`]?.replyTarget);
   const replyTargetId = replyTarget?.commentId ?? entry.id;

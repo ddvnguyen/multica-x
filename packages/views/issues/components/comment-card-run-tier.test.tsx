@@ -156,9 +156,9 @@ describe("CommentCard — run tier stamp (M-683)", () => {
   it("names the tier and model from the hydrated stamp with a cold task cache", async () => {
     renderThread(agentComment("root", null), []);
 
-    // Author name keeps the M-660 `Name[tier]` form, sourced from the stamp
-    // because issueTasksOptions has not resolved a run.
-    expect(await screen.findByText("Architect Role[fast]")).toBeTruthy();
+    // M-756 gap 6: the author name no longer carries the `[tier]` suffix;
+    // the TierBadge beside it carries the tier/model info instead.
+    expect(await screen.findByText("Architect Role")).toBeTruthy();
     // The compact indicator shows the concrete model behind the opaque id.
     expect(await screen.findByText("fast · DeepSeek V4.1 Flash")).toBeTruthy();
   });
@@ -166,7 +166,7 @@ describe("CommentCard — run tier stamp (M-683)", () => {
   it("stamps a reply header too, not only the thread root", async () => {
     renderThread(agentComment("root", null), [agentComment("reply", "root")]);
 
-    const names = await screen.findAllByText("Architect Role[fast]");
+    const names = await screen.findAllByText("Architect Role");
     expect(names).toHaveLength(2);
     const stamps = await screen.findAllByText("fast · DeepSeek V4.1 Flash");
     expect(stamps).toHaveLength(2);

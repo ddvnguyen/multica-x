@@ -192,6 +192,7 @@ export const BoardCardContent = memo(function BoardCardContent({
           assigneeId={issue.assignee_id}
           onUpdate={handleUpdate}
           trigger={assigneeInner}
+          tierPick
         />
       </CardControl>
     ) : (
