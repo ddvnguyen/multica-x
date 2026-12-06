@@ -110,3 +110,14 @@ func mergeRoleRuntimeSignal(
 		result[agentID] = availability
 	}
 }
+
+// roleRunEnabledForAgent reports whether a runtime-less agent qualifies as a
+// flag-enabled Role (M-756 gap-1). It mirrors the exemption in
+// service.AgentReadiness: a Role whose workspace has the AgentRoleType flag
+// enabled is eligible for task routing even without a RuntimeID binding.
+func (h *Handler) roleRunEnabledForAgent(ctx context.Context, agent db.Agent) bool {
+	if agent.Subtype != "role" {
+		return false
+	}
+	return featureflags.AgentRoleTypeEnabledForWorkspace(ctx, h.FeatureFlags, uuidToString(agent.WorkspaceID))
+}
