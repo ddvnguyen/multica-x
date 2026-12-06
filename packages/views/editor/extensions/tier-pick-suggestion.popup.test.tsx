@@ -97,7 +97,9 @@ describe("TierPickList rows (M-660)", () => {
 
   it("names each tier's provider and model", () => {
     renderList();
-    expect(screen.getByRole("option", { name: /#fast/ })).toHaveTextContent("Acme · model-a");
+    // The row leads with the model (what a run actually uses) and sublines the
+    // tier name + provider, matching the assignee picker's tier row.
+    expect(screen.getByRole("option", { name: /#fast/ })).toHaveTextContent("model-a#fast · Acme");
   });
 
   it("distinguishes a manual-only tier from a disabled one", () => {
