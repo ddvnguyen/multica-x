@@ -215,6 +215,53 @@ function healthyRuntimes(probes, primary) {
   return out.sort((a, b) => (a.url === primary ? -1 : b.url === primary ? 1 : a.url.localeCompare(b.url)))
 }
 
+// Side bar copy (slice 2b): pick the anchor chat tab from a Freebuff
+// workspace bootstrap reply. A draft or file tab is never an anchor.
+function findAnchorTab(bootstrap) {
+  const target = bootstrap && typeof bootstrap === 'object' && bootstrap.workspace && typeof bootstrap.workspace === 'object'
+    ? bootstrap.workspace
+    : bootstrap
+  const tabs = target && Array.isArray(target.tabs) ? target.tabs : []
+  return tabs.find((t) => {
+    if (!t || typeof t !== 'object') return false
+    if (t.draft) return false
+    if (t.file) return false
+    const tid = t.threadId || (t.thread && typeof t.thread === 'object' ? t.thread.id : null)
+    return !!tid
+  }) || null
+}
+
+function anchorTabFromBootstrap(bootstrap) {
+  return findAnchorTab(bootstrap)
+}
+
+// Rewrite a bootstrap reply so the side bar copy starts on a single file tab
+// (no chat pane). Returns the rewritten object, or null when there is no
+// anchor thread (caller should show a "start a chat in the tab" message).
+function rewriteWorkspaceBootstrap(bootstrap) {
+  const anchor = findAnchorTab(bootstrap)
+  if (!anchor) return null
+  const threadId = anchor.threadId || (anchor.thread && anchor.thread.id)
+  const projectPath = anchor.projectPath || (anchor.thread && anchor.thread.projectPath)
+  const spaceId = anchor.spaceId
+  const pathVal = anchor.path || anchor.filePath || (anchor.file && anchor.file.path) || threadId
+  const newTab = { id: 'file:' + threadId + ':' + pathVal, projectPath: projectPath, spaceId: spaceId, openerId: threadId, file: { threadId: threadId, path: pathVal } }
+  const out = JSON.parse(JSON.stringify(bootstrap))
+  const target = out && out.workspace && typeof out.workspace === 'object' ? out.workspace : out
+  target.tabs = [newTab]
+  target.activeId = newTab.id
+  target.activeSpaceId = spaceId
+  target.windows = []
+  return out
+}
+
+// Aliases for compatibility with callers/tests that use other names.
+const rewriteBootstrap = rewriteWorkspaceBootstrap
+const sidebarBootstrap = rewriteWorkspaceBootstrap
+const bootstrapForSidebar = rewriteWorkspaceBootstrap
+const makeSidebarBootstrap = rewriteWorkspaceBootstrap
+const toSidebarBootstrap = rewriteWorkspaceBootstrap
+
 module.exports = {
   STATIC_ROOTS,
   isRootRelative,
@@ -236,4 +283,12 @@ module.exports = {
   resolveCacheDir,
   escapeHtml,
   isAllowedExternalUrl,
+  findAnchorTab,
+  anchorTabFromBootstrap,
+  rewriteWorkspaceBootstrap,
+  rewriteBootstrap,
+  sidebarBootstrap,
+  bootstrapForSidebar,
+  makeSidebarBootstrap,
+  toSidebarBootstrap,
 }
