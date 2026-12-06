@@ -155,6 +155,11 @@
         "command": "multica.openWorktree",
         "title": "Open Issue Worktree…",
         "category": "Multica"
+      },
+      {
+        "command": "multica.showVersion",
+        "title": "About Multica",
+        "category": "Multica"
       }
     ],
     "configuration": {
@@ -259,7 +264,45 @@
           "group": "navigation@1"
         }
       ]
-    }
+    },
+    "keybindings": [
+      {
+        "command": "multica.openBoard",
+        "key": "ctrl+alt+b",
+        "mac": "cmd+alt+b",
+        "when": "editorTextFocus || editorLangId"
+      },
+      {
+        "command": "multica.openInbox",
+        "key": "ctrl+alt+e",
+        "mac": "cmd+alt+e",
+        "when": "editorTextFocus || editorLangId"
+      },
+      {
+        "command": "multica.openMyIssues",
+        "key": "ctrl+alt+m",
+        "mac": "cmd+alt+m",
+        "when": "editorTextFocus || editorLangId"
+      },
+      {
+        "command": "multica.searchIssues",
+        "key": "ctrl+alt+f",
+        "mac": "cmd+alt+f",
+        "when": "editorTextFocus || editorLangId"
+      },
+      {
+        "command": "multica.createIssue",
+        "key": "ctrl+alt+c",
+        "mac": "cmd+alt+c",
+        "when": "editorTextFocus || editorLangId"
+      },
+      {
+        "command": "multica.openIssueKey",
+        "key": "ctrl+alt+i",
+        "mac": "cmd+alt+i",
+        "when": "editorTextFocus || editorLangId"
+      }
+    ]
   },
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
@@ -267,7 +310,9 @@
     "bundle:host": "esbuild src/host/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=dist/host/extension.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && node scripts/check-fork-entry.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "package:vsix": "./scripts/package.sh",
+    "test:scripts": "node --test scripts/stamp-version.test.mjs"
   },
   "dependencies": {
     "ws": "catalog:"

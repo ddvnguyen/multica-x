@@ -50,13 +50,28 @@ pnpm -C packages/vscode-extension test
 ```
 
 `dist/host` is the extension host (CommonJS), `dist/webview` the Vite bundle the
-panels load. The build does **not** produce a VSIX; package one with `vsce`
-after it:
+panels load. The build does **not** produce a VSIX; stamp and package one with
+`package.sh` (M-743 slice 4) — nothing is committed to `package.json`:
 
 ```bash
-(cd packages/vscode-extension && \
-  pnpm dlx @vscode/vsce package --no-dependencies --out multica-vscode-0.1.0.vsix)
+cd packages/vscode-extension
+./scripts/package.sh --vsix <mmx-json>   # full MMX tag into dist/webview/manifest.json
+# prints e.g. multica-vscode-0.14.1-26DEC06-1459.vsix; package.json stays 0.1.0
 ```
+
+The VSIX version omits the short SHA (month names do not sort as semver
+prerelease text), so install and rollback always use `--force`:
+
+```bash
+./scripts/install-vsix.sh multica-vscode-0.14.1-26DEC06-1459.vsix --restart
+./scripts/install-vsix.sh --rollback --restart   # previous file in vsix-history
+```
+
+`Multica: About Multica` shows the installed version; the matching commit is
+in the Output log and in Settings → Account. Keyboard shortcuts (all
+`ctrl+alt` / `cmd+alt`, editor-safe): Board `B`, Inbox `E`, My issues `M`,
+Search `F`, New issue `C`, Open issue `I`. Narrow splits (< 600px) render the
+fork's compact density; Settings → Appearance still rules afterwards.
 
 See `deploy/vscode-ide/` for the code-server unit, the gateway, the updater and
 the install steps this POC was verified against.
