@@ -81,6 +81,44 @@ describe("PanelManager cross-page navigation", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps the deliverable when a UUID issue route becomes its key", async () => {
+    __resetWindowState();
+    __setConfig({ serverUrl: "http://127.0.0.1:9" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        new Response(
+          JSON.stringify(
+            String(url).endsWith("/api/workspaces")
+              ? [{ id: "ws-1", slug: "moct" }]
+              : { identifier: "M-1" },
+          ),
+          { status: 200 },
+        ),
+      ),
+    );
+    // The id lookup goes through the API, so the context needs a token.
+    const context = { ...__context(), secrets: { get: () => "t" } };
+    const manager = new PanelManager(context as never, log());
+    await manager.open({
+      view: "issue",
+      issueId: "11111111-2222-4333-8444-555555555555",
+      deliverable: "report.md",
+      query: "tab=diff",
+    });
+    // The id is rewritten to the key; the version and query stay, or the tab
+    // would silently fall back to the issue without its deliverable.
+    expect(entriesOf(manager).size).toBe(1);
+    expect(manager.activeRoute()).toEqual({
+      view: "issue",
+      issueId: "M-1",
+      deliverable: "report.md",
+      query: "tab=diff",
+    });
+    manager.dispose();
+    vi.unstubAllGlobals();
+  });
+
   it("reveals an already open target instead of creating a second tab", async () => {
     __resetWindowState();
     __setConfig({ serverUrl: "http://127.0.0.1:9" });

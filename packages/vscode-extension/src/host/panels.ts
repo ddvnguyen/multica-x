@@ -264,9 +264,13 @@ export class PanelManager implements vscode.Disposable {
       const issue = await getIssue(this.context, route.issueId);
       const identifier = issue.identifier.trim();
       if (identifier !== "") {
-        return route.query === undefined
-          ? { view: "issue", issueId: identifier }
-          : { view: "issue", issueId: identifier, query: route.query };
+        // Rewriting the id must not drop the rest of the descriptor: a deep
+        // link to one deliverable version is still that version after the
+        // id becomes a key (M-741 slice 2 review).
+        const canonical: RouteDescriptor = { view: "issue", issueId: identifier };
+        if (route.deliverable !== undefined) canonical.deliverable = route.deliverable;
+        if (route.query !== undefined) canonical.query = route.query;
+        return canonical;
       }
     } catch {
       // A failed lookup keeps the raw id; the panel still opens.
