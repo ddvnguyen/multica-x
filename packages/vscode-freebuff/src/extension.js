@@ -5,6 +5,7 @@ const vscode = require('vscode')
 const {
   resolveRuntimeUrl,
   resolveHostTarget,
+  originOf,
   refsFromHtml,
   refsFromCss,
   refsFromJs,
@@ -34,6 +35,50 @@ const sseClients = new Map()
 const wsClients = new Map()
 const httpCtls = new Map()
 
+// Each page load is identified by a token injected into the page bridge.
+// The host records the origin that page was built for, so a message that
+// arrives after a runtime switch still goes to the old runtime, and a page
+// the host did not build is refused. Only the most recent page may open new
+// streams or sockets; an older page may still finish a one-shot write it
+// posted from pagehide.
+const pageStates = new WeakMap()
+const MAX_PAGES_PER_WEBVIEW = 8
+
+function newPageToken() {
+  return Math.random().toString(36).slice(2) + Date.now().toString(36)
+}
+
+function beginPageTransition(webview) {
+  const state = pageStates.get(webview)
+  if (state) state.current = null
+}
+
+function beginPage(webview, token, origin) {
+  let state = pageStates.get(webview)
+  if (!state) {
+    state = { current: null, pages: new Map() }
+    pageStates.set(webview, state)
+  }
+  state.pages.set(token, origin)
+  state.current = token
+  if (state.pages.size > MAX_PAGES_PER_WEBVIEW) {
+    for (const key of state.pages.keys()) {
+      if (state.pages.size <= MAX_PAGES_PER_WEBVIEW) break
+      if (key !== token) state.pages.delete(key)
+    }
+  }
+}
+
+function forgetPages(webview) {
+  pageStates.delete(webview)
+}
+
+function pageFor(webview, token) {
+  const state = pageStates.get(webview)
+  if (!state || typeof token !== 'string' || !state.pages.has(token)) return null
+  return { origin: state.pages.get(token), current: state.current === token }
+}
+
 function cfg() {
   return vscode.workspace.getConfiguration('freebuff')
 }
@@ -43,13 +88,6 @@ function runtimeUrl() {
 function extraRuntimeUrls() {
   const extra = cfg().get('extraRuntimeUrls')
   return Array.isArray(extra) ? extra.map((u) => String(u).trim().replace(/\/+$/, '')).filter(Boolean) : []
-}
-function runtimeOrigin() {
-  try {
-    return new URL(runtimeUrl()).origin
-  } catch (e) {
-    return runtimeUrl()
-  }
 }
 function enginePortRange() {
   const raw = cfg().get('enginePortRange')
@@ -105,8 +143,7 @@ function readMirror(dir) {
 // version. Chunks are found through the relative `import("./x.js")` edges and
 // fonts through the stylesheet's `url(/fonts/...)` refs, so on-demand chunks
 // and fonts resolve locally afterwards.
-async function mirrorUi(context, version) {
-  const base = runtimeUrl()
+async function mirrorUi(context, version, base) {
   const dir = storageDir(context)
   const mirror = readMirror(dir)
   if (mirror && mirror.version === version && mirror.base === base) return { dir, html: mirror.html }
@@ -179,13 +216,13 @@ async function materialize(dir, html, base, rootUri) {
   return served
 }
 
-function bridgeScript(origin) {
+function bridgeScript(origin, page) {
   return `(function () {
   var RUNTIME_ORIGIN = ${JSON.stringify(origin)};
   var resolveRuntimeUrl = ${resolveRuntimeUrl.toString()};
   // Unique per page load: after a reload or runtime switch, late messages
   // from the previous page can no longer match a pending id.
-  var PAGE = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  var PAGE = ${JSON.stringify(page)};
   var pageLoc = window.location || {};
   var WEBVIEW_ORIGIN = pageLoc.origin || ((pageLoc.protocol || 'https:') + '//' + (pageLoc.host || ''));
   function toRuntimePath(url) {
@@ -193,7 +230,7 @@ function bridgeScript(origin) {
   }
   var vscodeApi = null;
   function api() { if (!vscodeApi && window.acquireVsCodeApi) vscodeApi = window.acquireVsCodeApi(); return vscodeApi; }
-  function post(m) { var a = api(); if (a) a.postMessage(m); else setTimeout(function () { post(m); }, 50); }
+  function post(m) { m.page = PAGE; var a = api(); if (a) a.postMessage(m); else setTimeout(function () { post(m); }, 50); }
   var seq = 0;
   var pendingFetch = {};
   var pendingWs = {};
@@ -450,18 +487,19 @@ function bridgeScript(origin) {
 })();`
 }
 
-async function buildHtml(context, webview) {
-  const version = await readVersion(runtimeUrl())
-  if (version === null) throw new Error('runtime did not answer on ' + runtimeUrl())
+async function buildHtml(context, webview, page, base) {
+  const origin = originOf(base)
+  const version = await readVersion(base)
+  if (version === null) throw new Error('runtime did not answer on ' + base)
   if (!isSupportedVersion(version, SUPPORTED_VERSION)) throw new UnsupportedVersion(version)
-  const mirrored = await mirrorUi(context, version)
+  const mirrored = await mirrorUi(context, version, base)
   const served = path.join(mirrored.dir, 'serve')
   const rootUri = webview.asWebviewUri(vscode.Uri.file(served)).toString().replace(/\/+$/, '')
-  await materialize(mirrored.dir, mirrored.html, runtimeUrl(), rootUri)
+  await materialize(mirrored.dir, mirrored.html, base, rootUri)
   let out = rewriteHtml(mirrored.html, rootUri)
   const csp = buildCsp(webview.cspSource)
   out = out.replace('</head>', `<meta http-equiv="Content-Security-Policy" content="${csp}">\n</head>`)
-  const boot = `<script>${bridgeScript(runtimeOrigin())}</` + `script>`
+  const boot = `<script>${bridgeScript(origin, page)}</` + `script>`
   out = out.includes('</body>') ? out.replace('</body>', `${boot}\n</body>`) : out + boot
   webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.file(served)] }
   return out
@@ -487,10 +525,10 @@ function postTo(webview, message) {
   }
 }
 
-function streamHttp(webview, m) {
+function streamHttp(webview, m, origin) {
   let target
   try {
-    target = resolveHostTarget(runtimeUrl(), m.url)
+    target = resolveHostTarget(origin, m.url)
   } catch (e) {
     postTo(webview, { type: 'fb-http-error', id: m.id, message: String(e.message) })
     return
@@ -505,7 +543,7 @@ function streamHttp(webview, m) {
   }
   const u = new URL(target)
   hh.host = u.host
-  hh.origin = runtimeOrigin()
+  hh.origin = origin
   const ctl = new AbortController()
   const method = m.method || 'GET'
   // The method decides what a tab close may abort: one-shot writes still
@@ -586,10 +624,24 @@ function closeWebviewConnections(webview) {
 
 function handleBridgeMessage(webview, m) {
   if (!m || !m.type) return
+  // Resolve the message against the runtime its page was built for, never
+  // the runtime selected now: a switch must not redirect the old page's
+  // exit engagement to the new runtime, and a webview the host did not
+  // build has no runtime at all.
+  const page = pageFor(webview, m.page)
+  if (!page) return
+  const { origin, current } = page
   if (m.type === 'fb-http') {
-    streamHttp(webview, m)
+    const method = String(m.method || 'GET').toUpperCase()
+    // A superseded page may only finish a one-shot write (its pagehide
+    // beacon); it may not open a new response stream.
+    if (!current && (method === 'GET' || method === 'HEAD')) return
+    streamHttp(webview, m, origin)
     return
   }
+  // A superseded page may not open new streams or sockets, nor send on the
+  // old ones.
+  if (!current) return
   if (m.type === 'fb-http-abort') {
     const c = httpCtls.get(m.id)
     if (c) {
@@ -603,7 +655,7 @@ function handleBridgeMessage(webview, m) {
   if (m.type === 'fb-sse-open') {
     let target
     try {
-      target = resolveHostTarget(runtimeUrl(), m.url)
+      target = resolveHostTarget(origin, m.url)
     } catch (e) {
       postTo(webview, { type: 'fb-ev-error', id: m.id })
       return
@@ -611,7 +663,7 @@ function handleBridgeMessage(webview, m) {
     const ctl = new AbortController()
     sseClients.set(m.id, { webview, ctl })
     const u = new URL(target)
-    fetch(target, { headers: { host: u.host, origin: runtimeOrigin(), accept: 'text/event-stream' }, signal: ctl.signal })
+    fetch(target, { headers: { host: u.host, origin: origin, accept: 'text/event-stream' }, signal: ctl.signal })
       .then(async (r) => {
         if (!r.ok || !r.body) {
           postTo(webview, { type: 'fb-ev-error', id: m.id })
@@ -665,14 +717,14 @@ function handleBridgeMessage(webview, m) {
     }
     let target
     try {
-      target = resolveHostTarget(runtimeUrl(), m.url).replace(/^http/, 'ws')
+      target = resolveHostTarget(origin, m.url).replace(/^http/, 'ws')
     } catch (e) {
       postTo(webview, { type: 'fb-ev-error', id: m.id })
       return
     }
     const u = new URL(target)
     try {
-      const ws = new Ws(target, { headers: { host: u.host, origin: runtimeOrigin() } })
+      const ws = new Ws(target, { headers: { host: u.host, origin: origin } })
       wsClients.set(m.id, { webview, ws })
       ws.on('open', () => postTo(webview, { type: 'fb-ev-open', id: m.id }))
       // ws 8 delivers text frames as Buffer; the isBinary flag tells them apart.
@@ -725,8 +777,13 @@ async function loadTab(context) {
   const panel = ensureTab(context)
   const webview = panel.webview
   // Drop the previous page's streams first: ids are unique per page load,
-  // but the old runtime's socket must not keep feeding the new page.
+  // but the old runtime's socket must not keep feeding the new page. The
+  // records stay: the old page may still deliver a one-shot write.
   closeWebviewConnections(webview)
+  beginPageTransition(webview)
+  const base = runtimeUrl()
+  const origin = originOf(base)
+  const page = newPageToken()
   // VS Code ignores an html assignment that does not change the value, so a
   // reload of an unchanged page (or of an identical error page) would be a
   // no-op. The marker comment is inert and only makes the document new.
@@ -734,7 +791,12 @@ async function loadTab(context) {
     if (tabPanel === panel) webview.html = html + `\n<!-- freebuff:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)} -->`
   }
   try {
-    setPage(await buildHtml(context, webview))
+    const html = await buildHtml(context, webview, page, base)
+    if (tabPanel !== panel) return
+    // Register before assigning the document: the page may post its first
+    // request immediately.
+    beginPage(webview, page, origin)
+    setPage(html)
   } catch (e) {
     if (tabPanel !== panel) return
     if (e instanceof UnsupportedVersion) {
@@ -760,6 +822,7 @@ function ensureTab(context) {
   tabPanel = panel
   panel.onDidDispose(() => {
     closeWebviewConnections(webview)
+    forgetPages(webview)
     if (tabPanel === panel) tabPanel = null
   })
   webview.onDidReceiveMessage((m) => {
@@ -896,4 +959,4 @@ module.exports = { activate, deactivate }
 // Test hooks: the page bridge plus the host handlers that need a live
 // runtime. Tests stub `vscode` and drive these directly; the packaged
 // extension uses only activate/deactivate.
-module.exports.__test = { bridgeScript, streamHttp, handleBridgeMessage, closeWebviewConnections, UnsupportedVersion }
+module.exports.__test = { bridgeScript, streamHttp, handleBridgeMessage, closeWebviewConnections, beginPage, beginPageTransition, forgetPages, pageFor, newPageToken, UnsupportedVersion }
