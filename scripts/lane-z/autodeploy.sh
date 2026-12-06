@@ -205,6 +205,13 @@ assert_health() { # $1 = sha the lane must report
   fi
   wait_http "http://127.0.0.1:$MULTICA_BE_Z_PORT/healthz" 120 '"status":"ok"' \
     || { log "multica-be z /healthz did not answer ok"; return 1; }
+  # M-746: when the web unit is disabled the web stays down by operator
+  # choice (M-725); the backend is still verified above, but web probes
+  # cannot pass and must not fail the release.
+  if [ -n "${DSH_Z_WEB_UNIT:-}" ] && ! web_unit_enabled "$DSH_Z_WEB_UNIT"; then
+    log "lane web unit $DSH_Z_WEB_UNIT is disabled; skipping web health probes"
+    return 0
+  fi
   # The lane web binds LANE_WEB_HOST (10.88.0.1, podman bridge), not loopback.
   web="$(resolve_lane_web_url)"
   wait_http "$web/multica/healthz" 60 '' \
@@ -478,6 +485,8 @@ if [ "$DRY_RUN" = 1 ]; then
     --jq '.artifacts[] | "  - \(.name) \(.size_in_bytes / 1048576 | floor) MB"' 2>/dev/null || log "  (artifact list unavailable)"
   log "dry-run: would download to $ART, back up the DB to $AUTODEPLOY_BACKUP_DIR, install releases/${SHA:0:9}, migrate, switch current, restart $MULTICA_BE_Z_UNIT,"
   log "dry-run: would sync the plugin bundle and restart $DSH_Z_WEB_UNIT only if its content changed, then assert health and comment on $(resolve_card "$SHA" || printf 'no card')"
+  web_unit_enabled "$DSH_Z_WEB_UNIT" \
+    || log "dry-run: $DSH_Z_WEB_UNIT is disabled; plugin/sidebar-right changes would install without a restart"
   log "dry-run: disk ${DF_BEFORE}G free (refuse below ${AUTODEPLOY_MIN_FREE_GB}G), keeping $AUTODEPLOY_KEEP_RELEASES releases"
   # M-482: the dry run fails when the migrate target differs from the serving
   # DB, so a missing mmx-switch.env surfaces here instead of in production.
@@ -613,12 +622,15 @@ if [ "$PLUGIN_PRESENT" = 1 ]; then
   if [ "$NEW_HASH" = "$OLD_HASH" ]; then
     printf 'unchanged (artifact matches the installed bundle)\n' > "$LANE_ROOT/data/autodeploy-plugin.note"
     log "plugin bundle unchanged; $DSH_Z_WEB_UNIT not restarted"
+  elif ! web_unit_enabled "$DSH_Z_WEB_UNIT"; then
+    log "plugin bundle changed ($OLD_HASH -> $NEW_HASH); installing, skipping restart of disabled $DSH_Z_WEB_UNIT"
+    rsync -a --delete "$ART/dsh-plugin/" "$DSH_Z_PLUGIN_BUNDLE/"
+    printf 'updated (dsh-z restart skipped: unit disabled)\n' > "$LANE_ROOT/data/autodeploy-plugin.note"
   else
     log "plugin bundle changed ($OLD_HASH -> $NEW_HASH); installing and restarting $DSH_Z_WEB_UNIT"
     rsync -a --delete "$ART/dsh-plugin/" "$DSH_Z_PLUGIN_BUNDLE/"
     printf 'updated (dsh-z restarted)\n' > "$LANE_ROOT/data/autodeploy-plugin.note"
-    systemctl --user restart "$DSH_Z_WEB_UNIT"
-    wait_http "$(resolve_lane_web_url)/" 90 '' || fail "lane web did not come back after the plugin update"
+    restart_web_unit "$DSH_Z_WEB_UNIT" "plugin update" || fail "lane web did not stabilize after the plugin update"
     assert_health "$SHA" || fail "health check failed after the plugin update"
   fi
 else
@@ -632,9 +644,12 @@ fi
 step "sidebar-right-profile"
 if ensure_sidebar_right_profile; then
   if [ "${SIDEBAR_RIGHT_PROFILE_CHANGED:-0}" = 1 ]; then
-    systemctl --user restart "$DSH_Z_WEB_UNIT"
-    wait_http "$(resolve_lane_web_url)/" 90 '' || fail "lane web did not come back after sidebar-right repair"
-    assert_health "$SHA" || fail "health check failed after sidebar-right repair"
+    if ! web_unit_enabled "$DSH_Z_WEB_UNIT"; then
+      log "sidebar-right fork reapplied; skipping restart of disabled $DSH_Z_WEB_UNIT"
+    else
+      restart_web_unit "$DSH_Z_WEB_UNIT" "sidebar-right repair" || fail "lane web did not stabilize after sidebar-right repair"
+      assert_health "$SHA" || fail "health check failed after sidebar-right repair"
+    fi
   fi
 else
   fail "could not restore the sidebar-right fork in the web profile"

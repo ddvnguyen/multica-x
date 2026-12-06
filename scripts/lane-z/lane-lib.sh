@@ -310,3 +310,57 @@ assert_migrate_target_matches_serving_db() { # $1 = migrate DSN (or template)
   fi
   log "migrate target matches serving DB: $target"
 }
+
+# M-746: lane z must never start dsh-z.service when it is disabled (M-725
+# stopped and disabled it to end a crash loop; a release restarted it anyway).
+# web_unit_enabled returns 0 only when `is-enabled` says exactly `enabled`;
+# anything else (disabled, masked, missing) means skip the restart.
+web_unit_enabled() { # $1 = unit name
+  [ "$(systemctl --user is-enabled "${1:?unit required}" 2>/dev/null)" = enabled ]
+}
+
+# M-746: a crash-looping web unit binds briefly, so one wait_http can pass
+# while the unit keeps exiting. After a web restart, require the unit to stay
+# active with an unchanged restart count across a settle window.
+assert_web_unit_stable() { # $1 = unit name, $2 = settle seconds (default 30)
+  local unit="${1:?unit required}" settle="${2:-30}" start first second
+  first="$(systemctl --user show -p ActiveState -p NRestarts "$unit" 2>/dev/null)" \
+    || { log "$unit stability check unavailable"; return 1; }
+  printf '%s\n' "$first" | grep -q '^ActiveState=active$' \
+    || { log "$unit is not active after restart"; return 1; }
+  start="$(printf '%s\n' "$first" | sed -n 's/^NRestarts=//p')"
+  # Units without a restart counter still prove stability by staying active.
+  if [ -z "$start" ]; then
+    sleep "$settle"
+    first="$(systemctl --user show -p ActiveState "$unit" 2>/dev/null)" \
+      || { log "$unit stability check unavailable"; return 1; }
+    printf '%s\n' "$first" | grep -q '^ActiveState=active$' \
+      || { log "$unit is not active after the settle window"; return 1; }
+    return 0
+  fi
+  sleep "$settle"
+  second="$(systemctl --user show -p ActiveState -p NRestarts "$unit" 2>/dev/null)" \
+    || { log "$unit stability check unavailable"; return 1; }
+  printf '%s\n' "$second" | grep -q '^ActiveState=active$' \
+    || { log "$unit is not active after the settle window"; return 1; }
+  [ "$(printf '%s\n' "$second" | sed -n 's/^NRestarts=//p')" = "$start" ] \
+    || { log "$unit restarted during the settle window ($start -> $(printf '%s\n' "$second" | sed -n 's/^NRestarts=//p'))"; return 1; }
+}
+
+# M-746: one guarded web restart shared by the plugin and sidebar-right steps.
+# Skips (exit 0) when the unit is disabled, so callers can record the skip in
+# their evidence note; otherwise restarts, waits for the lane web to answer,
+# then requires the unit to stay stable. Returns 1 on any post-restart failure.
+restart_web_unit() { # $1 = unit, $2 = context label for the log
+  local unit="${1:?unit required}" label="${2:-update}" settle="${DSH_Z_WEB_SETTLE_SECONDS:-30}"
+  if ! web_unit_enabled "$unit"; then
+    log "skipping restart of disabled $unit ($label)"
+    return 2
+  fi
+  systemctl --user restart "$unit" \
+    || { log "$unit restart failed ($label)"; return 1; }
+  wait_http "$(resolve_lane_web_url)/" 90 '' \
+    || { log "lane web did not come back after $label"; return 1; }
+  assert_web_unit_stable "$unit" "$settle" \
+    || { log "$unit is crash-looping after $label"; return 1; }
+}
