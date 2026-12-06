@@ -215,20 +215,42 @@ function healthyRuntimes(probes, primary) {
   return out.sort((a, b) => (a.url === primary ? -1 : b.url === primary ? 1 : a.url.localeCompare(b.url)))
 }
 
+// A chat tab on 0.0.188 carries only `{id, projectPath, spaceId}` (plus
+// `openerId` when it was opened from another thread); `id` *is* the thread
+// id. File tabs are spelled `file:<threadId>:<path>` and drafts carry
+// `draft: true`. Older/synthetic shapes may also expose `threadId` or a
+// `thread` object, so accept those too.
+function tabThreadId(tab) {
+  if (!tab || typeof tab !== 'object') return null
+  if (tab.threadId) return tab.threadId
+  if (tab.thread && typeof tab.thread === 'object' && tab.thread.id) return tab.thread.id
+  const id = typeof tab.id === 'string' ? tab.id : ''
+  if (!id || id.indexOf('file:') === 0) return null
+  return id
+}
+
+function isFileTab(tab) {
+  if (!tab || typeof tab !== 'object') return true
+  if (tab.file) return true
+  return typeof tab.id === 'string' && tab.id.indexOf('file:') === 0
+}
+
 // Side bar copy (slice 2b): pick the anchor chat tab from a Freebuff
-// workspace bootstrap reply. A draft or file tab is never an anchor.
+// workspace bootstrap reply. A draft or file tab is never an anchor. A tab
+// that was opened from another thread (`openerId`) is a child tab, so a
+// root tab is preferred; a child still works when it is the only one.
 function findAnchorTab(bootstrap) {
   const target = bootstrap && typeof bootstrap === 'object' && bootstrap.workspace && typeof bootstrap.workspace === 'object'
     ? bootstrap.workspace
     : bootstrap
   const tabs = target && Array.isArray(target.tabs) ? target.tabs : []
-  return tabs.find((t) => {
+  const candidates = tabs.filter((t) => {
     if (!t || typeof t !== 'object') return false
     if (t.draft) return false
-    if (t.file) return false
-    const tid = t.threadId || (t.thread && typeof t.thread === 'object' ? t.thread.id : null)
-    return !!tid
-  }) || null
+    if (isFileTab(t)) return false
+    return !!tabThreadId(t)
+  })
+  return candidates.find((t) => !t.openerId) || candidates[0] || null
 }
 
 function anchorTabFromBootstrap(bootstrap) {
@@ -241,7 +263,7 @@ function anchorTabFromBootstrap(bootstrap) {
 function rewriteWorkspaceBootstrap(bootstrap) {
   const anchor = findAnchorTab(bootstrap)
   if (!anchor) return null
-  const threadId = anchor.threadId || (anchor.thread && anchor.thread.id)
+  const threadId = tabThreadId(anchor)
   const projectPath = anchor.projectPath || (anchor.thread && anchor.thread.projectPath)
   const spaceId = anchor.spaceId
   const pathVal = anchor.path || anchor.filePath || (anchor.file && anchor.file.path) || threadId

@@ -28,11 +28,25 @@ const SUPPORTED_VERSION = '0.0.188'
 const CACHE_MARKER = 'mirror.json'
 const REFRESH_MS = 15000
 
+// Menu controls the side bar copy may press in the tab. Exact strings only:
+// the side bar cannot ask the tab to click anything else.
+const PRESS_SELECTORS = [
+  '.sidebar-new-chat:not(.sidebar-projects-home)',
+  '.sidebar-projects-home',
+  '.sidebar-search-button',
+  'button.shell-nav-button[aria-label="Home"]',
+  'button.shell-nav-button[aria-label="Sites"]',
+  'button.shell-nav-button[aria-label="Settings"]',
+  'button.shell-nav-button[aria-label="Account"]',
+]
+
 class UnsupportedVersion extends Error {}
 
 let sidebarView = null
 const sidebarWebviews = new Set()
 let tabPanel = null
+let pendingOpenThread = null
+let pendingPress = null
 let refreshTimer = null
 const sseClients = new Map()
 const wsClients = new Map()
@@ -238,6 +252,9 @@ function bridgeScript(origin, page) {
   var seq = 0;
   var pendingFetch = {};
   var pendingWs = {};
+  // Only these menu controls may be pressed by the host; the side bar copy
+  // forwards its clicks here so the tab is the copy that navigates.
+  var PRESS_OK = ${JSON.stringify(PRESS_SELECTORS)};
   function isBufferLike(v) {
     if (!v || typeof v.byteLength !== 'number') return false;
     if (v instanceof ArrayBuffer) return true;
@@ -487,8 +504,29 @@ function bridgeScript(origin, page) {
     if (m.type === 'fb-ev-message') { var s2 = pendingWs[m.id]; if (s2) { var data = m.binary ? b64ToBytes(m.data).buffer : m.data; dispatch(s2, m.event || 'message', { data: data, type: m.event || 'message' }); } return; }
     if (m.type === 'fb-ev-error') { var s3 = pendingWs[m.id]; if (s3) dispatch(s3, 'error', {}); return; }
     if (m.type === 'fb-ev-close') { var s4 = pendingWs[m.id]; if (s4) { s4.readyState = 3; dispatch(s4, 'error', {}); dispatch(s4, 'close', {}); delete pendingWs[m.id]; } return; }
-    if (m.type === 'fb-open-thread') { try { var cb = window.__fbOpenThread; if (typeof cb === 'function') cb({ threadId: m.threadId, projectPath: m.projectPath }); } catch (e) {} return; }
+    if (m.type === 'fb-open-thread') {
+      var openPayload = { threadId: m.threadId, projectPath: m.projectPath };
+      try {
+        var cb = window.__fbOpenThread;
+        if (typeof cb === 'function') { cb(openPayload); post({ type: 'fb-open-thread-done', threadId: m.threadId }) }
+        else window.__fbPendingOpen = openPayload;
+      } catch (e) {}
+      return;
+    }
+    if (m.type === 'fb-press') {
+      if (PRESS_OK.indexOf(m.selector) === -1) return;
+      (function press(tries) {
+        var el = null;
+        try { el = document.querySelector(m.selector) } catch (e) {}
+        if (el) { try { el.click() } catch (e2) {} return }
+        if (tries > 0) setTimeout(function () { press(tries - 1) }, 400);
+      })(8);
+      return;
+    }
   });
+  // Tell the host the bridge is listening: it may have a thread click that
+  // arrived before this page existed.
+  setTimeout(function () { post({ type: 'fb-page-ready' }) }, 0);
 })();`
 }
 
@@ -675,6 +713,21 @@ function handleBridgeMessage(webview, m) {
   const page = pageFor(webview, m.page)
   if (!page) return
   const { origin, current } = page
+  // A page that just told the host it is listening gets a thread click that
+  // arrived while it was still loading.
+  if (m.type === 'fb-page-ready') {
+    if (tabPanel && webview === tabPanel.webview) {
+      if (pendingOpenThread) {
+        postTo(webview, { type: 'fb-open-thread', threadId: pendingOpenThread.threadId, projectPath: pendingOpenThread.projectPath })
+      }
+      if (pendingPress) postTo(webview, { type: 'fb-press', selector: pendingPress })
+    }
+    return
+  }
+  if (m.type === 'fb-open-thread-done') {
+    if (tabPanel && webview === tabPanel.webview) pendingOpenThread = null
+    return
+  }
   if (sidebarWebviews.has(webview) && m.type === 'fb-http') {
     const method = String(m.method || 'GET').toUpperCase()
     const urlPath = String(m.url || '').split('?')[0]
@@ -844,7 +897,7 @@ async function loadTab(context) {
     if (tabPanel === panel) webview.html = html + `\n<!-- freebuff:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)} -->`
   }
   try {
-    const html = await buildHtml(context, webview, page, base)
+    const html = await buildHtml(context, webview, page, base, { earlyScript: DESKTOP_SHIM })
     if (tabPanel !== panel) return
     // Register before assigning the document: the page may post its first
     // request immediately.
@@ -889,15 +942,21 @@ function openTab(context) {
   loadTab(context)
 }
 
-const SIDEBAR_EARLY = "window.freebuffDesktop = window.freebuffDesktop || { onMenuCommand: function(){ return function(){}; }, onOpenNeedsYou: function(cb){ window.__fbOpenThread = cb; return function(){}; } };"
+const DESKTOP_SHIM = "window.freebuffDesktop = window.freebuffDesktop || { onMenuCommand: function(){ return function(){}; }, onOpenNeedsYou: function(cb){ window.__fbOpenThread = cb; try { if (window.__fbPendingOpen) { var p = window.__fbPendingOpen; window.__fbPendingOpen = null; setTimeout(function(){ cb(p) }, 0) } } catch (e) {} return function(){}; } };"
 
 const SIDEBAR_SCRIPT = `<script>
 (function () {
   function post(m) { try { if (window.__fbPost) window.__fbPost(m); } catch (e) {} }
   function handleThreadClick(e) {
-    var row = e && e.target && e.target.closest ? e.target.closest('.sidebar-thread') : null;
-    if (!row) return;
-    var key = Object.keys(row).find(function (k) { return k.indexOf('__reactFiber') === 0 || k.indexOf('__reactInternalInstance') === 0; });
+    var sel = e && e.target && e.target.closest ? e.target.closest('.sidebar-thread-select') : null;
+    if (!sel) return;
+    // Route the click; do not let the menu copy open the chat itself (that
+    // would replace its own tabs and pull ad calls into the side bar).
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    var row = sel.closest('.sidebar-thread');
+    var key = row ? Object.keys(row).find(function (k) { return k.indexOf('__reactFiber') === 0 || k.indexOf('__reactInternalInstance') === 0; }) : null;
     var cur = key ? row[key] : null;
     var thread = null, projectPath = null;
     while (cur) {
@@ -907,7 +966,31 @@ const SIDEBAR_SCRIPT = `<script>
     }
     if (thread) post({ type: 'fb-sidebar-open-thread', threadId: thread.id, projectPath: projectPath });
   }
+  function pressSelector(el) {
+    if (!el || !el.closest) return null;
+    if (el.closest('.sidebar-projects-home')) return '.sidebar-projects-home';
+    if (el.closest('.sidebar-new-chat')) return '.sidebar-new-chat:not(.sidebar-projects-home)';
+    if (el.closest('.sidebar-search-button')) return '.sidebar-search-button';
+    var nav = el.closest('button.shell-nav-button');
+    if (nav) {
+      var label = nav.getAttribute('aria-label');
+      if (label === 'Home' || label === 'Sites' || label === 'Settings' || label === 'Account') {
+        return 'button.shell-nav-button[aria-label="' + label + '"]';
+      }
+    }
+    return null;
+  }
+  function handleMenuPress(e) {
+    var target = pressSelector(e && e.target);
+    if (!target) return;
+    // The tab opens these pages; the menu copy must not navigate itself.
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    post({ type: 'fb-sidebar-press', selector: target });
+  }
   document.addEventListener('click', handleThreadClick, true);
+  document.addEventListener('click', handleMenuPress, true);
   var obs = new MutationObserver(function () {
     if (document.querySelector('.thread-transcript')) post({ type: 'fb-sidebar-reload' });
   });
@@ -951,7 +1034,7 @@ async function loadSidebar(context, view) {
     }
   }
   try {
-    const html = await buildHtml(context, webview, page, base, { earlyScript: SIDEBAR_EARLY })
+    const html = await buildHtml(context, webview, page, base, { earlyScript: DESKTOP_SHIM })
     if (sidebarView !== view) return
     beginPage(webview, page, origin)
     let out = html
@@ -1025,6 +1108,28 @@ async function switchRuntime(context, url) {
   }
 }
 
+function openThreadInTab(context, threadId, projectPath) {
+  if (!threadId) return
+  pendingOpenThread = { threadId, projectPath }
+  if (tabPanel) {
+    postTo(tabPanel.webview, { type: 'fb-open-thread', threadId, projectPath })
+    try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
+  } else {
+    openTab(context)
+  }
+}
+
+function pressMenuInTab(context, selector) {
+  if (PRESS_SELECTORS.indexOf(selector) === -1) return
+  pendingPress = selector
+  if (tabPanel) {
+    postTo(tabPanel.webview, { type: 'fb-press', selector })
+    try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
+  } else {
+    openTab(context)
+  }
+}
+
 function activate(context) {
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('freebuff.menu', {
@@ -1037,6 +1142,20 @@ function activate(context) {
         })
         view.webview.onDidReceiveMessage(async (m) => {
           if (!m || !m.type) return
+          // Side-bar actions travel as fb-* messages but are host UI intents,
+          // not bridge traffic: handle them before the bridge router.
+          if (m.type === 'fb-sidebar-open-thread') {
+            openThreadInTab(context, m.threadId, m.projectPath)
+            return
+          }
+          if (m.type === 'fb-sidebar-press') {
+            pressMenuInTab(context, m.selector)
+            return
+          }
+          if (m.type === 'fb-sidebar-reload') {
+            loadSidebar(context, view)
+            return
+          }
           if (m.type.startsWith('fb-')) {
             handleBridgeMessage(view.webview, m)
             return
@@ -1044,14 +1163,6 @@ function activate(context) {
           if (m.type === 'open') openTab(context)
           else if (m.type === 'select' && m.url) switchRuntime(context, String(m.url))
           else if (m.type === 'refresh') refreshSidebar()
-          else if (m.type === 'fb-sidebar-open-thread') {
-            if (tabPanel) {
-              postTo(tabPanel.webview, { type: 'fb-open-thread', threadId: m.threadId, projectPath: m.projectPath })
-              try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
-            }
-          } else if (m.type === 'fb-sidebar-reload') {
-            loadSidebar(context, view)
-          }
         })
         loadSidebar(context, view)
         refreshSidebar()
