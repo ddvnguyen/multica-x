@@ -12,22 +12,23 @@ import (
 )
 
 const createTaskMessage = `-- name: CreateTaskMessage :one
-INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, output_truncated, call_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id
+INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, output_truncated, original_output_bytes, call_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+RETURNING id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id, original_output_bytes
 `
 
 type CreateTaskMessageParams struct {
-	ID              pgtype.UUID `json:"id"`
-	TaskID          pgtype.UUID `json:"task_id"`
-	Seq             int32       `json:"seq"`
-	Type            string      `json:"type"`
-	Tool            pgtype.Text `json:"tool"`
-	Content         pgtype.Text `json:"content"`
-	Input           []byte      `json:"input"`
-	Output          pgtype.Text `json:"output"`
-	OutputTruncated pgtype.Bool `json:"output_truncated"`
-	CallID          pgtype.Text `json:"call_id"`
+	ID                  pgtype.UUID `json:"id"`
+	TaskID              pgtype.UUID `json:"task_id"`
+	Seq                 int32       `json:"seq"`
+	Type                string      `json:"type"`
+	Tool                pgtype.Text `json:"tool"`
+	Content             pgtype.Text `json:"content"`
+	Input               []byte      `json:"input"`
+	Output              pgtype.Text `json:"output"`
+	OutputTruncated     pgtype.Bool `json:"output_truncated"`
+	OriginalOutputBytes pgtype.Int4 `json:"original_output_bytes"`
+	CallID              pgtype.Text `json:"call_id"`
 }
 
 func (q *Queries) CreateTaskMessage(ctx context.Context, arg CreateTaskMessageParams) (TaskMessage, error) {
@@ -41,6 +42,7 @@ func (q *Queries) CreateTaskMessage(ctx context.Context, arg CreateTaskMessagePa
 		arg.Input,
 		arg.Output,
 		arg.OutputTruncated,
+		arg.OriginalOutputBytes,
 		arg.CallID,
 	)
 	var i TaskMessage
@@ -56,6 +58,7 @@ func (q *Queries) CreateTaskMessage(ctx context.Context, arg CreateTaskMessagePa
 		&i.CreatedAt,
 		&i.OutputTruncated,
 		&i.CallID,
+		&i.OriginalOutputBytes,
 	)
 	return i, err
 }
@@ -99,9 +102,10 @@ WITH async_commit AS (
         unnest($8::text[]) AS input,
         unnest($9::text[]) AS output,
         unnest($10::text[]) AS created_at,
-        unnest($11::text[]) AS output_truncated
+        unnest($11::text[]) AS output_truncated,
+        unnest($12::text[]) AS original_output_bytes
 ), inserted AS (
-    INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id)
+    INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, original_output_bytes, call_id)
     SELECT
         m.id,
         $1::uuid,
@@ -113,42 +117,45 @@ WITH async_commit AS (
         NULLIF(m.output, ''),
         COALESCE(NULLIF(m.created_at, '')::timestamptz, now()),
         NULLIF(m.output_truncated, '')::bool,
+        NULLIF(m.original_output_bytes, '')::int4,
         NULLIF(m.call_id, '')
     FROM incoming AS m
     CROSS JOIN async_commit
     CROSS JOIN live_task
     ON CONFLICT (id) DO NOTHING
-    RETURNING id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id
+    RETURNING id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id, original_output_bytes
 )
-SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id FROM inserted ORDER BY seq ASC
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id, original_output_bytes FROM inserted ORDER BY seq ASC
 `
 
 type CreateTaskMessagesParams struct {
-	TaskID            pgtype.UUID   `json:"task_id"`
-	Ids               []pgtype.UUID `json:"ids"`
-	Seqs              []int32       `json:"seqs"`
-	Types             []string      `json:"types"`
-	Tools             []string      `json:"tools"`
-	CallIds           []string      `json:"call_ids"`
-	Contents          []string      `json:"contents"`
-	Inputs            []string      `json:"inputs"`
-	Outputs           []string      `json:"outputs"`
-	CreatedAts        []string      `json:"created_ats"`
-	OutputTruncations []string      `json:"output_truncations"`
+	TaskID              pgtype.UUID   `json:"task_id"`
+	Ids                 []pgtype.UUID `json:"ids"`
+	Seqs                []int32       `json:"seqs"`
+	Types               []string      `json:"types"`
+	Tools               []string      `json:"tools"`
+	CallIds             []string      `json:"call_ids"`
+	Contents            []string      `json:"contents"`
+	Inputs              []string      `json:"inputs"`
+	Outputs             []string      `json:"outputs"`
+	CreatedAts          []string      `json:"created_ats"`
+	OutputTruncations   []string      `json:"output_truncations"`
+	OriginalOutputBytes []string      `json:"original_output_bytes"`
 }
 
 type CreateTaskMessagesRow struct {
-	ID              pgtype.UUID        `json:"id"`
-	TaskID          pgtype.UUID        `json:"task_id"`
-	Seq             int32              `json:"seq"`
-	Type            string             `json:"type"`
-	Tool            pgtype.Text        `json:"tool"`
-	Content         pgtype.Text        `json:"content"`
-	Input           []byte             `json:"input"`
-	Output          pgtype.Text        `json:"output"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	OutputTruncated pgtype.Bool        `json:"output_truncated"`
-	CallID          pgtype.Text        `json:"call_id"`
+	ID                  pgtype.UUID        `json:"id"`
+	TaskID              pgtype.UUID        `json:"task_id"`
+	Seq                 int32              `json:"seq"`
+	Type                string             `json:"type"`
+	Tool                pgtype.Text        `json:"tool"`
+	Content             pgtype.Text        `json:"content"`
+	Input               []byte             `json:"input"`
+	Output              pgtype.Text        `json:"output"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	OutputTruncated     pgtype.Bool        `json:"output_truncated"`
+	CallID              pgtype.Text        `json:"call_id"`
+	OriginalOutputBytes pgtype.Int4        `json:"original_output_bytes"`
 }
 
 // Batch variant of CreateTaskMessage: persists a whole daemon-reported batch in
@@ -223,6 +230,7 @@ func (q *Queries) CreateTaskMessages(ctx context.Context, arg CreateTaskMessages
 		arg.Outputs,
 		arg.CreatedAts,
 		arg.OutputTruncations,
+		arg.OriginalOutputBytes,
 	)
 	if err != nil {
 		return nil, err
@@ -243,6 +251,7 @@ func (q *Queries) CreateTaskMessages(ctx context.Context, arg CreateTaskMessages
 			&i.CreatedAt,
 			&i.OutputTruncated,
 			&i.CallID,
+			&i.OriginalOutputBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -289,7 +298,7 @@ func (q *Queries) DropAutopilotRunOutput(ctx context.Context, id pgtype.UUID) er
 }
 
 const listTaskMessages = `-- name: ListTaskMessages :many
-SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id FROM task_message
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id, original_output_bytes FROM task_message
 WHERE task_id = $1
 ORDER BY seq ASC
 `
@@ -315,6 +324,7 @@ func (q *Queries) ListTaskMessages(ctx context.Context, taskID pgtype.UUID) ([]T
 			&i.CreatedAt,
 			&i.OutputTruncated,
 			&i.CallID,
+			&i.OriginalOutputBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -327,7 +337,7 @@ func (q *Queries) ListTaskMessages(ctx context.Context, taskID pgtype.UUID) ([]T
 }
 
 const listTaskMessagesSince = `-- name: ListTaskMessagesSince :many
-SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id FROM task_message
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id, original_output_bytes FROM task_message
 WHERE task_id = $1 AND seq > $2
 ORDER BY seq ASC
 `
@@ -358,6 +368,7 @@ func (q *Queries) ListTaskMessagesSince(ctx context.Context, arg ListTaskMessage
 			&i.CreatedAt,
 			&i.OutputTruncated,
 			&i.CallID,
+			&i.OriginalOutputBytes,
 		); err != nil {
 			return nil, err
 		}
