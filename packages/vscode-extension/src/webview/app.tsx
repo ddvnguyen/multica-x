@@ -53,6 +53,7 @@ import type { StorageAdapter } from "../fork";
 import type { BootPayload, RouteDescriptor } from "../shared/protocol";
 import { panelKey } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
+import { installLinkInterceptor } from "./link-interceptor";
 import { createPanelLocaleAdapter } from "./locale";
 import { createPanelNavigation } from "./navigation";
 import { pageTarget } from "./page-target";
@@ -190,8 +191,8 @@ function PanelSurface({
   useEffect(() => {
     setRoute(incoming);
   }, [incoming]);
-
   const viewStore = useState(() => createIssueViewStore("vscode-issues"))[0];
+
   const navigation = useMemo(
     () =>
       createPanelNavigation({
@@ -202,6 +203,24 @@ function PanelSurface({
       }),
     [boot.serverUrl, slug],
   );
+  // VS Code's webview preload posts `did-click-link` on `window` for every
+  // `<a href>` click — a capture listener on `document` runs before it (and
+  // before React's root handler, which never gets to run) and stops internal
+  // clicks there, then routes them through the same adapter an AppLink would
+  // have used: push for a plain click, a tab for middle or modified. Without
+  // this, every row, settings entry and in-content link opened a stray
+  // browser tab or the "open the external website?" dialog (M-741 review).
+  useEffect(() => {
+    return installLinkInterceptor({
+      serverUrl: () => boot.serverUrl,
+      slug: () => slug,
+      navigate: (path, openInNewTab) => {
+        if (openInNewTab) navigation.openInNewTab?.(path, undefined, { activate: false });
+        else navigation.push(path);
+      },
+    });
+  }, [boot.serverUrl, navigation, slug]);
+
 
   // Shared content (issue and doc descriptions, comments, chat) opens its
   // links by dispatching `multica:navigate` on `window`; without this listener

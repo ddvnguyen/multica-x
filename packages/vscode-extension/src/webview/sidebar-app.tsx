@@ -23,6 +23,7 @@ import type { BootPayload, RouteDescriptor, SidebarFixedArea } from "../shared/p
 import { parseRoute, sidebarActivePath } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
 import { installImageBridge } from "./image-bridge";
+import { installLinkInterceptor } from "./link-interceptor";
 import { createPanelLocaleAdapter } from "./locale";
 
 /**
@@ -207,6 +208,19 @@ function SidebarSurface({
   );
 
   const viewStore = useState(() => createIssueViewStore(`vscode-sidebar-${area}`))[0];
+  // Same leak as the panels: the preload on `window` opens a browser tab for
+  // every row click. The side bar never navigates itself — an internal click
+  // posts `sidebar-open-route` and the host opens or focuses the tab.
+  useEffect(() => {
+    return installLinkInterceptor({
+      serverUrl: () => boot.serverUrl,
+      slug: () => slug,
+      navigate: (path) => {
+        const route = parseRoute(path);
+        if (route !== null) post({ kind: "sidebar-open-route", route });
+      },
+    });
+  }, [boot.serverUrl, slug]);
 
   return (
     <ViewStoreProvider store={viewStore}>
