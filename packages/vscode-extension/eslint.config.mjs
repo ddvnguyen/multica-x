@@ -3,8 +3,11 @@ import reactConfig from "@multica/eslint-config/react";
 /**
  * The fast mirror of the provenance gate (`scripts/check-fork-entry.mjs`).
  *
- * Only `src/fork.ts` may name the fork; every other file imports `../fork`. The
- * editor gets the error immediately, and the script is the gate that runs in CI.
+ * Only the fork gateway files may name the fork; every other file imports
+ * through them. `fork.ts` is the static gateway (types, extension host);
+ * `fork-core.ts` is the always-loaded shell, `fork-pages.ts` the lazy pages
+ * and `fork-locales.ts` the active language. The editor gets the error
+ * immediately, and the script is the gate that runs in CI.
  */
 export default [
   ...reactConfig,
@@ -13,7 +16,7 @@ export default [
   },
   {
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/fork.ts"],
+    ignores: ["src/fork.ts", "src/fork-core.ts", "src/fork-pages.ts", "src/fork-locales.ts"],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -30,10 +33,10 @@ export default [
     },
   },
   {
-    // The fork and React are bundled into the webview artifact, so they are
-    // build-time dependencies of the app half. `ws` stays a real dependency:
-    // the extension host imports it at runtime.
-    files: ["src/fork.ts", "src/webview/**/*.{ts,tsx}"],
+    // The fork gateway files and React are bundled into the webview artifact,
+    // so they are build-time dependencies of the app half. `ws` stays a real
+    // dependency: the extension host imports it at runtime.
+    files: ["src/fork*.ts", "src/webview/**/*.{ts,tsx}"],
     rules: {
       "import-x/no-extraneous-dependencies": [
         "error",

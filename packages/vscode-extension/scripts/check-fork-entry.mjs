@@ -11,6 +11,10 @@ import { fileURLToPath } from "node:url";
  * consumer of the published surface.
  */
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// M-761: the gateway is three modules — `fork-core` (shell every entry
+// needs), `fork-pages` (React.lazy pages) and `fork-locales` (active
+// language). Nothing else under `src` may reach `@multica/*` directly.
+const FORK_ENTRIES = new Set(["src/fork.ts", "src/fork-core.ts", "src/fork-pages.ts", "src/fork-locales.ts"]);
 const FORK_ENTRY = "src/fork.ts";
 const IMPORT = /(?:from\s+|import\s*\(\s*|import\s+)["'](@multica\/[^"']+)["']/g;
 
@@ -22,7 +26,7 @@ for (const file of files) {
   const relative = file.slice(packageRoot.length + 1).split("\\").join("/");
   const source = await readFile(file, "utf8");
   for (const match of source.matchAll(IMPORT)) {
-    if (relative === FORK_ENTRY) {
+    if (FORK_ENTRIES.has(relative)) {
       specifiers.add(match[1]);
       continue;
     }
@@ -33,12 +37,12 @@ for (const file of files) {
 if (violations.length > 0) {
   console.error("vscode-extension provenance gate failed:");
   for (const violation of violations) console.error(`  - ${violation}`);
-  console.error(`\nThe fork may only be reached through ${FORK_ENTRY}.`);
+  console.error(`\nThe fork may only be reached through ${[...FORK_ENTRIES].join(", ")}.`);
   process.exit(1);
 }
 
 console.log(
-  `vscode-extension provenance gate: ${files.length} files checked, fork reached only through ${FORK_ENTRY} (${specifiers.size} specifiers)`,
+  `vscode-extension provenance gate: ${files.length} files checked, fork reached only through fork-*.ts (${specifiers.size} specifiers)`,
 );
 
 async function collect(directory) {
