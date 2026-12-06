@@ -84,8 +84,9 @@ export function App({ initial }: { initial: BootPayload }) {
   useEffect(() => {
     let live = true;
     // The nine-language map stays out of the entry chunk (M-761): load the
-    // active language alone. English arrives with the shell build, so a
-    // non-English tab paints English for one commit rather than blanking.
+    // active language alone and hold the first paint until it lands, so the
+    // UI never renders against an empty dictionary (raw-key flash, M-761
+    // review on #464).
     void loadLocaleResources(locale as SupportedLocale).then((namespaces) => {
       if (live) setResources({ [locale]: namespaces });
     });
@@ -95,6 +96,7 @@ export function App({ initial }: { initial: BootPayload }) {
   }, [locale]);
 
   if (!boot.signedIn) return <SignedOut serverUrl={boot.serverUrl} />;
+  if (resources === null) return <Message title="Loading…" />;
 
   return (
     <CoreProvider
@@ -111,7 +113,7 @@ export function App({ initial }: { initial: BootPayload }) {
         os: detectOs(),
       }}
       locale={locale}
-      resources={resources ?? { en: {} }}
+      resources={resources}
       localeAdapter={localeAdapter}
       // Cross-device sync would write the account's language from a tab that
       // may share no session with the web app; the local choice is enough.

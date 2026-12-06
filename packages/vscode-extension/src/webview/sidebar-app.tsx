@@ -55,6 +55,8 @@ export function SidebarApp({ initial }: { initial: SidebarBoot }) {
   const [resources, setResources] = useState<Record<string, LocaleResources> | null>(null);
   useEffect(() => {
     let live = true;
+    // Same gate as the panels: hold first paint until the active language
+    // lands, never render against an empty dictionary (M-761 review on #464).
     void loadLocaleResources(locale as SupportedLocale).then((namespaces) => {
       if (live) setResources({ [locale]: namespaces });
     });
@@ -73,6 +75,13 @@ export function SidebarApp({ initial }: { initial: SidebarBoot }) {
       </div>
     );
   }
+  if (resources === null) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
+        <p className="text-body font-medium text-foreground">Loading…</p>
+      </div>
+    );
+  }
 
   return (
     <CoreProvider
@@ -86,7 +95,7 @@ export function SidebarApp({ initial }: { initial: SidebarBoot }) {
         os: detectOs(),
       }}
       locale={locale}
-      resources={resources ?? { en: {} }}
+      resources={resources}
       localeAdapter={localeAdapter}
       syncUserLocale={false}
     >
