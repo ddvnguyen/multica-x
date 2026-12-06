@@ -12,6 +12,7 @@ import { OPEN_ISSUE_KEY_COMMAND, openIssueBeside, registerIssueKeyLinks } from "
 import { currentBranch } from "./git";
 import { applyWorktreeChoice, collectWorktreeCandidates, pickWorktreeTarget } from "./worktree";
 import { updateServer } from "./update";
+import { showVersion } from "./about";
 
 /**
  * Multica inside VS Code.
@@ -304,6 +305,15 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("multica.updateServer", () =>
       updateServer(log),
+    ),
+    vscode.commands.registerCommand("multica.showVersion", () =>
+      showVersion(
+        vscode,
+        log,
+        String(
+          (context.extension.packageJSON as { version?: string }).version ?? "0.0.0",
+        ),
+      ),
     ),
   );
 

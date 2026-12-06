@@ -149,11 +149,15 @@ the build, or install straight from the directory:
 ```bash
 pnpm -C packages/vscode-extension build
 
-# VSIX (the file `code-server --install-extension` takes)
+# Versioned VSIX (M-743 slice 4): stamped at package time, nothing committed
+node scripts/mmx-version.mjs --commit "$SHA" --json > /tmp/mmx.json
+(cd packages/vscode-extension && ./scripts/package.sh --vsix /tmp/mmx.json)
+# e.g. packages/vscode-extension/multica-vscode-0.14.1-26DEC06-1459.vsix
+
+# Install / rollback (always --force: month names do not sort as semver)
 (cd packages/vscode-extension && \
-  pnpm dlx @vscode/vsce package --no-dependencies --out multica-vscode-0.1.0.vsix)
-~/.local/lib/code-server-current/bin/code-server --install-extension \
-  packages/vscode-extension/multica-vscode-0.1.0.vsix --force
+  ./scripts/install-vsix.sh multica-vscode-0.14.1-26DEC06-1459.vsix --restart)
+(cd packages/vscode-extension && ./scripts/install-vsix.sh --rollback --restart)
 
 systemctl --user restart code-server.service
 ```

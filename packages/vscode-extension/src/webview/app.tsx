@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  AppearanceSync,
   CoreProvider,
   ErrorBoundary,
   HostStorageProvider,
@@ -191,6 +192,7 @@ function WorkspaceGate({
   );
 }
 
+
 function PanelSurface({
   boot,
   storage,
@@ -263,6 +265,7 @@ function PanelSurface({
 
   return (
     <ViewStoreProvider store={viewStore}>
+      <AppearanceSync />
       <HostStorageProvider storage={storage}>
         <NavigationProvider value={navigation}>
           <PageChromeProvider>

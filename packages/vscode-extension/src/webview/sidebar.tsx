@@ -3,12 +3,14 @@ import { createRoot } from "react-dom/client";
 import { SidebarApp } from "./sidebar-app";
 import { installNetwork, loadBoot, post } from "./bridge";
 import { installImageBridge } from "./image-bridge";
+import { applyCompactDensityOnce } from "./compact-density";
 
 // Before anything renders: the side bar's queries and its realtime socket go
 // through the host like every panel's, and its dialogs portal into a
 // container this document owns.
 installNetwork();
 installImageBridge();
+applyCompactDensityOnce();
 const container = document.getElementById("root");
 if (container === null) throw new Error("missing #root");
 
