@@ -69,7 +69,11 @@ export function createPanelNavigation(options: {
       post({
         kind: "open-panel",
         route: next,
+        // A background tab keeps focus where the person was: beside the
+        // sender without activating. Explicit "open in new tab" activates.
+        // `open-panel` defaults `activate` to true, so spell false out.
         activate: opts?.activate === true,
+        beside: true,
       });
     },
     getShareableUrl(path) {

@@ -12,7 +12,30 @@ export function __setConfig(values: Record<string, unknown>): void {
   }
 }
 
+export const __workspaceState: {
+  folders: Array<{ uri: { fsPath: string } }>;
+  documents: Record<string, string>;
+  shownDocuments: Array<{ uri: string; selection: unknown }>;
+  activeSelectionText: string;
+} = { folders: [], documents: {}, shownDocuments: [], activeSelectionText: "" };
+
 export const workspace = {
+  get workspaceFolders(): Array<{ uri: { fsPath: string } }> | undefined {
+    return __workspaceState.folders.length === 0 ? undefined : __workspaceState.folders;
+  },
+  openTextDocument: (uri: { fsPath?: string }) => {
+    const path = uri.fsPath ?? "";
+    if (!(path in __workspaceState.documents)) return Promise.reject(new Error(`missing ${path}`));
+    return Promise.resolve({ uri, getText: () => __workspaceState.documents[path] ?? "" });
+  },
+  fs: {
+    stat: (uri: { fsPath?: string }) => {
+      const path = uri?.fsPath ?? "";
+      return path in __workspaceState.documents || __workspaceState.folders.some((f) => f.uri.fsPath === path)
+        ? Promise.resolve({})
+        : Promise.reject(new Error("missing"));
+    },
+  },
   getConfiguration: (_section?: string) => ({
     get: (key: string, fallback?: unknown) => {
       const names = [key, `multica.${key}`];
@@ -95,9 +118,34 @@ export const __windowState: {
 export function __setTabGroups(groups: MockTab[][]): void {
   __windowState.tabs = groups;
 }
-export class TabInputWebview {
-  constructor(public readonly viewType: string) {}
+export class Range {
+  constructor(
+    public readonly startLine: number,
+    public readonly startCharacter: number,
+    public readonly endLine: number,
+    public readonly endCharacter: number,
+  ) {}
 }
+export class DocumentLink {
+  tooltip?: string;
+  constructor(
+    public readonly range: Range,
+    public readonly target: unknown,
+  ) {}
+}
+export class TerminalLink {
+  tooltip?: string;
+  constructor(
+    public readonly startIndex: number,
+    public readonly length: number,
+    tooltip?: string,
+  ) {
+    if (tooltip !== undefined) this.tooltip = tooltip;
+  }
+}
+ export class TabInputWebview {
+   constructor(public readonly viewType: string) {}
+ }
 export function __resetWindowState(): void {
   __windowState.tabs = [];
   __windowState.registeredSerializer = undefined;
@@ -138,7 +186,20 @@ export function __resolveSidebarView(viewType = "multica.sidebar"): MockWebviewV
   __windowState.resolvedViews.push(view);
   return view;
 }
+export class Position {
+  constructor(
+    public readonly line: number,
+    public readonly character: number,
+  ) {}
+}
+
 export const window = {
+  get activeTextEditor(): { document: { getText(selection: unknown): string }; selection: unknown } | undefined {
+    return {
+      document: { getText: () => __workspaceState.activeSelectionText },
+      selection: {},
+    };
+  },
   get tabGroups(): { all: Array<{ tabs: MockTab[] }> } {
     return { all: __windowState.tabs.map((tabs) => ({ tabs })) };
   },
@@ -167,10 +228,15 @@ export const window = {
     __windowState.shownMessages.push({ level: "warning", message });
     return Promise.resolve(undefined);
   },
+  showTextDocument: (document: { uri: { fsPath?: string; toString(): string } }, options?: { selection?: unknown }) => {
+    __workspaceState.shownDocuments.push({ uri: document.uri.fsPath ?? document.uri.toString(), selection: options?.selection });
+    return Promise.resolve({});
+  },
   showErrorMessage: (message: string) => {
     __windowState.shownMessages.push({ level: "error", message });
     return Promise.resolve(undefined);
   },
+  registerTerminalLinkProvider: (_provider: unknown) => ({ dispose: () => {} }),
 };
 export const commands = {
   executeCommand: (command: string, ...args: unknown[]) => {
@@ -255,6 +321,16 @@ export const env = {
     __windowState.openedExternal.push(uri);
     return Promise.resolve(true);
   },
+};
+export const languages = {
+  registerDocumentLinkProvider: (_selector: unknown, _provider: unknown) => ({ dispose: () => {} }),
+};
+export const Disposable = {
+  from: (...disposables: Array<{ dispose(): void }>) => ({
+    dispose: () => {
+      for (const disposable of disposables) disposable.dispose();
+    },
+  }),
 };
 export class TreeItem {
   constructor(

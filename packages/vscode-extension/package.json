@@ -92,7 +92,7 @@
       },
       {
         "command": "multica.openIssue",
-        "title": "Open Issue\u2026",
+        "title": "Open Issue…",
         "category": "Multica"
       },
       {
@@ -102,13 +102,13 @@
       },
       {
         "command": "multica.searchIssues",
-        "title": "Search Issues\u2026",
+        "title": "Search Issues…",
         "category": "Multica",
         "icon": "$(search)"
       },
       {
         "command": "multica.createIssue",
-        "title": "New Issue\u2026",
+        "title": "New Issue…",
         "category": "Multica",
         "icon": "$(add)"
       },
@@ -134,6 +134,26 @@
       {
         "command": "multica.updateServer",
         "title": "Update VS Code Server",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openIssueKey",
+        "title": "Open Issue Beside Code",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openFile",
+        "title": "Open File at Path",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.newIssueFromSelection",
+        "title": "New Issue from Selection",
+        "category": "Multica"
+      },
+      {
+        "command": "multica.openWorktree",
+        "title": "Open Issue Worktree…",
         "category": "Multica"
       }
     ],
@@ -205,6 +225,10 @@
       "commandPalette": [
         {
           "command": "multica.openRoute",
+          "when": "false"
+        },
+        {
+          "command": "multica.openIssueKey",
           "when": "false"
         }
       ],

@@ -3,11 +3,14 @@ import { BOARD_ROUTE, issueTabTitle, parseRoute } from "../shared/routes";
 import type { RouteDescriptor, SidebarFixedArea } from "../shared/protocol";
 import { SECRET_KEY, readToken, serverUrl, workspaceSlug } from "./config";
 import { Relay } from "./relay";
-import { getIssue } from "./api";
+import { createIssue, getIssue, listIssueRuns, searchIssues } from "./api";
 import { PanelManager } from "./panels";
+import { openFilePath } from "./open-file";
 import { SharedSocket } from "./shared-socket";
 import { SidebarHost, refreshBadges } from "./sidebar";
-import { createIssue, searchIssues } from "./api";
+import { OPEN_ISSUE_KEY_COMMAND, openIssueBeside, registerIssueKeyLinks } from "./issue-links";
+import { currentBranch } from "./git";
+import { applyWorktreeChoice, collectWorktreeCandidates, pickWorktreeTarget } from "./worktree";
 import { updateServer } from "./update";
 
 /**
@@ -25,8 +28,11 @@ let panels: PanelManager | undefined;
 let socket: SharedSocket | undefined;
 let sidebars: SidebarHost[] = [];
 let statusItem: vscode.StatusBarItem | undefined;
+let branchItem: vscode.StatusBarItem | undefined;
 let badgeCounts = { unread: 0, pending: 0 };
 let signedIn = true;
+let branchIssue: { key: string; title: string } | null = null;
+let branchRefreshTimer: NodeJS.Timeout | undefined;
 
 const SINGLETON_COMMANDS: Array<{ command: string; route: RouteDescriptor }> = [
   { command: "multica.openBoard", route: BOARD_ROUTE },
@@ -79,6 +85,7 @@ export function activate(context: vscode.ExtensionContext): void {
     onActiveChange: () => reportActiveTab(),
   });
   panels = manager;
+  PanelManager.openFileHandler = (path, line) => openFilePath(path, line);
   sidebars = SIDEBAR_AREAS.map(
     (area) =>
       new SidebarHost(context, area, (message) => log.appendLine(message), {
@@ -94,6 +101,13 @@ export function activate(context: vscode.ExtensionContext): void {
   statusItem.name = "Multica";
   paintStatus(statusItem);
   statusItem.show();
+  branchItem = vscode.window.createStatusBarItem(
+    vscode.StatusBarAlignment.Left,
+    99,
+  );
+  branchItem.name = "Multica branch issue";
+  branchItem.command = undefined;
+  branchItem.hide();
 
   const workSidebar = sidebars[0];
   const refreshShell = (): void => {
@@ -109,6 +123,8 @@ export function activate(context: vscode.ExtensionContext): void {
     ...sidebars,
     socket,
     ...(statusItem !== undefined ? [statusItem] : []),
+    ...(branchItem !== undefined ? [branchItem] : []),
+    registerIssueKeyLinks((route, options) => manager.open(route, options)),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("multica")) refreshShell();
     }),
@@ -199,6 +215,76 @@ export function activate(context: vscode.ExtensionContext): void {
         );
       }
     }),
+    vscode.commands.registerCommand(OPEN_ISSUE_KEY_COMMAND, async (key: string) => {
+      if (typeof key !== "string" || key === "") return;
+      await openIssueBeside((route, options) => manager.open(route, options), key);
+    }),
+    vscode.commands.registerCommand("multica.openFile", async (path?: string, line?: number) => {
+      if (path === undefined) {
+        const editor = vscode.window.activeTextEditor;
+        const selection = editor?.document.getText(editor.selection).trim() ?? "";
+        const typed = await vscode.window.showInputBox({
+          title: "Open file at path",
+          prompt: "File path, optionally with :line or :line:column",
+          value: selection,
+          ignoreFocusOut: true,
+        });
+        if (typed === undefined || typed.trim() === "") return;
+        await openFilePath(typed.trim(), line);
+        return;
+      }
+      await openFilePath(path, line);
+    }),
+    vscode.commands.registerCommand("multica.newIssueFromSelection", async () => {
+      const editor = vscode.window.activeTextEditor;
+      const selection = editor?.document.getText(editor.selection).trim() ?? "";
+      if (selection === "") {
+        await vscode.window.showInformationMessage("Select text first, then create the issue.");
+        return;
+      }
+      const title = await vscode.window.showInputBox({
+        title: "New Multica issue",
+        prompt: "Title",
+        value: selection.split("\n")[0]?.slice(0, 80) ?? "",
+        ignoreFocusOut: true,
+      });
+      if (title === undefined || title.trim() === "") return;
+      try {
+        const issue = await createIssue(context, title.trim(), selection);
+        const route = { view: "issue", issueId: issue.identifier } as const;
+        await manager.open(route);
+        reportActiveTab();
+        refreshShell();
+      } catch (error) {
+        await vscode.window.showErrorMessage(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }),
+    vscode.commands.registerCommand("multica.openWorktree", async () => {
+      const active = manager.activeRoute();
+      const key = active !== null && active.view === "issue" ? active.issueId : undefined;
+      if (key === undefined) {
+        await vscode.window.showInformationMessage("Open an issue tab first, then open its worktree.");
+        return;
+      }
+      let runs: Array<{ work_dir?: string; durable_work_dir?: string; branch_name?: string }> = [];
+      try {
+        runs = await listIssueRuns(context, key);
+      } catch (error) {
+        await vscode.window.showErrorMessage(
+          error instanceof Error ? error.message : String(error),
+        );
+        return;
+      }
+      const prBranch = runs.map((run) => run.branch_name).find((branch) => branch !== undefined && branch !== "");
+      const folders = vscode.workspace.workspaceFolders;
+      const cwd = folders !== undefined && folders.length > 0 ? folders[0]?.uri.fsPath : undefined;
+      const candidates = await collectWorktreeCandidates(key, key, { listIssueRuns: async () => runs, pathExists }, cwd, prBranch);
+      const choice = await pickWorktreeTarget(candidates);
+      if (choice === undefined) return;
+      await applyWorktreeChoice(choice);
+    }),
     vscode.commands.registerCommand("multica.signIn", async () => {
       const token = await vscode.window.showInputBox({
         title: "Multica personal access token",
@@ -250,6 +336,13 @@ export function activate(context: vscode.ExtensionContext): void {
   if (vscode.window.tabGroups?.onDidChangeTabs !== undefined) {
     context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(() => reportActiveTab()));
   }
+  const refreshBranch = (): void => {
+    void refreshBranchIssue(context);
+  };
+  refreshBranch();
+  clearInterval(branchRefreshTimer);
+  branchRefreshTimer = setInterval(refreshBranch, 30_000);
+  context.subscriptions.push({ dispose: () => clearInterval(branchRefreshTimer) });
   void socket.refresh();
   void refreshBadges(context, workSidebar).then(paintStatusFromCounts, paintStatusFromCounts);
 }
@@ -277,6 +370,10 @@ export function deactivate(): void {
   for (const bar of sidebars) bar.dispose();
   sidebars = [];
   statusItem = undefined;
+  branchItem = undefined;
+  branchIssue = null;
+  clearInterval(branchRefreshTimer);
+  branchRefreshTimer = undefined;
 }
 
 function paintStatus(item: vscode.StatusBarItem | undefined): void {
@@ -298,6 +395,21 @@ function paintStatus(item: vscode.StatusBarItem | undefined): void {
   }
 }
 
+/**
+ * True when a path exists on this machine. Used for worktree candidates;
+ * a missing run `work_dir` means the run happened elsewhere.
+ */
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await vscode.workspace.fs.stat(vscode.Uri.file(path));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export { openFilePath, parseFileRef } from "./open-file";
+
 function paintStatusFromCounts(counts: { unread: number; pending: number; ok: boolean }): void {
   // Both counts failing means the token reads nothing: same signed-out
   // signal the trees used (all four lists failing).
@@ -306,6 +418,57 @@ function paintStatusFromCounts(counts: { unread: number; pending: number; ok: bo
   paintStatus(statusItem);
 }
 
+/**
+ * Show the current branch's issue in the status bar. Branch names carry the
+ * key loosely (`agent/codebuddy/m742-work`, `feature/M-123-login`), so the
+ * match is substring on the digits: the first `searchIssues` hit whose
+ * identifier appears in the branch wins. Detached HEAD, non-repo folders
+ * and lookup failures hide the item instead of showing a stale key.
+ */
+async function refreshBranchIssue(context: vscode.ExtensionContext): Promise<void> {
+  const folders = vscode.workspace.workspaceFolders;
+  const cwd = folders !== undefined && folders.length > 0 ? folders[0]?.uri.fsPath : undefined;
+  const branch = await currentBranch(cwd);
+  const digits = branch.match(/(\d{1,7})/)?.[1];
+  if (digits === undefined) {
+    branchIssue = null;
+    paintBranch();
+    return;
+  }
+  let key: string | undefined;
+  try {
+    const matches = await searchIssues(context, digits);
+    key = matches.map((issue) => issue.identifier).find((identifier) => branch.toLowerCase().includes(identifier.toLowerCase().replace(/[^a-z0-9]/g, "")) || identifier.split("-")[1] === digits);
+  } catch {
+    return;
+  }
+  if (key === undefined) {
+    branchIssue = null;
+    paintBranch();
+    return;
+  }
+  try {
+    const issue = await getIssue(context, key);
+    branchIssue = { key: issue.identifier, title: issue.title };
+  } catch {
+    branchIssue = { key, title: "" };
+  }
+  paintBranch();
+}
+
+function paintBranch(): void {
+  const item = branchItem;
+  if (item === undefined) return;
+  const current = branchIssue;
+  if (current === null) {
+    item.hide();
+    return;
+  }
+  item.text = `$(git-branch) ${current.key}`;
+  item.tooltip = current.title === "" ? current.key : `${current.key} · ${current.title}`;
+  item.command = "multica.openIssue";
+  item.show();
+}
 /**
  * Read an issue out of what a person pastes: a bare key, a workspace path, or
  * a full Multica URL. `null` is anything else, which the command refuses rather
