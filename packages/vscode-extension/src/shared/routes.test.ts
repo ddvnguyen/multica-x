@@ -66,6 +66,15 @@ describe("parseRoute", () => {
     });
   });
 
+  it("reads an issue's deliverable as the same issue, on that version", () => {
+    expect(parseRoute("/multica/issues/M-1/deliverables/report.md")).toEqual({
+      view: "issue",
+      issueId: "M-1",
+      deliverable: "report.md",
+    });
+    expect(parseRoute("/multica/issues/M-1/deliverables")).toBeNull();
+  });
+
   it("refuses anything it cannot show", () => {
     expect(parseRoute("/multica/nope")).toBeNull();
     expect(parseRoute("/multica/inbox/thread-1")).toBeNull();
@@ -84,6 +93,7 @@ describe("routePath", () => {
       { view: "decisions" as const, query: "state=answered" },
       { view: "my-issues" as const },
       { view: "issue" as const, issueId: "M-719" },
+      { view: "issue" as const, issueId: "M-719", deliverable: "report.md" },
       { view: "page" as const, path: "projects" },
       { view: "page" as const, path: "settings" },
       { view: "page" as const, path: "skills/01a2abcd", query: "tab=files" },
@@ -129,6 +139,12 @@ describe("panelKey", () => {
     expect(panelTitle({ view: "page", path: "attachments/a/preview" })).toBe(
       "Multica Attachment",
     );
+    expect(panelTitle({ view: "page", path: "agents/new" })).toBe("Multica New agent");
+    expect(panelTitle({ view: "page", path: "agents/new/manual" })).toBe("Multica New agent");
+    expect(panelTitle({ view: "page", path: "agents/new/done/a1" })).toBe(
+      "Multica Agent created",
+    );
+    expect(panelTitle({ view: "page", path: "docs/folders/f1" })).toBe("Multica Doc folder");
   });
 
   it("titles issue tabs with the identifier and the title", () => {

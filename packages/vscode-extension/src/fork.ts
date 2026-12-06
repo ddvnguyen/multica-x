@@ -49,6 +49,10 @@ export {
 export { DocsHomePage, DocHistoryPage, DocPage } from "@multica/views/docs";
 export { SkillsPage, SkillDetailPage } from "@multica/views/skills";
 export { AgentsPage, AgentDetailPage } from "@multica/views/agents";
+export { ChooseRuntimePage } from "@multica/views/agents/choose-runtime-page";
+export { ManualCreateAgentPage } from "@multica/views/agents/manual-create-agent-page";
+export { AgentCreatedPage } from "@multica/views/agents/agent-created-page";
+export { AiBuilderSessionPage } from "@multica/views/agents/ai-builder-session-page";
 export { MemberDetailPage } from "@multica/views/members";
 export { SquadsPage, SquadDetailPage } from "@multica/views/squads/components";
 export { AppsPage, AppDetailPage } from "@multica/views/apps";

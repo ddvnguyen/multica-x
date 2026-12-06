@@ -335,11 +335,25 @@ export class PanelManager implements vscode.Disposable {
         }
         return;
       }
-      case "open-panel":
+      case "open-panel": {
+        // A `replace` navigation hands this tab's place to the target: close
+        // it first so the target opens where this one was, and the panel key
+        // and title name the new page (M-741 slice 2 review).
+        if (message.replace === true && panelKey(message.route) !== panelKey(entry.route)) {
+          const source = panelKey(entry.route);
+          this.entries.delete(source);
+          this.relay.detach(entry.namespace);
+          if (this.activeKey === source) {
+            this.activeKey = null;
+            this.onActiveChange?.();
+          }
+          entry.panel.dispose();
+        }
         await this.open(message.route, {
           activate: message.activate !== false,
         });
         return;
+      }
       case "open-external": {
         const uri = vscode.Uri.parse(message.url);
         if (!EXTERNAL_SCHEMES.has(uri.scheme.toLowerCase())) {

@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  AgentCreatedPage,
   AgentDetailPage,
+  AiBuilderSessionPage,
   AttachmentPreviewPage,
   AgentsPage,
   AllViewsPage,
@@ -9,6 +11,7 @@ import {
   AutopilotDetailPage,
   AutopilotsPage,
   ChatPage,
+  ChooseRuntimePage,
   CoreProvider,
   DashboardPage,
   DecisionsPage,
@@ -20,6 +23,7 @@ import {
   InboxPage,
   IssueDetailRoute,
   IssuesPage,
+  ManualCreateAgentPage,
   MemberDetailPage,
   ModalRegistry,
   MyIssuesPage,
@@ -49,6 +53,7 @@ import type { BootPayload, RouteDescriptor } from "../shared/protocol";
 import { panelKey } from "../shared/routes";
 import { BRIDGE_ORIGIN, BRIDGE_WS, createPanelStorage, onBoot, post } from "./bridge";
 import { createPanelNavigation } from "./navigation";
+import { pageTarget } from "./page-target";
 
 /**
  * One panel's app.
@@ -167,6 +172,13 @@ function PanelSurface({
   const [route, setRoute] = useState<RouteDescriptor>(boot.route);
   const routeRef = useRef(route);
   routeRef.current = route;
+  // The host reveals an open tab by posting a fresh `boot` with its new route
+  // (second Inbox row, saved view, Settings section). Seeding state once left
+  // those reveals showing the old route (M-741 slice 2 review).
+  const incoming = boot.route;
+  useEffect(() => {
+    setRoute(incoming);
+  }, [incoming]);
 
   const viewStore = useState(() => createIssueViewStore("vscode-issues"))[0];
   const navigation = useMemo(
@@ -180,6 +192,29 @@ function PanelSurface({
     [boot.serverUrl, slug],
   );
 
+  // Shared content (issue and doc descriptions, comments, chat) opens its
+  // links by dispatching `multica:navigate` on `window`; without this listener
+  // a relative link in an issue did nothing and an absolute Multica URL went
+  // to the browser (M-741 slice 2 review). Absolute URLs reach the same event:
+  // `getShareableUrl` gives the shared link handler this server's origin.
+  useEffect(() => {
+    const onNavigate = (event: Event): void => {
+      const detail = (event as CustomEvent<{ path?: unknown; disposition?: unknown }>).detail;
+      const path = detail?.path;
+      if (typeof path !== "string" || path === "") return;
+      const disposition = detail.disposition;
+      if (disposition === "foreground-tab" || disposition === "background-tab") {
+        navigation.openInNewTab?.(path, undefined, {
+          activate: disposition === "foreground-tab",
+        });
+        return;
+      }
+      navigation.push(path);
+    };
+    window.addEventListener("multica:navigate", onNavigate);
+    return () => window.removeEventListener("multica:navigate", onNavigate);
+  }, [navigation]);
+
   return (
     <ViewStoreProvider store={viewStore}>
       <HostStorageProvider storage={storage}>
@@ -191,7 +226,10 @@ function PanelSurface({
                   {route.view === "board" ? (
                     <IssuesPage />
                   ) : route.view === "issue" ? (
-                    <IssueDetailRoute routeId={route.issueId} />
+                    <IssueDetailRoute
+                      routeId={route.issueId}
+                      deliverable={route.deliverable}
+                    />
                   ) : route.view === "inbox" ? (
                     <InboxPage />
                   ) : route.view === "decisions" ? (
@@ -199,7 +237,7 @@ function PanelSurface({
                   ) : route.view === "my-issues" ? (
                     <MyIssuesPage />
                   ) : (
-                    <PageRoute path={route.path} />
+                    <PageRoute path={route.path} query={route.query} />
                   )}
                 </div>
               </ErrorBoundary>
@@ -216,58 +254,78 @@ function PanelSurface({
 /**
  * The page a `page` route names (M-741 slice 2).
  *
- * One case per root in the shared route table, so a side-bar link or an in-app
- * link mounts the web page it points at instead of leaving VS Code. A path the
- * table accepts but this build cannot mount (an attachment preview) says so
- * in place, never a blank tab.
+ * The decision is `pageTarget`'s (pure, tested); this only maps it to the
+ * `@multica/views` element, so a side-bar row or an in-app link mounts the web
+ * page it points at instead of leaving VS Code. A path the table accepts but
+ * this build cannot mount says so in place, never a blank tab, and a
+ * creation/folder path mounts its own page rather than a resource named
+ * after the segment.
  */
-function PageRoute({ path }: { path: string }) {
-  const segments = path.split("/").filter((part) => part !== "");
-  const root = segments[0] ?? "";
-  const id = segments[1] === undefined ? undefined : decodeURIComponent(segments[1]);
-  const last = segments[segments.length - 1] ?? "";
-  switch (root) {
+function PageRoute({ path, query }: { path: string; query?: string }) {
+  const target = pageTarget(path);
+  const params = new URLSearchParams(query ?? "");
+  switch (target.page) {
     case "projects":
-      return id === undefined ? <ProjectsPage /> : <ProjectDetail projectId={id} />;
+      return <ProjectsPage />;
+    case "project":
+      return <ProjectDetail projectId={target.projectId} />;
     case "autopilots":
-      return id === undefined ? <AutopilotsPage /> : <AutopilotDetailPage autopilotId={id} />;
-    case "runtimes": {
-      if (id === undefined) return <RuntimesPage />;
-      const runtimeId = segments[3];
-      if (segments[2] === "runtime" && runtimeId !== undefined) {
-        return (
-          <RuntimeSettingsPage machineId={id} runtimeId={decodeURIComponent(runtimeId)} />
-        );
-      }
-      return <RuntimeDetailPage runtimeId={id} />;
-    }
-    case "docs":
-      if (id === undefined) return <DocsHomePage />;
-      if (last === "history") return <DocHistoryPage docId={id} />;
-      return <DocPage docId={id} />;
+      return <AutopilotsPage />;
+    case "autopilot":
+      return <AutopilotDetailPage autopilotId={target.autopilotId} />;
+    case "runtimes":
+      return <RuntimesPage />;
+    case "runtime":
+      return <RuntimeDetailPage runtimeId={target.runtimeId} />;
+    case "runtime-settings":
+      return <RuntimeSettingsPage machineId={target.machineId} runtimeId={target.runtimeId} />;
+    case "docs-home":
+      return <DocsHomePage folderId={target.folderId} />;
+    case "doc":
+      return <DocPage docId={target.docId} />;
+    case "doc-history":
+      return <DocHistoryPage docId={target.docId} />;
     case "skills":
-      return id === undefined ? <SkillsPage /> : <SkillDetailPage skillId={id} />;
+      return <SkillsPage />;
+    case "skill":
+      return <SkillDetailPage skillId={target.skillId} />;
     case "agents":
-      return id === undefined ? <AgentsPage /> : <AgentDetailPage agentId={id} />;
-    case "members":
-      return id === undefined ? <PageUnavailable path={path} /> : <MemberDetailPage userId={id} />;
+      return <AgentsPage />;
+    case "agent":
+      return <AgentDetailPage agentId={target.agentId} />;
+    case "agent-choose-runtime":
+      return <ChooseRuntimePage />;
+    case "agent-manual-create":
+      return <ManualCreateAgentPage />;
+    case "agent-created":
+      return <AgentCreatedPage agentId={target.agentId} />;
+    case "agent-ai-builder":
+      return <AiBuilderSessionPage sessionId={target.sessionId} />;
+    case "member":
+      return <MemberDetailPage userId={target.userId} />;
     case "squads":
-      return id === undefined ? <SquadsPage /> : <SquadDetailPage />;
+      return <SquadsPage />;
+    case "squad":
+      return <SquadDetailPage />;
     case "views":
       return <AllViewsPage />;
     case "apps":
-      return id === undefined ? <AppsPage /> : <AppDetailPage toolkitSlug={id} />;
+      return <AppsPage />;
+    case "app":
+      return <AppDetailPage toolkitSlug={target.toolkitSlug} />;
     case "chat":
       return <ChatPage />;
     case "settings":
       return <SettingsPage />;
     case "usage":
       return <DashboardPage />;
-    case "attachments":
-      return id === undefined ? (
-        <PageUnavailable path={path} />
-      ) : (
-        <AttachmentPreviewPage attachmentId={id} />
+    case "attachment":
+      return (
+        <AttachmentPreviewPage
+          attachmentId={target.attachmentId}
+          filename={params.get("name") ?? undefined}
+          initialAddress={params.get("loc") ?? undefined}
+        />
       );
     default:
       return <PageUnavailable path={path} />;

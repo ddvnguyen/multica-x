@@ -20,7 +20,7 @@ export type RouteDescriptor =
   | { view: "inbox"; query?: string }
   | { view: "decisions"; query?: string }
   | { view: "my-issues"; query?: string }
-  | { view: "issue"; issueId: string; query?: string }
+  | { view: "issue"; issueId: string; deliverable?: string; query?: string }
   | { view: "page"; path: string; query?: string };
 
 export interface FormField {
@@ -63,7 +63,13 @@ export type HostMessage =
   | { kind: "ws-connect"; id: string; url: string }
   | { kind: "ws-send"; id: string; data: string }
   | { kind: "ws-close"; id: string }
-  | { kind: "open-panel"; route: RouteDescriptor; activate?: boolean }
+  | {
+      kind: "open-panel";
+      route: RouteDescriptor;
+      activate?: boolean;
+      /** The sender's own tab is replaced, not left behind beside the new one. */
+      replace?: boolean;
+    }
   | { kind: "route-change"; route: RouteDescriptor }
   | { kind: "open-external"; url: string }
   | { kind: "download"; url: string; filename: string }

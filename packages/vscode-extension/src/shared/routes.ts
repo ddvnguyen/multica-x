@@ -99,8 +99,15 @@ export function pageTitle(path: string): string {
   }
   if (root === "attachments") return spec.label;
   const id = segments[1];
-  if (spec.detail === undefined || id === undefined) return spec.label;
+  if (id === undefined) return spec.label;
   const last = segments[segments.length - 1] ?? id;
+  // The creation flow's own pages are titled by what they do, not by a
+  // resource id (M-741 slice 2 review).
+  if (root === "agents" && id === "new") {
+    if (segments[2] === "done") return "Agent created";
+    return "New agent";
+  }
+  if (spec.detail === undefined) return spec.label;
   if (root === "docs" && last === "history") return `${spec.detail} history`;
   if (root === "docs" && id === "folders") return "Doc folder";
   return `${spec.detail} ${decodeURIComponent(last)}`;
@@ -145,11 +152,21 @@ export function parseRoute(path: string): RouteDescriptor | null {
     if (id === undefined) {
       return query === undefined ? { view: "board" } : { view: "board", query };
     }
-    if (parts.length > at + 2) return null;
+    // `issues/<id>/deliverables/<name>` is the issue opened on one version of
+    // a deliverable (apps/desktop routes.tsx), not a separate page.
+    const isDeliverable = parts[at + 2] === "deliverables" && parts[at + 4] === undefined;
+    if (parts.length > at + 2 && !isDeliverable) return null;
+    if (isDeliverable && parts[at + 3] === undefined) return null;
     const issueId = decodeURIComponent(id);
-    return query === undefined
-      ? { view: "issue", issueId }
-      : { view: "issue", issueId, query };
+    const deliverable = isDeliverable
+      ? decodeURIComponent(parts[at + 3] as string)
+      : undefined;
+    return {
+      view: "issue",
+      issueId,
+      ...(deliverable === undefined ? {} : { deliverable }),
+      ...(query === undefined ? {} : { query }),
+    };
   }
 
   const tail = parts[parts.length - 1];
@@ -175,7 +192,9 @@ export function routePath(slug: string, route: RouteDescriptor): string {
     route.view === "board"
       ? `${base}/issues`
       : route.view === "issue"
-        ? `${base}/issues/${encodeURIComponent(route.issueId)}`
+        ? route.deliverable === undefined
+          ? `${base}/issues/${encodeURIComponent(route.issueId)}`
+          : `${base}/issues/${encodeURIComponent(route.issueId)}/deliverables/${encodeURIComponent(route.deliverable)}`
         : route.view === "page"
           ? `${base}/${route.path}`
           : `${base}/${route.view}`;
