@@ -6706,7 +6706,11 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 	// stream simply carries no progressive frames for dsh runs; the transcript
 	// dialog reads the dsh session instead, and dsh-side live-follow is
 	// M-142's slice, deliberately not this one.
-	if h.taskRuntimeProvider(r.Context(), task.RuntimeID) == "dsh" {
+	// M-764: when the session store is unset (production without the mount),
+	// the task_message rows are the only record, so keep every frame instead
+	// of sinking it. With the store configured (lane z), behaviour is
+	// unchanged: dsh owns the transcript.
+	if h.taskRuntimeProvider(r.Context(), task.RuntimeID) == "dsh" && h.dshSessionStore != "" {
 		questions := make([]TaskMessageRequest, 0, len(req.Messages))
 		for _, m := range req.Messages {
 			if m.Type == "question" {
