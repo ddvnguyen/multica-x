@@ -156,6 +156,7 @@ func runSuspendScenario(t *testing.T, sc suspendScenario, c *hostClock, now func
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	var last, threshold atomic.Int64
+	var firstOutput atomic.Bool
 	probe := &firedProbe{}
 	last.Store(int64(now()))
 	probe.stamp = func() { last.Store(int64(now())) }
@@ -171,7 +172,7 @@ func runSuspendScenario(t *testing.T, sc suspendScenario, c *hostClock, now func
 		}
 		return sc.tools
 	}
-	go new(Daemon).runIdleWatchdogWithClock(ctx, sc.window, sc.window, &last, tools, &probe.Bool, &threshold,
+	go new(Daemon).runIdleWatchdogWithClock(ctx, sc.window, sc.window, 0, &last, nil, tools, &probe.Bool, &firstOutput, &threshold,
 		cancel, make(chan agent.Message), nil, nil, slog.Default(), now)
 	synctest.Wait()
 	return probe, &threshold

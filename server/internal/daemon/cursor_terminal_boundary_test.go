@@ -34,7 +34,7 @@ func TestIdleWatchdogYieldsToTerminalObservedDuringCleanup(t *testing.T) {
 		defer cancel()
 
 		var last, threshold atomic.Int64
-		var fired atomic.Bool
+		var fired, firstOutput atomic.Bool
 		var terminal atomic.Bool
 		last.Store(int64(awakeclock.Now()))
 
@@ -49,7 +49,7 @@ func TestIdleWatchdogYieldsToTerminalObservedDuringCleanup(t *testing.T) {
 			return false
 		}
 
-		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, &last, tools, &fired, &threshold,
+		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, 0, &last, nil, tools, &fired, &firstOutput, &threshold,
 			cancel, make(chan agent.Message), interrupt, terminal.Load, slog.Default())
 
 		synctest.Wait()

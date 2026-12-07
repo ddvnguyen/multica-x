@@ -462,6 +462,28 @@ type TaskCancellationActor struct {
 	Name string `json:"name,omitempty"`
 }
 
+// TaskClaimFence explains why a queued run has not been claimed (M-769).
+//
+// ClaimAgentTask serializes per (issue, agent): a queued task stays unclaimable
+// while another task of the same agent on the same issue is
+// dispatched/running/waiting_local_directory. Without this, a blocked queue is
+// indistinguishable from a scheduler miss — the M-767 symptom was a queued run
+// with "free" role-route slots and nothing naming the run in front of it.
+//
+// Present only on queued runs that are actually fenced; absence means no
+// sibling run is blocking (the claim just has not been attempted yet, or the
+// block is a different fence such as capacity or runtime liveness).
+// Advisory display metadata: it never gates a claim.
+type TaskClaimFence struct {
+	BlockedByRunID string `json:"blocked_by_run_id"`
+	// BlockedByStatus is the blocking run's status, so a reader can tell a
+	// normally-working run from one that has been sitting in dispatched.
+	BlockedByStatus string `json:"blocked_by_status"`
+	// QueuedForSeconds is how long the run has been queued when the response
+	// is built, so a caller does not have to subtract created_at itself.
+	QueuedForSeconds int64 `json:"queued_for_seconds"`
+}
+
 type AgentTaskResponse struct {
 	// Restricted marks a run on an issue in a private project the caller
 	// cannot see (MUL-8472): only identity, status, timing and usage remain.
@@ -833,6 +855,10 @@ type AgentTaskResponse struct {
 	// ChatFeishuSource is the Feishu ids of the message this task answers,
 	// from its frozen delivery. Absent for other surfaces.
 	ChatFeishuSource *protocol.FeishuSource `json:"chat_feishu_source,omitempty"`
+
+	// ClaimFence names the active same-agent run this queued run is waiting
+	// behind (M-769). Nil everywhere else, including on every non-queued row.
+	ClaimFence *TaskClaimFence `json:"claim_fence,omitempty"`
 }
 
 // TaskAttribution is the wire shape of a run's accountable-human provenance

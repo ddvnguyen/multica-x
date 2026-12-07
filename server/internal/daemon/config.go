@@ -62,7 +62,24 @@ const (
 	// real work short, so this is 2h.
 	//
 	// Set MULTICA_AGENT_IDLE_WATCHDOG=0 to disable the whole watchdog suite.
-	DefaultAgentIdleWatchdog              = 2 * time.Hour
+	DefaultAgentIdleWatchdog = 2 * time.Hour
+	// DefaultAgentFirstOutputWatchdog is the silence budget that applies only
+	// until the backend has produced its first message (or tool call). A run
+	// that never says anything is not slow, it is dead on arrival — and while it
+	// is dead it holds the per-(issue, agent) claim fence, so every later run of
+	// the same agent on the same card is unclaimable behind it (M-767, M-769).
+	//
+	// Sized against the slowest legitimate cold start (provider process boot,
+	// model load, first token) rather than the 2h idle budget, which exists for
+	// long silent *steps* inside a session that has already proven it is alive.
+	// Once any output arrives the normal AgentIdleWatchdog takes over, so this
+	// can never shorten a working run below its first frame.
+	//
+	// MULTICA_AGENT_FIRST_OUTPUT_WATCHDOG overrides it; 0 (or any value at or
+	// above the idle budget) disables the early budget and leaves the idle
+	// window as the only bound. MULTICA_AGENT_IDLE_WATCHDOG=0 still disables the
+	// whole watchdog suite.
+	DefaultAgentFirstOutputWatchdog       = 150 * time.Second
 	DefaultRuntimeName                    = "Local Agent"
 	DefaultWorkspaceBootstrapSyncInterval = 30 * time.Second
 	DefaultWorkspaceLegacySyncInterval    = 5 * time.Minute
@@ -159,6 +176,7 @@ type Config struct {
 	OpenCodeIdleWatchdog        time.Duration // OpenCode-specific no-message window; 0 falls back to AgentIdleWatchdog and values above it cannot extend the global bound
 	AgentIdleWatchdog           time.Duration // force-stop a run when the backend goes silent this long with an empty queue (0 = disabled)
 	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to AgentIdleWatchdog, so operators tune one number unless they deliberately want a wider tool budget
+	AgentFirstOutputWatchdog    time.Duration // force-stop a run that has produced no first message and no tool call within this long; 0 disables the early budget and leaves AgentIdleWatchdog as the only bound
 	ClaudeArgs                  []string
 	CodexArgs                   []string
 	CodebuddyArgs               []string
@@ -437,6 +455,18 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	agentToolWatchdog, err := durationFromEnv("MULTICA_AGENT_TOOL_WATCHDOG", agentIdleWatchdog)
 	if err != nil {
 		return Config{}, err
+	}
+	// The first-output budget only ever *shortens* the wait before a silent,
+	// never-started run is stopped, so it is meaningful only while the idle
+	// watchdog exists and only when it is strictly smaller than the idle
+	// budget. A global zero stays authoritative, and a value at or above the
+	// idle budget is silently dropped rather than kept as dead config.
+	agentFirstOutputWatchdog, err := durationFromEnv("MULTICA_AGENT_FIRST_OUTPUT_WATCHDOG", DefaultAgentFirstOutputWatchdog)
+	if err != nil {
+		return Config{}, err
+	}
+	if agentIdleWatchdog <= 0 || agentFirstOutputWatchdog >= agentIdleWatchdog {
+		agentFirstOutputWatchdog = 0
 	}
 	if overrides.AgentToolWatchdog != nil {
 		agentToolWatchdog = *overrides.AgentToolWatchdog
@@ -785,6 +815,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		OpenCodeIdleWatchdog:            openCodeIdleWatchdog,
 		AgentIdleWatchdog:               agentIdleWatchdog,
 		AgentToolWatchdog:               agentToolWatchdog,
+		AgentFirstOutputWatchdog:        agentFirstOutputWatchdog,
 		ClaudeArgs:                      claudeArgs,
 		CodexArgs:                       codexArgs,
 		CodebuddyArgs:                   codebuddyArgs,
