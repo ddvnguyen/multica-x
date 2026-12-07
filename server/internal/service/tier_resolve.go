@@ -575,6 +575,9 @@ func fallbackTierMember(ctx context.Context, q *db.Queries, tiers []db.ModelTier
 	ordered := append([]db.ModelTier(nil), below...)
 	sortTiersByQualityDescWithIdx(ordered, idxOf)
 	for _, t := range ordered {
+		if t.ManualOnly {
+			continue
+		}
 		if av, ok := tierMemberCapacity(ctx, q, t, membersByTier, runtimes, now); ok {
 			return av, true
 		}
@@ -590,6 +593,9 @@ func fallbackTier(ctx context.Context, q *db.Queries, tiers []db.ModelTier, runt
 	ordered := append([]db.ModelTier(nil), below...)
 	sortTiersByQualityDesc(ordered)
 	for _, t := range ordered {
+		if t.ManualOnly {
+			continue
+		}
 		if av, ok := tierCapacity(ctx, q, t, runtimes, now); ok {
 			return av, true
 		}
