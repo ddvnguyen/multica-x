@@ -10674,12 +10674,25 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// shutdown, signal the goroutine to drain and wait briefly.
 	telemetryCh := make(chan StepTelemetryData, 64)
 	telemetryDone := make(chan struct{})
+	// stepTelemetryUnsupported latches when the server answers 404: it
+	// predates the step-telemetry route, so further posts would only spam
+	// the log once per step. Guarded by the drain goroutine alone — the
+	// producer only sends into telemetryCh.
+	stepTelemetryUnsupported := false
 	go func() {
 		defer close(telemetryDone)
 		for data := range telemetryCh {
+			if stepTelemetryUnsupported {
+				continue
+			}
 			reqCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			if err := d.client.ReportStepTelemetry(reqCtx, task.ID, data); err != nil {
-				taskLog.Debug("step telemetry report failed", "error", err)
+				if isStepTelemetryUnsupported(err) {
+					stepTelemetryUnsupported = true
+					taskLog.Debug("step telemetry unsupported by server, skipping further posts")
+				} else {
+					taskLog.Debug("step telemetry report failed", "error", err)
+				}
 			}
 			cancel()
 		}
@@ -10706,43 +10719,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	defer func() {
 		close(telemetryCh)
 		<-telemetryDone
-	}()
-
-	// M-774: emit per-execution telemetry (MUL-148) once per Execute attempt.
-	execTelemetryCh := make(chan TaskTelemetryData, 1)
-	execTelemetryDone := make(chan struct{})
-	go func() {
-		defer close(execTelemetryDone)
-		for data := range execTelemetryCh {
-			reqCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			if err := d.client.ReportTaskTelemetry(reqCtx, task.ID, data); err != nil {
-				taskLog.Debug("task telemetry report failed", "error", err)
-			}
-			cancel()
-		}
-	}()
-	execOpts.OnTelemetry = func(telemetry agent.TokenUsageTelemetry) {
-		data := TaskTelemetryData{
-			Runtime:    telemetry.Runtime,
-			Model:      telemetry.Model,
-			Input:      telemetry.Input,
-			Output:     telemetry.Output,
-			CacheRead:  telemetry.CacheRead,
-			CacheWrite: telemetry.CacheWrite,
-			Total:      telemetry.Total,
-			CostUSD:    telemetry.CostUSD,
-			DurationMs: telemetry.DurationMs,
-			SessionID:  telemetry.SessionID,
-		}
-		select {
-		case execTelemetryCh <- data:
-		default:
-			// Channel full: drop this telemetry event (best-effort).
-		}
-	}
-	defer func() {
-		close(execTelemetryCh)
-		<-execTelemetryDone
 	}()
 
 	// MUL-9427: forward the account's rate-limit state the CLI reports, so the
@@ -11972,12 +11948,12 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					s := msgSeq.Add(1)
 					taskLog.Info("tool_result observed", "seq", s, "tool", toolName, "call_id", msg.CallID)
 					batch = append(batch, TaskMessageData{
-						Seq:                 int(s),
-						Type:                "tool_result",
-						CallID:              transcriptCallID(msg.CallID),
-						Tool:                toolName,
-						Output:              output,
-						CreatedAt:           observedAt,
+						Seq:       int(s),
+						Type:      "tool_result",
+						CallID:    transcriptCallID(msg.CallID),
+						Tool:      toolName,
+						Output:    output,
+						CreatedAt: observedAt,
 						// Always sent, including false: the reader has to be
 						// able to tell "this record is complete" from "this
 						// record predates the flag", and only a daemon that

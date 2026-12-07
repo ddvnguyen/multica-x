@@ -74,7 +74,7 @@ type ExecOptions struct {
 	//
 	// A backend must therefore NOT assume this is populated, and adding a new
 	// backend that only reads SystemPrompt will silently receive nothing.
-	SystemPrompt              string
+	SystemPrompt string
 	// StaticLayerPath names the daemon-rendered shared static prompt layer
 	// (M-668 S4). Claude Code takes it with --append-system-prompt-file and
 	// --exclude-dynamic-system-prompt-sections so two sessions in different
@@ -263,15 +263,6 @@ type ExecOptions struct {
 	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
 	// NOT block.
 	OnRateLimits func(RateLimitSnapshot)
-	// OnTelemetry optionally receives one unified execution-unit usage record
-	// per AgentBackend.Execute attempt (MUL-148). Unlike OnUsage, which can
-	// fire many times mid-run, OnTelemetry fires exactly once per Execute call,
-	// after the execution finishes. Backends that cannot compute usage never
-	// call it.
-	//
-	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
-	// NOT block.
-	OnTelemetry func(TokenUsageTelemetry)
 	// WarmPoolBriefHash optionally fingerprints the workdir runtime brief
 	// (AGENTS.md / CLAUDE.md) for warm session pool invalidation. When the brief
 	// changes between turns (e.g. edited persona, skills, or workspace context),
@@ -419,36 +410,6 @@ type TokenUsage struct {
 // int64 all the way to the database instead of drifting through float64.
 const CostUSDTicksPerUSD = 10_000_000_000
 
-// TokenUsageTelemetry is the unified execution-unit usage record (MUL-148).
-// Exactly one is emitted per AgentBackend.Execute attempt via
-// ExecOptions.OnTelemetry. The token counts follow the same mutually-exclusive
-// convention as TokenUsage: InputTokens excludes cache reads and writes, and
-// OutputTokens includes reasoning/thinking.
-type TokenUsageTelemetry struct {
-	// Runtime names the agent backend that produced the record (e.g. "codex",
-	// "opencode", "pi", "dsh", "antigravity").
-	Runtime string
-	// Model is the model identifier when the runtime reports a single model,
-	// or empty when usage spans multiple models.
-	Model string
-	// Input, Output, CacheRead, CacheWrite are the summed token counts across
-	// all models used in the execution.
-	Input       int64
-	Output      int64
-	CacheRead   int64
-	CacheWrite  int64
-	// Total is Input + Output + CacheRead + CacheWrite.
-	Total int64
-	// CostUSD is the provider-reported cost in USD. It is nil when the
-	// runtime does not publish a USD-denominated rate; the daemon-side
-	// computation never calls provider pricing APIs to fill it in.
-	CostUSD *float64
-	// DurationMs is the wall-clock execution time in milliseconds.
-	DurationMs int64
-	// SessionID is the backend session identifier, empty when unavailable.
-	SessionID string
-}
-
 // Result is the final outcome after an agent session completes.
 type Result struct {
 	Status     string // "completed", "failed", "aborted", "timeout", "cancelled"
@@ -476,7 +437,7 @@ type Result struct {
 	// populate it from the final request; backends that only accumulate
 	// totals leave it zero and the gate falls back to LastPromptTokens.
 	LastContextTokens int64
-// ResumeRejected is positive evidence that this run's requested resume
+	// ResumeRejected is positive evidence that this run's requested resume
 	// NoToolCallsStarted is set only for a failed prompt whose complete native
 	// turn history was observed without a tool call. Missing evidence is false.
 	NoToolCallsStarted bool

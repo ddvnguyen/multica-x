@@ -140,7 +140,6 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
-	"853_task_telemetry_task_id_index":                          "idx_task_telemetry_task_id",
 	"851_task_step_telemetry_task_seq_index":                    "idx_task_step_telemetry_task_seq",
 	"845_task_memory_mark_workspace_index":                      "task_memory_mark_workspace_created_idx",
 	"843_jev_shadow_decision_point_created_index":               "jev_shadow_decision_point_created_idx",

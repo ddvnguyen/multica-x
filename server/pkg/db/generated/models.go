@@ -2414,22 +2414,6 @@ type TaskSupplementCapability struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
-type TaskTelemetry struct {
-	ID               pgtype.UUID        `json:"id"`
-	TaskID           pgtype.UUID        `json:"task_id"`
-	Runtime          string             `json:"runtime"`
-	Model            string             `json:"model"`
-	InputTokens      int64              `json:"input_tokens"`
-	OutputTokens     int64              `json:"output_tokens"`
-	CacheReadTokens  int64              `json:"cache_read_tokens"`
-	CacheWriteTokens int64              `json:"cache_write_tokens"`
-	TotalTokens      int64              `json:"total_tokens"`
-	CostUsdTicks     pgtype.Int8        `json:"cost_usd_ticks"`
-	DurationMs       int64              `json:"duration_ms"`
-	SessionID        string             `json:"session_id"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-}
-
 type TaskToken struct {
 	ID          pgtype.UUID        `json:"id"`
 	TokenHash   string             `json:"token_hash"`
