@@ -4,11 +4,14 @@ on:
   push:
     # multica-moct merges are the SHAs M-151 deploys: CI must run on them to
     # publish the web-dist/multica-be artifacts that deploy downloads (M-161).
-    branches: [main, multica-moct]
+    # integration still exists in this repo; without it here, pushes to it get
+    # zero checks and a merge there is invisible to CI.
+    branches: [main, multica-moct, integration]
   pull_request:
     # multica-moct is where the dsh integration lane merges; without it here no
-    # PR into that branch ever gets checks.
-    branches: [main, multica-moct]
+    # PR into that branch ever gets checks. Same for integration: PRs targeting
+    # it need checks (M-768).
+    branches: [main, multica-moct, integration]
   workflow_dispatch:
 
 concurrency:
