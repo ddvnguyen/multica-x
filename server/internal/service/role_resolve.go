@@ -368,6 +368,12 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 	if err != nil {
 		return none, false
 	}
+	// Manual-only tiers must never be auto-promoted on an untagged trigger,
+	// even via a thread preference: they require an explicit `#tier` pick
+	// (tier_explicit=true).
+	if tier.ManualOnly {
+		return none, false
+	}
 	res, err := s.stampExplicitTier(ctx, tier)
 	if err != nil {
 		return none, false

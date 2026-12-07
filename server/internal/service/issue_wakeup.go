@@ -29,6 +29,11 @@ var ErrWakeupForbidden = errors.New("wakeup permission denied")
 // target agent cannot be invoked by this caller, so the run could never start.
 var ErrWakeupAgentNotInvocable = fmt.Errorf("%w: the agent cannot be run", ErrWakeupForbidden)
 
+// ErrWakeupTargetNotAllowed is returned when a wakeup targets an agent that must
+// not be woken by the issue_wakeup machinery (an Architect/Claude Arc role
+// agent). Callers must route the work to Lead (2bd96ccd-0e7a-48cb-96d4-4e90f334b6fe) instead.
+var ErrWakeupTargetNotAllowed = fmt.Errorf("%w: wakeup target is an architect role agent; route to Lead (2bd96ccd-0e7a-48cb-96d4-4e90f334b6fe) instead", ErrWakeupAgentNotInvocable)
+
 // WakeupEventTypes is independent of plugin availability. These facts have
 // transactional capture into matching receipts, including non-HTTP writers.
 var WakeupEventTypes = eventcontract.WakeupTypes
@@ -491,6 +496,9 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 			return out, ErrWakeupAgentNotInvocable
 		}
 		return out, err
+	}
+	if !wakeupTargetAllowed(ctx, q, agent) {
+		return out, ErrWakeupTargetNotAllowed
 	}
 	if err = s.authorize(ctx, q, issue.WorkspaceID, member, agent); err != nil {
 		return out, err
@@ -1185,6 +1193,20 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
+	if agent.ID.Valid && !wakeupTargetAllowed(ctx, q, agent) {
+		// Architect/Claude Arc targets must never be woken by issue_wakeup.
+		// Disable the rule and skip dispatch; the caller routes to Lead.
+		if _, err := tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=COALESCE(last_error,$2) WHERE id=$1", w.ID, "Wakeup disabled: architect role target not allowed; route to Lead (2bd96ccd-0e7a-48cb-96d4-4e90f334b6fe)"); err != nil {
+			return err
+		}
+		if err := q.DiscardWakeupReceipts(ctx, w.ID); err != nil {
+			return err
+		}
+		if _, err := q.CancelUnstartedWakeupTasks(ctx, util.UUIDToString(w.ID)); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
 	if agent.ID.Valid && agent.RuntimeID != candidate.RuntimeID {
 		return tx.Commit(ctx)
 	}
@@ -1726,4 +1748,24 @@ func (s *IssueWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQu
 		return err
 	}
 	return s.authorizeRun(ctx, s.Tasks.Queries, issue, w.CreatedBy, agent)
+}
+
+
+// wakeupTargetAllowed reports whether an agent may be the target of an
+// issue_wakeup. Architect role agents (tier_role="architect") and agents
+// implementing such a role (e.g. Claude Arc) are never woken this way.
+func wakeupTargetAllowed(ctx context.Context, q *db.Queries, agent db.Agent) bool {
+	if agent.TierRole.Valid && agent.TierRole.String == "architect" {
+		return false
+	}
+	if agent.ImplementsRoleID.Valid && q != nil {
+		role, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+			ID:          agent.ImplementsRoleID,
+			WorkspaceID: agent.WorkspaceID,
+		})
+		if err == nil && role.TierRole.Valid && role.TierRole.String == "architect" {
+			return false
+		}
+	}
+	return true
 }
