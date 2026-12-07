@@ -1,0 +1,12 @@
+{
+  "name": "codemode-runner",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "bin": { "codemode": "./codemode.mjs" },
+  "engines": { "node": "^24.22.3 || >=26.13.1" },
+  "dependencies": {
+    "@utcp/code-mode": "1.2.13",
+    "@utcp/direct-call": "1.1.1"
+  }
+}
