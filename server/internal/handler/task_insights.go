@@ -4,12 +4,22 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // TaskInsightsResponse is the top-level payload returned by GET /api/tasks/{taskId}/insights.
+//
+// fidelity reports which tier backs the numbers: "tier2_step_usage" when the
+// daemon posted per-step telemetry for this task, "tier1_estimated" when the
+// client must fall back to receipt + stream estimation.
 type TaskInsightsResponse struct {
-	Telemetry []TelemetryEntry      `json:"telemetry"`
-	Summary   TaskInsightsSummary   `json:"summary"`
+	Fidelity      string              `json:"fidelity"`
+	Telemetry     []TelemetryEntry    `json:"telemetry"`
+	Summary       TaskInsightsSummary `json:"summary"`
+	Receipt       json.RawMessage     `json:"receipt,omitempty"`
+	Usage         []TaskUsageData     `json:"usage,omitempty"`
+	MemorySummary json.RawMessage     `json:"memory_summary,omitempty"`
 }
 
 // TelemetryEntry is one telemetry row serialised for the client.
@@ -29,17 +39,19 @@ type TelemetryEntry struct {
 
 // TaskInsightsSummary aggregates the telemetry rows into a single overview.
 type TaskInsightsSummary struct {
-	TotalSteps           int      `json:"total_steps"`
-	TotalInputTokens     int64    `json:"total_input_tokens"`
-	TotalOutputTokens    int64    `json:"total_output_tokens"`
-	TotalCacheReadTokens int64    `json:"total_cache_read_tokens"`
-	TotalCacheWriteTokens int64   `json:"total_cache_write_tokens"`
-	MaxContextTokens     int64    `json:"max_context_tokens"`
-	ModelsUsed           []string `json:"models_used"`
-	CompactionCount      int      `json:"compaction_count"`
+	TotalSteps            int      `json:"total_steps"`
+	TotalInputTokens      int64    `json:"total_input_tokens"`
+	TotalOutputTokens     int64    `json:"total_output_tokens"`
+	TotalCacheReadTokens  int64    `json:"total_cache_read_tokens"`
+	TotalCacheWriteTokens int64    `json:"total_cache_write_tokens"`
+	MaxContextTokens      int64    `json:"max_context_tokens"`
+	ModelsUsed            []string `json:"models_used"`
+	CompactionCount       int      `json:"compaction_count"`
 }
 
-// GetTaskInsights returns telemetry rows and a computed summary for a task.
+// GetTaskInsights returns telemetry rows and a computed summary for a task,
+// plus the context receipt, the run's usage slices, and the MOCT memory block
+// summary the Trajectory and Context tabs anchor to when telemetry exists.
 // Access is gated by loadTaskForUser (workspace membership, project visibility).
 func (h *Handler) GetTaskInsights(w http.ResponseWriter, r *http.Request) {
 	task, ok := h.loadTaskForUser(w, r)
@@ -57,8 +69,8 @@ func (h *Handler) GetTaskInsights(w http.ResponseWriter, r *http.Request) {
 	// Build the telemetry list and compute the summary in one pass.
 	entries := make([]TelemetryEntry, 0, len(rows))
 	summary := TaskInsightsSummary{
-		TotalSteps:     len(rows),
-		ModelsUsed:     []string{},
+		TotalSteps: len(rows),
+		ModelsUsed: []string{},
 	}
 	modelSeen := map[string]bool{}
 
@@ -116,8 +128,54 @@ func (h *Handler) GetTaskInsights(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	fidelity := "tier1_estimated"
+	if len(entries) > 0 {
+		fidelity = "tier2_step_usage"
+	}
+
+	// Context receipt: same stored shape GetTaskContextReceipt returns, or
+	// null when the run never reported one.
+	var receipt json.RawMessage
+	if row, err := h.Queries.GetTaskContextReceipt(r.Context(), task.ID); err == nil {
+		receipt = json.RawMessage(row.Receipt)
+	} else if !isNotFound(err) {
+		slog.Warn("load task context receipt for insights failed", "task_id", uuidToString(task.ID), "error", err)
+	}
+
+	// Run usage slices, same shape the run-history endpoints hydrate.
+	var usage []TaskUsageData
+	if usageRows, err := h.Queries.ListTaskUsageByIDs(r.Context(), []pgtype.UUID{task.ID}); err == nil {
+		for _, row := range usageRows {
+			var cost *int64
+			if row.CostUsdTicks.Valid {
+				value := row.CostUsdTicks.Int64
+				cost = &value
+			}
+			var credits *int64
+			if row.CreditsMicros.Valid {
+				value := row.CreditsMicros.Int64
+				credits = &value
+			}
+			usage = append(usage, TaskUsageData{
+				Provider:         row.Provider,
+				Model:            row.Model,
+				InputTokens:      row.InputTokens,
+				OutputTokens:     row.OutputTokens,
+				CacheReadTokens:  row.CacheReadTokens,
+				CacheWriteTokens: row.CacheWriteTokens,
+				CostUsdTicks:     cost,
+				CreditsMicros:    credits,
+			})
+		}
+	} else {
+		slog.Warn("load task usage for insights failed", "task_id", uuidToString(task.ID), "error", err)
+	}
 	writeJSON(w, http.StatusOK, TaskInsightsResponse{
-		Telemetry: entries,
-		Summary:   summary,
+		Fidelity:      fidelity,
+		Telemetry:     entries,
+		Summary:       summary,
+		Receipt:       receipt,
+		Usage:         usage,
+		MemorySummary: memoryReportPart(task.Result),
 	})
 }

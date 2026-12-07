@@ -6913,14 +6913,14 @@ type TaskCancelAckRequest struct {
 
 // StepTelemetryRequest is the wire format for step telemetry.
 type StepTelemetryRequest struct {
-	StepIndex           int               `json:"step_index"`
-	EventKind           string            `json:"event_kind"`
-	Model               string            `json:"model,omitempty"`
-	InputTokens         int64             `json:"input_tokens"`
-	OutputTokens        int64             `json:"output_tokens"`
-	CacheRead           int64             `json:"cache_read"`
-	CacheWrite          int64             `json:"cache_write"`
-	DurationMs   int64             `json:"duration_ms"`
+	StepIndex     int               `json:"step_index"`
+	EventKind     string            `json:"event_kind"`
+	Model         string            `json:"model,omitempty"`
+	InputTokens   int64             `json:"input_tokens"`
+	OutputTokens  int64             `json:"output_tokens"`
+	CacheRead     int64             `json:"cache_read"`
+	CacheWrite    int64             `json:"cache_write"`
+	DurationMs    int64             `json:"duration_ms"`
 	ContextTokens int64             `json:"context_tokens"`
 	Metadata      map[string]string `json:"metadata,omitempty"`
 }
@@ -6956,86 +6956,19 @@ func (h *Handler) ReportStepTelemetry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	params := db.CreateTaskStepTelemetryParams{
-		TaskID:              taskUUID,
-		Seq:                 int32(req.StepIndex),
-		StepIndex:           int32(req.StepIndex),
-		EventKind:           req.EventKind,
-		Model:               pgtype.Text{String: req.Model, Valid: req.Model != ""},
-		InputTokens:         req.InputTokens,
-		OutputTokens:        req.OutputTokens,
-		CacheReadTokens:     req.CacheRead,
-		CacheWriteTokens:    req.CacheWrite,
-		DurationMs:          pgtype.Int8{Int64: req.DurationMs, Valid: req.DurationMs > 0},
-		ContextTokens:       req.ContextTokens,
-		Metadata: metadataBytes,
-	}
-	if _, err := h.Queries.CreateTaskStepTelemetry(r.Context(), params); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to persist telemetry")
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-// TaskTelemetryRequest is the wire format for per-execution telemetry (MUL-148).
-type TaskTelemetryRequest struct {
-	Runtime    string   `json:"runtime"`
-	Model      string   `json:"model,omitempty"`
-	Input      int64    `json:"input"`
-	Output     int64    `json:"output"`
-	CacheRead  int64    `json:"cache_read"`
-	CacheWrite int64    `json:"cache_write"`
-	Total      int64    `json:"total"`
-	CostUSD    *float64 `json:"cost_usd,omitempty"`
-	DurationMs int64    `json:"duration_ms"`
-	SessionID  string   `json:"session_id,omitempty"`
-}
-
-// ReportTaskTelemetry receives per-execution telemetry from the daemon.
-// Fires once per AgentBackend.Execute attempt.
-func (h *Handler) ReportTaskTelemetry(w http.ResponseWriter, r *http.Request) {
-	taskID := chi.URLParam(r, "taskId")
-	if _, ok := h.requireDaemonTaskAccess(w, r, taskID); !ok {
-		return
-	}
-
-	var req TaskTelemetryRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	if req.Runtime == "" {
-		writeError(w, http.StatusBadRequest, "runtime is required")
-		return
-	}
-
-	taskUUID, err := util.ParseUUID(taskID)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid task id")
-		return
-	}
-
-	var costTicks pgtype.Int8
-	if req.CostUSD != nil {
-		ticks := int64(*req.CostUSD * float64(agent.CostUSDTicksPerUSD))
-		costTicks = pgtype.Int8{Int64: ticks, Valid: true}
-	}
-
-	params := db.InsertTaskTelemetryParams{
 		TaskID:           taskUUID,
-		Runtime:          req.Runtime,
-		Model:            req.Model,
-		InputTokens:      req.Input,
-		OutputTokens:     req.Output,
+		StepIndex:        int32(req.StepIndex),
+		EventKind:        req.EventKind,
+		Model:            pgtype.Text{String: req.Model, Valid: req.Model != ""},
+		InputTokens:      req.InputTokens,
+		OutputTokens:     req.OutputTokens,
 		CacheReadTokens:  req.CacheRead,
 		CacheWriteTokens: req.CacheWrite,
-		TotalTokens:      req.Total,
-		CostUsdTicks:     costTicks,
-		DurationMs:       req.DurationMs,
-		SessionID:        req.SessionID,
+		DurationMs:       pgtype.Int8{Int64: req.DurationMs, Valid: req.DurationMs > 0},
+		ContextTokens:    req.ContextTokens,
+		Metadata:         metadataBytes,
 	}
-	if err := h.Queries.InsertTaskTelemetry(r.Context(), params); err != nil {
+	if _, err := h.Queries.CreateTaskStepTelemetry(r.Context(), params); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to persist telemetry")
 		return
 	}
