@@ -256,6 +256,20 @@ export function useUpdateModelTierMember(wsId: string) {
   });
 }
 
+/**
+ * Explicit "clear cooldown / re-check now" (M-772). The server clears the
+ * tier row and every member row, so the tier list and the per-tier member
+ * queries both need refetching; member keys live under the tier key.
+ */
+export function useClearModelTierCooldown(wsId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (tierId: string) => api.clearModelTierCooldown(wsId, tierId),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: workspaceKeys.tiers(wsId) }),
+  });
+}
+
 export function useDeleteModelTierMember(wsId: string) {
   const queryClient = useQueryClient();
   return useMutation({

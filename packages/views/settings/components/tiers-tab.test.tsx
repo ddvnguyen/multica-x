@@ -17,6 +17,7 @@ const mockReorder = vi.hoisted(() => vi.fn());
 const mockCreateMember = vi.hoisted(() => vi.fn());
 const mockUpdateMember = vi.hoisted(() => vi.fn());
 const mockDeleteMember = vi.hoisted(() => vi.fn());
+const mockClearCooldown = vi.hoisted(() => vi.fn());
 const mockCreateRole = vi.hoisted(() => vi.fn());
 const mockRenameRole = vi.hoisted(() => vi.fn());
 const mockDeleteRole = vi.hoisted(() => vi.fn());
@@ -183,6 +184,10 @@ vi.mock("@multica/core/workspace/mutations", () => ({
   }),
   useDeleteModelTierMember: () => ({
     mutateAsync: mockDeleteMember,
+    isPending: false,
+  }),
+  useClearModelTierCooldown: () => ({
+    mutate: mockClearCooldown,
     isPending: false,
   }),
   useCreateTierRole: () => ({ mutateAsync: mockCreateRole, isPending: false }),
@@ -377,6 +382,53 @@ describe("TiersTab", () => {
     render(<TiersTab />, { wrapper: Wrapper });
     expect(screen.queryByTestId("tier-cooldown-tier-1")).toBeNull();
     expect(screen.queryByText(/cooling down/i)).toBeNull();
+  });
+
+  it("clears a cooling tier's cooldown through the row action", async () => {
+    const until = new Date(Date.now() + 15 * 60_000).toISOString();
+    data.tiers = [
+      tier({ id: "tier-1", name: "fast", cooldown_until: until }),
+    ];
+    mockClearCooldown.mockImplementation(
+      (_tierId: string, options?: { onSuccess?: () => void }) =>
+        options?.onSuccess?.(),
+    );
+    render(<TiersTab />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByTestId("tier-clear-cooldown-tier-1"));
+    await waitFor(() => {
+      expect(mockClearCooldown).toHaveBeenCalledWith(
+        "tier-1",
+        expect.objectContaining({ onSuccess: expect.any(Function) }),
+      );
+    });
+  });
+
+  it("offers the clear action when only a member is cooling", () => {
+    const until = new Date(Date.now() + 15 * 60_000).toISOString();
+    data.members = {
+      "tier-1": [member({ id: "member-1", position: 0, cooldown_until: until })],
+    };
+    render(<TiersTab />, { wrapper: Wrapper });
+    expect(screen.getByTestId("tier-clear-cooldown-tier-1")).toBeInTheDocument();
+    expect(screen.queryByTestId("tier-clear-cooldown-tier-2")).toBeNull();
+  });
+
+  it("hides the clear action when nothing is cooling", () => {
+    render(<TiersTab />, { wrapper: Wrapper });
+    expect(screen.queryByTestId("tier-clear-cooldown-tier-1")).toBeNull();
+  });
+
+  it("hides the clear action from plain members", () => {
+    data.role = "member";
+    data.tiers = [
+      tier({
+        id: "tier-1",
+        name: "fast",
+        cooldown_until: new Date(Date.now() + 15 * 60_000).toISOString(),
+      }),
+    ];
+    render(<TiersTab />, { wrapper: Wrapper });
+    expect(screen.queryByTestId("tier-clear-cooldown-tier-1")).toBeNull();
   });
 
   it("names the role in the empty state of its tab", () => {
