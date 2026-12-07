@@ -106,6 +106,26 @@ func (s *TaskService) roleTierCandidates(ctx context.Context, workspaceID pgtype
 	return candidates, idxByTier, nil
 }
 
+// roleAutoPickTiers returns the tier ids model_tier_role marks auto-pickable
+// for roleKey (row.auto_pick), the same per-role flag roleTierCandidates
+// filters on. A missing row is not auto-pickable.
+func (s *TaskService) roleAutoPickTiers(ctx context.Context, workspaceID pgtype.UUID, roleKey string) (map[string]bool, error) {
+	autoPick := make(map[string]bool)
+	if roleKey == "" || s == nil || s.Queries == nil {
+		return autoPick, nil
+	}
+	rows, err := s.Queries.ListModelTierRolesByWorkspace(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.Role == roleKey && row.AutoPick {
+			autoPick[util.UUIDToString(row.TierID)] = true
+		}
+	}
+	return autoPick, nil
+}
+
 // roleExplicitTier validates a forced pick for a Role. The named tier must be
 // enabled, live in the Role's workspace and carry a row in the Role's role-keyed
 // tier list (the role filter is NOT bypassed by a deliberate forced pick: a Role
@@ -261,9 +281,13 @@ func (s *TaskService) resolveRoleTier(ctx context.Context, role db.Agent, roleKe
 // match wins. The
 // candidate is validated exactly like an explicit Role pick (enabled, in the
 // Role's role-keyed list, manual-only gated on the comment author) and stamped
-// through the ordinary member-capacity path. Any failure returns ok=false and
-// the caller falls back to the auto resolver — a soft preference never parks
-// or fails an enqueue on its own.
+// through the ordinary member-capacity path. A candidate that is manual for
+// this Role (model_tier_role.auto_pick=false, M-783) is only kept when this
+// Role itself picked it explicitly in this thread; another agent's explicit
+// #tier or this Role's earlier auto run must not promote it, or the soft
+// preference would bypass the per-role gate roleTierCandidates enforces. Any
+// failure returns ok=false and the caller falls back to the auto resolver — a
+// soft preference never parks or fails an enqueue on its own.
 func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agent, roleKey string, issueID pgtype.UUID, override TierTriggerOverride) (tierResolution, bool) {
 	var none tierResolution
 	if s == nil || s.Queries == nil || !override.ThreadCommentID.Valid {
@@ -280,6 +304,19 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 	rootID := util.UUIDToString(root)
 	triggerID := util.UUIDToString(override.ThreadCommentID)
 	roleID := util.UUIDToString(role.ID)
+	autoPickTiers, autoPickErr := s.roleAutoPickTiers(ctx, role.WorkspaceID, roleKey)
+	if autoPickErr != nil {
+		return none, false
+	}
+	// keep reports whether a thread task may feed the preference: this Role's
+	// own explicit pick always can; any other task only when the tier is
+	// auto-pickable for this Role.
+	keep := func(t db.AgentTaskQueue) bool {
+		if t.TierExplicit && util.UUIDToString(t.AgentID) == roleID {
+			return true
+		}
+		return autoPickTiers[util.UUIDToString(t.TierID)]
+	}
 	inThread := func(t db.AgentTaskQueue) bool {
 		if !t.CommentThreadID.Valid || util.UUIDToString(t.CommentThreadID) != rootID {
 			return false
@@ -310,10 +347,10 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 		if !inThread(task) || !task.TierID.Valid {
 			continue
 		}
-		if util.UUIDToString(task.AgentID) == roleID {
+		if util.UUIDToString(task.AgentID) == roleID && keep(task) {
 			roleRuns = append(roleRuns, task)
 		}
-		if task.TierExplicit {
+		if task.TierExplicit && keep(task) {
 			explicitPicks = append(explicitPicks, task)
 		}
 	}
