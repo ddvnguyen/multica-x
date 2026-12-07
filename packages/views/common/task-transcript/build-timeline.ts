@@ -17,6 +17,12 @@ export interface TimelineItem {
    * from an older daemon — and must never be rendered as "complete".
    */
   output_truncated?: boolean;
+  /**
+   * The full tool-output size in bytes before server-side truncation
+   * (`tool_result` only). Set only when truncation was measured; absent
+   * means unknown, never zero.
+   */
+  original_output_bytes?: number;
   created_at?: string;
   /** The server withheld this tool call's input and output from the viewer. */
   detailsHidden?: boolean;
@@ -121,6 +127,7 @@ function mergeRun(run: readonly TaskMessagePayload[]): TimelineItem {
     input: first.input,
     output: first.output,
     output_truncated: first.output_truncated,
+    original_output_bytes: first.original_output_bytes,
     created_at: createdAt,
     ...(first.details_hidden ? { detailsHidden: true } : {}),
   };

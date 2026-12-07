@@ -46,6 +46,7 @@ export type {
   ContextReceiptSource,
   TaskContextReceiptResponse,
   TaskInsightsResponse,
+  TaskInsightsFidelity,
   TelemetryEntry,
   TaskInsightsSummary,
   TaskMemoryReport,

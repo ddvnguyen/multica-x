@@ -48,6 +48,7 @@ export type ContextCategory = {
 
 export type ContextFidelity =
   | "Anchored (init_context + stream)"
+  | "Anchored (measured step telemetry)"
   | "Estimated (receipt + stream)"
   | "Estimated (stream only)";
 
@@ -215,6 +216,35 @@ export function anchoredParts(parts: InitContextPart[], anchorTotal: number): In
   return parts.map((p) => ({ ...p, tokens: Math.round(partTokens(p) * scale) }));
 }
 
+export type TelemetryPoint = {
+  seq: number;
+  event_kind?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  context_tokens?: number;
+  duration_ms?: number;
+};
+
+/**
+ * Context evolution anchored to measured per-step telemetry (Tier-2a).
+ * Each point plots the provider-reported cumulative context size; the delta
+ * is the step's own token cost. Falls back to the estimator when the list
+ * is empty — callers check fidelity first.
+ */
+export function buildTelemetryEvolution(telemetry: TelemetryPoint[]): ContextEvolutionPoint[] {
+  return telemetry.map((e) => ({
+    seq: e.seq,
+    total: safeNumber(e.context_tokens),
+    delta:
+      safeNumber(e.input_tokens) +
+      safeNumber(e.output_tokens) +
+      safeNumber(e.cache_read_tokens) +
+      safeNumber(e.cache_write_tokens),
+  }));
+}
+
 export function buildContextEvolution(input: {
   steps: Array<{ seq: number; text?: string; kind?: string }>;
   initContext: InitContext | null;
@@ -328,7 +358,11 @@ export function fidelityBadge(input: {
   initContext: InitContext | null;
   lastContextTokens?: number;
   hasReceipt: boolean;
+  hasStepTelemetry?: boolean;
 }): ContextFidelity {
+  if (input.hasStepTelemetry) {
+    return "Anchored (measured step telemetry)";
+  }
   if (input.initContext && input.lastContextTokens && input.lastContextTokens > 0) {
     return "Anchored (init_context + stream)";
   }

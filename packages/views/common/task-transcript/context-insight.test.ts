@@ -3,6 +3,7 @@ import {
   buildContextBrowser,
   buildContextComposition,
   buildContextEvolution,
+  buildTelemetryEvolution,
   estimateTokens,
   fidelityBadge,
   parseInitContext,
@@ -70,5 +71,20 @@ describe("context-insight", () => {
     const items = buildContextBrowser({ initContext: ic, steps: [{ seq: 1, tool: "bash", truncated: true }], toolDetailsHidden: true });
     // truncated items omitted when hidden
     expect(items.every((i) => !i.label.includes("truncated"))).toBe(true);
+  });
+
+  it("anchors evolution to measured telemetry", () => {
+    const pts = buildTelemetryEvolution([
+      { seq: 1, event_kind: "assistant", input_tokens: 100, output_tokens: 20, cache_read_tokens: 500, cache_write_tokens: 50, context_tokens: 650, duration_ms: 1200 },
+      { seq: 2, event_kind: "compaction", input_tokens: 600, output_tokens: 10, context_tokens: 640, duration_ms: 300 },
+    ]);
+    expect(pts).toEqual([
+      { seq: 1, total: 650, delta: 670 },
+      { seq: 2, total: 640, delta: 610 },
+    ]);
+  });
+
+  it("telemetry evolution is empty without rows", () => {
+    expect(buildTelemetryEvolution([])).toEqual([]);
   });
 });

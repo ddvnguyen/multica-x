@@ -1967,6 +1967,8 @@ export interface CreateWorkspaceAccountRequest {
 export type UpdateWorkspaceAccountRequest = Partial<CreateWorkspaceAccountRequest> & { retry?: boolean };
 
 // Task insights: telemetry rows and summary from GET /api/tasks/:taskId/insights.
+export type TaskInsightsFidelity = "tier2_step_usage" | "tier1_estimated";
+
 export interface TelemetryEntry {
   seq: number;
   step_index: number;
@@ -1993,6 +1995,13 @@ export interface TaskInsightsSummary {
 }
 
 export interface TaskInsightsResponse {
+  fidelity: TaskInsightsFidelity;
   telemetry: TelemetryEntry[];
   summary: TaskInsightsSummary;
+  /** Stored context receipt, null when the run never reported one. */
+  receipt?: ContextReceipt | null;
+  /** Run usage slices, same shape the run-history endpoints hydrate. */
+  usage?: TaskUsage[];
+  /** MOCT memory block summary from the run's initial context. */
+  memory_summary?: unknown;
 }

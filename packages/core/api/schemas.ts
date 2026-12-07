@@ -2777,6 +2777,7 @@ export const TaskMessagePayloadSchema = z.object({
   input: z.record(z.string(), z.unknown()).optional(),
   output: z.string().optional(),
   output_truncated: z.boolean().optional().catch(undefined),
+  original_output_bytes: z.number().optional().catch(undefined),
   created_at: z.string().optional(),
   details_hidden: z.boolean().optional().catch(undefined),
 }).loose();
@@ -6048,6 +6049,7 @@ const TaskInsightsSummarySchema = z.object({
 }).loose();
 
 export const TaskInsightsResponseSchema = z.object({
+  fidelity: z.enum(["tier2_step_usage", "tier1_estimated"]).catch("tier1_estimated"),
   telemetry: z.array(TelemetryEntrySchema).catch([]),
   summary: TaskInsightsSummarySchema.catch({
     total_steps: 0,
@@ -6059,4 +6061,7 @@ export const TaskInsightsResponseSchema = z.object({
     models_used: [],
     compaction_count: 0,
   }),
+  receipt: ContextReceiptSchema.nullable().optional().catch(undefined),
+  usage: z.array(TaskUsageSchema).optional().catch(undefined),
+  memory_summary: z.unknown().optional().catch(undefined),
 }).loose();

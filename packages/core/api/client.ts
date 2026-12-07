@@ -3868,7 +3868,7 @@ export class ApiClient {
     return parseWithFallback<TaskInsightsResponse>(
       raw,
       TaskInsightsResponseSchema,
-      { telemetry: [], summary: { total_steps: 0, total_input_tokens: 0, total_output_tokens: 0, total_cache_read_tokens: 0, total_cache_write_tokens: 0, max_context_tokens: 0, models_used: [], compaction_count: 0 } },
+      { fidelity: "tier1_estimated", telemetry: [], summary: { total_steps: 0, total_input_tokens: 0, total_output_tokens: 0, total_cache_read_tokens: 0, total_cache_write_tokens: 0, max_context_tokens: 0, models_used: [], compaction_count: 0 } },
       { endpoint: "GET /api/tasks/:id/insights" },
     );
   }
