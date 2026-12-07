@@ -147,7 +147,7 @@ func TestThreadTierManualOnlyOwnerGate(t *testing.T) {
 		wantReused bool
 	}{
 		{name: "admin author cannot spend manual-only tier", authorID: admin, wantReused: false},
-		{name: "owner author can spend manual-only tier", authorID: testUserID, wantReused: true},
+		{name: "owner author cannot auto-spend manual-only tier via thread", authorID: testUserID, wantReused: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fix := setupRoleRun(t, 99, false)
