@@ -142,7 +142,8 @@ function classifyPart(part: InitContextPart): ContextCategoryKey {
 export function buildContextComposition(input: {
   initContext: InitContext | null;
   receiptTokens?: Record<string, number>;
-  stepTokens?: number;
+  steps?: Array<{ kind?: string; text?: string; tool?: string; call?: { input?: unknown }; result?: { output?: string; output_truncated?: boolean } }>;
+  lastContextTokens?: number;
 }): ContextCategory[] {
   const totals: Record<ContextCategoryKey, number> = {
     system: 0,
@@ -172,9 +173,32 @@ export function buildContextComposition(input: {
     }
   }
 
-  if (input.stepTokens && input.stepTokens > 0 && totals.assistant === 0 && totals.tools === 0) {
-    totals.assistant = Math.round(input.stepTokens * 0.3);
-    totals.tools = Math.round(input.stepTokens * 0.7);
+  let assistantStepTokens = 0;
+  let toolStepTokens = 0;
+  if (input.steps) {
+    for (const s of input.steps) {
+      if (s.kind === "call") {
+        const inputText = s.call?.input ? JSON.stringify(s.call.input) : "";
+        const outputText = s.result?.output ?? "";
+        const base = Math.ceil((inputText.length + outputText.length) / 4);
+        toolStepTokens += s.result?.output_truncated ? Math.max(base, 8192 / 4) : base;
+      } else {
+        assistantStepTokens += Math.ceil((s.text ?? "").length / 4);
+      }
+    }
+  }
+  if (assistantStepTokens > 0) totals.assistant += assistantStepTokens;
+  if (toolStepTokens > 0) totals.tools += toolStepTokens;
+
+  // Anchor totals to provider-reported final context size when available.
+  if (input.lastContextTokens && input.lastContextTokens > 0) {
+    const currentTotal = Object.values(totals).reduce((a, b) => a + b, 0);
+    if (currentTotal > 0) {
+      const scale = input.lastContextTokens / currentTotal;
+      for (const k of Object.keys(totals) as ContextCategoryKey[]) {
+        totals[k] = Math.round(totals[k] * scale);
+      }
+    }
   }
 
   return (Object.keys(totals) as ContextCategoryKey[]).map((key) => ({
@@ -249,15 +273,15 @@ export function buildContextBrowser(input: {
     ic.parts.forEach((part, idx) => {
       const key = classifyPart(part);
       const tokens = partTokens(part);
-      const label = part.name ?? part.kind ?? `part-${idx + 1}`;
+      const label = part.part ?? part.name ?? part.kind ?? `part-${idx + 1}`;
       items.push({ id: `ic-${idx}`, category: key, label, tokens, detail: part.backend });
       if (Array.isArray(part.entries)) {
         part.entries.forEach((e, i) => {
           items.push({
             id: `ic-${idx}-e-${i}`,
             category: "memory",
-            label: e.id ?? `entry-${i + 1}`,
-            tokens: safeNumber(e.tokens ?? (e.bytes ? Math.ceil(e.bytes / 4) : 0)),
+            label: e.title ?? e.id ?? `entry-${i + 1}`,
+            tokens: safeNumber(e.tokens ?? (e.bytes ? Math.ceil(e.bytes / 4) : estimateTokens(e.body ?? ""))),
           });
         });
       }

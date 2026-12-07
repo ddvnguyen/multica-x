@@ -103,7 +103,7 @@ import {
 } from "./build-steps";
 import { buildRunOutcome } from "./run-outcome";
 import { RunTimeline } from "./run-timeline";
-import { ContextReceiptButton } from "./context-receipt";
+import { ContextReceiptButton, topLevelSources, receiptWarnings } from "./context-receipt";
 import {
   base64ByteLength,
   readImageResult,
@@ -371,8 +371,8 @@ export function AgentTranscriptDialog({
   const locale = useLocale();
   const wsId = useWorkspaceId();
   const queryClient = useQueryClient();
-  const contextReceiptQuery = useQuery(taskContextReceiptOptions(wsId, task.id));
-  const memoryReportQuery = useQuery(taskMemoryReportOptions(task.issue_id ?? "", task.id));
+  const contextReceiptQuery = useQuery({ ...taskContextReceiptOptions(wsId, task.id), enabled: open && !!wsId && !!task.id });
+  const memoryReportQuery = useQuery({ ...taskMemoryReportOptions(task.issue_id ?? "", task.id), enabled: open && !!task.issue_id && !!task.id });
   const { userId, role } = useCurrentMember(wsId);
   const { getActorName } = useActorName();
   const [localPurge, setLocalPurge] = useState<{ taskId: string; at: string; by: string } | null>(null);
@@ -389,6 +389,8 @@ export function AgentTranscriptDialog({
   const formatText = useTraceIssueLabels(wsId, task.issue_id, items, open);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<"transcript" | "trajectory" | "context">("transcript");
+  const [contextView, setContextView] = useState<"browser" | "dna">("browser");
+  const [chartMode, setChartMode] = useState<"total" | "delta">("total");
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(() => new Set());
   const [query, setQuery] = useState("");
   const [elapsed, setElapsed] = useState("");
@@ -616,7 +618,16 @@ export function AgentTranscriptDialog({
 
   const lanes = useMemo(() => buildLanes(steps, runStart, runEnd), [steps, runStart, runEnd]);
   const toolKinds = useMemo(() => toolKindTotals(steps), [steps]);
-  const initContext = useMemo(() => parseInitContext((task as { result?: unknown }).result && (task.result as any)?.init_context), [task.result]);
+  const initContext = useMemo(() => {
+    const raw = (task as { result?: unknown }).result && (task.result as any)?.init_context;
+    const parsed = parseInitContext(raw);
+    if (parsed) return parsed;
+    const mr = (memoryReportQuery.data as import("@multica/core/types/agent").TaskMemoryReport | undefined)?.memory;
+    if (mr) {
+      return parseInitContext({ parts: [{ part: "memory", tokens: mr.tokens ?? 0, entries: mr.entries }] });
+    }
+    return null;
+  }, [task.result, memoryReportQuery.data]);
   const lastContextTokens = (task as { result?: { last_context_tokens?: number } }).result?.last_context_tokens;
   const outcome = useMemo(() => buildRunOutcome(steps), [steps]);
   // Hidden: the server withheld some of this run's tool details from the
@@ -985,42 +996,52 @@ export function AgentTranscriptDialog({
       ),
     [lanes, steps, usage],
   );
+  const receipt = (contextReceiptQuery.data as { receipt?: unknown } | undefined)?.receipt as import("@multica/core/types/agent").ContextReceipt | undefined;
   const receiptTokens = useMemo(() => {
-    const data = contextReceiptQuery.data as { sources?: Array<{ source?: string; size?: number; bytes?: number }> } | undefined;
     const out: Record<string, number> = {};
-    for (const s of data?.sources ?? []) {
-      const key = s.source ?? "system";
-      const size = s.size ?? s.bytes ?? 0;
-      out[key] = (out[key] ?? 0) + Math.ceil(size / 4);
+    if (!receipt) return out;
+    for (const s of topLevelSources(receipt)) {
+      const key = s.kind ?? "system";
+      out[key] = (out[key] ?? 0) + Math.ceil(s.bytes / 4);
     }
     return out;
-  }, [contextReceiptQuery.data]);
+  }, [receipt]);
+  const receiptWarns = useMemo(() => (receipt ? receiptWarnings(receipt) : []), [receipt]);
   const contextComposition = useMemo(
     () =>
       buildContextComposition({
         initContext,
         receiptTokens,
-        stepTokens: 0,
+        steps: steps.map((s) => ({
+          kind: s.kind,
+          text: s.kind === "call" ? "" : (s as TraceMessageStep).item?.content ?? "",
+          call: s.kind === "call" ? { input: (s as TraceCallStep).call?.input } : undefined,
+          result: s.kind === "call" ? (s as TraceCallStep).result : undefined,
+        })),
+        lastContextTokens,
       }),
-    [initContext, receiptTokens],
+    [initContext, receiptTokens, steps, lastContextTokens],
   );
   const contextEvolution = useMemo(
     () =>
       buildContextEvolution({
-        steps: steps.map((s) => ({
-          seq: s.seq,
-          text: s.kind === "call" ? "" : (s as TraceMessageStep).item?.content ?? "",
-          kind: s.kind,
-        })),
+        steps: steps.map((s) => {
+          if (s.kind === "call") {
+            const c = s as TraceCallStep;
+            const inputText = c.call?.input ? JSON.stringify(c.call.input) : "";
+            const outputText = c.result?.output ?? "";
+            return { seq: s.seq, text: inputText + outputText, kind: s.kind };
+          }
+          return { seq: s.seq, text: (s as TraceMessageStep).item?.content ?? "", kind: s.kind };
+        }),
         initContext,
         lastContextTokens,
       }),
     [steps, initContext, lastContextTokens],
   );
   const memoryWarnings = useMemo(() => {
-    const data = memoryReportQuery.data as { warnings?: string[] } | undefined;
-    return data?.warnings ?? [];
-  }, [memoryReportQuery.data]);
+    return receiptWarns.map((s) => s.name ?? s.kind);
+  }, [receiptWarns]);
   const contextBrowserItems = useMemo(
     () =>
       buildContextBrowser({
@@ -1036,13 +1057,31 @@ export function AgentTranscriptDialog({
       }),
     [initContext, memoryWarnings, steps, toolDetailsHidden],
   );
-  const dnaItems = useMemo(
-    () =>
-      buildDnaList(
-        contextBrowserItems.map((b, i) => ({ seq: i, label: b.label, category: b.category, tokens: b.tokens })),
-      ),
-    [contextBrowserItems],
-  );
+  const dnaItems = useMemo(() => {
+    const ordered: Array<{ seq: number; label: string; category: import("./context-insight").ContextCategoryKey; tokens: number }> = [];
+    let seq = 0;
+    const ic = initContext;
+    if (ic && Array.isArray(ic.parts)) {
+      for (const part of ic.parts) {
+        const key = (part.part ?? part.kind ?? "system").toLowerCase();
+        const cat = key.includes("skill") ? "skills" : key === "memory" ? "memory" : key === "tools" ? "tools" : key === "project" ? "rules" : key === "task" ? "task" : "system";
+        ordered.push({ seq: seq++, label: part.part ?? part.kind ?? "part", category: cat, tokens: (part.tokens ?? 0) });
+        if (Array.isArray(part.entries)) {
+          for (const e of part.entries) {
+            ordered.push({ seq: seq++, label: e.title ?? e.id ?? "entry", category: "memory", tokens: e.tokens ?? (e.bytes ? Math.ceil(e.bytes / 4) : Math.ceil((e.body ?? "").length / 4)) });
+          }
+        }
+      }
+    }
+    for (const s of steps) {
+      if (s.kind === "call") {
+        ordered.push({ seq: seq++, label: (s as TraceCallStep).tool ?? "tool", category: "tools", tokens: 0 });
+      } else {
+        ordered.push({ seq: seq++, label: (s as TraceMessageStep).item?.content?.slice(0, 40) ?? s.kind, category: s.kind === "thinking" ? "assistant" : "assistant", tokens: Math.ceil(((s as TraceMessageStep).item?.content ?? "").length / 4) });
+      }
+    }
+    return buildDnaList(ordered);
+  }, [initContext, steps]);
   // Two separate things, deliberately not one string (#7411):
   //   • `reasonLabel` — the localized reason, derived from the stable
   //     `failure_reason` enum. This is the user-facing explanation.
@@ -1546,21 +1585,6 @@ export function AgentTranscriptDialog({
               />
             )}
           </div>
-          <AnimatePresence initial={false}>
-            {selectedStep && (
-              <StepInspectorDrawer
-                key="step-inspector-drawer"
-                isMobile={isMobile}
-                reduceMotion={reduceMotion}
-              >
-                <StepInspector
-                  step={selectedStep}
-                  runStartMs={runStartMs}
-                  onClose={() => setSelectedSeq(null)}
-                />
-              </StepInspectorDrawer>
-            )}
-          </AnimatePresence>
         </div>
           </div>
         )}
@@ -1615,6 +1639,17 @@ export function AgentTranscriptDialog({
                 </ul>
               </div>
             )}
+            <div className="min-h-0 flex-1">
+              <Virtuoso
+                style={{ height: "100%" }}
+                data={displayRows}
+                itemContent={(_, row) => (
+                  <button type="button" className="block w-full text-left text-caption" onClick={() => setSelectedSeq(row.seq)}>
+                    {row.kind === "group" ? row.tool : row.kind === "call" ? row.tool : row.kind}
+                  </button>
+                )}
+              />
+            </div>
           </div>
         )}
 
@@ -1624,7 +1659,12 @@ export function AgentTranscriptDialog({
             <div className="flex items-center gap-2">
               <div className="text-body font-medium">{t(($) => $.transcript.context_composition_title)}</div>
               <span className="rounded-full border px-2 py-0.5 text-micro">
-                {fidelityBadge({ initContext, lastContextTokens, hasReceipt: !!contextReceiptQuery.data })}
+                {(() => {
+                  const f = fidelityBadge({ initContext, lastContextTokens, hasReceipt: !!receipt });
+                  if (f.startsWith("Anchored")) return t(($) => $.transcript.fidelity_anchored);
+                  if (f.startsWith("Estimated (receipt")) return t(($) => $.transcript.fidelity_estimated_receipt);
+                  return t(($) => $.transcript.fidelity_estimated_stream);
+                })()}
               </span>
               {initContext?.band && (
                 <span className="rounded-full border px-2 py-0.5 text-micro">
@@ -1635,10 +1675,24 @@ export function AgentTranscriptDialog({
             <div className="space-y-1">
               {contextComposition.map((c) => (
                 <div key={c.key} className="flex items-center gap-2 text-caption">
-                  <span className="w-32 shrink-0">{c.label}</span>
-                  <div className="h-2 flex-1 rounded bg-muted">
+                  <span className="w-32 shrink-0">
+                    {c.key === "system"
+                      ? t(($) => $.transcript.cat_system)
+                      : c.key === "rules"
+                        ? t(($) => $.transcript.cat_rules)
+                        : c.key === "skills"
+                          ? t(($) => $.transcript.cat_skills)
+                          : c.key === "memory"
+                            ? t(($) => $.transcript.cat_memory)
+                            : c.key === "task"
+                              ? t(($) => $.transcript.cat_task)
+                              : c.key === "assistant"
+                                ? t(($) => $.transcript.cat_assistant)
+                                : t(($) => $.transcript.cat_tools)}
+                  </span>
+                  <div className="h-2 flex-1 rounded-sm bg-muted">
                     <div
-                      className="h-2 rounded bg-brand"
+                      className="h-2 rounded-sm bg-brand"
                       style={{ width: `${Math.min(100, (c.tokens / Math.max(1, contextComposition.reduce((s, x) => s + x.tokens, 0))) * 100)}%` }}
                     />
                   </div>
@@ -1647,43 +1701,70 @@ export function AgentTranscriptDialog({
               ))}
             </div>
             <div>
-              <div className="mb-1 text-caption font-medium">{t(($) => $.transcript.context_evolution_title)}</div>
+              <div className="mb-1 flex items-center gap-2 text-caption font-medium">
+                {t(($) => $.transcript.context_evolution_title)}
+                <button className="rounded-sm border px-2 py-0.5 text-micro" onClick={() => setChartMode(chartMode === "total" ? "delta" : "total")}>
+                  {chartMode === "total" ? t(($) => $.transcript.context_chart_total) : t(($) => $.transcript.context_chart_delta)}
+                </button>
+              </div>
               <div className="h-40">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={contextEvolution}>
                     <XAxis dataKey="seq" />
                     <YAxis />
                     <Tooltip />
-                    <Line type="monotone" dataKey="total" stroke="#8884d8" dot={false} />
-                    <Line type="monotone" dataKey="delta" stroke="#82ca9d" dot={false} />
+                    <Line type="monotone" dataKey={chartMode} stroke="var(--chart-1)" dot={false} />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
             </div>
-            <div>
-              <div className="mb-1 text-caption font-medium">{t(($) => $.transcript.context_browser_title)}</div>
-              <ul className="space-y-1 text-caption">
-                {contextBrowserItems.slice(0, 20).map((b) => (
-                  <li key={b.id} className="flex justify-between">
-                    <span>{toolDetailsHidden ? "•" : b.label}</span>
-                    <span className="tabular-nums">{b.tokens}</span>
-                  </li>
-                ))}
-              </ul>
+            <div className="flex gap-2">
+              <button className="rounded-sm border px-2 py-0.5 text-micro" onClick={() => setContextView("browser")}>{t(($) => $.transcript.context_view_browser)}</button>
+              <button className="rounded-sm border px-2 py-0.5 text-micro" onClick={() => setContextView("dna")}>{t(($) => $.transcript.context_view_dna)}</button>
             </div>
-            <div>
-              <div className="mb-1 text-caption font-medium">{t(($) => $.transcript.context_dna_title)}</div>
-              <ul className="space-y-1 text-caption">
-                {dnaItems.slice(0, 20).map((d) => (
-                  <li key={d.index} className="flex justify-between">
-                    <span>#{d.index} {toolDetailsHidden ? "•" : d.label}</span>
-                    <span className="tabular-nums">{d.tokens}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            {contextView === "browser" && (
+              <div>
+                <div className="mb-1 text-caption font-medium">{t(($) => $.transcript.context_browser_title)}</div>
+                <ul className="space-y-1 text-caption">
+                  {contextBrowserItems.slice(0, 20).map((b) => (
+                    <li key={b.id} className="flex justify-between">
+                      <span>{toolDetailsHidden ? "•" : b.label}</span>
+                      <span className="tabular-nums">{b.tokens}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {contextView === "dna" && (
+              <div>
+                <div className="mb-1 text-caption font-medium">{t(($) => $.transcript.context_dna_title)}</div>
+                <ul className="space-y-1 text-caption">
+                  {dnaItems.slice(0, 20).map((d) => (
+                    <li key={d.index} className="flex justify-between">
+                      <span>#{d.index} {toolDetailsHidden ? "•" : d.label}</span>
+                      <span className="tabular-nums">{d.tokens}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
+        <AnimatePresence initial={false}>
+          {selectedStep && (
+            <StepInspectorDrawer
+              key="step-inspector-drawer"
+              isMobile={isMobile}
+              reduceMotion={reduceMotion}
+            >
+              <StepInspector
+                step={selectedStep}
+                runStartMs={runStartMs}
+                onClose={() => setSelectedSeq(null)}
+              />
+            </StepInspectorDrawer>
+          )}
+        </AnimatePresence>
         <AlertDialog open={confirmPurge} onOpenChange={(next) => !purging && setConfirmPurge(next)}>
           <AlertDialogContent className="sm:max-w-md">
             <AlertDialogHeader>

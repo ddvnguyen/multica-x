@@ -21,7 +21,7 @@ describe("context-insight", () => {
 
   it("builds composition from init_context", () => {
     const ic = parseInitContext({ parts: [{ part: "instructions", tokens: 100 }, { part: "memory", tokens: 50, entries: [{ id: "m1", type: "decision", title: "t", body: "b" }] }] });
-    const cats = buildContextComposition({ initContext: ic, receiptTokens: {}, stepTokens: 0 });
+    const cats = buildContextComposition({ initContext: ic, receiptTokens: {} });
     const sys = cats.find((c) => c.key === "system")?.tokens;
     const mem = cats.find((c) => c.key === "memory")?.tokens;
     expect(sys).toBe(100);
@@ -35,7 +35,7 @@ describe("context-insight", () => {
   });
 
   it("falls back to receipt tokens", () => {
-    const cats = buildContextComposition({ initContext: null, receiptTokens: { skills: 40 }, stepTokens: 0 });
+    const cats = buildContextComposition({ initContext: null, receiptTokens: { skills: 40 } });
     expect(cats.find((c) => c.key === "skills")?.tokens).toBe(40);
   });
 
