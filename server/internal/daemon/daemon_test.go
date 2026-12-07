@@ -4651,6 +4651,68 @@ func TestExecuteAndDrain_IdleWatchdog_FiresWhenNoMessageEverArrives(t *testing.T
 	}
 }
 
+// TestExecuteAndDrain_FirstOutputWatchdog_StopsZeroOutputRun pins M-769's
+// first-output budget: a backend that never emits anything is stopped on the
+// short budget rather than the much longer idle window, so a run that never
+// started cannot hold the per-(issue, agent) claim fence for the whole idle
+// period.
+func TestExecuteAndDrain_FirstOutputWatchdog_StopsZeroOutputRun(t *testing.T) {
+	t.Parallel()
+
+	d := newTestDaemon(t)
+	d.cfg.AgentIdleWatchdog = 2 * time.Second
+	d.cfg.AgentFirstOutputWatchdog = 50 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	start := time.Now()
+	result, _, err := d.executeAndDrain(ctx, idleWatchdogBackend{emitOne: false}, "p", agent.ExecOptions{}, slog.Default(), "t-first-output", "", new(atomic.Int32), false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.Status != "idle_watchdog" {
+		t.Fatalf("expected status=idle_watchdog, got %q (err=%q)", result.Status, result.Error)
+	}
+	if !strings.Contains(result.Error, "first-output watchdog") {
+		t.Fatalf("expected the failure to name the first-output budget, got %q", result.Error)
+	}
+	// Well under the 2s idle window: the whole point is that this run does not
+	// wait out the budget it would have used if it had ever said anything.
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("first-output watchdog took %s, want it to beat the %s idle window", elapsed, d.cfg.AgentIdleWatchdog)
+	}
+}
+
+// TestExecuteAndDrain_FirstOutputWatchdog_IgnoredAfterFirstMessage is the
+// control: the early budget must never touch a run that has already produced
+// output, which is exactly the long silent *step* the 2h idle window protects.
+func TestExecuteAndDrain_FirstOutputWatchdog_IgnoredAfterFirstMessage(t *testing.T) {
+	t.Parallel()
+
+	d := newTestDaemon(t)
+	d.cfg.AgentIdleWatchdog = 400 * time.Millisecond
+	d.cfg.AgentFirstOutputWatchdog = 50 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	start := time.Now()
+	result, _, err := d.executeAndDrain(ctx, idleWatchdogBackend{emitOne: true}, "p", agent.ExecOptions{}, slog.Default(), "t-first-output-control", "", new(atomic.Int32), false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.Status != "idle_watchdog" {
+		t.Fatalf("expected status=idle_watchdog, got %q (err=%q)", result.Status, result.Error)
+	}
+	if strings.Contains(result.Error, "first-output") {
+		t.Fatalf("a run that emitted output was stopped by the first-output budget: %q", result.Error)
+	}
+	if elapsed := time.Since(start); elapsed < 300*time.Millisecond {
+		t.Fatalf("run stopped after %s, before the %s idle window could apply", elapsed, d.cfg.AgentIdleWatchdog)
+	}
+}
+
 func TestExecuteAndDrain_IdleWatchdog_UsesPerRunOverride(t *testing.T) {
 	t.Parallel()
 

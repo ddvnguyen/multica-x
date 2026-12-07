@@ -131,11 +131,11 @@ func TestBackgroundToolWatchdogShortOverride(t *testing.T) {
 		defer cancel()
 		var last, threshold atomic.Int64
 		var tools atomic.Int32
-		var fired atomic.Bool
+		var fired, firstOutput atomic.Bool
 		last.Store(int64(awakeclock.Now()))
 		tools.Store(1)
 		calls := 0
-		go new(Daemon).runIdleWatchdog(ctx, 10*time.Minute, time.Minute, &last, tools.Load, &fired, &threshold, cancel, make(chan agent.Message), func() bool { calls++; cancel(); return true }, nil, slog.Default())
+		go new(Daemon).runIdleWatchdog(ctx, 10*time.Minute, time.Minute, 0, &last, nil, tools.Load, &fired, &firstOutput, &threshold, cancel, make(chan agent.Message), func() bool { calls++; cancel(); return true }, nil, slog.Default())
 		synctest.Wait()
 		time.Sleep(time.Minute)
 		synctest.Wait()
@@ -151,10 +151,10 @@ func TestBackgroundToolWatchdogNaturalExitRace(t *testing.T) {
 		defer cancel()
 		var last, threshold atomic.Int64
 		var tools atomic.Int32
-		var fired atomic.Bool
+		var fired, firstOutput atomic.Bool
 		last.Store(int64(awakeclock.Now()))
 		tools.Store(1)
-		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, &last, tools.Load, &fired, &threshold, cancel, make(chan agent.Message), func() bool {
+		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, 0, &last, nil, tools.Load, &fired, &firstOutput, &threshold, cancel, make(chan agent.Message), func() bool {
 			tools.Store(0)
 			last.Store(int64(awakeclock.Now()))
 			return false
@@ -173,7 +173,7 @@ func TestBackgroundToolWatchdogFreshActivityDuringRevalidation(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		var last, threshold atomic.Int64
-		var fired atomic.Bool
+		var fired, firstOutput atomic.Bool
 		last.Store(int64(awakeclock.Now()))
 		refreshAtBoundary, refreshed := false, false
 		// Match Session.ToolActivity's production callback: refreshing native
@@ -185,7 +185,7 @@ func TestBackgroundToolWatchdogFreshActivityDuringRevalidation(t *testing.T) {
 			}
 			return 1
 		}
-		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, &last, toolState, &fired, &threshold, cancel, make(chan agent.Message), func() bool {
+		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, 0, &last, nil, toolState, &fired, &firstOutput, &threshold, cancel, make(chan agent.Message), func() bool {
 			refreshAtBoundary = true
 			return false
 		}, nil, slog.Default())
