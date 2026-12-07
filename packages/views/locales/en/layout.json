@@ -139,7 +139,8 @@
     "docs": "Docs",
     "inbox": "Inbox",
     "invitation_from": "{{name}} invited you",
-    "decisions": "Decide"
+    "decisions": "Decide",
+    "report_issue": "Report an issue"
   },
   "bottom_bar": {
     "label": "Status bar",

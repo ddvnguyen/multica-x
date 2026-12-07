@@ -24,9 +24,9 @@ func (q *Queries) CountRecentFeedbackByUser(ctx context.Context, userID pgtype.U
 }
 
 const createFeedback = `-- name: CreateFeedback :one
-INSERT INTO feedback (user_id, workspace_id, message, metadata)
-VALUES ($1, $4, $2, $3)
-RETURNING id, user_id, workspace_id, message, metadata, created_at
+INSERT INTO feedback (user_id, workspace_id, message, metadata, type, severity)
+VALUES ($1, $4, $2, $3, $5, $6)
+RETURNING id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after
 `
 
 type CreateFeedbackParams struct {
@@ -34,6 +34,8 @@ type CreateFeedbackParams struct {
 	Message     string      `json:"message"`
 	Metadata    []byte      `json:"metadata"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Type        pgtype.Text `json:"type"`
+	Severity    pgtype.Text `json:"severity"`
 }
 
 func (q *Queries) CreateFeedback(ctx context.Context, arg CreateFeedbackParams) (Feedback, error) {
@@ -42,6 +44,8 @@ func (q *Queries) CreateFeedback(ctx context.Context, arg CreateFeedbackParams) 
 		arg.Message,
 		arg.Metadata,
 		arg.WorkspaceID,
+		arg.Type,
+		arg.Severity,
 	)
 	var i Feedback
 	err := row.Scan(
@@ -51,6 +55,96 @@ func (q *Queries) CreateFeedback(ctx context.Context, arg CreateFeedbackParams) 
 		&i.Message,
 		&i.Metadata,
 		&i.CreatedAt,
+		&i.Type,
+		&i.Severity,
+		&i.Status,
+		&i.IssueID,
+		&i.TriagedAt,
+		&i.ScreenshotPath,
+		&i.PurgeAfter,
+	)
+	return i, err
+}
+
+const getFeedbackByIssue = `-- name: GetFeedbackByIssue :one
+SELECT id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after FROM feedback WHERE issue_id = $1 LIMIT 1
+`
+
+func (q *Queries) GetFeedbackByIssue(ctx context.Context, issueID pgtype.UUID) (Feedback, error) {
+	row := q.db.QueryRow(ctx, getFeedbackByIssue, issueID)
+	var i Feedback
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.Message,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.Type,
+		&i.Severity,
+		&i.Status,
+		&i.IssueID,
+		&i.TriagedAt,
+		&i.ScreenshotPath,
+		&i.PurgeAfter,
+	)
+	return i, err
+}
+
+const linkFeedbackIssue = `-- name: LinkFeedbackIssue :one
+UPDATE feedback SET issue_id = $2 WHERE id = $1
+RETURNING id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after
+`
+
+type LinkFeedbackIssueParams struct {
+	ID      pgtype.UUID `json:"id"`
+	IssueID pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) LinkFeedbackIssue(ctx context.Context, arg LinkFeedbackIssueParams) (Feedback, error) {
+	row := q.db.QueryRow(ctx, linkFeedbackIssue, arg.ID, arg.IssueID)
+	var i Feedback
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.Message,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.Type,
+		&i.Severity,
+		&i.Status,
+		&i.IssueID,
+		&i.TriagedAt,
+		&i.ScreenshotPath,
+		&i.PurgeAfter,
+	)
+	return i, err
+}
+
+const markFeedbackTriaged = `-- name: MarkFeedbackTriaged :one
+UPDATE feedback SET status = 'triaged', triaged_at = now()
+WHERE issue_id = $1 AND status = 'new'
+RETURNING id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after
+`
+
+func (q *Queries) MarkFeedbackTriaged(ctx context.Context, issueID pgtype.UUID) (Feedback, error) {
+	row := q.db.QueryRow(ctx, markFeedbackTriaged, issueID)
+	var i Feedback
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.Message,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.Type,
+		&i.Severity,
+		&i.Status,
+		&i.IssueID,
+		&i.TriagedAt,
+		&i.ScreenshotPath,
+		&i.PurgeAfter,
 	)
 	return i, err
 }

@@ -153,6 +153,17 @@ describe("AppRail global actions", () => {
     expect(screen.getByRole("button", { name: /^new issue$/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Search..." })).toBeTruthy();
   });
+
+  it("opens the report-issue flow above Help", async () => {
+    const { useModalStore } = await import("@multica/core/modals");
+    renderRail();
+    const report = screen.getByRole("button", { name: /report an issue/i });
+    expect(report.dataset.action).toBe("report-issue");
+    fireEvent.click(report);
+    expect(useModalStore.getState().modal).toBe("feedback");
+    expect(useModalStore.getState().data).toEqual({ report: true });
+    act(() => useModalStore.getState().close());
+  });
 });
 
 describe("AppRail order", () => {

@@ -137,7 +137,8 @@
     "docs": "知识库",
     "inbox": "收件箱",
     "decisions": "决策",
-    "invitation_from": "{{name}} 邀请你加入"
+    "invitation_from": "{{name}} 邀请你加入",
+    "report_issue": "Report an issue"
   },
   "bottom_bar": {
     "label": "状态栏",

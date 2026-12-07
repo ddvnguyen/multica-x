@@ -2,6 +2,16 @@ export const FEEDBACK_KINDS = ["bug", "feature", "general", "praise"] as const;
 
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
 
+/** Report-issue tracer category (M-788 S1). */
+export const FEEDBACK_REPORT_TYPES = ["mmx", "workflow", "mcp", "other"] as const;
+
+export type FeedbackReportType = (typeof FEEDBACK_REPORT_TYPES)[number];
+
+/** Optional report severity (M-788 S1). */
+export const FEEDBACK_REPORT_SEVERITIES = ["low", "medium", "high", "critical"] as const;
+
+export type FeedbackReportSeverity = (typeof FEEDBACK_REPORT_SEVERITIES)[number];
+
 export interface FeedbackErrorContext {
   name: string;
   message: string;

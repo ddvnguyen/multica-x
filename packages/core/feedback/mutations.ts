@@ -1,6 +1,12 @@
 import { useMutation } from "@tanstack/react-query";
 import { api } from "../api";
-import type { FeedbackContext, FeedbackKind } from "./types";
+import type {
+  FeedbackContext,
+  FeedbackKind,
+  FeedbackReportSeverity,
+  FeedbackReportType,
+} from "./types";
+import type { HostContextPayload } from "./host";
 
 export interface CreateFeedbackInput {
   message: string;
@@ -8,6 +14,9 @@ export interface CreateFeedbackInput {
   workspace_id?: string;
   kind?: FeedbackKind;
   context?: FeedbackContext;
+  type?: FeedbackReportType;
+  severity?: FeedbackReportSeverity;
+  host?: HostContextPayload;
 }
 
 export function useCreateFeedback() {

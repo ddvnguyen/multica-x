@@ -137,7 +137,8 @@
     "docs": "文書",
     "inbox": "受信箱",
     "decisions": "意思決定",
-    "invitation_from": "{{name}} さんから招待されています"
+    "invitation_from": "{{name}} さんから招待されています",
+    "report_issue": "Report an issue"
   },
   "bottom_bar": {
     "label": "ステータスバー",

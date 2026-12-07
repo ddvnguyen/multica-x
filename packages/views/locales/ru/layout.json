@@ -102,7 +102,8 @@
     "workspace_meta_other": "{{slug}} · {{count}} участника",
     "docs": "Доки",
     "inbox": "Входящие",
-    "invitation_from": "{{name}} приглашает вас"
+    "invitation_from": "{{name}} приглашает вас",
+    "report_issue": "Report an issue"
   },
   "bottom_bar": {
     "label": "Строка состояния",
