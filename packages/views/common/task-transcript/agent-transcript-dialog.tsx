@@ -122,6 +122,8 @@ import {
 } from "./detail-surfaces";
 import { languageForPath } from "./diff-highlight";
 import { useLocale, useT } from "../../i18n";
+import { analyzePerf } from "./perf-analyzer";
+import { buildContextComposition, fidelityBadge, parseInitContext } from "./context-insight";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "./tool-details-hidden";
 import {
   formatTokens,
@@ -382,6 +384,7 @@ export function AgentTranscriptDialog({
   const items = purge ? NO_ITEMS : itemsProp;
   const formatText = useTraceIssueLabels(wsId, task.issue_id, items, open);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState<"transcript" | "trajectory" | "context">("transcript");
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(() => new Set());
   const [query, setQuery] = useState("");
   const [elapsed, setElapsed] = useState("");
@@ -609,6 +612,7 @@ export function AgentTranscriptDialog({
 
   const lanes = useMemo(() => buildLanes(steps, runStart, runEnd), [steps, runStart, runEnd]);
   const toolKinds = useMemo(() => toolKindTotals(steps), [steps]);
+  const initContext = useMemo(() => parseInitContext((task as { result?: unknown }).result && (task.result as any)?.init_context), [task.result]);
   const outcome = useMemo(() => buildRunOutcome(steps), [steps]);
   // Hidden: the server withheld some of this run's tool details from the
   // viewer. Restricted alone: the viewer is one of the people allowed them.
@@ -957,6 +961,34 @@ export function AgentTranscriptDialog({
   // this figure, same as on the other usage surfaces.
   useCustomPricingStore((s) => s.pricings);
   const usage = summarizeTaskUsage(task.usage);
+  const perfSummary = useMemo(
+    () =>
+      analyzePerf(
+        {
+          lanes: lanes as any,
+          steps: steps as any,
+          usage: usage
+            ? {
+                input_tokens: usage.input,
+                output_tokens: usage.output,
+                cache_read_tokens: usage.cacheRead,
+                cache_write_tokens: usage.cacheWrite,
+              }
+            : null,
+        },
+        false,
+      ),
+    [lanes, steps, usage],
+  );
+  const contextComposition = useMemo(
+    () =>
+      buildContextComposition({
+        initContext,
+        receiptTokens: {},
+        stepTokens: usage?.tokens ?? 0,
+      }),
+    [initContext, usage],
+  );
   // Two separate things, deliberately not one string (#7411):
   //   • `reasonLabel` — the localized reason, derived from the stable
   //     `failure_reason` enum. This is the user-facing explanation.
@@ -1236,7 +1268,33 @@ export function AgentTranscriptDialog({
           </div>
         )}
 
-        {/* ── List toolbar: search left, the two menus right ── */}
+        {/* ── Tab switcher: Transcript | Trajectory | Context ── */}
+        <div className="flex items-center gap-2 border-b px-4 py-1.5 shrink-0">
+          <div role="tablist" aria-label={t(($) => $.transcript.tab_transcript)} className="flex gap-1">
+            {(["transcript", "trajectory", "context"] as const).map((tab) => (
+              <button
+                key={tab}
+                role="tab"
+                aria-selected={activeTab === tab}
+                onClick={() => setActiveTab(tab)}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-caption",
+                  activeTab === tab ? "bg-muted font-medium" : "text-muted-foreground",
+                )}
+              >
+                {tab === "transcript"
+                  ? t(($) => $.transcript.tab_transcript)
+                  : tab === "trajectory"
+                    ? t(($) => $.transcript.tab_trajectory)
+                    : t(($) => $.transcript.tab_context)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {activeTab === "transcript" && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {/* ── List toolbar: search left, the two menus right ── */}
         <div className="flex items-center gap-2 border-b px-4 py-1.5 shrink-0">
           <label className="flex h-7 min-w-0 max-w-xs flex-1 items-center gap-1.5 rounded-md bg-muted px-2 text-caption">
             <Search aria-hidden className="h-3 w-3 shrink-0 text-faint-foreground" />
@@ -1450,6 +1508,91 @@ export function AgentTranscriptDialog({
             )}
           </AnimatePresence>
         </div>
+          </div>
+        )}
+
+        {activeTab === "trajectory" && (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 overflow-auto">
+            <div className="text-body font-medium">{t(($) => $.transcript.trajectory_perf_title)}</div>
+            <div className="grid grid-cols-2 gap-2 text-caption sm:grid-cols-4">
+              <div className="rounded-md border p-2">
+                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_wall)}</div>
+                <div className="tabular-nums">{perfSummary.wallMs} {t(($) => $.transcript.unit_ms)}</div>
+              </div>
+              <div className="rounded-md border p-2">
+                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_model)}</div>
+                <div className="tabular-nums">{perfSummary.modelMs} {t(($) => $.transcript.unit_ms)}</div>
+              </div>
+              <div className="rounded-md border p-2">
+                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_tool)}</div>
+                <div className="tabular-nums">{perfSummary.toolMs} {t(($) => $.transcript.unit_ms)}</div>
+              </div>
+              <div className="rounded-md border p-2">
+                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_tools)}</div>
+                <div className="tabular-nums">{perfSummary.toolCount}</div>
+              </div>
+              <div className="rounded-md border p-2">
+                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_errors)}</div>
+                <div className="tabular-nums">{perfSummary.errorCount}</div>
+              </div>
+              <div className="rounded-md border p-2">
+                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_cache_hit)}</div>
+                <div className="tabular-nums">{(perfSummary.cacheHitRatio * 100).toFixed(1)}%</div>
+              </div>
+              <div className="rounded-md border p-2">
+                <div className="text-faint-foreground">{t(($) => $.transcript.trajectory_truncated)}</div>
+                <div className="tabular-nums">{perfSummary.truncatedCount}</div>
+              </div>
+              <div className="rounded-md border p-2">
+                <div className="text-faint-foreground">{t(($) => $.transcript.fidelity_label)}</div>
+                <div className="tabular-nums text-micro">{perfSummary.fidelityBadge}</div>
+              </div>
+            </div>
+            {perfSummary.slowestTools.length > 0 && (
+              <div>
+                <div className="mb-1 text-caption font-medium">{t(($) => $.transcript.trajectory_slowest_tools)}</div>
+                <ul className="space-y-1 text-caption">
+                  {perfSummary.slowestTools.map((t2) => (
+                    <li key={t2.tool} className="flex justify-between">
+                      <span>{t2.tool}</span>
+                      <span className="tabular-nums">{t2.totalMs} {t(($) => $.transcript.unit_ms)} ({t2.count})</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "context" && (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 overflow-auto">
+            <div className="flex items-center gap-2">
+              <div className="text-body font-medium">{t(($) => $.transcript.context_composition_title)}</div>
+              <span className="rounded-full border px-2 py-0.5 text-micro">
+                {fidelityBadge({ initContext, lastContextTokens: (task as any).result?.last_context_tokens, hasReceipt: false })}
+              </span>
+              {initContext?.band && (
+                <span className="rounded-full border px-2 py-0.5 text-micro">
+                  {initContext.in_band ? t(($) => $.transcript.context_in_band) : t(($) => $.transcript.context_out_of_band)} · {t(($) => $.transcript.context_band_target)}
+                </span>
+              )}
+            </div>
+            <div className="space-y-1">
+              {contextComposition.map((c) => (
+                <div key={c.key} className="flex items-center gap-2 text-caption">
+                  <span className="w-32 shrink-0">{c.label}</span>
+                  <div className="h-2 flex-1 rounded bg-muted">
+                    <div
+                      className="h-2 rounded bg-brand"
+                      style={{ width: `${Math.min(100, (c.tokens / Math.max(1, contextComposition.reduce((s, x) => s + x.tokens, 0))) * 100)}%` }}
+                    />
+                  </div>
+                  <span className="w-16 text-right tabular-nums">{c.tokens}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <AlertDialog open={confirmPurge} onOpenChange={(next) => !purging && setConfirmPurge(next)}>
           <AlertDialogContent className="sm:max-w-md">
             <AlertDialogHeader>

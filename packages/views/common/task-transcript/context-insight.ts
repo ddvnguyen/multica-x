@@ -1,0 +1,286 @@
+// Ported from bowenliang123/dsh-context (Apache-2.0).
+//
+// Pure-TS context-insight helpers for the MMX AgentTranscriptDialog. These
+// functions never throw on absent/partial fields: callers (and tests) rely on
+// graceful degradation to stream-only estimation. No DSH/Cordis dependencies.
+
+export type InitContextPart = {
+  kind?: string;
+  name?: string;
+  tokens?: number;
+  bytes?: number;
+  latency_ms?: number;
+  backend?: string;
+  entries?: Array<{ id?: string; bytes?: number; tokens?: number }>;
+};
+
+export type InitContext = {
+  schema?: string;
+  parts?: InitContextPart[];
+  total_tokens?: number;
+  measured_tokens?: number;
+  band?: [number, number] | number[];
+  in_band?: boolean;
+  prefix_sha256?: string;
+  envelope?: unknown;
+};
+
+export type ContextCategoryKey =
+  | "system"
+  | "rules"
+  | "skills"
+  | "memory"
+  | "task"
+  | "assistant"
+  | "tools";
+
+export type ContextCategory = {
+  key: ContextCategoryKey;
+  label: string;
+  tokens: number;
+};
+
+export type ContextFidelity =
+  | "Anchored (init_context + stream)"
+  | "Estimated (receipt + stream)"
+  | "Estimated (stream only)";
+
+export type ContextBrowserItem = {
+  id: string;
+  category: ContextCategoryKey;
+  label: string;
+  tokens: number;
+  detail?: string;
+};
+
+export type DnaItem = {
+  index: number;
+  label: string;
+  category: ContextCategoryKey;
+  tokens: number;
+};
+
+export type ContextEvolutionPoint = {
+  seq: number;
+  total: number;
+  delta: number;
+};
+
+const CATEGORY_LABELS: Record<ContextCategoryKey, string> = {
+  system: "System / Brief",
+  rules: "Rules / Project",
+  skills: "Skills",
+  memory: "Memory (MOCT)",
+  task: "Task Prompt",
+  assistant: "Assistant / Thinking",
+  tools: "Tool Calls & Results",
+};
+
+function safeNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  return Math.ceil(text.length / 4);
+}
+
+export function parseInitContext(value: unknown): InitContext | null {
+  if (!value || typeof value !== "object") return null;
+  const obj = value as Record<string, unknown>;
+  const parts = Array.isArray(obj.parts) ? (obj.parts as InitContextPart[]) : undefined;
+  const band = Array.isArray(obj.band) ? (obj.band as number[]) : undefined;
+  return {
+    schema: typeof obj.schema === "string" ? obj.schema : (typeof obj.version === "string" ? obj.version : undefined),
+    parts,
+    total_tokens: safeNumber(obj.total_tokens),
+    measured_tokens: safeNumber(obj.measured_tokens),
+    band,
+    in_band: typeof obj.in_band === "boolean" ? obj.in_band : undefined,
+    prefix_sha256: typeof obj.prefix_sha256 === "string" ? obj.prefix_sha256 : undefined,
+    envelope: obj.envelope,
+  };
+}
+
+function partTokens(part: InitContextPart): number {
+  if (typeof part.tokens === "number") return safeNumber(part.tokens);
+  if (typeof part.bytes === "number") return Math.ceil(part.bytes / 4);
+  if (Array.isArray(part.entries)) {
+    return part.entries.reduce((sum, e) => sum + safeNumber(e.tokens ?? (e.bytes ? Math.ceil(e.bytes / 4) : 0)), 0);
+  }
+  return 0;
+}
+
+function classifyPart(part: InitContextPart): ContextCategoryKey {
+  const kind = (part.kind ?? part.name ?? "").toLowerCase();
+  if (kind.includes("skill")) return "skills";
+  if (kind.includes("memory")) return "memory";
+  if (kind.includes("tool")) return "tools";
+  if (kind.includes("rule") || kind.includes("project")) return "rules";
+  if (kind.includes("task") || kind.includes("prompt") || kind.includes("user")) return "task";
+  if (kind.includes("assistant") || kind.includes("thinking")) return "assistant";
+  if (kind.includes("instruction") || kind.includes("system") || kind.includes("brief") || kind.includes("seed")) return "system";
+  return "system";
+}
+
+export function buildContextComposition(input: {
+  initContext: InitContext | null;
+  receiptTokens?: Record<string, number>;
+  stepTokens?: number;
+}): ContextCategory[] {
+  const totals: Record<ContextCategoryKey, number> = {
+    system: 0,
+    rules: 0,
+    skills: 0,
+    memory: 0,
+    task: 0,
+    assistant: 0,
+    tools: 0,
+  };
+
+  const ic = input.initContext;
+  if (ic && Array.isArray(ic.parts) && ic.parts.length > 0) {
+    for (const part of ic.parts) {
+      totals[classifyPart(part)] += partTokens(part);
+    }
+  } else if (input.receiptTokens) {
+    for (const [k, v] of Object.entries(input.receiptTokens)) {
+      const key = k.toLowerCase();
+      if (key.includes("skill")) totals.skills += v;
+      else if (key.includes("memory")) totals.memory += v;
+      else if (key.includes("tool")) totals.tools += v;
+      else if (key.includes("rule") || key.includes("project")) totals.rules += v;
+      else if (key.includes("task") || key.includes("prompt") || key.includes("user")) totals.task += v;
+      else if (key.includes("assistant")) totals.assistant += v;
+      else totals.system += v;
+    }
+  }
+
+  if (input.stepTokens && input.stepTokens > 0 && totals.assistant === 0 && totals.tools === 0) {
+    totals.assistant = Math.round(input.stepTokens * 0.3);
+    totals.tools = Math.round(input.stepTokens * 0.7);
+  }
+
+  return (Object.keys(totals) as ContextCategoryKey[]).map((key) => ({
+    key,
+    label: CATEGORY_LABELS[key],
+    tokens: Math.max(0, Math.round(totals[key])),
+  }));
+}
+
+export function anchoredParts(parts: InitContextPart[], anchorTotal: number): InitContextPart[] {
+  const baseTotal = parts.reduce((s, p) => s + partTokens(p), 0);
+  if (baseTotal <= 0 || anchorTotal <= 0) return parts;
+  const scale = anchorTotal / baseTotal;
+  return parts.map((p) => ({ ...p, tokens: Math.round(partTokens(p) * scale) }));
+}
+
+export function buildContextEvolution(input: {
+  steps: Array<{ seq: number; text?: string; kind?: string }>;
+  initContext: InitContext | null;
+  lastContextTokens?: number;
+}): ContextEvolutionPoint[] {
+  const base = input.initContext && Array.isArray(input.initContext.parts)
+    ? input.initContext.parts.reduce((s, p) => s + partTokens(p), 0)
+    : 0;
+  const anchor = input.lastContextTokens && input.lastContextTokens > 0 ? input.lastContextTokens : null;
+  const points: ContextEvolutionPoint[] = [];
+  let running = base > 0 ? base : 0;
+  // If no base, start from a small floor so deltas are visible.
+  if (running === 0) running = 0;
+
+  // We emit one point per step; total grows by estimated delta.
+  let prev = running;
+  for (const step of input.steps) {
+    const delta = estimateTokens(step.text ?? "");
+    running += step.kind === "tool_result" || step.kind === "call" ? delta : Math.round(delta * 0.5);
+    points.push({ seq: step.seq, total: running, delta: running - prev });
+    prev = running;
+  }
+
+  if (anchor && points.length > 0) {
+    // Proportionally scale totals so the last point anchors to provider total.
+    const lastPoint = points[points.length - 1];
+    if (!lastPoint) return points;
+    const last = lastPoint.total;
+    if (last > 0) {
+      const scale = anchor / last;
+      let prevScaled = Math.round((base > 0 ? base : 0) * scale);
+      for (const p of points) {
+        const scaled = Math.round(p.total * scale);
+        p.delta = scaled - prevScaled;
+        p.total = scaled;
+        prevScaled = scaled;
+      }
+    }
+  }
+  // If no steps but anchor present, emit a single baseline point.
+  if (points.length === 0 && (base > 0 || anchor)) {
+    points.push({ seq: 0, total: anchor ?? base, delta: 0 });
+  }
+  return points;
+}
+
+export function buildContextBrowser(input: {
+  initContext: InitContext | null;
+  receiptWarnings?: string[];
+  steps: Array<{ seq: number; tool?: string; text?: string; truncated?: boolean }>;
+  toolDetailsHidden?: boolean;
+}): ContextBrowserItem[] {
+  const items: ContextBrowserItem[] = [];
+  const ic = input.initContext;
+  if (ic && Array.isArray(ic.parts)) {
+    ic.parts.forEach((part, idx) => {
+      const key = classifyPart(part);
+      const tokens = partTokens(part);
+      const label = part.name ?? part.kind ?? `part-${idx + 1}`;
+      items.push({ id: `ic-${idx}`, category: key, label, tokens, detail: part.backend });
+      if (Array.isArray(part.entries)) {
+        part.entries.forEach((e, i) => {
+          items.push({
+            id: `ic-${idx}-e-${i}`,
+            category: "memory",
+            label: e.id ?? `entry-${i + 1}`,
+            tokens: safeNumber(e.tokens ?? (e.bytes ? Math.ceil(e.bytes / 4) : 0)),
+          });
+        });
+      }
+    });
+  }
+  if (input.receiptWarnings) {
+    input.receiptWarnings.forEach((w, i) => {
+      items.push({ id: `warn-${i}`, category: "system", label: w, tokens: 0, detail: "warning" });
+    });
+  }
+  if (!input.toolDetailsHidden) {
+    input.steps.forEach((s) => {
+      if (s.truncated) {
+        items.push({
+          id: `trunc-${s.seq}`,
+          category: "tools",
+          label: s.tool ? `${s.tool} (truncated)` : `step ${s.seq} (truncated)`,
+          tokens: 8192 / 4,
+          detail: "≥8 KiB lower bound",
+        });
+      }
+    });
+  }
+  items.sort((a, b) => b.tokens - a.tokens);
+  return items;
+}
+
+export function buildDnaList(steps: Array<{ seq: number; label: string; category: ContextCategoryKey; tokens: number }>): DnaItem[] {
+  return steps.map((s, i) => ({ index: i + 1, label: s.label, category: s.category, tokens: s.tokens }));
+}
+
+export function fidelityBadge(input: {
+  initContext: InitContext | null;
+  lastContextTokens?: number;
+  hasReceipt: boolean;
+}): ContextFidelity {
+  if (input.initContext && input.lastContextTokens && input.lastContextTokens > 0) {
+    return "Anchored (init_context + stream)";
+  }
+  if (input.hasReceipt) return "Estimated (receipt + stream)";
+  return "Estimated (stream only)";
+}
