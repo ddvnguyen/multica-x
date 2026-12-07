@@ -4,10 +4,10 @@ import { analyzePerf } from "./perf-analyzer";
 describe("perf-analyzer", () => {
   it("computes basic perf", () => {
     const res = analyzePerf({
-      lanes: { wall: [{ startMs: 0, endMs: 100 }], model: [{ startMs: 0, endMs: 40 }], tools: [{ startMs: 40, endMs: 100, tool: "bash" }] },
-      steps: [{ kind: "call", tool: "bash", durationMs: 60, truncated: true }],
+      lanes: { totalMs: 100, modelMs: 40, toolMs: 60, model: [], tool: [] },
+      steps: [{ kind: "call", seq: 1, tool: "bash", durationMs: 60, call: undefined as any, result: { type: "tool_result", seq: 2, output: "x".repeat(40000), output_truncated: true } as any }],
       usage: { input_tokens: 10, cache_read_tokens: 5 },
-    });
+    } as any);
     expect(res.wallMs).toBe(100);
     expect(res.modelMs).toBe(40);
     expect(res.toolMs).toBe(60);
@@ -17,7 +17,7 @@ describe("perf-analyzer", () => {
   });
 
   it("marks tier2 when telemetry", () => {
-    const res = analyzePerf({ steps: [] }, true);
+    const res = analyzePerf({ lanes: null, steps: [] }, true);
     expect(res.fidelityBadge).toBe("Tier 2 (Actual + Scaled)");
   });
 });

@@ -5,27 +5,8 @@
 // cache hit ratio, and truncation counts from existing build-steps/build-lanes
 // data plus task usage. No backend dependencies.
 
-export type PerfInput = {
-  lanes?: {
-    wall?: Array<{ startMs?: number; endMs?: number }>;
-    model?: Array<{ startMs?: number; endMs?: number }>;
-    tools?: Array<{ startMs?: number; endMs?: number; tool?: string; error?: boolean }>;
-  } | null;
-  steps?: Array<{
-    kind?: string;
-    tool?: string;
-    durationMs?: number;
-    error?: boolean;
-    truncated?: boolean;
-  }>;
-  usage?: {
-    input_tokens?: number;
-    output_tokens?: number;
-    cache_read_tokens?: number;
-    cache_write_tokens?: number;
-    cost_usd_ticks?: number;
-  } | null;
-};
+import type { TraceLanes, TraceStep, TraceCallStep } from "./build-steps";
+import { isOutputTruncated } from "./build-timeline";
 
 export type SlowTool = { tool: string; count: number; totalMs: number; maxMs: number };
 
@@ -42,31 +23,34 @@ export type PerfSummary = {
   fidelityBadge: "Tier 1 (Estimated)" | "Tier 2 (Actual + Scaled)";
 };
 
-function sumRange(items?: Array<{ startMs?: number; endMs?: number }>): number {
-  if (!items) return 0;
-  return items.reduce((s, r) => {
-    const a = typeof r.startMs === "number" ? r.startMs : 0;
-    const b = typeof r.endMs === "number" ? r.endMs : a;
-    return s + Math.max(0, b - a);
-  }, 0);
-}
+export type PerfInput = {
+  lanes: TraceLanes | null;
+  steps: TraceStep[];
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    cache_read_tokens?: number;
+    cache_write_tokens?: number;
+    cost_usd_ticks?: number;
+  } | null;
+};
 
 export function analyzePerf(input: PerfInput, hasStepTelemetry = false): PerfSummary {
-  const lanes = input.lanes ?? {};
+  const lanes = input.lanes;
   const steps = input.steps ?? [];
   const usage = input.usage ?? null;
 
-  const wallMs = sumRange(lanes.wall);
-  const modelMs = sumRange(lanes.model);
-  const toolMs = sumRange(lanes.tools);
+  const wallMs = lanes?.totalMs ?? 0;
+  const modelMs = lanes?.modelMs ?? 0;
+  const toolMs = lanes?.toolMs ?? 0;
 
-  const toolSteps = steps.filter((s) => s.kind === "call" || !!s.tool);
-  const toolCount = toolSteps.length;
-  const errorCount = steps.filter((s) => s.error === true).length;
+  const callSteps = steps.filter((s): s is TraceCallStep => s.kind === "call");
+  const toolCount = callSteps.length;
+  const errorCount = steps.filter((s) => s.kind === "error").length + callSteps.filter((s) => s.result && (s.result as { isError?: boolean }).isError === true).length;
   const errorRate = toolCount > 0 ? errorCount / toolCount : 0;
 
   const byTool = new Map<string, SlowTool>();
-  for (const s of toolSteps) {
+  for (const s of callSteps) {
     const tool = s.tool ?? "unknown";
     const dur = typeof s.durationMs === "number" ? s.durationMs : 0;
     const cur = byTool.get(tool) ?? { tool, count: 0, totalMs: 0, maxMs: 0 };
@@ -83,7 +67,7 @@ export function analyzePerf(input: PerfInput, hasStepTelemetry = false): PerfSum
   const denom = inputTokens + cacheRead + cacheWrite;
   const cacheHitRatio = denom > 0 ? cacheRead / denom : 0;
 
-  const truncatedCount = steps.filter((s) => s.truncated === true).length;
+  const truncatedCount = callSteps.filter((s) => s.result !== undefined && isOutputTruncated(s.result)).length;
 
   const fidelityBadge: PerfSummary["fidelityBadge"] = hasStepTelemetry
     ? "Tier 2 (Actual + Scaled)"

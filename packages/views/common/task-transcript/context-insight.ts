@@ -5,13 +5,19 @@
 // graceful degradation to stream-only estimation. No DSH/Cordis dependencies.
 
 export type InitContextPart = {
+  part?: string;
   kind?: string;
   name?: string;
   tokens?: number;
+  budget?: number;
+  over?: boolean;
+  measured?: boolean;
+  trimmed?: boolean;
+  note?: string;
+  backend?: string;
   bytes?: number;
   latency_ms?: number;
-  backend?: string;
-  entries?: Array<{ id?: string; bytes?: number; tokens?: number }>;
+  entries?: Array<{ id?: string; type?: string; title?: string; body?: string; bytes?: number; tokens?: number }>;
 };
 
 export type InitContext = {
@@ -19,7 +25,7 @@ export type InitContext = {
   parts?: InitContextPart[];
   total_tokens?: number;
   measured_tokens?: number;
-  band?: [number, number] | number[];
+  band?: { min?: number; max?: number } | [number, number] | number[];
   in_band?: boolean;
   prefix_sha256?: string;
   envelope?: unknown;
@@ -89,7 +95,12 @@ export function parseInitContext(value: unknown): InitContext | null {
   if (!value || typeof value !== "object") return null;
   const obj = value as Record<string, unknown>;
   const parts = Array.isArray(obj.parts) ? (obj.parts as InitContextPart[]) : undefined;
-  const band = Array.isArray(obj.band) ? (obj.band as number[]) : undefined;
+  let band: InitContext["band"];
+  if (obj.band && typeof obj.band === "object") {
+    band = obj.band as InitContext["band"];
+  } else if (Array.isArray(obj.band)) {
+    band = obj.band as number[];
+  }
   return {
     schema: typeof obj.schema === "string" ? obj.schema : (typeof obj.version === "string" ? obj.version : undefined),
     parts,
@@ -106,20 +117,25 @@ function partTokens(part: InitContextPart): number {
   if (typeof part.tokens === "number") return safeNumber(part.tokens);
   if (typeof part.bytes === "number") return Math.ceil(part.bytes / 4);
   if (Array.isArray(part.entries)) {
-    return part.entries.reduce((sum, e) => sum + safeNumber(e.tokens ?? (e.bytes ? Math.ceil(e.bytes / 4) : 0)), 0);
+    return part.entries.reduce((sum, e) => {
+      if (typeof e.tokens === "number") return sum + safeNumber(e.tokens);
+      if (typeof e.bytes === "number") return sum + Math.ceil(e.bytes / 4);
+      if (typeof e.body === "string") return sum + Math.ceil(e.body.length / 4);
+      return sum;
+    }, 0);
   }
   return 0;
 }
 
 function classifyPart(part: InitContextPart): ContextCategoryKey {
-  const kind = (part.kind ?? part.name ?? "").toLowerCase();
-  if (kind.includes("skill")) return "skills";
-  if (kind.includes("memory")) return "memory";
-  if (kind.includes("tool")) return "tools";
-  if (kind.includes("rule") || kind.includes("project")) return "rules";
-  if (kind.includes("task") || kind.includes("prompt") || kind.includes("user")) return "task";
-  if (kind.includes("assistant") || kind.includes("thinking")) return "assistant";
-  if (kind.includes("instruction") || kind.includes("system") || kind.includes("brief") || kind.includes("seed")) return "system";
+  const key = (part.part ?? part.kind ?? part.name ?? "").toLowerCase();
+  if (key === "skills" || key.includes("skill")) return "skills";
+  if (key === "memory") return "memory";
+  if (key === "tools" || key.includes("tool")) return "tools";
+  if (key === "project" || key.includes("rule")) return "rules";
+  if (key === "task" || key.includes("prompt") || key.includes("user")) return "task";
+  if (key === "assistant" || key.includes("thinking")) return "assistant";
+  if (key === "instructions" || key === "seed" || key === "system" || key.includes("brief")) return "system";
   return "system";
 }
 

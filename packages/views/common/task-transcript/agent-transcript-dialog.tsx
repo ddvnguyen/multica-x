@@ -31,7 +31,7 @@ import {
   Trash2,
   Lock,
 } from "@multica/ui/icons";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -47,7 +47,8 @@ import { canPurgeRunLog, useCurrentMember } from "@multica/core/permissions";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { chatKeys } from "@multica/core/chat/queries";
 import { issueKeys } from "@multica/core/issues/queries";
-import { agentTasksKeys } from "@multica/core/agents/queries";
+import { agentTasksKeys, taskContextReceiptOptions } from "@multica/core/agents/queries";
+import { taskMemoryReportOptions } from "@multica/core/issues/queries";
 import { cn } from "@multica/ui/lib/utils";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -123,7 +124,8 @@ import {
 import { languageForPath } from "./diff-highlight";
 import { useLocale, useT } from "../../i18n";
 import { analyzePerf } from "./perf-analyzer";
-import { buildContextComposition, fidelityBadge, parseInitContext } from "./context-insight";
+import { buildContextBrowser, buildContextComposition, buildContextEvolution, buildDnaList, fidelityBadge, parseInitContext } from "./context-insight";
+import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "./tool-details-hidden";
 import {
   formatTokens,
@@ -369,6 +371,8 @@ export function AgentTranscriptDialog({
   const locale = useLocale();
   const wsId = useWorkspaceId();
   const queryClient = useQueryClient();
+  const contextReceiptQuery = useQuery(taskContextReceiptOptions(wsId, task.id));
+  const memoryReportQuery = useQuery(taskMemoryReportOptions(task.issue_id ?? "", task.id));
   const { userId, role } = useCurrentMember(wsId);
   const { getActorName } = useActorName();
   const [localPurge, setLocalPurge] = useState<{ taskId: string; at: string; by: string } | null>(null);
@@ -613,6 +617,7 @@ export function AgentTranscriptDialog({
   const lanes = useMemo(() => buildLanes(steps, runStart, runEnd), [steps, runStart, runEnd]);
   const toolKinds = useMemo(() => toolKindTotals(steps), [steps]);
   const initContext = useMemo(() => parseInitContext((task as { result?: unknown }).result && (task.result as any)?.init_context), [task.result]);
+  const lastContextTokens = (task as { result?: { last_context_tokens?: number } }).result?.last_context_tokens;
   const outcome = useMemo(() => buildRunOutcome(steps), [steps]);
   // Hidden: the server withheld some of this run's tool details from the
   // viewer. Restricted alone: the viewer is one of the people allowed them.
@@ -965,8 +970,8 @@ export function AgentTranscriptDialog({
     () =>
       analyzePerf(
         {
-          lanes: lanes as any,
-          steps: steps as any,
+          lanes,
+          steps,
           usage: usage
             ? {
                 input_tokens: usage.input,
@@ -980,14 +985,63 @@ export function AgentTranscriptDialog({
       ),
     [lanes, steps, usage],
   );
+  const receiptTokens = useMemo(() => {
+    const data = contextReceiptQuery.data as { sources?: Array<{ source?: string; size?: number; bytes?: number }> } | undefined;
+    const out: Record<string, number> = {};
+    for (const s of data?.sources ?? []) {
+      const key = s.source ?? "system";
+      const size = s.size ?? s.bytes ?? 0;
+      out[key] = (out[key] ?? 0) + Math.ceil(size / 4);
+    }
+    return out;
+  }, [contextReceiptQuery.data]);
   const contextComposition = useMemo(
     () =>
       buildContextComposition({
         initContext,
-        receiptTokens: {},
-        stepTokens: usage?.tokens ?? 0,
+        receiptTokens,
+        stepTokens: 0,
       }),
-    [initContext, usage],
+    [initContext, receiptTokens],
+  );
+  const contextEvolution = useMemo(
+    () =>
+      buildContextEvolution({
+        steps: steps.map((s) => ({
+          seq: s.seq,
+          text: s.kind === "call" ? "" : (s as TraceMessageStep).item?.content ?? "",
+          kind: s.kind,
+        })),
+        initContext,
+        lastContextTokens,
+      }),
+    [steps, initContext, lastContextTokens],
+  );
+  const memoryWarnings = useMemo(() => {
+    const data = memoryReportQuery.data as { warnings?: string[] } | undefined;
+    return data?.warnings ?? [];
+  }, [memoryReportQuery.data]);
+  const contextBrowserItems = useMemo(
+    () =>
+      buildContextBrowser({
+        initContext,
+        receiptWarnings: memoryWarnings,
+        steps: steps.map((s) => ({
+          seq: s.seq,
+          tool: s.kind === "call" ? (s as TraceCallStep).tool : undefined,
+          text: s.kind === "call" ? "" : (s as TraceMessageStep).item?.content ?? "",
+          truncated: s.kind === "call" && (s as TraceCallStep).result !== undefined && isOutputTruncated((s as TraceCallStep).result!),
+        })),
+        toolDetailsHidden,
+      }),
+    [initContext, memoryWarnings, steps, toolDetailsHidden],
+  );
+  const dnaItems = useMemo(
+    () =>
+      buildDnaList(
+        contextBrowserItems.map((b, i) => ({ seq: i, label: b.label, category: b.category, tokens: b.tokens })),
+      ),
+    [contextBrowserItems],
   );
   // Two separate things, deliberately not one string (#7411):
   //   • `reasonLabel` — the localized reason, derived from the stable
@@ -1566,10 +1620,11 @@ export function AgentTranscriptDialog({
 
         {activeTab === "context" && (
           <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 overflow-auto">
+            {toolDetailsHidden && <HiddenDetailsNotice />}
             <div className="flex items-center gap-2">
               <div className="text-body font-medium">{t(($) => $.transcript.context_composition_title)}</div>
               <span className="rounded-full border px-2 py-0.5 text-micro">
-                {fidelityBadge({ initContext, lastContextTokens: (task as any).result?.last_context_tokens, hasReceipt: false })}
+                {fidelityBadge({ initContext, lastContextTokens, hasReceipt: !!contextReceiptQuery.data })}
               </span>
               {initContext?.band && (
                 <span className="rounded-full border px-2 py-0.5 text-micro">
@@ -1590,6 +1645,42 @@ export function AgentTranscriptDialog({
                   <span className="w-16 text-right tabular-nums">{c.tokens}</span>
                 </div>
               ))}
+            </div>
+            <div>
+              <div className="mb-1 text-caption font-medium">{t(($) => $.transcript.context_evolution_title)}</div>
+              <div className="h-40">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={contextEvolution}>
+                    <XAxis dataKey="seq" />
+                    <YAxis />
+                    <Tooltip />
+                    <Line type="monotone" dataKey="total" stroke="#8884d8" dot={false} />
+                    <Line type="monotone" dataKey="delta" stroke="#82ca9d" dot={false} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+            <div>
+              <div className="mb-1 text-caption font-medium">{t(($) => $.transcript.context_browser_title)}</div>
+              <ul className="space-y-1 text-caption">
+                {contextBrowserItems.slice(0, 20).map((b) => (
+                  <li key={b.id} className="flex justify-between">
+                    <span>{toolDetailsHidden ? "•" : b.label}</span>
+                    <span className="tabular-nums">{b.tokens}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <div className="mb-1 text-caption font-medium">{t(($) => $.transcript.context_dna_title)}</div>
+              <ul className="space-y-1 text-caption">
+                {dnaItems.slice(0, 20).map((d) => (
+                  <li key={d.index} className="flex justify-between">
+                    <span>#{d.index} {toolDetailsHidden ? "•" : d.label}</span>
+                    <span className="tabular-nums">{d.tokens}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
         )}

@@ -16,16 +16,22 @@ describe("context-insight", () => {
 
   it("parses init_context safely", () => {
     expect(parseInitContext(null)).toBeNull();
-    expect(parseInitContext({ parts: [{ kind: "system", tokens: 10 }] })!.parts).toHaveLength(1);
+    expect(parseInitContext({ parts: [{ part: "instructions", tokens: 10 }], band: { min: 20000, max: 30000 } })!.parts).toHaveLength(1);
   });
 
   it("builds composition from init_context", () => {
-    const ic = parseInitContext({ parts: [{ kind: "system", tokens: 100 }, { kind: "memory", tokens: 50 }] });
+    const ic = parseInitContext({ parts: [{ part: "instructions", tokens: 100 }, { part: "memory", tokens: 50, entries: [{ id: "m1", type: "decision", title: "t", body: "b" }] }] });
     const cats = buildContextComposition({ initContext: ic, receiptTokens: {}, stepTokens: 0 });
     const sys = cats.find((c) => c.key === "system")?.tokens;
     const mem = cats.find((c) => c.key === "memory")?.tokens;
     expect(sys).toBe(100);
     expect(mem).toBe(50);
+  });
+
+  it("band is object", () => {
+    const ic = parseInitContext({ parts: [], band: { min: 20000, max: 30000 }, in_band: true });
+    expect(ic?.band && !Array.isArray(ic.band)).toBe(true);
+    expect(ic?.in_band).toBe(true);
   });
 
   it("falls back to receipt tokens", () => {
@@ -54,8 +60,15 @@ describe("context-insight", () => {
   });
 
   it("builds browser items", () => {
-    const ic = parseInitContext({ parts: [{ kind: "memory", tokens: 5, entries: [{ id: "m1", tokens: 5 }] }] });
+    const ic = parseInitContext({ parts: [{ part: "memory", tokens: 5, entries: [{ id: "m1", type: "decision", title: "t", body: "body" }] }] });
     const items = buildContextBrowser({ initContext: ic, steps: [{ seq: 1, truncated: true }], toolDetailsHidden: false });
     expect(items.length).toBeGreaterThan(0);
+  });
+
+  it("toolDetailsHidden omits raw", () => {
+    const ic = parseInitContext({ parts: [{ part: "tools", tokens: 5 }] });
+    const items = buildContextBrowser({ initContext: ic, steps: [{ seq: 1, tool: "bash", truncated: true }], toolDetailsHidden: true });
+    // truncated items omitted when hidden
+    expect(items.every((i) => !i.label.includes("truncated"))).toBe(true);
   });
 });
