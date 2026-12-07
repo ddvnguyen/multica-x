@@ -620,14 +620,8 @@ export function AgentTranscriptDialog({
   const toolKinds = useMemo(() => toolKindTotals(steps), [steps]);
   const initContext = useMemo(() => {
     const raw = (task as { result?: unknown }).result && (task.result as any)?.init_context;
-    const parsed = parseInitContext(raw);
-    if (parsed) return parsed;
-    const mr = (memoryReportQuery.data as import("@multica/core/types/agent").TaskMemoryReport | undefined)?.memory;
-    if (mr) {
-      return parseInitContext({ parts: [{ part: "memory", tokens: mr.tokens ?? 0, entries: mr.entries }] });
-    }
-    return null;
-  }, [task.result, memoryReportQuery.data]);
+    return parseInitContext(raw);
+  }, [task.result]);
   const lastContextTokens = (task as { result?: { last_context_tokens?: number } }).result?.last_context_tokens;
   const outcome = useMemo(() => buildRunOutcome(steps), [steps]);
   // Hidden: the server withheld some of this run's tool details from the
@@ -999,13 +993,18 @@ export function AgentTranscriptDialog({
   const receipt = (contextReceiptQuery.data as { receipt?: unknown } | undefined)?.receipt as import("@multica/core/types/agent").ContextReceipt | undefined;
   const receiptTokens = useMemo(() => {
     const out: Record<string, number> = {};
-    if (!receipt) return out;
-    for (const s of topLevelSources(receipt)) {
-      const key = s.kind ?? "system";
-      out[key] = (out[key] ?? 0) + Math.ceil(s.bytes / 4);
+    if (receipt) {
+      for (const s of topLevelSources(receipt)) {
+        const key = s.kind ?? "system";
+        out[key] = (out[key] ?? 0) + Math.ceil(s.bytes / 4);
+      }
+    }
+    const mr = (memoryReportQuery.data as import("@multica/core/types/agent").TaskMemoryReport | undefined)?.memory;
+    if (mr && (mr.tokens ?? 0) > 0) {
+      out.memory = (out.memory ?? 0) + Math.ceil((mr.tokens ?? 0));
     }
     return out;
-  }, [receipt]);
+  }, [receipt, memoryReportQuery.data]);
   const receiptWarns = useMemo(() => (receipt ? receiptWarnings(receipt) : []), [receipt]);
   const contextComposition = useMemo(
     () =>
@@ -1047,6 +1046,7 @@ export function AgentTranscriptDialog({
       buildContextBrowser({
         initContext,
         receiptWarnings: memoryWarnings,
+        memoryEntries: (memoryReportQuery.data as import("@multica/core/types/agent").TaskMemoryReport | undefined)?.memory?.entries,
         steps: steps.map((s) => ({
           seq: s.seq,
           tool: s.kind === "call" ? (s as TraceCallStep).tool : undefined,
@@ -1385,8 +1385,9 @@ export function AgentTranscriptDialog({
           </div>
         </div>
 
+        <div className="flex min-h-0 flex-1">
         {activeTab === "transcript" && (
-          <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-w-0 flex-1 flex-col">
             {/* ── List toolbar: search left, the two menus right ── */}
         <div className="flex items-center gap-2 border-b px-4 py-1.5 shrink-0">
           <label className="flex h-7 min-w-0 max-w-xs flex-1 items-center gap-1.5 rounded-md bg-muted px-2 text-caption">
@@ -1590,7 +1591,7 @@ export function AgentTranscriptDialog({
         )}
 
         {activeTab === "trajectory" && (
-          <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 overflow-auto">
+          <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 overflow-auto">
             <div className="text-body font-medium">{t(($) => $.transcript.trajectory_perf_title)}</div>
             <div className="grid grid-cols-2 gap-2 text-caption sm:grid-cols-4">
               <div className="rounded-md border p-2">
@@ -1643,6 +1644,7 @@ export function AgentTranscriptDialog({
               <Virtuoso
                 style={{ height: "100%" }}
                 data={displayRows}
+                computeItemKey={(_, row) => row.seq}
                 itemContent={(_, row) => (
                   <button type="button" className="block w-full text-left text-caption" onClick={() => setSelectedSeq(row.seq)}>
                     {row.kind === "group" ? row.tool : row.kind === "call" ? row.tool : row.kind}
@@ -1654,7 +1656,7 @@ export function AgentTranscriptDialog({
         )}
 
         {activeTab === "context" && (
-          <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 overflow-auto">
+          <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 overflow-auto">
             {toolDetailsHidden && <HiddenDetailsNotice />}
             <div className="flex items-center gap-2">
               <div className="text-body font-medium">{t(($) => $.transcript.context_composition_title)}</div>
@@ -1765,6 +1767,7 @@ export function AgentTranscriptDialog({
             </StepInspectorDrawer>
           )}
         </AnimatePresence>
+        </div>
         <AlertDialog open={confirmPurge} onOpenChange={(next) => !purging && setConfirmPurge(next)}>
           <AlertDialogContent className="sm:max-w-md">
             <AlertDialogHeader>

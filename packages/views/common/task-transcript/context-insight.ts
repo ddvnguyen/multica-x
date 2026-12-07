@@ -264,6 +264,7 @@ export function buildContextEvolution(input: {
 export function buildContextBrowser(input: {
   initContext: InitContext | null;
   receiptWarnings?: string[];
+  memoryEntries?: Array<{ id?: string; title?: string; body?: string; tokens?: number }>;
   steps: Array<{ seq: number; tool?: string; text?: string; truncated?: boolean }>;
   toolDetailsHidden?: boolean;
 }): ContextBrowserItem[] {
@@ -285,6 +286,16 @@ export function buildContextBrowser(input: {
           });
         });
       }
+    });
+  }
+  if (!ic && input.memoryEntries) {
+    input.memoryEntries.forEach((e, i) => {
+      items.push({
+        id: `mem-${i}`,
+        category: "memory",
+        label: e.title ?? e.id ?? `entry-${i + 1}`,
+        tokens: safeNumber(e.tokens ?? estimateTokens(e.body ?? "")),
+      });
     });
   }
   if (input.receiptWarnings) {
