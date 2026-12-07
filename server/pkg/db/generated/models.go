@@ -2359,17 +2359,35 @@ type TaskMemoryMark struct {
 }
 
 type TaskMessage struct {
-	ID              pgtype.UUID        `json:"id"`
-	TaskID          pgtype.UUID        `json:"task_id"`
-	Seq             int32              `json:"seq"`
-	Type            string             `json:"type"`
-	Tool            pgtype.Text        `json:"tool"`
-	Content         pgtype.Text        `json:"content"`
-	Input           []byte             `json:"input"`
-	Output          pgtype.Text        `json:"output"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	OutputTruncated pgtype.Bool        `json:"output_truncated"`
-	CallID          pgtype.Text        `json:"call_id"`
+	ID                  pgtype.UUID        `json:"id"`
+	TaskID              pgtype.UUID        `json:"task_id"`
+	Seq                 int32              `json:"seq"`
+	Type                string             `json:"type"`
+	Tool                pgtype.Text        `json:"tool"`
+	Content             pgtype.Text        `json:"content"`
+	Input               []byte             `json:"input"`
+	Output              pgtype.Text        `json:"output"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	OutputTruncated     pgtype.Bool        `json:"output_truncated"`
+	CallID              pgtype.Text        `json:"call_id"`
+	OriginalOutputBytes pgtype.Int4        `json:"original_output_bytes"`
+}
+
+type TaskStepTelemetry struct {
+	ID               pgtype.UUID        `json:"id"`
+	TaskID           pgtype.UUID        `json:"task_id"`
+	Seq              int32              `json:"seq"`
+	StepIndex        int32              `json:"step_index"`
+	EventKind        string             `json:"event_kind"`
+	Model            pgtype.Text        `json:"model"`
+	InputTokens      int64              `json:"input_tokens"`
+	OutputTokens     int64              `json:"output_tokens"`
+	CacheReadTokens  int64              `json:"cache_read_tokens"`
+	CacheWriteTokens int64              `json:"cache_write_tokens"`
+	ContextTokens    int64              `json:"context_tokens"`
+	DurationMs       pgtype.Int8        `json:"duration_ms"`
+	Metadata         []byte             `json:"metadata"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 }
 
 type TaskSupplement struct {

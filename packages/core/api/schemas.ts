@@ -2777,6 +2777,7 @@ export const TaskMessagePayloadSchema = z.object({
   input: z.record(z.string(), z.unknown()).optional(),
   output: z.string().optional(),
   output_truncated: z.boolean().optional().catch(undefined),
+  original_output_bytes: z.number().optional().catch(undefined),
   created_at: z.string().optional(),
   details_hidden: z.boolean().optional().catch(undefined),
 }).loose();
@@ -6019,3 +6020,48 @@ export const WorkspaceListItemSchema = z.object({
 export const WorkspacePinnedSchema = z.object({
   pinned_at: z.iso.datetime({ offset: true }).nullable().catch(null),
 });
+
+// Task insights endpoint (GET /api/tasks/:taskId/insights) — telemetry rows
+// and a computed summary for the trajectory/context visualization tabs.
+const TelemetryEntrySchema = z.object({
+  seq: z.number().catch(0),
+  step_index: z.number().catch(0),
+  event_kind: z.string().catch(""),
+  model: z.string().catch(""),
+  input_tokens: z.number().catch(0),
+  output_tokens: z.number().catch(0),
+  cache_read_tokens: z.number().catch(0),
+  cache_write_tokens: z.number().catch(0),
+  context_tokens: z.number().catch(0),
+  duration_ms: z.number().catch(0),
+  metadata: z.unknown().catch({}),
+}).loose();
+
+const TaskInsightsSummarySchema = z.object({
+  total_steps: z.number().catch(0),
+  total_input_tokens: z.number().catch(0),
+  total_output_tokens: z.number().catch(0),
+  total_cache_read_tokens: z.number().catch(0),
+  total_cache_write_tokens: z.number().catch(0),
+  max_context_tokens: z.number().catch(0),
+  models_used: z.array(z.string()).catch([]),
+  compaction_count: z.number().catch(0),
+}).loose();
+
+export const TaskInsightsResponseSchema = z.object({
+  fidelity: z.enum(["tier2_step_usage", "tier1_estimated"]).catch("tier1_estimated"),
+  telemetry: z.array(TelemetryEntrySchema).catch([]),
+  summary: TaskInsightsSummarySchema.catch({
+    total_steps: 0,
+    total_input_tokens: 0,
+    total_output_tokens: 0,
+    total_cache_read_tokens: 0,
+    total_cache_write_tokens: 0,
+    max_context_tokens: 0,
+    models_used: [],
+    compaction_count: 0,
+  }),
+  receipt: ContextReceiptSchema.nullable().optional().catch(undefined),
+  usage: z.array(TaskUsageSchema).optional().catch(undefined),
+  memory_summary: z.unknown().optional().catch(undefined),
+}).loose();

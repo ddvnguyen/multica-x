@@ -48,6 +48,9 @@ deleted_draft_restores AS (
 ),
 deleted_task_context_receipts AS (
     DELETE FROM task_context_receipt WHERE task_id IN (SELECT id FROM batch)
+),
+deleted_task_step_telemetry AS (
+    DELETE FROM task_step_telemetry WHERE task_id IN (SELECT id FROM batch)
 )
 DELETE FROM agent_task_queue WHERE id IN (SELECT id FROM batch)
 `

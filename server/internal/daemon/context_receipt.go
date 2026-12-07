@@ -32,6 +32,7 @@ const (
 	ReceiptKindExistingInstructions = "existing_instructions"
 	ReceiptKindTaskPrompt           = "task_prompt"
 	ReceiptKindSkill                = "skill"
+	ReceiptKindMemory               = "moct_memory"
 )
 
 // Delivery modes.
@@ -147,6 +148,9 @@ type contextReceiptInput struct {
 	// ExistingInstructions is the repository's own content in the runtime
 	// config file, outside the managed block.
 	ExistingInstructions string
+	// MemoryBlock is the MOCT pre-run inject block delivered as part of the
+	// system prompt. Empty when memory was not injected.
+	MemoryBlock string
 }
 
 func buildContextReceipt(in contextReceiptInput) ContextReceipt {
@@ -228,6 +232,17 @@ func buildContextReceipt(in contextReceiptInput) ContextReceipt {
 		Delivery: ReceiptDeliveryPrompt,
 		Load:     ReceiptLoadDelivered,
 	})
+
+	if in.MemoryBlock != "" {
+		r.Sources = append(r.Sources, ContextReceiptSource{
+			Kind:     ReceiptKindMemory,
+			Bytes:    len(in.MemoryBlock),
+			SHA256:   receiptHash(in.MemoryBlock),
+			Delivery: ReceiptDeliveryEmbedded,
+			Parent:   ReceiptKindTaskPrompt,
+			Load:     ReceiptLoadDelivered,
+		})
+	}
 
 	for _, skill := range in.Skills {
 		source := ContextReceiptSource{

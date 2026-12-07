@@ -400,6 +400,12 @@ export interface TaskMessagePayload {
    * display clip.
    */
   output_truncated?: boolean;
+  /**
+   * The full tool-output size in bytes before server-side truncation
+   * (`tool_result` only). Present only when the daemon measured it; absent
+   * (undefined) means unknown, never zero.
+   */
+  original_output_bytes?: number;
   created_at?: string;
   /**
    * The agent restricts its tool inputs and outputs and this reader is not

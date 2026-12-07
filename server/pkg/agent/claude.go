@@ -471,6 +471,18 @@ type claudeTurn struct {
 	assistantEventCount      int
 	toolUseCount             int
 	unreadableAssistantCount int
+	stepIndex                int
+	lastStepTime             time.Time
+}
+
+// stepContentID is the seenUsage dedup key for a parsed assistant message.
+// Empty when there is no message to consider, which never collides with a
+// recorded ID: handleAssistantWithStream only stores non-empty IDs.
+func stepContentID(content *claudeMessageContent) string {
+	if content == nil {
+		return ""
+	}
+	return content.ID
 }
 
 func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
@@ -484,13 +496,60 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		t.mu.Unlock()
 	case "assistant":
 		t.assistantEventCount++
+		now := time.Now()
+		// M-784: snapshot the dedup guard BEFORE handleAssistantWithStream.
+		// That call records content.ID in seenUsage when it counts the
+		// usage, so checking afterwards always reads "already counted" and
+		// drops every assistant step event.
+		var stepContent *claudeMessageContent
+		if t.opts.OnStepTelemetry != nil && msg.ParentToolUseID == "" && msg.Message != nil {
+			var content claudeMessageContent
+			if err := json.Unmarshal(msg.Message, &content); err == nil && content.Model != "" && content.Usage != nil {
+				stepContent = &content
+			}
+		}
+		_, alreadyCounted := t.seenUsage[stepContentID(stepContent)]
 		turn := t.backend.handleAssistantWithStream(msg, t.msgCh, t.usage, t.seenUsage, t.coalescer)
 		t.toolUseCount += turn.toolUses
 		if !turn.understood {
 			t.unreadableAssistantCount++
 		}
 		t.lastAssistantText = turn.resolveFallback(t.lastAssistantText)
+		// Emit step telemetry for each assistant message with per-step usage.
+		// Only emit for top-level messages (no ParentToolUseID) to avoid
+		// double-counting subagent work. Use content.Usage for per-step
+		// tokens, not t.usage which is cumulative. Mirror the counting rule
+		// in handleAssistantWithStream (unseen ID, or no ID, with nonzero
+		// tokens) so exactly the counted messages emit, one event each.
+		var assistantTelemetry *StepTelemetry
+		if stepContent != nil && (stepContent.ID == "" || !alreadyCounted) &&
+			claudeUsageHasTokens(stepContent.Usage.InputTokens, 0, stepContent.Usage.CacheReadInputTokens, stepContent.Usage.CacheCreationInputTokens) {
+			stepUsage := TokenUsage{
+				InputTokens:      stepContent.Usage.InputTokens,
+				OutputTokens:     stepContent.Usage.OutputTokens,
+				CacheReadTokens:  stepContent.Usage.CacheReadInputTokens,
+				CacheWriteTokens: stepContent.Usage.CacheCreationInputTokens,
+			}
+			t.stepIndex++
+			var durationMs int64
+			if !t.lastStepTime.IsZero() {
+				durationMs = now.Sub(t.lastStepTime).Milliseconds()
+			}
+			t.lastStepTime = now
+			ctxTokens := stepUsage.InputTokens + stepUsage.CacheReadTokens + stepUsage.CacheWriteTokens
+			assistantTelemetry = &StepTelemetry{
+				StepIndex:     t.stepIndex,
+				EventKind:     "assistant",
+				Model:         stepContent.Model,
+				Usage:         stepUsage,
+				DurationMs:    durationMs,
+				ContextTokens: ctxTokens,
+			}
+		}
 		t.mu.Unlock()
+		if assistantTelemetry != nil {
+			t.opts.OnStepTelemetry(*assistantTelemetry)
+		}
 	case "user":
 		t.coalescer.flushAll()
 		if t.backend.handleUser(msg, t.msgCh) {
@@ -576,8 +635,40 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 				t.usage = resultUsage
 			}
 		}
+		// Emit step telemetry for the result event (run-level usage snapshot).
+		// Use stepIndex+1 to avoid colliding with the last assistant event.
+		var resultTelemetry *StepTelemetry
+		if t.opts.OnStepTelemetry != nil && len(t.usage) > 0 {
+			now := time.Now()
+			var durationMs int64
+			if !t.lastStepTime.IsZero() {
+				durationMs = now.Sub(t.lastStepTime).Milliseconds()
+			}
+			var bestModel string
+			var bestCtx int64
+			var bestUsage TokenUsage
+			for model, u := range t.usage {
+				ctx := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
+				if ctx > bestCtx {
+					bestCtx = ctx
+					bestModel = model
+					bestUsage = u
+				}
+			}
+			resultTelemetry = &StepTelemetry{
+				StepIndex:     t.stepIndex + 1,
+				EventKind:     "result",
+				Model:         bestModel,
+				Usage:         bestUsage,
+				DurationMs:    durationMs,
+				ContextTokens: bestCtx,
+			}
+		}
 		failed := t.resultIsError || t.terminalReasonError != ""
 		t.mu.Unlock()
+		if resultTelemetry != nil {
+			t.opts.OnStepTelemetry(*resultTelemetry)
+		}
 		t.resultOnce.Do(func() { close(t.resultCh) })
 		if !t.proc.pooled {
 			// Keep draining stdout while accepted control replies finish

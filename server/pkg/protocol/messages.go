@@ -314,7 +314,10 @@ type TaskMessagePayload struct {
 	// record — historical rows and older installed daemons — which clients must
 	// present as unknown rather than as complete.
 	OutputTruncated *bool  `json:"output_truncated,omitempty"`
-	CreatedAt       string `json:"created_at,omitempty"`
+	// OriginalOutputBytes is the pre-truncation size of the tool output.
+	// Zero means unknown (not measured by the daemon).
+	OriginalOutputBytes int64  `json:"original_output_bytes,omitempty"`
+	CreatedAt           string `json:"created_at,omitempty"`
 	// DetailsHidden reports that the agent restricts its tool inputs and
 	// outputs and this reader is not allowed them: Input, Output and Content
 	// were removed from this tool_use/tool_result, not empty to begin with.

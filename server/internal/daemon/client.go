@@ -366,6 +366,19 @@ func claimTasksBody(daemonID string, runtimeIDs []string, maxTasks int, forceRec
 	return body
 }
 
+// isStepTelemetryUnsupported reports whether err is a 404 from the step
+// telemetry endpoint — i.e. the server predates the
+// /api/daemon/tasks/:id/step-telemetry route (M-774 Tier-2a). The handler
+// itself never returns 404, so a 404 here means the route is unregistered
+// on an un-upgraded server and the daemon must stop posting.
+func isStepTelemetryUnsupported(err error) bool {
+	var reqErr *requestError
+	if !errors.As(err, &reqErr) {
+		return false
+	}
+	return reqErr.StatusCode == http.StatusNotFound
+}
+
 // isBatchClaimUnsupported reports whether err is a 404 from the batch claim
 // endpoint — i.e. the server predates the /api/daemon/tasks/claim route and the
 // daemon must fall back to the legacy per-runtime claim (MUL-4257). The batch
@@ -715,6 +728,23 @@ type TaskMessageData struct {
 	// which an older installed daemon talking to a newer server cannot say any
 	// other way, and which the server must not record as "complete".
 	OutputTruncated *bool `json:"output_truncated,omitempty"`
+	// OriginalOutputBytes is the size of the full output before truncation.
+	// Only set when OutputTruncated is true.
+	OriginalOutputBytes *int32 `json:"original_output_bytes,omitempty"`
+}
+
+// StepTelemetryData represents one step's telemetry for reporting to the server.
+type StepTelemetryData struct {
+	StepIndex     int               `json:"step_index"`
+	EventKind     string            `json:"event_kind"`
+	Model         string            `json:"model,omitempty"`
+	InputTokens   int64             `json:"input_tokens"`
+	OutputTokens  int64             `json:"output_tokens"`
+	CacheRead     int64             `json:"cache_read"`
+	CacheWrite    int64             `json:"cache_write"`
+	DurationMs    int64             `json:"duration_ms"`
+	ContextTokens int64             `json:"context_tokens"`
+	Metadata      map[string]string `json:"metadata,omitempty"`
 }
 
 func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages []TaskMessageData) error {
@@ -885,6 +915,11 @@ func (c *Client) ReportTaskUsageSnapshot(ctx context.Context, taskID string, usa
 		"usage":    usage,
 		"snapshot": true,
 	}, nil)
+}
+
+// ReportStepTelemetry posts one step's telemetry row to the server.
+func (c *Client) ReportStepTelemetry(ctx context.Context, taskID string, telemetry StepTelemetryData) error {
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/step-telemetry", taskID), telemetry, nil)
 }
 
 func (c *Client) FailTask(ctx context.Context, taskID, errMsg, sessionID, workDir, branchName, failureReason string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) error {

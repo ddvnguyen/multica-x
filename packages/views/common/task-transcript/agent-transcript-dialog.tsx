@@ -47,7 +47,7 @@ import { canPurgeRunLog, useCurrentMember } from "@multica/core/permissions";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { chatKeys } from "@multica/core/chat/queries";
 import { issueKeys } from "@multica/core/issues/queries";
-import { agentTasksKeys, taskContextReceiptOptions } from "@multica/core/agents/queries";
+import { agentTasksKeys, taskContextReceiptOptions, taskInsightsOptions } from "@multica/core/agents/queries";
 import { taskMemoryReportOptions } from "@multica/core/issues/queries";
 import { cn } from "@multica/ui/lib/utils";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
@@ -124,7 +124,8 @@ import {
 import { languageForPath } from "./diff-highlight";
 import { useLocale, useT } from "../../i18n";
 import { analyzePerf } from "./perf-analyzer";
-import { buildContextBrowser, buildContextComposition, buildContextEvolution, buildDnaList, fidelityBadge, parseInitContext } from "./context-insight";
+import { buildContextBrowser, buildContextComposition, buildContextEvolution, buildDnaList, buildTelemetryEvolution, fidelityBadge, parseInitContext } from "./context-insight";
+import { StepTelemetryStrip } from "./step-telemetry-strip";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "./tool-details-hidden";
 import {
@@ -389,6 +390,18 @@ export function AgentTranscriptDialog({
   const formatText = useTraceIssueLabels(wsId, task.issue_id, items, open);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<"transcript" | "trajectory" | "context">("transcript");
+  // Tier-2a step telemetry (M-774): fetched only while the dialog is open on
+  // a tab that reads it. An empty telemetry list keeps every Tier-1 estimate.
+  const insightsQuery = useQuery({
+    ...taskInsightsOptions(wsId, task.id),
+    enabled: open && !!wsId && !!task.id && (activeTab === "trajectory" || activeTab === "context"),
+  });
+  const tier2Telemetry = useMemo(
+    () =>
+      insightsQuery.data?.fidelity === "tier2_step_usage" ? (insightsQuery.data.telemetry ?? []) : [],
+    [insightsQuery.data],
+  );
+  const hasStepTelemetry = tier2Telemetry.length > 0;
   const [contextView, setContextView] = useState<"browser" | "dna">("browser");
   const [chartMode, setChartMode] = useState<"total" | "delta">("total");
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(() => new Set());
@@ -986,9 +999,9 @@ export function AgentTranscriptDialog({
               }
             : null,
         },
-        false,
+        hasStepTelemetry,
       ),
-    [lanes, steps, usage],
+    [lanes, steps, usage, hasStepTelemetry],
   );
   const receipt = (contextReceiptQuery.data as { receipt?: unknown } | undefined)?.receipt as import("@multica/core/types/agent").ContextReceipt | undefined;
   const receiptTokens = useMemo(() => {
@@ -1023,20 +1036,24 @@ export function AgentTranscriptDialog({
   );
   const contextEvolution = useMemo(
     () =>
-      buildContextEvolution({
-        steps: steps.map((s) => {
-          if (s.kind === "call") {
-            const c = s as TraceCallStep;
-            const inputText = c.call?.input ? JSON.stringify(c.call.input) : "";
-            const outputText = c.result?.output ?? "";
-            return { seq: s.seq, text: inputText + outputText, kind: s.kind };
-          }
-          return { seq: s.seq, text: (s as TraceMessageStep).item?.content ?? "", kind: s.kind };
-        }),
-        initContext,
-        lastContextTokens,
-      }),
-    [steps, initContext, lastContextTokens],
+      // Measured per-step context sizes replace the stream estimate wholesale:
+      // mixing measured totals with estimated deltas would double-count.
+      hasStepTelemetry
+        ? buildTelemetryEvolution(tier2Telemetry)
+        : buildContextEvolution({
+            steps: steps.map((s) => {
+              if (s.kind === "call") {
+                const c = s as TraceCallStep;
+                const inputText = c.call?.input ? JSON.stringify(c.call.input) : "";
+                const outputText = c.result?.output ?? "";
+                return { seq: s.seq, text: inputText + outputText, kind: s.kind };
+              }
+              return { seq: s.seq, text: (s as TraceMessageStep).item?.content ?? "", kind: s.kind };
+            }),
+            initContext,
+            lastContextTokens,
+          }),
+    [hasStepTelemetry, tier2Telemetry, steps, initContext, lastContextTokens],
   );
   const memoryWarnings = useMemo(() => {
     return receiptWarns.map((s) => s.name ?? s.kind);
@@ -1640,6 +1657,7 @@ export function AgentTranscriptDialog({
                 </ul>
               </div>
             )}
+            {hasStepTelemetry && <StepTelemetryStrip telemetry={tier2Telemetry} />}
             <div className="min-h-0 flex-1">
               <Virtuoso
                 style={{ height: "100%" }}
@@ -1662,7 +1680,8 @@ export function AgentTranscriptDialog({
               <div className="text-body font-medium">{t(($) => $.transcript.context_composition_title)}</div>
               <span className="rounded-full border px-2 py-0.5 text-micro">
                 {(() => {
-                  const f = fidelityBadge({ initContext, lastContextTokens, hasReceipt: !!receipt });
+                  const f = fidelityBadge({ initContext, lastContextTokens, hasReceipt: !!receipt, hasStepTelemetry });
+                  if (f === "Anchored (measured step telemetry)") return t(($) => $.transcript.fidelity_anchored_measured);
                   if (f.startsWith("Anchored")) return t(($) => $.transcript.fidelity_anchored);
                   if (f.startsWith("Estimated (receipt")) return t(($) => $.transcript.fidelity_estimated_receipt);
                   return t(($) => $.transcript.fidelity_estimated_stream);
@@ -2423,7 +2442,14 @@ export function StepBody({ item }: { item: TimelineItem }) {
   // Stated where the output actually ends, for a reader who has just reached
   // the bottom and is wondering whether that was all of it. A header badge said
   // the same thing louder, before anyone had asked the question.
-  const note = isOutputTruncated(item) ? t(($) => $.transcript.output_truncated_note) : undefined;
+  // Tier-2a runs also measured the full size: name it so a truncated preview
+  // reads as a known fraction rather than an unknown loss.
+  const originalBytes = item.original_output_bytes;
+  const note = isOutputTruncated(item)
+    ? typeof originalBytes === "number" && originalBytes > 0
+      ? t(($) => $.transcript.original_output_bytes_note, { bytes: originalBytes.toLocaleString() })
+      : t(($) => $.transcript.output_truncated_note)
+    : undefined;
 
   // A screenshot is a picture, not a 200KB base64 string in a <pre>.
   if (image) {

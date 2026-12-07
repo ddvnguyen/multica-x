@@ -1,6 +1,6 @@
 -- name: CreateTaskMessage :one
-INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, output_truncated, call_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, output_truncated, original_output_bytes, call_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING *;
 
 -- name: CreateTaskMessages :many
@@ -101,9 +101,10 @@ WITH async_commit AS (
         unnest(sqlc.arg('inputs')::text[]) AS input,
         unnest(sqlc.arg('outputs')::text[]) AS output,
         unnest(sqlc.arg('created_ats')::text[]) AS created_at,
-        unnest(sqlc.arg('output_truncations')::text[]) AS output_truncated
+        unnest(sqlc.arg('output_truncations')::text[]) AS output_truncated,
+        unnest(sqlc.arg('original_output_bytes')::text[]) AS original_output_bytes
 ), inserted AS (
-    INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id)
+    INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, original_output_bytes, call_id)
     SELECT
         m.id,
         sqlc.arg('task_id')::uuid,
@@ -115,6 +116,7 @@ WITH async_commit AS (
         NULLIF(m.output, ''),
         COALESCE(NULLIF(m.created_at, '')::timestamptz, now()),
         NULLIF(m.output_truncated, '')::bool,
+        NULLIF(m.original_output_bytes, '')::int4,
         NULLIF(m.call_id, '')
     FROM incoming AS m
     CROSS JOIN async_commit
