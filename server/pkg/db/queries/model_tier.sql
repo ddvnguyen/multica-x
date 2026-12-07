@@ -137,6 +137,15 @@ UPDATE model_tier SET cooldown_until = $2 WHERE id = $1;
 -- name: SetModelTierMemberCooldown :exec
 UPDATE model_tier_member SET cooldown_until = $2, updated_at = now() WHERE id = $1;
 
+-- M-772: explicit admin "clear cooldown / re-check now". Clears the legacy
+-- tier row and every member of the tier in one action, because a tier's row
+-- mirrors its picked member and the Settings row shows a single state.
+-- name: ClearModelTierCooldowns :exec
+UPDATE model_tier SET cooldown_until = NULL WHERE id = $1;
+
+-- name: ClearModelTierMemberCooldowns :exec
+UPDATE model_tier_member SET cooldown_until = NULL, updated_at = now() WHERE tier_id = $1;
+
 -- M-351: claim-time provider_slots enforcement. A tier-stamped task claimed
 -- inside the runtime capacity lock asks whether its tier is over capacity:
 -- more active rows on the tier's runtime than provider_slots. TRUE means the

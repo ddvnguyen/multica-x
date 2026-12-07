@@ -1333,6 +1333,25 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "runtime is not in this workspace")
 		return
 	}
+	// M-772: a provider-identity edit on a tier with at most one member is the
+	// same identity as the backfilled member, so the edit clears both rows.
+	// With 2+ members the member rows are the source of truth and a profile
+	// edit (which no longer feeds the resolver) leaves their cooldowns alone.
+	clearCooldown := false
+	members, merr := h.Queries.ListModelTierMembers(r.Context(), tierUUID)
+	if merr == nil && len(members) <= 1 {
+		clearCooldown = tierProviderIdentityChanged(
+			tierIdentityFromTier(existing),
+			tierProviderIdentity{
+				Provider:      params.Provider,
+				Model:         params.Model,
+				ThinkingLevel: params.ThinkingLevel,
+				RuntimeID:     params.RuntimeID,
+				ProviderSlots: params.ProviderSlots,
+				Enabled:       params.Enabled,
+			},
+		)
+	}
 	updated, err := h.Queries.UpdateModelTier(r.Context(), db.UpdateModelTierParams{
 		ID:            tierUUID,
 		Name:          params.Name,
@@ -1365,9 +1384,13 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 	}
 	// M-481: keep a single backfilled member in sync for legacy API callers.
 	// If multiple members exist, members are the source of truth.
-	if members, merr := h.Queries.ListModelTierMembers(r.Context(), tierUUID); merr == nil {
+	if merr == nil {
 		if len(members) == 1 {
 			m := members[0]
+			memberCooldown := m.CooldownUntil
+			if clearCooldown {
+				memberCooldown = pgtype.Timestamptz{}
+			}
 			_, _ = h.Queries.UpdateModelTierMember(r.Context(), db.UpdateModelTierMemberParams{
 				ID:            m.ID,
 				Position:      m.Position,
@@ -1376,12 +1399,22 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 				ThinkingLevel: updated.ThinkingLevel,
 				RuntimeID:     updated.RuntimeID,
 				ProviderSlots: updated.ProviderSlots,
-				CooldownUntil: m.CooldownUntil,
+				CooldownUntil: memberCooldown,
 				Enabled:       updated.Enabled,
 			})
 		} else if len(members) > 1 {
 			h.syncTierLegacyFromMembers(r, updated)
 		}
+	}
+	if clearCooldown {
+		if err := h.Queries.SetModelTierCooldown(r.Context(), db.SetModelTierCooldownParams{
+			ID:            tierUUID,
+			CooldownUntil: pgtype.Timestamptz{},
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to clear tier cooldown")
+			return
+		}
+		updated.CooldownUntil = pgtype.Timestamptz{}
 	}
 	// Keep role membership, per-role settings and the legacy OR mirror in sync
 	// even when an older client omits auto_pick.
@@ -1400,6 +1433,66 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 	}
 	response.RoleSettings = tierRoleSettings(rows)
 	writeJSON(w, http.StatusOK, response)
+}
+
+// ClearModelTierCooldown is the explicit M-772 "clear cooldown / re-check
+// now" action (owner/admin). It drops any armed cooldown on the tier row and
+// on every member of the tier, so a quota that refilled early does not stay
+// dark until a parsed deadline. It deliberately does not probe the provider:
+// the next dispatch is the probe, and a still-exhausted quota re-arms the
+// cooldown from the observed failure (M-695 then fails the turn over to the
+// next tier). Idempotent when nothing is armed.
+func (h *Handler) ClearModelTierCooldown(w http.ResponseWriter, r *http.Request) {
+	workspaceID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin"); !ok {
+		return
+	}
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	tierUUID, ok := parseUUIDOrBadRequest(w, strings.TrimSpace(chi.URLParam(r, "tierId")), "tier id")
+	if !ok {
+		return
+	}
+	if _, err := h.Queries.GetModelTierInWorkspace(r.Context(), db.GetModelTierInWorkspaceParams{ID: tierUUID, WorkspaceID: wsUUID}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "tier not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load tier")
+		return
+	}
+	if err := h.Queries.ClearModelTierCooldowns(r.Context(), tierUUID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to clear tier cooldown")
+		return
+	}
+	if err := h.Queries.ClearModelTierMemberCooldowns(r.Context(), tierUUID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to clear tier member cooldowns")
+		return
+	}
+	tier, err := h.Queries.GetModelTierInWorkspace(r.Context(), db.GetModelTierInWorkspaceParams{ID: tierUUID, WorkspaceID: wsUUID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load tier")
+		return
+	}
+	response := modelTierToResponse(tier)
+	rows, err := h.Queries.ListModelTierRolesByTier(r.Context(), tierUUID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load tier role settings")
+		return
+	}
+	response.RoleSettings = tierRoleSettings(rows)
+	members, err := h.Queries.ListModelTierMembers(r.Context(), tierUUID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list tier members")
+		return
+	}
+	out := make([]ModelTierMemberResponse, 0, len(members))
+	for _, m := range members {
+		out = append(out, modelTierMemberToResponse(m))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tier": response, "members": out})
 }
 
 // DeleteModelTier removes a tier (owner/admin).
@@ -1726,6 +1819,56 @@ func normalizeTierMemberInput(in modelTierMemberInput, cur *db.ModelTierMember, 
 	return params, runtimeID, nil
 }
 
+// tierProviderIdentity is the part of a tier/member config a provider failure
+// is evidence about: which account/model/slot the resolver would call. A
+// cooldown belongs to that identity, so an edit that changes it (or that
+// explicitly re-enables a disabled row) is a supported re-enable path (M-772).
+// Name, roles, quality, cost, context or position edits are deliberately NOT
+// part of it: clearing there would let any cosmetic edit bypass a live quota
+// block.
+type tierProviderIdentity struct {
+	Provider      string
+	Model         string
+	ThinkingLevel pgtype.Text
+	RuntimeID     pgtype.UUID
+	ProviderSlots int32
+	Enabled       bool
+}
+
+func tierIdentityFromTier(t db.ModelTier) tierProviderIdentity {
+	return tierProviderIdentity{
+		Provider:      t.Provider,
+		Model:         t.Model,
+		ThinkingLevel: t.ThinkingLevel,
+		RuntimeID:     t.RuntimeID,
+		ProviderSlots: t.ProviderSlots,
+		Enabled:       t.Enabled,
+	}
+}
+
+func tierIdentityFromMember(m db.ModelTierMember) tierProviderIdentity {
+	return tierProviderIdentity{
+		Provider:      m.Provider,
+		Model:         m.Model,
+		ThinkingLevel: m.ThinkingLevel,
+		RuntimeID:     m.RuntimeID,
+		ProviderSlots: m.ProviderSlots,
+		Enabled:       m.Enabled,
+	}
+}
+
+// tierProviderIdentityChanged reports whether an edit moved the row to a
+// different provider identity, or re-enabled a disabled row. Keeping a row
+// enabled, or disabling it, is not a re-enable and keeps any armed cooldown.
+func tierProviderIdentityChanged(before, after tierProviderIdentity) bool {
+	if before.Provider != after.Provider || before.Model != after.Model ||
+		before.ThinkingLevel != after.ThinkingLevel || before.RuntimeID != after.RuntimeID ||
+		before.ProviderSlots != after.ProviderSlots {
+		return true
+	}
+	return !before.Enabled && after.Enabled
+}
+
 func (h *Handler) syncTierLegacyFromMembers(r *http.Request, tier db.ModelTier) {
 	members, err := h.Queries.ListModelTierMembers(r.Context(), tier.ID)
 	if err != nil || len(members) == 0 {
@@ -1892,6 +2035,22 @@ func (h *Handler) UpdateModelTierMember(w http.ResponseWriter, r *http.Request) 
 	if runtimeID != nil && !h.modelTierRuntimeInWorkspace(r, wsUUID, *runtimeID) {
 		writeError(w, http.StatusBadRequest, "runtime is not in this workspace")
 		return
+	}
+	// M-772: changing this member's provider identity (or re-enabling it) clears
+	// its cooldown; the legacy tier mirror is re-synced below. Comparing with
+	// the stored row means the dialog's full-payload no-op save keeps it.
+	if tierProviderIdentityChanged(
+		tierIdentityFromMember(existing),
+		tierProviderIdentity{
+			Provider:      params.Provider,
+			Model:         params.Model,
+			ThinkingLevel: params.ThinkingLevel,
+			RuntimeID:     params.RuntimeID,
+			ProviderSlots: params.ProviderSlots,
+			Enabled:       params.Enabled,
+		},
+	) {
+		params.CooldownUntil = pgtype.Timestamptz{}
 	}
 	updated, err := h.Queries.UpdateModelTierMember(r.Context(), db.UpdateModelTierMemberParams{
 		ID:            memberUUID,

@@ -39,6 +39,27 @@ func (q *Queries) ClearAgentTiers(ctx context.Context, agentID pgtype.UUID) erro
 	return err
 }
 
+const clearModelTierCooldowns = `-- name: ClearModelTierCooldowns :exec
+UPDATE model_tier SET cooldown_until = NULL WHERE id = $1
+`
+
+// M-772: explicit admin "clear cooldown / re-check now". Clears the legacy
+// tier row and every member of the tier in one action, because a tier's row
+// mirrors its picked member and the Settings row shows a single state.
+func (q *Queries) ClearModelTierCooldowns(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, clearModelTierCooldowns, id)
+	return err
+}
+
+const clearModelTierMemberCooldowns = `-- name: ClearModelTierMemberCooldowns :exec
+UPDATE model_tier_member SET cooldown_until = NULL, updated_at = now() WHERE tier_id = $1
+`
+
+func (q *Queries) ClearModelTierMemberCooldowns(ctx context.Context, tierID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, clearModelTierMemberCooldowns, tierID)
+	return err
+}
+
 const createModelTier = `-- name: CreateModelTier :one
 
 INSERT INTO model_tier (

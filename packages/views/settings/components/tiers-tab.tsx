@@ -49,6 +49,7 @@ import {
   tierRolesOptions,
 } from "@multica/core/workspace/queries";
 import {
+  useClearModelTierCooldown,
   useCreateModelTier,
   useCreateModelTierMember,
   useCreateTierRole,
@@ -170,8 +171,10 @@ function TierRow({
   canManage,
   onEdit,
   onDelete,
+  onClearCooldown,
   onMove,
   movePending,
+  clearPending,
 }: {
   tier: ModelTier;
   role: string;
@@ -182,11 +185,18 @@ function TierRow({
   canManage: boolean;
   onEdit: () => void;
   onDelete: () => void;
+  onClearCooldown: () => void;
   onMove: (direction: -1 | 1) => void;
   movePending: boolean;
+  clearPending: boolean;
 }) {
   const { t } = useT("settings");
   const coolingUntil = cooldownClock(tier.cooldown_until);
+  // The tier row mirrors one member; another member of the same tier can be
+  // cooling alone, so the clear action must follow the members too (M-772).
+  const anyCooling =
+    coolingUntil !== null ||
+    members.some((member) => cooldownClock(member.cooldown_until) !== null);
   // Older backends omit auto_pick; `manual_only` is its complement.
   const autoPick =
     tier.role_settings?.find((setting) => setting.role === role)?.auto_pick ??
@@ -292,6 +302,18 @@ function TierRow({
           >
             ↓
           </Button>
+          {anyCooling && (
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid={`tier-clear-cooldown-${tier.id}`}
+              title={t(($) => $.tiers.clear_cooldown_hint)}
+              disabled={clearPending}
+              onClick={onClearCooldown}
+            >
+              {t(($) => $.tiers.clear_cooldown_action)}
+            </Button>
+          )}
           <Button variant="ghost" size="sm" onClick={onEdit}>
             {t(($) => $.tiers.edit_action)}
           </Button>
@@ -597,6 +619,7 @@ export function TiersTab() {
   const createMember = useCreateModelTierMember(wsId);
   const updateMember = useUpdateModelTierMember(wsId);
   const deleteMember = useDeleteModelTierMember(wsId);
+  const clearCooldown = useClearModelTierCooldown(wsId);
 
   const tiers = useMemo(() => tiersQuery.data ?? [], [tiersQuery.data]);
 
@@ -631,6 +654,16 @@ export function TiersTab() {
     setEditingTier(tier);
     setEditorRole(activeRole);
     setEditorOpen(true);
+  };
+
+  // M-772: the explicit re-check. No provider probe exists, so this clears the
+  // deadline and lets the next dispatch try; a still-exhausted quota re-arms
+  // the cooldown on failure, which the toast copy makes explicit.
+  const handleClearCooldown = (tier: ModelTier) => {
+    clearCooldown.mutate(tier.id, {
+      onSuccess: () => toast.success(t(($) => $.tiers.cleared_toast)),
+      onError: () => toast.error(t(($) => $.tiers.clear_failed_toast)),
+    });
   };
 
   // The arrows reorder inside the active tab only, so a tier's position in
@@ -726,8 +759,10 @@ export function TiersTab() {
                         canManage={canManage}
                         onEdit={() => openEditor(tier)}
                         onDelete={() => setDeletingTier(tier)}
+                        onClearCooldown={() => handleClearCooldown(tier)}
                         onMove={(direction) => void handleMove(tier, direction)}
                         movePending={reorderTiers.isPending}
+                        clearPending={clearCooldown.isPending}
                       />
                     );
                   })}
