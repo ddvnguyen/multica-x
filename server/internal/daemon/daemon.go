@@ -2308,6 +2308,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		// Logged explicitly because it is normally derived from idle_watchdog:
 		// without it an operator cannot read the tool budget actually in effect.
 		"tool_watchdog", d.cfg.AgentToolWatchdog,
+		"first_output_watchdog", d.cfg.AgentFirstOutputWatchdog,
 		"opencode_idle_watchdog", d.cfg.OpenCodeIdleWatchdog,
 		// Derived from the watchdog budget too (Codex's own timer is not
 		// tool-aware), so it needs the same treatment as tool_watchdog: without
@@ -11644,6 +11645,17 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// message also trips the watchdog.
 	var lastActivityAt atomic.Int64
 	lastActivityAt.Store(int64(awakeclock.Now()))
+	// sawFirstOutput flips the first time the backend emits something a reader
+	// would call output — text, thinking, a tool call, a tool result or an
+	// error. Until then the run is held to the shorter first-output budget: a
+	// run that never starts is not a long silent step, and while it is silent it
+	// keeps every later run of the same agent on this card fenced behind it
+	// (M-767, M-769). A bare status frame (session id) is not output.
+	var sawFirstOutput atomic.Bool
+	// firstOutputFired records which budget actually tripped the watchdog, so
+	// the failure message can say "no first output" instead of the generic
+	// "no new messages".
+	var firstOutputFired atomic.Bool
 	// inFlightTools counts tool_use messages that haven't yet been paired
 	// with a matching tool_result. A non-zero count means the agent is
 	// legitimately waiting on a tool (e.g. `npm install`, `docker build`)
@@ -11664,6 +11676,25 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	}
 	var idleWatchdogThreshold atomic.Int64
 	idleWatchdogThreshold.Store(int64(idleWindow))
+	// A run that has not produced its first message or tool call yet gets the
+	// shorter first-output budget instead of the full idle window. It is only
+	// meaningful while the idle watchdog is enabled and only when it is
+	// strictly shorter, so any inconsistent value simply drops the early
+	// budget and leaves the idle window as the sole bound.
+	firstOutputBudget := d.cfg.AgentFirstOutputWatchdog
+	if firstOutputBudget > 0 && (idleWindow <= 0 || firstOutputBudget >= idleWindow) {
+		firstOutputBudget = 0
+	}
+	// watchdogReason names the budget that actually fired. Reading both flags
+	// here rather than at each terminal branch keeps the three branches (result
+	// hand-off, result delivered after cancel, plain force stop) worded the same.
+	watchdogReason := func() string {
+		firedWindow := time.Duration(idleWatchdogThreshold.Load())
+		if firstOutputFired.Load() {
+			return firstOutputWatchdogReason(firedWindow)
+		}
+		return idleWatchdogReason(firedWindow)
+	}
 	watchdogToolCount := inFlightTools.Load
 	if session.ToolActivity != nil {
 		watchdogToolCount = func() int32 {
@@ -11693,8 +11724,8 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	watchdogCtx, stopWatchdog := context.WithCancel(agentCtx)
 	defer stopWatchdog()
 	if idleWindow > 0 {
-		taskLog.Debug("idle watchdog armed", "window", idleWindow)
-		go d.runIdleWatchdog(watchdogCtx, idleWindow, d.cfg.AgentToolWatchdog, &lastActivityAt, watchdogToolCount, &idleWatchdogFired, &idleWatchdogThreshold, agentCancel, session.Messages, session.InterruptBackgroundTools, terminalObserved, taskLog)
+		taskLog.Debug("idle watchdog armed", "window", idleWindow, "first_output_budget", firstOutputBudget)
+		go d.runIdleWatchdog(watchdogCtx, idleWindow, d.cfg.AgentToolWatchdog, firstOutputBudget, &lastActivityAt, sawFirstOutput.Load, watchdogToolCount, &idleWatchdogFired, &firstOutputFired, &idleWatchdogThreshold, agentCancel, session.Messages, session.InterruptBackgroundTools, terminalObserved, taskLog)
 	}
 
 	// drainFinished closes after the drain goroutine has flushed the last
@@ -11833,6 +11864,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					goto drainDone
 				}
 				if isTaskOutputReceived(msg) {
+					sawFirstOutput.Store(true)
 					phaseRecorder.Mark(taskPhaseFirstOutputReceived)
 					outputObserver.markOutput()
 				}
@@ -12112,7 +12144,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			// generic "agent_error" bucket the aborted path falls into.
 			result.Status = "idle_watchdog"
 			if result.Error == "" {
-				result.Error = idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
+				result.Error = watchdogReason()
 			}
 		}
 		return result, toolCount.Load(), nil
@@ -12153,7 +12185,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				// dedicated liveness failure_reason.
 				result.Status = "idle_watchdog"
 				if result.Error == "" {
-					result.Error = idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
+					result.Error = watchdogReason()
 				}
 				return result, toolCount.Load(), nil
 			}
@@ -12162,7 +12194,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			}
 			return agent.Result{
 				Status: "idle_watchdog",
-				Error:  idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load())),
+				Error:  watchdogReason(),
 			}, toolCount.Load(), nil
 		}
 		// Distinguish external cancellation (e.g. server-initiated cancel
@@ -12221,6 +12253,15 @@ func idleWatchdogReason(window time.Duration) string {
 	return fmt.Sprintf("agent produced no new messages for %s and message queue was empty; force-stopped by idle watchdog", window)
 }
 
+// firstOutputWatchdogReason is the M-769 counterpart for a run that never
+// produced anything at all. Kept distinct from idleWatchdogReason because the
+// two answer different questions for whoever reads the failed run: "it went
+// silent mid-work" versus "it never started". The failure_reason stays
+// idle_watchdog in both cases so retry policy does not change with wording.
+func firstOutputWatchdogReason(window time.Duration) string {
+	return fmt.Sprintf("agent produced no first message and no tool call within %s; force-stopped by first-output watchdog", window)
+}
+
 // idleWatchdogTickInterval picks how often the idle watchdog re-checks the
 // silence budget. Half the window is the base rate, capped at
 // idleWatchdogMaxTick so a run is force-stopped within window + tick rather
@@ -12249,6 +12290,12 @@ func idleWatchdogTickInterval(window time.Duration) time.Duration {
 // subprocess (via the ctx passed to backend.Execute) and to drainCtx. The
 // silence budget depends on whether a tool call is in flight:
 //
+//  0. Nothing readable yet (no text, thinking, tool call, tool result or
+//     error) — a backend that has never started is stopped after the much
+//     shorter `firstOutput` budget. A run that never begins holds the
+//     per-(issue, agent) claim fence, so it is bounded separately from the
+//     silence budget that exists for long steps inside a live session
+//     (M-769). firstOutput <= 0 disables this branch.
 //  1. No tool in flight — a silent backend is a hang after `window`.
 //  2. A tool in flight (tool_use with no matching tool_result yet) —
 //     `toolWindow` applies instead. It defaults to `window`, so the two are
@@ -12271,17 +12318,23 @@ func idleWatchdogTickInterval(window time.Duration) time.Duration {
 // awake. lastActivityAt and every native tool timestamp are awakeclock
 // readings. A laptop that sleeps through a run resumes with its silence
 // exactly where it was before the lid closed (GitHub #9024).
-func (d *Daemon) runIdleWatchdog(agentCtx context.Context, window, toolWindow time.Duration, lastActivityAt *atomic.Int64, inFlightTools func() int32, fired *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger) {
-	d.runIdleWatchdogWithClock(agentCtx, window, toolWindow, lastActivityAt, inFlightTools, fired, firedThreshold, cancel, messages, interruptBackground, terminalObserved, taskLog, awakeclock.Now)
+func (d *Daemon) runIdleWatchdog(agentCtx context.Context, window, toolWindow, firstOutput time.Duration, lastActivityAt *atomic.Int64, sawFirstOutput func() bool, inFlightTools func() int32, fired, firedFirstOutput *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger) {
+	d.runIdleWatchdogWithClock(agentCtx, window, toolWindow, firstOutput, lastActivityAt, sawFirstOutput, inFlightTools, fired, firedFirstOutput, firedThreshold, cancel, messages, interruptBackground, terminalObserved, taskLog, awakeclock.Now)
 }
 
 // runIdleWatchdogWithClock is runIdleWatchdog with the awake clock injected,
 // so tests can simulate a host suspend: wall time that passes while the
 // awake reading stands still.
-func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, toolWindow time.Duration, lastActivityAt *atomic.Int64, inFlightTools func() int32, fired *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger, awakeNow func() time.Duration) {
+func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, toolWindow, firstOutput time.Duration, lastActivityAt *atomic.Int64, sawFirstOutput func() bool, inFlightTools func() int32, fired, firedFirstOutput *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger, awakeNow func() time.Duration) {
+	// The tick must be short enough for whichever budget can apply first, so a
+	// zero-output run is stopped within its first-output budget + one tick
+	// rather than waiting out the idle window's slower cadence.
 	tickWindow := window
 	if toolWindow > 0 && toolWindow < tickWindow {
 		tickWindow = toolWindow
+	}
+	if firstOutput > 0 && firstOutput < tickWindow {
+		tickWindow = firstOutput
 	}
 	ticker := time.NewTicker(idleWatchdogTickInterval(tickWindow))
 	defer ticker.Stop()
@@ -12295,12 +12348,19 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 			// tool_use and tool_result), so it gets the larger toolWindow;
 			// toolWindow <= 0 disables the in-flight bound entirely.
 			threshold := window
+			firstOutputTripped := false
 			toolInFlight := inFlightTools() > 0
 			if toolInFlight {
 				if toolWindow <= 0 {
 					continue
 				}
 				threshold = toolWindow
+			} else if firstOutput > 0 && !sawFirstOutput() {
+				// Nothing readable has come out yet: hold the run to the short
+				// budget so a never-started backend releases the claim fence
+				// quickly instead of parking every later same-agent run behind it.
+				threshold = firstOutput
+				firstOutputTripped = true
 			}
 			last := lastActivityAt.Load()
 			idleFor := awakeNow() - time.Duration(last)
@@ -12349,11 +12409,19 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 				return
 			}
 			// No "task" field here: taskLog already carries the full id.
-			taskLog.Warn("idle watchdog firing: no agent activity, force-stopping run",
-				"idle_for", idleFor.Round(time.Second).String(),
-				"threshold", threshold.String(),
-				"tool_in_flight", toolInFlight,
-			)
+			if firstOutputTripped {
+				taskLog.Warn("first-output watchdog firing: no message and no tool call, force-stopping run",
+					"idle_for", idleFor.Round(time.Second).String(),
+					"threshold", threshold.String(),
+				)
+				firedFirstOutput.Store(true)
+			} else {
+				taskLog.Warn("idle watchdog firing: no agent activity, force-stopping run",
+					"idle_for", idleFor.Round(time.Second).String(),
+					"threshold", threshold.String(),
+					"tool_in_flight", toolInFlight,
+				)
+			}
 			firedThreshold.Store(int64(threshold))
 			fired.Store(true)
 			cancel()

@@ -107,6 +107,11 @@ type TaskService struct {
 	analyticsContextMu    sync.Mutex
 	analyticsContextCache map[string]analytics.TaskContext
 	analyticsContextOrder []string
+
+	// claimFenceMu/claimFenceLoggedAt rate-limit the M-769 "queued run blocked
+	// by active run" line per queued task. Zero values are usable.
+	claimFenceMu       sync.Mutex
+	claimFenceLoggedAt map[string]time.Time
 }
 
 type SourceContextObjectStore interface {
@@ -4388,6 +4393,15 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 	defer func() {
 		s.maybeLogClaimSlow(agentID, outcome, start, getAgentMs, countRunningMs, claimAgentMs, reanchorMs, updateStatusMs, dispatchMs)
 		s.recordClaimDecision(agentID, runtimeID, outcome, scope, decisionDetail)
+		// Work was visible and nothing was claimed. When that is the
+		// per-(issue, agent) serialization, name the run holding it instead of
+		// leaving the queue unexplained (M-769). Other fences that produce the
+		// same shape (runtime liveness, a lost race) have no blocking run, so
+		// the lookup simply finds nothing. Only on this already-inconclusive
+		// path, so a healthy claim pays nothing.
+		if outcome == claimOutcomeNoTasks && scope.candidates > 0 {
+			s.logClaimFence(ctx, agentID, runtimeID)
+		}
 	}()
 
 	err := s.runInTx(ctx, func(qtx *db.Queries) error {

@@ -6824,3 +6824,70 @@ func TestRunIssueCommentAddRefusesOverLimitContentLocally(t *testing.T) {
 		t.Fatalf("err = %v, want a local refusal pointing to --attachment", err)
 	}
 }
+
+// A queued run blocked by another run of the same agent must say so in the
+// table an operator already reads (M-769). The column is conditional: a listing
+// with no fenced run keeps exactly the columns it always had, so this pins both
+// halves — the fence is named when it exists, and its absence does not reshape
+// every other `issue runs` output.
+func TestRunIssueRunsTableSurfacesClaimFence(t *testing.T) {
+	issueID := "1881a167-4bb6-4602-944b-f40ce4192fe6"
+	const (
+		runningID = "abcd1234-0000-0000-0000-000000000000"
+		queuedID  = "efgh5678-0000-0000-0000-000000000000"
+	)
+
+	serve := func(withFence bool) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/issues/"+issueID+"/task-runs" {
+				// Actor lookups for the AGENT column are best-effort.
+				http.NotFound(w, r)
+				return
+			}
+			queued := map[string]any{
+				"id": queuedID, "agent_id": "agent-1", "status": "queued",
+				"created_at": "2026-09-02T07:05:00Z",
+			}
+			if withFence {
+				queued["claim_fence"] = map[string]any{
+					"blocked_by_run_id": runningID,
+					"blocked_by_status": "running",
+					"queued_for_seconds": float64(125),
+				}
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": runningID, "agent_id": "agent-1", "status": "running", "started_at": "2026-09-02T07:00:01Z"},
+				queued,
+			})
+		}))
+	}
+
+	run := func(t *testing.T, withFence bool) string {
+		t.Helper()
+		srv := serve(withFence)
+		defer srv.Close()
+		t.Setenv("MULTICA_SERVER_URL", srv.URL)
+		t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+		t.Setenv("MULTICA_TOKEN", "test-token")
+		out, err := captureStdout(t, func() error {
+			return runIssueRuns(newIssueRunsTestCmd(t, "table"), []string{issueID})
+		})
+		if err != nil {
+			t.Fatalf("issue runs: %v", err)
+		}
+		return out
+	}
+
+	fenced := run(t, true)
+	if !strings.Contains(fenced, "BLOCKED BY") {
+		t.Fatalf("fenced listing has no BLOCKED BY column:\n%s", fenced)
+	}
+	if !strings.Contains(fenced, "abcd1234") || !strings.Contains(fenced, "2m5s") {
+		t.Fatalf("fenced listing does not name the blocking run and wait:\n%s", fenced)
+	}
+
+	plain := run(t, false)
+	if strings.Contains(plain, "BLOCKED BY") {
+		t.Fatalf("unfenced listing grew a BLOCKED BY column:\n%s", plain)
+	}
+}

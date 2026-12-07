@@ -4771,6 +4771,29 @@ export class ApiClient {
     return parsed.members;
   }
 
+  /**
+   * Explicit "clear cooldown / re-check now" (M-772, admin). Drops the armed
+   * provider cooldown on the tier and all its members; the next dispatch is
+   * the probe. Returns both rows so callers refresh from the server's answer.
+   */
+  async clearModelTierCooldown(
+    workspaceId: string,
+    tierId: string,
+  ): Promise<{ tier: ModelTier; members: ModelTierMember[] }> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/clear-cooldown`,
+      { method: "POST" },
+    );
+    const parsed = parseWithFallback<{ tier: ModelTier; members: ModelTierMember[] } | null>(
+      raw,
+      z.object({ tier: ModelTierSchema, members: ModelTierMemberListSchema }),
+      null,
+      { endpoint: "POST /api/workspaces/{id}/tiers/{tierId}/clear-cooldown" },
+    );
+    if (!parsed) throw new Error("Invalid clear cooldown response");
+    return parsed;
+  }
+
   /** The workspace MCP servers assigned to this agent, with their toggles. */
   async listAgentMcpServers(agentId: string): Promise<WorkspaceMcpServer[]> {
     const raw = await this.fetch<unknown>(`/api/agents/${agentId}/mcp-servers`);

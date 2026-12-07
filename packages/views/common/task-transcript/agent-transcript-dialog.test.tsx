@@ -1439,4 +1439,15 @@ describe("clearing a run's log", () => {
     expect(screen.queryByTestId("rich-content")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Clear run log" })).not.toBeInTheDocument();
   });
+
+  it("switches to Trajectory and Context tabs", async () => {
+    renderDialog();
+    const trajBtn = screen.getByRole("tab", { name: "Trajectory" });
+    await act(async () => { trajBtn.click(); });
+    expect(screen.getByText("Performance")).toBeInTheDocument();
+
+    const ctxBtn = screen.getByRole("tab", { name: "Context" });
+    await act(async () => { ctxBtn.click(); });
+    expect(screen.getByText("Context composition")).toBeInTheDocument();
+  });
 });

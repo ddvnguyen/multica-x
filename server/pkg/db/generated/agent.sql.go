@@ -5986,6 +5986,70 @@ func (q *Queries) GetAgentToolDetailsReaders(ctx context.Context, id pgtype.UUID
 	return i, err
 }
 
+const getClaimFenceBlocker = `-- name: GetClaimFenceBlocker :one
+SELECT
+    queued.id AS queued_task_id,
+    queued.created_at AS queued_created_at,
+    active.id AS active_task_id,
+    active.status AS active_status,
+    active.started_at AS active_started_at
+FROM agent_task_queue queued
+JOIN agent_task_queue active
+  ON active.agent_id = queued.agent_id
+ AND active.id <> queued.id
+ AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
+ AND (
+   (queued.issue_id IS NOT NULL AND active.issue_id = queued.issue_id)
+   OR (queued.chat_session_id IS NOT NULL AND active.chat_session_id = queued.chat_session_id)
+   OR (queued.doc_id IS NOT NULL AND active.doc_id = queued.doc_id)
+   OR (
+     queued.issue_id IS NULL
+     AND queued.chat_session_id IS NULL
+     AND queued.autopilot_run_id IS NULL
+     AND queued.doc_id IS NULL
+     AND active.issue_id IS NULL
+     AND active.chat_session_id IS NULL
+     AND active.autopilot_run_id IS NULL
+     AND active.doc_id IS NULL
+   )
+ )
+WHERE queued.agent_id = $1
+  AND queued.status = 'queued'
+ORDER BY queued.created_at ASC, queued.id ASC
+LIMIT 1
+`
+
+type GetClaimFenceBlockerRow struct {
+	QueuedTaskID    pgtype.UUID        `json:"queued_task_id"`
+	QueuedCreatedAt pgtype.Timestamptz `json:"queued_created_at"`
+	ActiveTaskID    pgtype.UUID        `json:"active_task_id"`
+	ActiveStatus    string             `json:"active_status"`
+	ActiveStartedAt pgtype.Timestamptz `json:"active_started_at"`
+}
+
+// M-769: answers "why was nothing claimed" for a claim that saw visible
+// candidates and still returned no row. The only fence that produces that
+// shape is S1-A1's per-(issue, agent) serialization, so this returns the oldest
+// queued task for the agent together with the active task that makes it
+// unclaimable — the same scope comparison ClaimAgentTask applies, kept in sync
+// by hand because SQL cannot share the predicate.
+//
+// Read-only and polled by the daemon only on that already-rare no_tasks path,
+// so it adds no latency to a healthy claim. pgx.ErrNoRows means no fence is
+// blocking (another request may simply have won the row).
+func (q *Queries) GetClaimFenceBlocker(ctx context.Context, agentID pgtype.UUID) (GetClaimFenceBlockerRow, error) {
+	row := q.db.QueryRow(ctx, getClaimFenceBlocker, agentID)
+	var i GetClaimFenceBlockerRow
+	err := row.Scan(
+		&i.QueuedTaskID,
+		&i.QueuedCreatedAt,
+		&i.ActiveTaskID,
+		&i.ActiveStatus,
+		&i.ActiveStartedAt,
+	)
+	return i, err
+}
+
 const getCommentThreadRootID = `-- name: GetCommentThreadRootID :one
 SELECT comment_thread_root_id($1::uuid)::uuid AS id
 `
@@ -8440,6 +8504,60 @@ func (q *Queries) ListQueuedClaimCandidatesByRuntimes(ctx context.Context, runti
 			&i.TierQualityFallback,
 			&i.TierQualityUnverified,
 			&i.TierMemberID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQueuedRunClaimFences = `-- name: ListQueuedRunClaimFences :many
+SELECT
+    queued.id AS queued_task_id,
+    queued.created_at AS queued_created_at,
+    active.id AS active_task_id,
+    active.status AS active_status,
+    active.started_at AS active_started_at
+FROM agent_task_queue queued
+JOIN agent_task_queue active
+  ON active.agent_id = queued.agent_id
+ AND active.id <> queued.id
+ AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
+ AND active.issue_id = queued.issue_id
+WHERE queued.issue_id = $1
+  AND queued.status = 'queued'
+`
+
+type ListQueuedRunClaimFencesRow struct {
+	QueuedTaskID    pgtype.UUID        `json:"queued_task_id"`
+	QueuedCreatedAt pgtype.Timestamptz `json:"queued_created_at"`
+	ActiveTaskID    pgtype.UUID        `json:"active_task_id"`
+	ActiveStatus    string             `json:"active_status"`
+	ActiveStartedAt pgtype.Timestamptz `json:"active_started_at"`
+}
+
+// M-769: the same fence as GetClaimFenceBlocker, scoped to one issue so
+// `multica issue runs` can label a queued run with the active run it is
+// waiting behind instead of presenting it as an unexplained stale queue entry.
+func (q *Queries) ListQueuedRunClaimFences(ctx context.Context, issueID pgtype.UUID) ([]ListQueuedRunClaimFencesRow, error) {
+	rows, err := q.db.Query(ctx, listQueuedRunClaimFences, issueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListQueuedRunClaimFencesRow{}
+	for rows.Next() {
+		var i ListQueuedRunClaimFencesRow
+		if err := rows.Scan(
+			&i.QueuedTaskID,
+			&i.QueuedCreatedAt,
+			&i.ActiveTaskID,
+			&i.ActiveStatus,
+			&i.ActiveStartedAt,
 		); err != nil {
 			return nil, err
 		}

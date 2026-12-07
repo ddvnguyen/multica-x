@@ -7558,6 +7558,12 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.hydrateTaskTierNames(r.Context(), workspaceID, resp)
+	if scope != "subtree" {
+		// Only the single-issue read can be fenced by a sibling run of the same
+		// agent; the family/subtree reads are coordination views over several
+		// issues and would mislabel rows from different fences (M-769).
+		h.hydrateQueuedRunClaimFences(r.Context(), issue.ID, resp)
+	}
 	h.hydrateTaskSupplementMetadata(r.Context(), r, issue.WorkspaceID, tasks, resp)
 	// Run rows carry the "Open session" action for dsh-owned runs (M-102).
 	h.hydrateDshSessionURLs(r.Context(), tasks, resp)
@@ -7591,6 +7597,53 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// hydrateQueuedRunClaimFences stamps claim_fence onto queued runs that are
+// waiting behind another run of the same agent on the same issue (M-769).
+//
+// One issue-scoped query, and only when the response actually contains a queued
+// row, so the common execution-log read (all terminal runs) pays nothing. This
+// is display metadata: a lookup failure leaves the rows exactly as they were
+// rather than failing the list.
+func (h *Handler) hydrateQueuedRunClaimFences(ctx context.Context, issueID pgtype.UUID, resp []AgentTaskResponse) {
+	queued := false
+	for i := range resp {
+		if resp[i].Status == "queued" {
+			queued = true
+			break
+		}
+	}
+	if !queued {
+		return
+	}
+	fences, err := h.Queries.ListQueuedRunClaimFences(ctx, issueID)
+	if err != nil {
+		return
+	}
+	byQueued := make(map[string]db.ListQueuedRunClaimFencesRow, len(fences))
+	for _, f := range fences {
+		byQueued[uuidToString(f.QueuedTaskID)] = f
+	}
+	now := time.Now()
+	for i := range resp {
+		fence, ok := byQueued[resp[i].ID]
+		if !ok {
+			continue
+		}
+		var queuedFor int64
+		if fence.QueuedCreatedAt.Valid {
+			queuedFor = int64(now.Sub(fence.QueuedCreatedAt.Time).Seconds())
+			if queuedFor < 0 {
+				queuedFor = 0
+			}
+		}
+		resp[i].ClaimFence = &TaskClaimFence{
+			BlockedByRunID:   uuidToString(fence.ActiveTaskID),
+			BlockedByStatus:  fence.ActiveStatus,
+			QueuedForSeconds: queuedFor,
+		}
+	}
 }
 
 // dshSessionQueryParam is the dsh web app's session deep-link parameter

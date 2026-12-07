@@ -3425,7 +3425,23 @@ func runIssueRuns(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
+	// A queued run can be unclaimable because another run of the same agent on
+	// this issue is still active (ClaimAgentTask's per-(issue, agent) fence,
+	// M-769). That is the difference between "the scheduler missed this" and
+	// "this is waiting on that", so name the blocking run — but only add the
+	// column when a row actually carries a fence, leaving every other listing
+	// byte-identical.
+	fenced := false
+	for _, r := range runs {
+		if runClaimFence(r) != nil {
+			fenced = true
+			break
+		}
+	}
 	headers := []string{"ID", "AGENT", "STATUS", "STARTED", "COMPLETED", "ERROR"}
+	if fenced {
+		headers = append(headers, "BLOCKED BY")
+	}
 	rows := make([][]string, 0, len(runs))
 	for _, r := range runs {
 		started := strVal(r, "started_at")
@@ -3441,17 +3457,40 @@ func runIssueRuns(cmd *cobra.Command, args []string) error {
 			runes := []rune(errMsg)
 			errMsg = string(runes[:47]) + "..."
 		}
-		rows = append(rows, []string{
+		row := []string{
 			displayID(strVal(r, "id"), fullID),
 			actors.agent(strVal(r, "agent_id")),
 			strVal(r, "status"),
 			started,
 			completed,
 			errMsg,
-		})
+		}
+		if fenced {
+			blockedBy := "-"
+			if fence := runClaimFence(r); fence != nil {
+				blockedBy = displayID(fmt.Sprint(fence["blocked_by_run_id"]), fullID)
+				if queuedFor, ok := fence["queued_for_seconds"].(float64); ok && queuedFor > 0 {
+					blockedBy += fmt.Sprintf(" (%s)", time.Duration(queuedFor)*time.Second)
+				}
+			}
+			row = append(row, blockedBy)
+		}
+		rows = append(rows, row)
 	}
 	cli.PrintTable(os.Stdout, headers, rows)
 	return nil
+}
+
+// runClaimFence returns a run row's claim_fence object, or nil when the run is
+// not waiting behind an active same-agent run. Rows come from JSON, so the
+// nested object is a map. Advisory display only: a malformed value is ignored
+// rather than failing the listing.
+func runClaimFence(run map[string]any) map[string]any {
+	fence, ok := run["claim_fence"].(map[string]any)
+	if !ok || len(fence) == 0 {
+		return nil
+	}
+	return fence
 }
 
 func runIssueUsage(cmd *cobra.Command, args []string) error {

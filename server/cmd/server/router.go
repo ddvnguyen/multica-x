@@ -2150,6 +2150,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/tiers/{tierId}/members/{memberId}", h.DeleteModelTierMember)
 					r.Put("/tiers/{tierId}", h.UpdateModelTier)
 					r.Delete("/tiers/{tierId}", h.DeleteModelTier)
+					// M-772: explicit re-check — clears an armed provider cooldown
+					// on the tier and all its members without DB access.
+					r.Post("/tiers/{tierId}/clear-cooldown", h.ClearModelTierCooldown)
 					// Custom runtime profile mutations (admin-only).
 					// Per-workspace accounts (freebuff-desktop).
 					r.Post("/accounts", h.CreateWorkspaceAccount)

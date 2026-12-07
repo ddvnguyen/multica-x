@@ -888,6 +888,57 @@ func TestLoadConfig_ToolWatchdogDefaultsToIdleWatchdog(t *testing.T) {
 	}
 }
 
+// TestLoadConfig_FirstOutputWatchdog pins M-769's resolution rules: the early
+// budget exists only as a shorter first-output bound, so it never survives as
+// dead config next to an idle budget it could not shorten, and the global
+// MULTICA_AGENT_IDLE_WATCHDOG=0 switch still disables the whole suite.
+func TestLoadConfig_FirstOutputWatchdog(t *testing.T) {
+	stageFakeAgent(t)
+	for _, key := range []string{
+		"MULTICA_AGENT_IDLE_WATCHDOG",
+		"MULTICA_AGENT_TOOL_WATCHDOG",
+		"MULTICA_AGENT_FIRST_OUTPUT_WATCHDOG",
+	} {
+		t.Setenv(key, "")
+	}
+
+	load := func(t *testing.T) Config {
+		t.Helper()
+		cfg, err := LoadConfig(Overrides{
+			ServerURL:      "http://localhost:8080",
+			WorkspacesRoot: t.TempDir(),
+		})
+		if err != nil {
+			t.Fatalf("LoadConfig: %v", err)
+		}
+		return cfg
+	}
+
+	if got := load(t).AgentFirstOutputWatchdog; got != DefaultAgentFirstOutputWatchdog {
+		t.Fatalf("AgentFirstOutputWatchdog = %s, want default %s", got, DefaultAgentFirstOutputWatchdog)
+	}
+
+	t.Setenv("MULTICA_AGENT_FIRST_OUTPUT_WATCHDOG", "30s")
+	if got := load(t).AgentFirstOutputWatchdog; got != 30*time.Second {
+		t.Fatalf("AgentFirstOutputWatchdog = %s, want 30s from env", got)
+	}
+
+	// At or above the idle budget there is nothing left to shorten, so the
+	// early budget is dropped instead of being kept as a value that never wins.
+	t.Setenv("MULTICA_AGENT_FIRST_OUTPUT_WATCHDOG", "5m")
+	t.Setenv("MULTICA_AGENT_IDLE_WATCHDOG", "4m")
+	if got := load(t).AgentFirstOutputWatchdog; got != 0 {
+		t.Fatalf("AgentFirstOutputWatchdog = %s, want 0 when not shorter than the idle budget", got)
+	}
+
+	// The global off switch stays authoritative.
+	t.Setenv("MULTICA_AGENT_FIRST_OUTPUT_WATCHDOG", "30s")
+	t.Setenv("MULTICA_AGENT_IDLE_WATCHDOG", "0")
+	if got := load(t).AgentFirstOutputWatchdog; got != 0 {
+		t.Fatalf("AgentFirstOutputWatchdog = %s, want 0 when the idle watchdog is off", got)
+	}
+}
+
 // TestLoadConfig_CodexSemanticInactivityDerivesFromWatchdog pins the fix for
 // the gap the 2h change left behind: Codex's own semantic-inactivity timer is
 // not tool-aware, so if it keeps a 10m ceiling it kills a quiet build long
