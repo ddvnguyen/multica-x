@@ -201,7 +201,19 @@ func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog.Info("feedback submitted", append(logger.RequestAttrs(r), "feedback_id", uuidToString(fb.ID))...)
+	// The same bounded dimensions the Prometheus counter carries go on the
+	// structured log line, so the Loki copy of a report is filterable by
+	// type / severity / host (M-787 S3).
+	hostLabel := ""
+	if host != nil {
+		hostLabel = host.Host
+	}
+	slog.Info("feedback submitted", append(logger.RequestAttrs(r),
+		"feedback_id", uuidToString(fb.ID),
+		"type", reportType,
+		"severity", severity,
+		"host", hostLabel,
+	)...)
 
 	// Best-effort triage card: a report with type/severity filed from a
 	// workspace whose Feedback project is configured gets its own card in the
@@ -222,6 +234,11 @@ func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 		feedbackImageRegex.MatchString(message),
 		platform,
 		version,
+		analytics.FeedbackReportDimensions{
+			Type:     reportType,
+			Severity: severity,
+			Host:     hostLabel,
+		},
 	))
 
 	writeJSON(w, http.StatusCreated, FeedbackResponse{

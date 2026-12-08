@@ -616,12 +616,22 @@ func CloudWaitlistJoined(userID string, hasReason bool) Event {
 	}
 }
 
+// FeedbackReportDimensions are the report-issue tracer fields (M-787 S3).
+// Every value is a bounded enum: type and severity are validated on the
+// server, host comes from the client's detectHost() closed set. They are
+// emitted as Prometheus labels, so they must never carry free text.
+type FeedbackReportDimensions struct {
+	Type     string
+	Severity string
+	Host     string
+}
+
 // FeedbackSubmitted fires after a feedback row is successfully inserted.
 // The raw message is stored in the DB and never broadcast — we only emit a
 // coarse length bucket, an image-presence flag, the kind picker selection,
-// and the client platform / version so support can segment without leaking
-// content.
-func FeedbackSubmitted(userID, workspaceID, kind string, messageLen int, hasImages bool, platform, appVersion string) Event {
+// the client platform / version, and the bounded report dimensions (type /
+// severity / host) so support can segment without leaking content.
+func FeedbackSubmitted(userID, workspaceID, kind string, messageLen int, hasImages bool, platform, appVersion string, report FeedbackReportDimensions) Event {
 	props := map[string]any{
 		"message_length_bucket": feedbackLengthBucket(messageLen),
 		"has_images":            hasImages,
@@ -634,6 +644,15 @@ func FeedbackSubmitted(userID, workspaceID, kind string, messageLen int, hasImag
 	}
 	if appVersion != "" {
 		props["app_version"] = appVersion
+	}
+	if report.Type != "" {
+		props["type"] = report.Type
+	}
+	if report.Severity != "" {
+		props["severity"] = report.Severity
+	}
+	if report.Host != "" {
+		props["host"] = report.Host
 	}
 	return Event{
 		Name:        EventFeedbackSubmitted,

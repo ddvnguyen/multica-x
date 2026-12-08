@@ -65,6 +65,9 @@ func NewRegistry(opts RegistryOptions) *Registry {
 
 	if opts.Pool != nil {
 		reg.MustRegister(NewDBCollector(opts.Pool, opts.ReplicaPool))
+		// Triage-queue gauges for the feedback board: a report is triaged by
+		// hand, so the count/age cannot come from a counter (M-787 S3).
+		reg.MustRegister(NewFeedbackStateCollector(NewPostgresFeedbackTriageStateQuerier(opts.Pool)))
 	}
 	if opts.Realtime != nil {
 		reg.MustRegister(NewRealtimeCollector(opts.Realtime))

@@ -1,0 +1,23 @@
+# Prometheus scrape job for the MMX backend (M-787 S3).
+#
+# The backend serves /metrics on a separate management listener that is empty
+# by default: set METRICS_ADDR on the MMX backend to the address below and keep
+# it loopback/private (see SELF_HOSTING_ADVANCED.md, "Prometheus metrics").
+# Do not reuse 9090 — that is Prometheus's own port on dsh-x.
+#
+# Merge this file's job into the host Prometheus scrape_configs (the host config
+# currently has only the hydra jobs). `promtool check config` the merged file
+# before reloading.
+scrape_configs:
+  - job_name: multica-mmx
+    metrics_path: /metrics
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets:
+          # MMX backend METRICS_ADDR. Override this host:port for the real
+          # deployment; it is loopback because both run on dsh-x.
+          - 127.0.0.1:9100
+        labels:
+          env: dsh-x
+          service: multica-mmx

@@ -371,6 +371,9 @@ func (m *BusinessMetrics) IncForEvent(ev analytics.Event) {
 		m.events.feedbackSubmitted.WithLabelValues(
 			NormalizeFeedbackKind(stringProp(ev.Properties, "kind")),
 			NormalizePlatform(stringProp(ev.Properties, "platform")),
+			NormalizeFeedbackType(stringProp(ev.Properties, "type")),
+			NormalizeFeedbackSeverity(stringProp(ev.Properties, "severity")),
+			NormalizeFeedbackHost(stringProp(ev.Properties, "host")),
 		).Inc()
 	case analytics.EventContactSalesSubmitted:
 		m.events.contactSalesSubmitted.WithLabelValues(NormalizeContactSalesSource(stringProp(ev.Properties, "form_source"))).Inc()

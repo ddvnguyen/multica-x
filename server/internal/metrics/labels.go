@@ -36,6 +36,13 @@ const (
 	labelOutcome      = "outcome"
 	labelStage        = "stage"
 	labelClaimPath    = "claim_path"
+
+	// Report-issue tracer labels (M-787 S3). All three are closed enums — the
+	// server validates type/severity and the client only ever reports one of
+	// the detectHost shells — so they stay bounded as Prometheus labels.
+	labelFeedbackType     = "type"
+	labelFeedbackSeverity = "severity"
+	labelFeedbackHost     = "host"
 )
 
 var businessMetricLabels = map[string][]string{
@@ -100,7 +107,7 @@ var businessMetricLabels = map[string][]string{
 	"multica_github_pr_review_total":                   {labelResult},
 	"multica_cloudruntime_request_total":               {labelOp, labelStatus},
 	"multica_cloudruntime_request_duration_seconds":    {labelOp},
-	"multica_feedback_submitted_total":                 {labelKind, labelPlatform},
+	"multica_feedback_submitted_total":                 {labelKind, labelPlatform, labelFeedbackType, labelFeedbackSeverity, labelFeedbackHost},
 	"multica_contact_sales_submitted_total":            {labelSource},
 	"multica_chat_output_local_path_total":             {labelKind},
 	"multica_entitlement_cache_total":                  {labelOutcome},
