@@ -24,7 +24,9 @@ import {
   FEEDBACK_KINDS,
   FEEDBACK_REPORT_TYPES,
   FEEDBACK_REPORT_SEVERITIES,
+  captureReportScreenshot,
   collectHostContext,
+  collectReportLogs,
   isFeedbackContext,
   type FeedbackKind,
   type FeedbackReportSeverity,
@@ -98,6 +100,12 @@ export function FeedbackModal({
       ? (data.severity as FeedbackReportSeverity)
       : "",
   );
+  // S2 attachments (report mode only): screenshot defaults on, logs default
+  // on. Both are user-revocable per submit; a failed capture submits without
+  // the PNG rather than blocking the report.
+  const [includeScreenshot, setIncludeScreenshot] = useState(true);
+  const [includeLogs, setIncludeLogs] = useState(true);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const serverVersion = useConfigStore((s) => s.serverVersion);
   const seededMessage = composeFeedbackInitialMessage(draft.message, incomingInitialMessage);
   const [message, setMessage] = useState(seededMessage);
@@ -146,6 +154,17 @@ export function FeedbackModal({
       const currentUrl = navigation
         ? navigation.getShareableUrl(currentPath(navigation))
         : browserUrl;
+      // S2: capture + buffer attach in report mode only. The dialog node is
+      // the capture target (never document: inside the dsh island a
+      // document-level capture misses the shadow-root page). A null capture
+      // submits text-only.
+      let screenshot: Blob | null = null;
+      if (reportMode && includeScreenshot) {
+        const shot = await captureReportScreenshot(
+          dialogRef.current?.querySelector<HTMLElement>('[role="dialog"]') ?? dialogRef.current,
+        );
+        screenshot = shot?.blob ?? null;
+      }
       await mutation.mutateAsync({
         message: latest,
         url: currentUrl,
@@ -160,6 +179,8 @@ export function FeedbackModal({
                 version: serverVersion || undefined,
                 workspace: workspace?.id,
               }),
+              ...(includeLogs ? { client_logs: collectReportLogs() } : {}),
+              ...(screenshot ? { screenshot } : {}),
             }
           : {}),
       });
@@ -181,7 +202,7 @@ export function FeedbackModal({
       onOpenChange={(v) => !v && onClose()}
       onOpenChangeComplete={onOpenChangeComplete}
     >
-      <DialogContent className="sm:max-w-2xl !h-[28rem] p-0 gap-0 flex flex-col overflow-hidden">
+      <DialogContent ref={dialogRef} className="sm:max-w-2xl !h-[28rem] p-0 gap-0 flex flex-col overflow-hidden">
         <DialogHeader className="px-5 pt-4 pb-2 shrink-0">
           <DialogTitle>{t(($) => $.feedback.title)}</DialogTitle>
           <p className="mt-1 text-caption text-muted-foreground">
@@ -228,6 +249,31 @@ export function FeedbackModal({
                   </option>
                 ))}
               </select>
+            </label>
+          </div>
+        )}
+        {reportMode && (
+          <div className="flex flex-col gap-1 px-5 pb-2 shrink-0">
+            <label className="flex items-center gap-2 text-caption text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={includeScreenshot}
+                onChange={(e) => setIncludeScreenshot(e.target.checked)}
+                className="rounded-sm border-border"
+              />
+              <span>{t(($) => $.feedback.report_include_screenshot)}</span>
+            </label>
+            <p className="pl-6 text-caption text-muted-foreground">
+              {t(($) => $.feedback.report_include_screenshot_hint)}
+            </p>
+            <label className="flex items-center gap-2 text-caption text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={includeLogs}
+                onChange={(e) => setIncludeLogs(e.target.checked)}
+                className="rounded-sm border-border"
+              />
+              <span>{t(($) => $.feedback.report_include_logs)}</span>
             </label>
           </div>
         )}

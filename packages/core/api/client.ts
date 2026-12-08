@@ -366,6 +366,7 @@ import type {
   FeedbackReportType,
 } from "../feedback/types";
 import type { HostContextPayload } from "../feedback/host";
+import type { ReportLogBuffer } from "../feedback/report-buffer";
 import type {
   CloudRuntimeNode,
   CreateCloudRuntimeNodeRequest,
@@ -2217,10 +2218,31 @@ export class ApiClient {
     type?: FeedbackReportType;
     severity?: FeedbackReportSeverity;
     host?: HostContextPayload;
+    client_logs?: ReportLogBuffer;
+    screenshot?: Blob | null;
   }): Promise<CreateFeedbackResponse> {
+    // S2: screenshot uploads ride multipart (JSON `report` part + PNG part)
+    // so the PNG skips the JSON body cap. fetchRaw sets no Content-Type here:
+    // the browser stamps the multipart boundary. Screenshot-less reports stay
+    // JSON, exactly as S1 sent them.
+    if (data.screenshot) {
+      const { screenshot, ...report } = data;
+      const form = new FormData();
+      form.append("report", JSON.stringify(report));
+      form.append("screenshot", screenshot, "screenshot.png");
+      const res = await this.fetchRaw("/api/feedback", {
+        method: "POST",
+        body: form,
+      });
+      const raw = (await res.json()) as unknown;
+      return parseWithFallback(raw, CreateFeedbackResponseSchema, EMPTY_CREATE_FEEDBACK_RESPONSE, {
+        endpoint: "POST /api/feedback",
+      });
+    }
+    const { screenshot: _ignored, ...json } = data;
     const raw = await this.fetch<unknown>("/api/feedback", {
       method: "POST",
-      body: JSON.stringify(data),
+      body: JSON.stringify(json),
     });
     return parseWithFallback(raw, CreateFeedbackResponseSchema, EMPTY_CREATE_FEEDBACK_RESPONSE, {
       endpoint: "POST /api/feedback",
