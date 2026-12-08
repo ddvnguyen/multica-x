@@ -2,7 +2,9 @@ package metrics
 
 import (
 	"math"
+	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -259,6 +261,57 @@ func TestBusinessMetricsRuntimeSweepStage(t *testing.T) {
 	if got := testutil.CollectAndCount(m.runtimeSweepStageDuration); got != 2 {
 		t.Fatalf("runtime sweep duration series = %d, want 2", got)
 	}
+}
+
+// The report-issue tracer dimensions (type / severity / host) ride on the
+// feedback counter as extra labels, and a report that omits them must still
+// land on the "unset" bucket rather than be dropped (M-787 S3).
+func TestBusinessMetricsFeedbackReportDimensions(t *testing.T) {
+	m := NewBusinessMetrics()
+
+	exerciseEvent(m, analytics.EventFeedbackSubmitted, map[string]any{
+		"kind": "general", "platform": "web",
+		"type": "mmx", "severity": "high", "host": "dsh",
+	})
+	if got := testutil.ToFloat64(m.events.feedbackSubmitted.WithLabelValues("general", "web", "mmx", "high", "dsh")); got != 1 {
+		t.Fatalf("report-dimension counter = %v, want 1", got)
+	}
+
+	exerciseEvent(m, analytics.EventFeedbackSubmitted, map[string]any{"kind": "bug"})
+	if got := testutil.ToFloat64(m.events.feedbackSubmitted.WithLabelValues("bug", "unknown", "unset", "unset", "unset")); got != 1 {
+		t.Fatalf("legacy feedback counter = %v, want 1", got)
+	}
+}
+
+// The feedback counter's label set is its public contract: a dimension that
+// silently disappears (or an unbounded one that creeps in) breaks every board
+// built on it. Pin the exact set.
+func TestBusinessMetricsFeedbackLabelSet(t *testing.T) {
+	m := NewBusinessMetrics()
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(m.Collectors()...)
+	exerciseEvent(m, analytics.EventFeedbackSubmitted, map[string]any{"kind": "general"})
+
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	for _, family := range families {
+		if family.GetName() != "multica_feedback_submitted_total" {
+			continue
+		}
+		var names []string
+		for _, label := range family.GetMetric()[0].GetLabel() {
+			names = append(names, label.GetName())
+		}
+		want := []string{"host", "kind", "platform", "severity", "type"}
+		sort.Strings(names)
+		if strings.Join(names, ",") != strings.Join(want, ",") {
+			t.Fatalf("feedback label set = %v, want %v", names, want)
+		}
+		return
+	}
+	t.Fatal("multica_feedback_submitted_total not gathered")
 }
 
 func exerciseEvent(m *BusinessMetrics, name string, props map[string]any) {

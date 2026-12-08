@@ -218,6 +218,40 @@ var (
 		"other":   "other",
 	}
 
+	// Report-issue tracer dimensions (M-787 S3). The report type / severity
+	// are validated server-side against these exact lists; the host is the
+	// closed detectHost() set (packages/core/feedback/host.ts). "unset" is the
+	// bucket for reports that predate the tracer or left the field blank — it
+	// must stay in the allow-list so a legacy report is labelled, not dropped.
+	knownFeedbackTypes = map[string]string{
+		"mmx":      "mmx",
+		"workflow": "workflow",
+		"mcp":      "mcp",
+		"other":    "other",
+		"unset":    "unset",
+	}
+
+	knownFeedbackSeverities = map[string]string{
+		"low":      "low",
+		"medium":   "medium",
+		"high":     "high",
+		"critical": "critical",
+		"unset":    "unset",
+	}
+
+	knownFeedbackHosts = map[string]string{
+		"dsh":         "dsh",
+		"portal":      "portal",
+		"vscode":      "vscode",
+		"code-server": "code-server",
+		"desktop":     "desktop",
+		"browser":     "browser",
+		// Agents file reports through the CLI/MCP path (M-791 S4) and have no
+		// browser host to sniff.
+		"agent": "agent",
+		"unset": "unset",
+	}
+
 	// Evidence kinds for multica_chat_output_local_path_total (MUL-4899). A
 	// closed allowlist is what keeps the offending path out of Prometheus: the
 	// caller passes a classification, never a fragment of the reply.
@@ -413,6 +447,18 @@ func NormalizeDaemonWSKind(value string) string {
 
 func NormalizeFeedbackKind(value string) string {
 	return normalizeFromAllowList(value, knownFeedbackKinds, "other")
+}
+
+func NormalizeFeedbackType(value string) string {
+	return normalizeFromAllowList(value, knownFeedbackTypes, "unset")
+}
+
+func NormalizeFeedbackSeverity(value string) string {
+	return normalizeFromAllowList(value, knownFeedbackSeverities, "unset")
+}
+
+func NormalizeFeedbackHost(value string) string {
+	return normalizeFromAllowList(value, knownFeedbackHosts, "unset")
 }
 
 func NormalizeContactSalesSource(value string) string {

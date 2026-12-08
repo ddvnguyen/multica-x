@@ -50,6 +50,14 @@ func TestNormalizePR3LabelsCollapseUnknownValues(t *testing.T) {
 		{"cloud_status_garbage", metrics.NormalizeCloudStatus, "lol", "error", "error"},
 		{"daemon_ws_kind_unknown", metrics.NormalizeDaemonWSKind, "future_event", "other", "other"},
 		{"feedback_kind_unknown", metrics.NormalizeFeedbackKind, "rant", "other", "other"},
+		{"feedback_type_known", metrics.NormalizeFeedbackType, "mmx", "mmx", "unset"},
+		{"feedback_type_unknown", metrics.NormalizeFeedbackType, "grafana", "unset", "unset"},
+		{"feedback_type_empty", metrics.NormalizeFeedbackType, "", "unset", "unset"},
+		{"feedback_severity_known", metrics.NormalizeFeedbackSeverity, "Critical", "critical", "unset"},
+		{"feedback_severity_unknown", metrics.NormalizeFeedbackSeverity, "p0", "unset", "unset"},
+		{"feedback_host_known_code_server", metrics.NormalizeFeedbackHost, "code-server", "code-server", "unset"},
+		{"feedback_host_known_agent", metrics.NormalizeFeedbackHost, "agent", "agent", "unset"},
+		{"feedback_host_unknown", metrics.NormalizeFeedbackHost, "webshell-1234", "unset", "unset"},
 		{"contact_sales_source_unknown", metrics.NormalizeContactSalesSource, "homepage_modal", "other", "other"},
 	}
 

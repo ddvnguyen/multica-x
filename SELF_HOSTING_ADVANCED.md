@@ -873,6 +873,11 @@ networking, allowlists, NetworkPolicy, or proxy authentication. If you bind
 trusted network, for example a host-local mapping such as
 `127.0.0.1:9090:9090`.
 
+A ready-made `multica-mmx` Prometheus scrape job and a Grafana board for the
+in-app feedback loop (reports by type/severity/host, untriaged queue, API
+client-error rate) live in [`deploy/observability/`](deploy/observability/README.md),
+including the host steps to add them.
+
 ## Go Runtime Profiling
 
 The backend exposes all standard Go pprof routes on the fixed loopback-only
