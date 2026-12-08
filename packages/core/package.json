@@ -233,6 +233,7 @@
     "@formatjs/intl-localematcher": "catalog:",
     "@tanstack/react-query": "catalog:",
     "entities": "catalog:",
+    "html-to-image": "catalog:",
     "i18next": "catalog:",
     "mdast-util-from-markdown": "catalog:",
     "micromark-util-sanitize-uri": "catalog:",

@@ -845,6 +845,9 @@ func main() {
 	go runSourceContextSweeper(sweepCtx, taskSvc)
 	go inboxTrimmer.Run(sweepCtx)
 	go runEnvironmentLogSweeper(sweepCtx, queries)
+	// M-789 S2: report-screenshot retention. Own daily tick like the other
+	// object-store cleanup (source context), not a slot in a faster tick.
+	go runFeedbackScreenshotSweeper(sweepCtx, queries, h.Storage)
 	go runCommentIdempotencySweeper(sweepCtx, queries)
 	if h.ConnectedApps != nil {
 		go h.ConnectedApps.RunSweeper(sweepCtx)

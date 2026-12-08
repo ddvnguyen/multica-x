@@ -102,6 +102,9 @@ catalogs:
     fumadocs-ui:
       specifier: ^16.17.8
       version: 16.17.8
+    html-to-image:
+      specifier: ^1.11.13
+      version: 1.11.13
     i18next:
       specifier: ^26.0.8
       version: 26.0.8
@@ -911,6 +914,9 @@ importers:
       entities:
         specifier: 'catalog:'
         version: 6.0.1
+      html-to-image:
+        specifier: 'catalog:'
+        version: 1.11.13
       i18next:
         specifier: 'catalog:'
         version: 26.0.8(@typescript/typescript6@6.0.2)
@@ -8811,6 +8817,9 @@ packages:
 
   html-parse-stringify@3.0.1:
     resolution: {integrity: sha512-KknJ50kTInJ7qIScF3jeaFRpMpE8/lfiTdzf/twXyPBLAGrLRTmkz3AdTnKeh40X8k9L2fdYwEp/42WGXIRGcg==}
+
+  html-to-image@1.11.13:
+    resolution: {integrity: sha512-cuOPoI7WApyhBElTTb9oqsawRvZ0rHhaHwghRLlTuffoD1B2aDemlCruLeZrUIIdvG7gs9xeELEPm6PhuASqrg==}
 
   html-url-attributes@3.0.1:
     resolution: {integrity: sha512-ol6UPyBWqsrO6EJySPz2O7ZSr856WDrEzM5zMqp+FJJLGMW35cLYmmZnl0vztAZxRUoNZJFTCohfjuIJ8I4QBQ==}
@@ -20606,6 +20615,8 @@ snapshots:
   html-parse-stringify@3.0.1:
     dependencies:
       void-elements: 3.1.0
+
+  html-to-image@1.11.13: {}
 
   html-url-attributes@3.0.1: {}
 

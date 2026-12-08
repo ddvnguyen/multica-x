@@ -16,3 +16,15 @@ export {
   setRegisteredHost,
 } from "./host";
 export type { FeedbackHost, HostContextPayload } from "./host";
+export {
+  clearReportBuffer,
+  collectReportLogs,
+  installReportBuffer,
+} from "./report-buffer";
+export type {
+  ReportAPICall,
+  ReportLogBuffer,
+  ReportLogError,
+} from "./report-buffer";
+export { captureReportScreenshot } from "./screenshot";
+export type { ReportScreenshot } from "./screenshot";

@@ -1975,6 +1975,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/api/auth/refresh", h.RefreshSession)
 		r.Post("/api/upload-file", h.UploadFile)
 		r.Post("/api/feedback", h.CreateFeedback)
+		// M-789 S2: auth-gated report screenshot read. Same authed group as
+		// the submit endpoint; workspace membership is enforced inside the
+		// handler against the report's own workspace.
+		r.Get("/api/feedback/{id}/screenshot", h.GetFeedbackScreenshot)
 		r.With(handler.RequireHumanActor).Post("/api/client-usage", h.UpsertClientUsage)
 
 		// Note (MUL-4309): the generic OpenAI-compatible passthrough endpoints

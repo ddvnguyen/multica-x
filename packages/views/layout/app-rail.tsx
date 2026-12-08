@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -28,6 +28,7 @@ import { decisionsOptions } from "@multica/core/decisions";
 import { useInboxSnoozeWake } from "@multica/core/inbox/use-snooze-wake";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { resolveRailOrder, useRailOrderStore } from "@multica/core/navigation";
+import { installReportBuffer } from "@multica/core/feedback";
 import { useIsGuest } from "@multica/core/permissions";
 import {
   RAIL_SPACES,
@@ -350,6 +351,10 @@ export function AppRail({
   topSlot?: React.ReactNode;
   className?: string;
 }) {
+  // S2 report log buffer: session-wide ring of console errors/warns + API
+  // calls, attached only when the user submits a report with logs ticked.
+  // The rail mounts with the app shell, so pre-report errors are captured.
+  useEffect(() => installReportBuffer(), []);
   const { t } = useT("layout");
   const p = useWorkspacePaths();
   const shell = useAppShell();

@@ -3,12 +3,18 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
@@ -29,12 +35,58 @@ const (
 	feedbackMaxMessageLen                = 10000
 	feedbackHourlyRateLimit              = 10
 	desktopRouteErrorFeedbackContextKind = "desktop_route_error"
-	// feedbackBodyLimit caps the request body at 64 KiB. Message is capped at
+	// feedbackBodyLimit caps a JSON report body at 64 KiB. Message is capped at
 	// 10k chars separately; the extra budget covers JSON overhead, optional
 	// request fields, and diagnostic context without letting an authenticated
 	// client POST megabytes of junk into the metadata JSONB column.
 	feedbackBodyLimit = 64 * 1024
+	// feedbackMultipartLimit caps the whole multipart report (JSON fields +
+	// PNG). The PNG itself is capped separately at feedbackScreenshotMaxBytes;
+	// the margin covers the JSON part, client logs, and multipart framing.
+	feedbackMultipartLimit = 6 * 1024 * 1024
+	// feedbackScreenshotMaxBytes caps the uploaded PNG at 5 MiB. The client
+	// downscales (max edge ~1600px) before upload; anything larger is a
+	// misuse, not a screenshot.
+	feedbackScreenshotMaxBytes = 5 * 1024 * 1024
+	// feedbackClientLogsMaxChars caps the client-log buffer stored in metadata
+	// at 32 KiB of JSON. The ring buffer is already capped client-side (~50
+	// errors/warns, ~30 API calls); this is the backstop against a hostile or
+	// buggy client stuffing the JSONB column.
+	feedbackClientLogsMaxChars = 32 * 1024
+	// feedbackScreenshotRetentionDays is the default file lifetime: the PNG is
+	// deleted purge_after = created + 60d; marking triaged resets it to
+	// triaged_at + 3d (see MarkFeedbackTriaged callers).
+	feedbackScreenshotRetentionDays = 60
+	// feedbackScreenshotTriagedRetentionDays is the file lifetime after the
+	// linked card leaves triage: triaged_at + 3d. The text row is kept.
+	feedbackScreenshotTriagedRetentionDays = 3
 )
+
+// FeedbackClientLogs is the capped prod ring-buffer the report modal attaches
+// on submit (M-789 S2): recent console errors/warns, uncaught errors, and
+// recent API calls, redacted client-side. Stored under metadata.client_logs;
+// never a column, so the shape can grow without a migration.
+type FeedbackClientLogs struct {
+	Errors []FeedbackClientLogError `json:"errors,omitempty"`
+	API    []FeedbackClientAPICall  `json:"api,omitempty"`
+}
+
+// FeedbackClientLogError is one console or uncaught error line.
+type FeedbackClientLogError struct {
+	At      int64  `json:"at"`
+	Source  string `json:"source"`
+	Message string `json:"message"`
+}
+
+// FeedbackClientAPICall is one recent API call (method + redacted path +
+// outcome). No bodies: paths and statuses diagnose "the app failed here"
+// without shipping request payloads to the feedback row.
+type FeedbackClientAPICall struct {
+	Method   string `json:"method"`
+	Path     string `json:"path"`
+	Status   *int   `json:"status,omitempty"`
+	Duration int64  `json:"duration_ms,omitempty"`
+}
 
 // Report types / severities for the report-issue tracer (M-788 S1). Host
 // context travels inside metadata.host (see FeedbackHostContext); type and
@@ -65,7 +117,6 @@ type FeedbackHostContext struct {
 	Theme     string `json:"theme,omitempty"`
 }
 
-
 type FeedbackErrorContext struct {
 	Name    string `json:"name"`
 	Message string `json:"message"`
@@ -87,9 +138,9 @@ type CreateFeedbackRequest struct {
 	// "general", "praise"); anything outside collapses to "other". Empty /
 	// missing falls back to "general" so legacy clients that don't send the
 	// field don't blackhole the metric.
-	Kind        string               `json:"kind"`
-	WorkspaceID *string              `json:"workspace_id,omitempty"`
-	Context     *FeedbackContext     `json:"context,omitempty"`
+	Kind        string           `json:"kind"`
+	WorkspaceID *string          `json:"workspace_id,omitempty"`
+	Context     *FeedbackContext `json:"context,omitempty"`
 	// Type is the report-issue tracer category (M-788 S1): mmx, workflow,
 	// mcp, other. Optional; legacy clients omit it and the column stays NULL.
 	Type *string `json:"type,omitempty"`
@@ -98,6 +149,10 @@ type CreateFeedbackRequest struct {
 	// Host is the client-sniffed host context (detectHost). Stored under
 	// metadata.host so new hosts never need a migration.
 	Host *FeedbackHostContext `json:"host,omitempty"`
+	// ClientLogs is the capped prod ring-buffer (recent console errors/warns,
+	// uncaught errors, recent API calls), redacted client-side. Stored under
+	// metadata.client_logs, truncated server-side to feedbackClientLogsMaxChars.
+	ClientLogs *FeedbackClientLogs `json:"client_logs,omitempty"`
 }
 
 type FeedbackResponse struct {
@@ -111,13 +166,89 @@ func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// S2 multipart: the report modal sends FormData (JSON part + optional PNG)
+	// when a screenshot is attached; legacy and screenshot-less reports stay
+	// JSON. The screenshot must not count against the 64 KiB JSON cap, so the
+	// body limit is chosen per content type.
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		h.createFeedbackMultipart(w, r, userID)
+		return
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, feedbackBodyLimit)
 	var req CreateFeedbackRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	h.storeFeedbackReport(w, r, userID, req, nil)
+}
 
+// createFeedbackMultipart parses an S2 report upload: a `report` JSON part
+// plus an optional `screenshot` PNG part. The PNG is validated (magic bytes,
+// size) before the row is stored, so a rejected upload never leaves a
+// screenshot-less orphan row behind.
+func (h *Handler) createFeedbackMultipart(w http.ResponseWriter, r *http.Request, userID string) {
+	r.Body = http.MaxBytesReader(w, r.Body, feedbackMultipartLimit)
+	if err := r.ParseMultipartForm(feedbackMultipartLimit); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid multipart form")
+		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	var req CreateFeedbackRequest
+	if raw := r.FormValue("report"); raw == "" {
+		writeError(w, http.StatusBadRequest, "missing report field")
+		return
+	} else if err := json.Unmarshal([]byte(raw), &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid report JSON")
+		return
+	}
+
+	var png []byte
+	if files := r.MultipartForm.File["screenshot"]; len(files) > 0 {
+		fh := files[0]
+		if fh.Size > feedbackScreenshotMaxBytes {
+			writeError(w, http.StatusRequestEntityTooLarge, "screenshot too large")
+			return
+		}
+		f, err := fh.Open()
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "failed to read screenshot")
+			return
+		}
+		defer f.Close()
+		// LimitReader enforces the cap even when the client lies in the header.
+		buf, err := io.ReadAll(io.LimitReader(f, feedbackScreenshotMaxBytes+1))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "failed to read screenshot")
+			return
+		}
+		if int64(len(buf)) > feedbackScreenshotMaxBytes {
+			writeError(w, http.StatusRequestEntityTooLarge, "screenshot too large")
+			return
+		}
+		if !isPNGMagic(buf) {
+			writeError(w, http.StatusBadRequest, "screenshot must be a PNG")
+			return
+		}
+		png = buf
+	}
+	h.storeFeedbackReport(w, r, userID, req, png)
+}
+
+func isPNGMagic(buf []byte) bool {
+	return len(buf) >= 8 &&
+		buf[0] == 0x89 && buf[1] == 0x50 && buf[2] == 0x4E && buf[3] == 0x47 &&
+		buf[4] == 0x0D && buf[5] == 0x0A && buf[6] == 0x1A && buf[7] == 0x0A
+}
+
+// storeFeedbackReport validates and stores one report for both transports
+// (JSON and multipart). png is nil unless a validated PNG was attached. The
+// object is uploaded before the row insert, so a failed upload rejects the
+// report instead of leaving a row pointing at a missing file.
+func (h *Handler) storeFeedbackReport(w http.ResponseWriter, r *http.Request, userID string, req CreateFeedbackRequest, png []byte) {
 	message := strings.TrimSpace(req.Message)
 	if message == "" {
 		writeError(w, http.StatusBadRequest, "message is required")
@@ -171,6 +302,17 @@ func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 	if host != nil {
 		metadata["host"] = host
 	}
+	if req.ClientLogs != nil {
+		if logsJSON, err := json.Marshal(req.ClientLogs); err == nil {
+			if len(logsJSON) > feedbackClientLogsMaxChars {
+				logsJSON = logsJSON[:feedbackClientLogsMaxChars]
+			}
+			var logsRaw json.RawMessage = logsJSON
+			metadata["client_logs"] = logsRaw
+		} else {
+			slog.Warn("marshal feedback client logs failed", append(logger.RequestAttrs(r), "error", err)...)
+		}
+	}
 	metaBytes, err := json.Marshal(metadata)
 	if err != nil {
 		// The map contains only known JSON-compatible values, but fall through
@@ -187,18 +329,51 @@ func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 		workspaceID = ws
 	}
 
-	fb, err := h.Queries.CreateFeedback(r.Context(), db.CreateFeedbackParams{
-		UserID:      parseUUID(userID),
-		Message:     message,
-		Metadata:    metaBytes,
-		WorkspaceID: workspaceID,
-		Type:        pgtype.Text{String: reportType, Valid: reportType != ""},
-		Severity:    pgtype.Text{String: severity, Valid: severity != ""},
-	})
-	if err != nil {
-		slog.Warn("create feedback failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to submit feedback")
-		return
+	// Screenshot upload (multipart only): the object lands first under
+	// feedback/<yyyy-mm>/<id>.png; the row stores the key. Storage
+	// misconfiguration rejects the whole report with 502 — a report that
+	// claims a screenshot it doesn't have is worse than no report, and the
+	// client retries without the attachment. `screenshot_path` holds the
+	// storage key (S3 or local), not a URL; reads go through the auth-gated
+	// GET so revoking workspace membership revokes the image too.
+	screenshotKey := ""
+	if len(png) > 0 {
+		if h.Storage == nil {
+			slog.Warn("feedback screenshot rejected: storage not configured", logger.RequestAttrs(r)...)
+			writeError(w, http.StatusBadGateway, "screenshot storage not configured")
+			return
+		}
+		now := time.Now().UTC()
+		screenshotKey = fmt.Sprintf("feedback/%04d-%02d/%s.png", now.Year(), int(now.Month()), uuid.NewString())
+		if _, err := h.Storage.Upload(r.Context(), screenshotKey, png, "image/png", "screenshot.png"); err != nil {
+			slog.Warn("feedback screenshot upload failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusBadGateway, "failed to store screenshot")
+			return
+		}
+	}
+
+	var fb db.Feedback
+	if screenshotKey != "" {
+		purgeAfter := pgtype.Timestamptz{Time: time.Now().UTC().AddDate(0, 0, feedbackScreenshotRetentionDays), Valid: true}
+		fb, err = h.Queries.CreateFeedbackWithScreenshot(r.Context(), db.CreateFeedbackWithScreenshotParams{
+			UserID:         parseUUID(userID),
+			Message:        message,
+			Metadata:       metaBytes,
+			WorkspaceID:    workspaceID,
+			Type:           pgtype.Text{String: reportType, Valid: reportType != ""},
+			Severity:       pgtype.Text{String: severity, Valid: severity != ""},
+			ScreenshotPath: pgtype.Text{String: screenshotKey, Valid: true},
+			PurgeAfter:     purgeAfter,
+		})
+	} else {
+		fb, err = h.Queries.CreateFeedback(r.Context(), db.CreateFeedbackParams{
+			UserID:      parseUUID(userID),
+			Message:     message,
+			Metadata:    metaBytes,
+			WorkspaceID: workspaceID,
+			Type:        pgtype.Text{String: reportType, Valid: reportType != ""},
+			Severity:    pgtype.Text{String: severity, Valid: severity != ""},
+		})
 	}
 
 	// The same bounded dimensions the Prometheus counter carries go on the
@@ -303,8 +478,18 @@ func normalizeFeedbackHost(host *FeedbackHostContext) *FeedbackHostContext {
 // maybeCreateFeedbackTriageCard files the report as a card in the configured
 // Feedback project's `triage` status and links it back to the feedback row.
 // Failures are logged, never surfaced: the report itself is already stored.
+//
+// S2 gating (M-789 folded decision): only report-issue reports (type != "")
+// file cards. Legacy /api/feedback posts (Help-menu feedback, no type) stay
+// card-less — every praise message filing a triage card was the noise the
+// gate removes. The card is assigned to the Feedback project's own lead
+// (agent or member), so triage lands in someone's queue instead of the
+// unassigned void.
 func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback, userID, message, reportType, severity string, host *FeedbackHostContext) {
 	if h.IssueService == nil {
+		return
+	}
+	if reportType == "" {
 		return
 	}
 	projectID := strings.TrimSpace(os.Getenv(feedbackTriageProjectIDEnv))
@@ -340,7 +525,7 @@ func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback,
 			desc.WriteString("\ntheme: " + host.Theme)
 		}
 	}
-	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
+	params := service.IssueCreateParams{
 		WorkspaceID: fb.WorkspaceID,
 		Title:       title,
 		Description: pgtype.Text{String: desc.String(), Valid: true},
@@ -349,7 +534,22 @@ func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback,
 		CreatorType: "member",
 		CreatorID:   parseUUID(userID),
 		ProjectID:   projectUUID,
-	}, service.IssueCreateOpts{})
+	}
+	// Assign the Feedback project's lead so the card is actionable on sight.
+	// A project without a lead keeps the card unassigned (as S1 did).
+	if proj, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectUUID, WorkspaceID: fb.WorkspaceID}); err == nil {
+		if proj.LeadID.Valid {
+			params.AssigneeID = proj.LeadID
+			if proj.LeadType.Valid && proj.LeadType.String != "" {
+				params.AssigneeType = pgtype.Text{String: proj.LeadType.String, Valid: true}
+			} else {
+				params.AssigneeType = pgtype.Text{String: "member", Valid: true}
+			}
+		}
+	} else {
+		slog.Warn("feedback triage project lookup failed", append(logger.RequestAttrs(r), "error", err)...)
+	}
+	res, err := h.IssueService.Create(r.Context(), params, service.IssueCreateOpts{})
 	if err != nil {
 		slog.Warn("create feedback triage card failed", append(logger.RequestAttrs(r), "error", err, "feedback_id", uuidToString(fb.ID))...)
 		return
@@ -381,7 +581,6 @@ func feedbackTriageTitle(message string) string {
 	return first
 }
 
-
 // feedbackTriageStatus returns "triage" when the Feedback project's workflow
 // lists it, else "todo". Uses the catalog directly (no HTTP status write, so
 // no resolveIssueStatusKey which writes errors to a response).
@@ -394,4 +593,111 @@ func (h *Handler) feedbackTriageStatus(ctx context.Context, workspaceID, project
 		return feedbackTriageStatus
 	}
 	return "todo"
+}
+
+// GetFeedbackScreenshot serves a report's PNG through the existing storage
+// backend (S3 or local). Auth-gated twice: the caller must be authenticated
+// (route sits inside the authed group) and must belong to the report's
+// workspace, so removing a member revokes their image access with the
+// membership itself. No-store: membership can change between views and the
+// file can be purged by the retention sweeper.
+func (h *Handler) GetFeedbackScreenshot(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireUserID(w, r); !ok {
+		return
+	}
+	feedbackID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "feedback id")
+	if !ok {
+		return
+	}
+	fb, err := h.Queries.GetFeedback(r.Context(), feedbackID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "feedback not found")
+		return
+	}
+	if !fb.ScreenshotPath.Valid || fb.ScreenshotPath.String == "" {
+		writeError(w, http.StatusNotFound, "no screenshot attached")
+		return
+	}
+	if fb.WorkspaceID.Valid {
+		if _, ok := h.requireWorkspaceMember(w, r, uuidToString(fb.WorkspaceID), "feedback not found"); !ok {
+			return
+		}
+	}
+	if h.Storage == nil {
+		writeError(w, http.StatusBadGateway, "screenshot storage not configured")
+		return
+	}
+	key := fb.ScreenshotPath.String
+	if strings.Contains(key, "..") {
+		slog.Warn("feedback screenshot path traversal refused", logger.RequestAttrs(r)...)
+		writeError(w, http.StatusNotFound, "feedback not found")
+		return
+	}
+	reader, err := h.Storage.GetReader(r.Context(), key)
+	if err != nil {
+		slog.Warn("feedback screenshot read failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusNotFound, "screenshot not found")
+		return
+	}
+	defer reader.Close()
+	body, err := io.ReadAll(io.LimitReader(reader, feedbackScreenshotMaxBytes+1))
+	if err != nil {
+		slog.Warn("feedback screenshot stream failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusBadGateway, "failed to read screenshot")
+		return
+	}
+	if int64(len(body)) > feedbackScreenshotMaxBytes {
+		writeError(w, http.StatusBadGateway, "screenshot too large")
+		return
+	}
+	if !isPNGMagic(body) {
+		slog.Warn("feedback screenshot stored bytes are not PNG", logger.RequestAttrs(r)...)
+		writeError(w, http.StatusBadGateway, "stored screenshot invalid")
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	if _, err := w.Write(body); err != nil {
+		slog.Warn("feedback screenshot write failed", append(logger.RequestAttrs(r), "error", err)...)
+	}
+}
+
+// sweepFeedbackScreenshotStore is the storage surface the retention sweeper
+// needs: delete-by-key with the error surfaced so a failed delete retries
+// next round instead of nulling the path on a file that still exists.
+// *storage.Storage satisfies it; tests stub it.
+type sweepFeedbackScreenshotStore interface {
+	DeleteObject(ctx context.Context, key string) error
+}
+
+// SweepFeedbackScreenshots deletes retention-expired PNG objects and nulls
+// their paths, keeping the text rows. Bounded per round (limit); the sweeper
+// calls it on its tick. Returns the number of files actually deleted.
+func SweepFeedbackScreenshots(ctx context.Context, queries *db.Queries, store sweepFeedbackScreenshotStore, limit int32) (int, error) {
+	rows, err := queries.ListExpiredFeedbackScreenshots(ctx, limit)
+	if err != nil {
+		return 0, err
+	}
+	deleted := 0
+	for _, row := range rows {
+		key := ""
+		if row.ScreenshotPath.Valid {
+			key = row.ScreenshotPath.String
+		}
+		if key == "" || strings.Contains(key, "..") {
+			continue
+		}
+		if err := store.DeleteObject(ctx, key); err != nil {
+			slog.Warn("feedback screenshot sweep delete failed", "feedback_id", uuidToString(row.ID), "key", key, "error", err)
+			continue
+		}
+		if err := queries.ClearFeedbackScreenshot(ctx, row.ID); err != nil {
+			slog.Warn("feedback screenshot sweep clear failed", "feedback_id", uuidToString(row.ID), "error", err)
+			continue
+		}
+		deleted++
+	}
+	return deleted, nil
 }

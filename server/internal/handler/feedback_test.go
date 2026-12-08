@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -454,5 +456,346 @@ func TestMarkFeedbackTriagedOnLeavingTriage(t *testing.T) {
 	}
 	if !marked.TriagedAt.Valid {
 		t.Fatal("expected triaged_at set")
+	}
+}
+
+// testPNG is the smallest valid PNG (1x1). Magic bytes + IHDR + IEND.
+var testPNG = []byte{
+	0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+	0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+	0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+	0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41,
+	0x54, 0x08, 0xD7, 0x63, 0xF8, 0xFF, 0xFF, 0x3F,
+	0x00, 0x05, 0xFE, 0x02, 0xFE, 0xDC, 0xCC, 0x59,
+	0xE7, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+	0x44, 0xAE, 0x42, 0x60, 0x82,
+}
+
+func feedbackMultipartRequest(t *testing.T, report string, screenshot []byte, filename string) *http.Request {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("report", report); err != nil {
+		t.Fatal(err)
+	}
+	if screenshot != nil {
+		part, err := writer.CreateFormFile("screenshot", filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(screenshot); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "/api/feedback", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("X-User-ID", testUserID)
+	req.Header.Set("X-Workspace-ID", testWorkspaceID)
+	return req
+}
+
+func useFeedbackTestStorage(t *testing.T) *mockStorage {
+	t.Helper()
+	store := &mockStorage{}
+	orig := testHandler.Storage
+	testHandler.Storage = store
+	t.Cleanup(func() { testHandler.Storage = orig })
+	return store
+}
+
+func TestCreateFeedbackMultipartWithScreenshot(t *testing.T) {
+	clearFeedbackForTestUser(t)
+	store := useFeedbackTestStorage(t)
+
+	reportType := "mmx"
+	req := feedbackMultipartRequest(t, `{"message":"island blank on open","type":"`+reportType+`"}`, testPNG, "shot.png")
+	w := httptest.NewRecorder()
+	testHandler.CreateFeedback(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp FeedbackResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	var path pgtype.Text
+	var purge pgtype.Timestamptz
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT screenshot_path, purge_after FROM feedback WHERE id = $1`,
+		parseUUID(resp.ID),
+	).Scan(&path, &purge); err != nil {
+		t.Fatalf("load feedback row: %v", err)
+	}
+	if !path.Valid || !strings.HasPrefix(path.String, "feedback/") || !strings.HasSuffix(path.String, ".png") {
+		t.Fatalf("screenshot_path = %q, want feedback/<yyyy-mm>/<id>.png shape", path.String)
+	}
+	if !purge.Valid {
+		t.Fatal("expected purge_after set on screenshot report")
+	}
+	if got := len(store.files[path.String]); got != len(testPNG) {
+		t.Fatalf("stored object = %d bytes, want %d", got, len(testPNG))
+	}
+}
+
+func TestCreateFeedbackMultipartRejectsNonPNG(t *testing.T) {
+	clearFeedbackForTestUser(t)
+	useFeedbackTestStorage(t)
+
+	req := feedbackMultipartRequest(t, `{"message":"bad shot","type":"mmx"}`, []byte("not a png"), "shot.png")
+	w := httptest.NewRecorder()
+	testHandler.CreateFeedback(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCreateFeedbackMultipartRejectsOversize(t *testing.T) {
+	clearFeedbackForTestUser(t)
+	useFeedbackTestStorage(t)
+
+	big := make([]byte, feedbackScreenshotMaxBytes+1)
+	copy(big, testPNG)
+	req := feedbackMultipartRequest(t, `{"message":"huge shot","type":"mmx"}`, big, "shot.png")
+	w := httptest.NewRecorder()
+	testHandler.CreateFeedback(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCreateFeedbackMultipartMissingStorage(t *testing.T) {
+	clearFeedbackForTestUser(t)
+	// testHandler.Storage is nil in the shared suite setup: a screenshot
+	// report must fail closed, not store a row pointing at nothing.
+	if testHandler.Storage != nil {
+		t.Skip("shared handler has storage configured; covered by the happy path")
+	}
+	req := feedbackMultipartRequest(t, `{"message":"no store","type":"mmx"}`, testPNG, "shot.png")
+	w := httptest.NewRecorder()
+	testHandler.CreateFeedback(w, req)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestLegacyFeedbackFilesNoTriageCard(t *testing.T) {
+	clearFeedbackForTestUser(t)
+
+	var projectID string
+	if err := testPool.QueryRow(context.Background(),
+		`INSERT INTO project (workspace_id, title) VALUES ($1, 'Feedback') RETURNING id`,
+		parseUUID(testWorkspaceID),
+	).Scan(&projectID); err != nil {
+		t.Fatalf("create feedback project: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1::uuid`, projectID)
+		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1::uuid`, projectID)
+	})
+	t.Setenv("FEEDBACK_TRIAGE_PROJECT_ID", projectID)
+
+	// Legacy Help-menu post: no type. Stored, but no card.
+	req := newRequest("POST", "/api/feedback", CreateFeedbackRequest{Message: "love the product"})
+	w := httptest.NewRecorder()
+	testHandler.CreateFeedback(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp FeedbackResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	var issueID pgtype.UUID
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT issue_id FROM feedback WHERE id = $1`, parseUUID(resp.ID),
+	).Scan(&issueID); err != nil {
+		t.Fatalf("load feedback link: %v", err)
+	}
+	if issueID.Valid {
+		t.Fatalf("legacy post filed card %s, want no card", uuidToString(issueID))
+	}
+}
+
+func TestTriageCardAssignedToProjectLead(t *testing.T) {
+	clearFeedbackForTestUser(t)
+
+	// Feedback project led by the test user as a member lead.
+	var projectID string
+	if err := testPool.QueryRow(context.Background(),
+		`INSERT INTO project (workspace_id, title, lead_type, lead_id)
+		 VALUES ($1, 'Feedback', 'member', $2) RETURNING id`,
+		parseUUID(testWorkspaceID), parseUUID(testUserID),
+	).Scan(&projectID); err != nil {
+		t.Fatalf("create feedback project: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1::uuid`, projectID)
+		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1::uuid`, projectID)
+	})
+	t.Setenv("FEEDBACK_TRIAGE_PROJECT_ID", projectID)
+
+	reportType := "workflow"
+	req := newRequest("POST", "/api/feedback", CreateFeedbackRequest{
+		Message:     "assign me",
+		Type:        &reportType,
+		WorkspaceID: &testWorkspaceID,
+	})
+	w := httptest.NewRecorder()
+	testHandler.CreateFeedback(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp FeedbackResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	var cardAssignee pgtype.UUID
+	var cardAssigneeType pgtype.Text
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT i.assignee_id, i.assignee_type FROM issue i
+		 JOIN feedback f ON f.issue_id = i.id WHERE f.id = $1`,
+		parseUUID(resp.ID),
+	).Scan(&cardAssignee, &cardAssigneeType); err != nil {
+		t.Fatalf("load card assignee: %v", err)
+	}
+	if !cardAssignee.Valid || uuidToString(cardAssignee) != testUserID {
+		t.Fatalf("card assignee = %q, want project lead %q", uuidToString(cardAssignee), testUserID)
+	}
+	if !cardAssigneeType.Valid || cardAssigneeType.String != "member" {
+		t.Fatalf("card assignee_type = %q, want member", cardAssigneeType.String)
+	}
+}
+
+func TestGetFeedbackScreenshotRoundTrip(t *testing.T) {
+	clearFeedbackForTestUser(t)
+	store := useFeedbackTestStorage(t)
+
+	reportType := "mcp"
+	req := feedbackMultipartRequest(t, `{"message":"see pic","type":"`+reportType+`","workspace_id":"`+testWorkspaceID+`"}`, testPNG, "shot.png")
+	w := httptest.NewRecorder()
+	testHandler.CreateFeedback(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("submit: expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp FeedbackResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	get := httptest.NewRequest("GET", "/api/feedback/"+resp.ID+"/screenshot", nil)
+	get.Header.Set("X-User-ID", testUserID)
+	get.Header.Set("X-Workspace-ID", testWorkspaceID)
+	get = withURLParam(get, "id", resp.ID)
+	gw := httptest.NewRecorder()
+	testHandler.GetFeedbackScreenshot(gw, get)
+	if gw.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", gw.Code, gw.Body.String())
+	}
+	if ct := gw.Header().Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("content-type = %q, want image/png", ct)
+	}
+	if !bytes.Equal(gw.Body.Bytes(), testPNG) {
+		t.Fatal("screenshot bytes differ from upload")
+	}
+	_ = store
+}
+
+func TestSweepFeedbackScreenshotsExpiresFiles(t *testing.T) {
+	clearFeedbackForTestUser(t)
+	store := useFeedbackTestStorage(t)
+	ctx := context.Background()
+
+	var feedbackID pgtype.UUID
+	var key string
+	if err := testPool.QueryRow(ctx,
+		`INSERT INTO feedback (user_id, workspace_id, message, screenshot_path, purge_after)
+		 VALUES ($1, $2, 'old pic', 'feedback/2025-01/expired.png', now() - interval '1 hour')
+		 RETURNING id`,
+		parseUUID(testUserID), parseUUID(testWorkspaceID),
+	).Scan(&feedbackID); err != nil {
+		t.Fatalf("insert expired feedback: %v", err)
+	}
+	key = "feedback/2025-01/expired.png"
+	if _, err := store.Upload(ctx, key, testPNG, "image/png", "expired.png"); err != nil {
+		t.Fatalf("seed store: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `DELETE FROM feedback WHERE id = $1`, feedbackID)
+	})
+
+	deleted, err := SweepFeedbackScreenshots(ctx, testHandler.Queries, store, 100)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted = %d, want 1", deleted)
+	}
+	if _, ok := store.files[key]; ok {
+		t.Fatal("expected object deleted from store")
+	}
+	var path pgtype.Text
+	if err := testPool.QueryRow(ctx,
+		`SELECT screenshot_path FROM feedback WHERE id = $1`, feedbackID,
+	).Scan(&path); err != nil {
+		t.Fatalf("load feedback row: %v", err)
+	}
+	if path.Valid {
+		t.Fatalf("screenshot_path = %q, want NULL (row kept)", path.String)
+	}
+	var message string
+	if err := testPool.QueryRow(ctx,
+		`SELECT message FROM feedback WHERE id = $1`, feedbackID,
+	).Scan(&message); err != nil {
+		t.Fatalf("text row gone: %v", err)
+	}
+}
+
+func TestMarkFeedbackTriagedShortensRetention(t *testing.T) {
+	clearFeedbackForTestUser(t)
+	ctx := context.Background()
+
+	var feedbackID, issueID string
+	if err := testPool.QueryRow(ctx,
+		`INSERT INTO feedback (user_id, workspace_id, message, type, status, screenshot_path, purge_after)
+		 VALUES ($1, $2, 'triage me', 'mmx', 'new', 'feedback/2026-12/shot.png', now() + interval '60 days') RETURNING id`,
+		parseUUID(testUserID), parseUUID(testWorkspaceID),
+	).Scan(&feedbackID); err != nil {
+		t.Fatalf("insert feedback: %v", err)
+	}
+	if err := testPool.QueryRow(ctx,
+		`INSERT INTO issue (workspace_id, title, status, priority, creator_type, creator_id, position, number)
+		 VALUES ($1, 'triage card', 'triage', 'none', 'member', $2, 0, 999998) RETURNING id`,
+		parseUUID(testWorkspaceID), parseUUID(testUserID),
+	).Scan(&issueID); err != nil {
+		t.Fatalf("insert card: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1::uuid`, issueID)
+		testPool.Exec(ctx, `DELETE FROM feedback WHERE id = $1::uuid`, feedbackID)
+	})
+	if _, err := testPool.Exec(ctx,
+		`UPDATE feedback SET issue_id = $1::uuid WHERE id = $2::uuid`, issueID, feedbackID,
+	); err != nil {
+		t.Fatalf("link feedback: %v", err)
+	}
+	marked, err := testHandler.Queries.MarkFeedbackTriaged(ctx, parseUUID(issueID))
+	if err != nil {
+		t.Fatalf("mark triaged: %v", err)
+	}
+	if !marked.PurgeAfter.Valid {
+		t.Fatal("expected purge_after set")
+	}
+	var days float64
+	if err := testPool.QueryRow(ctx,
+		`SELECT EXTRACT(EPOCH FROM (purge_after - now())) / 86400 FROM feedback WHERE id = $1::uuid`, feedbackID,
+	).Scan(&days); err != nil {
+		t.Fatalf("load purge_after: %v", err)
+	}
+	if days < 2.9 || days > 3.1 {
+		t.Fatalf("purge_after = %.2f days out, want ~3d", days)
 	}
 }

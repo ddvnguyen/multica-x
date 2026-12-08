@@ -11,6 +11,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearFeedbackScreenshot = `-- name: ClearFeedbackScreenshot :exec
+UPDATE feedback SET screenshot_path = NULL WHERE id = $1
+`
+
+// M-789 S2: file deleted (or already gone); null the path, keep the text row.
+func (q *Queries) ClearFeedbackScreenshot(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, clearFeedbackScreenshot, id)
+	return err
+}
+
 const countRecentFeedbackByUser = `-- name: CountRecentFeedbackByUser :one
 SELECT count(*) FROM feedback
 WHERE user_id = $1 AND created_at > now() - interval '1 hour'
@@ -47,6 +57,82 @@ func (q *Queries) CreateFeedback(ctx context.Context, arg CreateFeedbackParams) 
 		arg.Type,
 		arg.Severity,
 	)
+	var i Feedback
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.Message,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.Type,
+		&i.Severity,
+		&i.Status,
+		&i.IssueID,
+		&i.TriagedAt,
+		&i.ScreenshotPath,
+		&i.PurgeAfter,
+	)
+	return i, err
+}
+
+const createFeedbackWithScreenshot = `-- name: CreateFeedbackWithScreenshot :one
+INSERT INTO feedback (user_id, workspace_id, message, metadata, type, severity, screenshot_path, purge_after)
+VALUES ($1, $4, $2, $3, $5, $6, $7, $8)
+RETURNING id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after
+`
+
+type CreateFeedbackWithScreenshotParams struct {
+	UserID         pgtype.UUID        `json:"user_id"`
+	Message        string             `json:"message"`
+	Metadata       []byte             `json:"metadata"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	Type           pgtype.Text        `json:"type"`
+	Severity       pgtype.Text        `json:"severity"`
+	ScreenshotPath pgtype.Text        `json:"screenshot_path"`
+	PurgeAfter     pgtype.Timestamptz `json:"purge_after"`
+}
+
+// M-789 S2: report-issue screenshot. Same as CreateFeedback plus the stored
+// object path and the retention deadline (created+60d, or triaged_at+3d once
+// the linked card leaves triage).
+func (q *Queries) CreateFeedbackWithScreenshot(ctx context.Context, arg CreateFeedbackWithScreenshotParams) (Feedback, error) {
+	row := q.db.QueryRow(ctx, createFeedbackWithScreenshot,
+		arg.UserID,
+		arg.Message,
+		arg.Metadata,
+		arg.WorkspaceID,
+		arg.Type,
+		arg.Severity,
+		arg.ScreenshotPath,
+		arg.PurgeAfter,
+	)
+	var i Feedback
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.Message,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.Type,
+		&i.Severity,
+		&i.Status,
+		&i.IssueID,
+		&i.TriagedAt,
+		&i.ScreenshotPath,
+		&i.PurgeAfter,
+	)
+	return i, err
+}
+
+const getFeedback = `-- name: GetFeedback :one
+SELECT id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after FROM feedback WHERE id = $1 LIMIT 1
+`
+
+// M-789 S2: load one report for the auth-gated screenshot read.
+func (q *Queries) GetFeedback(ctx context.Context, id pgtype.UUID) (Feedback, error) {
+	row := q.db.QueryRow(ctx, getFeedback, id)
 	var i Feedback
 	err := row.Scan(
 		&i.ID,
@@ -122,12 +208,48 @@ func (q *Queries) LinkFeedbackIssue(ctx context.Context, arg LinkFeedbackIssuePa
 	return i, err
 }
 
+const listExpiredFeedbackScreenshots = `-- name: ListExpiredFeedbackScreenshots :many
+SELECT id, screenshot_path FROM feedback
+WHERE purge_after IS NOT NULL AND purge_after <= now() AND screenshot_path IS NOT NULL
+ORDER BY purge_after ASC
+LIMIT $1
+`
+
+type ListExpiredFeedbackScreenshotsRow struct {
+	ID             pgtype.UUID `json:"id"`
+	ScreenshotPath pgtype.Text `json:"screenshot_path"`
+}
+
+// M-789 S2: retention sweeper batch. Only rows whose file is still on disk.
+func (q *Queries) ListExpiredFeedbackScreenshots(ctx context.Context, limit int32) ([]ListExpiredFeedbackScreenshotsRow, error) {
+	rows, err := q.db.Query(ctx, listExpiredFeedbackScreenshots, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListExpiredFeedbackScreenshotsRow{}
+	for rows.Next() {
+		var i ListExpiredFeedbackScreenshotsRow
+		if err := rows.Scan(&i.ID, &i.ScreenshotPath); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markFeedbackTriaged = `-- name: MarkFeedbackTriaged :one
-UPDATE feedback SET status = 'triaged', triaged_at = now()
+UPDATE feedback SET status = 'triaged', triaged_at = now(),
+    purge_after = CASE WHEN screenshot_path IS NOT NULL THEN now() + interval '3 days' ELSE purge_after END
 WHERE issue_id = $1 AND status = 'new'
 RETURNING id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after
 `
 
+// M-789 S2: leaving triage shortens screenshot retention to triaged_at+3d
+// (was created+60d). Text row and triage link are untouched.
 func (q *Queries) MarkFeedbackTriaged(ctx context.Context, issueID pgtype.UUID) (Feedback, error) {
 	row := q.db.QueryRow(ctx, markFeedbackTriaged, issueID)
 	var i Feedback

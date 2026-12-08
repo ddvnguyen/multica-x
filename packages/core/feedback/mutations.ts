@@ -7,6 +7,7 @@ import type {
   FeedbackReportType,
 } from "./types";
 import type { HostContextPayload } from "./host";
+import type { ReportLogBuffer } from "./report-buffer";
 
 export interface CreateFeedbackInput {
   message: string;
@@ -17,6 +18,8 @@ export interface CreateFeedbackInput {
   type?: FeedbackReportType;
   severity?: FeedbackReportSeverity;
   host?: HostContextPayload;
+  client_logs?: ReportLogBuffer;
+  screenshot?: Blob | null;
 }
 
 export function useCreateFeedback() {
