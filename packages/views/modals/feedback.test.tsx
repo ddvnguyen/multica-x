@@ -350,7 +350,7 @@ describe("FeedbackModal", () => {
       fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
 
       await waitFor(() => expect(feedbackMocks.mutateAsync).toHaveBeenCalled());
-      const payload = feedbackMocks.mutateAsync.mock.calls[0][0];
+      const payload = feedbackMocks.mutateAsync.mock.calls[0]![0];
       expect(payload.type).toBe("workflow");
       expect(payload.severity).toBe("high");
       expect(payload.host.host).toBe("browser");
@@ -366,7 +366,7 @@ describe("FeedbackModal", () => {
       fireEvent.keyDown(legacyEditor, { key: "Enter", metaKey: true });
 
       await waitFor(() => expect(feedbackMocks.mutateAsync).toHaveBeenCalled());
-      const payload = feedbackMocks.mutateAsync.mock.calls[0][0];
+      const payload = feedbackMocks.mutateAsync.mock.calls[0]![0];
       expect(payload.type).toBeUndefined();
       expect(payload.severity).toBeUndefined();
       expect(payload.host).toBeUndefined();
