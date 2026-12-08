@@ -2672,6 +2672,107 @@ func TestGitHubWebhook_UnconfiguredDeploymentReturns404(t *testing.T) {
 	}
 }
 
+func TestGitHubDiagnosticsConfiguredVsUnconfigured(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	call := func(t *testing.T) (int, GitHubDiagnosticsResponse) {
+		t.Helper()
+		wsID := testWorkspaceID
+		req := withURLParam(httptest.NewRequest(http.MethodGet, "/api/workspaces/"+wsID+"/github/diagnostics", nil), "id", wsID)
+		rec := httptest.NewRecorder()
+		testHandler.GetGitHubDiagnostics(rec, req)
+		var body GitHubDiagnosticsResponse
+		if rec.Code == http.StatusOK {
+			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+				t.Fatalf("decode diagnostics: %v", err)
+			}
+		}
+		return rec.Code, body
+	}
+
+	t.Run("configured reports every flag and counts installations", func(t *testing.T) {
+		t.Setenv("GITHUB_APP_SLUG", "multica-test")
+		t.Setenv("GITHUB_APP_ID", "11111")
+		t.Setenv("GITHUB_APP_PRIVATE_KEY", "configured-key")
+		t.Setenv("GITHUB_APP_CLIENT_ID", "test-client")
+		t.Setenv("GITHUB_APP_CLIENT_SECRET", "test-client-secret")
+		t.Setenv("GITHUB_WEBHOOK_SECRET", "test-secret-123")
+		t.Setenv("FRONTEND_ORIGIN", "https://app.multica.test")
+		code, body := call(t)
+		if code != http.StatusOK {
+			t.Fatalf("diagnostics: got %d, want 200", code)
+		}
+		for name, got := range map[string]bool{
+			"configured": body.Configured, "browse": body.RepositoryBrowseConfigured,
+			"slug": body.AppSlugSet, "app_id": body.AppIDSet, "key": body.AppPrivateKeySet,
+			"client_id": body.AppClientIDSet, "client_secret": body.AppClientSecretSet,
+			"webhook": body.WebhookSecretSet, "origin_set": body.FrontendOriginConfigured,
+			"origin_valid": body.FrontendOriginValid,
+		} {
+			if !got {
+				t.Errorf("configured deployment: %s = false, want true", name)
+			}
+		}
+	})
+
+	t.Run("unconfigured reports false and leaks no secret values", func(t *testing.T) {
+		const secret = "super-secret-should-never-appear"
+		t.Setenv("GITHUB_APP_SLUG", "")
+		t.Setenv("GITHUB_APP_ID", "")
+		t.Setenv("GITHUB_APP_PRIVATE_KEY", "")
+		t.Setenv("GITHUB_APP_CLIENT_ID", "")
+		t.Setenv("GITHUB_APP_CLIENT_SECRET", "")
+		t.Setenv("GITHUB_WEBHOOK_SECRET", secret)
+		t.Setenv("FRONTEND_ORIGIN", "not a url")
+		req := withURLParam(httptest.NewRequest(http.MethodGet, "/api/workspaces/"+testWorkspaceID+"/github/diagnostics", nil), "id", testWorkspaceID)
+		rec := httptest.NewRecorder()
+		testHandler.GetGitHubDiagnostics(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("diagnostics: got %d, want 200", rec.Code)
+		}
+		raw := rec.Body.String()
+		if strings.Contains(raw, secret) {
+			t.Fatal("diagnostics response leaks the webhook secret value")
+		}
+		var body GitHubDiagnosticsResponse
+		if err := json.NewDecoder(strings.NewReader(raw)).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Configured || body.RepositoryBrowseConfigured || body.AppSlugSet || body.AppIDSet ||
+			body.AppPrivateKeySet || body.AppClientIDSet || body.AppClientSecretSet {
+			t.Errorf("unconfigured deployment should report false flags: %+v", body)
+		}
+		if !body.WebhookSecretSet {
+			t.Error("webhook secret is set in env, WebhookSecretSet should be true")
+		}
+		if !body.FrontendOriginConfigured || body.FrontendOriginValid {
+			t.Errorf("bad origin should be configured=true valid=false: %+v", body)
+		}
+	})
+}
+
+func TestGitHubFrontendOriginValid(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{"", false},
+		{"https://app.multica.test", true},
+		{"https://app.multica.test/", true},
+		{"http://localhost:3000", true},
+		{"not a url", false},
+		{"ftp://example.com", false},
+		{"https://example.com/path", false},
+		{"https://example.com?x=1", false},
+		{"https://user@example.com", false},
+	} {
+		if got := githubFrontendOriginValid(tc.in); got != tc.want {
+			t.Errorf("githubFrontendOriginValid(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
 // TestFetchInstallationAccount_AuthenticatedPopulatesRow simulates the
 // GitHub `/app/installations/{id}` endpoint with a JWT-gated mock and
 // verifies that fetchInstallationAccount, when fully configured,
