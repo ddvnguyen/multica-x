@@ -199,14 +199,12 @@ export function FeedbackModal({
         {reportMode && (
           <div className="flex items-center gap-3 px-5 pb-2 shrink-0">
             <label className="flex items-center gap-2 text-caption text-muted-foreground">
-              {/* eslint-disable-next-line i18next/no-literal-string -- technical enum label */}
-              <span>Type</span>
+              <span>{t(($) => $.feedback.report_type)}</span>
               <select
                 value={reportType}
                 onChange={(e) => setReportType(e.target.value as FeedbackReportType)}
                 className="rounded-md border-1 border-border bg-background px-2 py-1 text-body"
-                /* eslint-disable-next-line no-restricted-syntax -- technical value, not user-visible prose */
-                aria-label="Report type"
+                aria-label={t(($) => $.feedback.report_type_aria)}
               >
                 {FEEDBACK_REPORT_TYPES.map((v) => (
                   <option key={v} value={v}>
@@ -216,14 +214,12 @@ export function FeedbackModal({
               </select>
             </label>
             <label className="flex items-center gap-2 text-caption text-muted-foreground">
-              {/* eslint-disable-next-line i18next/no-literal-string -- technical enum label */}
-              <span>Severity</span>
+              <span>{t(($) => $.feedback.report_severity)}</span>
               <select
                 value={severity}
                 onChange={(e) => setSeverity(e.target.value as FeedbackReportSeverity | "")}
                 className="rounded-md border-1 border-border bg-background px-2 py-1 text-body"
-                /* eslint-disable-next-line no-restricted-syntax -- technical value, not user-visible prose */
-                aria-label="Severity (optional)"
+                aria-label={t(($) => $.feedback.report_severity_aria)}
               >
                 <option value="">—</option>
                 {FEEDBACK_REPORT_SEVERITIES.map((v) => (

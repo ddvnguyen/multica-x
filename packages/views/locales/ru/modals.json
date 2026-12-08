@@ -48,7 +48,11 @@
     "send": "Отправить отзыв",
     "sending": "Отправка…",
     "github_hint_prefix": "Вы также можете отправить отзыв на ",
-    "github_hint_link": "GitHub"
+    "github_hint_link": "GitHub",
+    "report_type": "Type",
+    "report_type_aria": "Report type",
+    "report_severity": "Severity",
+    "report_severity_aria": "Severity (optional)"
   },
   "issue_picker": {
     "search_placeholder": "Поиск задач...",

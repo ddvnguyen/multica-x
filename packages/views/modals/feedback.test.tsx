@@ -46,6 +46,10 @@ vi.mock("../i18n", () => ({
           toast_failed: "Failed",
           sending: "Sending",
           send: "Send",
+          report_type: "Type",
+          report_type_aria: "Report type",
+          report_severity: "Severity",
+          report_severity_aria: "Severity (optional)",
         },
         // The `editor` namespace's shared upload-gate copy. This mock ignores
         // the namespace argument, so both bundles live in one object.

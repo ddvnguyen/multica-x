@@ -48,7 +48,11 @@
     "send": "フィードバックを送信",
     "sending": "送信中…",
     "github_hint_prefix": "こちらでもフィードバックを送れます：",
-    "github_hint_link": "GitHub"
+    "github_hint_link": "GitHub",
+    "report_type": "Type",
+    "report_type_aria": "Report type",
+    "report_severity": "Severity",
+    "report_severity_aria": "Severity (optional)"
   },
   "issue_picker": {
     "search_placeholder": "タスクを検索...",
