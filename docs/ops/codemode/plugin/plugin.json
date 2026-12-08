@@ -1,0 +1,12 @@
+{
+  "name": "codemode",
+  "displayName": "CodeMode (read-only)",
+  "version": "0.1.0",
+  "description": "Read-only CodeMode agent for agy: one JS tool loop over multica issues, MOCT memory and MMX Postgres instead of many single-purpose tool calls.",
+  "author": { "name": "Multica ops" },
+  "suggestedPrompts": [
+    "Scan M-773 and summarise its open threads",
+    "Audit WIP for every active engineer",
+    "Read the current tier table from Postgres"
+  ]
+}
