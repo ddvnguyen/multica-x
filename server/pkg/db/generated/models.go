@@ -1165,12 +1165,19 @@ type EntitlementLimitOverage struct {
 }
 
 type Feedback struct {
-	ID          pgtype.UUID        `json:"id"`
-	UserID      pgtype.UUID        `json:"user_id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Message     string             `json:"message"`
-	Metadata    []byte             `json:"metadata"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	ID             pgtype.UUID        `json:"id"`
+	UserID         pgtype.UUID        `json:"user_id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	Message        string             `json:"message"`
+	Metadata       []byte             `json:"metadata"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	Type           pgtype.Text        `json:"type"`
+	Severity       pgtype.Text        `json:"severity"`
+	Status         string             `json:"status"`
+	IssueID        pgtype.UUID        `json:"issue_id"`
+	TriagedAt      pgtype.Timestamptz `json:"triaged_at"`
+	ScreenshotPath pgtype.Text        `json:"screenshot_path"`
+	PurgeAfter     pgtype.Timestamptz `json:"purge_after"`
 }
 
 type GithubInstallation struct {

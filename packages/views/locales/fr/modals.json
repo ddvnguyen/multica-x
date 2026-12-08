@@ -48,7 +48,11 @@
     "send": "Envoyer le retour",
     "sending": "Envoi…",
     "github_hint_prefix": "Vous pouvez aussi envoyer vos commentaires sur ",
-    "github_hint_link": "GitHub"
+    "github_hint_link": "GitHub",
+    "report_type": "Type",
+    "report_type_aria": "Report type",
+    "report_severity": "Severity",
+    "report_severity_aria": "Severity (optional)"
   },
   "issue_picker": {
     "search_placeholder": "Rechercher des tâches...",

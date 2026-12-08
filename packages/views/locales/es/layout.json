@@ -139,7 +139,8 @@
     "docs": "Docs",
     "inbox": "Bandeja",
     "decisions": "Decidir",
-    "invitation_from": "{{name}} te ha invitado"
+    "invitation_from": "{{name}} te ha invitado",
+    "report_issue": "Report an issue"
   },
   "bottom_bar": {
     "label": "Barra de estado",

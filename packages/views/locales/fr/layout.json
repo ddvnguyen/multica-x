@@ -139,7 +139,8 @@
     "docs": "Docs",
     "inbox": "Boîte",
     "decisions": "Décider",
-    "invitation_from": "{{name}} vous a invité"
+    "invitation_from": "{{name}} vous a invité",
+    "report_issue": "Report an issue"
   },
   "bottom_bar": {
     "label": "Barre d'état",

@@ -16,7 +16,7 @@ import {
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { CheckCheck, ExternalLink, Link2, RotateCcw, Settings, Users, type IconComponent } from "@multica/ui/icons";
+import { Bug, CheckCheck, ExternalLink, Link2, RotateCcw, Settings, Users, type IconComponent } from "@multica/ui/icons";
 import { toast } from "sonner";
 import {
   deduplicateInboxItems,
@@ -36,6 +36,7 @@ import {
   type AppSpaceId,
   type RailSpaceId,
 } from "@multica/core/paths";
+import { useModalStore } from "@multica/core/modals";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { CappedNumberFlow } from "@multica/ui/components/ui/number-flow";
@@ -457,6 +458,19 @@ export function AppRail({
         </DndContext>
       )}
       <div className="mt-auto flex flex-col items-center gap-1 pt-2">
+        {!guest && (
+          <TooltipHint label={t(($) => $.rail.report_issue)} side="right">
+            <button
+              type="button"
+              aria-label={t(($) => $.rail.report_issue)}
+              data-action="report-issue"
+              onClick={() => useModalStore.getState().open("feedback", { report: true })}
+              className={RAIL_ICON_BUTTON_CLASS}
+            >
+              <Bug />
+            </button>
+          </TooltipHint>
+        )}
         <HelpLauncher />
         <TooltipHint label={t(($) => $.nav.settings)} side="right">
           <AppLink

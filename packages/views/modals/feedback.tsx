@@ -22,10 +22,16 @@ import {
   useCreateFeedback,
   useFeedbackDraftStore,
   FEEDBACK_KINDS,
+  FEEDBACK_REPORT_TYPES,
+  FEEDBACK_REPORT_SEVERITIES,
+  collectHostContext,
   isFeedbackContext,
   type FeedbackKind,
+  type FeedbackReportSeverity,
+  type FeedbackReportType,
 } from "@multica/core/feedback";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { useConfigStore } from "@multica/core/config";
 import { useT } from "../i18n";
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
@@ -77,6 +83,22 @@ export function FeedbackModal({
     ? (data.kind as FeedbackKind)
     : undefined;
   const context = isFeedbackContext(data?.context) ? data.context : undefined;
+  // Report-issue tracer (M-788 S1): data.report opens the rail flow with
+  // Type/Severity pickers. Help-menu feedback keeps the legacy bare form.
+  const reportMode = data?.report === true;
+  const [reportType, setReportType] = useState<FeedbackReportType>(
+    typeof data?.reportType === "string" &&
+      (FEEDBACK_REPORT_TYPES as readonly string[]).includes(data.reportType)
+      ? (data.reportType as FeedbackReportType)
+      : "mmx",
+  );
+  const [severity, setSeverity] = useState<FeedbackReportSeverity | "">(
+    typeof data?.severity === "string" &&
+      (FEEDBACK_REPORT_SEVERITIES as readonly string[]).includes(data.severity)
+      ? (data.severity as FeedbackReportSeverity)
+      : "",
+  );
+  const serverVersion = useConfigStore((s) => s.serverVersion);
   const seededMessage = composeFeedbackInitialMessage(draft.message, incomingInitialMessage);
   const [message, setMessage] = useState(seededMessage);
   const { isDragOver, dropZoneProps } = useFileDropZone({
@@ -130,6 +152,16 @@ export function FeedbackModal({
         workspace_id: workspace?.id,
         kind,
         context,
+        ...(reportMode
+          ? {
+              type: reportType,
+              ...(severity ? { severity } : {}),
+              host: collectHostContext({
+                version: serverVersion || undefined,
+                workspace: workspace?.id,
+              }),
+            }
+          : {}),
       });
       clearDraft();
       toast.success(t(($) => $.feedback.toast_sent));
@@ -164,7 +196,41 @@ export function FeedbackModal({
             </a>
           </p>
         </DialogHeader>
-
+        {reportMode && (
+          <div className="flex items-center gap-3 px-5 pb-2 shrink-0">
+            <label className="flex items-center gap-2 text-caption text-muted-foreground">
+              <span>{t(($) => $.feedback.report_type)}</span>
+              <select
+                value={reportType}
+                onChange={(e) => setReportType(e.target.value as FeedbackReportType)}
+                className="rounded-md border-1 border-border bg-background px-2 py-1 text-body"
+                aria-label={t(($) => $.feedback.report_type_aria)}
+              >
+                {FEEDBACK_REPORT_TYPES.map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-2 text-caption text-muted-foreground">
+              <span>{t(($) => $.feedback.report_severity)}</span>
+              <select
+                value={severity}
+                onChange={(e) => setSeverity(e.target.value as FeedbackReportSeverity | "")}
+                className="rounded-md border-1 border-border bg-background px-2 py-1 text-body"
+                aria-label={t(($) => $.feedback.report_severity_aria)}
+              >
+                <option value="">—</option>
+                {FEEDBACK_REPORT_SEVERITIES.map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
         <div className="flex-1 min-h-0 px-5 pb-3">
           <div
             {...dropZoneProps}

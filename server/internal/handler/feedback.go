@@ -1,17 +1,21 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -31,6 +35,36 @@ const (
 	// client POST megabytes of junk into the metadata JSONB column.
 	feedbackBodyLimit = 64 * 1024
 )
+
+// Report types / severities for the report-issue tracer (M-788 S1). Host
+// context travels inside metadata.host (see FeedbackHostContext); type and
+// severity are first-class columns for the Grafana board (M-787 S3).
+var validFeedbackTypes = []string{"mmx", "workflow", "mcp", "other"}
+
+var validFeedbackSeverities = []string{"low", "medium", "high", "critical"}
+
+// feedbackTriageProjectIDEnv names the env var holding the Feedback project's
+// UUID. Empty disables triage-card creation: the report is still stored.
+const feedbackTriageProjectIDEnv = "FEEDBACK_TRIAGE_PROJECT_ID"
+
+// feedbackTriageStatus is the workflow status a report card is filed in. The
+// `community` workflow template provides it; a workspace whose Feedback
+// project uses another workflow falls back to todo (no card leaves the lane).
+const feedbackTriageStatus = "triage"
+
+// FeedbackHostContext is the client-reported host the report came from. The
+// client sniffs it (detectHost); shells register explicitly and sniffing is
+// the fallback (M-787 plan). Stored under metadata.host, not as columns, so
+// a new host value never needs a migration.
+type FeedbackHostContext struct {
+	Host      string `json:"host"`
+	Version   string `json:"version,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	Route     string `json:"route,omitempty"`
+	Viewport  string `json:"viewport,omitempty"`
+	Theme     string `json:"theme,omitempty"`
+}
+
 
 type FeedbackErrorContext struct {
 	Name    string `json:"name"`
@@ -53,9 +87,17 @@ type CreateFeedbackRequest struct {
 	// "general", "praise"); anything outside collapses to "other". Empty /
 	// missing falls back to "general" so legacy clients that don't send the
 	// field don't blackhole the metric.
-	Kind        string           `json:"kind"`
-	WorkspaceID *string          `json:"workspace_id,omitempty"`
-	Context     *FeedbackContext `json:"context,omitempty"`
+	Kind        string               `json:"kind"`
+	WorkspaceID *string              `json:"workspace_id,omitempty"`
+	Context     *FeedbackContext     `json:"context,omitempty"`
+	// Type is the report-issue tracer category (M-788 S1): mmx, workflow,
+	// mcp, other. Optional; legacy clients omit it and the column stays NULL.
+	Type *string `json:"type,omitempty"`
+	// Severity is optional (low, medium, high, critical). NULL when unset.
+	Severity *string `json:"severity,omitempty"`
+	// Host is the client-sniffed host context (detectHost). Stored under
+	// metadata.host so new hosts never need a migration.
+	Host *FeedbackHostContext `json:"host,omitempty"`
 }
 
 type FeedbackResponse struct {
@@ -89,6 +131,17 @@ func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid feedback context")
 		return
 	}
+	reportType, ok := normalizeOptionalEnum(derefFeedbackString(req.Type), validFeedbackTypes)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid type: must be one of mmx, workflow, mcp, other")
+		return
+	}
+	severity, ok := normalizeOptionalEnum(derefFeedbackString(req.Severity), validFeedbackSeverities)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid severity: must be one of low, medium, high, critical")
+		return
+	}
+	host := normalizeFeedbackHost(req.Host)
 
 	// Per-user rate limit: hourly cap on feedback submissions. DB-backed so it
 	// survives process restarts and works across multiple instances without a
@@ -115,6 +168,9 @@ func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 	if req.Context != nil {
 		metadata["context"] = req.Context
 	}
+	if host != nil {
+		metadata["host"] = host
+	}
 	metaBytes, err := json.Marshal(metadata)
 	if err != nil {
 		// The map contains only known JSON-compatible values, but fall through
@@ -136,6 +192,8 @@ func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 		Message:     message,
 		Metadata:    metaBytes,
 		WorkspaceID: workspaceID,
+		Type:        pgtype.Text{String: reportType, Valid: reportType != ""},
+		Severity:    pgtype.Text{String: severity, Valid: severity != ""},
 	})
 	if err != nil {
 		slog.Warn("create feedback failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -144,6 +202,12 @@ func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("feedback submitted", append(logger.RequestAttrs(r), "feedback_id", uuidToString(fb.ID))...)
+
+	// Best-effort triage card: a report with type/severity filed from a
+	// workspace whose Feedback project is configured gets its own card in the
+	// `triage` status. The report is already stored above, so a card failure
+	// must not fail the submission — it only skips the back-link.
+	h.maybeCreateFeedbackTriageCard(r, fb, userID, message, reportType, severity, host)
 
 	kind := strings.TrimSpace(req.Kind)
 	if kind == "" {
@@ -174,4 +238,143 @@ func validFeedbackContext(context *FeedbackContext) bool {
 		strings.TrimSpace(context.Trigger) != "" &&
 		strings.TrimSpace(context.Error.Name) != "" &&
 		strings.TrimSpace(context.Error.Message) != ""
+}
+
+// derefFeedbackString trims an optional string pointer; nil/blank → "".
+func derefFeedbackString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return strings.TrimSpace(*s)
+}
+
+// normalizeOptionalEnum lowercases an optional enum value; "" stays "" (NULL
+// column) and anything outside the allow-list reports false.
+func normalizeOptionalEnum(value string, allow []string) (string, bool) {
+	if value == "" {
+		return "", true
+	}
+	lowered := strings.ToLower(value)
+	for _, a := range allow {
+		if lowered == a {
+			return lowered, true
+		}
+	}
+	return "", false
+}
+
+// normalizeFeedbackHost trims the client-sent host context; nil in → nil out,
+// blank host → nil (no sniffed value worth storing).
+func normalizeFeedbackHost(host *FeedbackHostContext) *FeedbackHostContext {
+	if host == nil {
+		return nil
+	}
+	out := &FeedbackHostContext{
+		Host:      strings.TrimSpace(host.Host),
+		Version:   strings.TrimSpace(host.Version),
+		Workspace: strings.TrimSpace(host.Workspace),
+		Route:     strings.TrimSpace(host.Route),
+		Viewport:  strings.TrimSpace(host.Viewport),
+		Theme:     strings.TrimSpace(host.Theme),
+	}
+	if out.Host == "" {
+		return nil
+	}
+	return out
+}
+
+// maybeCreateFeedbackTriageCard files the report as a card in the configured
+// Feedback project's `triage` status and links it back to the feedback row.
+// Failures are logged, never surfaced: the report itself is already stored.
+func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback, userID, message, reportType, severity string, host *FeedbackHostContext) {
+	if h.IssueService == nil {
+		return
+	}
+	projectID := strings.TrimSpace(os.Getenv(feedbackTriageProjectIDEnv))
+	if projectID == "" || !fb.WorkspaceID.Valid {
+		return
+	}
+	var projectUUID pgtype.UUID
+	if err := projectUUID.Scan(projectID); err != nil || !projectUUID.Valid {
+		slog.Warn("invalid feedback triage project id", append(logger.RequestAttrs(r), "error", err)...)
+		return
+	}
+	title := feedbackTriageTitle(message)
+	var desc strings.Builder
+	desc.WriteString(message)
+	if reportType != "" {
+		desc.WriteString("\n\ntype: " + reportType)
+	}
+	if severity != "" {
+		desc.WriteString("\nseverity: " + severity)
+	}
+	if host != nil {
+		desc.WriteString("\nhost: " + host.Host)
+		if host.Version != "" {
+			desc.WriteString(" " + host.Version)
+		}
+		if host.Route != "" {
+			desc.WriteString("\nroute: " + host.Route)
+		}
+		if host.Viewport != "" {
+			desc.WriteString("\nviewport: " + host.Viewport)
+		}
+		if host.Theme != "" {
+			desc.WriteString("\ntheme: " + host.Theme)
+		}
+	}
+	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
+		WorkspaceID: fb.WorkspaceID,
+		Title:       title,
+		Description: pgtype.Text{String: desc.String(), Valid: true},
+		Status:      h.feedbackTriageStatus(r.Context(), fb.WorkspaceID, projectUUID),
+		Priority:    "none",
+		CreatorType: "member",
+		CreatorID:   parseUUID(userID),
+		ProjectID:   projectUUID,
+	}, service.IssueCreateOpts{})
+	if err != nil {
+		slog.Warn("create feedback triage card failed", append(logger.RequestAttrs(r), "error", err, "feedback_id", uuidToString(fb.ID))...)
+		return
+	}
+	if _, err := h.Queries.LinkFeedbackIssue(r.Context(), db.LinkFeedbackIssueParams{
+		ID:      fb.ID,
+		IssueID: res.Issue.ID,
+	}); err != nil {
+		slog.Warn("link feedback to triage card failed", append(logger.RequestAttrs(r), "error", err, "feedback_id", uuidToString(fb.ID))...)
+	}
+}
+
+// feedbackTriageTitle derives a card title from the report's first line,
+// capped so a pasted log dump does not become a kilometer-long title.
+func feedbackTriageTitle(message string) string {
+	first := message
+	if i := strings.IndexByte(first, '\n'); i >= 0 {
+		first = first[:i]
+	}
+	first = strings.TrimSpace(first)
+	const maxTitleRunes = 120
+	runes := []rune(first)
+	if len(runes) > maxTitleRunes {
+		first = string(runes[:maxTitleRunes]) + "…"
+	}
+	if first == "" {
+		return "Issue report"
+	}
+	return first
+}
+
+
+// feedbackTriageStatus returns "triage" when the Feedback project's workflow
+// lists it, else "todo". Uses the catalog directly (no HTTP status write, so
+// no resolveIssueStatusKey which writes errors to a response).
+func (h *Handler) feedbackTriageStatus(ctx context.Context, workspaceID, projectID pgtype.UUID) string {
+	def, _, err := issueworkflow.ForProject(ctx, h.Queries, workspaceID, projectID)
+	if err != nil || def == nil {
+		return "todo"
+	}
+	if def.Has(feedbackTriageStatus) {
+		return feedbackTriageStatus
+	}
+	return "todo"
 }

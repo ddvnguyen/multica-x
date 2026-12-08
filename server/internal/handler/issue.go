@@ -4636,6 +4636,14 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	assigneeChanged := (req.AssigneeType != nil || req.AssigneeID != nil || handoff != nil) &&
 		(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 	statusChanged := (req.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
+	// M-788 S1: a feedback-linked card leaving the `triage` status marks its
+	// report triaged. Best-effort and silent: the status change itself stands
+	// regardless; a miss only leaves the feedback row at `new`.
+	if statusChanged && prevIssue.Status == feedbackTriageStatus && issue.Status != feedbackTriageStatus {
+		if _, err := h.Queries.MarkFeedbackTriaged(r.Context(), issue.ID); err != nil {
+			slog.Warn("mark feedback triaged failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
+		}
+	}
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority
 	// project_changed gates the client's per-project issue-list refetch the way
 	// status/assignee flags gate theirs. Without it the client must diff

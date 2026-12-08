@@ -362,7 +362,10 @@ import type {
   CreateFeedbackResponse,
   FeedbackContext,
   FeedbackKind,
+  FeedbackReportSeverity,
+  FeedbackReportType,
 } from "../feedback/types";
+import type { HostContextPayload } from "../feedback/host";
 import type {
   CloudRuntimeNode,
   CreateCloudRuntimeNodeRequest,
@@ -2211,6 +2214,9 @@ export class ApiClient {
     workspace_id?: string;
     kind?: FeedbackKind;
     context?: FeedbackContext;
+    type?: FeedbackReportType;
+    severity?: FeedbackReportSeverity;
+    host?: HostContextPayload;
   }): Promise<CreateFeedbackResponse> {
     const raw = await this.fetch<unknown>("/api/feedback", {
       method: "POST",

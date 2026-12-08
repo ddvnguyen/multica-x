@@ -46,6 +46,10 @@ vi.mock("../i18n", () => ({
           toast_failed: "Failed",
           sending: "Sending",
           send: "Send",
+          report_type: "Type",
+          report_type_aria: "Report type",
+          report_severity: "Severity",
+          report_severity_aria: "Severity (optional)",
         },
         // The `editor` namespace's shared upload-gate copy. This mock ignores
         // the namespace argument, so both bundles live in one object.
@@ -75,6 +79,15 @@ vi.mock("@multica/core/api", () => ({ api: {} }));
 vi.mock("sonner", () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }));
 vi.mock("@multica/core/feedback", () => ({
   FEEDBACK_KINDS: ["bug", "feature", "general", "praise"] as const,
+  FEEDBACK_REPORT_TYPES: ["mmx", "workflow", "mcp", "other"] as const,
+  FEEDBACK_REPORT_SEVERITIES: ["low", "medium", "high", "critical"] as const,
+  collectHostContext: (opts?: { version?: string; workspace?: string }) => ({
+    host: "browser",
+    version: opts?.version,
+    workspace: opts?.workspace,
+    route: "/",
+    viewport: "1280x800",
+  }),
   isFeedbackContext: (value: unknown) =>
     typeof value === "object" &&
     value !== null &&
@@ -313,6 +326,54 @@ describe("FeedbackModal", () => {
       await act(async () => { pendingUpload.resolve(); });
       fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
       await waitFor(() => expect(feedbackMocks.mutateAsync).toHaveBeenCalled());
+    });
+  });
+
+  describe("report-issue tracer (M-788 S1)", () => {
+    it("shows Type/Severity pickers only in report mode", () => {
+      storedDraftMessage = "";
+      const { rerender } = render(<FeedbackModal onClose={vi.fn()} />);
+      expect(screen.queryByLabelText("Report type")).toBeNull();
+
+      rerender(<FeedbackModal onClose={vi.fn()} data={{ report: true }} />);
+      expect(screen.getByLabelText("Report type")).toHaveValue("mmx");
+      expect(screen.getByLabelText("Severity (optional)")).toHaveValue("");
+    });
+
+    it("submits type, severity and host context in report mode", async () => {
+      storedDraftMessage = "";
+      render(<FeedbackModal onClose={vi.fn()} data={{ report: true }} />);
+      const editor = screen.getByLabelText("feedback editor");
+      fireEvent.change(editor, { target: { value: "island crashed" } });
+
+      fireEvent.change(screen.getByLabelText("Report type"), { target: { value: "workflow" } });
+      fireEvent.change(screen.getByLabelText("Severity (optional)"), { target: { value: "high" } });
+      // The mock editor resets its module-level markdown on every parent
+      // re-render (mirrors defaultValue), so seed it after the select changes.
+      liveEditorMarkdown = "island crashed";
+      fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
+
+      await waitFor(() => expect(feedbackMocks.mutateAsync).toHaveBeenCalled());
+      const payload = feedbackMocks.mutateAsync.mock.calls[0]![0];
+      expect(payload.type).toBe("workflow");
+      expect(payload.severity).toBe("high");
+      expect(payload.host.host).toBe("browser");
+      expect(typeof payload.host.viewport).toBe("string");
+    });
+
+    it("omits type/severity/host outside report mode", async () => {
+      storedDraftMessage = "";
+      render(<FeedbackModal onClose={vi.fn()} />);
+      const legacyEditor = screen.getByLabelText("feedback editor");
+      fireEvent.change(legacyEditor, { target: { value: "legacy praise" } });
+      liveEditorMarkdown = "legacy praise";
+      fireEvent.keyDown(legacyEditor, { key: "Enter", metaKey: true });
+
+      await waitFor(() => expect(feedbackMocks.mutateAsync).toHaveBeenCalled());
+      const payload = feedbackMocks.mutateAsync.mock.calls[0]![0];
+      expect(payload.type).toBeUndefined();
+      expect(payload.severity).toBeUndefined();
+      expect(payload.host).toBeUndefined();
     });
   });
 });

@@ -137,7 +137,8 @@
     "docs": "知識庫",
     "inbox": "收件箱",
     "decisions": "決策",
-    "invitation_from": "{{name}} 邀請你加入"
+    "invitation_from": "{{name}} 邀請你加入",
+    "report_issue": "Report an issue"
   },
   "bottom_bar": {
     "label": "狀態列",

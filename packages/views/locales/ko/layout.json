@@ -137,7 +137,8 @@
     "docs": "문서",
     "inbox": "인박스",
     "decisions": "결정",
-    "invitation_from": "{{name}} 님이 초대했습니다"
+    "invitation_from": "{{name}} 님이 초대했습니다",
+    "report_issue": "Report an issue"
   },
   "bottom_bar": {
     "label": "상태 표시줄",
