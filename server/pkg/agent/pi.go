@@ -647,7 +647,12 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		var finalError string
 		usage := make(map[string]TokenUsage)
 		var lastContextTokens int64
-
+		// stepTelemetry records one "assistant" event per turn_end with
+		// usage, in stream order. Pi reports cumulative turn usage, so each
+		// event carries the delta since the previous one. prevTurnUsage
+		// tracks that baseline across all models.
+		var stepTelemetry []StepTelemetry
+		var prevTurnUsage TokenUsage
 		// Pi message_update events can be large (they embed the full message
 		// partial on each delta); the shared stream bound covers that.
 		scanner := newAgentStreamScanner(stdout)
@@ -747,16 +752,37 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 					if model == "" {
 						model = "unknown"
 					}
+					stepTotal := TokenUsage{
+						InputTokens:      msg.Usage.Input,
+						OutputTokens:     msg.Usage.Output,
+						CacheReadTokens:  msg.Usage.CacheRead,
+						CacheWriteTokens: msg.Usage.CacheWrite,
+					}
+					stepDelta := TokenUsage{
+						InputTokens:      nonNegativeTokens(stepTotal.InputTokens - prevTurnUsage.InputTokens),
+						OutputTokens:     nonNegativeTokens(stepTotal.OutputTokens - prevTurnUsage.OutputTokens),
+						CacheReadTokens:  nonNegativeTokens(stepTotal.CacheReadTokens - prevTurnUsage.CacheReadTokens),
+						CacheWriteTokens: nonNegativeTokens(stepTotal.CacheWriteTokens - prevTurnUsage.CacheWriteTokens),
+					}
+					prevTurnUsage = stepTotal
 					u := usage[model]
 					u.InputTokens += msg.Usage.Input
 					u.OutputTokens += msg.Usage.Output
 					u.CacheReadTokens += msg.Usage.CacheRead
 					u.CacheWriteTokens += msg.Usage.CacheWrite
 					usage[model] = u
-					// Pi reports cumulative turn usage; the final turn_end is
-					// the best available last-request context size (S1).
-					if ctx := msg.Usage.Input + msg.Usage.CacheRead + msg.Usage.CacheWrite; ctx > 0 {
+					ctx := stepTotal.InputTokens + stepTotal.CacheReadTokens + stepTotal.CacheWriteTokens
+					if ctx > 0 {
 						lastContextTokens = ctx
+					}
+					if stepDelta != (TokenUsage{}) {
+						stepTelemetry = append(stepTelemetry, StepTelemetry{
+							StepIndex:     len(stepTelemetry),
+							EventKind:     "assistant",
+							Model:         model,
+							Usage:         stepDelta,
+							ContextTokens: stepDelta.InputTokens + stepDelta.CacheReadTokens + stepDelta.CacheWriteTokens,
+						})
 					}
 				}
 				// A turn Pi ends on an error is only terminal when nothing
@@ -983,6 +1009,34 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		// would let the receiver race ahead and spuriously treat the session as
 		// still busy after Pi had already exited.
 		releaseSession()
+		// Replay per-step telemetry after the scan so the callback never runs
+		// on the stream reader. Assistant events first (stream order), then
+		// one run-level "result" snapshot when usage exists. Nil-guarded.
+		if opts.OnStepTelemetry != nil {
+			for _, step := range stepTelemetry {
+				opts.OnStepTelemetry(step)
+			}
+			var totalUsage TokenUsage
+			var resultModel string
+			var resultCtx int64
+			for model, u := range usage {
+				ctx := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
+				if ctx > resultCtx {
+					resultCtx = ctx
+					resultModel = model
+					totalUsage = u
+				}
+			}
+			if totalUsage != (TokenUsage{}) {
+				opts.OnStepTelemetry(StepTelemetry{
+					StepIndex:     len(stepTelemetry),
+					EventKind:     "result",
+					Model:         resultModel,
+					Usage:         totalUsage,
+					ContextTokens: lastContextTokens,
+				})
+			}
+		}
 		resCh <- Result{
 			Status:     finalStatus,
 			Output:     output.String(),

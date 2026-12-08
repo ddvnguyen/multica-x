@@ -303,6 +303,17 @@ func CodexRetiredCompactionError(errText string) bool {
 		strings.Contains(lower, codexRetiredCompactPath)
 }
 
+// codexTelemetryModel is the per-step telemetry attribution for a Codex run.
+// Codex usage notifications carry no model, so the run's model is stamped on
+// every assistant event — "unknown" when the agent relies on Codex's default,
+// matching the run-level usage map fallback in codexResultUsageMap.
+func codexTelemetryModel(model string) string {
+	if strings.TrimSpace(model) == "" {
+		return "unknown"
+	}
+	return model
+}
+
 // codexModelCatalogRefreshFailureSignal matches the Codex models-manager error
 // emitted when the model catalog could not be refreshed. Codex reports several
 // distinct causes under this prefix ("timeout waiting for child process to
@@ -1243,6 +1254,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// A reused thread keeps its cumulative usage total so this turn's
 		// usage is the delta since the previous turn.
 		preserveUsageBaseline: warmHit,
+		stepModel:             codexTelemetryModel(opts.Model),
 		onGuardianRateLimit: func() {
 			guardianRateLimitTripped.Store(true)
 			b.cfg.Logger.Warn("codex Guardian approval rate-limit circuit opened",
@@ -1819,6 +1831,30 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// is only a fallback, so it must never replace a JSON-RPC usage sample.
 		taskCodexHome := strings.TrimSpace(b.cfg.Env["CODEX_HOME"])
 		usageMap := codexResultUsageMap(startTime, taskCodexHome, threadID, resumed, opts.Model, u)
+
+		// Replay per-step telemetry after the turn so the callback never runs
+		// on the reader goroutine and never holds usageMu. Assistant events
+		// first (notification order), then one run-level "result" snapshot
+		// when usage exists. Nil-guarded — a run with no callback pays only
+		// the slice appends above.
+		if opts.OnStepTelemetry != nil {
+			c.stepTelemetryMu.Lock()
+			steps := c.stepTelemetry
+			c.stepTelemetry = nil
+			c.stepTelemetryMu.Unlock()
+			for _, step := range steps {
+				opts.OnStepTelemetry(step)
+			}
+			if u != (TokenUsage{}) {
+				opts.OnStepTelemetry(StepTelemetry{
+					StepIndex:     len(steps),
+					EventKind:     "result",
+					Model:         codexTelemetryModel(opts.Model),
+					Usage:         u,
+					ContextTokens: lastCtx,
+				})
+			}
+		}
 
 		resCh <- Result{
 			Status:                       finalStatus,
@@ -2539,7 +2575,14 @@ type codexClient struct {
 	// lastContextTokens is the last request's context size (input +
 	// cache_read + cache_write) from the freshest usage snapshot (S1).
 	lastContextTokens int64
-
+	// stepTelemetryMu guards stepTelemetry: updateThreadTokenUsage appends on
+	// the stdout reader goroutine while executeOnce replays after the turn.
+	stepTelemetryMu sync.Mutex
+	stepTelemetry   []StepTelemetry
+	// stepModel is the configured model stamped on per-step events. Codex
+	// usage notifications carry no model, so the run's model (or "unknown")
+	// is the only attribution available.
+	stepModel   string
 	turnErrorMu sync.Mutex
 	turnError   string // captured from turn/completed status=failed or terminal error notifications
 }
@@ -4038,7 +4081,23 @@ func (c *codexClient) updateThreadTokenUsage(params map[string]any) {
 	if lu := codexTokenUsage(codexRawTokenUsageFromV2(last)); lu.InputTokens+lu.CacheReadTokens+lu.CacheWriteTokens > 0 {
 		c.lastContextTokens = lu.InputTokens + lu.CacheReadTokens + lu.CacheWriteTokens
 	}
+	// One "assistant" event per usage notification (one model request delta).
+	// A zero-delta replay (duplicate snapshot) carries no new tokens and
+	// records nothing. The user callback is never invoked here — executeOnce
+	// replays after the turn — so no mutex is held across user code.
+	stepRecorded := u != (TokenUsage{})
 	c.usageMu.Unlock()
+	if stepRecorded {
+		c.stepTelemetryMu.Lock()
+		c.stepTelemetry = append(c.stepTelemetry, StepTelemetry{
+			StepIndex:     len(c.stepTelemetry),
+			EventKind:     "assistant",
+			Model:         c.stepModel,
+			Usage:         u,
+			ContextTokens: u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens,
+		})
+		c.stepTelemetryMu.Unlock()
+	}
 }
 
 func codexRawTokenUsageFromV2(usage map[string]any) codexRawTokenUsage {
