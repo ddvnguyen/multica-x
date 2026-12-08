@@ -259,7 +259,7 @@ export function FeedbackModal({
                 type="checkbox"
                 checked={includeScreenshot}
                 onChange={(e) => setIncludeScreenshot(e.target.checked)}
-                className="rounded border-border"
+                className="rounded-sm border-border"
               />
               <span>{t(($) => $.feedback.report_include_screenshot)}</span>
             </label>
@@ -271,7 +271,7 @@ export function FeedbackModal({
                 type="checkbox"
                 checked={includeLogs}
                 onChange={(e) => setIncludeLogs(e.target.checked)}
-                className="rounded border-border"
+                className="rounded-sm border-border"
               />
               <span>{t(($) => $.feedback.report_include_logs)}</span>
             </label>
