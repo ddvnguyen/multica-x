@@ -18,6 +18,10 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from "@dnd-kit/utilities";
 import { Bug, CheckCheck, ExternalLink, Link2, RotateCcw, Settings, Users, type IconComponent } from "@multica/ui/icons";
 import { toast } from "sonner";
+import { useChatStore } from "@multica/core/chat";
+import { useMarkAllChatSessionsRead } from "@multica/core/chat/mutations";
+import { chatSessionsOptions } from "@multica/core/chat/queries";
+import { countUnreadChatMessages } from "@multica/core/chat/unread";
 import {
   deduplicateInboxItems,
   inboxListOptions,
@@ -49,6 +53,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { useAppForeground } from "../common/use-app-foreground";
 import { useRowMenu } from "../common/point-menu";
 import { useT } from "../i18n";
 import { AppLink, useIntentNavigate, useNavigation } from "../navigation";
@@ -56,6 +61,7 @@ import { AccountMenu } from "./account-menu";
 import { useAppShell } from "./app-shell-context";
 import { NewIssueButton, SearchButton } from "./global-actions";
 import { HelpLauncher } from "./help-launcher";
+import { isPathWithin } from "./panel-nav";
 import { useTeamAgentStatus } from "./panels/team-status";
 import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
 import { RailWorkspaces } from "./rail-workspaces";
@@ -69,18 +75,40 @@ type RailBadge =
 /**
  * Rail badges. Work counts unread notifications (its panel heads with the
  * Inbox) unless the Inbox settings turn that off, Decisions counts awaiting
- * answers, and Team only flags that something needs a look — the panel says
- * what. A dot must be something the user can clear, so a failed autopilot run
- * is shown in the Autopilots panel only. Chat has no rail tile (M-711), so it
- * has no rail badge: unread conversations are read from the chat surfaces
- * themselves.
+ * answers, and Chat counts unread messages; Team only flags that something
+ * needs a look — the panel says what. A dot must be something the user can
+ * clear, so a failed autopilot run is shown in the Autopilots panel only.
  */
 function useRailBadges(guest: boolean): Partial<Record<RailSpaceId, RailBadge>> {
   const wsId = useCurrentWorkspace()?.id;
   const memberWsId = guest ? undefined : wsId;
+  const p = useWorkspacePaths();
+  const { pathname } = useNavigation();
   const inboxUnread = useInboxUnreadCount(wsId);
   useInboxSnoozeWake(wsId);
   const inboxBadge = useSidebarTreeStore((s) => s.inboxSettings.railBadge);
+
+  const { data: chatSessions = [] } = useQuery({
+    ...chatSessionsOptions(wsId ?? ""),
+    enabled: !!memberWsId,
+  });
+  // The session the user is reading right now must not count: its row shows 0
+  // (auto mark-read is about to clear it) and a reply landing there would
+  // flash a count with no matching row. "Reading" = a session is active, a
+  // chat surface shows it (the chat route or the floating window), and the
+  // app is in the foreground. Backgrounded, auto mark-read is suppressed
+  // (MUL-4485), so the reply stays unread and must count.
+  const activeChatSessionId = useChatStore((s) => s.activeSessionId);
+  const floatingChatOpen = useChatStore((s) => s.isOpen);
+  const appForeground = useAppForeground();
+  const viewedChatSessionId =
+    appForeground && (floatingChatOpen || isPathWithin(pathname, p.chat()))
+      ? activeChatSessionId
+      : null;
+  const chatUnread = useMemo(
+    () => countUnreadChatMessages(chatSessions, viewedChatSessionId),
+    [chatSessions, viewedChatSessionId],
+  );
 
   const { stuck } = useTeamAgentStatus(memberWsId);
 
@@ -92,6 +120,7 @@ function useRailBadges(guest: boolean): Partial<Record<RailSpaceId, RailBadge>> 
 
   const badges: Partial<Record<RailSpaceId, RailBadge>> = {};
   if (inboxBadge && inboxUnread > 0) badges.work = { kind: "count", value: inboxUnread, tone: "brand" };
+  if (chatUnread > 0) badges.chat = { kind: "count", value: chatUnread, tone: "neutral" };
   if (stuck.length > 0) badges.team = { kind: "dot" };
   if (decisionsPending > 0) badges.decisions = { kind: "count", value: decisionsPending, tone: "neutral" };
   return badges;
@@ -283,6 +312,12 @@ function RailSpaceMenu({
   const wsId = useCurrentWorkspace()?.id;
   const markAllRead = useMarkAllInboxRead();
   const inboxUnread = useInboxUnreadCount(wsId);
+  const markAllChatsRead = useMarkAllChatSessionsRead();
+  const { data: chatSessions = [] } = useQuery({
+    ...chatSessionsOptions(wsId ?? ""),
+    enabled: space === "chat" && !!wsId,
+  });
+  const unreadChatIds = chatSessions.filter((s) => (s.unread_count ?? 0) > 0).map((s) => s.id);
   const customOrder = useRailOrderStore((s) => s.order !== null);
   const setOrder = useRailOrderStore((s) => s.setOrder);
   return (
@@ -302,6 +337,21 @@ function RailSpaceMenu({
             <DropdownMenuItem
               onClick={() =>
                 markAllRead.mutate(undefined, {
+                  onError: () => toast.error(t(($) => $.rail.mark_all_read_failed)),
+                })
+              }
+            >
+              <CheckCheck />
+              {t(($) => $.rail.mark_all_read)}
+            </DropdownMenuItem>
+          </>
+        )}
+        {space === "chat" && unreadChatIds.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={() =>
+                markAllChatsRead.mutate(unreadChatIds, {
                   onError: () => toast.error(t(($) => $.rail.mark_all_read_failed)),
                 })
               }
@@ -339,8 +389,8 @@ function SortableRailItem({ id, children }: { id: RailSpaceId; children: React.R
 const DRAG_MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncestor];
 
 /**
- * The app rail: workspaces, New issue and search, the four spaces in the
- * user's order (drag to reorder), then help, settings and the account. It
+ * The app rail: workspaces, New issue and search, the spaces in the user's
+ * order (drag to reorder), then help, settings and the account. It
  * sits on the app shell, outside the content card, and stays put while the
  * panel beside it collapses.
  */
@@ -401,6 +451,12 @@ export function AppRail({
       icon: Users,
       label: t(($) => $.rail.team),
       fullLabel: t(($) => $.spaces.team),
+    },
+    chat: {
+      href: p.chat(),
+      icon: routeIconForPath(p.chat()),
+      label: t(($) => $.rail.chat),
+      fullLabel: t(($) => $.nav.chat),
     },
     decisions: {
       href: p.decisions(),

@@ -15,19 +15,15 @@ export type AppSpaceId =
   | "autopilots"
   | "settings";
 
-/**
- * Settings lives in the rail footer rather than the space list, and Chat has
- * no rail tile (M-711): conversations open as tabs from a DM, a team panel
- * click or `Cmd+K`, never from the rail. The `chat` space itself stays — the
- * route keeps highlighting it and the shell keeps picking its panel.
- */
-export type RailSpaceId = Exclude<AppSpaceId, "settings" | "chat">;
+/** Settings lives in the rail footer rather than the space list. */
+export type RailSpaceId = Exclude<AppSpaceId, "settings">;
 
 /** Spaces in rail order. */
 export const RAIL_SPACES: readonly RailSpaceId[] = [
   "work",
   "docs",
   "team",
+  "chat",
   "decisions",
   "autopilots",
 ];
