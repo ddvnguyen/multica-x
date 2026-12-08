@@ -263,7 +263,7 @@ export function FeedbackModal({
               />
               <span>{t(($) => $.feedback.report_include_screenshot)}</span>
             </label>
-            <p className="pl-6 text-caption text-muted-foreground/70">
+            <p className="pl-6 text-caption text-muted-foreground">
               {t(($) => $.feedback.report_include_screenshot_hint)}
             </p>
             <label className="flex items-center gap-2 text-caption text-muted-foreground">
