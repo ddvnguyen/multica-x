@@ -38,7 +38,25 @@ const (
 	PlanMaxSections = 40
 	// PlanSectionCharMax bounds one section body, in characters.
 	PlanSectionCharMax = 20000
+	// Report types / severities for the report_issue tool (M-787 S4). The
+	// allow-lists live on handler/feedback.go (validFeedbackTypes and
+	// validFeedbackSeverities); TestReportToolLimitsMatchHandler pins these
+	// constants to the handler's so the schema and the edge never drift.
+	// ReportTextLimit mirrors feedbackMaxMessageLen in the handler.
+	ReportTextLimit = 10000
+	// ReportVersionLimit bounds the optional version string the tool stamps
+	// into host context (the CLI build tag is ~30 chars; 200 is headroom).
+	ReportVersionLimit = 200
+	ReportIssueIDLimit = 120
 )
+
+// ReportTypes and ReportSeverities are the report_issue enum values. Slices
+// (not maps) so the JSON schema can embed them directly via "enum"; the
+// handler stays authoritative and the parity test pins the membership.
+var ReportTypes = []string{"mmx", "workflow", "mcp", "other"}
+
+// ReportSeverities lists the accepted severity values for report_issue.
+var ReportSeverities = []string{"low", "medium", "high", "critical"}
 
 // toolDescriptors returns the tools/list payload: ask and plan, with every
 // schema bound that the server's edge validates, so a well-formed call never
@@ -172,6 +190,42 @@ func toolDescriptors() []map[string]any {
 					"note": map[string]any{
 						"type":        "string",
 						"description": "submit: an optional one-paragraph note for the reviewer.",
+					},
+				},
+			},
+		},
+		{
+			"name":        "report_issue",
+			"description": "File an issue report about MMX, a workflow, the MCP layer, or anything else wrong — the same endpoint the in-app Report-an-issue button uses. Use this when you hit a bug, a broken workflow, or flaky behavior while working: say what happened in text (required), with type (mmx for the app, workflow for agent workflow, mcp for tool/CLI trouble, other for the rest) and severity (low, medium, high, critical). The report is stored with host \"agent\" and, when a Feedback project is configured, opens a triage card for the team — quote the returned report id when you mention it. No screenshot or client logs travel with an agent report; those come from the app button. A failed call is a tool error and touches nothing — fix the argument or carry on.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"text"},
+				"properties": map[string]any{
+					"text": map[string]any{
+						"type":        "string",
+						"minLength":   1,
+						"maxLength":   ReportTextLimit,
+						"description": "What went wrong, at most 10000 characters. First line becomes the triage card title.",
+					},
+					"type": map[string]any{
+						"type":        "string",
+						"enum":        ReportTypes,
+						"description": "What the report is about: mmx, workflow, mcp, other. Defaults to other.",
+					},
+					"severity": map[string]any{
+						"type":        "string",
+						"enum":        ReportSeverities,
+						"description": "How bad it is: low, medium, high, critical. Omit when unsure.",
+					},
+					"related_issue": map[string]any{
+						"type":        "string",
+						"maxLength":   ReportIssueIDLimit,
+						"description": "Optional related issue id or identifier (e.g. M-791), carried into the report text.",
+					},
+					"version": map[string]any{
+						"type":        "string",
+						"maxLength":   ReportVersionLimit,
+						"description": "Optional build tag the tool stamps into host context (defaults to the CLI build version).",
 					},
 				},
 			},
