@@ -285,9 +285,16 @@ func (s *TaskService) resolveRoleTier(ctx context.Context, role db.Agent, roleKe
 // this Role (model_tier_role.auto_pick=false, M-783) is only kept when this
 // Role itself picked it explicitly in this thread; another agent's explicit
 // #tier or this Role's earlier auto run must not promote it, or the soft
-// preference would bypass the per-role gate roleTierCandidates enforces. Any
-// failure returns ok=false and the caller falls back to the auto resolver — a
-// soft preference never parks or fails an enqueue on its own.
+// preference would bypass the per-role gate roleTierCandidates enforces. A
+// tier-level manual-only candidate (model_tier.manual_only, M-798) is only
+// kept when this Role itself picked it explicitly in this thread AND the
+// waking comment's author is a member who passes the same workspace-owner
+// gate roleExplicitTier applies: an untagged member reply then continues the
+// conversation on the tier the owner chose, while an agent-authored comment
+// (no ThreadAuthorID), a non-owner author, or a non-explicit thread history
+// (M-779) still falls through. Any failure returns ok=false and the caller
+// falls back to the auto resolver — a soft preference never parks or fails an
+// enqueue on its own.
 func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agent, roleKey string, issueID pgtype.UUID, override TierTriggerOverride) (tierResolution, bool) {
 	var none tierResolution
 	if s == nil || s.Queries == nil || !override.ThreadCommentID.Valid {
@@ -330,9 +337,9 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 		}
 		return !t.TriggerCommentID.Valid || util.UUIDToString(t.TriggerCommentID) != triggerID
 	}
-	newest := func(rows []db.AgentTaskQueue) pgtype.UUID {
+	newestTask := func(rows []db.AgentTaskQueue) (db.AgentTaskQueue, bool) {
 		if len(rows) == 0 {
-			return pgtype.UUID{}
+			return db.AgentTaskQueue{}, false
 		}
 		sort.Slice(rows, func(i, j int) bool {
 			if !rows[i].CreatedAt.Time.Equal(rows[j].CreatedAt.Time) {
@@ -340,7 +347,7 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 			}
 			return util.UUIDToString(rows[i].ID) > util.UUIDToString(rows[j].ID)
 		})
-		return rows[0].TierID
+		return rows[0], true
 	}
 	var roleRuns, explicitPicks []db.AgentTaskQueue
 	for _, task := range tasks {
@@ -354,25 +361,39 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 			explicitPicks = append(explicitPicks, task)
 		}
 	}
-	candidate := newest(roleRuns)
+	candidateTask, ok := newestTask(roleRuns)
 	// Step 2: the thread's latest explicit #tier pick. It may belong to a
 	// different Role or Agent; roleExplicitTier below rejects anything outside
 	// this Role's list.
-	if !candidate.Valid {
-		candidate = newest(explicitPicks)
+	if !ok {
+		candidateTask, ok = newestTask(explicitPicks)
 	}
-	if !candidate.Valid {
+	if !ok || !candidateTask.TierID.Valid {
 		return none, false
 	}
+	// M-798: a manual-only tier may only be carried by this Role's own
+	// explicit pick in this thread. keep() already restricts manual
+	// candidates to that shape, but record it explicitly: the tier-level
+	// manual gate below must not promote an auto run or another agent's pick.
+	candidateExplicitOwn := candidateTask.TierExplicit && util.UUIDToString(candidateTask.AgentID) == roleID
+	candidate := candidateTask.TierID
 	tier, err := s.roleExplicitTier(ctx, role, roleKey, candidate, override.ThreadAuthorID)
 	if err != nil {
 		return none, false
 	}
-	// Manual-only tiers must never be auto-promoted on an untagged trigger,
-	// even via a thread preference: they require an explicit `#tier` pick
-	// (tier_explicit=true).
+	// Manual-only tiers (M-779) must never be auto-promoted on an untagged
+	// trigger — except (M-798) when the candidate is this Role's own explicit
+	// pick in this thread and the waking comment's author is a member who
+	// passes the same workspace-owner gate roleExplicitTier just applied:
+	// the explicit pick proved the tier is the thread's chosen one, and the
+	// owner-gated author check proves a human is spending it again. An
+	// agent-authored comment (no ThreadAuthorID), a non-owner author, or a
+	// candidate that is not this Role's own explicit pick still falls through.
 	if tier.ManualOnly {
-		return none, false
+		if !(candidateExplicitOwn && override.ThreadAuthorID.Valid &&
+			s.isWorkspaceOwner(ctx, role.WorkspaceID, override.ThreadAuthorID)) {
+			return none, false
+		}
 	}
 	res, err := s.stampExplicitTier(ctx, tier)
 	if err != nil {
