@@ -3528,6 +3528,31 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if task.ServiceTierOverride.Valid && task.ServiceTierOverride.String != "" {
 		resp.Agent.ServiceTier = task.ServiceTierOverride.String
 	}
+	// M-800: fold the resolved tier's custom_args after the agent's own
+	// args. Every stamp path (auto, explicit, role) records TierID, so a
+	// claim-time read covers them all and a tier edit lands on the next
+	// claim with nothing restarted. The save path already restricts
+	// custom_args to antigravity tiers; the claim runtime is re-checked
+	// here so a tier rebound to another provider never leaks --agent onto
+	// the wrong CLI. The daemon's per-provider filterCustomArgs still runs
+	// at launch, so a tier without custom_args launches exactly as today.
+	if task.TierID.Valid && resp.Agent != nil {
+		if tier, terr := h.Queries.GetModelTierInWorkspace(r.Context(), db.GetModelTierInWorkspaceParams{
+			ID:          task.TierID,
+			WorkspaceID: agent.WorkspaceID,
+		}); terr != nil {
+			slog.Warn("daemon claim: load tier custom_args failed; launching with agent args only",
+				"task_id", uuidToString(task.ID), "tier_id", uuidToString(task.TierID), "error", terr)
+		} else if tierArgs := parseCustomArgsJSON(tier.CustomArgs); len(tierArgs) > 0 {
+			if runtime.Provider != "antigravity" {
+				slog.Warn("daemon claim: tier custom_args skipped: claim runtime is not antigravity",
+					"task_id", uuidToString(task.ID), "tier_id", uuidToString(task.TierID),
+					"tier", tier.Name, "provider", runtime.Provider)
+			} else {
+				resp.Agent.CustomArgs = append(resp.Agent.CustomArgs, tierArgs...)
+			}
+		}
+	}
 	// Snapshot the agent's persistent OpenClaw model override for this claim.
 	// It applies to every claim until changed or cleared; later edits do not
 	// affect payloads already delivered to the daemon.

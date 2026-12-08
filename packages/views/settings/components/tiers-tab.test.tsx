@@ -809,6 +809,45 @@ describe("TiersTab", () => {
     expect(mockUpdate.mock.calls[1]![0]).toHaveProperty("quality", null);
   });
 
+  it("prefills custom args and writes them on save, [] when cleared", async () => {
+    mockUpdate.mockResolvedValue({ id: "tier-1" });
+    data.members = { "tier-1": [member({ id: "member-1" })] };
+    data.tiers = [
+      tier({
+        id: "tier-1",
+        name: "fast",
+        idx: 0,
+        custom_args: ["--agent", "codemode-dev"],
+      }),
+    ];
+    render(<TiersTab />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByRole("button", { name: /edit/i }));
+    const editor = await screen.findByTestId("tier-editor");
+    const argsInput = within(editor).getByLabelText(
+      /custom args/i,
+    ) as HTMLInputElement;
+    expect(argsInput.value).toBe("--agent codemode-dev");
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalled();
+    });
+    expect(mockUpdate.mock.calls[0]![0]).toHaveProperty("custom_args", [
+      "--agent",
+      "codemode-dev",
+    ]);
+    // Clearing the field sends [] so the launch rolls back to default.
+    fireEvent.click(screen.getByRole("button", { name: /edit/i }));
+    const reopened = await screen.findByTestId("tier-editor");
+    fireEvent.change(within(reopened).getByLabelText(/custom args/i), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalledTimes(2);
+    });
+    expect(mockUpdate.mock.calls[1]![0]).toHaveProperty("custom_args", []);
+  });
+
   it("shows Runtime, Model, Thinking and Slots without free-text selectors", async () => {
     data.members = {
       "tier-1": [

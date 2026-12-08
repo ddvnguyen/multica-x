@@ -102,6 +102,66 @@ func TestNormalizeTierInput(t *testing.T) {
 	}
 }
 
+// M-800: tier custom_args are antigravity-only and must pass the
+// provider's blocked-flag validation at save time.
+func TestNormalizeTierInputCustomArgs(t *testing.T) {
+	str := func(s string) *string { return &s }
+
+	// The agreed codemode args pass on an antigravity tier and persist as JSON.
+	in := modelTierInput{
+		Name: str("agy-sonnet"), Provider: str("antigravity"), Model: str("m"),
+		CustomArgs: []string{"--agent", "codemode-dev"}, CustomArgsSet: true,
+	}
+	params, _, err := normalizeTierInput(in, nil, true)
+	if err != nil {
+		t.Fatalf("antigravity custom_args err = %v", err)
+	}
+	if string(params.CustomArgs) != `["--agent","codemode-dev"]` {
+		t.Fatalf("custom_args = %s, want [\"--agent\",\"codemode-dev\"]", params.CustomArgs)
+	}
+
+	for name, mut := range map[string]func(*modelTierInput){
+		// A tier whose runtime is not antigravity must not silently
+		// receive --agent: rejected at save time with a clear error.
+		"non-antigravity rejected": func(i *modelTierInput) {
+			i.Provider = str("claude")
+		},
+		"empty entry": func(i *modelTierInput) {
+			i.CustomArgs = []string{"--agent", "  "}
+		},
+		// Protocol-critical flags fail at save instead of being silently
+		// filtered at launch.
+		"blocked -p": func(i *modelTierInput) {
+			i.CustomArgs = []string{"-p", "prompt"}
+		},
+		"blocked --model": func(i *modelTierInput) {
+			i.CustomArgs = []string{"--model", "other"}
+		},
+		"blocked --settings": func(i *modelTierInput) {
+			i.CustomArgs = []string{"--settings", "{}"}
+		},
+	} {
+		base := modelTierInput{
+			Name: str("t"), Provider: str("antigravity"), Model: str("m"),
+			CustomArgs: []string{"--agent", "codemode-dev"}, CustomArgsSet: true,
+		}
+		mut(&base)
+		if _, _, err := normalizeTierInput(base, nil, true); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+
+	// Omitted on update keeps the stored value (nil params = COALESCE keeps row).
+	keep := modelTierInput{Name: str("t")}
+	got, _, err := normalizeTierInput(keep, nil, false)
+	if err != nil {
+		t.Fatalf("update without custom_args err = %v", err)
+	}
+	if got.CustomArgs != nil {
+		t.Fatalf("update without custom_args wrote %s, want nil (keep)", got.CustomArgs)
+	}
+}
+
 // Tiers saved before M-634 could hold "High" where the resolver expects
 // "high". Both the tier and the tier-member save paths must canonicalise it.
 func TestNormalizeTierThinkingLevelCasing(t *testing.T) {

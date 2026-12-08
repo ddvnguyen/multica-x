@@ -1001,6 +1001,12 @@ function TierEditorDialog({
   const [compactPct, setCompactPct] = useState(
     String(tier?.compact_at_pct ?? 75),
   );
+  // M-800: raw text for the tier custom_args editor. Space-separated; the
+  // agreed codemode args are `--agent codemode-dev`. Always sent on save so
+  // clearing the field rolls back to the default launch (custom_args = []).
+  const [customArgsText, setCustomArgsText] = useState(
+    (tier?.custom_args ?? []).join(" "),
+  );
   const [rows, setRows] = useState<DraftMember[] | null>(
     tier ? null : [blankDraftMember()],
   );
@@ -1182,6 +1188,13 @@ function TierEditorDialog({
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
+    // M-800: space-separated CLI args appended after the agent's own
+    // custom_args at claim time (antigravity only). Sent on every save so
+    // an emptied field clears the stored value.
+    const customArgs = customArgsText
+      .split(/\s+/)
+      .map((arg) => arg.trim())
+      .filter(Boolean);
     const profile: ModelTierInput = {
       name: name.trim(),
       ...(serviceTier.trim() ? { service_tier: serviceTier.trim() } : {}),
@@ -1207,6 +1220,7 @@ function TierEditorDialog({
       quota_kinds: quotaKinds,
       ctx_max_tokens: ctx,
       compact_at_pct: pct,
+      custom_args: customArgs,
     };
 
     try {
@@ -1662,6 +1676,24 @@ function TierEditorDialog({
                 {t(($) => $.tiers.advisory_hint)}
               </p>
             </div>
+          </div>
+
+          {/* M-800: per-tier CLI args merged after the agent's own custom_args
+              at claim time (antigravity only). Clearing the field sends [] and
+              restores the default launch. */}
+          <div className="space-y-1.5">
+            <Label htmlFor="tier-custom-args">
+              {t(($) => $.tiers.custom_args_label)}
+            </Label>
+            <Input
+              id="tier-custom-args"
+              value={customArgsText}
+              onChange={(e) => setCustomArgsText(e.target.value)}
+              placeholder={t(($) => $.tiers.custom_args_placeholder)}
+            />
+            <p className="text-caption text-muted-foreground">
+              {t(($) => $.tiers.custom_args_hint)}
+            </p>
           </div>
 
           <div className="space-y-2" data-testid="tier-members-editor">

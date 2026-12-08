@@ -7,7 +7,7 @@ mounted as an agy **plugin** so the agent profile and the runner skill ship toge
 
 | Path | What |
 | --- | --- |
-| `~/.gemini/config/plugins/codemode/` | plugin: `plugin.json`, `agents/codemode.md`, `skills/codemode-runner/SKILL.md` |
+| `~/.gemini/config/plugins/codemode/` | plugin: `plugin.json`, `agents/codemode.md` (read-only), `agents/codemode-dev.md` (write-capable), `skills/codemode-runner/SKILL.md` |
 | `/mnt/workspace/codemode-runner/codemode.mjs` | runner CLI (`doctor`, `tools`, `search`, `run`) |
 | `/mnt/workspace/codemode-runner/node_modules/` | `@utcp/code-mode@1.2.13`, `@utcp/direct-call@1.1.1`, `isolated-vm@6.2.0` |
 | `/mnt/workspace/codemode-runner/logs/audit.jsonl` | one line per `run`/`search`/`doctor` (snippet head, duration, output size) |

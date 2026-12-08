@@ -1878,6 +1878,7 @@ type ModelTier struct {
 	QuotaKinds    []string           `json:"quota_kinds"`
 	CtxMaxTokens  int32              `json:"ctx_max_tokens"`
 	CompactAtPct  int32              `json:"compact_at_pct"`
+	CustomArgs    []byte             `json:"custom_args"`
 }
 
 type ModelTierMember struct {

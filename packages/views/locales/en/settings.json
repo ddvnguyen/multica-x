@@ -2522,6 +2522,9 @@
     "advisory_badge": "advisory",
     "advisory_hint": "Stored and shown for scheduling and review. No runtime enforces a compaction threshold yet, so treat it as advisory.",
     "compact_tokens_hint": "Compacts at about {{tokens}} tokens.",
+    "custom_args_label": "Custom args",
+    "custom_args_placeholder": "--agent codemode-dev",
+    "custom_args_hint": "Space-separated CLI flags appended after the agent's own custom args at launch. Antigravity tiers only; clearing the field restores the default launch.",
     "editor_description": "Profile settings apply to the whole tier; each member is one runtime and model it may run on."
   }
 }

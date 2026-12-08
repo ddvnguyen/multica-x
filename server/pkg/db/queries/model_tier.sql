@@ -10,7 +10,8 @@ INSERT INTO model_tier (
     workspace_id, name, idx, runtime_id, provider, model,
     thinking_level, service_tier, cost, quality, provider_slots, enabled,
     roles, manual_only, quota_kind, is_free,
-    auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct
+    auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct,
+    custom_args
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     COALESCE(sqlc.narg('roles')::text[], '{}'::text[]),
@@ -20,7 +21,8 @@ INSERT INTO model_tier (
     COALESCE(sqlc.narg('auto_pick')::boolean, NOT COALESCE(sqlc.narg('manual_only')::boolean, FALSE)),
     COALESCE(sqlc.narg('quota_kinds')::text[], '{}'::text[]),
     COALESCE(sqlc.narg('ctx_max_tokens')::int, 280000),
-    COALESCE(sqlc.narg('compact_at_pct')::int, 75)
+    COALESCE(sqlc.narg('compact_at_pct')::int, 75),
+    COALESCE(sqlc.narg('custom_args')::jsonb, '[]'::jsonb)
 ) RETURNING *;
 
 -- name: GetModelTierInWorkspace :one
@@ -64,6 +66,7 @@ SET name = $2,
     quota_kinds = COALESCE(sqlc.narg('quota_kinds')::text[], quota_kinds),
     ctx_max_tokens = COALESCE(sqlc.narg('ctx_max_tokens')::int, ctx_max_tokens),
     compact_at_pct = COALESCE(sqlc.narg('compact_at_pct')::int, compact_at_pct),
+    custom_args = COALESCE(sqlc.narg('custom_args')::jsonb, custom_args),
     updated_at = now()
 WHERE id = $1
 RETURNING *;
