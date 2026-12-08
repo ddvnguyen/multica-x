@@ -1044,16 +1044,55 @@ const SIDEBAR_SCRIPT = `<script>
     if (document.querySelector('.thread-transcript')) post({ type: 'fb-sidebar-reload' });
   });
   try { obs.observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+  // Below 820px Freebuff starts with its left menu collapsed (the aside is
+  // width 0, inert and aria-hidden), which leaves the side bar copy mostly
+  // empty. Press Freebuff's own expand button until the menu stays open: the
+  // button only exists after the app renders, so one shot on load is too
+  // early.
   function expand() {
-    if (window.innerWidth < 820) {
-      var btn = document.querySelector('.shell-tab-leading button[aria-label="Expand left sidebar"]');
+    var aside = document.querySelector('.project-sidebar');
+    if (!aside) return false;
+    if (aside.getAttribute('data-collapsed') === 'true' || aside.hasAttribute('inert')) {
+      var btn = document.querySelector('.shell-sidebar-toggle[aria-label="Expand left sidebar"]') ||
+        document.querySelector('button[aria-label="Expand left sidebar"]');
       if (btn) try { btn.click(); } catch (e) {}
     }
+    return aside.getAttribute('data-collapsed') !== 'true';
   }
+  var expandTries = 0;
+  var expandTimer = setInterval(function () {
+    expandTries += 1;
+    if (expand() || expandTries > 40) clearInterval(expandTimer);
+  }, 500);
   window.addEventListener('load', expand);
-  setTimeout(expand, 1000);
 })();
 </script>`
+
+// The side bar copy shows the menu alone: the app's own drawer is forced
+// open and every other region (icon rail, tab row, chat area) is hidden so
+// the webview is filled instead of showing empty space around a closed
+// drawer. The tab copy gets none of this.
+const SIDEBAR_CSS = `<style>
+  html, body, #root { height: 100% !important; }
+  .shell-navigation, .shell-tab-row { display: none !important; }
+  .workspace-frame { position: fixed !important; inset: 0 !important; }
+  .workspace-frame-content > *:not(.project-sidebar) { display: none !important; }
+  .workspace-frame-edge { display: none !important; }
+  .project-sidebar-backdrop, .project-sidebar-resize-handle { display: none !important; }
+  aside.project-sidebar {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    flex-basis: auto !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    transform: none !important;
+    z-index: 1000 !important;
+    background: var(--shell-base, #292b2a);
+  }
+  .project-sidebar-content { width: 100% !important; }
+</style>`
 
 async function loadSidebar(context, view) {
   if (!view) return
@@ -1087,6 +1126,8 @@ async function loadSidebar(context, view) {
     if (sidebarView !== view) return
     beginPage(webview, page, origin)
     let out = html
+    if (out.includes('</head>')) out = out.replace('</head>', SIDEBAR_CSS + '\n</head>')
+    else out = SIDEBAR_CSS + out
     if (out.includes('</body>')) out = out.replace('</body>', SIDEBAR_SCRIPT + '\\n</body>')
     else out = out + SIDEBAR_SCRIPT
     setPage(out)
