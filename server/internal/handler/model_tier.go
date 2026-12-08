@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // tierNamePattern keeps names slug-safe: M-359 addresses tiers as
@@ -89,6 +91,9 @@ type ModelTierResponse struct {
 	// advisory until proven per harness).
 	CtxMaxTokens int `json:"ctx_max_tokens"`
 	CompactAtPct int `json:"compact_at_pct"`
+	// CustomArgs are per-tier CLI arguments merged after agent custom_args at
+	// task launch. Validated per provider; antigravity allows --agent codemode.
+	CustomArgs []string `json:"custom_args"`
 	// CooldownUntil is when a provider-refusal cooldown expires (M-352). Omitted
 	// when the tier is not cooling; the resolver skips a tier while it is set
 	// and in the future, and the Settings row renders it as "until HH:MM".
@@ -124,6 +129,7 @@ func modelTierToResponse(t db.ModelTier) ModelTierResponse {
 		CompactAtPct:  int(t.CompactAtPct),
 		CreatedAt:     timestampToString(t.CreatedAt),
 		UpdatedAt:     timestampToString(t.UpdatedAt),
+		CustomArgs:    parseCustomArgsJSON(t.CustomArgs),
 	}
 	if resp.QuotaKinds == nil {
 		resp.QuotaKinds = []string{}
@@ -192,6 +198,14 @@ type modelTierInput struct {
 	QuotaKindsSet   bool                   `json:"-"`
 	CtxMaxTokens    *int                   `json:"ctx_max_tokens"`
 	CompactAtPct    *int                   `json:"compact_at_pct"`
+	// CustomArgs are per-tier CLI arguments merged after agent custom_args at
+	// task launch. Validated per provider; antigravity allows --agent codemode.
+	CustomArgs    []string `json:"custom_args"`
+	CustomArgsSet bool     `json:"-"`
+	// customArgsChanged is set by normalizeTierInput when an update body
+	// carried a custom_args value and the update should write it; updates
+	// without the field keep the stored value.
+	customArgsChanged bool `json:"-"`
 	// M-497: is_free is no longer an input. It is derived from quota_kinds
 	// (free or free_daily selected) and kept on the column for the old binary.
 }
@@ -217,6 +231,7 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 		QuotaKinds    []string               `json:"quota_kinds"`
 		CtxMaxTokens  *int                   `json:"ctx_max_tokens"`
 		CompactAtPct  *int                   `json:"compact_at_pct"`
+		CustomArgs    []string               `json:"custom_args"`
 	}
 	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
@@ -251,6 +266,10 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 	if raw, ok := probe["quota_kinds"]; ok && string(raw) != "null" {
 		in.QuotaKindsSet = true
 		in.QuotaKinds = a.QuotaKinds
+	}
+	if raw, ok := probe["custom_args"]; ok && string(raw) != "null" {
+		in.CustomArgsSet = true
+		in.CustomArgs = a.CustomArgs
 	}
 	if a.Cost == nil {
 		return nil
@@ -552,6 +571,32 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 		params.CompactAtPct = pgtype.Int4{Int32: int32(*in.CompactAtPct), Valid: true}
 	} else if forCreate && !params.CompactAtPct.Valid {
 		params.CompactAtPct = pgtype.Int4{Int32: 75, Valid: true}
+	}
+	// M-800: tier-specific custom args. Only the antigravity provider supports
+	// custom_args; the provider's own filterCustomArgs still runs at launch.
+	if in.CustomArgsSet {
+		if params.Provider != "antigravity" {
+			return params, nil, errors.New("custom_args is only supported for the antigravity provider")
+		}
+		normalized := make([]string, 0, len(in.CustomArgs))
+		for _, arg := range in.CustomArgs {
+			if strings.TrimSpace(arg) == "" {
+				return params, nil, errors.New("custom_args entries must be non-empty")
+			}
+			normalized = append(normalized, strings.TrimSpace(arg))
+		}
+		// Reject protocol-critical flags at save time with a clear error
+		// instead of silently filtering them at launch: --agent passes for
+		// antigravity, while -p/--model/--settings and friends are refused.
+		if err := agentpkg.ValidateCustomArgs("antigravity", normalized); err != nil {
+			return params, nil, err
+		}
+		customArgsJSON, err := json.Marshal(normalized)
+		if err != nil {
+			return params, nil, fmt.Errorf("invalid custom_args: %w", err)
+		}
+		params.CustomArgs = customArgsJSON
+		in.customArgsChanged = true
 	}
 	return params, runtimeID, nil
 }
@@ -1352,6 +1397,12 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 			},
 		)
 	}
+	// M-800: pass custom_args only when the body carried a value; nil lets
+	// the query COALESCE the stored row (omitted keeps existing).
+	var customArgsUpdate []byte
+	if in.customArgsChanged {
+		customArgsUpdate = params.CustomArgs
+	}
 	updated, err := h.Queries.UpdateModelTier(r.Context(), db.UpdateModelTierParams{
 		ID:            tierUUID,
 		Name:          params.Name,
@@ -1373,6 +1424,7 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 		QuotaKinds:    params.QuotaKinds,
 		CtxMaxTokens:  params.CtxMaxTokens,
 		CompactAtPct:  params.CompactAtPct,
+		CustomArgs:    customArgsUpdate,
 	})
 	if err != nil {
 		if isTierNameConflict(err) {
@@ -1903,6 +1955,8 @@ func (h *Handler) syncTierLegacyFromMembers(r *http.Request, tier db.ModelTier) 
 		QuotaKinds:    tier.QuotaKinds,
 		CtxMaxTokens:  pgtype.Int4{Int32: tier.CtxMaxTokens, Valid: tier.CtxMaxTokens != 0},
 		CompactAtPct:  pgtype.Int4{Int32: tier.CompactAtPct, Valid: tier.CompactAtPct != 0},
+		// M-800: preserve the stored custom_args on legacy member sync.
+		CustomArgs: tier.CustomArgs,
 	})
 	// Sync tier cooldown from picked member for legacy readers.
 	_ = h.Queries.SetModelTierCooldown(r.Context(), db.SetModelTierCooldownParams{ID: tier.ID, CooldownUntil: pick.CooldownUntil})
@@ -2176,4 +2230,18 @@ func (h *Handler) ReorderModelTierMembers(w http.ResponseWriter, r *http.Request
 		out = append(out, modelTierMemberToResponse(m))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"members": out})
+}
+
+// parseCustomArgsJSON unmarshals custom_args from JSONB, returning empty slice on error.
+func parseCustomArgsJSON(raw []byte) []string {
+	var out []string
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &out); err != nil {
+			slog.Warn("failed to unmarshal model_tier custom_args", "error", err)
+		}
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out
 }

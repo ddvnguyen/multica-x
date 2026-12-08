@@ -5435,6 +5435,9 @@ export const ModelTierSchema = z.object({
   is_free: z.boolean().default(true),
   ctx_max_tokens: z.number().int().default(280000),
   compact_at_pct: z.number().int().default(75),
+  // M-800: per-tier CLI args merged after the agent's own custom_args at
+  // claim time (antigravity only). Additive so older backends keep parsing.
+  custom_args: z.array(z.string()).default([]),
   // M-352: set only while a provider-refusal cooldown keeps the tier out of
   // the resolver's idx order.
   cooldown_until: z.string().optional(),
@@ -5540,6 +5543,7 @@ export const EMPTY_MODEL_TIER: ModelTier = {
   is_free: true,
   ctx_max_tokens: 280000,
   compact_at_pct: 75,
+  custom_args: [],
   created_at: "",
   updated_at: "",
 };

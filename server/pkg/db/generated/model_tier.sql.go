@@ -66,7 +66,8 @@ INSERT INTO model_tier (
     workspace_id, name, idx, runtime_id, provider, model,
     thinking_level, service_tier, cost, quality, provider_slots, enabled,
     roles, manual_only, quota_kind, is_free,
-    auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct
+    auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct,
+    custom_args
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     COALESCE($13::text[], '{}'::text[]),
@@ -76,8 +77,9 @@ INSERT INTO model_tier (
     COALESCE($17::boolean, NOT COALESCE($14::boolean, FALSE)),
     COALESCE($18::text[], '{}'::text[]),
     COALESCE($19::int, 280000),
-    COALESCE($20::int, 75)
-) RETURNING id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct
+    COALESCE($20::int, 75),
+    COALESCE($21::jsonb, '[]'::jsonb)
+) RETURNING id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args
 `
 
 type CreateModelTierParams struct {
@@ -101,6 +103,7 @@ type CreateModelTierParams struct {
 	QuotaKinds    []string       `json:"quota_kinds"`
 	CtxMaxTokens  pgtype.Int4    `json:"ctx_max_tokens"`
 	CompactAtPct  pgtype.Int4    `json:"compact_at_pct"`
+	CustomArgs    []byte         `json:"custom_args"`
 }
 
 // Workspace model tiers (M-350). No FKs per repo rule: related rows are
@@ -131,6 +134,7 @@ func (q *Queries) CreateModelTier(ctx context.Context, arg CreateModelTierParams
 		arg.QuotaKinds,
 		arg.CtxMaxTokens,
 		arg.CompactAtPct,
+		arg.CustomArgs,
 	)
 	var i ModelTier
 	err := row.Scan(
@@ -158,6 +162,7 @@ func (q *Queries) CreateModelTier(ctx context.Context, arg CreateModelTierParams
 		&i.QuotaKinds,
 		&i.CtxMaxTokens,
 		&i.CompactAtPct,
+		&i.CustomArgs,
 	)
 	return i, err
 }
@@ -181,7 +186,7 @@ func (q *Queries) DeleteTierAgentSelections(ctx context.Context, tierID pgtype.U
 }
 
 const getModelTierByNameInWorkspace = `-- name: GetModelTierByNameInWorkspace :one
-SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct FROM model_tier
+SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args FROM model_tier
 WHERE workspace_id = $1 AND lower(name) = lower($2)
 `
 
@@ -220,12 +225,13 @@ func (q *Queries) GetModelTierByNameInWorkspace(ctx context.Context, arg GetMode
 		&i.QuotaKinds,
 		&i.CtxMaxTokens,
 		&i.CompactAtPct,
+		&i.CustomArgs,
 	)
 	return i, err
 }
 
 const getModelTierInWorkspace = `-- name: GetModelTierInWorkspace :one
-SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct FROM model_tier
+SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args FROM model_tier
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -262,6 +268,7 @@ func (q *Queries) GetModelTierInWorkspace(ctx context.Context, arg GetModelTierI
 		&i.QuotaKinds,
 		&i.CtxMaxTokens,
 		&i.CompactAtPct,
+		&i.CustomArgs,
 	)
 	return i, err
 }
@@ -293,7 +300,7 @@ func (q *Queries) ListAgentTierIDs(ctx context.Context, agentID pgtype.UUID) ([]
 
 const listAgentTiers = `-- name: ListAgentTiers :many
 
-SELECT t.id, t.workspace_id, t.name, t.idx, t.runtime_id, t.provider, t.model, t.thinking_level, t.service_tier, t.cost, t.quality, t.provider_slots, t.enabled, t.created_at, t.updated_at, t.cooldown_until, t.roles, t.manual_only, t.quota_kind, t.is_free, t.auto_pick, t.quota_kinds, t.ctx_max_tokens, t.compact_at_pct FROM model_tier t
+SELECT t.id, t.workspace_id, t.name, t.idx, t.runtime_id, t.provider, t.model, t.thinking_level, t.service_tier, t.cost, t.quality, t.provider_slots, t.enabled, t.created_at, t.updated_at, t.cooldown_until, t.roles, t.manual_only, t.quota_kind, t.is_free, t.auto_pick, t.quota_kinds, t.ctx_max_tokens, t.compact_at_pct, t.custom_args FROM model_tier t
 JOIN agent_tier at ON at.tier_id = t.id
 WHERE at.agent_id = $1
 ORDER BY t.idx ASC, t.created_at ASC
@@ -340,6 +347,7 @@ func (q *Queries) ListAgentTiers(ctx context.Context, agentID pgtype.UUID) ([]Mo
 			&i.QuotaKinds,
 			&i.CtxMaxTokens,
 			&i.CompactAtPct,
+			&i.CustomArgs,
 		); err != nil {
 			return nil, err
 		}
@@ -352,7 +360,7 @@ func (q *Queries) ListAgentTiers(ctx context.Context, agentID pgtype.UUID) ([]Mo
 }
 
 const listAgentTiersForRole = `-- name: ListAgentTiersForRole :many
-SELECT t.id, t.workspace_id, t.name, t.idx, t.runtime_id, t.provider, t.model, t.thinking_level, t.service_tier, t.cost, t.quality, t.provider_slots, t.enabled, t.created_at, t.updated_at, t.cooldown_until, t.roles, t.manual_only, t.quota_kind, t.is_free, t.auto_pick, t.quota_kinds, t.ctx_max_tokens, t.compact_at_pct FROM model_tier t
+SELECT t.id, t.workspace_id, t.name, t.idx, t.runtime_id, t.provider, t.model, t.thinking_level, t.service_tier, t.cost, t.quality, t.provider_slots, t.enabled, t.created_at, t.updated_at, t.cooldown_until, t.roles, t.manual_only, t.quota_kind, t.is_free, t.auto_pick, t.quota_kinds, t.ctx_max_tokens, t.compact_at_pct, t.custom_args FROM model_tier t
 JOIN agent_tier at ON at.tier_id = t.id
 WHERE at.agent_id = $1::uuid
   AND ($2::text IS NULL OR $2::text = ''
@@ -404,6 +412,7 @@ func (q *Queries) ListAgentTiersForRole(ctx context.Context, arg ListAgentTiersF
 			&i.QuotaKinds,
 			&i.CtxMaxTokens,
 			&i.CompactAtPct,
+			&i.CustomArgs,
 		); err != nil {
 			return nil, err
 		}
@@ -416,7 +425,7 @@ func (q *Queries) ListAgentTiersForRole(ctx context.Context, arg ListAgentTiersF
 }
 
 const listModelTiers = `-- name: ListModelTiers :many
-SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct FROM model_tier
+SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args FROM model_tier
 WHERE workspace_id = $1
 ORDER BY idx ASC, created_at ASC
 `
@@ -455,6 +464,7 @@ func (q *Queries) ListModelTiers(ctx context.Context, workspaceID pgtype.UUID) (
 			&i.QuotaKinds,
 			&i.CtxMaxTokens,
 			&i.CompactAtPct,
+			&i.CustomArgs,
 		); err != nil {
 			return nil, err
 		}
@@ -622,9 +632,10 @@ SET name = $2,
     quota_kinds = COALESCE($18::text[], quota_kinds),
     ctx_max_tokens = COALESCE($19::int, ctx_max_tokens),
     compact_at_pct = COALESCE($20::int, compact_at_pct),
+    custom_args = COALESCE($21::jsonb, custom_args),
     updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct
+RETURNING id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args
 `
 
 type UpdateModelTierParams struct {
@@ -648,6 +659,7 @@ type UpdateModelTierParams struct {
 	QuotaKinds    []string       `json:"quota_kinds"`
 	CtxMaxTokens  pgtype.Int4    `json:"ctx_max_tokens"`
 	CompactAtPct  pgtype.Int4    `json:"compact_at_pct"`
+	CustomArgs    []byte         `json:"custom_args"`
 }
 
 func (q *Queries) UpdateModelTier(ctx context.Context, arg UpdateModelTierParams) (ModelTier, error) {
@@ -672,6 +684,7 @@ func (q *Queries) UpdateModelTier(ctx context.Context, arg UpdateModelTierParams
 		arg.QuotaKinds,
 		arg.CtxMaxTokens,
 		arg.CompactAtPct,
+		arg.CustomArgs,
 	)
 	var i ModelTier
 	err := row.Scan(
@@ -699,6 +712,7 @@ func (q *Queries) UpdateModelTier(ctx context.Context, arg UpdateModelTierParams
 		&i.QuotaKinds,
 		&i.CtxMaxTokens,
 		&i.CompactAtPct,
+		&i.CustomArgs,
 	)
 	return i, err
 }
