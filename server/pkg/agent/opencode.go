@@ -376,7 +376,11 @@ func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		defer close(resCh)
 
 		startTime := time.Now()
-		scanResult := run.processEvents(stdout, msgCh)
+		telemetryModel := opts.Model
+		if telemetryModel == "" {
+			telemetryModel = "unknown"
+		}
+		scanResult := run.processEventsWithTelemetry(stdout, msgCh, telemetryModel)
 
 		// Wait for process exit, then release the cancellation handler.
 		exitErr := cmd.Wait()
@@ -436,6 +440,23 @@ func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecO
 			}
 			usage = map[string]TokenUsage{model: u}
 		}
+		// Replay per-step telemetry outside the scan: the recorded assistant
+		// events first, then one run-level "result" snapshot when the run
+		// accumulated usage. Nil-guarded — a run with no callback pays nothing.
+		if opts.OnStepTelemetry != nil {
+			for _, step := range scanResult.stepTelemetry {
+				opts.OnStepTelemetry(step)
+			}
+			if u := scanResult.usage; u.InputTokens > 0 || u.OutputTokens > 0 || u.CacheReadTokens > 0 || u.CacheWriteTokens > 0 {
+				opts.OnStepTelemetry(StepTelemetry{
+					StepIndex:     len(scanResult.stepTelemetry),
+					EventKind:     "result",
+					Model:         telemetryModel,
+					Usage:         u,
+					ContextTokens: scanResult.lastStepContext,
+				})
+			}
+		}
 
 		resCh <- Result{
 			Status:     scanResult.status,
@@ -456,16 +477,20 @@ func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecO
 
 // eventResult holds the accumulated state from processing the event stream.
 type eventResult struct {
-	status           string
-	errMsg           string
-	output           string
-	sessionID        string
-	usage            TokenUsage // accumulated token usage across all steps
+	status    string
+	errMsg    string
+	output    string
+	sessionID string
+	usage     TokenUsage // accumulated token usage across all steps
+	// stepTelemetry holds per-step events in stream order. Execute replays
+	// them to opts.OnStepTelemetry after the scan so the callback never runs
+	// on the scanner goroutine and never holds accumulated locks.
+	stepTelemetry []StepTelemetry
 	// lastStepContext is the final step_finish's context size (input +
 	// cache_read + cache_write) — S1's last-request measure. Zero when no
 	// step reported tokens.
-	lastStepContext int64
-	noTerminalSignal bool       // guard fired: the stream ended without evidence the run actually finished
+	lastStepContext  int64
+	noTerminalSignal bool // guard fired: the stream ended without evidence the run actually finished
 	// sawTerminalSignal is positive evidence that the run actually finished: a
 	// step_finish closed the last step with no continuation pending and with
 	// something to show for it. It is NOT the negation of noTerminalSignal — a
@@ -479,6 +504,15 @@ type eventResult struct {
 // processEvents reads JSON lines from r, dispatches events to ch, and returns
 // the accumulated result. This is the core scanner loop, extracted for testability.
 func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventResult {
+	return b.processEventsWithTelemetry(r, ch, "")
+}
+
+// processEventsWithTelemetry is the scanner loop with a model attribution for
+// per-step telemetry. OpenCode never reports per-step model, so the run's
+// configured model (or "unknown") is stamped on every assistant event — the
+// same attribution the run-level usage map already uses.
+func (b *opencodeBackend) processEventsWithTelemetry(r io.Reader, ch chan<- Message, modelName string) eventResult {
+	var stepTelemetry []StepTelemetry
 	var output strings.Builder
 	var sessionID string
 	var usage TokenUsage
@@ -486,7 +520,6 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 	separateReasoning := opencodeSeparatesReasoning(b.cfg)
 	finalStatus := "completed"
 	var finalError string
-
 	// Track step bracketing so a stream that ends mid-step is not mistaken for a
 	// clean completion. OpenCode's JSON stream has no terminal result event
 	// (unlike Claude's type:"result"), so "no error seen" is not proof the run
@@ -585,29 +618,48 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 			awaitingContinuation = event.Part.Reason == "tool-calls" ||
 				(event.Part.Reason != "" && stepHasContinuationTool)
 			stepHasContinuationTool = false
-			// Accumulate token usage from step_finish events. Only the fields
-			// TokenUsage models are billed; every reported field additionally
-			// counts as proof the provider round-trip happened, which is what
-			// keeps a productive step out of the void-step guard below.
+			// Accumulate this step's token usage into the run total. Only the
+			// fields TokenUsage models are billed; every reported field
+			// additionally counts as proof the provider round-trip happened,
+			// which is what keeps a productive step out of the void-step guard
+			// below.
+			stepUsage := TokenUsage{}
+			stepHasTokens := false
 			if t := event.Part.Tokens; t != nil {
-				usage.InputTokens += t.Input
-				usage.OutputTokens += t.Output
+				stepUsage.InputTokens = t.Input
+				stepUsage.OutputTokens = t.Output
 				if separateReasoning && t.Reasoning > 0 {
-					usage.OutputTokens += t.Reasoning
+					stepUsage.OutputTokens += t.Reasoning
 				}
 				if t.Cache != nil {
-					usage.CacheReadTokens += t.Cache.Read
-					usage.CacheWriteTokens += t.Cache.Write
+					stepUsage.CacheReadTokens = t.Cache.Read
+					stepUsage.CacheWriteTokens = t.Cache.Write
 				}
+				stepHasTokens = stepUsage.InputTokens > 0 || stepUsage.OutputTokens > 0 ||
+					stepUsage.CacheReadTokens > 0 || stepUsage.CacheWriteTokens > 0
+				usage.InputTokens += stepUsage.InputTokens
+				usage.OutputTokens += stepUsage.OutputTokens
+				usage.CacheReadTokens += stepUsage.CacheReadTokens
+				usage.CacheWriteTokens += stepUsage.CacheWriteTokens
 				// S1: this step's context size is the freshest last-request
 				// measure; the final step_finish wins.
-				var cacheRead, cacheWrite int64
-				if t.Cache != nil {
-					cacheRead, cacheWrite = t.Cache.Read, t.Cache.Write
-				}
-				if ctx := t.Input + cacheRead + cacheWrite; ctx > 0 {
+				if ctx := stepUsage.InputTokens + stepUsage.CacheReadTokens + stepUsage.CacheWriteTokens; ctx > 0 {
 					lastStepContext = ctx
 				}
+			}
+			// Record one "assistant" event per productive step. stepReportedUsage
+			// already treats any provider-reported field (reasoning-only, cost)
+			// as proof the round-trip happened; the telemetry Usage carries only
+			// the billed token buckets so counters never mix with cost.
+			if stepHasTokens {
+				ctxTokens := stepUsage.InputTokens + stepUsage.CacheReadTokens + stepUsage.CacheWriteTokens
+				stepTelemetry = append(stepTelemetry, StepTelemetry{
+					StepIndex:     len(stepTelemetry),
+					EventKind:     "assistant",
+					Model:         modelName,
+					Usage:         stepUsage,
+					ContextTokens: ctxTokens,
+				})
 			}
 			if stepReportedUsage(&event.Part) {
 				stepProducedOutput = true
@@ -672,6 +724,7 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 		sessionID:        sessionID,
 		usage:            usage,
 		lastStepContext:  lastStepContext,
+		stepTelemetry:    stepTelemetry,
 		noTerminalSignal: noTerminalSignal,
 		// On 2.x a step_finish proves only that an intermediate step closed —
 		// the final one routinely never reports — so the stream never carries

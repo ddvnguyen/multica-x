@@ -51,6 +51,9 @@ type codexTurnHooks struct {
 	onGuardianRateLimit      func()
 	rateLimits               *rateLimitTracker
 	preserveUsageBaseline    bool
+	// stepModel stamps per-step telemetry events. Codex usage notifications
+	// carry no model, so the run's model (or "unknown") is the attribution.
+	stepModel string
 }
 
 func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
@@ -89,6 +92,10 @@ func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
 		c.usageTotalSet = false
 	}
 	c.usageMu.Unlock()
+	c.stepTelemetryMu.Lock()
+	c.stepTelemetry = nil
+	c.stepModel = h.stepModel
+	c.stepTelemetryMu.Unlock()
 }
 
 func (c *codexClient) detachTurnHooks() {
