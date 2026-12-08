@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/askplanmcp"
@@ -39,5 +40,26 @@ func TestAskPlanMCPToolLimitsMatchHandler(t *testing.T) {
 					tc.name, tc.tool, tc.handler)
 			}
 		})
+	}
+}
+
+// TestReportToolLimitsMatchHandler pins the report_issue tool's limits to
+// the feedback edge (feedback.go, M-788 S1): the message cap and the
+// type/severity allow-lists. The tool duplicates them (a stdio server must
+// not link the HTTP handler package) and this test makes drift a failure
+// instead of an edge where the schema advertises one thing and the edge
+// enforces another.
+func TestReportToolLimitsMatchHandler(t *testing.T) {
+	if askplanmcp.ReportTextLimit != feedbackMaxMessageLen {
+		t.Errorf("ReportTextLimit = %d but feedbackMaxMessageLen = %d — the tool schema and the feedback edge must agree",
+			askplanmcp.ReportTextLimit, feedbackMaxMessageLen)
+	}
+	if fmt.Sprint(askplanmcp.ReportTypes) != fmt.Sprint(validFeedbackTypes) {
+		t.Errorf("ReportTypes = %v but validFeedbackTypes = %v — update both sides together",
+			askplanmcp.ReportTypes, validFeedbackTypes)
+	}
+	if fmt.Sprint(askplanmcp.ReportSeverities) != fmt.Sprint(validFeedbackSeverities) {
+		t.Errorf("ReportSeverities = %v but validFeedbackSeverities = %v — update both sides together",
+			askplanmcp.ReportSeverities, validFeedbackSeverities)
 	}
 }
