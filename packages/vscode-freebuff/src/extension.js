@@ -976,6 +976,8 @@ async function loadTab(context) {
     let out = html
     if (out.includes('</head>')) out = out.replace('</head>', TAB_CSS + '\n</head>')
     else out = TAB_CSS + out
+    if (out.includes('</body>')) out = out.replace('</body>', TAB_SCRIPT + '\n</body>')
+    else out = out + TAB_SCRIPT
     setPage(out)
   } catch (e) {
     if (tabPanel !== panel) return
@@ -1027,18 +1029,53 @@ function openTab(context) {
 // plus rounded corners, so its content sat inset in the webview. This removes
 // only that chrome. Nothing here hides, collapses or resizes an ad, and no ad
 // call is filtered: the tab still shows the same ad placements as a browser.
+//
+// The icon rail is the one thing hidden: the side bar copy shows the same rail
+// as its header, so in the tab it is a pure duplicate of the menu that lives
+// in the VS Code side bar (Owner, 2026-12-09). It carries navigation only.
 const TAB_CSS = `<style>
   /* VS Code gives a webview body a 20px padding; Freebuff expects the whole
      window, so the app sat inset by 20px on both sides. */
   html, body, #root { height: 100% !important; margin: 0 !important; padding: 0 !important; }
   .workspace-frame {
+    margin-left: 0 !important;
     margin-right: 0 !important;
     margin-bottom: 0 !important;
     border-radius: 0 !important;
   }
   .workspace-frame-content { border-radius: 0 !important; }
   .workspace-frame-edge { display: none !important; }
+  /* The same rail is the side bar copy's header; do not show it twice. */
+  .shell-navigation { display: none !important; }
 </style>`
+
+// The tab keeps Freebuff's page content and gives up its own left menu: the
+// VS Code side bar already shows that menu. Press Freebuff's own collapse
+// button instead of hiding the menu with CSS - a hidden but mounted menu keeps
+// requesting its sidebar ad and reports it as viewed (measured on this card).
+// Stop after the first collapse so a person who reopens the menu is not
+// fought, and retry because the button only exists after the app renders.
+const TAB_SCRIPT = `<script>
+(function () {
+  function isCollapsed(aside) {
+    return aside.getAttribute('data-collapsed') === 'true' || aside.hasAttribute('inert');
+  }
+  function collapse() {
+    var aside = document.querySelector('.project-sidebar');
+    if (!aside) return false;
+    if (isCollapsed(aside)) return true;
+    var btn = document.querySelector('.shell-sidebar-toggle[aria-label="Collapse left sidebar"]');
+    if (btn) try { btn.click(); } catch (e) {}
+    return isCollapsed(aside);
+  }
+  var tries = 0;
+  var timer = setInterval(function () {
+    tries += 1;
+    if (collapse() || tries > 40) clearInterval(timer);
+  }, 500);
+  window.addEventListener('load', collapse);
+})();
+</script>`
 
 const DESKTOP_SHIM = "window.freebuffDesktop = window.freebuffDesktop || { onMenuCommand: function(){ return function(){}; }, onOpenNeedsYou: function(cb){ window.__fbOpenThread = cb; try { if (window.__fbPendingOpen) { var p = window.__fbPendingOpen; window.__fbPendingOpen = null; setTimeout(function(){ cb(p) }, 0) } } catch (e) {} return function(){}; } };"
 
@@ -1401,4 +1438,4 @@ module.exports = { activate, deactivate }
 // Test hooks: the page bridge plus the host handlers that need a live
 // runtime. Tests stub `vscode` and drive these directly; the packaged
 // extension uses only activate/deactivate.
-module.exports.__test = { bridgeScript, streamHttp, handleBridgeMessage, closeWebviewConnections, beginPage, beginPageTransition, forgetPages, pageFor, newPageToken, UnsupportedVersion, openThreadInTab, pressMenuInTab, pressNavInTab, navSelector, TAB_CSS, SIDEBAR_CSS, switchRuntime, trackSidebarWebview }
+module.exports.__test = { bridgeScript, streamHttp, handleBridgeMessage, closeWebviewConnections, beginPage, beginPageTransition, forgetPages, pageFor, newPageToken, UnsupportedVersion, openThreadInTab, pressMenuInTab, pressNavInTab, navSelector, TAB_CSS, TAB_SCRIPT, SIDEBAR_CSS, switchRuntime, trackSidebarWebview }
