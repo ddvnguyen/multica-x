@@ -4,9 +4,9 @@
 # 10.88.0.1, so this unit forwards only that address.
 [Unit]
 Description=code-server gateway (podman bridge 10.88.0.1:8096 -> 127.0.0.1:8096)
-After=code-server.service
-Wants=code-server.service
-PartOf=code-server.service
+After=code-server-proxy.service
+Wants=code-server-proxy.service
+PartOf=code-server-proxy.service
 # No start limit: the bind address 10.88.0.1 only exists after system podman
 # has created podman0. A user unit cannot order after that, so keep retrying
 # until the bridge appears instead of failing permanently at boot.
