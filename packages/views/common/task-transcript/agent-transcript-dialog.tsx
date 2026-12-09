@@ -104,6 +104,7 @@ import {
 import { buildRunOutcome } from "./run-outcome";
 import { RunTimeline } from "./run-timeline";
 import { ContextReceiptButton, topLevelSources, receiptWarnings } from "./context-receipt";
+import { DshSessionButton } from "./dsh-session-button";
 import {
   base64ByteLength,
   readImageResult,
@@ -367,6 +368,7 @@ export function AgentTranscriptDialog({
   onTranscriptPurged,
 }: AgentTranscriptDialogProps) {
   const { t } = useT("agents");
+  const { t: tIssues } = useT("issues");
   const formatSpend = useFormatSpend();
   const formatRunName = useAgentRunName();
   const locale = useLocale();
@@ -1200,6 +1202,11 @@ export function AgentTranscriptDialog({
             )}
 
             <div className="flex shrink-0 items-center gap-0.5">
+              {/* Open this run's own session in dsh (bare-minimum, M-132 Tail 4). */}
+              <DshSessionButton
+                task={task}
+                title={tIssues(($) => $.execution_log.open_session_tooltip)}
+              />
               {/* What the agent was handed (MUL-9013). Renders nothing for
                   runs whose daemon predates the receipt. */}
               <ContextReceiptButton taskId={task.id} open={open} />

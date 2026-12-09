@@ -66,6 +66,7 @@ export {
 // The side stacks the preview tab renders in dsh's right column (M-336, G6).
 // Each is the view's own composition, not a second one.
 export { IssueSideStack } from "@multica/views/issues/components";
+export { DshSessionOpenerProvider, useDshSessionOpener } from "@multica/views/common/task-transcript";
 export { AgentSideStack } from "@multica/views/agents";
 export { RuntimeSideStack } from "@multica/views/runtimes";
 export { SkillSideStack } from "@multica/views/skills";
