@@ -41,8 +41,6 @@ export type OpenFileHandler = (path: string, line?: number) => Promise<void>;
 
 
 export interface PanelManagerOptions {
-  /** Resolve an issue title for `M-123 · title` tab names. */
-  resolveTitle?: (issueId: string) => Promise<string | undefined>;
   /** Share one upstream socket between every panel and the side bar. */
   relay?: Relay;
   /** Fired when another panel becomes the active tab (the side bar re-highlights). */
@@ -61,7 +59,6 @@ export class PanelManager implements vscode.Disposable {
   private readonly context: vscode.ExtensionContext;
   private readonly log: vscode.OutputChannel;
   private readonly relay: Relay;
-  private readonly resolveTitle?: (issueId: string) => Promise<string | undefined>;
   private readonly onActiveChange?: () => void;
   private activeKey: string | null = null;
   private namespaces = 0;
@@ -78,7 +75,6 @@ export class PanelManager implements vscode.Disposable {
         token: () => readToken(this.context),
         log: (message) => this.log.appendLine(message),
       });
-    this.resolveTitle = options.resolveTitle;
     this.onActiveChange = options.onActiveChange;
   }
 
@@ -104,7 +100,7 @@ export class PanelManager implements vscode.Disposable {
         } satisfies WebviewMessage);
         this.persist();
       }
-      void this.retitle(key, existing);
+      existing.panel.title = panelTitle(canonical);
       existing.panel.reveal(existing.panel.viewColumn, options.activate === false);
       if (options.activate !== false) this.noteActive(key);
       return;
@@ -147,7 +143,8 @@ export class PanelManager implements vscode.Disposable {
     const namespace = `p${this.namespaces}:`;
     const entry: Entry = { panel, route, namespace, disposables: [] };
     this.entries.set(key, entry);
-    void this.retitle(key, entry);
+    // A revived tab keeps the title it was saved with; rename it to the short form.
+    panel.title = panelTitle(route);
     // Revival reattaches tabs VS Code rebuilt from the saved list: persisting
     // one revived tab would overwrite that list with a subset. Only fresh
     // opens (and disposes) rewrite it.
@@ -284,19 +281,6 @@ export class PanelManager implements vscode.Disposable {
       // A failed lookup keeps the raw id; the panel still opens.
     }
     return route;
-  }
-
-  private async retitle(key: string, entry: Entry): Promise<void> {
-    if (entry.route.view !== "issue") return;
-    if (this.resolveTitle === undefined) return;
-    try {
-      const title = await this.resolveTitle(entry.route.issueId);
-      if (title === undefined) return;
-      if (!this.entries.has(key)) return;
-      entry.panel.title = `${entry.route.issueId} · ${title}`;
-    } catch {
-      // A title is decoration; a failed lookup keeps the raw key.
-    }
   }
 
   private persist(): void {
