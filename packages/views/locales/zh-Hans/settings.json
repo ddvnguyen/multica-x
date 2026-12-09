@@ -372,6 +372,10 @@
       "default": "标准",
       "comfortable": "宽松"
     },
+    "ui_scaling": {
+      "title": "界面缩放",
+      "description": "缩放整个界面，保存在本设备。"
+    },
     "reduce_motion": {
       "title": "减少动态效果",
       "description": "关闭动画和过渡效果。未开启此选项时，仍遵循系统设置。"

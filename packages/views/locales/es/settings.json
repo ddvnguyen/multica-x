@@ -378,6 +378,10 @@
       "default": "Predeterminada",
       "comfortable": "Amplia"
     },
+    "ui_scaling": {
+      "title": "Escala de la interfaz",
+      "description": "Amplía toda la interfaz. Se guarda en este dispositivo."
+    },
     "reduce_motion": {
       "title": "Reducir movimiento",
       "description": "Desactiva animaciones y transiciones. Si está desactivado, se sigue aplicando el ajuste del sistema."

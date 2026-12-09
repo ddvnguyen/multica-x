@@ -372,6 +372,10 @@
       "default": "標準",
       "comfortable": "ゆったり"
     },
+    "ui_scaling": {
+      "title": "UIスケール",
+      "description": "画面全体を拡大・縮小します。このデバイスに保存されます。"
+    },
     "reduce_motion": {
       "title": "視差効果を減らす",
       "description": "アニメーションとトランジションをオフにします。オフでもシステム設定は適用されます。"

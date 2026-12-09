@@ -378,6 +378,10 @@
       "default": "Par défaut",
       "comfortable": "Aérée"
     },
+    "ui_scaling": {
+      "title": "Échelle de l'interface",
+      "description": "Agrandit toute l'interface. Enregistré sur cet appareil."
+    },
     "reduce_motion": {
       "title": "Réduire les animations",
       "description": "Désactive les animations et transitions. Désactivé, le réglage du système s’applique toujours."

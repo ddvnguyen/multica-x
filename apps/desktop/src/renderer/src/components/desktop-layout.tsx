@@ -321,7 +321,7 @@ export function DesktopShell() {
                 )}
                 {slug && <CompactNavSheet />}
                 {/* Right side: header + content card */}
-                <div className="flex flex-1 min-w-0 flex-col">
+                <div data-ui-scale="" className="flex flex-1 min-w-0 flex-col">
                   <MainTopBar railMounted={Boolean(slug)} />
                   <MainCanvas railMounted={Boolean(slug)} showWorkspaceLoading={!slug}>
                     {/* Same indicator, same anchor as web: DashboardLayout puts

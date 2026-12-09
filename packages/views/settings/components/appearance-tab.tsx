@@ -53,6 +53,7 @@ import {
   FOLLOW_UI,
   FONT_SIZES,
   UI_FONTS,
+  UI_SCALES,
   activeTheme,
   cjkFontStack,
   exportTheme,
@@ -84,6 +85,7 @@ import {
   type ThemeOptionValue,
   type ThemedColor,
   type UiFont,
+  type UiScale,
 } from "@multica/core/appearance";
 import { storeThemeState, storeThemesOptions } from "@multica/core/appearance/theme-store";
 import { useConfigStore } from "@multica/core/config";
@@ -1165,18 +1167,48 @@ function CjkFontSelect({
 
 function LayoutSection() {
   const { t } = useT("settings");
-  const { density, reduceMotion, highContrast, set } = useAppearanceStore(
+  const { density, uiScale, reduceMotion, highContrast, set } = useAppearanceStore(
     useShallow((s) => ({
       density: s.density,
+      uiScale: s.uiScale,
       reduceMotion: s.reduceMotion,
       highContrast: s.highContrast,
       set: s.set,
     })),
   );
   const densityLabel = t(($) => $.appearance.density.title);
+  const uiScaleLabel = t(($) => $.appearance.ui_scaling.title);
+  const uiScaleItems = UI_SCALES.map((level) => ({
+    value: String(level),
+    label: `${level}%`,
+  }));
   return (
     <SettingsSection title={t(($) => $.appearance.layout.title)} anchor="layout">
       <SettingsCard>
+        <SettingsRow
+          label={uiScaleLabel}
+          description={t(($) => $.appearance.ui_scaling.description)}
+          anchor="ui-scale"
+        >
+          <Select
+            items={uiScaleItems}
+            value={String(uiScale)}
+            onValueChange={(next) => {
+              if (next) set({ uiScale: Number(next) as UiScale });
+            }}
+          >
+            <SelectTrigger size="sm" className="w-24" aria-label={uiScaleLabel}>
+              <SelectValue>{`${uiScale}%`}</SelectValue>
+            </SelectTrigger>
+            <SelectContent align="end">
+              {uiScaleItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SettingsRow>
         <SettingsRow
           label={densityLabel}
           description={t(($) => $.appearance.density.description)}
