@@ -138,5 +138,3 @@ export function createDshSessionOpener(
     return false;
   };
 }
-
-export const makeDshSessionOpener = createDshSessionOpener;

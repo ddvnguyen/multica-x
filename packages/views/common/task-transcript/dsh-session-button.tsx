@@ -15,19 +15,16 @@ export type DshSessionOpener = (sessionId: string, url: string) => boolean | voi
 const DshSessionOpenerContext = createContext<DshSessionOpener | null>(null);
 
 interface DshSessionOpenerProviderProps {
-  opener?: DshSessionOpener | null;
   value?: DshSessionOpener | null;
   children: ReactNode;
 }
 
 export function DshSessionOpenerProvider({
-  opener,
   value,
   children,
 }: DshSessionOpenerProviderProps) {
-  const resolved = opener ?? value ?? null;
   return (
-    <DshSessionOpenerContext.Provider value={resolved}>
+    <DshSessionOpenerContext.Provider value={value ?? null}>
       {children}
     </DshSessionOpenerContext.Provider>
   );

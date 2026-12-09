@@ -38,6 +38,7 @@ import { AskPlanToastReporter } from "./ask-plan-toast-reporter";
 import { IslandVersionBadge } from "./version-badge";
 import { SidePreviewCapability } from "./side-preview-opener";
 import { DshUiWorkspace } from "../dsh";
+import { createDshSessionOpener } from "./dsh-deep-link";
 import { SidePreviewPortals } from "./side-preview-portals";
 import { hostShell } from "./shell-runtime";
 import {
@@ -237,19 +238,10 @@ export function IslandApp({
     [localeAdapter],
   );
   const zoom = useZoom();
-  const opener = useMemo(() => {
-    const ws = uiWorkspace ?? hostUiWorkspace;
-    return (sessionId: string, url: string) => {
-      if (ws) {
-        ws.openSession(sessionId);
-        return true;
-      }
-      if (typeof window !== "undefined") {
-        window.open(url, "_blank", "noopener,noreferrer");
-      }
-      return false;
-    };
-  }, [uiWorkspace]);
+  const opener = useMemo(
+    () => createDshSessionOpener(uiWorkspace ?? hostUiWorkspace),
+    [uiWorkspace],
+  );
   return (
     // Zoom scales the panel's own surface, not the shell and not the overlays:
     // popups are portalled outside this tree (`popup-seat.ts`), so they keep

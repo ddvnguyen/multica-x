@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DSH_SESSION_PARAM,
+  createDshSessionOpener,
   followDshSessionDeepLink,
   readDshSessionParam,
   withoutDshSessionParam,
@@ -189,5 +190,31 @@ describe("followDshSessionDeepLink", () => {
     expect(pending).toBeNull();
     expect(openSession).not.toHaveBeenCalled();
     expect(replaceSearch).toHaveBeenCalledExactlyOnceWith("");
+  });
+});
+
+describe("createDshSessionOpener", () => {
+  it("opens the session in-app and reports it handled when uiWorkspace is present", () => {
+    const openSession = vi.fn();
+    const opener = createDshSessionOpener({ openSession });
+
+    expect(opener("ses-abc", "http://dsh/?dsh_session=ses-abc")).toBe(true);
+    expect(openSession).toHaveBeenCalledExactlyOnceWith("ses-abc");
+  });
+
+  it("falls back to a new tab when the host has no uiWorkspace face", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    try {
+      const opener = createDshSessionOpener(null);
+
+      expect(opener("ses-abc", "http://dsh/?dsh_session=ses-abc")).toBe(false);
+      expect(open).toHaveBeenCalledExactlyOnceWith(
+        "http://dsh/?dsh_session=ses-abc",
+        "_blank",
+        "noopener,noreferrer",
+      );
+    } finally {
+      open.mockRestore();
+    }
   });
 });
