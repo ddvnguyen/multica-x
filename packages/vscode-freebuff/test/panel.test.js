@@ -304,6 +304,55 @@ test('loading page: press and open queue exactly one delivery', async () => {
   }
 })
 
+test('rail destination: ready page receives it immediately and only once', async () => {
+  const { server } = await startRuntime()
+  try {
+    await activateExtension()
+    const panel = await openTestTab()
+    const webview = panel.webview
+    ext.__test.beginPage(webview, 'pg-nav-ready', vscodeConfig.runtimeUrl)
+    webview.receive({ page: 'pg-nav-ready', type: 'fb-page-ready' })
+    ext.__test.pressNavInTab(testContext(), 'Sites')
+    const navs = () => webview.sent.filter((m) => m.type === 'fb-nav')
+    assert.deepEqual(navs(), [{ type: 'fb-nav', label: 'Sites' }])
+    // A reload re-announces readiness: the destination must not replay.
+    ext.__test.beginPage(webview, 'pg-nav-reload', vscodeConfig.runtimeUrl)
+    webview.receive({ page: 'pg-nav-reload', type: 'fb-page-ready' })
+    assert.equal(navs().length, 1)
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('rail destination: a loading page is handed the queued one on ready', async () => {
+  const { server } = await startRuntime()
+  try {
+    await activateExtension()
+    const panel = await openTestTab()
+    const webview = panel.webview
+    commands.get('freebuff.reload')({})
+    ext.__test.beginPage(webview, 'pg-nav-loading', vscodeConfig.runtimeUrl)
+    ext.__test.pressNavInTab(testContext(), 'Settings')
+    assert.equal(webview.sent.filter((m) => m.type === 'fb-nav').length, 0)
+    webview.receive({ page: 'pg-nav-loading', type: 'fb-page-ready' })
+    assert.deepEqual(webview.sent.filter((m) => m.type === 'fb-nav'), [{ type: 'fb-nav', label: 'Settings' }])
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('rail destination: only a plain rail label may become a selector', () => {
+  assert.equal(ext.__test.navSelector('Home'), 'button.shell-nav-button[aria-label="Home"]')
+  assert.equal(ext.__test.navSelector('Join our Discord'), 'button.shell-nav-button[aria-label="Join our Discord"]')
+  for (const bad of ['', ' Site', 'x"] , body {display:none} ["', 'a b', null, 42, 'x'.repeat(41)]) {
+    assert.equal(ext.__test.navSelector(bad), null, 'refused ' + String(bad))
+  }
+})
+
 test('runtime switch clears queued thread-open and press', async () => {
   const { server } = await startRuntime()
   try {
@@ -326,6 +375,15 @@ test('runtime switch clears queued thread-open and press', async () => {
     server.closeAllConnections()
     server.close()
   }
+})
+
+test('tab layout css removes the frame chrome and hides no ad', () => {
+  const css = ext.__test.TAB_CSS
+  assert.match(css, /\.workspace-frame\s*\{/)
+  assert.match(css, /margin-right: 0 !important/)
+  assert.match(css, /margin-bottom: 0 !important/)
+  assert.match(css, /\.workspace-frame-edge \{ display: none !important; \}/)
+  assert.doesNotMatch(css, /ad-|ads?[-_]|sidebar-ad|sponsor/i)
 })
 
 test('tab dispose clears queued thread-open and press', async () => {
