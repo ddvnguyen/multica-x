@@ -1,0 +1,17 @@
+[Unit]
+Description=lane-web z — lane z Multica board (apps/web, plain Multica brand, same backend as multica-be z)
+After=network.target multica-be-z.service
+
+[Service]
+Type=simple
+# `current` is the symlink autodeploy flips; the unit never pins a release dir,
+# so a restart always runs whatever the latest installed web-dist names.
+WorkingDirectory=__RELEASE_DIR__
+ExecStart=/home/ddv/.nvm/versions/node/v24.15.0/bin/node __RELEASE_DIR__/apps/web/server.js
+EnvironmentFile=__WEB_ENV__
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

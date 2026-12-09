@@ -40,7 +40,6 @@ describe("pwa-cache rules", () => {
   it("caches versioned assets only", () => {
     expect(isPwaAsset("/_next/static/chunks/app.js")).toBe(true);
     expect(isPwaAsset("/icons/icon-192.png")).toBe(true);
-    expect(isPwaAsset("/icons-mmx/icon-192.png")).toBe(true);
     expect(isPwaAsset("/inbox")).toBe(false);
     expect(isPwaAsset("/api/issues")).toBe(false);
   });

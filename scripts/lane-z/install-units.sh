@@ -29,6 +29,9 @@ install -m 0755 "$SCRIPT_DIR/autodeploy.sh" "$SCRIPT_DIR/rollback.sh" "$SCRIPT_D
 # from here, so the timer never depends on a task checkout.
 install -d "$AUTODEPLOY_BIN_DIR/units"
 install -m 0644 "$REPO_ROOT/deploy/dsh-z/units/multica-be-z.service" "$AUTODEPLOY_BIN_DIR/units/"
+# The lane board unit template travels with the scripts too: autodeploy renders
+# it on every web install (M-132 A), so the timer never reads a task checkout.
+install -m 0644 "$REPO_ROOT/deploy/dsh-z/units/lane-web-z.service" "$AUTODEPLOY_BIN_DIR/units/"
 # The timer must not source anything out of a task checkout: the installed copy
 # carries the lane config with it.
 install -m 0644 "$REPO_ROOT/deploy/dsh-z/dsh-z.env" "$AUTODEPLOY_BIN_DIR/dsh-z.env"
