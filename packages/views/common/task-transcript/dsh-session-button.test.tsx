@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
-import { render, screen } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen } from "@testing-library/react";
 import type { AgentTask } from "@multica/core/types/agent";
-import { describe, expect, it } from "vitest";
-import { DshSessionButton } from "./dsh-session-button";
+import { describe, expect, it, vi } from "vitest";
+import { DshSessionButton, DshSessionOpenerProvider } from "./dsh-session-button";
 
 const baseTask: AgentTask = {
   id: "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc",
@@ -65,5 +65,53 @@ describe("DshSessionButton", () => {
       "http://dsh/?dsh_session=ses-first",
       "http://dsh/?dsh_session=ses-second",
     ]);
+  });
+
+  it("hands the click to the host opener instead of navigating when one is registered", () => {
+    const opener = vi.fn().mockReturnValue(true);
+    const url = "http://dsh/?dsh_session=ses-abc";
+    render(
+      <DshSessionOpenerProvider value={opener}>
+        <DshSessionButton task={{ ...baseTask, session_id: "ses-abc", dsh_session_url: url }} title="Open session" />
+      </DshSessionOpenerProvider>,
+    );
+
+    const link = screen.getByRole("link", { name: "Open session" });
+    const click = createEvent.click(link);
+    fireEvent(link, click);
+
+    expect(click.defaultPrevented).toBe(true);
+    expect(opener).toHaveBeenCalledTimes(1);
+    expect(opener).toHaveBeenCalledWith("ses-abc", url);
+  });
+
+  it("falls back to the session id in the URL when the task carries none", () => {
+    const opener = vi.fn().mockReturnValue(true);
+    const url = "http://dsh/?dsh_session=ses-from-url";
+    render(
+      <DshSessionOpenerProvider value={opener}>
+        <DshSessionButton task={{ ...baseTask, dsh_session_url: url }} title="Open session" />
+      </DshSessionOpenerProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("link", { name: "Open session" }));
+    expect(opener).toHaveBeenCalledWith("ses-from-url", url);
+  });
+
+  it("keeps the plain web link when no host opener is registered", () => {
+    const url = "http://dsh/?dsh_session=ses-abc";
+    render(
+      <DshSessionOpenerProvider value={null}>
+        <DshSessionButton task={{ ...baseTask, session_id: "ses-abc", dsh_session_url: url }} title="Open session" />
+      </DshSessionOpenerProvider>,
+    );
+
+    const link = screen.getByRole("link", { name: "Open session" });
+    const click = createEvent.click(link);
+    fireEvent(link, click);
+
+    expect(click.defaultPrevented).toBe(false);
+    expect(link).toHaveAttribute("href", url);
+    expect(link).toHaveAttribute("target", "_blank");
   });
 });

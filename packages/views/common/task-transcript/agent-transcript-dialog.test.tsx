@@ -1451,3 +1451,20 @@ describe("clearing a run's log", () => {
     expect(screen.getByText("Context composition")).toBeInTheDocument();
   });
 });
+
+describe("AgentTranscriptDialog — open session action", () => {
+  it("links to the run's own dsh session from the header when the server set one", () => {
+    renderDialog([], {
+      task: { ...baseTask, dsh_session_url: "http://dsh/?dsh_session=ses-abc" },
+    });
+
+    const link = screen.getByRole("link", { name: "Open session" });
+    expect(link).toHaveAttribute("href", "http://dsh/?dsh_session=ses-abc");
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
+  it("omits the action when the run has no dsh session", () => {
+    renderDialog();
+    expect(screen.queryByRole("link", { name: "Open session" })).toBeNull();
+  });
+});

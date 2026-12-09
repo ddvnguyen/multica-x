@@ -37,6 +37,8 @@ import { DecisionsBadgeReporter } from "./decisions-badge-reporter";
 import { AskPlanToastReporter } from "./ask-plan-toast-reporter";
 import { IslandVersionBadge } from "./version-badge";
 import { SidePreviewCapability } from "./side-preview-opener";
+import { DshUiWorkspace } from "../dsh";
+import { createDshSessionOpener } from "./dsh-deep-link";
 import { SidePreviewPortals } from "./side-preview-portals";
 import { hostShell } from "./shell-runtime";
 import {
@@ -76,6 +78,7 @@ import {
   useWorkspaceList,
   ViewStoreProvider,
   WorkspaceSlugProvider,
+  DshSessionOpenerProvider,
 } from "../fork";
 
 /**
@@ -99,6 +102,17 @@ export interface RailEntryRequest {
   nonce: number;
 }
 
+// Module-level handle to the host's `uiWorkspace` face, set by `apply()` before
+// the island renders. Kept here so a warm-up build (which never receives the
+// face as a prop) still installs the in-app session opener.
+let hostUiWorkspace: DshUiWorkspace | null = null;
+export function setDshUiWorkspace(value: DshUiWorkspace | null): void {
+  hostUiWorkspace = value;
+}
+export function getDshUiWorkspace(): DshUiWorkspace | null {
+  return hostUiWorkspace;
+}
+
 export interface IslandAppProps {
   /** Where Base UI portals render, inside the island's shadow root. */
   portalHost: HTMLElement;
@@ -118,6 +132,8 @@ export interface IslandAppProps {
   attached?: boolean;
   /** A rail click this attach has to apply; absent on every other mount. */
   railRequest?: RailEntryRequest | null;
+  /** Host `uiWorkspace` face, for in-app session deep-linking. */
+  uiWorkspace?: DshUiWorkspace | null;
 }
 
 /**
@@ -133,6 +149,7 @@ export function IslandBoot({
   route,
   attached = false,
   railRequest = null,
+  uiWorkspace = null,
 }: {
   portalHost: HTMLElement;
   route?: IslandRoute;
@@ -140,6 +157,8 @@ export function IslandBoot({
   attached?: boolean;
   /** A rail click to apply on this attach; see `RailEntryRequest`. */
   railRequest?: RailEntryRequest | null;
+  /** Host `uiWorkspace` face, for in-app session deep-linking. */
+  uiWorkspace?: DshUiWorkspace | null;
 }) {
   const [config, setConfig] = useState<IslandConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -188,6 +207,7 @@ export function IslandBoot({
       route={route}
       attached={attached}
       railRequest={railRequest}
+      uiWorkspace={uiWorkspace ?? hostUiWorkspace}
     />
   );
 }
@@ -202,6 +222,7 @@ export function IslandApp({
   route,
   attached = false,
   railRequest = null,
+  uiWorkspace = null,
 }: IslandAppProps) {
   const storage = useMemo(() => createIslandStorage(), []);
   // The adapter is what the fork's Preferences page reads its Language row
@@ -217,6 +238,10 @@ export function IslandApp({
     [localeAdapter],
   );
   const zoom = useZoom();
+  const opener = useMemo(
+    () => createDshSessionOpener(uiWorkspace ?? hostUiWorkspace),
+    [uiWorkspace],
+  );
   return (
     // Zoom scales the panel's own surface, not the shell and not the overlays:
     // popups are portalled outside this tree (`popup-seat.ts`), so they keep
@@ -242,15 +267,17 @@ export function IslandApp({
         syncUserLocale={false}
       >
         <PortalContainerProvider container={portalHost}>
-          <WorkspaceGate
-            preferredSlug={preferredSlug}
-            wsPath={wsPath}
-            problem={problem}
-            workspaceFolder={workspaceFolder}
-            route={route}
-            attached={attached}
-            railRequest={railRequest}
-          />
+          <DshSessionOpenerProvider value={opener}>
+            <WorkspaceGate
+              preferredSlug={preferredSlug}
+              wsPath={wsPath}
+              problem={problem}
+              workspaceFolder={workspaceFolder}
+              route={route}
+              attached={attached}
+              railRequest={railRequest}
+            />
+          </DshSessionOpenerProvider>
         </PortalContainerProvider>
       </CoreProvider>
     </div>

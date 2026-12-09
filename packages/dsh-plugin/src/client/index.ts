@@ -2,6 +2,7 @@ import { createElement as bundledCreateElement } from "react";
 import type { DshClientContext, DshSidebarRightTabs, DshUiWorkspace } from "../dsh";
 import { followDshSessionDeepLink } from "./dsh-deep-link";
 import { startIsland } from "./island";
+import { setDshUiWorkspace } from "./island-app";
 import type { IslandRoute } from "./navigation";
 import { FAMILY_ROOTS } from "./navigation";
 import { bindShell, startBoundSidebarAutoCollapse } from "./shell";
@@ -229,6 +230,7 @@ export function apply(ctx: DshClientContext): void {
   // the page's one chance to select it. Tolerant like every other face read: a
   // host without ui-workspace keeps the app exactly as the link found it.
   const uiWorkspace = (face(ctx, "uiWorkspace") ?? null) as DshUiWorkspace | null;
+  setDshUiWorkspace(uiWorkspace);
   const deepLinkDone = followDshSessionDeepLink({
     search: typeof location === "undefined" ? "" : location.search,
     sessions,

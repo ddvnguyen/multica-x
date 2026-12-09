@@ -118,3 +118,23 @@ export function followDshSessionDeepLink(options: DshDeepLinkOptions): (() => vo
 function hasSession(sessions: DeepLinkSessions, sessionId: string): boolean {
   return Object.hasOwn(sessions.list.getSnapshot().byId, sessionId);
 }
+
+/**
+ * Build an in-app opener for `DshSessionButton` from the host's `uiWorkspace`
+ * face. When the face is present, opens the session in-app; otherwise falls
+ * back to opening `url` in a new tab.
+ */
+export function createDshSessionOpener(
+  uiWorkspace: DeepLinkNavigation | null,
+): (sessionId: string, url: string) => boolean {
+  return (sessionId, url) => {
+    if (uiWorkspace !== null) {
+      uiWorkspace.openSession(sessionId);
+      return true;
+    }
+    if (typeof window !== "undefined") {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+    return false;
+  };
+}
