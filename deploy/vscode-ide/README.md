@@ -1,15 +1,26 @@
 # VS Code service (M-719)
 
-`code-server` as a **user** systemd unit on this host, bound to `127.0.0.1:8096`.
-That loopback origin is the only one that works out of the box today, because a
-Multica panel is a VS Code **webview**, and webviews need a trusted secure
-origin. Two things must be true at once:
+`code-server` as a **user** systemd unit on this host, bound to `127.0.0.1:8097`
+and fronted by `code-server-proxy` on `127.0.0.1:8096` (the Antigravity HTML
+shim, M-804; see below). That loopback origin is the only one that works out of
+the box today, because a Multica panel is a VS Code **webview**, and webviews
+need a trusted secure origin. Two things must be true at once:
 
 1. **secure context** — webviews use `crypto.subtle`, which browsers remove from
    `http://<ip>` origins;
 2. **trusted certificate** — the webview bootstrap is a service worker, and a
    service worker script cannot be registered behind a certificate the browser
    rejects.
+
+`code-server-proxy` (M-804) is a dependency-free Node reverse proxy on `:8096`
+in front of code-server on `:8097`. It passes everything through untouched
+except Antigravity's hub document under `/proxy/<port>/`: there it rewrites
+root-absolute asset tags and injects a small shim that prefixes same-host
+absolute URLs (HTTP, WebSocket, EventSource, XHR, script/img/link setters) with
+the `/proxy/<port>` prefix, and strips that prefix from `location` so the hub's
+TanStack router still sees `/`. `agy --hub` assumes it is mounted at the root,
+which code-server's path-based proxy is not. Restarting only the proxy keeps
+editor sessions alive; restarting code-server restarts both (`PartOf`).
 
 Measured on 2026-12-04 with a real Chromium against this unit:
 
@@ -130,9 +141,10 @@ JSON
 
 systemctl --user daemon-reload
 systemctl --user enable --now code-server.service
+systemctl --user enable --now code-server-proxy.service
 systemctl --user enable --now code-server-gateway.service
 systemctl --user enable --now code-server-update.timer
-curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8096/healthz
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8097/healthz
 ```
 
 The gateway needs `socat` (`/usr/bin/socat`) on the host. It binds `10.88.0.1`,
