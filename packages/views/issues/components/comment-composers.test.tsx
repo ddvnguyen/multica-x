@@ -1510,15 +1510,14 @@ describe("sticky composer preference", () => {
   });
 
   // The cap only earns its keep while the composer is pinned: it stops a long
-  // draft from swallowing the timeline it floats over. Below the mobile
-  // breakpoint nothing is pinned (see `useStickyComposer`), so a capped
-  // composer would just be a scroll-inside-a-scroll for no reason.
-  it("lets the editor grow below the mobile breakpoint, where nothing is pinned", () => {
+  // draft from swallowing the timeline it floats over. A phone pins too
+  // (see `useStickyComposer`), so the cap applies there as well.
+  it("caps the editor height on a phone, where the composer is pinned too", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
     renderCommentInput();
 
     activateComposer("comment-composer-shell");
-    expect(screen.getByTestId("editor").parentElement?.className).not.toContain("max-h-[40vh]");
+    expect(screen.getByTestId("editor").parentElement?.className).toContain("max-h-[40vh]");
   });
 });
 

@@ -28,7 +28,8 @@ import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 
 const TEST_RESOURCES = { en: { agents: enAgents, common: enCommon, inbox: enInbox, issues: enIssues } };
 
-const mockViewport = vi.hoisted(() => ({ isMobile: false }));
+const mockViewport = vi.hoisted(() => ({ isMobile: false, hasRoomForSidebar: true }));
+const mockComposerPrefs = vi.hoisted(() => ({ sticky: true }));
 const mockLocalDirectoryHint = vi.hoisted(() => vi.fn());
 vi.mock("../../projects/components/local-directory-hint", () => ({
   LocalDirectoryHint: (props: unknown) => {
@@ -51,6 +52,8 @@ const emptyDraftAttachments = vi.hoisted(() => [] as unknown[]);
 
 vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => mockViewport.isMobile,
+  useHasRoomForSidebar: () => mockViewport.hasRoomForSidebar,
+  hasRoomForSidebar: () => mockViewport.hasRoomForSidebar,
 }));
 
 // useWorkspaceId() derives from useCurrentWorkspace (relative import inside
@@ -505,11 +508,11 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ),
   useCommentComposerStore: Object.assign(
     (selector?: any) => {
-      const state = { sticky: true, runningAgentReply: "steer", toggleSticky: () => {} };
+      const state = { sticky: mockComposerPrefs.sticky, runningAgentReply: "steer", toggleSticky: () => {} };
       return selector ? selector(state) : state;
     },
     {
-      getState: () => ({ sticky: true, runningAgentReply: "steer", toggleSticky: () => {} }),
+      getState: () => ({ sticky: mockComposerPrefs.sticky, runningAgentReply: "steer", toggleSticky: () => {} }),
     },
   ),
 }));
@@ -857,6 +860,14 @@ function hasHighlightedCommentBackground(root: ParentNode | null): boolean {
 // ---------------------------------------------------------------------------
 
 
+// The bottom comment composer's wrapper: the sticky/pinned styles live there,
+// on the direct child of the content column, not on the card itself.
+function composerWrapper(container: HTMLElement): HTMLElement {
+  const composer = container.querySelector("[data-mc='comment-composer']")?.parentElement;
+  if (!composer) throw new Error("comment composer wrapper not found");
+  return composer;
+}
+
 // Timeline thread rows render inside a stable wrapper (MUL-9409), so row order
 // and adjacency are compared at the wrapper level.
 function threadRow(el: Element): Element {
@@ -869,6 +880,8 @@ describe("IssueDetail (shared)", () => {
     readonlyContentRenders.length = 0;
     descriptionSelectionAction.current = undefined;
     mockViewport.isMobile = false;
+    mockViewport.hasRoomForSidebar = true;
+    mockComposerPrefs.sticky = true;
     useTimelineDisplayStore.setState({ order: "oldest-first" });
     // Default: issue loads successfully
     mockApiObj.getIssue.mockResolvedValue(mockIssue);
@@ -1724,6 +1737,7 @@ describe("IssueDetail (shared)", () => {
 
     it("gives the group its own room above a composer that rides the timeline, clear of the last comment", async () => {
       mockViewport.isMobile = true;
+      mockComposerPrefs.sticky = false;
       const { container } = renderWithArchive();
 
       const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
@@ -1821,14 +1835,16 @@ describe("IssueDetail (shared)", () => {
       expect(screen.getByText("Implement authentication")).toBeInTheDocument();
     });
 
-    // `bottom-0` is unique to the composer wrapper — the sticky affordances
-    // inside the timeline (comment headers, resolve bars) all pin to `top-0`.
-    expect(container.querySelector(".sticky.bottom-0")).not.toBeNull();
+    // The sticky composer wrapper is the only one that pins to the bottom;
+    // the sticky affordances inside the timeline (comment headers, resolve
+    // bars) all pin to `top-0`.
+    expect(composerWrapper(container)).toHaveClass("sticky", "md:bottom-0");
   });
 
-  it("lets the composer ride the end of the timeline on mobile", async () => {
-    // A pinned composer on a phone sits on the chat launcher's corner at every
-    // scroll position, and the part it covers is its own send button.
+  it("pins the composer above the chat launcher on mobile", async () => {
+    // The preference holds on a phone too, but the launcher owns the
+    // bottom-right corner there: the pinned composer rides above it instead of
+    // putting its send button underneath.
     mockViewport.isMobile = true;
 
     const { container } = renderIssueDetail();
@@ -1837,7 +1853,52 @@ describe("IssueDetail (shared)", () => {
       expect(screen.getByText("Implement authentication")).toBeInTheDocument();
     });
 
-    expect(container.querySelector(".sticky.bottom-0")).toBeNull();
+    const composer = composerWrapper(container);
+    expect(composer).toHaveClass("sticky", "max-md:above-chat-launcher");
+    expect(composer).not.toHaveClass("bottom-0");
+  });
+
+  it("lets the composer ride the end of the timeline on mobile when the preference is off", async () => {
+    mockViewport.isMobile = true;
+    mockComposerPrefs.sticky = false;
+
+    const { container } = renderIssueDetail();
+
+    await waitFor(() => {
+      expect(screen.getByText("Implement authentication")).toBeInTheDocument();
+    });
+
+    expect(composerWrapper(container)).not.toHaveClass(
+      "sticky",
+      "md:bottom-0",
+      "max-md:above-chat-launcher",
+    );
+  });
+
+  it("keeps the properties sidebar closed below `lg`", async () => {
+    // A phone in landscape (S23: 780x360) is wide enough for `md`: the saved
+    // layout used to open the 320px pane regardless and leave the reading
+    // column half the screen.
+    mockViewport.hasRoomForSidebar = false;
+
+    const { container } = renderIssueDetail();
+
+    const toggle = await screen.findByRole("button", { name: enIssues.detail.sidebar_tooltip });
+    expect(toggle).toHaveClass("text-muted-foreground");
+    // Rendered but collapsed (`defaultSize={0}`): not a mobile sheet.
+    expect(
+      container.querySelector('[data-testid="panel"][id="sidebar"]')?.getAttribute("defaultsize"),
+    ).toBe("0");
+  });
+
+  it("opens the properties sidebar from the saved layout when there is room", async () => {
+    const { container } = renderIssueDetail();
+
+    const toggle = await screen.findByRole("button", { name: enIssues.detail.sidebar_tooltip });
+    expect(toggle).not.toHaveClass("text-muted-foreground");
+    expect(
+      container.querySelector('[data-testid="panel"][id="sidebar"]')?.getAttribute("defaultsize"),
+    ).toBe("320");
   });
 
   it("realigns after Virtuoso measures the newly posted row", async () => {
