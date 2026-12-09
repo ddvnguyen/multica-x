@@ -12,8 +12,10 @@
  *
  * Every step is gated: no parameter, no `uiWorkspace` face (a host built
  * without ui-workspace), or a session this shell never lists leaves the page
- * exactly as it was. The parameter is consumed once, so a later reload does not
- * re-assert a navigation the reader has already left.
+ * exactly as it was. The parameter is consumed once, on the first call that can
+ * actually navigate, so a later reload does not re-assert a navigation the
+ * reader has already left — and a host that could not navigate does not burn
+ * the link before it has the face (M-810).
  *
  * The Trajectory View is not addressable this way: dsh selects it per Session
  * from the header and persists that choice in the conversation store, and the
@@ -51,9 +53,10 @@ export interface DshDeepLinkOptions {
   /** Shell session navigation; null when the host does not provide it. */
   readonly navigation: DeepLinkNavigation | null;
   /**
-   * Rewrite the document URL with the parameter removed. Called as soon as the
-   * value is read, so the link is consumed even when this host cannot act on
-   * it. Null keeps the URL untouched.
+   * Rewrite the document URL with the parameter removed. Called when the link
+   * is acted on, and only then: a call that returns early because the host
+   * cannot navigate leaves the parameter in place. Null keeps the URL
+   * untouched.
    */
   readonly replaceSearch?: ((search: string) => void) | null;
 }
@@ -86,11 +89,15 @@ export function withoutDshSessionParam(search: string): string {
 export function followDshSessionDeepLink(options: DshDeepLinkOptions): (() => void) | null {
   const sessionId = readDshSessionParam(options.search);
   if (sessionId === null) return null;
+  const { sessions, navigation } = options;
+  // Read before writing: a host without the faces cannot act on the link, so it
+  // must not consume it. Leaving the parameter lets the next boot on a host
+  // that has them — or this page once the shell provides them — still follow
+  // it (M-810: consuming here is why the deployed deep link did nothing).
+  if (sessions === null || navigation === null) return null;
   // Consumed once, before any await: the reader's own next selection must not
   // be undone by following the same URL again.
   options.replaceSearch?.(withoutDshSessionParam(options.search));
-  const { sessions, navigation } = options;
-  if (sessions === null || navigation === null) return null;
   if (hasSession(sessions, sessionId)) {
     navigation.openSession(sessionId);
     return null;

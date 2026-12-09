@@ -161,7 +161,7 @@ describe("followDshSessionDeepLink", () => {
     expect(replaceSearch).not.toHaveBeenCalled();
   });
 
-  it("consumes the parameter on a host that cannot navigate", () => {
+  it("keeps the parameter on a host that cannot navigate", () => {
     const store = fakeSessions({ byId: { "ses-abc": {} }, phase: "ready" });
     const replaceSearch = vi.fn();
 
@@ -173,10 +173,10 @@ describe("followDshSessionDeepLink", () => {
     });
 
     expect(pending).toBeNull();
-    expect(replaceSearch).toHaveBeenCalledExactlyOnceWith("");
+    expect(replaceSearch).not.toHaveBeenCalled();
   });
 
-  it("consumes the parameter on a host that publishes no session list", () => {
+  it("keeps the parameter on a host that publishes no session list", () => {
     const openSession = vi.fn();
     const replaceSearch = vi.fn();
 
@@ -189,7 +189,36 @@ describe("followDshSessionDeepLink", () => {
 
     expect(pending).toBeNull();
     expect(openSession).not.toHaveBeenCalled();
-    expect(replaceSearch).toHaveBeenCalledExactlyOnceWith("");
+    expect(replaceSearch).not.toHaveBeenCalled();
+  });
+
+  it("follows the link on the first call that has both faces", () => {
+    const store = fakeSessions({ byId: { "ses-abc": {} }, phase: "ready" });
+    const openSession = vi.fn();
+    const replaceSearch = vi.fn();
+    const search = `?theme=dark&${DSH_SESSION_PARAM}=ses-abc`;
+
+    // Boot on a host without the navigation face: nothing is consumed.
+    expect(
+      followDshSessionDeepLink({
+        search,
+        sessions: store.sessions,
+        navigation: null,
+        replaceSearch,
+      }),
+    ).toBeNull();
+    expect(replaceSearch).not.toHaveBeenCalled();
+
+    // The same URL, a call that can act: it selects and consumes once.
+    followDshSessionDeepLink({
+      search,
+      sessions: store.sessions,
+      navigation: { openSession },
+      replaceSearch,
+    });
+
+    expect(openSession).toHaveBeenCalledExactlyOnceWith("ses-abc");
+    expect(replaceSearch).toHaveBeenCalledExactlyOnceWith("?theme=dark");
   });
 });
 
