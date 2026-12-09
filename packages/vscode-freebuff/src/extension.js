@@ -40,6 +40,18 @@ const PRESS_SELECTORS = [
   'button.shell-nav-button[aria-label="Account"]',
 ]
 
+// The side bar header shows Freebuff's own icon rail, so its destinations are
+// read from the live DOM rather than listed here: this build (0.0.188) has
+// Home, Sites, Settings, Join our Discord and Account, and a newer build may
+// add more. A press therefore travels as a plain label, and only a label
+// shaped like Freebuff's own (no quotes, brackets or escapes) may become a
+// selector in the tab.
+const NAV_LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9 .,'&+/()_-]{0,39}$/
+function navSelector(label) {
+  if (typeof label !== 'string' || !NAV_LABEL_RE.test(label)) return null
+  return 'button.shell-nav-button[aria-label="' + label + '"]'
+}
+
 // The side bar copy must never replace the user's open tabs, report
 // presence, or create threads or projects. Everything else passes through
 // untouched: rename, archive and pin live in the side bar (acceptance 4),
@@ -71,6 +83,7 @@ function trackSidebarWebview(webview, on = true) {
 let tabPanel = null
 let pendingOpenThread = null
 let pendingPress = null
+let pendingNav = null
 // Whether the tab's current page has announced it is listening. Clicks that
 // arrive while the page is still loading are queued; clicks that arrive when
 // it is ready go straight to the page and queue nothing, so a later reload
@@ -283,6 +296,16 @@ function bridgeScript(origin, page) {
   // Only these menu controls may be pressed by the host; the side bar copy
   // forwards its clicks here so the tab is the copy that navigates.
   var PRESS_OK = ${JSON.stringify(PRESS_SELECTORS)};
+  var NAV_RE = new RegExp(${JSON.stringify(NAV_LABEL_RE.source)});
+  // Press a control the app owns, retrying while it renders.
+  function pressControl(selector) {
+    (function press(tries) {
+      var el = null;
+      try { el = document.querySelector(selector) } catch (e) {}
+      if (el) { try { el.click() } catch (e2) {} return }
+      if (tries > 0) setTimeout(function () { press(tries - 1) }, 400);
+    })(8);
+  }
   function isBufferLike(v) {
     if (!v || typeof v.byteLength !== 'number') return false;
     if (v instanceof ArrayBuffer) return true;
@@ -543,12 +566,13 @@ function bridgeScript(origin, page) {
     }
     if (m.type === 'fb-press') {
       if (PRESS_OK.indexOf(m.selector) === -1) return;
-      (function press(tries) {
-        var el = null;
-        try { el = document.querySelector(m.selector) } catch (e) {}
-        if (el) { try { el.click() } catch (e2) {} return }
-        if (tries > 0) setTimeout(function () { press(tries - 1) }, 400);
-      })(8);
+      pressControl(m.selector);
+      return;
+    }
+    if (m.type === 'fb-nav') {
+      // A rail destination, by the label the side bar read from the rail.
+      if (typeof m.label !== 'string' || !NAV_RE.test(m.label)) return;
+      pressControl('button.shell-nav-button[aria-label="' + m.label + '"]');
       return;
     }
   });
@@ -756,6 +780,9 @@ function handleBridgeMessage(webview, m) {
       const press = pendingPress
       pendingPress = null
       if (press) postTo(webview, { type: 'fb-press', selector: press })
+      const nav = pendingNav
+      pendingNav = null
+      if (nav) postTo(webview, { type: 'fb-nav', label: nav })
     }
     return
   }
@@ -946,7 +973,10 @@ async function loadTab(context) {
     // Register before assigning the document: the page may post its first
     // request immediately.
     beginPage(webview, page, origin)
-    setPage(html)
+    let out = html
+    if (out.includes('</head>')) out = out.replace('</head>', TAB_CSS + '\n</head>')
+    else out = TAB_CSS + out
+    setPage(out)
   } catch (e) {
     if (tabPanel !== panel) return
     if (e instanceof UnsupportedVersion) {
@@ -977,6 +1007,7 @@ function ensureTab(context) {
     // whatever tab opens next, and nothing may post into the dead page.
     pendingOpenThread = null
     pendingPress = null
+    pendingNav = null
     tabPageReady = false
     if (tabPanel === panel) tabPanel = null
   })
@@ -990,6 +1021,24 @@ function openTab(context) {
   ensureTab(context)
   loadTab(context)
 }
+
+// The Owner lifted the plan's "the tab gets no CSS" rule for layout only
+// (2026-12-09): Freebuff's frame leaves an 8 px gap on the right and bottom
+// plus rounded corners, so its content sat inset in the webview. This removes
+// only that chrome. Nothing here hides, collapses or resizes an ad, and no ad
+// call is filtered: the tab still shows the same ad placements as a browser.
+const TAB_CSS = `<style>
+  /* VS Code gives a webview body a 20px padding; Freebuff expects the whole
+     window, so the app sat inset by 20px on both sides. */
+  html, body, #root { height: 100% !important; margin: 0 !important; padding: 0 !important; }
+  .workspace-frame {
+    margin-right: 0 !important;
+    margin-bottom: 0 !important;
+    border-radius: 0 !important;
+  }
+  .workspace-frame-content { border-radius: 0 !important; }
+  .workspace-frame-edge { display: none !important; }
+</style>`
 
 const DESKTOP_SHIM = "window.freebuffDesktop = window.freebuffDesktop || { onMenuCommand: function(){ return function(){}; }, onOpenNeedsYou: function(cb){ window.__fbOpenThread = cb; try { if (window.__fbPendingOpen) { var p = window.__fbPendingOpen; window.__fbPendingOpen = null; setTimeout(function(){ cb(p) }, 0) } } catch (e) {} return function(){}; } };"
 
@@ -1020,26 +1069,39 @@ const SIDEBAR_SCRIPT = `<script>
     if (el.closest('.sidebar-projects-home')) return '.sidebar-projects-home';
     if (el.closest('.sidebar-new-chat')) return '.sidebar-new-chat:not(.sidebar-projects-home)';
     if (el.closest('.sidebar-search-button')) return '.sidebar-search-button';
-    var nav = el.closest('button.shell-nav-button');
-    if (nav) {
-      var label = nav.getAttribute('aria-label');
-      if (label === 'Home' || label === 'Sites' || label === 'Settings' || label === 'Account') {
-        return 'button.shell-nav-button[aria-label="' + label + '"]';
-      }
-    }
     return null;
   }
+  // The rail above the menu is Freebuff's own, so a destination travels by
+  // the label the app gave it (Home, Sites, Settings, ...) instead of a list
+  // this extension would have to keep in step.
+  function railLabel(el) {
+    var btn = el && el.closest ? el.closest('.shell-navigation button.shell-nav-button') : null;
+    return btn ? btn.getAttribute('aria-label') : null;
+  }
   function handleMenuPress(e) {
-    var target = pressSelector(e && e.target);
-    if (!target) return;
+    var label = railLabel(e && e.target);
+    var target = label ? null : pressSelector(e && e.target);
+    if (!label && !target) return;
     // The tab opens these pages; the menu copy must not navigate itself.
     e.preventDefault();
     e.stopPropagation();
     if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-    post({ type: 'fb-sidebar-press', selector: target });
+    if (label) post({ type: 'fb-sidebar-nav', label: label });
+    else post({ type: 'fb-sidebar-press', selector: target });
   }
   document.addEventListener('click', handleThreadClick, true);
   document.addEventListener('click', handleMenuPress, true);
+  // No Freebuff tooltip inside the side bar copy explains a rail icon, so
+  // carry the app's own label as the native title.
+  function labelRail() {
+    var buttons = document.querySelectorAll('.shell-navigation button.shell-nav-button[aria-label]');
+    for (var i = 0; i < buttons.length; i++) {
+      var b = buttons[i];
+      if (!b.getAttribute('title')) b.setAttribute('title', b.getAttribute('aria-label'));
+    }
+  }
+  labelRail();
+  setInterval(labelRail, 2000);
   var obs = new MutationObserver(function () {
     if (document.querySelector('.thread-transcript')) post({ type: 'fb-sidebar-reload' });
   });
@@ -1069,19 +1131,47 @@ const SIDEBAR_SCRIPT = `<script>
 </script>`
 
 // The side bar copy shows the menu alone: the app's own drawer is forced
-// open and every other region (icon rail, tab row, chat area) is hidden so
-// the webview is filled instead of showing empty space around a closed
-// drawer. The tab copy gets none of this.
+// open and the chat area is hidden so the webview is filled instead of
+// showing empty space around a closed drawer. Freebuff's icon rail is kept
+// and turned into a compact header row, so the destinations the Owner asked
+// for are the app's own (read from its DOM, not copied or guessed). The tab
+// copy gets none of this.
 const SIDEBAR_CSS = `<style>
   html, body, #root { height: 100% !important; }
-  .shell-navigation, .shell-tab-row { display: none !important; }
+  .shell-tab-row { display: none !important; }
+  .shell-navigation {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: auto !important;
+    width: auto !important;
+    height: 40px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 4px !important;
+    padding: 0 6px !important;
+    margin: 0 !important;
+    background: var(--shell-base, #292b2a) !important;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.25) !important;
+    z-index: 1200 !important;
+    overflow: hidden !important;
+  }
+  .shell-navigation-top, .shell-navigation-bottom {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 4px !important;
+  }
+  .shell-navigation-bottom { margin-left: auto !important; }
   .workspace-frame { position: fixed !important; inset: 0 !important; }
   .workspace-frame-content > *:not(.project-sidebar) { display: none !important; }
   .workspace-frame-edge { display: none !important; }
   .project-sidebar-backdrop, .project-sidebar-resize-handle { display: none !important; }
   aside.project-sidebar {
     position: fixed !important;
-    inset: 0 !important;
+    inset: 40px 0 0 0 !important;
     width: 100% !important;
     max-width: none !important;
     flex-basis: auto !important;
@@ -1162,6 +1252,7 @@ async function switchRuntime(context, url) {
   // into the new one would open another runtime's thread.
   pendingOpenThread = null
   pendingPress = null
+  pendingNav = null
   tabPageReady = false
   await cfg().update('runtimeUrl', url, vscode.ConfigurationTarget.Global)
   if (tabPanel) {
@@ -1207,6 +1298,25 @@ function pressMenuInTab(context, selector) {
   }
 }
 
+// A rail destination (Home, Sites, Settings, ...) opens in the tab, never in
+// the side bar copy: the side bar stays chat-pane-free.
+function pressNavInTab(context, label) {
+  if (!navSelector(label)) return
+  if (tabPanel && tabPageReady) {
+    // The page is listening: deliver now and queue nothing, so a later reload
+    // cannot re-press this destination.
+    postTo(tabPanel.webview, { type: 'fb-nav', label })
+    try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
+    return
+  }
+  pendingNav = label
+  if (tabPanel) {
+    try { tabPanel.reveal(vscode.ViewColumn.One, false) } catch (e) {}
+  } else {
+    openTab(context)
+  }
+}
+
 function activate(context) {
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('freebuff.menu', {
@@ -1227,6 +1337,10 @@ function activate(context) {
           }
           if (m.type === 'fb-sidebar-press') {
             pressMenuInTab(context, m.selector)
+            return
+          }
+          if (m.type === 'fb-sidebar-nav') {
+            pressNavInTab(context, m.label)
             return
           }
           if (m.type === 'fb-sidebar-reload') {
@@ -1287,4 +1401,4 @@ module.exports = { activate, deactivate }
 // Test hooks: the page bridge plus the host handlers that need a live
 // runtime. Tests stub `vscode` and drive these directly; the packaged
 // extension uses only activate/deactivate.
-module.exports.__test = { bridgeScript, streamHttp, handleBridgeMessage, closeWebviewConnections, beginPage, beginPageTransition, forgetPages, pageFor, newPageToken, UnsupportedVersion, openThreadInTab, pressMenuInTab, switchRuntime, trackSidebarWebview }
+module.exports.__test = { bridgeScript, streamHttp, handleBridgeMessage, closeWebviewConnections, beginPage, beginPageTransition, forgetPages, pageFor, newPageToken, UnsupportedVersion, openThreadInTab, pressMenuInTab, pressNavInTab, navSelector, TAB_CSS, SIDEBAR_CSS, switchRuntime, trackSidebarWebview }

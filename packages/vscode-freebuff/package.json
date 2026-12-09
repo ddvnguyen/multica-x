@@ -2,7 +2,7 @@
   "name": "freebuff-vscode",
   "displayName": "Freebuff",
   "description": "Freebuff web UI inside a VS Code tab, with a runtime selector.",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "private": true,
   "publisher": "multica",
   "license": "Apache-2.0",
