@@ -1,5 +1,5 @@
 /**
- * Service-worker route rules for the MMX PWA.
+ * Service-worker route rules for the Multica PWA.
  *
  * One contract, two readers: `apps/web/public/sw.js` embeds these lists
  * verbatim (it cannot import TS), and `pwa-cache.test.ts` asserts the
@@ -13,7 +13,7 @@
 export const PWA_NETWORK_ONLY_PREFIXES = ["/api", "/ws", "/auth"] as const;
 
 /** Prefixes served stale-while-revalidate from the versioned asset cache. */
-export const PWA_ASSET_PREFIXES = ["/_next/static/", "/icons/", "/icons-mmx/"] as const;
+export const PWA_ASSET_PREFIXES = ["/_next/static/", "/icons/"] as const;
 
 /** Paths precached on install so the shell opens offline. */
 export const PWA_PRECACHE_PATHS = ["/offline", "/icons/icon-192.png"] as const;

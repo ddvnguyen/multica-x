@@ -8,7 +8,6 @@ import { WebProviders } from "@/components/web-providers";
 import { getRequestLocale } from "@/lib/request-locale";
 import { HTML_LANG } from "@/lib/html-lang";
 import { SITE_TITLE, TITLE_TEMPLATE } from "@/platform/document-title";
-import { pwaBrand } from "@/lib/pwa-brand";
 import { PwaUpdateBanner } from "@/components/pwa-update-banner";
 import {
   resolveBrowserApiBaseUrl,
@@ -101,11 +100,10 @@ export const metadata: Metadata = {
     icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
     shortcut: ["/favicon.svg"],
     // iOS never reads the manifest's icons for the home screen; it needs its
-    // own opaque, full-bleed square and rounds the corners itself. MMX builds
-    // point at the MMX icon set so the home-screen icon matches the install.
+    // own opaque, full-bleed square and rounds the corners itself.
     apple: [
       {
-        url: `/${pwaBrand().iconDir}/apple-touch-icon.png`,
+        url: "/icons/apple-touch-icon.png",
         sizes: "180x180",
       },
     ],
@@ -117,7 +115,7 @@ export const metadata: Metadata = {
   // manifest's `display` instead (honoured since iOS 16.4).
   appleWebApp: {
     capable: true,
-    title: pwaBrand().appleTitle,
+    title: "Multica",
     // `default` keeps the web view below the status bar. Going edge-to-edge
     // (`black-translucent` + viewport-fit=cover) needs env(safe-area-inset-*)
     // padding, which no surface in the app has yet.
@@ -197,7 +195,9 @@ export default async function RootLayout({
             {children}
           </WebProviders>
           <Toaster />
-          <PwaUpdateBanner />
+          <PwaUpdateBanner
+            version={process.env.MULTICA_APP_VERSION || process.env.NEXT_PUBLIC_APP_VERSION}
+          />
         </ThemeProvider>
         {googleAnalyticsId && <GoogleAnalytics measurementId={googleAnalyticsId} />}
       </body>

@@ -530,20 +530,19 @@ jobs:
         # <upstream>-<sha9>-<yyMMMDD>-<HHMM> stamp so M-151's evidence matches CI.
         run: node scripts/mmx-version.mjs --release-json --ref "$GITHUB_REF_NAME" --sha "$GITHUB_SHA" > release.json
 
-      # web-dist is the default-brand build the lane deploys. Verify the
-      # manifest before upload so a branded build can never ship under it.
-      - name: Verify default brand before upload
+      # web-dist is the plain Multica build the lane deploys. The manifest is
+      # the brand ground truth; assert it is the single Multica app (the MMX
+      # second installable app was retired in M-531 / M-132).
+      - name: Verify manifest brand before upload
         if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          # The prerendered manifest route body is the brand ground truth.
-          # (A raw 'mmx-install' grep is not: server chunks embed both
-          # brands' literals as source in every build.) The default tree
-          # must NOT serve the MMX manifest.
           BODY=apps/web/.next/server/app/manifest.webmanifest.body
           [ -f "$BODY" ] || { echo "manifest route output missing at $BODY" >&2; exit 1; }
-          grep -q '"id":"/?mmx-install"' "$BODY" \
-            && { echo "default web-dist tree serves the MMX manifest; refusing to upload" >&2; exit 1; } \
+          grep -q '"id":"/"' "$BODY" \
+            || { echo "web-dist manifest is not the Multica app (id must be /)" >&2; exit 1; }
+          grep -q 'mmx-install' "$BODY" \
+            && { echo "web-dist manifest still carries MMX branding" >&2; exit 1; } \
             || true
 
       - name: Upload web-dist artifact

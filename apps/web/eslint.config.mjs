@@ -39,7 +39,7 @@ export default [
       "react/display-name": "off",
     },
   },
-  // MMX PWA service worker (M-390): plain browser script, no imports. The
+  // Multica service worker (M-390): plain browser script, no imports. The
   // serviceworker globals (self/caches/fetch/URL/...) are provided by the
   // worker runtime, so no-undef must not fire for them here.
   {

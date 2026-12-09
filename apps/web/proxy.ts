@@ -22,11 +22,10 @@ import { isOfficialMarketingHost } from "./lib/public-host";
 // can change it, and logout (which clears the session cookie) re-arms it.
 const BYPASS_EMAIL = "ddvnguyen@gmail.com";
 
-/** True when the lane flag is explicitly on. Deliberately NOT gated on
- * the MMX_PWA build flag: that flag is build-time branding (baked into the
- * bundle), while the bypass is a runtime lane decision read from the unit
- * env. Gating on both would silently disable the bypass on any lane
- * server started without the build flag in its runtime env.
+/** True when the lane flag is explicitly on. This is a runtime lane decision
+ * read from the unit env, not build-time branding: gating it on a build flag
+ * would silently disable the bypass on any lane server started without that
+ * flag in its runtime env.
  */
 export function isAuthBypassEnabled(
   env: Record<string, string | undefined> = process.env,
