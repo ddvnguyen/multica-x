@@ -14,7 +14,7 @@ import {
   PopoverTrigger,
 } from "@multica/ui/components/ui/popover";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useReducedMotion } from "@multica/core/appearance";
+import { useReducedMotion, useAppearanceStore } from "@multica/core/appearance";
 import { api } from "@multica/core/api";
 import { isAgentRunnable, useAgentRoleTypeEnabled } from "@multica/core/agents";
 import { ActorAvatar } from "../../common/actor-avatar";
@@ -64,7 +64,7 @@ import { chatActivity } from "./chat-bar-sessions";
 import { ChatResizeHandles } from "./chat-resize-handles";
 import { useChatContextItems } from "./use-chat-context-items";
 import { useChatResize } from "./use-chat-resize";
-import { useVisualViewportKeyboard } from "./use-visual-viewport-keyboard";
+import { useVisualViewportKeyboard, scaleKeyboardForZoom } from "./use-visual-viewport-keyboard";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { CHAT_WINDOW_INSET, useChatWindowAnchor } from "./use-chat-window-anchor";
 import { useFormatTimeAgo } from "./use-format-time-ago";
@@ -188,7 +188,10 @@ export function ChatWindow() {
   // applies styles imperatively and never unsets a key that merely
   // disappears from the style prop, so a conditional spread here would
   // leave the keyboard geometry stuck on the DOM after the keyboard closes.
-  const keyboard = useVisualViewportKeyboard();
+  const keyboard = scaleKeyboardForZoom(
+    useVisualViewportKeyboard(),
+    useAppearanceStore((s) => s.uiScale),
+  );
   const anchorRight = useChatWindowAnchor(windowRef, isOpen, renderWidth, isDragging);
   const containerStyle: React.CSSProperties = {
     transformOrigin: "bottom right",

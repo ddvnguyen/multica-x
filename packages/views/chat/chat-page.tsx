@@ -7,7 +7,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { cn } from "@multica/ui/lib/utils";
-import { useReducedMotion } from "@multica/core/appearance";
+import { useAppearanceStore, useReducedMotion } from "@multica/core/appearance";
 import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths";
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
@@ -30,7 +30,7 @@ import {
   type ChatMessageEnterTransition,
 } from "./components/chat-message-list";
 import { ChatInput } from "./components/chat-input";
-import { useVisualViewportKeyboard } from "./components/use-visual-viewport-keyboard";
+import { scaleKeyboardForZoom, useVisualViewportKeyboard } from "./components/use-visual-viewport-keyboard";
 import { TierDropdown } from "./components/tier-dropdown";
 import { ChatQueue } from "./components/chat-queue";
 import { ChatWakeupStrip, useChatWakeups } from "./components/chat-wakeups";
@@ -87,16 +87,23 @@ export function ChatPage() {
   // floating chat window and the agent-create shell do — both numbers matter,
   // because a full iOS pan can make `occludedBottom` zero while the keyboard
   // is still up.
+  //
+  // The page sits inside the app shell's `zoom`ed wrapper (Appearance → UI
+  // scaling), and `zoom` multiplies every length in its subtree while
+  // `position: fixed` still resolves against the viewport: the hook measures
+  // real viewport px, so the fit's own lengths must be divided by the scale.
   const keyboard = useVisualViewportKeyboard();
+  const uiScale = useAppearanceStore((s) => s.uiScale);
+  const fit = scaleKeyboardForZoom(keyboard, uiScale);
   const keyboardFitStyle: CSSProperties | undefined =
-    isCompact && keyboard
+    isCompact && fit
       ? {
           position: "fixed",
           left: 0,
           right: 0,
           zIndex: 20,
-          bottom: keyboard.occludedBottom,
-          height: keyboard.viewportHeight,
+          bottom: fit.occludedBottom,
+          height: fit.viewportHeight,
         }
       : undefined;
 

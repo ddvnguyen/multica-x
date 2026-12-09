@@ -11,9 +11,11 @@ import { BuilderWorkspaceLayout } from "./builder-workspace-layout";
 const h = vi.hoisted(() => ({
   keyboard: null as null | { occludedBottom: number; viewportHeight: number },
 }));
-vi.mock("../../chat/components/use-visual-viewport-keyboard", () => ({
-  useVisualViewportKeyboard: () => h.keyboard,
-}));
+vi.mock("../../chat/components/use-visual-viewport-keyboard", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../chat/components/use-visual-viewport-keyboard")>();
+  return { ...actual, useVisualViewportKeyboard: () => h.keyboard };
+});
 
 afterEach(() => {
   cleanup();

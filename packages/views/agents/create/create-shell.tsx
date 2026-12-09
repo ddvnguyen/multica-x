@@ -6,7 +6,8 @@ import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Separator } from "@multica/ui/components/ui/separator";
 import { cn } from "@multica/ui/lib/utils";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
-import { useVisualViewportKeyboard } from "../../chat/components/use-visual-viewport-keyboard";
+import { useAppearanceStore } from "@multica/core/appearance";
+import { useVisualViewportKeyboard, scaleKeyboardForZoom } from "../../chat/components/use-visual-viewport-keyboard";
 import { PageHeader } from "../../layout/page-header";
 import { useT } from "../../i18n";
 
@@ -43,7 +44,10 @@ export function AgentCreateShell({
 }) {
   const { t } = useT("agents");
   const isMobile = useIsMobile();
-  const keyboard = useVisualViewportKeyboard();
+  const keyboard = scaleKeyboardForZoom(
+    useVisualViewportKeyboard(),
+    useAppearanceStore((s) => s.uiScale),
+  );
   return (
     <div
       data-testid="agent-create-shell"
