@@ -378,6 +378,10 @@
       "default": "Default",
       "comfortable": "Comfortable"
     },
+    "ui_scaling": {
+      "title": "UI scaling",
+      "description": "Zoom the whole interface. Saved on this device."
+    },
     "reduce_motion": {
       "title": "Reduce motion",
       "description": "Turn off animations and transitions. When off, your system setting still applies."

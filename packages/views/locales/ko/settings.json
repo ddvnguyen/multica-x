@@ -372,6 +372,10 @@
       "default": "기본",
       "comfortable": "넓게"
     },
+    "ui_scaling": {
+      "title": "UI 배율",
+      "description": "전체 인터페이스를 확대/축소합니다. 이 기기에 저장됩니다."
+    },
     "reduce_motion": {
       "title": "동작 줄이기",
       "description": "애니메이션과 전환 효과를 끕니다. 꺼져 있어도 시스템 설정은 적용됩니다."

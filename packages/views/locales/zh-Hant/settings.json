@@ -372,6 +372,10 @@
       "default": "標準",
       "comfortable": "寬鬆"
     },
+    "ui_scaling": {
+      "title": "介面縮放",
+      "description": "縮放整個介面，儲存在本裝置。"
+    },
     "reduce_motion": {
       "title": "減少動態效果",
       "description": "關閉動畫和轉場。關閉時仍遵循系統設定。"

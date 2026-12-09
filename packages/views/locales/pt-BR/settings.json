@@ -365,6 +365,10 @@
       "default": "Padrão",
       "comfortable": "Confortável"
     },
+    "ui_scaling": {
+      "title": "Escala da interface",
+      "description": "Amplia toda a interface. Salvo neste dispositivo."
+    },
     "reduce_motion": {
       "title": "Reduzir movimento",
       "description": "Desativa animações e transições. Quando desativado, a configuração do seu sistema continua valendo."
