@@ -54,7 +54,11 @@ import { IconButton } from "@multica/ui/components/common/icon-button";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
-import { useIsMobile } from "@multica/ui/hooks/use-mobile";
+import {
+  hasRoomForSidebar,
+  useHasRoomForSidebar,
+  useIsMobile,
+} from "@multica/ui/hooks/use-mobile";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useDocCollab, type DocCollaborator } from "../../docs/components/use-doc-collab";
 import { ContentEditor, ReadonlyContent, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence, ImageThumbnailsProvider } from "../../editor";
@@ -1536,10 +1540,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const sidebarGroupResizeBehavior = getHostGroupResizeBehavior(hostStorage);
   const sidebarRef = usePanelRef();
   const isMobile = useIsMobile();
-  const desktopSidebarInitialOpen = getAnimatedRightSidebarInitialOpen(
+  // Below `lg` the properties pane costs the reading column too much (a phone
+  // in landscape would read a 400px column). The saved layout therefore only
+  // opens it where there is room; the header toggle still works at every width.
+  const roomForSidebar = useHasRoomForSidebar();
+  const savedSidebarOpen = getAnimatedRightSidebarInitialOpen(
     defaultSidebarOpen,
     defaultLayout,
   );
+  const desktopSidebarInitialOpen = savedSidebarOpen && hasRoomForSidebar();
   const {
     open: desktopSidebarOpen,
     visualOpen: desktopSidebarVisualOpen,
@@ -1548,6 +1557,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(desktopSidebarInitialOpen);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  // Follow the width: crossing below `lg` closes the pane, coming back into
+  // room restores the saved layout. A manual toggle between crossings is left
+  // alone — only the crossing itself changes the pane.
+  const roomForSidebarRef = useRef(roomForSidebar);
+  useEffect(() => {
+    if (roomForSidebarRef.current === roomForSidebar) return;
+    roomForSidebarRef.current = roomForSidebar;
+    const next = roomForSidebar && savedSidebarOpen;
+    if (next !== desktopSidebarOpen) beginDesktopSidebarToggle(next);
+  }, [
+    roomForSidebar,
+    savedSidebarOpen,
+    desktopSidebarOpen,
+    beginDesktopSidebarToggle,
+  ]);
 
   useEffect(() => {
     if (isMobile) {
@@ -1701,8 +1726,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     setPendingPostedCommentId(commentId);
   }, []);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
-  // User preference: pin the bottom comment bar to the scroll viewport. Off
-  // below `md` regardless of the preference — see the hook.
+  // User preference: pin the bottom comment bar to the scroll viewport. Applies
+  // at every width; the phone launcher clearance lives with the placement below.
   const stickyComposer = useStickyComposer();
   // Read by the image rules in editor/styles/attachment.css; under
   // "thumbnails" the timeline's images also load the server's thumbnails.
@@ -4069,10 +4094,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         >
         {/* Gutters: 32px is a comfortable reading margin on a desktop column
             but eats 16% of a 393px phone, so below `md` they drop to 12px.
-            `max-md:pb-chat-launcher` reserves the launcher's corner at the end
-            of the scroll: below `md` the composer is not pinned (see
-            `useStickyComposer`), so it lands here — right where the launcher
-            floats — once the reader scrolls to the bottom. */}
+            `max-md:pb-chat-launcher` keeps the launcher's corner reserved at
+            the end of the timeline: an unpinned composer lands there, and a
+            pinned one rests just above it (see the composer dock below), so
+            the last comment is never covered for good. */}
         <div
           className={cn(
             // The peek is already a narrow column, so it takes a tighter gutter
@@ -4797,9 +4822,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             className={cn(
               !inboxBarShown ? "mt-4" : stickyComposer ? "mt-18" : "mt-3",
               stickyComposer &&
-                "sticky bottom-0 z-10 bg-background pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
-              // Mirrors the column's bottom padding; the composer is never sticky below `md`.
-              stickyComposer && (isPeek ? "-mb-5" : "-mb-[var(--space-xl,2rem)]"),
+                "sticky z-10 bg-background pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
+              // Below `md` the chat launcher owns the bottom-right corner, so a
+              // pinned composer rides above it rather than putting the send
+              // button under it. From `md` up the launcher is in the bottom bar
+              // and the composer takes the viewport bottom.
+              stickyComposer && "max-md:above-chat-launcher md:bottom-0",
+              // Mirrors the column's bottom padding so the at-rest layout does
+              // not shift. Below `md` that padding is the launcher clearance a
+              // pinned composer needs, so it is deliberately not mirrored.
+              stickyComposer && (isPeek ? "-mb-5" : !isMobile && "-mb-[var(--space-xl,2rem)]"),
             )}
           >
             {/* key={id}: web's /issues/[id] route doesn't remount on
