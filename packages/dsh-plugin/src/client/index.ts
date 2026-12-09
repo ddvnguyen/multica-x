@@ -131,9 +131,12 @@ const FIRST_ORDER = 30;
  * ordering; the apply body still reads each one tolerantly, so a host built
  * without the right sidebar keeps the rail rows anyway.
  *
- * No session-navigation service is injected (M-316): the toggle opens the panel
- * beside MMX or not at all, and selecting a Session is the shell's navigation —
- * the one thing that would replace MMX with the dsh page.
+ * `uiWorkspace` is the shell's session navigation, and injecting it is what
+ * makes `apply` run after ui-workspace has provided the face: read without the
+ * inject, it was still undefined at apply time and the `?dsh_session=` boot
+ * link had nothing to navigate with (M-810). The rail rows still never select a
+ * Session (M-316) — the toggle opens the panel beside MMX or not at all; the
+ * deep link is the one caller, and it is an address the reader asked for.
  */
 export const inject = [
   "slots",
@@ -141,6 +144,7 @@ export const inject = [
   "sidebarRight",
   "workspaces",
   "sessions",
+  "uiWorkspace",
 ];
 
 let hostCreateElement: HostCreateElement | null = null;

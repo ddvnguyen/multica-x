@@ -103,15 +103,16 @@ describe("client apply", () => {
     // `layout` is dsh's own ui-layout service: the rail follows the active tab
     // and the sidebar collapses through it (M-197). `sidebarRight`, `workspaces`
     // and `sessions` feed the side-panel bridge (M-159); each is read tolerantly
-    // in `apply`. Nothing injects the shell's session navigation (M-316): a
-    // press opens the panel beside MMX or not at all, so there is no navigation
-    // for the island to call.
+    // in `apply`. `uiWorkspace` is the shell's session navigation: the rail rows
+    // never select a Session (M-316), but `apply` must run once that face exists
+    // or the `?dsh_session=` boot link has nothing to navigate with (M-810).
     expect(inject).toEqual([
       "slots",
       "layout",
       "sidebarRight",
       "workspaces",
       "sessions",
+      "uiWorkspace",
     ]);
     // Two contributions per entry, and each waits for its own slot. The
     // composer takeover (M-136) is the one contribution that is not a rail
