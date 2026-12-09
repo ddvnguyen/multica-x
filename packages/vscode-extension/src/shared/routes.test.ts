@@ -151,6 +151,7 @@ describe("panelKey", () => {
     expect(panelTitle({ view: "inbox" })).toBe("Multica Inbox");
     expect(panelTitle({ view: "decisions" })).toBe("Multica Decisions");
     expect(panelTitle({ view: "my-issues" })).toBe("Multica My issues");
+    expect(panelTitle({ view: "issue", issueId: "M-719" })).toBe("M-719");
     expect(issueTabTitle("M-719")).toBe("Multica M-719");
     expect(issueTabTitle("M-719", "Fix the crash")).toBe("M-719 · Fix the crash");
     expect(issueTabTitle("M-719", "  ")).toBe("Multica M-719");

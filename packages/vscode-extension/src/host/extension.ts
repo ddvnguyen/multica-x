@@ -81,7 +81,6 @@ export function activate(context: vscode.ExtensionContext): void {
     log: (message) => log.appendLine(message),
   });
   const manager = new PanelManager(context, log, {
-    resolveTitle: (issueId) => resolveIssueTitle(context, issueId),
     relay,
     onActiveChange: () => reportActiveTab(),
   });
@@ -490,17 +489,4 @@ function issueRoute(value: string): { view: "issue"; issueId: string } | null {
     ? { view: "issue", issueId: fromPath.issueId }
     : null;
 }
-/** An issue tab reads `M-123 · title` once the host knows the title. */
-async function resolveIssueTitle(
-  context: vscode.ExtensionContext,
-  issueId: string,
-): Promise<string | undefined> {
-  try {
-    const issue = await getIssue(context, issueId);
-    return issue.title;
-  } catch {
-    return undefined;
-  }
-}
-
 /** The active-tab route comes from `PanelManager.activeRoute`, not tab labels. */
