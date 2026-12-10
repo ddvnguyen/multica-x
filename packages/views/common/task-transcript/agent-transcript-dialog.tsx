@@ -47,6 +47,7 @@ import { canPurgeRunLog, useCurrentMember } from "@multica/core/permissions";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { chatKeys } from "@multica/core/chat/queries";
 import { issueKeys } from "@multica/core/issues/queries";
+import { useInsightTabsStore } from "@multica/core/issues/stores";
 import { agentTasksKeys, taskContextReceiptOptions, taskInsightsOptions } from "@multica/core/agents/queries";
 import { taskMemoryReportOptions } from "@multica/core/issues/queries";
 import { cn } from "@multica/ui/lib/utils";
@@ -374,8 +375,12 @@ export function AgentTranscriptDialog({
   const locale = useLocale();
   const wsId = useWorkspaceId();
   const queryClient = useQueryClient();
-  const contextReceiptQuery = useQuery({ ...taskContextReceiptOptions(wsId, task.id), enabled: open && !!wsId && !!task.id });
-  const memoryReportQuery = useQuery({ ...taskMemoryReportOptions(task.issue_id ?? "", task.id), enabled: open && !!task.issue_id && !!task.id });
+  // The insight surfaces (Trajectory / Context tabs and their charts) are a
+  // device preference, on by default; Settings → Preferences can turn them
+  // off, which leaves this dialog on the plain Transcript tab (M-774).
+  const insightEnabled = useInsightTabsStore((s) => s.enabled);
+  const contextReceiptQuery = useQuery({ ...taskContextReceiptOptions(wsId, task.id), enabled: insightEnabled && open && !!wsId && !!task.id });
+  const memoryReportQuery = useQuery({ ...taskMemoryReportOptions(task.issue_id ?? "", task.id), enabled: insightEnabled && open && !!task.issue_id && !!task.id });
   const { userId, role } = useCurrentMember(wsId);
   const { getActorName } = useActorName();
   const [localPurge, setLocalPurge] = useState<{ taskId: string; at: string; by: string } | null>(null);
@@ -392,6 +397,9 @@ export function AgentTranscriptDialog({
   const formatText = useTraceIssueLabels(wsId, task.issue_id, items, open);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<"transcript" | "trajectory" | "context">("transcript");
+  useEffect(() => {
+    if (!insightEnabled) setActiveTab("transcript");
+  }, [insightEnabled]);
   // Tier-2a step telemetry (M-774): fetched only while the dialog is open on
   // a tab that reads it. An empty telemetry list keeps every Tier-1 estimate.
   const insightsQuery = useQuery({
@@ -1385,7 +1393,10 @@ export function AgentTranscriptDialog({
           </div>
         )}
 
-        {/* ── Tab switcher: Transcript | Trajectory | Context ── */}
+        {/* ── Tab switcher: Transcript | Trajectory | Context ──
+            Hidden entirely when the insight surfaces are turned off in
+            Settings: one surface, no switcher. */}
+        {insightEnabled && (
         <div className="flex items-center gap-2 border-b px-4 py-1.5 shrink-0">
           <div role="tablist" aria-label={t(($) => $.transcript.tab_transcript)} className="flex gap-1">
             {(["transcript", "trajectory", "context"] as const).map((tab) => (
@@ -1408,6 +1419,7 @@ export function AgentTranscriptDialog({
             ))}
           </div>
         </div>
+        )}
 
         <div className="flex min-h-0 flex-1">
         {activeTab === "transcript" && (
@@ -1614,7 +1626,7 @@ export function AgentTranscriptDialog({
           </div>
         )}
 
-        {activeTab === "trajectory" && (
+        {insightEnabled && activeTab === "trajectory" && (
           <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 overflow-auto">
             <div className="text-body font-medium">{t(($) => $.transcript.trajectory_perf_title)}</div>
             <div className="grid grid-cols-2 gap-2 text-caption sm:grid-cols-4">
@@ -1680,7 +1692,7 @@ export function AgentTranscriptDialog({
           </div>
         )}
 
-        {activeTab === "context" && (
+        {insightEnabled && activeTab === "context" && (
           <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 overflow-auto">
             {toolDetailsHidden && <HiddenDetailsNotice />}
             <div className="flex items-center gap-2">

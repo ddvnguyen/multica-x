@@ -582,6 +582,8 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "issue.opening.tab",
     "mmx",
     "preferences.appearance_title",
+    "preferences.agent_runs_title",
+    "preferences.insight_tabs",
     "preferences.theme",
     "preferences.timeline_order",
     "page.tabs.tiers",

@@ -79,6 +79,7 @@ export {
   getIssueSurfaceViewStateRegistrySnapshot,
 } from "./surface-view-store";
 export { useSubIssuesCollapseStore } from "./sub-issues-collapse-store";
+export { useInsightTabsStore } from "./insight-tabs-store";
 export {
   useTimelineDisplayStore,
   type TimelineOrder,

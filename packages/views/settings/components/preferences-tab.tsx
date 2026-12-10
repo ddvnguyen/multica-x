@@ -48,6 +48,7 @@ import {
   type QuickCreateField,
 } from "@multica/core/issues/stores/issue-create-settings-store";
 import { useInboxBarStore } from "@multica/core/inbox/bar-store";
+import { useInsightTabsStore } from "@multica/core/issues/stores";
 import { api } from "@multica/core/api";
 import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useLanguageSwitch } from "../../common/use-language-switch";
@@ -106,6 +107,16 @@ export function PreferencesTab({
           <FloatingChatRow />
           <QuickChatAgentRow />
           <TimelineOrderRow />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title={t(($) => $.preferences.agent_runs_title)}
+        scope="device"
+        anchor="agent-runs"
+      >
+        <SettingsCard>
+          <InsightTabsRow />
         </SettingsCard>
       </SettingsSection>
 
@@ -334,6 +345,30 @@ function TimelineOrderRow() {
           ))}
         </SelectContent>
       </Select>
+    </SettingsRow>
+  );
+}
+
+/**
+ * The run dialog's Trajectory and Context tabs, their charts and the step
+ * telemetry behind them. One switch for every run: off leaves the plain
+ * Transcript, which is what the dialog showed before those tabs existed.
+ */
+function InsightTabsRow() {
+  const { t } = useT("settings");
+  const enabled = useInsightTabsStore((s) => s.enabled);
+  const setEnabled = useInsightTabsStore((s) => s.setEnabled);
+  return (
+    <SettingsRow
+      anchor="insight-tabs"
+      label={t(($) => $.preferences.insight_tabs.title)}
+      description={t(($) => $.preferences.insight_tabs.hint)}
+    >
+      <Switch
+        checked={enabled}
+        onCheckedChange={(checked) => setEnabled(checked)}
+        aria-label={t(($) => $.preferences.insight_tabs.title)}
+      />
     </SettingsRow>
   );
 }

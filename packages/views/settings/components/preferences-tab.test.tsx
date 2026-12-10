@@ -106,6 +106,7 @@ vi.mock("@multica/core/auth", async () => {
 import { PreferencesTab } from "./preferences-tab";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
 import { useTimelineDisplayStore } from "@multica/core/issues/stores/timeline-display-store";
+import { useInsightTabsStore } from "@multica/core/issues/stores/insight-tabs-store";
 import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-store";
 import {
   DEFAULT_MANUAL_CREATE_FIELDS,
@@ -377,6 +378,23 @@ describe("PreferencesTab — Comments & chat", () => {
     expect(select).toHaveTextContent("Newest first");
     expect(mockToastSuccess).not.toHaveBeenCalled();
   });
+
+  it("turns the run dialog's insight tabs off and back on", async () => {
+    const user = userEvent.setup();
+    useInsightTabsStore.setState({ enabled: true });
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+
+    const toggle = screen.getByRole("switch", { name: "Trajectory and context tabs" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    await user.click(toggle);
+    expect(useInsightTabsStore.getState().enabled).toBe(false);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+
+    await user.click(toggle);
+    expect(useInsightTabsStore.getState().enabled).toBe(true);
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
 });
 
 describe("PreferencesTab — Create-issue fields", () => {
@@ -437,8 +455,8 @@ describe("PreferencesTab — Scope", () => {
   it("labels where each group of settings is stored", () => {
     render(<PreferencesTab />, { wrapper: I18nWrapper });
     expect(screen.getByText("Account · synced")).toBeInTheDocument();
-    // Opening issues, comments & chat, the Inbox.
-    expect(screen.getAllByText("This device only")).toHaveLength(3);
+    // Opening issues, comments & chat, agent runs, the Inbox.
+    expect(screen.getAllByText("This device only")).toHaveLength(4);
   });
 
   it("hides the Inbox's action bar, on by default", async () => {

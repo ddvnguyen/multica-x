@@ -9,6 +9,7 @@ import { api } from "@multica/core/api";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { AgentRuntime, AgentTask } from "@multica/core/types/agent";
 import { useTranscriptViewStore } from "@multica/core/agents/stores";
+import { useInsightTabsStore } from "@multica/core/issues/stores/insight-tabs-store";
 import { renderWithI18n } from "../../test/i18n";
 import { AgentTranscriptDialog } from "./agent-transcript-dialog";
 import type { TimelineItem } from "./build-timeline";
@@ -277,6 +278,7 @@ beforeEach(() => {
     sortDirection: "chronological",
     selectedFilterKeys: [],
   });
+  useInsightTabsStore.setState({ enabled: true });
 });
 
 afterEach(() => {
@@ -1449,6 +1451,19 @@ describe("clearing a run's log", () => {
     const ctxBtn = screen.getByRole("tab", { name: "Context" });
     await act(async () => { ctxBtn.click(); });
     expect(screen.getByText("Context composition")).toBeInTheDocument();
+  });
+
+  it("shows only the Transcript when the insight tabs are turned off", async () => {
+    useInsightTabsStore.setState({ enabled: false });
+    renderDialog([
+      { seq: 1, type: "text", content: "Final delivered reply", created_at: baseTask.started_at! },
+    ]);
+
+    expect(screen.queryByRole("tab", { name: "Trajectory" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Context" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    // The transcript itself is untouched.
+    expect(screen.getByText("Final delivered reply")).toBeInTheDocument();
   });
 });
 
