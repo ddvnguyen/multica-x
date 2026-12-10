@@ -92,7 +92,11 @@ import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { COMPOSER_DOCK_GAP, ComposerDock, JumpToLatestButton } from "./composer-dock";
 import { InboxIssueActions, IssueBarActions } from "./inbox-issue-actions";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
-import { useReducedMotion } from "@multica/core/appearance";
+import { useAppearanceStore, useReducedMotion } from "@multica/core/appearance";
+import {
+  scaleKeyboardForZoom,
+  useVisualViewportKeyboard,
+} from "../../chat/components/use-visual-viewport-keyboard";
 import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
 import { TimelineHandoff } from "../../workflows/timeline-handoff";
@@ -1729,6 +1733,51 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // User preference: pin the bottom comment bar to the scroll viewport. Applies
   // at every width; the phone launcher clearance lives with the placement below.
   const stickyComposer = useStickyComposer();
+  // A focused thread reply sits inside the timeline, not in the bottom
+  // composer. While the soft keyboard is up, the pinned composer yields to it
+  // so the focused box can sit just above the keyboard; focusing the composer
+  // instead keeps it pinned and flush on the keyboard. Both offsets come from
+  // the shared visual-viewport hook, divided by the app shell's UI scale the
+  // same way the chat page and window do it.
+  const keyboard = scaleKeyboardForZoom(
+    useVisualViewportKeyboard(),
+    useAppearanceStore((s) => s.uiScale),
+  );
+  const [focusInComposer, setFocusInComposer] = useState(false);
+  useEffect(() => {
+    const sync = () => {
+      const active = document.activeElement;
+      setFocusInComposer(!!active && !!composerRef.current?.contains(active));
+    };
+    document.addEventListener("focusin", sync);
+    document.addEventListener("focusout", sync);
+    sync();
+    return () => {
+      document.removeEventListener("focusin", sync);
+      document.removeEventListener("focusout", sync);
+    };
+  }, []);
+  const pinnedComposerHidden = stickyComposer && keyboard !== null && !focusInComposer;
+  // Scroll a reply box that took focus above the keyboard. The composer path
+  // needs nothing here: it is pinned to the visible bottom by its own styles.
+  useEffect(() => {
+    if (!keyboard) return;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return;
+    const editable =
+      active.isContentEditable ||
+      active.tagName === "TEXTAREA" ||
+      active.tagName === "INPUT";
+    if (!editable || composerRef.current?.contains(active)) return;
+    const container = scrollContainerEl;
+    if (!container) return;
+    const c = container.getBoundingClientRect();
+    const visibleBottom = c.bottom - keyboard.occludedBottom;
+    const r = active.getBoundingClientRect();
+    if (r.bottom > visibleBottom) {
+      container.scrollTop += r.bottom - visibleBottom + 12;
+    }
+  }, [keyboard, scrollContainerEl]);
   // Read by the image rules in editor/styles/attachment.css; under
   // "thumbnails" the timeline's images also load the server's thumbnails.
   const commentImageLayout = useCommentComposerStore((s) => s.imageLayout);
@@ -3798,7 +3847,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const renderItem = (_i: number, item: TimelineItem): React.ReactElement => {
     if (item.kind === "run") {
       const reply = item.entry;
-      return <div className="pb-3" id={`comment-${item.id}`}>
+      return <div className="pb-3 max-md:pb-2" id={`comment-${item.id}`}>
         {reply?.resolved_at && !expandedResolved.has(reply.id) ? <ResolvedThreadBar
           entry={reply} replies={timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES}
           onExpand={() => toggleResolvedExpand(reply.id, true)} /> : <AgentRunComment run={item.run} entering={enteringRunIds.has(item.run.task.id)} standalone
@@ -3820,7 +3869,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
     if (item.kind === "resolved-bar") {
       return (
-        <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3" domId={`comment-${item.id}`}>
+        <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3 max-md:pb-2" domId={`comment-${item.id}`}>
           <ResolvedThreadBar
             entry={item.entry}
             replies={timelineView.threadReplies.get(item.id) ?? EMPTY_REPLIES}
@@ -3832,7 +3881,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (item.kind === "comment") {
       const isResolved = !!item.entry.resolved_at;
       return (
-        <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3" domId={`comment-${item.id}`}>
+        <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3 max-md:pb-2" domId={`comment-${item.id}`}>
           <CommentCard
             issueId={id}
             replyScrollParent={scrollContainerEl}
@@ -4095,16 +4144,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         {/* Gutters: 32px is a comfortable reading margin on a desktop column
             but eats 16% of a 393px phone, so below `md` they drop to 12px.
             `max-md:pb-chat-launcher` keeps the launcher's corner reserved at
-            the end of the timeline: an unpinned composer lands there, and a
-            pinned one rests just above it (see the composer dock below), so
-            the last comment is never covered for good. */}
+            the end of the timeline for an UNPINNED composer. A pinned one
+            already rides above the launcher by its own placement, so the
+            column must not reserve that space too — the two clearances
+            stacked left a dead band under the last comment. */}
         <div
           className={cn(
             // The peek is already a narrow column, so it takes a tighter gutter
             // and never reaches the chat launcher's corner (see IssuePeekHost).
             isPeek
               ? "mx-auto w-full px-6 py-5"
-              : cn(READING_COLUMN, "max-md:px-2.5 max-md:py-3 px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] max-md:pb-chat-launcher md:px-[var(--space-xl,2rem)] md:py-[var(--space-xl,2rem)]"),
+              : cn(READING_COLUMN, "max-md:px-2.5 max-md:py-3 px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] md:px-[var(--space-xl,2rem)] md:py-[var(--space-xl,2rem)]", !stickyComposer && "max-md:pb-chat-launcher"),
             // A sticky box only pins once the content overflows; on a short
             // issue the column fills the viewport so the composer still sits
             // at its bottom (see the spacer above the composer).
@@ -4408,7 +4458,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
           </div>
 
-          <section className="mt-6" aria-labelledby="owner-decisions-heading">
+          <section className="mt-6 max-md:mt-4" aria-labelledby="owner-decisions-heading">
             <h2 id="owner-decisions-heading" className="mb-2 text-label font-semibold text-foreground">
               {t(($) => $.detail.owner_decisions)}
             </h2>
@@ -4449,7 +4499,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
           {/* Sub-issues — Linear-style */}
           {childIssues.length === 0 && !guest && (
-            <div className="mt-6">
+            <div className="mt-6 max-md:mt-4">
               <button
                 type="button"
                 className="inline-flex items-center gap-1.5 text-label text-muted-foreground hover:text-foreground transition-colors"
@@ -4466,7 +4516,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               // delegate to (one singleton menu, not one per row).
               <IssueContextMenuProvider>
               <IssueSurfaceSelectionProvider selection={subIssueSelection}>
-              <div ref={subIssuesSectionRef} id={subIssuesSectionId} className="mt-10 group/sub-issues">
+              <div ref={subIssuesSectionRef} id={subIssuesSectionId} className="mt-10 max-md:mt-6 group/sub-issues">
                 {/* Header */}
                 <div className="flex items-center gap-2 mb-2">
                   <button
@@ -4582,7 +4632,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               arrived from the inbox notification meets it before the run. */}
           <AskPlanPanel issueId={id} />
 
-          <div className="my-8 border-t" />
+          <div className="my-8 max-md:my-4 border-t" />
 
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
@@ -4755,7 +4805,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <TimelineSkeleton />
               ) : (
                 <ImageThumbnailsProvider enabled={commentImageLayout === "thumbnails"}>
-                  <div ref={virtualTimelineRef} className="mt-4">
+                  <div ref={virtualTimelineRef} className="mt-4 max-md:mt-2">
                     <Virtuoso
                       key={`${wsId}:${id}`}
                       ref={virtuosoRef}
@@ -4822,17 +4872,27 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             className={cn(
               !inboxBarShown ? "mt-4" : stickyComposer ? "mt-18" : "mt-3",
               stickyComposer &&
-                "sticky z-10 bg-background pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
+                "sticky z-10 bg-background pb-4 max-md:pb-2 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
               // Below `md` the chat launcher owns the bottom-right corner, so a
               // pinned composer rides above it rather than putting the send
               // button under it. From `md` up the launcher is in the bottom bar
               // and the composer takes the viewport bottom.
               stickyComposer && "max-md:above-chat-launcher md:bottom-0",
+              // With the soft keyboard up the composer either rides its top
+              // edge (focus is in the composer) or yields to a focused thread
+              // reply box further down the timeline. Hiding keeps the draft:
+              // the editor stays mounted.
+              pinnedComposerHidden && "hidden",
               // Mirrors the column's bottom padding so the at-rest layout does
               // not shift. Below `md` that padding is the launcher clearance a
               // pinned composer needs, so it is deliberately not mirrored.
               stickyComposer && (isPeek ? "-mb-5" : !isMobile && "-mb-[var(--space-xl,2rem)]"),
             )}
+            style={
+              stickyComposer && keyboard && focusInComposer
+                ? { bottom: `${keyboard.occludedBottom}px` }
+                : undefined
+            }
           >
             {/* key={id}: web's /issues/[id] route doesn't remount on
                 issueId change, so without an explicit key the editor

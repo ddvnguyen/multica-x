@@ -30,6 +30,17 @@ const TEST_RESOURCES = { en: { agents: enAgents, common: enCommon, inbox: enInbo
 
 const mockViewport = vi.hoisted(() => ({ isMobile: false, hasRoomForSidebar: true }));
 const mockComposerPrefs = vi.hoisted(() => ({ sticky: true }));
+// The visual-viewport hook is steered directly so keyboard geometry is
+// testable without real visualViewport events. Setting it before render (or
+// changing it across a focus-driven re-render) is enough.
+const mockKeyboard = vi.hoisted(() => ({
+  value: null as { occludedBottom: number; viewportHeight: number } | null,
+}));
+vi.mock("../../chat/components/use-visual-viewport-keyboard", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../chat/components/use-visual-viewport-keyboard")>();
+  return { ...actual, useVisualViewportKeyboard: () => mockKeyboard.value };
+});
 const mockLocalDirectoryHint = vi.hoisted(() => vi.fn());
 vi.mock("../../projects/components/local-directory-hint", () => ({
   LocalDirectoryHint: (props: unknown) => {
@@ -868,6 +879,20 @@ function composerWrapper(container: HTMLElement): HTMLElement {
   return composer;
 }
 
+// The composer mounts a static shell until it is first activated; click it so
+// the editor exists, then focus the editor itself.
+async function focusComposerEditor(composer: HTMLElement): Promise<HTMLElement> {
+  const shell = composer.querySelector<HTMLElement>('[data-testid="comment-composer-shell"]');
+  if (shell) fireEvent.click(shell);
+  const input = await waitFor(() => {
+    const el = composer.querySelector<HTMLElement>('textarea[data-testid="rich-text-editor"]');
+    if (!el) throw new Error("composer editor not mounted yet");
+    return el;
+  });
+  act(() => input.focus());
+  return input;
+}
+
 // Timeline thread rows render inside a stable wrapper (MUL-9409), so row order
 // and adjacency are compared at the wrapper level.
 function threadRow(el: Element): Element {
@@ -882,6 +907,7 @@ describe("IssueDetail (shared)", () => {
     mockViewport.isMobile = false;
     mockViewport.hasRoomForSidebar = true;
     mockComposerPrefs.sticky = true;
+    mockKeyboard.value = null;
     useTimelineDisplayStore.setState({ order: "oldest-first" });
     // Default: issue loads successfully
     mockApiObj.getIssue.mockResolvedValue(mockIssue);
@@ -1856,6 +1882,51 @@ describe("IssueDetail (shared)", () => {
     const composer = composerWrapper(container);
     expect(composer).toHaveClass("sticky", "max-md:above-chat-launcher");
     expect(composer).not.toHaveClass("bottom-0");
+  });
+
+  it("rides the keyboard when the bottom composer itself takes focus", async () => {
+    mockViewport.isMobile = true;
+    mockKeyboard.value = { occludedBottom: 0, viewportHeight: 280 };
+
+    const { container } = renderIssueDetail();
+
+    await waitFor(() => {
+      expect(screen.getByText("Implement authentication")).toBeInTheDocument();
+    });
+
+    const composer = composerWrapper(container);
+    await focusComposerEditor(composer);
+
+    // Focus is in the composer: it stays mounted and sits flush on the visible
+    // bottom edge instead of riding above the (hidden) chat launcher.
+    await waitFor(() => expect(composer.style.bottom).toBe("0px"));
+    expect(composer).not.toHaveClass("hidden");
+  });
+
+  it("yields the pinned composer to a focused thread reply above the keyboard", async () => {
+    mockViewport.isMobile = true;
+    mockKeyboard.value = { occludedBottom: 0, viewportHeight: 280 };
+
+    const { container } = renderIssueDetail();
+
+    await waitFor(() => {
+      expect(screen.getByText("Implement authentication")).toBeInTheDocument();
+    });
+
+    const composer = composerWrapper(container);
+    await focusComposerEditor(composer);
+    await waitFor(() => expect(composer).not.toHaveClass("hidden"));
+
+    const replyShell = document.querySelector<HTMLElement>('[data-testid="reply-composer-shell"]');
+    if (!replyShell) throw new Error("reply composer shell not found");
+    fireEvent.click(replyShell);
+    const reply = await screen.findByPlaceholderText("Leave a reply...");
+    act(() => reply.focus());
+
+    // A reply box owns the keyboard now; the pinned bar hides (still mounted,
+    // so the draft survives) instead of covering the reply.
+    await waitFor(() => expect(composer).toHaveClass("hidden"));
+    expect(composer.style.bottom).toBe("");
   });
 
   it("lets the composer ride the end of the timeline on mobile when the preference is off", async () => {
