@@ -39,7 +39,7 @@ import {
 } from "@multica/ui/components/ui/tabs";
 import { Loader2, Plus, X } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
-import { ApiError } from "@multica/core/api";
+import { ApiError, clientErrorMessage } from "@multica/core/api";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
 import {
@@ -1189,12 +1189,28 @@ function TierEditorDialog({
     if (Object.keys(nextErrors).length > 0) return;
 
     // M-800: space-separated CLI args appended after the agent's own
-    // custom_args at claim time (antigravity only). Sent on every save so
-    // an emptied field clears the stored value.
+    // custom_args at claim time (antigravity only). M-826: omit the field
+    // for other providers so a save never trips the server's provider
+    // check — except when the field or the stored value is non-empty, so
+    // typed args surface the server's error and a legacy value can clear.
     const customArgs = customArgsText
       .split(/\s+/)
       .map((arg) => arg.trim())
       .filter(Boolean);
+    const firstRow = rows[0];
+    const dialogProvider =
+      tier?.provider ??
+      (firstRow
+        ? providerForMember({
+            runtimeId: firstRow.runtimeId,
+            legacyProvider: firstRow.provider,
+            runtimes,
+          })
+        : "");
+    const sendCustomArgs =
+      dialogProvider === "antigravity" ||
+      customArgs.length > 0 ||
+      (tier?.custom_args?.length ?? 0) > 0;
     const profile: ModelTierInput = {
       name: name.trim(),
       ...(serviceTier.trim() ? { service_tier: serviceTier.trim() } : {}),
@@ -1220,7 +1236,7 @@ function TierEditorDialog({
       quota_kinds: quotaKinds,
       ctx_max_tokens: ctx,
       compact_at_pct: pct,
-      custom_args: customArgs,
+      ...(sendCustomArgs ? { custom_args: customArgs } : {}),
     };
 
     try {
@@ -1258,7 +1274,9 @@ function TierEditorDialog({
         }));
         return;
       }
-      setError(t(($) => $.tiers.save_failed_toast));
+      // M-826: surface the server's 4xx message (e.g. an antigravity-only
+      // custom_args rejection) instead of always showing the generic toast.
+      setError(clientErrorMessage(e) ?? t(($) => $.tiers.save_failed_toast));
     }
   };
 
