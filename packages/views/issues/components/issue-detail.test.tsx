@@ -431,6 +431,11 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/timeline-display-store")
   >("@multica/core/issues/stores/timeline-display-store")),
+  // Real store: the run dialog's insight-tabs switch (M-774). Persistence is a
+  // no-op under jsdom, and the default is on, which is what these tests expect.
+  ...(await vi.importActual<
+    typeof import("@multica/core/issues/stores/insight-tabs-store")
+  >("@multica/core/issues/stores/insight-tabs-store")),
   // Real store, in-memory: the sidebar reads its section order and visibility.
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/issue-sidebar-sections-store")

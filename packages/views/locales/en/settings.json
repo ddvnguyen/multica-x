@@ -196,6 +196,11 @@
       "oldest_first": "Oldest first",
       "newest_first": "Newest first"
     },
+    "agent_runs_title": "Agent runs",
+    "insight_tabs": {
+      "title": "Trajectory and context tabs",
+      "hint": "Show the Trajectory and Context tabs, their charts and the step telemetry in the run dialog. When off, the dialog shows only the Transcript."
+    },
     "theme": {
       "title": "Theme",
       "light": "Light",
