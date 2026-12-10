@@ -574,16 +574,19 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 	}
 	// M-800: tier-specific custom args. Only the antigravity provider supports
 	// custom_args; the provider's own filterCustomArgs still runs at launch.
+	// An empty list is accepted for any provider (M-826): it clears the
+	// stored value or is a no-op, so saving a non-antigravity tier never
+	// fails just because the client sent custom_args: [].
 	if in.CustomArgsSet {
-		if params.Provider != "antigravity" {
-			return params, nil, errors.New("custom_args is only supported for the antigravity provider")
-		}
 		normalized := make([]string, 0, len(in.CustomArgs))
 		for _, arg := range in.CustomArgs {
 			if strings.TrimSpace(arg) == "" {
 				return params, nil, errors.New("custom_args entries must be non-empty")
 			}
 			normalized = append(normalized, strings.TrimSpace(arg))
+		}
+		if len(normalized) > 0 && params.Provider != "antigravity" {
+			return params, nil, errors.New("custom_args is only supported for the antigravity provider")
 		}
 		// Reject protocol-critical flags at save time with a clear error
 		// instead of silently filtering them at launch: --agent passes for

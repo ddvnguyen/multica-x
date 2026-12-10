@@ -160,6 +160,20 @@ func TestNormalizeTierInputCustomArgs(t *testing.T) {
 	if got.CustomArgs != nil {
 		t.Fatalf("update without custom_args wrote %s, want nil (keep)", got.CustomArgs)
 	}
+
+	// M-826: an empty list is accepted for any provider (clear / no-op), so
+	// saving a non-antigravity tier never fails on custom_args: [].
+	empty := modelTierInput{
+		Name: str("t"), Provider: str("claude"), Model: str("m"),
+		CustomArgs: []string{}, CustomArgsSet: true,
+	}
+	emptyParams, _, err := normalizeTierInput(empty, nil, true)
+	if err != nil {
+		t.Fatalf("empty custom_args on claude err = %v", err)
+	}
+	if string(emptyParams.CustomArgs) != `[]` {
+		t.Fatalf("empty custom_args = %s, want []", emptyParams.CustomArgs)
+	}
 }
 
 // Tiers saved before M-634 could hold "High" where the resolver expects

@@ -848,6 +848,49 @@ describe("TiersTab", () => {
     expect(mockUpdate.mock.calls[1]![0]).toHaveProperty("custom_args", []);
   });
 
+  it("omits custom_args when saving a non-antigravity tier with none set", async () => {
+    mockUpdate.mockResolvedValue({ id: "tier-1" });
+    data.members = { "tier-1": [member({ id: "member-1" })] };
+    // M-826: freebuff provider, no stored args, empty field.
+    data.tiers = [tier({ id: "tier-1", name: "fast", idx: 0 })];
+    render(<TiersTab />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByRole("button", { name: /edit/i }));
+    await screen.findByTestId("tier-editor");
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => {
+      expect(mockUpdate).toHaveBeenCalled();
+    });
+    expect(mockUpdate.mock.calls[0]![0]).not.toHaveProperty("custom_args");
+  });
+
+  it("shows the server message when a tier save is rejected", async () => {
+    // M-826: a 400 carries the server's reason instead of the generic toast.
+    mockUpdate.mockRejectedValueOnce(
+      new ApiError(
+        "custom_args is only supported for the antigravity provider",
+        400,
+        "Bad Request",
+      ),
+    );
+    data.members = { "tier-1": [member({ id: "member-1" })] };
+    data.tiers = [
+      tier({
+        id: "tier-1",
+        name: "fast",
+        idx: 0,
+        provider: "antigravity",
+        custom_args: ["--agent", "codemode-dev"],
+      }),
+    ];
+    render(<TiersTab />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByRole("button", { name: /edit/i }));
+    await screen.findByTestId("tier-editor");
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await screen.findByText(
+      "custom_args is only supported for the antigravity provider",
+    );
+  });
+
   it("shows Runtime, Model, Thinking and Slots without free-text selectors", async () => {
     data.members = {
       "tier-1": [
