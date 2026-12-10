@@ -364,6 +364,17 @@ export const useAppearanceStore = create<AppearanceState>()(
 
 onDefaultStorageAdapterChanged(() => void useAppearanceStore.persist.rehydrate());
 
+/**
+ * The app shell's `zoom` factor (Appearance → UI scaling), 1 when scaling is
+ * off. Inside the `[data-ui-scale]` subtree `getBoundingClientRect()` reports
+ * viewport px while `scrollTop`, `clientHeight` and inline lengths stay
+ * shell-local, so geometry read there must be divided by this factor before it
+ * is added to a scroll offset. Readable outside React, for scroll helpers.
+ */
+export function uiScaleFactor(): number {
+  return useAppearanceStore.getState().uiScale / 100;
+}
+
 /** The saved preferences without the store's actions. */
 export function selectAppearance(state: AppearanceState): AppearancePreferences {
   return {
