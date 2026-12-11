@@ -28,7 +28,8 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
+db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 // feedbackImageRegex is a coarse check for markdown image syntax ![alt](url).
@@ -532,6 +533,60 @@ func normalizeFeedbackHost(host *FeedbackHostContext) *FeedbackHostContext {
 // bounded client-log excerpt — see feedbackTriageDescription), and the outcome
 // rides back on the POST response so a client can link to the card and a
 // report with no card is distinguishable from one whose card failed.
+func (h *Handler) feedbackTriageSettingsForWorkspace(ctx context.Context, ws pgtype.UUID) (feedbackTriageSettings, map[string]any, bool) {
+	if !ws.Valid {
+		return feedbackTriageSettings{}, nil, false
+	}
+	wsRow, err := h.Queries.GetWorkspace(ctx, ws)
+	if err != nil {
+		return feedbackTriageSettings{}, nil, false
+	}
+	raw, ok := settingValue(wsRow.Settings, "feedback_triage")
+	if !ok {
+		return feedbackTriageSettings{}, nil, false
+	}
+	rawMap, _ := raw.(map[string]any)
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return feedbackTriageSettings{}, rawMap, false
+	}
+	var settings feedbackTriageSettings
+	if err := json.Unmarshal(encoded, &settings); err != nil {
+		return feedbackTriageSettings{}, rawMap, false
+	}
+	return settings, rawMap, true
+}
+
+type feedbackTriageSettings struct {
+	Enabled           bool              `json:"enabled"`
+	DefaultProjectID  string            `json:"default_project_id"`
+	RoutesByType      map[string]string `json:"routes_by_type"`
+	TriagerType       string            `json:"triager_type"`
+	TriagerID         string            `json:"triager_id"`
+	TriageStatus      string            `json:"triage_status"`
+	TargetWorkspaceID string            `json:"target_workspace_id"`
+}
+
+func triagerDispatchable(ag db.Agent) bool {
+	if ag.ArchivedAt.Valid {
+		return false
+	}
+	if ag.Subtype == "role" && (!ag.TierRole.Valid || strings.TrimSpace(ag.TierRole.String) == "") {
+		return false
+	}
+	return true
+}
+
+// maybeCreateFeedbackTriageCard files the report as a card in the configured
+// Feedback project's triage status and links it back to the feedback row.
+// Failures are logged, never surfaced: the report itself is already stored.
+//
+// S2 gating (M-789 folded decision): only report-issue reports (type != "")
+// file cards. Legacy /api/feedback posts (Help-menu feedback, no type) stay
+// card-less. The card is assigned to the configured triager (or the target
+// project's lead when unset), subject to the archived/undispatchable guard;
+// an invalid triager still yields an unassigned card plus a warning note and
+// a metric increment, never a silent skip.
 func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback, userID, message, reportType, severity string, host *FeedbackHostContext, url string, clientLogs *FeedbackClientLogs) feedbackTriageOutcome {
 	if h.IssueService == nil {
 		return feedbackTriageOutcome{Status: feedbackTriageUnconfigured}
@@ -539,54 +594,148 @@ func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback,
 	if reportType == "" {
 		return feedbackTriageOutcome{Status: feedbackTriageUnconfigured}
 	}
-	projectID := strings.TrimSpace(os.Getenv(feedbackTriageProjectIDEnv))
-	if projectID == "" || !fb.WorkspaceID.Valid {
+	if !fb.WorkspaceID.Valid {
+		return feedbackTriageOutcome{Status: feedbackTriageUnconfigured}
+	}
+
+	sourceWS := fb.WorkspaceID
+	settings, rawSettings, hasSettings := h.feedbackTriageSettingsForWorkspace(r.Context(), sourceWS)
+	enabled := true
+	if hasSettings {
+		if v, present := rawSettings["enabled"]; present {
+			if b, ok := v.(bool); ok {
+				enabled = b
+			}
+		}
+	}
+	if hasSettings && !enabled {
+		return feedbackTriageOutcome{Status: feedbackTriageUnconfigured}
+	}
+
+	targetWS := sourceWS
+	if hasSettings && settings.TargetWorkspaceID != "" {
+		if u, err := uuid.Parse(settings.TargetWorkspaceID); err == nil {
+			targetWS = pgtype.UUID{Bytes: u, Valid: true}
+		}
+	}
+
+	// Resolve project id: routes_by_type[type] -> default_project_id -> env.
+	projectIDStr := ""
+	if hasSettings {
+		if v, ok := settings.RoutesByType[reportType]; ok && strings.TrimSpace(v) != "" {
+			projectIDStr = strings.TrimSpace(v)
+		} else if strings.TrimSpace(settings.DefaultProjectID) != "" {
+			projectIDStr = strings.TrimSpace(settings.DefaultProjectID)
+		}
+	}
+	if projectIDStr == "" {
+		projectIDStr = strings.TrimSpace(os.Getenv(feedbackTriageProjectIDEnv))
+	}
+	if projectIDStr == "" {
 		return feedbackTriageOutcome{Status: feedbackTriageUnconfigured}
 	}
 	var projectUUID pgtype.UUID
-	if err := projectUUID.Scan(projectID); err != nil || !projectUUID.Valid {
+	if err := projectUUID.Scan(projectIDStr); err != nil || !projectUUID.Valid {
 		slog.Warn("invalid feedback triage project id", append(logger.RequestAttrs(r), "error", err)...)
+		h.Metrics.RecordFeedbackTriageFailed("unconfigured")
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
+	proj, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectUUID, WorkspaceID: targetWS})
+	projectUnknown := false
+	if err != nil {
+		slog.Warn("feedback triage project lookup failed", append(logger.RequestAttrs(r), "error", err)...)
+		projectUnknown = true
+		proj = db.Project{}
+		projectUUID = pgtype.UUID{}
+	}
+
+	// Triager resolution.
+	triagerType := "agent"
+	if hasSettings && strings.TrimSpace(settings.TriagerType) != "" {
+		triagerType = strings.TrimSpace(settings.TriagerType)
+	}
+	triagerIDStr := ""
+	if hasSettings {
+		triagerIDStr = strings.TrimSpace(settings.TriagerID)
+	}
+	if triagerIDStr == "" && proj.LeadID.Valid {
+		triagerIDStr = uuidToString(proj.LeadID)
+		if proj.LeadType.Valid && proj.LeadType.String != "" {
+			triagerType = proj.LeadType.String
+		}
+	}
+
+	// Determine validity + failure reason.
+	failureReason := ""
+	triagerValid := false
+	if projectUnknown {
+		failureReason = "unconfigured"
+	} else if triagerIDStr == "" {
+		failureReason = "unconfigured"
+	} else if triagerType == "agent" {
+		ag, err := h.Queries.GetAgent(r.Context(), parseUUID(triagerIDStr))
+		if err != nil || ag.WorkspaceID != targetWS || !triagerDispatchable(ag) {
+			failureReason = "archived_triager"
+		} else {
+			triagerValid = true
+		}
+	} else {
+		// member triager: no archived check; treat as valid
+		triagerValid = true
+	}
+
+	status := "todo"
+	if projectUUID.Valid {
+		status = h.feedbackTriageStatus(r.Context(), targetWS, projectUUID)
+		if hasSettings && strings.TrimSpace(settings.TriageStatus) != "" {
+			status = strings.TrimSpace(settings.TriageStatus)
+		}
+	}
+
 	title := feedbackTriageTitle(message)
 	description := feedbackTriageDescription(fb, message, reportType, severity, host, url, clientLogs)
 	params := service.IssueCreateParams{
-		WorkspaceID: fb.WorkspaceID,
+		WorkspaceID: targetWS,
 		Title:       title,
 		Description: pgtype.Text{String: description, Valid: true},
-		Status:      h.feedbackTriageStatus(r.Context(), fb.WorkspaceID, projectUUID),
+		Status:      status,
 		Priority:    "none",
 		CreatorType: "member",
 		CreatorID:   parseUUID(userID),
 		ProjectID:   projectUUID,
 	}
-	// Assign the Feedback project's lead so the card is actionable on sight.
-	// A project without a lead keeps the card unassigned (as S1 did).
-	if proj, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectUUID, WorkspaceID: fb.WorkspaceID}); err == nil {
-		if proj.LeadID.Valid {
-			params.AssigneeID = proj.LeadID
-			if proj.LeadType.Valid && proj.LeadType.String != "" {
-				params.AssigneeType = pgtype.Text{String: proj.LeadType.String, Valid: true}
-			} else {
-				params.AssigneeType = pgtype.Text{String: "member", Valid: true}
-			}
-		}
-	} else {
-		slog.Warn("feedback triage project lookup failed", append(logger.RequestAttrs(r), "error", err)...)
+	if triagerIDStr != "" && triagerValid {
+		params.AssigneeID = parseUUID(triagerIDStr)
+		params.AssigneeType = pgtype.Text{String: triagerType, Valid: true}
 	}
+
 	res, err := h.IssueService.Create(r.Context(), params, service.IssueCreateOpts{})
 	if err != nil {
 		slog.Warn("create feedback triage card failed", append(logger.RequestAttrs(r), "error", err, "feedback_id", uuidToString(fb.ID))...)
+		h.Metrics.RecordFeedbackTriageFailed("create_failed")
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	if _, err := h.Queries.LinkFeedbackIssue(r.Context(), db.LinkFeedbackIssueParams{
 		ID:      fb.ID,
 		IssueID: res.Issue.ID,
 	}); err != nil {
-		// The card exists but the back-link failed, so the lifecycle sync will
-		// not find the report. Still report it as filed: the card is visible.
 		slog.Warn("link feedback to triage card failed", append(logger.RequestAttrs(r), "error", err, "feedback_id", uuidToString(fb.ID))...)
 	}
+
+	if failureReason != "" {
+		h.Metrics.RecordFeedbackTriageFailed(failureReason)
+		warning := "⚠️ Feedback triage misconfigured: " + failureReason + ". Card filed unassigned."
+		_, _ = h.Queries.CreateComment(r.Context(), db.CreateCommentParams{
+			ID:          dbid.NewV7(),
+			IssueID:     res.Issue.ID,
+			WorkspaceID: res.Issue.WorkspaceID,
+			AuthorType:  "system",
+			AuthorID:    pgtype.UUID{Valid: true},
+			Content:     warning,
+			Type:        "system",
+		})
+	}
+
 	return feedbackTriageOutcome{
 		IssueID:         uuidToString(res.Issue.ID),
 		IssueIdentifier: service.IssueIdentifier(h.getIssuePrefix(r.Context(), res.Issue.WorkspaceID), res.Issue.Number),
@@ -1218,4 +1367,81 @@ func (h *Handler) PatchFeedback(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusBadRequest, "invalid action: must be dismiss, mark_triaged, link_issue, or file_card")
 	}
+}
+
+// GetFeedbackTriageSettings exposes workspace.settings.feedback_triage (M-843).
+func (h *Handler) GetFeedbackTriageSettings(w http.ResponseWriter, r *http.Request) {
+	workspaceID := workspaceIDFromURL(r, "id")
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+	if !ok {
+		return
+	}
+	settings, _, _ := h.feedbackTriageSettingsForWorkspace(r.Context(), wsUUID)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"feedback_triage": settings,
+		"editable":        isWorkspaceAdmin(member),
+	})
+}
+
+// UpdateFeedbackTriageSettings stores workspace.settings.feedback_triage (M-843).
+func (h *Handler) UpdateFeedbackTriageSettings(w http.ResponseWriter, r *http.Request) {
+	workspaceID := workspaceIDFromURL(r, "id")
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+	if !ok {
+		return
+	}
+	if !isWorkspaceAdmin(member) {
+		writeError(w, http.StatusForbidden, "only workspace owners and admins can change feedback triage settings")
+		return
+	}
+	var req feedbackTriageSettings
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	targetWS := wsUUID
+	if strings.TrimSpace(req.TargetWorkspaceID) != "" {
+		u, err := uuid.Parse(strings.TrimSpace(req.TargetWorkspaceID))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid target_workspace_id")
+			return
+		}
+		targetWS = pgtype.UUID{Bytes: u, Valid: true}
+	}
+	// Validate project ids against the target workspace.
+	projectIDs := []string{req.DefaultProjectID}
+	for _, v := range req.RoutesByType {
+		projectIDs = append(projectIDs, v)
+	}
+	for _, pid := range projectIDs {
+		pid = strings.TrimSpace(pid)
+		if pid == "" {
+			continue
+		}
+		pu, err := uuid.Parse(pid)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid project id")
+			return
+		}
+		if _, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: pgtype.UUID{Bytes: pu, Valid: true}, WorkspaceID: targetWS}); err != nil {
+			writeError(w, http.StatusBadRequest, "project not found in target workspace")
+			return
+		}
+	}
+	updated, err := h.setWorkspaceSetting(r, workspaceID, "feedback_triage", req)
+	if err != nil {
+		slog.Error("update feedback triage settings failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to update feedback triage settings")
+		return
+	}
+	h.publishWorkspaceSettingsChanged(r, updated)
+	writeJSON(w, http.StatusOK, map[string]any{"feedback_triage": req, "editable": true})
 }

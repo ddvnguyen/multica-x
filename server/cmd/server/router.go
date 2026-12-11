@@ -2113,6 +2113,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// bytes/latency per backend). Counts only, member-visible.
 					r.Get("/memory-comparison", h.GetWorkspaceMemoryComparison)
 					r.Get("/turn-end-router", h.GetTurnEndRouterSettings)
+					r.Get("/feedback-triage", h.GetFeedbackTriageSettings)
 				})
 				// Admin-level access
 				r.Group(func(r chi.Router) {
@@ -2120,6 +2121,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Put("/interactions", h.UpdateInteractions)
 					r.Put("/moct", h.UpdateMoctSettings)
 					r.Put("/turn-end-router", h.UpdateTurnEndRouterSettings)
+					r.Put("/feedback-triage", h.UpdateFeedbackTriageSettings)
 					// Workspace settings, the shared MCP library and runtime
 					// profiles decide what every agent runs, so only a human
 					// changes them: a run of an admin's own agent may be
