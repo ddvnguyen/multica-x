@@ -488,6 +488,9 @@ deleted_draft_restores AS (
 deleted_chat_wakeups AS (
     DELETE FROM chat_wakeup WHERE workspace_id = $1
 ),
+deleted_session_context_cursors AS (
+    DELETE FROM session_context_cursor WHERE workspace_id = $1
+),
 deleted_agent_builder_drafts AS (
     DELETE FROM agent_builder_draft WHERE workspace_id = $1
 ),
@@ -766,6 +769,9 @@ WHERE channel_media_pending_object.workspace_id = $1
 // here is still removed by this teardown rather than by the FK cascade. The
 // former single statement combined all three with OR, which cost a full scan of
 // task_token (MUL-5999); split, each path is an index scan.
+// M-830: context cursor rows carry workspace_id and an ON DELETE CASCADE FK,
+// but the teardown graph deletes them explicitly so the statement is
+// index-driven and the manifest contract stays honest.
 // Same no-FK chore as chat_draft_restore above. Matched on workspace_id rather
 // than the session set because that column exists precisely so this statement
 // does not have to join through chat_session, which it deletes in this same CTE.
