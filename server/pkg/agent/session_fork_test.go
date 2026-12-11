@@ -12,7 +12,7 @@ import (
 // fails the run; a wrong "no" is a cold start, and the run row says so with
 // `fresh (fork unsupported)`. Both directions are asserted for that reason.
 func TestSessionForkSupported(t *testing.T) {
-	supported := []string{"claude", "opencode", opencode2RuntimeID, "codex", "pi", "dsh"}
+	supported := []string{"claude", "opencode", "codex", "pi", "dsh"}
 	for _, provider := range supported {
 		if !SessionForkSupported(provider) {
 			t.Errorf("SessionForkSupported(%q) = false, want true", provider)

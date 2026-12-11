@@ -122,7 +122,7 @@ type ExecOptions struct {
 	// empty for every run that resumes or starts fresh. S3-B2 (M-138) sent it
 	// to dsh only, with Seed; S3 generalized it to every harness with a
 	// verified native fork (`claude --resume <id> --fork-session`,
-	// `opencode2 run --session <id> --fork` or ACP `session/fork`, codex
+	// `opencode run --session <id> --fork` or ACP `session/fork`, codex
 	// `thread/fork`, pi `--fork <id>`). The child gets a NEW session id and
 	// reads the parent's prompt cache; the daemon never sets it for a
 	// harness without a native fork (SessionForkSupported).
