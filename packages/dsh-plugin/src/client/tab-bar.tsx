@@ -466,6 +466,7 @@ export function TabBar({
   tabsStore,
   navigation,
   projectPicker,
+  spaceNav,
   slug,
   headerExtras,
 }: {
@@ -473,6 +474,8 @@ export function TabBar({
   navigation: NavigationAdapter;
   /** Host-owned project filter rendered between back/forward and the strip. */
   projectPicker?: React.ReactNode;
+  /** The island's own space navigation (M-846), beside the project filter. */
+  spaceNav?: React.ReactNode;
   slug?: string;
   /** Host integration buttons (M-159 Files/Terminal), at the strip's right end. */
   headerExtras?: React.ReactNode;
@@ -672,6 +675,7 @@ export function TabBar({
         <ArrowRight className="size-4" />
       </button>
       {projectPicker}
+      {spaceNav}
       {/* `data-tab-strip` is the strip's own address: the tests walk it, and
           nothing in the shell depends on the class names. */}
       <div

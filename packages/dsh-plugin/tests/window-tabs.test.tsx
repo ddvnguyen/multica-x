@@ -99,9 +99,21 @@ function stubBackend(): void {
   vi.stubGlobal("fetch", handler);
 }
 
-const PANEL_OF_FAMILY = new Map(
-  MULTICA_ENTRIES.map((entry) => [familyOfRoute(entry.route), entry.id]),
-);
+// M-846: the rail has two rows, so every family maps to the row that owns its
+// space (the same map `apply` binds), not to a row per family.
+const ROW_OF_SPACE: Record<string, string> = {
+  work: "multica",
+  team: "multica-team",
+  inbox: "multica",
+  decisions: "multica",
+  settings: "multica",
+};
+const PANEL_OF_FAMILY = new Map<string, string>([
+  ...MULTICA_ENTRIES.map(
+    (entry): [string, string] => [familyOfRoute(entry.route), entry.id],
+  ),
+  ...Object.entries(ROW_OF_SPACE),
+]);
 
 /** The shell's layout service, recording what the island asked it to select. */
 function fakeLayout() {
@@ -262,7 +274,9 @@ describe("the island's tab strip (M-197)", () => {
     });
 
     // The rail followed every move: the shell never marks a stale row.
-    expect(selected).toEqual(["multica", "multica-agents", "multica-skills", "multica-agents", "multica"]);
+    // Two rows now: moving between two Team families keeps the same row selected,
+    // so the rail is asked to select only when the row actually changes.
+    expect(selected).toEqual(["multica", "multica-team", "multica"]);
 
     // Forward retraces it.
     await act(async () => {
@@ -271,7 +285,7 @@ describe("the island's tab strip (M-197)", () => {
     await settle(() => {
       expect(activeTabName(host)).toBe("Agents");
     });
-    expect(selected.at(-1)).toBe("multica-agents");
+    expect(selected.at(-1)).toBe("multica-team");
   }, 20000);
 
   it("follows a tab click into another family, and a relaunch does not select a row", async () => {
@@ -291,7 +305,7 @@ describe("the island's tab strip (M-197)", () => {
     await settle(() => {
       expect(stripTabs(host)).toHaveLength(2);
     });
-    expect(selected).toEqual(["multica", "multica-agents"]);
+    expect(selected).toEqual(["multica", "multica-team"]);
 
     // Clicking the issue tab moves the rail back without touching the seat.
     const issueTab = stripTabs(host).find((tab) => (tab.textContent ?? "").includes("MUL-1"));

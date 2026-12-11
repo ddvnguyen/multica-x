@@ -100,7 +100,7 @@ export type RailGlyph =
  *
  * dsh renders `sidebar.panellist` occupants inside its own button; the icon is
  * geometry only, sized from the owner props, so it inherits the shell's colour
- * and active state. The collapsed rail shows no labels, so the seven entries are
+ * and active state. The collapsed rail shows no labels, so the two rows are
  * told apart here.
  *
  * The inbox row alone is wrapped in the unread dot's host: a relative box the

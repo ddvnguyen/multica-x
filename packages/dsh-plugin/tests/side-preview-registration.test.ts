@@ -154,15 +154,8 @@ describe("side preview registration", () => {
       warned.mockRestore();
     }
 
-    expect(claims).toEqual([
-      "multica",
-      "multica-agents",
-      "multica-skills",
-      "multica-inbox",
-      "multica-decisions",
-      "multica-chat",
-      "multica-settings",
-    ]);
+    // M-846: two rail rows, so two panels to host the side preview in.
+    expect(claims).toEqual(["multica", "multica-team"]);
     expect(tabTypes).toHaveLength(1);
   });
 });
