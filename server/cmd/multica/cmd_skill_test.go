@@ -14,6 +14,28 @@ import (
 	"github.com/multica-ai/multica/server/internal/cli"
 )
 
+// skillCmd once had its GroupID set but was never registered on rootCmd, so
+// the built CLI answered `unknown command "skill" for "multica"`. The group
+// command and the subcommands that matter must be reachable from root.
+func TestSkillCommandsAreRegisteredOnRoot(t *testing.T) {
+	cmd, _, err := rootCmd.Find([]string{"skill"})
+	if err != nil {
+		t.Fatalf("find skill on rootCmd: %v", err)
+	}
+	if cmd.Name() != "skill" {
+		t.Fatalf("resolved command = %q, want skill", cmd.Name())
+	}
+	for _, sub := range []string{"list", "import", "get", "create", "update", "delete", "refresh", "search"} {
+		found, _, err := rootCmd.Find([]string{"skill", sub})
+		if err != nil {
+			t.Fatalf("find skill %s on rootCmd: %v", sub, err)
+		}
+		if found.Name() != sub {
+			t.Fatalf("resolved skill %s = %q, want %q", sub, found.Name(), sub)
+		}
+	}
+}
+
 func newSkillImportTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "import"}
 	cmd.Flags().String("server-url", "", "")
