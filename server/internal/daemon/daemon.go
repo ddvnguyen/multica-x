@@ -10016,15 +10016,22 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// task" rule.
 	memoryBlock, memoryPart := memoryInjectPrompt(ctx, d.cfg, task, taskLog)
 	// M-830: stamp the turn-prompt mode on the memory part. Delta only when
-	// the composer flag is on and a committed cursor exists for the resumed
-	// session; otherwise init. Reused stays false until the composer omits an
-	// unchanged part (tracer bullet).
-	if task.ContextComposerDelta && len(task.ContextCursor) > 0 {
+	// the composer selects delta mode; otherwise init. Reused is true when
+	// this part is unchanged since the last committed turn and is therefore
+	// omitted from the delta prompt.
+	deltaMode := composerDeltaMode(task)
+	if deltaMode {
 		memoryPart.Mode = "delta"
+		if task.ContextCursor["memory"] == initctx.Hash(memoryBlock) {
+			memoryPart.Reused = true
+		}
 	} else {
 		memoryPart.Mode = "init"
 	}
-	if memoryBlock != "" {
+	// Omit the memory block on a delta turn when it is unchanged, so the
+	// cached prefix stays stable and only changed parts are sent.
+	memoryChanged := !deltaMode || task.ContextCursor["memory"] != initctx.Hash(memoryBlock)
+	if memoryBlock != "" && memoryChanged {
 		promptOptions = append(promptOptions, WithMoctInject(memoryBlock))
 	}
 	// MEMORY_SHADOW (M-616): read a second memory backend on this same claim and
@@ -10575,13 +10582,20 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	defer func() {
 		applyMemoryShadow(initContext, shadow)
 		taskResult.InitContext = marshalInitContext(initContext)
-		// M-830: commit a per-part turn-prompt cursor keyed by part. Tracer
-		// bullet: track the memory part hash; additional parts land as the
-		// composer grows. Empty map means "no cursor" on the next claim.
+		// M-830: commit a per-part turn-prompt cursor keyed by part. Only
+		// non-empty blocks are tracked so an appearing/disappearing part
+		// reads as a part-set change on the next turn (selecting init).
 		if task.ContextComposerDelta {
 			cursor := map[string]string{}
-			if memoryBlock != "" {
-				cursor["memory"] = initctx.Hash(memoryBlock)
+			cursor["memory"] = initctx.Hash(memoryBlock)
+			if b := buildProjectWorkflowBlock(task); b != "" {
+				cursor["workflow"] = initctx.Hash(b)
+			}
+			if b := buildIssueDecisionRecordsBlock(task); b != "" {
+				cursor["decision_records"] = initctx.Hash(b)
+			}
+			if b := buildParentIssueBlock(task); b != "" {
+				cursor["parent"] = initctx.Hash(b)
 			}
 			if len(cursor) > 0 {
 				taskResult.ContextCursor = cursor
@@ -10800,6 +10814,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		execOpts.ForkParent, execOpts.Seed = "", ""
 		task.PriorSessionID = ""
 		task.PriorSessionResumeUnavailable = true
+		// M-830: a fresh retry always rebuilds in init mode.
+		memoryPart.Mode = "init"
+		memoryPart.Reused = false
 		execOpts.ResumeContinuityNotice = ""
 		taskCtx.PriorSessionResumed = false
 		runtimeBriefWritten = false
