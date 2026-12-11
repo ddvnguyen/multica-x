@@ -4636,12 +4636,23 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	assigneeChanged := (req.AssigneeType != nil || req.AssigneeID != nil || handoff != nil) &&
 		(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 	statusChanged := (req.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
-	// M-788 S1: a feedback-linked card leaving the `triage` status marks its
-	// report triaged. Best-effort and silent: the status change itself stands
-	// regardless; a miss only leaves the feedback row at `new`.
-	if statusChanged && prevIssue.Status == feedbackTriageStatus && issue.Status != feedbackTriageStatus {
-		if _, err := h.Queries.MarkFeedbackTriaged(r.Context(), issue.ID); err != nil {
-			slog.Warn("mark feedback triaged failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
+	// M-788 S1 / M-843: a feedback-linked card changing out of its initial
+	// unstarted status (triage/todo/backlog) syncs the report: cancelled ->
+	// dismissed, anything else -> triaged. Best-effort and silent. The guard
+	// on prevIssue.Status being an initial status prevents a later move from
+	// double-firing (the row is already triaged/dismissed by then).
+	if statusChanged {
+		initial := prevIssue.Status == feedbackTriageStatus || prevIssue.Status == "todo" || prevIssue.Status == "backlog"
+		if initial {
+			if issue.Status == "cancelled" {
+				if _, err := h.Queries.MarkFeedbackDismissed(r.Context(), issue.ID); err != nil {
+					slog.Warn("mark feedback dismissed failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
+				}
+			} else if issue.Status != prevIssue.Status {
+				if _, err := h.Queries.MarkFeedbackTriaged(r.Context(), issue.ID); err != nil {
+					slog.Warn("mark feedback triaged failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
+				}
+			}
 		}
 	}
 	// M-844: a feedback-linked card entering `cancelled` marks its report dismissed.
