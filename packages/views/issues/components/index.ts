@@ -1,7 +1,7 @@
 export { StatusIcon } from "./status-icon";
 export { StatusHeading } from "./status-heading";
 export { PriorityIcon } from "./priority-icon";
-export { StatusPicker, PriorityPicker, StagePicker, AssigneePicker, canAssignAgent, StartDatePicker, DueDatePicker, LabelPicker } from "./pickers";
+export { StatusPicker, PriorityPicker, StagePicker, AssigneePicker, canAssignAgent, StartDatePicker, DueDatePicker, LabelPicker, TierPickRow } from "./pickers";
 export { IssueDetail, IssueDetailSkeleton, issueHighlightMementoKey } from "./issue-detail";
 export { IssueSideStack } from "./issue-side-stack";
 export { IssuePropertiesSection } from "./issue-properties-section";

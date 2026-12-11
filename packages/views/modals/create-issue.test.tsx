@@ -496,6 +496,8 @@ vi.mock("../issues/components", () => ({
       <div data-testid="assignee-picker">
         <button type="button" onClick={() => onUpdate({ assignee_type: "member", assignee_id: "alice" })}>pick alice</button>
         <button type="button" onClick={() => onUpdate({ assignee_type: "agent", assignee_id: "bot" })}>pick bot</button>
+        {/* A Role is an agent-subtype assignment, not its own assignee_type. */}
+        <button type="button" onClick={() => onUpdate({ assignee_type: "agent", assignee_id: "role-1" })}>pick role</button>
       </div>
     );
   },
@@ -526,7 +528,50 @@ vi.mock("../issues/components", () => ({
       onClick={() => onOpenChange?.(false)}
     />
   ),
+  // M-852: the tier row is its own suite's subject; here only the dialog's
+  // decision to show it (and the value it hands down) is asserted.
+  TierPickRow: ({
+    tierId,
+    tierRole,
+    onPick,
+  }: {
+    tierId: string | null;
+    tierRole?: string;
+    onPick: (tierId: string | null) => void;
+  }) => (
+    <div
+      data-testid="tier-pick-row"
+      data-tier-id={tierId ?? "none"}
+      data-tier-role={tierRole ?? ""}
+    >
+      <button type="button" onClick={() => onPick("tier-a")}>pick tier</button>
+    </div>
+  ),
 }));
+
+// M-852: a Role assignee resolves its `tier_role` from the agent list, so the
+// suite needs one Role (and the role-type gate open) to reach the tier row.
+const mockAgents = vi.hoisted(() => ([
+  { id: "role-1", name: "Picky", archived_at: null, subtype: "role", tier_role: "engineer" },
+]));
+vi.mock("@multica/core/workspace/queries", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/workspace/queries")>();
+  return {
+    ...actual,
+    agentListOptions: () => ({
+      queryKey: ["agents", "m852"],
+      queryFn: async () => mockAgents,
+    }),
+  };
+});
+vi.mock("@multica/core/agents", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/agents")>();
+  return {
+    ...actual,
+    isRoleAgent: (agent: { subtype?: string } | null | undefined) => agent?.subtype === "role",
+    useAgentRoleTypeEnabled: () => true,
+  };
+});
 
 vi.mock("../issues/components/pickers/assignee-picker", () => ({
   useRecordAssigneePick: () => mockRecordAssigneePick,
@@ -2467,6 +2512,77 @@ describe("CreateIssueModal", () => {
       expect(footer?.className).toContain("sm:flex");
       expect(create.parentElement).toBe(footer);
       expect(create.className).toContain("justify-self-end");
+    });
+  });
+
+  // M-852 — the full dialog pins a tier for the run it queues, the way quick
+  // create already did. Role-only, scoped to the Role's tier_role, and the
+  // pick never survives a change of assignee.
+  describe("tier pick", () => {
+    it("shows the row for a Role and sends the pinned tier", async () => {
+      const user = userEvent.setup();
+      renderModal(<CreateIssueModal onClose={vi.fn()} />);
+
+      expect(screen.queryByTestId("tier-pick-row")).toBeNull();
+
+      await user.click(screen.getByRole("button", { name: "pick role" }));
+      const row = await screen.findByTestId("tier-pick-row");
+      expect(row).toHaveAttribute("data-tier-role", "engineer");
+      expect(row).toHaveAttribute("data-tier-id", "none");
+
+      await user.click(screen.getByRole("button", { name: "pick tier" }));
+      expect(screen.getByTestId("tier-pick-row")).toHaveAttribute("data-tier-id", "tier-a");
+
+      fireEvent.change(screen.getByPlaceholderText("Issue title"), {
+        target: { value: "Pinned tier issue" },
+      });
+      await user.click(screen.getByRole("button", { name: "Create issue" }));
+
+      await waitFor(() => {
+        expect(mockCreateIssue).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: "Pinned tier issue",
+            assignee_type: "agent",
+            assignee_id: "role-1",
+            tier_id: "tier-a",
+          }),
+        );
+      });
+    });
+
+    it("keeps the row off a plain Agent assignee", async () => {
+      const user = userEvent.setup();
+      renderModal(<CreateIssueModal onClose={vi.fn()} />);
+
+      await user.click(screen.getByRole("button", { name: "pick bot" }));
+      expect(screen.queryByTestId("tier-pick-row")).toBeNull();
+      expect(screen.getByPlaceholderText("Issue title")).toBeInTheDocument();
+    });
+
+    it("drops the pinned tier when the assignee changes", async () => {
+      const user = userEvent.setup();
+      renderModal(<CreateIssueModal onClose={vi.fn()} />);
+
+      await user.click(screen.getByRole("button", { name: "pick role" }));
+      await user.click(screen.getByRole("button", { name: "pick tier" }));
+      expect(screen.getByTestId("tier-pick-row")).toHaveAttribute("data-tier-id", "tier-a");
+
+      // Auto by default: no tier_id in the payload, the resolver decides.
+      await user.click(screen.getByRole("button", { name: "pick bot" }));
+      expect(screen.queryByTestId("tier-pick-row")).toBeNull();
+      await user.click(screen.getByRole("button", { name: "pick role" }));
+      expect(await screen.findByTestId("tier-pick-row")).toHaveAttribute("data-tier-id", "none");
+
+      fireEvent.change(screen.getByPlaceholderText("Issue title"), {
+        target: { value: "Auto tier issue" },
+      });
+      await user.click(screen.getByRole("button", { name: "Create issue" }));
+
+      await waitFor(() => {
+        const payload = mockCreateIssue.mock.calls.at(-1)?.[0] as Record<string, unknown> | undefined;
+        expect(payload?.title).toBe("Auto tier issue");
+        expect(payload).not.toHaveProperty("tier_id");
+      });
     });
   });
 });

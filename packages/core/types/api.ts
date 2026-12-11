@@ -25,6 +25,9 @@ export interface CreateIssueRequest {
   /** ID-keyed custom-property values validated and persisted atomically with
    * the issue. */
   properties?: IssuePropertyValues;
+  /** M-852 explicit tier for the run this create queues (Role assignees only;
+   *  omitted = the resolver's Auto). */
+  tier_id?: string;
 }
 
 export interface CreateCommentSubIssueManualRequest {
