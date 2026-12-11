@@ -23,6 +23,7 @@
  */
 export const FAILURE_BADGE_REASONS = new Set([
   "queued_expired",
+  "tier_exhausted",
   "runtime_offline",
   "runtime_access_revoked",
   "runtime_recovery",

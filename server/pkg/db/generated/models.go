@@ -1879,6 +1879,7 @@ type ModelTier struct {
 	CtxMaxTokens  int32              `json:"ctx_max_tokens"`
 	CompactAtPct  int32              `json:"compact_at_pct"`
 	CustomArgs    []byte             `json:"custom_args"`
+	AllowFallback bool               `json:"allow_fallback"`
 }
 
 type ModelTierMember struct {

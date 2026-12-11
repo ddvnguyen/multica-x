@@ -23,8 +23,9 @@
 //     attributable to the platform/scheduler/runtime layer rather than
 //     anything the agent process did:
 //
-//     queued_expired, runtime_offline, runtime_reconnect_timeout,
-//     runtime_recovery, timeout, iteration_limit, agent_blocked,
+//     queued_expired, tier_exhausted, runtime_offline,
+//     runtime_reconnect_timeout, runtime_recovery, timeout, iteration_limit,
+//     agent_blocked,
 //     api_invalid_request, skill_bundle_unavailable,
 //     runtime_cli_timeout, environment_prepare_failed,
 //     local_directory_missing, invalid_task_identity,
@@ -69,6 +70,15 @@ const (
 	// being claimed (typically autopilot backlog while the assignee's
 	// runtime is offline). Written by ExpireStaleQueuedTasks.
 	ReasonQueuedExpired Reason = "queued_expired"
+
+	// ReasonTierExhausted: an auto-resolved tier row stayed parked past the
+	// bounded park window (M-838, default 10 minutes) and no tier flagged
+	// allow_fallback could take it. Written by the tier restamp sweep via
+	// FailParkedTierTask, never by the runtime-expiry sweep: the row fails
+	// in minutes with the cooling tiers named, instead of hours later as
+	// queued_expired. Non-retryable — the next attempt would park into the
+	// same exhausted capacity set.
+	ReasonTierExhausted Reason = "tier_exhausted"
 
 	// ReasonRuntimeOffline: the runtime owning a dispatched/running
 	// task went offline. Written by FailTasksForOfflineRuntimes.
@@ -321,6 +331,7 @@ const (
 var allReasons = []Reason{
 	// Platform / scheduler side.
 	ReasonQueuedExpired,
+	ReasonTierExhausted,
 	ReasonRuntimeOffline,
 	ReasonRuntimeAccessRevoked,
 	ReasonRuntimeReconnectTimeout,

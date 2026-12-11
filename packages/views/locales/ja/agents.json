@@ -948,6 +948,7 @@
     "cancelled_by_actor": "{{name}} がキャンセル",
     "reasons": {
       "queued_expired": "キュー内で期限切れになりました",
+      "tier_exhausted": "空きのあるモデル層がありません",
       "runtime_offline": "デーモンがオフライン",
       "runtime_reconnect_timeout": "デーモンが時間内に再接続しませんでした",
       "runtime_recovery": "デーモンが再起動しました",

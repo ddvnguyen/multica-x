@@ -59,6 +59,8 @@ type BusinessMetrics struct {
 	llmRequests       *prometheus.CounterVec
 
 	taskQueuedExpired              *prometheus.CounterVec
+	taskTierParkFailover           *prometheus.CounterVec
+	taskTierExhausted              *prometheus.CounterVec
 	taskLeaseExpired               *prometheus.CounterVec
 	chatClaimSessionFallbackNeeded prometheus.Counter
 	chatClaimSessionFallbackResult *prometheus.CounterVec
@@ -210,6 +212,18 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Name:      "queued_expired_total",
 			Help:      "Total queued tasks expired by the scheduler.",
 		}, metricLabels("multica_task_queued_expired_total")),
+		taskTierParkFailover: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica",
+			Subsystem: "task",
+			Name:      "tier_park_failover_total",
+			Help:      "Total parked tier tasks restamped onto an allow_fallback tier after the bounded park window.",
+		}, metricLabels("multica_task_tier_park_failover_total")),
+		taskTierExhausted: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica",
+			Subsystem: "task",
+			Name:      "tier_exhausted_total",
+			Help:      "Total parked tier tasks failed as tier_exhausted after the bounded park window found no fallback.",
+		}, metricLabels("multica_task_tier_exhausted_total")),
 		taskLeaseExpired: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "multica",
 			Subsystem: "task",
@@ -363,6 +377,8 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.llmUnpricedTokens,
 		m.llmRequests,
 		m.taskQueuedExpired,
+		m.taskTierParkFailover,
+		m.taskTierExhausted,
 		m.taskLeaseExpired,
 		m.chatClaimSessionFallbackNeeded,
 		m.chatClaimSessionFallbackResult,
@@ -665,6 +681,24 @@ func (m *BusinessMetrics) RecordTaskQueuedExpired(source, runtimeMode string) {
 		return
 	}
 	m.taskQueuedExpired.WithLabelValues(NormalizeTaskSource(source), NormalizeRuntimeMode(runtimeMode)).Inc()
+}
+
+// RecordTierParkFailover counts a parked auto tier row restamped onto an
+// allow_fallback tier after the bounded park window (M-838).
+func (m *BusinessMetrics) RecordTierParkFailover(source, runtimeMode string) {
+	if m == nil {
+		return
+	}
+	m.taskTierParkFailover.WithLabelValues(NormalizeTaskSource(source), NormalizeRuntimeMode(runtimeMode)).Inc()
+}
+
+// RecordTierExhausted counts a parked auto tier row failed as tier_exhausted
+// after the bounded park window found no fallback tier (M-838).
+func (m *BusinessMetrics) RecordTierExhausted(source, runtimeMode string) {
+	if m == nil {
+		return
+	}
+	m.taskTierExhausted.WithLabelValues(NormalizeTaskSource(source), NormalizeRuntimeMode(runtimeMode)).Inc()
 }
 
 func (m *BusinessMetrics) RecordTaskLeaseExpired(source string) {

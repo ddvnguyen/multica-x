@@ -287,6 +287,7 @@
     },
     "failure_badge": {
       "queued_expired": "排隊超時",
+      "tier_exhausted": "無可用層級",
       "runtime_offline": "執行時離線",
       "runtime_access_revoked": "權限已撤銷",
       "runtime_recovery": "執行時重啟",

@@ -1214,6 +1214,7 @@
     "cancelled_by_actor": "Cancelled by {{name}}",
     "reasons": {
       "queued_expired": "Expired in queue",
+      "tier_exhausted": "No model tier had free capacity",
       "runtime_offline": "Daemon offline",
       "runtime_reconnect_timeout": "Daemon did not reconnect in time",
       "runtime_recovery": "Daemon restarted",

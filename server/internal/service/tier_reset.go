@@ -55,12 +55,13 @@ var (
 	tierResetDurationPattern = regexp.MustCompile(`(?i)resets?\s+in\s+(?:(\d+)\s*d(?:ays?)?)?\s*(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?`)
 )
 
-// promptPolicyRefusedCooldown arms a long cooldown for a usage-policy
-// refusal: the tier does not become usable again after 15 minutes, so the
-// short default would re-offer the same Freebuff tier to the next trigger.
-// Capped under tierResetMaxHorizon so a single refusal cannot silently take
-// workspace capacity away for longer than a quota window could.
-const promptPolicyRefusedCooldown = 7 * 24 * time.Hour
+// promptPolicyRefusedCooldown arms a cooldown for a usage-policy refusal: the
+// tier does not become usable again after 15 minutes, so the short default
+// would re-offer the same Freebuff tier to the next trigger. M-838 caps it at
+// one hour: the refusal is a member/route problem the failover path already
+// works around, and a multi-day or week-long window silently removed a
+// workspace's capacity (the 6-day freebuff-solar cooling was the report).
+const promptPolicyRefusedCooldown = time.Hour
 
 // tierCooldownUntil is the cooldown deadline to arm after reason's failure:
 // the provider's stated reset when the message carries one, DefaultTierCooldown

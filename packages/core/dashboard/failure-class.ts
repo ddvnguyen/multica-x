@@ -59,6 +59,10 @@ const REASON_CLASS: Record<string, FailureClass> = {
   runtime_offline: "runtime",
   runtime_recovery: "runtime",
   queued_expired: "runtime",
+  // Bounded tier park: the row failed because no tier had capacity in time.
+  // Same operator pressure as queued_expired (tier capacity), but it is an
+  // explicit give-up, not an expiry.
+  tier_exhausted: "runtime",
   "agent_error.runtime_missing_executable": "runtime",
   "agent_error.runtime_version_unsupported": "runtime",
   // The daemon could not fetch the agent's skills from the control plane, so

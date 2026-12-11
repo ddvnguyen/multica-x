@@ -25,6 +25,7 @@
 export const REASONS = new Set([
   // Platform / scheduler side.
   "queued_expired",
+  "tier_exhausted",
   "runtime_offline",
   "runtime_reconnect_timeout",
   "runtime_recovery",
