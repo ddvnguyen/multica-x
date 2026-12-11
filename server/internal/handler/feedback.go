@@ -60,6 +60,11 @@ const (
 	// feedbackScreenshotTriagedRetentionDays is the file lifetime after the
 	// linked card leaves triage: triaged_at + 3d. The text row is kept.
 	feedbackScreenshotTriagedRetentionDays = 3
+	// feedbackTriageClientLogsMaxChars bounds the client-log excerpt copied
+	// into the triage card: the full (already 32 KiB-capped) buffer stays in
+	// feedback.metadata.client_logs; the card only needs enough lines to see
+	// the failure without turning the description into a log dump.
+	feedbackTriageClientLogsMaxChars = 4000
 )
 
 // FeedbackClientLogs is the capped prod ring-buffer the report modal attaches
@@ -158,6 +163,29 @@ type CreateFeedbackRequest struct {
 type FeedbackResponse struct {
 	ID        string `json:"id"`
 	CreatedAt string `json:"created_at"`
+	// The triage fields below are additive (M-827): older clients ignore
+	// them, newer ones link straight to the card and can tell "no card by
+	// design" (unconfigured) from "the card failed to file" (failed).
+	IssueID         *string `json:"issue_id,omitempty"`
+	IssueIdentifier *string `json:"issue_identifier,omitempty"`
+	TriageStatus    string  `json:"triage_status,omitempty"`
+}
+
+// Triage outcomes reported on the POST response. `unconfigured` covers every
+// report that is not supposed to get a card (legacy Help-menu feedback with no
+// type, no triage project resolved) and `failed` a card that should exist but
+// could not be filed, so neither is a silent no-op.
+const (
+	feedbackTriageFiled        = "filed"
+	feedbackTriageUnconfigured = "unconfigured"
+	feedbackTriageFailed       = "failed"
+)
+
+// feedbackTriageOutcome is what happened to a report's triage card.
+type feedbackTriageOutcome struct {
+	IssueID         string
+	IssueIdentifier string
+	Status          string
 }
 
 func (h *Handler) CreateFeedback(w http.ResponseWriter, r *http.Request) {
@@ -393,8 +421,8 @@ func (h *Handler) storeFeedbackReport(w http.ResponseWriter, r *http.Request, us
 	// Best-effort triage card: a report with type/severity filed from a
 	// workspace whose Feedback project is configured gets its own card in the
 	// `triage` status. The report is already stored above, so a card failure
-	// must not fail the submission — it only skips the back-link.
-	h.maybeCreateFeedbackTriageCard(r, fb, userID, message, reportType, severity, host)
+	// must not fail the submission — the response reports it instead.
+	triage := h.maybeCreateFeedbackTriageCard(r, fb, userID, message, reportType, severity, host, req.URL, req.ClientLogs)
 
 	kind := strings.TrimSpace(req.Kind)
 	if kind == "" {
@@ -416,10 +444,18 @@ func (h *Handler) storeFeedbackReport(w http.ResponseWriter, r *http.Request, us
 		},
 	))
 
-	writeJSON(w, http.StatusCreated, FeedbackResponse{
-		ID:        uuidToString(fb.ID),
-		CreatedAt: timestampToString(fb.CreatedAt),
-	})
+	resp := FeedbackResponse{
+		ID:           uuidToString(fb.ID),
+		CreatedAt:    timestampToString(fb.CreatedAt),
+		TriageStatus: triage.Status,
+	}
+	if triage.IssueID != "" {
+		resp.IssueID = &triage.IssueID
+	}
+	if triage.IssueIdentifier != "" {
+		resp.IssueIdentifier = &triage.IssueIdentifier
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func validFeedbackContext(context *FeedbackContext) bool {
@@ -485,50 +521,33 @@ func normalizeFeedbackHost(host *FeedbackHostContext) *FeedbackHostContext {
 // gate removes. The card is assigned to the Feedback project's own lead
 // (agent or member), so triage lands in someone's queue instead of the
 // unassigned void.
-func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback, userID, message, reportType, severity string, host *FeedbackHostContext) {
+//
+// The card body carries the report evidence (context block, screenshot link,
+// bounded client-log excerpt — see feedbackTriageDescription), and the outcome
+// rides back on the POST response so a client can link to the card and a
+// report with no card is distinguishable from one whose card failed.
+func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback, userID, message, reportType, severity string, host *FeedbackHostContext, url string, clientLogs *FeedbackClientLogs) feedbackTriageOutcome {
 	if h.IssueService == nil {
-		return
+		return feedbackTriageOutcome{Status: feedbackTriageUnconfigured}
 	}
 	if reportType == "" {
-		return
+		return feedbackTriageOutcome{Status: feedbackTriageUnconfigured}
 	}
 	projectID := strings.TrimSpace(os.Getenv(feedbackTriageProjectIDEnv))
 	if projectID == "" || !fb.WorkspaceID.Valid {
-		return
+		return feedbackTriageOutcome{Status: feedbackTriageUnconfigured}
 	}
 	var projectUUID pgtype.UUID
 	if err := projectUUID.Scan(projectID); err != nil || !projectUUID.Valid {
 		slog.Warn("invalid feedback triage project id", append(logger.RequestAttrs(r), "error", err)...)
-		return
+		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	title := feedbackTriageTitle(message)
-	var desc strings.Builder
-	desc.WriteString(message)
-	if reportType != "" {
-		desc.WriteString("\n\ntype: " + reportType)
-	}
-	if severity != "" {
-		desc.WriteString("\nseverity: " + severity)
-	}
-	if host != nil {
-		desc.WriteString("\nhost: " + host.Host)
-		if host.Version != "" {
-			desc.WriteString(" " + host.Version)
-		}
-		if host.Route != "" {
-			desc.WriteString("\nroute: " + host.Route)
-		}
-		if host.Viewport != "" {
-			desc.WriteString("\nviewport: " + host.Viewport)
-		}
-		if host.Theme != "" {
-			desc.WriteString("\ntheme: " + host.Theme)
-		}
-	}
+	description := feedbackTriageDescription(fb, message, reportType, severity, host, url, clientLogs)
 	params := service.IssueCreateParams{
 		WorkspaceID: fb.WorkspaceID,
 		Title:       title,
-		Description: pgtype.Text{String: desc.String(), Valid: true},
+		Description: pgtype.Text{String: description, Valid: true},
 		Status:      h.feedbackTriageStatus(r.Context(), fb.WorkspaceID, projectUUID),
 		Priority:    "none",
 		CreatorType: "member",
@@ -552,14 +571,95 @@ func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback,
 	res, err := h.IssueService.Create(r.Context(), params, service.IssueCreateOpts{})
 	if err != nil {
 		slog.Warn("create feedback triage card failed", append(logger.RequestAttrs(r), "error", err, "feedback_id", uuidToString(fb.ID))...)
-		return
+		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	if _, err := h.Queries.LinkFeedbackIssue(r.Context(), db.LinkFeedbackIssueParams{
 		ID:      fb.ID,
 		IssueID: res.Issue.ID,
 	}); err != nil {
+		// The card exists but the back-link failed, so the lifecycle sync will
+		// not find the report. Still report it as filed: the card is visible.
 		slog.Warn("link feedback to triage card failed", append(logger.RequestAttrs(r), "error", err, "feedback_id", uuidToString(fb.ID))...)
 	}
+	return feedbackTriageOutcome{
+		IssueID:         uuidToString(res.Issue.ID),
+		IssueIdentifier: service.IssueIdentifier(h.getIssuePrefix(r.Context(), res.Issue.WorkspaceID), res.Issue.Number),
+		Status:          feedbackTriageFiled,
+	}
+}
+
+// feedbackTriageDescription builds the card body: the reporter's message, the
+// structured context block a triager needs to reproduce the report, the
+// screenshot when one was stored, and a bounded client-log excerpt. The
+// feedback row keeps the full (32 KiB-capped) logs in metadata; the card is a
+// pointer, not the archive.
+func feedbackTriageDescription(fb db.Feedback, message, reportType, severity string, host *FeedbackHostContext, url string, clientLogs *FeedbackClientLogs) string {
+	feedbackID := uuidToString(fb.ID)
+	var b strings.Builder
+	b.WriteString(message)
+
+	b.WriteString("\n\n### Report context\n")
+	for _, line := range [][2]string{
+		{"feedback_id", feedbackID},
+		{"type", reportType},
+		{"severity", severity},
+	} {
+		if line[1] != "" {
+			b.WriteString("- " + line[0] + ": `" + line[1] + "`\n")
+		}
+	}
+	if host != nil {
+		version := host.Host
+		if host.Version != "" {
+			version += " " + host.Version
+		}
+		for _, line := range [][2]string{
+			{"host", version},
+			{"route", host.Route},
+			{"viewport", host.Viewport},
+			{"theme", host.Theme},
+		} {
+			if strings.TrimSpace(line[1]) != "" {
+				b.WriteString("- " + line[0] + ": `" + line[1] + "`\n")
+			}
+		}
+	}
+	if strings.TrimSpace(url) != "" {
+		b.WriteString("- url: " + strings.TrimSpace(url) + "\n")
+	}
+
+	if fb.ScreenshotPath.Valid && fb.ScreenshotPath.String != "" {
+		b.WriteString("\n![Report screenshot](/api/feedback/" + feedbackID + "/screenshot)\n")
+	}
+
+	if excerpt, summary := feedbackTriageClientLogsExcerpt(clientLogs); excerpt != "" {
+		b.WriteString("\n<details><summary>Client logs (" + summary + ")</summary>\n\n")
+		b.WriteString("```json\n" + excerpt + "\n```\n\n</details>\n")
+	}
+	return b.String()
+}
+
+// feedbackTriageClientLogsExcerpt renders the bounded client-log block for a
+// card: counts for the summary, then the JSON truncated to
+// feedbackTriageClientLogsMaxChars. Both empty for a report without logs.
+func feedbackTriageClientLogsExcerpt(logs *FeedbackClientLogs) (excerpt, summary string) {
+	if logs == nil || (len(logs.Errors) == 0 && len(logs.API) == 0) {
+		return "", ""
+	}
+	raw, err := json.Marshal(logs)
+	if err != nil {
+		return "", ""
+	}
+	cut := false
+	if len(raw) > feedbackTriageClientLogsMaxChars {
+		raw = raw[:feedbackTriageClientLogsMaxChars]
+		cut = true
+	}
+	summary = fmt.Sprintf("%d errors, %d API calls", len(logs.Errors), len(logs.API))
+	if cut {
+		summary += ", truncated; full JSON in the feedback row"
+	}
+	return string(raw), summary
 }
 
 // feedbackTriageTitle derives a card title from the report's first line,

@@ -414,6 +414,140 @@ func TestCreateFeedbackTriageCardLinkedWhenConfigured(t *testing.T) {
 	if cardTitle != "MCP tool dropped the payload" {
 		t.Fatalf("card title = %q, want first line of report", cardTitle)
 	}
+	if resp.TriageStatus != feedbackTriageFiled {
+		t.Fatalf("triage_status = %q, want filed", resp.TriageStatus)
+	}
+	if resp.IssueID == nil || *resp.IssueID != uuidToString(issueID) {
+		t.Fatalf("response issue_id = %v, want %q", resp.IssueID, uuidToString(issueID))
+	}
+	if resp.IssueIdentifier == nil || !strings.Contains(*resp.IssueIdentifier, "-") {
+		t.Fatalf("response issue_identifier = %v, want a prefixed identifier", resp.IssueIdentifier)
+	}
+}
+
+// TestCreateFeedbackTriageCardCarriesEvidence covers the enriched card body
+// (M-827 step 3): the triager must see the report context, the screenshot link
+// and a bounded client-log excerpt on the card itself, not just the raw
+// message. The full log buffer stays in feedback.metadata.
+func TestCreateFeedbackTriageCardCarriesEvidence(t *testing.T) {
+	clearFeedbackForTestUser(t)
+	useFeedbackTestStorage(t)
+
+	var projectID string
+	if err := testPool.QueryRow(context.Background(),
+		`INSERT INTO project (workspace_id, title) VALUES ($1, 'Feedback') RETURNING id`,
+		parseUUID(testWorkspaceID),
+	).Scan(&projectID); err != nil {
+		t.Fatalf("create feedback project: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1::uuid`, projectID)
+		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1::uuid`, projectID)
+	})
+	t.Setenv("FEEDBACK_TRIAGE_PROJECT_ID", projectID)
+
+	report := `{
+		"message": "Issue detail crashed on open",
+		"type": "mmx",
+		"severity": "high",
+		"workspace_id": "` + testWorkspaceID + `",
+		"url": "https://app.example.com/workspaces/moct/issues/M-1",
+		"host": {"host": "mmx", "version": "0.14.1", "route": "/issues", "viewport": "1440x900", "theme": "dark"},
+		"client_logs": {
+			"errors": [{"at": 1, "source": "console", "message": "TypeError: x is undefined"}],
+			"api": [{"method": "GET", "path": "/api/issues/M-1", "status": 500, "duration_ms": 12}]
+		}
+	}`
+	req := feedbackMultipartRequest(t, report, testPNG, "shot.png")
+	w := httptest.NewRecorder()
+	testHandler.CreateFeedback(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp FeedbackResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.TriageStatus != feedbackTriageFiled || resp.IssueIdentifier == nil {
+		t.Fatalf("triage = %q / %v, want filed with an identifier", resp.TriageStatus, resp.IssueIdentifier)
+	}
+
+	var description string
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT description FROM issue WHERE id = $1`, parseUUID(*resp.IssueID),
+	).Scan(&description); err != nil {
+		t.Fatalf("load card description: %v", err)
+	}
+	for _, want := range []string{
+		"Issue detail crashed on open",
+		"### Report context",
+		"- feedback_id: `" + resp.ID + "`",
+		"- type: `mmx`",
+		"- severity: `high`",
+		"- host: `mmx 0.14.1`",
+		"- route: `/issues`",
+		"- viewport: `1440x900`",
+		"- theme: `dark`",
+		"- url: https://app.example.com/workspaces/moct/issues/M-1",
+		"![Report screenshot](/api/feedback/" + resp.ID + "/screenshot)",
+		"<details><summary>Client logs (1 errors, 1 API calls)</summary>",
+		"TypeError: x is undefined",
+		"/api/issues/M-1",
+	} {
+		if !strings.Contains(description, want) {
+			t.Fatalf("card description missing %q:\n%s", want, description)
+		}
+	}
+}
+
+// TestCreateFeedbackTriageCardWithoutScreenshotOmitsImage keeps the image line
+// off cards whose report had no attachment: a broken image renders as noise.
+func TestCreateFeedbackTriageCardWithoutScreenshotOmitsImage(t *testing.T) {
+	clearFeedbackForTestUser(t)
+
+	var projectID string
+	if err := testPool.QueryRow(context.Background(),
+		`INSERT INTO project (workspace_id, title) VALUES ($1, 'Feedback') RETURNING id`,
+		parseUUID(testWorkspaceID),
+	).Scan(&projectID); err != nil {
+		t.Fatalf("create feedback project: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1::uuid`, projectID)
+		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1::uuid`, projectID)
+	})
+	t.Setenv("FEEDBACK_TRIAGE_PROJECT_ID", projectID)
+
+	reportType := "mcp"
+	req := newRequest("POST", "/api/feedback", CreateFeedbackRequest{
+		Message:     "no shot here",
+		Type:        &reportType,
+		WorkspaceID: &testWorkspaceID,
+		ClientLogs: &FeedbackClientLogs{
+			Errors: []FeedbackClientLogError{{At: 1, Source: "window", Message: "boom"}},
+		},
+	})
+	w := httptest.NewRecorder()
+	testHandler.CreateFeedback(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp FeedbackResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	var description string
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT description FROM issue WHERE id = $1`, parseUUID(*resp.IssueID),
+	).Scan(&description); err != nil {
+		t.Fatalf("load card description: %v", err)
+	}
+	if strings.Contains(description, "![Report screenshot]") {
+		t.Fatalf("card should not link a screenshot it does not have:\n%s", description)
+	}
+	if !strings.Contains(description, "Client logs (1 errors, 0 API calls)") {
+		t.Fatalf("card missing client-log summary:\n%s", description)
+	}
 }
 
 func TestMarkFeedbackTriagedOnLeavingTriage(t *testing.T) {
@@ -617,6 +751,12 @@ func TestLegacyFeedbackFilesNoTriageCard(t *testing.T) {
 	}
 	if issueID.Valid {
 		t.Fatalf("legacy post filed card %s, want no card", uuidToString(issueID))
+	}
+	if resp.TriageStatus != feedbackTriageUnconfigured {
+		t.Fatalf("triage_status = %q, want unconfigured for a typeless report", resp.TriageStatus)
+	}
+	if resp.IssueID != nil || resp.IssueIdentifier != nil {
+		t.Fatalf("legacy post response carries card fields: %v / %v", resp.IssueID, resp.IssueIdentifier)
 	}
 }
 
