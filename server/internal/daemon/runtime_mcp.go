@@ -328,13 +328,7 @@ func loadRuntimeMcpServerConfigs(provider, cliVersion string) (map[string]any, b
 		path, key, format = filepath.Join(codexHome, "config.toml"), "mcp_servers", "toml"
 	case "cursor":
 		path, key, format = filepath.Join(home, ".cursor", "mcp.json"), "mcpServers", "json"
-	case "opencode", "opencode2":
-		// A built-in runtime identity shares the family's config root: the
-		// OpenCode 2 identity is the same tool, so it reads the same
-		// opencode.json the 1.x binary does. Listed explicitly rather than
-		// canonicalised through agent.Family, because the config root is a
-		// per-binary fact, not a protocol one — omp is the precedent (it
-		// reads ~/.omp/agent/mcp.json, not pi's ~/.pi/agent/mcp.json).
+	case "opencode":
 		configHome := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
 		if configHome == "" {
 			configHome = filepath.Join(home, ".config")
@@ -365,7 +359,7 @@ func loadRuntimeMcpServerConfigs(provider, cliVersion string) (map[string]any, b
 	for name, entry := range configured {
 		// OpenCode 2.x uses disabled, but the task adapters only read
 		// enabled. Keep disabled entries in inventory, not in task config.
-		if server, ok := entry.(map[string]any); (provider == "opencode" || provider == "opencode2") && ok && server["disabled"] == true {
+		if server, ok := entry.(map[string]any); provider == "opencode" && ok && server["disabled"] == true {
 			continue
 		}
 		servers[name] = normalizeRuntimeMcpEntry(provider, entry)
@@ -469,7 +463,7 @@ func listRuntimeLocalMcpServers(provider, cliVersion string) ([]runtimeLocalMcpS
 		path, key, source, format = filepath.Join(codexHome, "config.toml"), "mcp_servers", "User config", "toml"
 	case "cursor":
 		path, key, source, format = filepath.Join(home, ".cursor", "mcp.json"), "mcpServers", "User config", "json"
-	case "opencode", "opencode2":
+	case "opencode":
 		configHome := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
 		if configHome == "" {
 			configHome = filepath.Join(home, ".config")

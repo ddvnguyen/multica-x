@@ -17,7 +17,4 @@ export const undocumentedRuntimes: Record<string, RuntimeExemption> = {
   freebuff: {
     reason: "Fork-only local HTTP runtime for Freebuff.",
   },
-  opencode2: {
-    reason: "Fork-only OpenCode 2.x built-in runtime.",
-  },
 };

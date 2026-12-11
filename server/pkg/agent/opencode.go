@@ -72,8 +72,8 @@ func opencodeSeparatesReasoning(cfg Config) bool {
 }
 
 // opencodeCommandName returns the CLI this identity spawns when no executable
-// path was pinned. A built-in runtime identity ("opencode2") declares its own
-// binary in the descriptor; the protocol family keeps "opencode". A custom
+// path was pinned. A built-in runtime identity can declare its own binary in
+// the descriptor; the protocol family keeps "opencode". A custom
 // runtime profile always arrives with cfg.ExecutablePath set, so this default
 // never overrides an operator's wrapper.
 func opencodeCommandName(provider string) string {
