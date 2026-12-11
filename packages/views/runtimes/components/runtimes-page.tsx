@@ -229,10 +229,13 @@ export function RuntimesPage({
     () => buildWorkloadIndex(agents, snapshot),
     [agents, snapshot],
   );
+  // The Agents column counts agents that are still in use: archived agents
+  // keep their runtime binding in the record but no longer run there, so
+  // counting them inflated the machine row.
   const agentCountByRuntime = useMemo(() => {
     const counts = new Map<string, number>();
     for (const agent of agents) {
-      if (!agent.runtime_id) continue;
+      if (!agent.runtime_id || agent.archived_at) continue;
       counts.set(agent.runtime_id, (counts.get(agent.runtime_id) ?? 0) + 1);
     }
     return counts;
@@ -287,7 +290,10 @@ export function RuntimesPage({
         machine.runtimes.every((runtime) => runtime.provider === "qoder_cloud")
       ),
   );
+  // Same rule as the machine rows: archived agents keep their runtime
+  // binding but no longer run on it.
   const qoderAgentCount = agents.filter((agent) =>
+    !agent.archived_at &&
     runtimes.some(
       (runtime) =>
         runtime.id === agent.runtime_id && runtime.provider === "qoder_cloud",
