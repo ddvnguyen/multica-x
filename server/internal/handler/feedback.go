@@ -738,6 +738,13 @@ func (h *Handler) GetFeedbackScreenshot(w http.ResponseWriter, r *http.Request) 
 	expectedSig := feedbackScreenshotSig(uuidToString(feedbackID))
 	signedOK := hmac.Equal([]byte(providedSig), []byte(expectedSig))
 	if !signedOK {
+		if providedSig != "" {
+			// A capability URL that was supplied but does not verify is treated
+			// as a missing report: do not fall back to session auth, and do not
+			// reveal whether the id exists.
+			writeError(w, http.StatusNotFound, "feedback not found")
+			return
+		}
 		if _, ok := requireUserID(w, r); !ok {
 			return
 		}

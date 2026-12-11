@@ -1136,5 +1136,23 @@ func TestGetFeedbackScreenshotSignedURL(t *testing.T) {
 	}
 
 	// other report's sig -> 404
+	otherReq := feedbackMultipartRequest(t, `{"message":"other signed pic","type":"mcp","workspace_id":"`+testWorkspaceID+`"}`, testPNG, "other.png")
+	ow := httptest.NewRecorder()
+	testHandler.CreateFeedback(ow, otherReq)
+	if ow.Code != http.StatusCreated {
+		t.Fatalf("second submit: expected 201, got %d: %s", ow.Code, ow.Body.String())
+	}
+	var otherResp FeedbackResponse
+	if err := json.NewDecoder(ow.Body).Decode(&otherResp); err != nil {
+		t.Fatalf("decode second response: %v", err)
+	}
+	otherSig := feedbackScreenshotSig(otherResp.ID)
+	cross := httptest.NewRequest("GET", "/api/feedback/"+resp.ID+"/screenshot?sig="+otherSig, nil)
+	cross = withURLParam(cross, "id", resp.ID)
+	cw := httptest.NewRecorder()
+	testHandler.GetFeedbackScreenshot(cw, cross)
+	if cw.Code != http.StatusNotFound {
+		t.Fatalf("other report's sig: expected 404, got %d", cw.Code)
+	}
 	_ = store
 }
