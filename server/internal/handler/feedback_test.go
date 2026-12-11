@@ -489,7 +489,7 @@ func TestCreateFeedbackTriageCardCarriesEvidence(t *testing.T) {
 		"- viewport: `1440x900`",
 		"- theme: `dark`",
 		"- url: https://app.example.com/workspaces/moct/issues/M-1",
-		"![Report screenshot](/api/feedback/" + resp.ID + "/screenshot)",
+		"![Report screenshot](/api/feedback/" + resp.ID + "/screenshot?sig=",
 		"<details><summary>Client logs (1 errors, 1 API calls)</summary>",
 		"TypeError: x is undefined",
 		"/api/issues/M-1",
@@ -497,6 +497,12 @@ func TestCreateFeedbackTriageCardCarriesEvidence(t *testing.T) {
 		if !strings.Contains(description, want) {
 			t.Fatalf("card description missing %q:\n%s", want, description)
 		}
+	}
+	// The image must carry the capability sig, otherwise a card rendered in
+	// another workspace cannot load it.
+	signedImage := "![Report screenshot](/api/feedback/" + resp.ID + "/screenshot?sig=" + feedbackScreenshotSig(resp.ID) + ")"
+	if !strings.Contains(description, signedImage) {
+		t.Fatalf("card description missing signed screenshot URL %q:\n%s", signedImage, description)
 	}
 }
 
