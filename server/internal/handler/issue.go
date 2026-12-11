@@ -4643,12 +4643,13 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// double-firing (the row is already triaged/dismissed by then).
 	if statusChanged {
 		initial := prevIssue.Status == feedbackTriageStatus || prevIssue.Status == "todo" || prevIssue.Status == "backlog"
+		leavingInitial := !(issue.Status == feedbackTriageStatus || issue.Status == "todo" || issue.Status == "backlog")
 		if initial {
 			if issue.Status == "cancelled" {
 				if _, err := h.Queries.MarkFeedbackDismissed(r.Context(), issue.ID); err != nil {
 					slog.Warn("mark feedback dismissed failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
 				}
-			} else if issue.Status != prevIssue.Status {
+			} else if leavingInitial {
 				if _, err := h.Queries.MarkFeedbackTriaged(r.Context(), issue.ID); err != nil {
 					slog.Warn("mark feedback triaged failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
 				}
