@@ -387,6 +387,9 @@ type terminalTaskReport struct {
 	// model is the resolved model the run executed with (S1/M-667), stamped
 	// into the run row's result JSONB. Same outbox rule as above.
 	model string
+	// contextCursor is the per-part turn-prompt cursor committed at completion
+	// or parked checkpoint (M-830). Carried through the outbox for replay.
+	contextCursor map[string]string
 }
 
 type terminalReportSendFunc func(context.Context, terminalTaskReport, []time.Duration) error
@@ -6296,7 +6299,7 @@ func (d *Daemon) reportInterruptedTask(ctx context.Context, taskID string, ack T
 	if status, statusErr := d.client.GetTaskStatus(ctx, taskID); statusErr == nil && isAgentTaskParked(status) {
 		taskLog.Info("task parked on human answer, reporting session",
 			"session_recorded", result.SessionID != "")
-		if parkErr := d.client.ReportTaskBlocked(ctx, taskID, result.SessionID, result.WorkDir); parkErr != nil {
+		if parkErr := d.client.ReportTaskBlocked(ctx, taskID, result.SessionID, result.WorkDir, result.ContextCursor); parkErr != nil {
 			// Best-effort: an old server without the route answers 404, and a
 			// transient failure leaves the parked row without a session. Both
 			// degrade to the documented behaviour — the answer run starts
@@ -7101,6 +7104,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			sessionStart:          result.SessionStart,
 			lastContextTokens:     result.LastContextTokens,
 			model:                 result.Model,
+			contextCursor:         result.ContextCursor,
 		})
 		if err == nil {
 			return
@@ -7253,7 +7257,7 @@ func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report terminalTask
 	}
 	switch report.kind {
 	case terminalTaskReportComplete:
-		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, report.initContext, report.sessionStart, report.lastContextTokens, report.model, schedule)
+		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, report.initContext, report.sessionStart, report.lastContextTokens, report.model, report.contextCursor, schedule)
 	case terminalTaskReportFail:
 		return d.client.failTaskWithRetrySchedule(ctx, report, schedule)
 	default:
@@ -10011,6 +10015,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// same prompt slot, same memory part on the run row, same "never block a
 	// task" rule.
 	memoryBlock, memoryPart := memoryInjectPrompt(ctx, d.cfg, task, taskLog)
+	// M-830: stamp the turn-prompt mode on the memory part. Delta only when
+	// the composer flag is on and a committed cursor exists for the resumed
+	// session; otherwise init. Reused stays false until the composer omits an
+	// unchanged part (tracer bullet).
+	if task.ContextComposerDelta && len(task.ContextCursor) > 0 {
+		memoryPart.Mode = "delta"
+	} else {
+		memoryPart.Mode = "init"
+	}
 	if memoryBlock != "" {
 		promptOptions = append(promptOptions, WithMoctInject(memoryBlock))
 	}
@@ -10562,6 +10575,18 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	defer func() {
 		applyMemoryShadow(initContext, shadow)
 		taskResult.InitContext = marshalInitContext(initContext)
+		// M-830: commit a per-part turn-prompt cursor keyed by part. Tracer
+		// bullet: track the memory part hash; additional parts land as the
+		// composer grows. Empty map means "no cursor" on the next claim.
+		if task.ContextComposerDelta {
+			cursor := map[string]string{}
+			if memoryBlock != "" {
+				cursor["memory"] = initctx.Hash(memoryBlock)
+			}
+			if len(cursor) > 0 {
+				taskResult.ContextCursor = cursor
+			}
+		}
 	}()
 
 	d.registerActiveRepoCheckoutTask(agentToken, activeRepoCheckoutTask{

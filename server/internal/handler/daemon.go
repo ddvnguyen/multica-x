@@ -4773,6 +4773,46 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 	}
 
+	// M-830: hydrate the committed turn-prompt cursor for a resumed session so
+	// the daemon can run in delta mode. Best-effort: a missing row or a DB
+	// error leaves the field nil, which the daemon reads as "no cursor" and
+	// selects init. Keyed by (workspace, provider, session); provider comes
+	// from the runtime that will execute this task.
+	if resp.PriorSessionID != "" && resp.WorkspaceID != "" {
+		provider := h.taskRuntimeProvider(r.Context(), task.RuntimeID)
+		if provider == "" {
+			provider = "dsh"
+		}
+		if rows, err := h.Queries.GetSessionContextCursorBySession(r.Context(), db.GetSessionContextCursorBySessionParams{
+			WorkspaceID: parseUUID(resp.WorkspaceID),
+			Provider:    provider,
+			SessionID:   resp.PriorSessionID,
+		}); err == nil && len(rows) > 0 {
+			cursor := make(map[string]string, len(rows))
+			for _, row := range rows {
+				cursor[row.Part] = row.Hash
+			}
+			resp.ContextCursor = cursor
+		}
+	}
+	if resp.PriorForkParentSessionID != "" && resp.WorkspaceID != "" {
+		provider := h.taskRuntimeProvider(r.Context(), task.RuntimeID)
+		if provider == "" {
+			provider = "dsh"
+		}
+		if rows, err := h.Queries.GetSessionContextCursorBySession(r.Context(), db.GetSessionContextCursorBySessionParams{
+			WorkspaceID: parseUUID(resp.WorkspaceID),
+			Provider:    provider,
+			SessionID:   resp.PriorForkParentSessionID,
+		}); err == nil && len(rows) > 0 {
+			cursor := make(map[string]string, len(rows))
+			for _, row := range rows {
+				cursor[row.Part] = row.Hash
+			}
+			resp.PriorForkParentContextCursor = cursor
+		}
+	}
+
 	// Workspace-level Context (workspace.context DB column) — the per-workspace
 	// system prompt that workspace owners set in Settings → General. Inject it
 	// into the brief regardless of task kind (issue / chat / autopilot /
@@ -4797,6 +4837,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// memory must never disappear because a lookup failed.
 		inject := moctInjectEnabled(ws)
 		resp.MoctMemoryInject = &inject
+		resp.ContextComposerDelta = contextComposerDeltaEnabled(ws)
 		// M-542: a run of an Agent that implements a Role additionally reads
 		// the Role's knowledge scope. composition.Active() already requires
 		// the agent_role_type flag, the agent subtype and a live
@@ -5599,6 +5640,12 @@ type TaskCompleteRequest struct {
 	// session into a cold cache on a different model (Role tier switch).
 	// Absent on older daemons, which reads as unknown rather than empty.
 	Model string `json:"model,omitempty"`
+	// Provider is the provider this run executed with, used to key the
+	// committed session_context_cursor rows (M-830). Absent on older daemons.
+	Provider string `json:"provider,omitempty"`
+	// ContextCursor is the per-part hash this run committed at completion
+	// (M-830). Forwarded only on terminal completion / parked checkpoint.
+	ContextCursor map[string]string `json:"context_cursor,omitempty"`
 	// LastContextTokens is the run's last request context size
 	// (input + cache_read + cache_write) for the session gate's ceiling
 	// check (S1/M-667). Absent reads as unknown, never as zero tokens.
@@ -5765,6 +5812,33 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// it after its context was built), schedule a single follow-up so the
 	// input is not silently dropped. Agent replays are restricted to explicit
 	// mentions and recorded worker inputs; see reconcileCommentsOnCompletion.
+	// M-830: commit the turn-prompt cursor only on terminal completion, keyed
+	// by (workspace, provider, session). Never at claim, so crashes and mid-run
+	// retries never advance it past what the model saw. Best-effort: a failure
+	// here only loses observability for the next resumed turn.
+	if transitioned && req.SessionID != "" && len(req.ContextCursor) > 0 && task != nil {
+		provider := req.Provider
+		if provider == "" {
+			provider = h.taskRuntimeProvider(r.Context(), task.RuntimeID)
+		}
+		if provider == "" {
+			provider = "dsh"
+		}
+		for part, hash := range req.ContextCursor {
+			if err := h.Queries.UpsertSessionContextCursor(r.Context(), db.UpsertSessionContextCursorParams{
+				WorkspaceID: parseUUID(workspaceID),
+				Provider:    provider,
+				SessionID:   req.SessionID,
+				Part:        part,
+				Hash:        hash,
+				ComposedAt:  pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+			}); err != nil {
+				slog.Warn("complete task: failed to upsert session context cursor",
+					"task_id", taskID, "part", part, "error", err)
+			}
+		}
+	}
+
 	h.reconcileCommentsOnCompletion(r.Context(), task)
 	// M-279: if the run ended cleanly without moving the issue or arming a
 	// wakeup, queue one continuation run instead of leaving the card idle.

@@ -637,11 +637,15 @@ func (c *Client) MarkTaskWaitingLocalDirectory(ctx context.Context, taskID, reas
 // effort by contract — a failure (old server without the route, transient
 // error) leaves the parked row without a session, and the documented
 // degradation applies: the answer run starts fresh. Idempotent server-side.
-func (c *Client) ReportTaskBlocked(ctx context.Context, taskID, sessionID, workDir string) error {
-	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/blocked", taskID), map[string]any{
+func (c *Client) ReportTaskBlocked(ctx context.Context, taskID, sessionID, workDir string, contextCursor map[string]string) error {
+	body := map[string]any{
 		"session_id": sessionID,
 		"work_dir":   workDir,
-	}, nil)
+	}
+	if len(contextCursor) > 0 {
+		body["context_cursor"] = contextCursor
+	}
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/blocked", taskID), body, nil)
 }
 
 // TaskCancelAck is the payload of the daemon's cancel acknowledgement.
@@ -753,11 +757,11 @@ func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages
 	}, nil)
 }
 
-func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, initContext json.RawMessage, sessionStart string, lastContextTokens int64, model string) error {
-	return c.completeTaskWithRetrySchedule(ctx, taskID, output, branchName, sessionID, workDir, sessionRolloutMissing, retiredSessionID, durableWorkDir, initContext, sessionStart, lastContextTokens, model, defaultTerminalRetrySchedule)
+func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, initContext json.RawMessage, sessionStart string, lastContextTokens int64, model string, contextCursor map[string]string) error {
+	return c.completeTaskWithRetrySchedule(ctx, taskID, output, branchName, sessionID, workDir, sessionRolloutMissing, retiredSessionID, durableWorkDir, initContext, sessionStart, lastContextTokens, model, contextCursor, defaultTerminalRetrySchedule)
 }
 
-func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, initContext json.RawMessage, sessionStart string, lastContextTokens int64, model string, schedule []time.Duration) error {
+func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, initContext json.RawMessage, sessionStart string, lastContextTokens int64, model string, contextCursor map[string]string, schedule []time.Duration) error {
 	body := map[string]any{"output": output}
 	if branchName != "" {
 		body["branch_name"] = branchName
@@ -795,6 +799,9 @@ func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, outp
 	}
 	if model != "" {
 		body["model"] = model
+	}
+	if len(contextCursor) > 0 {
+		body["context_cursor"] = contextCursor
 	}
 	return c.postJSONWithRetry(ctx, fmt.Sprintf("/api/daemon/tasks/%s/complete", taskID), body, nil, schedule)
 }

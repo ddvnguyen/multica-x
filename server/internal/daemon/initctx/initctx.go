@@ -184,6 +184,13 @@ type PartReport struct {
 	// memory part, unset everywhere else. Priced against the shadow read so a
 	// comparison can say what each backend cost, not only what it returned.
 	LatencyMS int64 `json:"latency_ms,omitempty"`
+	// Mode is "init" or "delta": whether this part was sent in full on this
+	// turn or carried over from a committed prior session (M-830). Empty on
+	// reports produced before the composer landed.
+	Mode string `json:"mode,omitempty"`
+	// Reused is true when this part was unchanged since the last committed
+	// turn and was therefore omitted from a delta turn (M-830).
+	Reused bool `json:"reused,omitempty"`
 	// Shadow is the secondary memory backend's block for the same claim: read
 	// and recorded, never injected (MEMORY_SHADOW, M-616). Absent when the
 	// shadow read is off, which is the default everywhere.

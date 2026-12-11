@@ -206,6 +206,21 @@ type Task struct {
 	PriorForkParentWorkDir       string `json:"prior_fork_parent_work_dir,omitempty"`
 	PriorForkParentContextTokens int64  `json:"prior_fork_parent_context_tokens,omitempty"`
 	PriorForkParentModel         string `json:"prior_fork_parent_model,omitempty"`
+	// ContextCursor is the per-part hash this daemon committed when the run it
+	// resumes finished (M-830, slice 1B). The server stamps it on a terminal
+	// callback only — never at claim — and returns it with the claim so a
+	// resumed turn can tell which turn-prompt parts it actually saw. Absent on
+	// every old server and on every part a session never carried: an absent or
+	// incomplete set reads as "no cursor", which selects init.
+	ContextCursor map[string]string `json:"context_cursor,omitempty"`
+	// ContextComposerDelta is the workspace switch for the two-layer turn-prompt
+	// init/delta composer (M-830). Absent/false keeps byte-identical prompts.
+	ContextComposerDelta bool `json:"context_composer_delta,omitempty"`
+	// PriorForkParentContextCursor is the fork parent's last committed turn-prompt
+	// cursor, paired with PriorForkParentSessionID for the same reason
+	// ContextCursor exists; a server that predates it sends nothing and the
+	// fork falls back to init.
+	PriorForkParentContextCursor map[string]string `json:"prior_fork_parent_context_cursor,omitempty"`
 	PriorWorkDir                  string                 `json:"prior_work_dir,omitempty"`                   // work_dir from a previous task on this issue
 	PriorSessionResumeUnavailable bool                   `json:"prior_session_resume_unavailable,omitempty"` // MUL-5305: server signals a more recent Codex session was withheld (rollout missing) and PriorSessionID (if any) is an older fallback; the run must disclose the continuity gap even if that older session resumes cleanly. Absent/false on old servers.
 	TriggerCommentID              string                 `json:"trigger_comment_id,omitempty"`               // comment that triggered this task
@@ -453,6 +468,9 @@ type TaskResult struct {
 	// JSONB. Raw JSON because the shape is owned by internal/daemon/initctx
 	// and the server mirrors it rather than importing it.
 	InitContext json.RawMessage `json:"-"`
+	// ContextCursor is the per-part hash this run committed at completion or
+	// parked checkpoint (M-830). Forwarded on every terminal path.
+	ContextCursor map[string]string `json:"-"`
 	// SessionStart is how a dsh run opened its session (S3-B2/M-138): exactly
 	// one of "resumed warm", "seeded from summary of <session>" or "fresh".
 	// Empty for every other provider and for daemons that predate it, which
