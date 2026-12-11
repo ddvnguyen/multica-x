@@ -56,7 +56,7 @@ import { ContentEditor, type ContentEditorRef, TitleEditor, type TitleEditorRef,
 import { useIssueCreateUploads } from "./use-issue-create-uploads";
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
-import { StatusIcon, StatusPicker, PriorityIcon, PriorityPicker, StagePicker, AssigneePicker, StartDatePicker, DueDatePicker, LabelPicker } from "../issues/components";
+import { StatusIcon, StatusPicker, PriorityIcon, PriorityPicker, StagePicker, AssigneePicker, StartDatePicker, DueDatePicker, LabelPicker, TierPickRow } from "../issues/components";
 import { useRecordAssigneePick } from "../issues/components/pickers/assignee-picker";
 import { maxSiblingStage } from "../issues/components/pickers/stage-picker";
 import { ProjectPicker } from "../projects/components/project-picker";
@@ -64,6 +64,8 @@ import { useIssueTriggerPreview } from "../issues/hooks/use-issue-trigger-previe
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { isRoleAgent, useAgentRoleTypeEnabled } from "@multica/core/agents";
+import { agentListOptions } from "@multica/core/workspace/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useProjectWithWorkflow, useProjectWorkflow, workflowAllowsStatus, workflowStep } from "@multica/core/issue-workflows";
 import { projectListOptions } from "@multica/core/projects/queries";
@@ -325,6 +327,10 @@ export function ManualCreatePanel({
     return draft.manual.assigneeId;
   });
   const [assigneeCleared, setAssigneeCleared] = useState(data?.manual_assignee_cleared === true);
+  // M-852: one pinned tier for the run this create queues. Auto (null) reads
+  // the resolver's choice; the row that sets it is Role-only, and a change of
+  // assignee clears the pick because a tier belongs to the Role's tier table.
+  const [tierId, setTierId] = useState<string | null>(null);
   const recordAssigneePick = useRecordAssigneePick();
   // The draft's pending hand pick that the request in flight submits.
   const submittedPickRef = useRef<IssueCreateDraft["manual"]["assigneePick"]>(undefined);
@@ -382,6 +388,16 @@ export function ManualCreatePanel({
   const queryClient = useQueryClient();
   const { categoryOf: draftStatusCategory, colorOf, iconOf } = useIssueStatuses(wsId);
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(wsId));
+  // M-852: the picked Role's tier table scopes the tier row (M-633 rule). The
+  // list cache usually holds it already, so this resolves without a fetch.
+  const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  const roleTypeEnabled = useAgentRoleTypeEnabled(wsId);
+  const pickedRole =
+    assigneeType === "agent"
+      ? agents.find((agent) => agent.id === assigneeId && isRoleAgent(agent))
+      : undefined;
+  const showTierPick = roleTypeEnabled && pickedRole !== undefined;
+  const sendTierId = showTierPick ? tierId : null;
   const { data: parentIssue } = useQuery({
     ...issueDetailOptions(wsId, parentIssueId ?? ""),
     enabled: !!parentIssueId,
@@ -447,6 +463,11 @@ export function ManualCreatePanel({
     const changed = type !== assigneeType || id !== assigneeId;
     setAssigneeType(type); setAssigneeId(id);
     setAssigneeCleared(!id);
+    // A pinned tier names a tier of the previous Role's table; keep it only
+    // while the assignee it was picked for is still on screen. (A Role is
+    // assigned as `assignee_type: "agent"` with a role-subtype agent id — see
+    // `isRoleAgent` — the same shape quick create sends.)
+    if (changed) setTierId(null);
     setManual({
       assigneeType: type,
       assigneeId: id,
@@ -612,6 +633,7 @@ export function ManualCreatePanel({
               ...(Object.keys(propertyValues).length > 0 ? { properties: propertyValues } : {}),
               stage: parentIssueId && stage != null ? stage : undefined,
               project_id: projectId,
+              ...(sendTierId ? { tier_id: sendTierId } : {}),
             },
           },
         });
@@ -637,6 +659,7 @@ export function ManualCreatePanel({
           // Stage is only meaningful for a sub-issue (relative to its siblings).
           stage: parentIssueId && stage != null ? stage : undefined,
           project_id: projectId,
+          ...(sendTierId ? { tier_id: sendTierId } : {}),
         });
       }
 
@@ -1532,6 +1555,17 @@ export function ManualCreatePanel({
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
+
+            {/* M-852: the pinned tier for the run this create queues — Auto
+                (resolver) by default, or one tier of the Role's table. */}
+            {showTierPick && (
+              <TierPickRow
+                tierId={tierId}
+                tierRole={pickedRole.tier_role}
+                onPick={setTierId}
+                className="px-4 pb-2 shrink-0"
+              />
+            )}
 
             {unavailablePropertyRemoved && (
               <p role="alert" className="px-5 pb-3 text-caption text-destructive">

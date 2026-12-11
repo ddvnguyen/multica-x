@@ -4,6 +4,7 @@ export { PriorityPicker } from "./priority-picker";
 export { StagePicker } from "./stage-picker";
 export { AssigneePicker, AssigneePickerPanel, canAssignAgent } from "./assignee-picker";
 export { TierPickFlow, useTierPickData } from "./tier-pick-flow";
+export { TierPickRow } from "./tier-pick-row";
 export { buildTierPickTree, tierPickModelCount } from "./tier-pick-tree";
 export type {
   TierPickEntry,
