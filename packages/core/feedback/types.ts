@@ -48,4 +48,7 @@ export function isFeedbackContext(value: unknown): value is FeedbackContext {
 export interface CreateFeedbackResponse {
   id: string;
   created_at: string;
+  issue_id?: string;
+  issue_identifier?: string;
+  triage_status?: string;
 }

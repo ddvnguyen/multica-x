@@ -25,6 +25,7 @@
     "toast_uploading": "Espera a que terminen las subidas…",
     "toast_too_long": "El mensaje es demasiado largo",
     "toast_sent": "¡Gracias por tus comentarios!",
+    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "No se han podido enviar los comentarios",
     "send": "Enviar comentarios",
     "sending": "Enviando…",

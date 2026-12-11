@@ -44,6 +44,7 @@
     "toast_uploading": "Aguarde os envios terminarem...",
     "toast_too_long": "A mensagem é muito longa",
     "toast_sent": "Obrigado pelo feedback!",
+    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "Falha ao enviar o feedback",
     "send": "Enviar feedback",
     "sending": "Enviando...",

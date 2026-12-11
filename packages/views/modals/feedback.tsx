@@ -165,7 +165,7 @@ export function FeedbackModal({
         );
         screenshot = shot?.blob ?? null;
       }
-      await mutation.mutateAsync({
+      const result = await mutation.mutateAsync({
         message: latest,
         url: currentUrl,
         workspace_id: workspace?.id,
@@ -185,7 +185,19 @@ export function FeedbackModal({
           : {}),
       });
       clearDraft();
-      toast.success(t(($) => $.feedback.toast_sent));
+      const issueIdentifier = result?.issue_identifier;
+      if (issueIdentifier && navigation) {
+        toast.success(t(($) => $.feedback.toast_sent), {
+          action: {
+            label: t(($) => $.feedback.toast_open_issue, { identifier: issueIdentifier }),
+            onClick: () => {
+              navigation.push(`/issues/${issueIdentifier}`);
+            },
+          },
+        });
+      } else {
+        toast.success(t(($) => $.feedback.toast_sent));
+      }
       onClose();
     } catch (err) {
       const msg =

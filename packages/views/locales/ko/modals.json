@@ -44,6 +44,7 @@
     "toast_uploading": "업로드가 끝날 때까지 기다려 주세요...",
     "toast_too_long": "메시지가 너무 깁니다",
     "toast_sent": "피드백을 보내주셔서 감사합니다!",
+    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "피드백을 보내지 못했습니다",
     "send": "피드백 보내기",
     "sending": "보내는 중...",

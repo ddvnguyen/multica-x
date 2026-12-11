@@ -4644,6 +4644,12 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("mark feedback triaged failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
 		}
 	}
+	// M-844: a feedback-linked card entering `cancelled` marks its report dismissed.
+	if statusChanged && issue.Status == "cancelled" && prevIssue.Status != "cancelled" {
+		if _, err := h.Queries.MarkFeedbackDismissed(r.Context(), issue.ID); err != nil {
+			slog.Warn("mark feedback dismissed failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
+		}
+	}
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority
 	// project_changed gates the client's per-project issue-list refetch the way
 	// status/assignee flags gate theirs. Without it the client must diff

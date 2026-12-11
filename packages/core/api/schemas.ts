@@ -1513,6 +1513,9 @@ export const EMPTY_NOTIFICATION_PREFERENCE_RESPONSE: NotificationPreferenceRespo
 export const CreateFeedbackResponseSchema = z.object({
   id: z.string(),
   created_at: z.string(),
+  issue_id: z.string().optional(),
+  issue_identifier: z.string().optional(),
+  triage_status: z.string().optional(),
 }).loose();
 
 export const EMPTY_CREATE_FEEDBACK_RESPONSE: CreateFeedbackResponse = {

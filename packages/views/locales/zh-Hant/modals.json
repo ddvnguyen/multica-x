@@ -44,6 +44,7 @@
     "toast_uploading": "請等待上傳完成...",
     "toast_too_long": "內容過長",
     "toast_sent": "感謝反饋！",
+    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "傳送反饋失敗",
     "send": "傳送反饋",
     "sending": "傳送中...",
