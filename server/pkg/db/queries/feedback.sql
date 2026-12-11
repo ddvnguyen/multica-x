@@ -44,3 +44,43 @@ RETURNING *;
 -- name: CountRecentFeedbackByUser :one
 SELECT count(*) FROM feedback
 WHERE user_id = $1 AND created_at > now() - interval '1 hour';
+
+-- name: ListFeedback :many
+-- M-844: workspace-scoped report queue. Filters are all optional (NULL = no
+-- filter). Joins the linked issue for identifier/status/assignee and exposes
+-- has_screenshot implicitly via screenshot_path.
+SELECT f.id, f.user_id, f.workspace_id, f.message, f.metadata, f.created_at,
+       f.type, f.severity, f.status, f.issue_id, f.triaged_at, f.screenshot_path, f.purge_after,
+       (SELECT w.issue_prefix FROM workspace w WHERE w.id = i.workspace_id) || '-' || i.number AS issue_identifier,
+       i.status     AS issue_status,
+       i.assignee_id   AS issue_assignee_id,
+       i.assignee_type AS issue_assignee_type
+FROM feedback f
+LEFT JOIN issue i ON i.id = f.issue_id
+WHERE f.workspace_id = sqlc.narg('workspace_id')::uuid
+  AND (sqlc.narg('status')::text IS NULL OR f.status = sqlc.narg('status')::text)
+  AND (sqlc.narg('type')::text IS NULL OR f.type = sqlc.narg('type')::text)
+  AND (sqlc.narg('severity')::text IS NULL OR f.severity = sqlc.narg('severity')::text)
+  AND (sqlc.narg('linked')::bool IS NULL OR (sqlc.narg('linked')::bool = true AND f.issue_id IS NOT NULL) OR (sqlc.narg('linked')::bool = false AND f.issue_id IS NULL))
+  AND (sqlc.narg('user_id')::uuid IS NULL OR f.user_id = sqlc.narg('user_id')::uuid)
+  AND (sqlc.narg('cursor_created_at')::timestamptz IS NULL
+       OR (f.created_at, f.id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER BY f.created_at DESC, f.id DESC
+LIMIT sqlc.arg('limit');
+
+-- name: UpdateFeedbackStatus :one
+-- M-844: explicit status transition from the queue API (dismiss / mark_triaged).
+UPDATE feedback
+SET status = sqlc.arg('status'),
+    triaged_at = CASE WHEN sqlc.arg('status') IN ('triaged', 'dismissed') THEN now() ELSE triaged_at END,
+    purge_after = CASE WHEN screenshot_path IS NOT NULL AND sqlc.arg('status') IN ('triaged', 'dismissed')
+                      THEN now() + interval '3 days' ELSE purge_after END
+WHERE id = sqlc.arg('id') AND status = 'new'
+RETURNING *;
+
+-- name: MarkFeedbackDismissed :one
+-- M-843/M-844: lifecycle sync when a feedback-linked card enters `cancelled`.
+UPDATE feedback SET status = 'dismissed', triaged_at = now(),
+    purge_after = CASE WHEN screenshot_path IS NOT NULL THEN now() + interval '3 days' ELSE purge_after END
+WHERE issue_id = $1 AND status = 'new'
+RETURNING *;

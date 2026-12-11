@@ -44,6 +44,7 @@
     "toast_uploading": "Дождитесь завершения загрузки…",
     "toast_too_long": "Сообщение слишком длинное",
     "toast_sent": "Спасибо за отзыв!",
+    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "Не удалось отправить отзыв",
     "send": "Отправить отзыв",
     "sending": "Отправка…",

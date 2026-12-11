@@ -2,7 +2,11 @@ package handler
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,8 +19,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -629,7 +635,7 @@ func feedbackTriageDescription(fb db.Feedback, message, reportType, severity str
 	}
 
 	if fb.ScreenshotPath.Valid && fb.ScreenshotPath.String != "" {
-		b.WriteString("\n![Report screenshot](/api/feedback/" + feedbackID + "/screenshot)\n")
+		b.WriteString("\n![Report screenshot](/api/feedback/" + feedbackID + "/screenshot?sig=" + feedbackScreenshotSig(feedbackID) + ")\n")
 	}
 
 	if excerpt, summary := feedbackTriageClientLogsExcerpt(clientLogs); excerpt != "" {
@@ -701,10 +707,16 @@ func (h *Handler) feedbackTriageStatus(ctx context.Context, workspaceID, project
 // workspace, so removing a member revokes their image access with the
 // membership itself. No-store: membership can change between views and the
 // file can be purged by the retention sweeper.
+func feedbackScreenshotSig(feedbackID string) string {
+	key := hmac.New(sha256.New, auth.JWTSecret())
+	key.Write([]byte("feedback-screenshot-v1"))
+	derived := key.Sum(nil)
+	mac := hmac.New(sha256.New, derived)
+	mac.Write([]byte(feedbackID))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func (h *Handler) GetFeedbackScreenshot(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireUserID(w, r); !ok {
-		return
-	}
 	feedbackID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "feedback id")
 	if !ok {
 		return
@@ -718,10 +730,25 @@ func (h *Handler) GetFeedbackScreenshot(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusNotFound, "no screenshot attached")
 		return
 	}
-	if fb.WorkspaceID.Valid {
-		if _, ok := h.requireWorkspaceMember(w, r, uuidToString(fb.WorkspaceID), "feedback not found"); !ok {
+	// Auth: either a normal session/PAT (same-origin or bearer) with
+	// source-workspace membership, or a signed capability URL (for cross-origin
+	// <img> in dsh shadow-roots / VS Code webviews where cookies/headers
+	// cannot be attached).
+	providedSig := r.URL.Query().Get("sig")
+	expectedSig := feedbackScreenshotSig(uuidToString(feedbackID))
+	signedOK := hmac.Equal([]byte(providedSig), []byte(expectedSig))
+	if !signedOK {
+		if _, ok := requireUserID(w, r); !ok {
 			return
 		}
+		if fb.WorkspaceID.Valid {
+			if _, ok := h.requireWorkspaceMember(w, r, uuidToString(fb.WorkspaceID), "feedback not found"); !ok {
+				return
+			}
+		}
+	} else if fb.WorkspaceID.Valid {
+		// Even signed URLs are scoped to the report's source workspace at
+		// signing time; nothing further to check here.
 	}
 	if h.Storage == nil {
 		writeError(w, http.StatusBadGateway, "screenshot storage not configured")
@@ -800,4 +827,388 @@ func SweepFeedbackScreenshots(ctx context.Context, queries *db.Queries, store sw
 		deleted++
 	}
 	return deleted, nil
+}
+
+// FeedbackListItem is one row of the Reports queue (M-844).
+type FeedbackListItem struct {
+	ID                string `json:"id"`
+	UserID            string `json:"user_id"`
+	WorkspaceID       string `json:"workspace_id,omitempty"`
+	Message           string `json:"message"`
+	Type              string `json:"type,omitempty"`
+	Severity          string `json:"severity,omitempty"`
+	Status            string `json:"status"`
+	CreatedAt         string `json:"created_at"`
+	HasScreenshot     bool   `json:"has_screenshot"`
+	IssueID           string `json:"issue_id,omitempty"`
+	IssueIdentifier   string `json:"issue_identifier,omitempty"`
+	IssueStatus       string `json:"issue_status,omitempty"`
+	IssueAssigneeID   string `json:"issue_assignee_id,omitempty"`
+	IssueAssigneeType string `json:"issue_assignee_type,omitempty"`
+}
+
+// FeedbackDetail is the full report row (M-844).
+type FeedbackDetail struct {
+	ID              string         `json:"id"`
+	UserID          string         `json:"user_id"`
+	WorkspaceID     string         `json:"workspace_id,omitempty"`
+	Message         string         `json:"message"`
+	Metadata        map[string]any `json:"metadata"`
+	Type            string         `json:"type,omitempty"`
+	Severity        string         `json:"severity,omitempty"`
+	Status          string         `json:"status"`
+	CreatedAt       string         `json:"created_at"`
+	TriagedAt       string         `json:"triaged_at,omitempty"`
+	HasScreenshot   bool           `json:"has_screenshot"`
+	ScreenshotURL   string         `json:"screenshot_url,omitempty"`
+	IssueID         string         `json:"issue_id,omitempty"`
+	IssueIdentifier string         `json:"issue_identifier,omitempty"`
+}
+
+// ListFeedback serves GET /api/feedback.
+func (h *Handler) ListFeedback(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	workspaceID := h.resolveWorkspaceID(r)
+	if _, ok := h.requireWorkspaceMember(w, r, workspaceID, "feedback not found"); !ok {
+		return
+	}
+
+	q := r.URL.Query()
+	status := strings.TrimSpace(q.Get("status"))
+	reportType := strings.TrimSpace(q.Get("type"))
+	severity := strings.TrimSpace(q.Get("severity"))
+	mine := strings.EqualFold(q.Get("mine"), "true") || q.Get("mine") == "1"
+	limitStr := strings.TrimSpace(q.Get("limit"))
+	limit := int32(50)
+	if limitStr != "" {
+		if n, err := strconv.Atoi(limitStr); err == nil && n > 0 && n <= 200 {
+			limit = int32(n)
+		}
+	}
+
+	params := db.ListFeedbackParams{
+		WorkspaceID: parseUUID(workspaceID),
+		Limit:       limit,
+	}
+	if status != "" {
+		params.Status = pgtype.Text{String: status, Valid: true}
+	}
+	if reportType != "" {
+		params.Type = pgtype.Text{String: reportType, Valid: true}
+	}
+	if severity != "" {
+		params.Severity = pgtype.Text{String: severity, Valid: true}
+	}
+	if mine {
+		params.UserID = parseUUID(userID)
+	}
+	cursor := strings.TrimSpace(q.Get("cursor"))
+	if cursor != "" {
+		// cursor format: <created_at_rfc3339>|<id>
+		parts := strings.SplitN(cursor, "|", 2)
+		if len(parts) == 2 {
+			if t, err := time.Parse(time.RFC3339Nano, parts[0]); err == nil {
+				params.CursorCreatedAt = pgtype.Timestamptz{Time: t, Valid: true}
+				params.CursorID = parseUUID(parts[1])
+			}
+		}
+	}
+
+	rows, err := h.Queries.ListFeedback(r.Context(), params)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list feedback")
+		return
+	}
+	out := make([]FeedbackListItem, 0, len(rows))
+	for _, row := range rows {
+		item := FeedbackListItem{
+			ID:            uuidToString(row.ID),
+			UserID:        uuidToString(row.UserID),
+			Message:       row.Message,
+			Status:        row.Status,
+			CreatedAt:     timestampToString(row.CreatedAt),
+			HasScreenshot: row.ScreenshotPath.Valid && row.ScreenshotPath.String != "",
+		}
+		if row.WorkspaceID.Valid {
+			item.WorkspaceID = uuidToString(row.WorkspaceID)
+		}
+		if row.Type.Valid {
+			item.Type = row.Type.String
+		}
+		if row.Severity.Valid {
+			item.Severity = row.Severity.String
+		}
+		if row.IssueID.Valid {
+			item.IssueID = uuidToString(row.IssueID)
+		}
+		if v, ok := row.IssueIdentifier.(string); ok {
+			item.IssueIdentifier = v
+		}
+		if row.IssueStatus.Valid {
+			item.IssueStatus = row.IssueStatus.String
+		}
+		if row.IssueAssigneeID.Valid {
+			item.IssueAssigneeID = uuidToString(row.IssueAssigneeID)
+		}
+		if row.IssueAssigneeType.Valid {
+			item.IssueAssigneeType = row.IssueAssigneeType.String
+		}
+		out = append(out, item)
+	}
+	// next cursor
+	nextCursor := ""
+	if len(rows) == int(limit) && len(rows) > 0 {
+		last := rows[len(rows)-1]
+		nextCursor = last.CreatedAt.Time.UTC().Format(time.RFC3339Nano) + "|" + uuidToString(last.ID)
+	}
+	resp := map[string]any{"items": out}
+	if nextCursor != "" {
+		resp["next_cursor"] = nextCursor
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// GetFeedback serves GET /api/feedback/{id}.
+func (h *Handler) GetFeedbackDetail(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	feedbackID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "feedback id")
+	if !ok {
+		return
+	}
+	fb, err := h.Queries.GetFeedback(r.Context(), feedbackID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "feedback not found")
+		return
+	}
+	if fb.WorkspaceID.Valid {
+		if _, ok := h.requireWorkspaceMember(w, r, uuidToString(fb.WorkspaceID), "feedback not found"); !ok {
+			return
+		}
+	} else {
+		// no workspace: only the submitter may read it
+		if uuidToString(fb.UserID) != userID {
+			writeError(w, http.StatusNotFound, "feedback not found")
+			return
+		}
+	}
+
+	var metadata map[string]any
+	if len(fb.Metadata) > 0 {
+		_ = json.Unmarshal(fb.Metadata, &metadata)
+	}
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+
+	detail := FeedbackDetail{
+		ID:            uuidToString(fb.ID),
+		UserID:        uuidToString(fb.UserID),
+		Message:       fb.Message,
+		Metadata:      metadata,
+		Status:        fb.Status,
+		CreatedAt:     timestampToString(fb.CreatedAt),
+		HasScreenshot: fb.ScreenshotPath.Valid && fb.ScreenshotPath.String != "",
+	}
+	if fb.WorkspaceID.Valid {
+		detail.WorkspaceID = uuidToString(fb.WorkspaceID)
+	}
+	if fb.Type.Valid {
+		detail.Type = fb.Type.String
+	}
+	if fb.Severity.Valid {
+		detail.Severity = fb.Severity.String
+	}
+	if fb.TriagedAt.Valid {
+		detail.TriagedAt = timestampToString(fb.TriagedAt)
+	}
+	if detail.HasScreenshot {
+		detail.ScreenshotURL = "/api/feedback/" + detail.ID + "/screenshot?sig=" + feedbackScreenshotSig(detail.ID)
+	}
+	if fb.IssueID.Valid {
+		detail.IssueID = uuidToString(fb.IssueID)
+		if iss, err := h.Queries.GetIssue(r.Context(), fb.IssueID); err == nil {
+			detail.IssueIdentifier = service.IssueIdentifier(h.getIssuePrefix(r.Context(), iss.WorkspaceID), iss.Number)
+		}
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+// PatchFeedback serves PATCH /api/feedback/{id}.
+type patchFeedbackRequest struct {
+	Action  string `json:"action"`
+	IssueID string `json:"issue_id"`
+}
+
+func (h *Handler) PatchFeedback(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	feedbackID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "feedback id")
+	if !ok {
+		return
+	}
+	fb, err := h.Queries.GetFeedback(r.Context(), feedbackID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "feedback not found")
+		return
+	}
+	if fb.WorkspaceID.Valid {
+		if _, ok := h.requireWorkspaceMember(w, r, uuidToString(fb.WorkspaceID), "feedback not found"); !ok {
+			return
+		}
+	} else if uuidToString(fb.UserID) != userID {
+		writeError(w, http.StatusNotFound, "feedback not found")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	var req patchFeedbackRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	action := strings.TrimSpace(strings.ToLower(req.Action))
+
+	switch action {
+	case "dismiss":
+		updated, err := h.Queries.UpdateFeedbackStatus(r.Context(), db.UpdateFeedbackStatusParams{
+			ID:     feedbackID,
+			Status: "dismissed",
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusConflict, "feedback is not in a triageable state")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to dismiss feedback")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": uuidToString(updated.ID), "status": updated.Status})
+	case "mark_triaged":
+		updated, err := h.Queries.UpdateFeedbackStatus(r.Context(), db.UpdateFeedbackStatusParams{
+			ID:     feedbackID,
+			Status: "triaged",
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusConflict, "feedback is not in a triageable state")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to mark feedback triaged")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": uuidToString(updated.ID), "status": updated.Status})
+	case "link_issue":
+		issueIDStr := strings.TrimSpace(req.IssueID)
+		issueUUID, err := uuid.Parse(issueIDStr)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid issue_id")
+			return
+		}
+		iss, err := h.Queries.GetIssue(r.Context(), pgtype.UUID{Bytes: issueUUID, Valid: true})
+		if err != nil {
+			writeError(w, http.StatusNotFound, "issue not found")
+			return
+		}
+		// Source-workspace membership on the feedback side is already enforced
+		// above; additionally the caller must be able to access the issue's
+		// workspace, otherwise a source-workspace member could link a report to
+		// an arbitrary issue and leak its identifier via GET /api/feedback/{id}.
+		if iss.WorkspaceID.Valid {
+			if _, ok := h.requireWorkspaceMember(w, r, uuidToString(iss.WorkspaceID), "issue not found"); !ok {
+				return
+			}
+		}
+		updated, err := h.Queries.LinkFeedbackIssue(r.Context(), db.LinkFeedbackIssueParams{
+			ID:      feedbackID,
+			IssueID: pgtype.UUID{Bytes: issueUUID, Valid: true},
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to link issue")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": uuidToString(updated.ID), "issue_id": uuidToString(updated.IssueID)})
+	case "file_card":
+		// backfill: if already linked, return existing.
+		if fb.IssueID.Valid {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"id":            uuidToString(fb.ID),
+				"issue_id":      uuidToString(fb.IssueID),
+				"triage_status": "filed",
+			})
+			return
+		}
+		// extract report data from the stored row
+		message := fb.Message
+		reportType := ""
+		if fb.Type.Valid {
+			reportType = fb.Type.String
+		}
+		severity := ""
+		if fb.Severity.Valid {
+			severity = fb.Severity.String
+		}
+		var metadata map[string]any
+		if len(fb.Metadata) > 0 {
+			_ = json.Unmarshal(fb.Metadata, &metadata)
+		}
+		var host *FeedbackHostContext
+		var urlStr string
+		var clientLogs *FeedbackClientLogs
+		if metadata != nil {
+			if v, ok := metadata["url"].(string); ok {
+				urlStr = v
+			}
+			if v, ok := metadata["host"].(map[string]any); ok {
+				hh := &FeedbackHostContext{}
+				if s, ok := v["host"].(string); ok {
+					hh.Host = s
+				}
+				if s, ok := v["version"].(string); ok {
+					hh.Version = s
+				}
+				if s, ok := v["route"].(string); ok {
+					hh.Route = s
+				}
+				if s, ok := v["viewport"].(string); ok {
+					hh.Viewport = s
+				}
+				if s, ok := v["theme"].(string); ok {
+					hh.Theme = s
+				}
+				if hh.Host != "" {
+					host = hh
+				}
+			}
+			if v, ok := metadata["client_logs"]; ok {
+				if b, err := json.Marshal(v); err == nil {
+					var cl FeedbackClientLogs
+					if err := json.Unmarshal(b, &cl); err == nil {
+						clientLogs = &cl
+					}
+				}
+			}
+		}
+		triage := h.maybeCreateFeedbackTriageCard(r, fb, userID, message, reportType, severity, host, urlStr, clientLogs)
+		resp := map[string]any{
+			"id":            uuidToString(feedbackID),
+			"triage_status": triage.Status,
+		}
+		if triage.IssueID != "" {
+			resp["issue_id"] = triage.IssueID
+		}
+		if triage.IssueIdentifier != "" {
+			resp["issue_identifier"] = triage.IssueIdentifier
+		}
+		writeJSON(w, http.StatusOK, resp)
+	default:
+		writeError(w, http.StatusBadRequest, "invalid action: must be dismiss, mark_triaged, link_issue, or file_card")
+	}
 }

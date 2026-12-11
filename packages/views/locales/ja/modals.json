@@ -44,6 +44,7 @@
     "toast_uploading": "アップロードが完了するまでお待ちください…",
     "toast_too_long": "メッセージが長すぎます",
     "toast_sent": "フィードバックをありがとうございます！",
+    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "フィードバックを送信できませんでした",
     "send": "フィードバックを送信",
     "sending": "送信中…",

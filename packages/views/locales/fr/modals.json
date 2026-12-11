@@ -44,6 +44,7 @@
     "toast_uploading": "Veuillez attendre la fin des envois…",
     "toast_too_long": "Le message est trop long",
     "toast_sent": "Merci pour votre retour !",
+    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "Échec de l'envoi du retour",
     "send": "Envoyer le retour",
     "sending": "Envoi…",
