@@ -124,9 +124,9 @@ describe("client apply", () => {
 
     const rows = byName(registrations, "sidebar.panellist");
     const seats = byName(registrations, "main");
-    expect(rows).toHaveLength(7);
-    expect(seats).toHaveLength(7);
-    expect(MULTICA_ENTRIES).toHaveLength(7);
+    expect(rows).toHaveLength(2);
+    expect(seats).toHaveLength(2);
+    expect(MULTICA_ENTRIES).toHaveLength(2);
   });
 
   it("registers the composer takeover as a chain entry that can decline", () => {
@@ -144,25 +144,17 @@ describe("client apply", () => {
     expect(select({ sessionId: "sess-nobody-owns" })).toBeNull();
   });
 
-  it("labels the seven entries and keeps the rail order", () => {
+  it("labels the two rail rows and keeps the rail order", () => {
     const { ctx, registrations } = fakeSlots();
     apply(ctx);
 
     const rows = byName(registrations, "sidebar.panellist");
-    expect(rows.map((entry) => entry.options.label)).toEqual([
-      "Multica Issues",
-      "Multica Agents",
-      "Multica Skills",
-      "Multica Inbox",
-      "Multica Decisions",
-      "Multica Chat",
-      "Multica Settings",
-    ]);
+    expect(rows.map((entry) => entry.options.label)).toEqual(["Work", "Team"]);
     // A list slot has no grouping API: adjacent order is the grouping, and each
     // row's id is its own, so no shipped row is replaced.
-    expect(rows.map((entry) => entry.options.order)).toEqual([30, 31, 32, 33, 34, 35, 36]);
+    expect(rows.map((entry) => entry.options.order)).toEqual([30, 31]);
     for (const row of rows) expect(row.options.key).toBeUndefined();
-    expect(new Set(rows.map((entry) => entry.options.id)).size).toBe(7);
+    expect(new Set(rows.map((entry) => entry.options.id)).size).toBe(2);
     expect(rows[0]?.options.id).toBe(MULTICA_PANEL_ID);
   });
 
@@ -172,14 +164,20 @@ describe("client apply", () => {
     apply(ctx);
 
     // The island's ask reaches the entry ids this module registered.
+    // Every family still names the row that owns its space (M-846): chat is
+    // Work, skills is Team, and the header-only families fall back to Work.
     selectShellPanel("chat");
-    expect(shell.selected).toEqual(["multica-chat"]);
+    expect(shell.selected.at(-1)).toBe("multica");
+    selectShellPanel("skills");
+    expect(shell.selected.at(-1)).toBe("multica-team");
+    selectShellPanel("inbox");
+    expect(shell.selected.at(-1)).toBe("multica");
 
     // The auto-collapse rides the same layout service: entering an MMX row
     // collapses, leaving it restores.
     shell.select(null);
     const leaving = shell.toggles();
-    shell.select("multica-agents");
+    shell.select("multica-team");
     expect(shell.toggles()).toBe(leaving + 1);
 
     bindShell(null);
@@ -212,15 +210,10 @@ describe("client apply", () => {
       const element = Seat() as { type: string; props: Record<string, unknown> };
       expect(element.props["data-multica-panel"]).toBe(entry.id);
     }
-    // One entry per family, and the first is the board.
+    // One row per space, and the first is the board.
     expect(MULTICA_ENTRIES.map((entry) => entry.route)).toEqual([
       FAMILY_ROOTS.issues,
       FAMILY_ROOTS.agents,
-      FAMILY_ROOTS.skills,
-      FAMILY_ROOTS.inbox,
-      FAMILY_ROOTS.decisions,
-      FAMILY_ROOTS.chat,
-      FAMILY_ROOTS.settings,
     ]);
     configureHostRuntime(null);
   });

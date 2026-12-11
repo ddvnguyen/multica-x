@@ -84,6 +84,38 @@ export const FAMILY_ROOTS: Record<IslandFamily, IslandRoute> = {
   settings: { view: "settings" },
 };
 
+/**
+ * The five spaces the header names (M-846).
+ *
+ * The rail keeps one row per family; the header is the reader's map of where
+ * they are, so related families share a space: Work is the board and chat,
+ * Team is agents and skills. A space is an address only — its root is the one
+ * family whose page opens it.
+ */
+export const SPACES = ["work", "team", "inbox", "decisions", "settings"] as const;
+
+export type Space = (typeof SPACES)[number];
+
+/** Which space owns each family. Every family belongs to exactly one. */
+export const SPACE_OF_FAMILY: Record<IslandFamily, Space> = {
+  issues: "work",
+  chat: "work",
+  agents: "team",
+  skills: "team",
+  inbox: "inbox",
+  decisions: "decisions",
+  settings: "settings",
+};
+
+/** The route a space's button opens: its opening family's root. */
+export const SPACE_ROOTS: Record<Space, IslandRoute> = {
+  work: BOARD_ROUTE,
+  team: FAMILY_ROOTS.agents,
+  inbox: FAMILY_ROOTS.inbox,
+  decisions: FAMILY_ROOTS.decisions,
+  settings: FAMILY_ROOTS.settings,
+};
+
 function isFamily(segment: string): segment is IslandFamily {
   return (ISLAND_FAMILIES as readonly string[]).includes(segment);
 }

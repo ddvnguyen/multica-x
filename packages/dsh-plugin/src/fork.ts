@@ -125,6 +125,15 @@ export {
   Pin,
   PinOff,
   Search,
+  // The header's space navigation (M-846): one glyph per space, plus the two
+  // destinations the island links out to.
+  CheckCircle2,
+  FileText,
+  Inbox,
+  LayoutGrid,
+  Settings2,
+  Users,
+  Zap,
 } from "@multica/ui/icons";
 export { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 export { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";

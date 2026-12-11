@@ -4,7 +4,12 @@ import { followDshSessionDeepLink } from "./dsh-deep-link";
 import { startIsland } from "./island";
 import { setDshUiWorkspace } from "./island-app";
 import type { IslandRoute } from "./navigation";
-import { FAMILY_ROOTS } from "./navigation";
+import {
+  FAMILY_ROOTS,
+  ISLAND_FAMILIES,
+  SPACE_OF_FAMILY,
+  type Space,
+} from "./navigation";
 import { bindShell, startBoundSidebarAutoCollapse } from "./shell";
 import { configureHostShell } from "./shell-runtime";
 import type {
@@ -12,7 +17,6 @@ import type {
   SidebarRightLike,
   WorkspacesLike,
 } from "./shell-link";
-import { familyOfRoute } from "./tabs";
 import {
   createRailIcon,
   createSeatComponent,
@@ -66,51 +70,38 @@ export interface MulticaEntry {
   glyph: RailGlyph;
 }
 
-/** The seven entries, with Decisions beside Inbox. */
+/**
+ * The two rail rows (M-846): Work and Team.
+ *
+ * The rail is the reader's map of the two places work lives — the board and
+ * chat under Work, agents and skills under Team. The other families (Inbox,
+ * Decisions, Settings) moved to the island's header, so the rail no longer
+ * carries a row per family; `panelOfFamily` still maps every family onto the
+ * row that owns its space, which is what keeps the rail highlight honest.
+ */
 export const MULTICA_ENTRIES: readonly MulticaEntry[] = [
   {
     id: "multica",
-    label: "Multica Issues",
+    label: "Work",
     route: FAMILY_ROOTS.issues,
     glyph: "issues",
   },
   {
-    id: "multica-agents",
-    label: "Multica Agents",
+    id: "multica-team",
+    label: "Team",
     route: FAMILY_ROOTS.agents,
     glyph: "agents",
   },
-  {
-    id: "multica-skills",
-    label: "Multica Skills",
-    route: FAMILY_ROOTS.skills,
-    glyph: "skills",
-  },
-  {
-    id: "multica-inbox",
-    label: "Multica Inbox",
-    route: FAMILY_ROOTS.inbox,
-    glyph: "inbox",
-  },
-  {
-    id: "multica-decisions",
-    label: "Multica Decisions",
-    route: FAMILY_ROOTS.decisions,
-    glyph: "decisions",
-  },
-  {
-    id: "multica-chat",
-    label: "Multica Chat",
-    route: FAMILY_ROOTS.chat,
-    glyph: "chat",
-  },
-  {
-    id: "multica-settings",
-    label: "Multica Settings",
-    route: FAMILY_ROOTS.settings,
-    glyph: "settings",
-  },
 ];
+
+/** The rail row that owns each space. */
+const ROW_OF_SPACE: Record<Space, string> = {
+  work: "multica",
+  team: "multica-team",
+  inbox: "multica",
+  decisions: "multica",
+  settings: "multica",
+};
 
 /** The entry the panel opened with; kept as the first row's id. */
 export const MULTICA_PANEL_ID = "multica";
@@ -284,7 +275,7 @@ export function apply(ctx: DshClientContext): void {
     bindShell({
       layout,
       panelOfFamily: new Map(
-        MULTICA_ENTRIES.map((entry) => [familyOfRoute(entry.route), entry.id]),
+        ISLAND_FAMILIES.map((family) => [family, ROW_OF_SPACE[SPACE_OF_FAMILY[family]]]),
       ),
     });
     // Page-lifetime, like the rail dot's poller: `apply` returns void and the

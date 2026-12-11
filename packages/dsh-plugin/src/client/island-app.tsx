@@ -31,6 +31,7 @@ import { PanelZoomRow } from "./zoom-row";
 import { useZoom } from "./zoom-store";
 import { runtimesDeviceTab } from "./moct-runtimes";
 import { ShellButtons } from "./shell-buttons";
+import { SpaceNav } from "./space-nav";
 import { UnreadReporter } from "./unread-reporter";
 import { SteerReporter } from "./steer-reporter";
 import { DecisionsBadgeReporter } from "./decisions-badge-reporter";
@@ -634,6 +635,7 @@ export function IslandPages({
                 onSelect={selectProject}
               />
             }
+            spaceNav={<SpaceNav slug={slug} route={route} tabsStore={tabsStore} />}
             headerExtras={
               <ShellButtons
                 workspaceId={workspaceId}
