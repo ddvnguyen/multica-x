@@ -4534,8 +4534,8 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 			reanchorMs = time.Since(t0).Milliseconds()
 		}
 
-		// M-481: enforce member slots AND shared runtime/account cap at claim.
-		// Legacy tasks (no member_id) fall back to tier-level capacity check.
+		// M-887: enforce per-member (or legacy tier) provider_slots at claim;
+		// runtime-wide max_concurrent_tasks is enforced above.
 		if task.TierMemberID.Valid {
 			over, overErr := qtx.TierMemberTaskOverCapacity(ctx, task.ID)
 			if overErr != nil {

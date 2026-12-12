@@ -167,13 +167,12 @@ UPDATE model_tier_member
 SET cooldown_until = NULL, idle_watchdog_strikes = 0, updated_at = now()
 WHERE tier_id = $1;
 
--- M-351: claim-time provider_slots enforcement. A tier-stamped task claimed
--- inside the runtime capacity lock asks whether its tier is over capacity:
--- more active rows on the tier's runtime than provider_slots. TRUE means the
--- claim must requeue, not dispatch — two enqueues resolved the same tier
--- before either inserted. Enqueue already avoids full tiers; this closes the
--- race at the serialization point.
--- Legacy (no member_id): keep the old tier-level check.
+-- M-351 / M-887: claim-time provider_slots enforcement. A tier-stamped task
+-- claimed inside the runtime capacity lock asks whether its tier is over
+-- capacity. TRUE means the claim must requeue, not dispatch — two enqueues
+-- resolved the same tier before either inserted. The host-wide runtime cap
+-- (agent_runtime.max_concurrent_tasks) is enforced separately at claim time,
+-- so this query only counts legacy (no member_id) active rows on tier_id.
 -- name: TierTaskOverCapacity :one
 SELECT EXISTS (
     SELECT 1 FROM model_tier t
@@ -182,15 +181,17 @@ SELECT EXISTS (
       AND (SELECT atq.tier_member_id FROM agent_task_queue atq WHERE atq.id = $1) IS NULL
       AND (
             SELECT count(*) FROM agent_task_queue active
-            WHERE active.runtime_id = t.runtime_id
+            WHERE active.tier_id = t.id
+              AND active.tier_member_id IS NULL
               AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
               AND active.id <> $1
-          ) >= t.provider_slots
+          ) >= GREATEST(t.provider_slots, 1)
 ) AS over_capacity;
 
--- M-481: member-aware claim-time capacity. Enforces member slots AND shared
--- runtime/account cap, counting legacy tasks. Legacy tasks (no member_id) on
--- the same runtime count toward the shared cap.
+-- M-481 / M-887: member-aware claim-time capacity. Enforces member
+-- provider_slots per tier_member_id (served by partial index
+-- idx_agent_task_queue_tier_member_active from migration 856); the host-wide
+-- runtime cap is enforced separately via agent_runtime.max_concurrent_tasks.
 -- name: TierMemberTaskOverCapacity :one
 SELECT EXISTS (
     SELECT 1 FROM model_tier_member m
@@ -198,8 +199,9 @@ SELECT EXISTS (
       AND m.enabled
       AND (
             SELECT count(*) FROM agent_task_queue active
-            WHERE active.runtime_id = m.runtime_id
+            WHERE active.tier_member_id = m.id
+              AND active.tier_member_id IS NOT NULL
               AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
               AND active.id <> $1
-          ) >= m.provider_slots
+          ) >= GREATEST(m.provider_slots, 1)
 ) AS over_capacity;

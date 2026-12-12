@@ -343,3 +343,112 @@ func TestTierIdleWatchdogCooldownDoubling(t *testing.T) {
 		}
 	}
 }
+
+// TestClaimTask_MemberSlotsIsolatedOnSharedRuntime pins the claim-time fix:
+// two active runs on member A (go-beam, provider_slots=2) on a shared runtime
+// must NOT block claiming a queued task for member B (zen-tier, provider_slots=2)
+// on that same runtime, while a queued task for member A IS requeued by
+// TierMemberTaskOverCapacity.
+func TestClaimTask_MemberSlotsIsolatedOnSharedRuntime(t *testing.T) {
+	ctx := context.Background()
+	f := newTierFailoverFixture(t)
+
+	if err := f.q.DeleteModelTierMembersByTier(ctx, util.MustParseUUID(f.tierA)); err != nil {
+		t.Fatalf("clear tier A members: %v", err)
+	}
+	if err := f.q.DeleteModelTierMembersByTier(ctx, util.MustParseUUID(f.tierB)); err != nil {
+		t.Fatalf("clear tier B members: %v", err)
+	}
+	// Both members share f.rtA, each with provider_slots = 2.
+	memberA := seedTierMember(t, f.q, f.tierA, f.rtA, "opencode", "go-beam", 0, 2)
+	memberB := seedTierMember(t, f.q, f.tierB, f.rtA, "opencode", "zen-deepseek-free", 0, 2)
+
+	// Ensure the shared runtime is online/fresh with no host cap blocking the 3rd run,
+	// and the agent's own concurrency cap is high enough to allow claiming.
+	if _, err := f.pool.Exec(ctx,
+		`UPDATE agent_runtime SET status = 'online', last_seen_at = now(), max_concurrent_tasks = NULL WHERE id = $1`,
+		util.MustParseUUID(f.rtA)); err != nil {
+		t.Fatalf("ready runtime: %v", err)
+	}
+	if _, err := f.pool.Exec(ctx,
+		`UPDATE agent SET max_concurrent_tasks = 10 WHERE id = $1`,
+		f.agent.ID); err != nil {
+		t.Fatalf("set agent concurrency: %v", err)
+	}
+
+	// Occupy both of member A's slots on separate issues (per-(issue, agent) serialization).
+	for i := 0; i < 2; i++ {
+		issueID := f.fx.Issue(t, "member-a busy issue")
+		var activeID pgtype.UUID
+		if err := f.pool.QueryRow(ctx, `
+			INSERT INTO agent_task_queue
+				(agent_id, runtime_id, tier_id, tier_member_id, issue_id, status, priority, attempt, max_attempts, started_at)
+			VALUES ($1, $2, $3, $4, $5, 'running', 0, 1, 1, now())
+			RETURNING id`,
+			f.agent.ID, memberA.RuntimeID, memberA.TierID, memberA.ID, util.MustParseUUID(issueID)).Scan(&activeID); err != nil {
+			t.Fatalf("insert active member A task %d: %v", i, err)
+		}
+		t.Cleanup(func() {
+			_, _ = f.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, activeID)
+		})
+	}
+
+	// Enqueue via resolver on a fresh issue: resolver skips full memberA and picks memberB.
+	issueB := f.fx.Issue(t, "zen-tier claim issue")
+	issueBRow, err := f.q.GetIssue(ctx, util.MustParseUUID(issueB))
+	if err != nil {
+		t.Fatalf("load issue B: %v", err)
+	}
+	queuedB, err := f.svc.EnqueueTaskForIssue(ctx, issueBRow)
+	if err != nil {
+		t.Fatalf("EnqueueTaskForIssue: %v", err)
+	}
+	if got := util.UUIDToString(queuedB.TierMemberID); got != util.UUIDToString(memberB.ID) {
+		t.Fatalf("enqueued member = %s, want memberB %s", got, util.UUIDToString(memberB.ID))
+	}
+
+	// Claiming on the shared runtime must dispatch queuedB (not requeue it on memberA's count).
+	claimed, err := f.svc.ClaimTaskForRuntime(ctx, util.MustParseUUID(f.rtA))
+	if err != nil {
+		t.Fatalf("ClaimTaskForRuntime: %v", err)
+	}
+	if claimed == nil {
+		t.Fatal("ClaimTaskForRuntime returned nil; memberB task was wrongly blocked by memberA runs")
+	}
+	if claimed.ID != queuedB.ID {
+		t.Fatalf("claimed task = %s, want %s", util.UUIDToString(claimed.ID), util.UUIDToString(queuedB.ID))
+	}
+	if claimed.Status != "dispatched" {
+		t.Fatalf("claimed status = %s, want dispatched", claimed.Status)
+	}
+
+	// Meanwhile, a queued task stamped on memberA MUST be over capacity and requeued.
+	issueOver := f.fx.Issue(t, "member-a over-capacity issue")
+	var queuedOverID pgtype.UUID
+	if err := f.pool.QueryRow(ctx, `
+		INSERT INTO agent_task_queue
+			(agent_id, runtime_id, tier_id, tier_member_id, issue_id, status, priority, attempt, max_attempts)
+		VALUES ($1, $2, $3, $4, $5, 'queued', 0, 1, 1)
+		RETURNING id`,
+		f.agent.ID, memberA.RuntimeID, memberA.TierID, memberA.ID, util.MustParseUUID(issueOver)).Scan(&queuedOverID); err != nil {
+		t.Fatalf("insert queued member A task: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, queuedOverID)
+	})
+
+	overClaimed, err := f.svc.ClaimTaskForRuntime(ctx, util.MustParseUUID(f.rtA))
+	if err != nil {
+		t.Fatalf("ClaimTaskForRuntime (member A over capacity): %v", err)
+	}
+	if overClaimed != nil {
+		t.Fatalf("ClaimTaskForRuntime claimed %s for full memberA, want nil (requeued)", util.UUIDToString(overClaimed.ID))
+	}
+	var statusAfter string
+	if err := f.pool.QueryRow(ctx, `SELECT status FROM agent_task_queue WHERE id = $1`, queuedOverID).Scan(&statusAfter); err != nil {
+		t.Fatalf("read memberA queued task status: %v", err)
+	}
+	if statusAfter != "queued" {
+		t.Fatalf("memberA task status after over-capacity claim = %s, want queued", statusAfter)
+	}
+}
