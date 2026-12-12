@@ -248,3 +248,34 @@ func jsonBody(t *testing.T, value any) *bytes.Reader {
 	}
 	return bytes.NewReader(encoded)
 }
+
+// M-902: creating a decision record stores the cited human text verbatim in
+// owner_quote (full comment by default, verified --quote subset on request).
+func TestDecisionRecordStoresVerbatimOwnerQuote902(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issueID := createCommentTriggerPreviewIssue(t, "verbatim quote", "", "")
+	comment := createDecisionSourceComment(t, issueID, "Ship Friday: the demo is Monday, so cut scope.", "", "")
+	full := map[string]any{"problem": "When to ship?", "decided": "Ship Friday.", "comment_id": comment.ID}
+	w, rec := postDecisionRecord(t, issueID, full)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create record = %d: %s", w.Code, w.Body.String())
+	}
+	if rec.OwnerQuote != "Ship Friday: the demo is Monday, so cut scope." {
+		t.Fatalf("owner_quote = %q, want full cited comment verbatim", rec.OwnerQuote)
+	}
+	subset := map[string]any{"problem": "Why Friday?", "decided": "Demo is Monday.", "comment_id": comment.ID, "quote": "the demo is Monday"}
+	w, rec = postDecisionRecord(t, issueID, subset)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create record with quote = %d: %s", w.Code, w.Body.String())
+	}
+	if rec.OwnerQuote != "the demo is Monday" {
+		t.Fatalf("owner_quote = %q, want verified subset", rec.OwnerQuote)
+	}
+	forged := map[string]any{"problem": "Why?", "decided": "Invented.", "comment_id": comment.ID, "quote": "the Owner never said this"}
+	w, _ = postDecisionRecord(t, issueID, forged)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("non-verbatim quote = %d, want 400: %s", w.Code, w.Body.String())
+	}
+}

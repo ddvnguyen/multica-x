@@ -192,12 +192,14 @@ func tierAgentRole(agent db.Agent) string {
 	return r
 }
 
-// difficultyFromProperties reads important_level/complexity (1..5) from the
-// issue's Properties bag. Definition lookup is deterministic: active,
-// workspace-scoped, number-type defs named (case-insensitively)
-// important_level / complexity; on duplicates the lowest property-UUID
-// (lexicographic) wins. Values parse as JSON numbers; anything missing,
-// invalid, fractional-non-integral, or out of 1..5 → 1.
+// difficultyFromProperties reads important_level (Scope, 1..5) and
+// complexity (1..10) from the issue's Properties bag. Definition lookup is
+// deterministic: active, workspace-scoped, number- or select-type defs named
+// (case-insensitively) important_level / complexity; on duplicates the
+// lowest property-UUID (lexicographic) wins. Select values resolve through
+// the def's option list (option ID, then option name); legacy JSON numbers
+// resolve on either def type; anything missing, invalid,
+// fractional-non-integral, or out of range → 1.
 func (s *TaskService) difficultyFromProperties(ctx context.Context, workspaceID pgtype.UUID, properties []byte) (important, complex int) {
 	important, complex, _, _ = s.difficultyLevelsFromProperties(ctx, workspaceID, properties)
 	return important, complex
@@ -218,17 +220,15 @@ func (s *TaskService) difficultyLevelsFromProperties(ctx context.Context, worksp
 	if err != nil {
 		return 1, 1, false, false
 	}
-	wanted := map[string]*string{}
+	wanted := map[string]db.IssueProperty{}
 	for _, d := range defs {
-		if d.ArchivedAt.Valid || d.Type != "number" {
+		if d.ArchivedAt.Valid || (d.Type != "number" && d.Type != "select") {
 			continue
 		}
 		switch key := lowerTierPropName(d.Name); key {
 		case "important_level", "complexity":
-			id := util.UUIDToString(d.ID)
-			if prev, ok := wanted[key]; !ok || id < *prev {
-				c := id
-				wanted[key] = &c
+			if prev, ok := wanted[key]; !ok || util.UUIDToString(d.ID) < util.UUIDToString(prev.ID) {
+				wanted[key] = d
 			}
 		}
 	}
@@ -236,11 +236,11 @@ func (s *TaskService) difficultyLevelsFromProperties(ctx context.Context, worksp
 	if err := json.Unmarshal(properties, &bag); err != nil {
 		return 1, 1, false, false
 	}
-	if id, ok := wanted["important_level"]; ok {
-		important, importantSet = tierPropLevelSet(bag[*id])
+	if def, ok := wanted["important_level"]; ok {
+		important, importantSet = difficultyLevelFromStored(bag[util.UUIDToString(def.ID)], def)
 	}
-	if id, ok := wanted["complexity"]; ok {
-		complex, complexSet = tierPropLevelSet(bag[*id])
+	if def, ok := wanted["complexity"]; ok {
+		complex, complexSet = difficultyLevelFromStored(bag[util.UUIDToString(def.ID)], def)
 	}
 	return important, complex, importantSet, complexSet
 }
@@ -280,49 +280,50 @@ func tierDifficultyFromPriority(priority string) int {
 }
 
 // taskDifficulty is the scalar the min_difficulty gate compares (M-888): the
-// harder of the two dimensions, 1..5. A task is as hard as its hardest axis;
-// averaging would let a (5,1) critical task look routine.
+// harder of the two dimensions, 1..5. Complexity runs 1..10 (M-902) while
+// min_difficulty is calibrated on 1..5, so complexity is folded down
+// explicitly — complex5 = (complex+1)/2 — before the max: a Normal-5 task
+// reads as difficulty 3 and never saturates a 4..5 high-quality gate, while
+// an Extreme-10 still reads as 5. Averaging would let a (5,1) critical task
+// look routine.
 func taskDifficulty(important, complex int) int {
-	if complex > important {
-		return complex
+	complex5 := (clampDifficulty(complex, 10) + 1) / 2
+	if important = clampDifficulty(important, 5); complex5 > important {
+		return complex5
 	}
 	return important
+}
+
+// clampDifficulty pins a raw axis value into 1..max so out-of-range input
+// can neither saturate a gate nor overshoot a band.
+func clampDifficulty(v, max int) int {
+	if v < 1 {
+		return 1
+	}
+	if v > max {
+		return max
+	}
+	return v
 }
 
 func lowerTierPropName(n string) string {
 	return strings.ToLower(strings.TrimSpace(n))
 }
 
-// tierPropLevel coerces one JSON number to a 1..5 level; garbage → 1.
-func tierPropLevel(raw json.RawMessage) int {
-	level, _ := tierPropLevelSet(raw)
-	return level
-}
-
-// tierPropLevelSet is tierPropLevel plus "was a valid 1..5 present".
-func tierPropLevelSet(raw json.RawMessage) (int, bool) {
-	if len(raw) == 0 {
-		return 1, false
-	}
-	var f float64
-	if err := json.Unmarshal(raw, &f); err != nil {
-		return 1, false
-	}
-	if f != math.Trunc(f) || f < 1 || f > 5 {
-		return 1, false
-	}
-	return int(f), true
-}
-
 // requiredTierQuality interpolates the role band by difficulty. Unknown or
-// legacy (empty) role → 0: no floor, everything eligible.
+// legacy (empty) role → 0: no floor, everything eligible. The two axes have
+// different scales (Scope 1..5, Complexity 1..10), so each axis is
+// normalized to [0,1] and blended evenly; (1,1) lands exactly on the band
+// floor and (5,10) exactly on the ceiling, so Extreme-10 can demand the
+// best measured tier without overshooting the band.
 func requiredTierQuality(role string, important, complex int) int {
 	band, ok := tierQualityBands[role]
 	if !ok {
 		return 0
 	}
 	lo, hi := band[0], band[1]
-	return lo + int(math.Ceil(float64(hi-lo)*float64(important+complex-2)/8))
+	blend := (float64(clampDifficulty(important, 5)-1)/4.0 + float64(clampDifficulty(complex, 10)-1)/9.0) / 2.0
+	return lo + int(math.Ceil(float64(hi-lo)*blend))
 }
 
 // isWorkspaceOwner reports whether userID holds the owner role in workspace.
