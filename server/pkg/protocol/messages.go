@@ -270,6 +270,10 @@ type TaskFailRequest struct {
 	RetiredSessionID string `json:"retired_session_id,omitempty"`
 	// Older daemons and incomplete transcripts leave this proof unset.
 	NoToolCallsStarted bool `json:"no_tool_calls_started,omitempty"`
+	// OutputBytes is how much assistant output the run produced before it
+	// ended. The tier layer uses it only to tell a wasted silent stop (zero
+	// tools, zero output) from a run that hung after real work (M-887).
+	OutputBytes int64 `json:"output_bytes,omitempty"`
 }
 
 // TaskCompletedPayload is sent from daemon to server when a task finishes.
@@ -313,7 +317,7 @@ type TaskMessagePayload struct {
 	// (tool_result only). Tri-state: omitted means no daemon ever measured this
 	// record — historical rows and older installed daemons — which clients must
 	// present as unknown rather than as complete.
-	OutputTruncated *bool  `json:"output_truncated,omitempty"`
+	OutputTruncated *bool `json:"output_truncated,omitempty"`
 	// OriginalOutputBytes is the pre-truncation size of the tool output.
 	// Zero means unknown (not measured by the daemon).
 	OriginalOutputBytes int64  `json:"original_output_bytes,omitempty"`

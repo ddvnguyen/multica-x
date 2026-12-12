@@ -78,6 +78,20 @@ var tierCooldownReasons = map[string]bool{
 	taskfailure.ReasonPromptPolicyRefused.String(): true,
 }
 
+// tierIdleWatchdogWastedRun reports whether a failure is a wasted silent stop
+// (M-887): the daemon's idle watchdog killed a run that had produced neither a
+// tool call nor any output. That is the shape an upstream provider refusal
+// takes over a transport that retries internally instead of failing the turn
+// (OpenCode ACP hides `429` this way), so the tier layer treats it as a member
+// refusal — arm the member cooldown and fail over. A watchdog stop *after*
+// real output is a genuine hang and keeps the flat path.
+func tierIdleWatchdogWastedRun(reason string, noToolCallsStarted bool, outputBytes int64) bool {
+	if reason != taskfailure.ReasonIdleWatchdog.String() {
+		return false
+	}
+	return noToolCallsStarted && outputBytes <= 0
+}
+
 // tierSlotID maps a task row (or trigger override) onto the pending slot
 // the M-359 guard keys on: an explicit pick occupies its tier's slot, while
 // plain triggers and auto-resolved rows share the NULL slot — so a plain
@@ -514,15 +528,11 @@ func memberCapacity(ctx context.Context, q *db.Queries, t db.ModelTier, m db.Mod
 	if !ok || !isRuntimeClaimable(rt) {
 		return tierMemberAvailability{}, false
 	}
-	running, err := q.CountActiveTasksByRuntime(ctx, rt.ID)
-	if err != nil {
-		return tierMemberAvailability{}, false
-	}
-	slots := int64(m.ProviderSlots)
-	if slots < 1 {
-		slots = 1
-	}
-	if running >= slots {
+	// M-887: the member's own quota and the runtime's host cap are both
+	// honoured through the shared formula; a runtime at cap is no free slot
+	// even when this member has never run.
+	free, err := MemberFreeSlots(ctx, q, m, rt)
+	if err != nil || free <= 0 {
 		return tierMemberAvailability{}, false
 	}
 	return tierMemberAvailability{tier: t, member: m, runtime: rt}, true
@@ -539,15 +549,8 @@ func tierCapacity(ctx context.Context, q *db.Queries, t db.ModelTier, runtimes m
 	if !isRuntimeClaimable(rt) {
 		return tierAvailability{}, false
 	}
-	running, err := q.CountActiveTasksByRuntime(ctx, rt.ID)
-	if err != nil {
-		return tierAvailability{}, false
-	}
-	slots := int64(t.ProviderSlots)
-	if slots < 1 {
-		slots = 1
-	}
-	if running >= slots {
+	free, err := LegacyTierFreeSlots(ctx, q, t, rt)
+	if err != nil || free <= 0 {
 		return tierAvailability{}, false
 	}
 	return tierAvailability{tier: t, runtime: rt}, true
@@ -794,15 +797,11 @@ func (s *TaskService) stampExplicitTier(ctx context.Context, tier db.ModelTier) 
 		if rerr != nil || !isRuntimeClaimable(rt) {
 			return none, errNoExplicitTierCapacity
 		}
-		running, cerr := s.Queries.CountActiveTasksByRuntime(ctx, rt.ID)
+		free, cerr := LegacyTierFreeSlots(ctx, s.Queries, tier, rt)
 		if cerr != nil {
 			return none, cerr
 		}
-		slots := int64(tier.ProviderSlots)
-		if slots < 1 {
-			slots = 1
-		}
-		if running >= slots {
+		if free <= 0 {
 			return none, errNoExplicitTierCapacity
 		}
 		return tierResolution{
@@ -823,15 +822,11 @@ func (s *TaskService) stampExplicitTier(ctx context.Context, tier db.ModelTier) 
 		if rerr != nil || !isRuntimeClaimable(rt) {
 			continue
 		}
-		running, cerr := s.Queries.CountActiveTasksByRuntime(ctx, rt.ID)
+		free, cerr := MemberFreeSlots(ctx, s.Queries, m, rt)
 		if cerr != nil {
 			return none, cerr
 		}
-		slots := int64(m.ProviderSlots)
-		if slots < 1 {
-			slots = 1
-		}
-		if running >= slots {
+		if free <= 0 {
 			continue
 		}
 		return tierResolution{

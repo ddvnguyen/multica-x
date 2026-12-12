@@ -4534,8 +4534,8 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 			reanchorMs = time.Since(t0).Milliseconds()
 		}
 
-		// M-481: enforce member slots AND shared runtime/account cap at claim.
-		// Legacy tasks (no member_id) fall back to tier-level capacity check.
+		// M-887: enforce per-member (or legacy tier) provider_slots at claim;
+		// runtime-wide max_concurrent_tasks is enforced above.
 		if task.TierMemberID.Valid {
 			over, overErr := qtx.TierMemberTaskOverCapacity(ctx, task.ID)
 			if overErr != nil {
@@ -5925,6 +5925,14 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			return err
 		}
 		task = t
+		// M-887: a run completed on this member, so its consecutive
+		// silent-stop streak is over and the next idle_watchdog starts the
+		// cooldown escalation from the base window again.
+		if t.TierMemberID.Valid {
+			if err := qtx.ResetModelTierMemberIdleStrikes(ctx, t.TierMemberID); err != nil {
+				return fmt.Errorf("reset member idle strikes: %w", err)
+			}
+		}
 		change, err = syncQoderIssue(ctx, qtx, t, true)
 		if err != nil {
 			return err
@@ -6408,6 +6416,11 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// reason is what decides retry eligibility.
 	failureReason = taskfailure.NormalizeDaemonReason(failureReason, errMsg).String()
 
+	// M-887: a watchdog kill with no tool call and no output is a wasted run,
+	// not a hang: the provider went silent before doing anything. Only that
+	// shape cools the member and fails over.
+	idleWatchdogWasted := tierIdleWatchdogWastedRun(failureReason, noToolCallsStarted, report.OutputBytes)
+
 	// Pre-compute the auto-retry so the retry child can be created inside the
 	// SAME transaction as the fail (MUL-4351). Doing it atomically closes the
 	// window between the fail committing and the retry appearing during which a
@@ -6512,6 +6525,33 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 				if err := qtx.SetModelTierCooldown(ctx, db.SetModelTierCooldownParams{
 					ID:            t.TierID,
 					CooldownUntil: until,
+				}); err != nil {
+					return fmt.Errorf("arm tier cooldown: %w", err)
+				}
+			}
+		} else if idleWatchdogWasted {
+			// M-887: the provider accepted the task and then went silent. Arm
+			// the member's cooldown for a doubling window so a burst of
+			// triggers cannot keep re-running the dead member. A legacy tier
+			// with no member row has no strike counter, so it keeps the base
+			// window.
+			window := tierIdleWatchdogCooldown(1)
+			if t.TierMemberID.Valid {
+				strikes, err := qtx.IncrementModelTierMemberIdleStrikes(ctx, t.TierMemberID)
+				if err != nil {
+					return fmt.Errorf("count idle watchdog strike: %w", err)
+				}
+				window = tierIdleWatchdogCooldown(strikes)
+				if err := qtx.SetModelTierMemberCooldown(ctx, db.SetModelTierMemberCooldownParams{
+					ID:            t.TierMemberID,
+					CooldownUntil: pgtype.Timestamptz{Time: time.Now().Add(window), Valid: true},
+				}); err != nil {
+					return fmt.Errorf("arm member cooldown: %w", err)
+				}
+			} else if t.TierID.Valid {
+				if err := qtx.SetModelTierCooldown(ctx, db.SetModelTierCooldownParams{
+					ID:            t.TierID,
+					CooldownUntil: pgtype.Timestamptz{Time: time.Now().Add(window), Valid: true},
 				}); err != nil {
 					return fmt.Errorf("arm tier cooldown: %w", err)
 				}
@@ -6842,7 +6882,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// after the auto-retry decision, because a created retry child is already
 	// the successor this failure gets. The resolver bounds it (no eligible
 	// member left → no run) and it never turns this failure into an error.
-	if tierFailoverEligible(task, failureReason, retried != nil) {
+	if tierFailoverEligible(task, failureReason, retried != nil, idleWatchdogWasted) {
 		s.failoverTierRun(ctx, task, failureReason)
 	}
 

@@ -35,12 +35,17 @@ import (
 //   - a chat turn has its own retry/error surface, and re-running it outside
 //     that surface would double-speak in the transcript;
 //   - an autopilot run is scheduled by its own rule, not by the issue's queue;
-//   - a reason outside the two provider refusals is about the work, not the
-//     provider, so another tier would fail the same way;
+//   - a reason outside the two provider refusals (or a wasted silent stop,
+//     which is a provider refusal over a transport that swallows the 429) is
+//     about the work, not the provider, so another tier would fail the same
+//     way;
 //   - retried is true when the auto-retry path already produced a child — two
 //     successors for one failure would double the work.
-func tierFailoverEligible(task db.AgentTaskQueue, failureReason string, retried bool) bool {
-	if retried || !tierResettingReasons[failureReason] {
+func tierFailoverEligible(task db.AgentTaskQueue, failureReason string, retried, idleWatchdogWasted bool) bool {
+	if retried {
+		return false
+	}
+	if !tierResettingReasons[failureReason] && !idleWatchdogWasted {
 		return false
 	}
 	if !task.TierID.Valid || task.TierExplicit {
