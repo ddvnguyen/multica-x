@@ -1135,7 +1135,7 @@ export function AgentTranscriptDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="!max-w-5xl !w-[calc(100%-4rem)] !max-h-[calc(100%-4rem)] !h-[calc(100%-4rem)] flex flex-col !p-0 !gap-0 overflow-hidden"
+        className="!w-[calc(100%-1.5rem)] !max-w-[calc(100%-1.5rem)] !h-[calc(100%-2rem)] !max-h-[calc(100%-2rem)] sm:!w-[calc(100%-4rem)] sm:!max-w-5xl sm:!h-[calc(100%-4rem)] sm:!max-h-[calc(100%-4rem)] flex flex-col !p-0 !gap-0 overflow-hidden"
         showCloseButton={false}
         finalFocus={finalFocus}
       >
@@ -1425,8 +1425,8 @@ export function AgentTranscriptDialog({
         {activeTab === "transcript" && (
           <div className="flex min-w-0 flex-1 flex-col">
             {/* ── List toolbar: search left, the two menus right ── */}
-        <div className="flex items-center gap-2 border-b px-4 py-1.5 shrink-0">
-          <label className="flex h-7 min-w-0 max-w-xs flex-1 items-center gap-1.5 rounded-md bg-muted px-2 text-caption">
+        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5 shrink-0">
+          <label className="flex h-7 min-w-0 basis-full flex-1 items-center gap-1.5 rounded-md bg-muted px-2 text-caption sm:basis-auto sm:max-w-xs">
             <Search aria-hidden className="h-3 w-3 shrink-0 text-faint-foreground" />
             <input
               value={query}
