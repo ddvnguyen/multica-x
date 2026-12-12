@@ -1152,7 +1152,7 @@ function TierEditorDialog({
     setError("");
     if (rows === null) return;
     const nextErrors: Record<string, string> = {};
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(name.trim()) || name.trim().length > 40)
+    if (!/^[a-z0-9][a-z0-9._|()[\]-]*$/.test(name.trim()) || name.trim().length > 40)
       nextErrors.name = t(($) => $.tiers.name_required);
     if (!clearQuality && quality.trim() !== "") {
       const q = Number(quality);
