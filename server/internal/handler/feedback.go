@@ -28,7 +28,7 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
-db "github.com/multica-ai/multica/server/pkg/db/generated"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
@@ -637,7 +637,9 @@ func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback,
 	var projectUUID pgtype.UUID
 	if err := projectUUID.Scan(projectIDStr); err != nil || !projectUUID.Valid {
 		slog.Warn("invalid feedback triage project id", append(logger.RequestAttrs(r), "error", err)...)
-		h.Metrics.RecordFeedbackTriageFailed("unconfigured")
+		if h.Metrics != nil {
+			h.Metrics.RecordFeedbackTriageFailed("unconfigured")
+		}
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	proj, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectUUID, WorkspaceID: targetWS})
@@ -712,7 +714,9 @@ func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback,
 	res, err := h.IssueService.Create(r.Context(), params, service.IssueCreateOpts{})
 	if err != nil {
 		slog.Warn("create feedback triage card failed", append(logger.RequestAttrs(r), "error", err, "feedback_id", uuidToString(fb.ID))...)
-		h.Metrics.RecordFeedbackTriageFailed("create_failed")
+		if h.Metrics != nil {
+			h.Metrics.RecordFeedbackTriageFailed("create_failed")
+		}
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	if _, err := h.Queries.LinkFeedbackIssue(r.Context(), db.LinkFeedbackIssueParams{
@@ -723,7 +727,9 @@ func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback,
 	}
 
 	if failureReason != "" {
-		h.Metrics.RecordFeedbackTriageFailed(failureReason)
+		if h.Metrics != nil {
+			h.Metrics.RecordFeedbackTriageFailed(failureReason)
+		}
 		warning := "⚠️ Feedback triage misconfigured: " + failureReason + ". Card filed unassigned."
 		_, _ = h.Queries.CreateComment(r.Context(), db.CreateCommentParams{
 			ID:          dbid.NewV7(),

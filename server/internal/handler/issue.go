@@ -4657,25 +4657,21 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// dismissed, anything else -> triaged. Best-effort and silent. The guard
 	// on prevIssue.Status being an initial status prevents a later move from
 	// double-firing (the row is already triaged/dismissed by then).
-	if statusChanged {
-		initial := prevIssue.Status == feedbackTriageStatus || prevIssue.Status == "todo" || prevIssue.Status == "backlog"
-		leavingInitial := !(issue.Status == feedbackTriageStatus || issue.Status == "todo" || issue.Status == "backlog")
-		if initial {
-			if issue.Status == "cancelled" {
-				if _, err := h.Queries.MarkFeedbackDismissed(r.Context(), issue.ID); err != nil {
-					slog.Warn("mark feedback dismissed failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
-				}
-			} else if leavingInitial {
-				if _, err := h.Queries.MarkFeedbackTriaged(r.Context(), issue.ID); err != nil {
+	if statusChanged && issue.Status != prevIssue.Status {
+		// Dismissed on entering cancelled (any prior status).
+		if issue.Status == "cancelled" {
+			if _, err := h.Queries.MarkFeedbackDismissed(r.Context(), issue.ID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				slog.Warn("mark feedback dismissed failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
+			}
+		} else {
+			// Triaged when leaving an initial unstarted status.
+			initial := prevIssue.Status == feedbackTriageStatus || prevIssue.Status == "todo" || prevIssue.Status == "backlog"
+			stillInitial := issue.Status == feedbackTriageStatus || issue.Status == "todo" || issue.Status == "backlog"
+			if initial && !stillInitial {
+				if _, err := h.Queries.MarkFeedbackTriaged(r.Context(), issue.ID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 					slog.Warn("mark feedback triaged failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
 				}
 			}
-		}
-	}
-	// M-844: a feedback-linked card entering `cancelled` marks its report dismissed.
-	if statusChanged && issue.Status == "cancelled" && prevIssue.Status != "cancelled" {
-		if _, err := h.Queries.MarkFeedbackDismissed(r.Context(), issue.ID); err != nil {
-			slog.Warn("mark feedback dismissed failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
 		}
 	}
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority
