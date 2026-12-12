@@ -677,6 +677,12 @@ func (s *TaskService) ReviewPlan(ctx context.Context, planID, workspaceID, revie
 				if err != nil {
 					return fmt.Errorf("load issue for promotion: %w", err)
 				}
+				// M-902: freeze the Owner's pre-plan text above the rendered
+				// plan instead of overwriting it, so the original spec and
+				// acceptance criteria stay verifiable after approval. The
+				// header check keeps re-approvals from double-nesting the
+				// frozen section.
+				body = freezeOriginalOwnerSpec(targetIssue.Description.String, body)
 				updated, err := qtx.UpdateIssue(ctx, db.UpdateIssueParams{
 					ID:               approved.IssueID,
 					Description:      pgtype.Text{String: body, Valid: true},
@@ -933,6 +939,22 @@ func hasReviewComment(comments json.RawMessage, note string) bool {
 		}
 	}
 	return false
+}
+
+// frozenOwnerSpecHeader marks the immutable Owner-authored section that
+// plan approval preserves above the rendered plan (M-902).
+const frozenOwnerSpecHeader = "## Original Owner Spec / AC"
+
+// freezeOriginalOwnerSpec preserves the issue's pre-plan Owner description
+// above the rendered plan body. An empty prior description adds nothing,
+// and a description that already carries the frozen section (re-approval)
+// passes through untouched so approvals never double-nest it.
+func freezeOriginalOwnerSpec(priorDescription, planBody string) string {
+	prior := strings.TrimSpace(priorDescription)
+	if prior == "" || strings.Contains(prior, frozenOwnerSpecHeader) {
+		return planBody
+	}
+	return frozenOwnerSpecHeader + "\n\n" + prior + "\n\n" + planBody
 }
 
 // renderPlanBody is the port of team-room's renderPlanBody (ledger.ts

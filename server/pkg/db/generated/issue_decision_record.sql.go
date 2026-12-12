@@ -14,8 +14,9 @@ import (
 const createIssueDecisionRecord = `-- name: CreateIssueDecisionRecord :exec
 INSERT INTO issue_decision_record (
     id, workspace_id, issue_id, comment_id, problem, problem_comment_id,
-    decided, rationale, supersedes_id, source_kind, actor_id, scope, project_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+    decided, rationale, supersedes_id, source_kind, actor_id, scope, project_id,
+    owner_quote
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (comment_id, (md5(decided))) DO NOTHING
 `
 
@@ -33,6 +34,7 @@ type CreateIssueDecisionRecordParams struct {
 	ActorID          pgtype.UUID `json:"actor_id"`
 	Scope            string      `json:"scope"`
 	ProjectID        pgtype.UUID `json:"project_id"`
+	OwnerQuote       string      `json:"owner_quote"`
 }
 
 func (q *Queries) CreateIssueDecisionRecord(ctx context.Context, arg CreateIssueDecisionRecordParams) error {
@@ -50,12 +52,13 @@ func (q *Queries) CreateIssueDecisionRecord(ctx context.Context, arg CreateIssue
 		arg.ActorID,
 		arg.Scope,
 		arg.ProjectID,
+		arg.OwnerQuote,
 	)
 	return err
 }
 
 const getIssueDecisionRecordByCommentAndDecided = `-- name: GetIssueDecisionRecordByCommentAndDecided :one
-SELECT id, workspace_id, issue_id, comment_id, decided, rationale, supersedes_id, source_kind, actor_id, created_at, problem, problem_comment_id, scope, project_id FROM issue_decision_record
+SELECT id, workspace_id, issue_id, comment_id, decided, rationale, supersedes_id, source_kind, actor_id, created_at, problem, problem_comment_id, scope, project_id, owner_quote FROM issue_decision_record
 WHERE comment_id = $1 AND decided = $2
 `
 
@@ -82,6 +85,7 @@ func (q *Queries) GetIssueDecisionRecordByCommentAndDecided(ctx context.Context,
 		&i.ProblemCommentID,
 		&i.Scope,
 		&i.ProjectID,
+		&i.OwnerQuote,
 	)
 	return i, err
 }
@@ -114,7 +118,7 @@ const listCurrentIssueDecisionRecords = `-- name: ListCurrentIssueDecisionRecord
 WITH current_records AS (
     SELECT r.id, r.workspace_id, r.issue_id, r.comment_id, r.decided, r.rationale,
            r.supersedes_id, r.source_kind, r.actor_id, r.created_at, r.problem,
-           r.problem_comment_id, r.scope, r.project_id
+           r.problem_comment_id, r.scope, r.project_id, r.owner_quote
     FROM issue_decision_record r
     WHERE r.workspace_id = $1 AND r.issue_id = $2
       AND r.scope = 'issue'
@@ -127,7 +131,7 @@ WITH current_records AS (
 )
 SELECT r.id, r.workspace_id, r.issue_id, r.comment_id, r.decided, r.rationale,
        r.supersedes_id, r.source_kind, r.actor_id, r.created_at, NULL::uuid AS superseded_by_id,
-       r.problem, r.problem_comment_id, r.scope, r.project_id
+       r.problem, r.problem_comment_id, r.scope, r.project_id, r.owner_quote
 FROM current_records r
 ORDER BY r.created_at ASC, r.id ASC
 `
@@ -153,6 +157,7 @@ type ListCurrentIssueDecisionRecordsRow struct {
 	ProblemCommentID pgtype.UUID        `json:"problem_comment_id"`
 	Scope            string             `json:"scope"`
 	ProjectID        pgtype.UUID        `json:"project_id"`
+	OwnerQuote       string             `json:"owner_quote"`
 }
 
 func (q *Queries) ListCurrentIssueDecisionRecords(ctx context.Context, arg ListCurrentIssueDecisionRecordsParams) ([]ListCurrentIssueDecisionRecordsRow, error) {
@@ -180,6 +185,7 @@ func (q *Queries) ListCurrentIssueDecisionRecords(ctx context.Context, arg ListC
 			&i.ProblemCommentID,
 			&i.Scope,
 			&i.ProjectID,
+			&i.OwnerQuote,
 		); err != nil {
 			return nil, err
 		}
@@ -195,7 +201,7 @@ const listCurrentProjectDecisionRecords = `-- name: ListCurrentProjectDecisionRe
 WITH current_records AS (
     SELECT r.id, r.workspace_id, r.issue_id, r.comment_id, r.decided, r.rationale,
            r.supersedes_id, r.source_kind, r.actor_id, r.created_at, r.problem,
-           r.problem_comment_id, r.scope, r.project_id
+           r.problem_comment_id, r.scope, r.project_id, r.owner_quote
     FROM issue_decision_record r
     WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.scope = 'project'
       AND NOT EXISTS (
@@ -207,7 +213,7 @@ WITH current_records AS (
 )
 SELECT r.id, r.workspace_id, r.issue_id, r.comment_id, r.decided, r.rationale,
        r.supersedes_id, r.source_kind, r.actor_id, r.created_at, NULL::uuid AS superseded_by_id,
-       r.problem, r.problem_comment_id, r.scope, r.project_id
+       r.problem, r.problem_comment_id, r.scope, r.project_id, r.owner_quote
 FROM current_records r
 ORDER BY r.created_at ASC, r.id ASC
 `
@@ -233,6 +239,7 @@ type ListCurrentProjectDecisionRecordsRow struct {
 	ProblemCommentID pgtype.UUID        `json:"problem_comment_id"`
 	Scope            string             `json:"scope"`
 	ProjectID        pgtype.UUID        `json:"project_id"`
+	OwnerQuote       string             `json:"owner_quote"`
 }
 
 func (q *Queries) ListCurrentProjectDecisionRecords(ctx context.Context, arg ListCurrentProjectDecisionRecordsParams) ([]ListCurrentProjectDecisionRecordsRow, error) {
@@ -260,6 +267,7 @@ func (q *Queries) ListCurrentProjectDecisionRecords(ctx context.Context, arg Lis
 			&i.ProblemCommentID,
 			&i.Scope,
 			&i.ProjectID,
+			&i.OwnerQuote,
 		); err != nil {
 			return nil, err
 		}
@@ -274,7 +282,7 @@ func (q *Queries) ListCurrentProjectDecisionRecords(ctx context.Context, arg Lis
 const listIssueDecisionRecords = `-- name: ListIssueDecisionRecords :many
 SELECT r.id, r.workspace_id, r.issue_id, r.comment_id, r.decided, r.rationale,
        r.supersedes_id, r.source_kind, r.actor_id, r.created_at, replacement.id AS superseded_by_id,
-       r.problem, r.problem_comment_id, r.scope, r.project_id
+       r.problem, r.problem_comment_id, r.scope, r.project_id, r.owner_quote
 FROM issue_decision_record r
 LEFT JOIN issue_decision_record replacement ON replacement.supersedes_id = r.id
 WHERE r.workspace_id = $1 AND r.issue_id = $2
@@ -302,6 +310,7 @@ type ListIssueDecisionRecordsRow struct {
 	ProblemCommentID pgtype.UUID        `json:"problem_comment_id"`
 	Scope            string             `json:"scope"`
 	ProjectID        pgtype.UUID        `json:"project_id"`
+	OwnerQuote       string             `json:"owner_quote"`
 }
 
 func (q *Queries) ListIssueDecisionRecords(ctx context.Context, arg ListIssueDecisionRecordsParams) ([]ListIssueDecisionRecordsRow, error) {
@@ -329,6 +338,7 @@ func (q *Queries) ListIssueDecisionRecords(ctx context.Context, arg ListIssueDec
 			&i.ProblemCommentID,
 			&i.Scope,
 			&i.ProjectID,
+			&i.OwnerQuote,
 		); err != nil {
 			return nil, err
 		}
