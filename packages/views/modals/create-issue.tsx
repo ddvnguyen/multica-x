@@ -1,7 +1,7 @@
 "use client";
 
 import { issueStatusCategory } from "@multica/core/issues";
-import { useState, useRef, useEffect, useLayoutEffect } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppLink, resolveClickIntent, useNavigation } from "../navigation";
 import {
@@ -58,6 +58,9 @@ import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { StatusIcon, StatusPicker, PriorityIcon, PriorityPicker, StagePicker, AssigneePicker, StartDatePicker, DueDatePicker, LabelPicker } from "../issues/components";
 import { useRecordAssigneePick } from "../issues/components/pickers/assignee-picker";
+import { TierPickRow } from "../issues/components/pickers/tier-pick-row";
+import { isRoleAgent, useAgentRoleTypeEnabled } from "@multica/core/agents";
+import { agentListOptions } from "@multica/core/workspace/queries";
 import { maxSiblingStage } from "../issues/components/pickers/stage-picker";
 import { ProjectPicker } from "../projects/components/project-picker";
 import { useIssueTriggerPreview } from "../issues/hooks/use-issue-trigger-preview";
@@ -325,6 +328,9 @@ export function ManualCreatePanel({
     return draft.manual.assigneeId;
   });
   const [assigneeCleared, setAssigneeCleared] = useState(data?.manual_assignee_cleared === true);
+  // M-852: a Role assignee can pin the tier its first run uses. Null = Auto
+  // (the resolver picks). Non-Roles never pin a tier (M-633).
+  const [tierId, setTierId] = useState<string | null>(null);
   const recordAssigneePick = useRecordAssigneePick();
   // The draft's pending hand pick that the request in flight submits.
   const submittedPickRef = useRef<IssueCreateDraft["manual"]["assigneePick"]>(undefined);
@@ -380,6 +386,17 @@ export function ManualCreatePanel({
   // List cache usually has it already, so this resolves synchronously.
   const wsId = useWorkspaceId();
   const queryClient = useQueryClient();
+  // M-852: the picked assignee's tier_role scopes the tier row. Same agent
+  // list the assignee picker reads, so this is a cache hit, not a new fetch.
+  const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  const roleTypeEnabled = useAgentRoleTypeEnabled(wsId);
+  const selectedAgent = useMemo(
+    () => (assigneeType === "agent" && assigneeId
+      ? agents.find((agent) => agent.id === assigneeId)
+      : undefined),
+    [agents, assigneeType, assigneeId],
+  );
+  const isRoleSelected = roleTypeEnabled && !!selectedAgent && isRoleAgent(selectedAgent);
   const { categoryOf: draftStatusCategory, colorOf, iconOf } = useIssueStatuses(wsId);
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(wsId));
   const { data: parentIssue } = useQuery({
@@ -447,6 +464,9 @@ export function ManualCreatePanel({
     const changed = type !== assigneeType || id !== assigneeId;
     setAssigneeType(type); setAssigneeId(id);
     setAssigneeCleared(!id);
+    // A pinned tier belongs to the Role it was picked for: a new assignee (or
+    // a cleared one) drops it rather than carrying it to an unrelated run.
+    if (changed) setTierId(null);
     setManual({
       assigneeType: type,
       assigneeId: id,
@@ -605,6 +625,7 @@ export function ManualCreatePanel({
               priority,
               assignee_type: assigneeType,
               assignee_id: assigneeId,
+              ...(isRoleSelected && tierId ? { tier_id: tierId } : {}),
               start_date: startDate || undefined,
               due_date: dueDate || undefined,
               attachment_ids: activeAttachmentIds.length > 0 ? activeAttachmentIds : undefined,
@@ -623,6 +644,7 @@ export function ManualCreatePanel({
           priority,
           assignee_type: assigneeType,
           assignee_id: assigneeId,
+          ...(isRoleSelected && tierId ? { tier_id: tierId } : {}),
           start_date: startDate || undefined,
           due_date: dueDate || undefined,
           attachment_ids: activeAttachmentIds.length > 0 ? activeAttachmentIds : undefined,
@@ -1532,6 +1554,16 @@ export function ManualCreatePanel({
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
+
+            {/* M-852: Role-only tier for this issue's first run (M-359/M-633
+                semantics), shared with quick create. */}
+            {isRoleSelected && (
+              <TierPickRow
+                tierId={tierId}
+                tierRole={selectedAgent?.tier_role || undefined}
+                onPick={setTierId}
+              />
+            )}
 
             {unavailablePropertyRemoved && (
               <p role="alert" className="px-5 pb-3 text-caption text-destructive">
