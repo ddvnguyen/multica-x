@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>M-883 A2UI surface harness</title>
+    <style>
+      /* Same fake shell contract as parity.html: the fixture wrapper owns all
+         size; everything the surface renders is styled by the fork's sheet. */
+      body {
+        margin: 0;
+        font-family: var(--font-sans, sans-serif);
+      }
+      #stage {
+        position: absolute;
+        inset: 0;
+        overflow: auto;
+        padding: 16px;
+      }
+      #stage > * {
+        width: 100%;
+        min-height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <script type="module" src="./a2ui.tsx"></script>
+  </body>
+</html>

@@ -29,6 +29,10 @@ export const allowlist = new Map([
     "@vitejs/plugin-react",
     "apps/desktop bundles with plugin-react 5; moving it to the catalog's 6 changes how pnpm resolves vite for electron-vite and needs its own verification.",
   ],
+  [
+    "zod",
+    "packages/views renders Google A2UI via @a2ui/react + @a2ui/web_core, whose peer and runtime dependency is zod v3 (^3.25.76); the catalog stays on v4 (^4.1.5) for apps/web and packages/core. The a2ui module must build its schemas against the same zod v3 instance the A2UI binder validates with, so it declares zod v3 directly until the A2UI packages support v4.",
+  ],
 ]);
 
 const unquote = (value) => value.trim().replace(/^(['"])(.*)\1$/, "$2");

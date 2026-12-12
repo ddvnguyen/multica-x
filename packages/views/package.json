@@ -66,6 +66,7 @@
     "./layout/route-icon-components": "./layout/route-icon-components.tsx",
     "./auth": "./auth/index.ts",
     "./search": "./search/index.ts",
+    "./rich-content/a2ui": "./rich-content/a2ui/index.ts",
     "./chat": "./chat/index.ts",
     "./chat/floating-chat": "./chat/floating-chat.tsx",
     "./settings": "./settings/index.ts",
@@ -102,6 +103,8 @@
     "./settings/components/tier-config-page": "./settings/components/tier-config-page.tsx"
   },
   "dependencies": {
+    "@a2ui/react": "catalog:",
+    "@a2ui/web_core": "catalog:",
     "@base-ui/react": "catalog:",
     "@dnd-kit/core": "catalog:",
     "@dnd-kit/modifiers": "catalog:",
@@ -166,7 +169,8 @@
     "unist-util-visit": "^5.1.0",
     "y-protocols": "catalog:",
     "yaml": "catalog:",
-    "yjs": "catalog:"
+    "yjs": "catalog:",
+    "zod": "^3.25.76"
   },
   "peerDependencies": {
     "@tanstack/react-query": "catalog:",
