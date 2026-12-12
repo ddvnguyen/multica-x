@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -115,15 +117,44 @@ func tierCoolingDown(until pgtype.Timestamptz, now time.Time) bool {
 // classic roles keep their quality bands; legacy names fold onto them during
 // the transition. Custom keys pass through and resolve with no floor
 // (requiredTierQuality returns 0 for unknown bands).
+//
+// M-888 re-based the bands on the live tier qualities (M-74 ADR, 7-14d data):
+// the only auto-pickable architect tier measures 62 and the strongest
+// auto-pickable engineer tier measures 60 once the paid tiers are manual-only,
+// so the old floors ({72,75} architect, {50,65} engineer) made every architect
+// run a quality fallback and capped engineer escalation at 60. The bands now
+// span the qualities that actually exist: routine work starts at the cheap
+// tier's quality, the hardest work demands the best measured tier. This is a
+// deliberate, documented change — see the M-888 PR.
 var tierQualityBands = map[string][2]int{
-	"architect":  {72, 75},
-	"management": {65, 72},
-	"engineer":   {50, 65},
+	"architect":  {55, 70},
+	"management": {55, 70},
+	"engineer":   {45, 62},
 	// Legacy
-	"leader":       {65, 72},
-	"reviewer":     {65, 72},
-	"orchestrator": {65, 72},
-	"planning":     {72, 75},
+	"leader":       {55, 70},
+	"reviewer":     {55, 70},
+	"orchestrator": {55, 70},
+	"planning":     {55, 70},
+}
+
+// unratedTierQualityEnv overrides the quality assumed for a tier whose
+// measured quality is NULL. M-888: an unrated tier is not a free pass at
+// every floor — it is treated as a low default (45) so it can carry routine
+// work but never wins a hard task. Operators can raise/lower the default
+// without a code change; values outside 0..100 are ignored.
+const unratedTierQualityEnv = "MULTICA_TIER_UNRATED_QUALITY"
+
+// unratedTierQuality is the effective quality of a NULL-quality tier.
+func unratedTierQuality() int {
+	raw := strings.TrimSpace(os.Getenv(unratedTierQualityEnv))
+	if raw == "" {
+		return 45
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 || n > 100 {
+		return 45
+	}
+	return n
 }
 
 // tierRoleKeyPattern constrains role keys to slug shape (mirrors the
@@ -162,15 +193,24 @@ func tierAgentRole(agent db.Agent) string {
 // (lexicographic) wins. Values parse as JSON numbers; anything missing,
 // invalid, fractional-non-integral, or out of 1..5 → 1.
 func (s *TaskService) difficultyFromProperties(ctx context.Context, workspaceID pgtype.UUID, properties []byte) (important, complex int) {
+	important, complex, _, _ = s.difficultyLevelsFromProperties(ctx, workspaceID, properties)
+	return important, complex
+}
+
+// difficultyLevelsFromProperties is difficultyFromProperties plus the
+// presence flags M-888 needs: a stored 1 is indistinguishable from an unset
+// value in the plain form, and only an *unset* important_level may fall back
+// to issue.priority.
+func (s *TaskService) difficultyLevelsFromProperties(ctx context.Context, workspaceID pgtype.UUID, properties []byte) (important, complex int, importantSet, complexSet bool) {
 	important, complex = 1, 1
 	if len(properties) == 0 {
-		return 1, 1
+		return 1, 1, false, false
 	}
 	defs, err := s.Queries.ListIssueProperties(ctx, db.ListIssuePropertiesParams{
 		WorkspaceID: workspaceID,
 	})
 	if err != nil {
-		return 1, 1
+		return 1, 1, false, false
 	}
 	wanted := map[string]*string{}
 	for _, d := range defs {
@@ -188,15 +228,59 @@ func (s *TaskService) difficultyFromProperties(ctx context.Context, workspaceID 
 	}
 	var bag map[string]json.RawMessage
 	if err := json.Unmarshal(properties, &bag); err != nil {
-		return 1, 1
+		return 1, 1, false, false
 	}
 	if id, ok := wanted["important_level"]; ok {
-		important = tierPropLevel(bag[*id])
+		important, importantSet = tierPropLevelSet(bag[*id])
 	}
 	if id, ok := wanted["complexity"]; ok {
-		complex = tierPropLevel(bag[*id])
+		complex, complexSet = tierPropLevelSet(bag[*id])
 	}
-	return important, complex
+	return important, complex, importantSet, complexSet
+}
+
+// difficultyFromIssue is the resolver's entry point (M-888): the explicit
+// issue Properties win, and an unset important_level falls back to the
+// issue's priority so every task carries a difficulty even when planning
+// never ran (103 of 256 issues in the 14d sample had no properties).
+// Complexity keeps its default of 1.
+func (s *TaskService) difficultyFromIssue(ctx context.Context, workspaceID, issueID pgtype.UUID, properties []byte) (important, complex int) {
+	important, complex, importantSet, _ := s.difficultyLevelsFromProperties(ctx, workspaceID, properties)
+	if importantSet || !issueID.Valid {
+		return important, complex
+	}
+	issue, err := s.Queries.GetIssue(ctx, issueID)
+	if err != nil {
+		return important, complex
+	}
+	return tierDifficultyFromPriority(issue.Priority), complex
+}
+
+// tierDifficultyFromPriority maps issue.priority to the default importance
+// level (M-888): urgent 5, high 4, medium 2, low 1, none/unknown 1.
+func tierDifficultyFromPriority(priority string) int {
+	switch strings.ToLower(strings.TrimSpace(priority)) {
+	case "urgent":
+		return 5
+	case "high":
+		return 4
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	default:
+		return 1
+	}
+}
+
+// taskDifficulty is the scalar the min_difficulty gate compares (M-888): the
+// harder of the two dimensions, 1..5. A task is as hard as its hardest axis;
+// averaging would let a (5,1) critical task look routine.
+func taskDifficulty(important, complex int) int {
+	if complex > important {
+		return complex
+	}
+	return important
 }
 
 func lowerTierPropName(n string) string {
@@ -205,17 +289,23 @@ func lowerTierPropName(n string) string {
 
 // tierPropLevel coerces one JSON number to a 1..5 level; garbage → 1.
 func tierPropLevel(raw json.RawMessage) int {
+	level, _ := tierPropLevelSet(raw)
+	return level
+}
+
+// tierPropLevelSet is tierPropLevel plus "was a valid 1..5 present".
+func tierPropLevelSet(raw json.RawMessage) (int, bool) {
 	if len(raw) == 0 {
-		return 1
+		return 1, false
 	}
 	var f float64
 	if err := json.Unmarshal(raw, &f); err != nil {
-		return 1
+		return 1, false
 	}
 	if f != math.Trunc(f) || f < 1 || f > 5 {
-		return 1
+		return 1, false
 	}
-	return int(f)
+	return int(f), true
 }
 
 // requiredTierQuality interpolates the role band by difficulty. Unknown or
@@ -253,16 +343,18 @@ func (s *TaskService) isWorkspaceOwner(ctx context.Context, workspaceID, userID 
 // with a role matches only tiers carrying that role — tiers with empty roles
 // never match a role-set agent. Manual-only tiers never auto-resolve.
 // Within survivors the required quality floor (role band + difficulty from
-// the task issue's Properties) drops measured tiers below the floor and
-// leaves measured-at-or-above plus unknown (NULL) quality tiers in one
-// idx/creation pass — an earlier unknown tier is never skipped for a later
-// measured one (free-first order, M-443) — and an unknown stamp is flagged
-// unverified. When no eligible tier has capacity, the resolver falls back to
-// the highest known-quality available role-matched non-manual tier below the
-// floor (deterministic idx/creation tie-break) and stamps fallback; if none
-// is available it returns errNoTierCapacity and the caller queues. Cooling,
-// online/freshness and slot checks (M-352/M-351) apply to every candidate
-// including fallback, and the claim fence re-checks at dispatch.
+// the task issue's Properties, with priority as the unset-importance default
+// since M-888) drops tiers below the floor. A NULL-quality tier is treated as
+// the low default (45), not as a free pass. Tiers whose role row carries a
+// min_difficulty above this task's difficulty are removed before the floor.
+// The remaining set is ordered by cost ASC then role idx/creation (M-888),
+// and an unknown stamp is flagged unverified. When no eligible tier has
+// capacity, the resolver falls back to the highest known-quality available
+// role-matched non-manual tier below the floor (deterministic idx/creation
+// tie-break) and stamps fallback; if none is available it returns
+// errNoTierCapacity and the caller queues. Cooling, online/freshness and slot
+// checks (M-352/M-351) apply to every candidate including fallback, and the
+// claim fence re-checks at dispatch.
 // A use_tiers=false agent never reaches here and keeps the legacy
 // agent.RuntimeID path untouched.
 func (s *TaskService) resolveAgentTier(ctx context.Context, agent db.Agent) (tierResolution, error) {
@@ -314,23 +406,37 @@ func (s *TaskService) resolveAgentTierForIssue(ctx context.Context, agent db.Age
 	})
 	important, complex := 1, 1
 	if issueID.Valid {
-		important, complex = s.difficultyFromProperties(ctx, agent.WorkspaceID, properties)
+		important, complex = s.difficultyFromIssue(ctx, agent.WorkspaceID, issueID, properties)
 	}
 	required := requiredTierQuality(role, important, complex)
-	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, enabled)
+	difficulty := taskDifficulty(important, complex)
+	minDiffOf := func(t db.ModelTier) int {
+		if setting, ok := roleConfig[util.UUIDToString(t.ID)]; ok {
+			return setting.minDifficulty
+		}
+		return 1
+	}
+	// M-888: a min_difficulty gate removes tiers that only want hard work,
+	// then cost ASC (idx tie-break) orders what remains. Both steps run
+	// before the quality floor so the fallback set cannot re-admit a tier
+	// the operator explicitly gated out.
+	eligible := gateTiersByMinDifficulty(enabled, difficulty, minDiffOf)
+	sortTiersByCostThenIdx(eligible, idxOf)
+	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
 	now := time.Now()
-	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(enabled, required), membersByTier, runtimes, now); ok {
+	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
 		return tierResolutionForMember(res, false, !res.tier.Quality.Valid), nil
 	}
-	if res, ok := fallbackTierMember(ctx, s.Queries, enabled, membersByTier, runtimes, required, now, idxOf); ok {
+	if res, ok := fallbackTierMember(ctx, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf); ok {
 		return tierResolutionForMember(res, true, false), nil
 	}
 	return none, errNoTierCapacity
 }
 
 type tierRoleConfig struct {
-	idx      int32
-	autoPick bool
+	idx           int32
+	autoPick      bool
+	minDifficulty int
 }
 
 // tierRoleConfig loads role order and auto-pick eligibility for candidate
@@ -352,7 +458,11 @@ func (s *TaskService) tierRoleConfig(ctx context.Context, tiers []db.ModelTier, 
 		return out
 	}
 	for _, r := range rows {
-		out[util.UUIDToString(r.TierID)] = tierRoleConfig{idx: r.Idx, autoPick: r.AutoPick}
+		out[util.UUIDToString(r.TierID)] = tierRoleConfig{
+			idx:           r.Idx,
+			autoPick:      r.AutoPick,
+			minDifficulty: int(r.MinDifficulty),
+		}
 	}
 	return out
 }
@@ -364,6 +474,55 @@ func effectiveTierIdx(t db.ModelTier, roleConfig map[string]tierRoleConfig) int3
 		return setting.idx
 	}
 	return t.Idx
+}
+
+// gateTiersByMinDifficulty drops tiers whose role row demands a higher task
+// difficulty than this task carries (M-888). min_difficulty defaults to 1, so
+// a tier nobody edited keeps the old behaviour.
+func gateTiersByMinDifficulty(tiers []db.ModelTier, difficulty int, minDiffOf func(db.ModelTier) int) []db.ModelTier {
+	out := make([]db.ModelTier, 0, len(tiers))
+	for _, t := range tiers {
+		min := minDiffOf(t)
+		if min < 1 {
+			min = 1
+		}
+		if difficulty < min {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// sortTiersByCostThenIdx orders qualifying candidates by cost ascending,
+// then role idx, then creation order (M-888). A tier with no stored cost is
+// unknown, not free: it sorts after every measured cost so the tie-break can
+// never turn "cost not configured" into "cheapest".
+func sortTiersByCostThenIdx(tiers []db.ModelTier, idxOf func(db.ModelTier) int32) {
+	sort.SliceStable(tiers, func(i, j int) bool {
+		ci, cj := tierCostValue(tiers[i]), tierCostValue(tiers[j])
+		if ci != cj {
+			return ci < cj
+		}
+		ii, jj := idxOf(tiers[i]), idxOf(tiers[j])
+		if ii != jj {
+			return ii < jj
+		}
+		return tiers[i].CreatedAt.Time.Before(tiers[j].CreatedAt.Time)
+	})
+}
+
+// tierCostValue maps model_tier.cost onto a sortable float. NULL (unknown)
+// sorts last via +Inf.
+func tierCostValue(t db.ModelTier) float64 {
+	if !t.Cost.Valid {
+		return math.Inf(1)
+	}
+	f, err := t.Cost.Float64Value()
+	if err != nil || !f.Valid {
+		return math.Inf(1)
+	}
+	return f.Float64
 }
 
 // tierMemberAvailability is one role-matched candidate tier+member with its
@@ -416,19 +575,29 @@ func tierResolutionFor(av tierAvailability, fallback, unverified bool) tierResol
 }
 
 // qualifyingTiers keeps every role-matched tier the floor admits — measured
-// at or above it, plus unknown-quality tiers — in the input's idx/creation
-// order. One pass over this set is what preserves free-first ordering: a
-// measured tier further down the table never jumps ahead of an earlier
-// unknown one. The caller stamps unverified per chosen tier.
+// at or above it, plus NULL-quality tiers whose assumed default clears it —
+// in the input's cost/idx/creation order. M-888: a NULL quality is no longer
+// admitted at every floor; it counts as unratedTierQuality() (default 45), so
+// an unrated tier can carry routine work but never a hard task. The caller
+// stamps unverified per chosen tier.
 func qualifyingTiers(tiers []db.ModelTier, required int) []db.ModelTier {
 	out := make([]db.ModelTier, 0, len(tiers))
 	for _, t := range tiers {
-		if t.Quality.Valid && required > 0 && int(t.Quality.Int32) < required {
+		if required > 0 && tierEffectiveQuality(t) < required {
 			continue
 		}
 		out = append(out, t)
 	}
 	return out
+}
+
+// tierEffectiveQuality is the quality the floor compares: the measured value
+// when present, else the configurable low default for unrated tiers (M-888).
+func tierEffectiveQuality(t db.ModelTier) int {
+	if t.Quality.Valid {
+		return int(t.Quality.Int32)
+	}
+	return unratedTierQuality()
 }
 
 // splitTiersByFloor partitions role-matched tiers at the required floor:

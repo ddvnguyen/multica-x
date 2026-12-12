@@ -59,8 +59,8 @@ func TestResolve497_ReorderIsolation(t *testing.T) {
 	rt := s.runtime(t, "r497 iso rt")
 	eng := s.agentWithRole(t, "r497 iso eng", rt, "engineer")
 	arch := s.agentWithRole(t, "r497 iso arch", rt, "architect")
-	tierA := s.tier(t, "riso-a", 0, rt, []string{"engineer", "architect"}, false, nil)
-	tierB := s.tier(t, "riso-b", 1, rt, []string{"engineer", "architect"}, false, nil)
+	tierA := s.tier(t, "riso-a", 0, rt, []string{"engineer", "architect"}, false, i32(60))
+	tierB := s.tier(t, "riso-b", 1, rt, []string{"engineer", "architect"}, false, i32(60))
 	s.selectTiers(t, eng, tierA, tierB)
 	s.selectTiers(t, arch, tierA, tierB)
 	upsertRoleIdx(t, s, tierA, "engineer", 0)
@@ -86,7 +86,7 @@ func TestResolve497_TierInTwoRoles(t *testing.T) {
 	eng := s.agentWithRole(t, "r497 two eng", rt, "engineer")
 	arch := s.agentWithRole(t, "r497 two arch", rt, "architect")
 	legacy := s.agentWithRole(t, "r497 two legacy", rt, "")
-	shared := s.tier(t, "rtwo-shared", 1, rt, []string{"engineer", "architect"}, false, nil)
+	shared := s.tier(t, "rtwo-shared", 1, rt, []string{"engineer", "architect"}, false, i32(60))
 	open := s.tier(t, "rtwo-open", 0, rt, []string{}, false, nil)
 	s.selectTiers(t, eng, shared, open)
 	s.selectTiers(t, arch, shared, open)
@@ -112,8 +112,8 @@ func TestResolve497_LegacyRoleString(t *testing.T) {
 	s := tier423Fixture(t)
 	rt := s.runtime(t, "r497 leg rt")
 	leader := s.agentWithRole(t, "r497 leader", rt, "leader")
-	tierA := s.tier(t, "rleg-a", 0, rt, []string{"management"}, false, nil)
-	tierB := s.tier(t, "rleg-b", 1, rt, []string{"management"}, false, nil)
+	tierA := s.tier(t, "rleg-a", 0, rt, []string{"management"}, false, i32(60))
+	tierB := s.tier(t, "rleg-b", 1, rt, []string{"management"}, false, i32(60))
 	s.selectTiers(t, leader, tierA, tierB)
 	upsertRoleIdx(t, s, tierA, "management", 9)
 	upsertRoleIdx(t, s, tierB, "management", 2)
@@ -128,8 +128,8 @@ func TestResolve497_FallbackUsesRoleIdx(t *testing.T) {
 	s := tier423Fixture(t)
 	rt := s.runtime(t, "r497 fb rt")
 	eng := s.agentWithRole(t, "r497 fb eng", rt, "engineer")
-	// Floor for engineer at difficulty 1,1 is 50; both tiers measured below
-	// it at equal quality, so the role idx decides the fallback.
+	// M-888 floor for engineer at difficulty 1,1 is 45; both tiers measured
+	// below it at equal quality, so the role idx decides the fallback.
 	lo1 := s.tier(t, "rfb-1", 0, rt, []string{"engineer"}, false, i32(10))
 	lo2 := s.tier(t, "rfb-2", 1, rt, []string{"engineer"}, false, i32(10))
 	s.selectTiers(t, eng, lo1, lo2)

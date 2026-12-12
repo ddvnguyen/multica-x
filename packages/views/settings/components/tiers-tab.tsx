@@ -986,6 +986,16 @@ function TierEditorDialog({
   const rolePositions = Object.fromEntries(
     (tier?.role_settings ?? []).map((setting) => [setting.role, setting.idx]),
   );
+  // M-888: per-role min_difficulty (1..5). 1 keeps the tier eligible for
+  // every task; 4-5 reserves a strong/paid tier for hard or critical work.
+  const [roleMinDifficulty, setRoleMinDifficulty] = useState<Record<string, number>>(
+    () => Object.fromEntries(
+      (tier?.roles ?? (defaultRole ? [defaultRole] : [])).map((role) => [
+        role,
+        tier?.role_settings?.find((setting) => setting.role === role)?.min_difficulty ?? 1,
+      ]),
+    ),
+  );
   const nextRolePosition = Math.max(-1, ...Object.values(rolePositions)) + 1;
   const positionForRole = (role: string) => {
     if (rolePositions[role] !== undefined) return rolePositions[role]!;
@@ -1228,6 +1238,7 @@ function TierEditorDialog({
         role,
         auto_pick: roleAutoPick[role] ?? tier?.auto_pick ?? true,
         idx: positionForRole(role),
+        min_difficulty: roleMinDifficulty[role] ?? 1,
       })),
       // Compatibility for older servers and clients: aggregate enabled roles.
       auto_pick: roles.some((role) => roleAutoPick[role] ?? tier?.auto_pick ?? true),
@@ -1499,6 +1510,12 @@ function TierEditorDialog({
                                   ...prev,
                                   [entry]: tier?.auto_pick ?? true,
                                 }));
+                                setRoleMinDifficulty((prev) => ({
+                                  ...prev,
+                                  [entry]:
+                                    tier?.role_settings?.find((setting) => setting.role === entry)
+                                      ?.min_difficulty ?? 1,
+                                }));
                               } else {
                                 setRoles((prev) => prev.filter((r) => r !== entry));
                                 setRoleAutoPick((prev) => {
@@ -1557,6 +1574,26 @@ function TierEditorDialog({
                             ? t(($) => $.tiers.auto_pick_badge)
                             : t(($) => $.tiers.auto_pick_badge_manual)}
                         </span>
+                        {/* M-888: only auto-pick on tasks at least this hard. */}
+                        <select
+                          data-testid={`tier-role-min-difficulty-${role}`}
+                          aria-label={`min difficulty ${roleLabel(role)}`}
+                          title="Only auto-pick tasks with difficulty at least this level (1 = any)"
+                          className="h-8 rounded-md border bg-background px-2 text-sm"
+                          value={roleMinDifficulty[role] ?? 1}
+                          onChange={(event) =>
+                            setRoleMinDifficulty((prev) => ({
+                              ...prev,
+                              [role]: Number(event.target.value),
+                            }))
+                          }
+                        >
+                          {[1, 2, 3, 4, 5].map((level) => (
+                            <option key={level} value={level}>
+                              ≥{level}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     );
                   })}

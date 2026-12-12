@@ -36,7 +36,7 @@ func (q *Queries) DeleteModelTierRolesNotIn(ctx context.Context, arg DeleteModel
 }
 
 const listModelTierRoleIdxForTiers = `-- name: ListModelTierRoleIdxForTiers :many
-SELECT tier_id, idx, auto_pick FROM model_tier_role
+SELECT tier_id, idx, auto_pick, min_difficulty FROM model_tier_role
 WHERE tier_id = ANY($1::uuid[]) AND role = $2::text
 `
 
@@ -46,9 +46,10 @@ type ListModelTierRoleIdxForTiersParams struct {
 }
 
 type ListModelTierRoleIdxForTiersRow struct {
-	TierID   pgtype.UUID `json:"tier_id"`
-	Idx      int32       `json:"idx"`
-	AutoPick bool        `json:"auto_pick"`
+	TierID        pgtype.UUID `json:"tier_id"`
+	Idx           int32       `json:"idx"`
+	AutoPick      bool        `json:"auto_pick"`
+	MinDifficulty int16       `json:"min_difficulty"`
 }
 
 func (q *Queries) ListModelTierRoleIdxForTiers(ctx context.Context, arg ListModelTierRoleIdxForTiersParams) ([]ListModelTierRoleIdxForTiersRow, error) {
@@ -60,7 +61,12 @@ func (q *Queries) ListModelTierRoleIdxForTiers(ctx context.Context, arg ListMode
 	items := []ListModelTierRoleIdxForTiersRow{}
 	for rows.Next() {
 		var i ListModelTierRoleIdxForTiersRow
-		if err := rows.Scan(&i.TierID, &i.Idx, &i.AutoPick); err != nil {
+		if err := rows.Scan(
+			&i.TierID,
+			&i.Idx,
+			&i.AutoPick,
+			&i.MinDifficulty,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -72,7 +78,7 @@ func (q *Queries) ListModelTierRoleIdxForTiers(ctx context.Context, arg ListMode
 }
 
 const listModelTierRolesByTier = `-- name: ListModelTierRolesByTier :many
-SELECT id, workspace_id, tier_id, role, idx, created_at, auto_pick FROM model_tier_role
+SELECT id, workspace_id, tier_id, role, idx, created_at, auto_pick, min_difficulty FROM model_tier_role
 WHERE tier_id = $1
 ORDER BY role ASC
 `
@@ -94,6 +100,7 @@ func (q *Queries) ListModelTierRolesByTier(ctx context.Context, tierID pgtype.UU
 			&i.Idx,
 			&i.CreatedAt,
 			&i.AutoPick,
+			&i.MinDifficulty,
 		); err != nil {
 			return nil, err
 		}
@@ -107,7 +114,7 @@ func (q *Queries) ListModelTierRolesByTier(ctx context.Context, tierID pgtype.UU
 
 const listModelTierRolesByWorkspace = `-- name: ListModelTierRolesByWorkspace :many
 
-SELECT id, workspace_id, tier_id, role, idx, created_at, auto_pick FROM model_tier_role
+SELECT id, workspace_id, tier_id, role, idx, created_at, auto_pick, min_difficulty FROM model_tier_role
 WHERE workspace_id = $1
 ORDER BY role ASC, idx ASC, created_at ASC, tier_id ASC
 `
@@ -132,6 +139,7 @@ func (q *Queries) ListModelTierRolesByWorkspace(ctx context.Context, workspaceID
 			&i.Idx,
 			&i.CreatedAt,
 			&i.AutoPick,
+			&i.MinDifficulty,
 		); err != nil {
 			return nil, err
 		}
@@ -175,12 +183,27 @@ func (q *Queries) SetModelTierRoleAutoPick(ctx context.Context, arg SetModelTier
 	return err
 }
 
+const setModelTierRoleMinDifficulty = `-- name: SetModelTierRoleMinDifficulty :exec
+UPDATE model_tier_role SET min_difficulty = $3 WHERE tier_id = $1 AND role = $2
+`
+
+type SetModelTierRoleMinDifficultyParams struct {
+	TierID        pgtype.UUID `json:"tier_id"`
+	Role          string      `json:"role"`
+	MinDifficulty int16       `json:"min_difficulty"`
+}
+
+func (q *Queries) SetModelTierRoleMinDifficulty(ctx context.Context, arg SetModelTierRoleMinDifficultyParams) error {
+	_, err := q.db.Exec(ctx, setModelTierRoleMinDifficulty, arg.TierID, arg.Role, arg.MinDifficulty)
+	return err
+}
+
 const upsertModelTierRole = `-- name: UpsertModelTierRole :one
 INSERT INTO model_tier_role (workspace_id, tier_id, role, idx)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (tier_id, role) DO UPDATE
 SET idx = EXCLUDED.idx
-RETURNING id, workspace_id, tier_id, role, idx, created_at, auto_pick
+RETURNING id, workspace_id, tier_id, role, idx, created_at, auto_pick, min_difficulty
 `
 
 type UpsertModelTierRoleParams struct {
@@ -206,6 +229,7 @@ func (q *Queries) UpsertModelTierRole(ctx context.Context, arg UpsertModelTierRo
 		&i.Idx,
 		&i.CreatedAt,
 		&i.AutoPick,
+		&i.MinDifficulty,
 	)
 	return i, err
 }
