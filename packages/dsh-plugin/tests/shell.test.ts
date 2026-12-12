@@ -16,13 +16,14 @@ import {
  * `toggleSidebar` that flips the state.
  */
 
+// M-846 B1: the rail is two spaces, so every family maps to the row that owns
+// its space — Work owns the issue half, Team owns agents, skills and settings.
 const PANEL_OF_FAMILY = new Map([
   ["issues", "multica"],
-  ["agents", "multica-agents"],
-  ["skills", "multica-skills"],
-  ["inbox", "multica-inbox"],
-  ["chat", "multica-chat"],
-  ["settings", "multica-settings"],
+  ["inbox", "multica"],
+  ["agents", "multica-team"],
+  ["skills", "multica-team"],
+  ["settings", "multica-team"],
 ]);
 
 function fakeLayout(options: { panelId?: string | null } = {}) {
@@ -68,13 +69,16 @@ describe("selectShellPanel", () => {
     const fake = fakeLayout();
     bindShell({ layout: fake.layout, panelOfFamily: PANEL_OF_FAMILY });
     selectShellPanel("agents");
-    expect(fake.selected).toEqual(["multica-agents"]);
+    expect(fake.selected).toEqual(["multica-team"]);
+    // Skills is a sibling in the same space: the Team row already marks it.
+    selectShellPanel("skills");
+    expect(fake.selected).toEqual(["multica-team"]);
   });
 
   it("does not re-select the row the shell already marks", () => {
-    const fake = fakeLayout({ panelId: "multica-inbox" });
+    const fake = fakeLayout({ panelId: "multica-team" });
     bindShell({ layout: fake.layout, panelOfFamily: PANEL_OF_FAMILY });
-    selectShellPanel("inbox");
+    selectShellPanel("skills");
     expect(fake.selected).toEqual([]);
   });
 
@@ -165,7 +169,7 @@ describe("sidebar auto-collapse", () => {
     shell.select("multica");
     // The reader expands it: the next MMX view must not collapse it again...
     shell.layout.toggleSidebar();
-    shell.select("multica-agents");
+    shell.select("multica-team");
     expect(shell.toggles).toEqual([true, false]);
     // ...and leaving must not either, since the shell is already expanded.
     shell.select(null);

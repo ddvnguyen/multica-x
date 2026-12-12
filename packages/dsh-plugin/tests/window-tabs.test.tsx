@@ -9,7 +9,7 @@ import { MULTICA_ENTRIES } from "../src/client/index";
 import { BOARD_ROUTE, type IslandRoute } from "../src/client/navigation";
 
 /**
- * The island's own window, rendered: one tab strip across the seven views, one
+ * The island's own window, rendered: one tab strip across the MMX views, one
  * history behind Back/Forward, and the shell's rail kept on the tab that is
  * showing (M-197).
  *
@@ -261,8 +261,9 @@ describe("the island's tab strip (M-197)", () => {
       expect(shadowText(host)).toContain(ISSUE.title);
     });
 
-    // The rail followed every move: the shell never marks a stale row.
-    expect(selected).toEqual(["multica", "multica-agents", "multica-skills", "multica-agents", "multica"]);
+    // The rail followed every move, and two families of one space share its
+    // row: the shell never marks a stale one (M-846 B1).
+    expect(selected).toEqual(["multica", "multica-team", "multica"]);
 
     // Forward retraces it.
     await act(async () => {
@@ -271,7 +272,7 @@ describe("the island's tab strip (M-197)", () => {
     await settle(() => {
       expect(activeTabName(host)).toBe("Agents");
     });
-    expect(selected.at(-1)).toBe("multica-agents");
+    expect(selected.at(-1)).toBe("multica-team");
   }, 20000);
 
   it("follows a tab click into another family, and a relaunch does not select a row", async () => {
@@ -291,7 +292,7 @@ describe("the island's tab strip (M-197)", () => {
     await settle(() => {
       expect(stripTabs(host)).toHaveLength(2);
     });
-    expect(selected).toEqual(["multica", "multica-agents"]);
+    expect(selected).toEqual(["multica", "multica-team"]);
 
     // Clicking the issue tab moves the rail back without touching the seat.
     const issueTab = stripTabs(host).find((tab) => (tab.textContent ?? "").includes("MUL-1"));
