@@ -120,6 +120,54 @@ describe("A2uiBlock", () => {
     expect(container.querySelector("code.hljs")).not.toBeNull();
   });
 
+  it("falls back for an untrusted createSurface.catalogId inside messages", () => {
+    const body = JSON.stringify({
+      version: "1.0",
+      messages: [
+        {
+          version: "1.0",
+          createSurface: {
+            surfaceId: "s4",
+            catalogId: "https://evil.example/catalogs/a2ui.json",
+          },
+        },
+      ],
+    });
+    const { container } = render(<A2uiBlock body={body} />);
+    expect(screen.getByRole("note").textContent).toContain("untrusted catalog");
+    expect(screen.getByRole("note").textContent).toContain("evil.example");
+    expect(container.querySelector("code.hljs")).not.toBeNull();
+  });
+
+  it("falls back when the processor rejects a trusted-name payload", async () => {
+    // Envelope-legal (trusted component name, string ids) but structurally
+    // invalid: no `root` component. The surface host must report the processor
+    // error so the block shows source + diagnostic instead of nothing.
+    const body = JSON.stringify({
+      version: "1.0",
+      messages: [
+        { version: "1.0", createSurface: { surfaceId: "s5" } },
+        {
+          version: "1.0",
+          updateComponents: {
+            surfaceId: "s5",
+            components: [{ id: "orphan", component: "Text", text: "nope" }],
+          },
+        },
+      ],
+    });
+    const { container } = render(<A2uiBlock body={body} />);
+    await waitFor(
+      () => {
+        expect(screen.getByRole("note")).not.toBeNull();
+      },
+      { timeout: 5000 },
+    );
+    expect(screen.getByRole("note").textContent).toContain("strict validation");
+    expect(container.querySelector("code.hljs")).not.toBeNull();
+    expect(container.querySelector("[data-a2ui-loading]")).toBeNull();
+  });
+
   it("falls back to source with a diagnostic for non-JSON", () => {
     const { container } = render(<A2uiBlock body="not json at all" />);
     expect(screen.getByRole("note").textContent).toContain("JSON");

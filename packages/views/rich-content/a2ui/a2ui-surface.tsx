@@ -76,6 +76,12 @@ function withTrustedCatalogId(
 
 type TrustedProcessor = ReturnType<typeof buildProcessor>;
 
+/** One-line reason for a rejected payload, safe to show in the diagnostic. */
+function describeError(error: unknown): string {
+  if (error instanceof Error && error.message.length > 0) return error.message;
+  return String(error);
+}
+
 function buildProcessor(messages: Record<string, unknown>[]) {
   // Strict validation is the second enforcement layer behind the envelope
   // allowlist in schema.ts: unknown components, orphan subtrees, dangling
@@ -93,10 +99,17 @@ function buildProcessor(messages: Record<string, unknown>[]) {
 export function A2uiSurfaceHost({
   body,
   messages,
+  onError,
 }: {
   /** Raw fence body: memo key (the payload is settled — closed fence only). */
   body: string;
   messages: Record<string, unknown>[];
+  /**
+   * Reports a payload the processor rejected. Without it the host has no
+   * surface to render and returns null, which would leave the block blank
+   * after RichPre already unwrapped the `<pre>` source view.
+   */
+  onError?: (message: string) => void;
 }) {
   const [processor, setProcessor] = useState<TrustedProcessor | null>(null);
 
@@ -104,8 +117,16 @@ export function A2uiSurfaceHost({
     let next: TrustedProcessor | null = null;
     try {
       next = buildProcessor(messages);
-    } catch {
+      if (next.getSurfaces().size === 0) {
+        next.dispose();
+        next = null;
+        onError?.("a2ui payload produced no renderable surface");
+      }
+    } catch (error) {
       next = null;
+      onError?.(
+        `a2ui payload rejected by strict validation: ${describeError(error)}`,
+      );
     }
     setProcessor(next);
     return () => {
