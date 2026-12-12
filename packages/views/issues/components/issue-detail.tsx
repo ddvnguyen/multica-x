@@ -4086,6 +4086,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
               </div>
             )}
+            {/* Sub-issue progress chip: shown whenever the issue has children,
+                mirrors the pill in the sub-issues section header. */}
+            {childIssues.length > 0 && (
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5">
+                <ProgressRing done={doneChildCount} total={childIssues.length} size={11} />
+                <span className="text-micro text-muted-foreground tabular-nums font-medium">
+                  {doneChildCount}/{childIssues.length}
+                </span>
+              </div>
+            )}
             {/* With the properties sidebar closed, its most used controls
                 move into the header so status, assignee and quick actions
                 stay one click away. The Inbox's floating group already
