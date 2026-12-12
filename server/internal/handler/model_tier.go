@@ -24,7 +24,7 @@ import (
 
 // tierNamePattern keeps names slug-safe: M-359 addresses tiers as
 // @agent#tier-name, so the name must survive verbatim in a mention.
-var tierNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._|()\[\]-]*$`)
+var tierNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._|()\[\]-]*$`)
 
 // validateTierName enforces the slug-safe shape and length.
 func validateTierName(n string) error {
@@ -32,7 +32,7 @@ func validateTierName(n string) error {
 		return errors.New("name is required")
 	}
 	if len(n) > 40 || !tierNamePattern.MatchString(n) {
-		return errors.New("name must be 1-40 characters of letters, digits, or - . _ | ( ) [ ], starting with a letter or digit")
+		return errors.New("name must be 1-40 characters of lowercase letters, digits, or - . _ | ( ) [ ], starting with a letter or digit")
 	}
 	return nil
 }

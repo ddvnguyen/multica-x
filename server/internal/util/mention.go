@@ -230,7 +230,7 @@ func HasMentionAll(mentions []Mention) bool {
 // tierSuffixPattern is the M-350 slug shape ([a-z0-9][a-z0-9-]*, <=40
 // chars). A `#...` tail must match it to count as a tier pick; anything
 // else (C#, `a#b#c` with a bad tail, trailing `#`) is agent-name text.
-var tierSuffixPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._|()\[\]-]*$`)
+var tierSuffixPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._|()\[\]-]*$`)
 
 const maxTierSuffixLen = 40
 
