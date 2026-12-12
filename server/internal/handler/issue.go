@@ -3374,6 +3374,13 @@ type CreateIssueRequest struct {
 
 	AllowDuplicate         bool `json:"allow_duplicate,omitempty"`
 	PRAutoCompleteDisabled bool `json:"pr_auto_complete_disabled,omitempty"`
+	// M-359 explicit pick (M-850): tier_id (workspace tier), preset_id,
+	// or a one-off runtime_id+model override for the created issue's run.
+	// Omitted = normal resolver.
+	TierID    string `json:"tier_id,omitempty"`
+	PresetID  string `json:"preset_id,omitempty"`
+	RuntimeID string `json:"runtime_id,omitempty"`
+	Model     string `json:"model,omitempty"`
 }
 
 // CreateIssueResponse echoes the atomic PR setting without expanding issue reads.
@@ -3805,6 +3812,14 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !h.validateBlockerVisibility(w, r, wsUUID, blockerIDs) {
 		return
 	}
+	// M-359 (M-850): resolve an explicit tier pick for the created issue's
+	// run, if any. Fails closed via writeTierPickError on a refused pick.
+	tierOverride, toerr := h.resolveIssueRunTierOverride(r.Context(), wsUUID, tierPickAgentID(assigneeType.String, assigneeID), req.TierID, req.PresetID, req.RuntimeID, req.Model, memberActorUserID(creatorType, actualCreatorID), false)
+	if toerr != nil {
+		h.writeTierPickError(w, toerr)
+		return
+	}
+
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
 		BlockedBy:              blockerIDs,
 		WorkspaceID:            wsUUID,
@@ -3831,6 +3846,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}, service.IssueCreateOpts{
 		ActorID:          actualCreatorID,
 		AnalyticsAgentID: analyticsAgentID,
+		TierOverride:     tierOverride,
 		Platform:         func() string { p, _, _ := middleware.ClientMetadataFromContext(r.Context()); return p }(),
 		BroadcastPayload: func(issue db.Issue, atts []db.Attachment, labels []db.IssueLabel) map[string]any {
 			payload := issueToResponse(issue, prefix)

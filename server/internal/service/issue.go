@@ -102,6 +102,11 @@ type IssueCreateParams struct {
 // IssueCreateOpts groups optional knobs for IssueService.Create. Most
 // callers leave it zero-valued.
 type IssueCreateOpts struct {
+	// TierOverride, if non-zero, is an M-359 explicit tier pick for the
+	// created issue's run. Threaded into maybeEnqueueOnAssign so the
+	// enqueued task carries the pinned tier (M-850).
+	TierOverride TierTriggerOverride
+
 	// BroadcastPayload, if non-nil, is invoked after the issue row is
 	// created and attachments are linked. Its return value is sent as
 	// the EventIssueCreated payload via the event bus. The HTTP handler
@@ -644,7 +649,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	s.publishIssueCreated(issue, attachments, labels, p.CreatorType, actorID, opts)
 	s.captureCreatedAnalytics(issue, p.CreatorType, actorID, opts)
 	if opts.AssignedAgentRunFireAt.IsZero() {
-		assignedTaskID = s.maybeEnqueueOnAssign(ctx, issue, p.CreatorType, actorID, opts.AssignedAgentRunFireAt)
+		assignedTaskID = s.maybeEnqueueOnAssign(ctx, issue, p.CreatorType, actorID, opts.AssignedAgentRunFireAt, opts.TierOverride)
 	}
 	// Creating an issue already assigned to an agent is the member delegating
 	// work. The run itself is attributed through the creator fallback, which
@@ -976,7 +981,7 @@ func memberActorUserID(actorType, actorID string) pgtype.UUID {
 	return id
 }
 
-func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue, creatorType, actorID string, agentRunFireAt time.Time) pgtype.UUID {
+func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue, creatorType, actorID string, agentRunFireAt time.Time, tierOverride TierTriggerOverride) pgtype.UUID {
 	if !issue.AssigneeType.Valid || !issue.AssigneeID.Valid {
 		return pgtype.UUID{}
 	}
@@ -1004,7 +1009,11 @@ func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue,
 		// the run is a person's own action rather than a creator fallback.
 		actor := memberActorUserID(creatorType, actorID)
 		if agentRunFireAt.IsZero() {
-			task, err = s.TaskService.EnqueueTaskForIssueByActor(ctx, issue, actor)
+			if !tierOverride.IsZero() {
+				task, err = s.TaskService.EnqueueTaskForIssueWithTierHandoff(ctx, issue, "", actor, false, tierOverride)
+			} else {
+				task, err = s.TaskService.EnqueueTaskForIssueByActor(ctx, issue, actor)
+			}
 		} else {
 			task, err = s.TaskService.EnqueueDeferredChannelIssueTaskByActor(ctx, issue, agentRunFireAt, actor)
 		}
