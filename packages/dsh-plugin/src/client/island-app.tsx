@@ -24,6 +24,7 @@ import {
 } from "./memento-capture";
 import { selectShellPanel } from "./shell";
 import { TabBar } from "./tab-bar";
+import { SpaceSubnav } from "./space-subnav";
 import { ProjectPicker } from "./project-picker";
 import { readProjectScope, writeProjectScope } from "./project-scope";
 import { createIslandLocaleAdapter, resolveIslandLocale } from "./locale";
@@ -644,6 +645,10 @@ export function IslandPages({
               />
             }
           />
+          {/* The families of the space the rail row opened (M-846 B1): the
+              rail carries Work and Team, and each space's families are one
+              level down instead of a rail row of their own. */}
+          <SpaceSubnav slug={slug} route={route} navigation={navigation} />
           {/* M-330: the island had no width owner, so every split sized through
               `--sidebar-width` / `--list-column-width` lost its resize edge
               (`ListColumn` renders none without a `SidebarProvider`) — the

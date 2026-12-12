@@ -12,7 +12,6 @@ import type {
   SidebarRightLike,
   WorkspacesLike,
 } from "./shell-link";
-import { familyOfRoute } from "./tabs";
 import {
   createRailIcon,
   createSeatComponent,
@@ -28,31 +27,31 @@ import {
   canOpenSidePreview,
 } from "./side-preview";
 import { createIssuePreviewBody } from "./side-preview-tab";
+import { PANEL_OF_FAMILY } from "./space-subnav";
 
 /**
  * Browser face of the Multica panel.
  *
- * One rail row per Multica view, additive and without shadowing:
+ * Two rail rows, additive and without shadowing (M-846 B1):
  *
  * - `sidebar.panellist` (a `list`) renders one sidebar button per registration
  *   and addresses the matching `main` cell by list id. Each entry below is one
  *   of those rows; the sidebar owns the button, the label and the selection
- *   state, which is why the menu is seven rows rather than a dropdown the plugin
- *   would have to position inside someone else's column. The list has no
- *   grouping API, so the grouping is expressed by adjacent order (30–36) and a
- *   shared glyph family, and each label carries the product name because the
+ *   state. The list has no grouping API, so the grouping is expressed by
+ *   adjacent order (30–31), and each label carries the product name because the
  *   collapsed rail shows only a glyph and a tooltip.
  * - `main` (a `keyed` slot) gets one cell per entry: the seat the React 19
  *   island mounts into, opening at that entry's own view. `priority: -100` is
  *   the additive convention the shipped panels use; nothing shipped is replaced.
  *
- * The seventh row is Settings: the fork's own page, with the surfaces this panel
- * does not render hidden and one MOCT group added. It is a rail row and not a
- * route inside another row because a settings page is a destination a reader
- * returns to, and the shell's rail is where destinations live.
+ * The rows are the two spaces, not the seven families: Work opens the issues
+ * family and Team opens the agents family, and a compact sub-nav inside the
+ * island lists the families each space owns (`client/space-subnav.tsx`).
+ * Decisions, Chat and Settings move to the header as their own icon buttons in
+ * B2; they stay island families so a restored tab or a deep link still renders.
  *
  * The rows are also the shell's record of which MMX view is showing: the island
- * selects the row that owns the active tab's family (`client/shell.ts`), so the
+ * selects the row that owns the active tab's space (`client/shell.ts`), so the
  * highlight can never disagree with the tab strip (M-197).
  */
 export interface MulticaEntry {
@@ -66,56 +65,26 @@ export interface MulticaEntry {
   glyph: RailGlyph;
 }
 
-/** The seven entries, with Decisions beside Inbox. */
+/** The two spaces: Work covers issues and inbox, Team covers the agent side. */
 export const MULTICA_ENTRIES: readonly MulticaEntry[] = [
   {
     id: "multica",
-    label: "Multica Issues",
+    label: "Multica Work",
     route: FAMILY_ROOTS.issues,
     glyph: "issues",
   },
   {
-    id: "multica-agents",
-    label: "Multica Agents",
+    id: "multica-team",
+    label: "Multica Team",
     route: FAMILY_ROOTS.agents,
     glyph: "agents",
   },
-  {
-    id: "multica-skills",
-    label: "Multica Skills",
-    route: FAMILY_ROOTS.skills,
-    glyph: "skills",
-  },
-  {
-    id: "multica-inbox",
-    label: "Multica Inbox",
-    route: FAMILY_ROOTS.inbox,
-    glyph: "inbox",
-  },
-  {
-    id: "multica-decisions",
-    label: "Multica Decisions",
-    route: FAMILY_ROOTS.decisions,
-    glyph: "decisions",
-  },
-  {
-    id: "multica-chat",
-    label: "Multica Chat",
-    route: FAMILY_ROOTS.chat,
-    glyph: "chat",
-  },
-  {
-    id: "multica-settings",
-    label: "Multica Settings",
-    route: FAMILY_ROOTS.settings,
-    glyph: "settings",
-  },
 ];
 
-/** The entry the panel opened with; kept as the first row's id. */
+/** The space the panel opens with; kept as the first row's id. */
 export const MULTICA_PANEL_ID = "multica";
 
-/** First rail row's order; the entries follow in sequence. */
+/** First space's order; the entries follow in sequence. */
 const FIRST_ORDER = 30;
 
 /**
@@ -258,7 +227,7 @@ export function apply(ctx: DshClientContext): void {
   // toggle disables itself there (M-316) instead of putting a Session on
   // screen.
   if (sidebarRight !== null && typeof sidebarRight.hostPanel === "function") {
-    runClientEffect(ctx, "multica: sidebarRight.hostPanel for the seven MMX panels", () => {
+    runClientEffect(ctx, "multica: sidebarRight.hostPanel for the MMX panels", () => {
       const disposers = MULTICA_ENTRIES.map((entry) =>
         sidebarRight.hostPanel?.(entry.id) ?? null,
       ).filter((dispose): dispose is () => void => dispose !== null);
@@ -281,12 +250,7 @@ export function apply(ctx: DshClientContext): void {
   // the island and by the auto-collapse subscription below.
   const layout = layoutFace;
   if (layout !== null) {
-    bindShell({
-      layout,
-      panelOfFamily: new Map(
-        MULTICA_ENTRIES.map((entry) => [familyOfRoute(entry.route), entry.id]),
-      ),
-    });
+    bindShell({ layout, panelOfFamily: PANEL_OF_FAMILY });
     // Page-lifetime, like the rail dot's poller: `apply` returns void and the
     // shell unloads a plugin with the page.
     startBoundSidebarAutoCollapse();
