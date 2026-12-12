@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/initctx"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -99,6 +101,8 @@ func backendResumeContinuityNotice(task Task) string {
 //
 // Returns "" when none of the blocks apply.
 func perTurnContextBlocks(task Task, opts promptOpts) string {
+	delta := composerDeltaMode(task)
+	cursor := task.ContextCursor
 	var b strings.Builder
 	b.WriteString(buildSharedLocalDirectoryBlock(opts.sharedLocalDirectory))
 	b.WriteString(buildWorktreeReplayConflictBlock(opts.worktreeReplayConflicts))
@@ -114,9 +118,23 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(execenv.BuildConnectedAppsBlock(task.ConnectedApps))
 	b.WriteString(buildCorrectionNoticeBlock(task))
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
-	b.WriteString(buildProjectWorkflowBlock(task))
-	b.WriteString(buildIssueDecisionRecordsBlock(task))
-	b.WriteString(buildParentIssueBlock(task))
+	// Turn-prompt parts that are stable across a resumed session are omitted on
+	// a delta turn when their hash matches the committed cursor (M-830).
+	workflowBlock := buildProjectWorkflowBlock(task)
+	if delta && cursor["workflow"] == initctx.Hash(workflowBlock) {
+		workflowBlock = ""
+	}
+	decisionBlock := buildIssueDecisionRecordsBlock(task)
+	if delta && cursor["decision_records"] == initctx.Hash(decisionBlock) {
+		decisionBlock = ""
+	}
+	parentBlock := buildParentIssueBlock(task)
+	if delta && cursor["parent"] == initctx.Hash(parentBlock) {
+		parentBlock = ""
+	}
+	b.WriteString(workflowBlock)
+	b.WriteString(decisionBlock)
+	b.WriteString(parentBlock)
 	return b.String()
 }
 
@@ -1323,3 +1341,62 @@ func buildEditedTriggerNote(task Task) string {
 // editedCommentGuidance is the shared instruction for any edited comment a
 // resumed session receives, trigger or folded-in (MUL-8218).
 const editedCommentGuidance = "The text quoted in this prompt is the current version and the only one to act on; treat any earlier wording, and plans that depended on it, as withdrawn. Work already done in this session (file changes, commands, posted comments) still happened and was not rolled back — re-evaluate what remains against the current text instead of repeating it or assuming it was undone."
+
+// composerDeltaMode reports whether this run should compose its turn-prompt
+// layer in delta mode (M-830). It is the single decision point shared by the
+// daemon and the prompt builder, so the two never disagree about whether a
+// part is sent or reused.
+func composerDeltaMode(task Task) bool {
+	if !task.ContextComposerDelta {
+		return false
+	}
+	if task.PriorSessionID == "" {
+		return false
+	}
+	if task.PriorSessionResumeUnavailable {
+		return false
+	}
+	if len(task.ContextCursor) == 0 {
+		return false
+	}
+	// Part set changed since the committed turn -> init.
+	current := currentTurnPromptPartKeys(task)
+	for k := range task.ContextCursor {
+		if k == "memory" {
+			continue
+		}
+		if !current[k] {
+			return false
+		}
+	}
+	for k := range current {
+		if _, ok := task.ContextCursor[k]; !ok {
+			return false
+		}
+	}
+	// Session older than 6h -> init.
+	if ended := strings.TrimSpace(task.PriorSessionEndedAt); ended != "" {
+		if t, err := time.Parse(time.RFC3339, ended); err == nil {
+			if time.Since(t) > 6*time.Hour {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// currentTurnPromptPartKeys returns the set of non-empty turn-prompt parts
+// (excluding memory, which is tracked separately) present on this turn.
+func currentTurnPromptPartKeys(task Task) map[string]bool {
+	keys := map[string]bool{}
+	if buildProjectWorkflowBlock(task) != "" {
+		keys["workflow"] = true
+	}
+	if buildIssueDecisionRecordsBlock(task) != "" {
+		keys["decision_records"] = true
+	}
+	if buildParentIssueBlock(task) != "" {
+		keys["parent"] = true
+	}
+	return keys
+}

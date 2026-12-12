@@ -2244,6 +2244,16 @@ type SeatCapacityOutbox struct {
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
+type SessionContextCursor struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Provider    string             `json:"provider"`
+	SessionID   string             `json:"session_id"`
+	Part        string             `json:"part"`
+	Hash        string             `json:"hash"`
+	ComposedAt  pgtype.Timestamptz `json:"composed_at"`
+}
+
 type SiteCounter struct {
 	Name      string             `json:"name"`
 	Value     int64              `json:"value"`

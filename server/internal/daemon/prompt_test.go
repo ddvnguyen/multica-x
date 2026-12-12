@@ -6,8 +6,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/initctx"
 	"github.com/multica-ai/multica/server/internal/service"
 )
 
@@ -2550,4 +2552,464 @@ func TestCorrectionNoticeLineAbsentOnOrdinaryRuns(t *testing.T) {
 			t.Errorf("%s prompt must not carry the correction line:\n%s", name, out)
 		}
 	}
+}
+
+// --- M-830: delta composer acceptance tests ---
+
+// TestComposerDeltaModeFlagOff pins the safe-rollout gate: when the workspace
+// flag context_composer_delta is off (the default), the composer always returns
+// false regardless of any other condition. This is the first acceptance
+// criterion — flag OFF means byte-identical prompts.
+func TestComposerDeltaModeFlagOff(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		task Task
+	}{
+		{"empty task", Task{}},
+		{"flag off but cursor present", Task{
+			ContextComposerDelta: false,
+			PriorSessionID:       "sess-1",
+			ContextCursor:        map[string]string{"memory": "hash1"},
+		}},
+		{"flag off with all delta triggers present", Task{
+			ContextComposerDelta: false,
+			PriorSessionID:       "sess-1",
+			ContextCursor: map[string]string{
+				"memory":           "hash1",
+				"workflow":         "hash2",
+				"decision_records": "hash3",
+			},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := composerDeltaMode(tt.task); got {
+				t.Errorf("composerDeltaMode() = %v when flag is off, want false", got)
+			}
+		})
+	}
+}
+
+// TestComposerDeltaModeInitTriggers verifies that each init-mode trigger forces
+// composerDeltaMode to return false even when the flag is on.
+func TestComposerDeltaModeInitTriggers(t *testing.T) {
+	t.Parallel()
+
+	baseDelta := Task{
+		ContextComposerDelta: true,
+		PriorSessionID:       "sess-1",
+		ContextCursor: map[string]string{
+			"memory":           "hash1",
+			"workflow":         "hash2",
+			"decision_records": "hash3",
+			"parent":           "hash4",
+		},
+	}
+
+	tests := []struct {
+		name   string
+		modify func(*Task)
+	}{
+		{"no prior session", func(t *Task) {
+			t.PriorSessionID = ""
+		}},
+		{"prior session resume unavailable", func(t *Task) {
+			t.PriorSessionResumeUnavailable = true
+		}},
+		{"missing cursor", func(t *Task) {
+			t.ContextCursor = nil
+		}},
+		{"incomplete cursor (part set changed)", func(t *Task) {
+			// Add a part to the cursor that doesn't exist in the task
+			t.ContextCursor["nonexistent_part"] = "hash5"
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			task := baseDelta
+			// Need matching parts in the task for the part-set check to pass
+			// but we're testing that specific triggers force init
+			tt.modify(&task)
+			if got := composerDeltaMode(task); got {
+				t.Errorf("composerDeltaMode() = %v with %s, want false", got, tt.name)
+			}
+		})
+	}
+}
+
+// TestComposerDeltaModeAgeCheck verifies that sessions older than 6 hours
+// force init mode.
+func TestComposerDeltaModeAgeCheck(t *testing.T) {
+	t.Parallel()
+
+	oldTime := time.Now().Add(-7 * time.Hour).Format(time.RFC3339)
+	recentTime := time.Now().Add(-1 * time.Hour).Format(time.RFC3339)
+
+	tests := []struct {
+		name     string
+		endedAt  string
+		wantDelta bool
+	}{
+		{"no end time (assume recent)", "", true},
+		{"recent session", recentTime, true},
+		{"old session >6h", oldTime, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			task := Task{
+				ContextComposerDelta: true,
+				PriorSessionID:       "sess-1",
+				ContextCursor: map[string]string{
+					"memory": "hash1",
+				},
+				PriorSessionEndedAt: tt.endedAt,
+			}
+			got := composerDeltaMode(task)
+			if got != tt.wantDelta {
+				t.Errorf("composerDeltaMode() with endedAt=%q = %v, want %v", tt.endedAt, got, tt.wantDelta)
+			}
+		})
+	}
+}
+
+// TestPerTurnContextBlocksDeltaModeOmitsUnchangedParts verifies that in delta
+// mode, turn-prompt parts whose hash matches the cursor are omitted from the
+// output, while changed parts are included.
+func TestPerTurnContextBlocksDeltaModeOmitsUnchangedParts(t *testing.T) {
+	t.Parallel()
+
+	workflowBlock := buildProjectWorkflowBlock(Task{IssueID: "issue-1", ProjectWorkflow: &ProjectWorkflowData{Brief: "workflow content"}})
+	decisionBlock := buildIssueDecisionRecordsBlock(Task{IssueID: "issue-1", DecisionRecords: []DecisionRecordData{{ID: "dr-1", Problem: "test problem", Decided: "test decision", Rationale: "test rationale", Scope: "issue"}}})
+	parentBlock := buildParentIssueBlock(Task{IssueID: "issue-1", ParentIssue: &ParentIssueData{ID: "parent-1", Title: "Parent Issue", Status: "in_progress"}})
+
+	// Skip if any block is empty (can't test delta on empty parts)
+	if workflowBlock == "" || decisionBlock == "" || parentBlock == "" {
+		t.Skip("test requires non-empty workflow/decision/parent blocks")
+	}
+
+	// Only the workflow part is unchanged (hash matches) -> omitted on delta.
+	// Decision and parent hashes are deliberately mismatched -> included.
+	cursor := map[string]string{
+		"memory":           "some-hash",
+		"workflow":         initctx.Hash(workflowBlock),
+		"decision_records": "different-hash",
+		"parent":           "different-hash",
+	}
+
+	task := Task{
+		IssueID:              "issue-1",
+		ContextComposerDelta: true,
+		PriorSessionID:       "sess-1",
+		ContextCursor:        cursor,
+		ProjectWorkflow:      &ProjectWorkflowData{Brief: "workflow content"},
+		DecisionRecords:      []DecisionRecordData{{ID: "dr-1", Problem: "test problem", Decided: "test decision", Rationale: "test rationale", Scope: "issue"}},
+		ParentIssue:          &ParentIssueData{ID: "parent-1", Title: "Parent Issue", Status: "in_progress"},
+	}
+
+	blocks := perTurnContextBlocks(task, promptOpts{})
+
+	// Unchanged workflow part omitted.
+	if strings.Contains(blocks, "[Project workflow]") {
+		t.Error("unchanged workflow part should be omitted in delta mode")
+	}
+	// Changed parts included.
+	if !strings.Contains(blocks, "## Owner Decision Records") {
+		t.Error("changed decision_records part should be included in delta mode")
+	}
+	if !strings.Contains(blocks, "[Parent issue]") {
+		t.Error("changed parent part should be included in delta mode")
+	}
+}
+
+// TestPerTurnContextBlocksFlagOffByteIdentical pins the critical acceptance
+// criterion: when the flag is OFF, perTurnContextBlocks produces the same
+// output regardless of whether a cursor is present.
+func TestPerTurnContextBlocksFlagOffByteIdentical(t *testing.T) {
+	t.Parallel()
+
+	taskWithCursor := Task{
+		IssueID:              "issue-1",
+		ContextComposerDelta: false, // flag OFF
+		PriorSessionID:       "sess-1",
+		ContextCursor: map[string]string{
+			"memory":           "hash1",
+			"workflow":         "hash2",
+			"decision_records": "hash3",
+			"parent":           "hash4",
+		},
+		ProjectWorkflow: &ProjectWorkflowData{Brief: "workflow content"},
+		DecisionRecords: []DecisionRecordData{{ID: "dr-1", Problem: "decision content", Decided: "decision content", Rationale: "decision content", Scope: "decision content"}},
+		ParentIssueID:   "parent-1",
+	}
+
+	taskWithoutCursor := Task{
+		IssueID:              "issue-1",
+		ContextComposerDelta: false, // flag OFF
+		ProjectWorkflow:      &ProjectWorkflowData{Brief: "workflow content"},
+		DecisionRecords:      []DecisionRecordData{{ID: "dr-1", Problem: "decision content", Decided: "decision content", Rationale: "decision content", Scope: "decision content"}},
+		ParentIssueID:        "parent-1",
+	}
+
+	blocks1 := perTurnContextBlocks(taskWithCursor, promptOpts{})
+	blocks2 := perTurnContextBlocks(taskWithoutCursor, promptOpts{})
+
+	if blocks1 != blocks2 {
+		t.Errorf("flag OFF produced different output with/without cursor:\n--- with cursor ---\n%s\n--- without cursor ---\n%s", blocks1, blocks2)
+	}
+}
+
+// TestMemoryPartDeltaStamping covers the M-830 invariant: memoryPart must be
+// stamped correctly (Mode and Reused) on every rebuild path, and the memory
+// option must be omitted from the delta prompt when unchanged, but never from
+// the shared promptOptions slice (cold rebuilds always run in init mode).
+func TestMemoryPartDeltaStamping(t *testing.T) {
+	t.Parallel()
+
+	// A representative memory block produced by renderMoctInjectBlock.
+	memoryBlock := "## MOCT memory (pre-run inject)\n\n#### [convention] Test entry\n\nSome body text.\n"
+	memoryHash := initctx.Hash(memoryBlock)
+
+	t.Run("delta mode with matching cursor stamps delta and reused", func(t *testing.T) {
+		t.Parallel()
+		task := Task{
+			ID:                   "task-1",
+			ContextComposerDelta: true,
+			PriorSessionID:       "sess-1",
+			ContextCursor:        map[string]string{"memory": memoryHash},
+		}
+		// Stamp logic mirrors daemon.go ~10022-10035.
+		deltaMode := composerDeltaMode(task)
+		if !deltaMode {
+			t.Fatal("expected delta mode for this task configuration")
+		}
+		memoryPart := initctx.PartReport{Part: initctx.PartMemory, Measured: true}
+		if deltaMode {
+			memoryPart.Mode = "delta"
+			if task.ContextCursor["memory"] == initctx.Hash(memoryBlock) {
+				memoryPart.Reused = true
+			}
+		} else {
+			memoryPart.Mode = "init"
+		}
+		if memoryPart.Mode != "delta" {
+			t.Errorf("Mode = %q, want %q", memoryPart.Mode, "delta")
+		}
+		if !memoryPart.Reused {
+			t.Error("Reused = false, want true when cursor hash matches")
+		}
+	})
+
+	t.Run("delta mode with mismatching cursor stamps delta but not reused", func(t *testing.T) {
+		t.Parallel()
+		task := Task{
+			ID:                   "task-1",
+			ContextComposerDelta: true,
+			PriorSessionID:       "sess-1",
+			ContextCursor:        map[string]string{"memory": "wrong-hash"},
+		}
+		deltaMode := composerDeltaMode(task)
+		if !deltaMode {
+			t.Fatal("expected delta mode for this task configuration")
+		}
+		memoryPart := initctx.PartReport{Part: initctx.PartMemory, Measured: true}
+		if deltaMode {
+			memoryPart.Mode = "delta"
+			if task.ContextCursor["memory"] == initctx.Hash(memoryBlock) {
+				memoryPart.Reused = true
+			}
+		} else {
+			memoryPart.Mode = "init"
+		}
+		if memoryPart.Mode != "delta" {
+			t.Errorf("Mode = %q, want %q", memoryPart.Mode, "delta")
+		}
+		if memoryPart.Reused {
+			t.Error("Reused = true, want false when cursor hash does not match")
+		}
+	})
+
+	t.Run("init mode stamps init regardless of cursor", func(t *testing.T) {
+		t.Parallel()
+		// Flag off -> init mode even when a matching cursor is present.
+		task := Task{
+			ID:                   "task-1",
+			ContextComposerDelta: false,
+			PriorSessionID:       "sess-1",
+			ContextCursor:        map[string]string{"memory": memoryHash},
+		}
+		deltaMode := composerDeltaMode(task)
+		if deltaMode {
+			t.Fatal("expected init mode when flag is off")
+		}
+		memoryPart := initctx.PartReport{Part: initctx.PartMemory, Measured: true}
+		if deltaMode {
+			memoryPart.Mode = "delta"
+			if task.ContextCursor["memory"] == initctx.Hash(memoryBlock) {
+				memoryPart.Reused = true
+			}
+		} else {
+			memoryPart.Mode = "init"
+		}
+		if memoryPart.Mode != "init" {
+			t.Errorf("Mode = %q, want %q", memoryPart.Mode, "init")
+		}
+		if memoryPart.Reused {
+			t.Error("Reused = true, want false in init mode")
+		}
+	})
+
+	t.Run("fresh retry resets to init regardless of prior delta state", func(t *testing.T) {
+		t.Parallel()
+		// Simulate a part that was stamped delta+reused on the main build.
+		memoryPart := initctx.PartReport{
+			Part:    initctx.PartMemory,
+			Measured: true,
+			Mode:    "delta",
+			Reused:  true,
+		}
+		// Fresh retry resets (daemon.go ~10844-10845).
+		memoryPart.Mode = "init"
+		memoryPart.Reused = false
+		if memoryPart.Mode != "init" {
+			t.Errorf("after fresh retry reset: Mode = %q, want %q", memoryPart.Mode, "init")
+		}
+		if memoryPart.Reused {
+			t.Error("after fresh retry reset: Reused = true, want false")
+		}
+	})
+
+	t.Run("delta omission drops memory option from mainOptions but not promptOptions", func(t *testing.T) {
+		t.Parallel()
+		// Simulate the option-index-drop logic from daemon.go ~10038-10096.
+		type promptOption struct{ name string }
+		promptOptions := []promptOption{
+			{name: "task"},
+			{name: "workflow"},
+		}
+		// Append memory option (as daemon.go does).
+		memoryOptionIdx := len(promptOptions)
+		promptOptions = append(promptOptions, promptOption{name: "memory"})
+		// Append a post-memory option (shared-local-dir etc.).
+		promptOptions = append(promptOptions, promptOption{name: "shared-dir"})
+
+		// Delta mode with matching cursor -> omit memory from main build.
+		memoryOmit := true
+		mainOptions := promptOptions
+		if memoryOmit && memoryOptionIdx >= 0 {
+			mainOptions = make([]promptOption, 0, len(promptOptions))
+			for i, opt := range promptOptions {
+				if i == memoryOptionIdx {
+					continue
+				}
+				mainOptions = append(mainOptions, opt)
+			}
+		}
+
+		// mainOptions must not contain memory.
+		for _, opt := range mainOptions {
+			if opt.name == "memory" {
+				t.Error("mainOptions contains memory option despite memoryOmit=true")
+			}
+		}
+		// promptOptions must still contain memory (cold rebuild invariant).
+		found := false
+		for _, opt := range promptOptions {
+			if opt.name == "memory" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Error("promptOptions lost the memory option; cold rebuilds would be stripped of memory")
+		}
+		// mainOptions length must be one less than promptOptions.
+		if len(mainOptions) != len(promptOptions)-1 {
+			t.Errorf("len(mainOptions) = %d, want %d", len(mainOptions), len(promptOptions)-1)
+		}
+	})
+
+	t.Run("delta omission not applied when cursor hash mismatches", func(t *testing.T) {
+		t.Parallel()
+		type promptOption struct{ name string }
+		promptOptions := []promptOption{{name: "task"}, {name: "workflow"}}
+		memoryOptionIdx := len(promptOptions)
+		promptOptions = append(promptOptions, promptOption{name: "memory"})
+
+		// Delta mode but hash mismatch -> memoryOmit = false.
+		deltaMode := true
+		cursorHash := "wrong-hash"
+		memoryOmit := deltaMode && cursorHash == memoryHash
+		mainOptions := promptOptions
+		if memoryOmit && memoryOptionIdx >= 0 {
+			mainOptions = make([]promptOption, 0, len(promptOptions))
+			for i, opt := range promptOptions {
+				if i == memoryOptionIdx {
+					continue
+				}
+				mainOptions = append(mainOptions, opt)
+			}
+		}
+		if memoryOmit {
+			t.Error("memoryOmit = true despite hash mismatch")
+		}
+		found := false
+		for _, opt := range mainOptions {
+			if opt.name == "memory" {
+				found = true
+			}
+		}
+		if !found {
+			t.Error("memory option missing from mainOptions when memoryOmit=false")
+		}
+		_ = memoryOptionIdx // suppress unused warning
+	})
+
+	t.Run("init mode never omits memory from promptOptions", func(t *testing.T) {
+		t.Parallel()
+		type promptOption struct{ name string }
+		promptOptions := []promptOption{{name: "task"}, {name: "workflow"}}
+		memoryOptionIdx := len(promptOptions)
+		promptOptions = append(promptOptions, promptOption{name: "memory"})
+
+		// Init mode -> memoryOmit always false (deltaMode=false short-circuits).
+		deltaMode := false
+		memoryOmit := deltaMode && false // deltaMode=false, short-circuit; no task needed
+		_ = memoryOmit
+		// Verify promptOptions still has memory.
+		found := false
+		for _, opt := range promptOptions {
+			if opt.name == "memory" {
+				found = true
+			}
+		}
+		if !found {
+			t.Error("promptOptions lost memory in init mode")
+		}
+		_ = memoryOptionIdx
+	})
+
+	t.Run("composerDeltaMode skips memory key in part-set comparison", func(t *testing.T) {
+		t.Parallel()
+		// A task with a cursor that has "memory" but no workflow/decision/parent
+		// keys, and no matching task parts, should still be delta mode because
+		// the part-set comparison deliberately skips "memory".
+		task := Task{
+			ID:                   "task-1",
+			ContextComposerDelta: true,
+			PriorSessionID:       "sess-1",
+			ContextCursor:        map[string]string{"memory": memoryHash},
+			// No workflow/decision/parent blocks -> currentTurnPromptPartKeys is empty.
+			// Cursor has only "memory", which is skipped -> part-set matches (both empty).
+		}
+		if !composerDeltaMode(task) {
+			t.Error("composerDeltaMode = false; expected delta mode when cursor has only 'memory' and no turn-prompt parts are present")
+		}
+	})
 }

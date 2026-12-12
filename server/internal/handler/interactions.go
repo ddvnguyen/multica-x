@@ -60,6 +60,9 @@ const (
 	// block. Absent means on: the seam has injected since M-101, and an upgrade
 	// must not silently turn memory off for every existing workspace.
 	moctMemoryInjectSettingKey = "moct_memory_inject"
+	// contextComposerDeltaSettingKey is the workspace switch for the two-layer
+	// turn-prompt init/delta composer (M-830). Absent means off (safe rollout).
+	contextComposerDeltaSettingKey = "context_composer_delta"
 )
 
 // ProjectInteractionOverride is one project that waits longer (or shorter) than
@@ -377,6 +380,17 @@ func moctInjectEnabled(ws db.Workspace) bool {
 	enabled, ok := settingBool(ws.Settings, moctMemoryInjectSettingKey)
 	if !ok {
 		return true
+	}
+	return enabled
+}
+
+// contextComposerDeltaEnabled is the one reader of the init/delta composer
+// switch. Absent means off: the seam keeps byte-identical prompts until an
+// admin opts in (M-830).
+func contextComposerDeltaEnabled(ws db.Workspace) bool {
+	enabled, ok := settingBool(ws.Settings, contextComposerDeltaSettingKey)
+	if !ok {
+		return false
 	}
 	return enabled
 }

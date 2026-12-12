@@ -585,6 +585,16 @@ type AgentTaskResponse struct {
 	ProjectResources   []ProjectResourceData    `json:"project_resources,omitempty"`   // resources attached to the project
 	CreatedAt          string                   `json:"created_at"`
 	PriorSessionID     string                   `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
+	// ContextCursor is the per-part hash committed by the run this task resumes
+	// (M-830). Absent on old servers and on sessions that never committed one;
+	// an absent or incomplete set reads as "no cursor" and selects init mode.
+	ContextCursor map[string]string `json:"context_cursor,omitempty"`
+	// ContextComposerDelta is the workspace switch for the two-layer turn-prompt
+	// init/delta composer (M-830). Absent/false keeps byte-identical prompts.
+	ContextComposerDelta bool `json:"context_composer_delta,omitempty"`
+	// PriorForkParentContextCursor is the fork parent's last committed turn-prompt
+	// cursor (M-830). Absent on old servers.
+	PriorForkParentContextCursor map[string]string `json:"prior_fork_parent_context_cursor,omitempty"`
 	// PriorSessionEndedAt is when that session's run reached a terminal state
 	// (RFC3339, S3-B2/M-138). The daemon's seeded-session decision measures the
 	// cache's warmth from this instead of guessing from the trigger time.
