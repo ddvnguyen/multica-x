@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -394,7 +395,10 @@ func TestClaimTask_MemberSlotsIsolatedOnSharedRuntime(t *testing.T) {
 	}
 
 	// Enqueue via resolver on a fresh issue: resolver skips full memberA and picks memberB.
-	issueB := f.fx.Issue(t, "zen-tier claim issue")
+	issueB := f.fx.Issue(t, "zen-tier claim issue", testutil.Cols{
+		"assignee_type": "agent",
+		"assignee_id":   f.agentID,
+	})
 	issueBRow, err := f.q.GetIssue(ctx, util.MustParseUUID(issueB))
 	if err != nil {
 		t.Fatalf("load issue B: %v", err)
