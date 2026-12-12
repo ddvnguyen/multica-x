@@ -1087,13 +1087,29 @@ func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attem
 			query := url.Values{"location[directory]": {directory}}
 			args := []string{"api", "GET", "/api/model?" + query.Encode()}
 			server, standalone := opencodeConnectionFromArgs(runtimeCmd.Prefix)
-			if server == "" && !standalone {
-				args = append(args, "--standalone")
+			addedStandalone := server == "" && !standalone
+			fetch := func(extra ...string) []Model {
+				cmd := runtimeCmd.exec(metadataCtx, append(append([]string(nil), args...), extra...)...)
+				hideAgentWindow(cmd)
+				out, err := outputOwned(cmd, runtimeCmd.logger)
+				if err != nil {
+					return nil
+				}
+				return parseOpenCodeV2Models(out)
 			}
-			cmd := runtimeCmd.exec(metadataCtx, args...)
-			hideAgentWindow(cmd)
-			if out, err := outputOwned(cmd, runtimeCmd.logger); err == nil {
-				models = parseOpenCodeV2Models(out)
+			if addedStandalone {
+				models = fetch("--standalone")
+				if len(models) == 0 {
+					// OpenCode 2.5.x answers GET /api/model from a fresh private
+					// server before providers and config have loaded, so the
+					// catalog (and every model's variants, i.e. the thinking
+					// levels) comes back empty and discovery would drop to plain
+					// model IDs. The resident service has them loaded; ask it
+					// instead of publishing a catalog with no thinking levels.
+					models = fetch()
+				}
+			} else {
+				models = fetch()
 			}
 		}
 	} else {

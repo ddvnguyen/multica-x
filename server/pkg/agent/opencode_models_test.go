@@ -141,9 +141,9 @@ func TestDiscoverOpenCodeModelContractsAndFallback(t *testing.T) {
 		{"unknown version keeps v1", "nightly", "", "1", "valid", "--version\nmodels --verbose\n", true},
 		{"version probe fails keeps v1", "", "", "1", "valid", "--version\nmodels --verbose\n", true},
 		{"v1 partial output", "1.18.31", "", "1", "partial", "--version\nmodels --verbose\n", true},
-		{"v2 malformed", "opencode v2.0.32", "{broken", "0", "", "--version\napi\nmodels\n", false},
-		{"v2 empty", "opencode v2.0.32", `{"location":{"directory":"/tmp"},"data":[]}`, "0", "", "--version\napi\nmodels\n", false},
-		{"v2 failure", "opencode v2.0.32", `{"data":[{"providerID":"p","id":"m","variants":[{"id":"high"}]}]}`, "1", "", "--version\napi\nmodels\n", false},
+		{"v2 malformed", "opencode v2.0.32", "{broken", "0", "", "--version\napi\napi\nmodels\n", false},
+		{"v2 empty", "opencode v2.0.32", `{"location":{"directory":"/tmp"},"data":[]}`, "0", "", "--version\napi\napi\nmodels\n", false},
+		{"v2 failure", "opencode v2.0.32", `{"data":[{"providerID":"p","id":"m","variants":[{"id":"high"}]}]}`, "1", "", "--version\napi\napi\nmodels\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -241,6 +241,35 @@ echo '{"location":{"directory":"/unused"},"data":[{"providerID":"p","id":"m","va
 				t.Fatal("discovery mutated runtime prefix")
 			}
 		})
+	}
+}
+
+func TestDiscoverOpenCodeV2ModelsFallsBackWhenStandaloneIsEmpty(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	fake := filepath.Join(t.TempDir(), "opencode")
+	writeTestExecutable(t, fake, []byte(`#!/bin/sh
+case "$1" in
+ --version) echo 'opencode v2.5.1' ;;
+ api)
+  for a in "$@"; do
+   if [ "$a" = "--standalone" ]; then
+    echo '{"location":{"directory":"/unused"},"data":[]}'
+    exit 0
+   fi
+  done
+  echo '{"location":{"directory":"/unused"},"data":[{"providerID":"p","id":"m","variants":[{"id":"minimal"},{"id":"high"}]}]}'
+  ;;
+ *) exit 1 ;;
+esac
+`))
+	catalog, err := ListModels(t.Context(), "opencode", Command{Path: fake})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(catalog.Models) != 1 || catalog.Models[0].Thinking == nil || len(catalog.Models[0].Thinking.SupportedLevels) == 0 {
+		t.Fatalf("empty standalone catalog was not replaced by the service catalog: %+v", catalog)
 	}
 }
 
