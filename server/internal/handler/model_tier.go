@@ -111,6 +111,9 @@ type ModelTierRoleSetting struct {
 	Role     string `json:"role"`
 	AutoPick bool   `json:"auto_pick"`
 	Idx      int    `json:"idx"`
+	// MinDifficulty (M-888): this role only auto-picks tiers whose computed
+	// task difficulty (1..5) is at least this value. 1 = every task.
+	MinDifficulty int `json:"min_difficulty"`
 }
 
 func modelTierToResponse(t db.ModelTier) ModelTierResponse {
@@ -499,6 +502,14 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 			}
 			seen[r] = struct{}{}
 			setting.Role = r
+			// M-888: min_difficulty is optional on older clients (0 = unset →
+			// 1, today's behaviour); anything else must be 1..5.
+			if setting.MinDifficulty == 0 {
+				setting.MinDifficulty = 1
+			}
+			if setting.MinDifficulty < 1 || setting.MinDifficulty > 5 {
+				return params, nil, errors.New("role_settings min_difficulty must be between 1 and 5")
+			}
 			roles = append(roles, r)
 		}
 		params.Roles = canonicalTierRoles(roles)
@@ -808,9 +819,9 @@ func (h *Handler) syncTierRoleRows(
 	}); err != nil {
 		return false, err
 	}
-	wanted := make(map[string]bool, len(settings))
+	wanted := make(map[string]ModelTierRoleSetting, len(settings))
 	for _, setting := range settings {
-		wanted[setting.Role] = setting.AutoPick
+		wanted[setting.Role] = setting
 	}
 	anyAutoPick := false
 	for _, role := range roles {
@@ -820,7 +831,7 @@ func (h *Handler) syncTierRoleRows(
 			var next *bool
 			if settingsSet {
 				if value, ok := wanted[role]; ok {
-					v := value
+					v := value.AutoPick
 					next = &v
 				}
 			} else if legacyAutoPick != nil {
@@ -834,6 +845,18 @@ func (h *Handler) syncTierRoleRows(
 				}
 				row.AutoPick = *next
 			}
+			// M-888: only a settings write carries min_difficulty; a legacy
+			// auto_pick-only write keeps the stored value.
+			if settingsSet {
+				if value, ok := wanted[role]; ok && int(row.MinDifficulty) != value.MinDifficulty {
+					if err := h.Queries.SetModelTierRoleMinDifficulty(ctx, db.SetModelTierRoleMinDifficultyParams{
+						TierID: tierID, Role: role, MinDifficulty: int16(value.MinDifficulty),
+					}); err != nil {
+						return false, err
+					}
+					row.MinDifficulty = int16(value.MinDifficulty)
+				}
+			}
 		} else {
 			maxIdx, err := h.Queries.MaxModelTierRoleIdx(ctx, db.MaxModelTierRoleIdxParams{
 				WorkspaceID: wsUUID, Role: role,
@@ -842,9 +865,11 @@ func (h *Handler) syncTierRoleRows(
 				return false, err
 			}
 			value := defaultAutoPick
+			minDifficulty := 1
 			if settingsSet {
 				if configured, ok := wanted[role]; ok {
-					value = configured
+					value = configured.AutoPick
+					minDifficulty = configured.MinDifficulty
 				}
 			} else if legacyAutoPick != nil {
 				value = *legacyAutoPick
@@ -862,6 +887,14 @@ func (h *Handler) syncTierRoleRows(
 					return false, err
 				}
 				row.AutoPick = false
+			}
+			if minDifficulty != 1 {
+				if err := h.Queries.SetModelTierRoleMinDifficulty(ctx, db.SetModelTierRoleMinDifficultyParams{
+					TierID: tierID, Role: role, MinDifficulty: int16(minDifficulty),
+				}); err != nil {
+					return false, err
+				}
+				row.MinDifficulty = int16(minDifficulty)
 			}
 		}
 		anyAutoPick = anyAutoPick || row.AutoPick
@@ -886,7 +919,7 @@ func (h *Handler) syncTierRoleRows(
 func tierRoleSettings(rows []db.ModelTierRole) []ModelTierRoleSetting {
 	out := make([]ModelTierRoleSetting, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, ModelTierRoleSetting{Role: row.Role, AutoPick: row.AutoPick, Idx: int(row.Idx)})
+		out = append(out, ModelTierRoleSetting{Role: row.Role, AutoPick: row.AutoPick, Idx: int(row.Idx), MinDifficulty: int(row.MinDifficulty)})
 	}
 	return out
 }
@@ -895,7 +928,7 @@ func (h *Handler) attachTierRoleSettings(tiers []ModelTierResponse, rows []db.Mo
 	byTier := make(map[string][]ModelTierRoleSetting)
 	for _, row := range rows {
 		id := uuidToString(row.TierID)
-		byTier[id] = append(byTier[id], ModelTierRoleSetting{Role: row.Role, AutoPick: row.AutoPick, Idx: int(row.Idx)})
+		byTier[id] = append(byTier[id], ModelTierRoleSetting{Role: row.Role, AutoPick: row.AutoPick, Idx: int(row.Idx), MinDifficulty: int(row.MinDifficulty)})
 	}
 	for i := range tiers {
 		if settings, ok := byTier[tiers[i].ID]; ok {

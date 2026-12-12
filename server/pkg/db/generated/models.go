@@ -1899,13 +1899,14 @@ type ModelTierMember struct {
 }
 
 type ModelTierRole struct {
-	ID          pgtype.UUID        `json:"id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	TierID      pgtype.UUID        `json:"tier_id"`
-	Role        string             `json:"role"`
-	Idx         int32              `json:"idx"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	AutoPick    bool               `json:"auto_pick"`
+	ID            pgtype.UUID        `json:"id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	TierID        pgtype.UUID        `json:"tier_id"`
+	Role          string             `json:"role"`
+	Idx           int32              `json:"idx"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	AutoPick      bool               `json:"auto_pick"`
+	MinDifficulty int16              `json:"min_difficulty"`
 }
 
 type NativeQuestionAnswer struct {

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -81,16 +82,25 @@ func ensureDifficultyPropertiesTx(ctx context.Context, qtx *db.Queries, workspac
 		key := util.UUIDToString(def.ID)
 		// Default only missing or invalid values (M-661): a human-set 2..5 is
 		// valid and must survive plan approval, per the function comment.
+		// M-888: the importance default follows issue.priority (urgent 5,
+		// high 4, medium 2, low/none 1) instead of a flat 1, so a planned
+		// high-priority card carries a real difficulty; complexity keeps 1
+		// until planning/triage sets it.
 		if !isValidDifficultyValue(bag[key]) {
+			defaultLevel := 1
+			if name == "important_level" {
+				defaultLevel = tierDifficultyFromPriority(issue.Priority)
+			}
+			value := []byte(strconv.Itoa(defaultLevel))
 			if _, err := qtx.SetIssuePropertyValue(ctx, db.SetIssuePropertyValueParams{
 				Key:         key,
-				Value:       []byte("1"),
+				Value:       value,
 				ID:          issueID,
 				WorkspaceID: workspaceID,
 			}); err != nil {
 				return err
 			}
-			bag[key] = json.RawMessage("1")
+			bag[key] = json.RawMessage(value)
 		}
 	}
 	return nil

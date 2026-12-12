@@ -254,8 +254,9 @@ func TestResolve423_QualityFloorAndUnknown(t *testing.T) {
 	strong := s.tier(t, "strong", 2, rt, []string{"engineer"}, false, i32(65))
 	s.selectTiers(t, eng, weak, unknown, strong)
 
-	// Engineer band 50..65, difficulty 1/1 → required 50: all eligible,
-	// idx 0 wins (no flags).
+	// M-888 engineer band 45..62: difficulty 1/1 → required 45, so the
+	// measured 50, the unrated tier (assumed 45) and 65 are all eligible;
+	// equal cost falls back to idx order, idx 0 wins (no flags).
 	res := mustResolve423(t, s, eng)
 	if got := tierName423(t, s, res.tierID); got != "weak" {
 		t.Errorf("base resolved %s, want weak", got)
@@ -263,11 +264,11 @@ func TestResolve423_QualityFloorAndUnknown(t *testing.T) {
 	if res.qualityFallback || res.qualityUnverified {
 		t.Errorf("base flags = fallback %v unverified %v, want both false", res.qualityFallback, res.qualityUnverified)
 	}
-	if r := requiredTierQuality("engineer", 1, 1); r != 50 {
-		t.Errorf("required(1,1) = %d, want 50", r)
+	if r := requiredTierQuality("engineer", 1, 1); r != 45 {
+		t.Errorf("required(1,1) = %d, want 45", r)
 	}
-	if r := requiredTierQuality("engineer", 5, 5); r != 65 {
-		t.Errorf("required(5,5) = %d, want 65", r)
+	if r := requiredTierQuality("engineer", 5, 5); r != 62 {
+		t.Errorf("required(5,5) = %d, want 62", r)
 	}
 }
 
@@ -289,11 +290,11 @@ func TestResolve423_FallbackHighestKnown(t *testing.T) {
 	_ = q55
 	s.selectTiers(t, eng, q60, q55)
 	// requiredTierQuality unit checks: band edges interpolate.
-	if r := requiredTierQuality("management", 5, 5); r != 72 {
-		t.Errorf("management max = %d, want 72", r)
+	if r := requiredTierQuality("management", 5, 5); r != 70 {
+		t.Errorf("management max = %d, want 70", r)
 	}
-	if r := requiredTierQuality("architect", 1, 1); r != 72 {
-		t.Errorf("architect min = %d, want 72", r)
+	if r := requiredTierQuality("architect", 1, 1); r != 55 {
+		t.Errorf("architect min = %d, want 55", r)
 	}
 	if r := requiredTierQuality("", 5, 5); r != 0 {
 		t.Errorf("legacy required = %d, want 0", r)

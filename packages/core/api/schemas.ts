@@ -5425,6 +5425,8 @@ export const ModelTierSchema = z.object({
     role: z.string().default(""),
     auto_pick: z.boolean().default(true),
     idx: z.number().int().default(0),
+    // M-888: older backends omit it; 1 means "every task".
+    min_difficulty: z.number().int().min(1).max(5).default(1),
   })).optional(),
   // M-497: position inside the requested role's list. Present only on
   // role-filtered (?role=) reads and role reorder responses.

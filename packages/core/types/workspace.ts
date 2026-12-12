@@ -112,6 +112,8 @@ export interface ModelTierRoleSetting {
   role: string;
   auto_pick: boolean;
   idx: number;
+  /** M-888: auto-pick only when task difficulty (1..5) is at least this. */
+  min_difficulty?: number;
 }
 
 export interface ModelTierInput {
