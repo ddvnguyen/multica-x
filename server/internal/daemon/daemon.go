@@ -10028,11 +10028,22 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	} else {
 		memoryPart.Mode = "init"
 	}
-	// Omit the memory block on a delta turn when it is unchanged, so the
-	// cached prefix stays stable and only changed parts are sent.
-	memoryChanged := !deltaMode || task.ContextCursor["memory"] != initctx.Hash(memoryBlock)
-	if memoryBlock != "" && memoryChanged {
+	// Omit the memory block from THIS prompt on a delta turn when it is
+	// unchanged, so the cached prefix stays stable and only changed parts are
+	// sent. The option itself stays on promptOptions: both cold-rebuild paths
+	// (the clock-check retirement above and the fresh-session retry below)
+	// rebuild the prompt from the same options after the session has been
+	// lost, and a cold rebuild always runs in init mode — dropping the option
+	// here would silently strip memory from every cold rebuild while the
+	// deferred cursor commit still records the unchanged-memory hash
+	// (M-830 review). So the delta omission drops the option from the main
+	// build below only, never from the shared slice.
+	var memoryOptionIdx = -1
+	memoryOmit := false
+	if memoryBlock != "" {
+		memoryOptionIdx = len(promptOptions)
 		promptOptions = append(promptOptions, WithMoctInject(memoryBlock))
+		memoryOmit = deltaMode && task.ContextCursor["memory"] == initctx.Hash(memoryBlock)
 	}
 	// MEMORY_SHADOW (M-616): read a second memory backend on this same claim and
 	// record its block on the run row, never injecting it. Fired here and joined
@@ -10067,7 +10078,22 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			promptOptions = append(promptOptions, WithWorktreeCommitsAllLeftovers())
 		}
 	}
-	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+	// M-830 delta omission: the main prompt drops the memory option when the
+	// block is unchanged; the shared slice keeps it for the cold rebuilds.
+	// The drop is by index, not position: options can be appended after the
+	// memory option (shared-local-dir, worktree), and buildRuntimePrompt
+	// appends its own. The index was captured when the option was appended.
+	mainOptions := promptOptions
+	if memoryOmit && memoryOptionIdx >= 0 {
+		mainOptions = make([]PromptOption, 0, len(mainOptions))
+		for i, opt := range promptOptions {
+			if i == memoryOptionIdx {
+				continue
+			}
+			mainOptions = append(mainOptions, opt)
+		}
+	}
+	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, mainOptions...)
 
 	// Pass task-scoped auth credentials and context so the spawned agent CLI
 	// can call the Multica API and the local daemon (e.g. `multica repo checkout`).
