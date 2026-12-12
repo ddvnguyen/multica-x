@@ -785,6 +785,11 @@ func (h *Handler) createManualCommentSubIssue(w http.ResponseWriter, r *http.Req
 		}
 		stage = pgtype.Int4{Int32: *input.Stage, Valid: true}
 	}
+	tierOverride, toerr := h.resolveIssueRunTierOverride(r.Context(), workspaceID, tierPickAgentID(assigneeType.String, assigneeID), input.TierID, input.PresetID, input.RuntimeID, input.Model, userID, false)
+	if toerr != nil {
+		h.writeTierPickError(w, toerr)
+		return errSourceContextResponseWritten
+	}
 	prefix := h.getIssuePrefix(r.Context(), workspaceID)
 	result, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
 		WorkspaceID: workspaceID, Title: title, Description: ptrToText(input.Description), Status: status, Priority: priority,
@@ -794,7 +799,8 @@ func (h *Handler) createManualCommentSubIssue(w http.ResponseWriter, r *http.Req
 		AllowDuplicate: input.AllowDuplicate, SourceContext: &capture,
 		PRAutoCompleteDisabled: input.PRAutoCompleteDisabled,
 	}, service.IssueCreateOpts{
-		ActorID: util.UUIDToString(userID),
+		ActorID:      util.UUIDToString(userID),
+		TierOverride: tierOverride,
 		BroadcastPayload: func(issue db.Issue, _ []db.Attachment, labels []db.IssueLabel) map[string]any {
 			response := issueToResponse(issue, prefix)
 			labelResponses := labelsToResponse(labels)
