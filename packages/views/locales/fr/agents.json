@@ -1131,6 +1131,7 @@
     "cancelled_by_actor": "Annulée par {{name}}",
     "reasons": {
       "queued_expired": "Délai d'attente dans la file expiré",
+      "tier_exhausted": "Aucun palier de modèle n'avait de capacité",
       "runtime_offline": "Daemon hors ligne",
       "runtime_reconnect_timeout": "Le démon ne s'est pas reconnecté à temps",
       "runtime_recovery": "Daemon redémarré",

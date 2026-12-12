@@ -1106,6 +1106,7 @@
     "cancelled_by_actor": "Cancelada por {{name}}",
     "reasons": {
       "queued_expired": "Caducó en cola",
+      "tier_exhausted": "Ningún nivel de modelo tenía capacidad",
       "runtime_offline": "Daemon desconectado",
       "runtime_reconnect_timeout": "El daemon no se reconectó a tiempo",
       "runtime_recovery": "El daemon se reinició",

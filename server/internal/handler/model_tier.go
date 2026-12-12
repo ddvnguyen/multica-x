@@ -83,6 +83,11 @@ type ModelTierResponse struct {
 	// AutoPick: when true the system may pick this tier by idx/quota/quality.
 	// When false, manual only (@agent#tier or picker).
 	AutoPick bool `json:"auto_pick"`
+	// AllowFallback: the timed safety net for a parked auto task (M-838).
+	// When true, a task that has waited out the bounded park window may land
+	// here even though the normal resolver did not pick this tier — including
+	// a manual_only tier. Default false.
+	AllowFallback bool `json:"allow_fallback"`
 	// QuotaKind is legacy scalar compat; QuotaKinds is the multi-select form.
 	QuotaKind  string   `json:"quota_kind"`
 	QuotaKinds []string `json:"quota_kinds"`
@@ -122,6 +127,7 @@ func modelTierToResponse(t db.ModelTier) ModelTierResponse {
 		RoleSettings:  []ModelTierRoleSetting{},
 		ManualOnly:    t.ManualOnly,
 		AutoPick:      t.AutoPick,
+		AllowFallback: t.AllowFallback,
 		QuotaKind:     t.QuotaKind,
 		QuotaKinds:    append([]string{}, t.QuotaKinds...),
 		IsFree:        t.IsFree,
@@ -193,6 +199,7 @@ type modelTierInput struct {
 	RoleSettingsSet bool                   `json:"-"`
 	ManualOnly      *bool                  `json:"manual_only"`
 	AutoPick        *bool                  `json:"auto_pick"`
+	AllowFallback   *bool                  `json:"allow_fallback"`
 	QuotaKind       *string                `json:"quota_kind"`
 	QuotaKinds      []string               `json:"quota_kinds"`
 	QuotaKindsSet   bool                   `json:"-"`
@@ -227,6 +234,7 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 		RoleSettings  []ModelTierRoleSetting `json:"role_settings"`
 		ManualOnly    *bool                  `json:"manual_only"`
 		AutoPick      *bool                  `json:"auto_pick"`
+		AllowFallback *bool                  `json:"allow_fallback"`
 		QuotaKind     *string                `json:"quota_kind"`
 		QuotaKinds    []string               `json:"quota_kinds"`
 		CtxMaxTokens  *int                   `json:"ctx_max_tokens"`
@@ -242,6 +250,7 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 	in.ThinkingLevel, in.ServiceTier = a.ThinkingLevel, a.ServiceTier
 	in.Quality, in.ProviderSlots, in.Enabled = a.Quality, a.ProviderSlots, a.Enabled
 	in.ManualOnly, in.AutoPick, in.QuotaKind = a.ManualOnly, a.AutoPick, a.QuotaKind
+	in.AllowFallback = a.AllowFallback
 	in.CtxMaxTokens, in.CompactAtPct = a.CtxMaxTokens, a.CompactAtPct
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(data, &probe); err != nil {
@@ -368,6 +377,7 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 		params.QuotaKind = pgtype.Text{String: cur.QuotaKind, Valid: true}
 		params.IsFree = pgtype.Bool{Bool: cur.IsFree, Valid: true}
 		params.AutoPick = pgtype.Bool{Bool: cur.AutoPick, Valid: true}
+		params.AllowFallback = pgtype.Bool{Bool: cur.AllowFallback, Valid: true}
 		params.QuotaKinds = append([]string{}, cur.QuotaKinds...)
 		params.CtxMaxTokens = pgtype.Int4{Int32: cur.CtxMaxTokens, Valid: cur.CtxMaxTokens != 0}
 		params.CompactAtPct = pgtype.Int4{Int32: cur.CompactAtPct, Valid: cur.CompactAtPct != 0}
@@ -511,6 +521,9 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 	}
 	if in.AutoPick != nil {
 		params.AutoPick = pgtype.Bool{Bool: *in.AutoPick, Valid: true}
+	}
+	if in.AllowFallback != nil {
+		params.AllowFallback = pgtype.Bool{Bool: *in.AllowFallback, Valid: true}
 	}
 	// Keep auto_pick/manual_only in sync (M-481: auto_pick replaces manual_only).
 	if in.AutoPick != nil {
@@ -1428,6 +1441,7 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 		CtxMaxTokens:  params.CtxMaxTokens,
 		CompactAtPct:  params.CompactAtPct,
 		CustomArgs:    customArgsUpdate,
+		AllowFallback: params.AllowFallback,
 	})
 	if err != nil {
 		if isTierNameConflict(err) {

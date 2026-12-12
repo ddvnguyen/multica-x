@@ -53,6 +53,11 @@ type TaskService struct {
 	Analytics analytics.Client
 	Metrics   *obsmetrics.BusinessMetrics
 	Wakeup    TaskWakeupNotifier
+	// TierParkTimeout bounds how long an auto-resolved tier row may stay
+	// parked with no capacity before the M-838 fallback/fail-fast path fires.
+	// Zero uses DefaultTierParkTimeout; main.go wires it from
+	// MULTICA_TIER_PARK_TIMEOUT.
+	TierParkTimeout time.Duration
 	// ReadSelector routes the reads that opt into eventual consistency to the
 	// read replica when one is configured. Nil keeps them on Queries.
 	ReadSelector *dbreader.Selector
@@ -5474,6 +5479,11 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 		}
 		res, _, queuedOnly, rerr := s.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, task.IssueID, issueProps, override)
 		if rerr != nil || queuedOnly {
+			// M-838: a Role row parked past the bounded window leaves its
+			// role list for an allow_fallback tier, or fails as tier_exhausted.
+			if queuedOnly {
+				return s.parkOverrun(ctx, task, agent)
+			}
 			return task, false
 		}
 		stamped, serr := s.Queries.RestampQueuedTierTask(ctx, db.RestampQueuedTierTaskParams{
@@ -5542,6 +5552,11 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 	}
 	if err != nil {
 		if errors.Is(err, errNoTierCapacity) || errors.Is(err, errNoExplicitTierCapacity) || errors.Is(err, errUnknownTier) {
+			// M-838: only a plain auto row takes the bounded-park path; an
+			// explicit tier/preset pick keeps waiting for its own tier.
+			if errors.Is(err, errNoTierCapacity) {
+				return s.parkOverrun(ctx, task, agent)
+			}
 			return task, false
 		}
 		slog.Warn("tier restamp failed: task stays queued",

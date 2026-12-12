@@ -1100,6 +1100,7 @@
     "cancelled_by_actor": "已由 {{name}} 取消",
     "reasons": {
       "queued_expired": "排隊已過期",
+      "tier_exhausted": "沒有可用的模型層級容量",
       "runtime_offline": "守護程序離線",
       "runtime_reconnect_timeout": "守護程序未及時重新連線",
       "runtime_recovery": "守護程序已重啟",

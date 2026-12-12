@@ -38,11 +38,13 @@ func TestTierFailover_PolicyRefusedOnTierZeroRunsOnTierOne(t *testing.T) {
 const tierFailoverRefusalMsg = "⚠️ Freebuff did not send this message to the model. " +
 	"It breaks the usage policy (Driven by another agent): it reads as a job handed over by another agent."
 
-// TestTierFailover_PolicyRefusalCooldownIsLong pins the M-729 cooldown: a
+// TestTierFailover_PolicyRefusalCooldownIsCapped pins the M-838 cooldown: a
 // usage-policy refusal is not a window that resets, so the member must cool
-// far beyond the 15-minute short default — under the 8-day horizon, so one
-// refusal cannot silently take capacity away longer than a quota window.
-func TestTierFailover_PolicyRefusalCooldownIsLong(t *testing.T) {
+// beyond the 15-minute short default, but no longer than one hour. The old
+// multi-day window (7 days, capped at the 8-day horizon) took a workspace's
+// capacity away for the rest of the week on a single refusal; failover already
+// moves the work to another tier, so an hour is the right retry horizon.
+func TestTierFailover_PolicyRefusalCooldownIsCapped(t *testing.T) {
 	f := newTierFailoverFixture(t)
 	ctx := t.Context()
 
@@ -58,15 +60,16 @@ func TestTierFailover_PolicyRefusalCooldownIsLong(t *testing.T) {
 		t.Fatal("tier A cooldown was not armed")
 	}
 	window := time.Until(until.Time)
-	if window < 24*time.Hour {
-		t.Fatalf("tier A cooldown window = %s, want the long M-729 horizon", window)
+	if window > promptPolicyRefusedCooldown+time.Minute {
+		t.Fatalf("tier A cooldown window = %s, want at most the M-838 %s cap", window, promptPolicyRefusedCooldown)
 	}
-	if window > tierResetMaxHorizon {
-		t.Fatalf("tier A cooldown window = %s, want at most the %s horizon", window, tierResetMaxHorizon)
+	// Allow for the time elapsed inside the fail path.
+	if window < promptPolicyRefusedCooldown-5*time.Minute {
+		t.Fatalf("tier A cooldown window = %s, want the full M-838 %s horizon", window, promptPolicyRefusedCooldown)
 	}
 }
 
-// TestTierCooldownUntil_PolicyRefusalIgnoresResetText pins that the long
+// TestTierCooldownUntil_PolicyRefusalIgnoresResetText pins that the capped
 // horizon applies even when the message happens to carry quota-style reset
 // wording: the refusal names no reset, and parsing one from it would cool the
 // tier on a fiction.

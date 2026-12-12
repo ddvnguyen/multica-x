@@ -287,6 +287,7 @@
     },
     "failure_badge": {
       "queued_expired": "排队超时",
+      "tier_exhausted": "无可用层级",
       "runtime_offline": "运行时离线",
       "runtime_access_revoked": "权限已撤销",
       "runtime_recovery": "运行时重启",

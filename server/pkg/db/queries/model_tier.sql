@@ -11,7 +11,7 @@ INSERT INTO model_tier (
     thinking_level, service_tier, cost, quality, provider_slots, enabled,
     roles, manual_only, quota_kind, is_free,
     auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct,
-    custom_args
+    custom_args, allow_fallback
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     COALESCE(sqlc.narg('roles')::text[], '{}'::text[]),
@@ -22,7 +22,8 @@ INSERT INTO model_tier (
     COALESCE(sqlc.narg('quota_kinds')::text[], '{}'::text[]),
     COALESCE(sqlc.narg('ctx_max_tokens')::int, 280000),
     COALESCE(sqlc.narg('compact_at_pct')::int, 75),
-    COALESCE(sqlc.narg('custom_args')::jsonb, '[]'::jsonb)
+    COALESCE(sqlc.narg('custom_args')::jsonb, '[]'::jsonb),
+    COALESCE(sqlc.narg('allow_fallback')::boolean, FALSE)
 ) RETURNING *;
 
 -- name: GetModelTierInWorkspace :one
@@ -43,6 +44,17 @@ WHERE workspace_id = $1 AND lower(name) = lower($2);
 -- name: ListModelTiers :many
 SELECT * FROM model_tier
 WHERE workspace_id = $1
+ORDER BY idx ASC, created_at ASC;
+
+-- M-838: the timed fallback set for a parked auto task. Only enabled tiers
+-- the Owner flagged allow_fallback, in the same idx/creation order the normal
+-- resolver uses. The caller checks member capacity; manual_only is not
+-- filtered here because this path is the one place it may be used.
+-- name: ListFallbackModelTiers :many
+SELECT * FROM model_tier
+WHERE workspace_id = $1
+  AND allow_fallback
+  AND enabled
 ORDER BY idx ASC, created_at ASC;
 
 -- name: UpdateModelTier :one
@@ -67,6 +79,7 @@ SET name = $2,
     ctx_max_tokens = COALESCE(sqlc.narg('ctx_max_tokens')::int, ctx_max_tokens),
     compact_at_pct = COALESCE(sqlc.narg('compact_at_pct')::int, compact_at_pct),
     custom_args = COALESCE(sqlc.narg('custom_args')::jsonb, custom_args),
+    allow_fallback = COALESCE(sqlc.narg('allow_fallback')::boolean, allow_fallback),
     updated_at = now()
 WHERE id = $1
 RETURNING *;

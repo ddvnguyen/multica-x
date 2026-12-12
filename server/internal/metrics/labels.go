@@ -63,6 +63,8 @@ var businessMetricLabels = map[string][]string{
 	"multica_llm_unpriced_tokens_total":                {labelProvider, labelModelAlias, labelTokenType},
 	"multica_llm_request_total":                        {labelProvider, labelModel, labelRuntimeMode},
 	"multica_task_queued_expired_total":                {labelSource, labelRuntimeMode},
+	"multica_task_tier_park_failover_total":            {labelSource, labelRuntimeMode},
+	"multica_task_tier_exhausted_total":                {labelSource, labelRuntimeMode},
 	"multica_task_lease_expired_total":                 {labelSource},
 	"multica_chat_claim_session_fallback_needed_total": {},
 	"multica_chat_claim_session_fallback_result_total": {labelResult},

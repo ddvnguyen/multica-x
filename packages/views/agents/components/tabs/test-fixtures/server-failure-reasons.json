@@ -1,5 +1,6 @@
 [
   "queued_expired",
+  "tier_exhausted",
   "runtime_offline",
   "runtime_access_revoked",
   "runtime_reconnect_timeout",

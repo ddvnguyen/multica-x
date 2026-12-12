@@ -3673,6 +3673,23 @@ WHERE id = @id
   AND tier_parked
 RETURNING *;
 
+-- M-838: fail a parked auto tier row once the bounded park window expires and
+-- no fallback tier can take it. Same CAS shape as RestampQueuedTierTask: only
+-- a still-queued parked row moves, so a concurrent restamp or claim wins and
+-- this is a no-op (0 rows). The caller posts the explanatory error text as the
+-- task's failure message (one issue system comment via HandleFailedTasks).
+-- name: FailParkedTierTask :one
+UPDATE agent_task_queue
+SET status = 'failed',
+    completed_at = now(),
+    error = @error::text,
+    failure_reason = @failure_reason::text,
+    prepare_lease_expires_at = NULL
+WHERE id = @id
+  AND status = 'queued'
+  AND tier_parked
+RETURNING *;
+
 -- M-351: runtime-less queued rows a tier enqueue left behind when no tier had
 -- capacity. One row per (agent) per pass, oldest first, so a single sweep
 -- cannot starve one agent behind another's backlog. The caller resolves and
