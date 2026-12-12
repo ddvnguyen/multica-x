@@ -504,3 +504,131 @@ describe("semantic parity beyond Mermaid", () => {
     expect(mermaidRenderMock).not.toHaveBeenCalled();
   });
 });
+
+describe("A2UI parity across surfaces", () => {
+  const A2UI_FIXTURE = [
+    "```a2ui",
+    JSON.stringify({
+      version: "1.0",
+      messages: [
+        { version: "1.0", createSurface: { surfaceId: "parity" } },
+        {
+          version: "1.0",
+          updateComponents: {
+            surfaceId: "parity",
+            components: [
+              {
+                id: "root",
+                component: "Column",
+                children: ["greeting", "proof"],
+              },
+              { id: "greeting", component: "Text", text: "parity surface" },
+              {
+                id: "proof",
+                component: "AcEvidenceReport",
+                items: [{ id: "AC1", status: "passed" }],
+              },
+            ],
+          },
+        },
+      ],
+    }),
+    "```",
+  ].join("\n");
+
+  async function expectA2uiRendered(container: HTMLElement) {
+    await waitFor(() => {
+      expect(within(container).getByText("parity surface")).not.toBeNull();
+    });
+    expect(within(container).getByText("AC1")).not.toBeNull();
+    // Upgraded: the fence is a native surface, not a code block.
+    expect(container.querySelector("code.hljs")).toBeNull();
+  }
+
+  it("renders a trusted surface in an Issue description", async () => {
+    const { container } = render(<ReadonlyContent content={A2UI_FIXTURE} />);
+    await expectA2uiRendered(container);
+  });
+
+  it("renders a trusted surface in a Comment", async () => {
+    const { container } = render(
+      <ReadonlyContent content={A2UI_FIXTURE} attachments={[]} />,
+    );
+    await expectA2uiRendered(container);
+  });
+
+  it("renders a trusted surface in a Chat user message", async () => {
+    const client = makeClient();
+    const { container } = render(
+      withClient(
+        <ChatMessageList
+          messages={[userMessage(A2UI_FIXTURE)] as never}
+          pendingTask={null}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await expectA2uiRendered(container);
+  });
+
+  it("renders a trusted surface in a persisted Chat assistant message", async () => {
+    const client = makeClient();
+    seedTimeline(client, A2UI_FIXTURE);
+    const { container } = render(
+      withClient(
+        <ChatMessageList
+          messages={[assistantMessage(A2UI_FIXTURE)] as never}
+          pendingTask={null}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await expectA2uiRendered(container);
+  });
+
+  it("keeps an open a2ui fence as source while streaming", async () => {
+    const client = makeClient();
+    const open = `${A2UI_FIXTURE.split("```")[0] ?? ""}\`\`\`a2ui\n{"version": "1.0", "messages": [`;
+    seedTimeline(client, open);
+    const { container } = render(
+      withClient(
+        <ChatMessageList
+          messages={[]}
+          pendingTask={{ task_id: TASK_ID, status: "running" } as never}
+          availability={undefined}
+        />,
+        client,
+      ),
+    );
+    await waitFor(() => {
+      expect(container.querySelector("code")).not.toBeNull();
+    });
+    expect(within(container).queryByText("parity surface")).toBeNull();
+  });
+
+  it("falls back to source with a diagnostic for an untrusted surface", async () => {
+    const untrusted = [
+      "```a2ui",
+      JSON.stringify({
+        version: "1.0",
+        messages: [
+          {
+            version: "1.0",
+            updateComponents: {
+              surfaceId: "evil",
+              components: [{ id: "x", component: "Button" }],
+            },
+          },
+        ],
+      }),
+      "```",
+    ].join("\n");
+    const { container } = render(<ReadonlyContent content={untrusted} />);
+    await waitFor(() => {
+      expect(within(container).getByRole("note")).not.toBeNull();
+    });
+    expect(container.querySelector("code.hljs")).not.toBeNull();
+  });
+});
