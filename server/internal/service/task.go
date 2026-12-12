@@ -4389,6 +4389,18 @@ func (s *TaskService) ClaimTask(ctx context.Context, agentID pgtype.UUID) (*db.A
 // offline candidate on runtime A from causing the same agent's task on runtime
 // B to be dispatched and then dropped by the caller's runtime guard.
 func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.UUID, scope claimScope) (*db.AgentTaskQueue, error) {
+	task, _, err := s.claimTaskWithOutcome(ctx, agentID, runtimeID, scope)
+	return task, err
+}
+
+// claimTaskWithOutcome is claimTask plus the terminal outcome string, so the
+// batch loop can tell an agent-level fence (no_capacity: skip the agent on
+// every remaining runtime) from a runtime/tier-level fence
+// (runtime_no_capacity, tier_no_capacity, no_tasks: try the agent's next
+// runtime). M-897: the batch loop used to dedupe by agent alone, so one older
+// task stamped on a full runtime starved that agent's newer tasks already
+// stamped on runtimes with free slots.
+func (s *TaskService) claimTaskWithOutcome(ctx context.Context, agentID, runtimeID pgtype.UUID, scope claimScope) (*db.AgentTaskQueue, string, error) {
 	start := time.Now()
 	outcome := "unknown"
 	var getAgentMs, countRunningMs, claimAgentMs, reanchorMs, updateStatusMs, dispatchMs int64
@@ -4582,10 +4594,10 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		if outcome == "unknown" {
 			outcome = "error_transaction"
 		}
-		return nil, err
+		return nil, outcome, err
 	}
 	if claimed == nil {
-		return nil, nil
+		return nil, outcome, nil
 	}
 	s.trackTaskForReclaim(*claimed, reclaimCheckAfter)
 
@@ -4606,7 +4618,7 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 	dispatchMs = time.Since(t0).Milliseconds()
 
 	outcome = "claimed"
-	return claimed, nil
+	return claimed, outcome, nil
 }
 
 // ClaimTaskForRuntime claims the next runnable task for a runtime while
@@ -5307,9 +5319,17 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 		return claimed, forceRechecked, nil
 	}
 
-	// 6. Claim per distinct agent through the runtime-scoped helper, preserving
-	// per-(issue, agent) serialization, capacity caps, and dispatch side effects.
-	triedAgents := make(map[string]struct{}, len(candidates))
+	// 6. Claim per distinct (agent, runtime) pair through the runtime-scoped
+	// helper, preserving per-(issue, agent) serialization, capacity caps, and
+	// dispatch side effects. The pair key (not the agent alone) is what is
+	// marked tried: a runtime-level fence (runtime_no_capacity) or a
+	// tier-level fence (tier_no_capacity) on the agent's older task must not
+	// starve its newer task already stamped on another runtime with free
+	// slots (M-897). Only an agent-level fence (no_capacity: the agent itself
+	// is at max_concurrent_tasks) short-circuits that agent's remaining
+	// runtimes, because no other runtime can succeed for it either.
+	triedAgentRuntime := make(map[string]struct{}, len(candidates))
+	agentAtCap := make(map[string]struct{})
 	// Candidate rows per agent for the claim-decision scope; see the singular
 	// path above for why it is counted before the loop.
 	candidatesByAgent := make(map[string]int, len(candidates))
@@ -5325,15 +5345,26 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 			break
 		}
 		agentKey := util.UUIDToString(candidates[i].AgentID)
-		if _, tried := triedAgents[agentKey]; tried {
+		if _, capped := agentAtCap[agentKey]; capped {
 			continue
 		}
-		triedAgents[agentKey] = struct{}{}
+		pairKey := agentKey + "\x00" + util.UUIDToString(candidates[i].RuntimeID)
+		if _, tried := triedAgentRuntime[pairKey]; tried {
+			continue
+		}
 
-		task, err := s.claimTask(ctx, candidates[i].AgentID, candidates[i].RuntimeID, claimScope{
+		task, outcome, err := s.claimTaskWithOutcome(ctx, candidates[i].AgentID, candidates[i].RuntimeID, claimScope{
 			claimPath:  claimPathBatch,
 			candidates: candidatesByAgent[agentKey],
 		})
+		if outcome == claimOutcomeNoCapacity {
+			// Agent-level fence: the agent is at max_concurrent_tasks, so no
+			// other runtime can succeed for it either. Any other outcome is
+			// pair-scoped (runtime/tier capacity, visibility race) and the
+			// agent's next runtime still gets its attempt below.
+			agentAtCap[agentKey] = struct{}{}
+		}
+		triedAgentRuntime[pairKey] = struct{}{}
 		if err != nil {
 			// Each scoped claim commits in its own transaction, so earlier
 			// iterations (and step-2 reclaims) are already dispatched
@@ -6873,8 +6904,10 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		s.failoverTierRun(ctx, task, failureReason)
 	}
 
-	// M-351: failing frees a provider slot — same restamp trigger as complete.
+	// M-351: failing frees a provider slot — same restamp trigger as complete
+	// (M-897: also a stale stamped row's chance to move onto the freed tier).
 	s.RestampRuntimelessTierTasks(ctx)
+	s.RestampStaleStampedTierTasks(ctx)
 
 	return &task, true, nil
 }
@@ -9098,11 +9131,13 @@ func (s *TaskService) NotifyTaskFinished(task db.AgentTaskQueue) {
 
 // NotifyTaskFinishedAndRestampTiers is NotifyTaskFinished plus the M-351
 // capacity-freed trigger: a task reaching a terminal state frees a provider
-// slot, which may unblock a runtime-less queued tier task. Terminal paths
-// with a ctx call this; the sweep is best-effort after commit.
+// slot, which may unblock a runtime-less queued tier task (or let an M-897
+// stale stamped row move onto the freed tier). Terminal paths
+// with a ctx call this; the sweeps are best-effort after commit.
 func (s *TaskService) NotifyTaskFinishedAndRestampTiers(ctx context.Context, task db.AgentTaskQueue) {
 	s.NotifyTaskFinished(task)
 	s.RestampRuntimelessTierTasks(ctx)
+	s.RestampStaleStampedTierTasks(ctx)
 }
 
 // NotifyRuntimeCapacityChanged wakes a runtime's daemon after its
@@ -9119,11 +9154,13 @@ func (s *TaskService) NotifyRuntimeMayHaveWork(runtimeID pgtype.UUID) {
 }
 
 // notifyTasksFinishedAndRestampTiers is the batch form plus the M-351
-// capacity-freed trigger: terminal transitions may free provider slots.
+// capacity-freed trigger: terminal transitions may free provider slots
+// (M-897: also a stale stamped row's chance to move).
 func (s *TaskService) notifyTasksFinishedAndRestampTiers(ctx context.Context, tasks []db.AgentTaskQueue) {
 	s.notifyTasksFinished(tasks)
 	if len(tasks) > 0 {
 		s.RestampRuntimelessTierTasks(ctx)
+		s.RestampStaleStampedTierTasks(ctx)
 	}
 }
 

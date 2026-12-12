@@ -874,7 +874,9 @@ func (h *Handler) NotifyRuntimeGone(runtimeID string) {
 // lifecycle event after a heartbeat restored a runtime from offline. Runtime
 // details are intentionally omitted from the payload.
 // M-351: an offline->online flip may free provider slots, so it also runs
-// the runtime-less tier restamp sweep for this workspace.
+// the runtime-less tier restamp sweep for this workspace (M-897: plus the
+// stale stamped move sweep, so rows pinned on a still-full runtime can move
+// onto the recovered one).
 func (h *Handler) NotifyRuntimeRecovered(ctx context.Context, workspaceID string) {
 	if h == nil || workspaceID == "" {
 		return
@@ -882,6 +884,7 @@ func (h *Handler) NotifyRuntimeRecovered(ctx context.Context, workspaceID string
 	h.PublishRuntimeRefresh(workspaceID, "system", "", "heartbeat_recovery")
 	if h.TaskService != nil {
 		h.TaskService.RestampRuntimelessTierTasksForWorkspace(ctx, workspaceID)
+		h.TaskService.RestampStaleStampedTierTasksForWorkspace(ctx, workspaceID)
 	}
 }
 
