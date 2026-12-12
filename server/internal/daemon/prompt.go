@@ -204,7 +204,29 @@ func writeDecisionPromptLine(b *strings.Builder, record DecisionRecordData, deci
 	if rationale != "" {
 		fmt.Fprintf(b, " — %s", rationale)
 	}
+	// M-902: bounded verbatim Owner excerpt. The full quote lives in the
+	// DB (readable via the CLI); the prompt carries at most 200 characters
+	// so quotes cannot re-bloat Layer 2 on every turn.
+	if excerpt := excerptOwnerQuote(record.OwnerQuote); excerpt != "" {
+		fmt.Fprintf(b, " — Owner: %q", excerpt)
+	}
 	b.WriteByte('\n')
+}
+
+// ownerQuoteExcerptRunes caps the inline Owner quote at 200 characters.
+const ownerQuoteExcerptRunes = 200
+
+// excerptOwnerQuote collapses a verbatim Owner quote to single-spaced text
+// capped at ownerQuoteExcerptRunes, with an ellipsis marker when truncated.
+func excerptOwnerQuote(quote string) string {
+	s := strings.Join(strings.Fields(quote), " ")
+	if s == "" {
+		return ""
+	}
+	if r := []rune(s); len(r) > ownerQuoteExcerptRunes {
+		return string(r[:ownerQuoteExcerptRunes]) + "…"
+	}
+	return s
 }
 
 // buildParentIssueBlock points a sub-issue's run at its parent. The sub-issue's

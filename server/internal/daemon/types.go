@@ -81,11 +81,12 @@ type ProjectWorkflowData struct {
 // claim time. Superseded records are omitted and the newest ten are ordered
 // oldest to newest for prompt rendering.
 type DecisionRecordData struct {
-	ID        string `json:"id"`
-	Problem   string `json:"problem"`
-	Decided   string `json:"decided"`
-	Rationale string `json:"rationale"`
-	Scope     string `json:"scope"`
+	ID         string `json:"id"`
+	Problem    string `json:"problem"`
+	Decided    string `json:"decided"`
+	Rationale  string `json:"rationale"`
+	Scope      string `json:"scope"`
+	OwnerQuote string `json:"owner_quote,omitempty"`
 }
 
 // Task represents a claimed task from the server.
