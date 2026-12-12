@@ -3720,6 +3720,75 @@ WHERE atq.status = 'queued'
   AND a.workspace_id = $1
 ORDER BY atq.agent_id, COALESCE((atq.context->>'requested_tier_id')::uuid, CASE WHEN atq.tier_explicit THEN atq.tier_id END, '00000000-0000-0000-0000-000000000000'::uuid), atq.priority DESC, atq.created_at ASC, atq.id ASC;
 
+-- M-897: runtime-stamped queued rows whose tier may have filled up after
+-- enqueue. A task stamped on local-qwen4 at enqueue keeps that runtime stamp
+-- while other tiers free up, so it waits behind a full runtime instead of
+-- moving. The sweep re-resolves rows that waited past the bounded park window
+-- (created_at older than @older_than) and moves the ones whose stamped slot is
+-- full but another tier has capacity. Explicit picks (tier_explicit, preset)
+-- named their tier and are exempt — same rule as the runtimeless restamp.
+-- One row per agent per pass, oldest first, so one backlog cannot starve
+-- another agent's moves.
+-- name: ListStaleStampedTierTasks :many
+SELECT DISTINCT ON (atq.agent_id) atq.*
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE atq.status = 'queued'
+  AND NOT atq.tier_parked
+  AND atq.tier_id IS NOT NULL
+  AND atq.runtime_id IS NOT NULL
+  AND NOT atq.tier_explicit
+  AND atq.context->>'requested_preset_id' IS NULL
+  AND atq.context->>'requested_tier_id' IS NULL
+  AND (a.use_tiers OR a.subtype = 'role')
+  AND atq.created_at < @older_than
+ORDER BY atq.agent_id, atq.priority DESC, atq.created_at ASC, atq.id ASC;
+
+-- M-897: workspace-scoped variant of the stale-stamped move sweep, run on
+-- offline->online flips (heartbeat recovery) alongside the runtimeless sweep.
+-- name: ListStaleStampedTierTasksForWorkspace :many
+SELECT DISTINCT ON (atq.agent_id) atq.*
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE atq.status = 'queued'
+  AND NOT atq.tier_parked
+  AND atq.tier_id IS NOT NULL
+  AND atq.runtime_id IS NOT NULL
+  AND NOT atq.tier_explicit
+  AND atq.context->>'requested_preset_id' IS NULL
+  AND atq.context->>'requested_tier_id' IS NULL
+  AND (a.use_tiers OR a.subtype = 'role')
+  AND a.workspace_id = $1
+  AND atq.created_at < @older_than
+ORDER BY atq.agent_id, atq.priority DESC, atq.created_at ASC, atq.id ASC;
+
+-- M-897: move a still-queued tier-stamped row onto a freshly resolved tier.
+-- The CAS keeps this a pure capacity move: only a queued row still sitting on
+-- the expected runtime moves, so a concurrent claim (dispatched) or restamp
+-- wins and this is a no-op for it (0 rows, pgx.ErrNoRows). tier_parked is
+-- already FALSE on these rows; setting it again keeps the write idempotent
+-- with RestampQueuedTierTask.
+-- name: MoveQueuedTierTask :one
+UPDATE agent_task_queue
+SET runtime_id = @runtime_id,
+    model_override = @model_override,
+    thinking_level_override = @thinking_level_override,
+    service_tier_override = @service_tier_override,
+    tier_id = @tier_id,
+    tier_member_id = @tier_member_id,
+    tier_quality_fallback = @tier_quality_fallback,
+    tier_quality_unverified = @tier_quality_unverified,
+    context = CASE
+        WHEN COALESCE(@preset_fallback_reason::text, '') = ''
+        THEN COALESCE(context, '{}'::jsonb) - 'preset_fallback_reason'
+        ELSE COALESCE(context, '{}'::jsonb) || jsonb_build_object('preset_fallback_reason', @preset_fallback_reason::text)
+    END,
+    tier_parked = FALSE
+WHERE id = @id
+  AND status = 'queued'
+  AND runtime_id = @old_runtime_id
+RETURNING *;
+
 -- name: TaskPassedWorkOn :one
 -- Whether a run posted a comment on its issue, started another agent run
 -- there, or left an enabled wakeup waiting on it: a squad leader run that did
