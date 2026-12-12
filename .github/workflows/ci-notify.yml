@@ -1,0 +1,132 @@
+# CI-notify fallback (M-892). When the GitHub App is not bound to a workspace,
+# no webhook ever links a PR to its issue, so `--until-pr` wakeups never fire
+# and a red CI waits for a human to notice. This workflow watches completed CI
+# runs and posts the failing job names to the issue the PR claims, waking the
+# assignee without any App installation.
+#
+# Security: this file MUST stay on ubuntu-latest. ci.yml's changes job
+# rejects any workflow_run trigger combined with lane-owned runner pools, so
+# a compromised PR title/branch can never reach a runner that holds lane
+# credentials. Untrusted PR text travels in files and env vars only, never in
+# evaluated shell.
+name: CI notify
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  notify:
+    # Only red runs wake anyone. Success needs no comment; skipped/cancelled
+    # runs carry no author-actionable failure.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.conclusion == 'timed_out'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "~1.27.4"
+          check-latest: true
+          cache: false
+
+      - name: Build multica CLI
+        run: cd server && go build -o "$RUNNER_TEMP/multica" ./cmd/multica
+
+      - name: Notify the claimed issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          MMX_MULTICA_URL: ${{ vars.MMX_MULTICA_URL }}
+          MMX_MULTICA_TOKEN: ${{ secrets.MMX_MULTICA_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MMX_MULTICA_URL:-}" ] || [ -z "${MMX_MULTICA_TOKEN:-}" ]; then
+            echo "MMX_MULTICA_URL / MMX_MULTICA_TOKEN not configured; skipping CI notify."
+            exit 0
+          fi
+          export MULTICA_SERVER_URL="$MMX_MULTICA_URL" MULTICA_TOKEN="$MMX_MULTICA_TOKEN"
+          CLI="$RUNNER_TEMP/multica"
+
+          if [ -z "${PR_NUMBER:-}" ]; then
+            echo "CI run $RUN_ID has no PR (direct push of $HEAD_BRANCH); nothing to notify."
+            exit 0
+          fi
+          gh pr view "$PR_NUMBER" --json title,body,headRefName --jq '.title' > "$RUNNER_TEMP/pr-title.txt"
+          gh pr view "$PR_NUMBER" --json title,body,headRefName --jq '.body' > "$RUNNER_TEMP/pr-body.txt"
+          gh pr view "$PR_NUMBER" --json title,body,headRefName --jq '.headRefName' > "$RUNNER_TEMP/pr-branch.txt"
+          PR_TITLE="$(cat "$RUNNER_TEMP/pr-title.txt")"
+          PR_BODY="$(cat "$RUNNER_TEMP/pr-body.txt")"
+          PR_BRANCH="$(cat "$RUNNER_TEMP/pr-branch.txt")"
+
+          IDENT="$(PR_TITLE="$PR_TITLE" PR_BODY="$PR_BODY" PR_BRANCH="$PR_BRANCH" node --input-type=module -e '
+            import { firstIdentifier } from "./scripts/ci-notify.mjs";
+            console.log(firstIdentifier(process.env.PR_TITLE, process.env.PR_BODY, process.env.PR_BRANCH) ?? "");
+          ')"
+          if [ -z "$IDENT" ]; then
+            echo "PR #$PR_NUMBER claims no issue identifier; skipping."
+            exit 0
+          fi
+
+          "$CLI" issue search "$IDENT" --output json > "$RUNNER_TEMP/search.json"
+          SEARCH_FILE="$RUNNER_TEMP/search.json" WANT="$IDENT" node --input-type=module -e '
+            import fs from "node:fs";
+            import { findIssueByIdentifier } from "./scripts/ci-notify.mjs";
+            const out = JSON.parse(fs.readFileSync(process.env.SEARCH_FILE, "utf8"));
+            const hit = findIssueByIdentifier(out, process.env.WANT);
+            console.log(hit ? hit.id : "");
+          ' > "$RUNNER_TEMP/issue.txt"
+          ISSUE_ID="$(cat "$RUNNER_TEMP/issue.txt")"
+          if [ -z "$ISSUE_ID" ]; then
+            echo "No issue found for $IDENT; skipping."
+            exit 0
+          fi
+
+          gh run view "$RUN_ID" --json jobs --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join("\n")' > "$RUNNER_TEMP/failed.txt"
+          if [ ! -s "$RUNNER_TEMP/failed.txt" ]; then
+            echo "No failed jobs listed for run $RUN_ID; skipping."
+            exit 0
+          fi
+
+          FAILED="$(cat "$RUNNER_TEMP/failed.txt")"
+          OUT="$RUNNER_TEMP/comment.md" IDENT="$IDENT" PR_NUMBER="$PR_NUMBER" \
+            PR_TITLE="$PR_TITLE" RUN_URL="$RUN_URL" HEAD_SHA="$HEAD_SHA" FAILED="$FAILED" \
+            node --input-type=module -e '
+              import fs from "node:fs";
+              import { formatNotifyComment } from "./scripts/ci-notify.mjs";
+              const body = formatNotifyComment({
+                identifier: process.env.IDENT,
+                prNumber: process.env.PR_NUMBER,
+                prTitle: process.env.PR_TITLE,
+                runUrl: process.env.RUN_URL,
+                headSha: process.env.HEAD_SHA,
+                failedJobs: process.env.FAILED.split("\n").filter(Boolean),
+              });
+              fs.writeFileSync(process.env.OUT, body + "\n");
+            '
+
+          # Mention the assignee when it is an agent so the comment enqueues
+          # their next run; a member assignee is notified by the comment itself.
+          ASSIGNEE_JSON="$("$CLI" issue get "$ISSUE_ID" --output json)"
+          ASSIGNEE_TYPE="$(printf '%s' "$ASSIGNEE_JSON" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).assignee_type')"
+          ASSIGNEE_ID="$(printf '%s' "$ASSIGNEE_JSON" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).assignee_id ?? ""')"
+          if [ "$ASSIGNEE_TYPE" = "agent" ] && [ -n "$ASSIGNEE_ID" ]; then
+            printf '\n[@assignee](mention://agent/%s)\n' "$ASSIGNEE_ID" >> "$RUNNER_TEMP/comment.md"
+          fi
+
+          "$CLI" issue comment add "$ISSUE_ID" --content-file "$RUNNER_TEMP/comment.md"
+          echo "Notified issue $ISSUE_ID ($IDENT) about red CI on PR #$PR_NUMBER."

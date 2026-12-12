@@ -1840,6 +1840,12 @@ jobs:
       - name: Test release SHA green-CI gate with stubbed gh
         run: bash scripts/ci-green-run.test.sh
 
+      - name: Test CI-notify issue extraction
+        run: node --test scripts/ci-notify.test.mjs
+
+      - name: Test changed-Go no-skip gate with stubbed git and go
+        run: bash scripts/test-changed-go.test.sh
+
       - name: Test build output naming
         run: bash scripts/makefile-build.test.sh
 
