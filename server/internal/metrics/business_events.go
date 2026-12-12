@@ -63,6 +63,7 @@ type businessEventMetrics struct {
 	cloudRequest                  *prometheus.CounterVec
 	cloudRequestDurationSecs      *prometheus.HistogramVec
 	feedbackSubmitted             *prometheus.CounterVec
+	feedbackTriageFailed          *prometheus.CounterVec
 	contactSalesSubmitted         *prometheus.CounterVec
 	chatOutputLocalPath           *prometheus.CounterVec
 }
@@ -204,6 +205,10 @@ func newBusinessEventMetrics() *businessEventMetrics {
 			Name: "multica_feedback_submitted_total",
 			Help: "Total in-app feedback submissions.",
 		}, metricLabels("multica_feedback_submitted_total")),
+		feedbackTriageFailed: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "multica_feedback_triage_failed_total",
+			Help: "Total feedback triage card filings that could not be completed as configured.",
+		}, metricLabels("multica_feedback_triage_failed_total")),
 		contactSalesSubmitted: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "multica_contact_sales_submitted_total",
 			Help: "Total contact-sales inquiries submitted.",
@@ -253,6 +258,7 @@ func (e *businessEventMetrics) collectors() []prometheus.Collector {
 		e.cloudRequest,
 		e.cloudRequestDurationSecs,
 		e.feedbackSubmitted,
+		e.feedbackTriageFailed,
 		e.contactSalesSubmitted,
 		e.chatOutputLocalPath,
 	}
@@ -396,6 +402,17 @@ func (m *BusinessMetrics) RecordAutopilotRunSkipped(cadence, reason string) {
 	m.events.autopilotRunSkipped.WithLabelValues(
 		NormalizeAutopilotCadence(cadence),
 		NormalizeAutopilotSkipReason(reason),
+	).Inc()
+}
+
+// RecordFeedbackTriageFailed counts a feedback triage filing that could not
+// be completed as configured, by failure reason.
+func (m *BusinessMetrics) RecordFeedbackTriageFailed(reason string) {
+	if m == nil || m.events == nil {
+		return
+	}
+	m.events.feedbackTriageFailed.WithLabelValues(
+		NormalizeFeedbackTriageFailureReason(reason),
 	).Inc()
 }
 

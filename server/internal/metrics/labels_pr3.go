@@ -252,6 +252,14 @@ var (
 		"unset": "unset",
 	}
 
+	// Reasons for multica_feedback_triage_failed_total (M-843): a report that
+	// should have filed a card but could not, by failure mode.
+	knownFeedbackTriageFailureReasons = map[string]string{
+		"archived_triager": "archived_triager",
+		"unconfigured":     "unconfigured",
+		"create_failed":    "create_failed",
+	}
+
 	// Evidence kinds for multica_chat_output_local_path_total (MUL-4899). A
 	// closed allowlist is what keeps the offending path out of Prometheus: the
 	// caller passes a classification, never a fragment of the reply.
@@ -459,6 +467,10 @@ func NormalizeFeedbackSeverity(value string) string {
 
 func NormalizeFeedbackHost(value string) string {
 	return normalizeFromAllowList(value, knownFeedbackHosts, "unset")
+}
+
+func NormalizeFeedbackTriageFailureReason(value string) string {
+	return normalizeFromAllowList(value, knownFeedbackTriageFailureReasons, "unconfigured")
 }
 
 func NormalizeContactSalesSource(value string) string {
