@@ -1554,7 +1554,11 @@ function TierEditorDialog({
                         data-testid={`tier-role-setting-${role}`}
                         className="flex items-center gap-2 rounded-md border px-2 py-1.5"
                       >
-                        <Label htmlFor={settingId} className="min-w-0 flex-1 truncate">
+                        <Label
+                          id={`${settingId}-label`}
+                          htmlFor={settingId}
+                          className="min-w-0 flex-1 truncate"
+                        >
                           {roleLabel(role)}
                         </Label>
                         <span className="text-caption text-muted-foreground">
@@ -1577,8 +1581,7 @@ function TierEditorDialog({
                         {/* M-888: only auto-pick on tasks at least this hard. */}
                         <select
                           data-testid={`tier-role-min-difficulty-${role}`}
-                          aria-label={`min difficulty ${roleLabel(role)}`}
-                          title="Only auto-pick tasks with difficulty at least this level (1 = any)"
+                          aria-labelledby={`${settingId}-label`}
                           className="h-8 rounded-md border bg-background px-2 text-sm"
                           value={roleMinDifficulty[role] ?? 1}
                           onChange={(event) =>
