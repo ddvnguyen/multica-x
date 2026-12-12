@@ -125,11 +125,12 @@ func TestResolveAgentTier_PrefersFirstWithCapacity(t *testing.T) {
 func TestResolveAgentTier_FallsThroughToSecond(t *testing.T) {
 	ctx := context.Background()
 	pool := sharedTestPool(t)
-	qq, agent, _, rtB, _, tierB := tierTestSetup(t, 1)
+	qq, agent, _, rtB, tierA, tierB := tierTestSetup(t, 1)
 	svc := newTierTestService(pool, qq)
-	// Occupy the single slot with a running task on tier A's runtime.
+	// Occupy the single slot with a running task stamped on tier A. M-887
+	// counts provider_slots per tier stamp, not per runtime.
 	var blockerID pgtype.UUID
-	if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`, agent.ID, agent.RuntimeID).Scan(&blockerID); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`, agent.ID, agent.RuntimeID, util.MustParseUUID(tierA)).Scan(&blockerID); err != nil {
 		t.Fatalf("insert blocker: %v", err)
 	}
 	t.Cleanup(func() {
@@ -170,7 +171,7 @@ func TestResolveAgentTier_BothFullStaysQueued(t *testing.T) {
 			t.Fatalf("set slots: %v", err)
 		}
 		var blockerID pgtype.UUID
-		if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`, agent.ID, sel.RuntimeID).Scan(&blockerID); err != nil {
+		if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`, agent.ID, sel.RuntimeID, sel.ID).Scan(&blockerID); err != nil {
 			t.Fatalf("insert blocker: %v", err)
 		}
 		t.Cleanup(func() {
@@ -414,10 +415,12 @@ func TestTierSweep_BothFullThenSlotFrees(t *testing.T) {
 			t.Fatalf("set slots: %v", err)
 		}
 	}
+	// M-887: capacity is counted per tier stamp, so each blocker carries its
+	// own tier_id; a runtime-wide row would no longer consume a tier slot.
 	var blockers []pgtype.UUID
 	for _, sel := range selections {
 		var bid pgtype.UUID
-		if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`, agent.ID, sel.RuntimeID).Scan(&bid); err != nil {
+		if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`, agent.ID, sel.RuntimeID, sel.ID).Scan(&bid); err != nil {
 			t.Fatalf("insert blocker: %v", err)
 		}
 		blockers = append(blockers, bid)
@@ -472,7 +475,7 @@ func TestTierSweep_BothFullThenSlotFrees(t *testing.T) {
 	}
 	// Still-full sweep is a no-op: re-block tier A, sweep, nothing stamped.
 	var reblock pgtype.UUID
-	if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`, agent.ID, util.MustParseUUID(rtA)).Scan(&reblock); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`, agent.ID, util.MustParseUUID(rtA), util.MustParseUUID(tierA)).Scan(&reblock); err != nil {
 		t.Fatalf("re-block: %v", err)
 	}
 	t.Cleanup(func() {
@@ -619,7 +622,7 @@ func TestResolveExplicitTier_FullTierParks(t *testing.T) {
 		t.Fatalf("set slots: %v", err)
 	}
 	var blockerID pgtype.UUID
-	if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`, agent.ID, tierA.RuntimeID).Scan(&blockerID); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`, agent.ID, tierA.RuntimeID, tierA.ID).Scan(&blockerID); err != nil {
 		t.Fatalf("insert blocker: %v", err)
 	}
 	t.Cleanup(func() {
@@ -688,13 +691,19 @@ func TestPresetFallbackPreservesRequestedTierAndRechecksOwnerOnRetry(t *testing.
 		t.Fatalf("load issue: %v", err)
 	}
 	blockers := make([]pgtype.UUID, 0, 100)
+	// M-887: capacity counts per tier stamp; the blockers carry tierA for the
+	// preset tier and tierB for the rest.
+	tierAUUID := util.MustParseUUID(tierA)
+	tierBUUID := util.MustParseUUID(tierB)
 	for i := 0; i < 100; i++ {
 		runtimeID := util.MustParseUUID(rtB)
+		tierID := tierBUUID
 		if i == 0 {
 			runtimeID = util.MustParseUUID(rtA)
+			tierID = tierAUUID
 		}
 		var blockerID pgtype.UUID
-		if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`, agent.ID, runtimeID).Scan(&blockerID); err != nil {
+		if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`, agent.ID, runtimeID, tierID).Scan(&blockerID); err != nil {
 			t.Fatalf("insert capacity blocker %d: %v", i, err)
 		}
 		blockers = append(blockers, blockerID)

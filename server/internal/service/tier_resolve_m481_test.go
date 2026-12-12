@@ -84,11 +84,19 @@ func TestResolveM481_AllMembersDown(t *testing.T) {
 	_ = qq.DeleteModelTierMembersByTier(ctx, util.MustParseUUID(tierA))
 	_ = qq.DeleteModelTierMembersByTier(ctx, util.MustParseUUID(tierB))
 	seedTierMember(t, qq, tierA, rtA, "freebuff", "model-a", 0, 1)
-	seedTierMember(t, qq, tierB, rtB, "opencode-go", "model-b", 0, 1)
-	// Occupy both runtimes.
-	for _, rt := range []string{rtA, rtB} {
+	memberB := seedTierMember(t, qq, tierB, rtB, "opencode-go", "model-b", 0, 1)
+	// Occupy both members. M-887 counts provider_slots per stamped member, so
+	// the blockers must carry the member they consume.
+	members, err := qq.ListModelTierMembers(ctx, util.MustParseUUID(tierA))
+	if err != nil {
+		t.Fatalf("list members: %v", err)
+	}
+	if len(members) != 1 {
+		t.Fatalf("want 1 member on tier A, got %d", len(members))
+	}
+	for _, m := range []db.ModelTierMember{members[0], memberB} {
 		var blockerID pgtype.UUID
-		if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`, agent.ID, util.MustParseUUID(rt)).Scan(&blockerID); err != nil {
+		if err := pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, tier_member_id, status, priority) VALUES ($1, $2, $3, $4, 'running', 1) RETURNING id`, agent.ID, m.RuntimeID, m.TierID, m.ID).Scan(&blockerID); err != nil {
 			t.Fatalf("insert blocker: %v", err)
 		}
 		t.Cleanup(func() { _, _ = qq.CancelAgentTask(context.Background(), blockerID) })

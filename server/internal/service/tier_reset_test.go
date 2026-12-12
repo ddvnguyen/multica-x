@@ -67,6 +67,44 @@ func TestTierResetAt(t *testing.T) {
 			want: now.Add(45 * time.Minute),
 			ok:   true,
 		},
+		{
+			// The shape a Codebuddy quota 429 carries (M-887): an ISO wall
+			// clock with an explicit UTC offset. 21:23:19 at UTC+8 is
+			// 13:23:19 UTC.
+			name: "codebuddy ISO reset with a positive offset",
+			msg:  "429 Too Many Requests: rate limit reached, reset at 2026-12-02 21:23:19 UTC+8",
+			want: time.Date(2026, 12, 2, 13, 23, 19, 0, time.UTC),
+			ok:   true,
+		},
+		{
+			name: "ISO reset without seconds",
+			msg:  "usage limit exceeded, reset at 2026-12-02 09:05 UTC-05",
+			want: time.Date(2026, 12, 2, 14, 5, 0, 0, time.UTC),
+			ok:   true,
+		},
+		{
+			name: "ISO reset with a colon offset",
+			msg:  "reset at 2026-12-02 20:00:00 UTC+08:00",
+			want: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC),
+			ok:   true,
+		},
+		{
+			// A bare local timestamp would be a guess of up to a day in the
+			// wrong direction, so it keeps the default cooldown.
+			name: "ISO reset without an offset",
+			msg:  "reset at 2026-12-02 21:23:19",
+			ok:   false,
+		},
+		{
+			name: "ISO reset with an impossible date",
+			msg:  "reset at 2026-02-30 21:23:19 UTC+8",
+			ok:   false,
+		},
+		{
+			name: "ISO reset already past",
+			msg:  "reset at 2026-11-30 21:23:19 UTC+8",
+			ok:   false,
+		},
 
 		// Fallbacks: each keeps DefaultTierCooldown.
 		{
@@ -176,5 +214,12 @@ func TestTierCooldownUntil(t *testing.T) {
 	got = tierCooldownUntil(taskfailure.ReasonAgentProviderQuotaLimit.String(), "quota exceeded", now)
 	if !got.Equal(now.Add(DefaultTierCooldown)) {
 		t.Fatalf("unparsable cooldown = %s, want default %s", got, now.Add(DefaultTierCooldown))
+	}
+
+	// M-887: the Codebuddy form names an ISO instant with a UTC offset, and
+	// the cooldown must land on that instant rather than the blind default.
+	iso := "429 Too Many Requests: rate limit reached, reset at 2026-12-02 06:00:00 UTC+8"
+	if got := tierCooldownUntil(taskfailure.ReasonAgentProviderCapacityOrRateLimit.String(), iso, now); !got.Equal(want) {
+		t.Fatalf("ISO cooldown = %s, want %s", got.UTC(), want.UTC())
 	}
 }

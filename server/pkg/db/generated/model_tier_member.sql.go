@@ -18,7 +18,7 @@ INSERT INTO model_tier_member (
     runtime_id, provider_slots, cooldown_until, enabled
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9
-) RETURNING id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at
+) RETURNING id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at, idle_watchdog_strikes
 `
 
 type CreateModelTierMemberParams struct {
@@ -62,6 +62,7 @@ func (q *Queries) CreateModelTierMember(ctx context.Context, arg CreateModelTier
 		&i.Enabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IdleWatchdogStrikes,
 	)
 	return i, err
 }
@@ -85,7 +86,7 @@ func (q *Queries) DeleteModelTierMembersByTier(ctx context.Context, tierID pgtyp
 }
 
 const getModelTierMember = `-- name: GetModelTierMember :one
-SELECT id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at FROM model_tier_member WHERE id = $1
+SELECT id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at, idle_watchdog_strikes FROM model_tier_member WHERE id = $1
 `
 
 func (q *Queries) GetModelTierMember(ctx context.Context, id pgtype.UUID) (ModelTierMember, error) {
@@ -104,12 +105,13 @@ func (q *Queries) GetModelTierMember(ctx context.Context, id pgtype.UUID) (Model
 		&i.Enabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IdleWatchdogStrikes,
 	)
 	return i, err
 }
 
 const getModelTierMemberInTier = `-- name: GetModelTierMemberInTier :one
-SELECT id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at FROM model_tier_member WHERE id = $1 AND tier_id = $2
+SELECT id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at, idle_watchdog_strikes FROM model_tier_member WHERE id = $1 AND tier_id = $2
 `
 
 type GetModelTierMemberInTierParams struct {
@@ -133,12 +135,31 @@ func (q *Queries) GetModelTierMemberInTier(ctx context.Context, arg GetModelTier
 		&i.Enabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IdleWatchdogStrikes,
 	)
 	return i, err
 }
 
+const incrementModelTierMemberIdleStrikes = `-- name: IncrementModelTierMemberIdleStrikes :one
+UPDATE model_tier_member
+SET idle_watchdog_strikes = idle_watchdog_strikes + 1,
+    updated_at = now()
+WHERE id = $1
+RETURNING idle_watchdog_strikes
+`
+
+// M-887: one more consecutive silent-stop (idle_watchdog, zero tools, zero
+// output) on this member. Returns the new strike count so the caller can size
+// the cooldown window (doubling from 30m up to 6h).
+func (q *Queries) IncrementModelTierMemberIdleStrikes(ctx context.Context, id pgtype.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, incrementModelTierMemberIdleStrikes, id)
+	var idle_watchdog_strikes int32
+	err := row.Scan(&idle_watchdog_strikes)
+	return idle_watchdog_strikes, err
+}
+
 const listEnabledModelTierMembersByTier = `-- name: ListEnabledModelTierMembersByTier :many
-SELECT id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at FROM model_tier_member
+SELECT id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at, idle_watchdog_strikes FROM model_tier_member
 WHERE tier_id = $1 AND enabled = TRUE
 ORDER BY position ASC, created_at ASC, id ASC
 `
@@ -165,6 +186,7 @@ func (q *Queries) ListEnabledModelTierMembersByTier(ctx context.Context, tierID 
 			&i.Enabled,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.IdleWatchdogStrikes,
 		); err != nil {
 			return nil, err
 		}
@@ -177,7 +199,7 @@ func (q *Queries) ListEnabledModelTierMembersByTier(ctx context.Context, tierID 
 }
 
 const listModelTierMembers = `-- name: ListModelTierMembers :many
-SELECT id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at FROM model_tier_member
+SELECT id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at, idle_watchdog_strikes FROM model_tier_member
 WHERE tier_id = $1
 ORDER BY position ASC, created_at ASC, id ASC
 `
@@ -204,6 +226,7 @@ func (q *Queries) ListModelTierMembers(ctx context.Context, tierID pgtype.UUID) 
 			&i.Enabled,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.IdleWatchdogStrikes,
 		); err != nil {
 			return nil, err
 		}
@@ -234,6 +257,19 @@ func (q *Queries) ReorderModelTierMembers(ctx context.Context, arg ReorderModelT
 	return err
 }
 
+const resetModelTierMemberIdleStrikes = `-- name: ResetModelTierMemberIdleStrikes :exec
+UPDATE model_tier_member
+SET idle_watchdog_strikes = 0,
+    updated_at = now()
+WHERE id = $1 AND idle_watchdog_strikes <> 0
+`
+
+// M-887: a run completed on this member, so the silent-stop streak is over.
+func (q *Queries) ResetModelTierMemberIdleStrikes(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, resetModelTierMemberIdleStrikes, id)
+	return err
+}
+
 const updateModelTierMember = `-- name: UpdateModelTierMember :one
 UPDATE model_tier_member
 SET position = $2,
@@ -246,7 +282,7 @@ SET position = $2,
     enabled = $9,
     updated_at = now()
 WHERE id = $1
-RETURNING id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at
+RETURNING id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at, idle_watchdog_strikes
 `
 
 type UpdateModelTierMemberParams struct {
@@ -287,6 +323,7 @@ func (q *Queries) UpdateModelTierMember(ctx context.Context, arg UpdateModelTier
 		&i.Enabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IdleWatchdogStrikes,
 	)
 	return i, err
 }

@@ -408,6 +408,23 @@ func (q *Queries) CountActiveAgentsByRuntime(ctx context.Context, runtimeID pgty
 	return count, err
 }
 
+const countActiveTasksByLegacyTier = `-- name: CountActiveTasksByLegacyTier :one
+SELECT count(*) FROM agent_task_queue
+WHERE tier_id = $1
+  AND tier_member_id IS NULL
+  AND status IN ('dispatched', 'running', 'waiting_local_directory')
+`
+
+// Capacity-bearing tasks on a pre-M481 tier that has no members, so rows carry
+// only tier_id. Member-stamped rows are excluded: a tier with members counts
+// through CountActiveTasksByTierMember instead and must not be double counted.
+func (q *Queries) CountActiveTasksByLegacyTier(ctx context.Context, tierID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveTasksByLegacyTier, tierID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countActiveTasksByRuntime = `-- name: CountActiveTasksByRuntime :one
 SELECT count(*) FROM agent_task_queue
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
@@ -418,6 +435,23 @@ WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_dir
 // idx_agent_task_queue_runtime_active (migration 606).
 func (q *Queries) CountActiveTasksByRuntime(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countActiveTasksByRuntime, runtimeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countActiveTasksByTierMember = `-- name: CountActiveTasksByTierMember :one
+SELECT count(*) FROM agent_task_queue
+WHERE tier_member_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
+`
+
+// Capacity-bearing tasks stamped on one tier member (M-887). The tier slot
+// quota (model_tier_member.provider_slots) is a property of the member's
+// provider/model route, not of the host runtime: counting per runtime let two
+// tiers sharing a runtime starve each other. Served by the partial index
+// idx_agent_task_queue_tier_member_active (migration 856).
+func (q *Queries) CountActiveTasksByTierMember(ctx context.Context, tierMemberID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveTasksByTierMember, tierMemberID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

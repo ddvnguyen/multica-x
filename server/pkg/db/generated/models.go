@@ -1883,18 +1883,19 @@ type ModelTier struct {
 }
 
 type ModelTierMember struct {
-	ID            pgtype.UUID        `json:"id"`
-	TierID        pgtype.UUID        `json:"tier_id"`
-	Position      int32              `json:"position"`
-	Provider      string             `json:"provider"`
-	Model         string             `json:"model"`
-	ThinkingLevel pgtype.Text        `json:"thinking_level"`
-	RuntimeID     pgtype.UUID        `json:"runtime_id"`
-	ProviderSlots int32              `json:"provider_slots"`
-	CooldownUntil pgtype.Timestamptz `json:"cooldown_until"`
-	Enabled       bool               `json:"enabled"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	ID                  pgtype.UUID        `json:"id"`
+	TierID              pgtype.UUID        `json:"tier_id"`
+	Position            int32              `json:"position"`
+	Provider            string             `json:"provider"`
+	Model               string             `json:"model"`
+	ThinkingLevel       pgtype.Text        `json:"thinking_level"`
+	RuntimeID           pgtype.UUID        `json:"runtime_id"`
+	ProviderSlots       int32              `json:"provider_slots"`
+	CooldownUntil       pgtype.Timestamptz `json:"cooldown_until"`
+	Enabled             bool               `json:"enabled"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	IdleWatchdogStrikes int32              `json:"idle_watchdog_strikes"`
 }
 
 type ModelTierRole struct {

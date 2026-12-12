@@ -160,7 +160,12 @@ UPDATE model_tier_member SET cooldown_until = $2, updated_at = now() WHERE id = 
 UPDATE model_tier SET cooldown_until = NULL WHERE id = $1;
 
 -- name: ClearModelTierMemberCooldowns :exec
-UPDATE model_tier_member SET cooldown_until = NULL, updated_at = now() WHERE tier_id = $1;
+-- M-887: an explicit "clear cooldown / re-check now" also ends the
+-- idle_watchdog escalation, so the next silent stop starts again at the base
+-- window instead of resuming at the 6h ceiling.
+UPDATE model_tier_member
+SET cooldown_until = NULL, idle_watchdog_strikes = 0, updated_at = now()
+WHERE tier_id = $1;
 
 -- M-351: claim-time provider_slots enforcement. A tier-stamped task claimed
 -- inside the runtime capacity lock asks whether its tier is over capacity:

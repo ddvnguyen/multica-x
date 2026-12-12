@@ -16,6 +16,7 @@ package service
 // the meantime.
 
 import (
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -53,6 +54,11 @@ var (
 
 	// "resets in 3d 15h", "resets in 45m". A duration needs no zone.
 	tierResetDurationPattern = regexp.MustCompile(`(?i)resets?\s+in\s+(?:(\d+)\s*d(?:ays?)?)?\s*(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?`)
+
+	// "reset at 2026-12-12 21:23:19 UTC+8" — the shape a Codebuddy quota 429
+	// carries (M-887). The offset is required: a bare local timestamp would be
+	// a guess of up to a day in the wrong direction, so it keeps the default.
+	tierResetISOPattern = regexp.MustCompile(`(?i)resets?\s+at\s+(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?\s*(?:utc|gmt)?\s*([+-]\d{1,2}(?::?\d{2})?)`)
 )
 
 // promptPolicyRefusedCooldown arms a cooldown for a usage-policy refusal: the
@@ -62,6 +68,57 @@ var (
 // works around, and a multi-day or week-long window silently removed a
 // workspace's capacity (the 6-day freebuff-solar cooling was the report).
 const promptPolicyRefusedCooldown = time.Hour
+
+// M-887: a silent stop is a different failure from a stated provider reset.
+// The daemon's watchdog kills a run whose backend produced no message, no tool
+// call and no output for the first-output window — the shape an upstream 429
+// takes over the OpenCode ACP transport, where the retry never surfaces.
+//
+// The base window is 30 minutes and doubles on each consecutive strike up to
+// tierIdleWatchdogMaxCooldown (6h), so a burst of triggers on a dead member
+// cannot keep re-running it, while a single transient silence does not take
+// the tier away for the rest of the day. A completed run on the member resets
+// the streak. MULTICA_TIER_IDLE_WATCHDOG_COOLDOWN overrides the base.
+const DefaultTierIdleWatchdogCooldown = 30 * time.Minute
+
+// tierIdleWatchdogMaxCooldown is the ceiling the doubling window may reach.
+const tierIdleWatchdogMaxCooldown = 6 * time.Hour
+
+// tierIdleWatchdogCooldownBase is the first-strike window. Read once at
+// startup: it is an operational tuning knob, not a per-request decision.
+var tierIdleWatchdogCooldownBase = tierIdleWatchdogBaseFromEnv()
+
+func tierIdleWatchdogBaseFromEnv() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("MULTICA_TIER_IDLE_WATCHDOG_COOLDOWN"))
+	if raw == "" {
+		return DefaultTierIdleWatchdogCooldown
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return DefaultTierIdleWatchdogCooldown
+	}
+	return d
+}
+
+// tierIdleWatchdogCooldown sizes the window for strikes consecutive silent
+// stops on one member (1 = the first). Doubling stops at the ceiling.
+func tierIdleWatchdogCooldown(strikes int32) time.Duration {
+	if strikes < 1 {
+		strikes = 1
+	}
+	base := tierIdleWatchdogCooldownBase
+	if base <= 0 {
+		base = DefaultTierIdleWatchdogCooldown
+	}
+	d := base
+	for i := int32(1); i < strikes && d < tierIdleWatchdogMaxCooldown; i++ {
+		d *= 2
+	}
+	if d > tierIdleWatchdogMaxCooldown {
+		d = tierIdleWatchdogMaxCooldown
+	}
+	return d
+}
 
 // tierCooldownUntil is the cooldown deadline to arm after reason's failure:
 // the provider's stated reset when the message carries one, DefaultTierCooldown
@@ -86,11 +143,97 @@ func tierResetAt(errMsg string, now time.Time) (time.Time, bool) {
 	if at, ok := tierResetFromDuration(errMsg, now); ok {
 		return at, true
 	}
+	if at, ok := tierResetFromISO(errMsg, now); ok {
+		return at, true
+	}
 	match := tierResetClockPattern.FindStringSubmatch(errMsg)
 	if match == nil {
 		return time.Time{}, false
 	}
 	return tierResetFromClock(match, now)
+}
+
+// tierResetFromISO handles "reset at YYYY-MM-DD HH:MM[:SS] UTC±N". groups are
+// the ISO pattern's submatches: year, month, day, hour, minute, optional
+// second, signed offset.
+func tierResetFromISO(errMsg string, now time.Time) (time.Time, bool) {
+	match := tierResetISOPattern.FindStringSubmatch(errMsg)
+	if match == nil {
+		return time.Time{}, false
+	}
+	year, yerr := strconv.Atoi(match[1])
+	month, moerr := strconv.Atoi(match[2])
+	day, derr := strconv.Atoi(match[3])
+	hour, herr := strconv.Atoi(match[4])
+	minute, mierr := strconv.Atoi(match[5])
+	second := 0
+	var serr error
+	if match[6] != "" {
+		second, serr = strconv.Atoi(match[6])
+	}
+	offset, ook := tierResetOffsetSeconds(match[7])
+	if yerr != nil || moerr != nil || derr != nil || herr != nil || mierr != nil || serr != nil || !ook {
+		return time.Time{}, false
+	}
+	if year < 1970 || month < 1 || month > 12 || day < 1 || day > 31 ||
+		hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 {
+		return time.Time{}, false
+	}
+	loc := time.FixedZone("", offset)
+	at := time.Date(year, time.Month(month), day, hour, minute, second, 0, loc)
+	// Reject a wall clock the calendar normalized away (Feb 30 → Mar 2).
+	if at.Day() != day || int(at.Month()) != month {
+		return time.Time{}, false
+	}
+	if !at.After(now) {
+		return time.Time{}, false
+	}
+	if at.Sub(now) > tierResetMaxHorizon {
+		return time.Time{}, false
+	}
+	return at.UTC(), true
+}
+
+// tierResetOffsetSeconds parses the "+N", "+NN", "+NNMM" and "+NN:MM" offsets
+// a UTC-relative reset names.
+func tierResetOffsetSeconds(text string) (int, bool) {
+	text = strings.TrimSpace(text)
+	if len(text) < 2 {
+		return 0, false
+	}
+	sign := 1
+	switch text[0] {
+	case '+':
+	case '-':
+		sign = -1
+	default:
+		return 0, false
+	}
+	digits := strings.ReplaceAll(text[1:], ":", "")
+	if len(digits) < 1 || len(digits) > 4 {
+		return 0, false
+	}
+	hours := 0
+	minutes := 0
+	var err error
+	switch {
+	case len(digits) <= 2:
+		hours, err = strconv.Atoi(digits)
+	case len(digits) == 3:
+		hours, err = strconv.Atoi(digits[:1])
+		if err == nil {
+			minutes, err = strconv.Atoi(digits[1:])
+		}
+	case len(digits) == 4:
+		hours, err = strconv.Atoi(digits[:2])
+		if err == nil {
+			minutes, err = strconv.Atoi(digits[2:])
+		}
+	}
+	if err != nil || hours > 14 || minutes > 59 {
+		return 0, false
+	}
+	return sign * (hours*3600 + minutes*60), true
 }
 
 // tierResetFromDuration handles the "resets in 3d 15h" form.

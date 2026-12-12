@@ -46,6 +46,10 @@ const REASON_CLASS: Record<string, FailureClass> = {
   timeout: "timeout",
   "agent_error.agent_timeout": "timeout",
   codex_semantic_inactivity: "timeout",
+  // M-887: the daemon's watchdog force-stopped a run whose backend went
+  // silent. It reads as a hung run, and a wasted stop additionally cools the
+  // tier member, but the dashboard class is the same timeout story.
+  idle_watchdog: "timeout",
 
   // The upstream model API misbehaved or was asked for something it rejected.
   "agent_error.provider_server_error": "provider",

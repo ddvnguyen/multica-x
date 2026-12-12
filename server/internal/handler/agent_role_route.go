@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -223,18 +224,15 @@ func (h *Handler) roleRouteMember(ctx context.Context, m db.ModelTierMember, run
 				s := seen.Time.UTC().Format(time.RFC3339)
 				out.RuntimeLastSeenAt = &s
 			}
-			slots := int64(m.ProviderSlots)
-			if slots < 1 {
-				slots = 1
-			}
-			running, err := h.Queries.CountActiveTasksByRuntime(ctx, rt.ID)
+			// M-887: the probe shares the resolver's capacity formula, so
+			// free_slots counts the member's own stamped runs and respects
+			// the runtime's host-wide max_concurrent_tasks.
+			free, err := service.MemberFreeSlots(ctx, h.Queries, m, rt)
 			if err != nil {
 				return RoleRouteMemberResponse{}, err
 			}
-			if !cooling {
-				if free := slots - running; free > 0 {
-					out.FreeSlots = free
-				}
+			if !cooling && free > 0 {
+				out.FreeSlots = free
 			}
 		}
 	}

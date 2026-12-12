@@ -40,6 +40,23 @@ SET position = $2,
 WHERE id = $1
 RETURNING *;
 
+-- name: IncrementModelTierMemberIdleStrikes :one
+-- M-887: one more consecutive silent-stop (idle_watchdog, zero tools, zero
+-- output) on this member. Returns the new strike count so the caller can size
+-- the cooldown window (doubling from 30m up to 6h).
+UPDATE model_tier_member
+SET idle_watchdog_strikes = idle_watchdog_strikes + 1,
+    updated_at = now()
+WHERE id = $1
+RETURNING idle_watchdog_strikes;
+
+-- name: ResetModelTierMemberIdleStrikes :exec
+-- M-887: a run completed on this member, so the silent-stop streak is over.
+UPDATE model_tier_member
+SET idle_watchdog_strikes = 0,
+    updated_at = now()
+WHERE id = $1 AND idle_watchdog_strikes <> 0;
+
 -- name: DeleteModelTierMember :exec
 DELETE FROM model_tier_member WHERE id = $1;
 

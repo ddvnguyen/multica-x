@@ -508,7 +508,7 @@ func TestResolve443_UnavailableCandidatesSkippedInIdxOrder(t *testing.T) {
 		t.Fatalf("shrink unknown-a: %v", err)
 	}
 	var blocker pgtype.UUID
-	if err := s.pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`, eng3.ID, util.MustParseUUID(util.UUIDToString(rtSlot))).Scan(&blocker); err != nil {
+	if err := s.pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`, eng3.ID, util.MustParseUUID(util.UUIDToString(rtSlot)), unknownA.ID).Scan(&blocker); err != nil {
 		t.Fatalf("insert blocker: %v", err)
 	}
 	t.Cleanup(func() { _, _ = s.qq.CancelAgentTask(context.Background(), blocker) })
@@ -532,15 +532,22 @@ func TestRestamp443_UnknownIdx0StampsUnverified(t *testing.T) {
 	unknown0 := s.tier(t, "unknown-0", 0, rt, []string{"engineer"}, false, nil)
 	known1 := s.tier(t, "known-1", 1, rt, []string{"engineer"}, false, i32(60))
 	s.selectTiers(t, eng, unknown0, known1)
-	// One slot per tier runtime; occupy it so both candidates are full.
+	// One slot per tier; occupy both. M-887 counts capacity per tier stamp,
+	// not per runtime, so two tiers on one runtime each need their own
+	// blocker to be full.
 	if _, err := s.pool.Exec(ctx, `UPDATE model_tier SET provider_slots = 1 WHERE workspace_id = $1`, util.MustParseUUID(s.wsID)); err != nil {
 		t.Fatalf("shrink slots: %v", err)
 	}
 	var blocker pgtype.UUID
-	if err := s.pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`, eng.ID, util.MustParseUUID(util.UUIDToString(rt))).Scan(&blocker); err != nil {
+	if err := s.pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`, eng.ID, util.MustParseUUID(util.UUIDToString(rt)), known1.ID).Scan(&blocker); err != nil {
 		t.Fatalf("insert blocker: %v", err)
 	}
 	t.Cleanup(func() { _, _ = s.qq.CancelAgentTask(context.Background(), blocker) })
+	var blocker0 pgtype.UUID
+	if err := s.pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`, eng.ID, util.MustParseUUID(util.UUIDToString(rt)), unknown0.ID).Scan(&blocker0); err != nil {
+		t.Fatalf("insert blocker for idx 0: %v", err)
+	}
+	t.Cleanup(func() { _, _ = s.qq.CancelAgentTask(context.Background(), blocker0) })
 
 	issueID := util.MustParseUUID(newTierTestIssue(t, s.pool, eng))
 	issueRow, err := s.qq.GetIssue(ctx, issueID)
@@ -554,7 +561,7 @@ func TestRestamp443_UnknownIdx0StampsUnverified(t *testing.T) {
 	if task.RuntimeID.Valid || task.TierID.Valid {
 		t.Fatalf("stamped despite full tiers: runtime %v tier %v", task.RuntimeID.Valid, task.TierID.Valid)
 	}
-	if _, err := s.qq.CancelAgentTask(ctx, blocker); err != nil {
+	if _, err := s.qq.CancelAgentTask(ctx, blocker0); err != nil {
 		t.Fatalf("free slot: %v", err)
 	}
 	stamped := s.svc.RestampRuntimelessTierTasks(ctx)

@@ -438,6 +438,10 @@ type TaskResult struct {
 	EnvRoot            string `json:"-"` // env root dir for writing GC metadata (not sent to server)
 	FailureReason      string `json:"-"` // classifier forwarded to FailTask on the blocked path; empty falls back to 'agent_error'
 	NoToolCallsStarted bool   `json:"-"` // positive evidence from the original prompt
+	// OutputBytes is the size of the assistant output this run produced before
+	// it ended. Sent on a failure so the tier layer can tell a wasted silent
+	// stop (no tool call, no output) from a hang after real work (M-887).
+	OutputBytes int64 `json:"-"`
 	// SessionRolloutMissing is set when the daemon withheld this task's Codex
 	// session because its rollout was not in the store (MUL-5305). Forwarded to
 	// the terminal report so the server clears the resume pointer and flags the

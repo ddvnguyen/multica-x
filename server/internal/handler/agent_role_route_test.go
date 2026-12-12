@@ -9,6 +9,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // roleRouteFixture is one Role (offline, runtime-less) with a single
@@ -258,7 +259,17 @@ func TestGetAgentRoleRouteManualOnly(t *testing.T) {
 func TestGetAgentRoleRouteNoCapacity(t *testing.T) {
 	fx := setupRoleRoute(t, testutil.Cols{"provider_slots": 1},
 		testutil.Cols{"provider_slots": 1}, nil)
-	dbfx.Task(t, fx.roleID, testutil.Cols{"status": "running", "runtime_id": fx.rtID})
+	// M-887: provider_slots is counted per stamped tier member, so the active
+	// run must carry the member's stamp to consume the slot.
+	var memberID string
+	if err := dbfx.Pool.QueryRow(context.Background(),
+		`SELECT id FROM model_tier_member WHERE tier_id = $1`, util.MustParseUUID(fx.tierID)).Scan(&memberID); err != nil {
+		t.Fatalf("load member: %v", err)
+	}
+	dbfx.Task(t, fx.roleID, testutil.Cols{
+		"status": "running", "runtime_id": fx.rtID,
+		"tier_id": fx.tierID, "tier_member_id": memberID,
+	})
 
 	route, code := getRoleRoute(t, testUserID, fx.roleID)
 	if code != http.StatusOK {

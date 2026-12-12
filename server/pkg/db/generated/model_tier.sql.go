@@ -52,9 +52,14 @@ func (q *Queries) ClearModelTierCooldowns(ctx context.Context, id pgtype.UUID) e
 }
 
 const clearModelTierMemberCooldowns = `-- name: ClearModelTierMemberCooldowns :exec
-UPDATE model_tier_member SET cooldown_until = NULL, updated_at = now() WHERE tier_id = $1
+UPDATE model_tier_member
+SET cooldown_until = NULL, idle_watchdog_strikes = 0, updated_at = now()
+WHERE tier_id = $1
 `
 
+// M-887: an explicit "clear cooldown / re-check now" also ends the
+// idle_watchdog escalation, so the next silent stop starts again at the base
+// window instead of resuming at the 6h ceiling.
 func (q *Queries) ClearModelTierMemberCooldowns(ctx context.Context, tierID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, clearModelTierMemberCooldowns, tierID)
 	return err

@@ -363,6 +363,10 @@ type terminalTaskReport struct {
 	failureReason  string
 	// noToolCallsStarted accompanies a verified Trae prompt failure.
 	noToolCallsStarted bool
+	// outputBytes is the assistant output the run produced before failing.
+	// Carried to the server so a zero-tool, zero-output watchdog stop can be
+	// cooled and failed over (M-887).
+	outputBytes int64
 	// sessionRolloutMissing is true when the daemon withheld this task's Codex
 	// session because its rollout was not in the store (MUL-5305). The server
 	// clears the resume pointer and flags the continuity gap for the next claim.
@@ -7148,6 +7152,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			branchName:            result.BranchName,
 			failureReason:         failureReason,
 			noToolCallsStarted:    result.NoToolCallsStarted,
+			outputBytes:           result.OutputBytes,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
 			initContext:           result.InitContext,
@@ -11076,14 +11081,29 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if comment == "" {
 			comment = idleWatchdogReason(d.cfg.AgentIdleWatchdog)
 		}
+		// M-887: the backends assemble Result.Output at turn end, so a
+		// watchdog kill can leave it empty even after streamed text. The
+		// drain observer saw every message; any observed output means the run
+		// was not wasted, and a size of 1 is enough for the server's
+		// zero-output test without inventing a byte count.
+		outputBytes := int64(len(result.Output))
+		if outputBytes == 0 && outputObserver.sawOutput() {
+			outputBytes = 1
+		}
 		return TaskResult{
 			Status:        "blocked",
 			Comment:       comment,
 			SessionID:     result.SessionID,
 			WorkDir:       env.WorkDir,
 			EnvRoot:       env.RootDir,
-			FailureReason: "idle_watchdog",
-			Usage:         usageEntries,
+			FailureReason: taskfailure.ReasonIdleWatchdog.String(),
+			// M-887: the server cools the member and fails over only when the
+			// stop was wasted — no tool call and no output. The watchdog is the
+			// visible symptom of a provider that accepted the task and went
+			// silent (an upstream 429 over ACP), not of a hung tool.
+			NoToolCallsStarted: tools == 0,
+			OutputBytes:        outputBytes,
+			Usage:              usageEntries,
 		}, nil
 	case "cancelled":
 		// handleTask distinguishes daemon shutdown from explicit cancellation

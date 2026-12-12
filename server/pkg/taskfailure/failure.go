@@ -104,6 +104,17 @@ const (
 	// agent timeout path.
 	ReasonTimeout Reason = "timeout"
 
+	// ReasonIdleWatchdog: the daemon's watchdog force-stopped a run whose
+	// backend went silent. It is not a statement about the task's work but
+	// about the provider: over the OpenCode ACP transport an upstream 429
+	// (rate limit) never fails the turn, so the run produces no message, no
+	// tool call and no output until the first-output watchdog kills it. The
+	// tier layer treats such a *wasted* stop (NoToolCallsStarted and zero
+	// output) as a member refusal: arm the member cooldown and fail over.
+	// A stop after real output is a genuine hang and keeps the flat path.
+	// Written by the daemon's idle_watchdog result branch.
+	ReasonIdleWatchdog Reason = "idle_watchdog"
+
 	// Process cleanup is a separate, non-retryable failure even when the
 	// provider succeeded or the user cancelled. Blocked successors do not
 	// create a new cleanup obligation of their own.
@@ -337,6 +348,7 @@ var allReasons = []Reason{
 	ReasonRuntimeReconnectTimeout,
 	ReasonRuntimeRecovery,
 	ReasonTimeout,
+	ReasonIdleWatchdog,
 	ReasonProcessCleanupUnconfirmed,
 	ReasonProcessCleanupBlocked,
 	ReasonIterationLimit,

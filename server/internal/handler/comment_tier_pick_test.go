@@ -186,8 +186,8 @@ func TestCommentTierPick_PlainPlusTieredRunsBoth(t *testing.T) {
 	agentUUID := util.MustParseUUID(fix.roleID)
 	var blockerID string
 	if err := testPool.QueryRow(context.Background(),
-		`INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`,
-		agentUUID, util.MustParseUUID(fix.rtA)).Scan(&blockerID); err != nil {
+		`INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`,
+		agentUUID, util.MustParseUUID(fix.rtA), util.MustParseUUID(fix.tierA)).Scan(&blockerID); err != nil {
 		t.Fatalf("insert blocker: %v", err)
 	}
 	t.Cleanup(func() {
@@ -282,8 +282,8 @@ func TestCommentTierPick_PlainFastSlowTriple(t *testing.T) {
 	agentUUID := util.MustParseUUID(fix.roleID)
 	var blockerID string
 	if err := testPool.QueryRow(context.Background(),
-		`INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`,
-		agentUUID, util.MustParseUUID(fix.rtA)).Scan(&blockerID); err != nil {
+		`INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`,
+		agentUUID, util.MustParseUUID(fix.rtA), util.MustParseUUID(fix.tierA)).Scan(&blockerID); err != nil {
 		t.Fatalf("insert blocker: %v", err)
 	}
 	t.Cleanup(func() {

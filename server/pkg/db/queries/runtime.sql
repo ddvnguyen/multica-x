@@ -805,3 +805,21 @@ SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg('runtime_id')::uuid::text
 -- idx_agent_task_queue_runtime_active (migration 606).
 SELECT count(*) FROM agent_task_queue
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory');
+
+-- name: CountActiveTasksByTierMember :one
+-- Capacity-bearing tasks stamped on one tier member (M-887). The tier slot
+-- quota (model_tier_member.provider_slots) is a property of the member's
+-- provider/model route, not of the host runtime: counting per runtime let two
+-- tiers sharing a runtime starve each other. Served by the partial index
+-- idx_agent_task_queue_tier_member_active (migration 856).
+SELECT count(*) FROM agent_task_queue
+WHERE tier_member_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory');
+
+-- name: CountActiveTasksByLegacyTier :one
+-- Capacity-bearing tasks on a pre-M481 tier that has no members, so rows carry
+-- only tier_id. Member-stamped rows are excluded: a tier with members counts
+-- through CountActiveTasksByTierMember instead and must not be double counted.
+SELECT count(*) FROM agent_task_queue
+WHERE tier_id = $1
+  AND tier_member_id IS NULL
+  AND status IN ('dispatched', 'running', 'waiting_local_directory');

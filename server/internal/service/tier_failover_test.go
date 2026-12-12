@@ -523,10 +523,26 @@ func TestTierFailoverEligible(t *testing.T) {
 		task    db.AgentTaskQueue
 		reason  string
 		retried bool
+		idle    bool
 		want    bool
 	}{
 		{name: "auto tier run on quota", task: tiered, reason: quota, want: true},
 		{name: "auto tier run on capacity", task: tiered, reason: capacity, want: true},
+		{
+			name:   "wasted silent stop (idle watchdog, no tools, no output)",
+			task:   tiered,
+			reason: taskfailure.ReasonIdleWatchdog.String(),
+			idle:   true,
+			want:   true,
+		},
+		{
+			// A watchdog stop after real output is a genuine hang, not a
+			// provider refusal, so it keeps the flat path (M-887).
+			name:   "idle watchdog after output",
+			task:   tiered,
+			reason: taskfailure.ReasonIdleWatchdog.String(),
+			want:   false,
+		},
 		{
 			name:   "explicit pick",
 			task:   withTier(tiered, func(q *db.AgentTaskQueue) { q.TierExplicit = true }),
@@ -556,7 +572,7 @@ func TestTierFailoverEligible(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tierFailoverEligible(tc.task, tc.reason, tc.retried); got != tc.want {
+			if got := tierFailoverEligible(tc.task, tc.reason, tc.retried, tc.idle); got != tc.want {
 				t.Fatalf("eligible = %v, want %v", got, tc.want)
 			}
 		})
