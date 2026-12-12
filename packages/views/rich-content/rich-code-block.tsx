@@ -42,17 +42,22 @@ import {
 } from "../editor/html-block-preview";
 import { highlightCodeHtml } from "../editor/syntax-highlight";
 import { LazyRichBlock } from "./lazy-rich-block";
+import { A2uiBlock } from "./a2ui/a2ui-block";
+import {
+  A2UI_BLOCK_DEFAULT_RESERVED_PX,
+  reservedA2uiBlockHeightPx,
+} from "./a2ui/reserved";
 
 /**
  * Languages that may become a rich block. Anything else — including unknown
  * and absent languages — renders as static highlighted code.
  */
-export type RichFenceLanguage = "mermaid" | "html";
+export type RichFenceLanguage = "mermaid" | "html" | "a2ui";
 
 export function isRichFenceLanguage(
   language: string | undefined,
 ): language is RichFenceLanguage {
-  return language === "mermaid" || language === "html";
+  return language === "mermaid" || language === "html" || language === "a2ui";
 }
 
 /**
@@ -72,6 +77,7 @@ export function shouldUpgradeFence(
 // memo additionally keeps it from re-rendering.
 const MemoMermaidBlock = memo(MermaidBlock);
 const MemoHtmlBlockPreview = memo(HtmlBlockPreview);
+const MemoA2uiBlock = memo(A2uiBlock);
 
 /**
  * Static lowlight-highlighted `<code>`, matching the editable Tiptap code
@@ -189,8 +195,10 @@ export function RichFenceBlock({
     <LazyRichBlock reservedHeightPx={reservedHeightPx} sourceKey={body}>
       {language === "mermaid" ? (
         <MemoMermaidBlock chart={body} title={title} />
-      ) : (
+      ) : language === "html" ? (
         <MemoHtmlBlockPreview html={body} title={title} />
+      ) : (
+        <MemoA2uiBlock body={body} title={title} />
       )}
     </LazyRichBlock>
   );
@@ -199,11 +207,13 @@ export function RichFenceBlock({
 const DEFAULT_RESERVED_PX: Record<RichFenceLanguage, number> = {
   mermaid: MERMAID_BLOCK_DEFAULT_RESERVED_PX,
   html: HTML_BLOCK_DEFAULT_RESERVED_PX,
+  a2ui: A2UI_BLOCK_DEFAULT_RESERVED_PX,
 };
 
 const cachedReservedPx: Record<RichFenceLanguage, (body: string) => number> = {
   mermaid: reservedMermaidBlockHeightPx,
   html: reservedHtmlBlockHeightPx,
+  a2ui: reservedA2uiBlockHeightPx,
 };
 
 /**

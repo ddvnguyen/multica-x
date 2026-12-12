@@ -563,7 +563,9 @@ describe("text contrast", () => {
     });
   });
 
-  it("product UI expresses text hierarchy with tokens, not transparency", () => {
+  // Whole-repo filesystem scan: a cold CI runner reads several thousand files
+  // and blows the 5s vitest default before the detector runs at all.
+  it("product UI expresses text hierarchy with tokens, not transparency", { timeout: 30_000 }, () => {
     const violations: string[] = [];
 
     for (const root of scanRoots) {
