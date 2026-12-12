@@ -102,6 +102,16 @@ type ExecOptions struct {
 	// daemon-wide zero still disables the watchdog entirely, and an in-flight
 	// tool continues to use the separate tool watchdog budget.
 	IdleWatchdogTimeout time.Duration
+	// FirstOutputWatchdog is the effective bound the daemon's watchdog applies
+	// to a run that has produced no message yet: the first-output budget when
+	// it is armed, otherwise the idle window, and zero when the watchdog suite
+	// is disabled. The daemon fills it in before Execute so a backend can
+	// decide, from inside the run, whether waiting longer is futile — the
+	// opencode ACP backend fails a known provider rate limit whose scheduled
+	// retry lands after this bound instead of going silent until the watchdog
+	// kills the turn as idle_watchdog (M-889). Zero means "no bound known":
+	// the backend keeps waiting.
+	FirstOutputWatchdog time.Duration
 	// HandshakeTimeout bounds startup RPCs for providers with a long-lived
 	// protocol transport, including Codex app-server and Claude SDK hooks;
 	// zero uses the provider default rather than disabling the bound.

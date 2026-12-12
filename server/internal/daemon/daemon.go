@@ -11558,6 +11558,36 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	agentCtx, agentCancel := context.WithCancel(ctx)
 	defer agentCancel()
 
+	// The silence budgets the watchdog below will apply are computed before
+	// Execute so the backend receives them on the same ExecOptions: a run that
+	// has produced no message is force-stopped after the first-output budget
+	// when it is armed (and the idle window otherwise), and the opencode ACP
+	// backend needs that bound to fail a known provider rate limit whose
+	// scheduled retry lands after it rather than waiting into the kill (M-889).
+	idleWindow := d.cfg.AgentIdleWatchdog
+	// A provider may opt into a shorter per-run no-message budget. The global
+	// zero remains authoritative so MULTICA_AGENT_IDLE_WATCHDOG=0 still disables
+	// the entire watchdog suite. Tool calls continue to use AgentToolWatchdog.
+	if idleWindow > 0 && opts.IdleWatchdogTimeout > 0 && opts.IdleWatchdogTimeout < idleWindow {
+		idleWindow = opts.IdleWatchdogTimeout
+	}
+	var idleWatchdogThreshold atomic.Int64
+	idleWatchdogThreshold.Store(int64(idleWindow))
+	// A run that has not produced its first message or tool call yet gets the
+	// shorter first-output budget instead of the full idle window. It is only
+	// meaningful while the idle watchdog is enabled and only when it is
+	// strictly shorter, so any inconsistent value simply drops the early
+	// budget and leaves the idle window as the sole bound.
+	firstOutputBudget := d.cfg.AgentFirstOutputWatchdog
+	if firstOutputBudget > 0 && (idleWindow <= 0 || firstOutputBudget >= idleWindow) {
+		firstOutputBudget = 0
+	}
+	silentRunBound := firstOutputBudget
+	if silentRunBound == 0 {
+		silentRunBound = idleWindow
+	}
+	opts.FirstOutputWatchdog = silentRunBound
+
 	session, err := backend.Execute(agentCtx, prompt, opts)
 	if err != nil {
 		// One provider-agnostic boundary for launches: every backend's
@@ -11642,25 +11672,9 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	var idleWatchdogFired atomic.Bool
 	// idleWatchdogThreshold records (as nanos) which silence budget actually
 	// tripped the watchdog — the idle window or the larger in-flight-tool
-	// window — so the failure message reports the real duration.
-	idleWindow := d.cfg.AgentIdleWatchdog
-	// A provider may opt into a shorter per-run no-message budget. The global
-	// zero remains authoritative so MULTICA_AGENT_IDLE_WATCHDOG=0 still disables
-	// the entire watchdog suite. Tool calls continue to use AgentToolWatchdog.
-	if idleWindow > 0 && opts.IdleWatchdogTimeout > 0 && opts.IdleWatchdogTimeout < idleWindow {
-		idleWindow = opts.IdleWatchdogTimeout
-	}
-	var idleWatchdogThreshold atomic.Int64
-	idleWatchdogThreshold.Store(int64(idleWindow))
-	// A run that has not produced its first message or tool call yet gets the
-	// shorter first-output budget instead of the full idle window. It is only
-	// meaningful while the idle watchdog is enabled and only when it is
-	// strictly shorter, so any inconsistent value simply drops the early
-	// budget and leaves the idle window as the sole bound.
-	firstOutputBudget := d.cfg.AgentFirstOutputWatchdog
-	if firstOutputBudget > 0 && (idleWindow <= 0 || firstOutputBudget >= idleWindow) {
-		firstOutputBudget = 0
-	}
+	// window — so the failure message reports the real duration. It, and the
+	// silence budgets it reports on, were computed above, before Execute, so
+	// the backend could receive the same bound on its ExecOptions.
 	// watchdogReason names the budget that actually fired. Reading both flags
 	// here rather than at each terminal branch keeps the three branches (result
 	// hand-off, result delivered after cancel, plain force stop) worded the same.

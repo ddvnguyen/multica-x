@@ -3,8 +3,12 @@ package agent
 import (
 	"encoding/json"
 	"log/slog"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func TestOpencodeUsesACP(t *testing.T) {
@@ -156,5 +160,120 @@ func TestOpencodeACPChildUpdate(t *testing.T) {
 	}
 	if opencodeACPChildUpdate(json.RawMessage(`{"sessionUpdate":"agent_message_chunk","_meta":{}}`)) {
 		t.Fatal("parent update recognised as child")
+	}
+}
+
+// opencodeRateLimitRetryParamsFrame is the notification params recorded from
+// opencode v2.5.1 over `opencode acp` during an upstream 429 on
+// opencode-go/beam-contributor (M-889): about 0.7 s after session/prompt the
+// agent announces its scheduled retry, then the turn goes silent until
+// nextRetryAt. The session id is a stand-in for the recording's; nothing else
+// differs.
+const opencodeRateLimitRetryParamsFrame = `{"sessionId":"ses_probe","update":{"sessionUpdate":"session_info_update","_meta":{"opencode/retry":{"attempt":2,"nextRetryAt":"2026-12-12T07:55:05.698Z","error":{"type":"provider.rate-limit","message":"Rate limit exceeded. Please try again later.","status":429,"response":{"body":"{\"error\":{\"type\":\"rate_limit_error\",\"message\":\"Rate limit exceeded. Please try again later.\"}}"},"retryAfterMs":58795000}}}}}`
+
+func TestOpencodeACPRateLimitRetryParsesRecordedFrame(t *testing.T) {
+	t.Parallel()
+	retry, ok := opencodeACPRateLimitRetry(json.RawMessage(opencodeRateLimitRetryParamsFrame))
+	if !ok {
+		t.Fatal("recorded frame not recognised as a rate-limit retry")
+	}
+	if retry.attempt != 2 || retry.status != 429 || retry.errType != "provider.rate-limit" {
+		t.Fatalf("retry = %+v", retry)
+	}
+	if retry.message != "Rate limit exceeded. Please try again later." {
+		t.Fatalf("message = %q", retry.message)
+	}
+	if retry.retryAfter != 58795000*time.Millisecond {
+		t.Fatalf("retryAfter = %s, want 58795000ms", retry.retryAfter)
+	}
+	if want := time.Date(2026, 12, 12, 7, 55, 5, 698000000, time.UTC); !retry.nextRetryAt.Equal(want) {
+		t.Fatalf("nextRetryAt = %s, want %s", retry.nextRetryAt, want)
+	}
+}
+
+func TestOpencodeACPRateLimitRetryRejectsOtherUpdates(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"title update":         `{"sessionId":"s","update":{"sessionUpdate":"session_info_update","title":"Greeting"}}`,
+		"cleared retry":        `{"sessionId":"s","update":{"sessionUpdate":"session_info_update","_meta":{"opencode/retry":null}}}`,
+		"other retry kind":     `{"sessionId":"s","update":{"sessionUpdate":"session_info_update","_meta":{"opencode/retry":{"attempt":3,"nextRetryAt":"2026-12-12T08:00:00Z","error":{"type":"provider.internal-server-error","message":"boom","status":500,"retryAfterMs":1000}}}}}`,
+		"message chunk":        `{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}`,
+		"malformed retry meta": `{"sessionId":"s","update":{"sessionUpdate":"session_info_update","_meta":{"opencode/retry":"nope"}}}`,
+		"not json":             `not json`,
+	}
+	for name, params := range cases {
+		if retry, ok := opencodeACPRateLimitRetry(json.RawMessage(params)); ok {
+			t.Errorf("%s: recognised as %+v, want rejection", name, retry)
+		}
+	}
+	// A 529 counts as the same refusal class as a 429.
+	ok529 := `{"sessionId":"s","update":{"sessionUpdate":"session_info_update","_meta":{"opencode/retry":{"attempt":2,"nextRetryAt":"2026-12-12T08:00:00Z","error":{"type":"provider.overloaded","message":"busy","status":529,"retryAfterMs":60000}}}}}`
+	if retry, ok := opencodeACPRateLimitRetry(json.RawMessage(ok529)); !ok || retry.status != 529 {
+		t.Fatalf("529 overload frame: retry = %+v ok = %v", retry, ok)
+	}
+}
+
+func TestOpencodeRateLimitFailureCarriesClassifierAndResetText(t *testing.T) {
+	t.Parallel()
+	retry, ok := opencodeACPRateLimitRetry(json.RawMessage(opencodeRateLimitRetryParamsFrame))
+	if !ok {
+		t.Fatal("recorded frame not recognised")
+	}
+	got := opencodeRateLimitFailure(retry)
+	// 58795000ms = 16h 19m 55s, rounded UP so the cooldown never re-opens
+	// the tier before the provider's window does.
+	want := "opencode: provider rate limit (HTTP 429): Rate limit exceeded. Please try again later.; resets in 16h 20m"
+	if got != want {
+		t.Fatalf("failure text = %q\nwant %q", got, want)
+	}
+	// The phrase must stay parseable by the tier fail path. This mirrors
+	// tierResetDurationPattern in internal/service/tier_reset.go — that
+	// package's parser is unexported and importing it would cycle, so the
+	// shape is asserted here against the same source text.
+	resetPhrase := `resets in 16h 20m`
+	durationPattern := regexp.MustCompile(`(?i)resets?\s+in\s+(?:(\d+)\s*d(?:ays?)?)?\s*(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?`)
+	if match := durationPattern.FindStringSubmatch(got); match == nil || match[0] != resetPhrase {
+		t.Fatalf("reset phrase %q not matched by the tier reset duration pattern in %q", resetPhrase, got)
+	}
+	// The same text must classify into the capacity/rate-limit reason the
+	// daemon's fail path reads — that is the bucket whose cooldown arms the
+	// tier member until the reset phrase above fires.
+	if got := taskfailure.Classify(want); got != taskfailure.ReasonAgentProviderCapacityOrRateLimit {
+		t.Fatalf("Classify(%q) = %s, want %s", want, got, taskfailure.ReasonAgentProviderCapacityOrRateLimit)
+	}
+	// A refusal with no stated window keeps the classifier evidence and drops
+	// the phrase, so the fail path falls back to its default cooldown.
+	bare := opencodeRateLimitFailure(opencodeRateLimitRetry{status: 429, message: "slow down"})
+	if bare != "opencode: provider rate limit (HTTP 429): slow down" {
+		t.Fatalf("bare failure text = %q", bare)
+	}
+}
+
+func TestOpencodeRateLimitFatalGate(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 12, 12, 7, 40, 0, 0, time.UTC)
+	silent := opencodeRateLimitRetry{nextRetryAt: base.Add(15 * time.Minute)}
+	withOutput := opencodeRateLimitRetry{nextRetryAt: base.Add(15 * time.Minute)}
+	cases := []struct {
+		name         string
+		retry        opencodeRateLimitRetry
+		lastMessage  time.Time
+		outputSeen   bool
+		silenceBound time.Duration
+		want         bool
+	}{
+		{"silent run, retry beyond the bound", silent, base, false, 150 * time.Second, true},
+		{"silent run, retry inside the bound is absorbed", opencodeRateLimitRetry{nextRetryAt: base.Add(30 * time.Second)}, base, false, 150 * time.Second, false},
+		{"output already produced: idle window not estimated", withOutput, base, true, 150 * time.Second, false},
+		{"watchdog disabled: no bound", silent, base, false, 0, false},
+		{"frame with no retry time", opencodeRateLimitRetry{}, base, false, 150 * time.Second, false},
+		{"bound measured from the newest message", silent, base.Add(14 * time.Minute), false, 150 * time.Second, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := opencodeRateLimitFatal(tc.retry, tc.lastMessage, tc.outputSeen, tc.silenceBound); got != tc.want {
+				t.Fatalf("opencodeRateLimitFatal = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

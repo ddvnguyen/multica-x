@@ -376,6 +376,17 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 
 	var streaming atomic.Bool
 	var sawText, sawTool atomic.Bool
+	// M-889: a provider 429 announced on session/update's
+	// _meta["opencode/retry"] fails the turn instead of waiting out a retry
+	// that lands after the daemon's silence force-stop. lastMessageAt mirrors
+	// the daemon's idle clock — every message, including the bare status frame
+	// below, refreshes it — and sawDaemonOutput marks the messages the daemon
+	// counts as first output, which select the first-output budget over the
+	// idle window. rateLimitCh carries the first frame the gate accepts.
+	var lastMessageAt atomic.Int64
+	lastMessageAt.Store(time.Now().UnixNano())
+	var sawDaemonOutput atomic.Bool
+	rateLimitCh := make(chan opencodeRateLimitRetry, 1)
 	var outputMu sync.Mutex
 	var output strings.Builder
 	activity := make(chan struct{}, 1)
@@ -404,7 +415,39 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 			default:
 			}
 		},
+		// M-889: OpenCode announces a scheduled provider retry on
+		// session/update's _meta["opencode/retry"]. onNotification runs before
+		// the update gates, so this sees the frame even though no handler
+		// dispatches session_info_update; the streaming gate drops frames
+		// replayed by a session/load before this turn's prompt. Only a retry
+		// that cannot land before the run's silence force-stop reaches
+		// rateLimitCh — one OpenCode would absorb in-run stays absorbed.
+		onNotification: func(method string, params json.RawMessage) {
+			if method != "session/update" || !streaming.Load() {
+				return
+			}
+			retry, ok := opencodeACPRateLimitRetry(params)
+			if !ok {
+				return
+			}
+			lastMessage := time.Unix(0, lastMessageAt.Load())
+			if !opencodeRateLimitFatal(retry, lastMessage, sawDaemonOutput.Load(), opts.FirstOutputWatchdog) {
+				return
+			}
+			b.cfg.Logger.Warn("opencode: provider rate limit; failing the turn instead of waiting for the scheduled retry",
+				"attempt", retry.attempt, "status", retry.status, "type", retry.errType,
+				"next_retry_at", retry.nextRetryAt, "retry_after_ms", retry.retryAfter.Milliseconds(),
+				"silence_bound", opts.FirstOutputWatchdog)
+			select {
+			case rateLimitCh <- retry:
+			default:
+			}
+		},
 		onMessage: func(msg Message) {
+			lastMessageAt.Store(time.Now().UnixNano())
+			if msg.Type != MessageStatus {
+				sawDaemonOutput.Store(true)
+			}
 			if !streaming.Load() {
 				return
 			}
@@ -605,6 +648,7 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		}
 
 		b.cfg.Logger.Info("opencode session ready", "session_id", sessionID, "resumed", opts.ResumeSessionID != "")
+		lastMessageAt.Store(time.Now().UnixNano())
 		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 
 		// OpenCode reads the runtime brief from the AGENTS.md the daemon writes
@@ -626,9 +670,35 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		var finalError string
 		var promptErr error
 		answered := false
+		var rateLimit *opencodeRateLimitRetry
 		select {
 		case out := <-promptCh:
 			promptErr, answered = out.err, true
+		case retry := <-rateLimitCh:
+			// The provider refused this turn and OpenCode's own retry cannot
+			// land before the silence force-stop (M-889). If the turn answered
+			// on its own, that outcome stands; otherwise cancel so the process
+			// is not left waiting out the retry window, and report the
+			// refusal — the error text carries the provider's reset, so the
+			// tier layer cools the member until the window reopens instead of
+			// re-picking the dead model.
+			select {
+			case out := <-promptCh:
+				promptErr, answered = out.err, true
+			default:
+				rateLimit = &retry
+				go func() {
+					if err := opencodeACPNotify(c, "session/cancel", map[string]any{"sessionId": sessionID}); err != nil {
+						b.cfg.Logger.Warn("opencode: session/cancel could not be sent", "error", err)
+					}
+				}()
+				select {
+				case out := <-promptCh:
+					promptErr, answered = out.err, true
+				case <-time.After(opencodeACPCancelGrace):
+					b.cfg.Logger.Warn("opencode did not answer session/cancel after a provider rate limit; stopping the process", "grace", opencodeACPCancelGrace)
+				}
+			}
 		case <-runCtx.Done():
 			if !promptSent.Load() {
 				b.cfg.Logger.Warn("opencode: run ended before the prompt was delivered; stopping the process")
@@ -679,6 +749,14 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 			default:
 				finalStatus, finalError = "failed", "opencode stopped: "+pr.stopReason
 			}
+		}
+		// M-889: a provider rate limit outranks how the cancelled turn
+		// settled (aborted, an error, or silence): the run must end as a
+		// rate-limit failure carrying the provider's reset, which is the text
+		// taskfailure.Classify and the tier cooldown path read, rather than
+		// the idle_watchdog kill this frame let us beat.
+		if rateLimit != nil {
+			finalStatus, finalError = "failed", opencodeRateLimitFailure(*rateLimit)
 		}
 		if answered && runCtx.Err() == nil {
 			waitForACPNotificationQuiescence(runCtx, activity, readerDone, acpNotificationQuietTime, opencodeACPDrainGrace)
@@ -745,6 +823,137 @@ func opencodeACPNotify(c *hermesClient, method string, params any) error {
 		return err
 	}
 	return c.writeLine(append(data, '\n'))
+}
+
+// opencodeRateLimitRetry is a provider refusal OpenCode has already scheduled
+// its own in-run retry for, as announced on session/update's
+// _meta["opencode/retry"] (M-889). Recorded from opencode v2.5.1 over
+// `opencode acp` against a rate-limited model: the frame arrives about 0.7 s
+// after session/prompt, then the turn stays silent until nextRetryAt — which
+// is far past the daemon's first-output budget, so without this the run is
+// force-stopped as idle_watchdog and the tier layer never learns why.
+type opencodeRateLimitRetry struct {
+	attempt     int
+	nextRetryAt time.Time     // zero when the frame omits or mangles it
+	retryAfter  time.Duration // zero when the frame omits it
+	status      int
+	errType     string
+	message     string
+}
+
+// opencodeACPRateLimitRetry reads the retry a session/update announces in
+// _meta["opencode/retry"]. It reports false for every other update, for the
+// _meta:null frame that clears a retry after a successful step, and for
+// retry kinds other than a rate limit (a 5xx backoff is OpenCode's own
+// business and must keep being absorbed in-run). The params argument is the
+// notification's params object: {"sessionId":…, "update":{…}}.
+func opencodeACPRateLimitRetry(params json.RawMessage) (opencodeRateLimitRetry, bool) {
+	var p struct {
+		Update struct {
+			Meta map[string]json.RawMessage `json:"_meta"`
+		} `json:"update"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return opencodeRateLimitRetry{}, false
+	}
+	raw, ok := p.Update.Meta["opencode/retry"]
+	if !ok || string(bytes.TrimSpace(raw)) == "null" {
+		return opencodeRateLimitRetry{}, false
+	}
+	var frame struct {
+		Attempt     int    `json:"attempt"`
+		NextRetryAt string `json:"nextRetryAt"`
+		Error       struct {
+			Type         string `json:"type"`
+			Message      string `json:"message"`
+			Status       int    `json:"status"`
+			RetryAfterMs int64  `json:"retryAfterMs"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &frame); err != nil {
+		return opencodeRateLimitRetry{}, false
+	}
+	if !strings.Contains(frame.Error.Type, "rate-limit") &&
+		frame.Error.Status != 429 && frame.Error.Status != 529 {
+		return opencodeRateLimitRetry{}, false
+	}
+	retry := opencodeRateLimitRetry{
+		attempt:    frame.Attempt,
+		status:     frame.Error.Status,
+		errType:    frame.Error.Type,
+		message:    frame.Error.Message,
+		retryAfter: time.Duration(frame.Error.RetryAfterMs) * time.Millisecond,
+	}
+	if at, err := time.Parse(time.RFC3339, frame.NextRetryAt); err == nil {
+		retry.nextRetryAt = at
+	}
+	return retry, true
+}
+
+// opencodeRateLimitFatal reports whether the scheduled retry lands after the
+// point where the daemon force-stops this run for silence, so waiting for it
+// only converts a known rate limit into an idle_watchdog kill.
+//
+// It deliberately answers false — leave the retry to OpenCode — when the run
+// has already produced output (its bound is the idle window, which this path
+// does not estimate), when no bound was handed to the backend (watchdog
+// disabled), or when the frame states no retry time. A retry inside the
+// budget still completes the turn today: OpenCode defaults a missing
+// retry-after to 60 s, well within the first-output budget, and failing those
+// runs would trade a green run for a failure.
+func opencodeRateLimitFatal(r opencodeRateLimitRetry, lastMessageAt time.Time, outputSeen bool, silenceBound time.Duration) bool {
+	if outputSeen || silenceBound <= 0 || r.nextRetryAt.IsZero() {
+		return false
+	}
+	return r.nextRetryAt.After(lastMessageAt.Add(silenceBound))
+}
+
+// opencodeRateLimitFailure renders the error a rate-limited turn ends with.
+// The text does two jobs downstream: taskfailure.Classify reads "429" and
+// "rate limit" into agent_error.provider_capacity_or_rate_limit, and the
+// tier fail path parses the "resets in …" duration phrase — the same form
+// internal/service/tier_reset.go already reads out of provider copy — to arm
+// the member cooldown until the provider's window reopens. The phrase comes
+// from retryAfterMs, the provider's own statement of that window; OpenCode's
+// nextRetryAt is only its next attempt and is logged by the caller, not
+// claimed as the reset.
+func opencodeRateLimitFailure(r opencodeRateLimitRetry) string {
+	var b strings.Builder
+	b.WriteString("opencode: provider rate limit")
+	if r.status != 0 {
+		fmt.Fprintf(&b, " (HTTP %d)", r.status)
+	}
+	if r.message != "" {
+		b.WriteString(": ")
+		b.WriteString(r.message)
+	}
+	if r.retryAfter > 0 {
+		if reset := rateLimitResetPhrase(r.retryAfter); reset != "" {
+			b.WriteString("; ")
+			b.WriteString(reset)
+		}
+	}
+	return b.String()
+}
+
+// rateLimitResetPhrase renders a provider window of after as the "resets in
+// <d>d <h>h <m>m" phrase the tier reset parser matches, rounded up to the
+// minute so the cooldown never re-opens the tier before the provider's
+// window does. An empty phrase means there is nothing to wait out; the
+// caller then falls back to the default cooldown, exactly as it does for
+// provider copy it cannot read.
+func rateLimitResetPhrase(after time.Duration) string {
+	if after <= 0 {
+		return ""
+	}
+	minutes := (after + time.Minute - 1) / time.Minute
+	if hours := minutes / 60; hours > 0 {
+		if days := hours / 24; days > 0 {
+			return fmt.Sprintf("resets in %dd %dh %dm", days, hours%24, minutes%60)
+		}
+		return fmt.Sprintf("resets in %dh %dm", hours, minutes%60)
+	}
+	return fmt.Sprintf("resets in %dm", minutes)
 }
 
 // opencodeACPTurnUsage sums the token usage of the assistant messages this turn
