@@ -85,7 +85,7 @@ export function createSeatComponent(
   };
 }
 
-/** The seven glyphs, one per entry, drawn so they read at rail size. */
+/** The glyphs the rail rows and the space sub-nav draw, sized for a rail. */
 export type RailGlyph =
   | "issues"
   | "agents"
@@ -100,8 +100,8 @@ export type RailGlyph =
  *
  * dsh renders `sidebar.panellist` occupants inside its own button; the icon is
  * geometry only, sized from the owner props, so it inherits the shell's colour
- * and active state. The collapsed rail shows no labels, so the seven entries are
- * told apart here.
+ * and active state. The collapsed rail shows no labels, so the rows are told
+ * apart here.
  *
  * The inbox row alone is wrapped in the unread dot's host: a relative box the
  * dot anchors to (the shell renders the row inside `.panelGlyph`, an
@@ -246,8 +246,8 @@ const DECISIONS_BADGE_STYLE = {
   fontVariantNumeric: "tabular-nums",
 } as const;
 
-/** One glyph's SVG, shared by every rail row. */
-function railSvg(
+/** One glyph's SVG, shared by every rail row and the space sub-nav. */
+export function railSvg(
   createElement: HostCreateElement,
   glyph: RailGlyph,
   size: number,
