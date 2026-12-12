@@ -2881,3 +2881,55 @@ func TestDocCommentBriefDeliversIntoDiscussion(t *testing.T) {
 		}
 	}
 }
+
+// TestStrictInReviewAndComplexityScopeTriage pins the M-900 L0 workflow rules:
+// incomplete, investigation-only, plan-only, or blocked work must never move
+// straight to in_review, and init agents triage every issue by
+// (Complexity, Scope) with a fast-track for small isolated fixes.
+func TestStrictInReviewAndComplexityScopeTriage(t *testing.T) {
+	t.Parallel()
+
+	out := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1"})
+	for _, want := range []string{
+		// Only verified, complete work enters in_review, and only after the
+		// agent gate passes with evidence.
+		"Only verified, complete work the issue itself asks for",
+		"after `agent_review_deploy` passes with verification evidence",
+		"Never move incomplete, investigation-only, plan-only, or blocked work to `in_review`",
+		"use `planing_2`, `wait_for_decision`, or `ask`/`plan` instead",
+		// (Complexity, Scope) triage plus the 5–10m fast-track.
+		"Triage `(Complexity, Scope)`",
+		"`Complexity` (`Low-1`..`Extreme-10`)",
+		"`Scope` (`Small(1)`..`System(5)`)",
+		"`Low-1..3` + `Small(1)` isolated fixes (~5–10m, affecting nothing else)",
+		"fixed, tested, and shipped in 1 go through `agent_review_deploy` → `in_review`",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("brief missing M-900 workflow rule %q", want)
+		}
+	}
+	// The premature rule must not come back: delivery alone, without
+	// verification evidence, must never read as admission to in_review.
+	for _, banned := range []string{
+		"You delivered what the issue itself asks for and it awaits acceptance",
+	} {
+		if strings.Contains(out, banned) {
+			t.Errorf("brief still carries the premature in_review rule %q", banned)
+		}
+	}
+
+	// A project workflow names no built-in status: the triage fast-track
+	// must deliver via the workflow, never by naming in_review.
+	wfOut := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", HasProjectWorkflow: true})
+	for _, want := range []string{
+		"Triage `(Complexity, Scope)`",
+		"then follow `[Project workflow]` to deliver",
+	} {
+		if !strings.Contains(wfOut, want) {
+			t.Errorf("workflow brief missing M-900 triage rule %q", want)
+		}
+	}
+	if strings.Contains(wfOut, "→ `in_review`") {
+		t.Errorf("workflow brief must not name the built-in in_review closer")
+	}
+}

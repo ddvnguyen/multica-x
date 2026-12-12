@@ -35,10 +35,10 @@ func projectPart(t *testing.T, brief RuntimeBrief) initctx.PartReport {
 	return initctx.PartReport{}
 }
 
-// Only dsh gets skill descriptions. Every other runtime's CLI already lists its
-// own descriptions, so growing the brief for them would be bytes spent twice —
-// and would break the byte-for-byte brief those runtimes have today.
-func TestSkillDescriptionsAreDshOnly(t *testing.T) {
+// No runtime gets skill descriptions. Every runtime CLI already lists its
+// own descriptions (dsh via dsh-tool-skill's <available_skills> catalog), so
+// growing the brief for any of them would be bytes spent twice (M-900).
+func TestSkillDescriptionsAreNamesOnlyOnEveryRuntime(t *testing.T) {
 	t.Parallel()
 
 	const description = "Use this when the change touches a database migration."
@@ -53,7 +53,7 @@ func TestSkillDescriptionsAreDshOnly(t *testing.T) {
 		provider string
 		want     bool
 	}{
-		{"dsh", true},
+		{"dsh", false},
 		{"claude", false},
 		{"codex", false},
 		{"opencode", false},
@@ -82,12 +82,16 @@ func TestSkillDescriptionsAreDshOnly(t *testing.T) {
 }
 
 // A workspace with more description text than the part's budget allows keeps
-// every skill NAME and drops descriptions from the tail, naming what lost one.
+// every skill NAME and never renders descriptions: the brief is names-only on
+// every runtime (M-900), so even the shortest description cap is not reached.
+// The per-description caps in renderSkillDescriptions stay as the safety valve
+// for a future runtime that opts back into descriptions.
 func TestSkillDescriptionsDropTailUnderBudget(t *testing.T) {
 	t.Parallel()
 
-	// Enough skills that even the shortest description cap overflows the part's
-	// budget: this is the branch that has to drop descriptions from the tail.
+	// Enough skills that descriptions would overflow the part's budget if they
+	// were rendered: this is the branch that used to drop descriptions from
+	// the tail. Names-only renders no descriptions at all.
 	const skills = 200
 	long := strings.Repeat("This skill applies to every migration. ", 40)
 	ctx := TaskContextForEnv{IssueID: "issue-1"}
@@ -104,21 +108,25 @@ func TestSkillDescriptionsDropTailUnderBudget(t *testing.T) {
 		t.Fatalf("InjectRuntimeConfig: %v", err)
 	}
 	part := skillPart(t, brief)
-	if !part.Trimmed {
-		t.Fatalf("%d long descriptions must not fit the skills budget: %+v", skills, part)
+	if part.Trimmed {
+		t.Errorf("a names-only skills part must not be flagged trimmed: %+v", part)
 	}
-	if len(part.Dropped) == 0 {
-		t.Fatalf("a trimmed part must name what it dropped: %+v", part)
+	if len(part.Dropped) != 0 {
+		t.Errorf("a names-only skills part must not name dropped descriptions: %+v", part)
 	}
 	if part.Tokens > part.Budget {
-		t.Errorf("trimmed skills part is still over budget: %d/%d", part.Tokens, part.Budget)
+		t.Errorf("names-only skills part is over budget: %d/%d", part.Tokens, part.Budget)
 	}
-	// Every name survives, dropped or not: the model can still invoke it.
+	// Every name survives: the model can still invoke it.
 	for i := 0; i < skills; i++ {
 		name := fmt.Sprintf("- **skill-%03d**", i)
 		if !strings.Contains(brief.Content, name) {
 			t.Errorf("brief lost skill name %q", name)
 		}
+	}
+	// No description text reaches the brief.
+	if strings.Contains(brief.Content, "This skill applies to every migration") {
+		t.Errorf("names-only brief must not carry skill descriptions")
 	}
 }
 
