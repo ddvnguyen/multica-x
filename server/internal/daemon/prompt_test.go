@@ -2685,45 +2685,46 @@ func TestComposerDeltaModeAgeCheck(t *testing.T) {
 func TestPerTurnContextBlocksDeltaModeOmitsUnchangedParts(t *testing.T) {
 	t.Parallel()
 
-	workflowBlock := buildProjectWorkflowBlock(Task{IssueID: "issue-1"})
-	decisionBlock := buildIssueDecisionRecordsBlock(Task{IssueID: "issue-1"})
-	parentBlock := buildParentIssueBlock(Task{IssueID: "issue-1"})
+	workflowBlock := buildProjectWorkflowBlock(Task{IssueID: "issue-1", ProjectWorkflow: &ProjectWorkflowData{Brief: "workflow content"}})
+	decisionBlock := buildIssueDecisionRecordsBlock(Task{IssueID: "issue-1", DecisionRecords: []DecisionRecordData{{ID: "dr-1", Problem: "test problem", Decided: "test decision", Rationale: "test rationale", Scope: "issue"}}})
+	parentBlock := buildParentIssueBlock(Task{IssueID: "issue-1", ParentIssue: &ParentIssueData{ID: "parent-1", Title: "Parent Issue", Status: "in_progress"}})
 
 	// Skip if any block is empty (can't test delta on empty parts)
 	if workflowBlock == "" || decisionBlock == "" || parentBlock == "" {
 		t.Skip("test requires non-empty workflow/decision/parent blocks")
 	}
 
+	// Only the workflow part is unchanged (hash matches) -> omitted on delta.
+	// Decision and parent hashes are deliberately mismatched -> included.
 	cursor := map[string]string{
 		"memory":           "some-hash",
 		"workflow":         initctx.Hash(workflowBlock),
-		"decision_records": initctx.Hash(decisionBlock),
-		"parent":           initctx.Hash(parentBlock),
+		"decision_records": "different-hash",
+		"parent":           "different-hash",
 	}
 
 	task := Task{
-		IssueID:                "issue-1",
-		ContextComposerDelta:   true,
-		PriorSessionID:         "sess-1",
-		ContextCursor:          cursor,
-		ProjectWorkflow:        "workflow content",
-		IssueDecisionRecords:   "decision content",
-		ParentIssueID:          "parent-1",
+		IssueID:              "issue-1",
+		ContextComposerDelta: true,
+		PriorSessionID:       "sess-1",
+		ContextCursor:        cursor,
+		ProjectWorkflow:      &ProjectWorkflowData{Brief: "workflow content"},
+		DecisionRecords:      []DecisionRecordData{{ID: "dr-1", Problem: "test problem", Decided: "test decision", Rationale: "test rationale", Scope: "issue"}},
+		ParentIssue:          &ParentIssueData{ID: "parent-1", Title: "Parent Issue", Status: "in_progress"},
 	}
 
 	blocks := perTurnContextBlocks(task, promptOpts{})
 
-	// In delta mode with all hashes matching, these blocks should be omitted
-	// (they're in the cursor and match). The base blocks like shared directory
-	// and connected apps should still be present.
-	if strings.Contains(blocks, "## Project Workflow") {
-		// This is expected to be omitted if the hash matches
-		// But we need to verify the actual content matches
+	// Unchanged workflow part omitted.
+	if strings.Contains(blocks, "[Project workflow]") {
+		t.Error("unchanged workflow part should be omitted in delta mode")
 	}
-	
-	// Verify that at least some base content is still present
-	if blocks == "" {
-		t.Error("perTurnContextBlocks returned empty string in delta mode with valid task")
+	// Changed parts included.
+	if !strings.Contains(blocks, "## Owner Decision Records") {
+		t.Error("changed decision_records part should be included in delta mode")
+	}
+	if !strings.Contains(blocks, "[Parent issue]") {
+		t.Error("changed parent part should be included in delta mode")
 	}
 }
 
@@ -2734,26 +2735,26 @@ func TestPerTurnContextBlocksFlagOffByteIdentical(t *testing.T) {
 	t.Parallel()
 
 	taskWithCursor := Task{
-		IssueID:                "issue-1",
-		ContextComposerDelta:   false, // flag OFF
-		PriorSessionID:         "sess-1",
+		IssueID:              "issue-1",
+		ContextComposerDelta: false, // flag OFF
+		PriorSessionID:       "sess-1",
 		ContextCursor: map[string]string{
 			"memory":           "hash1",
 			"workflow":         "hash2",
 			"decision_records": "hash3",
 			"parent":           "hash4",
 		},
-		ProjectWorkflow:      "workflow content",
-		IssueDecisionRecords: "decision content",
-		ParentIssueID:        "parent-1",
+		ProjectWorkflow: &ProjectWorkflowData{Brief: "workflow content"},
+		DecisionRecords: []DecisionRecordData{{ID: "dr-1", Problem: "decision content", Decided: "decision content", Rationale: "decision content", Scope: "decision content"}},
+		ParentIssueID:   "parent-1",
 	}
 
 	taskWithoutCursor := Task{
-		IssueID:                "issue-1",
-		ContextComposerDelta:   false, // flag OFF
-		ProjectWorkflow:        "workflow content",
-		IssueDecisionRecords:   "decision content",
-		ParentIssueID:          "parent-1",
+		IssueID:              "issue-1",
+		ContextComposerDelta: false, // flag OFF
+		ProjectWorkflow:      &ProjectWorkflowData{Brief: "workflow content"},
+		DecisionRecords:      []DecisionRecordData{{ID: "dr-1", Problem: "decision content", Decided: "decision content", Rationale: "decision content", Scope: "decision content"}},
+		ParentIssueID:        "parent-1",
 	}
 
 	blocks1 := perTurnContextBlocks(taskWithCursor, promptOpts{})
