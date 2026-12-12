@@ -4,8 +4,7 @@ import type { DshLayout } from "../src/dsh";
 import { requestRailEntry, resetIsland, unmountIsland, islandHost } from "../src/client/island";
 import { attachSeat } from "../src/client/seat";
 import { bindShell } from "../src/client/shell";
-import { familyOfRoute } from "../src/client/tabs";
-import { MULTICA_ENTRIES } from "../src/client/index";
+import { PANEL_OF_FAMILY } from "../src/client/space-subnav";
 import { BOARD_ROUTE, type IslandRoute } from "../src/client/navigation";
 
 /**
@@ -98,10 +97,6 @@ function stubBackend(): void {
   });
   vi.stubGlobal("fetch", handler);
 }
-
-const PANEL_OF_FAMILY = new Map(
-  MULTICA_ENTRIES.map((entry) => [familyOfRoute(entry.route), entry.id]),
-);
 
 /** The shell's layout service, recording what the island asked it to select. */
 function fakeLayout() {

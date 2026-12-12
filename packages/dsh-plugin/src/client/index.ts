@@ -12,7 +12,6 @@ import type {
   SidebarRightLike,
   WorkspacesLike,
 } from "./shell-link";
-import { familyOfRoute } from "./tabs";
 import {
   createRailIcon,
   createSeatComponent,
@@ -28,6 +27,7 @@ import {
   canOpenSidePreview,
 } from "./side-preview";
 import { createIssuePreviewBody } from "./side-preview-tab";
+import { PANEL_OF_FAMILY } from "./space-subnav";
 
 /**
  * Browser face of the Multica panel.
@@ -250,12 +250,7 @@ export function apply(ctx: DshClientContext): void {
   // the island and by the auto-collapse subscription below.
   const layout = layoutFace;
   if (layout !== null) {
-    bindShell({
-      layout,
-      panelOfFamily: new Map(
-        MULTICA_ENTRIES.map((entry) => [familyOfRoute(entry.route), entry.id]),
-      ),
-    });
+    bindShell({ layout, panelOfFamily: PANEL_OF_FAMILY });
     // Page-lifetime, like the rail dot's poller: `apply` returns void and the
     // shell unloads a plugin with the page.
     startBoundSidebarAutoCollapse();

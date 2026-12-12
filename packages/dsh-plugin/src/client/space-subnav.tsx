@@ -67,6 +67,29 @@ export const SPACES: readonly Space[] = [
   },
 ];
 
+/** The rail row that owns each space (`MULTICA_ENTRIES`' ids). */
+export const SPACE_PANEL_ID: Readonly<Record<SpaceId, string>> = {
+  work: "multica",
+  team: "multica-team",
+};
+
+/**
+ * The rail row each island family belongs to (M-846 B1, M-197).
+ *
+ * Derived from `SPACES` so the shell's highlight and the sub-nav cannot drift:
+ * a family listed inside a space selects that space's row, including Settings —
+ * Runtimes is a Settings tab, so Settings belongs to Team. Decisions and Chat
+ * have no space until B2 puts them in the header, and `selectShellPanel` is a
+ * no-op for them, which leaves the rail as the reader left it.
+ */
+export const PANEL_OF_FAMILY: ReadonlyMap<string, string> = new Map(
+  SPACES.flatMap((space) =>
+    space.entries.map(
+      (entry) => [familyOfRoute(entry.route), SPACE_PANEL_ID[space.id]] as const,
+    ),
+  ),
+);
+
 /** The space a route belongs to; `null` for the B2 header families. */
 export function spaceOfRoute(route: IslandRoute): SpaceId | null {
   switch (route.view) {

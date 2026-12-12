@@ -6,6 +6,7 @@ import {
   sidebarIsCollapsed,
   startSidebarAutoCollapse,
 } from "../src/client/shell";
+import { PANEL_OF_FAMILY } from "../src/client/space-subnav";
 
 /**
  * The shell bridge: the rail row the island asks the shell to mark, and the
@@ -18,13 +19,8 @@ import {
 
 // M-846 B1: the rail is two spaces, so every family maps to the row that owns
 // its space — Work owns the issue half, Team owns agents, skills and settings.
-const PANEL_OF_FAMILY = new Map([
-  ["issues", "multica"],
-  ["inbox", "multica"],
-  ["agents", "multica-team"],
-  ["skills", "multica-team"],
-  ["settings", "multica-team"],
-]);
+// The binding itself comes from the client (`space-subnav.tsx`), so the map the
+// shell is handed here is the one production builds.
 
 function fakeLayout(options: { panelId?: string | null } = {}) {
   let activePanelId = options.panelId ?? null;
