@@ -76,6 +76,12 @@ var tierCooldownReasons = map[string]bool{
 	// the next resolve fall over to a non-Freebuff tier; tierCooldownUntil
 	// arms the long horizon below.
 	taskfailure.ReasonPromptPolicyRefused.String(): true,
+	// M-853: a runtime that is down (offline/recovering/expired) cools its
+	// member for the short default only, so the next resolve skips it instead
+	// of re-picking the same dead runtime.
+	taskfailure.ReasonRuntimeOffline.String():   true,
+	taskfailure.ReasonRuntimeRecovery.String():  true,
+	taskfailure.ReasonQueuedExpired.String():    true,
 }
 
 // tierIdleWatchdogWastedRun reports whether a failure is a wasted silent stop

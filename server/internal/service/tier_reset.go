@@ -46,6 +46,19 @@ var tierResettingReasons = map[string]bool{
 	taskfailure.ReasonPromptPolicyRefused.String():              true,
 }
 
+// tierRuntimeDownReasons are failures where the runtime/provider is down rather
+// than refusing work: a runtime that went offline, one recovering, or a task
+// that sat queued until it expired. They fail over to another tier like the
+// provider refusals, but they never arm the long reset horizon — the failed
+// member is cooled only for the short DefaultTierCooldown. They are kept out
+// of tierResettingReasons so tierCooldownUntil cannot mistake them for a
+// stated reset.
+var tierRuntimeDownReasons = map[string]bool{
+	taskfailure.ReasonRuntimeOffline.String():   true,
+	taskfailure.ReasonRuntimeRecovery.String(): true,
+	taskfailure.ReasonQueuedExpired.String():    true,
+}
+
 var (
 	// "resets 5am (Asia/Ho_Chi_Minh)", "resets 2:10am (UTC)",
 	// "resets Dec 2, 5am (Asia/Ho_Chi_Minh)". The date is optional; a time

@@ -35,17 +35,17 @@ import (
 //   - a chat turn has its own retry/error surface, and re-running it outside
 //     that surface would double-speak in the transcript;
 //   - an autopilot run is scheduled by its own rule, not by the issue's queue;
-//   - a reason outside the two provider refusals (or a wasted silent stop,
-//     which is a provider refusal over a transport that swallows the 429) is
-//     about the work, not the provider, so another tier would fail the same
-//     way;
+//   - a reason outside the two provider refusals, the three runtime-down
+//     reasons, or a wasted silent stop (which is a provider refusal over a
+//     transport that swallows the 429) is about the work, not the provider,
+//     so another tier would fail the same way;
 //   - retried is true when the auto-retry path already produced a child — two
 //     successors for one failure would double the work.
 func tierFailoverEligible(task db.AgentTaskQueue, failureReason string, retried, idleWatchdogWasted bool) bool {
 	if retried {
 		return false
 	}
-	if !tierResettingReasons[failureReason] && !idleWatchdogWasted {
+	if !tierResettingReasons[failureReason] && !tierRuntimeDownReasons[failureReason] && !idleWatchdogWasted {
 		return false
 	}
 	if !task.TierID.Valid || task.TierExplicit {
@@ -140,6 +140,36 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 	// comment. Carry the rendered note and the structured facts, minus the
 	// wakeup identity (see the doc comment).
 	handoffNote, extraContext := failoverInheritedWakeupContext(failed)
+
+	// M-853: stamp where this replacement came from so the UI can explain the
+	// switch ("switched from X: quota / runtime down"). The failed member's
+	// tier name is loaded best-effort; an empty name degrades to the tier id.
+	tierName := ""
+	if failed.TierID.Valid {
+		if mt, err := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
+			ID:          failed.TierID,
+			WorkspaceID: agent.WorkspaceID,
+		}); err == nil {
+			tierName = mt.Name
+		}
+	}
+	failoverFrom := map[string]any{
+		"tier_id":     util.UUIDToString(failed.TierID),
+		"tier_name":   tierName,
+		"runtime_id":  util.UUIDToString(failed.RuntimeID),
+		"reason":      failureReason,
+	}
+	merged := map[string]any{}
+	if len(extraContext) > 0 {
+		_ = json.Unmarshal(extraContext, &merged)
+	}
+	if _, ok := merged["failover_of_task_id"]; !ok {
+		merged["failover_of_task_id"] = util.UUIDToString(failed.ID)
+	}
+	merged["failover_from"] = failoverFrom
+	if b, err := json.Marshal(merged); err == nil {
+		extraContext = b
+	}
 
 	replacement, err := s.enqueueIssueTaskWithCommentPlanAndOverride(
 		ctx,

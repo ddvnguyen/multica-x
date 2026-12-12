@@ -7034,6 +7034,12 @@ func ResumeUnsafeFailure(failureReason, errorText string) bool {
 // a human may have edited in the meantime, so replaying the failed attempt is
 // never what the workspace wants.
 func retryEligible(failureReason string, t db.AgentTaskQueue) bool {
+	// M-853: an auto-tier run that died because its runtime is down fails over
+	// to another tier instead of retrying on the same dead runtime. Non-tier
+	// runs keep the existing retry behaviour.
+	if tierRuntimeDownReasons[failureReason] && t.TierID.Valid && !t.TierExplicit {
+		return false
+	}
 	return retryableReasons[failureReason] &&
 		t.Attempt < retryAttemptCeiling(failureReason, t.MaxAttempts) &&
 		!t.AutopilotRunID.Valid &&
