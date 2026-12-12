@@ -76,6 +76,7 @@ export interface A2uiEnvelopeDiagnosis {
     | "empty-messages"
     | "unknown-message-type"
     | "untrusted-component"
+    | "untrusted-catalog"
     | "unsupported-version";
 }
 
@@ -118,8 +119,9 @@ export function normalizeA2uiMessages(
 
 function collectComponentNames(
   messages: Record<string, unknown>[],
-): { names: string[] } | { error: string } {
+): { names: string[]; catalogIds: string[] } | { error: string } {
   const names: string[] = [];
+  const catalogIds: string[] = [];
   for (const message of messages) {
     if (typeof message !== "object" || message === null) {
       return { error: "each message must be a JSON object" };
@@ -133,8 +135,15 @@ function collectComponentNames(
       };
     }
     for (const key of keys as MessageTypeKey[]) {
-      if (key !== "updateComponents") continue;
       const body = (message as Record<string, unknown>)[key];
+      if (key === "createSurface") {
+        // A catalog id is a trust boundary: only the trusted catalog may be
+        // named. The surface host injects the trusted id when it is absent.
+        const catalogId = (body as { catalogId?: unknown } | null)?.catalogId;
+        if (typeof catalogId === "string") catalogIds.push(catalogId);
+        continue;
+      }
+      if (key !== "updateComponents") continue;
       const components = (body as { components?: unknown } | null)
         ?.components;
       if (!Array.isArray(components)) continue;
@@ -145,7 +154,7 @@ function collectComponentNames(
       }
     }
   }
-  return { names };
+  return { names, catalogIds };
 }
 
 export interface ValidatedA2uiPayload {
@@ -220,6 +229,20 @@ export function validateA2uiPayload(
       diagnosis: {
         code: "unknown-message-type",
         message: collected.error,
+      },
+    };
+  }
+
+  const untrustedCatalogs = collected.catalogIds.filter(
+    (catalogId) => catalogId !== TRUSTED_A2UI_CATALOG_ID,
+  );
+  if (untrustedCatalogs.length > 0) {
+    const uniqueCatalogs = [...new Set(untrustedCatalogs)].sort();
+    return {
+      ok: false,
+      diagnosis: {
+        code: "untrusted-catalog",
+        message: `untrusted catalog: ${uniqueCatalogs.join(", ")} (trusted: ${TRUSTED_A2UI_CATALOG_ID})`,
       },
     };
   }

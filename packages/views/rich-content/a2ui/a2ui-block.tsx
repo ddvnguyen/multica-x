@@ -25,6 +25,7 @@ import { validateA2uiPayload } from "./schema";
 type SurfaceHostProps = {
   body: string;
   messages: Record<string, unknown>[];
+  onError?: (message: string) => void;
 };
 
 export function A2uiBlock({
@@ -38,6 +39,12 @@ export function A2uiBlock({
   const validated = useMemo(() => validateA2uiPayload(body), [body]);
   const [host, setHost] = useState<{
     SurfaceHost: ComponentType<SurfaceHostProps>;
+  } | null>(null);
+  // Processor failures arrive after render, so they are keyed by body: a new
+  // payload never inherits the previous one's diagnostic.
+  const [failure, setFailure] = useState<{
+    body: string;
+    message: string;
   } | null>(null);
 
   useEffect(() => {
@@ -55,13 +62,21 @@ export function A2uiBlock({
     return <A2uiFallback body={body} diagnosis={validated.diagnosis.message} />;
   }
 
+  if (failure !== null && failure.body === body) {
+    return <A2uiFallback body={body} diagnosis={failure.message} />;
+  }
+
   if (host == null) {
     return <A2uiLoading title={title} />;
   }
 
   return (
     <div className="min-w-0">
-      <host.SurfaceHost body={body} messages={validated.payload.messages} />
+      <host.SurfaceHost
+        body={body}
+        messages={validated.payload.messages}
+        onError={(message) => setFailure({ body, message })}
+      />
     </div>
   );
 }

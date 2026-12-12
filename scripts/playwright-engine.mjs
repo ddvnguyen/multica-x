@@ -14,12 +14,13 @@
  * at which point the default flips to `obscura` and Chromium stays mandatory
  * for `e2e/island-parity.spec.ts` and `in_review` light/dark gates.
  *
- * Runs under plain node AND Bun (`/home/ddv/.bun/bin/bun`). Nothing here
- * touches `/tmp` or the root disk: Chromium's profile/socket parent is forced
- * under `/mnt/workspace/tmp/` so long workdir checkouts never hit
- * `Socket path too long`.
+ * Runs under plain node AND Bun (`/home/ddv/.bun/bin/bun`) and on hosted CI.
+ * On the host, Chromium's profile/socket parent is forced under
+ * `/mnt/workspace/tmp/` so long workdir checkouts never hit `Socket path too
+ * long`; a runner without that path falls back to `RUNNER_TEMP` or the OS
+ * tmpdir instead of failing on an unwritable mount.
  */
-import { existsSync, mkdirSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync } from "node:fs";
 import { tmpdir as osTmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -74,25 +75,66 @@ export function resolveEngine(env = process.env) {
   return raw;
 }
 
+/** Longest base we accept: it still leaves room for `/pw-<pid>-<time36>` plus Chromium's own profile/socket segments. */
+const MAX_SHORT_TMP_BASE = 40;
+
+/**
+ * Candidate parents for a redirected tmpdir, in preference order: the host's
+ * workspace disk first, then the CI runner's temp dir and the OS tmpdir, so a
+ * hosted runner that has no writable `/mnt/workspace` still gets a short path.
+ *
+ * @returns The candidate bases for this process.
+ */
+export function shortTmpdirBases(env = process.env) {
+  return ["/mnt/workspace/tmp", env.RUNNER_TEMP, env.DSH_SHORT_TMPDIR, osTmpdir()].filter(
+    (base) => typeof base === "string" && base.length > 0,
+  );
+}
+
+/**
+ * Whether a base can host the redirected tmpdir: short enough, no spaces, and
+ * actually writable (created if missing).
+ */
+function isWritableShortBase(base) {
+  if (base.length > MAX_SHORT_TMP_BASE || base.includes(" ")) return false;
+  try {
+    mkdirSync(base, { recursive: true });
+    accessSync(base, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Chromium packs profile + DevTools socket paths under TMPDIR; a long
  * checkout workdir (or a deep TMPDIR) exceeds the ~108-char unix socket
  * limit and the browser dies with `Socket path too long`. When the current
  * tmpdir is roomy the process is left alone; otherwise a short directory
- * under /mnt/workspace/tmp is created and exported for this process.
+ * under the first writable base (host workspace disk, then the runner's temp
+ * dir, then the OS tmpdir) is created and exported for this process.
  *
+ * @param env - environment to read and mutate.
+ * @param bases - candidate parents, in preference order.
  * @returns `{ dir, changed }` — the tmpdir now in force.
+ * @throws when no candidate base is short and writable.
  */
-export function ensureShortTmpdir(env = process.env) {
+export function ensureShortTmpdir(
+  env = process.env,
+  bases = shortTmpdirBases(env),
+) {
   const current = env.TMPDIR ?? env.TMP ?? osTmpdir();
   // 48 chars leaves headroom for "<tmp>/playwright_chromiumdev_profile-XXXX/default/DevToolsActivePort".
   if (current.length <= 48 && !current.includes(" ")) {
     return { dir: current, changed: false };
   }
-  const dir = join(
-    "/mnt/workspace/tmp",
-    `pw-${process.pid}-${Date.now().toString(36)}`,
-  );
+  const base = bases.find((candidate) => isWritableShortBase(candidate));
+  if (base === undefined) {
+    throw new Error(
+      `[playwright-engine] no writable short tmpdir base (tried ${JSON.stringify(bases)})`,
+    );
+  }
+  const dir = join(base, `pw-${process.pid}-${Date.now().toString(36)}`);
   mkdirSync(dir, { recursive: true });
   env.TMPDIR = dir;
   env.TMP = dir;

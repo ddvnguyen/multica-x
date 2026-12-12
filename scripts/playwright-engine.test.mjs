@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -11,7 +11,10 @@ import {
   obscuraBinaryPath,
   obscuraCdpEndpoint,
   resolveEngine,
+  shortTmpdirBases,
 } from "./playwright-engine.mjs";
+
+import { tmpdir as osTmpdir } from "node:os";
 
 test("resolveEngine defaults to chromium and validates input", () => {
   assert.equal(resolveEngine({}), "chromium");
@@ -42,18 +45,52 @@ test("ensureShortTmpdir keeps a roomy tmpdir untouched", () => {
   assert.equal(env.TMPDIR, "/mnt/workspace/tmp");
 });
 
-test("ensureShortTmpdir redirects a long tmpdir under /mnt/workspace/tmp", () => {
+/** A base this process can actually write: the host disk, else the runner/OS tmpdir. */
+function writableBase() {
+  return process.env.RUNNER_TEMP ?? osTmpdir();
+}
+
+test("ensureShortTmpdir redirects a long tmpdir under the first writable base", () => {
   const long = `/very/long/workdir/checkout/path/that/would/blow/the/unix/socket/limit/${"x".repeat(40)}`;
   assert.ok(long.length > 48);
+  const base = writableBase();
   const env = { TMPDIR: long };
-  const { dir, changed } = ensureShortTmpdir(env);
+  const { dir, changed } = ensureShortTmpdir(env, [base]);
   assert.equal(changed, true);
-  assert.ok(dir.startsWith("/mnt/workspace/tmp/pw-"));
+  assert.ok(dir.startsWith(`${base}/pw-`), `${dir} under ${base}`);
   assert.ok(!dir.includes(" "));
   assert.equal(env.TMPDIR, dir);
   assert.equal(env.TMP, dir);
   assert.equal(env.TEMP, dir);
   assert.ok(existsSync(dir));
+});
+
+test("ensureShortTmpdir falls back past an unwritable base (CI regression)", () => {
+  const long = `/very/long/workdir/checkout/path/that/would/blow/the/unix/socket/limit/${"y".repeat(40)}`;
+  const base = writableBase();
+  // `/proc/<name>` cannot be created even as root on Linux and stands in for
+  // the hosted-runner `/mnt/workspace/tmp` that rejected the old hardcode.
+  const env = { TMPDIR: long };
+  const { dir } = ensureShortTmpdir(env, ["/proc/pw-unwritable", base]);
+  assert.ok(dir.startsWith(`${base}/pw-`), `${dir} under ${base}`);
+  assert.ok(existsSync(dir));
+});
+
+test("ensureShortTmpdir keeps the host workspace disk first when writable", () => {
+  const long = `/very/long/workdir/checkout/path/that/would/blow/the/unix/socket/limit/${"z".repeat(40)}`;
+  const bases = shortTmpdirBases({ RUNNER_TEMP: writableBase() });
+  assert.equal(bases[0], "/mnt/workspace/tmp");
+  const { dir } = ensureShortTmpdir({ TMPDIR: long }, bases);
+  let hostWritable = false;
+  try {
+    mkdirSync("/mnt/workspace/tmp", { recursive: true });
+    accessSync("/mnt/workspace/tmp", constants.W_OK);
+    hostWritable = true;
+  } catch {
+    hostWritable = false;
+  }
+  const expected = hostWritable ? "/mnt/workspace/tmp" : writableBase();
+  assert.ok(dir.startsWith(`${expected}/pw-`), `${dir} under ${expected}`);
 });
 
 test("obscura leg runs live when provisioned, else skips with a reason", async () => {
