@@ -22,11 +22,15 @@ export const HIDDEN_AREAS = [
   "integrations/github",
   "integrations/slack",
   "billing",
-  "autopilots",
   "squads",
 ] as const;
 
-/** The seven families of page, each named after its path segment. */
+/**
+ * The families of page, each named after its path segment.
+ *
+ * Five are the rail's and sub-nav's; Docs and Autopilots (M-846 B2) have no
+ * rail row and open from the header, so they are families for routing only.
+ */
 export const ISLAND_FAMILIES = [
   "issues",
   "agents",
@@ -35,6 +39,8 @@ export const ISLAND_FAMILIES = [
   "decisions",
   "chat",
   "settings",
+  "docs",
+  "autopilots",
 ] as const;
 
 export type IslandFamily = (typeof ISLAND_FAMILIES)[number];
@@ -64,6 +70,12 @@ export type IslandRoute =
   | WithQuery<{ view: "decisions" }>
   | WithQuery<{ view: "chat" }>
   | WithQuery<{ view: "settings" }>
+  | WithQuery<{ view: "docs" }>
+  | WithQuery<{ view: "doc"; docId: string }>
+  | WithQuery<{ view: "doc-folder"; folderId: string }>
+  | WithQuery<{ view: "doc-history"; docId: string }>
+  | WithQuery<{ view: "autopilots" }>
+  | WithQuery<{ view: "autopilot"; autopilotId: string }>
   | WithQuery<{ view: "runtime"; machineId: string }>
   | WithQuery<{
     view: "runtime-settings";
@@ -82,6 +94,8 @@ export const FAMILY_ROOTS: Record<IslandFamily, IslandRoute> = {
   decisions: { view: "decisions" },
   chat: { view: "chat" },
   settings: { view: "settings" },
+  docs: { view: "docs" },
+  autopilots: { view: "autopilots" },
 };
 
 function isFamily(segment: string): segment is IslandFamily {
@@ -158,6 +172,21 @@ function parseFamilyPath(
   family: IslandFamily,
   rest: string[],
 ): IslandRoute | null {
+  // `docs/folders/<id>` is the one two-segment shape (the web app's doc
+  // folder page); every other family is at most one segment deep.
+  if (family === "docs" && rest[0] === "folders") {
+    const folderId = rest[1];
+    if (rest.length !== 2 || folderId === undefined || folderId === "") {
+      return null;
+    }
+    return { view: "doc-folder", folderId: decodeURIComponent(folderId) };
+  }
+  if (family === "docs" && rest[1] === "history" && rest.length === 2) {
+    const docId = rest[0];
+    return docId === undefined || docId === ""
+      ? null
+      : { view: "doc-history", docId: decodeURIComponent(docId) };
+  }
   if (rest.length > 1) return null;
   const id = rest[0];
   switch (family) {
@@ -186,6 +215,14 @@ function parseFamilyPath(
     case "settings":
       // The settings page addresses its tab through the query, not a segment.
       return id === undefined ? { view: "settings" } : null;
+    case "docs":
+      if (id === undefined) return { view: "docs" };
+      if (id === "" ) return null;
+      return { view: "doc", docId: decodeURIComponent(id) };
+    case "autopilots":
+      if (id === undefined) return { view: "autopilots" };
+      if (id === "" ) return null;
+      return { view: "autopilot", autopilotId: decodeURIComponent(id) };
   }
 }
 
@@ -215,6 +252,18 @@ export function islandPathname(slug: string, route: IslandRoute): string {
       return `${base}/chat`;
     case "settings":
       return `${base}/settings`;
+    case "docs":
+      return `${base}/docs`;
+    case "doc":
+      return `${base}/docs/${encodeURIComponent(route.docId)}`;
+    case "doc-folder":
+      return `${base}/docs/folders/${encodeURIComponent(route.folderId)}`;
+    case "doc-history":
+      return `${base}/docs/${encodeURIComponent(route.docId)}/history`;
+    case "autopilots":
+      return `${base}/autopilots`;
+    case "autopilot":
+      return `${base}/autopilots/${encodeURIComponent(route.autopilotId)}`;
     case "runtime":
       return `${base}/runtimes/${encodeURIComponent(route.machineId)}`;
     case "runtime-settings":
@@ -250,6 +299,12 @@ export function islandParent(route: IslandRoute): IslandRoute | null {
     case "runtime":
     case "runtime-settings":
       return { view: "settings", query: "tab=runtimes" };
+    case "doc":
+    case "doc-folder":
+    case "doc-history":
+      return FAMILY_ROOTS.docs;
+    case "autopilot":
+      return FAMILY_ROOTS.autopilots;
     default:
       return null;
   }
@@ -268,6 +323,14 @@ export function islandRouteKey(route: IslandRoute): string {
       return `runtime:${route.machineId}`;
     case "runtime-settings":
       return `runtime-settings:${route.machineId}:${route.runtimeId}`;
+    case "doc":
+      return `doc:${route.docId}`;
+    case "doc-folder":
+      return `doc-folder:${route.folderId}`;
+    case "doc-history":
+      return `doc-history:${route.docId}`;
+    case "autopilot":
+      return `autopilot:${route.autopilotId}`;
     default:
       return route.view;
   }

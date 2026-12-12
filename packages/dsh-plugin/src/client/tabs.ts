@@ -281,6 +281,14 @@ export function familyOfRoute(route: IslandRoute): string {
     case "runtime":
     case "runtime-settings":
       return "settings";
+    case "docs":
+    case "doc":
+    case "doc-folder":
+    case "doc-history":
+      return "docs";
+    case "autopilots":
+    case "autopilot":
+      return "autopilots";
   }
 }
 
