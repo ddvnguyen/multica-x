@@ -7,6 +7,7 @@ package service
 // without arming the long reset horizon.
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -26,16 +27,16 @@ func TestTierFailoverEligibleRuntimeDown(t *testing.T) {
 		taskfailure.ReasonQueuedExpired.String(),
 	} {
 		t.Run(reason, func(t *testing.T) {
-			if !tierFailoverEligible(tiered, reason, false) {
+			if !tierFailoverEligible(tiered, reason, false, false) {
 				t.Fatalf("auto tier run on %s should fail over", reason)
 			}
-			if tierFailoverEligible(withTier(tiered, func(q *db.AgentTaskQueue) { q.TierExplicit = true }), reason, false) {
+			if tierFailoverEligible(withTier(tiered, func(q *db.AgentTaskQueue) { q.TierExplicit = true }), reason, false, false) {
 				t.Fatalf("explicit tier pick on %s must not fail over", reason)
 			}
-			if tierFailoverEligible(withTier(tiered, func(q *db.AgentTaskQueue) { q.TierID = pgtype.UUID{} }), reason, false) {
+			if tierFailoverEligible(withTier(tiered, func(q *db.AgentTaskQueue) { q.TierID = pgtype.UUID{} }), reason, false, false) {
 				t.Fatalf("plain agent on %s must not fail over", reason)
 			}
-			if tierFailoverEligible(tiered, reason, true) {
+			if tierFailoverEligible(tiered, reason, true, false) {
 				t.Fatalf("auto-retry already made a child for %s; failover would double the work", reason)
 			}
 		})
@@ -81,6 +82,45 @@ func TestRetryEligibleSkipsSameRuntimeForTieredRuntimeDown(t *testing.T) {
 		for _, task := range []db.AgentTaskQueue{mk(tiered, false), mk(tiered, true), mk(pgtype.UUID{}, false)} {
 			if retryEligible(taskfailure.ReasonQueuedExpired.String(), task) {
 				t.Fatal("queued_expired must stay out of the same-runtime retry path")
+			}
+		}
+	})
+
+	// A tiered chat turn has no issue for a failover replacement to attach
+	// to, and a tiered task with no issue at all cannot fail over either:
+	// both keep the same-runtime retry path.
+	t.Run("tiered chat keeps retry on runtime down", func(t *testing.T) {
+		chat := mk(tiered, false)
+		chat.IssueID = pgtype.UUID{}
+		chat.ChatSessionID = pgtype.UUID{Bytes: [16]byte{7}, Valid: true}
+		for _, reason := range []string{
+			taskfailure.ReasonRuntimeOffline.String(),
+			taskfailure.ReasonRuntimeRecovery.String(),
+		} {
+			if !retryEligible(reason, chat) {
+				t.Fatalf("tiered chat turn on %s should keep the retry path", reason)
+			}
+		}
+	})
+	t.Run("tiered quick-create keeps retry on runtime down", func(t *testing.T) {
+		// A tiered quick-create run has no issue for a failover replacement
+		// to attach to, so it keeps the same-runtime retry path.
+		qc, err := json.Marshal(map[string]string{
+			"type":              "quick_create",
+			"source_context_id": "qc-src-1",
+		})
+		if err != nil {
+			t.Fatalf("marshal quick-create context: %v", err)
+		}
+		issueless := mk(tiered, false)
+		issueless.IssueID = pgtype.UUID{}
+		issueless.Context = qc
+		for _, reason := range []string{
+			taskfailure.ReasonRuntimeOffline.String(),
+			taskfailure.ReasonRuntimeRecovery.String(),
+		} {
+			if !retryEligible(reason, issueless) {
+				t.Fatalf("tiered quick-create run on %s should keep the retry path", reason)
 			}
 		}
 	})

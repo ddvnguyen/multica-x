@@ -6513,21 +6513,8 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// blind 15m default — otherwise a weekly quota failure re-selects the
 		// exhausted tier minutes later while the window still has days to run.
 		if tierCooldownReasons[failureReason] {
-			until := pgtype.Timestamptz{Time: tierCooldownUntil(failureReason, errMsg, time.Now()), Valid: true}
-			if t.TierMemberID.Valid {
-				if err := qtx.SetModelTierMemberCooldown(ctx, db.SetModelTierMemberCooldownParams{
-					ID:            t.TierMemberID,
-					CooldownUntil: until,
-				}); err != nil {
-					return fmt.Errorf("arm member cooldown: %w", err)
-				}
-			} else if t.TierID.Valid {
-				if err := qtx.SetModelTierCooldown(ctx, db.SetModelTierCooldownParams{
-					ID:            t.TierID,
-					CooldownUntil: until,
-				}); err != nil {
-					return fmt.Errorf("arm tier cooldown: %w", err)
-				}
+			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg); err != nil {
+				return err
 			}
 		} else if idleWatchdogWasted {
 			// M-887: the provider accepted the task and then went silent. Arm
@@ -7023,6 +7010,36 @@ func ResumeUnsafeFailure(failureReason, errorText string) bool {
 	return taskfailure.AuthMethodUnresolved(errorText)
 }
 
+// armTierCooldownInTx cools the failed member (or the tier itself for legacy
+// rows with no member) when the failure reason calls for it. Shared by the
+// daemon-reported failure path and the sweeper/startup-recovery batch path
+// (terminateTasksInTx): a runtime that dies offline must cool its member in
+// the same transaction that fails the row, so the failover resolver in
+// HandleFailedTasks skips the dead member instead of re-picking it. A reason
+// outside tierCooldownReasons is a no-op.
+func armTierCooldownInTx(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueue, failureReason, errMsg string) error {
+	if !tierCooldownReasons[failureReason] {
+		return nil
+	}
+	until := pgtype.Timestamptz{Time: tierCooldownUntil(failureReason, errMsg, time.Now()), Valid: true}
+	if task.TierMemberID.Valid {
+		if err := qtx.SetModelTierMemberCooldown(ctx, db.SetModelTierMemberCooldownParams{
+			ID:            task.TierMemberID,
+			CooldownUntil: until,
+		}); err != nil {
+			return fmt.Errorf("arm member cooldown: %w", err)
+		}
+	} else if task.TierID.Valid {
+		if err := qtx.SetModelTierCooldown(ctx, db.SetModelTierCooldownParams{
+			ID:            task.TierID,
+			CooldownUntil: until,
+		}); err != nil {
+			return fmt.Errorf("arm tier cooldown: %w", err)
+		}
+	}
+	return nil
+}
+
 // retryEligible reports whether a failed task qualifies for an automatic retry
 // attempt: an infrastructure-shaped failure_reason, remaining attempt budget,
 // not an autopilot run, not a Triage run, and linked to an issue or chat
@@ -7035,9 +7052,12 @@ func ResumeUnsafeFailure(failureReason, errorText string) bool {
 // never what the workspace wants.
 func retryEligible(failureReason string, t db.AgentTaskQueue) bool {
 	// M-853: an auto-tier run that died because its runtime is down fails over
-	// to another tier instead of retrying on the same dead runtime. Non-tier
-	// runs keep the existing retry behaviour.
-	if tierRuntimeDownReasons[failureReason] && t.TierID.Valid && !t.TierExplicit {
+	// to another tier instead of retrying on the same dead runtime. Scoped to
+	// issue runs only: a chat turn or quick-create task has no issue for a
+	// failover replacement to attach to (failoverTierRun requires IssueID), so
+	// those keep their retry path.
+	if tierRuntimeDownReasons[failureReason] && t.TierID.Valid && !t.TierExplicit &&
+		t.IssueID.Valid && !t.ChatSessionID.Valid && !t.AutopilotRunID.Valid {
 		return false
 	}
 	return retryableReasons[failureReason] &&
@@ -7766,6 +7786,19 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 		if err != nil {
 			return err
 		}
+		// M-853: sweeper and startup-recovery failures (runtime_offline,
+		// runtime_recovery, queued_expired) carry their own cooldown reasons.
+		// Arm them here, in the same transaction that fails the rows, so the
+		// failover resolver in HandleFailedTasks skips the dead member. Any
+		// other reason (cancelled, timeout, ...) is a no-op in the helper.
+		for _, task := range failed {
+			if task.Status != "failed" {
+				continue
+			}
+			if err := armTierCooldownInTx(ctx, qtx, task, task.FailureReason.String, task.Error.String); err != nil {
+				return err
+			}
+		}
 		// A terminal infrastructure error does not stop an independent Muse
 		// worker. Persist that uncertainty in this transaction, before retry
 		// decisions or another claim can observe the failed rows.
@@ -7867,51 +7900,13 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 		s.captureTaskFailed(ctx, t)
 
 		workspaceID := ""
+		var issue db.Issue
+		issueLoaded := false
 		if t.IssueID.Valid {
-			if issue, err := s.Queries.GetIssue(ctx, t.IssueID); err == nil {
-				workspaceID = util.UUIDToString(issue.WorkspaceID)
-				// Reset stuck in_progress issues only when no other active
-				// task exists for the issue and no retry was just enqueued.
-				issueKey := util.UUIDToString(t.IssueID)
-				// Only "an agent is actively working" resets, and since
-				// MUL-7240 that is the fixed in_progress key alone. in_review
-				// and blocked are excluded because a human or an external
-				// dependency owns the issue then; a CUSTOM started status is
-				// excluded because custom statuses inherit lifecycle only, not
-				// the active-status recovery rule. Effective() no longer
-				// projects a nonterminal custom key onto a built-in, so this is
-				// a key comparison on purpose. (MUL-6243, MUL-7240)
-				effectiveStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, issue.Status)
-				if effectiveStatus == "in_progress" && !processedIssues[issueKey] && !retriedIssues[issueKey] {
-					processedIssues[issueKey] = true
-					hasActive, checkErr := s.Queries.HasActiveTaskForIssue(ctx, t.IssueID)
-					if checkErr != nil {
-						slog.Warn("handle failed tasks: active check failed",
-							"issue_id", issueKey,
-							"error", checkErr,
-						)
-					} else if !hasActive {
-						updatedIssue, updateErr := s.Queries.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
-							SourceTaskID: t.ID,
-							ID:           t.IssueID,
-							Status:       "todo",
-							WorkspaceID:  issue.WorkspaceID,
-						})
-						if updateErr != nil {
-							slog.Warn("handle failed tasks: reset stuck issue failed",
-								"issue_id", issueKey,
-								"error", updateErr,
-							)
-						} else {
-							// This direct reset bypasses the HTTP UpdateIssue
-							// handler that normally emits issue:updated, so emit
-							// it here too. Without it the board / status-filter
-							// caches keep showing the issue as in_progress until
-							// the next write touches it (#4648 / MUL-3782).
-							s.broadcastIssueUpdated(ctx, updatedIssue, issue.Status)
-						}
-					}
-				}
+			if loaded, err := s.Queries.GetIssue(ctx, t.IssueID); err == nil {
+				workspaceID = util.UUIDToString(loaded.WorkspaceID)
+				issue = loaded
+				issueLoaded = true
 			}
 		}
 		if workspaceID == "" {
@@ -7919,6 +7914,62 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 		}
 
 		s.publishTaskFailedEvent(workspaceID, t, t.Error.String, failureReason, retryPending)
+
+		// M-853: an auto-resolved tier run that died because its runtime is
+		// down hands the work to the agent's next tier. It runs after the
+		// failure is broadcast, so the replacement's queued event follows it,
+		// and before the stuck-issue reset below: a fresh replacement is an
+		// active task, and the reset must see it instead of flapping the issue
+		// todo → in_progress. The sweeper rows carry no daemon report, so the
+		// wasted-silent-stop evidence is unavailable here (false).
+		if !retryPending && tierFailoverEligible(t, failureReason, false, false) {
+			s.failoverTierRun(ctx, t, failureReason)
+		}
+
+		if issueLoaded {
+			// Reset stuck in_progress issues only when no other active
+			// task exists for the issue and no retry was just enqueued.
+			issueKey := util.UUIDToString(t.IssueID)
+			// Only "an agent is actively working" resets, and since
+			// MUL-7240 that is the fixed in_progress key alone. in_review
+			// and blocked are excluded because a human or an external
+			// dependency owns the issue then; a CUSTOM started status is
+			// excluded because custom statuses inherit lifecycle only, not
+			// the active-status recovery rule. Effective() no longer
+			// projects a nonterminal custom key onto a built-in, so this is
+			// a key comparison on purpose. (MUL-6243, MUL-7240)
+			effectiveStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, issue.Status)
+			if effectiveStatus == "in_progress" && !processedIssues[issueKey] && !retriedIssues[issueKey] {
+				processedIssues[issueKey] = true
+				hasActive, checkErr := s.Queries.HasActiveTaskForIssue(ctx, t.IssueID)
+				if checkErr != nil {
+					slog.Warn("handle failed tasks: active check failed",
+						"issue_id", issueKey,
+						"error", checkErr,
+					)
+				} else if !hasActive {
+					updatedIssue, updateErr := s.Queries.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
+						SourceTaskID: t.ID,
+						ID:           t.IssueID,
+						Status:       "todo",
+						WorkspaceID:  issue.WorkspaceID,
+					})
+					if updateErr != nil {
+						slog.Warn("handle failed tasks: reset stuck issue failed",
+							"issue_id", issueKey,
+							"error", updateErr,
+						)
+					} else {
+						// This direct reset bypasses the HTTP UpdateIssue
+						// handler that normally emits issue:updated, so emit
+						// it here too. Without it the board / status-filter
+						// caches keep showing the issue as in_progress until
+						// the next write touches it (#4648 / MUL-3782).
+						s.broadcastIssueUpdated(ctx, updatedIssue, issue.Status)
+					}
+				}
+			}
+		}
 
 		affectedAgents[util.UUIDToString(t.AgentID)] = t.AgentID
 	}
