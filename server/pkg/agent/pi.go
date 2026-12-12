@@ -645,6 +645,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		var output strings.Builder
 		finalStatus := "completed"
 		var finalError string
+		// Track the latest explicit stop reason without arming the error guard:
+		// Pi and OMP may compact and continue after a truncated turn.
+		var lastStopReason string
 		usage := make(map[string]TokenUsage)
 		var lastContextTokens int64
 		// stepTelemetry records one "assistant" event per turn_end with
@@ -703,6 +706,10 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			case "turn_start":
 				output.Reset()
 				textBuffer.Reset()
+				lastStopReason = ""
+
+			case "auto_retry_start":
+				lastStopReason = ""
 
 			case "message_update":
 				if evt.AssistantMessageEvent == nil {
@@ -744,6 +751,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				if msg == nil {
 					continue
 				}
+				// Each turn_end describes the latest turn, so an omitted stop
+				// reason must not inherit an earlier truncated turn's.
+				lastStopReason = msg.StopReason
 				if msg.Usage != nil {
 					model := msg.Model
 					if model == "" {
@@ -809,7 +819,13 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				// print mode still exits 0. Record it like a turn_end error, so
 				// an automatic retry or a later successful turn still clears it.
 				msg := lastPiAssistantMessage(evt.Messages)
-				if msg == nil || msg.StopReason != "error" {
+				if msg == nil {
+					continue
+				}
+				if msg.StopReason != "" {
+					lastStopReason = msg.StopReason
+				}
+				if msg.StopReason != "error" {
 					continue
 				}
 				runError := msg.ErrorMessage
@@ -829,6 +845,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			case "auto_retry_end":
 				if evt.Success {
 					turnErrors.clear()
+					lastStopReason = ""
 				} else if finalStatus == "completed" {
 					finalStatus = "failed"
 					if evt.FinalError != "" {
@@ -963,6 +980,10 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			// this the run reports success with no output.
 			finalStatus = "failed"
 			finalError = lastTurnError
+		} else if lastStopReason == "length" && finalStatus == "completed" {
+			authoritativeTerminal = true
+			finalStatus = "failed"
+			finalError = label + " response was cut off at the model's output length limit"
 		} else if runCtx.Err() == nil {
 			authoritativeTerminal = true
 		}

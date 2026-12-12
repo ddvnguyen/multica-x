@@ -299,8 +299,8 @@ function StatusCell({ row }: { row: AgentListRow }) {
   if (!isAgentRunnable(agent, roleTypeEnabled)) {
     return (
       <>
-        <AlertCircle className="size-3.5 shrink-0 text-amber-500" />
-        <span className="truncate text-amber-600 dark:text-amber-400">
+        <AlertCircle className="size-3.5 shrink-0 text-warning" />
+        <span className="truncate text-warning">
           {t(($) => $.row.needs_runtime)}
         </span>
       </>
@@ -374,7 +374,7 @@ function RuntimeCell({ row }: { row: AgentListRow }) {
   }
   if (!isAgentRunnable(row.agent, roleTypeEnabled)) {
     return (
-      <span className="truncate text-amber-600 dark:text-amber-400">
+      <span className="truncate text-warning">
         {t(($) => $.row.needs_runtime)}
       </span>
     );

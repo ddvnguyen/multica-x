@@ -377,7 +377,7 @@ describe("TabBar pill chrome", () => {
     expect(pillOf("Issues", getByLabelText)).toHaveClass(
       "bg-page-canvas",
       "ring-surface-border",
-      "shadow-[var(--surface-shadow)]",
+      "shadow-surface",
     );
   });
 
