@@ -16,6 +16,9 @@ func TestAskPlanRuleForProviderOpenCode(t *testing.T) {
 	if !strings.Contains(out, "tools.multica.plan") {
 		t.Errorf("opencode wording missing tools.multica.plan: %s", out)
 	}
+	if !strings.Contains(out, `search({namespace:"multica"})`) {
+		t.Errorf("opencode wording missing schema discovery hint: %s", out)
+	}
 	if strings.Contains(out, "mcp__multica__ask") {
 		t.Errorf("opencode wording incorrectly names dsh tool id: %s", out)
 	}
@@ -63,6 +66,9 @@ func TestMemoryNudgeForProviderOpenCode(t *testing.T) {
 	}
 	if !strings.Contains(out, "execute") {
 		t.Errorf("opencode wording missing execute context: %s", out)
+	}
+	if !strings.Contains(out, `search({namespace:"moct"})`) {
+		t.Errorf("opencode memory wording missing schema discovery hint: %s", out)
 	}
 	if strings.Contains(out, "mcp__moct__memory_note") {
 		t.Errorf("opencode wording incorrectly names dsh tool id: %s", out)
