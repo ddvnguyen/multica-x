@@ -488,29 +488,11 @@ function isOptionalPropSet(
   }
 }
 
-// groupSubIssuesByStage orders a parent's children for display: staged groups
-// ascending by stage, then the unstaged group (stage === null) last. Callers
-// render a per-group stage header only when the set is actually staged.
-export function groupSubIssuesByStage(
-  children: Issue[],
-): { stage: number | null; items: Issue[] }[] {
-  const byStage = new Map<number, Issue[]>();
-  const unstaged: Issue[] = [];
-  for (const c of children) {
-    if (c.stage != null) {
-      const arr = byStage.get(c.stage);
-      if (arr) arr.push(c);
-      else byStage.set(c.stage, [c]);
-    } else {
-      unstaged.push(c);
-    }
-  }
-  const groups: { stage: number | null; items: Issue[] }[] = [...byStage.keys()]
-    .sort((a, b) => a - b)
-    .map((s) => ({ stage: s, items: byStage.get(s) as Issue[] }));
-  if (unstaged.length > 0) groups.push({ stage: null, items: unstaged });
-  return groups;
-}
+// Epic helpers live in ./epic-stage (pure, UI-free so node tests can import
+// them without pulling the whole detail view). Re-exported here so existing
+// imports keep working.
+import { groupSubIssuesByStage, epicStageSummary } from "./epic-stage";
+export { groupSubIssuesByStage, epicStageSummary };
 
 // Shallow array equality by element identity. Used to reuse the previous
 // render's per-thread reply slice when nothing in *this* thread changed,
@@ -4086,16 +4068,33 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
               </div>
             )}
-            {/* Sub-issue progress chip: shown whenever the issue has children,
-                mirrors the pill in the sub-issues section header. */}
-            {childIssues.length > 0 && (
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5">
-                <ProgressRing done={doneChildCount} total={childIssues.length} size={11} />
-                <span className="text-micro text-muted-foreground tabular-nums font-medium">
-                  {doneChildCount}/{childIssues.length}
-                </span>
-              </div>
-            )}
+            {/* Epic stage strip: shown whenever the issue has children.
+                Clicking jumps to the sub-issues section. When children are
+                staged, the title and inline suffix break the total down
+                per stage (numbers only, so no new locale keys). */}
+            {childIssues.length > 0 && (() => {
+              const stageSummary = epicStageSummary(childIssues);
+              return (
+                <button
+                  type="button"
+                  onClick={jumpToSubIssues}
+                  title={stageSummary ?? t(($) => $.detail.sub_issues_label)}
+                  aria-label={t(($) => $.detail.sub_issues_label)}
+                  // eslint-disable-next-line no-restricted-syntax -- epic progress count pill button, mirrors the sub-issues section header count pill
+                  className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5 transition-colors hover:bg-muted"
+                >
+                  <ProgressRing done={doneChildCount} total={childIssues.length} size={11} />
+                  <span className="text-micro text-muted-foreground tabular-nums font-medium">
+                    {doneChildCount}/{childIssues.length}
+                  </span>
+                  {stageSummary && (
+                    <span className="max-w-48 truncate text-micro text-muted-foreground/80 tabular-nums">
+                      {stageSummary}
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
             {/* With the properties sidebar closed, its most used controls
                 move into the header so status, assignee and quick actions
                 stay one click away. The Inbox's floating group already

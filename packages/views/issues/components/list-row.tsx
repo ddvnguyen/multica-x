@@ -35,7 +35,7 @@ import {
   useIsIssuePeeked,
   useIssuePeekLinkProps,
 } from "../surface/peek-context";
-import { useLocale } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 
 export interface ChildProgress {
   done: number;
@@ -75,6 +75,7 @@ function ListRowContent({
   checkboxProps?: Pick<React.HTMLAttributes<HTMLDivElement>, "onClick" | "onMouseDown" | "onPointerDown">;
 }) {
   const locale = useLocale();
+  const { t } = useT("issues");
   const selection = useIssueSurfaceSelection();
   const peeked = useIsIssuePeeked(issue.id);
   const cursor = useIsIssueCursor(issue.id);
@@ -93,6 +94,8 @@ function ListRowContent({
 
   const showProject = storeProperties.project && project;
   const showChildProgress = storeProperties.childProgress && childProgress;
+  // Language-neutral parent pill for child rows (see board-card.tsx).
+  const isSubIssue = issue.parent_issue_id != null;
   const showAssignee = storeProperties.assignee && issue.assignee_type && issue.assignee_id;
   const showStartDate = storeProperties.startDate && issue.start_date;
   const showDueDate = storeProperties.dueDate && issue.due_date;
@@ -164,6 +167,15 @@ function ListRowContent({
             <CustomStatusChip status={issue.status} className="shrink-0" />
             <IssueBlockedMarker issue={issue} />
             <IssueDuplicateOfMarker issue={issue} insideLink />
+            {isSubIssue && (
+              <span
+                title={t(($) => $.detail.sub_issue_of)}
+                aria-label={t(($) => $.detail.sub_issue_of)}
+                className="inline-flex shrink-0 items-center rounded-full bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground"
+              >
+                <span aria-hidden="true">{"↳"}</span>
+              </span>
+            )}
             {showChildProgress && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5">
                 <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />
