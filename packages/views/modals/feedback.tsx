@@ -311,11 +311,22 @@ export function FeedbackModal({
         </div>
 
         <div className="flex items-center justify-between px-4 py-3 border-t shrink-0">
-          <FileUploadButton
-            size="sm"
-            multiple
-            onSelect={(file) => editorRef.current?.uploadFile(file)}
-          />
+          <div className="flex items-center gap-2">
+            <FileUploadButton
+              size="sm"
+              multiple
+              onSelect={(file) => editorRef.current?.uploadFile(file)}
+            />
+            {navigation && (
+              <button
+                type="button"
+                className="text-caption text-brand underline"
+                onClick={() => navigation.push("/reports")}
+              >
+                {t(($) => $.feedback.view_reports)}
+              </button>
+            )}
+          </div>
           <Button
             size="sm"
             onClick={handleSubmit}

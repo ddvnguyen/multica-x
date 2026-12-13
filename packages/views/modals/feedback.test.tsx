@@ -55,6 +55,7 @@ vi.mock("../i18n", () => ({
           report_include_screenshot_hint: "Captures this dialog.",
           report_include_logs: "Include recent errors and API calls",
           report_screenshot_attached: "Screenshot attached",
+          view_reports: "View reports",
         },
         // The `editor` namespace's shared upload-gate copy. This mock ignores
         // the namespace argument, so both bundles live in one object.

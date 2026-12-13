@@ -1,0 +1,24 @@
+{
+ "page": {
+  "title": "Reports",
+  "filter_all": "All",
+  "filter_type": "Type",
+  "filter_severity": "Severity",
+  "filter_mine": "Mine",
+  "loading": "Loading…",
+  "empty": "No reports."
+ },
+ "detail": {
+  "title": "Report detail",
+  "close": "Close",
+  "screenshot_alt": "Report screenshot",
+  "host": "Host",
+  "client_logs": "Client logs"
+ },
+ "actions": {
+  "open_issue": "Open issue",
+  "file_card": "File card",
+  "dismiss": "Dismiss",
+  "mark_triaged": "Mark triaged"
+ }
+}
