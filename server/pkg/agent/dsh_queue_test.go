@@ -109,41 +109,22 @@ func TestDshQueueWaitsForApplied(t *testing.T) {
 	}
 }
 
-// M-912 P0: delivery accounting lives in the frame handler so an `applied`
-// that arrives with no waiter parked still clears its `accepted`. Steer
-// frames never touch the queue count, and the count floors at zero.
-func TestDshQueuePendingAccounting(t *testing.T) {
-	newFrame := func(command, state string) dshFrame {
-		return dshFrame{
-			Version: DshProtocolVersion, Type: "inbox_state",
-			RequestID: "task-1", Command: command, State: state,
-		}
-	}
+// M-912 P0: the terminal result latches the turn end exactly once, so a queue
+// waiter parked on accepted can fail instead of outliving the run.
+func TestDshTurnEndedLatch(t *testing.T) {
 	msgs := make(chan Message, 16)
 	state := &dshRunState{requestID: "task-1", inboxStateCh: make(chan dshInboxState, 16)}
 
-	handleDshFrame(newFrame("queue", "accepted"), "task-1", msgs, state)
-	if state.pendingQueue != 1 {
-		t.Fatalf("pendingQueue = %d after accepted, want 1", state.pendingQueue)
-	}
-	handleDshFrame(newFrame("queue", "applied"), "task-1", msgs, state)
-	if state.pendingQueue != 0 {
-		t.Fatalf("pendingQueue = %d after applied, want 0", state.pendingQueue)
-	}
-	// A duplicate or stray `applied` never drives the count negative.
-	handleDshFrame(newFrame("queue", "applied"), "task-1", msgs, state)
-	if state.pendingQueue != 0 {
-		t.Fatalf("pendingQueue = %d after stray applied, want 0", state.pendingQueue)
-	}
-	// Steer frames are not queue deliveries.
-	handleDshFrame(newFrame("steer", "accepted"), "task-1", msgs, state)
-	if state.pendingQueue != 0 {
-		t.Fatalf("pendingQueue = %d after steer accepted, want 0", state.pendingQueue)
+	select {
+	case <-dshTurnEndedChan(state):
+		t.Fatal("turn-ended channel closed before the result frame")
+	default:
 	}
 	// The terminal result latches exactly once; a second result frame must
 	// not panic on a double close.
-	handleDshFrame(dshFrame{Version: DshProtocolVersion, Type: "result", RequestID: "task-1", Status: "completed"}, "task-1", msgs, state)
-	handleDshFrame(dshFrame{Version: DshProtocolVersion, Type: "result", RequestID: "task-1", Status: "completed"}, "task-1", msgs, state)
+	result := dshFrame{Version: DshProtocolVersion, Type: "result", RequestID: "task-1", Status: "completed"}
+	handleDshFrame(result, "task-1", msgs, state)
+	handleDshFrame(result, "task-1", msgs, state)
 	if !dshTurnEnded(state) {
 		t.Fatal("turn did not latch ended on the result frame")
 	}

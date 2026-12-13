@@ -736,13 +736,9 @@ type dshRunState struct {
 	inboxStartedAt time.Time
 	// Queue delivery tracking (M-912 P0). A queue supplement counts as
 	// delivered only once the bridge reports `applied`: `accepted` means the
-	// bridge holds it for the next turn, and a turn that ends first drops it
-	// silently. pendingQueue counts accepted-but-not-applied queues; the
-	// inbox_state frame handler increments it on `accepted` and decrements
-	// it on `applied`, so the count stays right even for frames that arrive
-	// with no waiter (the waiter only reads, never mutates it). Steer frames
-	// never touch it.
-	pendingQueue int
+	// bridge holds it for the next turn, and a turn that ends first would
+	// drop it silently. The queue waiter parks on the turn end instead, so
+	// the supplement fails visibly rather than waiting past the run.
 	// turnEnded latches when the terminal result frame arrives. A queue
 	// waiter that already saw `accepted` watches turnEndedCh and fails with
 	// ErrSupplementTurnEnded instead of waiting past the run. Lazily
@@ -811,19 +807,6 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		pending := state.pendingInbox
 		started := state.inboxStartedAt
 		ch := state.inboxStateCh
-		// M-912 P0: account queue delivery here, not in the waiter, so an
-		// `applied` that arrives with no waiter (or is drained as stale by
-		// the next command) still clears its `accepted`.
-		if frame.Command == "queue" {
-			switch frame.State {
-			case "accepted":
-				state.pendingQueue++
-			case "applied":
-				if state.pendingQueue > 0 {
-					state.pendingQueue--
-				}
-			}
-		}
 		state.mu.Unlock()
 		if pending != "" && ch != nil && frame.Command == pending && !time.Now().Before(started) {
 			select {
