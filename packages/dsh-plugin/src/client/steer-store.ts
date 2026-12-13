@@ -32,6 +32,8 @@ export interface OwnedSession {
   issueId: string;
   /** Agent that owns the run, for the takeover's header line. */
   agentId: string;
+  /** Human-readable issue label (e.g. "M-910"); absent when the task has no linked issue. */
+  issueIdentifier?: string;
 }
 
 /** One message this composer queued, with the state the server last reported. */
@@ -86,6 +88,7 @@ export function setAgentTasks(tasks: readonly AgentTask[] | null | undefined): v
       taskId: task.id,
       issueId: task.issue_id,
       agentId: task.agent_id,
+      issueIdentifier: task.issue_identifier,
     });
   }
   for (const sessionId of clashes) next.delete(sessionId);
@@ -150,6 +153,7 @@ function sameOwners(a: Map<string, OwnedSession>, b: Map<string, OwnedSession>):
     if (other.taskId !== value.taskId) return false;
     if (other.issueId !== value.issueId) return false;
     if (other.agentId !== value.agentId) return false;
+    if (other.issueIdentifier !== value.issueIdentifier) return false;
   }
   return true;
 }

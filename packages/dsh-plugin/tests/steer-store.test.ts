@@ -51,11 +51,12 @@ describe("ownership map", () => {
   });
 
   it("maps a running task's session to the turn that owns it", () => {
-    setAgentTasks([task({ id: "t-1" })]);
+    setAgentTasks([task({ id: "t-1", issue_identifier: "M-910" })]);
     expect(selectOwnedSession("sess-1")).toEqual({
       taskId: "t-1",
       issueId: "issue-1",
       agentId: "agent-1",
+      issueIdentifier: "M-910",
     });
   });
 
