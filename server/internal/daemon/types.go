@@ -207,12 +207,15 @@ type Task struct {
 	PriorForkParentWorkDir       string `json:"prior_fork_parent_work_dir,omitempty"`
 	PriorForkParentContextTokens int64  `json:"prior_fork_parent_context_tokens,omitempty"`
 	PriorForkParentModel         string `json:"prior_fork_parent_model,omitempty"`
-	// ContextCursor is the per-part hash this daemon committed when the run it
+	// ContextCursor is the per-part value this daemon committed when the run it
 	// resumes finished (M-830, slice 1B). The server stamps it on a terminal
 	// callback only — never at claim — and returns it with the claim so a
-	// resumed turn can tell which turn-prompt parts it actually saw. Absent on
-	// every old server and on every part a session never carried: an absent or
-	// incomplete set reads as "no cursor", which selects init.
+	// resumed turn can tell which turn-prompt parts it actually saw. Most keys
+	// hold a hash of the rendered block; "owner_status" holds the presence
+	// STATE instead, because its block carries a timestamp and a hash would
+	// never match twice (M-831). Absent on every old server and on every part a
+	// session never carried: an absent or incomplete set reads as "no cursor",
+	// which selects init.
 	ContextCursor map[string]string `json:"context_cursor,omitempty"`
 	// ContextComposerDelta is the workspace switch for the two-layer turn-prompt
 	// init/delta composer (M-830). Absent/false keeps byte-identical prompts.

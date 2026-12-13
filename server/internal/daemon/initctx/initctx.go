@@ -39,6 +39,10 @@ const (
 	PartSkills Part = "skills"
 	// PartMemory is the MOCT pre-run memory block prepended to the task prompt.
 	PartMemory Part = "memory"
+	// PartOwnerStatus is the owner-presence block fetched from moct-be at claim
+	// time. Tells the agent whether the workspace owner is online so it can
+	// decide whether to ask a question or proceed autonomously (M-831).
+	PartOwnerStatus Part = "owner_status"
 	// PartProject is the project context block inside the brief.
 	PartProject Part = "project"
 	// PartTask is the per-turn task prompt: the trigger, the issue id, and the
@@ -58,6 +62,7 @@ var Order = []Part{
 	PartTools,
 	PartSkills,
 	PartMemory,
+	PartOwnerStatus,
 	PartProject,
 	PartTask,
 	PartSeed,
@@ -75,6 +80,7 @@ const (
 	BudgetTools        = 6000
 	BudgetSkills       = 3000
 	BudgetMemory       = 6000
+	BudgetOwnerStatus  = 500
 	BudgetProject      = 3000
 	BudgetTask         = 3000
 	BudgetSeed         = 2000
@@ -118,6 +124,8 @@ func Budget(p Part) int {
 		return BudgetSkills
 	case PartMemory:
 		return BudgetMemory
+	case PartOwnerStatus:
+		return BudgetOwnerStatus
 	case PartProject:
 		return BudgetProject
 	case PartTask:

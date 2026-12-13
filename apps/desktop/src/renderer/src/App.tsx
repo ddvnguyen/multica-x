@@ -618,6 +618,7 @@ export default function App() {
             locale={locale}
             resources={resources}
             localeAdapter={localeAdapter}
+            surface="desktop"
           >
             <DesktopAuthSessionBridge />
             <NativeContextMenu />

@@ -222,6 +222,8 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *rp
 		payload, err = s.get(ctx, args)
 	case "memory_note":
 		payload, err = s.note(ctx, args)
+	case "owner_presence":
+		payload, err = s.ownerPresence(ctx, args)
 	default:
 		return nil, &rpcError{Code: -32602, Message: "unknown tool " + call.Name}
 	}
@@ -373,6 +375,26 @@ func (s *Server) note(ctx context.Context, args json.RawMessage) (any, error) {
 		return nil, hintScopeRefusal(err)
 	}
 	return out, nil
+}
+
+// ownerPresence fetches the workspace Owner's online/offline state from the
+// presence endpoint. It is read-only, has no arguments (the workspace ref comes
+// from the env-derived scope), and fails as a tool error when moct-be is down.
+func (s *Server) ownerPresence(ctx context.Context, args json.RawMessage) (any, error) {
+	if err := s.notConfigured(); err != nil {
+		return nil, err
+	}
+	presence, err := s.client.Presence(ctx, s.scope.WorkspaceRef)
+	if err != nil {
+		return nil, fmt.Errorf("owner_presence: %w", err)
+	}
+	return map[string]any{
+		"ownerOnline": presence.OwnerOnline(),
+		"state":       presence.State,
+		"lastBeat":    presence.LastBeatAt,
+		"since":       presence.Since,
+		"surfaces":    presence.Surfaces,
+	}, nil
 }
 
 // hintScopeRefusal appends the accepted ref format to a moct-be scope

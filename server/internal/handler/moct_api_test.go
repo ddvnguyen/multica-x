@@ -120,3 +120,26 @@ func TestIsMoctCreateRequest(t *testing.T) {
 		})
 	}
 }
+
+// M-831: owner presence heartbeats need the same machine-credential gate as
+// memory writes — otherwise an agent token could spoof owner presence.
+func TestIsMoctHeartbeatRequest(t *testing.T) {
+	ws := "11111111-1111-4111-8111-111111111111"
+	heartbeat := "/api/workspaces/" + ws + "/moct/team/v1/presence/heartbeat"
+	for _, tc := range []struct {
+		name, method, path string
+		want               bool
+	}{
+		{"heartbeat matches", http.MethodPost, heartbeat, true},
+		{"get presence is not heartbeat", http.MethodGet, heartbeat, false},
+		{"get list presence is not heartbeat", http.MethodGet, "/api/workspaces/" + ws + "/moct/team/v1/presence", false},
+		{"memory create is not heartbeat", http.MethodPost, "/api/workspaces/" + ws + "/moct/team/v1/memory", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			if got := isMoctHeartbeatRequest(req); got != tc.want {
+				t.Fatalf("isMoctHeartbeatRequest(%s %s) = %v, want %v", tc.method, tc.path, got, tc.want)
+			}
+		})
+	}
+}

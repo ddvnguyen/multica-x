@@ -19,6 +19,8 @@ export interface ClientIdentity {
 
 export interface CoreProviderProps {
   children: React.ReactNode;
+  /** Identifies the UI surface for presence heartbeat (e.g. "web", "desktop"). Optional. */
+  surface?: string;
   /** API base URL. Default: "" (same-origin). */
   apiBaseUrl?: string;
   /** WebSocket URL. Default: "ws://localhost:8080/ws". */

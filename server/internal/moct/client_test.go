@@ -501,3 +501,70 @@ func TestRetractRefusesMissingWorkspace(t *testing.T) {
 		t.Fatal("Retract without a workspace id: nil error, want a refusal")
 	}
 }
+
+// TestPresenceBuildsQueryAndDecodes verifies that Presence sends a GET to
+// /team/v1/presence with the workspaceId query param and decodes the response.
+func TestPresenceBuildsQueryAndDecodes(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("method = %s, want GET", r.Method)
+		}
+		if r.URL.Path != "/team/v1/presence" {
+			t.Errorf("path = %s, want /team/v1/presence", r.URL.Path)
+		}
+		if got := r.URL.Query().Get("workspaceId"); got != testWorkspace {
+			t.Errorf("workspaceId = %q, want %q", got, testWorkspace)
+		}
+		io.WriteString(w, `{
+			"state": "online",
+			"since": "2026-01-01T00:00:00Z",
+			"last_beat_at": "2026-01-01T00:02:00Z",
+			"surfaces": ["web", "dsh-plugin"]
+		}`)
+	})
+
+	got, err := c.Presence(context.Background(), testWorkspace)
+	if err != nil {
+		t.Fatalf("Presence: %v", err)
+	}
+	if got.State != "online" {
+		t.Errorf("State = %q, want online", got.State)
+	}
+	if !got.OwnerOnline() {
+		t.Error("OwnerOnline() = false, want true")
+	}
+	if got.Since != "2026-01-01T00:00:00Z" {
+		t.Errorf("Since = %q", got.Since)
+	}
+	if got.LastBeatAt != "2026-01-01T00:02:00Z" {
+		t.Errorf("LastBeatAt = %q", got.LastBeatAt)
+	}
+	if len(got.Surfaces) != 2 || got.Surfaces[0] != "web" || got.Surfaces[1] != "dsh-plugin" {
+		t.Errorf("Surfaces = %v, want [web dsh-plugin]", got.Surfaces)
+	}
+}
+
+// TestPresenceOffline verifies OwnerOnline() returns false for offline state.
+func TestPresenceOffline(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"state":"offline","since":"","last_beat_at":"","surfaces":[]}`)
+	})
+	got, err := c.Presence(context.Background(), testWorkspace)
+	if err != nil {
+		t.Fatalf("Presence: %v", err)
+	}
+	if got.OwnerOnline() {
+		t.Error("OwnerOnline() = true, want false for offline state")
+	}
+}
+
+// TestPresenceRejectsEmptyWorkspaceRef verifies that Presence refuses an
+// empty workspaceRef before making any HTTP call.
+func TestPresenceRejectsEmptyWorkspaceRef(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("moct-be must not be called without a workspace ref")
+	})
+	if _, err := c.Presence(context.Background(), ""); err == nil {
+		t.Fatal("Presence with empty ref: nil error, want refusal")
+	}
+}
