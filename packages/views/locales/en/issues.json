@@ -1046,6 +1046,7 @@
     "tier_parked_detail": "Pinned to tier {{name}} — waiting for a free slot. The run starts on this tier, never another.",
     "tier_explicit_detail": "Pinned to tier {{name}} by the sender.",
     "tier_auto_detail": "Tier {{name}}, picked by the resolver.",
+    "tier_failover_detail": "Switched from {{name}}: {{reason}}.",
     "open_session_tooltip": "Open session",
     "steer_aria": "Send a message to this run",
     "steer_tooltip": "Steer or queue a message",

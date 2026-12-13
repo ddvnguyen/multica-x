@@ -1083,6 +1083,7 @@
     "queued_count_few": "В очереди: {{count}}",
     "queued_count_many": "В очереди: {{count}}",
     "tier_auto_detail": "Тир {{name}}, выбранный резолвером.",
+    "tier_failover_detail": "Переключено с {{name}}: {{reason}}.",
     "tier_explicit_detail": "Отправитель закрепил за тиром {{name}}.",
     "tier_parked_detail": "Закреплено за тиром {{name}} — ожидание свободного места. Запуск будет на этом тире, а не на другом.",
     "tier_explicit_short": "{{name}} · явно",

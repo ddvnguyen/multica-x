@@ -32,6 +32,7 @@ import { IssueActionsContextMenu } from "../actions";
 import { runConfirmIntent } from "../actions/run-confirm-gate";
 import { LabelChip } from "../../labels/label-chip";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
+import { LatestRunTierBadge } from "./latest-run-tier-badge";
 import { CustomStatusChip, useIsCustomStatus } from "./custom-status-chip";
 import { IssueBlockedMarker } from "./issue-blockers";
 import { IssueDuplicateOfMarker } from "./issue-duplicates";
@@ -219,6 +220,7 @@ export const BoardCardContent = memo(function BoardCardContent({
             <IssueDuplicateOfMarker issue={issue} insideLink />
         </div>
         <IssueAgentActivityIndicator issueId={issue.id} />
+        <LatestRunTierBadge stamp={issue.latest_run} />
       </div>
 
       {/* Row 2: Title */}

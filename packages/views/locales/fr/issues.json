@@ -1028,6 +1028,7 @@
     "steer_promoted": "Orienté vers l’exécution en cours",
     "steer_promote_failed": "Impossible d’orienter ce message",
     "tier_auto_detail": "Tier {{name}}, choisi par le résolveur.",
+    "tier_failover_detail": "Basculé depuis {{name}} : {{reason}}.",
     "tier_explicit_detail": "Épinglé au tier {{name}} par l'expéditeur.",
     "tier_parked_detail": "Épinglé au tier {{name}} — en attente d'une place. L'exécution utilisera ce tier, jamais un autre.",
     "tier_explicit_short": "{{name}} · explicite",

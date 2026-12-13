@@ -985,6 +985,7 @@
     "steer_promoted": "実行中のターンにステアしました",
     "steer_promote_failed": "このメッセージをステアできませんでした",
     "tier_auto_detail": "リゾルバーが選択した tier {{name}}。",
+    "tier_failover_detail": "{{name}} から切り替え：{{reason}}。",
     "tier_explicit_detail": "送信者が tier {{name}} に固定しました。",
     "tier_parked_detail": "tier {{name}} に固定 — 空き待ちです。他のtierではなく、このtierで実行されます。",
     "tier_explicit_short": "{{name}} · 明示",

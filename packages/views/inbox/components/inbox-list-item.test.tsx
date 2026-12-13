@@ -78,6 +78,20 @@ vi.mock("./inbox-detail-label", () => ({
   }),
 }));
 vi.mock("../../i18n", () => ({ useT: () => ({ t: () => "label" }) }));
+// The row has no QueryClientProvider, so the real TierBadge chain (TanStack
+// queries for the tier catalog) cannot mount here. This stub mirrors the
+// M-907 gating contract — a badge only for a stamp that names a tier — while
+// the real gating is pinned in latest-run-tier-badge.test.tsx.
+vi.mock("../../issues/components/latest-run-tier-badge", () => ({
+  LatestRunTierBadge: ({
+    stamp,
+  }: {
+    stamp?: { tier_id?: string | null; tier_name?: string | null } | null;
+  }) =>
+    stamp && (stamp.tier_id || stamp.tier_name) ? (
+      <span data-testid="latest-run-tier-badge" data-tier={stamp.tier_name ?? stamp.tier_id} />
+    ) : null,
+}));
 
 function item(overrides: Partial<InboxItem> = {}): InboxItem {
   return {
@@ -431,5 +445,32 @@ describe("InboxListItem status glyph", () => {
     const icon = getByTestId("status-icon");
     expect(icon.getAttribute("data-status")).toBe("human_review");
     expect(icon.getAttribute("data-color")).toBe("");
+  });
+});
+
+// M-907: the inbox row carries the linked issue's latest run tier stamp, and
+// nothing extra for plain-Agent runs or rows without a stamp.
+describe("InboxListItem latest run tier stamp", () => {
+  it("renders the tier badge for a Role-triggered run", () => {
+    const { getByTestId } = renderRow({
+      item: item({
+        latest_run: { tier_id: "tier-a", tier_name: "fast", tier_explicit: true },
+      }),
+      view: "inbox",
+    });
+    expect(getByTestId("latest-run-tier-badge").getAttribute("data-tier")).toBe("fast");
+  });
+
+  it("renders nothing extra for a plain-Agent run", () => {
+    const { queryByTestId } = renderRow({
+      item: item({ latest_run: { model_override: "model-a" } }),
+      view: "inbox",
+    });
+    expect(queryByTestId("latest-run-tier-badge")).toBeNull();
+  });
+
+  it("renders nothing extra without a stamp", () => {
+    const { queryByTestId } = renderRow({ item: item(), view: "inbox" });
+    expect(queryByTestId("latest-run-tier-badge")).toBeNull();
   });
 });
