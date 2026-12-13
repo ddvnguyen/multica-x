@@ -945,16 +945,39 @@ func hasReviewComment(comments json.RawMessage, note string) bool {
 // plan approval preserves above the rendered plan (M-902).
 const frozenOwnerSpecHeader = "## Original Owner Spec / AC"
 
+// frozenOwnerSpecEndMarker delimits the end of the frozen Owner spec block so
+// a subsequent plan approval can extract it verbatim instead of dropping it
+// (M-902).
+const frozenOwnerSpecEndMarker = "<!-- m902:end-frozen-spec -->"
+
 // freezeOriginalOwnerSpec preserves the issue's pre-plan Owner description
-// above the rendered plan body. An empty prior description adds nothing,
-// and a description that already carries the frozen section (re-approval)
-// passes through untouched so approvals never double-nest it.
+// above the rendered plan body. An empty prior description adds nothing. When
+// the prior description already carries a frozen section (re-approval), the
+// frozen block (header..end marker) is extracted and prepended to the new
+// plan body so the original spec survives with the new plan swapped in,
+// instead of being overwritten.
 func freezeOriginalOwnerSpec(priorDescription, planBody string) string {
 	prior := strings.TrimSpace(priorDescription)
-	if prior == "" || strings.Contains(prior, frozenOwnerSpecHeader) {
+	if prior == "" {
 		return planBody
 	}
-	return frozenOwnerSpecHeader + "\n\n" + prior + "\n\n" + planBody
+	if i := strings.Index(prior, frozenOwnerSpecHeader); i >= 0 {
+		block := prior[i:]
+		if j := strings.Index(block, frozenOwnerSpecEndMarker); j >= 0 {
+			block = strings.TrimSpace(block[:j+len(frozenOwnerSpecEndMarker)])
+			return block + "\n\n" + planBody
+		}
+		// Legacy (pre-marker) layout: split the frozen spec from the trailing
+		// rendered plan at the first "\n\n## " heading that follows the header.
+		if j := strings.Index(block[len(frozenOwnerSpecHeader):], "\n\n## "); j >= 0 {
+			j += len(frozenOwnerSpecHeader)
+			block = strings.TrimSpace(block[:j])
+			return block + "\n\n" + frozenOwnerSpecEndMarker + "\n\n" + planBody
+		}
+		// No trailing plan detected: treat the whole prior as the frozen block.
+		return strings.TrimSpace(block) + "\n\n" + frozenOwnerSpecEndMarker + "\n\n" + planBody
+	}
+	return frozenOwnerSpecHeader + "\n\n" + prior + "\n\n" + frozenOwnerSpecEndMarker + "\n\n" + planBody
 }
 
 // renderPlanBody is the port of team-room's renderPlanBody (ledger.ts

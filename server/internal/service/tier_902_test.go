@@ -137,7 +137,15 @@ func TestFreezeOriginalOwnerSpec902(t *testing.T) {
 	if got := freezeOriginalOwnerSpec("", plan); got != plan {
 		t.Errorf("empty prior description must leave the body untouched, got:\n%s", got)
 	}
-	if got := freezeOriginalOwnerSpec("## Original Owner Spec / AC\n\nOld.\n\n## Plan\n\nv1", plan); got != plan {
-		t.Errorf("re-approval must not double-nest the frozen section, got:\n%s", got)
+	reapprovalPrior := "## Original Owner Spec / AC\n\nOld.\n\n<!-- m902:end-frozen-spec -->\n\n## Plan\n\nv1"
+	got := freezeOriginalOwnerSpec(reapprovalPrior, plan)
+	if !strings.Contains(got, "## Original Owner Spec / AC\n\nOld.") {
+		t.Errorf("re-approval must preserve the frozen spec, got:\n%s", got)
+	}
+	if !strings.HasSuffix(got, plan) {
+		t.Errorf("re-approval must swap in the new plan body, got:\n%s", got)
+	}
+	if strings.Contains(got, "## Plan\n\nv1") {
+		t.Errorf("re-approval must replace the stale plan body, got:\n%s", got)
 	}
 }
