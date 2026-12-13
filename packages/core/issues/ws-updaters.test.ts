@@ -700,6 +700,49 @@ describe("onIssueUpdated — source deletion detaches sub-issues", () => {
   });
 });
 
+describe("onIssueUpdated — child status change refreshes parent progress", () => {
+  let qc: QueryClient;
+
+  beforeEach(() => {
+    qc = new QueryClient();
+  });
+
+  it("invalidates child progress when a child issue's status changes to done", () => {
+    qc.setQueryData(issueKeys.childProgress(WS_ID), new Map());
+
+    onIssueUpdated(qc, WS_ID, {
+      id: ISSUE_ID,
+      parent_issue_id: PARENT_ISSUE_ID,
+      status: "done",
+    });
+
+    expectInvalidated(qc, issueKeys.childProgress(WS_ID));
+  });
+
+  it("invalidates child progress when a parented issue's status changes", () => {
+    qc.setQueryData(issueKeys.childProgress(WS_ID), new Map());
+
+    // The server always passes statusChanged authoritatively; the fallback
+    // diff requires a cached issue, which is absent here.
+    onIssueUpdated(qc, WS_ID, { id: ISSUE_ID, status: "done" }, { statusChanged: true });
+
+    expectInvalidated(qc, issueKeys.childProgress(WS_ID));
+  });
+
+  it("does not invalidate child progress when status does not change", () => {
+    qc.setQueryData(issueKeys.childProgress(WS_ID), new Map());
+
+    onIssueUpdated(qc, WS_ID, {
+      id: ISSUE_ID,
+      title: "renamed",
+    });
+
+    expect(qc.getQueryState(issueKeys.childProgress(WS_ID))?.isInvalidated).toBe(
+      false,
+    );
+  });
+});
+
 describe("onIssueUpdated — blockers stay this reader's own", () => {
   it("keeps the cached blocked_by when a broadcast carries a narrower list", () => {
     const qc = new QueryClient();
