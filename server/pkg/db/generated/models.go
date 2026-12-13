@@ -1372,6 +1372,7 @@ type IssueDecisionRecord struct {
 	ProblemCommentID pgtype.UUID        `json:"problem_comment_id"`
 	Scope            string             `json:"scope"`
 	ProjectID        pgtype.UUID        `json:"project_id"`
+	OwnerQuote       string             `json:"owner_quote"`
 }
 
 type IssueDecisionResponse struct {

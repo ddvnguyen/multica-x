@@ -267,8 +267,11 @@ func TestResolve423_QualityFloorAndUnknown(t *testing.T) {
 	if r := requiredTierQuality("engineer", 1, 1); r != 45 {
 		t.Errorf("required(1,1) = %d, want 45", r)
 	}
-	if r := requiredTierQuality("engineer", 5, 5); r != 62 {
-		t.Errorf("required(5,5) = %d, want 62", r)
+	if r := requiredTierQuality("engineer", 5, 5); r != 58 {
+		t.Errorf("required(5,5) = %d, want 58 (complexity 5 is 4/9 up its 1..10 axis)", r)
+	}
+	if r := requiredTierQuality("engineer", 5, 10); r != 62 {
+		t.Errorf("required(5,10) = %d, want 62 (band ceiling)", r)
 	}
 }
 
@@ -290,7 +293,10 @@ func TestResolve423_FallbackHighestKnown(t *testing.T) {
 	_ = q55
 	s.selectTiers(t, eng, q60, q55)
 	// requiredTierQuality unit checks: band edges interpolate.
-	if r := requiredTierQuality("management", 5, 5); r != 70 {
+	if r := requiredTierQuality("management", 5, 5); r != 66 {
+		t.Errorf("management(5,5) = %d, want 66", r)
+	}
+	if r := requiredTierQuality("management", 5, 10); r != 70 {
 		t.Errorf("management max = %d, want 70", r)
 	}
 	if r := requiredTierQuality("architect", 1, 1); r != 55 {
@@ -322,7 +328,7 @@ func TestSortTiersByQualityDesc423(t *testing.T) {
 }
 
 // difficultyFromProperties: deterministic def resolution (lowest UUID wins
-// on duplicates), number-type only, active only, garbage → 1.
+// on duplicates), number- or select-type, active only, garbage → 1.
 func TestDifficultyFromProperties423(t *testing.T) {
 	s := tier423Fixture(t)
 	ctx := context.Background()
