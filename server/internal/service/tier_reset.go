@@ -72,6 +72,24 @@ var (
 	// carries (M-887). The offset is required: a bare local timestamp would be
 	// a guess of up to a day in the wrong direction, so it keeps the default.
 	tierResetISOPattern = regexp.MustCompile(`(?i)resets?\s+at\s+(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?\s*(?:utc|gmt)?\s*([+-]\d{1,2}(?::?\d{2})?)`)
+
+	// M-908: the machine-readable back-off an OpenCode ACP provider refusal
+	// carries in its error payload — `data={"service":"session",
+	// "errorName":"provider.quota","status":429,"retryAfterMs":82940000}`.
+	// Both the JSON spelling (`"retryAfterMs":N`) and the flattened
+	// `retryAfterMs=N` appear in captured messages, so the separator is optional
+	// and either form matches.
+	tierResetRetryAfterPattern = regexp.MustCompile(`(?i)retryafterms"?\s*[:=]\s*"?(\d+)`)
+)
+
+// M-908: a provider-stated retryAfterMs is a precise window, but not one this
+// layer should trust without a bound — a parse of a plan change or a unit bug
+// must not remove a member for a week. A window under a minute rounds up so the
+// member is not re-picked inside the same failure burst. Within the bounds the
+// value is used as stated (the 23h free-tier quota really is 23h).
+const (
+	tierResetRetryAfterCap   = 24 * time.Hour
+	tierResetRetryAfterFloor = time.Minute
 )
 
 // promptPolicyRefusedCooldown arms a cooldown for a usage-policy refusal: the
@@ -152,7 +170,13 @@ func tierCooldownUntil(reason, errMsg string, now time.Time) time.Time {
 // ok is false for every message that does not name a usable future reset: no
 // reset text, an unknown zone, a malformed clock, an instant already past, or
 // one beyond tierResetMaxHorizon.
+//
+// A machine-readable retryAfterMs wins over any prose: it is the provider's own
+// back-off, while "resets in 3h" is a rounded human restatement of it.
 func tierResetAt(errMsg string, now time.Time) (time.Time, bool) {
+	if at, ok := tierResetFromRetryAfter(errMsg, now); ok {
+		return at, true
+	}
 	if at, ok := tierResetFromDuration(errMsg, now); ok {
 		return at, true
 	}
@@ -164,6 +188,30 @@ func tierResetAt(errMsg string, now time.Time) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return tierResetFromClock(match, now)
+}
+
+// tierResetFromRetryAfter handles the ACP `retryAfterMs` field (M-908). The
+// window is clamped to [tierResetRetryAfterFloor, tierResetRetryAfterCap]; the
+// comparison stays in milliseconds so a nonsense huge value cannot overflow the
+// duration conversion.
+func tierResetFromRetryAfter(errMsg string, now time.Time) (time.Time, bool) {
+	match := tierResetRetryAfterPattern.FindStringSubmatch(errMsg)
+	if match == nil {
+		return time.Time{}, false
+	}
+	ms, err := strconv.ParseInt(match[1], 10, 64)
+	if err != nil || ms <= 0 {
+		return time.Time{}, false
+	}
+	floorMs := int64(tierResetRetryAfterFloor / time.Millisecond)
+	capMs := int64(tierResetRetryAfterCap / time.Millisecond)
+	if ms < floorMs {
+		ms = floorMs
+	}
+	if ms > capMs {
+		ms = capMs
+	}
+	return now.Add(time.Duration(ms) * time.Millisecond), true
 }
 
 // tierResetFromISO handles "reset at YYYY-MM-DD HH:MM[:SS] UTC±N". groups are

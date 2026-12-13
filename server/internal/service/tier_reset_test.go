@@ -175,6 +175,97 @@ func TestTierResetAt(t *testing.T) {
 	}
 }
 
+// TestTierResetFromRetryAfter pins M-908: an ACP provider refusal states its
+// own back-off in the error payload, and that window — not the 15-minute
+// default — is what the member cools for.
+func TestTierResetFromRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
+	// The captured live message (Engineer run 2026-12-13, provider.quota 429).
+	quota := `session/prompt: Internal error: Free usage limit reached for ` +
+		`opencode/deepseek-v4.1-flash-free (code=-32603, data={"service":"session",` +
+		`"errorName":"provider.quota","status":429,"retryAfterMs":82940000})`
+
+	cases := []struct {
+		name string
+		msg  string
+		want time.Duration
+		ok   bool
+	}{
+		{
+			name: "the real provider.quota message",
+			msg:  quota,
+			want: 82940 * time.Second,
+			ok:   true,
+		},
+		{
+			name: "flattened key=value form",
+			msg:  "provider.quota retryAfterMs=600000",
+			want: 10 * time.Minute,
+			ok:   true,
+		},
+		{
+			name: "sub-minute window is floored",
+			msg:  `data={"retryAfterMs":1500}`,
+			want: tierResetRetryAfterFloor,
+			ok:   true,
+		},
+		{
+			name: "beyond-a-day window is capped",
+			msg:  `data={"retryAfterMs":604800000}`,
+			want: tierResetRetryAfterCap,
+			ok:   true,
+		},
+		{
+			name: "zero means no stated window",
+			msg:  `data={"retryAfterMs":0}`,
+			ok:   false,
+		},
+		{
+			name: "absent field",
+			msg:  "provider.quota: free usage limit reached",
+			ok:   false,
+		},
+		{
+			name: "a header like Retry-After is not this field",
+			msg:  "Retry-After: 120",
+			ok:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := tierResetFromRetryAfter(tc.msg, now)
+			if ok != tc.ok {
+				t.Fatalf("ok = %v, want %v (got %s)", ok, tc.ok, got)
+			}
+			if !ok {
+				return
+			}
+			if want := now.Add(tc.want); !got.Equal(want) {
+				t.Fatalf("reset = %s, want %s", got.UTC(), want.UTC())
+			}
+		})
+	}
+}
+
+// TestTierCooldownUntilRetryAfter pins the end-to-end path: a 429 the
+// classifier already labels provider_quota_limit cools the member for the
+// stated retryAfterMs instead of DefaultTierCooldown. M-908 exists because the
+// quota reason was already in tierCooldownReasons but the window was ignored.
+func TestTierCooldownUntilRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
+	msg := `session/prompt: Internal error: Free usage limit reached (code=-32603, ` +
+		`data={"service":"session","errorName":"provider.quota","status":429,"retryAfterMs":82940000})`
+
+	if reason := taskfailure.Classify(msg); reason != taskfailure.ReasonAgentProviderQuotaLimit {
+		t.Fatalf("classified as %s, want provider_quota_limit", reason)
+	}
+	want := now.Add(82940 * time.Second)
+	if got := tierCooldownUntil(taskfailure.ReasonAgentProviderQuotaLimit.String(), msg, now); !got.Equal(want) {
+		t.Fatalf("cooldown = %s, want %s", got.UTC(), want.UTC())
+	}
+}
+
 // TestTierResetAtHorizonBoundary pins the 8-day rule from both sides: exactly
 // at the horizon is honored, a minute past it falls back.
 func TestTierResetAtHorizonBoundary(t *testing.T) {
