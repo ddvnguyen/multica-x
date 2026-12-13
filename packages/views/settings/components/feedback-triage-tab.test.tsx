@@ -52,6 +52,10 @@ vi.mock("@tanstack/react-query", () => ({
       const wsId = String((opts.queryKey as unknown[])[1] ?? "");
       return { data: { items: fixtures.projects[wsId] ?? [] } };
     }
+    if (key.includes('"feedback-triage"')) {
+      const wsId = String((opts.queryKey as unknown[])[1] ?? "");
+      return { data: fixtures.agents[wsId] ?? [] };
+    }
     if (key.includes('"agents"')) {
       const wsId = String((opts.queryKey as unknown[])[1] ?? "");
       return { data: fixtures.agents[wsId] ?? [] };
@@ -135,7 +139,7 @@ describe("FeedbackTriageTab", () => {
     render(<FeedbackTriageTab />);
 
     expect(fixtures.requestedKeys).toContain(JSON.stringify(["projects", "ws-triage"]));
-    expect(fixtures.requestedKeys).toContain(JSON.stringify(["agents", "ws-triage"]));
+    expect(fixtures.requestedKeys).toContain(JSON.stringify(["feedback-triage", "ws-triage", "agents"]));
 
     // The destination project is offered; the source workspace's is not.
     expect(optionLabels(selectUnder("feedback_triage.default_project"))).toEqual([

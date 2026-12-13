@@ -76,7 +76,9 @@ export function FeedbackTriageTab() {
     enabled: !!effectiveTargetWsId,
   });
   const { data: agentsData } = useQuery({
-    queryKey: ["agents", effectiveTargetWsId],
+    // Scoped away from the Reports queue's ["agents", wsId] cache (M-905):
+    // that list includes archived agents, which must never be triagers.
+    queryKey: ["feedback-triage", effectiveTargetWsId, "agents"],
     queryFn: () => api.listAgents({ workspace_id: effectiveTargetWsId, include_archived: false }),
     enabled: !!effectiveTargetWsId,
   });

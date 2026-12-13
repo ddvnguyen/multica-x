@@ -2607,7 +2607,9 @@ export class ApiClient {
     const search = new URLSearchParams();
     if (params?.workspace_id) search.set("workspace_id", params.workspace_id);
     if (params?.include_archived) search.set("include_archived", "true");
-    return this.fetch(`/api/agents?${search}`);
+    return this.fetch(`/api/agents?${search}`, {
+      headers: params?.workspace_id ? workspaceHeader({ workspaceId: params.workspace_id }) : undefined,
+    });
   }
 
   async getAgent(id: string): Promise<Agent> {
