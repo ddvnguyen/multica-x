@@ -10020,11 +10020,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// same prompt slot, same memory part on the run row, same "never block a
 	// task" rule.
 	memoryBlock, memoryPart := memoryInjectPrompt(ctx, d.cfg, task, taskLog)
-	ownerStatusBlock, ownerStatusPart := ownerStatusInjectPrompt(ctx, d.cfg.MoctBaseURL, task, taskLog)
+	ownerStatus := ownerStatusInjectPrompt(ctx, d.cfg.MoctBaseURL, task, taskLog)
+	ownerStatusBlock, ownerStatusPart := ownerStatus.Block, ownerStatus.Part
 	// M-830: stamp the turn-prompt mode on the memory part. Delta only when
 	// the composer selects delta mode; otherwise init. Reused is true when
 	// this part is unchanged since the last committed turn and is therefore
 	// omitted from the delta prompt.
+	// M-831: the owner-status part carries the same mode, and its own omission
+	// rule decides Reused (planOwnerStatusPart).
 	deltaMode := composerDeltaMode(task)
 	if deltaMode {
 		memoryPart.Mode = "delta"
@@ -10034,6 +10037,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	} else {
 		memoryPart.Mode = "init"
 	}
+	ownerPlan := planOwnerStatusPart(task, ownerStatusBlock, ownerStatus.State, deltaMode)
+	ownerStatusPart.Mode = ownerPlan.Mode
 	// Omit the memory block from THIS prompt on a delta turn when it is
 	// unchanged, so the cached prefix stays stable and only changed parts are
 	// sent. The option itself stays on promptOptions: both cold-rebuild paths
@@ -10051,8 +10056,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		promptOptions = append(promptOptions, WithMoctInject(memoryBlock))
 		memoryOmit = deltaMode && task.ContextCursor["memory"] == initctx.Hash(memoryBlock)
 	}
+	// M-831: owner presence is claim-scoped like memory, but its omission rule
+	// is its own — a delta turn drops it only while the presence state is
+	// unchanged AND the turn is not an ask/plan resume, where a stale
+	// reachability fact would change whether the agent asks at all.
+	var ownerStatusOptionIdx = -1
+	ownerStatusOmit := false
 	if ownerStatusBlock != "" {
+		ownerStatusOptionIdx = len(promptOptions)
 		promptOptions = append(promptOptions, WithOwnerStatus(ownerStatusBlock))
+		ownerStatusOmit = ownerPlan.Omit
+		ownerStatusPart.Reused = ownerPlan.Reused
 	}
 	// MEMORY_SHADOW (M-616): read a second memory backend on this same claim and
 	// record its block on the run row, never injecting it. Fired here and joined
@@ -10087,16 +10101,23 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			promptOptions = append(promptOptions, WithWorktreeCommitsAllLeftovers())
 		}
 	}
-	// M-830 delta omission: the main prompt drops the memory option when the
-	// block is unchanged; the shared slice keeps it for the cold rebuilds.
-	// The drop is by index, not position: options can be appended after the
-	// memory option (shared-local-dir, worktree), and buildRuntimePrompt
-	// appends its own. The index was captured when the option was appended.
+	// M-830/M-831 delta omission: the main prompt drops the memory and
+	// owner-status options when they are unchanged; the shared slice keeps them
+	// for the cold rebuilds. The drop is by index, not position: options can be
+	// appended after these (shared-local-dir, worktree), and buildRuntimePrompt
+	// appends its own. Each index was captured when its option was appended.
 	mainOptions := promptOptions
+	dropped := map[int]bool{}
 	if memoryOmit && memoryOptionIdx >= 0 {
-		mainOptions = make([]PromptOption, 0, len(mainOptions))
+		dropped[memoryOptionIdx] = true
+	}
+	if ownerStatusOmit && ownerStatusOptionIdx >= 0 {
+		dropped[ownerStatusOptionIdx] = true
+	}
+	if len(dropped) > 0 {
+		mainOptions = make([]PromptOption, 0, len(promptOptions)-len(dropped))
 		for i, opt := range promptOptions {
-			if i == memoryOptionIdx {
+			if dropped[i] {
 				continue
 			}
 			mainOptions = append(mainOptions, opt)
@@ -10613,7 +10634,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		seedPart = initctx.SeedPartFor(sessionStart.SeedTokens, sessionStart.SeedTrimmed, sessionStart.SeedDropped,
 			"summary of "+sessionStart.Candidate.SessionID+" plus this run's trigger; capped at 32K tokens")
 	}
-	initContext := newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, prompt, memoryBlock, task, seedPart)
+	// Price only the blocks this prompt actually carries: an omitted delta part
+	// is not in `prompt`, so subtracting it would under-report the task part.
+	includedMemory, includedOwnerStatus := memoryBlock, ownerStatusBlock
+	if memoryOmit {
+		includedMemory = ""
+	}
+	if ownerStatusOmit {
+		includedOwnerStatus = ""
+	}
+	initContext := newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, prompt, includedMemory, includedOwnerStatus, task, seedPart)
 	defer func() {
 		applyMemoryShadow(initContext, shadow)
 		taskResult.InitContext = marshalInitContext(initContext)
@@ -10623,6 +10653,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if task.ContextComposerDelta {
 			cursor := map[string]string{}
 			cursor["memory"] = initctx.Hash(memoryBlock)
+			// M-831: keyed on the presence STATE, not the block hash — the block
+			// carries a timestamp, so a hash would never match twice.
+			if ownerStatus.State != "" {
+				cursor[ownerStatusCursorKey] = ownerStatus.State
+			}
 			if b := buildProjectWorkflowBlock(task); b != "" {
 				cursor["workflow"] = initctx.Hash(b)
 			}
@@ -10879,7 +10914,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// — so both the seed row and the run row's verdict follow it.
 		sessionStart = dshSessionStartPlan{Verdict: dshSessionStartFresh, Reason: "fresh-session retry"}
 		seedPart = initctx.SeedPart()
-		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, freshPrompt, memoryBlock, task, seedPart)
+		// The cold rebuild sends the full option set, so both claim-scoped
+		// blocks are in this prompt and both are subtracted.
+		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, freshPrompt, memoryBlock, ownerStatusBlock, task, seedPart)
 		execOpts.WarmPoolBriefHash = agent.HashWarmBrief(runtimeBrief.Content)
 
 		receiptInput.Prompt = freshPrompt
@@ -10942,7 +10979,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Reason:          "bridge did not fork",
 		}
 		seedPart = initctx.SeedPart()
-		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, prompt, memoryBlock, task, seedPart)
+		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, prompt, memoryBlock, ownerStatusBlock, task, seedPart)
 	}
 
 	// Worktree mode: if the agent finished with its work somewhere Finalize

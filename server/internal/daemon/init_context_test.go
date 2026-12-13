@@ -40,6 +40,7 @@ func TestNewInitContextDoesNotDoubleCountMemory(t *testing.T) {
 		initctx.PartReport{Part: initctx.PartOwnerStatus, Measured: true, Note: "owner offline"},
 		block+body,
 		block,
+		"",
 		Task{IssueID: "issue-1", TriggerCommentID: "comment-1"},
 		initctx.SeedPart(),
 	)
@@ -56,10 +57,72 @@ func TestNewInitContextDoesNotDoubleCountMemory(t *testing.T) {
 	}
 }
 
+// The owner-status block is prepended to the prompt the same way the memory
+// block is, so it has to be subtracted too — otherwise the task part is
+// reported larger than the bytes the run actually sent (M-831 review).
+func TestNewInitContextDoesNotDoubleCountOwnerStatus(t *testing.T) {
+	t.Parallel()
+
+	const body = "You are running as a local coding agent for a Multica workspace.\n"
+	memory := "## MOCT memory (pre-run inject)\n\n#### [convention] Rule\n\nDo the thing.\n\n"
+	owner := "## Owner Presence\n\nThe workspace Owner is **online** (state: online).\n\nYou may use the native `ask` tool to get a human decision if needed.\n"
+
+	report := newInitContext(
+		"dsh",
+		briefFixture(),
+		initctx.PartReport{Part: initctx.PartMemory, Tokens: initctx.Estimate(memory), Measured: true, Note: "1 entries"},
+		initctx.PartReport{Part: initctx.PartOwnerStatus, Tokens: initctx.Estimate(owner), Measured: true, Note: "owner presence: state=online"},
+		owner+memory+body,
+		memory,
+		owner,
+		Task{IssueID: "issue-1", TriggerCommentID: "comment-1"},
+		initctx.SeedPart(),
+	)
+
+	byPart := map[initctx.Part]initctx.PartReport{}
+	for _, p := range report.Parts {
+		byPart[p.Part] = p
+	}
+	if got, want := byPart[initctx.PartTask].Tokens, initctx.Estimate(body); got != want {
+		t.Errorf("task part = %d tokens, want %d (memory and owner status are separate parts)", got, want)
+	}
+	if got, want := byPart[initctx.PartOwnerStatus].Tokens, initctx.Estimate(owner); got != want {
+		t.Errorf("owner status part = %d tokens, want %d", got, want)
+	}
+}
+
+// A delta turn that omitted a block does not carry it in the prompt, so the
+// caller passes "" and the task part stays accurate instead of going negative.
+func TestNewInitContextPricesOnlyIncludedBlocks(t *testing.T) {
+	t.Parallel()
+
+	const body = "You are running as a local coding agent for a Multica workspace.\n"
+
+	report := newInitContext(
+		"dsh",
+		briefFixture(),
+		initctx.PartReport{Part: initctx.PartMemory, Mode: "delta", Reused: true, Measured: true, Note: "unchanged"},
+		initctx.PartReport{Part: initctx.PartOwnerStatus, Mode: "delta", Reused: true, Measured: true, Note: "unchanged"},
+		body,
+		"",
+		"",
+		Task{IssueID: "issue-1", TriggerCommentID: "comment-1"},
+		initctx.SeedPart(),
+	)
+
+	byPart := map[initctx.Part]initctx.PartReport{}
+	for _, p := range report.Parts {
+		byPart[p.Part] = p
+	}
+	if got, want := byPart[initctx.PartTask].Tokens, initctx.Estimate(body); got != want {
+		t.Errorf("task part = %d tokens, want %d (nothing was prepended)", got, want)
+	}
+}
+
 func TestNewInitContextRendersEveryPartInOrder(t *testing.T) {
 	t.Parallel()
 
-	report := newInitContext("dsh", briefFixture(), initctx.PartReport{Part: initctx.PartMemory, Measured: true, Note: "no memory for this scope"}, initctx.PartReport{Part: initctx.PartOwnerStatus, Measured: true, Note: "owner offline"}, "task", "", Task{IssueID: "issue-1"}, initctx.SeedPart())
+	report := newInitContext("dsh", briefFixture(), initctx.PartReport{Part: initctx.PartMemory, Measured: true, Note: "no memory for this scope"}, initctx.PartReport{Part: initctx.PartOwnerStatus, Measured: true, Note: "owner offline"}, "task", "", "", Task{IssueID: "issue-1"}, initctx.SeedPart())
 
 	if len(report.Parts) != len(initctx.Order) {
 		t.Fatalf("report has %d parts, want %d", len(report.Parts), len(initctx.Order))

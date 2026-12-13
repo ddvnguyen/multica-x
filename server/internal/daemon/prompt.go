@@ -1394,9 +1394,13 @@ func composerDeltaMode(task Task) bool {
 		return false
 	}
 	// Part set changed since the committed turn -> init.
+	// "memory" and "owner_status" are tracked separately from the turn-prompt
+	// part set: they are claim-scoped blocks whose own omission rules decide
+	// whether they are sent, so their presence in the cursor must not be read
+	// as a part-set change (M-830, M-831).
 	current := currentTurnPromptPartKeys(task)
 	for k := range task.ContextCursor {
-		if k == "memory" {
+		if k == "memory" || k == ownerStatusCursorKey {
 			continue
 		}
 		if !current[k] {
