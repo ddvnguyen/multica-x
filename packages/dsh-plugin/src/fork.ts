@@ -80,6 +80,17 @@ export { InboxPage } from "@multica/views/inbox";
 export { DecisionsPage } from "@multica/views/decisions";
 export { decisionsOptions } from "@multica/core/decisions";
 export { ChatPage } from "@multica/views/chat";
+// The header's other two destinations (M-846 B2): the fork's own Docs and
+// Automation pages, mounted at the paths their workspace links already push.
+export {
+  DocsHomePage,
+  DocPage,
+  DocHistoryPage,
+} from "@multica/views/docs";
+export {
+  AutopilotsPage,
+  AutopilotDetailPage,
+} from "@multica/views/autopilots/components";
 
 // Dialogs. The fork's pages ask for a dialog through a module-level store and
 // one component renders whatever the store names; the island has no layout that
@@ -125,6 +136,11 @@ export {
   Pin,
   PinOff,
   Search,
+  FileText,
+  Bot,
+  Settings,
+  MessageSquare,
+  ListChecks,
 } from "@multica/ui/icons";
 export { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 export { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";

@@ -25,6 +25,7 @@ import {
 import { selectShellPanel } from "./shell";
 import { TabBar } from "./tab-bar";
 import { SpaceSubnav } from "./space-subnav";
+import { HeaderNav } from "./header-nav";
 import { ProjectPicker } from "./project-picker";
 import { readProjectScope, writeProjectScope } from "./project-scope";
 import { createIslandLocaleAdapter, resolveIslandLocale } from "./locale";
@@ -44,6 +45,11 @@ import { SidePreviewPortals } from "./side-preview-portals";
 import { hostShell } from "./shell-runtime";
 import {
   AgentDetailPage,
+  AutopilotDetailPage,
+  AutopilotsPage,
+  DocHistoryPage,
+  DocPage,
+  DocsHomePage,
   createMoctGroup,
   createAgentMemorySections,
   HIDDEN_SETTINGS_TABS,
@@ -448,6 +454,18 @@ function IslandPage({
       return <DecisionsPage projectId={projectId} />;
     case "chat":
       return <ChatPage />;
+    case "docs":
+      return <DocsHomePage />;
+    case "doc":
+      return <DocPage docId={route.docId} />;
+    case "doc-folder":
+      return <DocsHomePage folderId={route.folderId} />;
+    case "doc-history":
+      return <DocHistoryPage docId={route.docId} />;
+    case "autopilots":
+      return <AutopilotsPage />;
+    case "autopilot":
+      return <AutopilotDetailPage autopilotId={route.autopilotId} />;
     default:
       // `settings`, `runtime` and `runtime-settings` are mounted by
       // `IslandPages`, beside this switch: Settings needs the MOCT group and
@@ -636,13 +654,16 @@ export function IslandPages({
               />
             }
             headerExtras={
-              <ShellButtons
-                workspaceId={workspaceId}
-                projects={projects}
-                projectId={projectId}
-                workspaceFolder={workspaceFolder}
-                route={route}
-              />
+              <div className="flex items-center gap-1">
+                <HeaderNav slug={slug} route={route} navigation={navigation} />
+                <ShellButtons
+                  workspaceId={workspaceId}
+                  projects={projects}
+                  projectId={projectId}
+                  workspaceFolder={workspaceFolder}
+                  route={route}
+                />
+              </div>
             }
           />
           {/* The families of the space the rail row opened (M-846 B1): the

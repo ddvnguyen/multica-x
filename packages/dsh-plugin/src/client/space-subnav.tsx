@@ -108,6 +108,12 @@ export function spaceOfRoute(route: IslandRoute): SpaceId | null {
       return "team";
     case "decisions":
     case "chat":
+    case "docs":
+    case "doc":
+    case "doc-folder":
+    case "doc-history":
+    case "autopilots":
+    case "autopilot":
       return null;
   }
 }

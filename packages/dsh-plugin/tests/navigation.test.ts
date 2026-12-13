@@ -34,6 +34,53 @@ describe("parseIslandRoute", () => {
     });
   });
 
+  it("reads the header families and their depth (M-846 B2)", () => {
+    expect(parseIslandRoute("/demo/docs")).toEqual({ view: "docs" });
+    expect(parseIslandRoute("/demo/docs/d1")).toEqual({
+      view: "doc",
+      docId: "d1",
+    });
+    expect(parseIslandRoute("/demo/docs/d1/history")).toEqual({
+      view: "doc-history",
+      docId: "d1",
+    });
+    expect(parseIslandRoute("/demo/docs/folders/f1")).toEqual({
+      view: "doc-folder",
+      folderId: "f1",
+    });
+    expect(parseIslandRoute("/demo/autopilots")).toEqual({ view: "autopilots" });
+    expect(parseIslandRoute("/demo/autopilots/a1")).toEqual({
+      view: "autopilot",
+      autopilotId: "a1",
+    });
+    // The extra segments are not pages this panel renders.
+    expect(parseIslandRoute("/demo/docs/folders/f1/deeper")).toBeNull();
+    expect(parseIslandRoute("/demo/docs/d1/history/2")).toBeNull();
+  });
+
+  it("round-trips the header families through their paths", () => {
+    const routes = [
+      { view: "docs" },
+      { view: "doc", docId: "d 1" },
+      { view: "doc-history", docId: "d1" },
+      { view: "doc-folder", folderId: "f1" },
+      { view: "autopilots" },
+      { view: "autopilot", autopilotId: "a1" },
+    ] as const;
+
+    for (const route of routes) {
+      expect(parseIslandRoute(islandPathname("demo", route))).toEqual(route);
+    }
+    expect(islandParent({ view: "doc", docId: "d1" })).toEqual(FAMILY_ROOTS.docs);
+    expect(islandParent({ view: "autopilot", autopilotId: "a1" })).toEqual(
+      FAMILY_ROOTS.autopilots,
+    );
+  });
+
+  it("no longer hides autopilots, which the header opens", () => {
+    expect(HIDDEN_AREAS).not.toContain("autopilots");
+  });
+
   it("reads the other six entries of the menu", () => {
     expect(parseIslandRoute("/demo/agents")).toEqual({ view: "agents" });
     expect(parseIslandRoute("/demo/skills")).toEqual({ view: "skills" });
