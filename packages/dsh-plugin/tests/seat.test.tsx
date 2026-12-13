@@ -118,7 +118,7 @@ describe("client apply", () => {
     // composer takeover (M-136) is the one contribution that is not a rail
     // row, so it registers first and once.
     expect(injected).toEqual([
-      "conversation.composer",
+      "conversation.session.header.actions",
       ...MULTICA_ENTRIES.flatMap(() => ["sidebar.panellist", "main"]),
     ]);
 
@@ -129,19 +129,14 @@ describe("client apply", () => {
     expect(MULTICA_ENTRIES).toHaveLength(2);
   });
 
-  it("registers the composer takeover as a chain entry that can decline", () => {
+  it("registers the MMX task indicator in the session header actions", () => {
     const { ctx, registrations } = fakeSlots();
     apply(ctx);
 
-    const composer = byName(registrations, "conversation.composer");
-    expect(composer).toHaveLength(1);
-    // Priority 0 sits above ui-subagent's read-only entry (-10) and below the
-    // pending-interaction entries (1), and it is a selector entry: declining is
-    // how the shell's own composer keeps the session.
-    expect(composer[0]?.options.priority).toBe(0);
-    expect(typeof composer[0]?.options.select).toBe("function");
-    const select = composer[0]?.options.select as (owner: unknown) => unknown;
-    expect(select({ sessionId: "sess-nobody-owns" })).toBeNull();
+    const actions = byName(registrations, "conversation.session.header.actions");
+    expect(actions).toHaveLength(1);
+    expect(actions[0]?.options.id).toBe("mmx-task-indicator");
+    expect(byName(registrations, "conversation.composer")).toHaveLength(0);
   });
 
   it("labels the two spaces and keeps the rail order", () => {
