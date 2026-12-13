@@ -28,11 +28,16 @@ func (h *Handler) ProxyMoct(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if isMachineCredentialActor(r) && (isMoctPurgeRequest(r) || isMoctCreateRequest(r)) {
-		writeError(w, http.StatusForbidden, "memory writes need a human member with owner or admin role")
+	if isMachineCredentialActor(r) && (isMoctPurgeRequest(r) || isMoctCreateRequest(r) || isMoctHeartbeatRequest(r)) {
+		writeError(w, http.StatusForbidden, "memory writes and owner presence heartbeats need a human member with owner or admin role")
 		return
 	}
-	identity := moctapi.Identity{WorkspaceID: workspaceID, ActorID: uuidToString(member.UserID), Admin: isWorkspaceAdmin(member)}
+	identity := moctapi.Identity{
+		WorkspaceID: workspaceID,
+		ActorID:     uuidToString(member.UserID),
+		Admin:       isWorkspaceAdmin(member),
+		IsOwner:     member.Role == "owner",
+	}
 	identity.AgentInWorkspace = func(ctx context.Context, agentID string) (bool, error) {
 		_, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: parseUUID(agentID), WorkspaceID: parseUUID(workspaceID)})
 		if err != nil && err != pgx.ErrNoRows {
@@ -99,6 +104,22 @@ func isMoctCreateRequest(r *http.Request) bool {
 	segments := splitMoctPath(r.URL.Path)
 	for i := 0; i+2 < len(segments); i++ {
 		if segments[i] == "team" && segments[i+1] == "v1" && segments[i+2] == "memory" && i+3 == len(segments) {
+			return true
+		}
+	}
+	return false
+}
+
+// isMoctHeartbeatRequest reports whether r targets the presence heartbeat route.
+// The match mirrors moctapi.match so the human-only gate cannot drift from the
+// route it guards.
+func isMoctHeartbeatRequest(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	segments := splitMoctPath(r.URL.Path)
+	for i := 0; i+3 < len(segments); i++ {
+		if segments[i] == "team" && segments[i+1] == "v1" && segments[i+2] == "presence" && segments[i+3] == "heartbeat" {
 			return true
 		}
 	}

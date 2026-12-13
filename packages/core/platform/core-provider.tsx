@@ -28,6 +28,7 @@ import {
   configureShortcutPlatform,
   configureShortcutRuntime,
 } from "../shortcuts/platform";
+import { useHeartbeat } from "./heartbeat";
 
 // Module-level singletons — created once at first render, never recreated.
 // Vite HMR preserves module-level state, so these survive hot reloads.
@@ -146,6 +147,7 @@ function initCore({
 
 export function CoreProvider({
   children,
+  surface,
   apiBaseUrl = "",
   wsUrl = "ws://localhost:8080/ws",
   storage = defaultStorage,
@@ -198,6 +200,8 @@ export function CoreProvider({
       stopWatching();
     };
   }, []);
+
+  useHeartbeat(surface, authStore, apiBaseUrl);
 
   // I18nProvider wraps everything else: server and client must use the same
   // (locale, resources) to avoid hydration mismatch. Language switching goes

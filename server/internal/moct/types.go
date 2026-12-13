@@ -128,3 +128,17 @@ type NoteResult struct {
 	NearMatches []NearMatch `json:"nearMatches"`
 	Notice      string      `json:"notice"`
 }
+
+// Presence is GET /team/v1/presence response: workspace-level Owner presence.
+// Field names mirror moct-be snake_case JSON (presence.ts PresenceResult).
+// State is "online" when any Owner client (web, desktop, dsh-plugin) has
+// sent a heartbeat within the last 150 seconds, "offline" otherwise.
+type Presence struct {
+	State      string   `json:"state"`        // "online" | "offline"
+	Since      string   `json:"since"`        // RFC3339 or ""
+	LastBeatAt string   `json:"last_beat_at"` // RFC3339 or ""
+	Surfaces   []string `json:"surfaces"`     // surfaces currently online
+}
+
+// OwnerOnline returns true when the Owner state is "online".
+func (p *Presence) OwnerOnline() bool { return p != nil && p.State == "online" }
