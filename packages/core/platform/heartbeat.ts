@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react";
-import { useSyncExternalStore } from "use-sync-external-store";
 import { getApi } from "../api";
 import { getCurrentWsId } from "./workspace-storage";
 
