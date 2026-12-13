@@ -10020,6 +10020,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// same prompt slot, same memory part on the run row, same "never block a
 	// task" rule.
 	memoryBlock, memoryPart := memoryInjectPrompt(ctx, d.cfg, task, taskLog)
+	ownerStatusBlock, ownerStatusPart := ownerStatusInjectPrompt(ctx, d.cfg.MoctBaseURL, task, taskLog)
 	// M-830: stamp the turn-prompt mode on the memory part. Delta only when
 	// the composer selects delta mode; otherwise init. Reused is true when
 	// this part is unchanged since the last committed turn and is therefore
@@ -10049,6 +10050,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		memoryOptionIdx = len(promptOptions)
 		promptOptions = append(promptOptions, WithMoctInject(memoryBlock))
 		memoryOmit = deltaMode && task.ContextCursor["memory"] == initctx.Hash(memoryBlock)
+	}
+	if ownerStatusBlock != "" {
+		promptOptions = append(promptOptions, WithOwnerStatus(ownerStatusBlock))
 	}
 	// MEMORY_SHADOW (M-616): read a second memory backend on this same claim and
 	// record its block on the run row, never injecting it. Fired here and joined
@@ -10609,7 +10613,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		seedPart = initctx.SeedPartFor(sessionStart.SeedTokens, sessionStart.SeedTrimmed, sessionStart.SeedDropped,
 			"summary of "+sessionStart.Candidate.SessionID+" plus this run's trigger; capped at 32K tokens")
 	}
-	initContext := newInitContext(provider, runtimeBrief, memoryPart, prompt, memoryBlock, task, seedPart)
+	initContext := newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, prompt, memoryBlock, task, seedPart)
 	defer func() {
 		applyMemoryShadow(initContext, shadow)
 		taskResult.InitContext = marshalInitContext(initContext)
@@ -10875,7 +10879,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// — so both the seed row and the run row's verdict follow it.
 		sessionStart = dshSessionStartPlan{Verdict: dshSessionStartFresh, Reason: "fresh-session retry"}
 		seedPart = initctx.SeedPart()
-		initContext = newInitContext(provider, runtimeBrief, memoryPart, freshPrompt, memoryBlock, task, seedPart)
+		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, freshPrompt, memoryBlock, task, seedPart)
 		execOpts.WarmPoolBriefHash = agent.HashWarmBrief(runtimeBrief.Content)
 
 		receiptInput.Prompt = freshPrompt
@@ -10938,7 +10942,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Reason:          "bridge did not fork",
 		}
 		seedPart = initctx.SeedPart()
-		initContext = newInitContext(provider, runtimeBrief, memoryPart, prompt, memoryBlock, task, seedPart)
+		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, prompt, memoryBlock, task, seedPart)
 	}
 
 	// Worktree mode: if the agent finished with its work somewhere Finalize

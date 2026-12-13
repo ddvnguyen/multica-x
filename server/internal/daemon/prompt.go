@@ -302,6 +302,7 @@ type promptOpts struct {
 	triggerCommentStripped      bool
 	worktreeReplayConflicts     []string
 	moctInject                  string
+	ownerStatus                 string
 	worktreeBranch              string
 	worktreeBase                string
 	worktreeCommitsAllLeftovers bool
@@ -334,6 +335,14 @@ func WithSharedLocalDirectory() PromptOption {
 // same memory instead of a second, possibly different, fetch.
 func WithMoctInject(block string) PromptOption {
 	return func(o *promptOpts) { o.moctInject = block }
+}
+
+// WithOwnerStatus hands BuildPrompt the owner-status prompt block fetched for
+// this claim. Like the memory block it is PREPENDED rather than appended: the
+// agent needs to know whether the Owner is reachable before deciding whether
+// to ask or proceed autonomously.
+func WithOwnerStatus(block string) PromptOption {
+	return func(o *promptOpts) { o.ownerStatus = block }
 }
 
 // WithWorktreeReplayConflicts names the files whose merge this turn has to
@@ -521,6 +530,9 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 	// once it is in place: it does not change again within a session.
 	if opts.moctInject != "" {
 		body = opts.moctInject + body
+	}
+	if opts.ownerStatus != "" {
+		body = opts.ownerStatus + body
 	}
 	// Run-scoped context is appended, never prepended: everything ahead of it
 	// is stable across runs of a resumed session, and appending keeps it after
