@@ -24,7 +24,7 @@ import {
 } from "./memento-capture";
 import { selectShellPanel } from "./shell";
 import { TabBar } from "./tab-bar";
-import { SpaceSubnav } from "./space-subnav";
+import { panelSpaceForRoute } from "./panel-spaces";
 import { HeaderNav } from "./header-nav";
 import { ProjectPicker } from "./project-picker";
 import { readProjectScope, writeProjectScope } from "./project-scope";
@@ -72,6 +72,7 @@ import {
   NavigationProvider,
   PortalContainerProvider,
   ScrollRestorationProvider,
+  SpacePanelContent,
   HostStorageProvider,
   SidebarProvider,
   projectListOptions,
@@ -566,6 +567,12 @@ export function IslandPages({
     selectShellPanel(family);
   }, [attached, family]);
 
+  // The upstream side-bar panel for the active route's space (M-846 Slice A):
+  // the same panel the web/desktop shell shows beside the page, mounted
+  // verbatim in the island's left column. Spaces without a panel (Chat,
+  // Decisions, Settings) render the page alone.
+  const panelSpace = panelSpaceForRoute(slug, route);
+
   const viewStore = useState(() => createIssueViewStore("dsh-issues"))[0];
   const { role } = useCurrentMember(workspaceId);
   const canManageMemory = role === "owner" || role === "admin";
@@ -642,6 +649,11 @@ export function IslandPages({
         <AskPlanToastReporter />
         <PageChromeProvider titleInHostChrome projectId={projectId}>
           <DecisionsBadgeReporter workspaceId={workspaceId} projectId={projectId} />
+          {/* The single tab bar (M-846): the tab strip with the header
+              destinations — Docs, Automation, Settings, Chat, Decisions with
+              its pending badge (B2) — beside the shell buttons at its right
+              end. No second strip: the families each space owns live in the
+              upstream side panel in the left column below. */}
           <TabBar
             tabsStore={tabsStore}
             navigation={navigation}
@@ -666,19 +678,16 @@ export function IslandPages({
               </div>
             }
           />
-          {/* The families of the space the rail row opened (M-846 B1): the
-              rail carries Work and Team, and each space's families are one
-              level down instead of a rail row of their own. */}
-          <SpaceSubnav slug={slug} route={route} navigation={navigation} />
-          {/* M-330: the island had no width owner, so every split sized through
+          {/* The upstream side-bar panel (M-846 Slice A) in the island's left
+              column: the same panel the web/desktop shell shows beside the
+              page, mounted verbatim for the active route's space. M-330: the
+              island had no width owner, so every split sized through
               `--sidebar-width` / `--list-column-width` lost its resize edge
               (`ListColumn` renders none without a `SidebarProvider`) — the
               Inbox list column the Owner reported. The provider carries the
-              two widths and the drag commit; `contents` keeps the pages as
-              direct children of the island's flex column, and inheritance of
-              the custom properties follows the DOM tree, not the box tree.
-              Widths persist in the island's namespaced store, never the bare
-              keys the shell's origin already holds. */}
+              two widths and the drag commit; widths persist in the island's
+              namespaced store, never the bare keys the shell's origin already
+              holds. */}
           <SidebarProvider storage={storage} className="contents">
           {/* `Side preview` in MMX is dsh's right column (M-336): the plugin
               registers a tab type there, and a peek-mode click opens the issue
@@ -705,16 +714,33 @@ export function IslandPages({
                 mountGeneration,
               ]}
             >
-              {/* The page the active tab mounts into. The key re-mounts the
-                  page on reload (mountGeneration), and `contents` keeps every
-                  layout property the pages had as direct children of the
-                  island's flex column. The capture pass reads only this
-                  element, so the strip and rail never pollute a capture. */}
+              {/* The page the active tab mounts into, beside the upstream side
+                  panel when the route's space has one. The key re-mounts the
+                  page on reload (mountGeneration). Without a panel the page
+                  stays a direct child of the island's flex column (`contents`);
+                  with one, the row fills the column and the page takes the
+                  remaining width. The capture pass reads only this element,
+                  so the strip and the panel never pollute a capture. */}
               <div
                 ref={pageRootRef}
                 key={`${activeId ?? "none"}:${mountGeneration}`}
-                className="contents"
+                className={
+                  panelSpace === null
+                    ? "contents"
+                    : "flex min-h-0 flex-1 flex-row"
+                }
                 data-island-page-root=""
+              >
+              {panelSpace !== null && (
+                <div
+                  data-island-space-panel={panelSpace}
+                  className="flex min-h-0 w-64 shrink-0 flex-col overflow-hidden border-r border-border"
+                >
+                  <SpacePanelContent space={panelSpace} />
+                </div>
+              )}
+              <div
+                className={panelSpace === null ? "contents" : "flex min-h-0 min-w-0 flex-1 flex-col"}
               >
               {route.view === "runtime" ? (
                 // M-349: a runtime row pushes `/<slug>/runtimes/<machine>`; the
@@ -748,6 +774,7 @@ export function IslandPages({
                   extraAgentSections={agentMemorySections}
                 />
               )}
+              </div>
               </div>
             </ErrorBoundary>
             </ScrollRestorationProvider>

@@ -30,6 +30,8 @@ export type { InboxWorkspaceUnread } from "@multica/core/types/inbox";
 
 // Navigation and view state.
 export { NavigationProvider } from "@multica/views/navigation";
+export { spaceForPath } from "@multica/core/paths";
+export type { AppSpaceId } from "@multica/core/paths";
 export { IssueOpeningCapabilityProvider } from "@multica/views/issues/issue-opening-capability";
 export {
   useTabPresentation,
@@ -37,6 +39,13 @@ export {
 } from "@multica/views/layout";
 export type { TabPresentationResult } from "@multica/views/layout";
 export { PageChromeProvider } from "@multica/views/layout";
+// The upstream side-bar panels (M-846 Slice A): the island renders the same
+// panel content the web/desktop shell shows beside the page — Work's Inbox
+// sections and project tree, Team's agent groups — instead of a parallel
+// strip. `SpacePanelContent` picks the panel by space and renders null for
+// spaces without one (Chat, Decisions, Settings), so the island only needs to
+// decide whether the active route has a panel, never what it contains.
+export { SpacePanelContent } from "@multica/views/layout";
 // M-330: the island mounts the same width owner the dashboard does, so its
 // list-and-detail pages (Inbox, Chat) get the resize edge and the shared column
 // widths the web has. `storage` hands those widths the island's namespaced
