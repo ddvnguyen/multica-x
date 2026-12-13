@@ -11,6 +11,8 @@
     "stop": "停止",
     "stopping": "停止中...",
     "queued": "利用可能なエージェントを待っています。",
+    "selecting_tier": "ティアを選択中",
+    "selecting_tier_attempt": "ティアを選択中 ({{attempt}}/{{max}})",
     "starting": "エージェントのセッションを準備しています。",
     "waiting_directory": "別の実行が作業ディレクトリを解放するのを待っています。",
     "thinking": "思考中",

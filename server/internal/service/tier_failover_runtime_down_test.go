@@ -27,16 +27,16 @@ func TestTierFailoverEligibleRuntimeDown(t *testing.T) {
 		taskfailure.ReasonQueuedExpired.String(),
 	} {
 		t.Run(reason, func(t *testing.T) {
-			if !tierFailoverEligible(tiered, reason, false, false) {
+			if !tierFailoverEligible(tiered, reason, false, false, false) {
 				t.Fatalf("auto tier run on %s should fail over", reason)
 			}
-			if tierFailoverEligible(withTier(tiered, func(q *db.AgentTaskQueue) { q.TierExplicit = true }), reason, false, false) {
+			if tierFailoverEligible(withTier(tiered, func(q *db.AgentTaskQueue) { q.TierExplicit = true }), reason, false, false, false) {
 				t.Fatalf("explicit tier pick on %s must not fail over", reason)
 			}
-			if tierFailoverEligible(withTier(tiered, func(q *db.AgentTaskQueue) { q.TierID = pgtype.UUID{} }), reason, false, false) {
+			if tierFailoverEligible(withTier(tiered, func(q *db.AgentTaskQueue) { q.TierID = pgtype.UUID{} }), reason, false, false, false) {
 				t.Fatalf("plain agent on %s must not fail over", reason)
 			}
-			if tierFailoverEligible(tiered, reason, true, false) {
+			if tierFailoverEligible(tiered, reason, true, false, false) {
 				t.Fatalf("auto-retry already made a child for %s; failover would double the work", reason)
 			}
 		})

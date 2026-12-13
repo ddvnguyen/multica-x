@@ -2636,6 +2636,15 @@ const TaskUsageSchema = z.object({
   credits_micros: z.number().optional().catch(undefined),
 }).loose();
 
+const FailoverHopSchema = z.object({
+  task_id: z.string().optional(),
+  tier_id: z.string().optional(),
+  tier_name: z.string().optional(),
+  runtime_id: z.string().optional(),
+  reason: z.string().optional(),
+  attempt: z.number().optional(),
+});
+
 export const AgentTaskSchema = z.object({
   wakeup_id: z.string().optional().catch(undefined),
   cancelled_by_comment_change: z.boolean().optional().catch(undefined),
@@ -2685,6 +2694,15 @@ export const AgentTaskSchema = z.object({
   // the cached tier / model / id prefix, never the whole row.
   tier_name: z.string().optional().catch(undefined),
   model_override: z.string().optional().catch(undefined),
+  // M-919 auto-tier failover chain. Individually optional so a partially
+  // upgraded server never erases a whole execution-log row.
+  failover_root_task_id: z.string().optional().catch(undefined),
+  failover_of_task_id: z.string().optional().catch(undefined),
+  failover_superseded_by_task_id: z.string().optional().catch(undefined),
+  failover_attempt: z.number().optional().catch(undefined),
+  failover_max_attempts: z.number().optional().catch(undefined),
+  failover_from: FailoverHopSchema.optional().catch(undefined),
+  failover_history: z.array(FailoverHopSchema).optional().catch(undefined),
   // M-423 quality signals read by TierBadge. They were stored but never
   // serialized before M-660, which left the badge's fallback/unverified
   // states dead on the wire.

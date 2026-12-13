@@ -11,6 +11,8 @@
     "stop": "Parar",
     "stopping": "Parando...",
     "queued": "Aguardando um agente disponível.",
+    "selecting_tier": "Selecionando nível",
+    "selecting_tier_attempt": "Selecionando nível ({{attempt}}/{{max}})",
     "starting": "Preparando a sessão do agente.",
     "waiting_directory": "Aguardando outra execução liberar o diretório de trabalho.",
     "thinking": "Pensando",

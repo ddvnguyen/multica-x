@@ -650,6 +650,16 @@ SET context = jsonb_set(
 WHERE id = sqlc.arg('id')
   AND context -> 'turn_end_router' ->> 'origin' = 'derived';
 
+-- name: SetTaskFailoverSupersededBy :exec
+-- Mark a failed auto-tier attempt as superseded by the replacement run the
+-- tier failover enqueued (M-919). The issue timeline folds it out of its run
+-- slot; Execution history still shows the attempt for audit.
+UPDATE agent_task_queue
+SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+    'failover_superseded_by_task_id', sqlc.arg('superseded_by')::text
+)
+WHERE id = sqlc.arg('id');
+
 -- name: CountRecentTurnEndRouterRuns :one
 SELECT count(*)::bigint
 FROM agent_task_queue

@@ -3151,6 +3151,30 @@ func (h *Handler) loadClaimParentIssue(ctx context.Context, task *db.AgentTaskQu
 	}, parent.Number
 }
 
+// claimFirstOutputTimeoutSec resolves the per-run first-output budget for an
+// auto-tier claim (M-919). Explicit picks and tier-less runs return 0 and keep
+// the daemon's global watchdog. A tier that cannot be read also returns 0: an
+// unknown catalog entry must never shorten the run.
+func (h *Handler) claimFirstOutputTimeoutSec(ctx context.Context, task db.AgentTaskQueue, workspaceID string) int {
+	if !task.TierID.Valid || task.TierExplicit {
+		return 0
+	}
+	ws, err := parseUUIDStrict(workspaceID)
+	if err != nil {
+		return 0
+	}
+	tier, err := h.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
+		ID:          task.TierID,
+		WorkspaceID: ws,
+	})
+	if err != nil {
+		slog.Warn("daemon claim: load tier for first-output budget failed; using the global watchdog",
+			"task_id", uuidToString(task.ID), "tier_id", uuidToString(task.TierID), "error", err)
+		return 0
+	}
+	return service.TierFirstOutputTimeoutSec(tier, task.TierExplicit)
+}
+
 func claimResponseAgentIdentityMatches(resp AgentTaskResponse) bool {
 	return resp.AgentID != "" && resp.Agent != nil && resp.Agent.ID == resp.AgentID
 }
@@ -3166,6 +3190,10 @@ func claimResponseAgentIdentityMatches(resp AgentTaskResponse) bool {
 func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQueue, runtime db.AgentRuntime, runtimeID, runtimeWorkspaceID string) (resp AgentTaskResponse, deliveredCommentIDs []pgtype.UUID, issueSnapshot []byte, agentSkillCount, builtinSkillCount int, failure *claimBuildFailure) {
 	// Build response with fresh agent data (name + skills + custom_env + custom_args).
 	resp = taskToResponse(*task, runtimeWorkspaceID)
+	// M-919: an auto-tier claim carries its per-tier silence budget so the
+	// daemon can fail a silent/refusing tier in 30s (cloud) / 120s (local)
+	// instead of the global 150s, while explicit picks stay untouched.
+	resp.FirstOutputTimeoutSec = h.claimFirstOutputTimeoutSec(r.Context(), *task, runtimeWorkspaceID)
 	// Installed daemons treat a non-empty claim `squad_id` as a quick-create
 	// squad-leader signal (daemon/prompt.go:taskIsSquadLeader). Clear the row's
 	// attribution SquadID here so non-leader squad member runs are never promoted

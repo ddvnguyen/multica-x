@@ -13021,6 +13021,27 @@ func (q *Queries) SetTaskDeliveredCommentIDs(ctx context.Context, arg SetTaskDel
 	return delivered_comment_ids, err
 }
 
+const setTaskFailoverSupersededBy = `-- name: SetTaskFailoverSupersededBy :exec
+UPDATE agent_task_queue
+SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+    'failover_superseded_by_task_id', $1::text
+)
+WHERE id = $2
+`
+
+type SetTaskFailoverSupersededByParams struct {
+	SupersededBy string      `json:"superseded_by"`
+	ID           pgtype.UUID `json:"id"`
+}
+
+// Mark a failed auto-tier attempt as superseded by the replacement run the
+// tier failover enqueued (M-919). The issue timeline folds it out of its run
+// slot; Execution history still shows the attempt for audit.
+func (q *Queries) SetTaskFailoverSupersededBy(ctx context.Context, arg SetTaskFailoverSupersededByParams) error {
+	_, err := q.db.Exec(ctx, setTaskFailoverSupersededBy, arg.SupersededBy, arg.ID)
+	return err
+}
+
 const setTaskIssueSnapshot = `-- name: SetTaskIssueSnapshot :exec
 UPDATE agent_task_queue
 SET issue_snapshot = $1

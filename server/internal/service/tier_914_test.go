@@ -127,7 +127,7 @@ func TestM914_SharedCooldownAndStrikeEscalation(t *testing.T) {
 
 	// First unparsed strike: 15m on the failed member and its sibling.
 	before := time.Now()
-	if err := armTierCooldownInTx(ctx, qq, task, quota, unparsed); err != nil {
+	if err := armTierCooldownInTx(ctx, qq, task, quota, unparsed, false); err != nil {
 		t.Fatalf("arm strike 1: %v", err)
 	}
 	until1, strikes1 := readCooldown(t, m1.ID)
@@ -147,7 +147,7 @@ func TestM914_SharedCooldownAndStrikeEscalation(t *testing.T) {
 
 	// Second unparsed strike: 30m.
 	before2 := time.Now()
-	if err := armTierCooldownInTx(ctx, qq, task, quota, unparsed); err != nil {
+	if err := armTierCooldownInTx(ctx, qq, task, quota, unparsed, false); err != nil {
 		t.Fatalf("arm strike 2: %v", err)
 	}
 	until2, strikes2 := readCooldown(t, m1.ID)
@@ -159,7 +159,7 @@ func TestM914_SharedCooldownAndStrikeEscalation(t *testing.T) {
 	}
 
 	// A refusal naming a precise reset arms that instant and ends the streak.
-	if err := armTierCooldownInTx(ctx, qq, task, quota, tierFailoverQuotaMsg); err != nil {
+	if err := armTierCooldownInTx(ctx, qq, task, quota, tierFailoverQuotaMsg, false); err != nil {
 		t.Fatalf("arm parsed reset: %v", err)
 	}
 	until3, strikes3 := readCooldown(t, m1.ID)
@@ -171,7 +171,7 @@ func TestM914_SharedCooldownAndStrikeEscalation(t *testing.T) {
 	}
 
 	// A usage-policy refusal keeps its 1h horizon and never touches strikes.
-	if err := armTierCooldownInTx(ctx, qq, task, taskfailure.ReasonPromptPolicyRefused.String(), "policy says no"); err != nil {
+	if err := armTierCooldownInTx(ctx, qq, task, taskfailure.ReasonPromptPolicyRefused.String(), "policy says no", false); err != nil {
 		t.Fatalf("arm policy refusal: %v", err)
 	}
 	until4, strikes4 := readCooldown(t, m1.ID)
