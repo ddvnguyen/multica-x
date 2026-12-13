@@ -9142,9 +9142,14 @@ func (s *TaskService) NotifyTaskFinishedAndRestampTiers(ctx context.Context, tas
 
 // NotifyRuntimeCapacityChanged wakes a runtime's daemon after its
 // runtime-wide concurrency cap was raised or removed (GitHub #9626), since
-// queued work held back by the old cap may now be claimable.
+// queued work held back by the old cap may now be claimable. It also runs
+// the M-351/M-897 tier restamp sweeps: queued rows stamped while the cap was
+// low (or parked with no capacity) may now resolve onto this runtime.
 func (s *TaskService) NotifyRuntimeCapacityChanged(runtimeID pgtype.UUID) {
 	s.notifyRuntimeMayHaveWork(runtimeID, "")
+	ctx := context.Background()
+	s.RestampRuntimelessTierTasks(ctx)
+	s.RestampStaleStampedTierTasks(ctx)
 }
 
 // NotifyRuntimeMayHaveWork wakes a runtime's daemon after queued work was

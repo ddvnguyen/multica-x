@@ -22,6 +22,7 @@ const (
 	RuntimeSweepStageQueuedExpiry             = "queued_task_expiry"
 	RuntimeSweepStageDelegatedFailureRecovery = "delegated_failure_recovery"
 	RuntimeSweepStageDeferredChatFinalization = "deferred_chat_finalize"
+	RuntimeSweepStageTierRestamp = "tier_restamp"
 	RuntimeSweepStageGC                       = "runtime_gc"
 
 	RuntimeGCSkipEligibilityChanged = "eligibility_changed"
@@ -603,6 +604,7 @@ func normalizeRuntimeSweepStage(stage string) string {
 		RuntimeSweepStageQueuedExpiry,
 		RuntimeSweepStageDelegatedFailureRecovery,
 		RuntimeSweepStageDeferredChatFinalization,
+		RuntimeSweepStageTierRestamp,
 		RuntimeSweepStageGC:
 		return stage
 	default:

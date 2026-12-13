@@ -3727,10 +3727,12 @@ ORDER BY atq.agent_id, COALESCE((atq.context->>'requested_tier_id')::uuid, CASE 
 -- (created_at older than @older_than) and moves the ones whose stamped slot is
 -- full but another tier has capacity. Explicit picks (tier_explicit, preset)
 -- named their tier and are exempt — same rule as the runtimeless restamp.
--- One row per agent per pass, oldest first, so one backlog cannot starve
--- another agent's moves.
+-- Bounded LIMIT ordered priority-first: the caller skips an agent's remaining
+-- rows for the pass once one of its rows finds no capacity anywhere, so one
+-- backlog cannot burn resolution queries for rows that would resolve the same
+-- way.
 -- name: ListStaleStampedTierTasks :many
-SELECT DISTINCT ON (atq.agent_id) atq.*
+SELECT atq.*
 FROM agent_task_queue atq
 JOIN agent a ON a.id = atq.agent_id
 WHERE atq.status = 'queued'
@@ -3742,12 +3744,13 @@ WHERE atq.status = 'queued'
   AND atq.context->>'requested_tier_id' IS NULL
   AND (a.use_tiers OR a.subtype = 'role')
   AND atq.created_at < @older_than
-ORDER BY atq.agent_id, atq.priority DESC, atq.created_at ASC, atq.id ASC;
+ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
+LIMIT @limit_n::int;
 
 -- M-897: workspace-scoped variant of the stale-stamped move sweep, run on
 -- offline->online flips (heartbeat recovery) alongside the runtimeless sweep.
 -- name: ListStaleStampedTierTasksForWorkspace :many
-SELECT DISTINCT ON (atq.agent_id) atq.*
+SELECT atq.*
 FROM agent_task_queue atq
 JOIN agent a ON a.id = atq.agent_id
 WHERE atq.status = 'queued'
@@ -3758,9 +3761,10 @@ WHERE atq.status = 'queued'
   AND atq.context->>'requested_preset_id' IS NULL
   AND atq.context->>'requested_tier_id' IS NULL
   AND (a.use_tiers OR a.subtype = 'role')
-  AND a.workspace_id = $1
+  AND a.workspace_id = @workspace_id
   AND atq.created_at < @older_than
-ORDER BY atq.agent_id, atq.priority DESC, atq.created_at ASC, atq.id ASC;
+ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
+LIMIT @limit_n::int;
 
 -- M-897: move a still-queued tier-stamped row onto a freshly resolved tier.
 -- The CAS keeps this a pure capacity move: only a queued row still sitting on

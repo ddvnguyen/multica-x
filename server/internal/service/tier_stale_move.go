@@ -41,22 +41,49 @@ func (s *TaskService) staleStampedMoveCutoff() time.Time {
 	return time.Now().Add(-s.tierParkTimeout())
 }
 
+// staleStampedMoveSweepLimit bounds one stale-stamped sweep pass so the 30s
+// periodic tick cannot monopolise DB CPU on a large backlog. Rows are ordered
+// priority DESC, created_at ASC, so the limit drops the least urgent rows.
+const staleStampedMoveSweepLimit = 200
+
 // RestampStaleStampedTierTasks is the M-897 capacity-freed sweep: every
 // runtime-stamped queued row that waited past the bounded window gets one
-// re-resolve per pass, one row per agent, oldest first. Moved rows are
+// re-resolve per pass, oldest first. Moved rows are
 // broadcast + daemon-woken on their new runtime like any fresh enqueue;
 // rows whose stamp still has capacity, or with no better tier available,
 // stay queued for the next trigger. Returns the moved rows for tests.
+// Per-agent skip: once one row for an agent finds no capacity in this pass,
+// the agent's remaining rows are skipped — later rows would resolve the same
+// way and only burn resolution queries.
 func (s *TaskService) RestampStaleStampedTierTasks(ctx context.Context) []db.AgentTaskQueue {
-	pending, err := s.Queries.ListStaleStampedTierTasks(ctx, pgtype.Timestamptz{Time: s.staleStampedMoveCutoff(), Valid: true})
+	pending, err := s.Queries.ListStaleStampedTierTasks(ctx, db.ListStaleStampedTierTasksParams{
+		OlderThan: pgtype.Timestamptz{Time: s.staleStampedMoveCutoff(), Valid: true},
+		LimitN:    staleStampedMoveSweepLimit,
+	})
 	if err != nil {
 		slog.Warn("stale tier move sweep: list failed", "error", err)
 		return nil
 	}
+	return s.moveStaleStampedBatch(ctx, pending)
+}
+
+// moveStaleStampedBatch moves each row of one sweep pass, skipping an agent's
+// remaining rows once one of its rows found no capacity anywhere this pass —
+// later rows would resolve the same way and only burn resolution queries.
+func (s *TaskService) moveStaleStampedBatch(ctx context.Context, pending []db.AgentTaskQueue) []db.AgentTaskQueue {
 	var moved []db.AgentTaskQueue
+	noCapacityAgents := make(map[string]struct{})
 	for _, task := range pending {
-		row, ok := s.moveStaleStampedTierTask(ctx, task)
-		if !ok {
+		agentKey := util.UUIDToString(task.AgentID)
+		if _, skip := noCapacityAgents[agentKey]; skip {
+			continue
+		}
+		row, outcome := s.moveStaleStampedTierTask(ctx, task)
+		if outcome == staleMoveNoCapacity {
+			noCapacityAgents[agentKey] = struct{}{}
+			continue
+		}
+		if outcome != staleMoveMoved {
 			continue
 		}
 		moved = append(moved, row)
@@ -82,47 +109,51 @@ func (s *TaskService) RestampStaleStampedTierTasksForWorkspace(ctx context.Conte
 	pending, qerr := s.Queries.ListStaleStampedTierTasksForWorkspace(ctx, db.ListStaleStampedTierTasksForWorkspaceParams{
 		WorkspaceID: wsUUID,
 		OlderThan:   pgtype.Timestamptz{Time: s.staleStampedMoveCutoff(), Valid: true},
+		LimitN:      staleStampedMoveSweepLimit,
 	})
 	if qerr != nil {
 		slog.Warn("stale tier move sweep: workspace list failed", "error", qerr)
 		return nil
 	}
-	var moved []db.AgentTaskQueue
-	for _, task := range pending {
-		row, ok := s.moveStaleStampedTierTask(ctx, task)
-		if !ok {
-			continue
-		}
-		moved = append(moved, row)
-		s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, row)
-		s.NotifyTaskEnqueued(ctx, row)
-	}
-	return moved
+	return s.moveStaleStampedBatch(ctx, pending)
 }
 
+// staleMoveOutcome distinguishes why a stale stamped row stayed: it is still
+// claimable on its stamp (or exempt/claimed), vs no tier anywhere has
+// capacity. Only the latter short-circuits the agent's remaining rows.
+type staleMoveOutcome int
+
+const (
+	staleMoveStay staleMoveOutcome = iota
+	staleMoveMoved
+	staleMoveNoCapacity
+)
+
 // moveStaleStampedTierTask re-resolves one stale queued row and moves it when
-// its stamped slot is full but another tier has capacity. Returns false when
-// the row stays where it is.
-func (s *TaskService) moveStaleStampedTierTask(ctx context.Context, task db.AgentTaskQueue) (db.AgentTaskQueue, bool) {
+// its stamped slot is full but another tier has capacity.
+func (s *TaskService) moveStaleStampedTierTask(ctx context.Context, task db.AgentTaskQueue) (db.AgentTaskQueue, staleMoveOutcome) {
 	// Explicit picks and preset picks named their tier; only auto rows move.
 	if task.TierExplicit || taskPresetPick(task) {
-		return task, false
+		return task, staleMoveStay
 	}
 	if !task.TierID.Valid || !task.RuntimeID.Valid {
-		return task, false
+		return task, staleMoveStay
 	}
 	agent, err := s.Queries.GetAgent(ctx, task.AgentID)
 	if err != nil {
-		return task, false
+		return task, staleMoveStay
 	}
 	// A stamp that still has a free slot stays: the task is claimable where
 	// it sits and hopping runtimes would only race the claim.
 	if s.staleStampHasCapacity(ctx, agent, task) {
-		return task, false
+		return task, staleMoveStay
 	}
 	res, sameTier, ok := s.reResolveStampedTierTask(ctx, agent, task)
-	if !ok || sameTier {
-		return task, false
+	if !ok {
+		return task, staleMoveNoCapacity
+	}
+	if sameTier {
+		return task, staleMoveStay
 	}
 	moved, merr := s.Queries.MoveQueuedTierTask(ctx, db.MoveQueuedTierTaskParams{
 		ID:                    task.ID,
@@ -141,27 +172,33 @@ func (s *TaskService) moveStaleStampedTierTask(ctx context.Context, task db.Agen
 		if errors.Is(merr, pgx.ErrNoRows) {
 			// A concurrent claim or restamp won the row; it is no longer
 			// a queued stamped row, so there is nothing to move.
-			return task, false
+			return task, staleMoveStay
 		}
 		slog.Warn("stale tier move failed: task stays queued",
 			"task_id", util.UUIDToString(task.ID), "error", merr)
-		return task, false
+		return task, staleMoveStay
 	}
-	return moved, true
+	return moved, staleMoveMoved
 }
 
 // staleStampHasCapacity reports whether the task's stamped slot can take it
-// right now, using the same shared formula the resolver and the claim fence
-// use (member quota vs host cap). Unknown rows fail closed as "no capacity"
-// so a row we cannot evaluate becomes a move candidate rather than stuck.
+// right now, using the same health + capacity gates the resolver and the
+// claim fence use (member/tier quota vs host cap). Unknown rows fail closed
+// as "no capacity" so a row we cannot evaluate becomes a move candidate
+// rather than stuck. A stamp on a disabled, cooled, or unclaimable
+// runtime/member is NOT capacity even when free > 0 (M-897 review).
 func (s *TaskService) staleStampHasCapacity(ctx context.Context, agent db.Agent, task db.AgentTaskQueue) bool {
+	now := time.Now()
 	if task.TierMemberID.Valid {
 		member, err := s.Queries.GetModelTierMember(ctx, task.TierMemberID)
 		if err != nil || !member.RuntimeID.Valid {
 			return false
 		}
+		if !member.Enabled || tierCoolingDown(member.CooldownUntil, now) {
+			return false
+		}
 		rt, rerr := s.Queries.GetAgentRuntime(ctx, member.RuntimeID)
-		if rerr != nil {
+		if rerr != nil || !isRuntimeClaimable(rt) {
 			return false
 		}
 		free, ferr := MemberFreeSlots(ctx, s.Queries, member, rt)
@@ -174,8 +211,11 @@ func (s *TaskService) staleStampHasCapacity(ctx context.Context, agent db.Agent,
 	if err != nil || !tier.RuntimeID.Valid {
 		return false
 	}
+	if !tier.Enabled || tierCoolingDown(tier.CooldownUntil, now) {
+		return false
+	}
 	rt, rerr := s.Queries.GetAgentRuntime(ctx, tier.RuntimeID)
-	if rerr != nil {
+	if rerr != nil || !isRuntimeClaimable(rt) {
 		return false
 	}
 	free, ferr := LegacyTierFreeSlots(ctx, s.Queries, tier, rt)

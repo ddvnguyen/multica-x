@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func staleMoveFixture(t *testing.T, rtACap *int32) *tierFailoverFixture {
@@ -161,5 +162,78 @@ func TestRestampStaleStampedTierTask_StampWithCapacityStays(t *testing.T) {
 	}
 	if status != "queued" || rt != f.rtA {
 		t.Errorf("task = (%s, %s), want (queued, %s)", status, rt, f.rtA)
+	}
+}
+
+// TestRestampStaleStampedTierTask_CooledStampMoves pins the M-897 review gap:
+// a stale row stamped on a cooled member must NOT count as capacity even when
+// the runtime has free slots. Without the health guards in
+// staleStampHasCapacity the row stays stuck behind a cooldown that only a
+// task finish would clear.
+func TestRestampStaleStampedTierTask_CooledStampMoves(t *testing.T) {
+	ctx := context.Background()
+	f := staleMoveFixture(t, nil) // rtA uncapped: free slots everywhere
+
+	var memberA, memberB pgtype.UUID
+	if err := f.pool.QueryRow(ctx, `SELECT id FROM model_tier_member WHERE tier_id = $1`,
+		util.MustParseUUID(f.tierA)).Scan(&memberA); err != nil {
+		t.Fatalf("load member A: %v", err)
+	}
+	if err := f.pool.QueryRow(ctx, `SELECT id FROM model_tier_member WHERE tier_id = $1`,
+		util.MustParseUUID(f.tierB)).Scan(&memberB); err != nil {
+		t.Fatalf("load member B: %v", err)
+	}
+	// Cool member A: the stamp is unhealthy, so it is not capacity even
+	// though rtA has free slots.
+	if err := f.q.SetModelTierMemberCooldown(ctx, db.SetModelTierMemberCooldownParams{
+		ID:            memberA,
+		CooldownUntil: pgtype.Timestamptz{Time: time.Now().Add(30 * time.Minute), Valid: true},
+	}); err != nil {
+		t.Fatalf("cool member A: %v", err)
+	}
+
+	staleID := insertStampedQueued(t, f, f.tierA, util.UUIDToString(memberA), f.rtA, 11*time.Minute)
+
+	moved := f.svc.RestampStaleStampedTierTasks(ctx)
+	if len(moved) != 1 {
+		t.Fatalf("sweep moved %d rows, want 1 (cooled stamp is not capacity)", len(moved))
+	}
+	if got := util.UUIDToString(moved[0].ID); got != util.UUIDToString(staleID) {
+		t.Fatalf("moved task = %s, want stale %s", got, util.UUIDToString(staleID))
+	}
+	if got := util.UUIDToString(moved[0].TierID); got != f.tierB {
+		t.Errorf("moved tier = %s, want %s", got, f.tierB)
+	}
+}
+
+// TestRestampStaleStampedTierTask_DisabledStampMoves pins the second half of
+// the M-897 review gap: a disabled member is not capacity either.
+func TestRestampStaleStampedTierTask_DisabledStampMoves(t *testing.T) {
+	ctx := context.Background()
+	f := staleMoveFixture(t, nil) // rtA uncapped: free slots everywhere
+
+	var memberA pgtype.UUID
+	if err := f.pool.QueryRow(ctx, `SELECT id FROM model_tier_member WHERE tier_id = $1`,
+		util.MustParseUUID(f.tierA)).Scan(&memberA); err != nil {
+		t.Fatalf("load member A: %v", err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE model_tier_member SET enabled = false WHERE id = $1`, memberA); err != nil {
+		t.Fatalf("disable member A: %v", err)
+	}
+
+	staleID := insertStampedQueued(t, f, f.tierA, util.UUIDToString(memberA), f.rtA, 11*time.Minute)
+
+	moved := f.svc.RestampStaleStampedTierTasks(ctx)
+	if len(moved) != 1 {
+		t.Fatalf("sweep moved %d rows, want 1 (disabled stamp is not capacity)", len(moved))
+	}
+	if got := util.UUIDToString(moved[0].ID); got != util.UUIDToString(staleID) {
+		t.Fatalf("moved task = %s, want stale %s", got, util.UUIDToString(staleID))
+	}
+	// The task must leave the dead member stamp. The resolver drops it onto
+	// the tier's legacy memberless path (same tier, no member) when that has
+	// capacity, or onto the next free tier — either way it is claimable.
+	if got := util.UUIDToString(moved[0].TierMemberID); got == util.UUIDToString(memberA) {
+		t.Errorf("moved member = %s, want off the disabled member %s", got, util.UUIDToString(memberA))
 	}
 }
