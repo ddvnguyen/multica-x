@@ -4,11 +4,11 @@ import { apply } from "../src/client/index";
 import { resetIsland } from "../src/client/island";
 import { selectShellPanel } from "../src/client/shell";
 import { resetHostShell } from "../src/client/shell-runtime";
-import { PANEL_OF_FAMILY } from "../src/client/space-subnav";
+import { PANEL_OF_FAMILY } from "../src/client/panel-spaces";
 import { startUnreadPoll } from "../src/client/unread-store";
 
 /**
- * The shell binding `apply` installs (M-846 B1, M-197).
+ * The shell binding `apply` installs (M-846 Slice A, M-197).
  *
  * The rail is two rows now, so the map must send every family to the row of the
  * space it lives in — including the siblings that do not have a row of their

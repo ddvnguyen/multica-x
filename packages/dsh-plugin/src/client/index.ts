@@ -27,7 +27,7 @@ import {
   canOpenSidePreview,
 } from "./side-preview";
 import { createIssuePreviewBody } from "./side-preview-tab";
-import { PANEL_OF_FAMILY } from "./space-subnav";
+import { PANEL_OF_FAMILY } from "./panel-spaces";
 
 /**
  * Browser face of the Multica panel.
@@ -45,10 +45,13 @@ import { PANEL_OF_FAMILY } from "./space-subnav";
  *   the additive convention the shipped panels use; nothing shipped is replaced.
  *
  * The rows are the two spaces, not the seven families: Work opens the issues
- * family and Team opens the agents family, and a compact sub-nav inside the
- * island lists the families each space owns (`client/space-subnav.tsx`).
- * Decisions, Chat and Settings move to the header as their own icon buttons in
- * B2; they stay island families so a restored tab or a deep link still renders.
+ * family and Team opens the agents family. The families each space owns are
+ * listed one level down in the upstream side panel inside the island
+ * (`client/panel-spaces.ts` + `SpacePanelContent` in `island-app.tsx`):
+ * Work shows the Inbox sections and the project tree, Team shows the agent
+ * groups. Decisions, Chat and Settings move to the header as their own icon
+ * buttons in B2; they stay island families so a restored tab or a deep link
+ * still renders.
  *
  * The rows are also the shell's record of which MMX view is showing: the island
  * selects the row that owns the active tab's space (`client/shell.ts`), so the
@@ -65,7 +68,16 @@ export interface MulticaEntry {
   glyph: RailGlyph;
 }
 
-/** The two spaces: Work covers issues and inbox, Team covers the agent side. */
+/** The two spaces: Work covers issues and inbox, Team covers the agent side.
+ *
+ * The glyphs are the upstream 0.15 rail icons: Work draws what
+ * `routeIconForPath(p.issues())` resolves to (the `ListTodo` page icon) and
+ * Team draws `Users`, the glyph `AppRail` uses for the team space. The
+ * geometry below is copied verbatim from `packages/ui/icons/glyphs.ts` (which
+ * matches upstream v0.15.0 exactly); `icon-body` / `icon-cut` classes are
+ * inert in the shell, which has no icon stylesheet, so the rows read as plain
+ * stroked glyphs and inherit the shell's colour and active state.
+ */
 export const MULTICA_ENTRIES: readonly MulticaEntry[] = [
   {
     id: "multica",
