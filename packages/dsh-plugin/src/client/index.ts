@@ -18,8 +18,8 @@ import {
   type HostCreateElement,
   type RailGlyph,
 } from "./seat";
+import { createTaskIndicatorChip } from "./task-indicator";
 import { startUnreadPoll } from "./unread-store";
-import { createSteerComposer, STEER_COMPOSER_ENTRY } from "./steer-composer";
 import {
   SIDE_PREVIEW_KIND,
   SIDE_PREVIEW_TAB_ID,
@@ -280,17 +280,22 @@ export function apply(ctx: DshClientContext): void {
     );
   }
 
-  // The dsh chat's composer for an MMX-owned session (M-136).
+  // Task indicator chip in the session header (M-910 D1).
   //
-  // The selector is the whole safety story: it declines unless exactly one
-  // *running* MMX turn pins this session and negotiated `task-supplement-v1`
-  // with permission for this viewer. A session with no owner, two owners, or a
-  // run that cannot take a message keeps the shell's composer and M-142's
-  // banner.
-  ctx.slots.inject("conversation.composer", () =>
+  // Renders a compact "MMX · M-<n>" chip when the current session is owned by
+  // exactly one running MMX turn. The chip links back to the issue. It stays
+  // out of the way: no frame, no border box, no second composer — just the
+  // indicator and a click target.
+  ctx.slots.inject("conversation.session.header.actions", () =>
     ctx.slots.register(
-      { ...STEER_COMPOSER_ENTRY },
-      createSteerComposer(createElement),
+      {
+        name: "multica-task-indicator",
+        kind: "list",
+        scope: "session",
+        label: "Multica task indicator",
+        order: 10,
+      },
+      createTaskIndicatorChip(createElement),
     ),
   );
 
