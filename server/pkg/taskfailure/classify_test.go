@@ -762,3 +762,75 @@ func TestNormalizeDaemonReasonDistinguishesInsufficientBalanceFromRateLimit(t *t
 		}
 	}
 }
+
+// M-918: Freebuff reports one outcome string for every kind of failure, so the
+// detail the backend appends is what separates a daily-quota out from a rate
+// limit, a dropped orchestrator and a usage-policy refusal. The rules are
+// scoped to text that names the backend, and an unrecognised Freebuff failure
+// keeps the generic unknown landing instead of being read as quota.
+func TestClassifyFreebuffFailures(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want Reason
+	}{
+		{
+			"daily quota in a failed outcome",
+			"freebuff turn ended with outcome error: Free usage limit reached. This workspace has OpenCode Go.",
+			ReasonAgentProviderQuotaLimit,
+		},
+		{
+			"quota exhausted wording",
+			"freebuff turn ended with outcome error: daily quota exhausted for this account",
+			ReasonAgentProviderQuotaLimit,
+		},
+		{
+			"payment required from the orchestrator API",
+			"freebuff send message: freebuff orchestrator: HTTP 402: payment required",
+			ReasonAgentProviderQuotaLimit,
+		},
+		{
+			"rate limited",
+			"freebuff turn ended with outcome error: 429 too many requests",
+			ReasonAgentProviderCapacityOrRateLimit,
+		},
+		{
+			"dropped event stream",
+			"freebuff event stream closed: orchestrator dropped the connection",
+			ReasonAgentProviderNetwork,
+		},
+		{
+			"unreachable orchestrator",
+			"freebuff auth status: Get \"http://127.0.0.1:4320/api/auth/status\": dial tcp 127.0.0.1:4320: connect: connection refused",
+			ReasonAgentProviderNetwork,
+		},
+		{
+			"orchestrator 5xx is retried, not terminal",
+			"freebuff send message: freebuff orchestrator: HTTP 503: service unavailable",
+			ReasonAgentProviderNetwork,
+		},
+		{
+			"usage-policy refusal on the failed path",
+			"freebuff turn ended with outcome error: Freebuff did not send this message to the model. It breaks the usage policy (Driven by another agent): job handed over by another agent.",
+			ReasonPromptPolicyRefused,
+		},
+		{
+			"unrecognised cause stays unknown",
+			"freebuff turn ended with outcome error: something the orchestrator made up",
+			ReasonAgentUnknown,
+		},
+		{
+			"another provider's text is not claimed by the Freebuff rules",
+			"API Error: 429 Too Many Requests",
+			ReasonAgentProviderCapacityOrRateLimit,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Classify(tc.in); got != tc.want {
+				t.Errorf("Classify(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}

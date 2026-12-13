@@ -6547,7 +6547,12 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// M-695: a provider that states its reset gets that instant, not the
 		// blind 15m default — otherwise a weekly quota failure re-selects the
 		// exhausted tier minutes later while the window still has days to run.
-		if tierCooldownReasons[failureReason] {
+		// M-918: a usage-policy refusal with attempts left is retried on a
+		// fresh thread first. Cooling the member here would retire a tier that
+		// is about to be tried again, so the arm waits for the retry decision
+		// below.
+		policyRetryPending := failureReason == taskfailure.ReasonPromptPolicyRefused.String() && wantRetry
+		if tierCooldownReasons[failureReason] && !policyRetryPending {
 			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg); err != nil {
 				return err
 			}
@@ -6740,6 +6745,14 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 				)
 			default:
 				return fmt.Errorf("create retry task: %w", cerr)
+			}
+		}
+
+		// The deferred cooldown (M-918): the last attempt failed, or no retry
+		// child could be created, so the member is cooled now.
+		if policyRetryPending && retried == nil {
+			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg); err != nil {
+				return err
 			}
 		}
 
@@ -6942,6 +6955,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 // never started, so there is nothing to be idempotent about, and every bundle
 // that did download is already cached on disk — a retry resumes from there
 // instead of re-fetching the whole set (MUL-5370).
+// M-918: prompt_policy_refused joins the set. A provider's usage-policy
+// refusal is often about the exact turn it saw — an agent-driven prompt it
+// misread — so a fresh thread can be accepted where the refused conversation
+// is refused again on resume. The reason stays resume-unsafe (a new thread
+// every attempt), is capped at promptPolicyRefusedMaxAttempts total attempts,
+// and only cools the tier once the last attempt has failed, so retries do not
+// retire a healthy member and a genuinely blocked provider still fails over.
 var retryableReasons = map[string]bool{
 	string(taskfailure.ReasonRuntimeOffline):         true,
 	string(taskfailure.ReasonRuntimeRecovery):        true,
@@ -6949,6 +6969,7 @@ var retryableReasons = map[string]bool{
 	"codex_semantic_inactivity":                      true,
 	string(taskfailure.ReasonAgentProviderNetwork):   true,
 	string(taskfailure.ReasonSkillBundleUnavailable): true,
+	string(taskfailure.ReasonPromptPolicyRefused):    true,
 }
 
 // runtime_offline retries start deferred, not queued: their positive fire_at
@@ -6967,6 +6988,10 @@ const (
 	runtimeOfflineRetryDeferral   = time.Second
 	providerNetworkMaxAttempts    = 3
 	providerNetworkFinalRetryWait = 5 * time.Second
+	// promptPolicyRefusedMaxAttempts is the total budget the Owner asked for:
+	// three attempts on a fresh thread, then the refusal is terminal and the
+	// tier cools (M-918).
+	promptPolicyRefusedMaxAttempts = 3
 )
 
 // retryAttemptCeiling reports how many attempts the auto-retry path allows for
@@ -6986,6 +7011,9 @@ func retryAttemptCeiling(reason string, taskMaxAttempts int32) int32 {
 	}
 	if reason == string(taskfailure.ReasonAgentProviderNetwork) && taskMaxAttempts < providerNetworkMaxAttempts {
 		return providerNetworkMaxAttempts
+	}
+	if reason == string(taskfailure.ReasonPromptPolicyRefused) && taskMaxAttempts < promptPolicyRefusedMaxAttempts {
+		return promptPolicyRefusedMaxAttempts
 	}
 	return taskMaxAttempts
 }
