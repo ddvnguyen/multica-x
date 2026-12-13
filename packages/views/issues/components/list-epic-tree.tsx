@@ -144,7 +144,7 @@ export const ListEpicTree = memo(function ListEpicTree({
                       onClick={() => toggleCollapsed(root.id)}
                       aria-expanded={!isCollapsed}
                       aria-label={root.identifier}
-                      className="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                      className="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
                     >
                       <ChevronRight
                         className={`h-3 w-3 transition-transform duration-150 motion-reduce:transition-none ${isCollapsed ? "" : "rotate-90"}`}

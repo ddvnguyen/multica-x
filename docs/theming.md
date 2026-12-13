@@ -283,6 +283,7 @@ those change without notice. Anchors, slots and hooks stay until the next
 | `[data-mc="issue-title"]` | The issue's title above its description, reading and editing. |
 | `[data-mc="issue-properties"]` | The properties sidebar next to an issue. |
 | `[data-mc="issue-activity"]` | The activity and comments under an issue. |
+| `[data-mc="list-epic-tree"]` | The collapsible Epic → child tree in the list view overview. |
 | `[data-mc="object-page"]` | The page of one project, agent, squad, runtime, member, autopilot or skill; `data-type` is `project`, `agent`, `squad`, `runtime`, `member`, `autopilot` or `skill`. |
 | `[data-mc="command-palette"]` | The search and command palette. |
 | `[data-mc="palette-item"]` | A row in the palette; `data-type` is `command`, `page`, `workspace`, `issue`, `project`, `member`, `agent`, `squad`, `object` or `option` (a choice inside a palette page). The highlighted row has `data-selected`. |

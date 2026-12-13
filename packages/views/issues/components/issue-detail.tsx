@@ -4088,7 +4088,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     {doneChildCount}/{childIssues.length}
                   </span>
                   {stageSummary && (
-                    <span className="max-w-48 truncate text-micro text-muted-foreground/80 tabular-nums">
+                    <span className="max-w-48 truncate text-micro text-muted-foreground tabular-nums">
                       {stageSummary}
                     </span>
                   )}
