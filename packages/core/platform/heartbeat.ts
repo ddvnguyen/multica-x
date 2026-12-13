@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { getApi } from "../api";
-import { getCurrentWsId } from "./workspace-storage";
+import { getCurrentWsId, subscribeToCurrentSlug } from "./workspace-storage";
 
 const HEARTBEAT_INTERVAL_MS = 60_000;
 
@@ -52,15 +52,45 @@ export function useHeartbeat(surface: string | undefined, authStore: HeartbeatDe
       }
     };
 
-    // Fire immediately then on interval
-    sendHeartbeat();
-    intervalRef.current = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
+    const startInterval = () => {
+      if (intervalRef.current !== null) return;
+      intervalRef.current = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
+    };
 
-    return () => {
+    const stopInterval = () => {
       if (intervalRef.current !== null) {
-        clearInterval(intervalRef.current);
+        globalThis.clearInterval(intervalRef.current);
         intervalRef.current = null;
       }
+    };
+
+    // Try to fire the first beat immediately if already authenticated in a workspace.
+    const tryInitialBeat = () => {
+      const userId = authStore.getState().user?.id;
+      const wsId = getCurrentWsId();
+      if (userId && wsId) {
+        sendHeartbeat();
+        startInterval();
+      }
+    };
+
+    // Subscribe to auth state changes: fire first beat when user becomes authenticated.
+    const unsubAuth = authStore.subscribe(() => {
+      const userId = authStore.getState().user?.id;
+      if (userId) tryInitialBeat();
+    });
+
+    // Subscribe to workspace slug changes: fire first beat when workspace becomes available.
+    const unsubSlug = subscribeToCurrentSlug(() => {
+      tryInitialBeat();
+    });
+
+    tryInitialBeat();
+
+    return () => {
+      unsubAuth();
+      unsubSlug();
+      stopInterval();
     };
   }, [surface]);
 }
