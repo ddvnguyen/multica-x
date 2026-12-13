@@ -299,7 +299,7 @@ func (s *TaskService) resolveRoleTier(ctx context.Context, role db.Agent, roleKe
 		return tierResolutionForMember(res, false, !res.tier.Quality.Valid), nil
 	}
 	if res, ok := fallbackTierMember(ctx, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf); ok {
-		return tierResolutionForMember(res, true, false), nil
+		return tierResolutionForMember(res, true, !res.tier.Quality.Valid), nil
 	}
 	return none, errNoTierCapacity
 }

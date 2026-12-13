@@ -888,6 +888,18 @@ func TestLoadConfig_ToolWatchdogDefaultsToIdleWatchdog(t *testing.T) {
 	}
 }
 
+// TestDefaultAgentFirstOutputWatchdogStays150s pins the M-914 Owner guardrail:
+// the blind first-output watchdog stays at 150s because working runs (dsh
+// basalt/qwen4 up to ~179s, codebuddy up to ~62s) legitimately take longer
+// than 30–60s before first output. Auto-tier fail-fast for explicit provider
+// refusals lives in the ACP retry gate (opencodeRetryFailoverBudget = 45s),
+// not here.
+func TestDefaultAgentFirstOutputWatchdogStays150s(t *testing.T) {
+	if DefaultAgentFirstOutputWatchdog != 150*time.Second {
+		t.Fatalf("DefaultAgentFirstOutputWatchdog = %s, want 150s (M-914 Owner guardrail)", DefaultAgentFirstOutputWatchdog)
+	}
+}
+
 // TestLoadConfig_FirstOutputWatchdog pins M-769's resolution rules: the early
 // budget exists only as a shorter first-output bound, so it never survives as
 // dead config next to an idle budget it could not shorten, and the global

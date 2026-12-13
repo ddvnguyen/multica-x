@@ -435,7 +435,7 @@ func (s *TaskService) resolveAgentTierForIssue(ctx context.Context, agent db.Age
 		return tierResolutionForMember(res, false, !res.tier.Quality.Valid), nil
 	}
 	if res, ok := fallbackTierMember(ctx, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf); ok {
-		return tierResolutionForMember(res, true, false), nil
+		return tierResolutionForMember(res, true, !res.tier.Quality.Valid), nil
 	}
 	return none, errNoTierCapacity
 }
@@ -747,10 +747,13 @@ func firstTierWithCapacity(ctx context.Context, q *db.Queries, tiers []db.ModelT
 }
 
 func fallbackTierMember(ctx context.Context, q *db.Queries, tiers []db.ModelTier, membersByTier map[string][]db.ModelTierMember, runtimes map[string]db.AgentRuntime, required int, now time.Time, idxOf func(db.ModelTier) int32) (tierMemberAvailability, bool) {
-	_, _, below := splitTiersByFloor(tiers, required)
-	if len(below) == 0 {
-		return tierMemberAvailability{}, false
-	}
+	// M-914: a busy/cooling measured set must not strand free unrated tiers.
+	// Unknown (quality NULL) tiers are never eligible at or above the floor,
+	// so they only run here — measured tiers below the floor first (highest
+	// quality wins), then unrated tiers in role idx order. The caller gated
+	// min_difficulty before this, so the fallback cannot re-admit a tier the
+	// operator gated out.
+	_, unknown, below := splitTiersByFloor(tiers, required)
 	ordered := append([]db.ModelTier(nil), below...)
 	sortTiersByQualityDescWithIdx(ordered, idxOf)
 	for _, t := range ordered {
@@ -761,14 +764,31 @@ func fallbackTierMember(ctx context.Context, q *db.Queries, tiers []db.ModelTier
 			return av, true
 		}
 	}
+	if len(unknown) > 0 {
+		byIdx := append([]db.ModelTier(nil), unknown...)
+		sort.SliceStable(byIdx, func(i, j int) bool {
+			ii, jj := idxOf(byIdx[i]), idxOf(byIdx[j])
+			if ii != jj {
+				return ii < jj
+			}
+			return byIdx[i].CreatedAt.Time.Before(byIdx[j].CreatedAt.Time)
+		})
+		for _, t := range byIdx {
+			if t.ManualOnly {
+				continue
+			}
+			if av, ok := tierMemberCapacity(ctx, q, t, membersByTier, runtimes, now); ok {
+				return av, true
+			}
+		}
+	}
 	return tierMemberAvailability{}, false
 }
 
 func fallbackTier(ctx context.Context, q *db.Queries, tiers []db.ModelTier, runtimes map[string]db.AgentRuntime, required int, now time.Time) (tierAvailability, bool) {
-	_, _, below := splitTiersByFloor(tiers, required)
-	if len(below) == 0 {
-		return tierAvailability{}, false
-	}
+	// M-914: same unknown-after-below order as fallbackTierMember, for the
+	// legacy tier-level path (tiers without members).
+	_, unknown, below := splitTiersByFloor(tiers, required)
 	ordered := append([]db.ModelTier(nil), below...)
 	sortTiersByQualityDesc(ordered)
 	for _, t := range ordered {
@@ -777,6 +797,23 @@ func fallbackTier(ctx context.Context, q *db.Queries, tiers []db.ModelTier, runt
 		}
 		if av, ok := tierCapacity(ctx, q, t, runtimes, now); ok {
 			return av, true
+		}
+	}
+	if len(unknown) > 0 {
+		byIdx := append([]db.ModelTier(nil), unknown...)
+		sort.SliceStable(byIdx, func(i, j int) bool {
+			if byIdx[i].Idx != byIdx[j].Idx {
+				return byIdx[i].Idx < byIdx[j].Idx
+			}
+			return byIdx[i].CreatedAt.Time.Before(byIdx[j].CreatedAt.Time)
+		})
+		for _, t := range byIdx {
+			if t.ManualOnly {
+				continue
+			}
+			if av, ok := tierCapacity(ctx, q, t, runtimes, now); ok {
+				return av, true
+			}
 		}
 	}
 	return tierAvailability{}, false

@@ -277,8 +277,9 @@ func TestResolve423_QualityFloorAndUnknown(t *testing.T) {
 
 // When nothing eligible has capacity, the resolver falls back to the
 // highest KNOWN quality available below the floor (deterministic
-// quality-desc/idx-asc), stamps fallback, and never picks unknown as
-// fallback. When nothing at all is available it queues.
+// quality-desc/idx-asc), stamps fallback, and — since M-914 — then tries
+// unrated (quality NULL) tiers in role idx order before giving up. When
+// nothing at all is available it queues.
 func TestResolve423_FallbackHighestKnown(t *testing.T) {
 	s := tier423Fixture(t)
 	rtLow := s.runtime(t, "t423 rt low")

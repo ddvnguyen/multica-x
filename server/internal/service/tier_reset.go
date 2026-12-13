@@ -151,6 +151,34 @@ func tierIdleWatchdogCooldown(strikes int32) time.Duration {
 	return d
 }
 
+// M-914: consecutive-strike backoff for a quota/rate-limit refusal whose
+// message names no parsable reset. The first unparsed strike cools the member
+// for the short default (15m); each repeat escalates the window (15m → 30m →
+// 1h → 2h → 6h), so a dead member is re-offered less and less often instead
+// of every 15 minutes forever. A completed run on the member (or a refusal
+// that does name a precise reset) resets the streak; see
+// ResetModelTierMemberQuotaStrikes.
+var tierQuotaStrikeBackoff = []time.Duration{
+	15 * time.Minute,
+	30 * time.Minute,
+	time.Hour,
+	2 * time.Hour,
+	6 * time.Hour,
+}
+
+// tierQuotaStrikeCooldown sizes the window for strikes consecutive unparsed
+// quota/rate-limit refusals on one member (1 = the first).
+func tierQuotaStrikeCooldown(strikes int32) time.Duration {
+	if strikes < 1 {
+		strikes = 1
+	}
+	idx := int(strikes) - 1
+	if idx >= len(tierQuotaStrikeBackoff) {
+		idx = len(tierQuotaStrikeBackoff) - 1
+	}
+	return tierQuotaStrikeBackoff[idx]
+}
+
 // tierCooldownUntil is the cooldown deadline to arm after reason's failure:
 // the provider's stated reset when the message carries one, DefaultTierCooldown
 // otherwise.
