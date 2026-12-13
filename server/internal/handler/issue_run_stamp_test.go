@@ -375,3 +375,90 @@ func TestHydrateIssueRunStampsSkipsEmptyPage(t *testing.T) {
 	h.hydrateIssueRunStamps(context.Background(), pgtype.UUID{}, nil)
 	h.hydrateInboxRunStamps(context.Background(), pgtype.UUID{}, nil)
 }
+
+// TestListIssueTableRowsHydratesLatestRunStamp pins the M-907 follow-up: the
+// web list and board render from POST /api/issues/table/rows, not from GET
+// /api/issues, so ListIssueTableRows must hydrate the same latest-run stamp.
+// A tier-stamped issue carries latest_run on its table row; a plain-Agent run
+// leaves the key absent.
+func TestListIssueTableRowsHydratesLatestRunStamp(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+
+	agentID := createHandlerTestAgent(t, "TableRowRunStamp", []byte("[]"))
+	runtimeID := handlerTestRuntimeID(t)
+
+	tierID := dbfx.Insert(t, "model_tier", testutil.Cols{
+		"workspace_id": testWorkspaceID,
+		"name":         "table-row-stamp-tier",
+		"idx":          0,
+		"enabled":      true,
+	})
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM model_tier WHERE id = $1`, tierID)
+	})
+
+	stampedIssue := dbfx.Issue(t, "table row stamped issue")
+	plainIssue := dbfx.Issue(t, "table row plain issue")
+	dbfx.Task(t, agentID, testutil.Cols{
+		"issue_id":       stampedIssue,
+		"runtime_id":     runtimeID,
+		"status":         "completed",
+		"tier_id":        tierID,
+		"tier_explicit":  true,
+		"model_override": "table-row-stamp-tier",
+	})
+	dbfx.Task(t, agentID, testutil.Cols{
+		"issue_id":   plainIssue,
+		"runtime_id": runtimeID,
+		"status":     "completed",
+	})
+
+	var response issueTableRowsResponse
+	testutil.Call(t, testHandler.ListIssueTableRows,
+		newRequest(http.MethodPost, "/api/issues/table/rows", map[string]any{
+			"query": map[string]any{
+				"scope": map[string]any{"kind": "workspace"},
+				"filters": map[string]any{
+					"working_issue_ids": []string{stampedIssue, plainIssue},
+				},
+				"sort": map[string]any{
+					"field":     "position",
+					"direction": "asc",
+				},
+			},
+			"group":     map[string]any{"kind": "none"},
+			"hierarchy": map[string]any{"enabled": false},
+			"page":      map[string]any{"limit": 10},
+		})).Want(http.StatusOK).JSON(&response)
+
+	byID := make(map[string]IssueResponse, len(response.Rows))
+	for _, row := range response.Rows {
+		byID[row.Issue.ID] = row.Issue
+	}
+	if len(byID) != 2 {
+		t.Fatalf("table rows returned %d of 2 stamp issues", len(byID))
+	}
+	stamped, ok := byID[stampedIssue]
+	if !ok {
+		t.Fatal("stamped issue missing from table rows")
+	}
+	if stamped.LatestRun == nil {
+		t.Fatal("stamped issue table row has no latest_run stamp")
+	}
+	if stamped.LatestRun.TierID != tierID {
+		t.Errorf("table row tier_id = %q, want %q", stamped.LatestRun.TierID, tierID)
+	}
+	if stamped.LatestRun.TierName != "table-row-stamp-tier" {
+		t.Errorf("table row tier_name = %q, want table-row-stamp-tier (read-time hydration)",
+			stamped.LatestRun.TierName)
+	}
+	plain, ok := byID[plainIssue]
+	if !ok {
+		t.Fatal("plain issue missing from table rows")
+	}
+	if plain.LatestRun != nil {
+		t.Errorf("plain-Agent table row stamped latest_run = %+v, want absent", plain.LatestRun)
+	}
+}
