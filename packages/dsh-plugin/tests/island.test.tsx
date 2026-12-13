@@ -402,6 +402,12 @@ describe("mountIsland", () => {
       const text = host.shadowRoot?.textContent ?? "";
       expect(text).toContain("Issues");
     });
+
+    // M-909: the left column is the fork's own space panel for the active
+    // route's space, not the island's custom family strip under the tab bar.
+    const spacePanel = shadow?.querySelector('[data-slot="space-panel"]');
+    expect(spacePanel?.getAttribute("data-space")).toBe("work");
+    expect(shadow?.querySelector("[data-space-subnav]")).toBeNull();
     expect(requests.some((url) => url.startsWith("/multica/api/workspaces"))).toBe(true);
   });
 

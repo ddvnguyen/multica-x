@@ -24,7 +24,8 @@ import {
 } from "./memento-capture";
 import { selectShellPanel } from "./shell";
 import { TabBar } from "./tab-bar";
-import { SpaceSubnav } from "./space-subnav";
+import { IslandSpacePanel } from "./space-panel";
+import { spaceOfRoute } from "./space";
 import { HeaderNav } from "./header-nav";
 import { ProjectPicker } from "./project-picker";
 import { readProjectScope, writeProjectScope } from "./project-scope";
@@ -666,10 +667,6 @@ export function IslandPages({
               </div>
             }
           />
-          {/* The families of the space the rail row opened (M-846 B1): the
-              rail carries Work and Team, and each space's families are one
-              level down instead of a rail row of their own. */}
-          <SpaceSubnav slug={slug} route={route} navigation={navigation} />
           {/* M-330: the island had no width owner, so every split sized through
               `--sidebar-width` / `--list-column-width` lost its resize edge
               (`ListColumn` renders none without a `SidebarProvider`) — the
@@ -680,6 +677,14 @@ export function IslandPages({
               Widths persist in the island's namespaced store, never the bare
               keys the shell's origin already holds. */}
           <SidebarProvider storage={storage} className="contents">
+          {/* The fork's own space panel, beside the page (M-909). The rail's
+              two rows pick the space; the panel column is the web app's
+              `SpacePanelContent` verbatim, so no family strip sits under the
+              tab bar any more. It renders only from `md` up, as upstream does,
+              because dsh's own rail already collapses below that. */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-row">
+          <IslandSpacePanel space={spaceOfRoute(route)} />
+          <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
           {/* `Side preview` in MMX is dsh's right column (M-336): the plugin
               registers a tab type there, and a peek-mode click opens the issue
               into it. A dsh build without the tab registry has no column to
@@ -752,6 +757,8 @@ export function IslandPages({
             </ErrorBoundary>
             </ScrollRestorationProvider>
           </SidePreviewCapability>
+          </div>
+          </div>
           </SidebarProvider>
           {/* The fork's pages ask for a dialog through `useModalStore` and one
               component renders whatever it names; the web and desktop layouts

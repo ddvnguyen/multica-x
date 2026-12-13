@@ -4,7 +4,7 @@ import type { DshLayout } from "../src/dsh";
 import { requestRailEntry, resetIsland, unmountIsland, islandHost } from "../src/client/island";
 import { attachSeat } from "../src/client/seat";
 import { bindShell } from "../src/client/shell";
-import { PANEL_OF_FAMILY } from "../src/client/space-subnav";
+import { PANEL_OF_FAMILY } from "../src/client/space";
 import { BOARD_ROUTE, type IslandRoute } from "../src/client/navigation";
 
 /**

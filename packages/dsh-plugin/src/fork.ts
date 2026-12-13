@@ -37,6 +37,10 @@ export {
 } from "@multica/views/layout";
 export type { TabPresentationResult } from "@multica/views/layout";
 export { PageChromeProvider } from "@multica/views/layout";
+// M-909: the space panel beside the page is the fork's own side bar, mounted
+// verbatim for the active space. Wrapped only by the providers the island
+// already carries (`NavigationProvider`, `SidebarProvider`).
+export { SpacePanelContent } from "@multica/views/layout";
 // M-330: the island mounts the same width owner the dashboard does, so its
 // list-and-detail pages (Inbox, Chat) get the resize edge and the shared column
 // widths the web has. `storage` hands those widths the island's namespaced
@@ -141,7 +145,11 @@ export {
   Settings,
   MessageSquare,
   ListChecks,
+  // M-909: the rail's two rows use the upstream icon set.
+  ListTodo,
+  Users,
 } from "@multica/ui/icons";
+export type { IconComponent } from "@multica/ui/icons";
 export { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 export { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 export {

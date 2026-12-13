@@ -1,3 +1,4 @@
+import type { IconComponent } from "../fork";
 import { SEAT_STYLE, attachIsland, detachIsland, requestRailEntry } from "./island";
 import type { IslandRoute } from "./navigation";
 import { attachDecisionBadge } from "./decisions-badge-store";
@@ -128,6 +129,29 @@ function createRailIntent(route: IslandRoute | undefined) {
     const onClick = () => requestRailEntry(route);
     button.addEventListener("click", onClick);
     detach = () => button.removeEventListener("click", onClick);
+  };
+}
+
+/**
+ * A rail glyph from the upstream icon set (M-909).
+ *
+ * The Owner asked for the upstream rail icons, so the two space rows draw the
+ * fork's own `ListTodo` / `Users` instead of the island's hand-drawn SVG set.
+ * Same intent ref as the glyph version: the click on dsh's button still records
+ * the entry this row opens.
+ */
+export function createUpstreamRailIcon(
+  createElement: HostCreateElement,
+  Icon: IconComponent,
+  route?: IslandRoute,
+) {
+  const intentRef = createRailIntent(route);
+  return function MulticaRailIcon({ size = 16 }: { size?: number }) {
+    return createElement(
+      "span",
+      { ref: intentRef, style: INBOX_GLYPH_HOST_STYLE },
+      createElement(Icon, { size, "aria-hidden": "true" }),
+    );
   };
 }
 

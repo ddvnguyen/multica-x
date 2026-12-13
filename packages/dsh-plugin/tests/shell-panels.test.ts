@@ -4,7 +4,7 @@ import { apply } from "../src/client/index";
 import { resetIsland } from "../src/client/island";
 import { selectShellPanel } from "../src/client/shell";
 import { resetHostShell } from "../src/client/shell-runtime";
-import { PANEL_OF_FAMILY } from "../src/client/space-subnav";
+import { PANEL_OF_FAMILY } from "../src/client/space";
 import { startUnreadPoll } from "../src/client/unread-store";
 
 /**

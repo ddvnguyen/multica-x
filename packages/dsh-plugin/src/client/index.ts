@@ -13,10 +13,9 @@ import type {
   WorkspacesLike,
 } from "./shell-link";
 import {
-  createRailIcon,
   createSeatComponent,
+  createUpstreamRailIcon,
   type HostCreateElement,
-  type RailGlyph,
 } from "./seat";
 import { startUnreadPoll } from "./unread-store";
 import { createSteerComposer, STEER_COMPOSER_ENTRY } from "./steer-composer";
@@ -27,7 +26,8 @@ import {
   canOpenSidePreview,
 } from "./side-preview";
 import { createIssuePreviewBody } from "./side-preview-tab";
-import { PANEL_OF_FAMILY } from "./space-subnav";
+import { PANEL_OF_FAMILY } from "./space";
+import { ListTodo, Users, type IconComponent } from "../fork";
 
 /**
  * Browser face of the Multica panel.
@@ -46,7 +46,7 @@ import { PANEL_OF_FAMILY } from "./space-subnav";
  *
  * The rows are the two spaces, not the seven families: Work opens the issues
  * family and Team opens the agents family, and a compact sub-nav inside the
- * island lists the families each space owns (`client/space-subnav.tsx`).
+ * island renders the fork's own space panel beside the page (`client/space-panel.tsx`).
  * Decisions, Chat and Settings move to the header as their own icon buttons in
  * B2; they stay island families so a restored tab or a deep link still renders.
  *
@@ -61,8 +61,8 @@ export interface MulticaEntry {
   label: string;
   /** Where the island opens when this row is selected. */
   route: IslandRoute;
-  /** Glyph drawn inside the shell's rail button. */
-  glyph: RailGlyph;
+  /** Upstream icon drawn inside the shell's rail button (M-909). */
+  icon: IconComponent;
 }
 
 /** The two spaces: Work covers issues and inbox, Team covers the agent side. */
@@ -71,13 +71,13 @@ export const MULTICA_ENTRIES: readonly MulticaEntry[] = [
     id: "multica",
     label: "Multica Work",
     route: FAMILY_ROOTS.issues,
-    glyph: "issues",
+    icon: ListTodo,
   },
   {
     id: "multica-team",
     label: "Multica Team",
     route: FAMILY_ROOTS.agents,
-    glyph: "agents",
+    icon: Users,
   },
 ];
 
@@ -297,7 +297,7 @@ export function apply(ctx: DshClientContext): void {
   MULTICA_ENTRIES.forEach((entry, index) => {
     // The row's own click is what tells the island a rail entry was picked
     // (M-552); the seat's mount alone no longer replays it.
-    const railIcon = createRailIcon(createElement, entry.glyph, entry.route);
+    const railIcon = createUpstreamRailIcon(createElement, entry.icon, entry.route);
     const seat = createSeatComponent(createElement, {
       panelId: entry.id,
       route: entry.route,

@@ -11,7 +11,7 @@ import {
 } from "../src/client/index";
 import { resetIsland } from "../src/client/island";
 import { FAMILY_ROOTS } from "../src/client/navigation";
-import { createRailIcon, createSeatComponent } from "../src/client/seat";
+import { createRailIcon, createSeatComponent, createUpstreamRailIcon } from "../src/client/seat";
 import { bindShell, selectShellPanel } from "../src/client/shell";
 import type { DshLayout } from "../src/dsh";
 import { setUnread, startUnreadPoll } from "../src/client/unread-store";
@@ -291,11 +291,16 @@ describe("seat component", () => {
     expect(svg?.props.height).toBe(18);
   });
 
-  it("draws a different shape for every entry", () => {
+  it("draws a different upstream icon for every entry (M-909)", () => {
     const drawn = MULTICA_ENTRIES.map((entry) => {
-      const Icon = createRailIcon(createElement as never, entry.glyph);
-      const element = Icon({ size: 16 }) as { props: { children: unknown[] } };
-      return JSON.stringify(element.props.children);
+      const Icon = createUpstreamRailIcon(createElement as never, entry.icon);
+      const element = Icon({ size: 16 }) as {
+        props: { children: unknown };
+      };
+      // The span's only child is the upstream icon element; its `type` is the
+      // component identity, which is what tells the rows apart now that the
+      // island no longer draws its own glyph paths.
+      return (element.props.children as { type: unknown }).type;
     });
     expect(new Set(drawn).size).toBe(MULTICA_ENTRIES.length);
   });

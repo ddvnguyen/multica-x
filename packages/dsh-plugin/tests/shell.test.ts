@@ -6,7 +6,7 @@ import {
   sidebarIsCollapsed,
   startSidebarAutoCollapse,
 } from "../src/client/shell";
-import { PANEL_OF_FAMILY } from "../src/client/space-subnav";
+import { PANEL_OF_FAMILY } from "../src/client/space";
 
 /**
  * The shell bridge: the rail row the island asks the shell to mark, and the
@@ -19,7 +19,7 @@ import { PANEL_OF_FAMILY } from "../src/client/space-subnav";
 
 // M-846 B1: the rail is two spaces, so every family maps to the row that owns
 // its space — Work owns the issue half, Team owns agents, skills and settings.
-// The binding itself comes from the client (`space-subnav.tsx`), so the map the
+// The binding itself comes from the client (`space.ts`), so the map the
 // shell is handed here is the one production builds.
 
 function fakeLayout(options: { panelId?: string | null } = {}) {
