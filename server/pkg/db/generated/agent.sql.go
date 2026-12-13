@@ -4100,11 +4100,17 @@ SELECT
     CASE WHEN p.chat_session_id IS NOT NULL THEN GREATEST(p.priority, 3) ELSE p.priority END,
     p.trigger_comment_id, p.coalesced_comment_ids, p.trigger_summary, p.context,
     CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+              -- M-918: a usage-policy refusal is refused again when the same
+              -- conversation is resumed, so every policy retry starts a fresh
+              -- thread (the Freebuff backend creates one when no session is
+              -- handed over).
+              OR p.failure_reason IS NOT DISTINCT FROM 'prompt_policy_refused'
               OR COALESCE(a.runtime_id, p.runtime_id) IS DISTINCT FROM p.runtime_id THEN NULL
          ELSE p.session_id END,
     p.work_dir,
     p.attempt + 1, COALESCE($3::int, p.max_attempts), p.id,
-    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity',
+    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+        OR p.failure_reason IS NOT DISTINCT FROM 'prompt_policy_refused',
     p.is_leader_task,
     p.squad_id,
     p.usage_squad_id,

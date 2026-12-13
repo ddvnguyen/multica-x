@@ -174,6 +174,55 @@ func TestFreebuffRunFailedOutcome(t *testing.T) {
 	}
 }
 
+// M-918: a failed turn carries the cause the orchestrator put on the stream,
+// so the classifier can tell quota-out from a dropped connection instead of
+// reading every Freebuff failure as the same opaque outcome string.
+func TestFreebuffFailedOutcomeCarriesTheStreamError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		line string
+		want string
+	}{
+		{
+			name: "bare error event",
+			line: `{"type":"error","error":"Free usage limit reached. Resets at 09:00 UTC."}`,
+			want: "Free usage limit reached. Resets at 09:00 UTC.",
+		},
+		{
+			name: "wrapped event for another thread is ignored",
+			line: `{"type":"thread","threadId":"other","event":{"type":"error","error":"not mine"}}`,
+			want: "",
+		},
+		{
+			name: "wrapped event for this thread",
+			line: `{"type":"thread","threadId":"t1","event":{"type":"error","message":"provider refused the turn"}}`,
+			want: "provider refused the turn",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeFreebuff()
+			f.outcome = "errored"
+			f.script = []string{tc.line}
+			res, _ := runFake(t, f, ExecOptions{Cwd: "/work"})
+			if res.Status != "failed" {
+				t.Fatalf("status = %q, want failed", res.Status)
+			}
+			if !strings.Contains(res.Error, "freebuff turn ended with outcome errored") {
+				t.Fatalf("error = %q, want the outcome prefix", res.Error)
+			}
+			if tc.want == "" {
+				if strings.Contains(res.Error, "not mine") {
+					t.Fatalf("error leaked another thread's event: %q", res.Error)
+				}
+				return
+			}
+			if !strings.Contains(res.Error, tc.want) {
+				t.Fatalf("error = %q, want detail %q", res.Error, tc.want)
+			}
+		})
+	}
+}
+
 func TestFreebuffResumeRejectedWhenThreadMissing(t *testing.T) {
 	f := newFakeFreebuff()
 	res, _ := runFake(t, f, ExecOptions{Cwd: "/work", ResumeSessionID: "gone"})

@@ -169,7 +169,79 @@ func Classify(rawError string) Reason {
 	return classifyAgentErrorText(lower)
 }
 
+// freebuffWitness names the backend that reports a failure. Every error
+// pkg/agent/freebuff.go raises is prefixed "freebuff", so the rules below
+// apply only to that backend and cannot re-route another provider's text.
+const freebuffWitness = "freebuff"
+
+// classifyFreebuffError classifies the Freebuff runtime's own failures
+// (M-918). Freebuff has a daily quota, but not every failed turn is quota-out,
+// and before these rules every outcome error reached the generic classifier as
+// one opaque string: a quota-out, a policy refusal and a dropped orchestrator
+// all came back as agent_error.unknown, which is neither retried nor cooled.
+//
+// The rules key on the vocabulary the backend and orchestrator emit, plus the
+// HTTP status codes the orchestrator API returns (402 / 429 / 502-504).
+// ok is false when the text is not a Freebuff failure or names no cause; the
+// caller then keeps the generic rules, so an unrecognised Freebuff error still
+// lands in agent_error.unknown with its detail visible.
+func classifyFreebuffError(lower string) (Reason, bool) {
+	if !strings.Contains(lower, freebuffWitness) {
+		return "", false
+	}
+	// A usage-policy refusal can arrive as a failed turn, not only as a
+	// completed output (M-729 only covered the completed form). It is terminal
+	// for the provider, so it must beat the quota words the refusal quotes.
+	if containsAny(lower,
+		"did not send this message to the model",
+		"driven by another agent",
+	) {
+		return ReasonPromptPolicyRefused, true
+	}
+	switch {
+	// Daily quota / credits: the tier cools until the reset the message states.
+	case httpQuotaCodeRe.MatchString(lower),
+		containsAny(lower,
+			"free usage limit",
+			"daily limit",
+			"daily quota",
+			"quota exhausted",
+			"quota exceeded",
+			"out of credits",
+			"insufficient credit",
+			"credit balance",
+			"no credits left",
+		):
+		return ReasonAgentProviderQuotaLimit, true
+	// Rate / capacity: short cooldown, no retry on the same tier.
+	case httpCapacityCodeRe.MatchString(lower),
+		containsAny(lower,
+			"too many requests",
+			"rate limit",
+			"overloaded",
+		):
+		return ReasonAgentProviderCapacityOrRateLimit, true
+	// Transport: the orchestrator went away mid-turn, or answered 5xx. Both
+	// are retryable and resume-safe, the same bucket every other backend's
+	// dropped stream uses — a 503 from a momentarily overloaded orchestrator
+	// must not end the task as a non-retryable server error (M-918).
+	case providerHTTP5xxRe.MatchString(lower),
+		containsAny(lower,
+			"event stream closed",
+			"orchestrator unreachable",
+			"orchestrator dropped the connection",
+			"connection reset",
+			"unexpected eof",
+		):
+		return ReasonAgentProviderNetwork, true
+	}
+	return "", false
+}
+
 func classifyAgentErrorText(lower string) Reason {
+	if reason, ok := classifyFreebuffError(lower); ok {
+		return reason
+	}
 	switch {
 	// A concurrent-request rejection can contain both "access token" and HTTP
 	// 403. Its specific semantic witness must beat the broader context and auth
