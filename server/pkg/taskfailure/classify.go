@@ -192,10 +192,18 @@ func classifyFreebuffError(lower string) (Reason, bool) {
 	// A usage-policy refusal can arrive as a failed turn, not only as a
 	// completed output (M-729 only covered the completed form). It is terminal
 	// for the provider, so it must beat the quota words the refusal quotes.
-	if containsAny(lower,
-		"did not send this message to the model",
-		"driven by another agent",
-	) {
+	//
+	// Only the failed-turn envelope is claimed: a completed output is judged by
+	// the dedicated, length-capped PromptPolicyRefusedCompletion witness, and
+	// Classify matching the bare wording would turn a long agent reply that
+	// merely quotes the refusal into a failure (policy_refused_test.go pins
+	// this). The backend always prefixes a failed turn with this envelope, so
+	// requiring it keeps both paths exact.
+	if strings.Contains(lower, "turn ended with outcome") &&
+		containsAny(lower,
+			"did not send this message to the model",
+			"driven by another agent",
+		) {
 		return ReasonPromptPolicyRefused, true
 	}
 	switch {
