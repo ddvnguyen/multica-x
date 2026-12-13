@@ -48,41 +48,83 @@ func TierMemberFreeSlots(memberSlots int32, memberRunning, runtimeRunning int64,
 	return free
 }
 
-// MemberFreeSlots reads the two active-run counts for one tier member and
+// MemberFreeSlots reads the committed-run counts for one tier member and
 // applies TierMemberFreeSlots. The runtime-wide count is only read when the
-// runtime has a cap set, so a cap-less runtime costs one query per member.
+// runtime has a cap set, so a cap-less runtime costs two queries per member.
+// M-897: committed means active runs PLUS queued non-parked rows already
+// stamped on the member. Active-only counts let a wakeup burst stamp every
+// task onto the same tier because each enqueue saw 0 active; counting the
+// stamped backlog makes burst enqueues spill to the next free tier (or park
+// when all tiers are reserved). Claim-time checks stay active-only so a
+// queued row never blocks its own claim.
 func MemberFreeSlots(ctx context.Context, q *db.Queries, member db.ModelTierMember, rt db.AgentRuntime) (int64, error) {
-	memberRunning, err := q.CountActiveTasksByTierMember(ctx, member.ID)
+	memberCommitted, err := committedMemberCount(ctx, q, member.ID)
 	if err != nil {
 		return 0, err
 	}
-	runtimeRunning, err := runtimeRunningCount(ctx, q, rt)
+	runtimeCommitted, err := committedRuntimeCount(ctx, q, rt)
 	if err != nil {
 		return 0, err
 	}
-	return TierMemberFreeSlots(member.ProviderSlots, memberRunning, runtimeRunning, rt.MaxConcurrentTasks), nil
+	return TierMemberFreeSlots(member.ProviderSlots, memberCommitted, runtimeCommitted, rt.MaxConcurrentTasks), nil
 }
 
 // LegacyTierFreeSlots is MemberFreeSlots for a pre-M481 tier with no member
 // rows: those tasks carry only tier_id, so capacity counts on the tier stamp.
 func LegacyTierFreeSlots(ctx context.Context, q *db.Queries, tier db.ModelTier, rt db.AgentRuntime) (int64, error) {
-	running, err := q.CountActiveTasksByLegacyTier(ctx, tier.ID)
+	committed, err := committedLegacyTierCount(ctx, q, tier.ID)
 	if err != nil {
 		return 0, err
 	}
-	runtimeRunning, err := runtimeRunningCount(ctx, q, rt)
+	runtimeCommitted, err := committedRuntimeCount(ctx, q, rt)
 	if err != nil {
 		return 0, err
 	}
-	return TierMemberFreeSlots(tier.ProviderSlots, running, runtimeRunning, rt.MaxConcurrentTasks), nil
+	return TierMemberFreeSlots(tier.ProviderSlots, committed, runtimeCommitted, rt.MaxConcurrentTasks), nil
 }
 
-// runtimeRunningCount reads the host-wide active count only when the runtime
-// cap is set. A nil error with 0 means "no host cap", which the formula treats
-// as unbounded.
-func runtimeRunningCount(ctx context.Context, q *db.Queries, rt db.AgentRuntime) (int64, error) {
+// committedMemberCount is active runs plus queued non-parked rows stamped on
+// one tier member. Parked rows are excluded: they hold no stamp to defend and
+// the runtimeless sweep re-resolves them separately.
+func committedMemberCount(ctx context.Context, q *db.Queries, memberID pgtype.UUID) (int64, error) {
+	active, err := q.CountActiveTasksByTierMember(ctx, memberID)
+	if err != nil {
+		return 0, err
+	}
+	queued, err := q.CountQueuedTasksByTierMember(ctx, memberID)
+	if err != nil {
+		return 0, err
+	}
+	return active + queued, nil
+}
+
+// committedLegacyTierCount is committedMemberCount for a pre-M481 tier stamp.
+func committedLegacyTierCount(ctx context.Context, q *db.Queries, tierID pgtype.UUID) (int64, error) {
+	active, err := q.CountActiveTasksByLegacyTier(ctx, tierID)
+	if err != nil {
+		return 0, err
+	}
+	queued, err := q.CountQueuedTasksByLegacyTier(ctx, tierID)
+	if err != nil {
+		return 0, err
+	}
+	return active + queued, nil
+}
+
+// committedRuntimeCount is the host-wide committed count, read only when the
+// runtime cap is set. A nil error with 0 means "no host cap", which the
+// formula treats as unbounded.
+func committedRuntimeCount(ctx context.Context, q *db.Queries, rt db.AgentRuntime) (int64, error) {
 	if !rt.MaxConcurrentTasks.Valid {
 		return 0, nil
 	}
-	return q.CountActiveTasksByRuntime(ctx, rt.ID)
+	active, err := q.CountActiveTasksByRuntime(ctx, rt.ID)
+	if err != nil {
+		return 0, err
+	}
+	queued, err := q.CountQueuedTasksByRuntime(ctx, rt.ID)
+	if err != nil {
+		return 0, err
+	}
+	return active + queued, nil
 }

@@ -226,7 +226,9 @@ func (h *Handler) roleRouteMember(ctx context.Context, m db.ModelTierMember, run
 			}
 			// M-887: the probe shares the resolver's capacity formula, so
 			// free_slots counts the member's own stamped runs and respects
-			// the runtime's host-wide max_concurrent_tasks.
+			// the runtime's host-wide max_concurrent_tasks. M-897: the shared
+			// formula counts queued non-parked backlog alongside active runs,
+			// so a tier buried under unclaimed stamps reports no free slot.
 			free, err := service.MemberFreeSlots(ctx, h.Queries, m, rt)
 			if err != nil {
 				return RoleRouteMemberResponse{}, err
