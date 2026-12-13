@@ -539,6 +539,15 @@ SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
 		}
 	}
 
+	// The list and board read table rows, not GET /api/issues, so the M-907
+	// latest-run stamp has to be attached here too. One stamp query per page,
+	// not one per row (M-907).
+	stampTargets := make([]*IssueResponse, len(responseRows))
+	for index := range responseRows {
+		stampTargets[index] = &responseRows[index].Issue
+	}
+	baseHandler.hydrateIssueRunStampPtrs(r.Context(), compiled.workspaceID, stampTargets)
+
 	response := issueTableRowsResponse{
 		QueryFingerprint: compiled.fingerprint,
 		GroupKey:         groupKey,

@@ -375,3 +375,104 @@ func TestHydrateIssueRunStampsSkipsEmptyPage(t *testing.T) {
 	h.hydrateIssueRunStamps(context.Background(), pgtype.UUID{}, nil)
 	h.hydrateInboxRunStamps(context.Background(), pgtype.UUID{}, nil)
 }
+
+// TestListIssueTableRowsSerializesLatestRunStamp pins that the table rows
+// endpoint — the one the web list and board actually consume — hydrates the
+// same M-907 stamp as GET /api/issues. Regression from PR #549: it stamped the
+// list endpoint only, so the deployed list/board rendered no badge.
+func TestListIssueTableRowsSerializesLatestRunStamp(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+
+	agentID := createHandlerTestAgent(t, "IssueTableRunStamp", []byte("[]"))
+	runtimeID := handlerTestRuntimeID(t)
+	tierID := dbfx.Insert(t, "model_tier", testutil.Cols{
+		"workspace_id": testWorkspaceID,
+		"name":         "table-stamp-tier",
+		"idx":          0,
+		"enabled":      true,
+	})
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM model_tier WHERE id = $1`, tierID)
+	})
+	project := dbfx.Insert(t, "project", testutil.Cols{
+		"workspace_id": testWorkspaceID,
+		"title":        "table stamp project",
+	})
+
+	pinnedIssue := dbfx.Issue(t, "table stamp pinned", testutil.Cols{"project_id": project})
+	autoIssue := dbfx.Issue(t, "table stamp auto", testutil.Cols{"project_id": project})
+	plainIssue := dbfx.Issue(t, "table stamp plain", testutil.Cols{"project_id": project})
+	emptyIssue := dbfx.Issue(t, "table stamp empty", testutil.Cols{"project_id": project})
+
+	dbfx.Task(t, agentID, testutil.Cols{
+		"issue_id":       pinnedIssue,
+		"runtime_id":     runtimeID,
+		"status":         "completed",
+		"tier_id":        tierID,
+		"tier_explicit":  true,
+		"model_override": "table-stamp-tier",
+	})
+	dbfx.Task(t, agentID, testutil.Cols{
+		"issue_id":       autoIssue,
+		"runtime_id":     runtimeID,
+		"status":         "completed",
+		"tier_id":        tierID,
+		"tier_explicit":  false,
+		"model_override": "table-stamp-tier",
+	})
+	dbfx.Task(t, agentID, testutil.Cols{
+		"issue_id":   plainIssue,
+		"runtime_id": runtimeID,
+		"status":     "completed",
+	})
+
+	var rows issueTableRowsResponse
+	testutil.Call(t, testHandler.ListIssueTableRows, newRequest(http.MethodPost, "/api/issues/table/rows", issueTableRowsRequest{
+		Query: issueTableQuerySpec{
+			Scope:   issueTableScope{Kind: "workspace"},
+			Filters: issueTableFiltersRequest{ProjectIDs: []string{project}},
+			Sort:    issueTableSortRequest{Field: "title", Direction: "asc"},
+		},
+		Group: issueTableGroupSpec{Kind: "none"},
+		Page:  issueTablePageRequest{Limit: 100},
+	})).Want(http.StatusOK).JSON(&rows)
+
+	byID := make(map[string]IssueResponse, len(rows.Rows))
+	for _, row := range rows.Rows {
+		byID[row.Issue.ID] = row.Issue
+	}
+	if len(byID) != 4 {
+		t.Fatalf("table rows returned %d of 4 stamp issues", len(byID))
+	}
+
+	pinned := byID[pinnedIssue]
+	if pinned.LatestRun == nil {
+		t.Fatal("pinned table row has no latest_run stamp")
+	}
+	if pinned.LatestRun.TierID != tierID {
+		t.Errorf("pinned table tier_id = %q, want %q", pinned.LatestRun.TierID, tierID)
+	}
+	if !pinned.LatestRun.TierExplicit {
+		t.Error("pinned table run tier_explicit = false, want true")
+	}
+	if pinned.LatestRun.TierName != "table-stamp-tier" {
+		t.Errorf("pinned table tier_name = %q, want table-stamp-tier", pinned.LatestRun.TierName)
+	}
+
+	auto := byID[autoIssue]
+	if auto.LatestRun == nil {
+		t.Fatal("auto table row has no latest_run stamp")
+	}
+	if auto.LatestRun.TierExplicit {
+		t.Error("auto table run tier_explicit = true, want false")
+	}
+
+	if byID[plainIssue].LatestRun != nil {
+		t.Errorf("plain-Agent table row stamped latest_run = %+v, want absent", byID[plainIssue].LatestRun)
+	}
+	if byID[emptyIssue].LatestRun != nil {
+		t.Errorf("runless table row stamped latest_run = %+v, want absent", byID[emptyIssue].LatestRun)
+	}
+}
