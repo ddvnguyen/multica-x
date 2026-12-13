@@ -123,6 +123,17 @@ describe("useHeartbeat", () => {
     expect(mockRequest).toHaveBeenCalledTimes(1);
   });
 
+  it("stays silent for a caller that is not the workspace Owner", () => {
+    mockGetCurrentWsId.mockReturnValue("ws-1");
+    const store = makeAuthStore({ id: "u1" });
+    renderHook(() => useHeartbeat("web", store, "http://x", false));
+    expect(mockRequest).not.toHaveBeenCalled();
+
+    // A later auth event must not start the loop either.
+    store.setUser({ id: "u1" });
+    expect(mockRequest).not.toHaveBeenCalled();
+  });
+
   it("clears the interval on unmount", () => {
     mockGetCurrentWsId.mockReturnValue("ws-1");
     const store = makeAuthStore({ id: "u1" });

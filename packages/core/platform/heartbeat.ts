@@ -17,13 +17,26 @@ interface HeartbeatDeps {
   apiBaseUrl: string;
 }
 
-export function useHeartbeat(surface: string | undefined, authStore: HeartbeatDeps["authStore"], _apiBaseUrl: string): void {
+/**
+ * Send the MOCT owner-presence heartbeat while `enabled`.
+ *
+ * `enabled` is the caller's membership verdict: only the workspace Owner has
+ * presence to report, and a guest or plain member must never POST here — the
+ * guest middleware refuses every non-allowlisted write with 403, which would
+ * surface as a page error on shared links.
+ */
+export function useHeartbeat(
+  surface: string | undefined,
+  authStore: HeartbeatDeps["authStore"],
+  _apiBaseUrl: string,
+  enabled = true,
+): void {
   const clientIdRef = useRef<string>(getClientId());
   const inFlight = useRef(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    if (!surface) return;
+    if (!surface || !enabled) return;
 
     const sendHeartbeat = async () => {
       if (inFlight.current) return;
@@ -92,5 +105,5 @@ export function useHeartbeat(surface: string | undefined, authStore: HeartbeatDe
       unsubSlug();
       stopInterval();
     };
-  }, [surface]);
+  }, [surface, enabled]);
 }

@@ -28,7 +28,7 @@ import {
   configureShortcutPlatform,
   configureShortcutRuntime,
 } from "../shortcuts/platform";
-import { useHeartbeat } from "./heartbeat";
+import { MoctHeartbeat } from "./moct-heartbeat";
 
 // Module-level singletons — created once at first render, never recreated.
 // Vite HMR preserves module-level state, so these survive hot reloads.
@@ -201,8 +201,6 @@ export function CoreProvider({
     };
   }, []);
 
-  useHeartbeat(surface, authStore, apiBaseUrl);
-
   // I18nProvider wraps everything else: server and client must use the same
   // (locale, resources) to avoid hydration mismatch. Language switching goes
   // through window.location.reload(), never client-side changeLanguage.
@@ -219,6 +217,9 @@ export function CoreProvider({
         {identity?.platform !== "desktop" && (
           <ClientUsageReporter storage={storage} identity={identity} />
         )}
+        {/* Owner presence needs the member list, so it mounts inside the query
+            provider rather than beside the other boot effects. */}
+        <MoctHeartbeat surface={surface} authStore={authStore} apiBaseUrl={apiBaseUrl} />
         <WSProvider
           wsUrl={wsUrl}
           authStore={authStore}
