@@ -41,6 +41,7 @@ export function TierBadge({
   parked,
   fallback,
   unverified,
+  failoverFrom,
 }: {
   tierId?: string;
   /** Read-time tier name; survives a deleted tier and a cold tier catalog. */
@@ -57,6 +58,16 @@ export function TierBadge({
   fallback?: boolean;
   /** M-423: stamped tier has no measured quality. */
   unverified?: boolean;
+  /**
+   * M-907: S3 failover lineage. When the stamped run is a replacement, the
+   * tooltip gains a "switched from <tier>: <reason>" line. Read from the
+   * latest-run stamp on list / board / inbox rows.
+   */
+  failoverFrom?: {
+    tierId?: string | null;
+    tierName?: string | null;
+    reason?: string | null;
+  } | null;
 }) {
   const { t } = useT("issues");
   const workspace = useCurrentWorkspace();
@@ -96,6 +107,15 @@ export function TierBadge({
       ? t(($) => $.execution_log.tier_explicit_short, { name: label })
       : label;
   const text = showModel && model ? `${short} · ${model}` : short;
+  const failoverName = failoverFrom?.tierName?.trim() || failoverFrom?.tierId?.slice(0, 8) || "";
+  const failoverReason = failoverFrom?.reason?.trim() || "";
+  const failoverLine =
+    failoverName || failoverReason
+      ? t(($) => $.execution_log.tier_failover_detail, {
+          name: failoverName,
+          reason: failoverReason,
+        })
+      : "";
   return (
     <Tooltip>
       <TooltipTrigger
@@ -110,6 +130,7 @@ export function TierBadge({
         {detail}
         {model ? ` · ${model}` : ""}
         {qualityNote}
+        {failoverLine ? ` · ${failoverLine}` : ""}
       </TooltipContent>
     </Tooltip>
   );

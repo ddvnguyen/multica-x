@@ -461,6 +461,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "execution_log.tier_parked_detail",
     "execution_log.tier_explicit_detail",
     "execution_log.tier_auto_detail",
+    "execution_log.tier_failover_detail",
     "runs_timeline.stat_elapsed",
     "pickers.assignee.agent_runtime_required",
     "pickers.assignee.squad_runtime_required",

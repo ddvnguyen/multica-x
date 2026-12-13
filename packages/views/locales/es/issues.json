@@ -996,6 +996,7 @@
     "strip_aria": "Coste acumulado a lo largo del tiempo; abre la línea temporal de ejecuciones",
     "strip_no_usage": "Sin uso registrado",
     "tier_auto_detail": "Tier {{name}}, elegido por el resolvedor.",
+    "tier_failover_detail": "Cambiado desde {{name}}: {{reason}}.",
     "tier_explicit_detail": "Fijado al tier {{name}} por el remitente.",
     "tier_parked_detail": "Fijado al tier {{name}} — esperando un hueco. La ejecución usa este tier, nunca otro.",
     "tier_explicit_short": "{{name}} · explícito",

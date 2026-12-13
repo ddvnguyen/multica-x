@@ -1,4 +1,4 @@
-import type { IssueAssigneeType, IssuePriority, IssueStatus } from "./issue";
+import type { IssueAssigneeType, IssueLatestRunStamp, IssuePriority, IssueStatus } from "./issue";
 
 export type InboxSeverity = "action_required" | "attention" | "info";
 
@@ -128,6 +128,12 @@ export interface InboxItem {
   snoozed_until?: string | null;
   /** When that snooze began. */
   snoozed_at?: string | null;
+  /**
+   * M-907: the linked issue's latest visible run tier stamp. Absent on older
+   * backends and on rows whose issue has no visible (or only legacy untiered)
+   * runs.
+   */
+  latest_run?: IssueLatestRunStamp | null;
 }
 
 /** One snoozed issue in the viewer's inbox (`GET /api/inbox/snoozed`). */

@@ -2,6 +2,8 @@ export type { Issue, IssueStatus, BuiltInIssueStatus, IssuePriority, IssueAssign
   IssueDuplicateOf,
   IssueBlocker,
   IssueUnread,
+  IssueLatestRunStamp,
+  IssueRunFailoverFrom,
 } from "./issue";
 export type {
   IssueStatusCategory,

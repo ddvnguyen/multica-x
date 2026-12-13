@@ -984,6 +984,7 @@
     "steer_promoted": "已引導到正在執行的回合",
     "steer_promote_failed": "無法引導此訊息",
     "tier_auto_detail": "由解析器選擇的層級 {{name}}。",
+    "tier_failover_detail": "已從 {{name}} 切換：{{reason}}。",
     "tier_explicit_detail": "傳送者已固定到層級 {{name}}。",
     "tier_parked_detail": "已固定到層級 {{name}}——等待空位。執行將在此層級啟動，不會切換到其他層級。",
     "tier_explicit_short": "{{name}} · 已指定",

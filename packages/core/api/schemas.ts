@@ -1751,6 +1751,27 @@ const IssueBlockerSchema = z.object({
   via: z.string(), closed: z.boolean(),
 });
 
+// M-907: the latest visible run's tier stamp on list / board / inbox rows.
+// Additive display metadata: every field degrades independently so one
+// malformed value costs the row its badge, never the row itself (a malformed
+// stamp must not blank the whole list via parseWithFallback). Absent when
+// the issue has no visible run, or the latest run is a legacy single-runtime
+// (untiered, unstamped) run.
+export const IssueLatestRunStampSchema = z.object({
+  tier_id: z.string().nullish().catch(undefined),
+  tier_explicit: z.boolean().nullish().catch(undefined),
+  tier_parked: z.boolean().nullish().catch(undefined),
+  tier_name: z.string().nullish().catch(undefined),
+  model_override: z.string().nullish().catch(undefined),
+  runtime_id: z.string().nullish().catch(undefined),
+  failover_from: z.object({
+    tier_id: z.string().nullish().catch(undefined),
+    tier_name: z.string().nullish().catch(undefined),
+    runtime_id: z.string().nullish().catch(undefined),
+    reason: z.string().nullish().catch(undefined),
+  }).loose().nullish().catch(undefined),
+}).loose();
+
 export const IssueSchema = z.object({
   blocked_count: z.number().int().nonnegative().optional().catch(undefined),
   blocked_by: z.array(IssueBlockerSchema).optional().catch(undefined),
@@ -1818,6 +1839,10 @@ export const IssueSchema = z.object({
   // Detail-only and potentially large. A malformed additive field must not
   // erase an otherwise usable issue returned by a mixed-version server.
   source_context: IssueSourceContextSchema.optional().catch(undefined),
+  // M-907: the latest visible run's tier stamp (list / board / inbox rows).
+  // Absent on older backends and on issues with no visible (or only legacy
+  // untiered) runs; a malformed stamp degrades to absent, never to a lost row.
+  latest_run: IssueLatestRunStampSchema.optional().catch(undefined),
 }).loose();
 
 export const ListIssuesResponseSchema = z.object({
@@ -3809,6 +3834,10 @@ export const InboxItemListSchema = z.array(
       created_at: z.string(),
       snoozed_until: z.string().nullish(),
       snoozed_at: z.string().nullish(),
+      // M-907: the linked issue's latest visible run tier stamp. Absent on
+      // older backends and on rows whose issue has no visible (or only legacy
+      // untiered) runs; malformed degrades to absent, never to a lost row.
+      latest_run: IssueLatestRunStampSchema.optional().catch(undefined),
     })
     .loose(),
 );

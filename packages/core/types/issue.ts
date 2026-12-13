@@ -160,6 +160,34 @@ export interface IssueSourceContext {
 }
 
 /**
+ * The S3 (M-853) lineage stamped into a replacement run's context: which
+ * tier / runtime the run failed over FROM and why.
+ */
+export interface IssueRunFailoverFrom {
+  tier_id?: string | null;
+  tier_name?: string | null;
+  runtime_id?: string | null;
+  reason?: string | null;
+}
+
+/**
+ * The latest visible run's tier stamp (M-907), carried on issue list / board
+ * / inbox rows so TierBadge can render without a per-row run fetch.
+ * `tier_name` is the read-time name; absent when the tier was deleted (the
+ * id / model fallback still names the run). Absent entirely when the issue
+ * has no visible run, or the latest run is a legacy single-runtime run.
+ */
+export interface IssueLatestRunStamp {
+  tier_id?: string | null;
+  tier_explicit?: boolean | null;
+  tier_parked?: boolean | null;
+  tier_name?: string | null;
+  model_override?: string | null;
+  runtime_id?: string | null;
+  failover_from?: IssueRunFailoverFrom | null;
+}
+
+/**
  * An issue with an agent result the viewer has not seen yet
  * (`GET /api/issues/unread`). `outcome` is `completed` | `failed` for a run, or
  * `manual` when the viewer marked it unread; `agent_id` and `task_id` are null
@@ -259,4 +287,10 @@ export interface Issue {
   last_activity_at?: string | null;
   /** Present only on issue detail responses for issues created from a comment. */
   source_context?: IssueSourceContext;
+  /**
+   * M-907: the latest visible run's tier stamp (list / board rows). Absent on
+   * older backends and on issues with no visible (or only legacy untiered)
+   * runs. Render nothing extra when it carries neither a tier nor a name.
+   */
+  latest_run?: IssueLatestRunStamp | null;
 }
