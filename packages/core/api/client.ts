@@ -362,8 +362,14 @@ import type {
   CreateFeedbackResponse,
   FeedbackContext,
   FeedbackKind,
+  FeedbackQueuePage,
+  FeedbackReportDetail,
   FeedbackReportSeverity,
   FeedbackReportType,
+  FeedbackTriageSettings,
+  FeedbackTriageSettingsResponse,
+  PatchFeedbackRequest,
+  PatchFeedbackResponse,
 } from "../feedback/types";
 import type { HostContextPayload } from "../feedback/host";
 import type { ReportLogBuffer } from "../feedback/report-buffer";
@@ -2253,14 +2259,16 @@ export class ApiClient {
     status?: string;
     type?: string;
     severity?: string;
+    linked?: boolean;
     mine?: boolean;
     limit?: number;
     cursor?: string;
-  }): Promise<{ items: any[]; next_cursor?: string }> {
+  }): Promise<FeedbackQueuePage> {
     const search = new URLSearchParams();
     if (params?.status) search.set("status", params.status);
     if (params?.type) search.set("type", params.type);
     if (params?.severity) search.set("severity", params.severity);
+    if (params?.linked !== undefined) search.set("linked", params.linked ? "true" : "false");
     if (params?.mine) search.set("mine", "true");
     if (params?.limit) search.set("limit", String(params.limit));
     if (params?.cursor) search.set("cursor", params.cursor);
@@ -2268,22 +2276,25 @@ export class ApiClient {
     return this.fetch(`/api/feedback${qs ? `?${qs}` : ""}`);
   }
 
-  async getFeedback(id: string): Promise<any> {
+  async getFeedback(id: string): Promise<FeedbackReportDetail> {
     return this.fetch(`/api/feedback/${id}`);
   }
 
-  async patchFeedback(id: string, body: { action: string; issue_id?: string }): Promise<any> {
+  async patchFeedback(id: string, body: PatchFeedbackRequest): Promise<PatchFeedbackResponse> {
     return this.fetch(`/api/feedback/${id}`, {
       method: "PATCH",
       body: JSON.stringify(body),
     });
   }
 
-  async getFeedbackTriageSettings(workspaceId: string): Promise<{ feedback_triage: any; editable: boolean }> {
+  async getFeedbackTriageSettings(workspaceId: string): Promise<FeedbackTriageSettingsResponse> {
     return this.fetch(`/api/workspaces/${workspaceId}/feedback-triage`);
   }
 
-  async updateFeedbackTriageSettings(workspaceId: string, settings: any): Promise<any> {
+  async updateFeedbackTriageSettings(
+    workspaceId: string,
+    settings: Partial<FeedbackTriageSettings>,
+  ): Promise<FeedbackTriageSettingsResponse> {
     return this.fetch(`/api/workspaces/${workspaceId}/feedback-triage`, {
       method: "PUT",
       body: JSON.stringify(settings),
@@ -5926,11 +5937,21 @@ export class ApiClient {
   }
 
   // Projects
-  async listProjects(params?: { status?: string; include_archived?: boolean }): Promise<ListProjectsResponse> {
+  async listProjects(params?: {
+    status?: string;
+    include_archived?: boolean;
+    /**
+     * Read another workspace's projects than the ambient one — the Feedback
+     * Triage panel configures the destination workspace, not the reporter's.
+     */
+    workspaceId?: string;
+  }): Promise<ListProjectsResponse> {
     const search = new URLSearchParams();
     if (params?.status) search.set("status", params.status);
     if (params?.include_archived) search.set("include_archived", "true");
-    const raw = await this.fetch<unknown>(`/api/projects?${search}`);
+    const raw = await this.fetch<unknown>(`/api/projects?${search}`, {
+      headers: params?.workspaceId ? workspaceHeader({ workspaceId: params.workspaceId }) : undefined,
+    });
     return parseWithFallback(raw, ListProjectsResponseSchema, EMPTY_LIST_PROJECTS_RESPONSE, {
       endpoint: "GET /api/projects",
     });
