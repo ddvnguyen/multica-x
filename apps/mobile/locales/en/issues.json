@@ -257,6 +257,10 @@
     "error": "Unknown error"
   },
   "runs": {
+    "tier": {
+      "a11y": "Run tier: {{name}}",
+      "parked": "waiting for capacity"
+    },
     "active": "Active",
     "past": "Past",
     "title": "Agent runs",
