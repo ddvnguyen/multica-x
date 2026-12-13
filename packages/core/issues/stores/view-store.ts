@@ -45,6 +45,7 @@ export type GanttZoom = "day" | "week" | "month";
  * fall back to "status" when the definition can't be resolved.
  */
 export type IssueGrouping =
+  | "none"
   | "status"
   | "assignee"
   | "project"
@@ -236,6 +237,10 @@ export const GROUPING_OPTIONS: { value: StaticIssueGrouping; label: string }[] =
   { value: "status", label: "Status" },
   { value: "assignee", label: "Assignee" },
   { value: "project", label: "Project" },
+  // M-920: no grouping keeps every issue in one flat list, still respecting
+  // the active sort and filters. Only the list view renders it flat; the
+  // board falls back to status columns because columns are its structure.
+  { value: "none", label: "No grouping" },
 ];
 
 export const CARD_PROPERTY_OPTIONS: { key: keyof CardProperties; label: string }[] = [
@@ -369,6 +374,10 @@ export interface IssueViewState {
   // Purely a display filter — it never touches the parent/child relationship.
   showSubIssues: boolean;
   listCollapsedStatuses: IssueStatus[];
+  /** M-920: nest sub-issues under their parent in the list view. */
+  listRelatedTasks: boolean;
+  /** Parent issue ids whose nested rows are collapsed in the list view. */
+  listCollapsedParents: string[];
   /**
    * Board columns collapsed to a slim strip, as board column group ids
    * (`status:<key>`, `project:<id>`, `assignee:<type>:<id>`,
@@ -456,6 +465,8 @@ export interface IssueViewState {
   toggleCardPropertyId: (propertyId: string) => void;
   toggleShowSubIssues: () => void;
   toggleListCollapsed: (status: IssueStatus) => void;
+  toggleListRelatedTasks: () => void;
+  toggleListParentCollapsed: (issueId: string) => void;
   /** Collapse or expand one board column, addressed by its column group id. */
   toggleBoardColumnCollapsed: (columnId: string) => void;
   setSwimlaneGrouping: (grouping: SwimlaneGrouping) => void;
@@ -501,6 +512,8 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   cardPropertyIds: [],
   showSubIssues: true,
   listCollapsedStatuses: [],
+  listRelatedTasks: false,
+  listCollapsedParents: [],
   boardCollapsedColumns: [],
   hiddenStatuses: [...DEFAULT_HIDDEN_STATUSES],
   ganttZoom: "week",
@@ -762,6 +775,14 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
         ? state.listCollapsedStatuses.filter((s) => s !== status)
         : [...state.listCollapsedStatuses, status],
     })),
+  toggleListRelatedTasks: () =>
+    set((state) => ({ listRelatedTasks: !state.listRelatedTasks })),
+  toggleListParentCollapsed: (issueId) =>
+    set((state) => ({
+      listCollapsedParents: state.listCollapsedParents.includes(issueId)
+        ? state.listCollapsedParents.filter((id) => id !== issueId)
+        : [...state.listCollapsedParents, issueId],
+    })),
   toggleBoardColumnCollapsed: (columnId) =>
     set((state) => ({
       boardCollapsedColumns: state.boardCollapsedColumns.includes(columnId)
@@ -863,6 +884,8 @@ export const viewStorePersistOptions = (name: string) => ({
     cardPropertyIds: state.cardPropertyIds,
     showSubIssues: state.showSubIssues,
     listCollapsedStatuses: state.listCollapsedStatuses,
+    listRelatedTasks: state.listRelatedTasks,
+    listCollapsedParents: state.listCollapsedParents,
     boardCollapsedColumns: state.boardCollapsedColumns,
     hiddenStatuses: state.hiddenStatuses,
     ganttZoom: state.ganttZoom,
@@ -944,6 +967,10 @@ export function mergeViewStatePersisted<T extends IssueViewState>(
     ...p,
     hiddenStatuses: statusesFromStorage(p.hiddenStatuses ?? legacy?.hiddenStatusCategories, current.hiddenStatuses, p.hiddenStatuses === undefined),
     listCollapsedStatuses: statusesFromStorage(p.listCollapsedStatuses, current.listCollapsedStatuses, p.hiddenStatuses === undefined),
+    listRelatedTasks: p.listRelatedTasks === undefined ? current.listRelatedTasks : p.listRelatedTasks === true,
+    listCollapsedParents: Array.isArray(p.listCollapsedParents)
+      ? p.listCollapsedParents.filter((id): id is string => typeof id === "string")
+      : current.listCollapsedParents,
     cardProperties: {
       ...current.cardProperties,
       ...(p.cardProperties ?? {}),

@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, type Ref } from "react";
+import { ChevronDown, ChevronRight } from "@multica/ui/icons";
 import { useSortable, defaultAnimateLayoutChanges } from "@dnd-kit/sortable";
 import type { AnimateLayoutChanges } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -63,6 +64,8 @@ function ListRowContent({
   containerStyle,
   containerProps,
   checkboxProps,
+  indent = 0,
+  treeToggle,
 }: {
   issue: Issue;
   parity: RowParity;
@@ -73,6 +76,10 @@ function ListRowContent({
   containerStyle?: React.CSSProperties;
   containerProps?: Record<string, unknown>;
   checkboxProps?: Pick<React.HTMLAttributes<HTMLDivElement>, "onClick" | "onMouseDown" | "onPointerDown">;
+  /** M-920 related-task tree: extra left indent per nesting level. */
+  indent?: number;
+  /** Present on a row that has nested sub-issues. */
+  treeToggle?: { expanded: boolean; onToggle: () => void };
 }) {
   const locale = useLocale();
   const selection = useIssueSurfaceSelection();
@@ -114,7 +121,11 @@ function ListRowContent({
         {...{ [PEEK_TARGET_ATTR]: issue.id }}
         data-peeked={peeked ? "" : undefined}
         data-cursor={cursor ? "" : undefined}
-        style={containerStyle}
+        style={
+          indent > 0
+            ? { ...containerStyle, paddingLeft: `calc(var(--issue-row-padding-x, 1rem) + ${indent * 1.25}rem)` }
+            : containerStyle
+        }
         {...containerProps}
         className={`group/row flex h-[var(--issue-row-height)] items-center gap-2 px-[var(--issue-row-padding-x,1rem)] text-body transition-[background-color,color,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${
           selected
@@ -122,6 +133,28 @@ function ListRowContent({
             : "hover:not-data-[popup-open]:bg-issue-row-hover data-[popup-open]:bg-issue-row-hover data-[cursor]:bg-issue-row-hover"
         } ${PEEKED_ROW_CLASS} ${CURSOR_ROW_CLASS} ${isDragging ? "opacity-30" : ""}`}
       >
+        {treeToggle ? (
+          <button
+            type="button"
+            aria-label={treeToggle.expanded ? "Collapse sub-issues" : "Expand sub-issues"}
+            aria-expanded={treeToggle.expanded}
+            className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              treeToggle.onToggle();
+            }}
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            {treeToggle.expanded ? (
+              <ChevronDown className="size-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="size-3.5" aria-hidden="true" />
+            )}
+          </button>
+        ) : indent > 0 ? (
+          <span aria-hidden="true" className="size-4 shrink-0" />
+        ) : null}
         <div
           className="relative flex shrink-0 items-center justify-center w-4 h-4"
           {...checkboxProps}
@@ -242,11 +275,15 @@ export const ListRow = memo(function ListRow({
   parity,
   childProgress,
   project,
+  indent,
+  treeToggle,
 }: {
   issue: Issue;
   parity: RowParity;
   childProgress?: ChildProgress;
   project?: Project;
+  indent?: number;
+  treeToggle?: { expanded: boolean; onToggle: () => void };
 }) {
   return (
     <ListRowContent
@@ -254,6 +291,8 @@ export const ListRow = memo(function ListRow({
       parity={parity}
       childProgress={childProgress}
       project={project}
+      indent={indent}
+      treeToggle={treeToggle}
     />
   );
 });

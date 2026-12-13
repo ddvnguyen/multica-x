@@ -639,6 +639,7 @@
     "opening": {
       "title": "Opening issues",
       "click": "Clicking a card or row opens",
+      "dialog": "Dialog",
       "page": "Full page",
       "peek": "Side preview",
       "hint": "Shift+Click opens the other one.",

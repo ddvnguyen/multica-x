@@ -5,13 +5,23 @@ import {
   onDefaultStorageAdapterChanged,
 } from "../../platform/storage";
 
-export type IssueOpenMode = "page" | "peek" | "tab";
+/**
+ * What a plain click on an issue opens. `dialog` (M-920) is a modal overlay
+ * over the current view — no route change, no new tab — and it can also be
+ * resized between Default and Wide (see `dialogSize`).
+ */
+export type IssueOpenMode = "page" | "peek" | "tab" | "dialog";
+
+/** Width of the issue dialog: a compact panel or ~2/3 of the viewport. */
+export type IssueDialogSize = "default" | "wide";
 
 interface IssueOpeningState {
   openMode: IssueOpenMode;
   hasUserChoice: boolean;
+  dialogSize: IssueDialogSize;
   setOpenMode: (openMode: IssueOpenMode) => void;
   setDefaultOpenMode: (openMode: IssueOpenMode) => void;
+  setDialogSize: (size: IssueDialogSize) => void;
 }
 
 // Like theme and comment-composer preferences, this personal navigation habit
@@ -21,24 +31,30 @@ export const useIssueOpeningStore = create<IssueOpeningState>()(
     (set) => ({
       openMode: "page",
       hasUserChoice: false,
+      dialogSize: "default",
       setOpenMode: (openMode) => set({ openMode, hasUserChoice: true }),
       setDefaultOpenMode: (openMode) => set({ openMode }),
+      setDialogSize: (dialogSize) => set({ dialogSize }),
     }),
     {
       name: "multica_issue_opening",
       storage: createJSONStorage(() => defaultStorage),
-      partialize: ({ openMode }) => ({ openMode }),
-      merge: (persisted, current) => ({
-        ...current,
-        openMode: persisted && typeof persisted === "object" &&
-          "openMode" in persisted &&
-          (persisted.openMode === "peek" || persisted.openMode === "tab")
-          ? persisted.openMode
-          : "page",
-        hasUserChoice: Boolean(persisted && typeof persisted === "object" &&
-          "openMode" in persisted &&
-          (persisted.openMode === "page" || persisted.openMode === "peek" || persisted.openMode === "tab")),
-      }),
+      partialize: ({ openMode, dialogSize }) => ({ openMode, dialogSize }),
+      merge: (persisted, current) => {
+        const stored = persisted && typeof persisted === "object" ? persisted as {
+          openMode?: unknown;
+          dialogSize?: unknown;
+        } : null;
+        const mode = stored?.openMode;
+        return {
+          ...current,
+          openMode: mode === "page" || mode === "peek" || mode === "tab" || mode === "dialog"
+            ? mode
+            : "page",
+          hasUserChoice: mode === "page" || mode === "peek" || mode === "tab" || mode === "dialog",
+          dialogSize: stored?.dialogSize === "wide" ? "wide" : "default",
+        };
+      },
     },
   ),
 );

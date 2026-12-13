@@ -628,6 +628,7 @@
     "opening": {
       "title": "開啟任務",
       "click": "點選卡片或行時開啟",
+      "dialog": "對話框",
       "page": "詳情頁",
       "peek": "懸浮預覽",
       "hint": "按住 Shift 點選會開啟另一種。",

@@ -32,6 +32,7 @@ import { WindowTitleBarProvider } from "../../platform/window-title-bar";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
 import { IssueDetail } from "./issue-detail";
+import { IssueDialogHost } from "./issue-dialog";
 import {
   IssuePeekActionsContext,
   IssuePeekColumnsContext,
@@ -81,7 +82,11 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
   // A host that owns the side column (MMX, M-336) already has somewhere to
   // preview an issue: the fork's floating panel would be a second preview in
   // the same column, so this host renders its children and nothing else.
-  if (!supportsPeek || openSidePreview !== null) return <>{children}</>;
+  // M-920: even with no peek of its own, the surface still hosts the issue
+  // dialog, so "Open in dialog" works on every host.
+  if (!supportsPeek || openSidePreview !== null) {
+    return <IssueDialogHost>{children}</IssueDialogHost>;
+  }
   return <IssuePeekHostContent>{children}</IssuePeekHostContent>;
 }
 
@@ -165,6 +170,7 @@ function IssuePeekHostContent({ children }: { children: ReactNode }) {
   }, [actions]);
 
   return (
+    <IssueDialogHost>
     <IssuePeekActionsContext.Provider value={actions}>
       <IssuePeekIdContext.Provider value={openId}>
         <IssuePeekPositionContext.Provider value={position}>
@@ -199,6 +205,7 @@ function IssuePeekHostContent({ children }: { children: ReactNode }) {
         </IssuePeekPositionContext.Provider>
       </IssuePeekIdContext.Provider>
     </IssuePeekActionsContext.Provider>
+    </IssueDialogHost>
   );
 }
 

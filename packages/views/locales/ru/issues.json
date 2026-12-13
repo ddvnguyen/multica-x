@@ -320,6 +320,7 @@
     "alphabetical_order": "От А до Я",
     "reverse_alphabetical_order": "От Я до А",
     "group_status": "Статус",
+    "group_none": "Без группировки",
     "group_assignee": "Исполнитель",
     "group_parent": "Родительская задача",
     "group_project": "Проект",
@@ -340,6 +341,7 @@
     "card_labels": "Метки",
     "card_child_progress": "Прогресс подзадач",
     "card_pull_requests": "Pull request'ы",
+    "show_related_tasks": "Показывать связанные задачи",
     "show_sub_issues": "Показывать подзадачи",
     "layout_options": "Настройки вида «{{layout}}»"
   },
@@ -461,6 +463,12 @@
   "list": {
     "empty_status": "Нет задач",
     "add_issue_tooltip": "Добавить задачу"
+  },
+  "dialog": {
+    "title": "Задача",
+    "close": "Закрыть",
+    "size_wide": "Широко",
+    "size_default": "Обычная ширина"
   },
   "swimlane": {
     "no_parent": "Без родителя",

@@ -1930,6 +1930,7 @@ export function IssueDisplayControls({
   const tableHierarchy = useViewStore((s) => s.tableHierarchy ?? true);
   const tableColumnCount = useViewStore((s) => s.tableColumns.length);
   const showSubIssues = useViewStore((s) => s.showSubIssues);
+  const listRelatedTasks = useViewStore((s) => s.listRelatedTasks);
   const hiddenStatuses = useViewStore((s) => s.hiddenStatuses);
   const act = useViewStoreApi().getState();
   const headerWsId = useWorkspaceId();
@@ -2008,10 +2009,11 @@ export function IssueDisplayControls({
   );
   const hasActiveFilters = activeFilterCount > 0;
 
-  const GROUPING_LABEL_KEY: Record<typeof GROUPING_OPTIONS[number]["value"], "group_status" | "group_assignee" | "group_project"> = {
+  const GROUPING_LABEL_KEY: Record<typeof GROUPING_OPTIONS[number]["value"], "group_status" | "group_assignee" | "group_project" | "group_none"> = {
     status: "group_status",
     assignee: "group_assignee",
     project: "group_project",
+    none: "group_none",
   };
   const SWIMLANE_GROUPING_LABEL_KEY: Record<SwimlaneGrouping, "group_parent" | "group_project" | "group_assignee"> = {
     parent: "group_parent",
@@ -2180,14 +2182,16 @@ export function IssueDisplayControls({
               </div>
             )}
             <div className="space-y-3">
-              {viewMode === "board" && (
+              {(viewMode === "board" || viewMode === "list") && (
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-caption font-medium text-muted-foreground">
                     {t(($) => $.display.grouping_section)}
                   </span>
                   <Select
                     items={[
-                      ...GROUPING_OPTIONS.map((opt) => ({
+                      ...GROUPING_OPTIONS.filter((opt) =>
+                        viewMode === "board" || opt.value === "status" || opt.value === "none",
+                      ).map((opt) => ({
                         value: opt.value as string,
                         label: t(($) => $.display[GROUPING_LABEL_KEY[opt.value]]),
                       })),
@@ -2206,7 +2210,9 @@ export function IssueDisplayControls({
                     </SelectTrigger>
                     <SelectContent align="end">
                       <SelectGroup>
-                      {GROUPING_OPTIONS.map((opt) => (
+                      {GROUPING_OPTIONS.filter((opt) =>
+                        viewMode === "board" || opt.value === "status" || opt.value === "none",
+                      ).map((opt) => (
                         <SelectItem key={opt.value} value={opt.value}>
                           {t(($) => $.display[GROUPING_LABEL_KEY[opt.value]])}
                         </SelectItem>
@@ -2349,6 +2355,18 @@ export function IssueDisplayControls({
                   onCheckedChange={() => act.toggleShowSubIssues()}
                 />
               </label>
+              {viewMode === "list" && (
+                <label className="flex cursor-pointer items-center justify-between gap-3">
+                  <span className="text-caption font-medium text-muted-foreground">
+                    {t(($) => $.display.show_related_tasks)}
+                  </span>
+                  <Switch
+                    size="sm"
+                    checked={listRelatedTasks}
+                    onCheckedChange={() => act.toggleListRelatedTasks()}
+                  />
+                </label>
+              )}
             </div>
             {hasLayoutOptions && (
               <div className="mt-5 space-y-3">

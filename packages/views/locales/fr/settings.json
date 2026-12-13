@@ -634,6 +634,7 @@
     "opening": {
       "title": "Ouverture des tâches",
       "click": "Un clic sur une carte ou une ligne ouvre",
+      "dialog": "Boîte de dialogue",
       "page": "La page complète",
       "peek": "L'aperçu latéral",
       "hint": "Maj+clic ouvre l'autre.",

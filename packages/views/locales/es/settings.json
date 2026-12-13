@@ -643,6 +643,7 @@
     },
     "opening": {
       "click": "Al hacer clic en una tarjeta o fila se abre",
+      "dialog": "Diálogo",
       "hint": "Mayús+Clic abre la otra opción.",
       "page": "Página completa",
       "peek": "Vista previa lateral",
