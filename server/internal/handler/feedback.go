@@ -1445,3 +1445,54 @@ func (h *Handler) UpdateFeedbackTriageSettings(w http.ResponseWriter, r *http.Re
 	h.publishWorkspaceSettingsChanged(r, updated)
 	writeJSON(w, http.StatusOK, map[string]any{"feedback_triage": req, "editable": true})
 }
+
+// validateFeedbackTriageSettings checks that a feedback_triage settings object
+// is well-formed: project ids must resolve to projects in the target
+// workspace (or the source workspace when target_workspace_id is unset).
+// Returns nil when valid or absent.
+func (h *Handler) validateFeedbackTriageSettings(ctx context.Context, sourceWS pgtype.UUID, raw any) error {
+	rawMap, ok := raw.(map[string]any)
+	if !ok {
+		return fmt.Errorf("feedback_triage must be an object")
+	}
+	targetWS := sourceWS
+	if v, ok := rawMap["target_workspace_id"].(string); ok && strings.TrimSpace(v) != "" {
+		u, err := uuid.Parse(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("feedback_triage.target_workspace_id must be a valid uuid")
+		}
+		targetWS = pgtype.UUID{Bytes: u, Valid: true}
+	}
+	if !targetWS.Valid {
+		return fmt.Errorf("feedback_triage.target_workspace_id invalid")
+	}
+	checkProject := func(id string) error {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return nil
+		}
+		var pu pgtype.UUID
+		if err := pu.Scan(id); err != nil || !pu.Valid {
+			return fmt.Errorf("feedback_triage project id %q is not a valid uuid", id)
+		}
+		if _, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{ID: pu, WorkspaceID: targetWS}); err != nil {
+			return fmt.Errorf("feedback_triage project id %q is not a project in the target workspace", id)
+		}
+		return nil
+	}
+	if v, ok := rawMap["default_project_id"].(string); ok {
+		if err := checkProject(v); err != nil {
+			return err
+		}
+	}
+	if v, ok := rawMap["routes_by_type"].(map[string]any); ok {
+		for _, val := range v {
+			if s, ok := val.(string); ok {
+				if err := checkProject(s); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}

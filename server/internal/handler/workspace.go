@@ -542,6 +542,13 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			reconcilePRMergeSettings(stored, incoming)
+			// M-843: validate feedback_triage settings when present.
+			if v, present := incoming["feedback_triage"]; present && v != nil {
+				if err := h.validateFeedbackTriageSettings(r.Context(), idUUID, v); err != nil {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+			}
 		}
 		s, _ := json.Marshal(req.Settings)
 		params.Settings = s
