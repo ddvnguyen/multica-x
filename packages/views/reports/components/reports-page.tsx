@@ -161,8 +161,8 @@ export function ReportsPage() {
               onClick={() => setStatus(value)}
               className={
                 status === value
-                  ? "rounded-full bg-muted px-2.5 py-0.5 text-caption font-medium"
-                  : "rounded-full px-2.5 py-0.5 text-caption text-muted-foreground hover:bg-muted/60"
+                  ? "rounded-md bg-muted px-2.5 py-0.5 text-caption font-medium"
+                  : "rounded-md px-2.5 py-0.5 text-caption text-muted-foreground hover:bg-muted/60"
               }
             >
               {value === ""
