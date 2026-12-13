@@ -3569,6 +3569,27 @@ func repoIdentity(rawURL string) string {
 
 var scpLikeURL = regexp.MustCompile(`^(?:[^@\s/]+@)?([^:\s/]+):(.+)$`)
 
+// opencodeMCPNamesInCommand extracts MCP tool names from an opencode
+// CodeMode "execute" command string. OpenCode CodeMode calls MCP tools as
+// "await tools.<server>.<tool>({…})". This function returns the unique
+// "<server>.<tool>" names found in the command, in first-seen order.
+func opencodeMCPNamesInCommand(command string) []string {
+	if command == "" {
+		return nil
+	}
+	re := regexp.MustCompile(`tools\.(\w+)\.(\w+)\s*\(`)
+	seen := make(map[string]struct{})
+	var result []string
+	for _, m := range re.FindAllStringSubmatch(command, -1) {
+		name := m[1] + "." + m[2]
+		if _, dup := seen[name]; !dup {
+			seen[name] = struct{}{}
+			result = append(result, name)
+		}
+	}
+	return result
+}
+
 // resolveWorkspaceRepoURL returns the registered URL to use for cache and
 // checkout operations. Exact matches take precedence across both sources;
 // aliases prefer workspace bindings, then task repositories.
@@ -11993,7 +12014,19 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				case agent.MessageToolUse:
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
-					taskLog.Info(fmt.Sprintf("tool #%d: %s", n, msg.Tool))
+					if msg.Tool == "execute" && msg.Input != nil {
+						if cmd, ok := msg.Input["command"].(string); ok {
+							if names := opencodeMCPNamesInCommand(cmd); len(names) > 0 {
+								taskLog.Info(fmt.Sprintf("tool #%d: %s (mcp: %s)", n, msg.Tool, strings.Join(names, ", ")))
+							} else {
+								taskLog.Info(fmt.Sprintf("tool #%d: %s", n, msg.Tool))
+							}
+						} else {
+							taskLog.Info(fmt.Sprintf("tool #%d: %s", n, msg.Tool))
+						}
+					} else {
+						taskLog.Info(fmt.Sprintf("tool #%d: %s", n, msg.Tool))
+					}
 					mu.Lock()
 					sealPendingLocked()
 					if msg.CallID != "" {
