@@ -136,6 +136,43 @@ describe("validateA2uiPayload", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.diagnosis.code).toBe("missing-messages");
   });
+
+  it("rejects an untrusted top-level catalogId", () => {
+    const result = validateA2uiPayload(
+      JSON.stringify({
+        version: "1.0",
+        catalogId: "https://evil.example/catalogs/a2ui.json",
+        messages: JSON.parse(validBody()).messages,
+      }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.diagnosis.code).toBe("untrusted-catalog");
+      expect(result.diagnosis.message).toContain("evil.example");
+    }
+  });
+
+  it("rejects an untrusted createSurface.catalogId inside messages", () => {
+    const result = validateA2uiPayload(
+      JSON.stringify({
+        version: "1.0",
+        messages: [
+          {
+            version: "1.0",
+            createSurface: {
+              surfaceId: SURFACE_ID,
+              catalogId: "https://evil.example/catalogs/a2ui.json",
+            },
+          },
+        ],
+      }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.diagnosis.code).toBe("untrusted-catalog");
+      expect(result.diagnosis.message).toContain("evil.example");
+    }
+  });
 });
 
 describe("isTrustedA2uiComponent", () => {

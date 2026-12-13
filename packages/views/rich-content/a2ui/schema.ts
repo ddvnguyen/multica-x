@@ -205,6 +205,22 @@ export function validateA2uiPayload(
     };
   }
 
+  // Top-level catalog id is the same trust boundary as createSurface.catalogId:
+  // only the trusted catalog may be named. The surface host injects the
+  // trusted id when it is absent, so presence of any other value rejects.
+  if (
+    typeof record.catalogId === "string" &&
+    record.catalogId !== TRUSTED_A2UI_CATALOG_ID
+  ) {
+    return {
+      ok: false,
+      diagnosis: {
+        code: "untrusted-catalog",
+        message: `untrusted catalog: ${record.catalogId} (trusted: ${TRUSTED_A2UI_CATALOG_ID})`,
+      },
+    };
+  }
+
   const normalized = normalizeA2uiMessages(parsed);
   if ("error" in normalized) {
     return {

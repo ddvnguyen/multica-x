@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createTestApi, loginAsDefault } from "./helpers";
+import { createTestApi, gotoWithRetry, loginAsDefault } from "./helpers";
 
 for (const width of [360, 390, 1440]) {
   test(`project tabs leave the sidebar toggle reachable at ${width}px`, async ({ page }) => {
@@ -8,7 +8,7 @@ for (const width of [360, 390, 1440]) {
     try {
       const project = await api.createProject("Project with a long title for header navigation");
       const slug = await loginAsDefault(page);
-      await page.goto(`/${slug}/projects/${project.id}`, { waitUntil: "domcontentloaded" });
+      await gotoWithRetry(page, `/${slug}/projects/${project.id}`);
       for (const tab of ["Overview", "Activity"]) {
         await page.getByRole("tab", { name: tab, exact: true }).click();
         await expect(page.getByRole("tab", { name: tab, exact: true })).toHaveAttribute("aria-selected", "true");
@@ -34,7 +34,7 @@ test("opening a project on Activity keeps the selected tab in view on mobile", a
   try {
     const project = await api.createProject("Project with a long title for header navigation");
     const slug = await loginAsDefault(page);
-    await page.goto(`/${slug}/projects/${project.id}?tab=activity`, { waitUntil: "domcontentloaded" });
+    await gotoWithRetry(page, `/${slug}/projects/${project.id}?tab=activity`);
 
     const activityTab = page.getByRole("tab", { name: "Activity", exact: true });
     await expect(activityTab).toHaveAttribute("aria-selected", "true");

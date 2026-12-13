@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { accessSync, constants, existsSync, mkdirSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir as osTmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import {
@@ -13,8 +15,6 @@ import {
   resolveEngine,
   shortTmpdirBases,
 } from "./playwright-engine.mjs";
-
-import { tmpdir as osTmpdir } from "node:os";
 
 test("resolveEngine defaults to chromium and validates input", () => {
   assert.equal(resolveEngine({}), "chromium");
@@ -45,9 +45,20 @@ test("ensureShortTmpdir keeps a roomy tmpdir untouched", () => {
   assert.equal(env.TMPDIR, "/mnt/workspace/tmp");
 });
 
-/** A base this process can actually write: the host disk, else the runner/OS tmpdir. */
-function writableBase() {
-  return process.env.RUNNER_TEMP ?? osTmpdir();
+/** First writable short base (<=40 chars): mirrors ensureShortTmpdir's pick order
+ * so the test never inherits a long TMPDIR (e.g. /mnt/workspace/tmp/multica-task-<id>, 41 chars). */
+function writableBase(env = process.env) {
+  for (const base of shortTmpdirBases(env)) {
+    if (base.length > 40 || base.includes(" ")) continue;
+    try {
+      mkdirSync(base, { recursive: true });
+      accessSync(base, constants.W_OK);
+      return base;
+    } catch {
+      continue;
+    }
+  }
+  return osTmpdir();
 }
 
 test("ensureShortTmpdir redirects a long tmpdir under the first writable base", () => {
@@ -68,12 +79,21 @@ test("ensureShortTmpdir redirects a long tmpdir under the first writable base", 
 test("ensureShortTmpdir falls back past an unwritable base (CI regression)", () => {
   const long = `/very/long/workdir/checkout/path/that/would/blow/the/unix/socket/limit/${"y".repeat(40)}`;
   const base = writableBase();
-  // `/proc/<name>` cannot be created even as root on Linux and stands in for
-  // the hosted-runner `/mnt/workspace/tmp` that rejected the old hardcode.
-  const env = { TMPDIR: long };
-  const { dir } = ensureShortTmpdir(env, ["/proc/pw-unwritable", base]);
-  assert.ok(dir.startsWith(`${base}/pw-`), `${dir} under ${base}`);
-  assert.ok(existsSync(dir));
+  // A path beneath a regular file fails mkdir with ENOTDIR immediately in
+  // both Node and Bun. Never use /proc here: mkdir under /proc hangs
+  // indefinitely on Linux/Node v24 and stalled `pnpm test:scripts` at test
+  // #174 (30m frontend-build timeout on CI).
+  const blocker = join(base, `pw-unwritable-file-${process.pid}`);
+  writeFileSync(blocker, "unwritable");
+  try {
+    const unwritable = join(blocker, "subdir");
+    const env = { TMPDIR: long };
+    const { dir } = ensureShortTmpdir(env, [unwritable, base]);
+    assert.ok(dir.startsWith(`${base}/pw-`), `${dir} under ${base}`);
+    assert.ok(existsSync(dir));
+  } finally {
+    rmSync(blocker, { force: true });
+  }
 });
 
 test("ensureShortTmpdir keeps the host workspace disk first when writable", () => {

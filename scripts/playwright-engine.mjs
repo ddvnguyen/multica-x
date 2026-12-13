@@ -94,9 +94,14 @@ export function shortTmpdirBases(env = process.env) {
 /**
  * Whether a base can host the redirected tmpdir: short enough, no spaces, and
  * actually writable (created if missing).
+ *
+ * Never touches /proc, /sys, or /dev: mkdir under those trees can hang
+ * indefinitely on Linux (Node v24, `pnpm test:scripts` → 30m frontend-build
+ * timeout), so such bases reject immediately without a filesystem call.
  */
 function isWritableShortBase(base) {
   if (base.length > MAX_SHORT_TMP_BASE || base.includes(" ")) return false;
+  if (base === "/proc" || base.startsWith("/proc/") || base.startsWith("/sys/") || base.startsWith("/dev/")) return false;
   try {
     mkdirSync(base, { recursive: true });
     accessSync(base, constants.W_OK);
