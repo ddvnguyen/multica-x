@@ -174,6 +174,20 @@ func TestExecuteAndDrainSupplementNegotiation(t *testing.T) {
 	}
 }
 
+// M-912 P0: an accepted queue that loses its turn settles as turn_ended —
+// visibly failed and retryable — even when wrapped on its way up.
+func TestTaskSupplementFailureReasonTurnEnded(t *testing.T) {
+	for _, err := range []error{
+		agent.ErrSupplementTurnEnded,
+		fmt.Errorf("queue: %w", agent.ErrSupplementTurnEnded),
+		context.Canceled,
+	} {
+		if got := taskSupplementFailureReason(context.Background(), err); got != protocol.TaskSupplementFailureTurnEnded {
+			t.Fatalf("taskSupplementFailureReason(%v) = %q, want %q", err, got, protocol.TaskSupplementFailureTurnEnded)
+		}
+	}
+}
+
 // S3-fix A (M-180, F1): a dsh steer/queue the bridge never confirmed settles as
 // inbox_unconfirmed, a retryable failure, even when wrapped on its way up.
 func TestTaskSupplementFailureReasonInboxUnconfirmed(t *testing.T) {
