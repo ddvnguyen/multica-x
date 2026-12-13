@@ -1897,6 +1897,7 @@ type ModelTierMember struct {
 	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
 	IdleWatchdogStrikes int32              `json:"idle_watchdog_strikes"`
+	QuotaStrikes        int32              `json:"quota_strikes"`
 }
 
 type ModelTierRole struct {
