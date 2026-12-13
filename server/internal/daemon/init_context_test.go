@@ -37,6 +37,7 @@ func TestNewInitContextDoesNotDoubleCountMemory(t *testing.T) {
 		"dsh",
 		briefFixture(),
 		initctx.PartReport{Part: initctx.PartMemory, Tokens: initctx.Estimate(block), Measured: true, Note: "1 entries"},
+		initctx.PartReport{Part: initctx.PartOwnerStatus, Measured: true, Note: "owner offline"},
 		block+body,
 		block,
 		Task{IssueID: "issue-1", TriggerCommentID: "comment-1"},
@@ -58,7 +59,7 @@ func TestNewInitContextDoesNotDoubleCountMemory(t *testing.T) {
 func TestNewInitContextRendersEveryPartInOrder(t *testing.T) {
 	t.Parallel()
 
-	report := newInitContext("dsh", briefFixture(), initctx.PartReport{Part: initctx.PartMemory, Measured: true, Note: "no memory for this scope"}, "task", "", Task{IssueID: "issue-1"}, initctx.SeedPart())
+	report := newInitContext("dsh", briefFixture(), initctx.PartReport{Part: initctx.PartMemory, Measured: true, Note: "no memory for this scope"}, initctx.PartReport{Part: initctx.PartOwnerStatus, Measured: true, Note: "owner offline"}, "task", "", Task{IssueID: "issue-1"}, initctx.SeedPart())
 
 	if len(report.Parts) != len(initctx.Order) {
 		t.Fatalf("report has %d parts, want %d", len(report.Parts), len(initctx.Order))

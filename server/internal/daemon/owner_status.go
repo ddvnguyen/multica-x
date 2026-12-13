@@ -54,7 +54,7 @@ func ownerStatusInjectPrompt(ctx context.Context, baseURL string, task Task, log
 			Note:     fmt.Sprintf("owner status fetch skipped: moct client construction failed: %v", err),
 		}
 	}
-	presence, err := client.Presence(ctx, params.WorkspaceRef)
+	presence, err := client.Presence(ctx, params.WorkspaceID)
 	if err != nil {
 		if logger != nil {
 			logger.Warn("owner_status: presence fetch failed", "error", err)

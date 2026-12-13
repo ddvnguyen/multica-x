@@ -22,8 +22,8 @@ func TestBudgetTableCoversEveryPart(t *testing.T) {
 		}
 		total += budget
 	}
-	if len(Order) != 7 {
-		t.Fatalf("Order has %d parts, want the card's seven", len(Order))
+	if len(Order) != 8 {
+		t.Fatalf("Order has %d parts, want the card's eight", len(Order))
 	}
 	if total < BandMin || total > BandMax {
 		t.Errorf("budgets sum to %d, outside the %d–%d band", total, BandMin, BandMax)
