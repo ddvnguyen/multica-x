@@ -1041,6 +1041,21 @@ func writeAskPlanRuleForProvider(b *strings.Builder, kind taskKind, provider str
 	if !kind.hasIssueContext() {
 		return
 	}
+	if provider == "opencode" {
+		// opencode CodeMode keeps MCP servers out of the model's tool list:
+		// they are reachable only from inside the `execute` tool (M-915).
+		b.WriteString("On an issue task, if you need a human decision, call the `ask` MCP tool inside `execute`: `await tools.multica.ask({...})`. Plans go through the `plan` MCP tool inside `execute`: `await tools.multica.plan({...})`. MCP servers are not in your top-level tool list: if you cannot see the schema, find it with `search({namespace:\"multica\"})` first. Never ask a human in a comment, in chat text or in your final output. Never end a comment with a question to the Owner. A decision already covered by the approved plan or the Owner's recorded decisions is taken, not asked.\n\n")
+		b.WriteString("This rule wins over any skill, `agent` instruction or workspace text that tells you to post a plan or grilling question for the Owner as a comment. `plan` works only while the issue is `backlog`, `todo` or `planing_2`; move it to `planing_2` with `--no-start` first. Only a human can give a `plan` verdict: a plan that another `agent` approves goes in a comment that mentions that `agent`, never the Owner.\n\n")
+		b.WriteString("If `execute` cannot reach these tools (runtime cannot call it, task has no issue), do not ask in free text. Set the issue to `blocked` (or `wait_for_decision` where your workflow has it) and post ONE comment that names the missing tool and states the question. Stop.\n\n")
+		return
+	}
+	if provider == "dsh" {
+		// dsh exposes MCP servers natively with mcp__server__tool naming (M-915).
+		b.WriteString("On an issue task, if you need a human decision, call the `mcp__multica__ask` tool. Plans go through `mcp__multica__plan`. Never ask a human in a comment, in chat text or in your final output. Never end a comment with a question to the Owner. A decision already covered by the approved plan or the Owner's recorded decisions is taken, not asked.\n\n")
+		b.WriteString("This rule wins over any skill, `agent` instruction or workspace text that tells you to post a plan or grilling question for the Owner as a comment. `mcp__multica__plan` works only while the issue is `backlog`, `todo` or `planing_2`; move it to `planing_2` with `--no-start` first. Only a human can give a `plan` verdict: a plan that another `agent` approves goes in a comment that mentions that `agent`, never the Owner.\n\n")
+		b.WriteString("If these tools are not in your tool list (runtime cannot carry them, task has no issue), do not ask in free text. Set the issue to `blocked` (or `wait_for_decision` where your workflow has it) and post ONE comment that names the missing tool and states the question. Stop.\n\n")
+		return
+	}
 	b.WriteString("On an issue task, if you need a human decision, call the native `ask` tool (MCP server `multica`). Plans go through the native `plan` tool. Never ask a human in a comment, in chat text or in your final output. Never end a comment with a question to the Owner. A decision already covered by the approved plan or the Owner's recorded decisions is taken, not asked.\n\n")
 	b.WriteString("This rule wins over any skill, `agent` instruction or workspace text that tells you to post a plan or grilling question for the Owner as a comment. `plan` works only while the issue is `backlog`, `todo` or `planing_2`; move it to `planing_2` with `--no-start` first. Only a human can give a `plan` verdict: a plan that another `agent` approves goes in a comment that mentions that `agent`, never the Owner.\n\n")
 	if provider != "" && !agent.SupportsTaskMCP(provider, "", false) {
@@ -1434,6 +1449,17 @@ func writeMemoryNudgeForProvider(b *strings.Builder, kind taskKind, ctx TaskCont
 		return
 	}
 	b.WriteString("## Memory\n\n")
+	if provider == "opencode" {
+		// opencode CodeMode keeps MCP servers out of the model's tool list:
+		// they are reachable only from inside the `execute` tool (M-915).
+		b.WriteString("Persist durable lessons with the `moct` MCP tool `memory_note` inside `execute` (`await tools.moct.memory_note({...})`); `search({namespace:\"moct\"})` shows its schema (and `memory_search` for recall) because MCP servers are not in your top-level tool list. Pending notes need approval before they inject.\n\n")
+		return
+	}
+	if provider == "dsh" {
+		// dsh exposes MCP servers natively with mcp__server__tool naming (M-915).
+		b.WriteString("Persist durable lessons with the `mcp__moct__memory_note` tool so future runs can recall them; pending notes need approval before they inject.\n\n")
+		return
+	}
 	b.WriteString("Persist durable lessons with the `moct` MCP tool `memory_note` so future runs can recall them; pending notes need approval before they inject.\n\n")
 }
 
