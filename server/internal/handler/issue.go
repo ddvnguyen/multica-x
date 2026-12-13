@@ -130,6 +130,11 @@ type IssueResponse struct {
 	// RunOutcome is set only on the response to the caller's own update
 	// (#10845); see IssueRunOutcome.
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
+	// LatestRun is the latest visible run's tier stamp (M-907) for the list,
+	// board and open-only rows, so TierBadge can render without a per-row
+	// run fetch. Omitted when the issue has no visible run or the latest run
+	// is a legacy single-runtime (untiered, unstamped) run.
+	LatestRun *IssueRunStamp `json:"latest_run,omitempty"`
 	// duplicateOfIssueID is the raw mark, kept off the wire; see DuplicateOf.
 	duplicateOfIssueID pgtype.UUID
 }
@@ -1631,6 +1636,7 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 			}
 			resp[i].Labels = &labels
 		}
+		h.hydrateIssueRunStamps(ctx, wsUUID, resp)
 
 		writeJSON(w, http.StatusOK, map[string]any{
 			"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
@@ -1992,6 +1998,7 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 		resp[i].Labels = &labels
 	}
 	h.fillStatusCategories(ctx, wsUUID, hidden, resp)
+	h.hydrateIssueRunStamps(ctx, wsUUID, resp)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
@@ -2671,6 +2678,16 @@ ORDER BY
 		issue.Labels = &labels
 		groups[idx].Issues = append(groups[idx].Issues, issue)
 	}
+
+	// One stamp query for the whole page, not one per group: collect pointers
+	// into the nested group slices (M-907).
+	flat := make([]*IssueResponse, 0, len(groupedRows))
+	for gi := range groups {
+		for ii := range groups[gi].Issues {
+			flat = append(flat, &groups[gi].Issues[ii])
+		}
+	}
+	h.hydrateIssueRunStampPtrs(ctx, wsUUID, flat)
 
 	writeJSON(w, http.StatusOK, GroupedIssuesResponse{Groups: groups, CreatedByUserID: r.URL.Query().Get("created_by_user_id")})
 }

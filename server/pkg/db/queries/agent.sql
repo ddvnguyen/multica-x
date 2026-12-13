@@ -465,6 +465,27 @@ WHERE agent_id = @agent_id
 ORDER BY created_at DESC, id DESC
 LIMIT @page_limit;
 
+-- name: ListLatestRunStampsForIssues :many
+-- Latest run stamp per issue for the issue list / board / inbox rows (M-907):
+-- which tier stamped the latest visible run, the stamped model, whether the
+-- row is parked, and the failover lineage (S3, M-853) so the badge can explain
+-- the switch. One row per issue; issues with no visible run are absent.
+-- Visibility mirrors handler.visibleTaskHistory: an unused fallback created
+-- for a run that never started must not stamp the issue.
+SELECT DISTINCT ON (task.issue_id)
+    task.issue_id,
+    task.tier_id,
+    task.tier_explicit,
+    task.tier_parked,
+    task.model_override,
+    task.runtime_id,
+    task.context
+FROM agent_task_queue task
+WHERE task.issue_id = ANY(sqlc.arg('issue_ids')::uuid[])
+  AND NOT (task.escalation_for_task_id IS NOT NULL AND task.started_at IS NULL
+           AND task.status IN ('deferred', 'cancelled'))
+ORDER BY task.issue_id, task.created_at DESC, task.id DESC;
+
 -- name: CreateAgentTask :one
 -- Fenced against workspace teardown: lock_task_owner_rows (migration 284)
 -- locks the owners' workspace rows in the writer's own transaction and returns

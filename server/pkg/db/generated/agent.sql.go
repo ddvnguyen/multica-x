@@ -7922,6 +7922,66 @@ func (q *Queries) ListChatFinalizeDeferredExpired(ctx context.Context, arg ListC
 	return items, nil
 }
 
+const listLatestRunStampsForIssues = `-- name: ListLatestRunStampsForIssues :many
+SELECT DISTINCT ON (task.issue_id)
+    task.issue_id,
+    task.tier_id,
+    task.tier_explicit,
+    task.tier_parked,
+    task.model_override,
+    task.runtime_id,
+    task.context
+FROM agent_task_queue task
+WHERE task.issue_id = ANY($1::uuid[])
+  AND NOT (task.escalation_for_task_id IS NOT NULL AND task.started_at IS NULL
+           AND task.status IN ('deferred', 'cancelled'))
+ORDER BY task.issue_id, task.created_at DESC, task.id DESC
+`
+
+type ListLatestRunStampsForIssuesRow struct {
+	IssueID       pgtype.UUID `json:"issue_id"`
+	TierID        pgtype.UUID `json:"tier_id"`
+	TierExplicit  bool        `json:"tier_explicit"`
+	TierParked    bool        `json:"tier_parked"`
+	ModelOverride pgtype.Text `json:"model_override"`
+	RuntimeID     pgtype.UUID `json:"runtime_id"`
+	Context       []byte      `json:"context"`
+}
+
+// Latest run stamp per issue for the issue list / board / inbox rows (M-907):
+// which tier stamped the latest visible run, the stamped model, whether the
+// row is parked, and the failover lineage (S3, M-853) so the badge can explain
+// the switch. One row per issue; issues with no visible run are absent.
+// Visibility mirrors handler.visibleTaskHistory: an unused fallback created
+// for a run that never started must not stamp the issue.
+func (q *Queries) ListLatestRunStampsForIssues(ctx context.Context, issueIds []pgtype.UUID) ([]ListLatestRunStampsForIssuesRow, error) {
+	rows, err := q.db.Query(ctx, listLatestRunStampsForIssues, issueIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLatestRunStampsForIssuesRow{}
+	for rows.Next() {
+		var i ListLatestRunStampsForIssuesRow
+		if err := rows.Scan(
+			&i.IssueID,
+			&i.TierID,
+			&i.TierExplicit,
+			&i.TierParked,
+			&i.ModelOverride,
+			&i.RuntimeID,
+			&i.Context,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLinkedIssueIDs = `-- name: ListLinkedIssueIDs :many
 SELECT i.id FROM issue i WHERE i.parent_issue_id = $1
 UNION
