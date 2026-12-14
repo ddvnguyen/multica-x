@@ -377,7 +377,6 @@ func sweepExpiredRuntimeReconnectRetries(ctx context.Context, queries *db.Querie
 
 	failedTasks, err := taskSvc.FailExpiredRuntimeReconnectRetries(ctx, db.FailExpiredRuntimeReconnectRetriesParams{
 		ReconnectGraceSecs: reconnectGrace.Seconds(),
-		RuntimeStaleSecs:   staleThresholdSeconds,
 		MaxPerTick:         reconnectRetryExpireBatchSize,
 	})
 	if err != nil {
@@ -655,9 +654,7 @@ func sweepStaleTasks(ctx context.Context, queries *db.Queries, taskSvc *service.
 	failedTasks, err := taskSvc.FailStaleTasks(ctx, db.FailStaleTasksParams{
 		DispatchTimeoutSecs: dispatchTimeoutSeconds,
 		RunningTimeoutSecs:  runningTimeoutSeconds,
-		// Reuse the runtime stale window so the running-task backstop
-		// exactly matches what sweepStaleRuntimes considers "not alive".
-		RuntimeStaleSecs:          staleThresholdSeconds,
+		// Liveness is runtime status, never heartbeat age (MUL-10946).
 		RuntimeReconnectGraceSecs: reconnectGrace.Seconds(),
 		// The detached backstop applies only after heartbeat freshness expires.
 		// Zero disables this bound.

@@ -397,17 +397,6 @@ func (q *Queries) CancelNonOwnerTasksByRuntime(ctx context.Context, arg CancelNo
 	return items, nil
 }
 
-const countActiveAgentsByRuntime = `-- name: CountActiveAgentsByRuntime :one
-SELECT count(*) FROM agent WHERE runtime_id = $1 AND archived_at IS NULL
-`
-
-func (q *Queries) CountActiveAgentsByRuntime(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countActiveAgentsByRuntime, runtimeID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countActiveTasksByLegacyTier = `-- name: CountActiveTasksByLegacyTier :one
 SELECT count(*) FROM agent_task_queue
 WHERE tier_id = $1

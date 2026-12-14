@@ -38,6 +38,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 	"github.com/multica-ai/multica/server/pkg/awakeclock"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
@@ -279,6 +280,12 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMPDIR":               tempDir,
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
+	}
+	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
+	// inherited MULTICA_* variables from the run, so the CLI the agent calls
+	// would lose it. Forward it explicitly (MUL-10770).
+	if bundle := os.Getenv(httptransport.CABundleEnv); bundle != "" {
+		env[httptransport.CABundleEnv] = bundle
 	}
 	if task.QuickCreatePrompt != "" {
 		assigneeType, assigneeID := "agent", task.AgentID
@@ -6526,20 +6533,31 @@ func (d *Daemon) reportInterruptedTask(ctx context.Context, taskID string, ack T
 // so callers should pass the runCtx that was set up around the agent run.
 func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollInterval time.Duration, taskLog *slog.Logger) <-chan struct{} {
 	cancelled := make(chan struct{})
-	// Subscribe to the reconcile broadcaster before launching the inner
-	// goroutine. A WS reconnect that fires between the goroutine starting
-	// and its first notify() call would otherwise be dropped; the ticker
-	// still bounds the worst case, but the whole point of the broadcast is
-	// to avoid waiting on that ticker.
+	// Subscribe to the reconcile broadcaster and the task's terminal hints
+	// before launching the inner goroutine. A WS reconnect or hint that fires
+	// between the goroutine starting and its first select would otherwise be
+	// dropped; the ticker still bounds the worst case, but the whole point of
+	// both signals is to avoid waiting on that ticker.
 	var reconcileCh <-chan struct{}
 	if d.reconcile != nil {
 		reconcileCh = d.reconcile.notify()
 	}
+	terminalCh, unsubscribeTerminal := d.taskTerminalSignals.subscribe(taskID)
 	go func() {
+		defer unsubscribeTerminal()
+		lastCheck := time.Now()
 		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
 		check := func() bool {
+			startedAt := time.Now()
 			status, err := d.client.GetTaskStatus(ctx, taskID)
+			if err == nil {
+				lastCheck = startedAt
+			} else {
+				// A failed check may have consumed the hint: retry on the
+				// next base tick instead of waiting out the hinted interval.
+				lastCheck = time.Time{}
+			}
 			if !shouldInterruptAgent(status, err) {
 				return false
 			}
@@ -6555,6 +6573,10 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 			select {
 			case <-ctx.Done():
 				return
+			case <-terminalCh:
+				if check() {
+					return
+				}
 			case <-reconcileCh:
 				// Refresh the subscription before issuing the request so a
 				// second broadcast that overlaps GetTaskStatus is not lost.
@@ -6565,6 +6587,9 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 					return
 				}
 			case <-ticker.C:
+				if d.wsRPC.supportsTaskTerminalHints() && !hintedPollDue(time.Since(lastCheck), pollInterval, d.effectiveHintedCancelPollInterval()) {
+					continue
+				}
 				if check() {
 					return
 				}
@@ -6711,13 +6736,16 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 	defer runCancel()
 
 	// Poll interval is d.cancelPollInterval (5s in production, reduced in tests
-	// via direct field override). Guard against zero so a misconfigured daemon
-	// doesn't panic time.NewTicker.
+	// via direct field override; watchTaskCancellation stretches it while the
+	// server pushes terminal hints). Guard against zero so a misconfigured
+	// daemon doesn't panic time.NewTicker.
 	pollInterval := d.cancelPollInterval
 	if pollInterval == 0 {
 		pollInterval = 5 * time.Second
 	}
-	cancelledByPoll := d.watchTaskCancellation(runCtx, task.ID, pollInterval, taskLog)
+	watchCtx, stopWatch := context.WithCancel(runCtx)
+	defer stopWatch()
+	cancelledByPoll := d.watchTaskCancellation(watchCtx, task.ID, pollInterval, taskLog)
 	detachedState := &detachedShutdownState{root: ctx, cancelled: cancelledByPoll}
 	runCtx = context.WithValue(runCtx, detachedShutdownKey{}, detachedState)
 	go func() {
@@ -6728,7 +6756,12 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 		}
 	}()
 
-	result, err := d.runner.run(runCtx, task, provider, slot.index, taskLog)
+	result, err := d.runner.run(withTaskSlotLease(runCtx, slot), task, provider, slot.index, taskLog)
+	// The run is over. The pre-completion status check below covers the rest
+	// of this function, and a live watcher would only answer the server's
+	// terminal hint for this daemon's own completion report with a redundant
+	// status request.
+	stopWatch()
 	if detachedState.preserve() && errors.Is(err, context.Canceled) {
 		taskLog.Info("leaving detached task running for recovery after daemon shutdown")
 		return
@@ -7866,8 +7899,11 @@ func sessionStoreReachable(provider, sessionID, priorWorkDir, envWorkDir string,
 	switch {
 	case providerUsesPiSessionFile(provider):
 		return piSessionResumable(sessionID, refusesMissingSessionCwd)
-	case provider == "hermes" || provider == "antigravity":
+	case provider == "hermes":
 		return sessionHomeReachable
+	case provider == "antigravity":
+		// Session metadata is global, but tools keep the original workspace.
+		return sessionHomeReachable && sameExistingDir(envWorkDir, priorWorkDir)
 	case provider == "codex" && codexWorktreeResumeEligible:
 		return sessionHomeReachable
 	case transcriptMigrated:
@@ -9142,7 +9178,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 
 	stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)
-	defer stopPrepareLease()
+	defer func() {
+		stopPrepareLease()
+	}()
 
 	if err := d.ensureTaskSkillBundles(prepareCtx, &task); err != nil {
 		return TaskResult{}, err
@@ -9668,6 +9706,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Task:                  taskCtx,
 		}
 		if localAssignment.UsesWorktree() {
+			if err := prepareCtx.Err(); err != nil {
+				return TaskResult{}, err
+			}
 			prepParams.LocalWorktree = &execenv.LocalWorktreeParams{LocalPath: localAssignment.AbsPath}
 			// Take the per-path mutex for the snapshot alone, then hand it
 			// straight back — long enough to read a consistent tree, short
@@ -9680,54 +9721,115 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			// Snapshotting underneath a running in_place task would capture a
 			// half-written tree plus that task's in-flight sidecars.
 			//
-			// The wait gets the same visibility plumbing as the in-place
-			// acquire in acquireLocalDirectoryLockIfNeeded, because the holder
-			// can be an in-place task that runs for hours: without the status
-			// update the user sees a bare "preparing" with no hint the task is
-			// queued behind the directory, and without the poller a task the
-			// user cancels keeps its daemon slot pinned until the prepare
-			// timeout — the run-phase cancellation watcher only starts after
-			// launch. The prepare-lease extender is already running for this
-			// whole phase, so only status, accounting, and cancellation are
-			// mirrored here.
-			waitCtx, waitCancel := context.WithCancel(prepareCtx)
-			defer waitCancel()
-			pollInterval := d.cancelPollInterval
-			if pollInterval == 0 {
-				pollInterval = 5 * time.Second
-			}
-			// LocalPathLocker invokes onWait synchronously, in this goroutine,
-			// at most once per Acquire — see the in-place call site.
-			waitCounted := false
-			release, lockErr := d.localPathLocks.Acquire(waitCtx, localAssignment.RealPath, task.ID, func(holder string) {
+			// Because an in_place holder can run for tens of minutes, waiting
+			// inside prepareCtx would fail the worktree task at
+			// taskPrepareTimeout (5m) and burn its retries while holding an
+			// execution slot. Park outside prepareCtx instead: disarm the
+			// pre-wait prepare deadline on contention, release the execution
+			// slot while parked, keep the server-side prepare lease alive only
+			// while parked, and start a fresh prepare deadline and lease
+			// extender once the snapshot lock and execution slot are held.
+			//
+			// Cancellation reuses ctx directly — handleTask already runs
+			// watchTaskCancellation on runCtx before invoking runTask, so
+			// starting a second watcher here would keep polling alongside it
+			// and race on server-side cancellation.
+			slotLease := taskSlotLeaseFromContext(ctx)
+			var (
+				waitCounted   bool
+				stopWaitLease func()
+				release       func()
+				lockErr       error
+			)
+			defer func() {
+				if stopWaitLease != nil {
+					stopWaitLease()
+				}
+			}()
+			onWait := func(holder string) {
+				// Retrying the path after capacity becomes available can
+				// contend again. Keep one wait lifecycle while returning the
+				// slot on every conflict.
+				if waitCounted {
+					if slotLease != nil {
+						slotLease.release()
+					}
+					return
+				}
+				// Extend the prepare lease for the parked wait before disarming
+				// the pre-wait prepare deadline so there is no gap in lease
+				// renewal while parked, while ordinary unparked prepare steps
+				// still stop renewing at taskPrepareTimeout.
+				stopWaitLease = d.startTaskPrepareLeaseExtender(ctx, task, taskLog)
+				cancelPrepare()
+				stopPrepareLease()
 				d.resourceWaitTasks.Add(1)
 				waitCounted = true
+				if slotLease != nil {
+					slotLease.release()
+				}
 				reason := fmt.Sprintf("local_directory %s", localAssignment.AbsPath)
 				if holder != "" {
 					reason = fmt.Sprintf("%s (held by task %s)", reason, shortID(holder))
 				}
 				taskLog.Info("local_directory: worktree snapshot waiting for holder",
 					"holder", holder)
-				if waitErr := d.client.MarkTaskWaitingLocalDirectory(waitCtx, task.ID, reason); waitErr != nil {
+				if waitErr := d.client.MarkTaskWaitingLocalDirectory(ctx, task.ID, reason); waitErr != nil {
 					// Non-fatal: the wait still happens, the UI just won't
 					// show the explicit "waiting" badge.
 					taskLog.Warn("local_directory: mark waiting status failed", "error", waitErr)
 				}
-				cancelled := d.watchTaskCancellation(waitCtx, task.ID, pollInterval, taskLog)
-				go func() {
-					select {
-					case <-cancelled:
-						waitCancel()
-					case <-waitCtx.Done():
-					}
-				}()
-			})
+			}
+			for {
+				release, lockErr = d.localPathLocks.Acquire(ctx, localAssignment.RealPath, task.ID, onWait)
+				if lockErr != nil {
+					break
+				}
+				if slotLease == nil {
+					break
+				}
+				acquired, acquireErr := slotLease.tryAcquire(ctx)
+				if acquireErr != nil {
+					release()
+					release = nil
+					lockErr = acquireErr
+					break
+				}
+				if acquired {
+					slot = slotLease.index
+					break
+				}
+				// Never hold the path lock while blocking on execution capacity.
+				release()
+				release = nil
+				taskLog.Debug("local_directory: worktree snapshot waiting for execution capacity")
+				if lockErr = slotLease.acquire(ctx); lockErr != nil {
+					break
+				}
+			}
 			if waitCounted {
 				d.resourceWaitTasks.Add(-1)
 			}
 			if lockErr != nil {
+				if stopWaitLease != nil {
+					stopWaitLease()
+				}
 				return TaskResult{}, fmt.Errorf("local_directory worktree: wait for a consistent snapshot of %s: %w",
 					localAssignment.AbsPath, lockErr)
+			}
+			if waitCounted {
+				// Start a fresh prepare budget and prepare-scoped lease
+				// extender now that the snapshot lock and execution capacity
+				// are actually held, then stop the parked-wait lease extender.
+				var freshCancel context.CancelFunc
+				prepareCtx, freshCancel = context.WithTimeoutCause(ctx, prepareTimeout, errTaskPrepareTimeout)
+				defer freshCancel()
+				cancelPrepare = freshCancel
+				stopPrepareLease = d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)
+				if stopWaitLease != nil {
+					stopWaitLease()
+					stopWaitLease = nil
+				}
 			}
 			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams)
 			release()
@@ -9977,8 +10079,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if taskSupplementNegotiated {
 		// Register before provider launch so a hint cannot arrive in the gap
 		// between the committed server transition and turn/started. The row is
-		// durable, so a coalesced hint is sufficient; the five-second fallback
-		// covers a notification sent before this start response arrived.
+		// durable, so a coalesced hint is sufficient; the loop's first claim
+		// once the turn is live covers a notification sent before this start
+		// response arrived.
 		_, unsubscribeSupplements := d.taskSupplementSignals.subscribe(task.ID)
 		defer unsubscribeSupplements()
 	}

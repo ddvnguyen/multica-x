@@ -436,12 +436,11 @@ func TestSweepDispatchedStaleTask(t *testing.T) {
 		mu.Unlock()
 	})
 
-	// Fail stale tasks — dispatch timeout of 1 second (our task is 10 minutes old)
+	// Fail stale tasks — dispatch timeout of 1 second (our task is 10 minutes old).
+	// Liveness is runtime status, never heartbeat age (MUL-10946).
 	failedTasks, err := queries.FailStaleTasks(context.Background(), db.FailStaleTasksParams{
-		DispatchTimeoutSecs: 1.0,
-		RunningTimeoutSecs:  9000.0,
-		// RuntimeStaleSecs only affects the running branch — irrelevant for
-		// this dispatched-timeout test, but wired for API consistency.
+		DispatchTimeoutSecs:       1.0,
+		RunningTimeoutSecs:        9000.0,
 		RuntimeReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
 	})
 	if err != nil {

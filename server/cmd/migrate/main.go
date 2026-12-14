@@ -140,9 +140,31 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
-	"861_agent_task_queue_runtime_queued_index":               "idx_agent_task_queue_runtime_queued",
-	"860_agent_task_queue_legacy_tier_queued_index":           "idx_agent_task_queue_legacy_tier_queued",
-	"859_agent_task_queue_tier_member_queued_index":           "idx_agent_task_queue_tier_member_queued",
+	"813_mcp_call_log_user_idx":                                 "idx_mcp_call_log_user",
+	"812_mcp_oauth_grant_user_id_idx":                           "idx_mcp_oauth_grant_user_id",
+	"811_mcp_oauth_token_user_idx":                              "idx_mcp_oauth_token_user",
+	"810_mcp_oauth_auth_code_user_idx":                          "idx_mcp_oauth_auth_code_user",
+	"809_mcp_oauth_auth_code_workspace_idx":                     "idx_mcp_oauth_auth_code_workspace",
+	"808_personal_access_token_workspace_idx":                   "idx_personal_access_token_workspace",
+	"807_mcp_call_log_ws_created_idx":                           "idx_mcp_call_log_ws_created",
+	"806_mcp_call_log_created_at_idx":                           "idx_mcp_call_log_created_at",
+	"805_mcp_call_log_ws_user_created_idx":                      "idx_mcp_call_log_ws_user_created",
+	"802_mcp_oauth_auth_code_expires_idx":                       "idx_mcp_oauth_auth_code_expires",
+	"801_mcp_oauth_token_workspace_idx":                         "idx_mcp_oauth_token_workspace",
+	"800_mcp_oauth_grant_workspace_idx":                         "idx_mcp_oauth_grant_workspace",
+	"799_mcp_oauth_grant_user_idx":                              "idx_mcp_oauth_grant_user",
+	"798_mcp_oauth_token_grant_idx":                             "idx_mcp_oauth_token_grant",
+	"797_mcp_oauth_token_hash_idx":                              "uq_mcp_oauth_token_hash",
+	"793_doc_folder_owner_idx":                                  "doc_folder_owner_private_idx",
+	"792_doc_owner_idx":                                         "doc_owner_private_idx",
+	"789_agent_task_queue_agent_active_index":                   "idx_agent_task_queue_agent_active",
+	"788_issue_notify_cursor_workspace_idx":                     "idx_issue_notify_cursor_workspace_id",
+	"787_issue_notify_cursor_pending_idx":                       "idx_issue_notify_cursor_pending_since",
+	"784_project_folder_parent_name_idx":                        "uq_project_folder_parent_name",
+	"780_comment_issue_pinned_idx":                              "comment_issue_pinned_idx",
+	"861_agent_task_queue_runtime_queued_index":                 "idx_agent_task_queue_runtime_queued",
+	"860_agent_task_queue_legacy_tier_queued_index":             "idx_agent_task_queue_legacy_tier_queued",
+	"859_agent_task_queue_tier_member_queued_index":             "idx_agent_task_queue_tier_member_queued",
 	"856_agent_task_queue_tier_member_active_index":             "idx_agent_task_queue_tier_member_active",
 	"851_task_step_telemetry_task_seq_index":                    "idx_task_step_telemetry_task_seq",
 	"845_task_memory_mark_workspace_index":                      "task_memory_mark_workspace_created_idx",
@@ -486,6 +508,7 @@ var concurrentIndexCleanups = map[string]string{
 // the retry, while a bare CREATE would stay wedged on "already exists"; both
 // cases need direction-specific cleanup before the rollback can retry safely.
 var concurrentDownIndexCleanups = map[string]string{
+	"785_project_folder_drop_workspace_name_idx":            "uq_project_folder_workspace_name",
 	"837_issue_decision_comment_index_swap":                 "issue_decision_record_comment_idx",
 	"821_drop_pending_actual_tier_unique":                   "idx_one_pending_task_per_issue_agent_tier",
 	"740_task_usage_hourly_drop_legacy_key":                 "uq_task_usage_hourly_key",
