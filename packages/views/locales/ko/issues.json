@@ -11,6 +11,8 @@
     "stop": "중지",
     "stopping": "중지 중...",
     "queued": "사용 가능한 에이전트를 기다리고 있습니다.",
+    "selecting_tier": "티어 선택 중",
+    "selecting_tier_attempt": "티어 선택 중 ({{attempt}}/{{max}})",
     "starting": "에이전트 세션을 준비하고 있습니다.",
     "waiting_directory": "다른 실행이 작업 디렉터리를 해제할 때까지 기다리고 있습니다.",
     "thinking": "생각 중",

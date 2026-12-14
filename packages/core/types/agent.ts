@@ -503,6 +503,37 @@ export interface AgentTask {
   tier_parked?: boolean;
   tier_name?: string;
   /**
+   * M-919 auto-tier failover chain. These ride the task's prompt context, so a
+   * run outside a chain leaves them absent and its UI is unchanged.
+   *
+   * `failover_superseded_by_task_id` is stamped on a failed attempt once its
+   * replacement is enqueued; the issue timeline folds that attempt away so no
+   * red error card appears between tier switches. `failover_attempt` is
+   * 1-based, `failover_max_attempts` is the chain bound (5 by default), and
+   * `failover_history` lists every superseded hop.
+   */
+  failover_root_task_id?: string;
+  failover_of_task_id?: string;
+  failover_superseded_by_task_id?: string;
+  failover_attempt?: number;
+  failover_max_attempts?: number;
+  failover_from?: {
+    task_id?: string;
+    tier_id?: string;
+    tier_name?: string;
+    runtime_id?: string;
+    reason?: string;
+    attempt?: number;
+  };
+  failover_history?: Array<{
+    task_id?: string;
+    tier_id?: string;
+    tier_name?: string;
+    runtime_id?: string;
+    reason?: string;
+    attempt?: number;
+  }>;
+  /**
    * M-660: the concrete model this run was stamped with — the tier member's
    * model at enqueue, or the agent's persistent OpenClaw override when no
    * tier applied. Run names use it when a run carries no tier name.

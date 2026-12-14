@@ -11,6 +11,8 @@
     "stop": "Stop",
     "stopping": "Stopping...",
     "queued": "Waiting for an available agent.",
+    "selecting_tier": "Selecting tier",
+    "selecting_tier_attempt": "Selecting tier ({{attempt}}/{{max}})",
     "starting": "Preparing the agent session.",
     "waiting_directory": "Waiting for another run to release the working directory.",
     "thinking": "Thinking",

@@ -10558,6 +10558,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if family := agent.Family(provider); family == "opencode" || family == "codearts" {
 		idleWatchdogTimeout = d.cfg.OpenCodeIdleWatchdog
 	}
+	// M-919: an auto-tier claim carries its per-tier selection budget. It
+	// only ever shortens the global first-output watchdog (30s cloud / 120s
+	// local vs 150s), so an older server's zero and an explicit pick keep the
+	// current behaviour.
+	var tierFirstOutputTimeout time.Duration
+	if task.FirstOutputTimeoutSec > 0 {
+		tierFirstOutputTimeout = time.Duration(task.FirstOutputTimeoutSec) * time.Second
+	}
 	// The ask channel exists only when the server echoed the capability. A
 	// backend without it keeps its ask tool disabled, so a daemon paired with
 	// a server that has no question endpoints behaves exactly as before.
@@ -10578,6 +10586,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		SemanticInactivityTimeout:  d.cfg.CodexSemanticInactivityTimeout,
 		FirstTurnNoProgressTimeout: d.cfg.CodexFirstTurnNoProgressTimeout,
 		IdleWatchdogTimeout:        idleWatchdogTimeout,
+		TierFirstOutputTimeout:     tierFirstOutputTimeout,
 		HandshakeTimeout:           d.cfg.CodexHandshakeTimeout,
 		TurnInterruptTimeout:       d.cfg.CodexTurnInterruptTimeout,
 		ThreadHandshakeTimeout:     d.cfg.CodexThreadHandshakeTimeout,
@@ -11762,6 +11771,11 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// strictly shorter, so any inconsistent value simply drops the early
 	// budget and leaves the idle window as the sole bound.
 	firstOutputBudget := d.cfg.AgentFirstOutputWatchdog
+	// M-919: a per-tier selection budget from the claim shortens the budget
+	// when it is tighter; the global zero (watchdog suite disabled) still wins.
+	if opts.TierFirstOutputTimeout > 0 && (firstOutputBudget <= 0 || opts.TierFirstOutputTimeout < firstOutputBudget) {
+		firstOutputBudget = opts.TierFirstOutputTimeout
+	}
 	if firstOutputBudget > 0 && (idleWindow <= 0 || firstOutputBudget >= idleWindow) {
 		firstOutputBudget = 0
 	}

@@ -26,8 +26,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
-	"github.com/multica-ai/multica/server/internal/middleware"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -6552,8 +6552,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// is about to be tried again, so the arm waits for the retry decision
 		// below.
 		policyRetryPending := failureReason == taskfailure.ReasonPromptPolicyRefused.String() && wantRetry
-		if tierCooldownReasons[failureReason] && !policyRetryPending {
-			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg); err != nil {
+		zeroOutput := noToolCallsStarted && report.OutputBytes <= 0
+		if (tierCooldownReasons[failureReason] || selectionRefusalCooldown(failureReason, zeroOutput)) && !policyRetryPending {
+			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg, zeroOutput); err != nil {
 				return err
 			}
 		} else if idleWatchdogWasted {
@@ -6751,7 +6752,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// The deferred cooldown (M-918): the last attempt failed, or no retry
 		// child could be created, so the member is cooled now.
 		if policyRetryPending && retried == nil {
-			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg); err != nil {
+			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg, zeroOutput); err != nil {
 				return err
 			}
 		}
@@ -6884,8 +6885,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// does, instead of flooding the issue with a red error for a run that
 	// already has a successor.
 	failedOver := false
-	if tierFailoverEligible(task, failureReason, retried != nil, idleWatchdogWasted) {
-		failedOver = s.failoverTierRun(ctx, task, failureReason)
+	if tierFailoverEligible(task, failureReason, retried != nil, idleWatchdogWasted, noToolCallsStarted && report.OutputBytes <= 0) {
+		if replacementID, ok := s.failoverTierRun(ctx, task, failureReason); ok {
+			failedOver = true
+			// Mirror the persisted stamp into the in-memory row so the failure
+			// event below carries it (the DAO wrote the same context).
+			task.Context = withFailoverSuperseded(task.Context, replacementID)
+		}
 	}
 
 	// Skip the per-failure system comment when we'll immediately retry —
@@ -7091,8 +7097,8 @@ func ResumeUnsafeFailure(failureReason, errorText string) bool {
 // the same transaction that fails the row, so the failover resolver in
 // HandleFailedTasks skips the dead member instead of re-picking it. A reason
 // outside tierCooldownReasons is a no-op.
-func armTierCooldownInTx(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueue, failureReason, errMsg string) error {
-	if !tierCooldownReasons[failureReason] {
+func armTierCooldownInTx(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueue, failureReason, errMsg string, zeroOutput bool) error {
+	if !tierCooldownReasons[failureReason] && !selectionRefusalCooldown(failureReason, zeroOutput) {
 		return nil
 	}
 	now := time.Now()
@@ -7913,7 +7919,7 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 			if task.Status != "failed" {
 				continue
 			}
-			if err := armTierCooldownInTx(ctx, qtx, task, task.FailureReason.String, task.Error.String); err != nil {
+			if err := armTierCooldownInTx(ctx, qtx, task, task.FailureReason.String, task.Error.String, false); err != nil {
 				return err
 			}
 		}
@@ -8009,8 +8015,10 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 		// stuck-issue reset below must see it instead of flapping the issue
 		// todo → in_progress.
 		failedOver := false
-		if !retryPending && tierFailoverEligible(t, failureReason, false, false) {
-			failedOver = s.failoverTierRun(ctx, t, failureReason)
+		if !retryPending && tierFailoverEligible(t, failureReason, false, false, false) {
+			if _, ok := s.failoverTierRun(ctx, t, failureReason); ok {
+				failedOver = true
+			}
 			// The delegated recovery signal below is unchanged by a failover:
 			// it reconciles the cross-issue handoff, while the replacement
 			// continues this issue's turn on the next tier.
@@ -9400,7 +9408,14 @@ func taskFailedFields(errMsg, failureReason string, retryPending bool) map[strin
 }
 
 func (s *TaskService) publishTaskFailedEvent(workspaceID string, task db.AgentTaskQueue, errMsg, failureReason string, retryPending bool) {
-	s.publishTaskEvent(protocol.EventTaskFailed, workspaceID, task, taskFailedFields(errMsg, failureReason, retryPending))
+	fields := taskFailedFields(errMsg, failureReason, retryPending)
+	// M-919: a superseded attempt names its successor in the event itself, so
+	// a live client can fold the failure out without waiting for the next task
+	// list. The field is additive; an older client ignores it.
+	if id := failoverSupersededByID(task.Context); id != "" {
+		fields["failover_superseded_by_task_id"] = id
+	}
+	s.publishTaskEvent(protocol.EventTaskFailed, workspaceID, task, fields)
 }
 
 func (s *TaskService) broadcastTaskFailedEvent(ctx context.Context, task db.AgentTaskQueue, errMsg, failureReason string, retryPending bool) {

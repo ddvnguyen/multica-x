@@ -11,6 +11,8 @@
     "stop": "停止",
     "stopping": "正在停止...",
     "queued": "等待可用的 AI 代理。",
+    "selecting_tier": "正在選擇層級",
+    "selecting_tier_attempt": "正在選擇層級 ({{attempt}}/{{max}})",
     "starting": "正在準備 AI 代理會話。",
     "waiting_directory": "等待其他執行釋放工作目錄。",
     "thinking": "思考中",
