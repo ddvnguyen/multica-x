@@ -249,6 +249,10 @@ func (s *TaskService) reResolveStampedTierTask(ctx context.Context, agent db.Age
 		if comment, cerr := s.Queries.GetComment(ctx, task.TriggerCommentID); cerr == nil && comment.AuthorType == "member" {
 			override.ThreadAuthorID = comment.AuthorID
 		}
+		// M-935: a stale failover replacement never affinity-sticks back.
+		if isFailoverReplacementTask(task) {
+			override.SkipWarmAffinity = true
+		}
 		res, _, queuedOnly, rerr := s.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, task.IssueID, issueProps, override)
 		if rerr != nil || queuedOnly {
 			return none, false, false
@@ -258,7 +262,11 @@ func (s *TaskService) reResolveStampedTierTask(ctx context.Context, agent db.Age
 	if !agent.UseTiers {
 		return none, false, false
 	}
-	res, err := s.resolveAgentTierForIssue(ctx, agent, task.IssueID, issueProps)
+	staleOverride := TierTriggerOverride{ThreadCommentID: task.TriggerCommentID}
+	if isFailoverReplacementTask(task) {
+		staleOverride.SkipWarmAffinity = true
+	}
+	res, err := s.resolveAgentTierForIssueWithOverride(ctx, agent, task.IssueID, issueProps, staleOverride)
 	if err != nil {
 		return none, false, false
 	}
