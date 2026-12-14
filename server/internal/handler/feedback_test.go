@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestCreateFeedbackHappyPath(t *testing.T) {
@@ -1161,4 +1163,101 @@ func TestGetFeedbackScreenshotSignedURL(t *testing.T) {
 		t.Fatalf("other report's sig: expected 404, got %d", cw.Code)
 	}
 	_ = store
+}
+
+// TestFeedbackTriageSettingsValidationRejectsForeignProjects covers the M-843
+// settings contract on both writers of workspace.settings: the dedicated
+// /feedback-triage endpoint and the generic workspace PATCH the Settings UI
+// also uses. A routing target must resolve inside the destination workspace,
+// or the triage loop would file cards into an unrelated project. Matches the
+// card's acceptance: "project ids must be projects in the target workspace".
+func TestFeedbackTriageSettingsValidationRejectsForeignProjects(t *testing.T) {
+	ctx := context.Background()
+
+	const slug = "handler-tests-feedback-triage-settings"
+	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+
+	wsID := dbfx.Insert(t, "workspace", testutil.Cols{
+		"name": "Handler Test Triage Settings",
+		"slug": slug,
+	})
+	dbfx.Exec(t, `
+INSERT INTO member (workspace_id, user_id, role)
+VALUES ($1, $2, 'owner')
+`, wsID, testUserID)
+
+	otherWS := dbfx.Insert(t, "workspace", testutil.Cols{
+		"name": "Handler Test Triage Other",
+		"slug": slug + "-other",
+	})
+	foreignProject := dbfx.Insert(t, "project", testutil.Cols{
+		"workspace_id": otherWS,
+		"title":        "Other workspace project",
+	})
+
+	storedSettings := func() string {
+		var raw string
+		dbfx.QueryRow(t, `SELECT settings::text FROM workspace WHERE id = $1`, wsID).Scan(&raw)
+		return raw
+	}
+
+	t.Run("generic settings patch rejects a foreign project without persisting", func(t *testing.T) {
+		req := newRequest("PATCH", "/api/workspaces/"+wsID, map[string]any{
+			"settings": map[string]any{
+				"feedback_triage": map[string]any{
+					"enabled":            true,
+					"default_project_id": foreignProject,
+				},
+			},
+		})
+		req = withURLParam(req, "id", wsID)
+		testutil.Call(t, testHandler.UpdateWorkspace, req).Want(http.StatusBadRequest)
+
+		if got := storedSettings(); strings.Contains(got, "feedback_triage") {
+			t.Fatalf("rejected settings write must not persist, got %s", got)
+		}
+	})
+
+	t.Run("generic settings patch rejects an invalid target workspace", func(t *testing.T) {
+		req := newRequest("PATCH", "/api/workspaces/"+wsID, map[string]any{
+			"settings": map[string]any{
+				"feedback_triage": map[string]any{
+					"target_workspace_id": "not-a-uuid",
+				},
+			},
+		})
+		req = withURLParam(req, "id", wsID)
+		testutil.Call(t, testHandler.UpdateWorkspace, req).Want(http.StatusBadRequest)
+	})
+
+	t.Run("generic settings patch accepts projects in the destination workspace", func(t *testing.T) {
+		project := dbfx.Insert(t, "project", testutil.Cols{
+			"workspace_id": wsID,
+			"title":        "Triage",
+		})
+		req := newRequest("PATCH", "/api/workspaces/"+wsID, map[string]any{
+			"settings": map[string]any{
+				"feedback_triage": map[string]any{
+					"enabled":            true,
+					"default_project_id": project,
+					"routes_by_type":     map[string]any{"mcp": project},
+				},
+			},
+		})
+		req = withURLParam(req, "id", wsID)
+		testutil.Call(t, testHandler.UpdateWorkspace, req).Want(http.StatusOK)
+
+		if got := storedSettings(); !strings.Contains(got, project) {
+			t.Fatalf("valid settings write should persist, got %s", got)
+		}
+	})
+
+	t.Run("dedicated endpoint rejects a foreign project", func(t *testing.T) {
+		req := newRequest("PUT", "/api/workspaces/"+wsID+"/feedback-triage", map[string]any{
+			"enabled":            true,
+			"default_project_id": foreignProject,
+		})
+		req = withURLParam(req, "id", wsID)
+		testutil.Call(t, testHandler.UpdateFeedbackTriageSettings, req).Want(http.StatusBadRequest)
+	})
 }
