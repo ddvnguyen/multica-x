@@ -22,6 +22,8 @@ const (
 	wakeupLoopRepeats        = 2
 	wakeupActivityCreated    = "wakeup_created"
 	wakeupActivityEnabled    = "wakeup_enabled"
+	wakeupActivityDisabled   = "wakeup_disabled"
+	wakeupActivityDeleted    = "wakeup_deleted"
 	wakeupActivityUpdated    = "wakeup_updated"
 	wakeupActivityTriggered  = "wakeup_triggered"
 	wakeupActivityTimedOut   = "wakeup_timed_out"

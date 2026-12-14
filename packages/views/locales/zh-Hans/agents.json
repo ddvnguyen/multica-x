@@ -11,15 +11,11 @@
       "mine": "我的智能体",
       "all": "全部智能体",
       "archived": "已归档智能体"
-    },
-    "learn_more": "了解更多 →",
-    "search_placeholder": "搜索智能体...",
-    "of_total": "{{visible}} / {{total}}"
+    }
   },
   "scope": {
     "mine": "我的",
-    "all": "全部",
-    "archived": "已归档"
+    "all": "全部"
   },
   "availability": {
     "all": "全部",
@@ -38,8 +34,7 @@
     "overflow_aria_other": "还有 {{count}} 个智能体"
   },
   "archived": {
-    "title": "已归档智能体",
-    "active_link": "活跃智能体"
+    "title": "已归档智能体"
   },
   "empty": {
     "setup": {
@@ -49,9 +44,7 @@
       "issue": "给它分配一个任务",
       "done": "（已完成）",
       "connect_runtime": "去接入"
-    },
-    "title": "还没有智能体",
-    "description": "创建智能体后，即可把任务分配给它。"
+    }
   },
   "no_matches": {
     "title": "无匹配项",
@@ -59,9 +52,7 @@
     "search_active_filtered": "在该筛选下没有智能体匹配\"{{query}}\"。",
     "no_archived": "还没有已归档智能体。",
     "search_archived": "没有已归档智能体匹配\"{{query}}\"。",
-    "no_filter_match": "该筛选下没有匹配的智能体。",
-    "search_runtime_filtered": "\"{{machine}}\"上没有匹配\"{{query}}\"的智能体。",
-    "runtime_filtered": "\"{{machine}}\"上还没有智能体。"
+    "no_filter_match": "该筛选下没有匹配的智能体。"
   },
   "columns": {
     "agent": "智能体",
@@ -73,8 +64,7 @@
     "model": "模型",
     "created": "创建时间",
     "owner": "所有者",
-    "access": "访问权限",
-    "activity_7d": "活动（7 天）"
+    "access": "访问权限"
   },
   "row": {
     "you": "你",
@@ -83,16 +73,11 @@
     "no_description": "暂无描述",
     "fallback_runtime_cloud": "云端",
     "actions_aria": "行操作",
-    "task_count_other": "{{count}} 次运行",
-    "fallback_runtime_local": "本地"
+    "task_count_other": "{{count}} 次运行"
   },
   "activity_tooltip": {
     "last_7_days": "近 7 天",
-    "runs_other": "{{count}} 次运行",
-    "created_today": "今天创建",
-    "created_days_ago_other": "{{count}} 天前创建",
-    "no_activity": "无活动",
-    "failed_suffix": " · {{count}} 次失败（{{percent}}%）"
+    "runs_other": "{{count}} 次运行"
   },
   "row_actions": {
     "cancel_all_tasks": "取消全部运行",
@@ -100,6 +85,7 @@
     "restore": "恢复",
     "archive": "归档",
     "set_access": "设置访问范围",
+    "set_env": "环境变量",
     "set_access_dialog_title": "设置访问范围",
     "set_access_skipped": "{{count}} 个已跳过（不是你所有）。",
     "set_access_dialog_confirm": "应用",
@@ -125,8 +111,7 @@
     "archive_dialog_mika_note": "恢复 Mika 之前，不会再出现\"和 Mika 开始\"的提示。",
     "archive_dialog_cancel": "取消",
     "archive_dialog_confirm": "归档",
-    "set_access_applies_to_other": "将应用于 {{count}} 个智能体。",
-    "set_access_applies_to": "将应用于 {{count}} 个智能体。"
+    "set_access_applies_to_other": "将应用于 {{count}} 个智能体。"
   },
   "detail": {
     "back_to_agents_full": "返回智能体列表",
@@ -161,18 +146,9 @@
     "copy_link": "复制链接",
     "copy_id": "复制智能体 ID",
     "link_copied_toast": "链接已复制",
-    "id_copied_toast": "智能体 ID 已复制",
-    "back_to_agents": "智能体",
-    "updated": "{{when}}更新"
+    "id_copied_toast": "智能体 ID 已复制"
   },
   "inspector": {
-    "trusted_automation": {
-      "title": "受信任的自动化",
-      "admin_label": "管理工作区",
-      "admin_desc": "仅适用于由人发起的运行，且运行背后的每个人都是工作区所有者或管理员。",
-      "cross_workspace_label": "在其他工作区操作",
-      "cross_workspace_desc": "仅适用于由人发起的运行，且限于运行背后的每个人都加入的工作区。"
-    },
     "section_profile": "资料",
     "section_execution": "执行配置",
     "qoder_execution_note": "模型、工具和 skill 在 Qoder Cloud Agents 中的智能体上设置。",
@@ -191,37 +167,10 @@
     "rename_title": "重命名智能体",
     "rename_required": "名称必填",
     "description_placeholder": "这个智能体做什么？",
-    "cancel": "取消",
-    "section_details": "详情",
-    "section_details_hint": "只读的所有权和生命周期信息。",
-    "section_skills": "Skills",
-    "section_integrations": "集成",
-    "prop_visibility": "可见性",
-    "prop_updated": "更新时间",
-    "no_description_placeholder": "暂无描述",
-    "change_avatar_aria": "更换头像",
-    "avatar_updated_toast": "已更新头像",
-    "avatar_upload_failed_toast": "头像上传失败",
-    "rename_placeholder": "智能体名称",
-    "edit_description_title": "编辑描述",
-    "save": "保存",
-    "presets_title": "预设",
-    "presets_loading": "正在加载预设…",
-    "presets_empty": "此智能体没有预设。",
-    "presets_name": "预设名称",
-    "presets_tier": "层级",
-    "presets_edit": "编辑",
-    "presets_delete": "删除",
-    "presets_add": "添加预设",
-    "presets_save": "保存预设",
-    "presets_unavailable": "不可用",
-    "presets_error": "无法加载或保存预设。"
+    "cancel": "取消"
   },
   "overview": {
-    "attention_queued_other": "运行时不可用，当前有 {{count}} 次运行正在排队。",
-    "agent_context": "智能体",
-    "access": "访问权限",
-    "attention_title": "需要处理的运行"
+    "attention_queued_other": "运行时不可用，当前有 {{count}} 次运行正在排队。"
   },
   "sections": {
     "runs_count_other": "{{count}} 次运行",
@@ -279,8 +228,7 @@
     "service_tier_standard_description": "明确使用标准速度和标准用量",
     "service_tier_tooltip": "速度 · {{value}}",
     "service_tier_clear": "运行时默认",
-    "service_tier_clear_title": "清除速度覆盖，交由本地 Codex 配置决定",
-    "concurrency_tooltip": "并发 · 最多 {{value}} 次并行运行"
+    "service_tier_clear_title": "清除速度覆盖，交由本地 Codex 配置决定"
   },
   "model_dropdown": {
     "label": "模型",
@@ -313,10 +261,7 @@
     "discard_dialog_title": "放弃未保存的修改？",
     "discard_dialog_description": "当前标签页有未保存的修改，离开将丢弃这些修改。",
     "discard_keep": "继续编辑",
-    "discard_confirm": "放弃修改",
-    "overview": "概览",
-    "page_navigation_aria": "智能体页面",
-    "session_policy": "会话管理"
+    "discard_confirm": "放弃修改"
   },
   "creation_studio": {
     "title": "创建智能体",
@@ -325,12 +270,7 @@
     "step_ai": "通过对话创建",
     "modes": {
       "ai": {
-        "title": "通过 AI 创建",
-        "description": "通过对话生成可编辑的配置草稿。"
-      },
-      "template": {
-        "title": "使用模板",
-        "description": "从整理好的指令和 skill 开始，再根据工作区需要修改每个细节。"
+        "title": "通过 AI 创建"
       }
     },
     "sections": {
@@ -376,11 +316,7 @@
       "prompt_assistant": "帮助团队规划和撰写项目",
       "thinking": "正在更新草稿...",
       "placeholder": "描述你需要的智能体...",
-      "send": "发送消息",
-      "setup_title": "为智能体构建器选择运行时",
-      "setup_description": "该运行时用于创建对话，并默认用于新智能体。",
-      "start": "开始对话",
-      "connect_runtime": "连接运行时"
+      "send": "发送消息"
     },
     "live_draft": "智能体配置",
     "live_draft_hint": "可直接修改草稿。",
@@ -399,8 +335,7 @@
       "discard_title": "放弃这次创建？",
       "discard_cancel": "继续编辑",
       "pick_hint": "选一条继续。",
-      "banner_other": "你有 {{count}} 个未完成的草稿",
-      "banner": "您有 {{count}} 条未完成的创建"
+      "banner_other": "你有 {{count}} 个未完成的草稿"
     },
     "close": "关闭",
     "steps": {
@@ -425,6 +360,7 @@
       "next": "接下来",
       "assign_title": "指派第一个任务",
       "mention_title": "在任务里 @ 它",
+      "chat_title": "和它聊天",
       "squad_title": "加入小队",
       "open_squad_title": "打开 {{squad}}",
       "open_agent": "打开智能体",
@@ -467,8 +403,7 @@
       "footer_selected": "已选：",
       "cancel": "取消",
       "next": "下一步"
-    },
-    "back": "返回"
+    }
   },
   "create_dialog": {
     "name_label": "名称",
@@ -477,14 +412,7 @@
     "description_placeholder": "这个智能体做什么？",
     "access": {
       "private_title": "仅自己",
-      "private_desc": "只有你可以运行该智能体",
-      "label": "访问权限",
-      "public_title": "公开",
-      "public_desc": "选择谁可以运行该智能体",
-      "public_workspace_option": "工作区内所有人",
-      "public_members_group": "指定成员",
-      "public_members_empty": "没有可选择的工作区成员",
-      "public_targets_empty_hint": "至少勾选下方一项——否则该智能体仍为私有。"
+      "private_desc": "只有你可以运行该智能体"
     },
     "runtime_label": "运行时",
     "runtime_filter_mine": "我的",
@@ -501,10 +429,7 @@
     "squad_join_failed_toast": "智能体\"{{name}}\"已创建，但加入小队失败：{{error}}。你可以在\"成员\"标签页中手动添加。",
     "instructions": {
       "label": "指令",
-      "editor_placeholder": "写下这个智能体该做什么、关注什么、要避开什么...",
-      "placeholder_blank": "点击撰写指令…",
-      "placeholder_duplicate": "点击查看或编辑复制的指令",
-      "collapse": "收起"
+      "editor_placeholder": "写下这个智能体该做什么、关注什么、要避开什么..."
     },
     "skills_section": {
       "label": "Skills",
@@ -519,20 +444,8 @@
     },
     "avatar": {
       "change_aria": "更换头像",
-      "remove_aria": "移除头像",
-      "upload_aria": "上传头像",
-      "select_image_toast": "请选择图片文件。",
-      "upload_failed_toast": "头像上传失败"
-    },
-    "title_create": "创建智能体",
-    "title_duplicate": "复制智能体",
-    "description_duplicate": "基于\"{{name}}\"创建一个新智能体。指令、环境变量和 skill 会一并复制。",
-    "visibility_label": "可见性",
-    "create": "创建",
-    "creating": "创建中...",
-    "cancel": "取消",
-    "create_failed_toast": "创建智能体失败",
-    "skill_attach_failed_toast": "智能体已创建，但 skill 关联失败：{{error}}"
+      "remove_aria": "移除头像"
+    }
   },
   "conversation_starters": {
     "label": "对话开场建议",
@@ -605,9 +518,7 @@
       "reveal_action": "解锁并编辑",
       "revealing": "正在解锁...",
       "reveal_failed_toast": "加载环境变量值失败",
-      "empty_editable": "暂无环境变量。",
-      "intro_readonly": "在智能体进程启动时注入。只有工作区所有者 / 管理员可以查看或编辑值；每次解锁和编辑都会写入工作区审计日志。",
-      "empty_readonly": "尚未配置环境变量。"
+      "empty_editable": "暂无环境变量。"
     },
     "custom_args": {
       "intro": "添加智能体启动时传入的 CLI 参数。",
@@ -787,9 +698,7 @@
       "add_dialog_confirm_default": "添加",
       "add_dialog_confirm_other": "添加 {{count}} 个 skill",
       "add_dialog_cancel": "取消",
-      "add_failed_toast": "添加 skill 失败",
-      "add_dialog_search_placeholder": "搜索 skill",
-      "add_dialog_no_match": "没有匹配的 skill。"
+      "add_failed_toast": "添加 skill 失败"
     },
     "activity": {
       "status": {
@@ -837,15 +746,7 @@
       "cancel_failed_toast": "取消运行失败",
       "started_prefix": "{{when}}启动",
       "dispatched_prefix": "{{when}}派发",
-      "queued_prefix": "{{when}}排队",
-      "subtitle_no_active": "无进行中的工作",
-      "subtitle_active_other": "{{count}} 次运行进行中",
-      "subtitle_performance": "表现",
-      "subtitle_no_recent": "还没有完成的运行",
-      "subtitle_recent_progress": "显示 {{shown}} / {{total}} 次运行",
-      "subtitle_recent_latest": "最近 {{count}} 次运行",
-      "avg_duration": "平均 {{value}}",
-      "failed_count": "{{count}} 次失败"
+      "queued_prefix": "{{when}}排队"
     },
     "connected_apps": {
       "loading": "正在加载应用...",
@@ -862,30 +763,7 @@
       "enable": "启用 {{app}}",
       "account_for": "{{app}} 的账号",
       "connect_hint": "没看到想要的应用？前往设置连接账号。",
-      "available_personal": "你的账号",
-      "team_connected": "团队账号已连接",
-      "team_missing": "团队账号未连接",
-      "personal_connected": "你的账号已连接",
-      "personal_missing": "你还没有连接这个应用"
-    },
-    "composio_mcp": {
-      "subtitle": "勾选 toolkit，只在你自己（这个智能体的创建者）直接或通过下级智能体链路触发这个智能体时，才把它挂载为 MCP server。",
-      "loading": "正在加载你的连接…",
-      "load_failed": "无法加载你已连接的应用，请稍后重试。",
-      "empty_title": "还没有已连接的应用",
-      "empty_link_to_settings": "去 \"设置 → 集成\" 连一个",
-      "connected": "已连接",
-      "toggle_aria": "允许该智能体使用 {{toolkit}}",
-      "saving": "正在保存…",
-      "save_failed_toast": "保存失败，请重试",
-      "redacted_title": "已配置——对你隐藏",
-      "redacted_hint": "只有该智能体的创建者才能查看或修改它可使用的应用。",
-      "shared_warning": "该智能体已共享。能够运行该智能体的人可以通过它使用你在此启用的 Composio 应用。如果这些应用涉及敏感数据，请改用\"私有\"或缩小访问范围。",
-      "workspace_warning": "公开给工作区：工作区内任何成员都可以通过该智能体使用这些 Composio 应用。",
-      "open_settings": "打开设置"
-    },
-    "integrations": {
-      "members_note": "只有工作区的所有者和管理员可以管理此连接。你可以在\"设置 → 集成\"中查看已连接的 Bot。"
+      "available_personal": "你的账号"
     }
   },
   "char_counter": {
@@ -928,16 +806,7 @@
     "trigger_members_count_other": "{{count}} 人",
     "run_logs_title": "运行日志",
     "restrict_tool_details_label": "限制查看工具详情",
-    "restrict_tool_details_desc": "开启后，只有智能体的所有者和工作区管理员能查看其运行中的工具输入与输出，其他成员只能看到调用了哪些工具及耗时。",
-    "trigger_private": "仅自己",
-    "trigger_workspace": "工作区",
-    "trigger_members_count": "{{count}} 人",
-    "trigger_team": "团队",
-    "shared_title": "共享",
-    "shared_desc": "向整个工作区或指定成员开放该智能体",
-    "team_desc": "向整个团队授予访问权限",
-    "team_coming_soon": "即将推出",
-    "public_group": "公开访问"
+    "restrict_tool_details_desc": "开启后，只有智能体的所有者和工作区管理员能查看其运行中的工具输入与输出，其他成员只能看到调用了哪些工具及耗时。"
   },
   "profile_card": {
     "unavailable": "智能体不可用",
@@ -1033,6 +902,7 @@
     "kind_tool": "工具",
     "kind_thinking": "思考",
     "kind_error": "错误",
+    "kind_steer": "追加的消息",
     "group_calls_other": "{{count}} 次调用",
     "step_running": "进行中",
     "step_duration_unknown": "无法确定准确耗时。",
@@ -1092,8 +962,7 @@
     "tool_details_hidden_title": "工具输入与输出已隐藏",
     "tool_details_hidden_body": "只有该智能体的所有者和工作区管理员可以查看。",
     "tool_details_hidden_toolbar": "工具详情已隐藏",
-    "tool_details_restricted_toolbar": "工具详情仅所有者和管理员可见",
-    "fact_created": "创建于 {{time}}"
+    "tool_details_restricted_toolbar": "工具详情仅所有者和管理员可见"
   },
   "task_failure": {
     "cancelled_by_system": "已由系统取消",
@@ -1110,7 +979,6 @@
       "iteration_limit": "达到迭代次数上限",
       "agent_blocked": "等待人工输入",
       "api_invalid_request": "模型 API 拒绝了请求",
-      "prompt_policy_refused": "提供方依据使用政策拒绝了本轮请求",
       "skill_bundle_unavailable": "无法下载智能体的 skill",
       "runtime_cli_timeout": "本地运行时 CLI 超时",
       "environment_prepare_failed": "无法准备执行环境",
@@ -1153,16 +1021,7 @@
     "section_access": "访问权限",
     "section_runtime": "运行时",
     "section_owner": "所有者",
-    "section_model": "模型",
-    "result_count_title": "当前结果 / 范围内全部",
-    "filter_label": "筛选",
-    "filter_active_count_other": "{{count}} 项筛选",
-    "clear_filters": "清除筛选",
-    "display": "显示",
-    "sort_by": "排序",
-    "direction_asc": "升序",
-    "direction_desc": "降序",
-    "section_columns": "列"
+    "section_model": "模型"
   },
   "intro": {
     "title": "招第一位 AI 队友",
@@ -1222,37 +1081,37 @@
     "danger_zone": "危险操作",
     "restore_label": "恢复智能体"
   },
-  "sort": {
-    "label_recent": "最近活跃",
-    "label_name": "名称",
-    "label_runs": "运行最多",
-    "label_created": "最近创建"
-  },
-  "runtime_filter": {
-    "all": "全部运行时",
-    "section_local": "本地",
-    "section_remote": "远程",
-    "section_cloud": "云端",
-    "agent_count_other": "{{count}} 个智能体",
-    "empty": "还没有机器"
-  },
-  "skill_attach": {
-    "trigger_aria": "附加工作区 skill",
-    "trigger_label": "附加"
-  },
-  "actions": {
-    "selected_other": "已选 {{count}} 项",
-    "clear_selection": "清除选择"
-  },
-  "account_field": {
-    "label": "账户",
-    "runtime_default": "运行时默认",
-    "any": "任意账户",
-    "hint": "运行此智能体所用的 Freebuff 账户。“任意账户”会为每次运行选择最空闲的账户。"
-  },
-  "freebuff_account_field": {
-    "label": "账户",
-    "runtime_default": "运行时默认",
-    "hint": "运行此智能体所用的 Freebuff-CLI 账户。"
+  "bulk_env": {
+    "title_set_other": "为 {{count}} 个智能体设置环境变量",
+    "title_unset_other": "为 {{count}} 个智能体删除环境变量",
+    "mode_set": "设置变量",
+    "mode_unset": "删除变量",
+    "set_hint": "可以直接粘贴 .env 内容，一次填多行。没填的变量保持不变。",
+    "add_row": "添加一行",
+    "invalid_key": "\"{{key}}\" 不是有效的变量名：只能用字母、数字和下划线，且不能以数字开头。",
+    "duplicate_key": "\"{{key}}\" 重复了。",
+    "preview_heading": "应用后",
+    "preview_failed": "预览加载失败，请重试。",
+    "preview_retry": "重试",
+    "chip_added": "新增",
+    "chip_overwritten": "覆盖",
+    "chip_removed": "删除",
+    "unchanged": "不变",
+    "unchanged_unset": "没有这些变量，不变",
+    "skipped_forbidden": "跳过 · 你无权修改这个智能体",
+    "skipped_runtime": "跳过 · 它的运行时不支持环境变量",
+    "skipped_not_found": "跳过 · 找不到这个智能体",
+    "skipped_error": "未更新",
+    "running_note": "运行中 · 下个任务生效",
+    "summary_added_other": "新增 {{count}} 项",
+    "summary_overwritten_other": "覆盖 {{count}} 项",
+    "summary_removed_other": "删除 {{count}} 项",
+    "summary_skipped_other": "跳过 {{count}} 个",
+    "apply_set_other": "应用到 {{count}} 个智能体",
+    "apply_unset_other": "从 {{count}} 个智能体删除",
+    "applied_toast_other": "已更新 {{count}} 个智能体",
+    "partial_toast": "已更新 {{updated}} 个，{{failed}} 个失败。输入内容已保留，可以重试。",
+    "unconfirmed_toast": "无法确认结果。重试前请先检查这些智能体的环境变量。",
+    "apply_failed_toast": "更新环境变量失败"
   }
 }

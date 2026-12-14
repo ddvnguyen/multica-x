@@ -48,7 +48,33 @@
     "show_earlier_few": "Показать ещё {{count}} предыдущих шагов",
     "show_earlier_many": "Показать ещё {{count}} предыдущих шагов",
     "show_earlier_other": "Показать ещё {{count}} предыдущих шагов",
-    "show_earlier": "Показать ещё {{count}} предыдущих шагов"
+    "queued_offline": "Ожидание подключения {{name}}.",
+    "queued_busy_same_issue": "Ожидание завершения текущего запуска {{name}} по этой задаче.",
+    "queued_runtime_full": "Ожидание свободного слота в среде выполнения {{name}}.",
+    "queued_agent_busy": "Ожидание свободного слота ({{name}} занят другими задачами).",
+    "switch_agent": "Сменить агента",
+    "switch_agent_short": "Сменить",
+    "switching_agent": "Переключение...",
+    "switch_search_placeholder": "Поиск агентов...",
+    "switch_group_available": "Свободны сейчас",
+    "switch_group_busy": "Заняты (останется в очереди)",
+    "switch_group_offline": "Не в сети",
+    "switch_meta_available": "Свободен",
+    "switch_meta_available_slots": "Свободен · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "Занят {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "Среда заполнена",
+    "switch_meta_busy_on_issue": "Работает здесь",
+    "switch_meta_offline": "Не в сети",
+    "switch_footer_run_only": "Переключает только этот запуск в очереди; комментарий и исполнитель не меняются.",
+    "switch_footer_updates_assignee": "Переключает этот запуск и обновляет исполнителя задачи.",
+    "switch_no_other_agents": "Нет других доступных агентов.",
+    "switch_success": "Переключено на {{name}}",
+    "switch_coalesced": "Объединено с запуском {{name}} в очереди",
+    "switch_already_started": "{{name}} уже начал выполнение",
+    "switch_target_pending": "У {{name}} уже запускается выполнение в этом обсуждении",
+    "switch_forbidden": "У вас нет прав на запуск этого агента.",
+    "switch_failed": "Не удалось сменить агента.",
+    "reassigned_to_agent": "Переключено на {{name}}"
   },
   "working_filter_error": {
     "title": "Не удалось загрузить задачи с работающими агентами"
@@ -122,6 +148,19 @@
     "preview_summary_few": "Контекст из {{identifier}} · описание задачи + {{count}} комментария",
     "preview_summary_many": "Контекст из {{identifier}} · описание задачи + {{count}} комментариев"
   },
+  "autopilot_origin": {
+    "triggered_by": "Запущено автоматизацией {{name}}",
+    "triggered_by_unknown": "Запущено автоматизацией",
+    "source_schedule": "Расписание",
+    "source_webhook": "Webhook",
+    "source_manual": "Вручную",
+    "source_api": "API",
+    "approx_length": "~{{amount}} слов",
+    "includes_webhook_payload": "содержит payload webhook",
+    "open_autopilot": "Автоматизация",
+    "expand": "Развернуть",
+    "collapse": "Свернуть"
+  },
   "revision": {
     "conflict": "Задача или комментарий были изменены. Загружена последняя версия; сравните её перед повторным сохранением.",
     "compare_title": "Заголовок был изменён параллельно. Сравните обе версии.",
@@ -136,9 +175,7 @@
     "move_failed": "Не удалось переместить задачу",
     "empty_description": "Задача — это конкретная работа для участника или агента. Назначьте её агенту, и он начнёт работу в вашей среде выполнения.",
     "break_down_with_chat": "Разбить на задачи в чате",
-    "break_down_prompt": "Я хочу выполнить следующее. Задай необходимые вопросы, а затем разбей работу на задачи в этом рабочем пространстве:\n\n",
-    "breadcrumb_title": "Задачи",
-    "breadcrumb_workspace_fallback": "Рабочее пространство"
+    "break_down_prompt": "Я хочу выполнить следующее. Задай необходимые вопросы, а затем разбей работу на задачи в этом рабочем пространстве:\n\n"
   },
   "status": {
     "backlog": "Бэклог",
@@ -170,9 +207,7 @@
     "all_label": "Все",
     "members_label": "Участники",
     "members_description": "Задачи, назначенные участникам команды",
-    "agents_description": "Задачи, назначенные ИИ-агентам",
-    "all_description": "Все задачи в этом рабочем пространстве",
-    "agents_label": "Агенты"
+    "agents_description": "Задачи, назначенные ИИ-агентам"
   },
   "filters": {
     "tooltip": "Фильтр",
@@ -421,11 +456,7 @@
     "export_success_one": "Экспортирована {{count}} задача",
     "export_success_few": "Экспортировано задач: {{count}}",
     "export_success_many": "Экспортировано задач: {{count}}",
-    "export_success_other": "Экспортировано задач: {{count}}",
-    "quick_create_placeholder": "Добавить задачу…",
-    "quick_create_submit": "Добавить",
-    "group_active": "Группировка: {{group}}",
-    "export_success": "Экспортировано задач: {{count}}"
+    "export_success_other": "Экспортировано задач: {{count}}"
   },
   "gantt": {
     "header_issue": "Задача",
@@ -484,7 +515,11 @@
     "previous": "Предыдущая задача",
     "next": "Следующая задача",
     "open_full_page": "Открыть полную страницу",
-    "close": "Закрыть превью"
+    "close": "Закрыть превью",
+    "open": "Предпросмотр",
+    "click_key": "Клик",
+    "conversation_scope": "В этом чате",
+    "resize": "Изменить ширину предпросмотра"
   },
   "detail": {
     "metadata_close": "Закрыть метаданные",
@@ -655,29 +690,11 @@
       "created_for": "Автор: {{creator}} от имени {{requester}} · {{date}}",
       "created_at": "Создана: {{time}}",
       "updated_at": "Обновлена: {{time}}"
-    },
-    "section_details": "Детали",
-    "prop_created_by": "Создано",
-    "prop_created": "Создано",
-    "prop_updated": "Обновлено",
-    "mark_done_tooltip": "Отметить как готово",
-    "pin_tooltip": "Закрепить в боковой панели",
-    "unpin_tooltip": "Открепить от боковой панели",
-    "sub_issues_show_more_one": "Показать ещё {{count}}",
-    "sub_issues_show_more_few": "Показать ещё {{count}}",
-    "sub_issues_show_more_many": "Показать ещё {{count}}",
-    "sub_issues_show_more_other": "Показать ещё {{count}}",
-    "sub_issues_show_less": "Свернуть",
-    "owner_decisions": "Решения владельца",
-    "owner_decisions_loading": "Загрузка решений…",
-    "owner_decisions_failed": "Не удалось загрузить решения.",
-    "owner_decisions_retry": "Повторить",
-    "owner_decisions_empty": "Решения ещё не записаны",
-    "owner_decisions_superseded": "Заменено на «{{decision}}»",
-    "owner_decisions_project": "Проект"
+    }
   },
   "timeline": {
     "loading": "Загрузка...",
+    "load_failed": "Не удалось загрузить активность.",
     "jump_to_latest": "К последним событиям",
     "new_comments_one": "{{count}} новый комментарий",
     "new_comments_few": "{{count}} новых комментария",
@@ -690,7 +707,16 @@
     "quiet_runs_mixed_one": "{{count}} запуск без комментариев",
     "quiet_runs_mixed_few": "{{count}} запуска без комментариев",
     "quiet_runs_mixed_many": "{{count}} запусков без комментариев",
-    "quiet_runs_mixed_other": "{{count}} запуска без комментариев"
+    "quiet_runs_mixed_other": "{{count}} запуска без комментариев",
+    "filter_label": "Фильтр ленты",
+    "filter_all": "Все",
+    "filter_comments": "Комментарии",
+    "filter_activity": "События",
+    "quiet_run_single": "выполнил запуск без комментариев",
+    "quiet_runs_summary_one": "{{count}} тихий запуск",
+    "quiet_runs_summary_few": "{{count}} тихих запуска",
+    "quiet_runs_summary_many": "{{count}} тихих запусков",
+    "quiet_runs_summary_other": "{{count}} тихих запуска"
   },
   "activity": {
     "created": "создал(а) эту задачу",
@@ -782,10 +808,49 @@
     "task_failed_single": "запуск завершился с ошибкой",
     "wakeup_child_done_all_single": "Подзадача завершена",
     "wakeup_child_done_stage_single": "Подзадача этапа {{stage}} завершена",
-    "wakeup_enabled": "включил(а) пробуждение для {{agent}}: {{condition}}",
-    "wakeup_updated": "изменил(а) пробуждение для {{agent}}: {{condition}}",
-    "wakeup_paused_stale": "Будильник выключен: по задаче не было реальной активности 72 часа",
-    "wakeup_paused_project_closed": "Будильник выключен: проект задачи отменён или архивирован"
+    "summary_status_to": "Статус: {{status}}",
+    "summary_handed_off": "Передано {{name}}",
+    "summary_assigned_to": "Назначено {{name}}",
+    "project_moved": "переместил в проект {{name}}",
+    "project_removed_from": "убрал из проекта {{name}}",
+    "project_removed": "убрал из проекта",
+    "project_changed": "изменил проект",
+    "label_added": "добавил метку {{name}}",
+    "label_added_generic": "добавил метку",
+    "label_removed": "убрал метку {{name}}",
+    "label_removed_generic": "убрал метку",
+    "parent_set": "указал родительскую задачу {{identifier}}",
+    "parent_removed_from": "убрал родительскую задачу {{identifier}}",
+    "parent_removed": "убрал родительскую задачу",
+    "parent_changed": "изменил родительскую задачу",
+    "stage_set": "переместил на этап {{stage}}",
+    "stage_removed": "убрал с этапа",
+    "blocker_added": "добавил блокер {{identifier}}",
+    "blocker_added_hidden": "добавил блокер",
+    "blocker_removed": "убрал блокер {{identifier}}",
+    "blocker_removed_hidden": "убрал блокер",
+    "pr_linked": "привязал PR {{pr}}",
+    "pr_unlinked": "отвязал PR {{pr}}",
+    "property_set": "установил {{name}}: {{value}}",
+    "property_cleared": "очистил {{name}}",
+    "property_updated": "обновил {{name}}",
+    "property_value_checked": "отмечено",
+    "property_value_unchecked": "не отмечено",
+    "task_cancelled_agent": "остановил запуск {{name}}",
+    "task_cancelled": "остановил запуск",
+    "task_rerun_agent": "перезапустил {{name}}",
+    "task_rerun": "перезапустил задачу",
+    "task_reassigned": "переключил запуск в очереди с {{from}} на {{to}}",
+    "wakeup_enabled": "включил пробуждение: {{condition}} · разбудить {{agent}}",
+    "wakeup_enabled_scheduled": "включил пробуждение для {{agent}}: {{condition}}",
+    "wakeup_disabled": "отключил пробуждение: {{condition}} · разбудить {{agent}}",
+    "wakeup_disabled_scheduled": "отключил пробуждение для {{agent}}: {{condition}}",
+    "wakeup_deleted": "удалил пробуждение: {{condition}} · разбудить {{agent}}",
+    "wakeup_deleted_scheduled": "удалил пробуждение для {{agent}}: {{condition}}",
+    "commented": "оставил комментарий",
+    "commented_preview": "оставил комментарий: {{preview}}",
+    "replied": "ответил",
+    "replied_preview": "ответил: {{preview}}"
   },
   "comment": {
     "add_reaction": "Добавить реакцию",
@@ -875,8 +940,17 @@
       "bar_authors_more_few": "{{names}} и ещё {{count}}",
       "bar_authors_more_many": "{{names}} и ещё {{count}}"
     },
+    "pin": {
+      "pin_action": "Закрепить наверху",
+      "unpin_action": "Открепить",
+      "pinned_marker": "Закреплено",
+      "pinned_by": "Закрепил(а) {{name}}",
+      "list_label": "Закреплённые комментарии",
+      "pin_failed": "Не удалось закрепить комментарий",
+      "unpin_failed": "Не удалось открепить комментарий"
+    },
     "recipient_steer": "Добавить в текущий запуск",
-    "recipient_steer_desc": "{{name}} прочитает это после текущего шага и продолжит исходную задачу. Только текст.",
+    "recipient_steer_desc": "{{name}} прочитает это после текущего шага и продолжит исходную задачу.",
     "recipient_after_run": "Начать после этого запуска",
     "recipient_after_run_desc": "Не прерывает текущий запуск; обрабатывается в новом запуске после его завершения.",
     "recipient_restart": "Остановить и начать заново",
@@ -888,7 +962,6 @@
     "recipient_state_queued": "В очереди",
     "recipient_count_one": "{{count}} агент получит это",
     "recipient_count_other": "{{count}} агента получат это",
-    "steer_attachment_notice": "В активный запуск можно добавлять только текст; сообщения с файлами будут обработаны после его завершения.",
     "restart_send": "Остановить и отправить",
     "restart_failed": "Не удалось остановить текущий запуск. Ваше сообщение не отправлено.",
     "posted_partial_trigger_few": "Комментарий опубликован, но {{count}} упоминания не сработали",
@@ -902,19 +975,23 @@
     "create_issue_from_selection": "Создать подзадачу из выделенного",
     "guest_placeholder": "Ответить… можно упомянуть участников через @",
     "guest_hint": "Гости не могут упоминать агентов и назначать им задачи",
-    "trigger_blocked_tier_waiting_capacity": "Выбранный тир переполнен или офлайн — запуск в очереди, стартует при освобождении места",
-    "trigger_blocked_tier_unavailable": "Выбранный тир не существует, отключён или недоступен этому агенту — исправьте имя",
-    "trigger_blocked_short_tier_waiting_capacity": "Тир полон — в очереди",
-    "trigger_blocked_short_tier_unavailable": "Плохой тир",
-    "trigger_skipped_label": "Пропущено",
-    "trigger_reason_mention_squad_leader": "Возглавляет упомянутую здесь команду.",
-    "trigger_reason_unknown": "Запустится из этого комментария.",
-    "trigger_will_start_count_one": "{{count}} агент запустится при отправке",
-    "trigger_will_start_count_other": "{{count}} агента запустятся при отправке",
-    "trigger_click_to_skip": "Нажмите, чтобы пропустить на этот раз.",
-    "trigger_click_to_restore": "Не запустится на этот раз. Нажмите, чтобы восстановить.",
-    "trigger_will_start_count_few": "{{count}} агента запустятся при отправке",
-    "trigger_will_start_count_many": "{{count}} агентов запустится при отправке"
+    "fold": {
+      "show_all": "Показать полностью",
+      "collapse_body": "Свернуть",
+      "collapse_short": "Свернуть",
+      "approx_chars": "~{{value}} симв.",
+      "approx_words": "~{{value}} сл."
+    },
+    "sending": "Отправка...",
+    "retry_send": "Повторить",
+    "discard_failed": "Удалить",
+    "mcp_source": {
+      "badge": "через MCP",
+      "badge_with_client": "через MCP · {{client}}",
+      "tooltip_title": "Опубликовано через внешний MCP",
+      "tooltip_client": "Клиент: {{client}}",
+      "tooltip_view_log": "Открыть журнал MCP"
+    }
   },
   "reply": {
     "recipients_changed": "Адресат ответа изменился. Проверьте получателей перед повторной отправкой.",
@@ -979,8 +1056,7 @@
     "chip_agents_working_few": "{{count}} агента работают",
     "chip_agents_working_many": "{{count}} агентов работает",
     "issues_count_few": "{{count}} задачи",
-    "issues_count_many": "{{count}} задач",
-    "filter_active_label": "Просмотр задач с работающими агентами"
+    "issues_count_many": "{{count}} задач"
   },
   "filtered_empty": {
     "title": "Нет задач, соответствующих этим фильтрам",
@@ -1008,15 +1084,7 @@
     "is_queued": "{{name}} в очереди",
     "fallback_name": "Агент",
     "stop_tooltip": "Остановить агента",
-    "cancel_failed": "Не удалось остановить запуск",
-    "is_waiting_local_directory": "{{name}} ожидает локальную директорию",
-    "queued_elapsed_prefix": "в очереди {{elapsed}}",
-    "tool_count_one": "{{count}} инструмент",
-    "tool_count_other": "{{count}} инструмента",
-    "transcript_button": "Просмотреть журнал",
-    "stop_button": "Остановить",
-    "tool_count_few": "{{count}} инструмента",
-    "tool_count_many": "{{count}} инструментов"
+    "cancel_failed": "Не удалось остановить запуск"
   },
   "execution_log": {
     "latest": "Последний",
@@ -1054,8 +1122,6 @@
       "on_behalf_of": "От имени {{name}}",
       "someone": "кого-то",
       "source_direct_human": "Прямое действие участника",
-      "source_agent_run": "Запущено выполнением агента",
-      "source_creator_fallback": "Производное от автора задачи",
       "source_delegation": "Делегировано из другого запуска",
       "source_comment_source": "Из треда комментариев",
       "source_trigger_owner": "Создатель триггера автопилота",
@@ -1081,43 +1147,7 @@
     "more_runs_few": "Показать ещё {{count}}",
     "more_runs_many": "Показать ещё {{count}}",
     "queued_count_few": "В очереди: {{count}}",
-    "queued_count_many": "В очереди: {{count}}",
-    "tier_auto_detail": "Тир {{name}}, выбранный резолвером.",
-    "tier_explicit_detail": "Отправитель закрепил за тиром {{name}}.",
-    "tier_parked_detail": "Закреплено за тиром {{name}} — ожидание свободного места. Запуск будет на этом тире, а не на другом.",
-    "tier_explicit_short": "{{name}} · явно",
-    "tier_parked_short": "{{name}} · ожидание",
-    "strip_aria": "Стоимость каждого запуска — открыть хронологию запусков",
-    "strip_no_usage": "Использование не зафиксировано",
-    "memory_report": "Внедрённая память",
-    "memory_loading": "Загрузка отчёта о памяти...",
-    "memory_load_failed": "Не удалось загрузить отчёт о памяти.",
-    "memory_retry": "Повторить",
-    "memory_empty": "Память не внедрялась.",
-    "memory_tools_title": "Инструменты памяти, использованные в этом запуске",
-    "memory_tools_unavailable": "Транскрипт запуска недоступен, поэтому вызовы инструментов памяти показать нельзя.",
-    "memory_tools_empty": "В этом запуске нет вызовов инструментов памяти.",
-    "memory_tools_no_result": "Для этого вызова результат не записан.",
-    "memory_tools_error": "Ошибка запуска: {{error}}",
-    "memory_tools_truncated": "Результат обрезан.",
-    "memory_compare": "Сравнение памяти",
-    "compare_injected": "Внедрено ({{backend}})",
-    "compare_shadow": "Тень ({{backend}})",
-    "compare_metrics": "{{bytes}} Б · {{tokens}} ток · {{latency}} мс",
-    "compare_no_block": "Блок не был получен.",
-    "compare_error": "Ошибка чтения: {{error}}",
-    "compare_mark_title": "Полезнее:",
-    "compare_choice_powercontext": "PowerContext",
-    "compare_choice_neither": "Ни то, ни другое",
-    "compare_marked_by": "Сохранено: {{choice}} — {{who}}",
-    "compare_by_member": "участник",
-    "compare_by_agent": "агент",
-    "compare_vote_failed": "Не удалось сохранить оценку.",
-    "compare_aggregate": "Сравнение рабочего пространства",
-    "compare_aggregate_loading": "Загрузка сравнения рабочего пространства…",
-    "compare_aggregate_empty": "Пока нет оценённых запусков.",
-    "compare_aggregate_votes": "{{marked}} оценено · MOCT {{moct}}% · PowerContext {{powercontext}}% · ни то ни другое {{neither}}%",
-    "compare_median": "медиана {{bytes}} Б · {{latency}} мс"
+    "queued_count_many": "В очереди: {{count}}"
   },
   "runs_timeline": {
     "title": "Запуски",
@@ -1197,8 +1227,7 @@
     "day_runs_many": "{{count}} запусков",
     "cumulative_aria_few": "Совокупная стоимость во времени: {{cost}} за {{count}} запуска",
     "cumulative_aria_many": "Совокупная стоимость во времени: {{cost}} за {{count}} запусков",
-    "credits_count": "Кредиты {{provider}}: {{credits}}",
-    "stat_elapsed": "Прошло"
+    "credits_count": "Кредиты {{provider}}: {{credits}}"
   },
   "terminate_dialog": {
     "title": "Остановить этот запуск?",
@@ -1369,9 +1398,7 @@
       "recent_group": "Недавние",
       "members_group": "Участники",
       "agents_group": "Агенты",
-      "squads_group": "Команды",
-      "agent_runtime_required": "Привяжите среду выполнения, прежде чем назначать работу этому агенту",
-      "squad_runtime_required": "Привяжите среду выполнения к лидеру этой команды, прежде чем назначать работу"
+      "squads_group": "Команды"
     },
     "start_date": {
       "trigger_label": "Дата начала",
@@ -1386,21 +1413,11 @@
       "search_placeholder": "Найти или создать метку…",
       "manage_action": "Управление метками…",
       "create_action": "Создать",
-      "create_failed": "Не удалось создать метку",
-      "manage_dialog_title": "Управление метками"
+      "create_failed": "Не удалось создать метку"
     },
     "status": {
       "mark_duplicate": "Отметить как дубликат",
       "change_original": "Изменить оригинал"
-    },
-    "tier": {
-      "tier_group": "Тир для этого запуска",
-      "tier_auto": "Авто (выбирает резолвер)",
-      "pick_model": "Модель",
-      "pick_runtime": "Среда выполнения",
-      "pick_model_count": "Сопоставлений: {{count}}",
-      "back_to_models": "← Модели",
-      "tier_none_hint": "Нет доступных уровней"
     }
   },
   "labels_panel": {
@@ -1416,23 +1433,11 @@
     "delete_dialog_title": "Удалить метку?",
     "create_failed": "Не удалось создать метку",
     "update_failed": "Не удалось обновить метку",
-    "delete_failed": "Не удалось удалить метку",
-    "new_aria": "Название новой метки",
-    "pick_color_aria": "Выбрать цвет",
-    "save_aria": "Сохранить",
-    "cancel_aria": "Отмена",
-    "delete_dialog_desc_prefix": "Метка ",
-    "delete_dialog_desc_suffix": " будет удалена из всех задач. Это действие нельзя отменить.",
-    "delete_dialog_cancel": "Отмена",
-    "delete_dialog_confirm": "Удалить"
+    "delete_failed": "Не удалось удалить метку"
   },
   "backlog_hint": {
     "title": "Агент приостановлен в Бэклоге",
-    "description": "Эта задача отложена, поэтому назначенный агент будет ждать. Переместите её в «К выполнению», чтобы агент начал работу.",
-    "row_backlog_label": "Бэклог",
-    "row_backlog_hint": "агент остаётся на паузе",
-    "row_todo_label": "К выполнению",
-    "row_todo_hint": "запускает агента"
+    "description": "Эта задача отложена, поэтому назначенный агент будет ждать. Переместите её в «К выполнению», чтобы агент начал работу."
   },
   "save_view": {
     "scope_label_workspace": "Тип исполнителя",
@@ -1453,9 +1458,7 @@
     "hook_refused": "{{name}} не был запущен.",
     "surface_loading": "Загрузка {{name}}…",
     "surface_unavailable": "{{name}} не смог загрузить свой интерфейс. Установленная версия может его не включать.",
-    "surface_navigated": "{{name}} попытался заменить свою панель страницей, загруженной из другого источника. Он был остановлен и отключён — сообщите администратору рабочего пространства.",
-    "hook_activity": "Недавние вызовы",
-    "hook_never_run": "Этот хук ещё ни разу не запускался."
+    "surface_navigated": "{{name}} попытался заменить свою панель страницей, загруженной из другого источника. Он был остановлен и отключён — сообщите администратору рабочего пространства."
   },
   "wakeups": {
     "title": "Будильники",
@@ -1703,8 +1706,7 @@
       "events_selected_one": "{{count}} событие",
       "events_selected_few": "Выбрано событий: {{count}}",
       "events_selected_many": "Выбрано событий: {{count}}",
-      "events_selected_other": "Выбрано событий: {{count}}",
-      "events_selected": "Выбрано событий: {{count}}"
+      "events_selected_other": "Выбрано событий: {{count}}"
     },
     "system": {
       "badge": "Системное",
@@ -1736,15 +1738,7 @@
       "chip_assignee": "Разбудит исполнителя по завершении",
       "chip_off": "Будильник по завершении выключен",
       "blocked_backlog": "Задача в бэклоге — пробуждение пока не сработает",
-      "blocked_none": "Нет исполнителя-агента — будить некого",
-      "wake_assignee": "Разбудить исполнителя {{name}}",
-      "remaining_one": "Осталось: {{count}}",
-      "remaining_other": "Осталось: {{count}}",
-      "blocked_member": "Исполнитель — участник; он получит уведомление во входящих",
-      "turned_off": "Выключено для этой задачи",
-      "notify_member": "Уведомить {{name}} во входящих",
-      "remaining_few": "Осталось: {{count}}",
-      "remaining_many": "Осталось: {{count}}"
+      "blocked_none": "Нет исполнителя-агента — будить некого"
     },
     "cond": {
       "status": "Когда эта задача переходит в статус {{status}}",
@@ -1830,10 +1824,7 @@
       "hourly": "Каждый час",
       "every_hours": "Каждые {{hours}} ч",
       "every_seconds": "Каждые {{seconds}} с"
-    },
-    "turn_off": "Отключить",
-    "upcoming": "{{count}} включённых правил будильника",
-    "disabled_state": "Выключено"
+    }
   },
   "duplicates": {
     "banner_prefix": "Дубликат",
@@ -1966,9 +1957,7 @@
       "handoffs_few": "{{count}} этапа передачи",
       "handoffs_many": "{{count}} этапов передачи",
       "usage_default_few": "{{count}} проекта и задачи без проекта",
-      "usage_default_many": "{{count}} проектов и задачи без проекта",
-      "default_projects": "Проекты без рабочего процесса",
-      "no_handoffs": "Без передачи задач"
+      "usage_default_many": "{{count}} проектов и задачи без проекта"
     },
     "editor": {
       "create_title": "Новый рабочий процесс",
@@ -2034,8 +2023,7 @@
       "no_other_status": "Все статусы уже добавлены как этапы.",
       "no_handoff_step": "Этот этап не передаёт задачи: при входе исполнитель сохраняется, запуск не начинается.",
       "used_by_note_few": "Используется в {{count}} проектах: {{names}}. Сохранённые изменения сразу применятся к ним.",
-      "used_by_note_many": "Используется в {{count}} проектах: {{names}}. Сохранённые изменения сразу применятся к ним.",
-      "next_hint": "Исполнитель сам перемещает задачу и возвращает её только на доработку, а не при блокировке. Завершение запуска не меняет статус."
+      "used_by_note_many": "Используется в {{count}} проектах: {{names}}. Сохранённые изменения сразу применятся к ним."
     },
     "mapping": {
       "title": "Переместить задачи в «{{name}}»",
@@ -2076,8 +2064,7 @@
       "confirm_save_count_few": "Сохранить и обновить {{count}} задачи",
       "confirm_save_count_many": "Сохранить и обновить {{count}} задач",
       "switched_few": "«{{project}}» теперь использует «{{workflow}}»; обновлены {{count}} задачи",
-      "switched_many": "«{{project}}» теперь использует «{{workflow}}»; обновлено {{count}} задач",
-      "confirm_save": "Переместить и сохранить"
+      "switched_many": "«{{project}}» теперь использует «{{workflow}}»; обновлено {{count}} задач"
     },
     "project": {
       "label": "Рабочий процесс",
@@ -2209,10 +2196,6 @@
           "waiting": "Ожидание автора"
         }
       }
-    },
-    "menu": {
-      "view_flow": "Посмотреть весь процесс",
-      "switch": "Сменить процесс"
     }
   },
   "hover_card": {
@@ -2225,9 +2208,7 @@
       "all_issues": "Все задачи",
       "my_work": "Моя работа",
       "working": "Выполняются",
-      "subscribed": "Подписки",
-      "snoozed": "Отложенные",
-      "unread": "Непрочитанные"
+      "subscribed": "Подписки"
     },
     "untitled": "Представление без названия",
     "copy_name": "{{name}} (копия)",
@@ -2493,13 +2474,14 @@
     "marker_unavailable": "{{name}} сейчас не может работать, поэтому после их завершения ничего не начнётся.",
     "marker_unassigned": "Исполнитель не назначен, поэтому после их завершения ничего не начнётся."
   },
-  "questions": {
-    "section_title": "Ожидается ваш ответ",
-    "expires_at": "Истекает в {{time}}",
-    "multi_select_hint": "Выберите все подходящие варианты",
-    "other_placeholder": "Или введите свой ответ",
-    "submit": "Ответить",
-    "answered_toast": "Ответ отправлен",
-    "answer_failed": "Не удалось отправить ответ"
+  "undo": {
+    "action": "Отменить",
+    "failed": "Не удалось отменить изменение",
+    "status_updated": "Статус обновлён",
+    "assignee_updated": "Исполнитель обновлён",
+    "priority_updated": "Приоритет обновлён",
+    "project_updated": "Проект обновлён",
+    "issue_moved": "Задача перемещена",
+    "issue_updated": "Задача обновлена"
   }
 }

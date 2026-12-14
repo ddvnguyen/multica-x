@@ -42,7 +42,33 @@
     "steer_step": "{{name}} がメッセージを追加しました",
     "steer_step_read": "既読",
     "show_earlier_other": "前の {{count}} ステップを表示",
-    "show_earlier": "前の {{count}} ステップを表示"
+    "queued_offline": "{{name}} がオンラインになるのを待っています。",
+    "queued_busy_same_issue": "この課題での {{name}} の現在の実行完了を待っています。",
+    "queued_runtime_full": "{{name}} のランタイムの空きスロットを待っています。",
+    "queued_agent_busy": "空きスロットを待っています（{{name}} は他のタスクを実行中）。",
+    "switch_agent": "エージェントを切り替え",
+    "switch_agent_short": "切り替え",
+    "switching_agent": "切り替え中...",
+    "switch_search_placeholder": "エージェントを検索...",
+    "switch_group_available": "すぐ利用可能",
+    "switch_group_busy": "ビジー（切り替え後も待機）",
+    "switch_group_offline": "オフライン",
+    "switch_meta_available": "待機中",
+    "switch_meta_available_slots": "空き · {{running}}/{{capacity}}",
+    "switch_meta_busy_slots": "稼働中 {{running}}/{{capacity}}",
+    "switch_meta_runtime_full": "ランタイム満員",
+    "switch_meta_busy_on_issue": "この課題で実行中",
+    "switch_meta_offline": "オフライン",
+    "switch_footer_run_only": "この待機中の実行のみ切り替えます。コメントと担当者は変更されません。",
+    "switch_footer_updates_assignee": "この実行を切り替え、課題の担当者も更新します。",
+    "switch_no_other_agents": "他に利用可能なエージェントはありません。",
+    "switch_success": "{{name}} に切り替えました",
+    "switch_coalesced": "{{name}} の待機中の実行に統合しました",
+    "switch_already_started": "{{name}} はすでに実行を開始しています",
+    "switch_target_pending": "{{name}} はこのスレッドで実行を開始しようとしています",
+    "switch_forbidden": "このエージェントを実行する権限がありません。",
+    "switch_failed": "エージェントを切り替えられませんでした。",
+    "reassigned_to_agent": "{{name}} に切り替え済み"
   },
   "working_filter_error": {
     "title": "エージェントが作業中のタスクを読み込めませんでした"
@@ -120,6 +146,19 @@
     "error_attachment_count_limit": "参照元には {{count}} 件の添付ファイルがあります。上限は 100 件です。",
     "error_attachment_size_limit": "参照元の添付ファイルは合計 {{size}} バイトです。上限は 500 MiB です。"
   },
+  "autopilot_origin": {
+    "triggered_by": "自動化 {{name}} によりトリガー",
+    "triggered_by_unknown": "自動化によりトリガー",
+    "source_schedule": "スケジュール",
+    "source_webhook": "Webhook",
+    "source_manual": "手動",
+    "source_api": "API",
+    "approx_length": "約 {{amount}} 文字",
+    "includes_webhook_payload": "Webhook ペイロードあり",
+    "open_autopilot": "自動化",
+    "expand": "展開",
+    "collapse": "折りたたむ"
+  },
   "revision": {
     "conflict": "タスクまたはコメントが変更されました。最新版に更新したので、比較してからもう一度保存してください。",
     "compare_title": "タイトルが同時に変更されました。両方の内容を比較してください。",
@@ -134,9 +173,7 @@
     "empty_description": "タスクはメンバーやエージェントに任せる具体的な作業です。エージェントに割り当てると、ランタイム上で自動的に始まります。",
     "break_down_with_chat": "チャットで分解する",
     "break_down_prompt": "次のことを進めたいです。必要なことを質問してから、このワークスペースのタスクに分解してください：\n\n",
-    "move_failed": "タスクを移動できませんでした",
-    "breadcrumb_title": "タスク",
-    "breadcrumb_workspace_fallback": "ワークスペース"
+    "move_failed": "タスクを移動できませんでした"
   },
   "status": {
     "backlog": "バックログ",
@@ -168,9 +205,7 @@
     "all_label": "すべて",
     "members_label": "メンバー",
     "members_description": "チームメンバーに割り当てられたタスク",
-    "agents_description": "AI エージェントに割り当てられたタスク",
-    "all_description": "このワークスペースのすべてのタスク",
-    "agents_label": "エージェント"
+    "agents_description": "AI エージェントに割り当てられたタスク"
   },
   "filters": {
     "tooltip": "フィルター",
@@ -398,11 +433,7 @@
       "average": "平均",
       "count": "件数"
     },
-    "export_success_other": "{{count}} 件のタスクをエクスポートしました",
-    "quick_create_placeholder": "タスクを追加…",
-    "quick_create_submit": "追加",
-    "group_active": "グループ：{{group}}",
-    "export_success": "{{count}} 件のタスクをエクスポートしました"
+    "export_success_other": "{{count}} 件のタスクをエクスポートしました"
   },
   "gantt": {
     "header_issue": "タスク",
@@ -454,23 +485,18 @@
     "empty_grouping": "一致するタスクがありません",
     "no_value": "値なし",
     "ordered_by": "{{field}} 順に並べたボード",
-    "manual_reorder_hint": "列内の順序を変更するには、並び順を「手動」に切り替えてください。",
-    "filter_to_status": "このステータスで絞り込む",
-    "outside_workflow": "このボードのワークフローにはありません",
-    "workflow_columns_note": "ボードの列はワークフローで決まります。プロジェクト外のビューは Default を使います。",
-    "collapse_list": "リストを折りたたむ",
-    "expand_list": "{{name}} を展開",
-    "add_list": "リストを追加",
-    "rename_list": "リスト名を変更",
-    "rename_list_locked": "組み込みのリストは名前を変更できません。",
-    "column_actions": "列の操作"
+    "manual_reorder_hint": "列内の順序を変更するには、並び順を「手動」に切り替えてください。"
   },
   "peek": {
     "panel_label": "タスクのプレビュー",
     "previous": "前のタスク",
     "next": "次のタスク",
     "open_full_page": "ページ全体で開く",
-    "close": "プレビューを閉じる"
+    "close": "プレビューを閉じる",
+    "open": "プレビュー",
+    "click_key": "クリック",
+    "conversation_scope": "このチャットのタスク",
+    "resize": "プレビューの幅を変更"
   },
   "detail": {
     "metadata_close": "メタデータを閉じる",
@@ -632,34 +658,21 @@
       "created_for": "{{creator}} が {{requester}} の代理で {{date}} に作成",
       "created_at": "作成: {{time}}",
       "updated_at": "更新: {{time}}"
-    },
-    "section_details": "詳細",
-    "prop_created_by": "作成者",
-    "prop_created": "作成日",
-    "prop_updated": "更新日",
-    "mark_done_tooltip": "完了にする",
-    "pin_tooltip": "サイドバーにピン留め",
-    "unpin_tooltip": "サイドバーのピン留めを解除",
-    "sub_issues_show_more_other": "さらに {{count}} 件表示",
-    "sub_issues_show_less": "折りたたむ",
-    "restore_to_inbox_tooltip": "インボックスに戻す",
-    "owner_decisions": "オーナーの決定",
-    "owner_decisions_loading": "決定を読み込み中…",
-    "owner_decisions_failed": "決定を読み込めませんでした。",
-    "owner_decisions_retry": "再試行",
-    "owner_decisions_empty": "記録された決定はありません",
-    "owner_decisions_superseded": "「{{decision}}」に置き換え済み",
-    "owner_decisions_project": "プロジェクト"
+    }
   },
   "timeline": {
     "loading": "読み込み中...",
+    "load_failed": "アクティビティを読み込めませんでした。",
     "jump_to_latest": "最新に移動",
     "new_comments_other": "新しいコメント {{count}} 件",
-    "order_oldest_first": "古い順",
-    "order_newest_first": "新しい順",
-    "order_toggle_hint": "タイムラインの順序を切り替え",
     "quiet_runs_other": "が {{count}} 回実行、コメントなし",
-    "quiet_runs_mixed_other": "コメントのない実行 {{count}} 回"
+    "quiet_runs_mixed_other": "コメントのない実行 {{count}} 回",
+    "filter_label": "タイムラインを絞り込み",
+    "filter_all": "すべて",
+    "filter_comments": "コメント",
+    "filter_activity": "アクティビティ",
+    "quiet_run_single": "コメントなしで実行しました",
+    "quiet_runs_summary_other": "コメントなし実行 {{count}} 件"
   },
   "activity": {
     "created": "このタスクを作成しました",
@@ -730,10 +743,49 @@
     "task_failed_single": "実行に失敗しました",
     "wakeup_child_done_all_single": "サブ課題が完了しました",
     "wakeup_child_done_stage_single": "ステージ {{stage}} のサブ課題が完了しました",
-    "wakeup_enabled": "{{agent}} の起動をオンにしました：{{condition}}",
-    "wakeup_updated": "{{agent}} の起動を編集しました：{{condition}}",
-    "wakeup_paused_stale": "起動をオフにしました：このタスクには 72 時間、実質的な活動がありません",
-    "wakeup_paused_project_closed": "起動をオフにしました：タスクのプロジェクトがキャンセルまたはアーカイブされています"
+    "summary_status_to": "ステータスを {{status}} に変更",
+    "summary_handed_off": "{{name}} に引き継ぎ",
+    "summary_assigned_to": "{{name}} に割り当て",
+    "project_moved": "プロジェクト {{name}} に移動しました",
+    "project_removed_from": "プロジェクト {{name}} から外しました",
+    "project_removed": "プロジェクトから外しました",
+    "project_changed": "プロジェクトを変更しました",
+    "label_added": "ラベル {{name}} を追加しました",
+    "label_added_generic": "ラベルを追加しました",
+    "label_removed": "ラベル {{name}} を外しました",
+    "label_removed_generic": "ラベルを外しました",
+    "parent_set": "親イシューを {{identifier}} に設定しました",
+    "parent_removed_from": "親イシュー {{identifier}} を解除しました",
+    "parent_removed": "親イシューを解除しました",
+    "parent_changed": "親イシューを変更しました",
+    "stage_set": "ステージ {{stage}} に移動しました",
+    "stage_removed": "ステージから外しました",
+    "blocker_added": "ブロッカー {{identifier}} を追加しました",
+    "blocker_added_hidden": "ブロッカーを追加しました",
+    "blocker_removed": "ブロッカー {{identifier}} を解除しました",
+    "blocker_removed_hidden": "ブロッカーを解除しました",
+    "pr_linked": "PR {{pr}} をリンクしました",
+    "pr_unlinked": "PR {{pr}} のリンクを解除しました",
+    "property_set": "{{name}} を {{value}} に設定しました",
+    "property_cleared": "{{name}} をクリアしました",
+    "property_updated": "{{name}} を更新しました",
+    "property_value_checked": "オン",
+    "property_value_unchecked": "オフ",
+    "task_cancelled_agent": "{{name}} の実行を停止しました",
+    "task_cancelled": "実行を停止しました",
+    "task_rerun_agent": "{{name}} を再実行しました",
+    "task_rerun": "再実行を開始しました",
+    "task_reassigned": "待機中の実行を {{from}} から {{to}} に切り替えました",
+    "wakeup_enabled": "ウェイクアップを有効化しました：{{condition}} · {{agent}} を起動",
+    "wakeup_enabled_scheduled": "{{agent}} のウェイクアップを有効化しました：{{condition}}",
+    "wakeup_disabled": "ウェイクアップを無効化しました：{{condition}} · {{agent}} を起動",
+    "wakeup_disabled_scheduled": "{{agent}} のウェイクアップを無効化しました：{{condition}}",
+    "wakeup_deleted": "ウェイクアップを削除しました：{{condition}} · {{agent}} を起動",
+    "wakeup_deleted_scheduled": "{{agent}} のウェイクアップを削除しました：{{condition}}",
+    "commented": "コメントしました",
+    "commented_preview": "コメントしました：{{preview}}",
+    "replied": "返信しました",
+    "replied_preview": "返信しました：{{preview}}"
   },
   "comment": {
     "add_reaction": "リアクションを追加",
@@ -812,8 +864,17 @@
       "resolve_failed": "スレッドを解決できませんでした",
       "unresolve_failed": "スレッドの解決を取り消せませんでした"
     },
+    "pin": {
+      "pin_action": "ピン留め",
+      "unpin_action": "ピン留めを解除",
+      "pinned_marker": "ピン留め中",
+      "pinned_by": "{{name}} がピン留め",
+      "list_label": "ピン留めされたコメント",
+      "pin_failed": "コメントをピン留めできませんでした",
+      "unpin_failed": "ピン留めを解除できませんでした"
+    },
     "recipient_steer": "現在の実行に追加",
-    "recipient_steer_desc": "{{name}} は現在のステップの後に読み、元のタスクを続けます。テキストのみ。",
+    "recipient_steer_desc": "{{name}} は現在のステップの後に読み、元のタスクを続けます。",
     "recipient_after_run": "この実行の後に開始",
     "recipient_after_run_desc": "現在の実行は止めず、終了後に新しい実行で扱います。",
     "recipient_restart": "停止してやり直す",
@@ -824,7 +885,6 @@
     "recipient_state_starting": "起動中",
     "recipient_state_queued": "待機中",
     "recipient_count_other": "{{count}} 個のエージェントが受け取ります",
-    "steer_attachment_notice": "進行中の実行に追加できるのはテキストのみです。ファイルを含むメッセージは実行終了後に処理されます。",
     "restart_send": "停止して送信",
     "restart_failed": "現在の実行を停止できませんでした。メッセージは送信されていません。",
     "reply_action": "返信",
@@ -832,16 +892,23 @@
     "create_issue_from_selection": "選択内容からサブタスクを作成",
     "guest_placeholder": "返信… メンバーを @ できます",
     "guest_hint": "ゲストはエージェントを @ したり、タスクを割り当てたりできません",
-    "trigger_skipped_label": "スキップ",
-    "trigger_reason_mention_squad_leader": "メンションされた Squad のリーダー。",
-    "trigger_reason_unknown": "このコメントで開始します。",
-    "trigger_will_start_count_other": "送信後に {{count}} 体のエージェントが作業を開始します",
-    "trigger_click_to_skip": "クリックで今回はスキップ。",
-    "trigger_click_to_restore": "今回は開始しません。クリックで元に戻せます。",
-    "trigger_blocked_tier_waiting_capacity": "選択したtierは満杯またはオフラインです — 空きが出たら実行が開始されます",
-    "trigger_blocked_tier_unavailable": "選択したtierは存在しない、無効化されている、またはこのエージェントで利用できません — 名前を修正してください",
-    "trigger_blocked_short_tier_waiting_capacity": "tier満杯 — 待機中",
-    "trigger_blocked_short_tier_unavailable": "tierが無効"
+    "fold": {
+      "show_all": "すべて表示",
+      "collapse_body": "折りたたむ",
+      "collapse_short": "折りたたむ",
+      "approx_chars": "約 {{value}} 文字",
+      "approx_words": "約 {{value}} 語"
+    },
+    "sending": "送信中...",
+    "retry_send": "再試行",
+    "discard_failed": "破棄",
+    "mcp_source": {
+      "badge": "via MCP",
+      "badge_with_client": "via MCP · {{client}}",
+      "tooltip_title": "外部 MCP 経由で投稿",
+      "tooltip_client": "クライアント: {{client}}",
+      "tooltip_view_log": "MCP ログを表示"
+    }
   },
   "reply": {
     "recipients_changed": "返信先が変更されました。送信先を確認してから、もう一度送信してください。",
@@ -885,8 +952,7 @@
     "tasks_count_other": "実行 {{count}} 件",
     "chip_agents_working_other": "作業中のエージェント {{count}} 件",
     "issues_count_other": "タスク {{count}} 件",
-    "chip_agents_working_unknown": "作業中のエージェント: —",
-    "filter_active_label": "エージェントが作業中のタスクを表示中"
+    "chip_agents_working_unknown": "作業中のエージェント: —"
   },
   "filtered_empty": {
     "title": "フィルター条件に一致するタスクがありません",
@@ -908,12 +974,7 @@
     "is_queued": "{{name}} が待機中",
     "fallback_name": "エージェント",
     "stop_tooltip": "エージェントを停止",
-    "cancel_failed": "実行の停止に失敗しました",
-    "is_waiting_local_directory": "{{name}} がローカルディレクトリを待機中",
-    "queued_elapsed_prefix": "{{elapsed}} 待機中",
-    "tool_count_other": "ツール {{count}} 件",
-    "transcript_button": "トランスクリプトを表示",
-    "stop_button": "停止"
+    "cancel_failed": "実行の停止に失敗しました"
   },
   "execution_log": {
     "latest": "最新",
@@ -950,8 +1011,6 @@
       "on_behalf_of": "{{name}} の代理として",
       "someone": "あるメンバー",
       "source_direct_human": "メンバーの直接操作",
-      "source_agent_run": "エージェント実行による開始",
-      "source_creator_fallback": "課題作成者からの派生",
       "source_delegation": "別の実行から委任",
       "source_comment_source": "コメントスレッドから",
       "source_trigger_owner": "オートパイロットのトリガー作成者",
@@ -966,59 +1025,7 @@
     "summary_runs_other": "{{count}} 回の実行",
     "open_timeline": "タイムラインを開く",
     "more_runs_other": "残り {{count}} 件を表示",
-    "queued_count_other": "{{count}} 件待機中",
-    "strip_aria": "実行ごとの費用 — 実行タイムラインを開く",
-    "strip_no_usage": "使用量の記録なし",
-    "open_session_tooltip": "Open session",
-    "steer_aria": "この実行にメッセージを送る",
-    "steer_tooltip": "メッセージをステアまたはキュー",
-    "steer_target": "実行 {{id}}",
-    "steer_hint_queue": "キュー — 次のターン",
-    "steer_hint_steer": "ステア — 今すぐ",
-    "steer_placeholder": "この実行にメッセージ…",
-    "steer_queue": "キュー",
-    "steer_now": "ステア",
-    "steer_queued": "次のターンにキューしました",
-    "steer_sent": "実行中のターンに送信しました",
-    "steer_failed": "メッセージを送信できませんでした",
-    "steer_promote": "今すぐステア",
-    "steer_promoted": "実行中のターンにステアしました",
-    "steer_promote_failed": "このメッセージをステアできませんでした",
-    "tier_auto_detail": "リゾルバーが選択した tier {{name}}。",
-    "tier_explicit_detail": "送信者が tier {{name}} に固定しました。",
-    "tier_parked_detail": "tier {{name}} に固定 — 空き待ちです。他のtierではなく、このtierで実行されます。",
-    "tier_explicit_short": "{{name}} · 明示",
-    "tier_parked_short": "{{name}} · 待機中",
-    "sparkline_now": "現在",
-    "memory_report": "注入されたメモリ",
-    "memory_loading": "メモリレポートを読み込み中...",
-    "memory_load_failed": "メモリレポートを読み込めませんでした。",
-    "memory_retry": "再試行",
-    "memory_empty": "メモリは注入されませんでした。",
-    "memory_tools_title": "この実行で使用されたメモリツール",
-    "memory_tools_unavailable": "実行のトランスクリプトを利用できないため、メモリツールの呼び出しを表示できません。",
-    "memory_tools_empty": "この実行にはメモリツールの呼び出しがありません。",
-    "memory_tools_no_result": "この呼び出しの結果は記録されていません。",
-    "memory_tools_error": "実行エラー: {{error}}",
-    "memory_tools_truncated": "結果は切り詰められています。",
-    "memory_compare": "メモリ比較",
-    "compare_injected": "注入（{{backend}}）",
-    "compare_shadow": "シャドウ（{{backend}}）",
-    "compare_metrics": "{{bytes}} B · {{tokens}} tok · {{latency}} ms",
-    "compare_no_block": "ブロックは返されませんでした。",
-    "compare_error": "読み取りに失敗しました：{{error}}",
-    "compare_mark_title": "より有用：",
-    "compare_choice_powercontext": "PowerContext",
-    "compare_choice_neither": "どちらでもない",
-    "compare_marked_by": "保存済み：{{choice}} — {{who}}による",
-    "compare_by_member": "メンバー",
-    "compare_by_agent": "エージェント",
-    "compare_vote_failed": "評価を保存できませんでした。",
-    "compare_aggregate": "ワークスペース比較",
-    "compare_aggregate_loading": "ワークスペース比較を読み込み中…",
-    "compare_aggregate_empty": "まだ評価された実行はありません。",
-    "compare_aggregate_votes": "{{marked}} 件評価 · MOCT {{moct}}% · PowerContext {{powercontext}}% · どちらでもない {{neither}}%",
-    "compare_median": "中央値 {{bytes}} B · {{latency}} ms"
+    "queued_count_other": "{{count}} 件待機中"
   },
   "runs_timeline": {
     "title": "実行履歴",
@@ -1080,14 +1087,7 @@
     "detail_cache": "キャッシュヒット",
     "cache_hit_value": "{{percent}} · {{amount}} 節約",
     "detail_time": "時刻",
-    "detail_branch": "ブランチ",
-    "stat_elapsed": "経過時間",
-    "detail_session": "セッション",
-    "detail_session_start": "セッション開始",
-    "detail_work_dir": "作業ディレクトリ",
-    "session_start_fresh": "新規",
-    "session_start_resumed": "再開（ウォーム）",
-    "session_start_seeded": "{{session}} から引き継ぎ"
+    "detail_branch": "ブランチ"
   },
   "terminate_dialog": {
     "title": "この実行を停止しますか？",
@@ -1143,8 +1143,7 @@
       "assignee_not_allowed": "この担当者には割り当てられません",
       "properties_too_large": "カスタムプロパティがサイズ上限を超えます",
       "write_failed": "保存できませんでした"
-    },
-    "delete_dialog_warning": "ワークスペースのメンバーであれば誰でもタスクを削除できます。"
+    }
   },
   "card": {
     "update_failed": "タスクを更新できませんでした",
@@ -1223,9 +1222,7 @@
       "recent_group": "最近",
       "members_group": "メンバー",
       "agents_group": "エージェント",
-      "squads_group": "スクワッド",
-      "agent_runtime_required": "作業を割り当てる前に、このエージェントにランタイムをバインドしてください",
-      "squad_runtime_required": "作業を割り当てる前に、このスクワッドのリーダーにランタイムをバインドしてください"
+      "squads_group": "スクワッド"
     },
     "start_date": {
       "trigger_label": "開始日",
@@ -1240,21 +1237,11 @@
       "search_placeholder": "ラベルを検索または作成...",
       "manage_action": "ラベルを管理...",
       "create_action": "作成",
-      "create_failed": "ラベルを作成できませんでした",
-      "manage_dialog_title": "ラベルを管理"
+      "create_failed": "ラベルを作成できませんでした"
     },
     "status": {
       "mark_duplicate": "重複としてマーク",
       "change_original": "元のタスクを変更"
-    },
-    "tier": {
-      "tier_group": "この実行のtier",
-      "tier_auto": "自動（リゾルバーが選択）",
-      "pick_model": "モデル",
-      "pick_runtime": "ランタイム",
-      "pick_model_count": "{{count}} 件のマッピング",
-      "back_to_models": "← モデル",
-      "tier_none_hint": "利用可能な tier がありません"
     }
   },
   "labels_panel": {
@@ -1270,23 +1257,11 @@
     "delete_dialog_title": "ラベルを削除しますか？",
     "create_failed": "ラベルを作成できませんでした",
     "update_failed": "ラベルを更新できませんでした",
-    "delete_failed": "ラベルを削除できませんでした",
-    "new_aria": "新しいラベル名",
-    "pick_color_aria": "色を選択",
-    "save_aria": "保存",
-    "cancel_aria": "キャンセル",
-    "delete_dialog_desc_prefix": "ラベル ",
-    "delete_dialog_desc_suffix": " がすべてのタスクから削除されます。この操作は元に戻せません。",
-    "delete_dialog_cancel": "キャンセル",
-    "delete_dialog_confirm": "削除"
+    "delete_failed": "ラベルを削除できませんでした"
   },
   "backlog_hint": {
     "title": "バックログではエージェントが一時停止します",
-    "description": "このタスクは保留中のため、割り当てられたエージェントは待機します。エージェントを開始したいときは未着手に移動してください。",
-    "row_backlog_label": "バックログ",
-    "row_backlog_hint": "エージェントを一時停止のままにします",
-    "row_todo_label": "未着手",
-    "row_todo_hint": "エージェントを開始します"
+    "description": "このタスクは保留中のため、割り当てられたエージェントは待機します。エージェントを開始したいときは未着手に移動してください。"
   },
   "save_view": {
     "scope_label_workspace": "担当者タイプ",
@@ -1297,39 +1272,7 @@
     "variant_my_any": "何らかの関わり",
     "variant_my_assigned": "自分に割り当て",
     "variant_my_created": "自分が作成",
-    "variant_my_involved": "マイエージェントの作業",
-    "title": "ビューとして保存",
-    "hint_workspace": "ワークスペースの全タスクをもとに作成",
-    "hint_my_any": "「マイタスク · すべて」をもとに作成",
-    "hint_my_assigned": "「マイタスク · 自分に割り当て」をもとに作成",
-    "hint_my_created": "「マイタスク · 自分が作成」をもとに作成",
-    "hint_my_involved": "「マイタスク · 関与中」をもとに作成",
-    "hint_project": "プロジェクト「{{title}}」をもとに作成（そのプロジェクトページでのみ利用可能）",
-    "hint_project_agents": "プロジェクト「{{title}}」のエージェントが担当するタスクをもとに作成（そのプロジェクトページでのみ利用可能）",
-    "hint_project_members": "プロジェクト「{{title}}」のメンバーが担当するタスクをもとに作成（そのプロジェクトページでのみ利用可能）",
-    "my_private_note": "マイタスクのビューは自分にのみ表示されます",
-    "name_label": "名前",
-    "visibility_label": "公開範囲",
-    "visibility_private": "自分のみ",
-    "visibility_workspace": "ワークスペースのメンバーに表示",
-    "filters_label": "フィルター",
-    "custom_property": "カスタムプロパティ",
-    "create": "ビューを作成",
-    "layout_label": "レイアウト",
-    "display_defaults": "デフォルト表示",
-    "default_hint": "メンバーが最初にこのビューを開いたときの表示。以降は各自で調整できます",
-    "add_filter": "フィルターを追加",
-    "name_placeholder": "例：レビュー待ち",
-    "cancel": "キャンセル",
-    "name_required": "ビュー名を入力してください",
-    "toast_created": "ビューを作成しました",
-    "toast_failed": "ビューの作成に失敗しました",
-    "edit_title": "ビューを編集",
-    "update": "変更を保存",
-    "toast_updated": "ビューを更新しました",
-    "toast_conflict": "他のユーザーがこのビューを編集しました。開き直してから再試行してください",
-    "hint_workspace_members": "メンバーが担当するワークスペースのタスクをもとに作成",
-    "hint_workspace_agents": "エージェントが担当するワークスペースのタスクをもとに作成"
+    "variant_my_involved": "マイエージェントの作業"
   },
   "plugins": {
     "panels": "Plugins",
@@ -1339,9 +1282,7 @@
     "hook_refused": "{{name}} は実行されませんでした。",
     "surface_loading": "{{name}} を読み込んでいます…",
     "surface_unavailable": "{{name}} のインターフェースを読み込めません。インストール済みのバージョンに含まれていない可能性があります。",
-    "surface_navigated": "{{name}} がパネルを外部から読み込んだページに置き換えようとしました。停止して接続を切りました。ワークスペース管理者に知らせてください。",
-    "hook_activity": "最近の呼び出し",
-    "hook_never_run": "このフックはまだ実行されていません。"
+    "surface_navigated": "{{name}} がパネルを外部から読み込んだページに置き換えようとしました。停止して接続を切りました。ワークスペース管理者に知らせてください。"
   },
   "wakeups": {
     "title": "ウェイクアップ",
@@ -1580,8 +1521,7 @@
       "checked": "オン",
       "unchecked": "オフ",
       "assignee_comment_hint": "{{name}} は担当者のため、メンバーのコメントですでに起きます。このルールはその実行に合流し、別の実行は始めません。追加の指示を渡したいときだけ使ってください。",
-      "events_selected_other": "{{count}} 件のイベント",
-      "events_selected": "{{count}} 件のイベント"
+      "events_selected_other": "{{count}} 件のイベント"
     },
     "system": {
       "badge": "システム",
@@ -1613,12 +1553,7 @@
       "chip_assignee": "完了後に担当者を起動",
       "chip_off": "完了後の起動はオフ",
       "blocked_backlog": "バックログ中のため起こしません",
-      "blocked_none": "エージェントの担当者がいないため起こしません",
-      "wake_assignee": "担当者 {{name}} を起こす",
-      "remaining_other": "残り {{count}} 件",
-      "blocked_member": "担当者がメンバーのため、受信トレイに通知します",
-      "turned_off": "このタスクではオフ",
-      "notify_member": "{{name}} に受信トレイで通知"
+      "blocked_none": "エージェントの担当者がいないため起こしません"
     },
     "cond": {
       "status": "ステータスが{{status}}になったとき",
@@ -1698,10 +1633,7 @@
       "hourly": "毎時",
       "every_hours": "{{hours}} 時間ごと",
       "every_seconds": "{{seconds}} 秒ごと"
-    },
-    "turn_off": "オフにする",
-    "upcoming": "有効なルール {{count}} 件",
-    "disabled_state": "無効"
+    }
   },
   "duplicates": {
     "banner_prefix": "重複元:",
@@ -1810,9 +1742,7 @@
       "no_matching_projects": "一致するプロジェクトはありません",
       "default_covers_no_project": "プロジェクトのないタスクにも適用されます",
       "new_blank": "空のワークフロー",
-      "from_template": "テンプレートから",
-      "default_projects": "ワークフロー未設定のプロジェクト",
-      "no_handoffs": "自動引き継ぎなし"
+      "from_template": "テンプレートから"
     },
     "editor": {
       "create_title": "新規ワークフロー",
@@ -1875,8 +1805,7 @@
       "step_off": "オフ：このワークフローはこのステータスを使いません。左のリストでオンにすると使えます。",
       "status_new_hint": "新しいステータスです。保存時にステータスライブラリに追加されます。",
       "no_other_status": "すべてのステータスがすでにステップです。",
-      "no_handoff_step": "このステップは引き継ぎません。入っても担当者は変わらず、実行も始まりません。",
-      "next_hint": "ステータスを変えるのは処理者です。差し戻しはやり直しが必要なときだけで、ブロッカーには使いません。実行が終わってもステータスは自動で変わりません。"
+      "no_handoff_step": "このステップは引き継ぎません。入っても担当者は変わらず、実行も始まりません。"
     },
     "mapping": {
       "title": "タスクを「{{name}}」に移動",
@@ -1896,8 +1825,7 @@
       "edit_description": "このワークフローを使うプロジェクトに、削除したステータスのタスクがあります。移動先を選んでください。ほかのタスクはそのままです。",
       "confirm_save_count_other": "保存して {{count}} 件を更新",
       "switched_other": "「{{project}}」を「{{workflow}}」に切り替え、{{count}} 件を更新しました",
-      "nothing_moves": "すべてのタスクのステータスが両方のワークフローにあるため、何も移動しません。",
-      "confirm_save": "移動して保存"
+      "nothing_moves": "すべてのタスクのステータスが両方のワークフローにあるため、何も移動しません。"
     },
     "project": {
       "label": "ワークフロー",
@@ -1911,9 +1839,7 @@
       "picker_more": "「設定 → ワークフロー」でワークフローを追加できます。"
     },
     "picker": {
-      "footer": "このタスクのワークフローのステータスだけを表示しています。右側はそのステータスに入ったときの引き継ぎ先です。",
-      "header": "{{workflow}} · プロジェクト「{{project}}」に従う",
-      "header_no_project": "{{workflow}} のステータス · プロジェクトなし"
+      "footer": "このタスクのワークフローのステータスだけを表示しています。右側はそのステータスに入ったときの引き継ぎ先です。"
     },
     "confirm": {
       "title": "{{issue}} を「{{status}}」に移動しますか？",
@@ -1950,8 +1876,7 @@
       "brief_header": "この実行が受け取ったワークフローの説明"
     },
     "detail": {
-      "card_title": "「{{workflow}}」· プロジェクト「{{project}}」に従う",
-      "follows_project": "（プロジェクトに従う）"
+      "card_title": "「{{workflow}}」· プロジェクト「{{project}}」に従う"
     },
     "list_separator": "、",
     "handoff": {
@@ -2023,10 +1948,6 @@
           "waiting": "返答待ち"
         }
       }
-    },
-    "menu": {
-      "view_flow": "フロー全体を見る",
-      "switch": "ワークフローを切り替え"
     }
   },
   "hover_card": {
@@ -2039,9 +1960,7 @@
       "all_issues": "すべてのタスク",
       "my_work": "自分の作業",
       "working": "実行中",
-      "subscribed": "購読中",
-      "snoozed": "スヌーズ中",
-      "unread": "未読"
+      "subscribed": "購読中"
     },
     "untitled": "無題のビュー",
     "copy_name": "{{name}}（コピー）",
@@ -2264,129 +2183,14 @@
     "marker_unavailable": "{{name}} は現在実行できないため、すべて終了しても自動では開始しません。",
     "marker_unassigned": "担当者がいないため、すべて終了しても自動では開始しません。"
   },
-  "agent_question": {
-    "ask_title": "エージェントが回答を待っています",
-    "plan_title": "プランの承認待ち",
-    "single_choice": "1つ選択",
-    "multiple_choices": "複数選択可",
-    "answer_placeholder": "回答",
-    "answer_label": "次の質問への回答: {{question}}",
-    "other_placeholder": "または自由入力",
-    "approve": "プランを承認",
-    "request_changes": "修正を依頼",
-    "plan_hint": "承認するか、変更点を伝えてください。",
-    "send": "回答する",
-    "sending": "送信中…",
-    "sent": "回答を送信しました",
-    "failed": "回答を送信できませんでした。もう一度お試しください。",
-    "multiline_hint": "改行はEnter。⌘/Ctrl+Enterで送信。",
-    "submit_shortcut": "⌘/Ctrl+Enterで送信",
-    "default_badge": "既定",
-    "auto_approve_hint": "{{time}} に回答がなければ既定の選択肢を自動承認します",
-    "wait_hint": "回答待ち — 回答があるまで開いたままです"
-  },
-  "ask_plan": {
-    "plan_draft": "エージェントがこの計画を準備中です。まだレビューできる段階ではありません。",
-    "plan_changes_requested": "変更を要求しました。エージェントの修正と再提出を待っています。",
-    "section_empty": "このセクションにはまだ内容がありません。",
-    "comments_heading": "あなたのコメント",
-    "comments_empty": "コメントはまだありません。",
-    "comment_placeholder": "何を変更すべきですか？",
-    "add_comment": "コメントを追加",
-    "remove_comment": "コメントを削除",
-    "cancel": "計画をキャンセル",
-    "cancel_confirm": "もう一度クリックでキャンセル",
-    "failed": "レビューを記録できませんでした。もう一度お試しください。",
-    "revision": "リビジョン {{revision}}",
-    "sections_empty": "このプランにはまだセクションがありません。",
-    "edit_section": "編集",
-    "edit_section_named": "セクション「{{heading}}」を編集",
-    "edit_heading": "セクションの見出し",
-    "edit_body": "セクションの本文",
-    "edit_shortcut": "⌘/Ctrl+Enter で保存 · Esc でキャンセル",
-    "edit_stale": "編集を始めた後にエージェントがこのセクションを書き直しました。あなたの下書きの上に最新の本文を表示しています。",
-    "save_section": "セクションを保存",
-    "saving_section": "保存中…",
-    "cancel_edit": "編集をやめる",
-    "history": "履歴",
-    "history_named": "「{{heading}}」の履歴を表示",
-    "history_title": "「{{heading}}」の履歴",
-    "history_close": "履歴を閉じる",
-    "history_loading": "履歴を読み込んでいます…",
-    "history_failed": "履歴を読み込めませんでした。",
-    "history_retry": "再試行",
-    "history_empty": "このセクションにはまだ書き込みの履歴がありません。",
-    "history_current": "最新",
-    "history_restore": "このバージョンを復元",
-    "history_revision": "リビジョン {{revision}}",
-    "history_writer_agent": "エージェント",
-    "history_writer_member": "あなた",
-    "comments_threads": "コメント",
-    "comments_threads_empty": "篇章を選択してコメントするか、下のプランにコメントを残してください。",
-    "selection_hint": "セクション内の篇章を選択するとコメントできます。",
-    "selection_quote": "「{{quote}}」",
-    "clear_selection": "選択した篇章を解除",
-    "comment_on_passage": "ここはどう変更すべきですか？",
-    "comment_shortcut": "⌘/Ctrl+Enter でコメントを追加",
-    "add_passage_comment": "コメント",
-    "pending_badge": "未送信",
-    "delivered_badge": "送信済み",
-    "resolved_badge": "解決済み",
-    "resolve": "解決",
-    "reply": "返信",
-    "reply_placeholder": "このコメントに返信",
-    "reply_send": "返信",
-    "show_resolved": "解決済み {{n}} 件を表示",
-    "hide_resolved": "解決済みを非表示",
-    "pending_hint": "篇章コメント {{n}} 件が判断とともにエージェントに送信されます。",
-    "stale_notice": "開いた後にプランが更新されました。上に現在のリビジョンを表示しています。もう一度お試しください。",
-    "unknown_author": "メンバー",
-    "revision_switcher": "別のリビジョンを表示",
-    "revision_viewing": "リビジョン {{current}} 中の {{revision}} を表示中 — 読み取り専用。",
-    "revision_back": "最新に戻る",
-    "revision_unavailable": "リビジョン {{revision}} 時点の{{heading}}は記録された履歴より前のものです。",
-    "comment_revision": "R{{revision}}",
-    "comment_on_selection": "コメント",
-    "comments_show": "コメントを表示（{{n}}）",
-    "comments_hide": "コメントを非表示"
-  },
-  "questions": {
-    "section_title": "あなたの回答待ち",
-    "expires_at": "{{time}} に期限切れ",
-    "multi_select_hint": "該当するものをすべて選択",
-    "other_placeholder": "または回答を入力",
-    "submit": "回答",
-    "answered_toast": "回答を送信しました",
-    "answer_failed": "回答を送信できませんでした"
-  },
-  "view_selector": {
-    "trigger": "ビュー",
-    "empty": "保存されたビューはまだありません",
-    "private_group": "プライベート",
-    "shared_group": "ワークスペース共有",
-    "exit": "ビューを終了",
-    "unavailable": "このビューは利用できなくなりました",
-    "edit": "ビューを編集"
-  },
-  "view_bar": {
-    "menu_label": "ビュー",
-    "menu_new": "新規ビュー",
-    "builtin_tag": "組み込み",
-    "drag_handle": "ドラッグで並べ替え",
-    "delete": "削除",
-    "delete_title": "ビューを削除しますか？",
-    "delete_description": "「{{name}}」は閲覧できる全メンバーから削除されます",
-    "toast_deleted": "ビューを削除しました",
-    "context_edit": "ビューを編集",
-    "context_pin": "サイドバーに固定",
-    "context_unpin": "サイドバーから固定解除",
-    "row_menu": "その他の操作",
-    "row_hide": "バーから隠す",
-    "row_show": "バーに表示",
-    "menu_manage": "ビューを管理",
-    "manage_title": "ビューを管理",
-    "manage_hint": "並び順と表示設定は自分にのみ適用されます",
-    "visible_toggle": "ビューバーに表示",
-    "more_label": "その他のビュー"
+  "undo": {
+    "action": "元に戻す",
+    "failed": "変更を元に戻せませんでした",
+    "status_updated": "ステータスを更新しました",
+    "assignee_updated": "担当者を更新しました",
+    "priority_updated": "優先度を更新しました",
+    "project_updated": "プロジェクトを更新しました",
+    "issue_moved": "イシューを移動しました",
+    "issue_updated": "イシューを更新しました"
   }
 }

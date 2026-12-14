@@ -11,16 +11,11 @@
       "mine": "My agents",
       "all": "All agents",
       "archived": "Archived agents"
-    },
-    "of_total": "{{visible}} of {{total}}",
-    "learn_more": "Learn more →",
-    "search_placeholder": "Search agents…",
-    "tier_config": "Tier config"
+    }
   },
   "scope": {
     "mine": "Mine",
-    "all": "All",
-    "archived": "Archived"
+    "all": "All"
   },
   "availability": {
     "all": "All",
@@ -40,8 +35,7 @@
     "overflow_aria_other": "{{count}} more agents"
   },
   "archived": {
-    "title": "Archived agents",
-    "active_link": "Active agents"
+    "title": "Archived agents"
   },
   "empty": {
     "setup": {
@@ -51,9 +45,7 @@
       "issue": "Assign it an issue",
       "done": "(done)",
       "connect_runtime": "Connect"
-    },
-    "title": "No agents yet",
-    "description": "Create an agent, then assign it issues."
+    }
   },
   "no_matches": {
     "title": "No matches",
@@ -61,9 +53,7 @@
     "search_active_filtered": "No agents match \"{{query}}\" in this filter.",
     "no_archived": "No archived agents yet.",
     "search_archived": "No archived agents match \"{{query}}\".",
-    "no_filter_match": "No agents match this filter.",
-    "search_runtime_filtered": "No agents on \"{{machine}}\" match \"{{query}}\".",
-    "runtime_filtered": "No agents on \"{{machine}}\"."
+    "no_filter_match": "No agents match this filter."
   },
   "columns": {
     "agent": "Agent",
@@ -75,9 +65,7 @@
     "model": "Model",
     "created": "Created",
     "owner": "Owner",
-    "access": "Access",
-    "type": "Type",
-    "activity_7d": "Activity (7d)"
+    "access": "Access"
   },
   "row": {
     "you": "You",
@@ -87,20 +75,12 @@
     "fallback_runtime_cloud": "Cloud",
     "actions_aria": "Row actions",
     "task_count_one": "{{count}} run",
-    "task_count_other": "{{count}} runs",
-    "role": "Role",
-    "role_tier_none": "All roles",
-    "fallback_runtime_local": "Local"
+    "task_count_other": "{{count}} runs"
   },
   "activity_tooltip": {
     "last_7_days": "Last 7 days",
     "runs_one": "{{count}} run",
-    "runs_other": "{{count}} runs",
-    "created_today": "Created today",
-    "created_days_ago_one": "Created {{count}} day ago",
-    "created_days_ago_other": "Created {{count}} days ago",
-    "no_activity": "No activity",
-    "failed_suffix": " · {{count}} failed ({{percent}}%)"
+    "runs_other": "{{count}} runs"
   },
   "row_actions": {
     "cancel_all_tasks": "Cancel all runs",
@@ -108,6 +88,7 @@
     "restore": "Restore",
     "archive": "Archive",
     "set_access": "Set access scope",
+    "set_env": "Environment variables",
     "set_access_dialog_title": "Set access scope",
     "set_access_skipped": "{{count}} skipped (not owned by you).",
     "set_access_dialog_confirm": "Apply",
@@ -138,8 +119,7 @@
     "archive_dialog_cancel": "Cancel",
     "archive_dialog_confirm": "Archive",
     "set_access_applies_to_one": "Applies to {{count}} agent.",
-    "set_access_applies_to_other": "Applies to {{count}} agents.",
-    "set_access_applies_to": "Applies to {{count}} agents."
+    "set_access_applies_to_other": "Applies to {{count}} agents."
   },
   "detail": {
     "back_to_agents_full": "Back to agents",
@@ -174,18 +154,9 @@
     "copy_link": "Copy link",
     "copy_id": "Copy agent ID",
     "link_copied_toast": "Link copied",
-    "id_copied_toast": "Agent ID copied",
-    "back_to_agents": "Agents",
-    "updated": "Updated {{when}}"
+    "id_copied_toast": "Agent ID copied"
   },
   "inspector": {
-    "trusted_automation": {
-      "title": "Trusted automation",
-      "admin_label": "Administer the workspace",
-      "admin_desc": "Applies only to runs a person started, when everyone behind the run is a workspace owner or admin.",
-      "cross_workspace_label": "Act in other workspaces",
-      "cross_workspace_desc": "Applies only to runs a person started, in workspaces everyone behind the run belongs to."
-    },
     "section_profile": "Profile",
     "section_execution": "Execution",
     "qoder_execution_note": "Model, tools and skills are set on the agent in Qoder Cloud Agents.",
@@ -204,63 +175,11 @@
     "rename_title": "Rename agent",
     "rename_required": "Name is required",
     "description_placeholder": "What does this agent do?",
-    "cancel": "Cancel",
-    "prop_type": "Agent Type",
-    "type_agent": "Agent",
-    "type_agent_role": "Agent-Role",
-    "type_change_title": "Change agent type",
-    "type_to_role_confirm": "Convert this Agent into an Agent-Role? Its Implements Role link will be cleared. Runtime, model and thinking stay stored but inactive, so switching back restores them.",
-    "type_to_agent_confirm": "Convert this Agent-Role back into an Agent? It shows \"Needs a runtime\" until a runtime is picked. Its tier role stays stored but inactive.",
-    "type_to_agent_blocked": "{{count}} agents implement this Role; unlink them first",
-    "type_active_note": "Runtime, model and thinking stay stored but inactive while this agent is a Role.",
-    "role_inherited_by": "Inherited by",
-    "role_inherited_by_hint": "Agents implementing this Role",
-    "role_inherited_none": "No agents implement this Role",
-    "section_details": "Details",
-    "section_details_hint": "Read-only ownership and lifecycle information.",
-    "section_integrations": "Integrations",
-    "prop_visibility": "Visibility",
-    "prop_updated": "Updated",
-    "change_avatar_aria": "Change avatar",
-    "avatar_updated_toast": "Avatar updated",
-    "avatar_upload_failed_toast": "Failed to upload avatar",
-    "rename_placeholder": "Agent name",
-    "edit_description_title": "Edit description",
-    "save": "Save",
-    "section_skills": "Skills",
-    "no_description_placeholder": "No description",
-    "presets_title": "Presets",
-    "presets_loading": "Loading presets…",
-    "presets_empty": "No presets for this agent.",
-    "presets_name": "Preset name",
-    "presets_tier": "Tier",
-    "presets_edit": "Edit",
-    "presets_delete": "Delete",
-    "presets_add": "Add preset",
-    "presets_save": "Save preset",
-    "presets_unavailable": "Unavailable",
-    "presets_error": "Could not load or save presets.",
-    "tiers_none_hint": "No tiers in this workspace yet. Add them in Settings → Tiers.",
-    "prop_tier_role": "Tier role",
-    "tier_role_hint": "Selects the Role tier table the tier resolver walks.",
-    "tier_role_none": "Select a tier role",
-    "role_execution_note": "Roles are model-free: the tier stamps model and runtime onto each task.",
-    "prop_implements_role": "Implements Role",
-    "implements_role_hint": "Inherit instructions and skills from a Role. Role instructions run first, then this agent's own additions.",
-    "implements_role_none": "No Role",
-    "role_preview_label": "Inherited from Role",
-    "role_preview_hint": "Preview of what a claim of this agent sends when {name} is linked.",
-    "role_preview_skill_role": "Role",
-    "role_preview_skill_agent": "Agent",
-    "role_inherited_summary_one": "inherits {{chars}} characters of instructions, {{count}} skill",
-    "role_inherited_summary_other": "inherits {{chars}} characters of instructions, {{count}} skills"
+    "cancel": "Cancel"
   },
   "overview": {
     "attention_queued_one": "{{count}} run is queued while the runtime is unavailable.",
-    "attention_queued_other": "{{count}} runs are queued while the runtime is unavailable.",
-    "attention_title": "Runs need attention",
-    "agent_context": "Agent",
-    "access": "Access"
+    "attention_queued_other": "{{count}} runs are queued while the runtime is unavailable."
   },
   "sections": {
     "runs_count_one": "{{count}} run",
@@ -272,13 +191,7 @@
     "edit": "Edit",
     "add": "Add",
     "manage": "Manage",
-    "instructions_empty": "No instructions yet.",
-    "instructions_inherited_from": "Inherited from {{name}}",
-    "instructions_no_additions": "No additions; inherits the Role.",
-    "instructions_role_title": "Role instructions",
-    "instructions_role_hint": "Every Agent that implements this Role inherits these.",
-    "instructions_role_empty": "No instructions yet. Agents implementing this Role inherit nothing until you add some.",
-    "instructions_role_skills": "Role skills"
+    "instructions_empty": "No instructions yet."
   },
   "panel": {
     "status": "Status",
@@ -328,8 +241,7 @@
     "service_tier_standard_description": "Standard speed and standard usage",
     "service_tier_tooltip": "Speed · {{value}}",
     "service_tier_clear": "Runtime default",
-    "service_tier_clear_title": "Clear the speed override and let the local Codex configuration decide",
-    "concurrency_tooltip": "Concurrency · {{value}} max concurrent runs"
+    "service_tier_clear_title": "Clear the speed override and let the local Codex configuration decide"
   },
   "model_dropdown": {
     "label": "Model",
@@ -362,10 +274,7 @@
     "discard_dialog_title": "Discard unsaved changes?",
     "discard_dialog_description": "You have unsaved changes in this tab. Leaving now will discard them.",
     "discard_keep": "Keep editing",
-    "discard_confirm": "Discard changes",
-    "overview": "Overview",
-    "page_navigation_aria": "Agent page",
-    "session_policy": "Session management"
+    "discard_confirm": "Discard changes"
   },
   "creation_studio": {
     "title": "Create an agent",
@@ -374,12 +283,7 @@
     "step_ai": "Build through conversation",
     "modes": {
       "ai": {
-        "title": "Build with AI",
-        "description": "Create an editable configuration through conversation."
-      },
-      "template": {
-        "title": "Use a template",
-        "description": "Start from curated instructions and skills, then adapt every detail to your workspace."
+        "title": "Build with AI"
       }
     },
     "sections": {
@@ -387,8 +291,7 @@
       "behavior": "Behavior & capabilities",
       "execution": "Execution",
       "execution_hint": "Unspecified options use the runtime defaults.",
-      "access": "Access",
-      "type": "Type"
+      "access": "Access"
     },
     "thinking_label": "Thinking",
     "speed_label": "Speed",
@@ -426,11 +329,7 @@
       "prompt_assistant": "Help our team plan and write projects",
       "thinking": "Updating the draft...",
       "placeholder": "Describe the agent you need...",
-      "send": "Send message",
-      "setup_title": "Choose a runtime for Agent Builder",
-      "setup_description": "This runtime powers setup and is the default for the new agent.",
-      "start": "Start conversation",
-      "connect_runtime": "Connect a runtime"
+      "send": "Send message"
     },
     "live_draft": "Agent configuration",
     "live_draft_hint": "You can edit the draft directly.",
@@ -450,8 +349,7 @@
       "discard_cancel": "Keep editing",
       "pick_hint": "Pick one to continue.",
       "banner_one": "You have {{count}} unfinished draft",
-      "banner_other": "You have {{count}} unfinished drafts",
-      "banner": "You have {{count}} unfinished draft(s)"
+      "banner_other": "You have {{count}} unfinished drafts"
     },
     "close": "Close",
     "steps": {
@@ -476,6 +374,7 @@
       "next": "What next",
       "assign_title": "Assign its first task",
       "mention_title": "Mention it in an issue",
+      "chat_title": "Chat with it",
       "squad_title": "Add it to a squad",
       "open_squad_title": "Open {{squad}}",
       "open_agent": "Open agent",
@@ -521,16 +420,7 @@
       "footer_selected": "Selected:",
       "cancel": "Cancel",
       "next": "Next"
-    },
-    "back": "Go back",
-    "type_label": "Agent or Role",
-    "type_hint": "A Role is a model-free identity: the tier stamps model and runtime onto each task. Agents keep their own model and runtime.",
-    "type_agent": "Agent",
-    "type_role": "Role",
-    "tier_role_label": "Tier role",
-    "tier_role_hint": "Selects the Role tier table the tier resolver walks. Required for a Role.",
-    "tier_role_none": "Select a tier role",
-    "role_skills_note": "Roles carry no skills of their own: an implementing Agent inherits the preview below at claim time."
+    }
   },
   "create_dialog": {
     "name_label": "Name",
@@ -539,14 +429,7 @@
     "description_placeholder": "What does this agent do?",
     "access": {
       "private_title": "Only me",
-      "private_desc": "Only you can run this agent",
-      "label": "Access",
-      "public_title": "Public",
-      "public_desc": "Choose who can run this agent",
-      "public_workspace_option": "Everyone in this workspace",
-      "public_members_group": "Specific people",
-      "public_members_empty": "No workspace members to choose from",
-      "public_targets_empty_hint": "Pick at least one option below — otherwise the agent stays private."
+      "private_desc": "Only you can run this agent"
     },
     "runtime_label": "Runtime",
     "runtime_filter_mine": "Mine",
@@ -563,10 +446,7 @@
     "squad_join_failed_toast": "Agent \"{{name}}\" was created but couldn't join the squad: {{error}}. You can add it manually from Members.",
     "instructions": {
       "label": "Instructions",
-      "editor_placeholder": "Write what this agent should do, what to focus on, what to avoid...",
-      "placeholder_blank": "Click to write instructions…",
-      "placeholder_duplicate": "Click to view or edit the duplicated instructions",
-      "collapse": "Collapse"
+      "editor_placeholder": "Write what this agent should do, what to focus on, what to avoid..."
     },
     "skills_section": {
       "label": "Skills",
@@ -582,20 +462,8 @@
     },
     "avatar": {
       "change_aria": "Change avatar",
-      "remove_aria": "Remove avatar",
-      "upload_aria": "Upload avatar",
-      "select_image_toast": "Please select an image file.",
-      "upload_failed_toast": "Avatar upload failed"
-    },
-    "title_create": "Create Agent",
-    "title_duplicate": "Duplicate Agent",
-    "description_duplicate": "Create a new agent based on \"{{name}}\". Instructions, env, and skills are copied for you.",
-    "visibility_label": "Visibility",
-    "create": "Create",
-    "creating": "Creating...",
-    "cancel": "Cancel",
-    "create_failed_toast": "Failed to create agent",
-    "skill_attach_failed_toast": "Agent created, but failed to attach skills: {{error}}"
+      "remove_aria": "Remove avatar"
+    }
   },
   "conversation_starters": {
     "label": "Conversation starters",
@@ -671,9 +539,7 @@
       "reveal_action": "Reveal & edit",
       "revealing": "Revealing...",
       "reveal_failed_toast": "Failed to load env values",
-      "empty_editable": "No environment variables configured.",
-      "intro_readonly": "Injected into the agent process at launch. Only workspace owners and admins can read or edit values; every reveal and edit is recorded in the workspace audit log.",
-      "empty_readonly": "No environment variables configured."
+      "empty_editable": "No environment variables configured."
     },
     "custom_args": {
       "intro": "Add CLI arguments passed when this agent starts.",
@@ -854,9 +720,7 @@
       "add_dialog_confirm_one": "Add {{count}} skill",
       "add_dialog_confirm_other": "Add {{count}} skills",
       "add_dialog_cancel": "Cancel",
-      "add_failed_toast": "Failed to add skill",
-      "add_dialog_search_placeholder": "Search skills",
-      "add_dialog_no_match": "No skills match your search."
+      "add_failed_toast": "Failed to add skill"
     },
     "activity": {
       "status": {
@@ -905,16 +769,7 @@
       "cancel_failed_toast": "Failed to cancel run",
       "started_prefix": "Started {{when}}",
       "dispatched_prefix": "Dispatched {{when}}",
-      "queued_prefix": "Queued {{when}}",
-      "subtitle_no_active": "No active work",
-      "subtitle_active_one": "{{count}} active run",
-      "subtitle_active_other": "{{count}} active runs",
-      "subtitle_performance": "Performance",
-      "subtitle_no_recent": "Nothing finished yet",
-      "subtitle_recent_progress": "{{shown}} of {{total}} runs",
-      "subtitle_recent_latest": "{{count}} latest runs",
-      "avg_duration": "avg {{value}}",
-      "failed_count": "{{count}} failed"
+      "queued_prefix": "Queued {{when}}"
     },
     "connected_apps": {
       "loading": "Loading apps...",
@@ -931,30 +786,7 @@
       "enable": "Enable {{app}}",
       "account_for": "Account for {{app}}",
       "connect_hint": "Connect another account in Settings if you don’t see the app you need.",
-      "available_personal": "Your account",
-      "team_connected": "Team account connected",
-      "team_missing": "Team account not connected",
-      "personal_connected": "Your account is connected",
-      "personal_missing": "You haven't connected this app"
-    },
-    "integrations": {
-      "members_note": "Only workspace owners and admins can manage this connection. You can view connected bots in Settings → Integrations."
-    },
-    "composio_mcp": {
-      "subtitle": "Check a toolkit to let this agent mount it as an MCP server — but only when you (its creator) are the one who triggered the run, directly or down a sub-agent chain.",
-      "loading": "Loading your connections…",
-      "load_failed": "Couldn't load your connected apps. Try again shortly.",
-      "empty_title": "No connected apps yet",
-      "empty_link_to_settings": "Connect one in Settings → Integrations",
-      "connected": "Connected",
-      "toggle_aria": "Allow {{toolkit}} for this agent",
-      "saving": "Saving…",
-      "save_failed_toast": "Couldn't save — please try again",
-      "redacted_title": "Configured — hidden from your view",
-      "redacted_hint": "Only the agent's creator can view or change which apps it may use.",
-      "shared_warning": "This agent is shared. People who can run this agent may use the Composio apps you enable here. Use Private or narrow the access list if these apps expose sensitive data.",
-      "workspace_warning": "Public to workspace: any workspace member may use these Composio apps through this agent.",
-      "open_settings": "Open settings"
+      "available_personal": "Your account"
     }
   },
   "char_counter": {
@@ -998,16 +830,7 @@
     "trigger_members_count_other": "{{count}} people",
     "run_logs_title": "Run logs",
     "restrict_tool_details_label": "Restrict tool details",
-    "restrict_tool_details_desc": "Only the agent's owner and workspace admins can see tool inputs and outputs in its runs. Everyone else sees which tools ran and how long they took.",
-    "trigger_private": "Only me",
-    "trigger_workspace": "Workspace",
-    "trigger_members_count": "{{count}} people",
-    "trigger_team": "Team",
-    "shared_title": "Shared",
-    "shared_desc": "Choose the workspace or specific people who can run this agent",
-    "team_desc": "Grant access to a whole team",
-    "team_coming_soon": "Coming soon",
-    "public_group": "Public access"
+    "restrict_tool_details_desc": "Only the agent's owner and workspace admins can see tool inputs and outputs in its runs. Everyone else sees which tools ran and how long they took."
   },
   "profile_card": {
     "unavailable": "Agent unavailable",
@@ -1045,7 +868,6 @@
     "patch_body_truncated": "... (body truncated)",
     "display_clipped": "... (too long to show in full — only the start is displayed)",
     "output_truncated_note": "Output was too long — only the beginning was kept.",
-    "original_output_bytes_note": "Full output was {{bytes}} — only the beginning was kept.",
     "patch_no_content": "(no content reported)",
     "patch_summary_more": "{{path}} +{{extra}} more",
     "status_queued": "Queued",
@@ -1106,6 +928,7 @@
     "kind_tool": "Tool",
     "kind_thinking": "Thinking",
     "kind_error": "Error",
+    "kind_steer": "Added message",
     "group_calls_one": "{{count}} call",
     "group_calls_other": "{{count}} calls",
     "step_running": "Still running",
@@ -1168,46 +991,7 @@
     "tool_details_hidden_title": "Tool input and output are hidden",
     "tool_details_hidden_body": "Only this agent's owner and workspace admins can see them.",
     "tool_details_hidden_toolbar": "Tool details hidden",
-    "tool_details_restricted_toolbar": "Tool details visible to owner and admins only",
-    "fact_created": "Created {{time}}",
-    "tab_transcript": "Transcript",
-    "tab_trajectory": "Trajectory",
-    "tab_context": "Context",
-    "fidelity_anchored": "Anchored (init_context + stream)",
-    "fidelity_anchored_measured": "Anchored (measured step telemetry)",
-    "fidelity_estimated_receipt": "Estimated (receipt + stream)",
-    "fidelity_estimated_stream": "Estimated (stream only)",
-    "context_composition_title": "Context composition",
-    "context_evolution_title": "Context evolution",
-    "context_browser_title": "Context browser",
-    "context_dna_title": "DNA flat view",
-    "trajectory_perf_title": "Performance",
-    "trajectory_wall": "Wall",
-    "trajectory_model": "Model",
-    "trajectory_tool": "Tool",
-    "trajectory_tools": "Tools",
-    "trajectory_errors": "Errors",
-    "trajectory_cache_hit": "Cache hit",
-    "trajectory_truncated": "Truncated",
-    "trajectory_slowest_tools": "Slowest tools",
-    "trajectory_step_telemetry_title": "Per-step tokens (measured)",
-    "trajectory_step_telemetry_row": "#{{seq}} {{kind}} · {{model}} · {{tokens}} · {{ctx}} ctx · {{duration}} {{unit}}",
-    "context_band_target": "Target 20-30K",
-    "context_in_band": "In band",
-    "context_out_of_band": "Out of band",
-    "unit_ms": "ms",
-    "fidelity_label": "Fidelity",
-    "context_chart_total": "Total",
-    "context_chart_delta": "Delta",
-    "context_view_browser": "Browser",
-    "context_view_dna": "DNA",
-    "cat_system": "System / Brief",
-    "cat_rules": "Rules / Project",
-    "cat_skills": "Skills",
-    "cat_memory": "Memory (MOCT)",
-    "cat_task": "Task Prompt",
-    "cat_assistant": "Assistant / Thinking",
-    "cat_tools": "Tool Calls & Results"
+    "tool_details_restricted_toolbar": "Tool details visible to owner and admins only"
   },
   "task_failure": {
     "cancelled_by_system": "Cancelled by the system",
@@ -1224,7 +1008,6 @@
       "iteration_limit": "Hit the iteration limit",
       "agent_blocked": "Waiting on human input",
       "api_invalid_request": "Rejected by the model API",
-      "prompt_policy_refused": "Provider refused the turn under its usage policy",
       "skill_bundle_unavailable": "Couldn't download the agent's skills",
       "runtime_cli_timeout": "Local runtime CLI timed out",
       "environment_prepare_failed": "Couldn't prepare the execution environment",
@@ -1268,18 +1051,7 @@
     "section_access": "Access",
     "section_runtime": "Runtime",
     "section_owner": "Owner",
-    "section_model": "Model",
-    "section_type": "Type",
-    "result_count_title": "Matching agents / agents in scope",
-    "filter_label": "Filter",
-    "filter_active_count_one": "{{count}} filter",
-    "filter_active_count_other": "{{count}} filters",
-    "clear_filters": "Clear filters",
-    "display": "Display",
-    "sort_by": "Sort by",
-    "direction_asc": "Ascending",
-    "direction_desc": "Descending",
-    "section_columns": "Columns"
+    "section_model": "Model"
   },
   "intro": {
     "title": "Hire your first AI teammate",
@@ -1340,39 +1112,46 @@
     "danger_zone": "Danger zone",
     "restore_label": "Restore agent"
   },
-  "sort": {
-    "label_recent": "Recent activity",
-    "label_name": "Name",
-    "label_runs": "Most runs",
-    "label_created": "Recently created"
-  },
-  "runtime_filter": {
-    "all": "All runtimes",
-    "section_local": "Local",
-    "section_remote": "Remote",
-    "section_cloud": "Cloud",
-    "agent_count_one": "{{count}} agent",
-    "agent_count_other": "{{count}} agents",
-    "empty": "No machines yet"
-  },
-  "skill_attach": {
-    "trigger_aria": "Attach a workspace skill",
-    "trigger_label": "Attach"
-  },
-  "actions": {
-    "selected_one": "{{count}} selected",
-    "selected_other": "{{count}} selected",
-    "clear_selection": "Clear selection"
-  },
-  "account_field": {
-    "label": "Account",
-    "runtime_default": "Runtime default",
-    "any": "Any account",
-    "hint": "Which Freebuff account runs this agent. “Any account” picks the least busy one for each run."
-  },
-  "freebuff_account_field": {
-    "label": "Account",
-    "runtime_default": "Runtime default",
-    "hint": "Which Freebuff-CLI account runs this agent."
+  "bulk_env": {
+    "title_set_one": "Set environment variables on {{count}} agent",
+    "title_set_other": "Set environment variables on {{count}} agents",
+    "title_unset_one": "Remove environment variables from {{count}} agent",
+    "title_unset_other": "Remove environment variables from {{count}} agents",
+    "mode_set": "Set",
+    "mode_unset": "Remove",
+    "set_hint": "Paste a .env file to fill several rows. Variables you don't list stay as they are.",
+    "add_row": "Add row",
+    "invalid_key": "\"{{key}}\" isn't a valid name. Use letters, digits and underscores, not starting with a digit.",
+    "duplicate_key": "\"{{key}}\" is listed twice.",
+    "preview_heading": "After applying",
+    "preview_failed": "Couldn't load the preview. Try again.",
+    "preview_retry": "Retry",
+    "chip_added": "added",
+    "chip_overwritten": "overwritten",
+    "chip_removed": "removed",
+    "unchanged": "No change",
+    "unchanged_unset": "Doesn't have these variables",
+    "skipped_forbidden": "Skipped · you can't edit this agent",
+    "skipped_runtime": "Skipped · its runtime doesn't take environment variables",
+    "skipped_not_found": "Skipped · not found",
+    "skipped_error": "Not updated",
+    "running_note": "Running · applies from the next run",
+    "summary_added_one": "{{count}} added",
+    "summary_added_other": "{{count}} added",
+    "summary_overwritten_one": "{{count}} overwritten",
+    "summary_overwritten_other": "{{count}} overwritten",
+    "summary_removed_one": "{{count}} removed",
+    "summary_removed_other": "{{count}} removed",
+    "summary_skipped_one": "{{count}} skipped",
+    "summary_skipped_other": "{{count}} skipped",
+    "apply_set_one": "Apply to {{count}} agent",
+    "apply_set_other": "Apply to {{count}} agents",
+    "apply_unset_one": "Remove from {{count}} agent",
+    "apply_unset_other": "Remove from {{count}} agents",
+    "applied_toast_one": "Updated {{count}} agent",
+    "applied_toast_other": "Updated {{count}} agents",
+    "partial_toast": "Updated {{updated}}; {{failed}} failed. Your input is kept so you can retry.",
+    "unconfirmed_toast": "Couldn't confirm the result. Check the agents' environment variables before retrying.",
+    "apply_failed_toast": "Failed to update environment variables"
   }
 }

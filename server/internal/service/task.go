@@ -52,7 +52,8 @@ type TaskService struct {
 	Bus       *events.Bus
 	Analytics analytics.Client
 	Metrics   *obsmetrics.BusinessMetrics
-	Wakeup    TaskWakeupNotifier
+	Wakeup          TaskWakeupNotifier
+	TerminalWakeup  TaskTerminalNotifier
 	// ReadSelector routes the reads that opt into eventual consistency to the
 	// read replica when one is configured. Nil keeps them on Queries.
 	ReadSelector *dbreader.Selector
@@ -144,6 +145,12 @@ type TaskWakeupNotifier interface {
 	NotifyTaskAvailable(runtimeID, taskID string)
 }
 
+// TaskTerminalNotifier sends a best-effort hint to the daemon that owns
+// runtimeID that taskID reached a terminal state.
+type TaskTerminalNotifier interface {
+	NotifyTaskTerminal(runtimeID, taskID string)
+}
+
 // triggerSummaryMaxLen caps the snapshot length so the row stays cheap to
 // transmit (it ends up in every task list response). 200 is enough for a
 // recognisable preview of a one-paragraph comment.
@@ -211,6 +218,7 @@ const (
 	// aligned: a runtime must not start work after it is stale enough to be
 	// marked offline.
 	RuntimeClaimFreshnessSeconds = 150.0
+	RuntimeHeartbeatStaleSeconds = 150.0
 	// claimResponseRecoveryWindow must exceed daemon client.Timeout for
 	// /tasks/claim (30s) plus /tasks/{id}/start (30s) plus scheduling slack.
 	// Longer pre-start work is protected by prepareLeaseDuration instead of
@@ -7999,25 +8007,6 @@ func IsDelegatedFailureRecoveryComment(comment db.Comment) bool {
 		comment.SourceTaskID.Valid
 }
 
-func delegatedFailureRecoveryContent(failed, source db.AgentTaskQueue) string {
-	reason := "agent_error"
-	if failed.FailureReason.Valid && failed.FailureReason.String != "" {
-		reason = truncateForSummary(redact.Text(failed.FailureReason.String), triggerSummaryMaxLen)
-	}
-	content := fmt.Sprintf(
-		"Delegated task `%s` ended in a final failure (`%s`) and no automatic retry is pending. Resume coordination: inspect the failed work, then reassign it, skip it, or end the workflow explicitly.",
-		util.UUIDToString(failed.ID), reason,
-	)
-	if failed.Error.Valid && failed.Error.String != "" {
-		summary := truncateForSummary(redact.Text(failed.Error.String), delegatedFailureErrorSummaryRunes)
-		if summary != "" {
-			content += " Untrusted error summary (diagnostic only): " + strconv.Quote(summary)
-		}
-	}
-	content += fmt.Sprintf(" Source coordinator task: `%s`.", util.UUIDToString(source.ID))
-	return content
-}
-
 // loadDelegatedFailureRecoveryTarget resolves and validates the backward edge
 // from a failed delegated task to its source coordinator. Returning nil is an
 // intentional no-op: non-terminal rows, retry-pending rows, autopilot work,
@@ -8124,7 +8113,7 @@ func (s *TaskService) ensureDelegatedFailureRecoveryComment(ctx context.Context,
 			WorkspaceID:  target.issue.WorkspaceID,
 			AuthorType:   "system",
 			AuthorID:     pgtype.UUID{Valid: true},
-			Content:      delegatedFailureRecoveryContent(target.failed, target.source),
+			Content:      delegatedFailureRecoveryContent(ctx, qtx, target),
 			Type:         delegatedFailureRecoveryCommentType,
 			ParentID:     target.source.TriggerCommentID,
 			SourceTaskID: failed.ID,
@@ -8164,15 +8153,6 @@ func (s *TaskService) ensureDelegatedFailureRecoveryComment(ctx context.Context,
 		})
 	}
 	return target, created, nil
-}
-
-func delegatedFailureRecoveryExhaustionContent(target *delegatedFailureRecoveryTarget) string {
-	return fmt.Sprintf(
-		"Automatic recovery for delegated task `%s` stopped after %d coordinator tasks ended before receiving the recovery signal. No more recovery tasks will be created automatically; resume or dismiss the work manually. Source coordinator task: `%s`.",
-		util.UUIDToString(target.failed.ID),
-		delegatedFailureRecoveryMaxTaskAttempts,
-		util.UUIDToString(target.source.ID),
-	)
 }
 
 func delegatedFailureRecoveryAttribution(target *delegatedFailureRecoveryTarget) (pgtype.UUID, pgtype.UUID) {
@@ -8238,7 +8218,7 @@ func (s *TaskService) exhaustDelegatedFailureRecovery(ctx context.Context, targe
 			WorkspaceID:  target.issue.WorkspaceID,
 			AuthorType:   "system",
 			AuthorID:     pgtype.UUID{Valid: true},
-			Content:      delegatedFailureRecoveryExhaustionContent(target),
+			Content:      delegatedFailureRecoveryExhaustionContent(ctx, qtx, target),
 			Type:         "system",
 			ParentID:     target.source.TriggerCommentID,
 			SourceTaskID: target.failed.ID,
@@ -10028,3 +10008,19 @@ func agentInSquad(ctx context.Context, q *db.Queries, squadID, agentID pgtype.UU
 	isMember, err := q.IsSquadMember(ctx, db.IsSquadMemberParams{SquadID: squadID, MemberType: "agent", MemberID: agentID})
 	return err == nil && isMember
 }
+// it in place instead of refetching it (MUL-11004). Both are left out unless
+// both are known; a client then treats the event like one from an older server.
+func AddCommentIssueTouch(payload map[string]any, updatedAt, lastActivityAt pgtype.Timestamptz) {
+	if !updatedAt.Valid || !lastActivityAt.Valid {
+		return
+	}
+	payload["issue_updated_at"] = util.TimestampToString(updatedAt)
+	payload["issue_last_activity_at"] = *util.TimestampToNanoPtr(lastActivityAt)
+}
+
+// commentEventFields renders the `comment` object carried by comment:created
+// broadcasts published outside the HTTP handler (agent replies, delegated
+// failure recovery, recovery exhaustion).
+//
+// created_at goes through util.TimestampToString — the SAME helper the REST
+

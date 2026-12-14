@@ -648,6 +648,10 @@ type Daemon struct {
 	// Unowned directories remain untouched; warn once per path per daemon.
 	gcUnownedWarnings sync.Map
 
+	// trash stages deleted task/artifact directories via O(1) same-volume
+	// rename into .gc-trash/ and removes them serially in the background.
+	trash *trashManager
+
 	// agentsAvailable holds the current built-in agent CLI availability set —
 	// the same shape as cfg.Agents, which it supersedes as the read path.
 	//
@@ -857,6 +861,8 @@ type Daemon struct {
 
 	activeEnvRootsMu   sync.Mutex
 	activeEnvRootsCond *sync.Cond      // signalled when an in-flight env-root GC mutation finishes
+	pendingEnvRootMarks atomic.Int64    // tasks dispatched via poller that have not yet registered their env root in activeEnvRoots
+	gcMu               sync.Mutex      // serializes background GC cycles and manual `daemon gc` runs
 	activeEnvRoots     map[string]int  // env root guard key -> reference count (handles reuse paths marked twice)
 	deletingEnvRoots   map[string]bool // env roots reserved by GC; new tasks wait until the mutation finishes
 
@@ -893,14 +899,20 @@ type Daemon struct {
 
 	runner             taskRunner    // executes agent tasks; set to d.runTask by New(), overridable in tests
 	cancelPollInterval time.Duration // how often handleTask polls for server-side cancellation; overridable in tests
+	// hintedCancelPollInterval replaces cancelPollInterval while the server
+	// pushes daemon:task_terminal over a live WebSocket; taskTerminalSignals
+	// routes those hints to the task's watchers. Zero uses the default.
+	hintedCancelPollInterval time.Duration
+	taskTerminalSignals      taskTerminalSignals
 	// taskSlotWait is the brief semaphore wait before the capacity backoff.
 	// New sets the production default; tests shorten it to reach that branch.
 	taskSlotWait time.Duration
 	// taskSupplementSignals carries content-free server hints to the exact
 	// negotiated task. The two intervals are production defaults in New and
 	// independently overridable by focused tests.
-	taskSupplementSignals       taskSupplementSignals
-	taskSupplementPollInterval  time.Duration
+	taskSupplementSignals            taskSupplementSignals
+	taskSupplementPollInterval       time.Duration
+	hintedTaskSupplementPollInterval time.Duration
 	taskSupplementReadyInterval time.Duration
 	// dshSummary is the per-session prompt-cache summary clock (S3-B1). It
 	// lives in the daemon, never as an idle process: when a dsh run ends it
@@ -971,6 +983,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		wsHBLastAck:                 make(map[string]time.Time),
 		activeEnvRoots:              make(map[string]int),
 		deletingEnvRoots:            make(map[string]bool),
+		trash:                       newTrashManager(cfg.WorkspacesRoot, logger),
 		activeStores:                make(map[string]int),
 		deletingStores:              make(map[string]bool),
 		localPathLocks:              NewLocalPathLocker(),
@@ -13121,4 +13134,31 @@ func appendUniqueStr(slice []string, v string) []string {
 		}
 	}
 	return append(slice, v)
+}
+
+func (d *Daemon) snapshotActiveEnvRoots() []string {
+	d.activeEnvRootsMu.Lock()
+	defer d.activeEnvRootsMu.Unlock()
+	if len(d.activeEnvRoots) == 0 {
+		return nil
+	}
+	roots := make([]string, 0, len(d.activeEnvRoots))
+	for key, count := range d.activeEnvRoots {
+		if count > 0 {
+			roots = append(roots, key)
+		}
+	}
+	return roots
+}
+
+// SetClientToken configures the HTTP client token for standalone CLI helpers.
+func (d *Daemon) SetClientToken(token string) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		d.client = nil
+		return
+	}
+	if d.client != nil {
+		d.client.SetToken(token)
+	}
 }

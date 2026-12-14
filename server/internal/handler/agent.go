@@ -373,9 +373,10 @@ func openclawModelOverride(raw []byte) string {
 // RepoData holds repository information included in claim responses so the
 // daemon can set up worktrees for each workspace repo.
 type RepoData struct {
-	URL         string `json:"url"`
-	Description string `json:"description,omitempty"`
-	Ref         string `json:"ref,omitempty"`
+	URL         string   `json:"url"`
+	Description string   `json:"description,omitempty"`
+	Ref         string   `json:"ref,omitempty"`
+	SparsePaths []string `json:"sparse_paths,omitempty"`
 }
 
 // ProjectResourceData is the wire shape for a project resource included in a
@@ -3888,7 +3889,7 @@ func (h *Handler) acpThinkingDecision(ctx context.Context, provider string, runt
 	if !agent.UsesACPCatalogThinking(provider) {
 		return acpEffortPresent
 	}
-	snapshot, partial := h.currentModelCatalog(ctx, uuidToString(runtimeID), uuidToString(runtimeID), provider)
+	snapshot, partial := h.currentModelCatalog(ctx, uuidToString(runtimeID), provider)
 	if partial {
 		for _, entry := range snapshot.Models {
 			if model == "" && !entry.Default || model != "" && entry.ID != model {
