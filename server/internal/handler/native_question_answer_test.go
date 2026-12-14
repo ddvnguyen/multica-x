@@ -91,7 +91,7 @@ func wantConflictCode(t *testing.T, resp *testutil.Response, code string) {
 
 // claimSupplement moves the answer's receipt to delivering, which is what the
 // daemon does before it acknowledges success or failure.
-func claimSupplement(t *testing.T, f supplementFixture, commentID string) {
+func claimSupplementFixture(t *testing.T, f supplementFixture, commentID string) {
 	t.Helper()
 	dbfx.Exec(t, `UPDATE task_supplement SET status = 'delivering', attempt_count = attempt_count + 1
 		WHERE comment_id = $1 AND task_id = $2`, commentID, f.taskID)
@@ -278,7 +278,7 @@ func TestNativeQuestionAnswerRetryAfterFailedDelivery(t *testing.T) {
 	answerRequest(t, f.supplementFixture, f.askSeq, "0199a4e8-22ce-7b01-bba5-000000000111", "Web").
 		Want(http.StatusCreated).JSON(&created)
 
-	claimSupplement(t, f.supplementFixture, created.ID)
+	claimSupplementFixture(t, f.supplementFixture, created.ID)
 	ack := withURLParams(newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{
 		"delivered": false, "error": protocol.TaskSupplementFailureProviderRejected,
 	}), "taskId", f.taskID, "commentId", created.ID)
@@ -347,7 +347,7 @@ func TestNativeDecisionReceiptStates(t *testing.T) {
 		t.Fatalf("queued row receipt = %v, want %s", queued.ResponseID, created.ID)
 	}
 
-	claimSupplement(t, f.supplementFixture, created.ID)
+	claimSupplementFixture(t, f.supplementFixture, created.ID)
 	ack := withURLParams(newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{
 		"delivered": false, "error": protocol.TaskSupplementFailureTurnEnded,
 	}), "taskId", f.taskID, "commentId", created.ID)
@@ -361,7 +361,7 @@ func TestNativeDecisionReceiptStates(t *testing.T) {
 		t.Fatalf("failed row reason = %v", failed.ReceiptReason)
 	}
 
-	claimSupplement(t, f.supplementFixture, created.ID)
+	claimSupplementFixture(t, f.supplementFixture, created.ID)
 	redeliver := withURLParams(newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{
 		"delivered": true,
 	}), "taskId", f.taskID, "commentId", created.ID)

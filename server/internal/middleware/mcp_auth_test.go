@@ -20,7 +20,7 @@ func TestAuth_RejectsMCPScopedPATOnRESTAPI(t *testing.T) {
 	mock.ExpectGet("mul:auth:pat:v4:" + hash).SetVal(`{"u":"user-1","p":"mul_mcp_only","s":["mcp:read"]}`)
 
 	called := false
-	h := Auth(nil, cache, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := Auth(nil, cache, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -47,7 +47,7 @@ func TestDaemonAuth_RejectsMCPScopedPAT(t *testing.T) {
 	mock.ExpectGet("mul:auth:pat:v4:" + hash).SetVal(`{"u":"user-1","p":"mul_mcp_only","s":["mcp:read","mcp:write"]}`)
 
 	called := false
-	h := DaemonAuth(nil, cache, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := DaemonAuth(nil, cache, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -75,7 +75,7 @@ func TestDaemonAuth_AttachesWorkspaceBoundPATContext(t *testing.T) {
 
 	var gotPAT PATAuth
 	var hasPAT bool
-	h := DaemonAuth(nil, cache, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := DaemonAuth(nil, cache, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPAT, hasPAT = PersonalAccessTokenFromContext(r.Context())
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -208,7 +208,7 @@ func TestAuthAndDaemonAuth_RejectMCPOAuthAccessToken(t *testing.T) {
 	})
 
 	t.Run("DaemonAuth rejects moa_ token", func(t *testing.T) {
-		h := DaemonAuth(nil, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := DaemonAuth(nil, nil, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			t.Fatal("DaemonAuth must not accept moa_ OAuth access token")
 		}))
 		req := httptest.NewRequest(http.MethodPost, "/api/daemon/register", nil)

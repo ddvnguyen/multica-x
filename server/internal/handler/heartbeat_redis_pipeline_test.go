@@ -270,7 +270,7 @@ func TestDaemonWSHeartbeat_PipelinedProbesFindQueuedWork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create update: %v", err)
 	}
-	models, err := h.ModelListStore.Create(ctx, runtimeID)
+	models, err := h.ModelListStore.Create(ctx, runtimeID, "")
 	if err != nil {
 		t.Fatalf("create model list request: %v", err)
 	}

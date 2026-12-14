@@ -136,7 +136,7 @@ func TestReportModelListResult_FallbackWithoutCacheReturnsReportedModels(t *test
 	ctx := context.Background()
 	cache := withModelListStores(t)
 
-	request, err := testHandler.ModelListStore.Create(ctx, testRuntimeID)
+	request, err := testHandler.ModelListStore.Create(ctx, testRuntimeID, "")
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}

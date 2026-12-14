@@ -773,6 +773,22 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		// observe the plugin still on disk.
 		_ = removeAntigravityMcpPlugin(mcpPluginDir)
 
+		// agy names the conversation it was asked to resume even when that
+		// conversation is already gone (`conversation "<id>" not found`).
+		// Keeping the id makes the daemon treat the resume as still possible:
+		// antigravity cannot otherwise tell a refusal from any other startup
+		// failure, and a non-empty SessionID suppresses the fresh-session
+		// fallback. Drop the refused id and say so explicitly. Only a failed
+		// run counts: a timeout or cancellation also carries agy's stderr, and
+		// flagging it would discard a session that was still usable.
+		resumeRejected := false
+		if finalStatus == "failed" && antigravityConversationMissing(finalError, opts.ResumeSessionID) {
+			resumeRejected = true
+			if strings.EqualFold(sessionID, opts.ResumeSessionID) {
+				sessionID = ""
+			}
+		}
+
 		resCh <- Result{
 			Status:     finalStatus,
 			Output:     finalOutput,
@@ -782,6 +798,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			Usage:      usageByModel,
 			// S1: freshest per-request context size for the gate ceiling.
 			LastContextTokens: lastCtx,
+			ResumeRejected:    resumeRejected,
 		}
 	}()
 
@@ -1221,6 +1238,29 @@ func antigravityPrintTimeout(timeout time.Duration) time.Duration {
 // antigravityFormatTimeout renders a Go duration in the `<n>m<n>s` shape the
 // agy CLI accepts (e.g. 20m0s). Sub-second timeouts round up to 1s so the CLI
 // doesn't reject the flag.
+// antigravityConversationMissingRe matches agy's refusal to open a conversation
+// that is no longer on disk. The CLI prints it as the result error and again
+// on stderr (`error: conversation "<uuid>" not found`); withAgentStderr joins
+// the two, so a task row contains the phrase twice.
+var antigravityConversationMissingRe = regexp.MustCompile(
+	`(?i)conversation "([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})" not found`,
+)
+
+// antigravityConversationMissing reports that this run asked to resume
+// resumeID and agy answered that this exact conversation does not exist.
+// A different id, or the same words on a cold start, is not a resume refusal.
+func antigravityConversationMissing(errText, resumeID string) bool {
+	if errText == "" || resumeID == "" {
+		return false
+	}
+	for _, match := range antigravityConversationMissingRe.FindAllStringSubmatch(errText, -1) {
+		if strings.EqualFold(match[1], resumeID) {
+			return true
+		}
+	}
+	return false
+}
+
 func antigravityFormatTimeout(d time.Duration) string {
 	if d < time.Second {
 		d = time.Second

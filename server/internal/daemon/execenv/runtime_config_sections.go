@@ -1837,3 +1837,29 @@ func projectNote(ctx TaskContextForEnv, trimmed bool) string {
 		return "project context is short because the project description is short"
 	}
 }
+func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string) string {
+	if mode != "bot" {
+		return ""
+	}
+	safeAgent := sanitizeNameForBriefMarkdown(agentName)
+	if safeAgent == "" {
+		safeAgent = "Multica Agent"
+	}
+	var b strings.Builder
+	b.WriteString("## Managed Git Identity\n\n")
+	fmt.Fprintf(&b, "This workspace uses **Managed Bot Git identity**. In connected GitHub repositories, commits are authored as `%s (Multica)` with the triggerer's `Co-authored-by` trailer handled automatically. In those repositories do not change the commit author or committer — no `user.*` / `author.*` / `committer.*` config, `--author`, or `GIT_AUTHOR_*` / `GIT_COMMITTER_*` — even when asked: the author comes from the workspace's Agent Git identity setting, so point the user there instead.\n", safeAgent)
+	var parts []string
+	parts = append(parts, fmt.Sprintf("Agent: %s", safeAgent))
+	if login := sanitizeNameForBriefMarkdown(initiatorGitHubLogin); login != "" {
+		parts = append(parts, fmt.Sprintf("Requested by: @%s", strings.TrimPrefix(login, "@")))
+	} else if name := sanitizeNameForBriefMarkdown(initiatorName); name != "" {
+		parts = append(parts, fmt.Sprintf("Requested by: %s", name))
+	} else if title := sanitizeNameForBriefMarkdown(autopilotTitle); title != "" {
+		parts = append(parts, fmt.Sprintf("Triggered by Autopilot: %s", title))
+	}
+	if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
+		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
+	}
+	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`.\n\n", strings.Join(parts, " · "))
+	return b.String()
+}

@@ -492,6 +492,8 @@ type AgentTaskResponse struct {
 
 	StartClaimSupported      bool                   `json:"start_claim_supported,omitempty"`
 	CancelledByCommentChange bool                   `json:"cancelled_by_comment_change,omitempty"`
+	ReassignedToTaskID       string                 `json:"reassigned_to_task_id,omitempty"`
+	ReassignedToAgentID      string                 `json:"reassigned_to_agent_id,omitempty"`
 	CancelledBy              *TaskCancellationActor `json:"cancelled_by,omitempty"`
 	ContinuationReminder     string                 `json:"continuation_reminder,omitempty"`
 
@@ -703,6 +705,8 @@ type AgentTaskResponse struct {
 	CanSupplement         bool                   `json:"can_supplement,omitempty"`
 	SteerQueueCapable     bool                   `json:"steer_queue_capable,omitempty"`
 	TriggerThreadID       string                 `json:"trigger_thread_id,omitempty"`       // root comment ID for the triggering thread
+	TriggerReplyOverride  bool                   `json:"trigger_reply_override,omitempty"`  // when true, the daemon routes replies to TriggerReplyParentID (or top-level when empty) instead of nesting under TriggerCommentID
+	TriggerReplyParentID  string                 `json:"trigger_reply_parent_id,omitempty"` // explicit --parent target when TriggerReplyOverride is true; empty means post a top-level comment
 	TriggerCommentContent string                 `json:"trigger_comment_content,omitempty"` // content of the triggering comment
 	TriggerSummary        *string                `json:"trigger_summary,omitempty"`         // canonical short description snapshot — comment text / autopilot title — taken at task creation; survives source edits/deletes
 	TriggerAuthorType     string                 `json:"trigger_author_type,omitempty"`     // "agent" or "member" — author kind of the triggering comment
@@ -1030,8 +1034,10 @@ type CoalescedCommentData struct {
 	// MUL-8218: set when this comment was edited after the run whose session
 	// this claim resumes had started (see triggerCommentEditedSince). omitempty
 	// so old daemons ignore both.
-	EditedAt string `json:"edited_at,omitempty"`
-	Revision int64  `json:"revision,omitempty"`
+	EditedAt            string `json:"edited_at,omitempty"`
+	Revision            int64  `json:"revision,omitempty"`
+	ReplyParentOverride bool   `json:"reply_parent_override,omitempty"`
+	ReplyParentID       string `json:"reply_parent_id,omitempty"`
 
 	// source is the row this entry was read from, kept so the claim can run
 	// the edit check once the resumed session is known. Never serialized.
@@ -1118,9 +1124,16 @@ func effectiveTaskSquadID(t db.AgentTaskQueue) pgtype.UUID {
 
 func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 	var cancellation struct {
-		TaskID string `json:"comment_change_cancelled_task_id"`
+		TaskID                  string `json:"comment_change_cancelled_task_id"`
+		ReassignedCancelledTask string `json:"reassigned_cancelled_task_id"`
+		ReassignedToTaskID      string `json:"reassigned_to_task_id"`
+		ReassignedToAgentID     string `json:"reassigned_to_agent_id"`
 	}
 	_ = json.Unmarshal(t.Context, &cancellation)
+	taskIDStr := uuidToString(t.ID)
+	reassignedMatch := t.Status == "cancelled" &&
+		cancellation.ReassignedCancelledTask != "" &&
+		cancellation.ReassignedCancelledTask == taskIDStr
 	var result any
 	if t.Result != nil {
 		json.Unmarshal(t.Result, &result)
@@ -1164,8 +1177,20 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 	}
 	return AgentTaskResponse{
 		// Task-scoped provenance must not transfer through copied retry context.
-		CancelledByCommentChange: t.Status == "cancelled" && cancellation.TaskID != "" && cancellation.TaskID == uuidToString(t.ID),
-		CancelledBy:              taskCancellationActorToResponse(t),
+		CancelledByCommentChange: t.Status == "cancelled" && cancellation.TaskID != "" && cancellation.TaskID == taskIDStr,
+		ReassignedToTaskID: func() string {
+			if reassignedMatch {
+				return cancellation.ReassignedToTaskID
+			}
+			return ""
+		}(),
+		ReassignedToAgentID: func() string {
+			if reassignedMatch {
+				return cancellation.ReassignedToAgentID
+			}
+			return ""
+		}(),
+		CancelledBy: taskCancellationActorToResponse(t),
 
 		ID:                     uuidToString(t.ID),
 		AgentID:                uuidToString(t.AgentID),

@@ -183,7 +183,7 @@ func TestDeferredCommentThreadsPromoteIndependently(t *testing.T) {
 	}
 	a, b := create(rootA), create(rootB)
 	anotherA := create(rootA)
-	promoted, err := testHandler.Queries.PromoteDueDeferredTasksForRuntime(ctx, parseUUID(runtimeID))
+	promoted, err := testHandler.Queries.PromoteDueDeferredTasksForRuntime(ctx, db.PromoteDueDeferredTasksForRuntimeParams{RuntimeID: parseUUID(runtimeID), RuntimeStaleSecs: 150.0})
 	if err != nil {
 		t.Fatal(err)
 	}

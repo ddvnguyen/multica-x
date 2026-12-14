@@ -415,7 +415,10 @@ exit 99
 			if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			got := resolveTaskModelSelection(context.Background(), "codex", agent.Command{Path: binary}, tc.in, quietTaskLog())
+			got, err := resolveTaskModelSelection(context.Background(), "codex", agent.Command{Path: binary}, tc.in, quietTaskLog())
+			if err != nil {
+				t.Fatalf("launch selection: %v", err)
+			}
 			if got != tc.want {
 				t.Fatalf("launch selection = %+v, want %+v", got, tc.want)
 			}

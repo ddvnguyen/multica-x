@@ -903,7 +903,7 @@ func TestMcodeSupplementTargetsActivePrompt(t *testing.T) {
 	if !session.SupplementReady() {
 		t.Fatal("supplement never became ready during the active prompt")
 	}
-	if err := session.Supplement(ctx, "also say ORCHID-19"); err != nil {
+	if err := session.Supplement(ctx, "also say ORCHID-19", ""); err != nil {
 		t.Fatalf("supplement was not delivered: %v", err)
 	}
 	for range session.Messages {
@@ -951,7 +951,7 @@ func TestMcodeSupplementReportsTurnEndedWhenMcodeRefuses(t *testing.T) {
 	for !session.SupplementReady() && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	err = session.Supplement(ctx, "note")
+	err = session.Supplement(ctx, "note", "")
 	if !errors.Is(err, ErrSupplementTurnEnded) {
 		t.Fatalf("supplement error = %v, want ErrSupplementTurnEnded", err)
 	}
@@ -985,7 +985,7 @@ func TestMcodeSupplementRequiresSteeredMode(t *testing.T) {
 	for !session.SupplementReady() && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	err = session.Supplement(ctx, "note")
+	err = session.Supplement(ctx, "note", "")
 	if err == nil || errors.Is(err, ErrSupplementTurnEnded) {
 		t.Fatalf("supplement error = %v, want a refusal that is not turn-ended", err)
 	}
