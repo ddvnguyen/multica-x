@@ -438,7 +438,9 @@
   },
   "list": {
     "empty_status": "Nenhuma tarefa",
-    "add_issue_tooltip": "Adicionar tarefa"
+    "add_issue_tooltip": "Adicionar tarefa",
+    "collapse_sub_issues": "Recolher subtarefas",
+    "expand_sub_issues": "Expandir subtarefas"
   },
   "dialog": {
     "title": "Issue",

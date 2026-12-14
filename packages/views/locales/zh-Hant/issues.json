@@ -439,7 +439,9 @@
   },
   "list": {
     "empty_status": "無任務",
-    "add_issue_tooltip": "新建任務"
+    "add_issue_tooltip": "新建任務",
+    "collapse_sub_issues": "摺疊子任務",
+    "expand_sub_issues": "展開子任務"
   },
   "dialog": {
     "title": "問題",

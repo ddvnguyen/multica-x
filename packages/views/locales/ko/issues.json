@@ -439,7 +439,9 @@
   },
   "list": {
     "empty_status": "태스크 없음",
-    "add_issue_tooltip": "태스크 추가"
+    "add_issue_tooltip": "태스크 추가",
+    "collapse_sub_issues": "하위 작업 접기",
+    "expand_sub_issues": "하위 작업 펼치기"
   },
   "dialog": {
     "title": "이슈",

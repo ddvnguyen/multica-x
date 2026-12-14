@@ -447,7 +447,9 @@
   },
   "list": {
     "empty_status": "No issues",
-    "add_issue_tooltip": "Add issue"
+    "add_issue_tooltip": "Add issue",
+    "collapse_sub_issues": "Collapse sub-issues",
+    "expand_sub_issues": "Expand sub-issues"
   },
   "dialog": {
     "title": "Issue",

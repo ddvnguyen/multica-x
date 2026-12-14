@@ -81,7 +81,9 @@ import { useIssueSurfaceData } from "./use-issue-surface-data";
 import {
   useIssueStatusBranches,
   type IssueStatusPagination,
+  type IssueStatusPageState,
 } from "./use-issue-status-branches";
+import { useIssueNoneBranch } from "./use-issue-none-branch";
 import {
   useIssueGroupBranches,
   type IssueGroupBranches,
@@ -126,6 +128,8 @@ export interface IssueSurfaceController {
   columnStatuses: IssueStatus[];
   /** Exact server counts plus cursor controls for List/status Board. */
   statusPagination?: IssueStatusPagination;
+  /** M-920: the single globally-sorted page for the "No grouping" list. */
+  nonePage?: IssueStatusPageState;
   /** Exact group catalog plus independent row cursors for Assignee/Property
    * Board and compound Swimlane cells. */
   groupBranches?: IssueGroupBranches;
@@ -451,14 +455,21 @@ export function useIssueSurfaceController({
   const usesTable = effectiveViewMode === "table";
   const activeSearch = usesTable ? tableSearch : search;
   const debouncedActiveSearch = useDebouncedTableSearch(activeSearch);
+  // M-920: the "No grouping" list sorts and pages globally through the
+  // `{ kind: "none" }` branch — never by concatenating status buckets.
+  const isNoneList = effectiveViewMode === "list" && grouping === "none";
   const usesServerStatusSurface =
-    effectiveViewMode === "list" ||
+    (effectiveViewMode === "list" && !isNoneList) ||
     (effectiveViewMode === "board" && effectiveGrouping === "status");
+  const usesServerNoneSurface = isNoneList;
   const usesServerGroupSurface =
     (effectiveViewMode === "board" && effectiveGrouping !== "status") ||
     effectiveViewMode === "swimlane";
   const usesServerFacets =
-    usesTable || usesServerStatusSurface || usesServerGroupSurface;
+    usesTable ||
+    usesServerStatusSurface ||
+    usesServerGroupSurface ||
+    usesServerNoneSurface;
   const statusColumnsForFilters = useMemo(
     // Exclusion needs no category: it only removes the listed keys.
     () =>
@@ -495,12 +506,16 @@ export function useIssueSurfaceController({
         ),
         projectWorkflow,
       );
+      // M-920: the flat list has no collapsible groups — a collapsed status
+      // must not drop its issues from the window.
+      if (effectiveViewMode === "list" && grouping === "none") return visible;
       return effectiveViewMode === "list"
         ? visible.filter((status) => !listCollapsedStatuses.includes(status))
         : visible;
     },
     [
       effectiveViewMode,
+      grouping,
       listCollapsedStatuses,
       catalog,
       columnStatus,
@@ -844,6 +859,11 @@ export function useIssueSurfaceController({
     facetsFetching: tableFacetsQuery.isFetching,
     enabled: usesServerStatusSurface && !statusFilterUnresolved && !membershipUnresolved,
   });
+  const serverNoneBranch = useIssueNoneBranch({
+    wsId,
+    query: tableQuerySpec,
+    enabled: usesServerNoneSurface && !statusFilterUnresolved && !membershipUnresolved,
+  });
   const serverGroupSpec = useMemo<IssueTableGroupsRequest["group"]>(() => {
     if (effectiveViewMode === "swimlane") {
       return {
@@ -960,6 +980,7 @@ export function useIssueSurfaceController({
     usesGantt,
     usesTable,
     serverStatusBranches,
+    serverNoneBranch,
     serverGroupBranches,
     ganttShowCompleted,
     statusFilters,
@@ -1108,6 +1129,7 @@ export function useIssueSurfaceController({
     statusPagination: usesServerStatusSurface
       ? data.statusPagination
       : undefined,
+    nonePage: usesServerNoneSurface ? data.nonePage : undefined,
     groupBranches: usesServerGroupSurface
       ? serverGroupBranches
       : undefined,
@@ -1134,7 +1156,10 @@ export function useIssueSurfaceController({
         ? tableFacetsQuery.data
         : undefined,
     facetCountsExact:
-      !usesTable && !usesServerStatusSurface && !usesServerGroupSurface,
+      !usesTable &&
+      !usesServerStatusSurface &&
+      !usesServerGroupSurface &&
+      !usesServerNoneSurface,
     setActiveTableFacet: requestActiveTableFacet,
     setTableSearch,
     openCreateIssue,

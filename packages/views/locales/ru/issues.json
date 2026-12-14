@@ -462,7 +462,9 @@
   },
   "list": {
     "empty_status": "Нет задач",
-    "add_issue_tooltip": "Добавить задачу"
+    "add_issue_tooltip": "Добавить задачу",
+    "collapse_sub_issues": "Свернуть подзадачи",
+    "expand_sub_issues": "Развернуть подзадачи"
   },
   "dialog": {
     "title": "Задача",

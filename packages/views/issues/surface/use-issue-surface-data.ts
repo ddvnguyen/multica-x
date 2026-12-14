@@ -36,7 +36,9 @@ import type { ChildProgress } from "../components/list-row";
 import type {
   IssueStatusBranches,
   IssueStatusPagination,
+  IssueStatusPageState,
 } from "./use-issue-status-branches";
+import type { IssueNoneBranch } from "./use-issue-none-branch";
 import type { IssueGroupBranches } from "./use-issue-group-branches";
 
 const EMPTY_ISSUES: Issue[] = [];
@@ -81,6 +83,8 @@ export interface IssueSurfaceData {
   visibleStatuses: IssueStatus[];
   columnStatuses: IssueStatus[];
   statusPagination: IssueStatusPagination;
+  /** M-920: the single globally-sorted page for the "No grouping" list. */
+  nonePage: IssueStatusPageState;
   activeFilters: Omit<IssueFilters, "statusFilters">;
   childProgressMap: Map<string, ChildProgress>;
   projectMap: Map<string, Project>;
@@ -113,6 +117,7 @@ export function useIssueSurfaceData({
   usesGantt,
   usesTable,
   serverStatusBranches,
+  serverNoneBranch,
   serverGroupBranches,
   ganttShowCompleted,
   statusFilters,
@@ -149,6 +154,7 @@ export function useIssueSurfaceData({
   usesGantt: boolean;
   usesTable: boolean;
   serverStatusBranches: IssueStatusBranches;
+  serverNoneBranch: IssueNoneBranch;
   serverGroupBranches: IssueGroupBranches;
   /** Gantt's "show completed" display toggle. The canvas hides done/cancelled
    *  rows without it, so the working scope has to honour it too. */
@@ -217,8 +223,11 @@ export function useIssueSurfaceData({
     [projectData],
   );
   // Only where this surface applies a predicate itself does it wait on that
-  // predicate's data. Table and the server-status branches filter server-side.
-  const usesClientPredicates = !usesTable && (usesGantt || !serverStatusBranches.enabled);
+  // predicate's data. Table and the server branches filter server-side.
+  const usesClientPredicates =
+    !usesTable &&
+    (usesGantt ||
+      (!serverStatusBranches.enabled && !serverNoneBranch.enabled));
   const projectCatalogDependency = filterDependencyState(
     usesClientPredicates &&
       (projectStatusFilters.length > 0 || advancedFilterUsesField(advancedFilter, "projectStatus")),
@@ -237,11 +246,13 @@ export function useIssueSurfaceData({
     }),
     [activeIssueIDs, projectStatusById, relationContext, today, unreadIssueIDs, workingIssueIDs],
   );
-  const bucketedIssues = serverStatusBranches.enabled
-    ? serverStatusBranches.issues
-    : serverGroupBranches.enabled
-      ? serverGroupBranches.issues
-      : EMPTY_ISSUES;
+  const bucketedIssues = serverNoneBranch.enabled
+    ? serverNoneBranch.issues
+    : serverStatusBranches.enabled
+      ? serverStatusBranches.issues
+      : serverGroupBranches.enabled
+        ? serverGroupBranches.issues
+        : EMPTY_ISSUES;
 
   // Status branches already reflect the visible category set chosen by the
   // controller. Cancelled is hidden for a new view, but remains a first-class
@@ -299,7 +310,7 @@ export function useIssueSurfaceData({
 
   const issues = useMemo(
     () =>
-      serverStatusBranches.enabled
+      serverStatusBranches.enabled || serverNoneBranch.enabled
         ? surfaceIssues
         : applyIssueFilters(
             surfaceIssues,
@@ -308,6 +319,7 @@ export function useIssueSurfaceData({
           ),
     [
       baseFilterState,
+      serverNoneBranch.enabled,
       serverStatusBranches.enabled,
       surfaceIssues,
       workingFilterContext,
@@ -516,18 +528,22 @@ export function useIssueSurfaceData({
       ? serverGroupBranches.isLoading
       : usesGantt
         ? ganttIssuesQuery.isLoading
-        : serverStatusBranches.enabled
-          ? serverStatusBranches.isLoading
-          : false);
+        : serverNoneBranch.enabled
+          ? serverNoneBranch.isLoading
+          : serverStatusBranches.enabled
+            ? serverStatusBranches.isLoading
+            : false);
 
   // Placeholder-backed revalidation of the ACTIVE query only. First loads are
   // isLoading (no previous data to place-hold); gantt has no placeholder
   // phase (its key carries no sort/filter).
   const isRefreshing = serverGroupBranches.enabled
     ? serverGroupBranches.isRefreshing
-    : serverStatusBranches.enabled
-      ? serverStatusBranches.isRefreshing
-      : false;
+    : serverNoneBranch.enabled
+      ? serverNoneBranch.isRefreshing
+      : serverStatusBranches.enabled
+        ? serverStatusBranches.isRefreshing
+        : false;
 
   return {
     surfaceIssues,
@@ -540,6 +556,7 @@ export function useIssueSurfaceData({
     visibleStatuses,
     columnStatuses,
     statusPagination: serverStatusBranches.pagination,
+    nonePage: serverNoneBranch.page,
     activeFilters,
     childProgressMap,
     projectMap,
@@ -561,12 +578,14 @@ export function useIssueSurfaceData({
       !relationDependency.error &&
       !usesGantt &&
       !usesTable &&
-      (serverStatusBranches.enabled
-        ? serverStatusBranches.isTotalKnown &&
-          serverStatusBranches.total === 0
-        : serverGroupBranches.enabled &&
-          !serverGroupBranches.isError &&
-          serverGroupBranches.total === 0),
+      (serverNoneBranch.enabled
+        ? serverNoneBranch.isTotalKnown && serverNoneBranch.total === 0
+        : serverStatusBranches.enabled
+          ? serverStatusBranches.isTotalKnown &&
+            serverStatusBranches.total === 0
+          : serverGroupBranches.enabled &&
+            !serverGroupBranches.isError &&
+            serverGroupBranches.total === 0),
     projectCatalogDependency,
     relationDependency,
   };

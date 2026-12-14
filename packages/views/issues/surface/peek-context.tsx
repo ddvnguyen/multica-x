@@ -215,7 +215,9 @@ export function useIssuePeekClick() {
     if (target === "dialog") {
       if (!dialog) return false;
       event?.preventDefault();
-      dialog.open(issue.identifier ?? issue.id);
+      // M-920: the dialog steps with locateInColumns, which is keyed by issue
+      // id — an identifier never matches and J/K would go dead on open.
+      dialog.open(issue.id);
       return true;
     }
     if (target === "peek") {

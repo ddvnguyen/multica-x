@@ -439,7 +439,9 @@
   },
   "list": {
     "empty_status": "无任务",
-    "add_issue_tooltip": "新建任务"
+    "add_issue_tooltip": "新建任务",
+    "collapse_sub_issues": "折叠子任务",
+    "expand_sub_issues": "展开子任务"
   },
   "dialog": {
     "title": "问题",

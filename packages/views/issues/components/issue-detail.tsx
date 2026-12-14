@@ -1221,10 +1221,15 @@ interface IssueDetailProps {
    * `"peek"` renders the detail inside the board's side peek (`IssuePeekHost`):
    * a single column with the core properties as pills under the title, no
    * properties sidebar, and `trailingActions` where the sidebar toggle sits.
+   * `"dialog"` (M-920) renders the same peek chrome inside the modal dialog,
+   * except the Wide size keeps the properties sidebar.
    */
-  variant?: "page" | "peek";
-  /** Peek only: host controls at the end of the header (open full page, close). */
+  variant?: "page" | "peek" | "dialog";
+  /** Peek/dialog only: host controls at the end of the header (open full page, close). */
   trailingActions?: ReactNode;
+  /** Dialog only: when true with `variant="dialog"`, the Wide layout keeps the
+   * properties sidebar instead of the peek single-column layout. */
+  dialogWide?: boolean;
   /**
    * Read the viewer's inbox notifications on this issue while it is on screen
    * (MUL-8588). The inbox turns this off for the issue it has open: it reads
@@ -1475,8 +1480,12 @@ export function IssueDetailSkeleton({
 
 // IssueDetail
 
-export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
-  const isPeek = variant === "peek";
+export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, dialogWide = false, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
+  const isDialog = variant === "dialog";
+  const isPeek = variant === "peek" || isDialog;
+  // M-920: the Wide dialog keeps the desktop properties sidebar; every other
+  // peek-like host stays single-column.
+  const allowPeekSidebar = isDialog && dialogWide;
   const { t } = useT("issues");
   const { t: tCommon } = useT("common");
   const locale = useLocale();
@@ -3438,7 +3447,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       <IssueDetailSkeleton
         leading={leadingAction}
         trailing={trailingActions}
-        sidebar={!isPeek && desktopSidebarOpen}
+        sidebar={(!isPeek || allowPeekSidebar) && desktopSidebarOpen}
         layoutId={layoutId}
         inboxItem={inbox?.item}
       />
@@ -4137,19 +4146,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 </IconButton>
               }
             />}
-            {isPeek ? (
+            {isPeek && !allowPeekSidebar ? (
               trailingActions
             ) : (
-              <IconButton
-                label={t(($) => $.detail.sidebar_tooltip)}
-                shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
-                tooltipSide="bottom"
-                variant={sidebarOpen ? "secondary" : "ghost"}
-                className={sidebarOpen ? "" : "text-muted-foreground"}
-                onClick={handleToggleSidebar}
-              >
-                <PanelRight />
-              </IconButton>
+              <>
+                {trailingActions}
+                <IconButton
+                  label={t(($) => $.detail.sidebar_tooltip)}
+                  shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
+                  tooltipSide="bottom"
+                  variant={sidebarOpen ? "secondary" : "ghost"}
+                  className={sidebarOpen ? "" : "text-muted-foreground"}
+                  onClick={handleToggleSidebar}
+                >
+                  <PanelRight />
+                </IconButton>
+              </>
             )}
             </>
           }
@@ -5029,7 +5041,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   // The peek has no room for the properties sidebar: its core properties are
   // the pills under the title, and the rest is one click away on the page.
-  if (isPeek) {
+  // M-920: the Wide dialog is ~2/3 of the viewport, so it keeps the sidebar.
+  if (isPeek && !allowPeekSidebar) {
     return withPreview(<div className="flex flex-1 min-h-0">{detailContent}</div>);
   }
 

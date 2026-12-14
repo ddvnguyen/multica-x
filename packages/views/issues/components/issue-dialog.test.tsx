@@ -5,9 +5,39 @@ import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-
 import { IssueDialogHost } from "./issue-dialog";
 import { useIssueDialogActions } from "../surface/issue-dialog-context";
 
+vi.mock("@multica/core/paths", () => ({
+  useWorkspacePaths: () => ({ issueDetail: (_ref: unknown) => "/acme/issues/MUL-1" }),
+  issueRouteRef: (issue: unknown) => issue,
+}));
+
+vi.mock(
+  "../../navigation",
+  async (importOriginal: () => Promise<typeof import("../../navigation")>) => {
+    const actual = await importOriginal();
+    return {
+      ...actual,
+      AppLink: ({ href, children, ...rest }: any) => (
+        <a href={typeof href === "string" ? href : "/acme/issues/MUL-1"} {...rest}>
+          {children}
+        </a>
+      ),
+    };
+  },
+);
+
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+
+vi.mock("@multica/core/issues/canonical-id", () => ({
+  useIssueRouteRef: () => ({ id: "issue-1", identifier: "MUL-1" }),
+}));
+
 vi.mock("./issue-detail", () => ({
-  IssueDetail: ({ issueId }: { issueId: string }) => (
-    <div data-testid="issue-detail">{issueId}</div>
+  IssueDetail: ({ issueId, leadingAction, trailingActions }: any) => (
+    <div data-testid="issue-detail">
+      {issueId}
+      {leadingAction}
+      {trailingActions}
+    </div>
   ),
 }));
 
@@ -15,9 +45,17 @@ vi.mock("../../i18n", async () => {
   const actual = await vi.importActual<typeof import("../../i18n")>("../../i18n");
   return {
     ...actual,
-    useT: () => ({ t: (fn: (bundle: Record<string, unknown>) => unknown) => fn({ dialog: {
-      title: "Issue", close: "Close", size_wide: "Wide", size_default: "Default width",
-    } }) }),
+    useT: () => ({ t: (fn: (bundle: Record<string, unknown>) => unknown) => fn({
+      dialog: {
+        title: "Issue", close: "Close", size_wide: "Wide", size_default: "Default width",
+      },
+      peek: {
+        previous: "Previous issue",
+        next: "Next issue",
+        open_full_page: "Open full page",
+        close: "Close preview",
+      },
+    }) }),
   };
 });
 

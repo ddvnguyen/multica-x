@@ -439,7 +439,9 @@
   },
   "list": {
     "empty_status": "タスクなし",
-    "add_issue_tooltip": "タスクを追加"
+    "add_issue_tooltip": "タスクを追加",
+    "collapse_sub_issues": "サブタスクを折りたたむ",
+    "expand_sub_issues": "サブタスクを展開する"
   },
   "dialog": {
     "title": "課題",

@@ -36,7 +36,7 @@ import {
   useIsIssuePeeked,
   useIssuePeekLinkProps,
 } from "../surface/peek-context";
-import { useLocale } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 
 export interface ChildProgress {
   done: number;
@@ -82,6 +82,7 @@ function ListRowContent({
   treeToggle?: { expanded: boolean; onToggle: () => void };
 }) {
   const locale = useLocale();
+  const { t } = useT("issues");
   const selection = useIssueSurfaceSelection();
   const peeked = useIsIssuePeeked(issue.id);
   const cursor = useIsIssueCursor(issue.id);
@@ -136,9 +137,13 @@ function ListRowContent({
         {treeToggle ? (
           <button
             type="button"
-            aria-label={treeToggle.expanded ? "Collapse sub-issues" : "Expand sub-issues"}
+            aria-label={
+              treeToggle.expanded
+                ? t(($) => $.list.collapse_sub_issues)
+                : t(($) => $.list.expand_sub_issues)
+            }
             aria-expanded={treeToggle.expanded}
-            className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+            className="flex size-4 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();

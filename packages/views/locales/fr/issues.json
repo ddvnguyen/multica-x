@@ -447,7 +447,9 @@
   },
   "list": {
     "empty_status": "Aucune tâche",
-    "add_issue_tooltip": "Ajouter une tâche"
+    "add_issue_tooltip": "Ajouter une tâche",
+    "collapse_sub_issues": "Réduire les sous-tâches",
+    "expand_sub_issues": "Développer les sous-tâches"
   },
   "dialog": {
     "title": "Tâche",

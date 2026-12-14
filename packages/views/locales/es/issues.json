@@ -437,7 +437,9 @@
   },
   "list": {
     "empty_status": "Sin tareas",
-    "add_issue_tooltip": "Añadir tarea"
+    "add_issue_tooltip": "Añadir tarea",
+    "collapse_sub_issues": "Contraer subtareas",
+    "expand_sub_issues": "Expandir subtareas"
   },
   "dialog": {
     "title": "Incidencia",
