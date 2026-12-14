@@ -61,6 +61,10 @@ export interface DshHostContext {
 /** One additive slot registration, in the shape dsh's slot registry takes. */
 export interface DshSlotRegistration {
   name: string;
+  /** Slot rendering kind (e.g. "list" for multi-cell slots). */
+  kind?: string;
+  /** Scope of the slot registration (e.g. "session"). */
+  scope?: string;
   /** Required for `list` slots, which address cells by id. */
   id?: string;
   /** Required for `keyed` slots, which dispatch on `entryKey`. */
