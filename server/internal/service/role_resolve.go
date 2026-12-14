@@ -273,6 +273,13 @@ func memberHitsRoleTargets(targets []db.AgentInvocationTarget, userID string) bo
 // resolveRoleTier auto-resolves the Role's tier using the role-keyed candidate
 // list, reusing the Agent tier resolver's capacity/quality helpers verbatim.
 func (s *TaskService) resolveRoleTier(ctx context.Context, role db.Agent, roleKey string, issueID pgtype.UUID, properties []byte) (tierResolution, error) {
+	return s.resolveRoleTierWithOverride(ctx, role, roleKey, issueID, properties, TierTriggerOverride{})
+}
+
+// resolveRoleTierWithOverride is resolveRoleTier with the trigger override
+// carried for M-935 warm-session affinity (thread filter and failover
+// opt-out). Explicit overrides never reach here.
+func (s *TaskService) resolveRoleTierWithOverride(ctx context.Context, role db.Agent, roleKey string, issueID pgtype.UUID, properties []byte, override TierTriggerOverride) (tierResolution, error) {
 	var none tierResolution
 	candidates, idxByTier, minDifficultyByTier, err := s.roleTierCandidates(ctx, role.WorkspaceID, roleKey)
 	if err != nil {
@@ -295,6 +302,11 @@ func (s *TaskService) resolveRoleTier(ctx context.Context, role db.Agent, roleKe
 	sortTiersByCostThenIdx(eligible, idxOf)
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
 	now := time.Now()
+	// M-935: warm-session affinity before the cost ladder (same contract as
+	// the Agent auto path).
+	if res, ok := s.warmAffinityResolution(ctx, role, issueID, override.ThreadCommentID, override.SkipWarmAffinity, eligible, membersByTier, runtimes, required, idxOf); ok {
+		return res, nil
+	}
 	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
 		return tierResolutionForMember(res, false, !res.tier.Quality.Valid), nil
 	}
@@ -514,11 +526,23 @@ func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent
 	// resolver; it never parks or fails the enqueue on its own.
 	if override.ThreadCommentID.Valid {
 		if res, ok := s.roleThreadTierResolution(ctx, role, roleKey, issueID, properties, override); ok {
+			// M-935: the thread keeps its tier choice; affinity only picks
+			// the member inside it (warm session member when healthy).
+			if !override.SkipWarmAffinity && res.tierID.Valid {
+				if tier, terr := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
+					ID: res.tierID, WorkspaceID: role.WorkspaceID,
+				}); terr == nil {
+					membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, []db.ModelTier{tier})
+					if warm, wok := s.warmMemberInTier(ctx, role, tier, membersByTier, runtimes, issueID, override.ThreadCommentID); wok {
+						return warm, pgtype.Bool{}, false, nil
+					}
+				}
+			}
 			return res, pgtype.Bool{}, false, nil
 		}
 	}
 
-	resolved, rerr := s.resolveRoleTier(ctx, role, roleKey, issueID, properties)
+	resolved, rerr := s.resolveRoleTierWithOverride(ctx, role, roleKey, issueID, properties, override)
 	if rerr == nil {
 		return resolved, pgtype.Bool{}, false, nil
 	}

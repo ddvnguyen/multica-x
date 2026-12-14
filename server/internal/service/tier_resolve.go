@@ -81,9 +81,9 @@ var tierCooldownReasons = map[string]bool{
 	// M-853: a runtime that is down (offline/recovering/expired) cools its
 	// member for the short default only, so the next resolve skips it instead
 	// of re-picking the same dead runtime.
-	taskfailure.ReasonRuntimeOffline.String():   true,
-	taskfailure.ReasonRuntimeRecovery.String():  true,
-	taskfailure.ReasonQueuedExpired.String():    true,
+	taskfailure.ReasonRuntimeOffline.String():  true,
+	taskfailure.ReasonRuntimeRecovery.String(): true,
+	taskfailure.ReasonQueuedExpired.String():   true,
 }
 
 // tierIdleWatchdogWastedRun reports whether a failure is a wasted silent stop
@@ -372,6 +372,15 @@ func (s *TaskService) resolveAgentTier(ctx context.Context, agent db.Agent) (tie
 // so difficulty (important_level/complexity Properties) can raise the floor.
 // Empty issueID or nil properties → levels default to 1.
 func (s *TaskService) resolveAgentTierForIssue(ctx context.Context, agent db.Agent, issueID pgtype.UUID, properties []byte) (tierResolution, error) {
+	return s.resolveAgentTierForIssueWithOverride(ctx, agent, issueID, properties, TierTriggerOverride{})
+}
+
+// resolveAgentTierForIssueWithOverride is resolveAgentTierForIssue with the
+// trigger override carried for M-935 warm-session affinity (thread filter
+// and failover opt-out). Explicit overrides never reach here — the caller
+// branches before the auto path — so only ThreadCommentID/ThreadAuthorID
+// and SkipWarmAffinity are read.
+func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, agent db.Agent, issueID pgtype.UUID, properties []byte, override TierTriggerOverride) (tierResolution, error) {
 	var none tierResolution
 	role := tierAgentRole(agent)
 	selections, err := s.Queries.ListAgentTiersForRole(ctx, db.ListAgentTiersForRoleParams{
@@ -431,6 +440,12 @@ func (s *TaskService) resolveAgentTierForIssue(ctx context.Context, agent db.Age
 	sortTiersByCostThenIdx(eligible, idxOf)
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
 	now := time.Now()
+	// M-935: a warm member holding this conversation's session beats the
+	// cost ladder when the daemon would resume it. Never waits: a busy
+	// warm member falls through to the ladder below.
+	if res, ok := s.warmAffinityResolution(ctx, agent, issueID, override.ThreadCommentID, override.SkipWarmAffinity, eligible, membersByTier, runtimes, required, idxOf); ok {
+		return res, nil
+	}
 	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
 		return tierResolutionForMember(res, false, !res.tier.Quality.Valid), nil
 	}

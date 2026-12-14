@@ -312,11 +312,11 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 				sessionID = msg.SessionID
 				if resultUsage := codebuddyResultUsage(msg, opts.Model, opts.ResumeSessionID != ""); len(resultUsage) > 0 {
 					usage = resultUsage
-					for _, u := range resultUsage {
-						if ctx := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens; ctx > 0 {
-							lastContextTokens = ctx
-						}
-					}
+					// M-935: the result event carries the run total (up to 25M
+					// across turns), not the last request's context. Overwriting
+					// lastContextTokens with it trips the 264K session-gate
+					// ceiling and forces every multi-turn run fresh. Keep the
+					// last assistant-turn value (0 when no turn was measured).
 				}
 				closeStdin()
 			case "error":

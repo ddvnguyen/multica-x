@@ -1,0 +1,517 @@
+package service
+
+// M-935: warm-session affinity in the auto-tier resolver.
+//
+// Back-to-back turns on one (agent, issue) kept changing tier (58 of 314
+// sampled runs switched tier after a *completed* run) because the resolver
+// picks cheapest-first and never looks at the session. A switch drops the
+// provider cache the claim would otherwise resume (the claim gates a resume
+// on prior.RuntimeID == task.RuntimeID), so every switch pays a full
+// re-read and burns tokens.
+//
+// Before the cost ladder, the resolver now tries the member that already
+// holds this conversation's session: the member of the run in flight, else
+// the member behind the newest resumable session (GetLastTaskSession). The
+// candidate wins only when the daemon would actually resume it — same
+// warmth table the claim enforces (policy not always_new, idle within the
+// resume window, context under the ceiling, same model) — and only when it
+// is healthy (auto-eligible, passes the difficulty/quality floor, enabled,
+// not cooling, runtime online, free slot). Otherwise the ladder runs
+// unchanged. A busy warm member never parks the task: the ladder (or the
+// park path) decides.
+//
+// Never used: explicit #tier / preset / runtime overrides (they return
+// before the auto path), manual-only tiers, failover replacements
+// (SkipWarmAffinity, plus any task whose context carries a failover chain),
+// or a warm source whose last failure was a tier reason (quota, capacity,
+// runtime down — the ladder must move on).
+//
+// Restamp (parked-row promotion) and the stale-move sweep share the resolve
+// functions, so they inherit affinity automatically — except parked
+// failover replacements, which keep SkipWarmAffinity via their context.
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
+)
+
+// warmAffinityTierFailure reports whether failureReason is about the tier
+// rather than the work: quota/capacity/rate-limit, model-not-found, policy
+// refusal, or a runtime-down reason. After such a failure the next run must
+// move on through the ladder (the failed member is usually cooling
+// anyway); sticking to it would fight the failover.
+func warmAffinityTierFailure(reason string) bool {
+	if reason == "" {
+		return false
+	}
+	if tierCooldownReasons[reason] {
+		return true
+	}
+	if tierResettingReasons[reason] {
+		return true
+	}
+	if tierRuntimeDownReasons[reason] {
+		return true
+	}
+	return false
+}
+
+// isFailoverReplacementTask reports whether task was enqueued as a tier
+// failover replacement: its context carries the failover chain
+// (failover_of_task_id / failover_attempt>1). Restamp paths consult it so a
+// parked failover row does not affinity-stick back to the member it just
+// failed over from.
+func isFailoverReplacementTask(task db.AgentTaskQueue) bool {
+	if len(task.Context) == 0 {
+		return false
+	}
+	var carrier struct {
+		FailoverOfTaskID string `json:"failover_of_task_id"`
+		FailoverAttempt  int    `json:"failover_attempt"`
+	}
+	if err := json.Unmarshal(task.Context, &carrier); err != nil {
+		return false
+	}
+	return carrier.FailoverOfTaskID != "" || carrier.FailoverAttempt > 1
+}
+
+// warmAffinitySource is one conversation the next turn could continue: the
+// member stamped on it plus the resume facts the session gate judges.
+type warmAffinitySource struct {
+	tierID        pgtype.UUID
+	memberID      pgtype.UUID
+	runtimeID     pgtype.UUID
+	model         string
+	terminalAt    time.Time
+	terminalOK    bool
+	contextTokens int64
+	priorModel    string
+	failureReason string
+	// threadID is the source row's comment thread (in-flight only), used to
+	// keep thread-scoped runtimes inside the current thread.
+	threadID string
+	// fromThread marks a GetLastTaskSession lookup filtered to the current
+	// thread; fromIssue marks the unfiltered (issue-level) lookup, which
+	// doubles as the fork parent for thread-scoped runtimes.
+	fromThread bool
+}
+
+// warmAffinityResolution picks the warm member among eligible before the
+// cost ladder. eligible is the gated candidate set (min_difficulty applied,
+// manual-only/auto-pick already filtered); required is the quality floor.
+// triggerCommentID narrows the session lookup to the waking thread when the
+// effective policy is thread-scoped. skip disables affinity (failover).
+// ok=false means "no warm member": run the ladder unchanged.
+func (s *TaskService) warmAffinityResolution(
+	ctx context.Context,
+	agent db.Agent,
+	issueID pgtype.UUID,
+	triggerCommentID pgtype.UUID,
+	skip bool,
+	eligible []db.ModelTier,
+	membersByTier map[string][]db.ModelTierMember,
+	runtimes map[string]db.AgentRuntime,
+	required int,
+	idxOf func(db.ModelTier) int32,
+) (tierResolution, bool) {
+	var none tierResolution
+	if skip || !issueID.Valid || len(eligible) == 0 {
+		return none, false
+	}
+	// An explicit always_new on the agent means no continuity anywhere.
+	if ap, err := sessionpolicy.FromAgentConfig(agent.RuntimeConfig); err == nil && ap != nil &&
+		ap.Policy != nil && *ap.Policy == sessionpolicy.PolicyAlwaysNew {
+		return none, false
+	}
+
+	tasks, err := s.Queries.ListTasksByIssue(ctx, issueID)
+	if err != nil {
+		return none, false
+	}
+	agentKey := util.UUIDToString(agent.ID)
+	var mine []db.AgentTaskQueue
+	for _, t := range tasks {
+		if util.UUIDToString(t.AgentID) == agentKey {
+			mine = append(mine, t)
+		}
+	}
+	if len(mine) == 0 {
+		return none, false
+	}
+
+	// Thread root for the waking comment (claim parity: GetLastTaskSession
+	// filters on the root, not the comment).
+	var threadRoot pgtype.UUID
+	var threadRootStr string
+	if triggerCommentID.Valid {
+		if root, rerr := s.Queries.GetCommentThreadRootID(ctx, triggerCommentID); rerr == nil && root.Valid {
+			threadRoot = root
+			threadRootStr = util.UUIDToString(root)
+		} else {
+			threadRoot = triggerCommentID
+			threadRootStr = util.UUIDToString(triggerCommentID)
+		}
+	}
+
+	// 1. The member of the run in flight (newest active row with a stamp).
+	// Active statuses mirror the pending-slot shape: queued, dispatched,
+	// running, waiting_local_directory. Blocked (parked ask/plan) rows resume
+	// only through their named rerun source, never the fallback.
+	var inflight *db.AgentTaskQueue
+	for i := range mine {
+		t := &mine[i]
+		switch t.Status {
+		case "queued", "dispatched", "running", "waiting_local_directory":
+		default:
+			continue
+		}
+		if !t.TierID.Valid {
+			continue
+		}
+		if inflight == nil || t.CreatedAt.Time.After(inflight.CreatedAt.Time) {
+			c := *t
+			inflight = &c
+		}
+	}
+
+	// 2. Newest resumable sessions, thread-filtered and issue-level.
+	// GetLastTaskSession already excludes poisoned/retired/triage sessions.
+	type sessionLook struct {
+		row        db.GetLastTaskSessionRow
+		fromThread bool
+	}
+	var looks []sessionLook
+	if threadRoot.Valid {
+		if prior, perr := s.Queries.GetLastTaskSession(ctx, db.GetLastTaskSessionParams{
+			AgentID: agent.ID, IssueID: issueID, CommentThreadID: threadRoot,
+		}); perr == nil && prior.SessionID.Valid {
+			looks = append(looks, sessionLook{row: prior, fromThread: true})
+		}
+	}
+	if prior, perr := s.Queries.GetLastTaskSession(ctx, db.GetLastTaskSessionParams{
+		AgentID: agent.ID, IssueID: issueID,
+	}); perr == nil && prior.SessionID.Valid {
+		// No dedupe against the thread lookup: the same session must be
+		// judged under both filters. An issue-scoped runtime rejects the
+		// thread-filtered source in the gate and resumes the issue-level
+		// one (and vice versa for the fork parent under a thread scope).
+		looks = append(looks, sessionLook{row: prior})
+	}
+
+	// Build ordered warm sources: in-flight first, then thread session,
+	// then issue session (the fork parent under a thread scope).
+	var sources []warmAffinitySource
+	if inflight != nil {
+		src := warmAffinitySource{
+			tierID:        inflight.TierID,
+			memberID:      inflight.TierMemberID,
+			runtimeID:     inflight.RuntimeID,
+			terminalOK:    false,
+			failureReason: inflight.FailureReason.String,
+		}
+		if inflight.CommentThreadID.Valid {
+			src.threadID = util.UUIDToString(inflight.CommentThreadID)
+		}
+		if inflight.ModelOverride.Valid {
+			src.model = inflight.ModelOverride.String
+		}
+		sources = append(sources, src)
+	}
+	for _, l := range looks {
+		tierID, memberID, failure := s.warmSessionTier(mine, l.row.SessionID.String)
+		if !tierID.Valid {
+			continue
+		}
+		var terminal time.Time
+		terminalOK := false
+		if l.row.TerminalAt.Valid {
+			terminal = l.row.TerminalAt.Time
+			terminalOK = true
+		}
+		sources = append(sources, warmAffinitySource{
+			tierID:        tierID,
+			memberID:      memberID,
+			runtimeID:     l.row.RuntimeID,
+			terminalAt:    terminal,
+			terminalOK:    terminalOK,
+			contextTokens: l.row.LastContextTokens,
+			priorModel:    l.row.PriorModel,
+			failureReason: failure,
+			fromThread:    l.fromThread,
+		})
+	}
+
+	eligibleByID := make(map[string]db.ModelTier, len(eligible))
+	for _, t := range eligible {
+		eligibleByID[util.UUIDToString(t.ID)] = t
+	}
+
+	now := time.Now()
+	for _, src := range sources {
+		if res, ok := s.checkWarmSource(ctx, agent, src, threadRootStr, eligibleByID, membersByTier, runtimes, required, now); ok {
+			return res, true
+		}
+	}
+	return none, false
+}
+
+// warmSessionTier finds the tier/member behind a session id: the newest of
+// this agent's rows carrying that session (latest_per_session ordering in
+// the query is by terminal time, but the tier stamp rides the row, so read
+// the row itself for tier_id/member/failure).
+func (s *TaskService) warmSessionTier(mine []db.AgentTaskQueue, sessionID string) (pgtype.UUID, pgtype.UUID, string) {
+	var best *db.AgentTaskQueue
+	for i := range mine {
+		t := &mine[i]
+		if !t.SessionID.Valid || t.SessionID.String != sessionID {
+			continue
+		}
+		if best == nil || terminalOf(t).After(terminalOf(best)) {
+			c := *t
+			best = &c
+		}
+	}
+	if best == nil || !best.TierID.Valid {
+		return pgtype.UUID{}, pgtype.UUID{}, ""
+	}
+	return best.TierID, best.TierMemberID, best.FailureReason.String
+}
+
+func terminalOf(t *db.AgentTaskQueue) time.Time {
+	for _, ts := range []pgtype.Timestamptz{t.CompletedAt, t.StartedAt, t.DispatchedAt, t.CreatedAt} {
+		if ts.Valid {
+			return ts.Time
+		}
+	}
+	return time.Time{}
+}
+
+// checkWarmSource validates one warm source against the daemon's resume
+// table and the resolver's health gates.
+func (s *TaskService) checkWarmSource(
+	ctx context.Context,
+	agent db.Agent,
+	src warmAffinitySource,
+	threadRootStr string,
+	eligibleByID map[string]db.ModelTier,
+	membersByTier map[string][]db.ModelTierMember,
+	runtimes map[string]db.AgentRuntime,
+	required int,
+	now time.Time,
+) (tierResolution, bool) {
+	var none tierResolution
+	tier, ok := eligibleByID[util.UUIDToString(src.tierID)]
+	if !ok {
+		return none, false // not auto-eligible or below the difficulty gate
+	}
+	if !tier.Enabled || tier.ManualOnly {
+		return none, false
+	}
+	if required > 0 && tierEffectiveQuality(tier) < required {
+		return none, false
+	}
+	if warmAffinityTierFailure(src.failureReason) {
+		return none, false
+	}
+
+	// Resolve the member (or the legacy tier-level path).
+	if src.memberID.Valid {
+		members := membersByTier[util.UUIDToString(tier.ID)]
+		var member *db.ModelTierMember
+		for i := range members {
+			if util.UUIDToString(members[i].ID) == util.UUIDToString(src.memberID) {
+				m := members[i]
+				member = &m
+				break
+			}
+		}
+		if member == nil {
+			return none, false
+		}
+		return s.checkWarmMember(ctx, agent, tier, *member, src, threadRootStr, runtimes, now)
+	}
+	// Legacy tier without members.
+	if tierCoolingDown(tier.CooldownUntil, now) {
+		return none, false
+	}
+	if !tier.RuntimeID.Valid {
+		return none, false
+	}
+	rt, ok := runtimes[util.UUIDToString(tier.RuntimeID)]
+	if !ok || !isRuntimeClaimable(rt) {
+		return none, false
+	}
+	if free, err := LegacyTierFreeSlots(ctx, s.Queries, tier, rt); err != nil || free <= 0 {
+		return none, false // never wait for a busy member
+	}
+	if !s.warmSessionGate(agent, rt, tier.Model, src, threadRootStr, false) {
+		return none, false
+	}
+	return tierResolutionFor(tierAvailability{tier: tier, runtime: rt}, false, !tier.Quality.Valid), true
+}
+
+// checkWarmMember validates a warm tier member: health gates first (cheap),
+// session gate last.
+func (s *TaskService) checkWarmMember(
+	ctx context.Context,
+	agent db.Agent,
+	tier db.ModelTier,
+	member db.ModelTierMember,
+	src warmAffinitySource,
+	threadRootStr string,
+	runtimes map[string]db.AgentRuntime,
+	now time.Time,
+) (tierResolution, bool) {
+	var none tierResolution
+	if !member.Enabled || tierCoolingDown(member.CooldownUntil, now) || !member.RuntimeID.Valid {
+		return none, false
+	}
+	rt, ok := runtimes[util.UUIDToString(member.RuntimeID)]
+	if !ok || !isRuntimeClaimable(rt) {
+		return none, false
+	}
+	if free, err := MemberFreeSlots(ctx, s.Queries, member, rt); err != nil || free <= 0 {
+		return none, false // never wait for a busy member
+	}
+	if !s.warmSessionGate(agent, rt, member.Model, src, threadRootStr, true) {
+		return none, false
+	}
+	return tierResolutionForMember(tierMemberAvailability{tier: tier, member: member, runtime: rt}, false, !tier.Quality.Valid), true
+}
+
+// warmSessionGate mirrors the daemon session gate's resume table for one
+// candidate: policy, thread scope, idle window, context ceiling, model.
+// forkParent marks the issue-level source under a thread scope (judged by
+// the fork window, not the resume window).
+func (s *TaskService) warmSessionGate(
+	agent db.Agent,
+	rt db.AgentRuntime,
+	candidateModel string,
+	src warmAffinitySource,
+	threadRootStr string,
+	hasMember bool,
+) bool {
+	var agentPolicy *sessionpolicy.Policy
+	if ap, err := sessionpolicy.FromAgentConfig(agent.RuntimeConfig); err == nil {
+		agentPolicy = ap
+	}
+	var runtimePolicy *sessionpolicy.Policy
+	if rp, err := sessionpolicy.Decode(rt.SessionPolicy); err == nil {
+		runtimePolicy = rp
+	}
+	effective := sessionpolicy.Merge(agentPolicy, runtimePolicy)
+	if effective.Policy != nil && *effective.Policy == sessionpolicy.PolicyAlwaysNew {
+		return false
+	}
+	threadScoped := effective.ThreadScope()
+
+	// A thread-filtered session source is only valid for thread-scoped
+	// runtimes. Under an issue scope the claim resumes the issue-newest
+	// session, so affinity must judge the same row — never an older
+	// thread-local one.
+	if src.fromThread && !threadScoped {
+		return false
+	}
+
+	// Thread scope: an in-flight run on another thread is a different
+	// conversation. A thread-filtered session source is inside the thread
+	// by construction.
+	if threadScoped && threadRootStr != "" {
+		if src.threadID != "" && src.threadID != threadRootStr && !src.fromThread {
+			return false
+		}
+		if src.fromThread {
+			// Thread session: judged by the resume window below.
+		} else if src.threadID != "" && src.threadID != threadRootStr {
+			return false
+		}
+		// An issue-level source under a thread scope is the fork parent:
+		// judge it by the fork window.
+		if !src.fromThread && src.terminalOK {
+			forkMax := effective.ForkMaxIdle()
+			if forkMax <= 0 {
+				return false
+			}
+			if age := time.Since(src.terminalAt); age < 0 || age > forkMax {
+				// A slightly negative age is clock skew; judge as just-ended
+				// only for the resume path. For a fork parent, skew still
+				// reads as warm (age 0 <= window).
+				if age < 0 {
+				} else {
+					return false
+				}
+			}
+		}
+	}
+
+	// Idle window (resume path; fork parents already passed theirs above
+	// but must also fit here when the policy would resume rather than fork
+	// — the tighter of the two wins, so re-check unconditionally for
+	// non-thread sources).
+	if src.terminalOK {
+		window := effective.ResumeMaxIdle()
+		if window <= 0 {
+			return false
+		}
+		if age := time.Since(src.terminalAt); age > window {
+			return false
+		}
+	}
+	// Unknown end time (in-flight): warmth unknown but active — keep it.
+	// Pinned/parked sources never reach here (blocked rows are invisible to
+	// GetLastTaskSession and in-flight excludes blocked).
+
+	// Context ceiling: unknown (0) skips, like the gate.
+	if ceiling := effective.ContextCeiling(); src.contextTokens > 0 && ceiling > 0 && src.contextTokens >= ceiling {
+		return false
+	}
+	// Same model: either side unknown keeps pre-S1 behaviour.
+	if prior, current := src.priorModel, candidateModel; prior != "" && current != "" && prior != current {
+		// In-flight sources carry the stamped override as the model; a
+		// reconfigured member (model changed since the stamp) is a cold
+		// cache.
+		return false
+	}
+	_ = hasMember
+	return true
+}
+
+// warmMemberInTier refines an already-chosen tier (Role thread preference)
+// to its warm member. The tier choice stands; only the member inside it may
+// change to the run-in-flight / resumable-session member when that member
+// is healthy and the daemon would resume it.
+func (s *TaskService) warmMemberInTier(
+	ctx context.Context,
+	agent db.Agent,
+	tier db.ModelTier,
+	membersByTier map[string][]db.ModelTierMember,
+	runtimes map[string]db.AgentRuntime,
+	issueID pgtype.UUID,
+	triggerCommentID pgtype.UUID,
+) (tierResolution, bool) {
+	var none tierResolution
+	if !tier.Enabled || tier.ManualOnly {
+		return none, false
+	}
+	eligible := map[string]db.ModelTier{util.UUIDToString(tier.ID): tier}
+	// required=0: the caller already applied the quality floor to the tier.
+	res, ok := s.warmAffinityResolution(ctx, agent, issueID, triggerCommentID, false, []db.ModelTier{tier}, membersByTier, runtimes, 0, func(db.ModelTier) int32 { return 0 })
+	if !ok {
+		return none, false
+	}
+	if util.UUIDToString(res.tierID) != util.UUIDToString(tier.ID) {
+		return none, false
+	}
+	_ = eligible
+	return res, true
+}
+
+var _ = pgx.ErrNoRows

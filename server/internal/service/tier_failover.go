@@ -363,6 +363,12 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 	if failed.TriggerCommentID.Valid || len(failed.CoalescedCommentIds) > 0 {
 		origin = OriginNamed
 	}
+	// M-935: a failover replacement goes through the cost ladder, never
+	// warm affinity back to the member it just failed on.
+	failoverOverride := TierTriggerOverride{SkipWarmAffinity: true}
+	if failed.TriggerCommentID.Valid {
+		failoverOverride.ThreadCommentID = failed.TriggerCommentID
+	}
 	replacement, err := s.enqueueIssueTaskWithCommentPlanAndOverride(
 		ctx,
 		issue,
@@ -376,7 +382,7 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 		origin,
 		false, // freshRerun
 		false, // wasCorrected
-		TierTriggerOverride{},
+		failoverOverride,
 		extraContext,
 	)
 	if err != nil {
@@ -440,8 +446,12 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 // look empty and silently disable failover for exactly the Role runs the
 // feature exists for. The trigger comment carries the M-662 soft thread
 // preference, so the check sees the tier the enqueue would actually pick.
+// M-935: failover never affinity-sticks back to the just-failed member.
 func (s *TaskService) resolveFailoverTier(ctx context.Context, agent db.Agent, issue db.Issue, triggerCommentID, requester pgtype.UUID) error {
-	override := s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, TierTriggerOverride{})
+	override := s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, TierTriggerOverride{SkipWarmAffinity: true})
+	if !override.ThreadCommentID.Valid && triggerCommentID.Valid {
+		override.ThreadCommentID = triggerCommentID
+	}
 	// queuedOnly is the resolver's "no member has capacity": the enqueue would
 	// still insert a parked row, which is not a replacement run.
 	_, _, queuedOnly, err := s.applyTierResolutionWithOverride(ctx, agent, issue.ID, issue.Properties, override, requester)

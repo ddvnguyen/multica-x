@@ -1235,6 +1235,12 @@ type TierTriggerOverride struct {
 	// author must not spend a manual-only tier a second time.
 	ThreadCommentID pgtype.UUID
 	ThreadAuthorID  pgtype.UUID
+
+	// M-935 warm-session affinity opt-out. Failover replacements set it so
+	// the replacement goes through the cost ladder instead of sticking to
+	// the just-failed member. Like the thread fields, it never counts for
+	// IsZero and never stamps tier_explicit.
+	SkipWarmAffinity bool
 }
 
 func (o TierTriggerOverride) IsZero() bool {
@@ -1332,7 +1338,7 @@ func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent
 				none.presetFallbackReason = presetTierFallbackReason(rerr)
 				return none, pgtype.Bool{Bool: true, Valid: true}, true, nil
 			}
-			fallback, ferr := s.resolveAgentTierForIssue(ctx, agent, issueID, properties)
+			fallback, ferr := s.resolveAgentTierForIssueWithOverride(ctx, agent, issueID, properties, override)
 			if ferr == nil {
 				fallback.presetFallbackReason = presetTierFallbackReason(rerr)
 				return fallback, pgtype.Bool{}, false, nil
@@ -1366,7 +1372,7 @@ func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent
 	if !agent.UseTiers {
 		return tierResolution{runtimeID: agent.RuntimeID, hasCapacity: true}, pgtype.Bool{}, false, nil
 	}
-	r, rerr := s.resolveAgentTierForIssue(ctx, agent, issueID, properties)
+	r, rerr := s.resolveAgentTierForIssueWithOverride(ctx, agent, issueID, properties, override)
 	if rerr == nil {
 		return r, pgtype.Bool{}, false, nil
 	}
@@ -1652,6 +1658,12 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 		tierRequester = rolePickRequester(actorUserID, rolePickOriginator)
 	}
 	override = s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, override)
+	// M-935: carry the waking comment for warm-session affinity (thread
+	// filter). ThreadCommentID never counts for IsZero, so explicit picks
+	// are unaffected.
+	if !override.ThreadCommentID.Valid && triggerCommentID.Valid {
+		override.ThreadCommentID = triggerCommentID
+	}
 	tierRes, tierParked, tierQueuedOnly, tierErr := s.applyTierResolutionWithOverride(ctx, agent, issue.ID, issue.Properties, override, tierRequester)
 	tierExplicit := tierExplicitFlag(tierRes.tierID, override)
 	if tierErr != nil {
@@ -1916,6 +1928,12 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 		tierRequester = rolePickRequester(actorUserID, rolePickOriginator)
 	}
 	override = s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, override)
+	// M-935: carry the waking comment for warm-session affinity (thread
+	// filter). ThreadCommentID never counts for IsZero, so explicit picks
+	// are unaffected.
+	if !override.ThreadCommentID.Valid && triggerCommentID.Valid {
+		override.ThreadCommentID = triggerCommentID
+	}
 	tierRes, tierParked, tierQueuedOnly, tierErr := s.applyTierResolutionWithOverride(ctx, agent, issue.ID, issue.Properties, override, tierRequester)
 	tierExplicit := tierExplicitFlag(tierRes.tierID, override)
 	if tierErr != nil {
@@ -5501,6 +5519,10 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 			if comment, cerr := s.Queries.GetComment(ctx, task.TriggerCommentID); cerr == nil && comment.AuthorType == "member" {
 				override.ThreadAuthorID = comment.AuthorID
 			}
+			// M-935: a parked failover replacement never affinity-sticks back.
+			if isFailoverReplacementTask(task) {
+				override.SkipWarmAffinity = true
+			}
 		}
 		var issueProps []byte
 		if task.IssueID.Valid {
@@ -5579,7 +5601,11 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 				issueProps = issue.Properties
 			}
 		}
-		res, err = s.resolveAgentTierForIssue(ctx, agent, issueID, issueProps)
+		restampOverride := TierTriggerOverride{ThreadCommentID: task.TriggerCommentID}
+		if isFailoverReplacementTask(task) {
+			restampOverride.SkipWarmAffinity = true
+		}
+		res, err = s.resolveAgentTierForIssueWithOverride(ctx, agent, issueID, issueProps, restampOverride)
 	}
 	if err != nil {
 		if errors.Is(err, errNoTierCapacity) || errors.Is(err, errNoExplicitTierCapacity) || errors.Is(err, errUnknownTier) {
