@@ -1445,34 +1445,9 @@ func (h *Handler) UpdateFeedbackTriageSettings(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	targetWS := wsUUID
-	if strings.TrimSpace(req.TargetWorkspaceID) != "" {
-		u, err := uuid.Parse(strings.TrimSpace(req.TargetWorkspaceID))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid target_workspace_id")
-			return
-		}
-		targetWS = pgtype.UUID{Bytes: u, Valid: true}
-	}
-	// Validate project ids against the target workspace.
-	projectIDs := []string{req.DefaultProjectID}
-	for _, v := range req.RoutesByType {
-		projectIDs = append(projectIDs, v)
-	}
-	for _, pid := range projectIDs {
-		pid = strings.TrimSpace(pid)
-		if pid == "" {
-			continue
-		}
-		pu, err := uuid.Parse(pid)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid project id")
-			return
-		}
-		if _, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: pgtype.UUID{Bytes: pu, Valid: true}, WorkspaceID: targetWS}); err != nil {
-			writeError(w, http.StatusBadRequest, "project not found in target workspace")
-			return
-		}
+	if err := h.validateFeedbackTriageSettings(r.Context(), wsUUID, req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	updated, err := h.setWorkspaceSetting(r, workspaceID, "feedback_triage", req)
 	if err != nil {
@@ -1482,4 +1457,47 @@ func (h *Handler) UpdateFeedbackTriageSettings(w http.ResponseWriter, r *http.Re
 	}
 	h.publishWorkspaceSettingsChanged(r, updated)
 	writeJSON(w, http.StatusOK, map[string]any{"feedback_triage": req, "editable": true})
+}
+
+// validateFeedbackTriageSettings checks that a feedback_triage settings object
+// is well-formed: project ids must resolve to projects in the target workspace
+// (or the source workspace when target_workspace_id is unset). Both the
+// dedicated triage-settings endpoint and the generic workspace settings PATCH
+// go through this check so neither path can store a routing target that would
+// file cards into an unrelated or missing project.
+func (h *Handler) validateFeedbackTriageSettings(ctx context.Context, sourceWS pgtype.UUID, settings feedbackTriageSettings) error {
+	targetWS := sourceWS
+	if v := strings.TrimSpace(settings.TargetWorkspaceID); v != "" {
+		u, err := uuid.Parse(v)
+		if err != nil {
+			return fmt.Errorf("feedback_triage.target_workspace_id must be a valid uuid")
+		}
+		targetWS = pgtype.UUID{Bytes: u, Valid: true}
+	}
+	if !targetWS.Valid {
+		return fmt.Errorf("feedback_triage.target_workspace_id invalid")
+	}
+	checkProject := func(id string) error {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return nil
+		}
+		var pu pgtype.UUID
+		if err := pu.Scan(id); err != nil || !pu.Valid {
+			return fmt.Errorf("feedback_triage project id %q is not a valid uuid", id)
+		}
+		if _, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{ID: pu, WorkspaceID: targetWS}); err != nil {
+			return fmt.Errorf("feedback_triage project id %q is not a project in the target workspace", id)
+		}
+		return nil
+	}
+	if err := checkProject(settings.DefaultProjectID); err != nil {
+		return err
+	}
+	for _, id := range settings.RoutesByType {
+		if err := checkProject(id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
