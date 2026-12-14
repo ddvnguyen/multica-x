@@ -27,6 +27,7 @@ func TestIssueRunOutcomeNote(t *testing.T) {
 		{name: "no-start over an active run", outcome: &issueRunOutcome{Status: "deferred", ReasonCode: "already_active"}, noStart: true, want: ""},
 		{name: "no-start over a blocked run", outcome: &issueRunOutcome{Status: "blocked", ReasonCode: "issue_in_triage"}, noStart: true, want: ""},
 		{name: "blocked", outcome: &issueRunOutcome{Status: "blocked", ReasonCode: "issue_in_triage"}, want: "no run started: the issue is in Triage; accept it first (issue_in_triage)"},
+		{name: "blocked by issue", outcome: &issueRunOutcome{Status: "blocked", ReasonCode: "blocked_by_issue"}, want: "no run started: the issue is waiting on open blockers; the run starts once they finish (blocked_by_issue)"},
 		{name: "blocked for a newer reason", outcome: &issueRunOutcome{Status: "blocked", ReasonCode: "quota_exceeded"}, want: "no run started: quota_exceeded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

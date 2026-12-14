@@ -360,6 +360,11 @@ func (s *TaskService) resumeAnsweredQuestionCard(ctx context.Context, card db.Ag
 		}
 	}
 	postAskPlanResumeCommit(ctx, s, resumeTask)
+	// M-928: the answer is committed and the resume (or the pending run
+	// carrying the handoff) is enqueued, so the park is no longer a live
+	// human wait. Settle it terminal — best-effort: the answer already
+	// landed and must not fail because the settle did.
+	s.settleParkedAskPlanTask(ctx, parked.ID)
 	// M-333: the answer closed the card, so its ask inbox rows are stale for
 	// every member. Archive them now (post-commit — a failure leaves them for
 	// the lazy sweep on list) with the parked task id, which also resolves the
@@ -415,6 +420,19 @@ func buildDefaultAnswers(questions json.RawMessage) (json.RawMessage, error) {
 func postAskPlanResumeCommit(ctx context.Context, s *TaskService, resumeTask db.AgentTaskQueue) {
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, resumeTask)
 	s.NotifyTaskEnqueued(ctx, resumeTask)
+}
+
+// settleParkedAskPlanTask marks a parked ask/plan task terminal once its
+// answer/verdict resume is enqueued (M-928). The parked row keeps its
+// evidence kind + ref — the resume task's rerun_of_task_id still resolves
+// the session through it — but sweeps now read zero active human waits for
+// the issue. Best-effort by design: the answer/verdict already committed, so
+// a settle failure is logged, never returned.
+func (s *TaskService) settleParkedAskPlanTask(ctx context.Context, parkedID pgtype.UUID) {
+	if _, err := s.Queries.SettleParkedAskPlanTask(ctx, parkedID); err != nil {
+		slog.Warn("ask/plan resume: settle parked task failed",
+			"parked_task_id", util.UUIDToString(parkedID), "error", err)
+	}
 }
 
 // attachAskPlanHandoffToPendingTask carries an answer/verdict handoff onto the
@@ -789,6 +807,9 @@ func (s *TaskService) ReviewPlan(ctx context.Context, planID, workspaceID, revie
 		return plan, nil, promoted, err
 	}
 	postAskPlanResumeCommit(ctx, s, task)
+	// M-928: the verdict is committed and the resume (or the pending run
+	// carrying the handoff) is enqueued — same settle as the answer path.
+	s.settleParkedAskPlanTask(ctx, parked.ID)
 	return plan, &task, promoted, nil
 }
 
