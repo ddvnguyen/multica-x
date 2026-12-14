@@ -2,10 +2,10 @@
 
 ## Prebuild the per-agent active task index
 
-Migration 789 builds `idx_agent_task_queue_agent_active`, a partial index on
+Migration 875 builds `idx_agent_task_queue_agent_active`, a partial index on
 the in-flight task statuses. The index itself is small, but a concurrent build
 still scans the whole `agent_task_queue` heap twice and waits for every
-transaction that started before it. Migration 790 then raises the `status`
+transaction that started before it. Migration 876 then raises the `status`
 column's statistics target to 1000 and runs `ANALYZE agent_task_queue`, which
 reads a sample of up to 300k rows.
 
@@ -53,7 +53,7 @@ WHERE agent_id = '<agent-id>'
   AND status IN ('dispatched', 'running', 'waiting_local_directory');
 ```
 
-Migration 789 then becomes a fast no-op, and 790 repeats the idempotent
+Migration 875 then becomes a fast no-op, and 876 repeats the idempotent
 `ALTER` and one more `ANALYZE`. If an interrupted manual build leaves the index
 invalid, drop it with `DROP INDEX CONCURRENTLY` and retry the standalone build
 before deploying; the migration runner also registers invalid-index cleanup

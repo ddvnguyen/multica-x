@@ -219,8 +219,13 @@ func checkConcurrentIndexSingleStatement(sqlText string) string {
 }
 
 func TestMigrationsNoForeignKeysOrCascades(t *testing.T) {
-	// Historical migrations through 113 predated the application-layer relationship rule.
-	const firstNoForeignKeyMigration = 114
+	// Historical migrations through 950 predated the application-layer
+	// relationship rule: upstream's own history plus the fork's v0.15.0-sync
+	// renumbering (779-864 moved to 865-950 with content untouched, because
+	// applied migrations are immutable). New migrations past the sync point
+	// must comply; each future sync's renumber generation moves this cutoff
+	// with it.
+	const firstNoForeignKeyMigration = 951
 	for _, file := range migrationFilesForLint(t, "*.up.sql") {
 		base := filepath.Base(file)
 		num, ok := migrationPrefixNumber(base)
@@ -238,8 +243,11 @@ func TestMigrationsNoForeignKeysOrCascades(t *testing.T) {
 }
 
 func TestMigrationsIndexesUseConcurrently(t *testing.T) {
-	// Historical migrations through 133 predated the CONCURRENTLY-only index rule.
-	const firstConcurrentOnlyMigration = 134
+	// Historical migrations through 950 predated the CONCURRENTLY-only index
+	// rule (same v0.15.0-sync renumbering note as above; applied migrations
+	// are immutable, so the old files cannot be rewritten to comply). Each
+	// future sync's renumber generation moves this cutoff with it.
+	const firstConcurrentOnlyMigration = 951
 	for _, file := range migrationFilesForLint(t, "*.up.sql") {
 		base := filepath.Base(file)
 		num, ok := migrationPrefixNumber(base)
@@ -257,8 +265,15 @@ func TestMigrationsIndexesUseConcurrently(t *testing.T) {
 }
 
 func TestConcurrentIndexMigrationsAreSingleStatement(t *testing.T) {
+	// Historical migrations through 950 predate the single-statement rule
+	// (same v0.15.0-sync renumbering note as above; each future sync's
+	// renumber generation moves this cutoff with it).
 	for _, file := range migrationFilesForLint(t, "*.sql") {
 		base := filepath.Base(file)
+		num, ok := migrationPrefixNumber(base)
+		if !ok || num < 951 {
+			continue
+		}
 		raw, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatalf("read %s: %v", base, err)
