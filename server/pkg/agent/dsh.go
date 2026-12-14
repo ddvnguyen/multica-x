@@ -614,6 +614,34 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 		b.cfg.Logger.Info("dsh finished", "pid", cmd.Process.Pid, "status", result.Status,
 			"duration", time.Since(started).Round(time.Millisecond).String(), "frames", state.frameCount,
 			"invalid_frames", state.invalidFrames)
+		// Replay per-step telemetry after the scan so the callback never runs
+		// on the frame reader. Assistant events first (stream order), then
+		// one run-level "result" snapshot when usage exists. Nil-guarded.
+		if opts.OnStepTelemetry != nil {
+			for _, step := range state.stepTelemetry {
+				opts.OnStepTelemetry(step)
+			}
+			var totalUsage TokenUsage
+			var resultModel string
+			var resultCtx int64
+			for key, u := range state.usage {
+				ctx := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
+				if ctx > resultCtx {
+					resultCtx = ctx
+					resultModel = key
+					totalUsage = u
+				}
+			}
+			if totalUsage != (TokenUsage{}) {
+				opts.OnStepTelemetry(StepTelemetry{
+					StepIndex:     len(state.stepTelemetry),
+					EventKind:     "result",
+					Model:         resultModel,
+					Usage:         totalUsage,
+					ContextTokens: state.lastPromptTokens,
+				})
+			}
+		}
 		resCh <- *result
 	}()
 
@@ -677,7 +705,12 @@ type dshRunState struct {
 	usageSeen         bool
 	firstPromptTokens int64
 	lastPromptTokens  int64
-	result            *Result
+	// stepTelemetry records one "assistant" event per usage frame in stream
+	// order. handleDshFrame only appends; Execute replays to
+	// opts.OnStepTelemetry after the scan, so the shared recover path (nil
+	// channel) and the live reader never invoke the callback.
+	stepTelemetry []StepTelemetry
+	result        *Result
 
 	// Ask/plan parity state (M-109). The frame handler (scanner goroutine)
 	// writes it; Session.Supplement reads and clears it from the daemon's
@@ -823,6 +856,16 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		if frame.Provider != "" {
 			key = frame.Provider + "/" + frame.Model
 		}
+		model := frame.Model
+		if model == "" {
+			model = "unknown"
+		}
+		stepUsage := TokenUsage{
+			InputTokens:      frame.InputTokens,
+			OutputTokens:     frame.OutputTokens,
+			CacheReadTokens:  frame.CacheReadTokens,
+			CacheWriteTokens: frame.CacheWriteTokens,
+		}
 		if key != "" {
 			usage := state.usage[key]
 			usage.InputTokens += frame.InputTokens
@@ -830,6 +873,17 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 			usage.CacheReadTokens += frame.CacheReadTokens
 			usage.CacheWriteTokens += frame.CacheWriteTokens
 			state.usage[key] = usage
+		}
+		// One "assistant" event per usage frame (one model request). A
+		// zero-total frame is protocol noise and records nothing.
+		if stepUsage != (TokenUsage{}) {
+			state.stepTelemetry = append(state.stepTelemetry, StepTelemetry{
+				StepIndex:     len(state.stepTelemetry),
+				EventKind:     "assistant",
+				Model:         model,
+				Usage:         stepUsage,
+				ContextTokens: stepUsage.InputTokens + stepUsage.CacheReadTokens + stepUsage.CacheWriteTokens,
+			})
 		}
 		// S3-B1 (M-137): the bridge emits one usage frame per model request
 		// (per assistant message), so frame order gives the run's first and

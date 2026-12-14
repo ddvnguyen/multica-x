@@ -7,10 +7,9 @@ describe("providerSupportsMcpConfig", () => {
     expect(providerSupportsMcpConfig("claude")).toBe(true);
     expect(providerSupportsMcpConfig("devin")).toBe(true);
     expect(providerSupportsMcpConfig("zcode")).toBe(true);
-    // opencode2 receives MCP through OPENCODE_CONFIG_CONTENT on its private
-    // per-run server (--standalone), same as the 1.x path.
+    // opencode receives MCP through OPENCODE_CONFIG_CONTENT on its private
+    // per-run server (--standalone).
     expect(providerSupportsMcpConfig("opencode")).toBe(true);
-    expect(providerSupportsMcpConfig("opencode2")).toBe(true);
   });
   it("rejects providers whose runtime ignores mcp_config", () => {
     // antigravity carries the config through its per-run workspace plugin.

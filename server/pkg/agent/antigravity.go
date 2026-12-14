@@ -534,6 +534,11 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		var streamResponse string
 		var streamResultUsage *antigravityStreamUsage
 		streamStepUsage := make(map[int]TokenUsage)
+		// stepTelemetry records one entry per completed usage-bearing step in
+		// first-seen order; Execute replays them after the scan so the
+		// callback never runs on the stream reader.
+		var stepTelemetry []StepTelemetry
+		var stepTelemetryIndex = make(map[int]int)
 		streamTools := make(map[int]antigravityToolState)
 		turn := antigravityTurn{steps: make(map[int]antigravityStepSummary)}
 		transcript := &antigravityTranscript{logPath: logPath}
@@ -608,7 +613,25 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 						// A step may be re-emitted as its state changes. Keying by
 						// index makes the final DONE snapshot replace, not duplicate,
 						// an earlier copy of the same step.
-						streamStepUsage[*event.StepUpdate.StepIndex] = event.StepUpdate.Usage.tokenUsage()
+						stepUsage := event.StepUpdate.Usage.tokenUsage()
+						streamStepUsage[*event.StepUpdate.StepIndex] = stepUsage
+						ctxTokens := stepUsage.InputTokens + stepUsage.CacheReadTokens + stepUsage.CacheWriteTokens
+						if pos, ok := stepTelemetryIndex[*event.StepUpdate.StepIndex]; ok {
+							stepTelemetry[pos] = StepTelemetry{
+								StepIndex:     pos,
+								EventKind:     "assistant",
+								Usage:         stepUsage,
+								ContextTokens: ctxTokens,
+							}
+						} else {
+							stepTelemetryIndex[*event.StepUpdate.StepIndex] = len(stepTelemetry)
+							stepTelemetry = append(stepTelemetry, StepTelemetry{
+								StepIndex:     len(stepTelemetry),
+								EventKind:     "assistant",
+								Usage:         stepUsage,
+								ContextTokens: ctxTokens,
+							})
+						}
 					}
 				case "result":
 					if event.Result == nil {
@@ -767,7 +790,30 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 				lastCtx = u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
 			}
 		}
-
+		// Attribute the run model once: assistant events and the result
+		// snapshot share it, mirroring the run-level usage map.
+		telemetryModel := readAntigravitySelectedModel(logPath, streamModel, opts.Model)
+		for i := range stepTelemetry {
+			stepTelemetry[i].Model = telemetryModel
+		}
+		// Replay per-step telemetry after the scan so the callback never runs
+		// on the stream reader. Assistant events first (first-seen order),
+		// then one run-level "result" snapshot when usage exists.
+		// Nil-guarded — a run with no callback pays nothing.
+		if opts.OnStepTelemetry != nil {
+			for _, step := range stepTelemetry {
+				opts.OnStepTelemetry(step)
+			}
+			if usage != (TokenUsage{}) {
+				opts.OnStepTelemetry(StepTelemetry{
+					StepIndex:     len(stepTelemetry),
+					EventKind:     "result",
+					Model:         telemetryModel,
+					Usage:         usage,
+					ContextTokens: lastCtx,
+				})
+			}
+		}
 		// Remove the token-bearing plugin before the result is sent: a
 		// consumer that acts on Result immediately after receive must never
 		// observe the plugin still on disk.

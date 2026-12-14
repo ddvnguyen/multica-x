@@ -7,11 +7,17 @@ import { useEffect, useState } from "react";
  * when a newer service worker is waiting, instead of silently leaving the
  * user on a stale shell after a deploy.
  *
+ * `version` is the worker's cache namespace (public/sw.js reads `?v=`). The
+ * server layout passes a runtime stamp when the deployment has one (lane z
+ * sets MULTICA_APP_VERSION per release); otherwise the build-time
+ * NEXT_PUBLIC_APP_VERSION inlined here is used.
+ *
  * Renders nothing when service workers are unavailable, registration fails,
  * or no update is waiting. The copy is inline (not i18n): this is
  * install/update chrome, shown before the app shell loads its bundles.
  */
-export function PwaUpdateBanner() {
+export function PwaUpdateBanner({ version }: { version?: string }) {
+  const swVersion = version || process.env.NEXT_PUBLIC_APP_VERSION || "dev";
   const [waiting, setWaiting] = useState<ServiceWorker | null>(null);
 
   useEffect(() => {
@@ -41,7 +47,9 @@ export function PwaUpdateBanner() {
     };
 
     navigator.serviceWorker
-      .register("/sw.js")
+      // The `?v=` query is the worker's cache namespace (public/sw.js): a new
+      // build changes it, so the old worker's caches are replaced on activate.
+      .register(`/sw.js?v=${encodeURIComponent(swVersion)}`)
       .then(track)
       .catch(() => {
         // Offline-first boot or a gateway that strips the worker: the app
@@ -54,7 +62,7 @@ export function PwaUpdateBanner() {
       cancelled = true;
       navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
     };
-  }, []);
+  }, [swVersion]);
 
   if (!waiting) return null;
 

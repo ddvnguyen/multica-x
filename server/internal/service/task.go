@@ -26,8 +26,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
-	"github.com/multica-ai/multica/server/internal/middleware"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -46,14 +46,19 @@ type TaskService struct {
 	// at startup, so DO_NOT_TRACK stops collection, not just delivery.
 	RecordMemberActivity bool
 
-	Queries   *db.Queries
-	TxStarter TxStarter
-	Hub       *realtime.Hub
-	Bus       *events.Bus
-	Analytics analytics.Client
-	Metrics   *obsmetrics.BusinessMetrics
-	Wakeup          TaskWakeupNotifier
-	TerminalWakeup  TaskTerminalNotifier
+	Queries        *db.Queries
+	TxStarter      TxStarter
+	Hub            *realtime.Hub
+	Bus            *events.Bus
+	Analytics      analytics.Client
+	Metrics        *obsmetrics.BusinessMetrics
+	Wakeup         TaskWakeupNotifier
+	TerminalWakeup TaskTerminalNotifier
+	// TierParkTimeout bounds how long an auto-resolved tier row may stay
+	// parked with no capacity before the M-838 fallback/fail-fast path fires.
+	// Zero uses DefaultTierParkTimeout; main.go wires it from
+	// MULTICA_TIER_PARK_TIMEOUT.
+	TierParkTimeout time.Duration
 	// ReadSelector routes the reads that opt into eventual consistency to the
 	// read replica when one is configured. Nil keeps them on Queries.
 	ReadSelector *dbreader.Selector
@@ -4392,6 +4397,18 @@ func (s *TaskService) ClaimTask(ctx context.Context, agentID pgtype.UUID) (*db.A
 // offline candidate on runtime A from causing the same agent's task on runtime
 // B to be dispatched and then dropped by the caller's runtime guard.
 func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.UUID, scope claimScope) (*db.AgentTaskQueue, error) {
+	task, _, err := s.claimTaskWithOutcome(ctx, agentID, runtimeID, scope)
+	return task, err
+}
+
+// claimTaskWithOutcome is claimTask plus the terminal outcome string, so the
+// batch loop can tell an agent-level fence (no_capacity: skip the agent on
+// every remaining runtime) from a runtime/tier-level fence
+// (runtime_no_capacity, tier_no_capacity, no_tasks: try the agent's next
+// runtime). M-897: the batch loop used to dedupe by agent alone, so one older
+// task stamped on a full runtime starved that agent's newer tasks already
+// stamped on runtimes with free slots.
+func (s *TaskService) claimTaskWithOutcome(ctx context.Context, agentID, runtimeID pgtype.UUID, scope claimScope) (*db.AgentTaskQueue, string, error) {
 	start := time.Now()
 	outcome := "unknown"
 	var getAgentMs, countRunningMs, claimAgentMs, reanchorMs, updateStatusMs, dispatchMs int64
@@ -4537,8 +4554,8 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 			reanchorMs = time.Since(t0).Milliseconds()
 		}
 
-		// M-481: enforce member slots AND shared runtime/account cap at claim.
-		// Legacy tasks (no member_id) fall back to tier-level capacity check.
+		// M-887: enforce per-member (or legacy tier) provider_slots at claim;
+		// runtime-wide max_concurrent_tasks is enforced above.
 		if task.TierMemberID.Valid {
 			over, overErr := qtx.TierMemberTaskOverCapacity(ctx, task.ID)
 			if overErr != nil {
@@ -4585,10 +4602,10 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 		if outcome == "unknown" {
 			outcome = "error_transaction"
 		}
-		return nil, err
+		return nil, outcome, err
 	}
 	if claimed == nil {
-		return nil, nil
+		return nil, outcome, nil
 	}
 	s.trackTaskForReclaim(*claimed, reclaimCheckAfter)
 
@@ -4609,7 +4626,7 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 	dispatchMs = time.Since(t0).Milliseconds()
 
 	outcome = "claimed"
-	return claimed, nil
+	return claimed, outcome, nil
 }
 
 // ClaimTaskForRuntime claims the next runnable task for a runtime while
@@ -5310,9 +5327,17 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 		return claimed, forceRechecked, nil
 	}
 
-	// 6. Claim per distinct agent through the runtime-scoped helper, preserving
-	// per-(issue, agent) serialization, capacity caps, and dispatch side effects.
-	triedAgents := make(map[string]struct{}, len(candidates))
+	// 6. Claim per distinct (agent, runtime) pair through the runtime-scoped
+	// helper, preserving per-(issue, agent) serialization, capacity caps, and
+	// dispatch side effects. The pair key (not the agent alone) is what is
+	// marked tried: a runtime-level fence (runtime_no_capacity) or a
+	// tier-level fence (tier_no_capacity) on the agent's older task must not
+	// starve its newer task already stamped on another runtime with free
+	// slots (M-897). Only an agent-level fence (no_capacity: the agent itself
+	// is at max_concurrent_tasks) short-circuits that agent's remaining
+	// runtimes, because no other runtime can succeed for it either.
+	triedAgentRuntime := make(map[string]struct{}, len(candidates))
+	agentAtCap := make(map[string]struct{})
 	// Candidate rows per agent for the claim-decision scope; see the singular
 	// path above for why it is counted before the loop.
 	candidatesByAgent := make(map[string]int, len(candidates))
@@ -5328,15 +5353,26 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 			break
 		}
 		agentKey := util.UUIDToString(candidates[i].AgentID)
-		if _, tried := triedAgents[agentKey]; tried {
+		if _, capped := agentAtCap[agentKey]; capped {
 			continue
 		}
-		triedAgents[agentKey] = struct{}{}
+		pairKey := agentKey + "\x00" + util.UUIDToString(candidates[i].RuntimeID)
+		if _, tried := triedAgentRuntime[pairKey]; tried {
+			continue
+		}
 
-		task, err := s.claimTask(ctx, candidates[i].AgentID, candidates[i].RuntimeID, claimScope{
+		task, outcome, err := s.claimTaskWithOutcome(ctx, candidates[i].AgentID, candidates[i].RuntimeID, claimScope{
 			claimPath:  claimPathBatch,
 			candidates: candidatesByAgent[agentKey],
 		})
+		if outcome == claimOutcomeNoCapacity {
+			// Agent-level fence: the agent is at max_concurrent_tasks, so no
+			// other runtime can succeed for it either. Any other outcome is
+			// pair-scoped (runtime/tier capacity, visibility race) and the
+			// agent's next runtime still gets its attempt below.
+			agentAtCap[agentKey] = struct{}{}
+		}
+		triedAgentRuntime[pairKey] = struct{}{}
 		if err != nil {
 			// Each scoped claim commits in its own transaction, so earlier
 			// iterations (and step-2 reclaims) are already dispatched
@@ -5482,6 +5518,11 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 		}
 		res, _, queuedOnly, rerr := s.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, task.IssueID, issueProps, override)
 		if rerr != nil || queuedOnly {
+			// M-838: a Role row parked past the bounded window leaves its
+			// role list for an allow_fallback tier, or fails as tier_exhausted.
+			if queuedOnly {
+				return s.parkOverrun(ctx, task, agent)
+			}
 			return task, false
 		}
 		stamped, serr := s.Queries.RestampQueuedTierTask(ctx, db.RestampQueuedTierTaskParams{
@@ -5550,6 +5591,11 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 	}
 	if err != nil {
 		if errors.Is(err, errNoTierCapacity) || errors.Is(err, errNoExplicitTierCapacity) || errors.Is(err, errUnknownTier) {
+			// M-838: only a plain auto row takes the bounded-park path; an
+			// explicit tier/preset pick keeps waiting for its own tier.
+			if errors.Is(err, errNoTierCapacity) {
+				return s.parkOverrun(ctx, task, agent)
+			}
 			return task, false
 		}
 		slog.Warn("tier restamp failed: task stays queued",
@@ -5918,6 +5964,18 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			return err
 		}
 		task = t
+		// M-887: a run completed on this member, so its consecutive
+		// silent-stop streak is over and the next idle_watchdog starts the
+		// cooldown escalation from the base window again.
+		if t.TierMemberID.Valid {
+			if err := qtx.ResetModelTierMemberIdleStrikes(ctx, t.TierMemberID); err != nil {
+				return fmt.Errorf("reset member idle strikes: %w", err)
+			}
+			// M-914: a completed run ends the unparsed-quota streak too.
+			if err := qtx.ResetModelTierMemberQuotaStrikes(ctx, t.TierMemberID); err != nil {
+				return fmt.Errorf("reset member quota strikes: %w", err)
+			}
+		}
 		change, err = syncQoderIssue(ctx, qtx, t, true)
 		if err != nil {
 			return err
@@ -6401,6 +6459,11 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// reason is what decides retry eligibility.
 	failureReason = taskfailure.NormalizeDaemonReason(failureReason, errMsg).String()
 
+	// M-887: a watchdog kill with no tool call and no output is a wasted run,
+	// not a hang: the provider went silent before doing anything. Only that
+	// shape cools the member and fails over.
+	idleWatchdogWasted := tierIdleWatchdogWastedRun(failureReason, noToolCallsStarted, report.OutputBytes)
+
 	// Pre-compute the auto-retry so the retry child can be created inside the
 	// SAME transaction as the fail (MUL-4351). Doing it atomically closes the
 	// window between the fail committing and the retry appearing during which a
@@ -6492,19 +6555,46 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// M-695: a provider that states its reset gets that instant, not the
 		// blind 15m default — otherwise a weekly quota failure re-selects the
 		// exhausted tier minutes later while the window still has days to run.
-		if tierCooldownReasons[failureReason] {
-			until := pgtype.Timestamptz{Time: tierCooldownUntil(failureReason, errMsg, time.Now()), Valid: true}
+		// M-918: a usage-policy refusal with attempts left is retried on a
+		// fresh thread first. Cooling the member here would retire a tier that
+		// is about to be tried again, so the arm waits for the retry decision
+		// below.
+		policyRetryPending := failureReason == taskfailure.ReasonPromptPolicyRefused.String() && wantRetry
+		zeroOutput := noToolCallsStarted && report.OutputBytes <= 0
+		if (tierCooldownReasons[failureReason] || selectionRefusalCooldown(failureReason, zeroOutput)) && !policyRetryPending {
+			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg, zeroOutput); err != nil {
+				return err
+			}
+		} else if idleWatchdogWasted {
+			// M-887: the provider accepted the task and then went silent. Arm
+			// the member's cooldown for a doubling window so a burst of
+			// triggers cannot keep re-running the dead member. A legacy tier
+			// with no member row has no strike counter, so it keeps the base
+			// window.
+			window := tierIdleWatchdogCooldown(1)
 			if t.TierMemberID.Valid {
+				strikes, err := qtx.IncrementModelTierMemberIdleStrikes(ctx, t.TierMemberID)
+				if err != nil {
+					return fmt.Errorf("count idle watchdog strike: %w", err)
+				}
+				window = tierIdleWatchdogCooldown(strikes)
+				until := pgtype.Timestamptz{Time: time.Now().Add(window), Valid: true}
 				if err := qtx.SetModelTierMemberCooldown(ctx, db.SetModelTierMemberCooldownParams{
 					ID:            t.TierMemberID,
 					CooldownUntil: until,
 				}); err != nil {
 					return fmt.Errorf("arm member cooldown: %w", err)
 				}
+				// M-914: a silent member shares its quota pool with its
+				// siblings — cool them together so the next resolve cannot
+				// re-hit the same model on another tier.
+				if err := propagateTierMemberCooldown(ctx, qtx, t.TierMemberID, until); err != nil {
+					return err
+				}
 			} else if t.TierID.Valid {
 				if err := qtx.SetModelTierCooldown(ctx, db.SetModelTierCooldownParams{
 					ID:            t.TierID,
-					CooldownUntil: until,
+					CooldownUntil: pgtype.Timestamptz{Time: time.Now().Add(window), Valid: true},
 				}); err != nil {
 					return fmt.Errorf("arm tier cooldown: %w", err)
 				}
@@ -6667,6 +6757,14 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			}
 		}
 
+		// The deferred cooldown (M-918): the last attempt failed, or no retry
+		// child could be created, so the member is cooled now.
+		if policyRetryPending && retried == nil {
+			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg, zeroOutput); err != nil {
+				return err
+			}
+		}
+
 		if retried != nil && t.ChatSessionID.Valid {
 			// The retry reads guidance from the root input batch. Retire the old
 			// attempt's delivery receipts instead of scheduling separate turns.
@@ -6788,13 +6886,29 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		}
 	}
 
+	// M-914: run the tier failover before the failure surface. A failover that
+	// enqueues a replacement is the same turn of work continuing on another
+	// provider — not a terminal outcome — so it suppresses the per-failure
+	// system comment and the failure broadcast exactly like a pending retry
+	// does, instead of flooding the issue with a red error for a run that
+	// already has a successor.
+	failedOver := false
+	if tierFailoverEligible(task, failureReason, retried != nil, idleWatchdogWasted, noToolCallsStarted && report.OutputBytes <= 0) {
+		if replacementID, ok := s.failoverTierRun(ctx, task, failureReason); ok {
+			failedOver = true
+			// Mirror the persisted stamp into the in-memory row so the failure
+			// event below carries it (the DAO wrote the same context).
+			task.Context = withFailoverSuperseded(task.Context, replacementID)
+		}
+	}
+
 	// Skip the per-failure system comment when we'll immediately retry —
 	// the new task will surface its own status to the user, and we don't
 	// want to spam the issue with "task timed out" messages on every
 	// daemon hiccup. Delegated failures keep this existing failed-issue comment
 	// in addition to the coordinator recovery signal, preserving visibility on
 	// both sides of a cross-issue handoff.
-	if errMsg != "" && task.IssueID.Valid && retried == nil {
+	if errMsg != "" && task.IssueID.Valid && retried == nil && !failedOver {
 		s.createAgentComment(ctx, task.IssueID, task.AgentID, redact.Text(errMsg), "system", task.TriggerCommentID, task.ID)
 	}
 
@@ -6826,21 +6940,14 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 
 	// Broadcast. Channel subscribers need the same redacted failure text that
 	// was persisted in the chat transcript. A retry-pending attempt stays silent
-	// because its child reports the eventual terminal outcome.
-	s.broadcastTaskFailedEvent(ctx, task, errMsg, failureReason, retried != nil)
+	// because its child reports the eventual terminal outcome; a failover that
+	// enqueued a replacement stays silent for the same reason (M-914).
+	s.broadcastTaskFailedEvent(ctx, task, errMsg, failureReason, retried != nil || failedOver)
 
-	// M-695: an auto-resolved tier run that died on a provider quota/capacity
-	// refusal hands the work to the agent's next tier. It runs after the
-	// failure is broadcast, so the replacement's queued event follows it, and
-	// after the auto-retry decision, because a created retry child is already
-	// the successor this failure gets. The resolver bounds it (no eligible
-	// member left → no run) and it never turns this failure into an error.
-	if tierFailoverEligible(task, failureReason, retried != nil) {
-		s.failoverTierRun(ctx, task, failureReason)
-	}
-
-	// M-351: failing frees a provider slot — same restamp trigger as complete.
+	// M-351: failing frees a provider slot — same restamp trigger as complete
+	// (M-897: also a stale stamped row's chance to move onto the freed tier).
 	s.RestampRuntimelessTierTasks(ctx)
+	s.RestampStaleStampedTierTasks(ctx)
 
 	return &task, true, nil
 }
@@ -6862,6 +6969,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 // never started, so there is nothing to be idempotent about, and every bundle
 // that did download is already cached on disk — a retry resumes from there
 // instead of re-fetching the whole set (MUL-5370).
+// M-918: prompt_policy_refused joins the set. A provider's usage-policy
+// refusal is often about the exact turn it saw — an agent-driven prompt it
+// misread — so a fresh thread can be accepted where the refused conversation
+// is refused again on resume. The reason stays resume-unsafe (a new thread
+// every attempt), is capped at promptPolicyRefusedMaxAttempts total attempts,
+// and only cools the tier once the last attempt has failed, so retries do not
+// retire a healthy member and a genuinely blocked provider still fails over.
 var retryableReasons = map[string]bool{
 	string(taskfailure.ReasonRuntimeOffline):         true,
 	string(taskfailure.ReasonRuntimeRecovery):        true,
@@ -6869,6 +6983,7 @@ var retryableReasons = map[string]bool{
 	"codex_semantic_inactivity":                      true,
 	string(taskfailure.ReasonAgentProviderNetwork):   true,
 	string(taskfailure.ReasonSkillBundleUnavailable): true,
+	string(taskfailure.ReasonPromptPolicyRefused):    true,
 }
 
 // runtime_offline retries start deferred, not queued: their positive fire_at
@@ -6887,6 +7002,10 @@ const (
 	runtimeOfflineRetryDeferral   = time.Second
 	providerNetworkMaxAttempts    = 3
 	providerNetworkFinalRetryWait = 5 * time.Second
+	// promptPolicyRefusedMaxAttempts is the total budget the Owner asked for:
+	// three attempts on a fresh thread, then the refusal is terminal and the
+	// tier cools (M-918).
+	promptPolicyRefusedMaxAttempts = 3
 )
 
 // retryAttemptCeiling reports how many attempts the auto-retry path allows for
@@ -6906,6 +7025,9 @@ func retryAttemptCeiling(reason string, taskMaxAttempts int32) int32 {
 	}
 	if reason == string(taskfailure.ReasonAgentProviderNetwork) && taskMaxAttempts < providerNetworkMaxAttempts {
 		return providerNetworkMaxAttempts
+	}
+	if reason == string(taskfailure.ReasonPromptPolicyRefused) && taskMaxAttempts < promptPolicyRefusedMaxAttempts {
+		return promptPolicyRefusedMaxAttempts
 	}
 	return taskMaxAttempts
 }
@@ -6976,6 +7098,80 @@ func ResumeUnsafeFailure(failureReason, errorText string) bool {
 	return taskfailure.AuthMethodUnresolved(errorText)
 }
 
+// armTierCooldownInTx cools the failed member (or the tier itself for legacy
+// rows with no member) when the failure reason calls for it. Shared by the
+// daemon-reported failure path and the sweeper/startup-recovery batch path
+// (terminateTasksInTx): a runtime that dies offline must cool its member in
+// the same transaction that fails the row, so the failover resolver in
+// HandleFailedTasks skips the dead member instead of re-picking it. A reason
+// outside tierCooldownReasons is a no-op.
+func armTierCooldownInTx(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueue, failureReason, errMsg string, zeroOutput bool) error {
+	if !tierCooldownReasons[failureReason] && !selectionRefusalCooldown(failureReason, zeroOutput) {
+		return nil
+	}
+	now := time.Now()
+	until := pgtype.Timestamptz{Time: tierCooldownUntil(failureReason, errMsg, now), Valid: true}
+	if task.TierMemberID.Valid {
+		// M-914: an unparsed quota/rate-limit refusal escalates per consecutive
+		// strike instead of the flat 15m default. A refusal that names a
+		// precise reset arms that instant and ends the streak.
+		if tierResettingReasons[failureReason] && failureReason != taskfailure.ReasonPromptPolicyRefused.String() {
+			if _, ok := tierResetAt(errMsg, now); !ok {
+				strikes, serr := qtx.IncrementModelTierMemberQuotaStrikes(ctx, task.TierMemberID)
+				if serr != nil {
+					return fmt.Errorf("count quota strike: %w", serr)
+				}
+				until = pgtype.Timestamptz{Time: now.Add(tierQuotaStrikeCooldown(strikes)), Valid: true}
+			} else if err := qtx.ResetModelTierMemberQuotaStrikes(ctx, task.TierMemberID); err != nil {
+				return fmt.Errorf("reset quota strikes: %w", err)
+			}
+		}
+		if err := qtx.SetModelTierMemberCooldown(ctx, db.SetModelTierMemberCooldownParams{
+			ID:            task.TierMemberID,
+			CooldownUntil: until,
+		}); err != nil {
+			return fmt.Errorf("arm member cooldown: %w", err)
+		}
+		// M-914: quotas are per upstream key, not per tier row — cool the
+		// sibling members sharing this member's (runtime_id, model) to the
+		// same deadline so the next resolve cannot re-hit the same quota.
+		if err := propagateTierMemberCooldown(ctx, qtx, task.TierMemberID, until); err != nil {
+			return err
+		}
+	} else if task.TierID.Valid {
+		if err := qtx.SetModelTierCooldown(ctx, db.SetModelTierCooldownParams{
+			ID:            task.TierID,
+			CooldownUntil: until,
+		}); err != nil {
+			return fmt.Errorf("arm tier cooldown: %w", err)
+		}
+	}
+	return nil
+}
+
+// propagateTierMemberCooldown cools every enabled member sharing one quota
+// pool (runtime_id, model) with the named member to the same deadline. A
+// legacy tier row with no member has no pool key and keeps its own cooldown.
+// Best-effort on the lookup: the primary member is already cooled above, so
+// an unreadable member only loses the sibling propagation, never the arm.
+func propagateTierMemberCooldown(ctx context.Context, qtx *db.Queries, memberID pgtype.UUID, until pgtype.Timestamptz) error {
+	member, err := qtx.GetModelTierMember(ctx, memberID)
+	if err != nil {
+		return nil
+	}
+	if !member.RuntimeID.Valid || member.Model == "" {
+		return nil
+	}
+	if err := qtx.PropagateModelTierMemberCooldown(ctx, db.PropagateModelTierMemberCooldownParams{
+		RuntimeID:     member.RuntimeID,
+		Model:         member.Model,
+		CooldownUntil: until,
+	}); err != nil {
+		return fmt.Errorf("propagate member cooldown: %w", err)
+	}
+	return nil
+}
+
 // retryEligible reports whether a failed task qualifies for an automatic retry
 // attempt: an infrastructure-shaped failure_reason, remaining attempt budget,
 // not an autopilot run, not a Triage run, and linked to an issue or chat
@@ -6987,6 +7183,15 @@ func ResumeUnsafeFailure(failureReason, errorText string) bool {
 // a human may have edited in the meantime, so replaying the failed attempt is
 // never what the workspace wants.
 func retryEligible(failureReason string, t db.AgentTaskQueue) bool {
+	// M-853: an auto-tier run that died because its runtime is down fails over
+	// to another tier instead of retrying on the same dead runtime. Scoped to
+	// issue runs only: a chat turn or quick-create task has no issue for a
+	// failover replacement to attach to (failoverTierRun requires IssueID), so
+	// those keep their retry path.
+	if tierRuntimeDownReasons[failureReason] && t.TierID.Valid && !t.TierExplicit &&
+		t.IssueID.Valid && !t.ChatSessionID.Valid && !t.AutopilotRunID.Valid {
+		return false
+	}
 	return retryableReasons[failureReason] &&
 		t.Attempt < retryAttemptCeiling(failureReason, t.MaxAttempts) &&
 		!t.AutopilotRunID.Valid &&
@@ -7713,6 +7918,19 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 		if err != nil {
 			return err
 		}
+		// M-853: sweeper and startup-recovery failures (runtime_offline,
+		// runtime_recovery, queued_expired) carry their own cooldown reasons.
+		// Arm them here, in the same transaction that fails the rows, so the
+		// failover resolver in HandleFailedTasks skips the dead member. Any
+		// other reason (cancelled, timeout, ...) is a no-op in the helper.
+		for _, task := range failed {
+			if task.Status != "failed" {
+				continue
+			}
+			if err := armTierCooldownInTx(ctx, qtx, task, task.FailureReason.String, task.Error.String, false); err != nil {
+				return err
+			}
+		}
 		// A terminal infrastructure error does not stop an independent Muse
 		// worker. Persist that uncertainty in this transaction, before retry
 		// decisions or another claim can observe the failed rows.
@@ -7790,6 +8008,29 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 				retriedIssues[util.UUIDToString(t.IssueID)] = true
 			}
 		}
+		failureReason := "agent_error"
+		if t.FailureReason.Valid && t.FailureReason.String != "" {
+			failureReason = t.FailureReason.String
+		}
+
+		// M-914: an auto-resolved tier run that died on a provider refusal (or
+		// because its runtime is down, M-853) hands the work to the agent's
+		// next tier before the failure surface. The sweeper rows carry no
+		// daemon report, so the wasted-silent-stop evidence is unavailable
+		// here (false). A failover that enqueues a replacement suppresses the
+		// terminal-failure comment and the failure event, exactly like a
+		// pending retry: the replacement is an active task, and the
+		// stuck-issue reset below must see it instead of flapping the issue
+		// todo → in_progress.
+		failedOver := false
+		if !retryPending && tierFailoverEligible(t, failureReason, false, false, false) {
+			if _, ok := s.failoverTierRun(ctx, t, failureReason); ok {
+				failedOver = true
+			}
+			// The delegated recovery signal below is unchanged by a failover:
+			// it reconciles the cross-issue handoff, while the replacement
+			// continues this issue's turn on the next tier.
+		}
 		if !retryPending {
 			if t.FailureReason.String != taskfailure.ReasonProcessCleanupUnconfirmed.String() && t.FailureReason.String != taskfailure.ReasonProcessCleanupBlocked.String() {
 				if _, err := s.recoverDelegatedTaskFailure(ctx, t); err != nil {
@@ -7801,71 +8042,74 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 				}
 			}
 			// Same terminal-failure comment FailTaskWithTransition posts, so
-			// swept tasks are not silent on their issue.
-			if t.IssueID.Valid && t.Error.String != "" {
+			// swept tasks are not silent on their issue — unless a failover
+			// already queued the replacement.
+			if !failedOver && t.IssueID.Valid && t.Error.String != "" {
 				s.createAgentComment(ctx, t.IssueID, t.AgentID, redact.Text(t.Error.String), "system", t.TriggerCommentID, t.ID)
 			}
-		}
-
-		failureReason := "agent_error"
-		if t.FailureReason.Valid && t.FailureReason.String != "" {
-			failureReason = t.FailureReason.String
 		}
 		s.captureTaskFailed(ctx, t)
 
 		workspaceID := ""
+		var issue db.Issue
+		issueLoaded := false
 		if t.IssueID.Valid {
-			if issue, err := s.Queries.GetIssue(ctx, t.IssueID); err == nil {
-				workspaceID = util.UUIDToString(issue.WorkspaceID)
-				// Reset stuck in_progress issues only when no other active
-				// task exists for the issue and no retry was just enqueued.
-				issueKey := util.UUIDToString(t.IssueID)
-				// Only "an agent is actively working" resets, and since
-				// MUL-7240 that is the fixed in_progress key alone. in_review
-				// and blocked are excluded because a human or an external
-				// dependency owns the issue then; a CUSTOM started status is
-				// excluded because custom statuses inherit lifecycle only, not
-				// the active-status recovery rule. Effective() no longer
-				// projects a nonterminal custom key onto a built-in, so this is
-				// a key comparison on purpose. (MUL-6243, MUL-7240)
-				effectiveStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, issue.Status)
-				if effectiveStatus == "in_progress" && !processedIssues[issueKey] && !retriedIssues[issueKey] {
-					processedIssues[issueKey] = true
-					hasActive, checkErr := s.Queries.HasActiveTaskForIssue(ctx, t.IssueID)
-					if checkErr != nil {
-						slog.Warn("handle failed tasks: active check failed",
-							"issue_id", issueKey,
-							"error", checkErr,
-						)
-					} else if !hasActive {
-						updatedIssue, updateErr := s.Queries.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
-							SourceTaskID: t.ID,
-							ID:           t.IssueID,
-							Status:       "todo",
-							WorkspaceID:  issue.WorkspaceID,
-						})
-						if updateErr != nil {
-							slog.Warn("handle failed tasks: reset stuck issue failed",
-								"issue_id", issueKey,
-								"error", updateErr,
-							)
-						} else {
-							// This direct reset bypasses the HTTP UpdateIssue
-							// handler that normally emits issue:updated, so emit
-							// it here too. Without it the board / status-filter
-							// caches keep showing the issue as in_progress until
-							// the next write touches it (#4648 / MUL-3782).
-							s.broadcastIssueUpdated(ctx, updatedIssue, issue.Status)
-						}
-					}
-				}
+			if loaded, err := s.Queries.GetIssue(ctx, t.IssueID); err == nil {
+				workspaceID = util.UUIDToString(loaded.WorkspaceID)
+				issue = loaded
+				issueLoaded = true
 			}
 		}
 		if workspaceID == "" {
 			workspaceID = s.ResolveTaskWorkspaceID(ctx, t)
 		}
 
-		s.publishTaskFailedEvent(workspaceID, t, t.Error.String, failureReason, retryPending)
+		s.publishTaskFailedEvent(workspaceID, t, t.Error.String, failureReason, retryPending || failedOver)
+
+		if issueLoaded {
+			// Reset stuck in_progress issues only when no other active
+			// task exists for the issue and no retry was just enqueued.
+			issueKey := util.UUIDToString(t.IssueID)
+			// Only "an agent is actively working" resets, and since
+			// MUL-7240 that is the fixed in_progress key alone. in_review
+			// and blocked are excluded because a human or an external
+			// dependency owns the issue then; a CUSTOM started status is
+			// excluded because custom statuses inherit lifecycle only, not
+			// the active-status recovery rule. Effective() no longer
+			// projects a nonterminal custom key onto a built-in, so this is
+			// a key comparison on purpose. (MUL-6243, MUL-7240)
+			effectiveStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, issue.Status)
+			if effectiveStatus == "in_progress" && !processedIssues[issueKey] && !retriedIssues[issueKey] {
+				processedIssues[issueKey] = true
+				hasActive, checkErr := s.Queries.HasActiveTaskForIssue(ctx, t.IssueID)
+				if checkErr != nil {
+					slog.Warn("handle failed tasks: active check failed",
+						"issue_id", issueKey,
+						"error", checkErr,
+					)
+				} else if !hasActive {
+					updatedIssue, updateErr := s.Queries.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
+						SourceTaskID: t.ID,
+						ID:           t.IssueID,
+						Status:       "todo",
+						WorkspaceID:  issue.WorkspaceID,
+					})
+					if updateErr != nil {
+						slog.Warn("handle failed tasks: reset stuck issue failed",
+							"issue_id", issueKey,
+							"error", updateErr,
+						)
+					} else {
+						// This direct reset bypasses the HTTP UpdateIssue
+						// handler that normally emits issue:updated, so emit
+						// it here too. Without it the board / status-filter
+						// caches keep showing the issue as in_progress until
+						// the next write touches it (#4648 / MUL-3782).
+						s.broadcastIssueUpdated(ctx, updatedIssue, issue.Status)
+					}
+				}
+			}
+		}
 
 		affectedAgents[util.UUIDToString(t.AgentID)] = t.AgentID
 	}
@@ -8966,18 +9210,25 @@ func (s *TaskService) NotifyTaskFinished(task db.AgentTaskQueue) {
 
 // NotifyTaskFinishedAndRestampTiers is NotifyTaskFinished plus the M-351
 // capacity-freed trigger: a task reaching a terminal state frees a provider
-// slot, which may unblock a runtime-less queued tier task. Terminal paths
-// with a ctx call this; the sweep is best-effort after commit.
+// slot, which may unblock a runtime-less queued tier task (or let an M-897
+// stale stamped row move onto the freed tier). Terminal paths
+// with a ctx call this; the sweeps are best-effort after commit.
 func (s *TaskService) NotifyTaskFinishedAndRestampTiers(ctx context.Context, task db.AgentTaskQueue) {
 	s.NotifyTaskFinished(task)
 	s.RestampRuntimelessTierTasks(ctx)
+	s.RestampStaleStampedTierTasks(ctx)
 }
 
 // NotifyRuntimeCapacityChanged wakes a runtime's daemon after its
 // runtime-wide concurrency cap was raised or removed (GitHub #9626), since
-// queued work held back by the old cap may now be claimable.
+// queued work held back by the old cap may now be claimable. It also runs
+// the M-351/M-897 tier restamp sweeps: queued rows stamped while the cap was
+// low (or parked with no capacity) may now resolve onto this runtime.
 func (s *TaskService) NotifyRuntimeCapacityChanged(runtimeID pgtype.UUID) {
 	s.notifyRuntimeMayHaveWork(runtimeID, "")
+	ctx := context.Background()
+	s.RestampRuntimelessTierTasks(ctx)
+	s.RestampStaleStampedTierTasks(ctx)
 }
 
 // NotifyRuntimeMayHaveWork wakes a runtime's daemon after queued work was
@@ -8987,11 +9238,13 @@ func (s *TaskService) NotifyRuntimeMayHaveWork(runtimeID pgtype.UUID) {
 }
 
 // notifyTasksFinishedAndRestampTiers is the batch form plus the M-351
-// capacity-freed trigger: terminal transitions may free provider slots.
+// capacity-freed trigger: terminal transitions may free provider slots
+// (M-897: also a stale stamped row's chance to move).
 func (s *TaskService) notifyTasksFinishedAndRestampTiers(ctx context.Context, tasks []db.AgentTaskQueue) {
 	s.notifyTasksFinished(tasks)
 	if len(tasks) > 0 {
 		s.RestampRuntimelessTierTasks(ctx)
+		s.RestampStaleStampedTierTasks(ctx)
 	}
 }
 
@@ -9135,7 +9388,14 @@ func taskFailedFields(errMsg, failureReason string, retryPending bool) map[strin
 }
 
 func (s *TaskService) publishTaskFailedEvent(workspaceID string, task db.AgentTaskQueue, errMsg, failureReason string, retryPending bool) {
-	s.publishTaskEvent(protocol.EventTaskFailed, workspaceID, task, taskFailedFields(errMsg, failureReason, retryPending))
+	fields := taskFailedFields(errMsg, failureReason, retryPending)
+	// M-919: a superseded attempt names its successor in the event itself, so
+	// a live client can fold the failure out without waiting for the next task
+	// list. The field is additive; an older client ignores it.
+	if id := failoverSupersededByID(task.Context); id != "" {
+		fields["failover_superseded_by_task_id"] = id
+	}
+	s.publishTaskEvent(protocol.EventTaskFailed, workspaceID, task, fields)
 }
 
 func (s *TaskService) broadcastTaskFailedEvent(ctx context.Context, task db.AgentTaskQueue, errMsg, failureReason string, retryPending bool) {
@@ -10039,6 +10299,7 @@ func agentInSquad(ctx context.Context, q *db.Queries, squadID, agentID pgtype.UU
 	isMember, err := q.IsSquadMember(ctx, db.IsSquadMemberParams{SquadID: squadID, MemberType: "agent", MemberID: agentID})
 	return err == nil && isMember
 }
+
 // it in place instead of refetching it (MUL-11004). Both are left out unless
 // both are known; a client then treats the event like one from an older server.
 func AddCommentIssueTouch(payload map[string]any, updatedAt, lastActivityAt pgtype.Timestamptz) {
@@ -10054,4 +10315,3 @@ func AddCommentIssueTouch(payload map[string]any, updatedAt, lastActivityAt pgty
 // failure recovery, recovery exhaustion).
 //
 // created_at goes through util.TimestampToString — the SAME helper the REST
-

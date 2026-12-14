@@ -279,6 +279,10 @@
     "error": "未知錯誤"
   },
   "runs": {
+    "tier": {
+      "a11y": "執行層級：{{name}}",
+      "parked": "等待容量"
+    },
     "active": "進行中",
     "past": "歷史",
     "title": "AI 代理執行",
@@ -313,6 +317,7 @@
     },
     "failure_badge": {
       "queued_expired": "排隊超時",
+      "tier_exhausted": "無可用層級",
       "runtime_offline": "執行時離線",
       "runtime_access_revoked": "權限已撤銷",
       "runtime_recovery": "執行時重啟",

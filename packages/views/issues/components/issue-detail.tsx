@@ -54,7 +54,11 @@ import { IconButton } from "@multica/ui/components/common/icon-button";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
-import { useIsMobile } from "@multica/ui/hooks/use-mobile";
+import {
+  hasRoomForSidebar,
+  useHasRoomForSidebar,
+  useIsMobile,
+} from "@multica/ui/hooks/use-mobile";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useDocCollab, type DocCollaborator } from "../../docs/components/use-doc-collab";
 import { ContentEditor, ReadonlyContent, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence, ImageThumbnailsProvider } from "../../editor";
@@ -88,7 +92,11 @@ import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { COMPOSER_DOCK_GAP, ComposerDock, JumpToLatestButton } from "./composer-dock";
 import { InboxIssueActions, IssueBarActions } from "./inbox-issue-actions";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
-import { useReducedMotion } from "@multica/core/appearance";
+import { uiScaleFactor, useAppearanceStore, useReducedMotion } from "@multica/core/appearance";
+import {
+  scaleKeyboardForZoom,
+  useVisualViewportKeyboard,
+} from "../../chat/components/use-visual-viewport-keyboard";
 import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
 import { TimelineHandoff } from "../../workflows/timeline-handoff";
@@ -167,7 +175,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useRecentContextStore } from "@multica/core/chat";
+import { useChatStore, useRecentContextStore } from "@multica/core/chat";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useModalStore } from "@multica/core/modals";
 import { issueListOptions, issueDetailOptions, issueDecisionRecordsOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
@@ -230,6 +238,7 @@ import { useIssueDetailScrollRestore } from "../hooks/use-issue-detail-scroll-re
 import { useIssueTimelineAnchor } from "../hooks/use-issue-timeline-anchor";
 import { revealTimelineList, scrollToTimelineComment } from "../utils/scroll-to-timeline-comment";
 import { buildTimelineFindUnits, type TimelineFindUnit } from "../utils/timeline-find-units";
+import type { TimelineRowItem } from "../utils/timeline-row-content";
 import { estimateTimelineItemHeights, timelineCharsPerLine } from "../utils/timeline-height-estimates";
 import { useJumpToLatest } from "../hooks/use-jump-to-latest";
 import { useNewCommentsWhileAway } from "../hooks/use-new-comments-while-away";
@@ -480,29 +489,11 @@ function isOptionalPropSet(
   }
 }
 
-// groupSubIssuesByStage orders a parent's children for display: staged groups
-// ascending by stage, then the unstaged group (stage === null) last. Callers
-// render a per-group stage header only when the set is actually staged.
-export function groupSubIssuesByStage(
-  children: Issue[],
-): { stage: number | null; items: Issue[] }[] {
-  const byStage = new Map<number, Issue[]>();
-  const unstaged: Issue[] = [];
-  for (const c of children) {
-    if (c.stage != null) {
-      const arr = byStage.get(c.stage);
-      if (arr) arr.push(c);
-      else byStage.set(c.stage, [c]);
-    } else {
-      unstaged.push(c);
-    }
-  }
-  const groups: { stage: number | null; items: Issue[] }[] = [...byStage.keys()]
-    .sort((a, b) => a - b)
-    .map((s) => ({ stage: s, items: byStage.get(s) as Issue[] }));
-  if (unstaged.length > 0) groups.push({ stage: null, items: unstaged });
-  return groups;
-}
+// Epic helpers live in ./epic-stage (pure, UI-free so node tests can import
+// them without pulling the whole detail view). Re-exported here so existing
+// imports keep working.
+import { groupSubIssuesByStage, epicStageSummary } from "./epic-stage";
+export { groupSubIssuesByStage, epicStageSummary };
 
 // Shallow array equality by element identity. Used to reuse the previous
 // render's per-thread reply slice when nothing in *this* thread changed,
@@ -1429,7 +1420,7 @@ export function IssueDetailSkeleton({
           {/* Width and gutters match the loaded column exactly (see its
               comment), so the skeleton doesn't reflow sideways when real
               content mounts. */}
-          <div className={cn(READING_COLUMN, "px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] space-y-6 md:px-[var(--space-xl,2rem)] md:py-[var(--space-xl,2rem)]")}>
+          <div className={cn(READING_COLUMN, "max-md:px-2.5 max-md:py-3 px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] space-y-6 md:px-[var(--space-xl,2rem)] md:py-[var(--space-xl,2rem)]")}>
             {inboxItem?.title ? (
               <div className={cn("w-full leading-snug text-foreground", ISSUE_PAGE_TITLE_CLASS)}>
                 {inboxItem.title}
@@ -1536,10 +1527,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const sidebarGroupResizeBehavior = getHostGroupResizeBehavior(hostStorage);
   const sidebarRef = usePanelRef();
   const isMobile = useIsMobile();
-  const desktopSidebarInitialOpen = getAnimatedRightSidebarInitialOpen(
+  // Below `lg` the properties pane costs the reading column too much (a phone
+  // in landscape would read a 400px column). The saved layout therefore only
+  // opens it where there is room; the header toggle still works at every width.
+  const roomForSidebar = useHasRoomForSidebar();
+  const savedSidebarOpen = getAnimatedRightSidebarInitialOpen(
     defaultSidebarOpen,
     defaultLayout,
   );
+  const desktopSidebarInitialOpen = savedSidebarOpen && hasRoomForSidebar();
   const {
     open: desktopSidebarOpen,
     visualOpen: desktopSidebarVisualOpen,
@@ -1548,6 +1544,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(desktopSidebarInitialOpen);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  // Follow the width: crossing below `lg` closes the pane, coming back into
+  // room restores the saved layout. A manual toggle between crossings is left
+  // alone — only the crossing itself changes the pane.
+  const roomForSidebarRef = useRef(roomForSidebar);
+  useEffect(() => {
+    if (roomForSidebarRef.current === roomForSidebar) return;
+    roomForSidebarRef.current = roomForSidebar;
+    const next = roomForSidebar && savedSidebarOpen;
+    if (next !== desktopSidebarOpen) beginDesktopSidebarToggle(next);
+  }, [
+    roomForSidebar,
+    savedSidebarOpen,
+    desktopSidebarOpen,
+    beginDesktopSidebarToggle,
+  ]);
 
   useEffect(() => {
     if (isMobile) {
@@ -1701,9 +1713,71 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     setPendingPostedCommentId(commentId);
   }, []);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
-  // User preference: pin the bottom comment bar to the scroll viewport. Off
-  // below `md` regardless of the preference — see the hook.
+  // User preference: pin the bottom comment bar to the scroll viewport. Applies
+  // at every width; the phone launcher clearance lives with the placement below.
   const stickyComposer = useStickyComposer();
+  const floatingChatEnabled = useChatStore((s) => s.floatingChatEnabled);
+  // A focused thread reply sits inside the timeline, not in the bottom
+  // composer. While the soft keyboard is up, the pinned composer yields to it
+  // so the focused box sits just above the keyboard; focusing the composer
+  // instead keeps it pinned and flush on the keyboard. Both offsets come from
+  // the shared visual-viewport hook, divided by the app shell's UI scale the
+  // same way the chat page and window do it. Memoised: at a scale other than
+  // 100% the conversion builds a new object, which would re-run the scroll
+  // effect below on every render.
+  const rawKeyboard = useVisualViewportKeyboard();
+  const uiScale = useAppearanceStore((s) => s.uiScale);
+  const keyboard = useMemo(
+    () => scaleKeyboardForZoom(rawKeyboard, uiScale),
+    [rawKeyboard, uiScale],
+  );
+  // The editable that owns focus, kept as an element: moving from the composer
+  // to a thread reply keeps the keyboard and its geometry unchanged, so the
+  // scroll below needs the focus target itself as its trigger.
+  const [focusedEditable, setFocusedEditable] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const sync = () => {
+      const active = document.activeElement;
+      const editable =
+        active instanceof HTMLElement &&
+        (active.isContentEditable ||
+          active.tagName === "TEXTAREA" ||
+          active.tagName === "INPUT")
+          ? active
+          : null;
+      setFocusedEditable((prev) => (prev === editable ? prev : editable));
+    };
+    document.addEventListener("focusin", sync);
+    document.addEventListener("focusout", sync);
+    sync();
+    return () => {
+      document.removeEventListener("focusin", sync);
+      document.removeEventListener("focusout", sync);
+    };
+  }, []);
+  const focusInComposer = !!focusedEditable && !!composerRef.current?.contains(focusedEditable);
+  const pinnedComposerHidden = stickyComposer && keyboard !== null && !focusInComposer;
+  // Scroll a reply box that took focus above the keyboard. The composer path
+  // needs nothing here: it is pinned to the visible bottom by its own styles.
+  // Runs after the frame that hides the pinned composer, so the measurement is
+  // of the layout the reader now sees.
+  useEffect(() => {
+    if (!keyboard || !rawKeyboard || !focusedEditable) return;
+    if (composerRef.current?.contains(focusedEditable)) return;
+    const container = scrollContainerEl;
+    if (!container) return;
+    const frame = requestAnimationFrame(() => {
+      // Rects are viewport px whatever the shell's zoom, so the occlusion (also
+      // viewport px) applies directly; only the scrollTop write is shell-local.
+      const visibleBottom =
+        container.getBoundingClientRect().bottom - rawKeyboard.occludedBottom;
+      const bottom = focusedEditable.getBoundingClientRect().bottom;
+      if (bottom > visibleBottom) {
+        container.scrollTop += (bottom - visibleBottom + 12) / uiScaleFactor();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [keyboard, rawKeyboard, focusedEditable, scrollContainerEl]);
   // Read by the image rules in editor/styles/attachment.css; under
   // "thumbnails" the timeline's images also load the server's thumbnails.
   const commentImageLayout = useCommentComposerStore((s) => s.imageLayout);
@@ -2121,7 +2195,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const findUnits = useMemo(() => {
     let built: TimelineFindUnit[] | null = null;
     const folds = { expandedResolved, collapsed: new Set(collapsedThreadIds) };
-    return () => (built ??= buildTimelineFindUnits(items, timelineView.threadReplies, commentRuns, folds));
+    return () => (built ??= buildTimelineFindUnits(items as unknown as readonly TimelineRowItem[], timelineView.threadReplies, commentRuns, folds));
   }, [items, timelineView.threadReplies, commentRuns, expandedResolved, collapsedThreadIds]);
   const [findReveal, setFindReveal] = useState<{ unit: TimelineFindUnit; done: () => void } | null>(null);
   const revealFindUnit = useCallback((unit: TimelineFindUnit, done: () => void) => {
@@ -2264,7 +2338,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const activityCounts = new Map<string, number>();
     for (const item of items) if (item.kind === "activity-group") activityCounts.set(item.id, item.entries.length);
     return estimateTimelineItemHeights(
-      items,
+      items as unknown as readonly TimelineRowItem[],
       timelineView.threadReplies,
       commentRuns,
       { expandedResolved, collapsed: new Set(collapsedThreadIds) },
@@ -2384,9 +2458,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const composer = composerRef.current;
       // The Inbox's group floats above the composer and covers the row too.
       const group = composer?.parentElement?.querySelector("[data-inbox-bar]");
+      // Virtuoso's offset is shell-local px; the rects are zoomed by UI scaling.
+      const scale = uiScaleFactor();
       const offset =
-        (composer?.getBoundingClientRect().height ?? 0) +
-        (group ? group.getBoundingClientRect().height + COMPOSER_DOCK_GAP : 0);
+        (composer?.getBoundingClientRect().height ?? 0) / scale +
+        (group ? group.getBoundingClientRect().height / scale + COMPOSER_DOCK_GAP : 0);
       virtuosoRef.current?.scrollToIndex({ index, align: "end", offset });
     };
     const container = scrollContainerElRef.current;
@@ -2431,8 +2507,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       if (el && container) {
         const c = container.getBoundingClientRect();
         const e = el.getBoundingClientRect();
-        const composerHeight = composerRef.current?.getBoundingClientRect().height ?? 0;
-        const target = Math.max(0, container.scrollTop + (e.bottom - c.bottom) + composerHeight);
+        const scale = uiScaleFactor();
+        const composerHeight = (composerRef.current?.getBoundingClientRect().height ?? 0) / scale;
+        const target = Math.max(
+          0,
+          container.scrollTop + (e.bottom - c.bottom) / scale + composerHeight,
+        );
         container.scrollTop = target;
         if (Math.abs(target - last) > 1 && ++frames < 30) {
           last = target;
@@ -2469,7 +2549,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       if (!el || !container) return;
       const c = container.getBoundingClientRect();
       const e = el.getBoundingClientRect();
-      container.scrollTop = Math.max(0, container.scrollTop + (e.top - c.top) - 16);
+      container.scrollTop = Math.max(
+        0,
+        container.scrollTop + (e.top - c.top) / uiScaleFactor() - 16,
+      );
       flashJumpTarget(commentId);
     },
     [scrollContainerEl, flashJumpTarget],
@@ -3773,7 +3856,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const renderItem = (_i: number, item: TimelineItem): React.ReactElement => {
     if (item.kind === "run") {
       const reply = item.entry;
-      return <div className="pb-3" id={`comment-${item.id}`}>
+      return <div className="pb-3 max-md:pb-2" id={`comment-${item.id}`}>
         {reply?.resolved_at && !expandedResolved.has(reply.id) ? <ResolvedThreadBar
           entry={reply} replies={timelineView.threadReplies.get(reply.id) ?? EMPTY_REPLIES}
           onExpand={() => toggleResolvedExpand(reply.id, true)} /> : <AgentRunComment run={item.run} entering={enteringRunIds.has(item.run.task.id)} standalone
@@ -3795,7 +3878,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
     if (item.kind === "resolved-bar") {
       return (
-        <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3" domId={`comment-${item.id}`}>
+        <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3 max-md:pb-2" domId={`comment-${item.id}`}>
           <ResolvedThreadBar
             entry={item.entry}
             replies={timelineView.threadReplies.get(item.id) ?? EMPTY_REPLIES}
@@ -3807,7 +3890,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (item.kind === "comment") {
       const isResolved = !!item.entry.resolved_at;
       return (
-        <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3" domId={`comment-${item.id}`}>
+        <ResolvedToggleReveal id={item.id} toggledRef={recentResolvedToggleRef} className="pb-3 max-md:pb-2" domId={`comment-${item.id}`}>
           <CommentCard
             issueId={id}
             replyScrollParent={scrollContainerEl}
@@ -3986,6 +4069,33 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
               </div>
             )}
+            {/* Epic stage strip: shown whenever the issue has children.
+                Clicking jumps to the sub-issues section. When children are
+                staged, the title and inline suffix break the total down
+                per stage (numbers only, so no new locale keys). */}
+            {childIssues.length > 0 && (() => {
+              const stageSummary = epicStageSummary(childIssues);
+              return (
+                <button
+                  type="button"
+                  onClick={jumpToSubIssues}
+                  title={stageSummary ?? t(($) => $.detail.sub_issues_label)}
+                  aria-label={t(($) => $.detail.sub_issues_label)}
+                  // eslint-disable-next-line no-restricted-syntax -- epic progress count pill button, mirrors the sub-issues section header count pill
+                  className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5 transition-colors hover:bg-muted"
+                >
+                  <ProgressRing done={doneChildCount} total={childIssues.length} size={11} />
+                  <span className="text-micro text-muted-foreground tabular-nums font-medium">
+                    {doneChildCount}/{childIssues.length}
+                  </span>
+                  {stageSummary && (
+                    <span className="max-w-48 truncate text-micro text-muted-foreground tabular-nums">
+                      {stageSummary}
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
             {/* With the properties sidebar closed, its most used controls
                 move into the header so status, assignee and quick actions
                 stay one click away. The Inbox's floating group already
@@ -4069,17 +4179,19 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         >
         {/* Gutters: 32px is a comfortable reading margin on a desktop column
             but eats 16% of a 393px phone, so below `md` they drop to 12px.
-            `max-md:pb-chat-launcher` reserves the launcher's corner at the end
-            of the scroll: below `md` the composer is not pinned (see
-            `useStickyComposer`), so it lands here — right where the launcher
-            floats — once the reader scrolls to the bottom. */}
+            `max-md:pb-chat-launcher` keeps the launcher's corner reserved at
+            the end of the timeline, where an UNPINNED composer comes to rest.
+            A pinned one sits on the viewport bottom and reserves the corner
+            with `pe-chat-launcher` inside the bar, so the column must not
+            reserve it too: the two clearances stacked left a dead band under
+            the last comment. */}
         <div
           className={cn(
             // The peek is already a narrow column, so it takes a tighter gutter
             // and never reaches the chat launcher's corner (see IssuePeekHost).
             isPeek
               ? "mx-auto w-full px-6 py-5"
-              : cn(READING_COLUMN, "px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] max-md:pb-chat-launcher md:px-[var(--space-xl,2rem)] md:py-[var(--space-xl,2rem)]"),
+              : cn(READING_COLUMN, "max-md:px-2.5 max-md:py-3 px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] md:px-[var(--space-xl,2rem)] md:py-[var(--space-xl,2rem)]", !stickyComposer && floatingChatEnabled && "max-md:pb-chat-launcher"),
             // A sticky box only pins once the content overflows; on a short
             // issue the column fills the viewport so the composer still sits
             // at its bottom (see the spacer above the composer).
@@ -4383,7 +4495,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
           </div>
 
-          <section className="mt-6" aria-labelledby="owner-decisions-heading">
+          <section className="mt-6 max-md:mt-4" aria-labelledby="owner-decisions-heading">
             <h2 id="owner-decisions-heading" className="mb-2 text-label font-semibold text-foreground">
               {t(($) => $.detail.owner_decisions)}
             </h2>
@@ -4424,7 +4536,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
           {/* Sub-issues — Linear-style */}
           {childIssues.length === 0 && !guest && (
-            <div className="mt-6">
+            <div className="mt-6 max-md:mt-4">
               <button
                 type="button"
                 className="inline-flex items-center gap-1.5 text-label text-muted-foreground hover:text-foreground transition-colors"
@@ -4441,7 +4553,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               // delegate to (one singleton menu, not one per row).
               <IssueContextMenuProvider>
               <IssueSurfaceSelectionProvider selection={subIssueSelection}>
-              <div ref={subIssuesSectionRef} id={subIssuesSectionId} className="mt-10 group/sub-issues">
+              <div ref={subIssuesSectionRef} id={subIssuesSectionId} className="mt-10 max-md:mt-6 group/sub-issues">
                 {/* Header */}
                 <div className="flex items-center gap-2 mb-2">
                   <button
@@ -4557,7 +4669,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               arrived from the inbox notification meets it before the run. */}
           <AskPlanPanel issueId={id} />
 
-          <div className="my-8 border-t" />
+          <div className="my-8 max-md:my-4 border-t" />
 
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
@@ -4730,7 +4842,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <TimelineSkeleton />
               ) : (
                 <ImageThumbnailsProvider enabled={commentImageLayout === "thumbnails"}>
-                  <div ref={virtualTimelineRef} className="mt-4">
+                  <div ref={virtualTimelineRef} className="mt-4 max-md:mt-2">
                     <Virtuoso
                       key={`${wsId}:${id}`}
                       ref={virtuosoRef}
@@ -4787,7 +4899,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           {stickyComposer ? (
             <div aria-hidden className="grow" />
           ) : (
-            <div className={cn("sticky bottom-6 z-10 h-0 max-md:above-chat-launcher", inboxBarShown && "mt-14")}>
+            <div className={cn("sticky bottom-6 z-10 h-0", floatingChatEnabled && "max-md:above-chat-launcher", inboxBarShown && "mt-14")}>
               <ComposerDock className="bottom-0" inboxBar={inboxBar} jump={jumpToLatestButton} />
             </div>
           )}
@@ -4797,10 +4909,31 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             className={cn(
               !inboxBarShown ? "mt-4" : stickyComposer ? "mt-18" : "mt-3",
               stickyComposer &&
-                "sticky bottom-0 z-10 bg-background pb-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
-              // Mirrors the column's bottom padding; the composer is never sticky below `md`.
-              stickyComposer && (isPeek ? "-mb-5" : "-mb-[var(--space-xl,2rem)]"),
+                "sticky z-10 bg-background pb-4 max-md:pb-2 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-gradient-to-t before:from-background before:to-transparent",
+              // The pinned composer owns the viewport bottom at every width.
+              // Holding it 4rem up on a phone left an unmasked band under it
+              // that scrolled comments showed through, and cost height the
+              // phone does not have. The launcher's corner is reserved inside
+              // the bar instead, and only while the launcher is actually there.
+              stickyComposer && "bottom-0",
+              stickyComposer && floatingChatEnabled && "max-md:pe-chat-launcher",
+              // With the soft keyboard up the composer either rides its top
+              // edge (focus is in the composer) or yields to a focused thread
+              // reply box further down the timeline. Hiding keeps the draft:
+              // the editor stays mounted.
+              pinnedComposerHidden && "hidden",
+              // Mirrors the column's bottom padding so the at-rest layout does
+              // not shift. Below `md` that padding is the launcher clearance a
+              // pinned composer needs, so it is deliberately not mirrored.
+              // `md:` rather than `!isMobile`: that hook flips after mount, and
+              // a negative margin appearing then shifts the phone layout.
+              stickyComposer && (isPeek ? "-mb-5" : "md:-mb-[var(--space-xl,2rem)]"),
             )}
+            style={
+              stickyComposer && keyboard && focusInComposer
+                ? { bottom: `${keyboard.occludedBottom}px` }
+                : undefined
+            }
           >
             {/* key={id}: web's /issues/[id] route doesn't remount on
                 issueId change, so without an explicit key the editor
@@ -4808,7 +4941,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 next keystroke would flush it into the new issue's
                 draft key. */}
             {stickyComposer && (
-              <ComposerDock className="bottom-full mb-3" inboxBar={inboxBar} jump={jumpToLatestButton} />
+              <ComposerDock
+                className={cn(
+                  "bottom-full mb-3",
+                  // The bar sits on the viewport bottom now, so the dock's own
+                  // right-hand control would land on the launcher.
+                  floatingChatEnabled && "max-md:pe-chat-launcher",
+                )}
+                inboxBar={inboxBar}
+                jump={jumpToLatestButton}
+              />
             )}
             {!landingChromeHeld && (
               <CommentInput

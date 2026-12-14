@@ -79,6 +79,21 @@ html[lang="zh-TW"] {
     background-color: color-mix(in oklab, var(--button-primary, var(--primary)) 90%, var(--foreground));
 }
 
+/* ── UI scale ───────────────────────────────────────────────────────────────
+ * Appearance > Layout and accessibility > UI scaling. Zoom, not transform:
+ * layout is computed in the scaled space too, so the marked wrapper still
+ * fills its parent (percentage sizes resolve against the zoomed containing
+ * block). --ui-scale is the chosen percentage (unset = 100), written on
+ * <html> by AppearanceSync.
+ *
+ * Viewport units are multiplied by zoom, so the marked element must be a
+ * percentage/flex-sized box, never the h-svh shell itself. Fixed descendants
+ * keep the viewport as their containing block but their lengths are zoomed
+ * too; the chat page divides its keyboard fit by the same factor. */
+[data-ui-scale] {
+    zoom: calc(var(--ui-scale, 100) / 100);
+}
+
 /* ── Backdrop and glass ─────────────────────────────────────────────────────
  * A theme that sets --backdrop gets a layer under the whole window,
  * #multica-backdrop, which AppearanceSync paints and keeps; it also marks

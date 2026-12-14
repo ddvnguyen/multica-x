@@ -44,6 +44,7 @@
     "toast_uploading": "Please wait for uploads to finish...",
     "toast_too_long": "Message is too long",
     "toast_sent": "Thanks for the feedback!",
+    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "Failed to send feedback",
     "send": "Send feedback",
     "sending": "Sending...",
@@ -52,7 +53,12 @@
     "report_type": "Type",
     "report_type_aria": "Report type",
     "report_severity": "Severity",
-    "report_severity_aria": "Severity (optional)"
+    "report_severity_aria": "Severity (optional)",
+    "report_include_screenshot": "Include screenshot",
+    "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
+    "report_include_logs": "Include recent errors and API calls",
+    "report_screenshot_attached": "Screenshot attached",
+    "view_reports": "View reports"
   },
   "issue_picker": {
     "search_placeholder": "Search issues...",

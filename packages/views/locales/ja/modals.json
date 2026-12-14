@@ -44,6 +44,7 @@
     "toast_uploading": "アップロードが完了するまでお待ちください…",
     "toast_too_long": "メッセージが長すぎます",
     "toast_sent": "フィードバックをありがとうございます！",
+    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "フィードバックを送信できませんでした",
     "send": "フィードバックを送信",
     "sending": "送信中…",
@@ -52,7 +53,11 @@
     "report_type": "Type",
     "report_type_aria": "Report type",
     "report_severity": "Severity",
-    "report_severity_aria": "Severity (optional)"
+    "report_severity_aria": "Severity (optional)",
+    "report_include_screenshot": "Include screenshot",
+    "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
+    "report_include_logs": "Include recent errors and API calls",
+    "report_screenshot_attached": "Screenshot attached"
   },
   "issue_picker": {
     "search_placeholder": "タスクを検索...",

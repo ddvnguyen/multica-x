@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { uiScaleFactor } from "@multica/core/appearance";
 import { keepThreadRowAnchored } from "../utils/keep-thread-rows-anchored";
 
 /**
@@ -131,7 +132,9 @@ export function VirtualThreadRow({ id, taskId, scrollParent, virtualize = true, 
     const node = ref.current;
     if (!node || !mounted) return;
     const measure = () => {
-      const next = node.getBoundingClientRect().height;
+      // Shell-local px: the placeholder's inline height and the anchoring math
+      // are unscaled, while a rect inside `[data-ui-scale]` is zoomed.
+      const next = node.getBoundingClientRect().height / uiScaleFactor();
       if (next > 0) {
         height.current = next;
         rememberHeight(id, next);

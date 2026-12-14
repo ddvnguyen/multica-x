@@ -11,6 +11,8 @@
     "stop": "停止",
     "stopping": "正在停止...",
     "queued": "等待可用的 AI 代理。",
+    "selecting_tier": "正在選擇層級",
+    "selecting_tier_attempt": "正在選擇層級 ({{attempt}}/{{max}})",
     "starting": "正在準備 AI 代理會話。",
     "waiting_directory": "等待其他執行釋放工作目錄。",
     "thinking": "思考中",
@@ -42,33 +44,7 @@
     "steer_step": "{{name}} 新增了訊息",
     "steer_step_read": "已讀取",
     "show_earlier_other": "顯示前面的 {{count}} 個步驟",
-    "queued_offline": "等待 {{name}} 上線。",
-    "queued_busy_same_issue": "等待 {{name}} 在目前任務的執行結束。",
-    "queued_runtime_full": "等待 {{name}} 所在執行環境釋出名額。",
-    "queued_agent_busy": "等待可用名額（{{name}} 正在處理其他任務）。",
-    "switch_agent": "切換智能體",
-    "switch_agent_short": "切換",
-    "switching_agent": "正在切換...",
-    "switch_search_placeholder": "搜尋智能體...",
-    "switch_group_available": "空閒可用",
-    "switch_group_busy": "忙碌中（切換後仍需排隊）",
-    "switch_group_offline": "離線",
-    "switch_meta_available": "空閒",
-    "switch_meta_available_slots": "空閒 · {{running}}/{{capacity}}",
-    "switch_meta_busy_slots": "忙碌 {{running}}/{{capacity}}",
-    "switch_meta_runtime_full": "執行環境已滿",
-    "switch_meta_busy_on_issue": "正在處理此任務",
-    "switch_meta_offline": "離線",
-    "switch_footer_run_only": "僅切換本次排隊執行，不修改原留言與負責人。",
-    "switch_footer_updates_assignee": "切換本次執行，並同步將負責人改為所選智能體。",
-    "switch_no_other_agents": "沒有其他可用的智能體。",
-    "switch_success": "已切換至 {{name}} 執行",
-    "switch_coalesced": "已合併至 {{name}} 的排隊執行",
-    "switch_already_started": "{{name}} 已開始執行，未切換",
-    "switch_target_pending": "{{name}} 在此討論已有即將啟動的執行",
-    "switch_forbidden": "你沒有權限呼叫此智能體。",
-    "switch_failed": "無法切換智能體。",
-    "reassigned_to_agent": "已切換至 {{name}}"
+    "show_earlier": "顯示前面的 {{count}} 個步驟"
   },
   "working_filter_error": {
     "title": "無法載入 AI 代理正在處理的任務"
@@ -146,19 +122,6 @@
     "error_attachment_count_limit": "來源包含 {{count}} 個附件，上限為 100 個。",
     "error_attachment_size_limit": "來源附件合計 {{size}} 位元組，上限為 500 MiB。"
   },
-  "autopilot_origin": {
-    "triggered_by": "由自動化 {{name}} 觸發",
-    "triggered_by_unknown": "由自動化觸發",
-    "source_schedule": "排程",
-    "source_webhook": "Webhook",
-    "source_manual": "手動",
-    "source_api": "API",
-    "approx_length": "約 {{amount}} 字",
-    "includes_webhook_payload": "含 Webhook 負載",
-    "open_autopilot": "自動化",
-    "expand": "展開",
-    "collapse": "收合"
-  },
   "revision": {
     "conflict": "任務或評論已發生變化。已重新整理到最新版本，請比較後重新儲存。",
     "compare_title": "標題存在併發修改，請比較兩個版本。",
@@ -173,7 +136,9 @@
     "empty_description": "任務是交給成員或 AI 代理的一件具體工作。指派給 AI 代理後，它會在你的執行時上自己開始。",
     "break_down_with_chat": "用聊天拆解需求",
     "break_down_prompt": "我想完成下面這件事。先問清楚你需要了解的，然後在這個工作區裡把它拆成任務：\n\n",
-    "move_failed": "移動任務失敗"
+    "move_failed": "移動任務失敗",
+    "breadcrumb_title": "任務",
+    "breadcrumb_workspace_fallback": "工作區"
   },
   "status": {
     "backlog": "待規劃",
@@ -205,7 +170,9 @@
     "all_label": "全部",
     "members_label": "成員",
     "members_description": "分配給成員的任務",
-    "agents_description": "分配給 AI 代理的任務"
+    "agents_description": "分配給 AI 代理的任務",
+    "all_description": "工作區內的全部任務",
+    "agents_label": "AI 代理"
   },
   "filters": {
     "tooltip": "篩選",
@@ -433,7 +400,11 @@
       "average": "平均值",
       "count": "計數"
     },
-    "export_success_other": "已匯出 {{count}} 個任務"
+    "export_success_other": "已匯出 {{count}} 個任務",
+    "quick_create_placeholder": "新增任務…",
+    "quick_create_submit": "新增",
+    "group_active": "分組：{{group}}",
+    "export_success": "已匯出 {{count}} 個任務"
   },
   "gantt": {
     "header_issue": "任務",
@@ -485,18 +456,23 @@
     "empty_grouping": "沒有匹配的任務",
     "no_value": "未設定",
     "ordered_by": "按{{field}}排序",
-    "manual_reorder_hint": "切換到“手動”排序後，才能調整同一列內的順序。"
+    "manual_reorder_hint": "切換到“手動”排序後，才能調整同一列內的順序。",
+    "filter_to_status": "按此狀態篩選",
+    "outside_workflow": "不在當前看板的工作流程裡",
+    "workflow_columns_note": "看板的列由工作流程決定，項目外的視圖使用 Default 工作流程。",
+    "collapse_list": "折疊列表",
+    "expand_list": "展開 {{name}}",
+    "add_list": "添加列表",
+    "rename_list": "重新命名列表",
+    "rename_list_locked": "內置列表無法重新命名。",
+    "column_actions": "列操作"
   },
   "peek": {
     "panel_label": "任務預覽",
     "previous": "上一個任務",
     "next": "下一個任務",
     "open_full_page": "開啟完整頁面",
-    "close": "關閉預覽",
-    "open": "預覽",
-    "click_key": "點選",
-    "conversation_scope": "本對話的任務",
-    "resize": "調整預覽寬度"
+    "close": "關閉預覽"
   },
   "detail": {
     "metadata_close": "關閉後設資料",
@@ -658,21 +634,34 @@
       "created_for": "{{creator}} 代表 {{requester}} 建立於 {{date}}",
       "created_at": "建立於 {{time}}",
       "updated_at": "更新於 {{time}}"
-    }
+    },
+    "section_details": "詳情",
+    "prop_created_by": "建立者",
+    "prop_created": "建立時間",
+    "prop_updated": "更新時間",
+    "mark_done_tooltip": "標記為已完成",
+    "pin_tooltip": "固定到側邊欄",
+    "unpin_tooltip": "從側邊欄取消固定",
+    "sub_issues_show_more_other": "再顯示 {{count}} 筆",
+    "sub_issues_show_less": "收合",
+    "restore_to_inbox_tooltip": "恢復到收件箱",
+    "owner_decisions": "負責人決策",
+    "owner_decisions_loading": "正在載入決策…",
+    "owner_decisions_failed": "無法載入決策。",
+    "owner_decisions_retry": "重試",
+    "owner_decisions_empty": "尚未記錄決策",
+    "owner_decisions_superseded": "已由「{{decision}}」取代",
+    "owner_decisions_project": "專案"
   },
   "timeline": {
     "loading": "載入中…",
-    "load_failed": "無法載入動態。",
     "jump_to_latest": "跳到最新",
     "new_comments_other": "{{count}} 則新評論",
+    "order_oldest_first": "最早在前",
+    "order_newest_first": "最新在前",
+    "order_toggle_hint": "切換時間線順序",
     "quiet_runs_other": "執行了 {{count}} 次，皆未發表評論",
-    "quiet_runs_mixed_other": "{{count}} 次執行皆未發表評論",
-    "filter_label": "篩選時間軸",
-    "filter_all": "全部",
-    "filter_comments": "僅留言",
-    "filter_activity": "動態",
-    "quiet_run_single": "完成了靜默執行（無留言）",
-    "quiet_runs_summary_other": "含 {{count}} 次靜默執行"
+    "quiet_runs_mixed_other": "{{count}} 次執行皆未發表評論"
   },
   "activity": {
     "created": "建立了這個任務",
@@ -743,49 +732,10 @@
     "task_failed_single": "執行失敗",
     "wakeup_child_done_all_single": "子任務已結束",
     "wakeup_child_done_stage_single": "第 {{stage}} 階段的子任務已結束",
-    "summary_status_to": "狀態改為 {{status}}",
-    "summary_handed_off": "交給了 {{name}}",
-    "summary_assigned_to": "指派給 {{name}}",
-    "project_moved": "將任務移入專案 {{name}}",
-    "project_removed_from": "將任務移出專案 {{name}}",
-    "project_removed": "移出了專案",
-    "project_changed": "更改了所屬專案",
-    "label_added": "新增了標籤 {{name}}",
-    "label_added_generic": "新增了標籤",
-    "label_removed": "移除了標籤 {{name}}",
-    "label_removed_generic": "移除了標籤",
-    "parent_set": "將父任務設為 {{identifier}}",
-    "parent_removed_from": "移除了父任務 {{identifier}}",
-    "parent_removed": "移除了父任務",
-    "parent_changed": "更改了父任務",
-    "stage_set": "移至第 {{stage}} 階段",
-    "stage_removed": "移出了階段",
-    "blocker_added": "新增了阻塞任務 {{identifier}}",
-    "blocker_added_hidden": "新增了阻塞任務",
-    "blocker_removed": "移除了阻塞任務 {{identifier}}",
-    "blocker_removed_hidden": "移除了阻塞任務",
-    "pr_linked": "關聯了 PR {{pr}}",
-    "pr_unlinked": "取消關聯了 PR {{pr}}",
-    "property_set": "將 {{name}} 設為 {{value}}",
-    "property_cleared": "清除了 {{name}}",
-    "property_updated": "更新了 {{name}}",
-    "property_value_checked": "已勾選",
-    "property_value_unchecked": "未勾選",
-    "task_cancelled_agent": "停止了 {{name}} 的執行",
-    "task_cancelled": "停止了執行",
-    "task_rerun_agent": "重新執行了 {{name}}",
-    "task_rerun": "觸發了重新執行",
-    "task_reassigned": "將排隊中的執行從 {{from}} 切換至 {{to}}",
-    "wakeup_enabled": "啟用了喚醒規則：{{condition}} · 喚醒 {{agent}}",
-    "wakeup_enabled_scheduled": "為 {{agent}} 啟用了喚醒規則：{{condition}}",
-    "wakeup_disabled": "停用了喚醒規則：{{condition}} · 喚醒 {{agent}}",
-    "wakeup_disabled_scheduled": "為 {{agent}} 停用了喚醒規則：{{condition}}",
-    "wakeup_deleted": "刪除了喚醒規則：{{condition}} · 喚醒 {{agent}}",
-    "wakeup_deleted_scheduled": "為 {{agent}} 刪除了喚醒規則：{{condition}}",
-    "commented": "發表了評論",
-    "commented_preview": "評論了：{{preview}}",
-    "replied": "回覆了評論",
-    "replied_preview": "回覆了：{{preview}}"
+    "wakeup_enabled": "為 {{agent}} 開啟了喚醒：{{condition}}",
+    "wakeup_updated": "編輯了 {{agent}} 的喚醒：{{condition}}",
+    "wakeup_paused_stale": "喚醒已關閉：任務 72 小時內沒有實質活動",
+    "wakeup_paused_project_closed": "喚醒已關閉：任務所屬專案已取消或封存"
   },
   "comment": {
     "add_reaction": "新增表情回應",
@@ -864,17 +814,8 @@
       "resolve_failed": "標記已解決失敗",
       "unresolve_failed": "重新開啟失敗"
     },
-    "pin": {
-      "pin_action": "置頂",
-      "unpin_action": "取消置頂",
-      "pinned_marker": "已置頂",
-      "pinned_by": "由 {{name}} 置頂",
-      "list_label": "置頂留言",
-      "pin_failed": "置頂失敗",
-      "unpin_failed": "取消置頂失敗"
-    },
     "recipient_steer": "插話到當前執行",
-    "recipient_steer_desc": "{{name}} 會在當前步驟結束後讀到，並繼續完成原任務。",
+    "recipient_steer_desc": "{{name}} 會在當前步驟結束後讀到，並繼續完成原任務。僅支援文字。",
     "recipient_after_run": "本輪結束後開始",
     "recipient_after_run_desc": "不打斷當前執行，結束後作為新一輪處理。",
     "recipient_restart": "停止並重新開始",
@@ -885,6 +826,7 @@
     "recipient_state_starting": "正在啟動",
     "recipient_state_queued": "排隊中",
     "recipient_count_other": "{{count}} 個 AI 代理會收到",
+    "steer_attachment_notice": "進行中的執行僅支援追加文字；附帶檔案的訊息會在執行結束後處理。",
     "restart_send": "停止併傳送",
     "restart_failed": "沒能停止當前執行，訊息還沒有傳送。",
     "reply_action": "回覆",
@@ -892,23 +834,16 @@
     "create_issue_from_selection": "用選取內容建立子任務",
     "guest_placeholder": "回覆… 可以 @ 成員",
     "guest_hint": "訪客不能 @ 智慧體，也不能分配任務給智慧體",
-    "fold": {
-      "show_all": "展開全部",
-      "collapse_body": "收合內文",
-      "collapse_short": "收合",
-      "approx_chars": "約 {{value}} 字",
-      "approx_words": "約 {{value}} 詞"
-    },
-    "sending": "傳送中...",
-    "retry_send": "重試",
-    "discard_failed": "捨棄",
-    "mcp_source": {
-      "badge": "via MCP",
-      "badge_with_client": "via MCP · {{client}}",
-      "tooltip_title": "透過外部 MCP 寫入",
-      "tooltip_client": "用戶端：{{client}}",
-      "tooltip_view_log": "檢視對應 MCP 日誌"
-    }
+    "trigger_skipped_label": "已跳過",
+    "trigger_reason_mention_squad_leader": "被 @ 小隊的隊長。",
+    "trigger_reason_unknown": "將由這條評論開始。",
+    "trigger_will_start_count_other": "傳送後 {{count}} 個 AI 代理開始工作",
+    "trigger_click_to_skip": "點選本次跳過。",
+    "trigger_click_to_restore": "本次不會開始，點選恢復。",
+    "trigger_blocked_tier_waiting_capacity": "所選層級已滿或離線——執行已排隊，有空位時即啟動",
+    "trigger_blocked_tier_unavailable": "所選層級不存在、已停用或對此智能體不可用——請修正名稱",
+    "trigger_blocked_short_tier_waiting_capacity": "層級已滿——排隊中",
+    "trigger_blocked_short_tier_unavailable": "層級無效"
   },
   "reply": {
     "recipients_changed": "回覆目標已變更。請重新確認收件者後再傳送。",
@@ -952,7 +887,8 @@
     "tasks_count_other": "{{count}} 次執行",
     "chip_agents_working_other": "{{count}} 個 AI 代理工作中",
     "issues_count_other": "{{count}} 個任務",
-    "chip_agents_working_unknown": "工作中的 AI 代理：—"
+    "chip_agents_working_unknown": "工作中的 AI 代理：—",
+    "filter_active_label": "正在檢視有 AI 代理在工作的任務"
   },
   "filtered_empty": {
     "title": "沒有符合篩選條件的任務",
@@ -974,7 +910,12 @@
     "is_queued": "{{name}} 排隊中",
     "fallback_name": "AI 代理",
     "stop_tooltip": "停止 AI 代理",
-    "cancel_failed": "停止執行失敗"
+    "cancel_failed": "停止執行失敗",
+    "is_waiting_local_directory": "{{name}} 正在等待本地目錄",
+    "queued_elapsed_prefix": "已排隊 {{elapsed}}",
+    "tool_count_other": "{{count}} 次工具呼叫",
+    "transcript_button": "檢視記錄",
+    "stop_button": "停止"
   },
   "execution_log": {
     "latest": "最近",
@@ -1011,6 +952,8 @@
       "on_behalf_of": "代表 {{name}}",
       "someone": "某位成員",
       "source_direct_human": "成員直接操作",
+      "source_agent_run": "由智能體執行發起",
+      "source_creator_fallback": "源自議題建立者",
       "source_delegation": "由其他執行委託",
       "source_comment_source": "來自評論執行緒",
       "source_trigger_owner": "自動化觸發器建立者",
@@ -1025,7 +968,60 @@
     "summary_runs_other": "{{count}} 次執行",
     "open_timeline": "開啟時間線",
     "more_runs_other": "顯示其餘 {{count}} 次執行",
-    "queued_count_other": "{{count}} 個排隊中"
+    "queued_count_other": "{{count}} 個排隊中",
+    "strip_aria": "每次執行的費用——開啟執行時間線",
+    "strip_no_usage": "沒有用量記錄",
+    "steer_aria": "向此次執行傳送訊息",
+    "steer_tooltip": "引導或排隊訊息",
+    "steer_target": "執行 {{id}}",
+    "steer_hint_queue": "排隊 — 下一輪",
+    "steer_hint_steer": "引導 — 立即",
+    "steer_placeholder": "給此次執行傳送訊息…",
+    "steer_queue": "排隊",
+    "steer_now": "引導",
+    "steer_queued": "已排隊，下一輪傳送",
+    "steer_sent": "已傳送到正在執行的回合",
+    "steer_failed": "無法傳送訊息",
+    "steer_promote": "立即引導",
+    "steer_promoted": "已引導到正在執行的回合",
+    "steer_promote_failed": "無法引導此訊息",
+    "tier_auto_detail": "由解析器選擇的層級 {{name}}。",
+    "tier_failover_detail": "已從 {{name}} 切換：{{reason}}。",
+    "tier_explicit_detail": "傳送者已固定到層級 {{name}}。",
+    "tier_parked_detail": "已固定到層級 {{name}}——等待空位。執行將在此層級啟動，不會切換到其他層級。",
+    "tier_explicit_short": "{{name}} · 已指定",
+    "tier_parked_short": "{{name}} · 等待中",
+    "sparkline_now": "現在",
+    "open_session_tooltip": "Open session",
+    "memory_report": "注入的記憶",
+    "memory_loading": "正在載入記憶報告…",
+    "memory_load_failed": "無法載入記憶報告。",
+    "memory_retry": "重試",
+    "memory_empty": "未注入記憶。",
+    "memory_tools_title": "本次執行使用的記憶工具",
+    "memory_tools_unavailable": "執行的轉錄不可用，無法列出記憶工具呼叫。",
+    "memory_tools_empty": "本次執行沒有記憶工具呼叫。",
+    "memory_tools_no_result": "本次呼叫未記錄結果。",
+    "memory_tools_error": "執行錯誤：{{error}}",
+    "memory_tools_truncated": "結果已截斷。",
+    "memory_compare": "記憶對比",
+    "compare_injected": "注入（{{backend}}）",
+    "compare_shadow": "影子（{{backend}}）",
+    "compare_metrics": "{{bytes}} 位元組 · {{tokens}} tokens · {{latency}} 毫秒",
+    "compare_no_block": "未回傳任何內容區塊。",
+    "compare_error": "讀取失敗：{{error}}",
+    "compare_mark_title": "更有用：",
+    "compare_choice_powercontext": "PowerContext",
+    "compare_choice_neither": "兩者皆非",
+    "compare_marked_by": "已儲存：{{choice}} — 由{{who}}",
+    "compare_by_member": "成員",
+    "compare_by_agent": "代理",
+    "compare_vote_failed": "無法儲存評價。",
+    "compare_aggregate": "工作區對比",
+    "compare_aggregate_loading": "正在載入工作區對比…",
+    "compare_aggregate_empty": "尚無已評價的執行。",
+    "compare_aggregate_votes": "{{marked}} 則評價 · MOCT {{moct}}% · PowerContext {{powercontext}}% · 兩者皆非 {{neither}}%",
+    "compare_median": "中位數 {{bytes}} 位元組 · {{latency}} 毫秒"
   },
   "runs_timeline": {
     "title": "執行記錄",
@@ -1087,7 +1083,14 @@
     "detail_cache": "快取命中",
     "cache_hit_value": "{{percent}} · 節省 {{amount}}",
     "detail_time": "時間",
-    "detail_branch": "分支"
+    "detail_branch": "分支",
+    "stat_elapsed": "歷時",
+    "detail_session": "工作階段",
+    "detail_session_start": "工作階段開始",
+    "detail_work_dir": "工作目錄",
+    "session_start_fresh": "全新",
+    "session_start_resumed": "續接（快取熱）",
+    "session_start_seeded": "從 {{session}} 播種"
   },
   "terminate_dialog": {
     "title": "確定停止本次執行？",
@@ -1143,7 +1146,8 @@
       "assignee_not_allowed": "不能指派給這個負責人",
       "properties_too_large": "自訂屬性會超出大小上限",
       "write_failed": "儲存失敗"
-    }
+    },
+    "delete_dialog_warning": "任何工作區成員都可以刪除任務。"
   },
   "card": {
     "update_failed": "更新任務失敗",
@@ -1222,7 +1226,9 @@
       "recent_group": "最近",
       "members_group": "成員",
       "agents_group": "AI 代理",
-      "squads_group": "小隊"
+      "squads_group": "小隊",
+      "agent_runtime_required": "請先為該 AI 代理繫結執行時，再分配工作",
+      "squad_runtime_required": "請先為該小隊的負責人繫結執行時，再分配工作"
     },
     "start_date": {
       "trigger_label": "開始日期",
@@ -1237,11 +1243,21 @@
       "search_placeholder": "查詢或建立標籤...",
       "manage_action": "管理標籤...",
       "create_action": "建立",
-      "create_failed": "建立標籤失敗"
+      "create_failed": "建立標籤失敗",
+      "manage_dialog_title": "管理標籤"
     },
     "status": {
       "mark_duplicate": "標記為重複",
       "change_original": "更改原始任務"
+    },
+    "tier": {
+      "tier_group": "本次執行的層級",
+      "tier_auto": "自動（由解析器選擇）",
+      "pick_model": "模型",
+      "pick_runtime": "執行環境",
+      "pick_model_count": "{{count}} 個對應",
+      "back_to_models": "← 模型",
+      "tier_none_hint": "沒有可用的層級"
     }
   },
   "labels_panel": {
@@ -1257,11 +1273,23 @@
     "delete_dialog_title": "刪除標籤？",
     "create_failed": "建立標籤失敗",
     "update_failed": "更新標籤失敗",
-    "delete_failed": "刪除標籤失敗"
+    "delete_failed": "刪除標籤失敗",
+    "new_aria": "新標籤名稱",
+    "pick_color_aria": "選擇顏色",
+    "save_aria": "儲存",
+    "cancel_aria": "取消",
+    "delete_dialog_desc_prefix": "標籤 ",
+    "delete_dialog_desc_suffix": " 會從全部任務上移除，無法撤銷。",
+    "delete_dialog_cancel": "取消",
+    "delete_dialog_confirm": "刪除"
   },
   "backlog_hint": {
     "title": "AI 代理在待規劃狀態下暫停",
-    "description": "這個任務處於待規劃狀態，被分配的 AI 代理會等待。準備啟動時請將它移至待辦。"
+    "description": "這個任務處於待規劃狀態，被分配的 AI 代理會等待。準備啟動時請將它移至待辦。",
+    "row_backlog_label": "backlog",
+    "row_backlog_hint": "AI 代理保持暫停",
+    "row_todo_label": "todo",
+    "row_todo_hint": "啟動 AI 代理"
   },
   "save_view": {
     "scope_label_workspace": "負責人型別",
@@ -1272,7 +1300,39 @@
     "variant_my_any": "任何相關",
     "variant_my_assigned": "分配給我",
     "variant_my_created": "我建立的",
-    "variant_my_involved": "我的 AI 代理在做"
+    "variant_my_involved": "我的 AI 代理在做",
+    "title": "儲存為檢視",
+    "hint_workspace": "基於工作區全部任務建立",
+    "hint_my_any": "基於「我的任務 · 全部」建立",
+    "hint_my_assigned": "基於「我的任務 · 分配給我」建立",
+    "hint_my_created": "基於「我的任務 · 我建立的」建立",
+    "hint_my_involved": "基於「我的任務 · 我參與的」建立",
+    "hint_project": "基於專案「{{title}}」建立，僅在該專案頁面可用",
+    "hint_project_agents": "基於專案「{{title}}」中智慧體負責的任務建立，僅在該專案頁面可用",
+    "hint_project_members": "基於專案「{{title}}」中成員負責的任務建立，僅在該專案頁面可用",
+    "my_private_note": "我的任務檢視僅自己可見",
+    "name_label": "名稱",
+    "visibility_label": "可見性",
+    "visibility_private": "僅自己可見",
+    "visibility_workspace": "工作區成員可見",
+    "filters_label": "篩選",
+    "custom_property": "自定義屬性",
+    "create": "建立檢視",
+    "layout_label": "佈局",
+    "display_defaults": "預設顯示",
+    "default_hint": "成員首次開啟此檢視時的顯示方式，之後各自可調",
+    "add_filter": "新增篩選",
+    "name_placeholder": "例如：需要 Review",
+    "cancel": "取消",
+    "name_required": "請輸入檢視名稱",
+    "toast_created": "檢視已建立",
+    "toast_failed": "建立檢視失敗",
+    "edit_title": "編輯檢視",
+    "update": "儲存修改",
+    "toast_updated": "檢視已更新",
+    "toast_conflict": "檢視已被他人修改，請重新開啟後再試",
+    "hint_workspace_members": "基於工作區中成員負責的任務建立",
+    "hint_workspace_agents": "基於工作區中智慧體負責的任務建立"
   },
   "plugins": {
     "panels": "Plugins",
@@ -1282,7 +1342,9 @@
     "hook_refused": "{{name}} 未被執行。",
     "surface_loading": "正在載入 {{name}}…",
     "surface_unavailable": "{{name}} 的介面無法載入，已安裝的版本可能不包含它。",
-    "surface_navigated": "{{name}} 試圖把面板替換成從別處載入的頁面。已經攔下並斷開連線，建議告知工作區管理員。"
+    "surface_navigated": "{{name}} 試圖把面板替換成從別處載入的頁面。已經攔下並斷開連線，建議告知工作區管理員。",
+    "hook_activity": "最近呼叫",
+    "hook_never_run": "該 hook 尚未執行過。"
   },
   "wakeups": {
     "title": "喚醒",
@@ -1521,7 +1583,8 @@
       "checked": "已勾選",
       "unchecked": "未勾選",
       "assignee_comment_hint": "{{name}} 是負責人，成員發評論時本來就會被觸發。這條規則會併入那次執行，不會多跑一次；只有想追加指令時才需要它。",
-      "events_selected_other": "{{count}} 個事件"
+      "events_selected_other": "{{count}} 個事件",
+      "events_selected": "{{count}} 個事件"
     },
     "system": {
       "badge": "系統",
@@ -1553,7 +1616,12 @@
       "chip_assignee": "結束後喚醒負責人",
       "chip_off": "結束後喚醒已關閉",
       "blocked_backlog": "任務在待規劃中，暫不喚醒",
-      "blocked_none": "沒有 AI 代理負責人，不會喚醒"
+      "blocked_none": "沒有 AI 代理負責人，不會喚醒",
+      "wake_assignee": "喚醒負責人 {{name}}",
+      "remaining_other": "還差 {{count}} 個",
+      "blocked_member": "負責人是成員，會收到收件箱通知",
+      "turned_off": "已在此任務上關閉",
+      "notify_member": "透過收件箱通知 {{name}}"
     },
     "cond": {
       "status": "當狀態變為{{status}}時",
@@ -1633,7 +1701,10 @@
       "hourly": "每小時",
       "every_hours": "每 {{hours}} 小時",
       "every_seconds": "每 {{seconds}} 秒"
-    }
+    },
+    "turn_off": "關閉",
+    "upcoming": "已開啟 {{count}} 條喚醒規則",
+    "disabled_state": "已關閉"
   },
   "duplicates": {
     "banner_prefix": "重複於",
@@ -1742,7 +1813,9 @@
       "no_matching_projects": "沒有符合的專案",
       "default_covers_no_project": "也適用於沒有專案的任務",
       "new_blank": "空白工作流",
-      "from_template": "從模板建立"
+      "from_template": "從模板建立",
+      "default_projects": "未選用工作流的專案",
+      "no_handoffs": "無自動交接"
     },
     "editor": {
       "create_title": "新建工作流",
@@ -1805,7 +1878,8 @@
       "step_off": "已關閉：這個工作流不使用這個狀態。在左側列表開啟開關即可使用。",
       "status_new_hint": "新狀態，儲存時加入狀態庫。",
       "no_other_status": "所有狀態都已經是步驟了。",
-      "no_handoff_step": "這一步不交接：任務進入時負責人不變，也不會啟動執行。"
+      "no_handoff_step": "這一步不交接：任務進入時負責人不變，也不會啟動執行。",
+      "next_hint": "由處理人自己改狀態，只有需要返工時才退回，受阻不用退回。執行結束不會自動改狀態。"
     },
     "mapping": {
       "title": "將任務移入「{{name}}」",
@@ -1825,7 +1899,8 @@
       "edit_description": "使用這個工作流的專案裡，有任務處在被移除的狀態上。請為它們選擇新狀態，其他任務不變。",
       "confirm_save_count_other": "儲存並更新 {{count}} 個任務",
       "switched_other": "「{{project}}」已切換到「{{workflow}}」，{{count}} 個任務已更新狀態",
-      "nothing_moves": "所有任務的狀態兩個工作流都有，保持不變。"
+      "nothing_moves": "所有任務的狀態兩個工作流都有，保持不變。",
+      "confirm_save": "移動並儲存"
     },
     "project": {
       "label": "工作流",
@@ -1839,7 +1914,9 @@
       "picker_more": "在「設定 → 工作流」裡可以新建更多工作流。"
     },
     "picker": {
-      "footer": "只顯示這個任務所在工作流裡的狀態。右側是進入該狀態時的處理人。"
+      "footer": "只顯示這個任務所在工作流裡的狀態。右側是進入該狀態時的處理人。",
+      "header": "{{workflow}} · 跟隨專案「{{project}}」",
+      "header_no_project": "{{workflow}} 狀態 · 無專案"
     },
     "confirm": {
       "title": "將 {{issue}} 移到「{{status}}」？",
@@ -1876,7 +1953,8 @@
       "brief_header": "這次執行收到的工作流說明"
     },
     "detail": {
-      "card_title": "「{{workflow}}」· 跟隨專案「{{project}}」"
+      "card_title": "「{{workflow}}」· 跟隨專案「{{project}}」",
+      "follows_project": "（跟隨專案）"
     },
     "list_separator": "、",
     "handoff": {
@@ -1948,6 +2026,10 @@
           "waiting": "等待反饋"
         }
       }
+    },
+    "menu": {
+      "view_flow": "檢視完整流程",
+      "switch": "切換工作流"
     }
   },
   "hover_card": {
@@ -1960,7 +2042,9 @@
       "all_issues": "全部任務",
       "my_work": "我的工作",
       "working": "執行中",
-      "subscribed": "已訂閱"
+      "subscribed": "已訂閱",
+      "snoozed": "已延後",
+      "unread": "未讀"
     },
     "untitled": "未命名檢視",
     "copy_name": "{{name}}（副本）",
@@ -2183,14 +2267,126 @@
     "marker_unavailable": "{{name}} 目前無法執行，阻塞結束後不會自動開始。",
     "marker_unassigned": "未指派負責人，阻塞結束後不會自動開始。"
   },
-  "undo": {
-    "action": "復原",
-    "failed": "復原失敗",
-    "status_updated": "狀態已更新",
-    "assignee_updated": "負責人已更新",
-    "priority_updated": "優先順序已更新",
-    "project_updated": "專案已更新",
-    "issue_moved": "任務已移動",
-    "issue_updated": "任務已更新"
+  "view_selector": {
+    "trigger": "檢視",
+    "empty": "還沒有儲存的檢視",
+    "private_group": "私有",
+    "shared_group": "工作區共享",
+    "exit": "退出檢視",
+    "unavailable": "該檢視已不可用",
+    "edit": "編輯檢視"
+  },
+  "view_bar": {
+    "menu_label": "檢視",
+    "menu_new": "新增檢視",
+    "builtin_tag": "內建",
+    "drag_handle": "拖拽排序",
+    "delete": "刪除",
+    "delete_title": "刪除檢視？",
+    "delete_description": "「{{name}}」將對所有可見成員刪除",
+    "toast_deleted": "檢視已刪除",
+    "context_edit": "編輯檢視",
+    "context_pin": "固定到側欄",
+    "context_unpin": "從側欄取消固定",
+    "row_menu": "更多操作",
+    "row_hide": "在欄中隱藏",
+    "row_show": "在欄中顯示",
+    "menu_manage": "管理檢視",
+    "manage_title": "管理檢視",
+    "manage_hint": "排序與顯隱隻影響你自己",
+    "visible_toggle": "在檢視欄顯示",
+    "more_label": "更多檢視"
+  },
+  "questions": {
+    "section_title": "等待你的回覆",
+    "expires_at": "將於 {{time}} 到期",
+    "multi_select_hint": "選取所有適用項目",
+    "other_placeholder": "或輸入你自己的答案",
+    "submit": "回答",
+    "answered_toast": "答案已送出",
+    "answer_failed": "無法送出答案"
+  },
+  "agent_question": {
+    "ask_title": "Agent 需要你的回答",
+    "plan_title": "計畫等待審批",
+    "single_choice": "選擇一項",
+    "multiple_choices": "可多選",
+    "answer_placeholder": "你的回答",
+    "answer_label": "你的回答：{{question}}",
+    "other_placeholder": "或写下你自己的回答",
+    "approve": "批準計畫",
+    "request_changes": "要求修改",
+    "plan_hint": "可以批準，也可以說明要改什麼。",
+    "send": "回答",
+    "sending": "發送中…",
+    "sent": "回答已發送",
+    "failed": "回答發送失敗，請重試。",
+    "multiline_hint": "Enter 換行,⌘/Ctrl+Enter 發送。",
+    "submit_shortcut": "⌘/Ctrl+Enter 發送"
+  },
+  "ask_plan": {
+    "plan_draft": "智慧體正在準備該計畫，暫時沒有可審閱的內容。",
+    "plan_changes_requested": "已請求修改，正在等待智慧體修訂並重新提交。",
+    "section_empty": "該章節暫無內容。",
+    "comments_heading": "你的評論",
+    "comments_empty": "還沒有評論。",
+    "comment_placeholder": "需要改動什麼？",
+    "add_comment": "添加評論",
+    "remove_comment": "刪除評論",
+    "cancel": "取消計畫",
+    "cancel_confirm": "再次點擊以取消",
+    "failed": "無法記錄你的審閱，請重試。",
+    "revision": "第 {{revision}} 版",
+    "sections_empty": "該計畫還沒有任何章節。",
+    "edit_section": "編輯",
+    "edit_section_named": "編輯章節：{{heading}}",
+    "edit_heading": "章節標題",
+    "edit_body": "章節內文",
+    "edit_shortcut": "⌘/Ctrl+Enter 儲存 · Esc 取消",
+    "edit_stale": "你開始編輯後，智能代理重寫了該章節。較新的文本已顯示在草稿上方。",
+    "save_section": "儲存章節",
+    "saving_section": "儲存中…",
+    "cancel_edit": "停止編輯",
+    "history": "歷史",
+    "history_named": "查看{{heading}}的歷史",
+    "history_title": "{{heading}} 的歷史",
+    "history_close": "關閉歷史",
+    "history_loading": "正在載入歷史…",
+    "history_failed": "無法載入歷史。",
+    "history_retry": "重試",
+    "history_empty": "該章節還沒有記錄任何寫入。",
+    "history_current": "目前",
+    "history_restore": "恢復此版本",
+    "history_revision": "第 {{revision}} 版",
+    "history_writer_agent": "智能代理",
+    "history_writer_member": "你",
+    "comments_threads": "留言",
+    "comments_threads_empty": "選中一段文字即可留言，或在下方對整個計畫留言。",
+    "selection_hint": "在章節中選中一段文字，即可對它留言。",
+    "selection_quote": "「{{quote}}」",
+    "clear_selection": "清除已選文字",
+    "comment_on_passage": "這裡需要改什麼？",
+    "comment_shortcut": "⌘/Ctrl+Enter 加入留言",
+    "add_passage_comment": "留言",
+    "pending_badge": "待送出",
+    "delivered_badge": "已送出",
+    "resolved_badge": "已解決",
+    "resolve": "標為已解決",
+    "reply": "回覆",
+    "reply_placeholder": "回覆此留言",
+    "reply_send": "回覆",
+    "show_resolved": "顯示 {{n}} 條已解決",
+    "hide_resolved": "隱藏已解決",
+    "pending_hint": "{{n}} 條段落留言將隨你的結論一併送出給智能代理。",
+    "stale_notice": "你開啟後計畫已變更。上方已顯示目前版本，請重試。",
+    "unknown_author": "成員",
+    "revision_switcher": "顯示其他修訂版本",
+    "revision_viewing": "正在檢視第 {{revision}} 版（共 {{current}} 版）— 唯讀。",
+    "revision_back": "返回目前版本",
+    "revision_unavailable": "修訂版本 {{revision}} 時的{{heading}}早於已記錄的歷史。",
+    "comment_revision": "R{{revision}}",
+    "comment_on_selection": "評論",
+    "comments_show": "顯示評論 ({{n}})",
+    "comments_hide": "隱藏評論"
   }
 }

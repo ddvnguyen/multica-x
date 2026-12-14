@@ -67,6 +67,44 @@ func TestTierResetAt(t *testing.T) {
 			want: now.Add(45 * time.Minute),
 			ok:   true,
 		},
+		{
+			// The shape a Codebuddy quota 429 carries (M-887): an ISO wall
+			// clock with an explicit UTC offset. 21:23:19 at UTC+8 is
+			// 13:23:19 UTC.
+			name: "codebuddy ISO reset with a positive offset",
+			msg:  "429 Too Many Requests: rate limit reached, reset at 2026-12-02 21:23:19 UTC+8",
+			want: time.Date(2026, 12, 2, 13, 23, 19, 0, time.UTC),
+			ok:   true,
+		},
+		{
+			name: "ISO reset without seconds",
+			msg:  "usage limit exceeded, reset at 2026-12-02 09:05 UTC-05",
+			want: time.Date(2026, 12, 2, 14, 5, 0, 0, time.UTC),
+			ok:   true,
+		},
+		{
+			name: "ISO reset with a colon offset",
+			msg:  "reset at 2026-12-02 20:00:00 UTC+08:00",
+			want: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC),
+			ok:   true,
+		},
+		{
+			// A bare local timestamp would be a guess of up to a day in the
+			// wrong direction, so it keeps the default cooldown.
+			name: "ISO reset without an offset",
+			msg:  "reset at 2026-12-02 21:23:19",
+			ok:   false,
+		},
+		{
+			name: "ISO reset with an impossible date",
+			msg:  "reset at 2026-02-30 21:23:19 UTC+8",
+			ok:   false,
+		},
+		{
+			name: "ISO reset already past",
+			msg:  "reset at 2026-11-30 21:23:19 UTC+8",
+			ok:   false,
+		},
 
 		// Fallbacks: each keeps DefaultTierCooldown.
 		{
@@ -137,6 +175,97 @@ func TestTierResetAt(t *testing.T) {
 	}
 }
 
+// TestTierResetFromRetryAfter pins M-908: an ACP provider refusal states its
+// own back-off in the error payload, and that window — not the 15-minute
+// default — is what the member cools for.
+func TestTierResetFromRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
+	// The captured live message (Engineer run 2026-12-13, provider.quota 429).
+	quota := `session/prompt: Internal error: Free usage limit reached for ` +
+		`opencode/deepseek-v4.1-flash-free (code=-32603, data={"service":"session",` +
+		`"errorName":"provider.quota","status":429,"retryAfterMs":82940000})`
+
+	cases := []struct {
+		name string
+		msg  string
+		want time.Duration
+		ok   bool
+	}{
+		{
+			name: "the real provider.quota message",
+			msg:  quota,
+			want: 82940 * time.Second,
+			ok:   true,
+		},
+		{
+			name: "flattened key=value form",
+			msg:  "provider.quota retryAfterMs=600000",
+			want: 10 * time.Minute,
+			ok:   true,
+		},
+		{
+			name: "sub-minute window is floored",
+			msg:  `data={"retryAfterMs":1500}`,
+			want: tierResetRetryAfterFloor,
+			ok:   true,
+		},
+		{
+			name: "beyond-a-day window is capped",
+			msg:  `data={"retryAfterMs":604800000}`,
+			want: tierResetRetryAfterCap,
+			ok:   true,
+		},
+		{
+			name: "zero means no stated window",
+			msg:  `data={"retryAfterMs":0}`,
+			ok:   false,
+		},
+		{
+			name: "absent field",
+			msg:  "provider.quota: free usage limit reached",
+			ok:   false,
+		},
+		{
+			name: "a header like Retry-After is not this field",
+			msg:  "Retry-After: 120",
+			ok:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := tierResetFromRetryAfter(tc.msg, now)
+			if ok != tc.ok {
+				t.Fatalf("ok = %v, want %v (got %s)", ok, tc.ok, got)
+			}
+			if !ok {
+				return
+			}
+			if want := now.Add(tc.want); !got.Equal(want) {
+				t.Fatalf("reset = %s, want %s", got.UTC(), want.UTC())
+			}
+		})
+	}
+}
+
+// TestTierCooldownUntilRetryAfter pins the end-to-end path: a 429 the
+// classifier already labels provider_quota_limit cools the member for the
+// stated retryAfterMs instead of DefaultTierCooldown. M-908 exists because the
+// quota reason was already in tierCooldownReasons but the window was ignored.
+func TestTierCooldownUntilRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
+	msg := `session/prompt: Internal error: Free usage limit reached (code=-32603, ` +
+		`data={"service":"session","errorName":"provider.quota","status":429,"retryAfterMs":82940000})`
+
+	if reason := taskfailure.Classify(msg); reason != taskfailure.ReasonAgentProviderQuotaLimit {
+		t.Fatalf("classified as %s, want provider_quota_limit", reason)
+	}
+	want := now.Add(82940 * time.Second)
+	if got := tierCooldownUntil(taskfailure.ReasonAgentProviderQuotaLimit.String(), msg, now); !got.Equal(want) {
+		t.Fatalf("cooldown = %s, want %s", got.UTC(), want.UTC())
+	}
+}
+
 // TestTierResetAtHorizonBoundary pins the 8-day rule from both sides: exactly
 // at the horizon is honored, a minute past it falls back.
 func TestTierResetAtHorizonBoundary(t *testing.T) {
@@ -176,5 +305,12 @@ func TestTierCooldownUntil(t *testing.T) {
 	got = tierCooldownUntil(taskfailure.ReasonAgentProviderQuotaLimit.String(), "quota exceeded", now)
 	if !got.Equal(now.Add(DefaultTierCooldown)) {
 		t.Fatalf("unparsable cooldown = %s, want default %s", got, now.Add(DefaultTierCooldown))
+	}
+
+	// M-887: the Codebuddy form names an ISO instant with a UTC offset, and
+	// the cooldown must land on that instant rather than the blind default.
+	iso := "429 Too Many Requests: rate limit reached, reset at 2026-12-02 06:00:00 UTC+8"
+	if got := tierCooldownUntil(taskfailure.ReasonAgentProviderCapacityOrRateLimit.String(), iso, now); !got.Equal(want) {
+		t.Fatalf("ISO cooldown = %s, want %s", got.UTC(), want.UTC())
 	}
 }

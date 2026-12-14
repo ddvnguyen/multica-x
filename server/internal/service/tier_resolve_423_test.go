@@ -254,8 +254,9 @@ func TestResolve423_QualityFloorAndUnknown(t *testing.T) {
 	strong := s.tier(t, "strong", 2, rt, []string{"engineer"}, false, i32(65))
 	s.selectTiers(t, eng, weak, unknown, strong)
 
-	// Engineer band 50..65, difficulty 1/1 → required 50: all eligible,
-	// idx 0 wins (no flags).
+	// M-888 engineer band 45..62: difficulty 1/1 → required 45, so the
+	// measured 50, the unrated tier (assumed 45) and 65 are all eligible;
+	// equal cost falls back to idx order, idx 0 wins (no flags).
 	res := mustResolve423(t, s, eng)
 	if got := tierName423(t, s, res.tierID); got != "weak" {
 		t.Errorf("base resolved %s, want weak", got)
@@ -263,18 +264,22 @@ func TestResolve423_QualityFloorAndUnknown(t *testing.T) {
 	if res.qualityFallback || res.qualityUnverified {
 		t.Errorf("base flags = fallback %v unverified %v, want both false", res.qualityFallback, res.qualityUnverified)
 	}
-	if r := requiredTierQuality("engineer", 1, 1); r != 50 {
-		t.Errorf("required(1,1) = %d, want 50", r)
+	if r := requiredTierQuality("engineer", 1, 1); r != 45 {
+		t.Errorf("required(1,1) = %d, want 45", r)
 	}
-	if r := requiredTierQuality("engineer", 5, 5); r != 65 {
-		t.Errorf("required(5,5) = %d, want 65", r)
+	if r := requiredTierQuality("engineer", 5, 5); r != 58 {
+		t.Errorf("required(5,5) = %d, want 58 (complexity 5 is 4/9 up its 1..10 axis)", r)
+	}
+	if r := requiredTierQuality("engineer", 5, 10); r != 62 {
+		t.Errorf("required(5,10) = %d, want 62 (band ceiling)", r)
 	}
 }
 
 // When nothing eligible has capacity, the resolver falls back to the
 // highest KNOWN quality available below the floor (deterministic
-// quality-desc/idx-asc), stamps fallback, and never picks unknown as
-// fallback. When nothing at all is available it queues.
+// quality-desc/idx-asc), stamps fallback, and — since M-914 — then tries
+// unrated (quality NULL) tiers in role idx order before giving up. When
+// nothing at all is available it queues.
 func TestResolve423_FallbackHighestKnown(t *testing.T) {
 	s := tier423Fixture(t)
 	rtLow := s.runtime(t, "t423 rt low")
@@ -289,11 +294,14 @@ func TestResolve423_FallbackHighestKnown(t *testing.T) {
 	_ = q55
 	s.selectTiers(t, eng, q60, q55)
 	// requiredTierQuality unit checks: band edges interpolate.
-	if r := requiredTierQuality("management", 5, 5); r != 72 {
-		t.Errorf("management max = %d, want 72", r)
+	if r := requiredTierQuality("management", 5, 5); r != 66 {
+		t.Errorf("management(5,5) = %d, want 66", r)
 	}
-	if r := requiredTierQuality("architect", 1, 1); r != 72 {
-		t.Errorf("architect min = %d, want 72", r)
+	if r := requiredTierQuality("management", 5, 10); r != 70 {
+		t.Errorf("management max = %d, want 70", r)
+	}
+	if r := requiredTierQuality("architect", 1, 1); r != 55 {
+		t.Errorf("architect min = %d, want 55", r)
 	}
 	if r := requiredTierQuality("", 5, 5); r != 0 {
 		t.Errorf("legacy required = %d, want 0", r)
@@ -321,7 +329,7 @@ func TestSortTiersByQualityDesc423(t *testing.T) {
 }
 
 // difficultyFromProperties: deterministic def resolution (lowest UUID wins
-// on duplicates), number-type only, active only, garbage → 1.
+// on duplicates), number- or select-type, active only, garbage → 1.
 func TestDifficultyFromProperties423(t *testing.T) {
 	s := tier423Fixture(t)
 	ctx := context.Background()
@@ -508,7 +516,7 @@ func TestResolve443_UnavailableCandidatesSkippedInIdxOrder(t *testing.T) {
 		t.Fatalf("shrink unknown-a: %v", err)
 	}
 	var blocker pgtype.UUID
-	if err := s.pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`, eng3.ID, util.MustParseUUID(util.UUIDToString(rtSlot))).Scan(&blocker); err != nil {
+	if err := s.pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`, eng3.ID, util.MustParseUUID(util.UUIDToString(rtSlot)), unknownA.ID).Scan(&blocker); err != nil {
 		t.Fatalf("insert blocker: %v", err)
 	}
 	t.Cleanup(func() { _, _ = s.qq.CancelAgentTask(context.Background(), blocker) })
@@ -532,15 +540,22 @@ func TestRestamp443_UnknownIdx0StampsUnverified(t *testing.T) {
 	unknown0 := s.tier(t, "unknown-0", 0, rt, []string{"engineer"}, false, nil)
 	known1 := s.tier(t, "known-1", 1, rt, []string{"engineer"}, false, i32(60))
 	s.selectTiers(t, eng, unknown0, known1)
-	// One slot per tier runtime; occupy it so both candidates are full.
+	// One slot per tier; occupy both. M-887 counts capacity per tier stamp,
+	// not per runtime, so two tiers on one runtime each need their own
+	// blocker to be full.
 	if _, err := s.pool.Exec(ctx, `UPDATE model_tier SET provider_slots = 1 WHERE workspace_id = $1`, util.MustParseUUID(s.wsID)); err != nil {
 		t.Fatalf("shrink slots: %v", err)
 	}
 	var blocker pgtype.UUID
-	if err := s.pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'running', 1) RETURNING id`, eng.ID, util.MustParseUUID(util.UUIDToString(rt))).Scan(&blocker); err != nil {
+	if err := s.pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`, eng.ID, util.MustParseUUID(util.UUIDToString(rt)), known1.ID).Scan(&blocker); err != nil {
 		t.Fatalf("insert blocker: %v", err)
 	}
 	t.Cleanup(func() { _, _ = s.qq.CancelAgentTask(context.Background(), blocker) })
+	var blocker0 pgtype.UUID
+	if err := s.pool.QueryRow(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority) VALUES ($1, $2, $3, 'running', 1) RETURNING id`, eng.ID, util.MustParseUUID(util.UUIDToString(rt)), unknown0.ID).Scan(&blocker0); err != nil {
+		t.Fatalf("insert blocker for idx 0: %v", err)
+	}
+	t.Cleanup(func() { _, _ = s.qq.CancelAgentTask(context.Background(), blocker0) })
 
 	issueID := util.MustParseUUID(newTierTestIssue(t, s.pool, eng))
 	issueRow, err := s.qq.GetIssue(ctx, issueID)
@@ -554,7 +569,7 @@ func TestRestamp443_UnknownIdx0StampsUnverified(t *testing.T) {
 	if task.RuntimeID.Valid || task.TierID.Valid {
 		t.Fatalf("stamped despite full tiers: runtime %v tier %v", task.RuntimeID.Valid, task.TierID.Valid)
 	}
-	if _, err := s.qq.CancelAgentTask(ctx, blocker); err != nil {
+	if _, err := s.qq.CancelAgentTask(ctx, blocker0); err != nil {
 		t.Fatalf("free slot: %v", err)
 	}
 	stamped := s.svc.RestampRuntimelessTierTasks(ctx)

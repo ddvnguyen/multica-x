@@ -9,14 +9,20 @@ consume, and how it is expected to diverge.
 
 | | |
 | --- | --- |
-| Upstream | `multica-ai/multica` at `v0.9.0` |
+| Upstream | `multica-ai/multica` at `v0.15.0` |
 | Fork base | `419062164` |
 | Fork of record | this repository, target branch `multica-moct` |
+| Island UI baseline | upstream `v0.15.0` rail/panel/theme/header surface (M-846 Slice A) |
 
 Both bases are recorded so a reader can tell the upstream release line from the
 fork commit whose plugin rendering was last checked. A fork update that moves
 the second number is a plugin change, and the island's tests are expected to be
-re-run with it.
+re-run with it. The island UI baseline is the upstream release whose rail icon
+set, Work/Team side-bar panels, theme wiring and tab header the island mounts
+verbatim (M-846 Slice A): the rail glyph geometry was verified byte-identical
+to that release's `packages/ui/icons/glyphs.ts`, and the panels are the
+release's own `SpacePanelContent` (Work `WorkPanel`, Team `TeamPanel`), reached
+through `src/fork.ts` like every other fork surface.
 
 ## What the plugin may consume
 

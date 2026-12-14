@@ -30,6 +30,7 @@ import type { Issue, IssueStatus, Project } from "@multica/core/types";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { StatusHeading } from "./status-heading";
 import { ListRow, DraggableListRow, rowParity, type ChildProgress } from "./list-row";
+import { ListEpicTree } from "./list-epic-tree";
 import { useDragSettle } from "./use-drag-settle";
 import { createIssueDropAnimation, ISSUE_DRAG_OVERLAY_CLASS } from "./drag-drop-animation";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
@@ -395,6 +396,12 @@ function ListViewImpl({
 
   const content = (
     <>
+      <ListEpicTree
+        issues={issues}
+        childProgressMap={childProgressMap}
+        projectMap={projectMap}
+        projectId={projectId}
+      />
       <Accordion
         multiple
         className="space-y-1"

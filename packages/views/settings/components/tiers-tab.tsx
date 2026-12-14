@@ -39,7 +39,7 @@ import {
 } from "@multica/ui/components/ui/tabs";
 import { Loader2, Plus, X } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
-import { ApiError } from "@multica/core/api";
+import { ApiError, clientErrorMessage } from "@multica/core/api";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
 import {
@@ -986,6 +986,16 @@ function TierEditorDialog({
   const rolePositions = Object.fromEntries(
     (tier?.role_settings ?? []).map((setting) => [setting.role, setting.idx]),
   );
+  // M-888: per-role min_difficulty (1..5). 1 keeps the tier eligible for
+  // every task; 4-5 reserves a strong/paid tier for hard or critical work.
+  const [roleMinDifficulty, setRoleMinDifficulty] = useState<Record<string, number>>(
+    () => Object.fromEntries(
+      (tier?.roles ?? (defaultRole ? [defaultRole] : [])).map((role) => [
+        role,
+        tier?.role_settings?.find((setting) => setting.role === role)?.min_difficulty ?? 1,
+      ]),
+    ),
+  );
   const nextRolePosition = Math.max(-1, ...Object.values(rolePositions)) + 1;
   const positionForRole = (role: string) => {
     if (rolePositions[role] !== undefined) return rolePositions[role]!;
@@ -1000,6 +1010,12 @@ function TierEditorDialog({
   );
   const [compactPct, setCompactPct] = useState(
     String(tier?.compact_at_pct ?? 75),
+  );
+  // M-800: raw text for the tier custom_args editor. Space-separated; the
+  // agreed codemode args are `--agent codemode-dev`. Always sent on save so
+  // clearing the field rolls back to the default launch (custom_args = []).
+  const [customArgsText, setCustomArgsText] = useState(
+    (tier?.custom_args ?? []).join(" "),
   );
   const [rows, setRows] = useState<DraftMember[] | null>(
     tier ? null : [blankDraftMember()],
@@ -1146,7 +1162,7 @@ function TierEditorDialog({
     setError("");
     if (rows === null) return;
     const nextErrors: Record<string, string> = {};
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(name.trim()) || name.trim().length > 40)
+    if (!/^[a-z0-9][a-z0-9._|()[\]-]*$/.test(name.trim()) || name.trim().length > 40)
       nextErrors.name = t(($) => $.tiers.name_required);
     if (!clearQuality && quality.trim() !== "") {
       const q = Number(quality);
@@ -1182,6 +1198,29 @@ function TierEditorDialog({
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
+    // M-800: space-separated CLI args appended after the agent's own
+    // custom_args at claim time (antigravity only). M-826: omit the field
+    // for other providers so a save never trips the server's provider
+    // check — except when the field or the stored value is non-empty, so
+    // typed args surface the server's error and a legacy value can clear.
+    const customArgs = customArgsText
+      .split(/\s+/)
+      .map((arg) => arg.trim())
+      .filter(Boolean);
+    const firstRow = rows[0];
+    const dialogProvider =
+      tier?.provider ??
+      (firstRow
+        ? providerForMember({
+            runtimeId: firstRow.runtimeId,
+            legacyProvider: firstRow.provider,
+            runtimes,
+          })
+        : "");
+    const sendCustomArgs =
+      dialogProvider === "antigravity" ||
+      customArgs.length > 0 ||
+      (tier?.custom_args?.length ?? 0) > 0;
     const profile: ModelTierInput = {
       name: name.trim(),
       ...(serviceTier.trim() ? { service_tier: serviceTier.trim() } : {}),
@@ -1199,6 +1238,7 @@ function TierEditorDialog({
         role,
         auto_pick: roleAutoPick[role] ?? tier?.auto_pick ?? true,
         idx: positionForRole(role),
+        min_difficulty: roleMinDifficulty[role] ?? 1,
       })),
       // Compatibility for older servers and clients: aggregate enabled roles.
       auto_pick: roles.some((role) => roleAutoPick[role] ?? tier?.auto_pick ?? true),
@@ -1207,6 +1247,7 @@ function TierEditorDialog({
       quota_kinds: quotaKinds,
       ctx_max_tokens: ctx,
       compact_at_pct: pct,
+      ...(sendCustomArgs ? { custom_args: customArgs } : {}),
     };
 
     try {
@@ -1244,7 +1285,9 @@ function TierEditorDialog({
         }));
         return;
       }
-      setError(t(($) => $.tiers.save_failed_toast));
+      // M-826: surface the server's 4xx message (e.g. an antigravity-only
+      // custom_args rejection) instead of always showing the generic toast.
+      setError(clientErrorMessage(e) ?? t(($) => $.tiers.save_failed_toast));
     }
   };
 
@@ -1467,6 +1510,12 @@ function TierEditorDialog({
                                   ...prev,
                                   [entry]: tier?.auto_pick ?? true,
                                 }));
+                                setRoleMinDifficulty((prev) => ({
+                                  ...prev,
+                                  [entry]:
+                                    tier?.role_settings?.find((setting) => setting.role === entry)
+                                      ?.min_difficulty ?? 1,
+                                }));
                               } else {
                                 setRoles((prev) => prev.filter((r) => r !== entry));
                                 setRoleAutoPick((prev) => {
@@ -1505,7 +1554,11 @@ function TierEditorDialog({
                         data-testid={`tier-role-setting-${role}`}
                         className="flex items-center gap-2 rounded-md border px-2 py-1.5"
                       >
-                        <Label htmlFor={settingId} className="min-w-0 flex-1 truncate">
+                        <Label
+                          id={`${settingId}-label`}
+                          htmlFor={settingId}
+                          className="min-w-0 flex-1 truncate"
+                        >
                           {roleLabel(role)}
                         </Label>
                         <span className="text-caption text-muted-foreground">
@@ -1525,6 +1578,25 @@ function TierEditorDialog({
                             ? t(($) => $.tiers.auto_pick_badge)
                             : t(($) => $.tiers.auto_pick_badge_manual)}
                         </span>
+                        {/* M-888: only auto-pick on tasks at least this hard. */}
+                        <select
+                          data-testid={`tier-role-min-difficulty-${role}`}
+                          aria-labelledby={`${settingId}-label`}
+                          className="h-8 rounded-md border bg-background px-2 text-sm"
+                          value={roleMinDifficulty[role] ?? 1}
+                          onChange={(event) =>
+                            setRoleMinDifficulty((prev) => ({
+                              ...prev,
+                              [role]: Number(event.target.value),
+                            }))
+                          }
+                        >
+                          {[1, 2, 3, 4, 5].map((level) => (
+                            <option key={level} value={level}>
+                              ≥{level}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     );
                   })}
@@ -1662,6 +1734,24 @@ function TierEditorDialog({
                 {t(($) => $.tiers.advisory_hint)}
               </p>
             </div>
+          </div>
+
+          {/* M-800: per-tier CLI args merged after the agent's own custom_args
+              at claim time (antigravity only). Clearing the field sends [] and
+              restores the default launch. */}
+          <div className="space-y-1.5">
+            <Label htmlFor="tier-custom-args">
+              {t(($) => $.tiers.custom_args_label)}
+            </Label>
+            <Input
+              id="tier-custom-args"
+              value={customArgsText}
+              onChange={(e) => setCustomArgsText(e.target.value)}
+              placeholder={t(($) => $.tiers.custom_args_placeholder)}
+            />
+            <p className="text-caption text-muted-foreground">
+              {t(($) => $.tiers.custom_args_hint)}
+            </p>
           </div>
 
           <div className="space-y-2" data-testid="tier-members-editor">

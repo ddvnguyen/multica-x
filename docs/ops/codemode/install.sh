@@ -52,14 +52,15 @@ say "runner          $RUNNER_DIR"
 mkdir -p "$PLUGIN_DIR/agents" "$PLUGIN_DIR/skills/codemode-runner"
 install -m 0644 "$HERE/plugin/plugin.json" "$PLUGIN_DIR/plugin.json"
 install -m 0644 "$HERE/plugin/agents/codemode.md" "$PLUGIN_DIR/agents/codemode.md"
+install -m 0644 "$HERE/plugin/agents/codemode-dev.md" "$PLUGIN_DIR/agents/codemode-dev.md"
 install -m 0644 "$HERE/plugin/skills/codemode-runner/SKILL.md" "$PLUGIN_DIR/skills/codemode-runner/SKILL.md"
 say "plugin          $PLUGIN_DIR"
 
 # 5. registry check
-if agy agents 2>/dev/null | grep -qw codemode; then
-  say "registry        codemode listed by 'agy agents'"
+if agy agents 2>/dev/null | grep -qw codemode && agy agents 2>/dev/null | grep -qw codemode-dev; then
+  say "registry        codemode, codemode-dev listed by 'agy agents'"
 else
-  die "agy does not list codemode (plugin not discovered) — run 'agy agents' to inspect"
+  die "agy does not list codemode and codemode-dev (plugin not discovered) — run 'agy agents' to inspect"
 fi
 
 # 6. doctor

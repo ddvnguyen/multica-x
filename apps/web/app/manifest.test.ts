@@ -18,6 +18,14 @@ async function launch(cookies: Record<string, string>, host = "www.multica.ai") 
 }
 
 describe("web app manifest", () => {
+  it("is the single plain Multica install (no second MMX app)", () => {
+    // M-132: the MMX-branded second installable app was retired; the manifest
+    // must stay on the Multica id/name/icons.
+    const m = manifest();
+    expect(m.id).toBe("/");
+    expect(m.name).toBe("Multica");
+    expect(m.icons?.every((i) => i.src.startsWith("/icons/"))).toBe(true);
+  });
 
   it("does not launch at the root path", () => {
     // The official marketing hosts keep "/" on the public site even for a

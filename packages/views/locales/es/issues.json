@@ -11,6 +11,8 @@
     "stop": "Detener",
     "stopping": "Deteniendo...",
     "queued": "Esperando un agente disponible.",
+    "selecting_tier": "Seleccionando nivel",
+    "selecting_tier_attempt": "Seleccionando nivel ({{attempt}}/{{max}})",
     "starting": "Preparando la sesión del agente.",
     "waiting_directory": "Esperando a que otra ejecución libere el directorio de trabajo.",
     "thinking": "Pensando",
@@ -44,33 +46,7 @@
     "steer_step_read": "Leído",
     "show_earlier_one": "Mostrar {{count}} paso anterior",
     "show_earlier_other": "Mostrar {{count}} pasos anteriores",
-    "queued_offline": "Esperando a que {{name}} esté en línea.",
-    "queued_busy_same_issue": "Esperando a que termine la ejecución actual de {{name}} en este tema.",
-    "queued_runtime_full": "Esperando un espacio libre en el runtime de {{name}}.",
-    "queued_agent_busy": "Esperando un espacio libre ({{name}} está ocupado con otras tareas).",
-    "switch_agent": "Cambiar agente",
-    "switch_agent_short": "Cambiar",
-    "switching_agent": "Cambiando...",
-    "switch_search_placeholder": "Buscar agentes...",
-    "switch_group_available": "Disponible ahora",
-    "switch_group_busy": "Ocupado (seguirá en cola)",
-    "switch_group_offline": "Sin conexión",
-    "switch_meta_available": "Libre",
-    "switch_meta_available_slots": "Libre · {{running}}/{{capacity}}",
-    "switch_meta_busy_slots": "Ocupado {{running}}/{{capacity}}",
-    "switch_meta_runtime_full": "Runtime lleno",
-    "switch_meta_busy_on_issue": "Ejecutando aquí",
-    "switch_meta_offline": "Sin conexión",
-    "switch_footer_run_only": "Solo cambia esta ejecución en cola; el comentario y el responsable no cambian.",
-    "switch_footer_updates_assignee": "Cambia esta ejecución y actualiza el responsable del tema.",
-    "switch_no_other_agents": "No hay otros agentes disponibles.",
-    "switch_success": "Cambiado a {{name}}",
-    "switch_coalesced": "Combinado con la ejecución en cola de {{name}}",
-    "switch_already_started": "{{name}} ya comenzó a ejecutarse",
-    "switch_target_pending": "{{name}} ya tiene una ejecución iniciando en este hilo",
-    "switch_forbidden": "No tienes permiso para ejecutar este agente.",
-    "switch_failed": "No se pudo cambiar de agente.",
-    "reassigned_to_agent": "Cambiado a {{name}}"
+    "show_earlier": "Mostrar {{count}} pasos anteriores"
   },
   "status_catalog_error": {
     "title": "No se ha podido cargar la lista de estados",
@@ -139,19 +115,6 @@
     "error_attachment_count_limit": "La fuente tiene {{count}} adjuntos; el límite es 100.",
     "error_attachment_size_limit": "Los adjuntos de origen suman {{size}} bytes; el límite es 500 MiB."
   },
-  "autopilot_origin": {
-    "triggered_by": "Activado por {{name}}",
-    "triggered_by_unknown": "Activado por automatización",
-    "source_schedule": "Programado",
-    "source_webhook": "Webhook",
-    "source_manual": "Manual",
-    "source_api": "API",
-    "approx_length": "~{{amount}} palabras",
-    "includes_webhook_payload": "incluye carga webhook",
-    "open_autopilot": "Automatización",
-    "expand": "Expandir",
-    "collapse": "Contraer"
-  },
   "revision": {
     "conflict": "La tarea o el comentario cambiaron. Se actualizó a la última versión; compárala antes de guardar de nuevo.",
     "compare_title": "El título se cambió al mismo tiempo. Compara ambas versiones.",
@@ -166,7 +129,9 @@
     "move_failed": "No se ha podido mover la tarea",
     "empty_description": "Una tarea es un trabajo concreto para un miembro o un agente. Asígnasela a un agente y empezará a trabajar en tu runtime.",
     "break_down_with_chat": "Desglosar en el chat",
-    "break_down_prompt": "Quiero hacer lo siguiente. Pregúntame lo que necesites saber y después divídelo en tareas de este espacio de trabajo:\n\n"
+    "break_down_prompt": "Quiero hacer lo siguiente. Pregúntame lo que necesites saber y después divídelo en tareas de este espacio de trabajo:\n\n",
+    "breadcrumb_title": "Tareas",
+    "breadcrumb_workspace_fallback": "Espacio de trabajo"
   },
   "status": {
     "backlog": "Backlog",
@@ -198,7 +163,9 @@
     "all_label": "Todas",
     "members_label": "Miembros",
     "members_description": "Tareas asignadas a miembros del equipo",
-    "agents_description": "Tareas asignadas a agentes de IA"
+    "agents_description": "Tareas asignadas a agentes de IA",
+    "all_description": "Todas las tareas de este espacio de trabajo",
+    "agents_label": "Agentes"
   },
   "filters": {
     "tooltip": "Filtrar",
@@ -431,7 +398,11 @@
       "count": "Recuento"
     },
     "export_success_one": "{{count}} tarea exportada",
-    "export_success_other": "{{count}} tareas exportadas"
+    "export_success_other": "{{count}} tareas exportadas",
+    "quick_create_placeholder": "Añadir una tarea…",
+    "quick_create_submit": "Añadir",
+    "group_active": "Agrupar por: {{group}}",
+    "export_success": "{{count}} tareas exportadas"
   },
   "gantt": {
     "header_issue": "Tarea",
@@ -483,7 +454,16 @@
     "empty_grouping": "Ninguna tarea coincide",
     "no_value": "Sin valor",
     "ordered_by": "Tablero ordenado por {{field}}",
-    "manual_reorder_hint": "Cambia a la ordenación Manual para reorganizar las tareas dentro de una columna."
+    "manual_reorder_hint": "Cambia a la ordenación Manual para reorganizar las tareas dentro de una columna.",
+    "filter_to_status": "Filter to this status",
+    "outside_workflow": "Not in this board’s workflow",
+    "workflow_columns_note": "Columns come from the board’s workflow; views outside a project use Default.",
+    "collapse_list": "Collapse list",
+    "expand_list": "Expand {{name}}",
+    "add_list": "Add list",
+    "rename_list": "Rename list",
+    "rename_list_locked": "Built-in lists cannot be renamed.",
+    "column_actions": "Column actions"
   },
   "detail": {
     "not_found": "Esta tarea no existe o se ha eliminado de este espacio de trabajo.",
@@ -648,25 +628,38 @@
       "created_for": "Creada por {{creator}} en nombre de {{requester}} · {{date}}",
       "created_at": "Creada: {{time}}",
       "updated_at": "Actualizada: {{time}}"
-    }
+    },
+    "section_details": "Detalles",
+    "prop_created_by": "Creada por",
+    "prop_created": "Creada",
+    "prop_updated": "Actualizada",
+    "mark_done_tooltip": "Marcar como hecho",
+    "pin_tooltip": "Fijar en la barra lateral",
+    "unpin_tooltip": "Dejar de fijar de la barra lateral",
+    "sub_issues_show_more_one": "Mostrar {{count}} más",
+    "sub_issues_show_more_other": "Mostrar {{count}} más",
+    "sub_issues_show_less": "Contraer",
+    "restore_to_inbox_tooltip": "Restore to inbox",
+    "owner_decisions": "Decisiones del propietario",
+    "owner_decisions_loading": "Cargando decisiones…",
+    "owner_decisions_failed": "No se pudieron cargar las decisiones.",
+    "owner_decisions_retry": "Reintentar",
+    "owner_decisions_empty": "No hay decisiones registradas",
+    "owner_decisions_superseded": "Sustituida por “{{decision}}”",
+    "owner_decisions_project": "Proyecto"
   },
   "timeline": {
     "loading": "Cargando...",
-    "load_failed": "No se ha podido cargar la actividad.",
     "jump_to_latest": "Ir a lo más reciente",
     "new_comments_one": "{{count}} comentario nuevo",
     "new_comments_other": "{{count}} comentarios nuevos",
+    "order_oldest_first": "Más antiguos primero",
+    "order_newest_first": "Más recientes primero",
+    "order_toggle_hint": "Cambiar el orden de la cronología",
     "quiet_runs_one": "se ejecutó una vez sin comentar",
     "quiet_runs_other": "se ejecutó {{count}} veces sin comentar",
     "quiet_runs_mixed_one": "{{count}} ejecución sin comentarios",
-    "quiet_runs_mixed_other": "{{count}} ejecuciones sin comentarios",
-    "filter_label": "Filtrar cronología",
-    "filter_all": "Todo",
-    "filter_comments": "Comentarios",
-    "filter_activity": "Actividad",
-    "quiet_run_single": "se ejecutó sin comentar",
-    "quiet_runs_summary_one": "{{count}} ejecución silenciosa",
-    "quiet_runs_summary_other": "{{count}} ejecuciones silenciosas"
+    "quiet_runs_mixed_other": "{{count}} ejecuciones sin comentarios"
   },
   "activity": {
     "created": "creó esta tarea",
@@ -744,49 +737,10 @@
     "task_failed_single": "la ejecución falló",
     "wakeup_child_done_all_single": "La subincidencia finalizó",
     "wakeup_child_done_stage_single": "La subincidencia de la etapa {{stage}} finalizó",
-    "summary_status_to": "Estado: {{status}}",
-    "summary_handed_off": "Entregado a {{name}}",
-    "summary_assigned_to": "Asignado a {{name}}",
-    "project_moved": "movió al proyecto {{name}}",
-    "project_removed_from": "quitó del proyecto {{name}}",
-    "project_removed": "quitó del proyecto",
-    "project_changed": "cambió el proyecto",
-    "label_added": "añadió la etiqueta {{name}}",
-    "label_added_generic": "añadió una etiqueta",
-    "label_removed": "quitó la etiqueta {{name}}",
-    "label_removed_generic": "quitó una etiqueta",
-    "parent_set": "estableció la incidencia padre como {{identifier}}",
-    "parent_removed_from": "quitó la incidencia padre {{identifier}}",
-    "parent_removed": "quitó la incidencia padre",
-    "parent_changed": "cambió la incidencia padre",
-    "stage_set": "movió a la etapa {{stage}}",
-    "stage_removed": "quitó de la etapa",
-    "blocker_added": "añadió el bloqueo {{identifier}}",
-    "blocker_added_hidden": "añadió un bloqueo",
-    "blocker_removed": "quitó el bloqueo {{identifier}}",
-    "blocker_removed_hidden": "quitó un bloqueo",
-    "pr_linked": "vinculó el PR {{pr}}",
-    "pr_unlinked": "desvinculó el PR {{pr}}",
-    "property_set": "estableció {{name}} en {{value}}",
-    "property_cleared": "borró {{name}}",
-    "property_updated": "actualizó {{name}}",
-    "property_value_checked": "marcado",
-    "property_value_unchecked": "sin marcar",
-    "task_cancelled_agent": "detuvo la ejecución de {{name}}",
-    "task_cancelled": "detuvo una ejecución",
-    "task_rerun_agent": "volvió a ejecutar {{name}}",
-    "task_rerun": "volvió a ejecutar esta incidencia",
-    "task_reassigned": "cambió la ejecución en cola de {{from}} a {{to}}",
-    "wakeup_enabled": "activó la regla de activación: {{condition}} · activar a {{agent}}",
-    "wakeup_enabled_scheduled": "activó la regla para {{agent}}: {{condition}}",
-    "wakeup_disabled": "desactivó la regla de activación: {{condition}} · activar a {{agent}}",
-    "wakeup_disabled_scheduled": "desactivó la regla para {{agent}}: {{condition}}",
-    "wakeup_deleted": "eliminó la regla de activación: {{condition}} · activar a {{agent}}",
-    "wakeup_deleted_scheduled": "eliminó la regla para {{agent}}: {{condition}}",
-    "commented": "comentó",
-    "commented_preview": "comentó: {{preview}}",
-    "replied": "respondió",
-    "replied_preview": "respondió: {{preview}}"
+    "wakeup_paused_stale": "Activación desactivada: la tarea no tiene actividad real desde hace 72 horas",
+    "wakeup_paused_project_closed": "Activación desactivada: el proyecto de la tarea está cancelado o archivado",
+    "wakeup_enabled": "activó una activación para {{agent}}: {{condition}}",
+    "wakeup_updated": "editó una activación para {{agent}}: {{condition}}"
   },
   "comment": {
     "add_reaction": "Añadir reacción",
@@ -870,17 +824,8 @@
       "resolve_failed": "No se ha podido resolver la conversación",
       "unresolve_failed": "No se ha podido reabrir la conversación"
     },
-    "pin": {
-      "pin_action": "Fijar arriba",
-      "unpin_action": "Desfijar",
-      "pinned_marker": "Fijado",
-      "pinned_by": "Fijado por {{name}}",
-      "list_label": "Comentarios fijados",
-      "pin_failed": "No se pudo fijar el comentario",
-      "unpin_failed": "No se pudo desfijar el comentario"
-    },
     "recipient_steer": "Añadir a la ejecución actual",
-    "recipient_steer_desc": "{{name}} lo lee tras el paso actual y sigue trabajando en la tarea original.",
+    "recipient_steer_desc": "{{name}} lo lee tras el paso actual y sigue trabajando en la tarea original. Solo texto.",
     "recipient_after_run": "Empezar tras esta ejecución",
     "recipient_after_run_desc": "No interrumpe la ejecución actual; se procesa en una ejecución nueva después.",
     "recipient_restart": "Detener y empezar de nuevo",
@@ -892,6 +837,7 @@
     "recipient_state_queued": "En cola",
     "recipient_count_one": "{{count}} agente recibirá esto",
     "recipient_count_other": "{{count}} agentes recibirán esto",
+    "steer_attachment_notice": "Solo se puede añadir texto a una ejecución activa; los mensajes con archivos se atienden cuando termine.",
     "restart_send": "Detener y enviar",
     "restart_failed": "No se ha podido detener la ejecución actual. Tu mensaje no se envió.",
     "reply_action": "Responder",
@@ -899,23 +845,17 @@
     "create_issue_from_selection": "Crear subtarea a partir de la selección",
     "guest_placeholder": "Responder… puedes mencionar a miembros con @",
     "guest_hint": "Los invitados no pueden mencionar agentes ni asignarles tareas",
-    "fold": {
-      "show_all": "Mostrar todo",
-      "collapse_body": "Contraer",
-      "collapse_short": "Contraer",
-      "approx_chars": "~{{value}} caracteres",
-      "approx_words": "~{{value}} palabras"
-    },
-    "sending": "Enviando...",
-    "retry_send": "Reintentar",
-    "discard_failed": "Descartar",
-    "mcp_source": {
-      "badge": "vía MCP",
-      "badge_with_client": "vía MCP · {{client}}",
-      "tooltip_title": "Publicado mediante MCP externo",
-      "tooltip_client": "Cliente: {{client}}",
-      "tooltip_view_log": "Ver registro MCP"
-    }
+    "trigger_skipped_label": "Omitido",
+    "trigger_reason_mention_squad_leader": "Lidera un squad mencionado aquí.",
+    "trigger_reason_unknown": "Se iniciará a partir de este comentario.",
+    "trigger_will_start_count_one": "{{count}} agente se iniciará al enviar",
+    "trigger_will_start_count_other": "{{count}} agentes se iniciarán al enviar",
+    "trigger_click_to_skip": "Haz clic para omitirlo esta vez.",
+    "trigger_click_to_restore": "No se iniciará esta vez. Haz clic para restaurarlo.",
+    "trigger_blocked_tier_waiting_capacity": "El tier seleccionado está lleno o sin conexión — la ejecución está en cola y empezará cuando haya capacidad",
+    "trigger_blocked_tier_unavailable": "El tier seleccionado no existe, está desactivado o no está disponible para este agente — corrige el nombre",
+    "trigger_blocked_short_tier_waiting_capacity": "Tier lleno — en cola",
+    "trigger_blocked_short_tier_unavailable": "Tier inválido"
   },
   "reply": {
     "recipients_changed": "El destino de la respuesta ha cambiado. Revisa los destinatarios antes de volver a enviar.",
@@ -966,7 +906,8 @@
     "chip_agents_working_unknown": "Agentes trabajando: -",
     "unread_completed": "{{agent}} terminó · {{time}}",
     "unread_failed": "La ejecución de {{agent}} falló · {{time}}",
-    "unread_manual": "Marcada como no leída"
+    "unread_manual": "Marcada como no leída",
+    "filter_active_label": "Viendo tareas con agentes trabajando"
   },
   "filtered_empty": {
     "title": "Ninguna tarea coincide con estos filtros",
@@ -990,7 +931,13 @@
     "is_queued": "{{name}} está en cola",
     "fallback_name": "Agente",
     "stop_tooltip": "Detener agente",
-    "cancel_failed": "No se pudo detener la ejecución"
+    "cancel_failed": "No se pudo detener la ejecución",
+    "is_waiting_local_directory": "{{name}} está esperando el directorio local",
+    "queued_elapsed_prefix": "en cola desde hace {{elapsed}}",
+    "tool_count_one": "{{count}} herramienta",
+    "tool_count_other": "{{count}} herramientas",
+    "transcript_button": "Ver transcripción",
+    "stop_button": "Detener"
   },
   "execution_log": {
     "latest": "Recientes",
@@ -1027,6 +974,8 @@
       "on_behalf_of": "En nombre de {{name}}",
       "someone": "alguien",
       "source_direct_human": "Acción directa de un miembro",
+      "source_agent_run": "Iniciado por una ejecución de agente",
+      "source_creator_fallback": "Derivado del creador de la incidencia",
       "source_delegation": "Delegada desde otra ejecución",
       "source_comment_source": "Desde una conversación de comentarios",
       "source_trigger_owner": "Creador del disparador de la automatización",
@@ -1045,7 +994,60 @@
     "more_runs_other": "{{count}} más",
     "jump_to_run": "Ir a la ejecución",
     "queued_count_one": "{{count}} en cola",
-    "queued_count_other": "{{count}} en cola"
+    "queued_count_other": "{{count}} en cola",
+    "strip_aria": "Coste acumulado a lo largo del tiempo; abre la línea temporal de ejecuciones",
+    "strip_no_usage": "Sin uso registrado",
+    "tier_auto_detail": "Tier {{name}}, elegido por el resolvedor.",
+    "tier_failover_detail": "Cambiado desde {{name}}: {{reason}}.",
+    "tier_explicit_detail": "Fijado al tier {{name}} por el remitente.",
+    "tier_parked_detail": "Fijado al tier {{name}} — esperando un hueco. La ejecución usa este tier, nunca otro.",
+    "tier_explicit_short": "{{name}} · explícito",
+    "tier_parked_short": "{{name}} · en espera",
+    "open_session_tooltip": "Open session",
+    "steer_aria": "Send a message to this run",
+    "steer_tooltip": "Steer or queue a message",
+    "steer_target": "Run {{id}}",
+    "steer_hint_queue": "Queue — next turn",
+    "steer_hint_steer": "Steer — now",
+    "steer_placeholder": "Message this run…",
+    "steer_queue": "Queue",
+    "steer_now": "Steer",
+    "steer_queued": "Queued for the next turn",
+    "steer_sent": "Sent to the running turn",
+    "steer_failed": "Could not send the message",
+    "steer_promote": "Steer now",
+    "steer_promoted": "Steered into the running turn",
+    "steer_promote_failed": "Could not steer this message",
+    "sparkline_now": "Now",
+    "memory_report": "Memoria inyectada",
+    "memory_loading": "Cargando informe de memoria...",
+    "memory_load_failed": "No se pudo cargar el informe de memoria.",
+    "memory_retry": "Reintentar",
+    "memory_empty": "No se inyectó memoria.",
+    "memory_tools_title": "Herramientas de memoria usadas en esta ejecución",
+    "memory_tools_unavailable": "La transcripción de la ejecución no está disponible, así que no se pueden listar las llamadas a herramientas de memoria.",
+    "memory_tools_empty": "No hay llamadas a herramientas de memoria en esta ejecución.",
+    "memory_tools_no_result": "No se registró ningún resultado para esta llamada.",
+    "memory_tools_error": "Error de la ejecución: {{error}}",
+    "memory_tools_truncated": "Resultado truncado.",
+    "memory_compare": "Comparación de memoria",
+    "compare_injected": "Inyectado ({{backend}})",
+    "compare_shadow": "Sombra ({{backend}})",
+    "compare_metrics": "{{bytes}} B · {{tokens}} tok · {{latency}} ms",
+    "compare_no_block": "No se devolvió ningún bloque.",
+    "compare_error": "Error de lectura: {{error}}",
+    "compare_mark_title": "Más útil:",
+    "compare_choice_powercontext": "PowerContext",
+    "compare_choice_neither": "Ninguno",
+    "compare_marked_by": "Guardado: {{choice}} — por {{who}}",
+    "compare_by_member": "un miembro",
+    "compare_by_agent": "un agente",
+    "compare_vote_failed": "No se pudo guardar la marca.",
+    "compare_aggregate": "Comparación del espacio de trabajo",
+    "compare_aggregate_loading": "Cargando la comparación del espacio de trabajo…",
+    "compare_aggregate_empty": "Aún no se ha marcado ninguna ejecución.",
+    "compare_aggregate_votes": "{{marked}} marcadas · MOCT {{moct}} % · PowerContext {{powercontext}} % · ninguno {{neither}} %",
+    "compare_median": "mediana {{bytes}} B · {{latency}} ms"
   },
   "terminate_dialog": {
     "title": "¿Detener esta ejecución?",
@@ -1113,7 +1115,8 @@
       "assignee_not_allowed": "No se puede asignar a este responsable",
       "properties_too_large": "Sus propiedades personalizadas superarían el límite de tamaño",
       "write_failed": "No se pudo guardar esta tarea"
-    }
+    },
+    "delete_dialog_warning": "Any workspace member can delete issues."
   },
   "card": {
     "update_failed": "No se ha podido actualizar la tarea",
@@ -1192,7 +1195,9 @@
       "recent_group": "Recientes",
       "members_group": "Miembros",
       "agents_group": "Agentes",
-      "squads_group": "Squads"
+      "squads_group": "Squads",
+      "agent_runtime_required": "Vincula un runtime antes de asignar trabajo a este agente",
+      "squad_runtime_required": "Vincula un runtime al líder de este squad antes de asignar trabajo"
     },
     "start_date": {
       "trigger_label": "Fecha de inicio",
@@ -1207,11 +1212,21 @@
       "search_placeholder": "Buscar o crear una etiqueta…",
       "manage_action": "Gestionar etiquetas…",
       "create_action": "Crear",
-      "create_failed": "No se ha podido crear la etiqueta"
+      "create_failed": "No se ha podido crear la etiqueta",
+      "manage_dialog_title": "Gestionar etiquetas"
     },
     "status": {
       "mark_duplicate": "Marcar como duplicada",
       "change_original": "Cambiar la original"
+    },
+    "tier": {
+      "tier_group": "Tier para esta ejecución",
+      "tier_auto": "Auto (el resolvedor elige)",
+      "pick_model": "Modelo",
+      "pick_runtime": "Runtime",
+      "pick_model_count": "{{count}} asignación(es)",
+      "back_to_models": "← Modelos",
+      "tier_none_hint": "No hay tiers disponibles"
     }
   },
   "labels_panel": {
@@ -1227,11 +1242,23 @@
     "delete_dialog_title": "¿Eliminar etiqueta?",
     "create_failed": "No se ha podido crear la etiqueta",
     "update_failed": "No se ha podido actualizar la etiqueta",
-    "delete_failed": "No se ha podido eliminar la etiqueta"
+    "delete_failed": "No se ha podido eliminar la etiqueta",
+    "new_aria": "Nombre de la etiqueta",
+    "pick_color_aria": "Elegir un color",
+    "save_aria": "Guardar",
+    "cancel_aria": "Cancelar",
+    "delete_dialog_desc_prefix": "La etiqueta ",
+    "delete_dialog_desc_suffix": " se quitará de todas las tareas. No se puede deshacer.",
+    "delete_dialog_cancel": "Cancelar",
+    "delete_dialog_confirm": "Eliminar"
   },
   "backlog_hint": {
     "title": "El agente está en pausa en Backlog",
-    "description": "Esta tarea está aparcada, así que el agente asignado esperará. Muévela a Todo cuando quieras que el agente empiece."
+    "description": "Esta tarea está aparcada, así que el agente asignado esperará. Muévela a Todo cuando quieras que el agente empiece.",
+    "row_backlog_label": "Backlog",
+    "row_backlog_hint": "mantiene el agente en pausa",
+    "row_todo_label": "Todo",
+    "row_todo_hint": "inicia el agente"
   },
   "save_view": {
     "scope_label_workspace": "Tipo de asignado",
@@ -1242,7 +1269,39 @@
     "variant_my_any": "Cualquier relación",
     "variant_my_assigned": "Asignadas a mí",
     "variant_my_created": "Creadas por mí",
-    "variant_my_involved": "Trabajo de mis agentes"
+    "variant_my_involved": "Trabajo de mis agentes",
+    "title": "Save as view",
+    "hint_workspace": "Based on all workspace issues",
+    "hint_my_any": "Based on My issues · All",
+    "hint_my_assigned": "Based on My issues · Assigned",
+    "hint_my_created": "Based on My issues · Created",
+    "hint_my_involved": "Based on My issues · Involved",
+    "hint_project": "Based on project “{{title}}”, available only on that project page",
+    "hint_project_agents": "Based on project “{{title}}” issues assigned to agents, available only on that project page",
+    "hint_project_members": "Based on project “{{title}}” issues assigned to members, available only on that project page",
+    "my_private_note": "My issues views are visible only to you",
+    "name_label": "Name",
+    "visibility_label": "Visibility",
+    "visibility_private": "Only visible to me",
+    "visibility_workspace": "Visible to workspace members",
+    "filters_label": "Filters",
+    "custom_property": "Custom property",
+    "create": "Create view",
+    "layout_label": "Layout",
+    "display_defaults": "Default display",
+    "default_hint": "How members first see this view; everyone can adjust for themselves afterwards",
+    "add_filter": "Add filter",
+    "name_placeholder": "e.g. Needs review",
+    "cancel": "Cancel",
+    "name_required": "Enter a view name",
+    "toast_created": "View created",
+    "toast_failed": "Failed to create view",
+    "edit_title": "Edit view",
+    "update": "Save changes",
+    "toast_updated": "View updated",
+    "toast_conflict": "Someone else edited this view — reopen it and try again",
+    "hint_workspace_members": "Based on workspace issues assigned to members",
+    "hint_workspace_agents": "Based on workspace issues assigned to agents"
   },
   "plugins": {
     "panels": "Plugins",
@@ -1252,7 +1311,9 @@
     "hook_refused": "{{name}} no se ejecutó.",
     "surface_loading": "Cargando {{name}}…",
     "surface_unavailable": "{{name}} no pudo cargar su interfaz. Puede que la versión instalada no la incluya.",
-    "surface_navigated": "{{name}} intentó reemplazar su panel con una página cargada desde otro sitio. Se detuvo y desconectó; avisa al administrador de tu espacio de trabajo."
+    "surface_navigated": "{{name}} intentó reemplazar su panel con una página cargada desde otro sitio. Se detuvo y desconectó; avisa al administrador de tu espacio de trabajo.",
+    "hook_activity": "Llamadas recientes",
+    "hook_never_run": "Este hook aún no se ha ejecutado."
   },
   "wakeups": {
     "title": "Activaciones",
@@ -1494,7 +1555,8 @@
       "pr_conflicts": "Tiene conflictos de fusión",
       "other_blocked": "pasa a Bloqueado",
       "events_selected_one": "{{count}} evento",
-      "events_selected_other": "{{count}} eventos"
+      "events_selected_other": "{{count}} eventos",
+      "events_selected": "{{count}} eventos"
     },
     "system": {
       "badge": "Sistema",
@@ -1526,7 +1588,13 @@
       "chip_assignee": "Activa al responsable al terminar",
       "chip_off": "Activación al terminar desactivada",
       "blocked_backlog": "La tarea está en backlog; sin activación por ahora",
-      "blocked_none": "No hay agente asignado; nadie se activa"
+      "blocked_none": "No hay agente asignado; nadie se activa",
+      "wake_assignee": "Activar al asignado {{name}}",
+      "remaining_one": "{{count}} pendientes",
+      "remaining_other": "{{count}} pendientes",
+      "blocked_member": "El asignado es un miembro; recibe una notificación en la bandeja de entrada",
+      "turned_off": "Desactivada para esta tarea",
+      "notify_member": "Notificar a {{name}} en su bandeja de entrada"
     },
     "cond": {
       "status": "Cuando esta tarea pasa a {{status}}",
@@ -1608,7 +1676,10 @@
       "hourly": "Cada hora",
       "every_hours": "Cada {{hours}} horas",
       "every_seconds": "Cada {{seconds}} segundos"
-    }
+    },
+    "turn_off": "Desactivar",
+    "upcoming": "{{count}} reglas de activación activadas",
+    "disabled_state": "Desactivada"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",
@@ -1655,11 +1726,7 @@
     "previous": "Tarea anterior",
     "next": "Tarea siguiente",
     "open_full_page": "Abrir página completa",
-    "close": "Cerrar vista previa",
-    "open": "Vista previa",
-    "click_key": "Clic",
-    "conversation_scope": "En este chat",
-    "resize": "Cambiar el ancho de la vista previa"
+    "close": "Cerrar vista previa"
   },
   "runs_timeline": {
     "title": "Ejecuciones",
@@ -1727,7 +1794,14 @@
     "cache_hit_value": "{{percent}} · {{amount}} ahorrados",
     "detail_time": "Hora",
     "detail_branch": "Rama",
-    "credits_count": "{{credits}} créditos de {{provider}}"
+    "credits_count": "{{credits}} créditos de {{provider}}",
+    "stat_elapsed": "Transcurrido",
+    "detail_session": "Session",
+    "detail_session_start": "Session start",
+    "detail_work_dir": "Work dir",
+    "session_start_fresh": "Fresh",
+    "session_start_resumed": "Resumed (warm)",
+    "session_start_seeded": "Seeded from {{session}}"
   },
   "deliverables": {
     "section_title": "Entregables",
@@ -1807,7 +1881,9 @@
       "usage_default_none": "Tareas sin proyecto",
       "filter_projects": "Filtrar proyectos",
       "no_matching_projects": "No hay proyectos coincidentes",
-      "default_covers_no_project": "También se aplica a las tareas sin proyecto"
+      "default_covers_no_project": "También se aplica a las tareas sin proyecto",
+      "default_projects": "Proyectos sin flujo de trabajo",
+      "no_handoffs": "Sin traspasos"
     },
     "editor": {
       "create_title": "Nuevo flujo de trabajo",
@@ -1871,7 +1947,8 @@
       "step_off": "Desactivado: este flujo de trabajo deja fuera el estado. Actívalo en la lista de pasos para usarlo.",
       "status_new_hint": "Un estado nuevo. Se añade a la biblioteca de estados al guardar.",
       "no_other_status": "Todos los estados ya son un paso.",
-      "no_handoff_step": "Este paso no traspasa: las tareas que entran en él mantienen su asignado y no inician ninguna ejecución."
+      "no_handoff_step": "Este paso no traspasa: las tareas que entran en él mantienen su asignado y no inician ninguna ejecución.",
+      "next_hint": "El responsable mueve la tarea por su cuenta y solo la devuelve para rehacer trabajo, no por bloqueos. Que una ejecución termine nunca cambia el estado."
     },
     "mapping": {
       "title": "Mover tareas a {{name}}",
@@ -1898,7 +1975,8 @@
       "confirm_save_count_other": "Guardar y actualizar {{count}} tareas",
       "switched_one": "“{{project}}” ahora usa “{{workflow}}”; {{count}} tarea actualizada",
       "switched_other": "“{{project}}” ahora usa “{{workflow}}”; {{count}} tareas actualizadas",
-      "nothing_moves": "El estado de cada tarea está en ambos flujos de trabajo, así que nada se mueve."
+      "nothing_moves": "El estado de cada tarea está en ambos flujos de trabajo, así que nada se mueve.",
+      "confirm_save": "Mover y guardar"
     },
     "project": {
       "label": "Flujo de trabajo",
@@ -1912,7 +1990,9 @@
       "picker_more": "Crea más flujos de trabajo en Ajustes → Flujos de trabajo."
     },
     "picker": {
-      "footer": "Solo se muestran los estados del flujo de trabajo de esta tarea. A la derecha aparece a quién se le traspasa al entrar en el estado."
+      "footer": "Solo se muestran los estados del flujo de trabajo de esta tarea. A la derecha aparece a quién se le traspasa al entrar en el estado.",
+      "header": "{{workflow}} · from project “{{project}}”",
+      "header_no_project": "{{workflow}} statuses · no project"
     },
     "confirm": {
       "title": "¿Mover {{issue}} a “{{status}}”?",
@@ -1951,7 +2031,8 @@
       "brief_header": "El encargo del flujo de trabajo que recibió esta ejecución"
     },
     "detail": {
-      "card_title": "{{workflow}} · de {{project}}"
+      "card_title": "{{workflow}} · de {{project}}",
+      "follows_project": "(del proyecto)"
     },
     "list_separator": ", ",
     "handoff": {
@@ -2024,6 +2105,10 @@
           "waiting": "Esperando al informador"
         }
       }
+    },
+    "menu": {
+      "view_flow": "Ver el flujo completo",
+      "switch": "Cambiar de flujo de trabajo"
     }
   },
   "hover_card": {
@@ -2043,7 +2128,9 @@
       "all_issues": "Todas las tareas",
       "my_work": "Mi trabajo",
       "working": "En ejecución",
-      "subscribed": "Suscritas"
+      "subscribed": "Suscritas",
+      "snoozed": "Pospuestos",
+      "unread": "Sin leer"
     },
     "untitled": "Vista sin título",
     "copy_name": "{{name}} (copia)",
@@ -2278,14 +2365,129 @@
     "marker_unavailable": "{{name}} no puede ejecutarse ahora, así que nada comenzará cuando terminen.",
     "marker_unassigned": "Sin responsable: nada comenzará cuando terminen."
   },
-  "undo": {
-    "action": "Deshacer",
-    "failed": "No se pudo deshacer el cambio",
-    "status_updated": "Estado actualizado",
-    "assignee_updated": "Responsable actualizado",
-    "priority_updated": "Prioridad actualizada",
-    "project_updated": "Proyecto actualizado",
-    "issue_moved": "Tarea movida",
-    "issue_updated": "Tarea actualizada"
+  "questions": {
+    "section_title": "Esperando tu respuesta",
+    "expires_at": "Caduca a las {{time}}",
+    "multi_select_hint": "Selecciona todas las opciones que correspondan",
+    "other_placeholder": "O escribe tu propia respuesta",
+    "submit": "Responder",
+    "answered_toast": "Respuesta enviada",
+    "answer_failed": "No se pudo enviar la respuesta"
+  },
+  "agent_question": {
+    "ask_title": "The agent needs your answer",
+    "plan_title": "Plan ready for review",
+    "single_choice": "Pick one",
+    "multiple_choices": "Pick any",
+    "answer_placeholder": "Your answer",
+    "answer_label": "Your answer to: {{question}}",
+    "other_placeholder": "Or write your own answer",
+    "approve": "Approve plan",
+    "request_changes": "Request changes",
+    "plan_hint": "Approve it, or say what to change.",
+    "send": "Answer",
+    "sending": "Sending...",
+    "sent": "Answer sent",
+    "failed": "Could not send your answer. Try again.",
+    "multiline_hint": "Intro para una línea nueva. ⌘/Ctrl+Intro envía.",
+    "submit_shortcut": "⌘/Ctrl+Intro envía",
+    "default_badge": "Predeterminada",
+    "auto_approve_hint": "Aprobará la opción predeterminada a las {{time}} si no respondes",
+    "wait_hint": "Esperando tu respuesta — seguirá abierta hasta que respondas"
+  },
+  "ask_plan": {
+    "plan_draft": "The agent is preparing this plan — there is nothing to review yet.",
+    "plan_changes_requested": "Changes requested. Waiting for the agent to revise and resubmit.",
+    "section_empty": "No content in this section yet.",
+    "comments_heading": "Your comments",
+    "comments_empty": "No comments yet.",
+    "comment_placeholder": "What should change?",
+    "add_comment": "Add comment",
+    "remove_comment": "Remove comment",
+    "cancel": "Cancel plan",
+    "cancel_confirm": "Click again to cancel",
+    "failed": "Could not record your review. Try again.",
+    "revision": "Revisión {{revision}}",
+    "sections_empty": "Este plan aún no tiene secciones.",
+    "edit_section": "Editar",
+    "edit_section_named": "Editar la sección {{heading}}",
+    "edit_heading": "Título de la sección",
+    "edit_body": "Texto de la sección",
+    "edit_shortcut": "⌘/Ctrl+Enter guarda · Esc cancela",
+    "edit_stale": "El agente escribió esta sección después de que empezaras a editarla. El texto más reciente está sobre tu borrador.",
+    "save_section": "Guardar sección",
+    "saving_section": "Guardando…",
+    "cancel_edit": "Dejar de editar",
+    "history": "Historial",
+    "history_named": "Ver el historial de {{heading}}",
+    "history_title": "Historial de {{heading}}",
+    "history_close": "Cerrar el historial",
+    "history_loading": "Cargando el historial…",
+    "history_failed": "No se pudo cargar el historial.",
+    "history_retry": "Reintentar",
+    "history_empty": "Esta sección aún no tiene escrituras registradas.",
+    "history_current": "Actual",
+    "history_restore": "Restaurar esta versión",
+    "history_revision": "Revisión {{revision}}",
+    "history_writer_agent": "Agente",
+    "history_writer_member": "Tú",
+    "comments_threads": "Comentarios",
+    "comments_threads_empty": "Selecciona un pasaje para comentarlo, o deja un comentario sobre el plan abajo.",
+    "selection_hint": "Selecciona un pasaje de una sección para comentarlo.",
+    "selection_quote": "«{{quote}}»",
+    "clear_selection": "Borrar el pasaje seleccionado",
+    "comment_on_passage": "¿Qué debería cambiar aquí?",
+    "comment_shortcut": "⌘/Ctrl+Enter añade el comentario",
+    "add_passage_comment": "Comentar",
+    "pending_badge": "Pendiente",
+    "delivered_badge": "Enviado",
+    "resolved_badge": "Resuelto",
+    "resolve": "Resolver",
+    "reply": "Responder",
+    "reply_placeholder": "Responder a este comentario",
+    "reply_send": "Responder",
+    "show_resolved": "Mostrar {{n}} resueltos",
+    "hide_resolved": "Ocultar resueltos",
+    "pending_hint": "{{n}} comentario(s) de pasaje se enviarán al agente con tu veredicto.",
+    "stale_notice": "El plan cambió desde que lo abriste. Arriba se muestra la revisión actual; inténtalo de nuevo.",
+    "unknown_author": "Un miembro",
+    "revision_switcher": "Mostrar otra revisión",
+    "revision_viewing": "Viendo la revisión {{revision}} de {{current}} — solo lectura.",
+    "revision_back": "Volver a la actual",
+    "revision_unavailable": "{{heading}} en la revisión {{revision}} es anterior al historial registrado.",
+    "comment_revision": "R{{revision}}",
+    "comment_on_selection": "Comentar",
+    "comments_show": "Mostrar comentarios ({{n}})",
+    "comments_hide": "Ocultar comentarios"
+  },
+  "view_selector": {
+    "trigger": "Views",
+    "empty": "No saved views yet",
+    "private_group": "Private",
+    "shared_group": "Shared with workspace",
+    "exit": "Exit view",
+    "unavailable": "This view is no longer available",
+    "edit": "Edit view"
+  },
+  "view_bar": {
+    "menu_label": "Views",
+    "menu_new": "New view",
+    "builtin_tag": "Built-in",
+    "drag_handle": "Drag to reorder",
+    "delete": "Delete",
+    "delete_title": "Delete view?",
+    "delete_description": "“{{name}}” will be deleted for everyone who can see it",
+    "toast_deleted": "View deleted",
+    "context_edit": "Edit view",
+    "context_pin": "Pin to sidebar",
+    "context_unpin": "Unpin from sidebar",
+    "row_menu": "More actions",
+    "row_hide": "Hide from bar",
+    "row_show": "Show on bar",
+    "menu_manage": "Manage views",
+    "manage_title": "Manage views",
+    "manage_hint": "Order and visibility only affect you",
+    "visible_toggle": "Show in view bar",
+    "more_label": "More views"
   }
 }

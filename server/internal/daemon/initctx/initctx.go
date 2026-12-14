@@ -39,6 +39,10 @@ const (
 	PartSkills Part = "skills"
 	// PartMemory is the MOCT pre-run memory block prepended to the task prompt.
 	PartMemory Part = "memory"
+	// PartOwnerStatus is the owner-presence block fetched from moct-be at claim
+	// time. Tells the agent whether the workspace owner is online so it can
+	// decide whether to ask a question or proceed autonomously (M-831).
+	PartOwnerStatus Part = "owner_status"
 	// PartProject is the project context block inside the brief.
 	PartProject Part = "project"
 	// PartTask is the per-turn task prompt: the trigger, the issue id, and the
@@ -58,6 +62,7 @@ var Order = []Part{
 	PartTools,
 	PartSkills,
 	PartMemory,
+	PartOwnerStatus,
 	PartProject,
 	PartTask,
 	PartSeed,
@@ -75,6 +80,7 @@ const (
 	BudgetTools        = 6000
 	BudgetSkills       = 3000
 	BudgetMemory       = 6000
+	BudgetOwnerStatus  = 500
 	BudgetProject      = 3000
 	BudgetTask         = 3000
 	BudgetSeed         = 2000
@@ -118,6 +124,8 @@ func Budget(p Part) int {
 		return BudgetSkills
 	case PartMemory:
 		return BudgetMemory
+	case PartOwnerStatus:
+		return BudgetOwnerStatus
 	case PartProject:
 		return BudgetProject
 	case PartTask:
@@ -184,6 +192,13 @@ type PartReport struct {
 	// memory part, unset everywhere else. Priced against the shadow read so a
 	// comparison can say what each backend cost, not only what it returned.
 	LatencyMS int64 `json:"latency_ms,omitempty"`
+	// Mode is "init" or "delta": whether this part was sent in full on this
+	// turn or carried over from a committed prior session (M-830). Empty on
+	// reports produced before the composer landed.
+	Mode string `json:"mode,omitempty"`
+	// Reused is true when this part was unchanged since the last committed
+	// turn and was therefore omitted from a delta turn (M-830).
+	Reused bool `json:"reused,omitempty"`
 	// Shadow is the secondary memory backend's block for the same claim: read
 	// and recorded, never injected (MEMORY_SHADOW, M-616). Absent when the
 	// shadow read is off, which is the default everywhere.

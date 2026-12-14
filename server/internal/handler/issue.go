@@ -133,6 +133,11 @@ type IssueResponse struct {
 	// RunOutcome is set only on the response to the caller's own update
 	// (#10845); see IssueRunOutcome.
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
+	// LatestRun is the latest visible run's tier stamp (M-907) for the list,
+	// board and open-only rows, so TierBadge can render without a per-row
+	// run fetch. Omitted when the issue has no visible run or the latest run
+	// is a legacy single-runtime (untiered, unstamped) run.
+	LatestRun *IssueRunStamp `json:"latest_run,omitempty"`
 	// duplicateOfIssueID is the raw mark, kept off the wire; see DuplicateOf.
 	duplicateOfIssueID pgtype.UUID
 }
@@ -1636,6 +1641,7 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 			}
 			resp[i].Labels = &labels
 		}
+		h.hydrateIssueRunStamps(ctx, wsUUID, resp)
 
 		writeJSON(w, http.StatusOK, map[string]any{
 			"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
@@ -1997,6 +2003,7 @@ LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 		resp[i].Labels = &labels
 	}
 	h.fillStatusCategories(ctx, wsUUID, hidden, resp)
+	h.hydrateIssueRunStamps(ctx, wsUUID, resp)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
@@ -2676,6 +2683,16 @@ ORDER BY
 		issue.Labels = &labels
 		groups[idx].Issues = append(groups[idx].Issues, issue)
 	}
+
+	// One stamp query for the whole page, not one per group: collect pointers
+	// into the nested group slices (M-907).
+	flat := make([]*IssueResponse, 0, len(groupedRows))
+	for gi := range groups {
+		for ii := range groups[gi].Issues {
+			flat = append(flat, &groups[gi].Issues[ii])
+		}
+	}
+	h.hydrateIssueRunStampPtrs(ctx, wsUUID, flat)
 
 	writeJSON(w, http.StatusOK, GroupedIssuesResponse{Groups: groups, CreatedByUserID: r.URL.Query().Get("created_by_user_id")})
 }
@@ -3369,6 +3386,13 @@ type CreateIssueRequest struct {
 
 	AllowDuplicate         bool `json:"allow_duplicate,omitempty"`
 	PRAutoCompleteDisabled bool `json:"pr_auto_complete_disabled,omitempty"`
+	// M-359 explicit pick (M-850): tier_id (workspace tier), preset_id,
+	// or a one-off runtime_id+model override for the created issue's run.
+	// Omitted = normal resolver.
+	TierID    string `json:"tier_id,omitempty"`
+	PresetID  string `json:"preset_id,omitempty"`
+	RuntimeID string `json:"runtime_id,omitempty"`
+	Model     string `json:"model,omitempty"`
 }
 
 // CreateIssueResponse echoes the atomic PR setting without expanding issue reads.
@@ -3800,6 +3824,14 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !h.validateBlockerVisibility(w, r, wsUUID, blockerIDs) {
 		return
 	}
+	// M-359 (M-850): resolve an explicit tier pick for the created issue's
+	// run, if any. Fails closed via writeTierPickError on a refused pick.
+	tierOverride, toerr := h.resolveIssueRunTierOverride(r.Context(), wsUUID, tierPickAgentID(assigneeType.String, assigneeID), req.TierID, req.PresetID, req.RuntimeID, req.Model, memberActorUserID(creatorType, actualCreatorID), false)
+	if toerr != nil {
+		h.writeTierPickError(w, toerr)
+		return
+	}
+
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
 		BlockedBy:              blockerIDs,
 		WorkspaceID:            wsUUID,
@@ -3826,6 +3858,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}, service.IssueCreateOpts{
 		ActorID:          actualCreatorID,
 		AnalyticsAgentID: analyticsAgentID,
+		TierOverride:     tierOverride,
 		Platform:         func() string { p, _, _ := middleware.ClientMetadataFromContext(r.Context()); return p }(),
 		BroadcastPayload: func(issue db.Issue, atts []db.Attachment, labels []db.IssueLabel) map[string]any {
 			payload := issueToResponse(issue, prefix)
@@ -4658,12 +4691,26 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	assigneeChanged := (req.AssigneeType != nil || req.AssigneeID != nil || handoff != nil) &&
 		(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 	statusChanged := (req.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
-	// M-788 S1: a feedback-linked card leaving the `triage` status marks its
-	// report triaged. Best-effort and silent: the status change itself stands
-	// regardless; a miss only leaves the feedback row at `new`.
-	if statusChanged && prevIssue.Status == feedbackTriageStatus && issue.Status != feedbackTriageStatus {
-		if _, err := h.Queries.MarkFeedbackTriaged(r.Context(), issue.ID); err != nil {
-			slog.Warn("mark feedback triaged failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
+	// M-788 S1 / M-843: a feedback-linked card changing status syncs the
+	// report: entering cancelled -> dismissed (from any prior status); leaving
+	// an initial unstarted status (triage/todo/backlog) for a working status
+	// -> triaged. Best-effort and silent; the guards keep a later move from
+	// double-firing (the row is already triaged/dismissed by then).
+	if statusChanged && issue.Status != prevIssue.Status {
+		// Dismissed on entering cancelled (any prior status).
+		if issue.Status == "cancelled" {
+			if _, err := h.Queries.MarkFeedbackDismissed(r.Context(), issue.ID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				slog.Warn("mark feedback dismissed failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
+			}
+		} else {
+			// Triaged when leaving an initial unstarted status.
+			initial := prevIssue.Status == feedbackTriageStatus || prevIssue.Status == "todo" || prevIssue.Status == "backlog"
+			stillInitial := issue.Status == feedbackTriageStatus || issue.Status == "todo" || issue.Status == "backlog"
+			if initial && !stillInitial {
+				if _, err := h.Queries.MarkFeedbackTriaged(r.Context(), issue.ID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					slog.Warn("mark feedback triaged failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
+				}
+			}
 		}
 	}
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority

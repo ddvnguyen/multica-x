@@ -413,7 +413,10 @@
     "failed": "Couldn't start the trial. Try again.",
     "card_title": "Try Business free",
     "card_description_one": "{{count}} day of Business with no card. The workspace moves back to Free when the trial ends.",
-    "card_description_other": "{{count}} days of Business with no card. The workspace moves back to Free when the trial ends."
+    "card_description_other": "{{count}} days of Business with no card. The workspace moves back to Free when the trial ends.",
+    "intro": "Multica Cloud now has three plans: Free, Pro, and Business. Agents, runtimes, and the runs you start yourself are unlimited on every plan.",
+    "trial_title_without_name_one": "This workspace can try Business free for {{count}} day",
+    "trial_title_without_name_other": "This workspace can try Business free for {{count}} days"
   },
   "storage_limit": {
     "title": "{{filename}} wasn't uploaded",

@@ -397,6 +397,34 @@ func (q *Queries) CancelNonOwnerTasksByRuntime(ctx context.Context, arg CancelNo
 	return items, nil
 }
 
+const countActiveAgentsByRuntime = `-- name: CountActiveAgentsByRuntime :one
+SELECT count(*) FROM agent WHERE runtime_id = $1 AND archived_at IS NULL
+`
+
+func (q *Queries) CountActiveAgentsByRuntime(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveAgentsByRuntime, runtimeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countActiveTasksByLegacyTier = `-- name: CountActiveTasksByLegacyTier :one
+SELECT count(*) FROM agent_task_queue
+WHERE tier_id = $1
+  AND tier_member_id IS NULL
+  AND status IN ('dispatched', 'running', 'waiting_local_directory')
+`
+
+// Capacity-bearing tasks on a pre-M481 tier that has no members, so rows carry
+// only tier_id. Member-stamped rows are excluded: a tier with members counts
+// through CountActiveTasksByTierMember instead and must not be double counted.
+func (q *Queries) CountActiveTasksByLegacyTier(ctx context.Context, tierID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveTasksByLegacyTier, tierID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countActiveTasksByRuntime = `-- name: CountActiveTasksByRuntime :one
 SELECT count(*) FROM agent_task_queue
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
@@ -407,6 +435,76 @@ WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_dir
 // idx_agent_task_queue_runtime_active (migration 606).
 func (q *Queries) CountActiveTasksByRuntime(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countActiveTasksByRuntime, runtimeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countActiveTasksByTierMember = `-- name: CountActiveTasksByTierMember :one
+SELECT count(*) FROM agent_task_queue
+WHERE tier_member_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
+`
+
+// Capacity-bearing tasks stamped on one tier member (M-887). The tier slot
+// quota (model_tier_member.provider_slots) is a property of the member's
+// provider/model route, not of the host runtime: counting per runtime let two
+// tiers sharing a runtime starve each other. Served by the partial index
+// idx_agent_task_queue_tier_member_active (migration 856).
+func (q *Queries) CountActiveTasksByTierMember(ctx context.Context, tierMemberID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveTasksByTierMember, tierMemberID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countQueuedTasksByLegacyTier = `-- name: CountQueuedTasksByLegacyTier :one
+SELECT count(*) FROM agent_task_queue
+WHERE tier_id = $1
+  AND tier_member_id IS NULL
+  AND status = 'queued' AND NOT tier_parked
+`
+
+// M-897: queued-but-unclaimed rows on a pre-M481 tier with no members, the
+// enqueue-side companion to CountActiveTasksByLegacyTier. Served by the
+// partial index idx_agent_task_queue_legacy_tier_queued (migration 860).
+func (q *Queries) CountQueuedTasksByLegacyTier(ctx context.Context, tierID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countQueuedTasksByLegacyTier, tierID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countQueuedTasksByRuntime = `-- name: CountQueuedTasksByRuntime :one
+SELECT count(*) FROM agent_task_queue
+WHERE runtime_id = $1 AND status = 'queued' AND NOT tier_parked
+`
+
+// M-897: queued-but-unclaimed rows already stamped on a runtime. Active-only
+// counts let a wakeup burst stamp every task onto the same tier because each
+// enqueue saw 0 active; the enqueue/restamp capacity formula counts these
+// alongside active rows so burst enqueues spill to the next free tier (or
+// park with tier_parked=true). Parked rows are excluded: they hold no stamp
+// to defend and the runtimeless sweep re-resolves them separately.
+// Claim-time checks stay active-only so a queued row never blocks its own
+// claim. Served by the partial index idx_agent_task_queue_runtime_queued
+// (migration 861).
+func (q *Queries) CountQueuedTasksByRuntime(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countQueuedTasksByRuntime, runtimeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countQueuedTasksByTierMember = `-- name: CountQueuedTasksByTierMember :one
+SELECT count(*) FROM agent_task_queue
+WHERE tier_member_id = $1 AND status = 'queued' AND NOT tier_parked
+`
+
+// M-897: queued-but-unclaimed rows already stamped on one tier member, the
+// enqueue-side companion to CountActiveTasksByTierMember. Served by the
+// partial index idx_agent_task_queue_tier_member_queued (migration 859).
+func (q *Queries) CountQueuedTasksByTierMember(ctx context.Context, tierMemberID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countQueuedTasksByTierMember, tierMemberID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

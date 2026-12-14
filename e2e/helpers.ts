@@ -52,7 +52,7 @@ export async function loginAsDefault(page: Page): Promise<string> {
     localStorage.setItem("multica_token", t);
     localStorage.setItem("multica:chat:isOpen", "false");
   }, token);
-  await page.goto(`/${workspace.slug}/issues`, { waitUntil: "domcontentloaded" });
+  await gotoWithRetry(page, `/${workspace.slug}/issues`);
   await waitForIssuesPage(page);
   return workspace.slug;
 }
@@ -98,4 +98,33 @@ export async function openAccountMenu(page: Page) {
   await expect(accountButton).toBeVisible({ timeout: 15000 });
   await accountButton.click();
   await expect(page.getByRole("menu")).toBeVisible();
+}
+
+/**
+ * Retry `page.goto` on `net::ERR_ABORTED` (M-883 CI fix).
+ *
+ * Under `@playwright/test` 1.66 the second navigation right after
+ * `loginAsDefault` intermittently aborts (`page.goto: net::ERR_ABORTED`,
+ * 1/22 in CI run 49000946743, different spec each attempt): the client-side
+ * router interrupts the `domcontentloaded` wait with a redirect. A retry of
+ * the same URL lands cleanly; non-abort errors throw immediately.
+ */
+export async function gotoWithRetry(
+  page: Page,
+  url: string,
+  attempts = 3,
+): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      await page.goto(url, { waitUntil: "domcontentloaded" });
+      return;
+    } catch (error) {
+      lastError = error;
+      const aborted =
+        error instanceof Error && /ERR_ABORTED/.test(error.message);
+      if (!aborted || attempt === attempts - 1) throw error;
+    }
+  }
+  throw lastError;
 }

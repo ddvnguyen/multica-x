@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -18,11 +19,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // tierNamePattern keeps names slug-safe: M-359 addresses tiers as
 // @agent#tier-name, so the name must survive verbatim in a mention.
-var tierNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var tierNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._|()\[\]-]*$`)
 
 // validateTierName enforces the slug-safe shape and length.
 func validateTierName(n string) error {
@@ -30,7 +32,7 @@ func validateTierName(n string) error {
 		return errors.New("name is required")
 	}
 	if len(n) > 40 || !tierNamePattern.MatchString(n) {
-		return errors.New("name must be 1-40 lowercase letters, digits, or hyphens, starting with a letter or digit")
+		return errors.New("name must be 1-40 characters of lowercase letters, digits, or - . _ | ( ) [ ], starting with a letter or digit")
 	}
 	return nil
 }
@@ -81,6 +83,11 @@ type ModelTierResponse struct {
 	// AutoPick: when true the system may pick this tier by idx/quota/quality.
 	// When false, manual only (@agent#tier or picker).
 	AutoPick bool `json:"auto_pick"`
+	// AllowFallback: the timed safety net for a parked auto task (M-838).
+	// When true, a task that has waited out the bounded park window may land
+	// here even though the normal resolver did not pick this tier — including
+	// a manual_only tier. Default false.
+	AllowFallback bool `json:"allow_fallback"`
 	// QuotaKind is legacy scalar compat; QuotaKinds is the multi-select form.
 	QuotaKind  string   `json:"quota_kind"`
 	QuotaKinds []string `json:"quota_kinds"`
@@ -89,6 +96,9 @@ type ModelTierResponse struct {
 	// advisory until proven per harness).
 	CtxMaxTokens int `json:"ctx_max_tokens"`
 	CompactAtPct int `json:"compact_at_pct"`
+	// CustomArgs are per-tier CLI arguments merged after agent custom_args at
+	// task launch. Validated per provider; antigravity allows --agent codemode.
+	CustomArgs []string `json:"custom_args"`
 	// CooldownUntil is when a provider-refusal cooldown expires (M-352). Omitted
 	// when the tier is not cooling; the resolver skips a tier while it is set
 	// and in the future, and the Settings row renders it as "until HH:MM".
@@ -101,6 +111,9 @@ type ModelTierRoleSetting struct {
 	Role     string `json:"role"`
 	AutoPick bool   `json:"auto_pick"`
 	Idx      int    `json:"idx"`
+	// MinDifficulty (M-888): this role only auto-picks tiers whose computed
+	// task difficulty (1..5) is at least this value. 1 = every task.
+	MinDifficulty int `json:"min_difficulty"`
 }
 
 func modelTierToResponse(t db.ModelTier) ModelTierResponse {
@@ -117,6 +130,7 @@ func modelTierToResponse(t db.ModelTier) ModelTierResponse {
 		RoleSettings:  []ModelTierRoleSetting{},
 		ManualOnly:    t.ManualOnly,
 		AutoPick:      t.AutoPick,
+		AllowFallback: t.AllowFallback,
 		QuotaKind:     t.QuotaKind,
 		QuotaKinds:    append([]string{}, t.QuotaKinds...),
 		IsFree:        t.IsFree,
@@ -124,6 +138,7 @@ func modelTierToResponse(t db.ModelTier) ModelTierResponse {
 		CompactAtPct:  int(t.CompactAtPct),
 		CreatedAt:     timestampToString(t.CreatedAt),
 		UpdatedAt:     timestampToString(t.UpdatedAt),
+		CustomArgs:    parseCustomArgsJSON(t.CustomArgs),
 	}
 	if resp.QuotaKinds == nil {
 		resp.QuotaKinds = []string{}
@@ -187,11 +202,20 @@ type modelTierInput struct {
 	RoleSettingsSet bool                   `json:"-"`
 	ManualOnly      *bool                  `json:"manual_only"`
 	AutoPick        *bool                  `json:"auto_pick"`
+	AllowFallback   *bool                  `json:"allow_fallback"`
 	QuotaKind       *string                `json:"quota_kind"`
 	QuotaKinds      []string               `json:"quota_kinds"`
 	QuotaKindsSet   bool                   `json:"-"`
 	CtxMaxTokens    *int                   `json:"ctx_max_tokens"`
 	CompactAtPct    *int                   `json:"compact_at_pct"`
+	// CustomArgs are per-tier CLI arguments merged after agent custom_args at
+	// task launch. Validated per provider; antigravity allows --agent codemode.
+	CustomArgs    []string `json:"custom_args"`
+	CustomArgsSet bool     `json:"-"`
+	// customArgsChanged is set by normalizeTierInput when an update body
+	// carried a custom_args value and the update should write it; updates
+	// without the field keep the stored value.
+	customArgsChanged bool `json:"-"`
 	// M-497: is_free is no longer an input. It is derived from quota_kinds
 	// (free or free_daily selected) and kept on the column for the old binary.
 }
@@ -213,10 +237,12 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 		RoleSettings  []ModelTierRoleSetting `json:"role_settings"`
 		ManualOnly    *bool                  `json:"manual_only"`
 		AutoPick      *bool                  `json:"auto_pick"`
+		AllowFallback *bool                  `json:"allow_fallback"`
 		QuotaKind     *string                `json:"quota_kind"`
 		QuotaKinds    []string               `json:"quota_kinds"`
 		CtxMaxTokens  *int                   `json:"ctx_max_tokens"`
 		CompactAtPct  *int                   `json:"compact_at_pct"`
+		CustomArgs    []string               `json:"custom_args"`
 	}
 	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
@@ -227,6 +253,7 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 	in.ThinkingLevel, in.ServiceTier = a.ThinkingLevel, a.ServiceTier
 	in.Quality, in.ProviderSlots, in.Enabled = a.Quality, a.ProviderSlots, a.Enabled
 	in.ManualOnly, in.AutoPick, in.QuotaKind = a.ManualOnly, a.AutoPick, a.QuotaKind
+	in.AllowFallback = a.AllowFallback
 	in.CtxMaxTokens, in.CompactAtPct = a.CtxMaxTokens, a.CompactAtPct
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(data, &probe); err != nil {
@@ -251,6 +278,10 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 	if raw, ok := probe["quota_kinds"]; ok && string(raw) != "null" {
 		in.QuotaKindsSet = true
 		in.QuotaKinds = a.QuotaKinds
+	}
+	if raw, ok := probe["custom_args"]; ok && string(raw) != "null" {
+		in.CustomArgsSet = true
+		in.CustomArgs = a.CustomArgs
 	}
 	if a.Cost == nil {
 		return nil
@@ -349,6 +380,7 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 		params.QuotaKind = pgtype.Text{String: cur.QuotaKind, Valid: true}
 		params.IsFree = pgtype.Bool{Bool: cur.IsFree, Valid: true}
 		params.AutoPick = pgtype.Bool{Bool: cur.AutoPick, Valid: true}
+		params.AllowFallback = pgtype.Bool{Bool: cur.AllowFallback, Valid: true}
 		params.QuotaKinds = append([]string{}, cur.QuotaKinds...)
 		params.CtxMaxTokens = pgtype.Int4{Int32: cur.CtxMaxTokens, Valid: cur.CtxMaxTokens != 0}
 		params.CompactAtPct = pgtype.Int4{Int32: cur.CompactAtPct, Valid: cur.CompactAtPct != 0}
@@ -470,6 +502,14 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 			}
 			seen[r] = struct{}{}
 			setting.Role = r
+			// M-888: min_difficulty is optional on older clients (0 = unset →
+			// 1, today's behaviour); anything else must be 1..5.
+			if setting.MinDifficulty == 0 {
+				setting.MinDifficulty = 1
+			}
+			if setting.MinDifficulty < 1 || setting.MinDifficulty > 5 {
+				return params, nil, errors.New("role_settings min_difficulty must be between 1 and 5")
+			}
 			roles = append(roles, r)
 		}
 		params.Roles = canonicalTierRoles(roles)
@@ -492,6 +532,9 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 	}
 	if in.AutoPick != nil {
 		params.AutoPick = pgtype.Bool{Bool: *in.AutoPick, Valid: true}
+	}
+	if in.AllowFallback != nil {
+		params.AllowFallback = pgtype.Bool{Bool: *in.AllowFallback, Valid: true}
 	}
 	// Keep auto_pick/manual_only in sync (M-481: auto_pick replaces manual_only).
 	if in.AutoPick != nil {
@@ -552,6 +595,35 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 		params.CompactAtPct = pgtype.Int4{Int32: int32(*in.CompactAtPct), Valid: true}
 	} else if forCreate && !params.CompactAtPct.Valid {
 		params.CompactAtPct = pgtype.Int4{Int32: 75, Valid: true}
+	}
+	// M-800: tier-specific custom args. Only the antigravity provider supports
+	// custom_args; the provider's own filterCustomArgs still runs at launch.
+	// An empty list is accepted for any provider (M-826): it clears the
+	// stored value or is a no-op, so saving a non-antigravity tier never
+	// fails just because the client sent custom_args: [].
+	if in.CustomArgsSet {
+		normalized := make([]string, 0, len(in.CustomArgs))
+		for _, arg := range in.CustomArgs {
+			if strings.TrimSpace(arg) == "" {
+				return params, nil, errors.New("custom_args entries must be non-empty")
+			}
+			normalized = append(normalized, strings.TrimSpace(arg))
+		}
+		if len(normalized) > 0 && params.Provider != "antigravity" {
+			return params, nil, errors.New("custom_args is only supported for the antigravity provider")
+		}
+		// Reject protocol-critical flags at save time with a clear error
+		// instead of silently filtering them at launch: --agent passes for
+		// antigravity, while -p/--model/--settings and friends are refused.
+		if err := agentpkg.ValidateCustomArgs("antigravity", normalized); err != nil {
+			return params, nil, err
+		}
+		customArgsJSON, err := json.Marshal(normalized)
+		if err != nil {
+			return params, nil, fmt.Errorf("invalid custom_args: %w", err)
+		}
+		params.CustomArgs = customArgsJSON
+		in.customArgsChanged = true
 	}
 	return params, runtimeID, nil
 }
@@ -747,9 +819,9 @@ func (h *Handler) syncTierRoleRows(
 	}); err != nil {
 		return false, err
 	}
-	wanted := make(map[string]bool, len(settings))
+	wanted := make(map[string]ModelTierRoleSetting, len(settings))
 	for _, setting := range settings {
-		wanted[setting.Role] = setting.AutoPick
+		wanted[setting.Role] = setting
 	}
 	anyAutoPick := false
 	for _, role := range roles {
@@ -759,7 +831,7 @@ func (h *Handler) syncTierRoleRows(
 			var next *bool
 			if settingsSet {
 				if value, ok := wanted[role]; ok {
-					v := value
+					v := value.AutoPick
 					next = &v
 				}
 			} else if legacyAutoPick != nil {
@@ -773,6 +845,18 @@ func (h *Handler) syncTierRoleRows(
 				}
 				row.AutoPick = *next
 			}
+			// M-888: only a settings write carries min_difficulty; a legacy
+			// auto_pick-only write keeps the stored value.
+			if settingsSet {
+				if value, ok := wanted[role]; ok && int(row.MinDifficulty) != value.MinDifficulty {
+					if err := h.Queries.SetModelTierRoleMinDifficulty(ctx, db.SetModelTierRoleMinDifficultyParams{
+						TierID: tierID, Role: role, MinDifficulty: int16(value.MinDifficulty),
+					}); err != nil {
+						return false, err
+					}
+					row.MinDifficulty = int16(value.MinDifficulty)
+				}
+			}
 		} else {
 			maxIdx, err := h.Queries.MaxModelTierRoleIdx(ctx, db.MaxModelTierRoleIdxParams{
 				WorkspaceID: wsUUID, Role: role,
@@ -781,9 +865,11 @@ func (h *Handler) syncTierRoleRows(
 				return false, err
 			}
 			value := defaultAutoPick
+			minDifficulty := 1
 			if settingsSet {
 				if configured, ok := wanted[role]; ok {
-					value = configured
+					value = configured.AutoPick
+					minDifficulty = configured.MinDifficulty
 				}
 			} else if legacyAutoPick != nil {
 				value = *legacyAutoPick
@@ -801,6 +887,14 @@ func (h *Handler) syncTierRoleRows(
 					return false, err
 				}
 				row.AutoPick = false
+			}
+			if minDifficulty != 1 {
+				if err := h.Queries.SetModelTierRoleMinDifficulty(ctx, db.SetModelTierRoleMinDifficultyParams{
+					TierID: tierID, Role: role, MinDifficulty: int16(minDifficulty),
+				}); err != nil {
+					return false, err
+				}
+				row.MinDifficulty = int16(minDifficulty)
 			}
 		}
 		anyAutoPick = anyAutoPick || row.AutoPick
@@ -825,7 +919,7 @@ func (h *Handler) syncTierRoleRows(
 func tierRoleSettings(rows []db.ModelTierRole) []ModelTierRoleSetting {
 	out := make([]ModelTierRoleSetting, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, ModelTierRoleSetting{Role: row.Role, AutoPick: row.AutoPick, Idx: int(row.Idx)})
+		out = append(out, ModelTierRoleSetting{Role: row.Role, AutoPick: row.AutoPick, Idx: int(row.Idx), MinDifficulty: int(row.MinDifficulty)})
 	}
 	return out
 }
@@ -834,7 +928,7 @@ func (h *Handler) attachTierRoleSettings(tiers []ModelTierResponse, rows []db.Mo
 	byTier := make(map[string][]ModelTierRoleSetting)
 	for _, row := range rows {
 		id := uuidToString(row.TierID)
-		byTier[id] = append(byTier[id], ModelTierRoleSetting{Role: row.Role, AutoPick: row.AutoPick, Idx: int(row.Idx)})
+		byTier[id] = append(byTier[id], ModelTierRoleSetting{Role: row.Role, AutoPick: row.AutoPick, Idx: int(row.Idx), MinDifficulty: int(row.MinDifficulty)})
 	}
 	for i := range tiers {
 		if settings, ok := byTier[tiers[i].ID]; ok {
@@ -1352,6 +1446,12 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 			},
 		)
 	}
+	// M-800: pass custom_args only when the body carried a value; nil lets
+	// the query COALESCE the stored row (omitted keeps existing).
+	var customArgsUpdate []byte
+	if in.customArgsChanged {
+		customArgsUpdate = params.CustomArgs
+	}
 	updated, err := h.Queries.UpdateModelTier(r.Context(), db.UpdateModelTierParams{
 		ID:            tierUUID,
 		Name:          params.Name,
@@ -1373,6 +1473,8 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 		QuotaKinds:    params.QuotaKinds,
 		CtxMaxTokens:  params.CtxMaxTokens,
 		CompactAtPct:  params.CompactAtPct,
+		CustomArgs:    customArgsUpdate,
+		AllowFallback: params.AllowFallback,
 	})
 	if err != nil {
 		if isTierNameConflict(err) {
@@ -1903,6 +2005,8 @@ func (h *Handler) syncTierLegacyFromMembers(r *http.Request, tier db.ModelTier) 
 		QuotaKinds:    tier.QuotaKinds,
 		CtxMaxTokens:  pgtype.Int4{Int32: tier.CtxMaxTokens, Valid: tier.CtxMaxTokens != 0},
 		CompactAtPct:  pgtype.Int4{Int32: tier.CompactAtPct, Valid: tier.CompactAtPct != 0},
+		// M-800: preserve the stored custom_args on legacy member sync.
+		CustomArgs: tier.CustomArgs,
 	})
 	// Sync tier cooldown from picked member for legacy readers.
 	_ = h.Queries.SetModelTierCooldown(r.Context(), db.SetModelTierCooldownParams{ID: tier.ID, CooldownUntil: pick.CooldownUntil})
@@ -2176,4 +2280,18 @@ func (h *Handler) ReorderModelTierMembers(w http.ResponseWriter, r *http.Request
 		out = append(out, modelTierMemberToResponse(m))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"members": out})
+}
+
+// parseCustomArgsJSON unmarshals custom_args from JSONB, returning empty slice on error.
+func parseCustomArgsJSON(raw []byte) []string {
+	var out []string
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &out); err != nil {
+			slog.Warn("failed to unmarshal model_tier custom_args", "error", err)
+		}
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out
 }

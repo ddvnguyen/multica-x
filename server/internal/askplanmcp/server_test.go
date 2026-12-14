@@ -194,15 +194,15 @@ func TestInitializeAndToolsList(t *testing.T) {
 	if err := json.Unmarshal(frames[1].Result, &list); err != nil {
 		t.Fatalf("decode tools/list: %v", err)
 	}
-	if len(list.Tools) != 2 {
-		t.Fatalf("got %d tools, want exactly ask and plan: %+v", len(list.Tools), list.Tools)
+	if len(list.Tools) != 3 {
+		t.Fatalf("got %d tools, want exactly ask, plan and report_issue: %+v", len(list.Tools), list.Tools)
 	}
 	byName := map[string]map[string]any{}
 	for _, tool := range list.Tools {
 		byName[tool.Name] = tool.InputSchema
 	}
-	if byName["ask"] == nil || byName["plan"] == nil {
-		t.Fatalf("tools/list must carry ask and plan, got %v", byName)
+	if byName["ask"] == nil || byName["plan"] == nil || byName["report_issue"] == nil {
+		t.Fatalf("tools/list must carry ask, plan and report_issue, got %v", byName)
 	}
 }
 
@@ -273,6 +273,24 @@ func TestSchemaBoundsMatchLimits(t *testing.T) {
 	action := pProps["action"].(map[string]any)["enum"].([]string)
 	if len(action) != 3 || action[0] != "create" || action[1] != "write" || action[2] != "submit" {
 		t.Errorf("schema action.enum = %v", action)
+	}
+
+	report := byName["report_issue"]
+	rProps := report["properties"].(map[string]any)
+	if got := rProps["text"].(map[string]any)["maxLength"]; got != ReportTextLimit {
+		t.Errorf("schema text.maxLength = %v, want %d", got, ReportTextLimit)
+	}
+	if got := rProps["related_issue"].(map[string]any)["maxLength"]; got != ReportIssueIDLimit {
+		t.Errorf("schema related_issue.maxLength = %v, want %d", got, ReportIssueIDLimit)
+	}
+	if got := rProps["version"].(map[string]any)["maxLength"]; got != ReportVersionLimit {
+		t.Errorf("schema version.maxLength = %v, want %d", got, ReportVersionLimit)
+	}
+	if got := rProps["type"].(map[string]any)["enum"].([]string); fmt.Sprint(got) != fmt.Sprint(ReportTypes) {
+		t.Errorf("schema type.enum = %v, want %v", got, ReportTypes)
+	}
+	if got := rProps["severity"].(map[string]any)["enum"].([]string); fmt.Sprint(got) != fmt.Sprint(ReportSeverities) {
+		t.Errorf("schema severity.enum = %v, want %v", got, ReportSeverities)
 	}
 }
 

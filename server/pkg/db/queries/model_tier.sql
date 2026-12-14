@@ -10,7 +10,8 @@ INSERT INTO model_tier (
     workspace_id, name, idx, runtime_id, provider, model,
     thinking_level, service_tier, cost, quality, provider_slots, enabled,
     roles, manual_only, quota_kind, is_free,
-    auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct
+    auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct,
+    custom_args, allow_fallback
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     COALESCE(sqlc.narg('roles')::text[], '{}'::text[]),
@@ -20,7 +21,9 @@ INSERT INTO model_tier (
     COALESCE(sqlc.narg('auto_pick')::boolean, NOT COALESCE(sqlc.narg('manual_only')::boolean, FALSE)),
     COALESCE(sqlc.narg('quota_kinds')::text[], '{}'::text[]),
     COALESCE(sqlc.narg('ctx_max_tokens')::int, 280000),
-    COALESCE(sqlc.narg('compact_at_pct')::int, 75)
+    COALESCE(sqlc.narg('compact_at_pct')::int, 75),
+    COALESCE(sqlc.narg('custom_args')::jsonb, '[]'::jsonb),
+    COALESCE(sqlc.narg('allow_fallback')::boolean, FALSE)
 ) RETURNING *;
 
 -- name: GetModelTierInWorkspace :one
@@ -41,6 +44,17 @@ WHERE workspace_id = $1 AND lower(name) = lower($2);
 -- name: ListModelTiers :many
 SELECT * FROM model_tier
 WHERE workspace_id = $1
+ORDER BY idx ASC, created_at ASC;
+
+-- M-838: the timed fallback set for a parked auto task. Only enabled tiers
+-- the Owner flagged allow_fallback, in the same idx/creation order the normal
+-- resolver uses. The caller checks member capacity; manual_only is not
+-- filtered here because this path is the one place it may be used.
+-- name: ListFallbackModelTiers :many
+SELECT * FROM model_tier
+WHERE workspace_id = $1
+  AND allow_fallback
+  AND enabled
 ORDER BY idx ASC, created_at ASC;
 
 -- name: UpdateModelTier :one
@@ -64,6 +78,8 @@ SET name = $2,
     quota_kinds = COALESCE(sqlc.narg('quota_kinds')::text[], quota_kinds),
     ctx_max_tokens = COALESCE(sqlc.narg('ctx_max_tokens')::int, ctx_max_tokens),
     compact_at_pct = COALESCE(sqlc.narg('compact_at_pct')::int, compact_at_pct),
+    custom_args = COALESCE(sqlc.narg('custom_args')::jsonb, custom_args),
+    allow_fallback = COALESCE(sqlc.narg('allow_fallback')::boolean, allow_fallback),
     updated_at = now()
 WHERE id = $1
 RETURNING *;
@@ -144,15 +160,19 @@ UPDATE model_tier_member SET cooldown_until = $2, updated_at = now() WHERE id = 
 UPDATE model_tier SET cooldown_until = NULL WHERE id = $1;
 
 -- name: ClearModelTierMemberCooldowns :exec
-UPDATE model_tier_member SET cooldown_until = NULL, updated_at = now() WHERE tier_id = $1;
+-- M-887: an explicit "clear cooldown / re-check now" also ends the
+-- idle_watchdog escalation, so the next silent stop starts again at the base
+-- window instead of resuming at the 6h ceiling.
+UPDATE model_tier_member
+SET cooldown_until = NULL, idle_watchdog_strikes = 0, updated_at = now()
+WHERE tier_id = $1;
 
--- M-351: claim-time provider_slots enforcement. A tier-stamped task claimed
--- inside the runtime capacity lock asks whether its tier is over capacity:
--- more active rows on the tier's runtime than provider_slots. TRUE means the
--- claim must requeue, not dispatch — two enqueues resolved the same tier
--- before either inserted. Enqueue already avoids full tiers; this closes the
--- race at the serialization point.
--- Legacy (no member_id): keep the old tier-level check.
+-- M-351 / M-887: claim-time provider_slots enforcement. A tier-stamped task
+-- claimed inside the runtime capacity lock asks whether its tier is over
+-- capacity. TRUE means the claim must requeue, not dispatch — two enqueues
+-- resolved the same tier before either inserted. The host-wide runtime cap
+-- (agent_runtime.max_concurrent_tasks) is enforced separately at claim time,
+-- so this query only counts legacy (no member_id) active rows on tier_id.
 -- name: TierTaskOverCapacity :one
 SELECT EXISTS (
     SELECT 1 FROM model_tier t
@@ -161,15 +181,17 @@ SELECT EXISTS (
       AND (SELECT atq.tier_member_id FROM agent_task_queue atq WHERE atq.id = $1) IS NULL
       AND (
             SELECT count(*) FROM agent_task_queue active
-            WHERE active.runtime_id = t.runtime_id
+            WHERE active.tier_id = t.id
+              AND active.tier_member_id IS NULL
               AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
               AND active.id <> $1
-          ) >= t.provider_slots
+          ) >= GREATEST(t.provider_slots, 1)
 ) AS over_capacity;
 
--- M-481: member-aware claim-time capacity. Enforces member slots AND shared
--- runtime/account cap, counting legacy tasks. Legacy tasks (no member_id) on
--- the same runtime count toward the shared cap.
+-- M-481 / M-887: member-aware claim-time capacity. Enforces member
+-- provider_slots per tier_member_id (served by partial index
+-- idx_agent_task_queue_tier_member_active from migration 856); the host-wide
+-- runtime cap is enforced separately via agent_runtime.max_concurrent_tasks.
 -- name: TierMemberTaskOverCapacity :one
 SELECT EXISTS (
     SELECT 1 FROM model_tier_member m
@@ -177,8 +199,9 @@ SELECT EXISTS (
       AND m.enabled
       AND (
             SELECT count(*) FROM agent_task_queue active
-            WHERE active.runtime_id = m.runtime_id
+            WHERE active.tier_member_id = m.id
+              AND active.tier_member_id IS NOT NULL
               AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
               AND active.id <> $1
-          ) >= m.provider_slots
+          ) >= GREATEST(m.provider_slots, 1)
 ) AS over_capacity;

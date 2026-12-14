@@ -238,7 +238,7 @@ type sessionStartInput struct {
 	ForkParentContextTokens int64
 	ForkParentModel         string
 	// ForkSupported reports whether this run's harness has a verified native
-	// fork (claude --fork-session, opencode2 session/fork, codex
+	// fork (claude --fork-session, opencode session/fork, codex
 	// thread/fork, pi --fork). False degrades the fork to fresh and says so
 	// in the run row instead of forking a harness that cannot.
 	ForkSupported bool

@@ -200,6 +200,7 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.RecordDaemonWSMessageReceived("heartbeat")
 	m.RecordChatOutputLocalPath("file_url")
 	m.RecordEntitlementConfigError()
+	m.RecordFeedbackTriageFailed("archived_triager")
 	m.RecordEntitlementCache("hit")
 	m.RecordEntitlementRefresh("success", 0.01)
 	m.RecordEntitlementDecision("autopilot_runs", "observe", "cache_fresh")
@@ -207,6 +208,8 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.RecordAutopilotQuotaDecision("observe", "manual", "admitted")
 	m.RecordStorageQuotaSum("upload", "ok", 0.002)
 	m.RecordStorageQuotaDecision("enforce", "upload", "rejected")
+	m.RecordTierParkFailover("engineer", "local")
+	m.RecordTierExhausted("engineer", "local")
 	m.ObserveRuntimeSweepStage(RuntimeSweepStageLiveness, time.Second, 2, 1)
 
 	families, err := registry.Gather()

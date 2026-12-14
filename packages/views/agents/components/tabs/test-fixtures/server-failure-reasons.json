@@ -1,10 +1,12 @@
 [
   "queued_expired",
+  "tier_exhausted",
   "runtime_offline",
   "runtime_access_revoked",
   "runtime_reconnect_timeout",
   "runtime_recovery",
   "timeout",
+  "idle_watchdog",
   "cleanup_unconfirmed",
   "cleanup_blocked",
   "iteration_limit",

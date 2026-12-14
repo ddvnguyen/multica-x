@@ -1,3 +1,6 @@
+"use client";
+
+import { createContext, useContext, type ReactNode } from "react";
 import { ExternalLink } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import {
@@ -7,30 +10,72 @@ import {
 } from "@multica/ui/components/ui/tooltip";
 import type { AgentTask } from "@multica/core/types/agent";
 
+export type DshSessionOpener = (sessionId: string, url: string) => boolean | void;
+
+const DshSessionOpenerContext = createContext<DshSessionOpener | null>(null);
+
+interface DshSessionOpenerProviderProps {
+  value?: DshSessionOpener | null;
+  children: ReactNode;
+}
+
+export function DshSessionOpenerProvider({
+  value,
+  children,
+}: DshSessionOpenerProviderProps) {
+  return (
+    <DshSessionOpenerContext.Provider value={value ?? null}>
+      {children}
+    </DshSessionOpenerContext.Provider>
+  );
+}
+
+export function useDshSessionOpener(): DshSessionOpener | null {
+  return useContext(DshSessionOpenerContext);
+}
+
 interface DshSessionButtonProps {
   task: AgentTask;
   title: string;
   className?: string;
 }
 
-/**
- * Compact icon-button that opens this run's own session in the dsh web app in a
- * new tab (M-132 E1). The server's URL carries that session, so two runs never
- * share a destination. Rendered ONLY when the server set `dsh_session_url`
- * (dsh-runtime tasks whose transcript is owned by the dsh session store); every
- * other runtime omits the field and the button renders nothing.
- */
+function sessionIdFromTask(task: AgentTask): string | null {
+  if (task.session_id) return task.session_id;
+  const url = task.dsh_session_url;
+  if (!url) return null;
+  try {
+    return new URL(url, "http://localhost").searchParams.get("dsh_session");
+  } catch {
+    const match = url.match(/[?&]dsh_session=([^&]+)/);
+    return match && match[1] ? decodeURIComponent(match[1]) : null;
+  }
+}
+
 export function DshSessionButton({ task, title, className }: DshSessionButtonProps) {
+  const opener = useDshSessionOpener();
   if (!task.dsh_session_url) return null;
+  const url = task.dsh_session_url;
+  const sessionId = sessionIdFromTask(task);
+  const canOpenInApp = !!opener && !!sessionId;
+
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <a
-            href={task.dsh_session_url}
+            href={url}
             target="_blank"
             rel="noopener noreferrer"
             aria-label={title}
+            onClick={
+              canOpenInApp
+                ? (event) => {
+                    event.preventDefault();
+                    opener!(sessionId!, url);
+                  }
+                : undefined
+            }
           />
         }
         className={cn(

@@ -47,6 +47,7 @@ import { canPurgeRunLog, useCurrentMember } from "@multica/core/permissions";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { chatKeys } from "@multica/core/chat/queries";
 import { issueKeys } from "@multica/core/issues/queries";
+import { useInsightTabsStore } from "@multica/core/issues/stores";
 import { agentTasksKeys, taskContextReceiptOptions, taskInsightsOptions } from "@multica/core/agents/queries";
 import { taskMemoryReportOptions } from "@multica/core/issues/queries";
 import { cn } from "@multica/ui/lib/utils";
@@ -104,6 +105,7 @@ import {
 import { buildRunOutcome } from "./run-outcome";
 import { RunTimeline } from "./run-timeline";
 import { ContextReceiptButton, topLevelSources, receiptWarnings } from "./context-receipt";
+import { DshSessionButton } from "./dsh-session-button";
 import {
   base64ByteLength,
   readImageResult,
@@ -367,13 +369,18 @@ export function AgentTranscriptDialog({
   onTranscriptPurged,
 }: AgentTranscriptDialogProps) {
   const { t } = useT("agents");
+  const { t: tIssues } = useT("issues");
   const formatSpend = useFormatSpend();
   const formatRunName = useAgentRunName();
   const locale = useLocale();
   const wsId = useWorkspaceId();
   const queryClient = useQueryClient();
-  const contextReceiptQuery = useQuery({ ...taskContextReceiptOptions(wsId, task.id), enabled: open && !!wsId && !!task.id });
-  const memoryReportQuery = useQuery({ ...taskMemoryReportOptions(task.issue_id ?? "", task.id), enabled: open && !!task.issue_id && !!task.id });
+  // The insight surfaces (Trajectory / Context tabs and their charts) are a
+  // device preference, on by default; Settings → Preferences can turn them
+  // off, which leaves this dialog on the plain Transcript tab (M-774).
+  const insightEnabled = useInsightTabsStore((s) => s.enabled);
+  const contextReceiptQuery = useQuery({ ...taskContextReceiptOptions(wsId, task.id), enabled: insightEnabled && open && !!wsId && !!task.id });
+  const memoryReportQuery = useQuery({ ...taskMemoryReportOptions(task.issue_id ?? "", task.id), enabled: insightEnabled && open && !!task.issue_id && !!task.id });
   const { userId, role } = useCurrentMember(wsId);
   const { getActorName } = useActorName();
   const [localPurge, setLocalPurge] = useState<{ taskId: string; at: string; by: string } | null>(null);
@@ -390,6 +397,9 @@ export function AgentTranscriptDialog({
   const formatText = useTraceIssueLabels(wsId, task.issue_id, items, open);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<"transcript" | "trajectory" | "context">("transcript");
+  useEffect(() => {
+    if (!insightEnabled) setActiveTab("transcript");
+  }, [insightEnabled]);
   // Tier-2a step telemetry (M-774): fetched only while the dialog is open on
   // a tab that reads it. An empty telemetry list keeps every Tier-1 estimate.
   const insightsQuery = useQuery({
@@ -1125,7 +1135,7 @@ export function AgentTranscriptDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="!max-w-5xl !w-[calc(100%-4rem)] !max-h-[calc(100%-4rem)] !h-[calc(100%-4rem)] flex flex-col !p-0 !gap-0 overflow-hidden"
+        className="!w-[calc(100%-1.5rem)] !max-w-[calc(100%-1.5rem)] !h-[calc(100%-2rem)] !max-h-[calc(100%-2rem)] sm:!w-[calc(100%-4rem)] sm:!max-w-5xl sm:!h-[calc(100%-4rem)] sm:!max-h-[calc(100%-4rem)] flex flex-col !p-0 !gap-0 overflow-hidden"
         showCloseButton={false}
         finalFocus={finalFocus}
       >
@@ -1200,6 +1210,11 @@ export function AgentTranscriptDialog({
             )}
 
             <div className="flex shrink-0 items-center gap-0.5">
+              {/* Open this run's own session in dsh (bare-minimum, M-132 Tail 4). */}
+              <DshSessionButton
+                task={task}
+                title={tIssues(($) => $.execution_log.open_session_tooltip)}
+              />
               {/* What the agent was handed (MUL-9013). Renders nothing for
                   runs whose daemon predates the receipt. */}
               <ContextReceiptButton taskId={task.id} open={open} />
@@ -1378,7 +1393,10 @@ export function AgentTranscriptDialog({
           </div>
         )}
 
-        {/* ── Tab switcher: Transcript | Trajectory | Context ── */}
+        {/* ── Tab switcher: Transcript | Trajectory | Context ──
+            Hidden entirely when the insight surfaces are turned off in
+            Settings: one surface, no switcher. */}
+        {insightEnabled && (
         <div className="flex items-center gap-2 border-b px-4 py-1.5 shrink-0">
           <div role="tablist" aria-label={t(($) => $.transcript.tab_transcript)} className="flex gap-1">
             {(["transcript", "trajectory", "context"] as const).map((tab) => (
@@ -1401,13 +1419,14 @@ export function AgentTranscriptDialog({
             ))}
           </div>
         </div>
+        )}
 
         <div className="flex min-h-0 flex-1">
         {activeTab === "transcript" && (
           <div className="flex min-w-0 flex-1 flex-col">
             {/* ── List toolbar: search left, the two menus right ── */}
-        <div className="flex items-center gap-2 border-b px-4 py-1.5 shrink-0">
-          <label className="flex h-7 min-w-0 max-w-xs flex-1 items-center gap-1.5 rounded-md bg-muted px-2 text-caption">
+        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5 shrink-0">
+          <label className="flex h-7 min-w-0 basis-full flex-1 items-center gap-1.5 rounded-md bg-muted px-2 text-caption sm:basis-auto sm:max-w-xs">
             <Search aria-hidden className="h-3 w-3 shrink-0 text-faint-foreground" />
             <input
               value={query}
@@ -1607,7 +1626,7 @@ export function AgentTranscriptDialog({
           </div>
         )}
 
-        {activeTab === "trajectory" && (
+        {insightEnabled && activeTab === "trajectory" && (
           <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 overflow-auto">
             <div className="text-body font-medium">{t(($) => $.transcript.trajectory_perf_title)}</div>
             <div className="grid grid-cols-2 gap-2 text-caption sm:grid-cols-4">
@@ -1673,7 +1692,7 @@ export function AgentTranscriptDialog({
           </div>
         )}
 
-        {activeTab === "context" && (
+        {insightEnabled && activeTab === "context" && (
           <div className="flex min-w-0 flex-1 flex-col gap-3 p-4 overflow-auto">
             {toolDetailsHidden && <HiddenDetailsNotice />}
             <div className="flex items-center gap-2">

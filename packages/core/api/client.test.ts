@@ -3672,3 +3672,38 @@ describe("workspace guest lists", () => {
     expect(init.headers["X-Client-Capabilities"]).toBe(WORKSPACE_GUESTS_CAPABILITY);
   });
 });
+
+// Cross-workspace reads (M-905): the Feedback Triage panel configures the
+// destination workspace, not the reporter's. The server resolves the ambient
+// `X-Workspace-Slug` header before `?workspace_id`
+// (`middleware/workspace.go`), so passing only the query param silently
+// returns the reporter's own rows. The explicit workspace header must win.
+describe("cross-workspace list headers", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("listAgents scopes to the requested workspace via X-Workspace-ID", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("[]", {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await new ApiClient("https://api.example.test").listAgents({ workspace_id: "ws-triage" });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, { headers: Record<string, string> }];
+    expect(url).toContain("workspace_id=ws-triage");
+    expect(init.headers["X-Workspace-Slug"]).toBe("");
+    expect(init.headers["X-Workspace-ID"]).toBe("ws-triage");
+  });
+
+  it("listAgents without a workspace leaves ambient headers alone", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("[]", {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await new ApiClient("https://api.example.test").listAgents();
+
+    const init = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string> };
+    expect(init.headers["X-Workspace-ID"]).toBeUndefined();
+  });
+});

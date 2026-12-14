@@ -902,7 +902,7 @@ function CommentRow({
           highlight state while it occludes the body scrolling underneath. */}
       <StickyHeaderShell
         highlighted={isHighlighted}
-        className="flex items-center gap-2.5 px-4 max-md:px-3 pt-3 pb-1"
+        className="flex items-center gap-2.5 px-4 max-md:px-3 pt-3 max-md:pt-2 pb-1"
       >
         <ActorAvatar
           actorType={entry.actor_type}
@@ -1469,7 +1469,7 @@ function CommentCardImpl({
   // (chronologically latest) reply lands. The draft lives in the draft
   // store under `reply:${issueId}:${entry.id}`.
   const replyBox = (
-    <div className="border-t border-border/50 px-4 max-md:px-3 py-2.5">
+    <div className="border-t border-border/50 px-4 max-md:px-3 py-2.5 max-md:py-1.5">
       <ReplyInput
         handleRef={replyBoxRef}
         issueId={issueId}
@@ -1803,7 +1803,7 @@ function CommentCardImpl({
             <>
               {/* reply-mode folded: other replies behind a bar, resolution pinned below. */}
               {foldedReplies.length > 0 && (
-                <div className="border-t border-border/50 px-4 max-md:px-3 py-2.5">
+                <div className="border-t border-border/50 px-4 max-md:px-3 py-2.5 max-md:py-1.5">
                   <CommentsFoldBar
                     replies={foldedReplies}
                     onExpand={() => {

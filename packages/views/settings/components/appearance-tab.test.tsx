@@ -243,6 +243,19 @@ describe("AppearanceTab", () => {
     expect(state()).toMatchObject({ density: "compact", highContrast: true });
   });
 
+  it("picks the UI scale from the percentage list and saves it", async () => {
+    const user = userEvent.setup();
+    render(<AppearanceTab />, { wrapper: Wrapper });
+
+    const select = screen.getByRole("combobox", { name: "UI scaling" });
+    expect(select).toHaveTextContent("100%");
+    await user.click(select);
+    await user.click(await screen.findByRole("option", { name: "125%" }));
+
+    expect(state().uiScale).toBe(125);
+    expect(screen.getByRole("combobox", { name: "UI scaling" })).toHaveTextContent("125%");
+  });
+
   it("imports a theme file after confirmation, and removes it again", async () => {
     const user = userEvent.setup();
     render(<AppearanceTab />, { wrapper: Wrapper });

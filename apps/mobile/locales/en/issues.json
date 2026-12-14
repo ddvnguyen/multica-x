@@ -283,6 +283,10 @@
     "error": "Unknown error"
   },
   "runs": {
+    "tier": {
+      "a11y": "Run tier: {{name}}",
+      "parked": "waiting for capacity"
+    },
     "active": "Active",
     "past": "Past",
     "title": "Agent runs",
@@ -317,6 +321,7 @@
     },
     "failure_badge": {
       "queued_expired": "Queue expired",
+      "tier_exhausted": "No tier available",
       "runtime_offline": "Runtime offline",
       "runtime_access_revoked": "Access revoked",
       "runtime_recovery": "Runtime recovery",

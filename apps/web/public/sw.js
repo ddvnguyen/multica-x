@@ -1,20 +1,21 @@
-/* MMX PWA service worker (hand-written, no library).
+/* Multica service worker (hand-written, no library).
  *
  * Policy (contract: apps/web/lib/pwa-cache.ts — edit there first, copy here):
  * cache the app shell + versioned static assets only; NEVER cache /api, /ws
  * or /auth. Navigations are network-first with the cached /offline page as
  * fallback. Versioned with the build: installing a new SW version precaches
- * fresh and deletes every older mmx-* cache on activate.
+ * fresh and deletes every older multica-* cache on activate.
  *
- * The VERSION const below is baked at build time: scripts/build-mmx-pwa.sh
- * replaces the __MMX_PWA_VERSION__ placeholder with
- * NEXT_PUBLIC_APP_VERSION (git sha in CI, "dev" locally). A literal keeps
- * this file dependency-free: no build step may import it.
+ * The VERSION below comes from the `?v=` query the page uses to register the
+ * worker (apps/web/components/pwa-update-banner.tsx passes
+ * NEXT_PUBLIC_APP_VERSION). The file itself stays a static literal so no
+ * build step has to rewrite it; a changed build changes the query, which
+ * changes the worker's cache namespace.
  */
 
-const VERSION = "__MMX_PWA_VERSION__";
-const SHELL_CACHE = `mmx-shell-${VERSION}`;
-const ASSET_CACHE = `mmx-assets-${VERSION}`;
+const VERSION = new URL(self.location.href).searchParams.get("v") || "dev";
+const SHELL_CACHE = `multica-shell-${VERSION}`;
+const ASSET_CACHE = `multica-assets-${VERSION}`;
 
 // Mirrors PWA_PRECACHE_PATHS in apps/web/lib/pwa-cache.ts.
 const PRECACHE_PATHS = ["/offline", "/icons/icon-192.png"];
@@ -23,7 +24,7 @@ const PRECACHE_PATHS = ["/offline", "/icons/icon-192.png"];
 const NETWORK_ONLY = ["/api", "/ws", "/auth"];
 
 // Mirrors PWA_ASSET_PREFIXES in apps/web/lib/pwa-cache.ts.
-const ASSET_PREFIXES = ["/_next/static/", "/icons/", "/icons-mmx/"];
+const ASSET_PREFIXES = ["/_next/static/", "/icons/"];
 
 function isNetworkOnly(pathname) {
   return NETWORK_ONLY.some((p) => pathname === p || pathname.startsWith(p + "/"));
@@ -49,7 +50,14 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k.startsWith("mmx-") && k !== SHELL_CACHE && k !== ASSET_CACHE)
+            // "mmx-" matches the retired MMX-brand caches so an upgrading
+            // browser drops them too.
+            .filter(
+              (k) =>
+                (k.startsWith("multica-") || k.startsWith("mmx-")) &&
+                k !== SHELL_CACHE &&
+                k !== ASSET_CACHE,
+            )
             .map((k) => caches.delete(k)),
         ),
       )

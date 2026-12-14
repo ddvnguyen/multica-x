@@ -24,6 +24,8 @@ import {
 } from "./memento-capture";
 import { selectShellPanel } from "./shell";
 import { TabBar } from "./tab-bar";
+import { panelSpaceForRoute } from "./panel-spaces";
+import { HeaderNav } from "./header-nav";
 import { ProjectPicker } from "./project-picker";
 import { readProjectScope, writeProjectScope } from "./project-scope";
 import { createIslandLocaleAdapter, resolveIslandLocale } from "./locale";
@@ -37,10 +39,17 @@ import { DecisionsBadgeReporter } from "./decisions-badge-reporter";
 import { AskPlanToastReporter } from "./ask-plan-toast-reporter";
 import { IslandVersionBadge } from "./version-badge";
 import { SidePreviewCapability } from "./side-preview-opener";
+import { DshUiWorkspace } from "../dsh";
+import { createDshSessionOpener } from "./dsh-deep-link";
 import { SidePreviewPortals } from "./side-preview-portals";
 import { hostShell } from "./shell-runtime";
 import {
   AgentDetailPage,
+  AutopilotDetailPage,
+  AutopilotsPage,
+  DocHistoryPage,
+  DocPage,
+  DocsHomePage,
   createMoctGroup,
   createAgentMemorySections,
   HIDDEN_SETTINGS_TABS,
@@ -63,6 +72,7 @@ import {
   NavigationProvider,
   PortalContainerProvider,
   ScrollRestorationProvider,
+  SpacePanelContent,
   HostStorageProvider,
   SidebarProvider,
   projectListOptions,
@@ -76,6 +86,7 @@ import {
   useWorkspaceList,
   ViewStoreProvider,
   WorkspaceSlugProvider,
+  DshSessionOpenerProvider,
 } from "../fork";
 
 /**
@@ -99,6 +110,17 @@ export interface RailEntryRequest {
   nonce: number;
 }
 
+// Module-level handle to the host's `uiWorkspace` face, set by `apply()` before
+// the island renders. Kept here so a warm-up build (which never receives the
+// face as a prop) still installs the in-app session opener.
+let hostUiWorkspace: DshUiWorkspace | null = null;
+export function setDshUiWorkspace(value: DshUiWorkspace | null): void {
+  hostUiWorkspace = value;
+}
+export function getDshUiWorkspace(): DshUiWorkspace | null {
+  return hostUiWorkspace;
+}
+
 export interface IslandAppProps {
   /** Where Base UI portals render, inside the island's shadow root. */
   portalHost: HTMLElement;
@@ -118,6 +140,8 @@ export interface IslandAppProps {
   attached?: boolean;
   /** A rail click this attach has to apply; absent on every other mount. */
   railRequest?: RailEntryRequest | null;
+  /** Host `uiWorkspace` face, for in-app session deep-linking. */
+  uiWorkspace?: DshUiWorkspace | null;
 }
 
 /**
@@ -133,6 +157,7 @@ export function IslandBoot({
   route,
   attached = false,
   railRequest = null,
+  uiWorkspace = null,
 }: {
   portalHost: HTMLElement;
   route?: IslandRoute;
@@ -140,6 +165,8 @@ export function IslandBoot({
   attached?: boolean;
   /** A rail click to apply on this attach; see `RailEntryRequest`. */
   railRequest?: RailEntryRequest | null;
+  /** Host `uiWorkspace` face, for in-app session deep-linking. */
+  uiWorkspace?: DshUiWorkspace | null;
 }) {
   const [config, setConfig] = useState<IslandConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -188,6 +215,7 @@ export function IslandBoot({
       route={route}
       attached={attached}
       railRequest={railRequest}
+      uiWorkspace={uiWorkspace ?? hostUiWorkspace}
     />
   );
 }
@@ -202,6 +230,7 @@ export function IslandApp({
   route,
   attached = false,
   railRequest = null,
+  uiWorkspace = null,
 }: IslandAppProps) {
   const storage = useMemo(() => createIslandStorage(), []);
   // The adapter is what the fork's Preferences page reads its Language row
@@ -217,6 +246,10 @@ export function IslandApp({
     [localeAdapter],
   );
   const zoom = useZoom();
+  const opener = useMemo(
+    () => createDshSessionOpener(uiWorkspace ?? hostUiWorkspace),
+    [uiWorkspace],
+  );
   return (
     // Zoom scales the panel's own surface, not the shell and not the overlays:
     // popups are portalled outside this tree (`popup-seat.ts`), so they keep
@@ -240,17 +273,20 @@ export function IslandApp({
         localeAdapter={localeAdapter}
         resources={{ [locale]: RESOURCES[locale] }}
         syncUserLocale={false}
+        surface="dsh-plugin"
       >
         <PortalContainerProvider container={portalHost}>
-          <WorkspaceGate
-            preferredSlug={preferredSlug}
-            wsPath={wsPath}
-            problem={problem}
-            workspaceFolder={workspaceFolder}
-            route={route}
-            attached={attached}
-            railRequest={railRequest}
-          />
+          <DshSessionOpenerProvider value={opener}>
+            <WorkspaceGate
+              preferredSlug={preferredSlug}
+              wsPath={wsPath}
+              problem={problem}
+              workspaceFolder={workspaceFolder}
+              route={route}
+              attached={attached}
+              railRequest={railRequest}
+            />
+          </DshSessionOpenerProvider>
         </PortalContainerProvider>
       </CoreProvider>
     </div>
@@ -420,6 +456,18 @@ function IslandPage({
       return <DecisionsPage projectId={projectId} />;
     case "chat":
       return <ChatPage />;
+    case "docs":
+      return <DocsHomePage />;
+    case "doc":
+      return <DocPage docId={route.docId} />;
+    case "doc-folder":
+      return <DocsHomePage folderId={route.folderId} />;
+    case "doc-history":
+      return <DocHistoryPage docId={route.docId} />;
+    case "autopilots":
+      return <AutopilotsPage />;
+    case "autopilot":
+      return <AutopilotDetailPage autopilotId={route.autopilotId} />;
     default:
       // `settings`, `runtime` and `runtime-settings` are mounted by
       // `IslandPages`, beside this switch: Settings needs the MOCT group and
@@ -520,6 +568,12 @@ export function IslandPages({
     selectShellPanel(family);
   }, [attached, family]);
 
+  // The upstream side-bar panel for the active route's space (M-846 Slice A):
+  // the same panel the web/desktop shell shows beside the page, mounted
+  // verbatim in the island's left column. Spaces without a panel (Chat,
+  // Decisions, Settings) render the page alone.
+  const panelSpace = panelSpaceForRoute(slug, route);
+
   const viewStore = useState(() => createIssueViewStore("dsh-issues"))[0];
   const { role } = useCurrentMember(workspaceId);
   const canManageMemory = role === "owner" || role === "admin";
@@ -596,6 +650,11 @@ export function IslandPages({
         <AskPlanToastReporter />
         <PageChromeProvider titleInHostChrome projectId={projectId}>
           <DecisionsBadgeReporter workspaceId={workspaceId} projectId={projectId} />
+          {/* The single tab bar (M-846): the tab strip with the header
+              destinations — Docs, Automation, Settings, Chat, Decisions with
+              its pending badge (B2) — beside the shell buttons at its right
+              end. No second strip: the families each space owns live in the
+              upstream side panel in the left column below. */}
           <TabBar
             tabsStore={tabsStore}
             navigation={navigation}
@@ -608,24 +667,28 @@ export function IslandPages({
               />
             }
             headerExtras={
-              <ShellButtons
-                workspaceId={workspaceId}
-                projects={projects}
-                projectId={projectId}
-                workspaceFolder={workspaceFolder}
-                route={route}
-              />
+              <div className="flex items-center gap-1">
+                <HeaderNav slug={slug} route={route} navigation={navigation} />
+                <ShellButtons
+                  workspaceId={workspaceId}
+                  projects={projects}
+                  projectId={projectId}
+                  workspaceFolder={workspaceFolder}
+                  route={route}
+                />
+              </div>
             }
           />
-          {/* M-330: the island had no width owner, so every split sized through
+          {/* The upstream side-bar panel (M-846 Slice A) in the island's left
+              column: the same panel the web/desktop shell shows beside the
+              page, mounted verbatim for the active route's space. M-330: the
+              island had no width owner, so every split sized through
               `--sidebar-width` / `--list-column-width` lost its resize edge
               (`ListColumn` renders none without a `SidebarProvider`) — the
               Inbox list column the Owner reported. The provider carries the
-              two widths and the drag commit; `contents` keeps the pages as
-              direct children of the island's flex column, and inheritance of
-              the custom properties follows the DOM tree, not the box tree.
-              Widths persist in the island's namespaced store, never the bare
-              keys the shell's origin already holds. */}
+              two widths and the drag commit; widths persist in the island's
+              namespaced store, never the bare keys the shell's origin already
+              holds. */}
           <SidebarProvider storage={storage} className="contents">
           {/* `Side preview` in MMX is dsh's right column (M-336): the plugin
               registers a tab type there, and a peek-mode click opens the issue
@@ -652,16 +715,33 @@ export function IslandPages({
                 mountGeneration,
               ]}
             >
-              {/* The page the active tab mounts into. The key re-mounts the
-                  page on reload (mountGeneration), and `contents` keeps every
-                  layout property the pages had as direct children of the
-                  island's flex column. The capture pass reads only this
-                  element, so the strip and rail never pollute a capture. */}
+              {/* The page the active tab mounts into, beside the upstream side
+                  panel when the route's space has one. The key re-mounts the
+                  page on reload (mountGeneration). Without a panel the page
+                  stays a direct child of the island's flex column (`contents`);
+                  with one, the row fills the column and the page takes the
+                  remaining width. The capture pass reads only this element,
+                  so the strip and the panel never pollute a capture. */}
               <div
                 ref={pageRootRef}
                 key={`${activeId ?? "none"}:${mountGeneration}`}
-                className="contents"
+                className={
+                  panelSpace === null
+                    ? "contents"
+                    : "flex min-h-0 flex-1 flex-row"
+                }
                 data-island-page-root=""
+              >
+              {panelSpace !== null && (
+                <div
+                  data-island-space-panel={panelSpace}
+                  className="flex min-h-0 w-64 shrink-0 flex-col overflow-hidden border-r border-border"
+                >
+                  <SpacePanelContent space={panelSpace} />
+                </div>
+              )}
+              <div
+                className={panelSpace === null ? "contents" : "flex min-h-0 min-w-0 flex-1 flex-col"}
               >
               {route.view === "runtime" ? (
                 // M-349: a runtime row pushes `/<slug>/runtimes/<machine>`; the
@@ -695,6 +775,7 @@ export function IslandPages({
                   extraAgentSections={agentMemorySections}
                 />
               )}
+              </div>
               </div>
             </ErrorBoundary>
             </ScrollRestorationProvider>

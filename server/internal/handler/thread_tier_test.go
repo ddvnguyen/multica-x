@@ -144,16 +144,36 @@ func TestThreadTierManualOnlyOwnerGate(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		authorID   string
+		seedTierID func(fix roleRunFixture) string
+		explicit   bool
 		wantReused bool
 	}{
-		{name: "admin author cannot spend manual-only tier", authorID: admin, wantReused: false},
-		{name: "owner author cannot auto-spend manual-only tier via thread", authorID: testUserID, wantReused: false},
+		// M-779: an auto run on a manual-only tier never carries it over —
+		// even the owner cannot auto-spend it on an untagged trigger.
+		{name: "admin author cannot spend manual-only auto tier", authorID: admin, seedTierID: func(fix roleRunFixture) string {
+			return fix.tierB
+		}, explicit: false, wantReused: false},
+		{name: "owner author cannot auto-spend manual-only auto tier", authorID: testUserID, seedTierID: func(fix roleRunFixture) string {
+			return fix.tierB
+		}, explicit: false, wantReused: false},
+		// M-798: the Role's own explicit #tier pick in the thread carries a
+		// manual-only tier over to an untagged owner reply.
+		{name: "owner reply reuses Role's own explicit manual-only pick", authorID: testUserID, seedTierID: func(fix roleRunFixture) string {
+			return fix.tierB
+		}, explicit: true, wantReused: true},
+		{name: "admin author cannot spend Role's explicit manual-only pick", authorID: admin, seedTierID: func(fix roleRunFixture) string {
+			return fix.tierB
+		}, explicit: true, wantReused: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fix := setupRoleRun(t, 99, false)
 			dbfx.Exec(t, `UPDATE model_tier SET manual_only = true WHERE id = $1`, fix.tierB)
 			root := dbfx.Comment(t, fix.issueID, "manual-only thread")
-			seedThreadRun(t, fix, root, fix.tierB, fix.rtB, "completed")
+			seedCols := testutil.Cols{"issue_id": fix.issueID, "trigger_comment_id": root, "tier_id": tc.seedTierID(fix), "runtime_id": fix.rtB, "status": "completed"}
+			if tc.explicit {
+				seedCols["tier_explicit"] = true
+			}
+			dbfx.Task(t, fix.roleID, seedCols)
 			reply := replyInThread(t, fix, root, "reply", tc.authorID)
 			task, err := testHandler.TaskService.EnqueueTaskForThreadParent(ctx, fix.issue(t), parseUUID(fix.roleID), parseUUID(reply))
 			if err != nil {

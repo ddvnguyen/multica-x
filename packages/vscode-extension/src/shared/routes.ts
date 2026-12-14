@@ -78,7 +78,7 @@ export function panelTitle(route: RouteDescriptor): string {
     case "my-issues":
       return "Multica My issues";
     case "issue":
-      return `Multica ${route.issueId}`;
+      return route.issueId;
     case "page":
       return `Multica ${pageTitle(route.path)}`;
   }
@@ -114,7 +114,7 @@ export function pageTitle(path: string): string {
 }
 
 /**
- * An issue tab reads `M-123 · title` once the host knows the title; before
+ * A quick-pick row reads `M-123 · title` once the host knows the title; before
  * that it reads the raw id. One function so panels, side bar and quick picks
  * spell it the same way.
  */

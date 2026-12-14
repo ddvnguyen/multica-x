@@ -566,6 +566,25 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			reconcilePRMergeSettings(stored, incoming)
+			// M-843: the generic settings PATCH is the other writer of
+			// workspace.settings (the Settings UI posts here), so it must run
+			// the same feedback_triage validation as the dedicated endpoint.
+			if v, present := incoming["feedback_triage"]; present && v != nil {
+				encoded, err := json.Marshal(v)
+				if err != nil {
+					writeError(w, http.StatusBadRequest, "invalid feedback_triage settings")
+					return
+				}
+				var triageSettings feedbackTriageSettings
+				if err := json.Unmarshal(encoded, &triageSettings); err != nil {
+					writeError(w, http.StatusBadRequest, "invalid feedback_triage settings")
+					return
+				}
+				if err := h.validateFeedbackTriageSettings(r.Context(), idUUID, triageSettings); err != nil {
+					writeError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+			}
 		}
 		s, _ := json.Marshal(req.Settings)
 		params.Settings = s

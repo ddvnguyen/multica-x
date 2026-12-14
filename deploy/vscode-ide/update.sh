@@ -11,7 +11,7 @@ set -euo pipefail
 VERSIONS="${HOME}/.local/lib/code-server-versions"
 CURRENT="${HOME}/.local/lib/code-server-current"
 SERVICE="${CODESERVER_SERVICE:-code-server.service}"
-HEALTH="${CODESERVER_HEALTH:-http://127.0.0.1:8096/healthz}"
+HEALTH="${CODESERVER_HEALTH:-http://127.0.0.1:8097/healthz}"
 # Pin a release ("v4.146.0") instead of taking the latest, and to rehearse the
 # rollback branch against a deliberately broken build. Empty means latest.
 PINNED_TAG="${CODESERVER_TAG:-}"

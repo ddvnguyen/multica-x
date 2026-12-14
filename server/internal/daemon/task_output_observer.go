@@ -77,6 +77,19 @@ func (o *taskOutputObserver) markOutput() {
 	o.mu.Unlock()
 }
 
+// sawOutput reports whether the current execution emitted anything a reader
+// would call output — text, thinking, a tool call, a tool result or an error.
+// It is the positive evidence behind "this run produced no output", used to
+// tell a wasted silent stop from a hang after real work (M-887).
+func (o *taskOutputObserver) sawOutput() bool {
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.observed
+}
+
 // silentFor reports how much AWAKE time the current execution has run
 // without output. ok is false when the execution never started or did
 // produce output.

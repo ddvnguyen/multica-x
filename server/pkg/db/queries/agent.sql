@@ -465,6 +465,27 @@ WHERE agent_id = @agent_id
 ORDER BY created_at DESC, id DESC
 LIMIT @page_limit;
 
+-- name: ListLatestRunStampsForIssues :many
+-- Latest run stamp per issue for the issue list / board / inbox rows (M-907):
+-- which tier stamped the latest visible run, the stamped model, whether the
+-- row is parked, and the failover lineage (S3, M-853) so the badge can explain
+-- the switch. One row per issue; issues with no visible run are absent.
+-- Visibility mirrors handler.visibleTaskHistory: an unused fallback created
+-- for a run that never started must not stamp the issue.
+SELECT DISTINCT ON (task.issue_id)
+    task.issue_id,
+    task.tier_id,
+    task.tier_explicit,
+    task.tier_parked,
+    task.model_override,
+    task.runtime_id,
+    task.context
+FROM agent_task_queue task
+WHERE task.issue_id = ANY(sqlc.arg('issue_ids')::uuid[])
+  AND NOT (task.escalation_for_task_id IS NOT NULL AND task.started_at IS NULL
+           AND task.status IN ('deferred', 'cancelled'))
+ORDER BY task.issue_id, task.created_at DESC, task.id DESC;
+
 -- name: CreateAgentTask :one
 -- Fenced against workspace teardown: lock_task_owner_rows (migration 284)
 -- locks the owners' workspace rows in the writer's own transaction and returns
@@ -649,6 +670,16 @@ SET context = jsonb_set(
 )
 WHERE id = sqlc.arg('id')
   AND context -> 'turn_end_router' ->> 'origin' = 'derived';
+
+-- name: SetTaskFailoverSupersededBy :exec
+-- Mark a failed auto-tier attempt as superseded by the replacement run the
+-- tier failover enqueued (M-919). The issue timeline folds it out of its run
+-- slot; Execution history still shows the attempt for audit.
+UPDATE agent_task_queue
+SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+    'failover_superseded_by_task_id', sqlc.arg('superseded_by')::text
+)
+WHERE id = sqlc.arg('id');
 
 -- name: CountRecentTurnEndRouterRuns :one
 SELECT count(*)::bigint
@@ -910,11 +941,17 @@ SELECT
     CASE WHEN p.chat_session_id IS NOT NULL THEN GREATEST(p.priority, 3) ELSE p.priority END,
     p.trigger_comment_id, p.coalesced_comment_ids, p.trigger_summary, p.context,
     CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+              -- M-918: a usage-policy refusal is refused again when the same
+              -- conversation is resumed, so every policy retry starts a fresh
+              -- thread (the Freebuff backend creates one when no session is
+              -- handed over).
+              OR p.failure_reason IS NOT DISTINCT FROM 'prompt_policy_refused'
               OR COALESCE(a.runtime_id, p.runtime_id) IS DISTINCT FROM p.runtime_id THEN NULL
          ELSE p.session_id END,
     p.work_dir,
     p.attempt + 1, COALESCE(sqlc.narg(max_attempts)::int, p.max_attempts), p.id,
-    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity',
+    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+        OR p.failure_reason IS NOT DISTINCT FROM 'prompt_policy_refused',
     p.is_leader_task,
     p.squad_id,
     p.usage_squad_id,
@@ -3673,6 +3710,23 @@ WHERE id = @id
   AND tier_parked
 RETURNING *;
 
+-- M-838: fail a parked auto tier row once the bounded park window expires and
+-- no fallback tier can take it. Same CAS shape as RestampQueuedTierTask: only
+-- a still-queued parked row moves, so a concurrent restamp or claim wins and
+-- this is a no-op (0 rows). The caller posts the explanatory error text as the
+-- task's failure message (one issue system comment via HandleFailedTasks).
+-- name: FailParkedTierTask :one
+UPDATE agent_task_queue
+SET status = 'failed',
+    completed_at = now(),
+    error = @error::text,
+    failure_reason = @failure_reason::text,
+    prepare_lease_expires_at = NULL
+WHERE id = @id
+  AND status = 'queued'
+  AND tier_parked
+RETURNING *;
+
 -- M-351: runtime-less queued rows a tier enqueue left behind when no tier had
 -- capacity. One row per (agent) per pass, oldest first, so a single sweep
 -- cannot starve one agent behind another's backlog. The caller resolves and
@@ -3702,6 +3756,79 @@ WHERE atq.status = 'queued'
   AND (a.use_tiers OR atq.tier_explicit OR a.subtype = 'role' OR atq.context->>'requested_preset_id' IS NOT NULL)
   AND a.workspace_id = $1
 ORDER BY atq.agent_id, COALESCE((atq.context->>'requested_tier_id')::uuid, CASE WHEN atq.tier_explicit THEN atq.tier_id END, '00000000-0000-0000-0000-000000000000'::uuid), atq.priority DESC, atq.created_at ASC, atq.id ASC;
+
+-- M-897: runtime-stamped queued rows whose tier may have filled up after
+-- enqueue. A task stamped on local-qwen4 at enqueue keeps that runtime stamp
+-- while other tiers free up, so it waits behind a full runtime instead of
+-- moving. The sweep re-resolves rows that waited past the bounded park window
+-- (created_at older than @older_than) and moves the ones whose stamped slot is
+-- full but another tier has capacity. Explicit picks (tier_explicit, preset)
+-- named their tier and are exempt — same rule as the runtimeless restamp.
+-- Bounded LIMIT ordered priority-first: the caller skips an agent's remaining
+-- rows for the pass once one of its rows finds no capacity anywhere, so one
+-- backlog cannot burn resolution queries for rows that would resolve the same
+-- way.
+-- name: ListStaleStampedTierTasks :many
+SELECT atq.*
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE atq.status = 'queued'
+  AND NOT atq.tier_parked
+  AND atq.tier_id IS NOT NULL
+  AND atq.runtime_id IS NOT NULL
+  AND NOT atq.tier_explicit
+  AND atq.context->>'requested_preset_id' IS NULL
+  AND atq.context->>'requested_tier_id' IS NULL
+  AND (a.use_tiers OR a.subtype = 'role')
+  AND atq.created_at < @older_than
+ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
+LIMIT @limit_n::int;
+
+-- M-897: workspace-scoped variant of the stale-stamped move sweep, run on
+-- offline->online flips (heartbeat recovery) alongside the runtimeless sweep.
+-- name: ListStaleStampedTierTasksForWorkspace :many
+SELECT atq.*
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE atq.status = 'queued'
+  AND NOT atq.tier_parked
+  AND atq.tier_id IS NOT NULL
+  AND atq.runtime_id IS NOT NULL
+  AND NOT atq.tier_explicit
+  AND atq.context->>'requested_preset_id' IS NULL
+  AND atq.context->>'requested_tier_id' IS NULL
+  AND (a.use_tiers OR a.subtype = 'role')
+  AND a.workspace_id = @workspace_id
+  AND atq.created_at < @older_than
+ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
+LIMIT @limit_n::int;
+
+-- M-897: move a still-queued tier-stamped row onto a freshly resolved tier.
+-- The CAS keeps this a pure capacity move: only a queued row still sitting on
+-- the expected runtime moves, so a concurrent claim (dispatched) or restamp
+-- wins and this is a no-op for it (0 rows, pgx.ErrNoRows). tier_parked is
+-- already FALSE on these rows; setting it again keeps the write idempotent
+-- with RestampQueuedTierTask.
+-- name: MoveQueuedTierTask :one
+UPDATE agent_task_queue
+SET runtime_id = @runtime_id,
+    model_override = @model_override,
+    thinking_level_override = @thinking_level_override,
+    service_tier_override = @service_tier_override,
+    tier_id = @tier_id,
+    tier_member_id = @tier_member_id,
+    tier_quality_fallback = @tier_quality_fallback,
+    tier_quality_unverified = @tier_quality_unverified,
+    context = CASE
+        WHEN COALESCE(@preset_fallback_reason::text, '') = ''
+        THEN COALESCE(context, '{}'::jsonb) - 'preset_fallback_reason'
+        ELSE COALESCE(context, '{}'::jsonb) || jsonb_build_object('preset_fallback_reason', @preset_fallback_reason::text)
+    END,
+    tier_parked = FALSE
+WHERE id = @id
+  AND status = 'queued'
+  AND runtime_id = @old_runtime_id
+RETURNING *;
 
 -- name: TaskPassedWorkOn :one
 -- Whether a run posted a comment on its issue, started another agent run

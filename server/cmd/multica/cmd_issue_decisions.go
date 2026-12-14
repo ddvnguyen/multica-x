@@ -13,11 +13,12 @@ import (
 )
 
 type issueDecision struct {
-	ID        string `json:"id"`
-	Problem   string `json:"problem"`
-	Decided   string `json:"decided"`
-	Rationale string `json:"rationale"`
-	Scope     string `json:"scope"`
+	ID         string `json:"id"`
+	Problem    string `json:"problem"`
+	Decided    string `json:"decided"`
+	Rationale  string `json:"rationale"`
+	Scope      string `json:"scope"`
+	OwnerQuote string `json:"owner_quote"`
 }
 
 var issueDecisionsCmd = &cobra.Command{
@@ -45,6 +46,7 @@ func init() {
 	issueDecisionAddCmd.Flags().String("problem-comment", "", "ID of the comment containing the question or problem")
 	issueDecisionAddCmd.Flags().String("supersedes", "", "Active decision record explicitly overridden")
 	issueDecisionAddCmd.Flags().String("scope", "issue", "Decision scope: issue or project")
+	issueDecisionAddCmd.Flags().String("quote", "", "Verbatim Owner excerpt to store; must be an exact subset of the cited comment (defaults to the full comment)")
 	issueDecisionAddCmd.Flags().String("output", "table", "Output format: table or json")
 	_ = issueDecisionAddCmd.MarkFlagRequired("problem")
 	_ = issueDecisionAddCmd.MarkFlagRequired("decided")
@@ -107,6 +109,7 @@ func runIssueDecisionAdd(cmd *cobra.Command, args []string) error {
 	problemCommentID, _ := cmd.Flags().GetString("problem-comment")
 	supersedes, _ := cmd.Flags().GetString("supersedes")
 	scope, _ := cmd.Flags().GetString("scope")
+	quote, _ := cmd.Flags().GetString("quote")
 	if scope != "issue" && scope != "project" {
 		return fmt.Errorf("invalid scope %q; valid values: issue, project", scope)
 	}
@@ -116,6 +119,9 @@ func runIssueDecisionAdd(cmd *cobra.Command, args []string) error {
 	}
 	if supersedes != "" {
 		body["supersedes_id"] = supersedes
+	}
+	if quote != "" {
+		body["quote"] = quote
 	}
 	var record issueDecision
 	if err := client.PostJSON(ctx, "/api/issues/"+url.PathEscape(issueRef.ID)+"/decision-records", body, &record); err != nil {

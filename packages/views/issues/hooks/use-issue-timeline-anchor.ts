@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { uiScaleFactor } from "@multica/core/appearance";
 import { useRestoredViewState, useViewStateWriter } from "../../platform";
 
 interface TimelineAnchor { commentId: string; offset: number }
@@ -49,8 +50,10 @@ export function useIssueTimelineAnchor({
       // placeholder on each scroll of a long thread.
       const el = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2)
         ?.closest<HTMLElement>('[id^="comment-"]');
+      // Shell-local px, because the restore path adds this to `scrollTop` and
+      // every rect inside `[data-ui-scale]` is zoomed.
       const anchor = el && container.contains(el)
-        ? { commentId: el.id.slice("comment-".length), offset: el.getBoundingClientRect().top - c.top }
+        ? { commentId: el.id.slice("comment-".length), offset: (el.getBoundingClientRect().top - c.top) / uiScaleFactor() }
         : null;
       write(key, anchor ? JSON.stringify(anchor) : undefined);
     };

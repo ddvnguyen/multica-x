@@ -229,6 +229,9 @@ export function RuntimesPage({
     () => buildWorkloadIndex(agents, snapshot),
     [agents, snapshot],
   );
+  // The Agents column counts agents that are still in use: archived agents
+  // keep their runtime binding in the record but no longer run there, so
+  // counting them inflated the machine row.
   const agentCountByRuntime = useMemo(() => {
     const counts = new Map<string, number>();
     for (const agent of agents) {
@@ -287,13 +290,14 @@ export function RuntimesPage({
         machine.runtimes.every((runtime) => runtime.provider === "qoder_cloud")
       ),
   );
-  const qoderAgentCount = agents.filter(
-    (agent) =>
-      !agent.archived_at &&
-      runtimes.some(
-        (runtime) =>
-          runtime.id === agent.runtime_id && runtime.provider === "qoder_cloud",
-      ),
+  // Same rule as the machine rows: archived agents keep their runtime
+  // binding but no longer run on it.
+  const qoderAgentCount = agents.filter((agent) =>
+    !agent.archived_at &&
+    runtimes.some(
+      (runtime) =>
+        runtime.id === agent.runtime_id && runtime.provider === "qoder_cloud",
+    ),
   ).length;
   const localMachine = machineList.find((machine) => machine.isCurrent);
 
@@ -933,7 +937,7 @@ function RuntimeStatusCell({
       if (machine.isCurrent && bootstrapping && machine.runtimes.length === 0) {
         return (
           <>
-            <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />
+            <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin" />
             <span className="truncate">{t(($) => $.page.bootstrapping.title)}</span>
           </>
         );
@@ -1094,7 +1098,7 @@ function MikaSetupCard({
               disabled={!runtimeId || bootstrapMika.isPending}
             >
               {bootstrapMika.isPending && (
-                <Loader2 aria-hidden className="size-4 animate-spin motion-reduce:animate-none" />
+                <Loader2 aria-hidden className="size-4 animate-spin" />
               )}
               {t(($) => $.mika_setup.action)}
             </Button>

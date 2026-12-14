@@ -1,4 +1,5 @@
 import type { VirtuosoHandle } from "react-virtuoso";
+import { uiScaleFactor } from "@multica/core/appearance";
 
 /** About two seconds of frames: content above the list settles well within it. */
 const REVEAL_LIST_MAX_FRAMES = 120;
@@ -67,7 +68,9 @@ export function revealTimelineList(
       return;
     }
     revealFramesLeft.set(list, left - 1);
-    container.scrollTop += list.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    // Shell-local px: rects are zoomed by Appearance → UI scaling, scrollTop is not.
+    container.scrollTop +=
+      (list.getBoundingClientRect().top - container.getBoundingClientRect().top) / uiScaleFactor();
     rafId = requestAnimationFrame(reveal);
   };
   reveal();
@@ -114,21 +117,27 @@ export function scrollToTimelineComment({
     onComplete?.();
   });
   const alignTarget = (el: HTMLElement, reveal = false) => {
+    // Everything written to the scroller is shell-local px (scrollTop,
+    // clientHeight, offsetHeight); every rect read is zoomed by UI scaling and
+    // is converted first, so a scale other than 100% neither overshoots nor
+    // oscillates a landing.
+    const scale = uiScaleFactor();
     const c = container.getBoundingClientRect();
     const e = el.getBoundingClientRect();
+    const height = e.height / scale;
     const thread = el.closest<HTMLElement>("[data-item-index]") ?? el.parentElement?.closest<HTMLElement>('[id^="comment-"]');
     const stickyBar = thread?.querySelector<HTMLElement>("[data-thread-sticky-bar]");
     const headerHeight = stickyBar && !el.contains(stickyBar) ? stickyBar.offsetHeight : 0;
     // Keep a tall comment's beginning visible below its enclosing sticky bar.
     // Centering its full height would put its header above the viewport.
-    const centeredOffset = Math.max(16 + headerHeight, (container.clientHeight - e.height) / 2);
+    const centeredOffset = Math.max(16 + headerHeight, (container.clientHeight - height) / 2);
     const viewportOffset = reveal || offset === undefined ? centeredOffset : offset;
-    const target = Math.max(0, container.scrollTop + e.top - c.top - viewportOffset);
+    const target = Math.max(0, container.scrollTop + (e.top - c.top) / scale - viewportOffset);
     const row = virtualizer ? el.closest<HTMLElement>("[data-item-index]") : null;
     if (row) {
       // Redirect the list's pending size corrections to the nested reply.
       virtualizer?.scrollToIndex({
-        index, align: "start", offset: e.top - row.getBoundingClientRect().top - viewportOffset,
+        index, align: "start", offset: (e.top - row.getBoundingClientRect().top) / scale - viewportOffset,
       });
     }
     // Native scrollIntoView also scrolls ancestors and can move the desktop

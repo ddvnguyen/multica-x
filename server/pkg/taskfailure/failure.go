@@ -23,8 +23,9 @@
 //     attributable to the platform/scheduler/runtime layer rather than
 //     anything the agent process did:
 //
-//     queued_expired, runtime_offline, runtime_reconnect_timeout,
-//     runtime_recovery, timeout, iteration_limit, agent_blocked,
+//     queued_expired, tier_exhausted, runtime_offline,
+//     runtime_reconnect_timeout, runtime_recovery, timeout, iteration_limit,
+//     agent_blocked,
 //     api_invalid_request, skill_bundle_unavailable,
 //     runtime_cli_timeout, environment_prepare_failed,
 //     local_directory_missing, invalid_task_identity,
@@ -70,6 +71,15 @@ const (
 	// runtime is offline). Written by ExpireStaleQueuedTasks.
 	ReasonQueuedExpired Reason = "queued_expired"
 
+	// ReasonTierExhausted: an auto-resolved tier row stayed parked past the
+	// bounded park window (M-838, default 10 minutes) and no tier flagged
+	// allow_fallback could take it. Written by the tier restamp sweep via
+	// FailParkedTierTask, never by the runtime-expiry sweep: the row fails
+	// in minutes with the cooling tiers named, instead of hours later as
+	// queued_expired. Non-retryable — the next attempt would park into the
+	// same exhausted capacity set.
+	ReasonTierExhausted Reason = "tier_exhausted"
+
 	// ReasonRuntimeOffline: the runtime owning a dispatched/running
 	// task went offline. Written by FailTasksForOfflineRuntimes.
 	ReasonRuntimeOffline Reason = "runtime_offline"
@@ -93,6 +103,17 @@ const (
 	// Written by FailStaleTasks (server) and the daemon's per-task
 	// agent timeout path.
 	ReasonTimeout Reason = "timeout"
+
+	// ReasonIdleWatchdog: the daemon's watchdog force-stopped a run whose
+	// backend went silent. It is not a statement about the task's work but
+	// about the provider: over the OpenCode ACP transport an upstream 429
+	// (rate limit) never fails the turn, so the run produces no message, no
+	// tool call and no output until the first-output watchdog kills it. The
+	// tier layer treats such a *wasted* stop (NoToolCallsStarted and zero
+	// output) as a member refusal: arm the member cooldown and fail over.
+	// A stop after real output is a genuine hang and keeps the flat path.
+	// Written by the daemon's idle_watchdog result branch.
+	ReasonIdleWatchdog Reason = "idle_watchdog"
 
 	// Process cleanup is a separate, non-retryable failure even when the
 	// provider succeeded or the user cancelled. Blocked successors do not
@@ -321,11 +342,13 @@ const (
 var allReasons = []Reason{
 	// Platform / scheduler side.
 	ReasonQueuedExpired,
+	ReasonTierExhausted,
 	ReasonRuntimeOffline,
 	ReasonRuntimeAccessRevoked,
 	ReasonRuntimeReconnectTimeout,
 	ReasonRuntimeRecovery,
 	ReasonTimeout,
+	ReasonIdleWatchdog,
 	ReasonProcessCleanupUnconfirmed,
 	ReasonProcessCleanupBlocked,
 	ReasonIterationLimit,

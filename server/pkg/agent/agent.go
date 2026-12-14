@@ -102,6 +102,23 @@ type ExecOptions struct {
 	// daemon-wide zero still disables the watchdog entirely, and an in-flight
 	// tool continues to use the separate tool watchdog budget.
 	IdleWatchdogTimeout time.Duration
+	// TierFirstOutputTimeout optionally shortens the first-output budget for an
+	// auto-tier claim (M-919): the server sends 30s for a cloud tier and 120s
+	// for a local tier, so a refusing tier moves on in tens of seconds while a
+	// slow local prefill keeps its minute-plus. Zero keeps the daemon's global
+	// DefaultAgentFirstOutputWatchdog, which is what an explicit pick and a
+	// tier-less run use. The daemon-wide watchdog zero (disabled) still wins.
+	TierFirstOutputTimeout time.Duration
+	// FirstOutputWatchdog is the effective bound the daemon's watchdog applies
+	// to a run that has produced no message yet: the first-output budget when
+	// it is armed, otherwise the idle window, and zero when the watchdog suite
+	// is disabled. The daemon fills it in before Execute so a backend can
+	// decide, from inside the run, whether waiting longer is futile — the
+	// opencode ACP backend fails a known provider rate limit whose scheduled
+	// retry lands after this bound instead of going silent until the watchdog
+	// kills the turn as idle_watchdog (M-889). Zero means "no bound known":
+	// the backend keeps waiting.
+	FirstOutputWatchdog time.Duration
 	// HandshakeTimeout bounds startup RPCs for providers with a long-lived
 	// protocol transport, including Codex app-server and Claude SDK hooks;
 	// zero uses the provider default rather than disabling the bound.
@@ -122,7 +139,7 @@ type ExecOptions struct {
 	// empty for every run that resumes or starts fresh. S3-B2 (M-138) sent it
 	// to dsh only, with Seed; S3 generalized it to every harness with a
 	// verified native fork (`claude --resume <id> --fork-session`,
-	// `opencode2 run --session <id> --fork` or ACP `session/fork`, codex
+	// `opencode run --session <id> --fork` or ACP `session/fork`, codex
 	// `thread/fork`, pi `--fork <id>`). The child gets a NEW session id and
 	// reads the parent's prompt cache; the daemon never sets it for a
 	// harness without a native fork (SessionForkSupported).

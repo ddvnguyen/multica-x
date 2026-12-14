@@ -198,6 +198,8 @@ export function AccountTab() {
 
       <GitIdentitySection />
 
+      <GitIdentitySection />
+
       <SettingsSection title={t(($) => $.workspace.danger_zone)}>
         <SettingsCard>
           <SettingsRow

@@ -81,7 +81,7 @@ export function DashboardLayout({
               <WorkspacePresencePrefetch />
               <AppRail className="hidden md:flex" />
               <CompactNavSheet />
-              <div className="flex min-w-0 flex-1 flex-col">
+              <div data-ui-scale="" className="flex min-w-0 flex-1 flex-col">
                 {header}
                 <AppShellCard>
                   <NavigationProgress />

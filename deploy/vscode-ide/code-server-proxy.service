@@ -1,0 +1,15 @@
+[Unit]
+Description=code-server antigravity proxy (127.0.0.1:8096 -> 127.0.0.1:8097)
+After=code-server.service
+Wants=code-server.service
+PartOf=code-server.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/lib/code-server-current/lib/node %h/.local/share/multica-ide/antigravity-proxy.mjs
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

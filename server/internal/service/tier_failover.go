@@ -18,12 +18,126 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
+
+// DefaultTierFailoverMaxAttempts bounds one auto-tier chain (M-919, Owner
+// decision 01a26f7f-871a-721b-a13a-2217a5ba4821): a turn is tried on at most
+// five tier members before the last failure becomes terminal, with one summary
+// naming every tried tier instead of an endless silent chain of replacements.
+const DefaultTierFailoverMaxAttempts = 5
+
+// tierFailoverMaxAttemptsEnv overrides the chain bound without a code change.
+// A value below 1 falls back to the default: zero attempts would mean a tier
+// failure never reaches a provider at all.
+const tierFailoverMaxAttemptsEnv = "MULTICA_TIER_FAILOVER_MAX_ATTEMPTS"
+
+// TierFailoverMaxAttempts is the effective chain bound, exported for the wire
+// shape the UI reads.
+func TierFailoverMaxAttempts() int { return tierFailoverMaxAttempts() }
+
+func tierFailoverMaxAttempts() int {
+	raw := strings.TrimSpace(os.Getenv(tierFailoverMaxAttemptsEnv))
+	if raw == "" {
+		return DefaultTierFailoverMaxAttempts
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		return DefaultTierFailoverMaxAttempts
+	}
+	return n
+}
+
+// failoverChainHop is one superseded attempt in a chain: which run, on which
+// tier member, and why it was left behind. It is the structured form of the
+// chain the UI lists on the terminal card and in Execution history.
+//
+// Attempt is the 1-based position of that attempt in the chain, so a reader
+// never has to count rows to know "attempt 3 of 5".
+type failoverChainHop struct {
+	TaskID    string `json:"task_id,omitempty"`
+	TierID    string `json:"tier_id,omitempty"`
+	TierName  string `json:"tier_name,omitempty"`
+	RuntimeID string `json:"runtime_id,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Attempt   int    `json:"attempt,omitempty"`
+}
+
+// failoverChain is the metadata a chain carries across hops (M-919). It rides
+// the task's prompt context, so no schema change is needed and every consumer
+// (serializer, UI, next hop) reads the same record.
+type failoverChain struct {
+	RootTaskID string             `json:"failover_root_task_id,omitempty"`
+	Attempt    int                `json:"failover_attempt,omitempty"`
+	History    []failoverChainHop `json:"failover_history,omitempty"`
+}
+
+// failoverChainFromContext reads the chain off a task's JSONB context. A task
+// outside a chain (the common case) reads as the zero value.
+func failoverChainFromContext(raw []byte) failoverChain {
+	var chain failoverChain
+	if len(raw) == 0 {
+		return chain
+	}
+	_ = json.Unmarshal(raw, &chain)
+	return chain
+}
+
+// selectionRefusalCooldown reports whether a refusal is a tier-selection
+// failure that should cool its member (M-919): auth/access and upstream
+// server errors only when the run produced nothing at all. After real output
+// they are about the work, not the provider.
+func selectionRefusalCooldown(failureReason string, zeroOutput bool) bool {
+	if !zeroOutput {
+		return false
+	}
+	return failureReason == taskfailure.ReasonAgentProviderAuthOrAccess.String() ||
+		failureReason == taskfailure.ReasonAgentProviderServerError.String()
+}
+
+// failoverSupersededByID reads the id of the run that replaced a superseded
+// attempt (M-919). Empty for any other task.
+func failoverSupersededByID(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var carrier struct {
+		ID string `json:"failover_superseded_by_task_id"`
+	}
+	if err := json.Unmarshal(raw, &carrier); err != nil {
+		return ""
+	}
+	return carrier.ID
+}
+
+// withFailoverSuperseded returns the task context carrying the superseded
+// marker for replacementID. It mirrors the DAO's SetTaskFailoverSupersededBy
+// on the in-memory row so a failure event published in the same tick already
+// names the successor.
+func withFailoverSuperseded(raw []byte, replacementID string) []byte {
+	if replacementID == "" {
+		return raw
+	}
+	merged := map[string]any{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &merged)
+	}
+	merged["failover_superseded_by_task_id"] = replacementID
+	out, err := json.Marshal(merged)
+	if err != nil {
+		return raw
+	}
+	return out
+}
 
 // tierFailoverEligible is the decision table for handing a failed run to the
 // agent's next tier. It is pure so every guard is testable without a database.
@@ -35,12 +149,25 @@ import (
 //   - a chat turn has its own retry/error surface, and re-running it outside
 //     that surface would double-speak in the transcript;
 //   - an autopilot run is scheduled by its own rule, not by the issue's queue;
-//   - a reason outside the two provider refusals is about the work, not the
-//     provider, so another tier would fail the same way;
+//   - a reason outside the two provider refusals, the three runtime-down
+//     reasons, or a wasted silent stop (which is a provider refusal over a
+//     transport that swallows the 429) is about the work, not the provider,
+//     so another tier would fail the same way;
 //   - retried is true when the auto-retry path already produced a child — two
 //     successors for one failure would double the work.
-func tierFailoverEligible(task db.AgentTaskQueue, failureReason string, retried bool) bool {
-	if retried || !tierResettingReasons[failureReason] {
+func tierFailoverEligible(task db.AgentTaskQueue, failureReason string, retried, idleWatchdogWasted, zeroOutput bool) bool {
+	if retried {
+		return false
+	}
+	// M-919: a refusal that happened during tier selection — before the run
+	// produced any tool call or output — is a provider property, not the
+	// work's. Auth/access and upstream-server refusals join the failover set
+	// only in that zero-output shape: the same reasons after real work mean
+	// the turn genuinely failed, and another tier would fail it the same way.
+	selectionRefusal := zeroOutput && (failureReason == taskfailure.ReasonAgentProviderAuthOrAccess.String() ||
+		failureReason == taskfailure.ReasonAgentProviderServerError.String())
+	if !tierResettingReasons[failureReason] && !tierRuntimeDownReasons[failureReason] && !idleWatchdogWasted &&
+		!tierCooldownReasons[failureReason] && !selectionRefusal {
 		return false
 	}
 	if !task.TierID.Valid || task.TierExplicit {
@@ -55,6 +182,11 @@ func tierFailoverEligible(task db.AgentTaskQueue, failureReason string, retried 
 // failoverTierRun enqueues one replacement run for a failed auto-resolved tier
 // run, through the same resolver a trigger uses: the member that just failed is
 // cooling, so it is skipped and the next eligible tier (or member) is stamped.
+//
+// It reports whether a replacement was enqueued. Callers suppress the failure's
+// system comment and failure broadcast on true, so a successful failover moves
+// the work silently instead of flooding the issue with a red error for a run
+// that already has a successor (M-914).
 //
 // The replacement keeps the issue, the trigger comment, the coalesced comments
 // and the originator, so it is the same turn of work continued on another
@@ -75,45 +207,83 @@ func tierFailoverEligible(task db.AgentTaskQueue, failureReason string, retried 
 //
 // Every exit is best-effort: the failed task's own status is already committed,
 // and a failover that cannot be enqueued must never turn that into an error.
-func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQueue, failureReason string) {
+// The returned string is the replacement task id ("" when none was
+// enqueued). Callers use it to stamp the failed row as superseded before the
+// failure event goes out, so a live client never flashes the red card for an
+// attempt that already has a successor.
+func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQueue, failureReason string) (string, bool) {
 	if !failed.IssueID.Valid {
-		return
+		return "", false
 	}
 	agent, err := s.Queries.GetAgent(ctx, failed.AgentID)
 	if err != nil {
 		slog.Warn("tier failover: load agent failed",
 			"task_id", util.UUIDToString(failed.ID), "error", err)
-		return
+		return "", false
 	}
 	issue, err := s.Queries.GetIssue(ctx, failed.IssueID)
 	if err != nil {
 		slog.Warn("tier failover: load issue failed",
 			"task_id", util.UUIDToString(failed.ID), "error", err)
-		return
+		return "", false
 	}
 	// A run only ever acts inside its own workspace; a mismatch means the row
 	// was moved or the ids are stale, and either way there is nothing to retry.
 	if issue.WorkspaceID != agent.WorkspaceID {
-		return
+		return "", false
+	}
+
+	// M-919: the chain bound. failover_attempt counts the attempts already
+	// made in this turn (1 for the original run). A row already at the bound
+	// ends terminally instead of handing the work to yet another member.
+	chain := failoverChainFromContext(failed.Context)
+	attempt := chain.Attempt
+	if attempt < 1 {
+		attempt = 1
+	}
+	maxAttempts := tierFailoverMaxAttempts()
+	if attempt >= maxAttempts {
+		slog.Info("tier failover skipped: attempt chain exhausted",
+			"task_id", util.UUIDToString(failed.ID),
+			"issue_id", util.UUIDToString(failed.IssueID),
+			"failover_attempt", attempt,
+			"max_attempts", maxAttempts,
+			"failure_reason", failureReason,
+		)
+		return "", false
 	}
 
 	// The bound. The resolver is the single authority on which tier members are
 	// eligible (enabled, online, not cooling, with a free slot), so asking it
 	// before enqueueing is what makes "no eligible member → no new run" exact:
 	// it reports errNoTierCapacity once the whole selected set is cooling.
+	//
+	// M-914: a momentarily full set is backpressure, not the end of the chain.
+	// When every remaining non-cooling auto tier is only busy, the enqueue
+	// below still inserts a tier_parked=true replacement that takes the next
+	// freed slot instead of dropping the turn. Only a set with no healthy
+	// tier left (all cooling/offline/disabled) skips.
 	if rerr := s.resolveFailoverTier(ctx, agent, issue, failed.TriggerCommentID, failed.OriginatorUserID); rerr != nil {
 		if !errors.Is(rerr, errNoTierCapacity) {
 			slog.Warn("tier failover: resolve next tier failed",
 				"task_id", util.UUIDToString(failed.ID), "error", rerr)
-			return
+			return "", false
 		}
-		slog.Info("tier failover skipped: no eligible tier member",
+		if !s.hasParkableFailoverTier(ctx, agent, issue) {
+			slog.Info("tier failover skipped: no eligible tier member",
+				"task_id", util.UUIDToString(failed.ID),
+				"issue_id", util.UUIDToString(failed.IssueID),
+				"agent_id", util.UUIDToString(failed.AgentID),
+				"failure_reason", failureReason,
+			)
+			return "", false
+		}
+		slog.Info("tier failover parking: no free slot, enqueueing parked replacement",
 			"task_id", util.UUIDToString(failed.ID),
 			"issue_id", util.UUIDToString(failed.IssueID),
 			"agent_id", util.UUIDToString(failed.AgentID),
 			"failure_reason", failureReason,
 		)
-		return
 	}
 
 	// Someone or something may already have queued this turn's successor (a
@@ -122,13 +292,13 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 	if successor, herr := hasRunnableSuccessor(ctx, s.Queries, failed); herr != nil {
 		slog.Warn("tier failover: successor check failed",
 			"task_id", util.UUIDToString(failed.ID), "error", herr)
-		return
+		return "", false
 	} else if successor {
 		slog.Info("tier failover skipped: a successor is already pending",
 			"task_id", util.UUIDToString(failed.ID),
 			"issue_id", util.UUIDToString(failed.IssueID),
 		)
-		return
+		return "", false
 	}
 
 	// M-699: a wakeup-fired run's prompt is its wakeup note, not the trigger
@@ -136,6 +306,63 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 	// wakeup identity (see the doc comment).
 	handoffNote, extraContext := failoverInheritedWakeupContext(failed)
 
+	// M-853: stamp where this replacement came from so the UI can explain the
+	// switch ("switched from X: quota / runtime down"). The failed member's
+	// tier name is loaded best-effort; an empty name degrades to the tier id.
+	tierName := ""
+	if failed.TierID.Valid {
+		if mt, err := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
+			ID:          failed.TierID,
+			WorkspaceID: agent.WorkspaceID,
+		}); err == nil {
+			tierName = mt.Name
+		}
+	}
+	failoverFrom := map[string]any{
+		"tier_id":    util.UUIDToString(failed.TierID),
+		"tier_name":  tierName,
+		"runtime_id": util.UUIDToString(failed.RuntimeID),
+		"reason":     failureReason,
+	}
+	merged := map[string]any{}
+	if len(extraContext) > 0 {
+		_ = json.Unmarshal(extraContext, &merged)
+	}
+	if _, ok := merged["failover_of_task_id"]; !ok {
+		merged["failover_of_task_id"] = util.UUIDToString(failed.ID)
+	}
+	merged["failover_from"] = failoverFrom
+	// M-919: carry the chain across hops. The root is the first failed run of
+	// this turn, preserved verbatim so every attempt can be grouped under it;
+	// the replacement is attempt+1; and the hop just taken is appended to the
+	// history so the terminal card can name every tier that was tried.
+	rootTaskID := chain.RootTaskID
+	if rootTaskID == "" {
+		rootTaskID = util.UUIDToString(failed.ID)
+	}
+	hop := failoverChainHop{
+		TaskID:    util.UUIDToString(failed.ID),
+		TierID:    util.UUIDToString(failed.TierID),
+		TierName:  tierName,
+		RuntimeID: util.UUIDToString(failed.RuntimeID),
+		Reason:    failureReason,
+		Attempt:   attempt,
+	}
+	merged["failover_root_task_id"] = rootTaskID
+	merged["failover_attempt"] = attempt + 1
+	merged["failover_history"] = append(append([]failoverChainHop(nil), chain.History...), hop)
+	if b, err := json.Marshal(merged); err == nil {
+		extraContext = b
+	}
+
+	// M-914: a comment-triggered run is a conversation the person started, so
+	// the replacement keeps the Named origin and stays admissible on a
+	// blocked issue. A derived run keeps OriginDerived and is still refused
+	// there. Either way the guard inside the enqueue below stays authoritative.
+	origin := OriginDerived
+	if failed.TriggerCommentID.Valid || len(failed.CoalescedCommentIds) > 0 {
+		origin = OriginNamed
+	}
 	replacement, err := s.enqueueIssueTaskWithCommentPlanAndOverride(
 		ctx,
 		issue,
@@ -146,9 +373,9 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 		failed.OriginatorUserID,
 		pgtype.UUID{},        // rerunOfTaskID: a failover is not a manual rerun
 		pgtype.Timestamptz{}, // fireAt: dispatch now
-		OriginDerived,        // a failover is derived from the failed run, not named by a person
-		false,                // freshRerun
-		false,                // wasCorrected
+		origin,
+		false, // freshRerun
+		false, // wasCorrected
 		TierTriggerOverride{},
 		extraContext,
 	)
@@ -156,8 +383,11 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 		switch {
 		case errors.Is(err, errNoTierCapacity),
 			errors.Is(err, ErrIssueInTriage),
+			errors.Is(err, ErrIssueHasBlockers),
 			errors.Is(err, ErrDuplicatePendingTask):
 			// Expected outcomes, each already logged where it is decided.
+			// ErrIssueHasBlockers only survives the Named preservation above
+			// for derived runs, which stay refused there by design.
 			slog.Info("tier failover not enqueued",
 				"task_id", util.UUIDToString(failed.ID),
 				"error", err,
@@ -169,11 +399,29 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 				"error", err,
 			)
 		}
-		return
+		return "", false
+	}
+
+	// M-919: mark the attempt as superseded by the replacement it just
+	// produced. The stamp is best-effort — the replacement is already queued,
+	// and a failed stamp only means the timeline falls back to the older
+	// retry_pending suppression instead of the superseded-id fold.
+	replacementID := util.UUIDToString(replacement.ID)
+	if err := s.Queries.SetTaskFailoverSupersededBy(ctx, db.SetTaskFailoverSupersededByParams{
+		SupersededBy: replacementID,
+		ID:           failed.ID,
+	}); err != nil {
+		slog.Warn("tier failover: stamp superseded-by failed",
+			"task_id", util.UUIDToString(failed.ID),
+			"replacement_task_id", replacementID,
+			"error", err,
+		)
 	}
 
 	slog.Info("tier failover enqueued",
 		"failed_task_id", util.UUIDToString(failed.ID),
+		"failover_attempt", attempt+1,
+		"max_attempts", maxAttempts,
 		"replacement_task_id", util.UUIDToString(replacement.ID),
 		"issue_id", util.UUIDToString(failed.IssueID),
 		"agent_id", util.UUIDToString(failed.AgentID),
@@ -182,6 +430,7 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 		"replacement_member_id", util.UUIDToString(replacement.TierMemberID),
 		"failure_reason", failureReason,
 	)
+	return replacementID, true
 }
 
 // resolveFailoverTier asks the same decision point the replacement enqueue
@@ -203,6 +452,92 @@ func (s *TaskService) resolveFailoverTier(ctx context.Context, agent db.Agent, i
 		return errNoTierCapacity
 	}
 	return nil
+}
+
+// hasParkableFailoverTier reports whether the agent/Role has at least one
+// enabled, non-cooling auto tier whose runtime is claimable (M-914). Slot
+// occupancy is deliberately ignored: a tier that is only busy takes the
+// parked replacement as soon as a slot frees, while a set where every tier is
+// cooling, offline or disabled has nothing to park onto.
+//
+// It mirrors the candidate enumeration of the two auto resolvers (agent
+// selections in resolveAgentTierForIssue, the role-keyed index in
+// resolveRoleTier) without the capacity check, so the park decision and the
+// enqueue agree on which tiers exist.
+func (s *TaskService) hasParkableFailoverTier(ctx context.Context, agent db.Agent, issue db.Issue) bool {
+	var candidates []db.ModelTier
+	if roleRunEnabled(ctx, s, agent) {
+		roleKey := ""
+		if agent.TierRole.Valid {
+			roleKey = normalizeTierRole(agent.TierRole.String)
+		}
+		if !tierRoleKeyPattern.MatchString(roleKey) {
+			return false
+		}
+		tiers, _, _, err := s.roleTierCandidates(ctx, agent.WorkspaceID, roleKey)
+		if err != nil || len(tiers) == 0 {
+			return false
+		}
+		candidates = tiers
+	} else {
+		if !agent.UseTiers {
+			return false
+		}
+		role := tierAgentRole(agent)
+		selections, err := s.Queries.ListAgentTiersForRole(ctx, db.ListAgentTiersForRoleParams{
+			AgentID: agent.ID,
+			Role:    role,
+		})
+		if err != nil {
+			return false
+		}
+		roleConfig := s.tierRoleConfig(ctx, selections, role)
+		for _, sel := range selections {
+			if !sel.Enabled || sel.ManualOnly {
+				continue
+			}
+			if role == "" {
+				if !sel.AutoPick {
+					continue
+				}
+			} else if setting, ok := roleConfig[util.UUIDToString(sel.ID)]; !ok || !setting.autoPick {
+				continue
+			}
+			candidates = append(candidates, sel)
+		}
+	}
+	if len(candidates) == 0 {
+		return false
+	}
+	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, candidates)
+	now := time.Now()
+	for _, t := range candidates {
+		if t.ManualOnly {
+			continue
+		}
+		members := membersByTier[util.UUIDToString(t.ID)]
+		if len(members) == 0 {
+			if tierCoolingDown(t.CooldownUntil, now) {
+				continue
+			}
+			if !t.RuntimeID.Valid {
+				continue
+			}
+			if rt, ok := runtimes[util.UUIDToString(t.RuntimeID)]; ok && isRuntimeClaimable(rt) {
+				return true
+			}
+			continue
+		}
+		for _, m := range members {
+			if !m.Enabled || tierCoolingDown(m.CooldownUntil, now) || !m.RuntimeID.Valid {
+				continue
+			}
+			if rt, ok := runtimes[util.UUIDToString(m.RuntimeID)]; ok && isRuntimeClaimable(rt) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // failoverInheritedWakeupContext returns the prompt context a replacement must

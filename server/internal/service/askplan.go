@@ -360,6 +360,11 @@ func (s *TaskService) resumeAnsweredQuestionCard(ctx context.Context, card db.Ag
 		}
 	}
 	postAskPlanResumeCommit(ctx, s, resumeTask)
+	// M-928: the answer is committed and the resume (or the pending run
+	// carrying the handoff) is enqueued, so the park is no longer a live
+	// human wait. Settle it terminal — best-effort: the answer already
+	// landed and must not fail because the settle did.
+	s.settleParkedAskPlanTask(ctx, parked.ID)
 	// M-333: the answer closed the card, so its ask inbox rows are stale for
 	// every member. Archive them now (post-commit — a failure leaves them for
 	// the lazy sweep on list) with the parked task id, which also resolves the
@@ -415,6 +420,19 @@ func buildDefaultAnswers(questions json.RawMessage) (json.RawMessage, error) {
 func postAskPlanResumeCommit(ctx context.Context, s *TaskService, resumeTask db.AgentTaskQueue) {
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, resumeTask)
 	s.NotifyTaskEnqueued(ctx, resumeTask)
+}
+
+// settleParkedAskPlanTask marks a parked ask/plan task terminal once its
+// answer/verdict resume is enqueued (M-928). The parked row keeps its
+// evidence kind + ref — the resume task's rerun_of_task_id still resolves
+// the session through it — but sweeps now read zero active human waits for
+// the issue. Best-effort by design: the answer/verdict already committed, so
+// a settle failure is logged, never returned.
+func (s *TaskService) settleParkedAskPlanTask(ctx context.Context, parkedID pgtype.UUID) {
+	if _, err := s.Queries.SettleParkedAskPlanTask(ctx, parkedID); err != nil {
+		slog.Warn("ask/plan resume: settle parked task failed",
+			"parked_task_id", util.UUIDToString(parkedID), "error", err)
+	}
 }
 
 // attachAskPlanHandoffToPendingTask carries an answer/verdict handoff onto the
@@ -677,6 +695,12 @@ func (s *TaskService) ReviewPlan(ctx context.Context, planID, workspaceID, revie
 				if err != nil {
 					return fmt.Errorf("load issue for promotion: %w", err)
 				}
+				// M-902: freeze the Owner's pre-plan text above the rendered
+				// plan instead of overwriting it, so the original spec and
+				// acceptance criteria stay verifiable after approval. The
+				// header check keeps re-approvals from double-nesting the
+				// frozen section.
+				body = freezeOriginalOwnerSpec(targetIssue.Description.String, body)
 				updated, err := qtx.UpdateIssue(ctx, db.UpdateIssueParams{
 					ID:               approved.IssueID,
 					Description:      pgtype.Text{String: body, Valid: true},
@@ -783,6 +807,9 @@ func (s *TaskService) ReviewPlan(ctx context.Context, planID, workspaceID, revie
 		return plan, nil, promoted, err
 	}
 	postAskPlanResumeCommit(ctx, s, task)
+	// M-928: the verdict is committed and the resume (or the pending run
+	// carrying the handoff) is enqueued — same settle as the answer path.
+	s.settleParkedAskPlanTask(ctx, parked.ID)
 	return plan, &task, promoted, nil
 }
 
@@ -933,6 +960,45 @@ func hasReviewComment(comments json.RawMessage, note string) bool {
 		}
 	}
 	return false
+}
+
+// frozenOwnerSpecHeader marks the immutable Owner-authored section that
+// plan approval preserves above the rendered plan (M-902).
+const frozenOwnerSpecHeader = "## Original Owner Spec / AC"
+
+// frozenOwnerSpecEndMarker delimits the end of the frozen Owner spec block so
+// a subsequent plan approval can extract it verbatim instead of dropping it
+// (M-902).
+const frozenOwnerSpecEndMarker = "<!-- m902:end-frozen-spec -->"
+
+// freezeOriginalOwnerSpec preserves the issue's pre-plan Owner description
+// above the rendered plan body. An empty prior description adds nothing. When
+// the prior description already carries a frozen section (re-approval), the
+// frozen block (header..end marker) is extracted and prepended to the new
+// plan body so the original spec survives with the new plan swapped in,
+// instead of being overwritten.
+func freezeOriginalOwnerSpec(priorDescription, planBody string) string {
+	prior := strings.TrimSpace(priorDescription)
+	if prior == "" {
+		return planBody
+	}
+	if i := strings.Index(prior, frozenOwnerSpecHeader); i >= 0 {
+		block := prior[i:]
+		if j := strings.Index(block, frozenOwnerSpecEndMarker); j >= 0 {
+			block = strings.TrimSpace(block[:j+len(frozenOwnerSpecEndMarker)])
+			return block + "\n\n" + planBody
+		}
+		// Legacy (pre-marker) layout: split the frozen spec from the trailing
+		// rendered plan at the first "\n\n## " heading that follows the header.
+		if j := strings.Index(block[len(frozenOwnerSpecHeader):], "\n\n## "); j >= 0 {
+			j += len(frozenOwnerSpecHeader)
+			block = strings.TrimSpace(block[:j])
+			return block + "\n\n" + frozenOwnerSpecEndMarker + "\n\n" + planBody
+		}
+		// No trailing plan detected: treat the whole prior as the frozen block.
+		return strings.TrimSpace(block) + "\n\n" + frozenOwnerSpecEndMarker + "\n\n" + planBody
+	}
+	return frozenOwnerSpecHeader + "\n\n" + prior + "\n\n" + frozenOwnerSpecEndMarker + "\n\n" + planBody
 }
 
 // renderPlanBody is the port of team-room's renderPlanBody (ledger.ts

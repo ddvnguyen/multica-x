@@ -44,6 +44,7 @@ import { CustomStatusChip } from "./custom-status-chip";
 import { IssueBlockedMarker } from "./issue-blockers";
 import { IssueDuplicateOfMarker } from "./issue-duplicates";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
+import { LatestRunTierBadge } from "./latest-run-tier-badge";
 import { IssuePullRequestChips, useIssuePullRequestSummaries } from "./pull-request-chips";
 import { useIssueSurfaceActionsOptional } from "../surface/actions-context";
 import { useIssueSurfaceSelection } from "../surface/selection-context";
@@ -159,6 +160,8 @@ function ListRowContent({
   const showStartDateSlot = !!storeProperties.startDate;
   const showDueDateSlot = !!storeProperties.dueDate;
   const showLabels = !!storeProperties.labels && labels.length > 0;
+  // Language-neutral parent pill for child rows (see board-card.tsx).
+  const isSubIssue = issue.parent_issue_id != null;
   const pullRequests = useIssuePullRequestSummaries(issue.id, storeProperties.pullRequests);
   const showPullRequests = !!storeProperties.pullRequests && pullRequests.length > 0;
 
@@ -330,11 +333,24 @@ function ListRowContent({
           className={`flex min-w-0 flex-1 items-center gap-1.5 outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:outline-ring ${isDragging ? "pointer-events-none" : ""}`}
           {...peekLinkProps}
         >
-          <span className="truncate">{issue.title}</span>
+          <span className="min-w-16 shrink-0 text-caption text-issue-row-identifier">
+            {issue.identifier}
+          </span>
+          <LatestRunTierBadge stamp={issue.latest_run} />
+          <span className="min-w-0 truncate">{issue.title}</span>
           {/* Keep custom names visible when this row appears outside a status section. */}
           <CustomStatusChip status={issue.status} className="shrink-0" />
           <IssueBlockedMarker issue={issue} className="relative z-10" />
           <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
+          {isSubIssue && (
+            <span
+              title={t(($) => $.detail.sub_issue_of)}
+              aria-label={t(($) => $.detail.sub_issue_of)}
+              className="inline-flex shrink-0 items-center rounded-full bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground"
+            >
+              <span aria-hidden="true">{"↳"}</span>
+            </span>
+          )}
           {showChildProgress && (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5">
               <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />

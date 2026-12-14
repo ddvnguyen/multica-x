@@ -56,30 +56,32 @@ var (
 // row's own (OR-mirrored) auto_pick flag is deliberately NOT consulted.
 // agent_tier selections are deliberately NOT consulted for a Role. The
 // returned idx map is the role-specific order key used by the quality
-// fallback's tie-break.
-func (s *TaskService) roleTierCandidates(ctx context.Context, workspaceID pgtype.UUID, roleKey string) ([]db.ModelTier, map[string]int32, error) {
+// fallback's tie-break; the min_difficulty map is the M-888 difficulty gate.
+func (s *TaskService) roleTierCandidates(ctx context.Context, workspaceID pgtype.UUID, roleKey string) ([]db.ModelTier, map[string]int32, map[string]int, error) {
 	var none []db.ModelTier
 	if roleKey == "" || s == nil || s.Queries == nil {
-		return none, nil, nil
+		return none, nil, nil, nil
 	}
 	indexRows, err := s.Queries.ListModelTierRolesByWorkspace(ctx, workspaceID)
 	if err != nil {
-		return none, nil, err
+		return none, nil, nil, err
 	}
 	autoPickByTier := make(map[string]bool)
 	idxByTier := make(map[string]int32)
+	minDifficultyByTier := make(map[string]int)
 	for _, row := range indexRows {
 		if row.Role == roleKey {
 			idxByTier[util.UUIDToString(row.TierID)] = row.Idx
 			autoPickByTier[util.UUIDToString(row.TierID)] = row.AutoPick
+			minDifficultyByTier[util.UUIDToString(row.TierID)] = int(row.MinDifficulty)
 		}
 	}
 	if len(idxByTier) == 0 {
-		return none, nil, nil
+		return none, nil, nil, nil
 	}
 	tiers, err := s.Queries.ListModelTiers(ctx, workspaceID)
 	if err != nil {
-		return none, nil, err
+		return none, nil, nil, err
 	}
 	candidates := make([]db.ModelTier, 0, len(idxByTier))
 	for _, tier := range tiers {
@@ -103,7 +105,7 @@ func (s *TaskService) roleTierCandidates(ctx context.Context, workspaceID pgtype
 		}
 		return util.UUIDToString(candidates[i].ID) < util.UUIDToString(candidates[j].ID)
 	})
-	return candidates, idxByTier, nil
+	return candidates, idxByTier, minDifficultyByTier, nil
 }
 
 // roleAutoPickTiers returns the tier ids model_tier_role marks auto-pickable
@@ -124,6 +126,27 @@ func (s *TaskService) roleAutoPickTiers(ctx context.Context, workspaceID pgtype.
 		}
 	}
 	return autoPick, nil
+}
+
+// roleMinDifficulty returns the min_difficulty the role row sets for one
+// tier (M-888). A missing row is 1 — the same default the column carries.
+func (s *TaskService) roleMinDifficulty(ctx context.Context, workspaceID pgtype.UUID, roleKey string, tierID pgtype.UUID) int {
+	if roleKey == "" || s == nil || s.Queries == nil {
+		return 1
+	}
+	rows, err := s.Queries.ListModelTierRolesByWorkspace(ctx, workspaceID)
+	if err != nil {
+		return 1
+	}
+	for _, row := range rows {
+		if row.Role == roleKey && util.UUIDToString(row.TierID) == util.UUIDToString(tierID) {
+			if row.MinDifficulty < 1 {
+				return 1
+			}
+			return int(row.MinDifficulty)
+		}
+	}
+	return 1
 }
 
 // roleExplicitTier validates a forced pick for a Role. The named tier must be
@@ -251,7 +274,7 @@ func memberHitsRoleTargets(targets []db.AgentInvocationTarget, userID string) bo
 // list, reusing the Agent tier resolver's capacity/quality helpers verbatim.
 func (s *TaskService) resolveRoleTier(ctx context.Context, role db.Agent, roleKey string, issueID pgtype.UUID, properties []byte) (tierResolution, error) {
 	var none tierResolution
-	candidates, idxByTier, err := s.roleTierCandidates(ctx, role.WorkspaceID, roleKey)
+	candidates, idxByTier, minDifficultyByTier, err := s.roleTierCandidates(ctx, role.WorkspaceID, roleKey)
 	if err != nil {
 		return none, err
 	}
@@ -260,17 +283,23 @@ func (s *TaskService) resolveRoleTier(ctx context.Context, role db.Agent, roleKe
 	}
 	important, complex := 1, 1
 	if issueID.Valid {
-		important, complex = s.difficultyFromProperties(ctx, role.WorkspaceID, properties)
+		important, complex = s.difficultyFromIssue(ctx, role.WorkspaceID, issueID, properties)
 	}
 	required := requiredTierQuality(roleKey, important, complex)
-	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, candidates)
+	difficulty := taskDifficulty(important, complex)
+	minDiffOf := func(t db.ModelTier) int {
+		return minDifficultyByTier[util.UUIDToString(t.ID)]
+	}
+	idxOf := func(t db.ModelTier) int32 { return idxByTier[util.UUIDToString(t.ID)] }
+	eligible := gateTiersByMinDifficulty(candidates, difficulty, minDiffOf)
+	sortTiersByCostThenIdx(eligible, idxOf)
+	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
 	now := time.Now()
-	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(candidates, required), membersByTier, runtimes, now); ok {
+	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
 		return tierResolutionForMember(res, false, !res.tier.Quality.Valid), nil
 	}
-	if res, ok := fallbackTierMember(ctx, s.Queries, candidates, membersByTier, runtimes, required, now,
-		func(t db.ModelTier) int32 { return idxByTier[util.UUIDToString(t.ID)] }); ok {
-		return tierResolutionForMember(res, true, false), nil
+	if res, ok := fallbackTierMember(ctx, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf); ok {
+		return tierResolutionForMember(res, true, !res.tier.Quality.Valid), nil
 	}
 	return none, errNoTierCapacity
 }
@@ -285,10 +314,17 @@ func (s *TaskService) resolveRoleTier(ctx context.Context, role db.Agent, roleKe
 // this Role (model_tier_role.auto_pick=false, M-783) is only kept when this
 // Role itself picked it explicitly in this thread; another agent's explicit
 // #tier or this Role's earlier auto run must not promote it, or the soft
-// preference would bypass the per-role gate roleTierCandidates enforces. Any
-// failure returns ok=false and the caller falls back to the auto resolver — a
-// soft preference never parks or fails an enqueue on its own.
-func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agent, roleKey string, issueID pgtype.UUID, override TierTriggerOverride) (tierResolution, bool) {
+// preference would bypass the per-role gate roleTierCandidates enforces. A
+// tier-level manual-only candidate (model_tier.manual_only, M-798) is only
+// kept when this Role itself picked it explicitly in this thread AND the
+// waking comment's author is a member who passes the same workspace-owner
+// gate roleExplicitTier applies: an untagged member reply then continues the
+// conversation on the tier the owner chose, while an agent-authored comment
+// (no ThreadAuthorID), a non-owner author, or a non-explicit thread history
+// (M-779) still falls through. Any failure returns ok=false and the caller
+// falls back to the auto resolver — a soft preference never parks or fails an
+// enqueue on its own.
+func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agent, roleKey string, issueID pgtype.UUID, properties []byte, override TierTriggerOverride) (tierResolution, bool) {
 	var none tierResolution
 	if s == nil || s.Queries == nil || !override.ThreadCommentID.Valid {
 		return none, false
@@ -330,9 +366,9 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 		}
 		return !t.TriggerCommentID.Valid || util.UUIDToString(t.TriggerCommentID) != triggerID
 	}
-	newest := func(rows []db.AgentTaskQueue) pgtype.UUID {
+	newestTask := func(rows []db.AgentTaskQueue) (db.AgentTaskQueue, bool) {
 		if len(rows) == 0 {
-			return pgtype.UUID{}
+			return db.AgentTaskQueue{}, false
 		}
 		sort.Slice(rows, func(i, j int) bool {
 			if !rows[i].CreatedAt.Time.Equal(rows[j].CreatedAt.Time) {
@@ -340,7 +376,7 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 			}
 			return util.UUIDToString(rows[i].ID) > util.UUIDToString(rows[j].ID)
 		})
-		return rows[0].TierID
+		return rows[0], true
 	}
 	var roleRuns, explicitPicks []db.AgentTaskQueue
 	for _, task := range tasks {
@@ -354,24 +390,53 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 			explicitPicks = append(explicitPicks, task)
 		}
 	}
-	candidate := newest(roleRuns)
+	candidateTask, ok := newestTask(roleRuns)
 	// Step 2: the thread's latest explicit #tier pick. It may belong to a
 	// different Role or Agent; roleExplicitTier below rejects anything outside
 	// this Role's list.
-	if !candidate.Valid {
-		candidate = newest(explicitPicks)
+	if !ok {
+		candidateTask, ok = newestTask(explicitPicks)
 	}
-	if !candidate.Valid {
+	if !ok || !candidateTask.TierID.Valid {
 		return none, false
 	}
+	// M-798: a manual-only tier may only be carried by this Role's own
+	// explicit pick in this thread. keep() already restricts manual
+	// candidates to that shape, but record it explicitly: the tier-level
+	// manual gate below must not promote an auto run or another agent's pick.
+	candidateExplicitOwn := candidateTask.TierExplicit && util.UUIDToString(candidateTask.AgentID) == roleID
+	candidate := candidateTask.TierID
 	tier, err := s.roleExplicitTier(ctx, role, roleKey, candidate, override.ThreadAuthorID)
 	if err != nil {
 		return none, false
 	}
-	// Manual-only tiers must never be auto-promoted on an untagged trigger,
-	// even via a thread preference: they require an explicit `#tier` pick
-	// (tier_explicit=true).
+	// Manual-only tiers (M-779) must never be auto-promoted on an untagged
+	// trigger — except (M-798) when the candidate is this Role's own explicit
+	// pick in this thread and the waking comment's author is a member who
+	// passes the same workspace-owner gate roleExplicitTier just applied:
+	// the explicit pick proved the tier is the thread's chosen one, and the
+	// owner-gated author check proves a human is spending it again. An
+	// agent-authored comment (no ThreadAuthorID), a non-owner author, or a
+	// candidate that is not this Role's own explicit pick still falls through.
 	if tier.ManualOnly {
+		if !(candidateExplicitOwn && override.ThreadAuthorID.Valid &&
+			s.isWorkspaceOwner(ctx, role.WorkspaceID, override.ThreadAuthorID)) {
+			return none, false
+		}
+	}
+	// M-888: stickiness is a preference, not a bypass. Re-check the quality
+	// floor and the role's min_difficulty against the current task's
+	// difficulty; a thread that got harder must escalate to the auto resolver
+	// instead of reusing the weaker tier it started on.
+	important, complex := 1, 1
+	if issueID.Valid {
+		important, complex = s.difficultyFromIssue(ctx, role.WorkspaceID, issueID, properties)
+	}
+	if required := requiredTierQuality(roleKey, important, complex); required > 0 &&
+		tierEffectiveQuality(tier) < required {
+		return none, false
+	}
+	if minDiff := s.roleMinDifficulty(ctx, role.WorkspaceID, roleKey, tier.ID); taskDifficulty(important, complex) < minDiff {
 		return none, false
 	}
 	res, err := s.stampExplicitTier(ctx, tier)
@@ -448,7 +513,7 @@ func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent
 	// owner author, or no claimable member — falls through to the auto
 	// resolver; it never parks or fails the enqueue on its own.
 	if override.ThreadCommentID.Valid {
-		if res, ok := s.roleThreadTierResolution(ctx, role, roleKey, issueID, override); ok {
+		if res, ok := s.roleThreadTierResolution(ctx, role, roleKey, issueID, properties, override); ok {
 			return res, pgtype.Bool{}, false, nil
 		}
 	}

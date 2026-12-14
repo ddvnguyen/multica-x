@@ -9,6 +9,7 @@ type AgentsT = ReturnType<typeof useT<"agents">>["t"];
 export const FAILURE_REASON_I18N_KEYS = {
   // Platform / scheduler side.
   queued_expired: "queued_expired",
+  tier_exhausted: "tier_exhausted",
   runtime_offline: "runtime_offline",
   runtime_access_revoked: "runtime_access_revoked",
   runtime_reconnect_timeout: "runtime_reconnect_timeout",

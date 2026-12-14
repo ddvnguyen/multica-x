@@ -25,6 +25,7 @@
     "toast_uploading": "Espera a que terminen las subidas…",
     "toast_too_long": "El mensaje es demasiado largo",
     "toast_sent": "¡Gracias por tus comentarios!",
+    "toast_open_issue": "Open {{identifier}}",
     "toast_failed": "No se han podido enviar los comentarios",
     "send": "Enviar comentarios",
     "sending": "Enviando…",
@@ -33,7 +34,11 @@
     "report_type": "Type",
     "report_type_aria": "Report type",
     "report_severity": "Severity",
-    "report_severity_aria": "Severity (optional)"
+    "report_severity_aria": "Severity (optional)",
+    "report_include_screenshot": "Include screenshot",
+    "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
+    "report_include_logs": "Include recent errors and API calls",
+    "report_screenshot_attached": "Screenshot attached"
   },
   "issue_picker": {
     "search_placeholder": "Buscar tareas...",

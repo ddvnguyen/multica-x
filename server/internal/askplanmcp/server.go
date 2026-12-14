@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 )
 
@@ -201,6 +202,8 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *rp
 		text, err = s.ask(ctx, args)
 	case "plan":
 		text, err = s.plan(ctx, args)
+	case "report_issue":
+		text, err = s.report(ctx, args)
 	default:
 		return nil, &rpcError{Code: -32602, Message: "unknown tool " + call.Name}
 	}
@@ -481,4 +484,131 @@ func (s *Server) postPlan(ctx context.Context, method, path string, body any) (p
 		return planResponse{}, "", fmt.Errorf("plan: unreadable answer from multica-be: %w", err)
 	}
 	return result, string(raw), nil
+}
+
+// ---- report_issue ----
+
+// reportVersion is stamped into host context when the caller does not name
+// one. The CLI main package sets it at startup; tests leave it empty.
+var reportVersion = ""
+
+// SetReportVersion stamps the CLI build tag into agent report host context.
+func SetReportVersion(v string) {
+	reportVersion = v
+}
+
+// ReportArgs carries one agent report. The MCP tool unmarshals it from the
+// tool arguments; the `multica feedback` CLI builds it from flags. Host is
+// deliberately absent: every agent report is filed with host "agent".
+type ReportArgs struct {
+	Text         string `json:"text"`
+	Type         string `json:"type"`
+	Severity     string `json:"severity"`
+	RelatedIssue string `json:"related_issue"`
+	Version      string `json:"version"`
+}
+
+// ValidateReportArgs mirrors the feedback edge (handler/feedback.go) for the
+// report fields: required text within the message cap, type and severity
+// inside their allow-lists, identifier-sized related_issue.
+func ValidateReportArgs(in ReportArgs) error {
+	text := strings.TrimSpace(in.Text)
+	if text == "" || len(text) > ReportTextLimit {
+		return fmt.Errorf("report_issue: text is required and must be 1 to %d characters", ReportTextLimit)
+	}
+	if t := strings.TrimSpace(in.Type); t != "" && !stringInSliceFold(t, ReportTypes) {
+		return fmt.Errorf("report_issue: type must be one of %s", strings.Join(ReportTypes, ", "))
+	}
+	if sev := strings.TrimSpace(in.Severity); sev != "" && !stringInSliceFold(sev, ReportSeverities) {
+		return fmt.Errorf("report_issue: severity must be one of %s", strings.Join(ReportSeverities, ", "))
+	}
+	if len(strings.TrimSpace(in.RelatedIssue)) > ReportIssueIDLimit {
+		return fmt.Errorf("report_issue: related_issue must be at most %d characters", ReportIssueIDLimit)
+	}
+	if len(strings.TrimSpace(in.Version)) > ReportVersionLimit {
+		return fmt.Errorf("report_issue: version must be at most %d characters", ReportVersionLimit)
+	}
+	textWithRelated := text
+	if related := strings.TrimSpace(in.RelatedIssue); related != "" {
+		textWithRelated += "\n\nrelated issue: " + related
+		if len(textWithRelated) > ReportTextLimit {
+			return fmt.Errorf("report_issue: text with related issue must be at most %d characters", ReportTextLimit)
+		}
+	}
+	return nil
+}
+
+// ReportFeedbackBody builds the POST /api/feedback body for validated args.
+// Call ValidateReportArgs first; an invalid value here is a caller bug.
+func ReportFeedbackBody(in ReportArgs) (map[string]any, error) {
+	if err := ValidateReportArgs(in); err != nil {
+		return nil, err
+	}
+	version := strings.TrimSpace(in.Version)
+	if version == "" {
+		version = strings.TrimSpace(reportVersion)
+	}
+	text := strings.TrimSpace(in.Text)
+	if related := strings.TrimSpace(in.RelatedIssue); related != "" {
+		text += "\n\nrelated issue: " + related
+	}
+	reportType := strings.ToLower(strings.TrimSpace(in.Type))
+	if reportType == "" {
+		reportType = "other"
+	}
+	body := map[string]any{
+		"message": text,
+		"type":    reportType,
+		"host":    map[string]any{"host": "agent", "version": version},
+	}
+	if severity := strings.ToLower(strings.TrimSpace(in.Severity)); severity != "" {
+		body["severity"] = severity
+	}
+	return body, nil
+}
+
+// report validates, then POSTs to /api/feedback — the same edge the in-app
+// Report-an-issue button uses (handler/feedback.go, M-788 S1). Host is always
+// "agent": the schema has no host field, so an agent report can never borrow
+// a browser host label. Unlike ask/plan, nothing parks: the task keeps
+// running and the id in the answer is the handle to quote back to the team.
+func (s *Server) report(ctx context.Context, args json.RawMessage) (string, error) {
+	if err := s.notConfigured(); err != nil {
+		return "", err
+	}
+	var in ReportArgs
+	if err := json.Unmarshal(args, &in); err != nil {
+		return "", fmt.Errorf("report_issue: bad arguments: %w", err)
+	}
+	body, err := ReportFeedbackBody(in)
+	if err != nil {
+		return "", err
+	}
+	status, raw, err := s.client.do(ctx, "POST", "/api/feedback", body)
+	if err != nil {
+		return "", err
+	}
+	if status < 200 || status >= 300 {
+		return "", httpError(status, raw)
+	}
+	var result struct {
+		ID        string `json:"id"`
+		CreatedAt string `json:"created_at"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return "", fmt.Errorf("report_issue: unreadable answer from multica-be: %w", err)
+	}
+	reportType := body["type"]
+	return fmt.Sprintf(
+		"Report %s filed (type %s). The team triages it from here — quote the report id when you mention it and keep working; this task is not parked.",
+		result.ID, reportType), nil
+}
+
+func stringInSliceFold(s string, list []string) bool {
+	for _, item := range list {
+		if strings.EqualFold(s, item) {
+			return true
+		}
+	}
+	return false
 }

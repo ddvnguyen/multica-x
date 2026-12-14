@@ -82,27 +82,33 @@ type ProjectWorkflowData struct {
 // claim time. Superseded records are omitted and the newest ten are ordered
 // oldest to newest for prompt rendering.
 type DecisionRecordData struct {
-	ID        string `json:"id"`
-	Problem   string `json:"problem"`
-	Decided   string `json:"decided"`
-	Rationale string `json:"rationale"`
-	Scope     string `json:"scope"`
+	ID         string `json:"id"`
+	Problem    string `json:"problem"`
+	Decided    string `json:"decided"`
+	Rationale  string `json:"rationale"`
+	Scope      string `json:"scope"`
+	OwnerQuote string `json:"owner_quote,omitempty"`
 }
 
 // Task represents a claimed task from the server.
 // Agent data (name, skills) is populated by the claim endpoint.
 type Task struct {
 	// StartClaimSupported gates retries when talking to older servers.
-	StartClaimSupported  bool                   `json:"start_claim_supported,omitempty"`
-	DispatchedAt         string                 `json:"dispatched_at,omitempty"`
-	ID                   string                 `json:"id"`
-	AgentID              string                 `json:"agent_id"`
-	RuntimeID            string                 `json:"runtime_id"`
-	IssueID              string                 `json:"issue_id"`
-	WorkspaceID          string                 `json:"workspace_id"`
-	WorkspaceSlug        string                 `json:"workspace_slug,omitempty"`
-	IssueIdentifier string `json:"issue_identifier,omitempty"`
-	IssueTitle      string `json:"issue_title,omitempty"`
+	StartClaimSupported bool `json:"start_claim_supported,omitempty"`
+	// FirstOutputTimeoutSec is the per-run silence budget for an auto-tier
+	// claim (M-919): 30s cloud, 120s local. Zero on older servers, explicit
+	// picks and tier-less runs keeps the daemon's 150s global watchdog.
+	// Mirror field: internal/handler/agent.go AgentTaskResponse.
+	FirstOutputTimeoutSec int    `json:"first_output_timeout_sec,omitempty"`
+	DispatchedAt          string `json:"dispatched_at,omitempty"`
+	ID                    string `json:"id"`
+	AgentID               string `json:"agent_id"`
+	RuntimeID             string `json:"runtime_id"`
+	IssueID               string `json:"issue_id"`
+	WorkspaceID           string `json:"workspace_id"`
+	WorkspaceSlug         string `json:"workspace_slug,omitempty"`
+	IssueIdentifier       string `json:"issue_identifier,omitempty"`
+	IssueTitle            string `json:"issue_title,omitempty"`
 	// IssueDescription is the head of the issue body. It mirrors the claim
 	// payload and is used only as a pre-run memory recall query, never rendered
 	// into the brief. Mirror field: internal/handler/agent.go.
@@ -192,10 +198,10 @@ type Task struct {
 	// issue prior, so a poisoned or retired session never arrives here.
 	// Empty when there is no linked issue, no dsh session on it, or the server
 	// predates the fields.
-	LinkedPriorSessionID          string                 `json:"linked_prior_session_id,omitempty"`
-	LinkedPriorSessionIssueID     string                 `json:"linked_prior_session_issue_id,omitempty"`
-	LinkedPriorSessionEndedAt     string                 `json:"linked_prior_session_ended_at,omitempty"`
-	LinkedPriorSessionWorkDir     string                 `json:"linked_prior_session_work_dir,omitempty"`
+	LinkedPriorSessionID      string `json:"linked_prior_session_id,omitempty"`
+	LinkedPriorSessionIssueID string `json:"linked_prior_session_issue_id,omitempty"`
+	LinkedPriorSessionEndedAt string `json:"linked_prior_session_ended_at,omitempty"`
+	LinkedPriorSessionWorkDir string `json:"linked_prior_session_work_dir,omitempty"`
 	// PriorForkParent* name the issue-level session a run on a new comment
 	// thread may fork instead of starting cold (S3/M-669), under the thread
 	// scope only. The server resolves it with the same resume guards it
@@ -207,6 +213,24 @@ type Task struct {
 	PriorForkParentWorkDir       string `json:"prior_fork_parent_work_dir,omitempty"`
 	PriorForkParentContextTokens int64  `json:"prior_fork_parent_context_tokens,omitempty"`
 	PriorForkParentModel         string `json:"prior_fork_parent_model,omitempty"`
+	// ContextCursor is the per-part value this daemon committed when the run it
+	// resumes finished (M-830, slice 1B). The server stamps it on a terminal
+	// callback only — never at claim — and returns it with the claim so a
+	// resumed turn can tell which turn-prompt parts it actually saw. Most keys
+	// hold a hash of the rendered block; "owner_status" holds the presence
+	// STATE instead, because its block carries a timestamp and a hash would
+	// never match twice (M-831). Absent on every old server and on every part a
+	// session never carried: an absent or incomplete set reads as "no cursor",
+	// which selects init.
+	ContextCursor map[string]string `json:"context_cursor,omitempty"`
+	// ContextComposerDelta is the workspace switch for the two-layer turn-prompt
+	// init/delta composer (M-830). Absent/false keeps byte-identical prompts.
+	ContextComposerDelta bool `json:"context_composer_delta,omitempty"`
+	// PriorForkParentContextCursor is the fork parent's last committed turn-prompt
+	// cursor, paired with PriorForkParentSessionID for the same reason
+	// ContextCursor exists; a server that predates it sends nothing and the
+	// fork falls back to init.
+	PriorForkParentContextCursor  map[string]string      `json:"prior_fork_parent_context_cursor,omitempty"`
 	PriorWorkDir                  string                 `json:"prior_work_dir,omitempty"`                   // work_dir from a previous task on this issue
 	PriorSessionResumeUnavailable bool                   `json:"prior_session_resume_unavailable,omitempty"` // MUL-5305: server signals a more recent Codex session was withheld (rollout missing) and PriorSessionID (if any) is an older fallback; the run must disclose the continuity gap even if that older session resumes cleanly. Absent/false on old servers.
 	TriggerCommentID              string                 `json:"trigger_comment_id,omitempty"`               // comment that triggered this task
@@ -462,6 +486,10 @@ type TaskResult struct {
 	EnvRoot            string `json:"-"` // env root dir for writing GC metadata (not sent to server)
 	FailureReason      string `json:"-"` // classifier forwarded to FailTask on the blocked path; empty falls back to 'agent_error'
 	NoToolCallsStarted bool   `json:"-"` // positive evidence from the original prompt
+	// OutputBytes is the size of the assistant output this run produced before
+	// it ended. Sent on a failure so the tier layer can tell a wasted silent
+	// stop (no tool call, no output) from a hang after real work (M-887).
+	OutputBytes int64 `json:"-"`
 	// SessionRolloutMissing is set when the daemon withheld this task's Codex
 	// session because its rollout was not in the store (MUL-5305). Forwarded to
 	// the terminal report so the server clears the resume pointer and flags the
@@ -477,6 +505,9 @@ type TaskResult struct {
 	// JSONB. Raw JSON because the shape is owned by internal/daemon/initctx
 	// and the server mirrors it rather than importing it.
 	InitContext json.RawMessage `json:"-"`
+	// ContextCursor is the per-part hash this run committed at completion or
+	// parked checkpoint (M-830). Forwarded on every terminal path.
+	ContextCursor map[string]string `json:"-"`
 	// SessionStart is how a dsh run opened its session (S3-B2/M-138): exactly
 	// one of "resumed warm", "seeded from summary of <session>" or "fresh".
 	// Empty for every other provider and for daemons that predate it, which
@@ -491,8 +522,8 @@ type TaskResult struct {
 	// Model is the resolved model this run executed with (S1/M-667),
 	// stamped into the run row so the next claim's gate can refuse a
 	// Role tier model-switch resume. Empty reads as unknown.
-	Model string `json:"-"`
-	Usage       []TaskUsageEntry `json:"usage,omitempty"` // per-model token usage
+	Model string           `json:"-"`
+	Usage []TaskUsageEntry `json:"usage,omitempty"` // per-model token usage
 }
 
 // PluginHookTool is one agent-trigger plugin hook, as the agent will see it.

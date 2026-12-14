@@ -76,7 +76,10 @@ import type {
   UpdateAgentRequest,
   AgentEnvResponse,
   UpdateAgentEnvRequest,
+  BatchUpdateAgentEnvRequest,
+  BatchUpdateAgentEnvResponse,
   AgentTask,
+  ReassignTaskResponse,
   AgentActivityBucket,
   AgentRunCount,
   WorkspaceWorkingAgent,
@@ -123,6 +126,12 @@ import type {
   PersonalAccessToken,
   CreatePersonalAccessTokenRequest,
   CreatePersonalAccessTokenResponse,
+  McpOAuthClientInfo,
+  AuthorizeMcpOAuthRequest,
+  AuthorizeMcpOAuthResponse,
+  ListMcpCallLogsParams,
+  ListMcpCallLogsResponse,
+  McpOAuthGrant,
   RuntimeUsage,
   FreebuffAccount,
   FreebuffAccounts,
@@ -151,6 +160,7 @@ import type {
   MemoryCompareChoice,
   MemoryCompareMark,
   WorkspaceMemoryComparison,
+  TaskUsage,
   TaskTranscriptPurge,
   RuntimeRateLimitsResponse,
   Attachment,
@@ -362,10 +372,17 @@ import type {
   CreateFeedbackResponse,
   FeedbackContext,
   FeedbackKind,
+  FeedbackQueuePage,
+  FeedbackReportDetail,
   FeedbackReportSeverity,
   FeedbackReportType,
+  FeedbackTriageSettings,
+  FeedbackTriageSettingsResponse,
+  PatchFeedbackRequest,
+  PatchFeedbackResponse,
 } from "../feedback/types";
 import type { HostContextPayload } from "../feedback/host";
+import type { ReportLogBuffer } from "../feedback/report-buffer";
 import type {
   CloudRuntimeNode,
   CreateCloudRuntimeNodeRequest,
@@ -469,6 +486,7 @@ import {
   CreateIssueResponseSchema,
   IssueSchema,
   AgentTaskSchema,
+  ReassignTaskResponseSchema,
   SourceContextPreviewSchema,
   CommentSubIssueTaskResponseSchema,
   ListWebhookDeliveriesResponseSchema,
@@ -509,6 +527,7 @@ import {
   TaskMemoryReportSchema,
   MemoryCompareMarkSchema,
   WorkspaceMemoryComparisonSchema,
+  TaskUsageResponseSchema,
   TaskTranscriptPurgeSchema,
   EMPTY_TASK_TRANSCRIPT_PURGE,
   TimelineEntriesSchema,
@@ -525,6 +544,8 @@ import {
   WorkspaceSubscriptionSummarySchema,
   BatchUpdateIssuesResponseSchema,
   UNCONFIRMED_BATCH_UPDATE,
+  BatchUpdateAgentEnvResponseSchema,
+  UNCONFIRMED_BATCH_AGENT_ENV,
   WorkspaceSubscriptionPricesSchema,
   CreateWorkspaceAutopilotAddonCheckoutResponseSchema,
   WorkspaceAutopilotAddonCheckoutSchema,
@@ -714,6 +735,8 @@ import {
   PlanSectionHistorySchema,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
+  ListMcpCallLogsResponseSchema,
+  McpOAuthGrantListSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
@@ -1158,10 +1181,17 @@ export class ApiClient {
       "PATCH /api/docs/{id}",
     );
   }
-  async moveDoc(id: string, folderId: string | null): Promise<DocSummary> {
+  async moveDoc(
+    id: string,
+    folderId: string | null,
+    visibility?: "workspace" | "private",
+  ): Promise<DocSummary> {
     const raw = await this.fetch<unknown>(`/api/docs/${id}/move`, {
       method: "POST",
-      body: JSON.stringify({ folder_id: folderId }),
+      body: JSON.stringify({
+        folder_id: folderId,
+        ...(visibility ? { visibility } : {}),
+      }),
     });
     const doc = parseWithFallback<DocSummary | null>(
       raw,
@@ -1270,22 +1300,49 @@ export class ApiClient {
     if (!folder) throw new Error("Malformed folder response");
     return folder;
   }
-  createDocFolder({ parentId, title }: CreateDocFolderRequest) {
+  createDocFolder({ parentId, title, visibility }: CreateDocFolderRequest) {
     return this.writeDocFolder("/api/doc-folders", "POST", {
       parent_id: parentId,
       title,
+      ...(visibility ? { visibility } : {}),
     });
   }
   renameDocFolder(id: string, title: string) {
     return this.writeDocFolder(`/api/doc-folders/${id}`, "PATCH", { title });
   }
-  moveDocFolder(id: string, parentId: string | null) {
+  moveDocFolder(
+    id: string,
+    parentId: string | null,
+    visibility?: "workspace" | "private",
+  ) {
     return this.writeDocFolder(`/api/doc-folders/${id}/move`, "POST", {
       parent_id: parentId,
+      ...(visibility ? { visibility } : {}),
     });
   }
   async deleteDocFolder(id: string): Promise<void> {
     await this.fetch(`/api/doc-folders/${id}`, { method: "DELETE" });
+  }
+  async reorderDocTree({
+    kind,
+    parentId,
+    visibility,
+    orderedIds,
+  }: {
+    kind: "folder" | "doc";
+    parentId: string | null;
+    visibility?: "workspace" | "private";
+    orderedIds: string[];
+  }): Promise<void> {
+    await this.fetch("/api/docs/reorder", {
+      method: "POST",
+      body: JSON.stringify({
+        kind,
+        parent_id: parentId,
+        ...(visibility ? { visibility } : {}),
+        ordered_ids: orderedIds,
+      }),
+    });
   }
   private baseUrl: string;
   private token: string | null = null;
@@ -1779,6 +1836,23 @@ export class ApiClient {
     });
   }
 
+  async getMyGitHubConnectURL(options?: { desktop?: boolean }): Promise<GitHubConnectResponse> {
+    const query = options?.desktop ? "?desktop=1" : "";
+    const raw = await this.fetch<unknown>(`/api/me/github/connect${query}`);
+    return parseWithFallback(raw, GitHubConnectResponseSchema, { configured: false }, {
+      endpoint: "GET /api/me/github/connect",
+    });
+  }
+
+  async disconnectMyGitHub(): Promise<User> {
+    const raw = await this.fetch<unknown>("/api/me/github", {
+      method: "DELETE",
+    });
+    return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+      endpoint: "DELETE /api/me/github",
+    });
+  }
+
   // Issues
   async listIssues(params?: ListIssuesParams): Promise<ListIssuesResponse> {
     const search = new URLSearchParams();
@@ -2217,13 +2291,80 @@ export class ApiClient {
     type?: FeedbackReportType;
     severity?: FeedbackReportSeverity;
     host?: HostContextPayload;
+    client_logs?: ReportLogBuffer;
+    screenshot?: Blob | null;
   }): Promise<CreateFeedbackResponse> {
+    // S2: screenshot uploads ride multipart (JSON `report` part + PNG part)
+    // so the PNG skips the JSON body cap. fetchRaw sets no Content-Type here:
+    // the browser stamps the multipart boundary. Screenshot-less reports stay
+    // JSON, exactly as S1 sent them.
+    if (data.screenshot) {
+      const { screenshot, ...report } = data;
+      const form = new FormData();
+      form.append("report", JSON.stringify(report));
+      form.append("screenshot", screenshot, "screenshot.png");
+      const res = await this.fetchRaw("/api/feedback", {
+        method: "POST",
+        body: form,
+      });
+      const raw = (await res.json()) as unknown;
+      return parseWithFallback(raw, CreateFeedbackResponseSchema, EMPTY_CREATE_FEEDBACK_RESPONSE, {
+        endpoint: "POST /api/feedback",
+      });
+    }
+    const { screenshot: _ignored, ...json } = data;
     const raw = await this.fetch<unknown>("/api/feedback", {
       method: "POST",
-      body: JSON.stringify(data),
+      body: JSON.stringify(json),
     });
     return parseWithFallback(raw, CreateFeedbackResponseSchema, EMPTY_CREATE_FEEDBACK_RESPONSE, {
       endpoint: "POST /api/feedback",
+    });
+  }
+
+  async listFeedback(params?: {
+    status?: string;
+    type?: string;
+    severity?: string;
+    linked?: boolean;
+    mine?: boolean;
+    limit?: number;
+    cursor?: string;
+  }): Promise<FeedbackQueuePage> {
+    const search = new URLSearchParams();
+    if (params?.status) search.set("status", params.status);
+    if (params?.type) search.set("type", params.type);
+    if (params?.severity) search.set("severity", params.severity);
+    if (params?.linked !== undefined) search.set("linked", params.linked ? "true" : "false");
+    if (params?.mine) search.set("mine", "true");
+    if (params?.limit) search.set("limit", String(params.limit));
+    if (params?.cursor) search.set("cursor", params.cursor);
+    const qs = search.toString();
+    return this.fetch(`/api/feedback${qs ? `?${qs}` : ""}`);
+  }
+
+  async getFeedback(id: string): Promise<FeedbackReportDetail> {
+    return this.fetch(`/api/feedback/${id}`);
+  }
+
+  async patchFeedback(id: string, body: PatchFeedbackRequest): Promise<PatchFeedbackResponse> {
+    return this.fetch(`/api/feedback/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  }
+
+  async getFeedbackTriageSettings(workspaceId: string): Promise<FeedbackTriageSettingsResponse> {
+    return this.fetch(`/api/workspaces/${workspaceId}/feedback-triage`);
+  }
+
+  async updateFeedbackTriageSettings(
+    workspaceId: string,
+    settings: Partial<FeedbackTriageSettings>,
+  ): Promise<FeedbackTriageSettingsResponse> {
+    return this.fetch(`/api/workspaces/${workspaceId}/feedback-triage`, {
+      method: "PUT",
+      body: JSON.stringify(settings),
     });
   }
 
@@ -2396,9 +2537,10 @@ export class ApiClient {
     });
   }
 
-  async listTimeline(issueId: string): Promise<TimelineEntry[]> {
+  async listTimeline(issueId: string, options?: { signal?: AbortSignal }): Promise<TimelineEntry[]> {
     const raw = await this.fetch<unknown>(
       `/api/issues/${issueId}/timeline`,
+      options,
     );
     return parseWithFallback(raw, TimelineEntriesSchema, EMPTY_TIMELINE_ENTRIES, {
       endpoint: "GET /api/issues/:id/timeline",
@@ -2437,6 +2579,14 @@ export class ApiClient {
 
   async unresolveComment(commentId: string): Promise<Comment> {
     return this.fetch(`/api/comments/${commentId}/resolve`, { method: "DELETE" });
+  }
+
+  async pinComment(commentId: string): Promise<Comment> {
+    return this.fetch(`/api/comments/${commentId}/pin`, { method: "POST" });
+  }
+
+  async unpinComment(commentId: string): Promise<Comment> {
+    return this.fetch(`/api/comments/${commentId}/pin`, { method: "DELETE" });
   }
 
   async addReaction(commentId: string, emoji: string): Promise<Reaction> {
@@ -2533,7 +2683,9 @@ export class ApiClient {
     const search = new URLSearchParams();
     if (params?.workspace_id) search.set("workspace_id", params.workspace_id);
     if (params?.include_archived) search.set("include_archived", "true");
-    return this.fetch(`/api/agents?${search}`);
+    return this.fetch(`/api/agents?${search}`, {
+      headers: params?.workspace_id ? workspaceHeader({ workspaceId: params.workspace_id }) : undefined,
+    });
   }
 
   async getAgent(id: string): Promise<Agent> {
@@ -2690,6 +2842,21 @@ export class ApiClient {
     return this.fetch(`/api/agents/${id}/env`, {
       method: "PUT",
       body: JSON.stringify(data),
+    });
+  }
+
+  /**
+   * Sets or removes the same env keys on many agents (MUL-7653). The server
+   * merges per agent, skips agents the caller cannot manage, and never
+   * returns values; `dry_run` reports the outcome without writing.
+   */
+  async batchUpdateAgentEnv(data: BatchUpdateAgentEnvRequest): Promise<BatchUpdateAgentEnvResponse> {
+    const raw = await this.fetch<unknown>("/api/agents/env/batch", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, BatchUpdateAgentEnvResponseSchema, UNCONFIRMED_BATCH_AGENT_ENV, {
+      endpoint: "POST /api/agents/env/batch",
     });
   }
 
@@ -3930,6 +4097,17 @@ export class ApiClient {
       preference_pct: { moct: 0, powercontext: 0, neither: 0 },
       backends: [],
     }, { endpoint: "GET /api/workspaces/:id/memory-comparison" });
+
+  }
+
+  async getTaskUsage(taskId: string): Promise<TaskUsage[]> {
+    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/usage`);
+    return parseWithFallback<{ usage: TaskUsage[] }>(
+      raw,
+      TaskUsageResponseSchema,
+      { usage: [] },
+      { endpoint: "GET /api/tasks/:id/usage" },
+    ).usage;
   }
 
   async listTasksByIssue(issueId: string, includeDescendants = false, options?: { view: "timeline" }): Promise<AgentTask[]> {
@@ -4044,6 +4222,18 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(taskId ? { task_id: taskId } : {}),
     });
+  }
+
+  async reassignTask(taskId: string, agentId: string): Promise<ReassignTaskResponse> {
+    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/reassign`, {
+      method: "POST",
+      body: JSON.stringify({ agent_id: agentId }),
+    });
+    const parsed = parseWithFallback<ReassignTaskResponse | null>(raw, ReassignTaskResponseSchema, null, {
+      endpoint: "POST /api/tasks/:taskId/reassign",
+    });
+    if (!parsed) throw new Error("Invalid task reassignment response");
+    return parsed;
   }
 
   async retrySourceContextQuickCreate(taskId: string): Promise<AgentTask> {
@@ -5373,6 +5563,64 @@ export class ApiClient {
     await this.fetch(`/api/tokens/${id}`, { method: "DELETE" });
   }
 
+  // Public MCP OAuth 2.1
+  async getMcpOAuthClientInfo(params: {
+    client_id: string;
+    redirect_uri: string;
+    resource?: string;
+    scope?: string;
+  }): Promise<McpOAuthClientInfo> {
+    const query = new URLSearchParams({
+      client_id: params.client_id,
+      redirect_uri: params.redirect_uri,
+    });
+    if (params.resource) query.set("resource", params.resource);
+    if (params.scope) query.set("scope", params.scope);
+    return this.fetch(`/api/oauth/mcp/client?${query.toString()}`);
+  }
+
+  async authorizeMcpOAuth(
+    data: AuthorizeMcpOAuthRequest,
+  ): Promise<AuthorizeMcpOAuthResponse> {
+    return this.fetch("/api/oauth/mcp/authorize", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  async listMcpOAuthGrants(): Promise<McpOAuthGrant[]> {
+    const raw = await this.fetch<unknown>("/api/oauth/mcp/grants");
+    return parseWithFallback(raw, McpOAuthGrantListSchema, [], {
+      endpoint: "GET /api/oauth/mcp/grants",
+    }) as McpOAuthGrant[];
+  }
+
+  async revokeMcpOAuthGrant(id: string): Promise<void> {
+    await this.fetch(`/api/oauth/mcp/grants/${id}`, { method: "DELETE" });
+  }
+
+  async listMcpCallLogs(
+    params?: ListMcpCallLogsParams,
+  ): Promise<ListMcpCallLogsResponse> {
+    const query = new URLSearchParams();
+    if (params?.scope) query.set("scope", params.scope);
+    if (params?.action && params.action !== "all") query.set("action", params.action);
+    if (params?.status && params.status !== "all") query.set("status", params.status);
+    if (params?.client) query.set("client", params.client);
+    if (params?.comment_id) query.set("comment_id", params.comment_id);
+    if (params?.before) query.set("before", params.before);
+    if (params?.limit) query.set("limit", String(params.limit));
+    const qs = query.toString();
+    const path = qs ? `/api/mcp/logs?${qs}` : "/api/mcp/logs";
+    const raw = await this.fetch<unknown>(path);
+    return parseWithFallback(
+      raw,
+      ListMcpCallLogsResponseSchema,
+      { logs: [], clients: [], has_more: false },
+      { endpoint: "GET /api/mcp/logs" },
+    ) as ListMcpCallLogsResponse;
+  }
+
   // File Upload & Attachments
   async uploadFile(
     file: File,
@@ -5739,7 +5987,11 @@ export class ApiClient {
   // it we would be treated as a pre-#5219 client and get the legacy behaviour.
   async cancelTaskById(
     taskId: string,
-    options?: { queuedAction?: "edit" | "remove"; sessionId?: string },
+    options?: {
+      queuedAction?: "edit" | "remove";
+      sessionId?: string;
+      workspace?: WorkspaceScope;
+    },
   ): Promise<CancelTaskResponse> {
     const params = new URLSearchParams();
     if (options?.queuedAction) {
@@ -5751,7 +6003,10 @@ export class ApiClient {
     const query = params.size > 0 ? `?${params}` : "";
     const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/cancel${query}`, {
       method: "POST",
-      headers: { "X-Client-Capabilities": CHAT_DRAFT_RESTORE_CAPABILITY },
+      headers: {
+        ...workspaceHeader(options?.workspace),
+        "X-Client-Capabilities": CHAT_DRAFT_RESTORE_CAPABILITY,
+      },
     });
     return parseWithFallback(raw, CancelTaskResponseSchema, EMPTY_CANCEL_TASK_RESPONSE, {
       endpoint: "POST /api/tasks/{taskId}/cancel",
@@ -5863,11 +6118,21 @@ export class ApiClient {
   }
 
   // Projects
-  async listProjects(params?: { status?: string; include_archived?: boolean }): Promise<ListProjectsResponse> {
+  async listProjects(params?: {
+    status?: string;
+    include_archived?: boolean;
+    /**
+     * Read another workspace's projects than the ambient one — the Feedback
+     * Triage panel configures the destination workspace, not the reporter's.
+     */
+    workspaceId?: string;
+  }): Promise<ListProjectsResponse> {
     const search = new URLSearchParams();
     if (params?.status) search.set("status", params.status);
     if (params?.include_archived) search.set("include_archived", "true");
-    const raw = await this.fetch<unknown>(`/api/projects?${search}`);
+    const raw = await this.fetch<unknown>(`/api/projects?${search}`, {
+      headers: params?.workspaceId ? workspaceHeader({ workspaceId: params.workspaceId }) : undefined,
+    });
     return parseWithFallback(raw, ListProjectsResponseSchema, EMPTY_LIST_PROJECTS_RESPONSE, {
       endpoint: "GET /api/projects",
     });
@@ -7116,11 +7381,21 @@ export class ApiClient {
   }
 
   /** Starts connecting an account; the browser is sent to the returned URL
-   * and comes back to `returnTo` (an app path) when given. */
-  async connectApp(scope: AppAccountScope, toolkitSlug: string, returnTo?: string): Promise<ComposioConnectInitResponse> {
+   * and comes back to `returnTo` (an app path) when given. When `options.desktop`
+   * is true, the callback hands off back to Desktop instead of the web app. */
+  async connectApp(
+    scope: AppAccountScope,
+    toolkitSlug: string,
+    returnTo?: string,
+    options?: { desktop?: boolean },
+  ): Promise<ComposioConnectInitResponse> {
     const raw = await this.fetch<unknown>(`/api/apps/${scope}/connect`, {
       method: "POST",
-      body: JSON.stringify({ toolkit_slug: toolkitSlug, ...(returnTo ? { return_to: returnTo } : {}) }),
+      body: JSON.stringify({
+        toolkit_slug: toolkitSlug,
+        ...(returnTo ? { return_to: returnTo } : {}),
+        ...(options?.desktop ? { desktop: true } : {}),
+      }),
     });
     const endpoint = `POST /api/apps/${scope}/connect`;
     const parsed = parseWithFallback<ComposioConnectInitResponse | null>(raw, AppConnectInitSchema, null, { endpoint });

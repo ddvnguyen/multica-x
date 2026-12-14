@@ -103,66 +103,60 @@ describe("client apply", () => {
     // `layout` is dsh's own ui-layout service: the rail follows the active tab
     // and the sidebar collapses through it (M-197). `sidebarRight`, `workspaces`
     // and `sessions` feed the side-panel bridge (M-159); each is read tolerantly
-    // in `apply`. Nothing injects the shell's session navigation (M-316): a
-    // press opens the panel beside MMX or not at all, so there is no navigation
-    // for the island to call.
+    // in `apply`. `uiWorkspace` is the shell's session navigation: the rail rows
+    // never select a Session (M-316), but `apply` must run once that face exists
+    // or the `?dsh_session=` boot link has nothing to navigate with (M-810).
     expect(inject).toEqual([
       "slots",
       "layout",
       "sidebarRight",
       "workspaces",
       "sessions",
+      "uiWorkspace",
     ]);
     // Two contributions per entry, and each waits for its own slot. The
     // composer takeover (M-136) is the one contribution that is not a rail
     // row, so it registers first and once.
     expect(injected).toEqual([
-      "conversation.composer",
+      "conversation.session.header.actions",
       ...MULTICA_ENTRIES.flatMap(() => ["sidebar.panellist", "main"]),
     ]);
 
     const rows = byName(registrations, "sidebar.panellist");
     const seats = byName(registrations, "main");
-    expect(rows).toHaveLength(7);
-    expect(seats).toHaveLength(7);
-    expect(MULTICA_ENTRIES).toHaveLength(7);
+    expect(rows).toHaveLength(2);
+    expect(seats).toHaveLength(2);
+    expect(MULTICA_ENTRIES).toHaveLength(2);
   });
 
-  it("registers the composer takeover as a chain entry that can decline", () => {
+  it("registers the MMX task indicator in the session header actions", () => {
     const { ctx, registrations } = fakeSlots();
     apply(ctx);
 
-    const composer = byName(registrations, "conversation.composer");
-    expect(composer).toHaveLength(1);
-    // Priority 0 sits above ui-subagent's read-only entry (-10) and below the
-    // pending-interaction entries (1), and it is a selector entry: declining is
-    // how the shell's own composer keeps the session.
-    expect(composer[0]?.options.priority).toBe(0);
-    expect(typeof composer[0]?.options.select).toBe("function");
-    const select = composer[0]?.options.select as (owner: unknown) => unknown;
-    expect(select({ sessionId: "sess-nobody-owns" })).toBeNull();
+    const actions = byName(registrations, "conversation.session.header.actions");
+    expect(actions).toHaveLength(1);
+    expect(actions[0]?.options.id).toBe("mmx-task-indicator");
+    expect(byName(registrations, "conversation.composer")).toHaveLength(0);
   });
 
-  it("labels the seven entries and keeps the rail order", () => {
+  it("labels the two spaces and keeps the rail order", () => {
     const { ctx, registrations } = fakeSlots();
     apply(ctx);
 
     const rows = byName(registrations, "sidebar.panellist");
     expect(rows.map((entry) => entry.options.label)).toEqual([
-      "Multica Issues",
-      "Multica Agents",
-      "Multica Skills",
-      "Multica Inbox",
-      "Multica Decisions",
-      "Multica Chat",
-      "Multica Settings",
+      "Multica Work",
+      "Multica Team",
     ]);
     // A list slot has no grouping API: adjacent order is the grouping, and each
     // row's id is its own, so no shipped row is replaced.
-    expect(rows.map((entry) => entry.options.order)).toEqual([30, 31, 32, 33, 34, 35, 36]);
+    expect(rows.map((entry) => entry.options.order)).toEqual([30, 31]);
     for (const row of rows) expect(row.options.key).toBeUndefined();
-    expect(new Set(rows.map((entry) => entry.options.id)).size).toBe(7);
-    expect(rows[0]?.options.id).toBe(MULTICA_PANEL_ID);
+    expect(new Set(rows.map((entry) => entry.options.id)).size).toBe(2);
+    expect(rows.map((entry) => entry.options.id)).toEqual([
+      MULTICA_PANEL_ID,
+      "multica-team",
+    ]);
   });
 
   it("binds the shell: the rail follows the active tab and MMX collapses the sidebar", () => {
@@ -170,15 +164,16 @@ describe("client apply", () => {
     const { ctx } = fakeSlots(shell.layout);
     apply(ctx);
 
-    // The island's ask reaches the entry ids this module registered.
-    selectShellPanel("chat");
-    expect(shell.selected).toEqual(["multica-chat"]);
+    // The island's ask reaches the entry ids this module registered: the
+    // agent families all live under the Team space.
+    selectShellPanel("agents");
+    expect(shell.selected).toEqual(["multica-team"]);
 
     // The auto-collapse rides the same layout service: entering an MMX row
     // collapses, leaving it restores.
     shell.select(null);
     const leaving = shell.toggles();
-    shell.select("multica-agents");
+    shell.select("multica-team");
     expect(shell.toggles()).toBe(leaving + 1);
 
     bindShell(null);
@@ -211,15 +206,10 @@ describe("client apply", () => {
       const element = Seat() as { type: string; props: Record<string, unknown> };
       expect(element.props["data-multica-panel"]).toBe(entry.id);
     }
-    // One entry per family, and the first is the board.
+    // One entry per space, and the first is the board.
     expect(MULTICA_ENTRIES.map((entry) => entry.route)).toEqual([
       FAMILY_ROOTS.issues,
       FAMILY_ROOTS.agents,
-      FAMILY_ROOTS.skills,
-      FAMILY_ROOTS.inbox,
-      FAMILY_ROOTS.decisions,
-      FAMILY_ROOTS.chat,
-      FAMILY_ROOTS.settings,
     ]);
     configureHostRuntime(null);
   });

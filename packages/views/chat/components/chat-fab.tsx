@@ -21,6 +21,7 @@ import {
   TooltipContent,
 } from "@multica/ui/components/ui/tooltip";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
+import { useVisualViewportKeyboard } from "./use-visual-viewport-keyboard";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
 
@@ -51,7 +52,12 @@ export function ChatFab() {
   });
 
   const reduceMotion = useReducedMotion();
-  const visible = !isOpen && isMobile;
+  // A soft keyboard already owns the bottom of a phone screen. Hiding the
+  // launcher while it is up gives the focused composer the bottom edge and
+  // stops the pinned composer from reserving clearance for a button nobody can
+  // reach behind the keyboard.
+  const keyboard = useVisualViewportKeyboard();
+  const visible = !isOpen && isMobile && !keyboard;
 
   const unreadSessionCount = countUnreadChatSessions(sessions);
   const isRunning = hasPending?.has_pending ?? false;

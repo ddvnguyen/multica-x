@@ -28,7 +28,30 @@ import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 
 const TEST_RESOURCES = { en: { agents: enAgents, common: enCommon, inbox: enInbox, issues: enIssues } };
 
-const mockViewport = vi.hoisted(() => ({ isMobile: false }));
+const mockViewport = vi.hoisted(() => ({ isMobile: false, hasRoomForSidebar: true }));
+const mockComposerPrefs = vi.hoisted(() => ({ sticky: true }));
+// The visual-viewport hook is steered directly so keyboard geometry is
+// testable without real visualViewport events. Setting it before render (or
+// changing it across a focus-driven re-render) is enough.
+// The chat store is a module singleton registered at app boot; a component
+// reading it directly (the launcher clearance below `md`) needs a stand-in.
+const mockChat = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { create } = require("zustand") as typeof import("zustand");
+  return { store: create<{ floatingChatEnabled: boolean }>(() => ({ floatingChatEnabled: true })) };
+});
+vi.mock("@multica/core/chat", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/chat")>();
+  return { ...actual, useChatStore: mockChat.store };
+});
+const mockKeyboard = vi.hoisted(() => ({
+  value: null as { occludedBottom: number; viewportHeight: number } | null,
+}));
+vi.mock("../../chat/components/use-visual-viewport-keyboard", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../chat/components/use-visual-viewport-keyboard")>();
+  return { ...actual, useVisualViewportKeyboard: () => mockKeyboard.value };
+});
 const mockLocalDirectoryHint = vi.hoisted(() => vi.fn());
 vi.mock("../../projects/components/local-directory-hint", () => ({
   LocalDirectoryHint: (props: unknown) => {
@@ -51,6 +74,8 @@ const emptyDraftAttachments = vi.hoisted(() => [] as unknown[]);
 
 vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => mockViewport.isMobile,
+  useHasRoomForSidebar: () => mockViewport.hasRoomForSidebar,
+  hasRoomForSidebar: () => mockViewport.hasRoomForSidebar,
 }));
 
 // useWorkspaceId() derives from useCurrentWorkspace (relative import inside
@@ -428,6 +453,11 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/timeline-display-store")
   >("@multica/core/issues/stores/timeline-display-store")),
+  // Real store: the run dialog's insight-tabs switch (M-774). Persistence is a
+  // no-op under jsdom, and the default is on, which is what these tests expect.
+  ...(await vi.importActual<
+    typeof import("@multica/core/issues/stores/insight-tabs-store")
+  >("@multica/core/issues/stores/insight-tabs-store")),
   // Real store, in-memory: the sidebar reads its section order and visibility.
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/issue-sidebar-sections-store")
@@ -505,11 +535,11 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ),
   useCommentComposerStore: Object.assign(
     (selector?: any) => {
-      const state = { sticky: true, runningAgentReply: "steer", toggleSticky: () => {} };
+      const state = { sticky: mockComposerPrefs.sticky, runningAgentReply: "steer", toggleSticky: () => {} };
       return selector ? selector(state) : state;
     },
     {
-      getState: () => ({ sticky: true, runningAgentReply: "steer", toggleSticky: () => {} }),
+      getState: () => ({ sticky: mockComposerPrefs.sticky, runningAgentReply: "steer", toggleSticky: () => {} }),
     },
   ),
 }));
@@ -857,6 +887,35 @@ function hasHighlightedCommentBackground(root: ParentNode | null): boolean {
 // ---------------------------------------------------------------------------
 
 
+// The bottom comment composer's wrapper: the sticky/pinned styles live there,
+// on the direct child of the content column, not on the card itself.
+function composerWrapper(container: HTMLElement): HTMLElement {
+  const composer = container.querySelector("[data-mc='comment-composer']")?.parentElement;
+  if (!composer) throw new Error("comment composer wrapper not found");
+  return composer;
+}
+
+/** Whether any element under `root` carries `name` (Tailwind variants included). */
+function hasUtilityClass(root: Element, name: string): boolean {
+  return Array.from(root.querySelectorAll("[class]")).some((el) =>
+    typeof el.className === "string" && el.className.split(/\s+/).includes(name),
+  );
+}
+
+// The composer mounts a static shell until it is first activated; click it so
+// the editor exists, then focus the editor itself.
+async function focusComposerEditor(composer: HTMLElement): Promise<HTMLElement> {
+  const shell = composer.querySelector<HTMLElement>('[data-testid="comment-composer-shell"]');
+  if (shell) fireEvent.click(shell);
+  const input = await waitFor(() => {
+    const el = composer.querySelector<HTMLElement>('textarea[data-testid="rich-text-editor"]');
+    if (!el) throw new Error("composer editor not mounted yet");
+    return el;
+  });
+  act(() => input.focus());
+  return input;
+}
+
 // Timeline thread rows render inside a stable wrapper (MUL-9409), so row order
 // and adjacency are compared at the wrapper level.
 function threadRow(el: Element): Element {
@@ -869,6 +928,11 @@ describe("IssueDetail (shared)", () => {
     readonlyContentRenders.length = 0;
     descriptionSelectionAction.current = undefined;
     mockViewport.isMobile = false;
+    mockViewport.hasRoomForSidebar = true;
+    mockComposerPrefs.sticky = true;
+    mockKeyboard.value = null;
+    useAppearanceStore.getState().set({ uiScale: 100 });
+    mockChat.store.setState({ floatingChatEnabled: true });
     useTimelineDisplayStore.setState({ order: "oldest-first" });
     // Default: issue loads successfully
     mockApiObj.getIssue.mockResolvedValue(mockIssue);
@@ -1724,6 +1788,7 @@ describe("IssueDetail (shared)", () => {
 
     it("gives the group its own room above a composer that rides the timeline, clear of the last comment", async () => {
       mockViewport.isMobile = true;
+      mockComposerPrefs.sticky = false;
       const { container } = renderWithArchive();
 
       const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
@@ -1821,14 +1886,16 @@ describe("IssueDetail (shared)", () => {
       expect(screen.getByText("Implement authentication")).toBeInTheDocument();
     });
 
-    // `bottom-0` is unique to the composer wrapper — the sticky affordances
-    // inside the timeline (comment headers, resolve bars) all pin to `top-0`.
-    expect(container.querySelector(".sticky.bottom-0")).not.toBeNull();
+    // The sticky composer wrapper is the only one that pins to the bottom;
+    // the sticky affordances inside the timeline (comment headers, resolve
+    // bars) all pin to `top-0`.
+    expect(composerWrapper(container)).toHaveClass("sticky", "bottom-0");
   });
 
-  it("lets the composer ride the end of the timeline on mobile", async () => {
-    // A pinned composer on a phone sits on the chat launcher's corner at every
-    // scroll position, and the part it covers is its own send button.
+  it("pins the phone composer to the viewport bottom and clears the launcher inside the bar", async () => {
+    // A 4rem offset held the bar off the bottom and left an unmasked band that
+    // scrolled comments showed through. The bar owns the bottom edge and
+    // reserves the launcher's corner as inline padding instead.
     mockViewport.isMobile = true;
 
     const { container } = renderIssueDetail();
@@ -1837,7 +1904,171 @@ describe("IssueDetail (shared)", () => {
       expect(screen.getByText("Implement authentication")).toBeInTheDocument();
     });
 
-    expect(container.querySelector(".sticky.bottom-0")).toBeNull();
+    const composer = composerWrapper(container);
+    expect(composer).toHaveClass("sticky", "bottom-0", "max-md:pe-chat-launcher");
+    expect(composer).not.toHaveClass("max-md:above-chat-launcher");
+    // The bar owns the launcher clearance, so the reading column must not
+    // reserve it too: the two stacked left a dead band under the last comment.
+    expect(hasUtilityClass(container, "max-md:pb-chat-launcher")).toBe(false);
+  });
+
+  it("drops the launcher clearance on the phone when the floating launcher is off", async () => {
+    mockViewport.isMobile = true;
+    mockChat.store.setState({ floatingChatEnabled: false });
+
+    const { container } = renderIssueDetail();
+
+    await waitFor(() => {
+      expect(screen.getByText("Implement authentication")).toBeInTheDocument();
+    });
+
+    const composer = composerWrapper(container);
+    expect(composer).toHaveClass("sticky", "bottom-0");
+    expect(composer).not.toHaveClass("max-md:pe-chat-launcher");
+    expect(hasUtilityClass(container, "max-md:pb-chat-launcher")).toBe(false);
+  });
+
+  it("divides the keyboard offset by the UI scale", async () => {
+    mockViewport.isMobile = true;
+    useAppearanceStore.getState().set({ uiScale: 125 });
+    mockKeyboard.value = { occludedBottom: 250, viewportHeight: 250 };
+
+    const { container } = renderIssueDetail();
+
+    await waitFor(() => {
+      expect(screen.getByText("Implement authentication")).toBeInTheDocument();
+    });
+
+    const composer = composerWrapper(container);
+    await focusComposerEditor(composer);
+
+    // 250 viewport px of occlusion inside a 125% shell is 200 shell px.
+    await waitFor(() => expect(composer.style.bottom).toBe("200px"));
+  });
+
+  it("rides the keyboard when the bottom composer itself takes focus", async () => {
+    mockViewport.isMobile = true;
+    mockKeyboard.value = { occludedBottom: 0, viewportHeight: 280 };
+
+    const { container } = renderIssueDetail();
+
+    await waitFor(() => {
+      expect(screen.getByText("Implement authentication")).toBeInTheDocument();
+    });
+
+    const composer = composerWrapper(container);
+    await focusComposerEditor(composer);
+
+    // Focus is in the composer: it stays mounted and sits flush on the visible
+    // bottom edge instead of riding above the (hidden) chat launcher.
+    await waitFor(() => expect(composer.style.bottom).toBe("0px"));
+    expect(composer).not.toHaveClass("hidden");
+  });
+
+  it("yields the pinned composer to a focused thread reply above the keyboard", async () => {
+    mockViewport.isMobile = true;
+    mockKeyboard.value = { occludedBottom: 0, viewportHeight: 280 };
+
+    const { container } = renderIssueDetail();
+
+    await waitFor(() => {
+      expect(screen.getByText("Implement authentication")).toBeInTheDocument();
+    });
+
+    const composer = composerWrapper(container);
+    await focusComposerEditor(composer);
+    await waitFor(() => expect(composer).not.toHaveClass("hidden"));
+
+    const replyShell = document.querySelector<HTMLElement>('[data-testid="reply-composer-shell"]');
+    if (!replyShell) throw new Error("reply composer shell not found");
+    fireEvent.click(replyShell);
+    const reply = await screen.findByPlaceholderText("Leave a reply...");
+    act(() => reply.focus());
+
+    // A reply box owns the keyboard now; the pinned bar hides (still mounted,
+    // so the draft survives) instead of covering the reply.
+    await waitFor(() => expect(composer).toHaveClass("hidden"));
+    expect(composer.style.bottom).toBe("");
+  });
+
+  it("scrolls the reply above the keyboard when focus moves off the composer", async () => {
+    // The keyboard object stays the same across the focus move, so only the
+    // focused element itself can trigger the scroll (Owner's "box right on top
+    // of the keyboard" report).
+    mockViewport.isMobile = true;
+    mockKeyboard.value = { occludedBottom: 0, viewportHeight: 280 };
+
+    const { container } = renderIssueDetail();
+    await waitFor(() => {
+      expect(screen.getByText("Implement authentication")).toBeInTheDocument();
+    });
+
+    const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]");
+    if (!scroller) throw new Error("timeline scroller not found");
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
+      bottom: 500, top: 0, height: 500, left: 0, right: 400, width: 400, x: 0, y: 0, toJSON: () => ({}),
+    } as DOMRect);
+
+    const composer = composerWrapper(container);
+    await focusComposerEditor(composer);
+
+    const replyShell = document.querySelector<HTMLElement>('[data-testid="reply-composer-shell"]');
+    if (!replyShell) throw new Error("reply composer shell not found");
+    fireEvent.click(replyShell);
+    const reply = await screen.findByPlaceholderText("Leave a reply...");
+    // The reply sits 100px below the visible bottom edge.
+    vi.spyOn(reply, "getBoundingClientRect").mockReturnValue({
+      bottom: 600, top: 560, height: 40, left: 0, right: 400, width: 400, x: 0, y: 560, toJSON: () => ({}),
+    } as DOMRect);
+    act(() => reply.focus());
+
+    await waitFor(() => expect(scroller.scrollTop).toBeGreaterThanOrEqual(112));
+  });
+
+  it("lets the composer ride the end of the timeline on mobile when the preference is off", async () => {
+    mockViewport.isMobile = true;
+    mockComposerPrefs.sticky = false;
+
+    const { container } = renderIssueDetail();
+
+    await waitFor(() => {
+      expect(screen.getByText("Implement authentication")).toBeInTheDocument();
+    });
+
+    expect(composerWrapper(container)).not.toHaveClass(
+      "sticky",
+      "md:bottom-0",
+      "max-md:above-chat-launcher",
+    );
+    // An unpinned composer comes to rest at the end of the column, where the
+    // launcher would cover it: the column keeps that clearance for it.
+    expect(hasUtilityClass(container, "max-md:pb-chat-launcher")).toBe(true);
+  });
+
+  it("keeps the properties sidebar closed below `lg`", async () => {
+    // A phone in landscape (S23: 780x360) is wide enough for `md`: the saved
+    // layout used to open the 320px pane regardless and leave the reading
+    // column half the screen.
+    mockViewport.hasRoomForSidebar = false;
+
+    const { container } = renderIssueDetail();
+
+    const toggle = await screen.findByRole("button", { name: enIssues.detail.sidebar_tooltip });
+    expect(toggle).toHaveClass("text-muted-foreground");
+    // Rendered but collapsed (`defaultSize={0}`): not a mobile sheet.
+    expect(
+      container.querySelector('[data-testid="panel"][id="sidebar"]')?.getAttribute("defaultsize"),
+    ).toBe("0");
+  });
+
+  it("opens the properties sidebar from the saved layout when there is room", async () => {
+    const { container } = renderIssueDetail();
+
+    const toggle = await screen.findByRole("button", { name: enIssues.detail.sidebar_tooltip });
+    expect(toggle).not.toHaveClass("text-muted-foreground");
+    expect(
+      container.querySelector('[data-testid="panel"][id="sidebar"]')?.getAttribute("defaultsize"),
+    ).toBe("320");
   });
 
   it("realigns after Virtuoso measures the newly posted row", async () => {

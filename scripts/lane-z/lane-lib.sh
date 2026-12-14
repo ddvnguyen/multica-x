@@ -81,6 +81,90 @@ commit_matches() { # $1 = commit the lane reports, $2 = sha it must be
   [ "${#got}" -ge 7 ] && [ "${want#"$got"}" != "$want" ]
 }
 
+# --- lane board web (M-132 A) ---------------------------------------------
+# The :3190 Multica board is a plain apps/web build from CI web-dist, separate
+# from the dsh web (DSH_Z_WEB_UNIT) that hosts the plugin. It must follow the
+# backend release: autodeploy installs the same SHA, flips lane-web/current and
+# restarts LANE_WEB_UNIT. The unit never pins a release directory.
+
+render_lane_web_unit() { # $1 = release dir; flips lane-web/current
+  local rel="$1" tmpl out tmp cur="$LANE_ROOT/lane-web/current"
+  [ -n "$rel" ] && [ -d "$rel" ] || { log "render_lane_web_unit: '$rel' is not a release directory"; return 1; }
+  ln -sfn "$rel" "$cur"
+  tmpl="$SCRIPT_DIR/units/lane-web-z.service"
+  [ -f "$tmpl" ] || tmpl="$SCRIPT_DIR/../../deploy/dsh-z/units/lane-web-z.service"
+  [ -f "$tmpl" ] || { log "render_lane_web_unit: no lane-web-z.service template found"; return 1; }
+  out="$HOME/.config/systemd/user/${LANE_WEB_UNIT:?LANE_WEB_UNIT required}"
+  tmp="$out.tmp.$$"
+  mkdir -p "$(dirname "$out")"
+  sed -e "s|__RELEASE_DIR__|$cur|g" \
+      -e "s|__WEB_ENV__|$LANE_ROOT/lane-web/env|g" "$tmpl" > "$tmp"
+  if grep -q '__[A-Z_]*__' "$tmp"; then
+    log "render_lane_web_unit: unsubstituted placeholder in the rendered unit"
+    rm -f "$tmp"
+    return 1
+  fi
+  mv "$tmp" "$out"
+  chmod 600 "$out"
+  systemctl --user daemon-reload
+}
+
+write_lane_web_env() { # $1 = build version stamped into the bundle
+  local version="${1:-dev}" dev_code="${MULTICA_Z_DEV_CODE:-}"
+  umask 077
+  {
+    echo "PORT=$LANE_WEB_PORT"
+    echo "HOSTNAME=127.0.0.1"
+    echo "MMX_BIND_HOST=127.0.0.1"
+    echo "REMOTE_API_URL=http://127.0.0.1:$MULTICA_BE_Z_PORT"
+    echo "NEXT_PUBLIC_APP_VERSION=$version"
+    echo "MULTICA_APP_VERSION=$version"
+    # Parity with the pre-M-132 unit: the lane bypass stays on, though the lane
+    # backend (no APP_ENV=development) refuses the dev code, so it still lands
+    # on /login. Kept so the env shape does not change silently.
+    echo "MMX_AUTH_BYPASS=1"
+    [ -n "$dev_code" ] && echo "MULTICA_DEV_VERIFICATION_CODE=$dev_code"
+  } > "$LANE_ROOT/lane-web/env"
+  umask 022
+}
+
+install_lane_web() { # $1 = sha, $2 = artifact dir (contains apps/web)
+  local sha="$1" art="$2" rel staged prev
+  [ -n "${LANE_WEB_UNIT:-}" ] || { log "install_lane_web: LANE_WEB_UNIT unset"; return 1; }
+  [ -n "${LANE_WEB_PORT:-}" ] || { log "install_lane_web: LANE_WEB_PORT unset"; return 1; }
+  [ -f "$art/apps/web/.next/standalone/apps/web/server.js" ] \
+    || { log "install_lane_web: artifact has no standalone apps/web/server.js"; return 1; }
+  rel="$LANE_ROOT/lane-web/releases/$sha"
+  staged="$rel.tmp.$$"
+  rm -rf "$staged"
+  mkdir -p "$staged/apps/web/.next"
+  # The standalone tree is the runnable root; static/ and public/ live beside
+  # it in the artifact and Next does not copy them into standalone itself.
+  cp -a "$art/apps/web/.next/standalone/." "$staged/"
+  cp -a "$art/apps/web/.next/static" "$staged/apps/web/.next/static"
+  cp -a "$art/apps/web/public" "$staged/apps/web/public"
+  [ -f "$staged/apps/web/server.js" ] \
+    || { log "install_lane_web: staged tree has no server.js"; rm -rf "$staged"; return 1; }
+  : > "$staged/.complete"
+  prev="$(readlink -f "$LANE_ROOT/lane-web/current" 2>/dev/null || true)"
+  rm -rf "$rel"
+  mv "$staged" "$rel"
+  write_lane_web_env "$sha"
+  render_lane_web_unit "$rel" || return 1
+  systemctl --user enable "$LANE_WEB_UNIT" >/dev/null 2>&1 || true
+  systemctl --user restart "$LANE_WEB_UNIT" \
+    || { log "install_lane_web: restart of $LANE_WEB_UNIT failed"; return 1; }
+  wait_http "http://127.0.0.1:$LANE_WEB_PORT/manifest.webmanifest" 90 '"name":"Multica"' \
+    || { log "install_lane_web: :$LANE_WEB_PORT did not answer with the Multica manifest"; return 1; }
+  assert_web_unit_stable "$LANE_WEB_UNIT" "${LANE_WEB_SETTLE_SECONDS:-20}" || return 1
+  log "lane web $sha up on :$LANE_WEB_PORT (previous ${prev:-none})"
+}
+
+prune_lane_web_releases() {
+  prune_release_tree "$LANE_ROOT/lane-web/releases" "$LANE_ROOT/lane-web/current" \
+    "${AUTODEPLOY_KEEP_RELEASES:-5}" "pruned-lane-web"
+}
+
 lane_multica_cli() { # prints the lane CLI path, if present
   printf '%s' "$LANE_ROOT/multica-be/current/bin/multica"
 }

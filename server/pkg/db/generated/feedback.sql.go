@@ -11,6 +11,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearFeedbackScreenshot = `-- name: ClearFeedbackScreenshot :exec
+UPDATE feedback SET screenshot_path = NULL WHERE id = $1
+`
+
+// M-789 S2: file deleted (or already gone); null the path, keep the text row.
+func (q *Queries) ClearFeedbackScreenshot(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, clearFeedbackScreenshot, id)
+	return err
+}
+
 const countRecentFeedbackByUser = `-- name: CountRecentFeedbackByUser :one
 SELECT count(*) FROM feedback
 WHERE user_id = $1 AND created_at > now() - interval '1 hour'
@@ -47,6 +57,82 @@ func (q *Queries) CreateFeedback(ctx context.Context, arg CreateFeedbackParams) 
 		arg.Type,
 		arg.Severity,
 	)
+	var i Feedback
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.Message,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.Type,
+		&i.Severity,
+		&i.Status,
+		&i.IssueID,
+		&i.TriagedAt,
+		&i.ScreenshotPath,
+		&i.PurgeAfter,
+	)
+	return i, err
+}
+
+const createFeedbackWithScreenshot = `-- name: CreateFeedbackWithScreenshot :one
+INSERT INTO feedback (user_id, workspace_id, message, metadata, type, severity, screenshot_path, purge_after)
+VALUES ($1, $4, $2, $3, $5, $6, $7, $8)
+RETURNING id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after
+`
+
+type CreateFeedbackWithScreenshotParams struct {
+	UserID         pgtype.UUID        `json:"user_id"`
+	Message        string             `json:"message"`
+	Metadata       []byte             `json:"metadata"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	Type           pgtype.Text        `json:"type"`
+	Severity       pgtype.Text        `json:"severity"`
+	ScreenshotPath pgtype.Text        `json:"screenshot_path"`
+	PurgeAfter     pgtype.Timestamptz `json:"purge_after"`
+}
+
+// M-789 S2: report-issue screenshot. Same as CreateFeedback plus the stored
+// object path and the retention deadline (created+60d, or triaged_at+3d once
+// the linked card leaves triage).
+func (q *Queries) CreateFeedbackWithScreenshot(ctx context.Context, arg CreateFeedbackWithScreenshotParams) (Feedback, error) {
+	row := q.db.QueryRow(ctx, createFeedbackWithScreenshot,
+		arg.UserID,
+		arg.Message,
+		arg.Metadata,
+		arg.WorkspaceID,
+		arg.Type,
+		arg.Severity,
+		arg.ScreenshotPath,
+		arg.PurgeAfter,
+	)
+	var i Feedback
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.Message,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.Type,
+		&i.Severity,
+		&i.Status,
+		&i.IssueID,
+		&i.TriagedAt,
+		&i.ScreenshotPath,
+		&i.PurgeAfter,
+	)
+	return i, err
+}
+
+const getFeedback = `-- name: GetFeedback :one
+SELECT id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after FROM feedback WHERE id = $1 LIMIT 1
+`
+
+// M-789 S2: load one report for the auth-gated screenshot read.
+func (q *Queries) GetFeedback(ctx context.Context, id pgtype.UUID) (Feedback, error) {
+	row := q.db.QueryRow(ctx, getFeedback, id)
 	var i Feedback
 	err := row.Scan(
 		&i.ID,
@@ -122,14 +208,223 @@ func (q *Queries) LinkFeedbackIssue(ctx context.Context, arg LinkFeedbackIssuePa
 	return i, err
 }
 
-const markFeedbackTriaged = `-- name: MarkFeedbackTriaged :one
-UPDATE feedback SET status = 'triaged', triaged_at = now()
+const listExpiredFeedbackScreenshots = `-- name: ListExpiredFeedbackScreenshots :many
+SELECT id, screenshot_path FROM feedback
+WHERE purge_after IS NOT NULL AND purge_after <= now() AND screenshot_path IS NOT NULL
+ORDER BY purge_after ASC
+LIMIT $1
+`
+
+type ListExpiredFeedbackScreenshotsRow struct {
+	ID             pgtype.UUID `json:"id"`
+	ScreenshotPath pgtype.Text `json:"screenshot_path"`
+}
+
+// M-789 S2: retention sweeper batch. Only rows whose file is still on disk.
+func (q *Queries) ListExpiredFeedbackScreenshots(ctx context.Context, limit int32) ([]ListExpiredFeedbackScreenshotsRow, error) {
+	rows, err := q.db.Query(ctx, listExpiredFeedbackScreenshots, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListExpiredFeedbackScreenshotsRow{}
+	for rows.Next() {
+		var i ListExpiredFeedbackScreenshotsRow
+		if err := rows.Scan(&i.ID, &i.ScreenshotPath); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFeedback = `-- name: ListFeedback :many
+SELECT f.id, f.user_id, f.workspace_id, f.message, f.metadata, f.created_at,
+       f.type, f.severity, f.status, f.issue_id, f.triaged_at, f.screenshot_path, f.purge_after,
+       (SELECT w.issue_prefix FROM workspace w WHERE w.id = i.workspace_id) || '-' || i.number AS issue_identifier,
+       i.status     AS issue_status,
+       i.assignee_id   AS issue_assignee_id,
+       i.assignee_type AS issue_assignee_type,
+       COALESCE((SELECT w.slug FROM workspace w WHERE w.id = i.workspace_id), '') AS issue_workspace_slug
+FROM feedback f
+LEFT JOIN issue i ON i.id = f.issue_id
+WHERE f.workspace_id = $1::uuid
+  AND ($2::text IS NULL OR f.status = $2::text)
+  AND ($3::text IS NULL OR f.type = $3::text)
+  AND ($4::text IS NULL OR f.severity = $4::text)
+  AND ($5::bool IS NULL OR ($5::bool = true AND f.issue_id IS NOT NULL) OR ($5::bool = false AND f.issue_id IS NULL))
+  AND ($6::uuid IS NULL OR f.user_id = $6::uuid)
+  AND ($7::timestamptz IS NULL
+       OR (f.created_at, f.id) < ($7::timestamptz, $8::uuid))
+ORDER BY f.created_at DESC, f.id DESC
+LIMIT $9
+`
+
+type ListFeedbackParams struct {
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	Status          pgtype.Text        `json:"status"`
+	Type            pgtype.Text        `json:"type"`
+	Severity        pgtype.Text        `json:"severity"`
+	Linked          pgtype.Bool        `json:"linked"`
+	UserID          pgtype.UUID        `json:"user_id"`
+	CursorCreatedAt pgtype.Timestamptz `json:"cursor_created_at"`
+	CursorID        pgtype.UUID        `json:"cursor_id"`
+	Limit           int32              `json:"limit"`
+}
+
+type ListFeedbackRow struct {
+	ID                 pgtype.UUID        `json:"id"`
+	UserID             pgtype.UUID        `json:"user_id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	Message            string             `json:"message"`
+	Metadata           []byte             `json:"metadata"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	Type               pgtype.Text        `json:"type"`
+	Severity           pgtype.Text        `json:"severity"`
+	Status             string             `json:"status"`
+	IssueID            pgtype.UUID        `json:"issue_id"`
+	TriagedAt          pgtype.Timestamptz `json:"triaged_at"`
+	ScreenshotPath     pgtype.Text        `json:"screenshot_path"`
+	PurgeAfter         pgtype.Timestamptz `json:"purge_after"`
+	IssueIdentifier    interface{}        `json:"issue_identifier"`
+	IssueStatus        pgtype.Text        `json:"issue_status"`
+	IssueAssigneeID    pgtype.UUID        `json:"issue_assignee_id"`
+	IssueAssigneeType  pgtype.Text        `json:"issue_assignee_type"`
+	IssueWorkspaceSlug interface{}        `json:"issue_workspace_slug"`
+}
+
+// M-844: workspace-scoped report queue. Filters are all optional (NULL = no
+// filter). Joins the linked issue for identifier/status/assignee and exposes
+// has_screenshot implicitly via screenshot_path.
+func (q *Queries) ListFeedback(ctx context.Context, arg ListFeedbackParams) ([]ListFeedbackRow, error) {
+	rows, err := q.db.Query(ctx, listFeedback,
+		arg.WorkspaceID,
+		arg.Status,
+		arg.Type,
+		arg.Severity,
+		arg.Linked,
+		arg.UserID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFeedbackRow{}
+	for rows.Next() {
+		var i ListFeedbackRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.WorkspaceID,
+			&i.Message,
+			&i.Metadata,
+			&i.CreatedAt,
+			&i.Type,
+			&i.Severity,
+			&i.Status,
+			&i.IssueID,
+			&i.TriagedAt,
+			&i.ScreenshotPath,
+			&i.PurgeAfter,
+			&i.IssueIdentifier,
+			&i.IssueStatus,
+			&i.IssueAssigneeID,
+			&i.IssueAssigneeType,
+			&i.IssueWorkspaceSlug,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markFeedbackDismissed = `-- name: MarkFeedbackDismissed :one
+UPDATE feedback SET status = 'dismissed', triaged_at = now(),
+    purge_after = CASE WHEN screenshot_path IS NOT NULL THEN now() + interval '3 days' ELSE purge_after END
 WHERE issue_id = $1 AND status = 'new'
 RETURNING id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after
 `
 
+// M-843/M-844: lifecycle sync when a feedback-linked card enters `cancelled`.
+func (q *Queries) MarkFeedbackDismissed(ctx context.Context, issueID pgtype.UUID) (Feedback, error) {
+	row := q.db.QueryRow(ctx, markFeedbackDismissed, issueID)
+	var i Feedback
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.Message,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.Type,
+		&i.Severity,
+		&i.Status,
+		&i.IssueID,
+		&i.TriagedAt,
+		&i.ScreenshotPath,
+		&i.PurgeAfter,
+	)
+	return i, err
+}
+
+const markFeedbackTriaged = `-- name: MarkFeedbackTriaged :one
+UPDATE feedback SET status = 'triaged', triaged_at = now(),
+    purge_after = CASE WHEN screenshot_path IS NOT NULL THEN now() + interval '3 days' ELSE purge_after END
+WHERE issue_id = $1 AND status = 'new'
+RETURNING id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after
+`
+
+// M-789 S2: leaving triage shortens screenshot retention to triaged_at+3d
+// (was created+60d). Text row and triage link are untouched.
 func (q *Queries) MarkFeedbackTriaged(ctx context.Context, issueID pgtype.UUID) (Feedback, error) {
 	row := q.db.QueryRow(ctx, markFeedbackTriaged, issueID)
+	var i Feedback
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.WorkspaceID,
+		&i.Message,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.Type,
+		&i.Severity,
+		&i.Status,
+		&i.IssueID,
+		&i.TriagedAt,
+		&i.ScreenshotPath,
+		&i.PurgeAfter,
+	)
+	return i, err
+}
+
+const updateFeedbackStatus = `-- name: UpdateFeedbackStatus :one
+UPDATE feedback
+SET status = $1,
+    triaged_at = CASE WHEN $1 IN ('triaged', 'dismissed') THEN now() ELSE triaged_at END,
+    purge_after = CASE WHEN screenshot_path IS NOT NULL AND $1 IN ('triaged', 'dismissed')
+                      THEN now() + interval '3 days' ELSE purge_after END
+WHERE id = $2 AND status = 'new'
+RETURNING id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after
+`
+
+type UpdateFeedbackStatusParams struct {
+	Status string      `json:"status"`
+	ID     pgtype.UUID `json:"id"`
+}
+
+// M-844: explicit status transition from the queue API (dismiss / mark_triaged).
+func (q *Queries) UpdateFeedbackStatus(ctx context.Context, arg UpdateFeedbackStatusParams) (Feedback, error) {
+	row := q.db.QueryRow(ctx, updateFeedbackStatus, arg.Status, arg.ID)
 	var i Feedback
 	err := row.Scan(
 		&i.ID,

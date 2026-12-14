@@ -656,3 +656,61 @@ describe("orderThreadWithRuns", () => {
     expect(view.standaloneRuns.map((r) => r.task.id)).toEqual(["rec-cross"]);
   });
 });
+
+describe("auto-tier failover folding (M-919)", () => {
+  it("hides an intermediate failed attempt that has a successor", () => {
+    const root = comment("root", { created_at: "2026-09-07T00:00:00Z" });
+    const failed = task("failed", {
+      status: "failed",
+      trigger_comment_id: root.id,
+      delivered_comment_ids: [root.id],
+      failover_superseded_by_task_id: "replacement",
+      failover_root_task_id: "failed",
+      failover_attempt: 1,
+    });
+    const replacement = task("replacement", {
+      trigger_comment_id: root.id,
+      delivered_comment_ids: [root.id],
+      failover_of_task_id: "failed",
+      failover_root_task_id: "failed",
+      failover_attempt: 2,
+      created_at: "2026-09-07T00:05:00Z",
+    });
+    const view = buildCommentRunView([failed, replacement], [root]);
+    const runs = view.runs.get(root.id) ?? [];
+    expect(runs.map((run) => run.task.id)).toEqual(["replacement"]);
+    expect(runs[0]?.rootCreatedAt).toBe("2026-09-07T00:00:00Z");
+  });
+
+  it("keeps a terminal failure that nothing superseded", () => {
+    const root = comment("root");
+    const failed = task("failed", {
+      status: "failed",
+      trigger_comment_id: root.id,
+      delivered_comment_ids: [root.id],
+      failover_root_task_id: "failed",
+      failover_attempt: 5,
+    });
+    const view = buildCommentRunView([failed], [root]);
+    expect((view.runs.get(root.id) ?? []).map((run) => run.task.id)).toEqual(["failed"]);
+  });
+
+  it("keeps the replacement in the chain root's timeline slot", () => {
+    const first = comment("first", { created_at: "2026-09-07T00:00:00Z" });
+    const later = comment("later", { created_at: "2026-09-07T00:02:00Z" });
+    const failed = task("failed", { status: "failed", failover_root_task_id: "failed", failover_attempt: 1 });
+    const replacement = task("replacement", {
+      failover_root_task_id: "failed",
+      failover_of_task_id: "failed",
+      failover_attempt: 2,
+      created_at: "2026-09-07T00:05:00Z",
+    });
+    const view = buildCommentRunView([failed, replacement], [first, later]);
+    const entries = new Map([[first.id, first], [later.id, later]]);
+    const ordered = orderTimelineWithRuns(view.timeline, view.standaloneRuns, entries);
+    const kinds = ordered.map((item) => ("task" in item ? item.task.id : item.id));
+    // The replacement keeps the chain root's enqueue time (00:00), so it stays
+    // above the 00:02 comment instead of jumping below it at 00:05.
+    expect(kinds.indexOf("replacement")).toBeLessThan(kinds.indexOf("later"));
+  });
+});

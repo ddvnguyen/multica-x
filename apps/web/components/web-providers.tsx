@@ -101,6 +101,7 @@ export function WebProviders({
             resources={resources}
             localeAdapter={localeAdapter}
             syncUserLocale={syncUserLocale}
+            surface="web"
           >
             <WebNavigationProvider>
               <WebScrollRestorationProvider>{children}</WebScrollRestorationProvider>

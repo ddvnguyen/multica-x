@@ -519,14 +519,31 @@ func TestTierFailoverEligible(t *testing.T) {
 	capacity := taskfailure.ReasonAgentProviderCapacityOrRateLimit.String()
 
 	cases := []struct {
-		name    string
-		task    db.AgentTaskQueue
-		reason  string
-		retried bool
-		want    bool
+		name       string
+		task       db.AgentTaskQueue
+		reason     string
+		retried    bool
+		idle       bool
+		zeroOutput bool
+		want       bool
 	}{
 		{name: "auto tier run on quota", task: tiered, reason: quota, want: true},
 		{name: "auto tier run on capacity", task: tiered, reason: capacity, want: true},
+		{
+			name:   "wasted silent stop (idle watchdog, no tools, no output)",
+			task:   tiered,
+			reason: taskfailure.ReasonIdleWatchdog.String(),
+			idle:   true,
+			want:   true,
+		},
+		{
+			// A watchdog stop after real output is a genuine hang, not a
+			// provider refusal, so it keeps the flat path (M-887).
+			name:   "idle watchdog after output",
+			task:   tiered,
+			reason: taskfailure.ReasonIdleWatchdog.String(),
+			want:   false,
+		},
 		{
 			name:   "explicit pick",
 			task:   withTier(tiered, func(q *db.AgentTaskQueue) { q.TierExplicit = true }),
@@ -552,11 +569,42 @@ func TestTierFailoverEligible(t *testing.T) {
 			want:   false,
 		},
 		{name: "a work failure is not a provider refusal", task: tiered, reason: taskfailure.ReasonTimeout.String(), want: false},
+		{
+			// A model the runtime catalog no longer offers is a member
+			// property, not the work's (M-634/M-919).
+			name:   "model not found in the runtime catalog",
+			task:   tiered,
+			reason: taskfailure.ReasonAgentModelNotFoundOrUnavailable.String(),
+			want:   true,
+		},
+		{
+			// Auth and upstream-server refusals before any output are tier
+			// selection failures (M-919).
+			name:       "zero-output provider auth refusal",
+			task:       tiered,
+			reason:     taskfailure.ReasonAgentProviderAuthOrAccess.String(),
+			zeroOutput: true,
+			want:       true,
+		},
+		{
+			// The same reason after real work is about the task.
+			name:   "provider auth refusal after output",
+			task:   tiered,
+			reason: taskfailure.ReasonAgentProviderAuthOrAccess.String(),
+			want:   false,
+		},
+		{
+			name:       "zero-output upstream 5xx",
+			task:       tiered,
+			reason:     taskfailure.ReasonAgentProviderServerError.String(),
+			zeroOutput: true,
+			want:       true,
+		},
 		{name: "auto-retry already made a child", task: tiered, reason: quota, retried: true, want: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tierFailoverEligible(tc.task, tc.reason, tc.retried); got != tc.want {
+			if got := tierFailoverEligible(tc.task, tc.reason, tc.retried, tc.idle, tc.zeroOutput); got != tc.want {
 				t.Fatalf("eligible = %v, want %v", got, tc.want)
 			}
 		})

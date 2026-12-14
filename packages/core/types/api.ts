@@ -12,6 +12,9 @@ export interface CreateIssueRequest {
   priority?: IssuePriority;
   assignee_type?: IssueAssigneeType;
   assignee_id?: string;
+  /** M-852: workspace tier to pin for the new issue's first run, when the
+   *  assignee is a Role. Omitted = let the resolver pick. */
+  tier_id?: string;
   parent_issue_id?: string;
   project_id?: string;
   /** Ordered stage (>= 1) grouping this sub-issue under its parent. */

@@ -228,7 +228,7 @@ func (s *TaskService) continueUnfinishedInTx(ctx context.Context, qtx *db.Querie
 	if continuationSilenceCount(ctx, qtx, issue, chain, task) >= maxSilentContinuationsPerEpisode {
 		return s.routeOrchestratorInTx(ctx, qtx, issue, task, step, "cap_reached")
 	}
-	availability, err := isAssignedRouterAgentAvailable(ctx, qtx, issue, task.AgentID)
+	availability, err := isAssignedRouterAgentAvailable(ctx, qtx, issue, task.AgentID, s.FeatureFlags)
 	if err != nil {
 		return "suppressed:" + availability, "", err
 	}

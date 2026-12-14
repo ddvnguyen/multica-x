@@ -370,7 +370,7 @@ describe("proxy MMX auth bypass (M-404)", () => {
   const OLD = { ...process.env };
 
   function setBypassEnv(env: Record<string, string | undefined>) {
-    for (const k of ["MMX_PWA", "MMX_AUTH_BYPASS", "MMX_BIND_HOST", "HOSTNAME"]) delete process.env[k];
+    for (const k of ["MMX_AUTH_BYPASS", "MMX_BIND_HOST", "HOSTNAME"]) delete process.env[k];
     Object.assign(process.env, env);
   }
 
@@ -379,22 +379,20 @@ describe("proxy MMX auth bypass (M-404)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("stays off unless MMX PWA build and flag are both on", async () => {
+  it("stays off unless the lane bypass flag is on", async () => {
     const { isAuthBypassEnabled } = await import("./proxy");
     setBypassEnv({ MMX_AUTH_BYPASS: "0" });
     expect(isAuthBypassEnabled()).toBe(false);
     setBypassEnv({ MMX_AUTH_BYPASS: undefined });
     expect(isAuthBypassEnabled()).toBe(false);
-    // Deliberately not gated on the MMX_PWA build flag (build-time
-    // branding, not runtime env): the lane flag alone enables it.
-    setBypassEnv({ MMX_PWA: undefined, MMX_AUTH_BYPASS: "1" });
+    // Runtime lane flag only: no build-time gate.
+    setBypassEnv({ MMX_AUTH_BYPASS: "1" });
     expect(isAuthBypassEnabled()).toBe(true);
   });
 
   it("signs in once and sets the session cookie", async () => {
     const { proxy } = await import("./proxy");
     setBypassEnv({
-      MMX_PWA: "1",
       MMX_AUTH_BYPASS: "1",
       MMX_BIND_HOST: "127.0.0.1",
       HOSTNAME: "127.0.0.1",
@@ -436,7 +434,6 @@ describe("proxy MMX auth bypass (M-404)", () => {
   it("does not loop on logout: with the session cookie it falls through", async () => {
     const { proxy } = await import("./proxy");
     setBypassEnv({
-      MMX_PWA: "1",
       MMX_AUTH_BYPASS: "1",
       MMX_BIND_HOST: "127.0.0.1",
       HOSTNAME: "127.0.0.1",
@@ -453,7 +450,6 @@ describe("proxy MMX auth bypass (M-404)", () => {
   it("falls through to login when the backend refuses", async () => {
     const { proxy } = await import("./proxy");
     setBypassEnv({
-      MMX_PWA: "1",
       MMX_AUTH_BYPASS: "1",
       MMX_BIND_HOST: "127.0.0.1",
       HOSTNAME: "127.0.0.1",
@@ -469,7 +465,6 @@ describe("proxy MMX auth bypass (M-404)", () => {
   it("refuses a non-private bind", async () => {
     const { proxy } = await import("./proxy");
     setBypassEnv({
-      MMX_PWA: "1",
       MMX_AUTH_BYPASS: "1",
       MMX_BIND_HOST: "0.0.0.0",
       HOSTNAME: "127.0.0.1",
@@ -487,7 +482,6 @@ describe("proxy MMX auth bypass (M-404)", () => {
     // loopback". No HOSTNAME either — Next would listen on 0.0.0.0.
     const { proxy } = await import("./proxy");
     setBypassEnv({
-      MMX_PWA: "1",
       MMX_AUTH_BYPASS: "1",
       REMOTE_API_URL: "http://127.0.0.1:4390",
       MULTICA_DEV_VERIFICATION_CODE: "002608",
@@ -503,7 +497,6 @@ describe("proxy MMX auth bypass (M-404)", () => {
     // Next (HOSTNAME unset → 0.0.0.0) served publicly. Both must agree.
     const { proxy } = await import("./proxy");
     setBypassEnv({
-      MMX_PWA: "1",
       MMX_AUTH_BYPASS: "1",
       MMX_BIND_HOST: "127.0.0.1",
       HOSTNAME: "0.0.0.0",

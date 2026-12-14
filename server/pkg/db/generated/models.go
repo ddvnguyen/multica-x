@@ -1383,6 +1383,7 @@ type IssueDecisionRecord struct {
 	ProblemCommentID pgtype.UUID        `json:"problem_comment_id"`
 	Scope            string             `json:"scope"`
 	ProjectID        pgtype.UUID        `json:"project_id"`
+	OwnerQuote       string             `json:"owner_quote"`
 }
 
 type IssueDecisionResponse struct {
@@ -1975,31 +1976,36 @@ type ModelTier struct {
 	QuotaKinds    []string           `json:"quota_kinds"`
 	CtxMaxTokens  int32              `json:"ctx_max_tokens"`
 	CompactAtPct  int32              `json:"compact_at_pct"`
+	CustomArgs    []byte             `json:"custom_args"`
+	AllowFallback bool               `json:"allow_fallback"`
 }
 
 type ModelTierMember struct {
-	ID            pgtype.UUID        `json:"id"`
-	TierID        pgtype.UUID        `json:"tier_id"`
-	Position      int32              `json:"position"`
-	Provider      string             `json:"provider"`
-	Model         string             `json:"model"`
-	ThinkingLevel pgtype.Text        `json:"thinking_level"`
-	RuntimeID     pgtype.UUID        `json:"runtime_id"`
-	ProviderSlots int32              `json:"provider_slots"`
-	CooldownUntil pgtype.Timestamptz `json:"cooldown_until"`
-	Enabled       bool               `json:"enabled"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	ID                  pgtype.UUID        `json:"id"`
+	TierID              pgtype.UUID        `json:"tier_id"`
+	Position            int32              `json:"position"`
+	Provider            string             `json:"provider"`
+	Model               string             `json:"model"`
+	ThinkingLevel       pgtype.Text        `json:"thinking_level"`
+	RuntimeID           pgtype.UUID        `json:"runtime_id"`
+	ProviderSlots       int32              `json:"provider_slots"`
+	CooldownUntil       pgtype.Timestamptz `json:"cooldown_until"`
+	Enabled             bool               `json:"enabled"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	IdleWatchdogStrikes int32              `json:"idle_watchdog_strikes"`
+	QuotaStrikes        int32              `json:"quota_strikes"`
 }
 
 type ModelTierRole struct {
-	ID          pgtype.UUID        `json:"id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	TierID      pgtype.UUID        `json:"tier_id"`
-	Role        string             `json:"role"`
-	Idx         int32              `json:"idx"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	AutoPick    bool               `json:"auto_pick"`
+	ID            pgtype.UUID        `json:"id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	TierID        pgtype.UUID        `json:"tier_id"`
+	Role          string             `json:"role"`
+	Idx           int32              `json:"idx"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	AutoPick      bool               `json:"auto_pick"`
+	MinDifficulty int16              `json:"min_difficulty"`
 }
 
 type NativeQuestionAnswer struct {
@@ -2339,6 +2345,16 @@ type SeatCapacityOutbox struct {
 	DeadLetteredAt pgtype.Timestamptz `json:"dead_lettered_at"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type SessionContextCursor struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Provider    string             `json:"provider"`
+	SessionID   string             `json:"session_id"`
+	Part        string             `json:"part"`
+	Hash        string             `json:"hash"`
+	ComposedAt  pgtype.Timestamptz `json:"composed_at"`
 }
 
 type SiteCounter struct {

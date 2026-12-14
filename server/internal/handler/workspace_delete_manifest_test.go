@@ -159,6 +159,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"question":                           workspaceDelete,
 	"runtime_profile":                    workspaceDelete,
 	"schema_migrations":                  workspaceDeleteKeep,
+	"session_context_cursor":             workspaceDelete,
 	"search_index_change":                workspaceDelete,
 	"search_index_prune_mark":            workspaceDeleteKeep,
 	"seat_capacity_outbox":               workspaceDeleteSettle,

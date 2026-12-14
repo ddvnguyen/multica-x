@@ -353,28 +353,36 @@ func (b *freebuffBackend) run(ctx context.Context, c freebuffClient, prompt stri
 	}
 
 	var out strings.Builder
+	// lastErrDetail is the cause the orchestrator reported on the stream when
+	// the turn fails. Without it a failed turn says only "outcome error", so
+	// quota-out, a policy refusal and a dropped connection all reach the
+	// classifier as the same opaque string (M-918).
+	var lastErrDetail string
 	sawStart := false
 	sentAt := time.Now()
 	ticker := time.NewTicker(freebuffPollInterval)
 	defer ticker.Stop()
 
-	check := func() (done bool, res Result) {
+	// check reports whether the turn is over and hands back the snapshot it
+	// read. The result itself is built after `drain`, so a cause that arrives
+	// on the stream behind the final snapshot is still included (M-918).
+	check := func() (done bool, snap freebuffThread) {
 		t, err := c.GetThread(ctx, threadID)
 		if err != nil {
-			return false, Result{}
+			return false, freebuffThread{}
 		}
 		if t.TurnState != "" && t.TurnState != "idle" {
 			sawStart = true
-			return false, Result{}
+			return false, freebuffThread{}
 		}
 		if !sawStart && t.LastTurnOutcome == nil {
-			return false, Result{}
+			return false, freebuffThread{}
 		}
 		if !sawStart && t.LastTurnOutcome != nil && !sentAtBefore(t, sentAt) {
 			// An outcome that predates this message belongs to an earlier turn.
-			return false, Result{}
+			return false, freebuffThread{}
 		}
-		return true, freebuffResult(t, threadID, out.String())
+		return true, t
 	}
 
 	// The thread snapshot can flip to idle before the stream has delivered
@@ -392,6 +400,9 @@ func (b *freebuffBackend) run(ctx context.Context, c freebuffClient, prompt stri
 						out.WriteString(m.Content)
 					}
 					trySend(msgCh, m)
+				}
+				if detail, ok := freebuffErrorDetail(ev, threadID); ok {
+					lastErrDetail = detail
 				}
 			case <-time.After(freebuffDrainQuiet):
 				return
@@ -413,6 +424,10 @@ func (b *freebuffBackend) run(ctx context.Context, c freebuffClient, prompt stri
 		case ev, ok := <-events:
 			if !ok {
 				err := streamErr()
+				if err == nil {
+					return Result{Status: "failed", Output: out.String(), SessionID: threadID,
+						Error: "freebuff event stream closed: orchestrator dropped the connection"}
+				}
 				return Result{Status: "failed", Output: out.String(), SessionID: threadID,
 					Error: fmt.Sprintf("freebuff event stream closed: %v", err)}
 			}
@@ -423,18 +438,19 @@ func (b *freebuffBackend) run(ctx context.Context, c freebuffClient, prompt stri
 				}
 				trySend(msgCh, m)
 			}
+			if detail, ok := freebuffErrorDetail(ev, threadID); ok {
+				lastErrDetail = detail
+			}
 			if ev.Type == "finish" || ev.Type == "thread" {
-				if done, res := check(); done {
+				if done, snap := check(); done {
 					drain()
-					res.Output = out.String()
-					return res
+					return freebuffResult(snap, threadID, out.String(), lastErrDetail)
 				}
 			}
 		case <-ticker.C:
-			if done, res := check(); done {
+			if done, snap := check(); done {
 				drain()
-				res.Output = out.String()
-				return res
+				return freebuffResult(snap, threadID, out.String(), lastErrDetail)
 			}
 			if !sawStart && time.Since(sentAt) > freebuffTurnStartTimeout {
 				return Result{Status: "failed", SessionID: threadID,
@@ -455,7 +471,7 @@ func sentAtBefore(t freebuffThread, sentAt time.Time) bool {
 	return !time.UnixMilli(int64(ms)).Before(sentAt.Add(-2 * time.Second))
 }
 
-func freebuffResult(t freebuffThread, threadID, output string) Result {
+func freebuffResult(t freebuffThread, threadID, output, detail string) Result {
 	res := Result{Status: "completed", Output: output, SessionID: threadID}
 	if t.LastTurnOutcome != nil {
 		switch o := strings.ToLower(*t.LastTurnOutcome); {
@@ -465,12 +481,64 @@ func freebuffResult(t freebuffThread, threadID, output string) Result {
 		default:
 			res.Status = "failed"
 			res.Error = "freebuff turn ended with outcome " + *t.LastTurnOutcome
+			if detail != "" {
+				res.Error += ": " + detail
+			}
 		}
 	}
 	if t.Model != nil && *t.Model != "" {
 		res.Usage = map[string]TokenUsage{*t.Model: {}}
 	}
 	return res
+}
+
+// freebuffErrorDetail reads the cause an orchestrator event reports, so a
+// failed turn can say why it failed instead of only that it did (M-918).
+//
+// Error events arrive bare or wrapped like the text events do, and the field
+// carrying the cause varies by orchestrator version, so the first non-empty
+// of `error`, `message`, `detail` and `text` is taken. Events for another
+// thread and events without a cause are ignored.
+func freebuffErrorDetail(ev freebuffEvent, threadID string) (string, bool) {
+	var env struct {
+		Type     string          `json:"type"`
+		ThreadID string          `json:"threadId"`
+		Error    string          `json:"error"`
+		Message  string          `json:"message"`
+		Detail   string          `json:"detail"`
+		Text     string          `json:"text"`
+		Event    json.RawMessage `json:"event"`
+	}
+	if json.Unmarshal(ev.Raw, &env) != nil {
+		return "", false
+	}
+	if env.ThreadID != "" && env.ThreadID != threadID {
+		return "", false
+	}
+	pick := func(typ, problem, message, detail, text string) (string, bool) {
+		if strings.ToLower(typ) != "error" && strings.ToLower(typ) != "thread_error" {
+			return "", false
+		}
+		for _, candidate := range []string{problem, message, detail, text} {
+			if v := strings.TrimSpace(candidate); v != "" {
+				return v, true
+			}
+		}
+		return "", false
+	}
+	if len(env.Event) > 0 {
+		var inner struct {
+			Type    string `json:"type"`
+			Error   string `json:"error"`
+			Message string `json:"message"`
+			Detail  string `json:"detail"`
+			Text    string `json:"text"`
+		}
+		if json.Unmarshal(env.Event, &inner) == nil && inner.Type != "" {
+			return pick(inner.Type, inner.Error, inner.Message, inner.Detail, inner.Text)
+		}
+	}
+	return pick(env.Type, env.Error, env.Message, env.Detail, env.Text)
 }
 
 // freebuffMessage maps one orchestrator event for threadID to a Message.

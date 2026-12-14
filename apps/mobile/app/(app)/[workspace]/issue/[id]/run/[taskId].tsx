@@ -5,6 +5,7 @@ import { Text } from "@/components/ui/text";
 import { Button } from "@/components/ui/button";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { RunTranscript } from "@/components/issue/run-transcript";
+import { TierStamp } from "@/components/issue/tier-stamp";
 import { issueTasksOptions } from "@/data/queries/issues";
 import { runTranscriptMessagesOptions } from "@/data/queries/chat";
 import { useRunTranscriptRealtime } from "@/data/realtime/use-run-transcript-realtime";
@@ -79,6 +80,7 @@ export default function RunTranscriptRoute() {
             <Text className={statusClass(task.status)}>
               {t(`runs.status.${task.status}`)}
             </Text>
+            <TierStamp task={task} />
           </View>
         </View>
       }

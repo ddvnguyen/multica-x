@@ -405,6 +405,41 @@ describe("mountIsland", () => {
     expect(requests.some((url) => url.startsWith("/multica/api/workspaces"))).toBe(true);
   });
 
+  // M-846 Slice A: the families each space owns live in the upstream side
+  // panel, mounted verbatim in the island's left column — not in a custom
+  // strip under the tab bar. The board's space is Work, so the column shows
+  // the upstream Work panel (sections head, inbox head, views tree).
+  it("mounts the upstream Work panel beside the board", async () => {
+    stubBackend();
+    const host = hostElement();
+    act(() => mountIsland(host));
+
+    await settle(() => {
+      expect(host.shadowRoot?.textContent ?? "").toContain("Issues");
+    });
+    await settle(() => {
+      expect(
+        host.shadowRoot?.querySelector("[data-island-space-panel='work']"),
+      ).not.toBeNull();
+    });
+    // No second strip under the tab bar: the custom sub-nav is gone.
+    expect(host.shadowRoot?.querySelector("[data-space-subnav]")).toBeNull();
+  });
+
+  // Spaces without an upstream panel (Chat, Decisions, Settings) render the
+  // page alone: no column, no strip.
+  it("renders no side panel on a space without one", async () => {
+    stubBackend();
+    const host = hostElement();
+    act(() => mountIsland(host, { initialRoute: { view: "chat" } }));
+
+    await settle(() => {
+      expect(host.shadowRoot?.textContent ?? "").not.toContain("Connecting to Multica");
+    });
+    expect(host.shadowRoot?.querySelector("[data-island-space-panel]")).toBeNull();
+    expect(host.shadowRoot?.querySelector("[data-space-subnav]")).toBeNull();
+  });
+
   // Every page load used to open with a burst of 400s: the pages and the
   // unread reporter queried from their own effects, before the gate's effect
   // had told the API client which workspace it speaks as (M-198).

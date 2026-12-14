@@ -66,6 +66,12 @@ describe("appearance store", () => {
     expect(useAppearanceStore.getState()).toMatchObject({ theme: "pop", uiCjkFont: "kai" });
     expect(useAppearanceStore.getState()).not.toHaveProperty("accent");
   });
+
+  it("saves the UI scale on this device like the other preferences", () => {
+    useAppearanceStore.getState().set({ uiScale: 125 });
+    const saved = JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY) ?? "{}");
+    expect(saved.state).toMatchObject({ uiScale: 125 });
+  });
 });
 
 describe("sanitizeAppearance", () => {
@@ -98,6 +104,12 @@ describe("sanitizeAppearance", () => {
       sanitizeAppearance({ themeOptions: { pop: { signal: "mint", "Bad Key": true, big: "x".repeat(301) }, "!": {} } })
         .themeOptions,
     ).toEqual({ pop: { signal: "mint" } });
+  });
+
+  it("only accepts the offered UI scale levels", () => {
+    expect(sanitizeAppearance({ uiScale: 125 }).uiScale).toBe(125);
+    expect(sanitizeAppearance({ uiScale: 137 }).uiScale).toBe(100);
+    expect(sanitizeAppearance({ uiScale: "125" }).uiScale).toBe(100);
   });
 });
 
@@ -148,6 +160,11 @@ describe("appearanceRootVariables", () => {
     }
     expect(compact).toMatchObject({ "--nav-item-height": "1.75rem", "--board-card-gap": "0.375rem" });
     expect(comfortable).toMatchObject({ "--nav-item-height": "2.25rem", "--board-card-padding-y": "1rem" });
+  });
+
+  it("sets --ui-scale only when the UI is not at normal size", () => {
+    expect(appearanceRootVariables(DEFAULT_APPEARANCE)["--ui-scale"]).toBeNull();
+    expect(appearanceRootVariables({ ...DEFAULT_APPEARANCE, uiScale: 125 })["--ui-scale"]).toBe("125");
   });
 });
 

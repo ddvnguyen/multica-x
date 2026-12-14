@@ -46,6 +46,10 @@ const REASON_CLASS: Record<string, FailureClass> = {
   timeout: "timeout",
   "agent_error.agent_timeout": "timeout",
   codex_semantic_inactivity: "timeout",
+  // M-887: the daemon's watchdog force-stopped a run whose backend went
+  // silent. It reads as a hung run, and a wasted stop additionally cools the
+  // tier member, but the dashboard class is the same timeout story.
+  idle_watchdog: "timeout",
 
   // The upstream model API misbehaved or was asked for something it rejected.
   "agent_error.provider_server_error": "provider",
@@ -59,6 +63,10 @@ const REASON_CLASS: Record<string, FailureClass> = {
   runtime_offline: "runtime",
   runtime_recovery: "runtime",
   queued_expired: "runtime",
+  // Bounded tier park: the row failed because no tier had capacity in time.
+  // Same operator pressure as queued_expired (tier capacity), but it is an
+  // explicit give-up, not an expiry.
+  tier_exhausted: "runtime",
   "agent_error.runtime_missing_executable": "runtime",
   "agent_error.runtime_version_unsupported": "runtime",
   // The daemon could not fetch the agent's skills from the control plane, so

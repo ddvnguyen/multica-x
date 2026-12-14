@@ -85,7 +85,7 @@ export function createSeatComponent(
   };
 }
 
-/** The seven glyphs, one per entry, drawn so they read at rail size. */
+/** The glyphs the rail rows and the space sub-nav draw, sized for a rail. */
 export type RailGlyph =
   | "issues"
   | "agents"
@@ -100,8 +100,8 @@ export type RailGlyph =
  *
  * dsh renders `sidebar.panellist` occupants inside its own button; the icon is
  * geometry only, sized from the owner props, so it inherits the shell's colour
- * and active state. The collapsed rail shows no labels, so the seven entries are
- * told apart here.
+ * and active state. The collapsed rail shows no labels, so the rows are told
+ * apart here.
  *
  * The inbox row alone is wrapped in the unread dot's host: a relative box the
  * dot anchors to (the shell renders the row inside `.panelGlyph`, an
@@ -247,7 +247,7 @@ const DECISIONS_BADGE_STYLE = {
 } as const;
 
 /** One glyph's SVG, shared by every rail row. */
-function railSvg(
+export function railSvg(
   createElement: HostCreateElement,
   glyph: RailGlyph,
   size: number,
@@ -277,22 +277,21 @@ function glyphGeometry(
   glyph: RailGlyph,
 ): unknown[] {
   switch (glyph) {
+    // Upstream `ListTodo` (packages/ui/icons/glyphs.ts; the issues page icon
+    // `routeIconForPath(p.issues())` resolves to in upstream v0.15.0).
     case "issues":
       return [
-        createElement("path", { key: "a7qcls", d: "M13 5h8" }),
-        createElement("path", { key: "h98zly", d: "M13 12h8" }),
-        createElement("path", { key: "c3s6r1", d: "M13 19h8" }),
-        createElement("path", { key: "1jhpwq", d: "m3 17 2 2 4-4" }),
-        createElement("rect", { key: "cif1o7", x: "3", y: "4", width: "6", height: "6", rx: "1" }),
+        createElement("path", { key: "a7qcls", d: "M4 10.5 C4 7.25 4 5.9 4.95 4.95 C5.9 4 7.25 4 10.5 4 L13.5 4 C16.75 4 18.1 4 19.05 4.95 C20 5.9 20 7.25 20 10.5 L20 14.75 C20 18 20 19.35 19.05 20.3 C18.1 21.25 16.75 21.25 13.5 21.25 L10.5 21.25 C7.25 21.25 5.9 21.25 4.95 20.3 C4 19.35 4 18 4 14.75 Z", className: "icon-body" }),
+        createElement("path", { key: "h98zly", d: "M8.5 4.1 C8.5 3.3 8.5 2.97 8.73 2.73 C8.97 2.5 9.3 2.5 10.1 2.5 L13.9 2.5 C14.7 2.5 15.03 2.5 15.27 2.73 C15.5 2.97 15.5 3.3 15.5 4.1 L15.5 4.65 C15.5 5.45 15.5 5.78 15.27 6.02 C15.03 6.25 14.7 6.25 13.9 6.25 L10.1 6.25 C9.3 6.25 8.97 6.25 8.73 6.02 C8.5 5.78 8.5 5.45 8.5 4.65 Z", className: "icon-body" }),
+        createElement("path", { key: "c3s6r1", d: "M8.75 13.25 L9.94 14.44 C10.47 14.97 10.69 15.19 11 15.19 C11.31 15.19 11.53 14.97 12.06 14.44 L15.25 11.25", className: "icon-cut" }),
       ];
+    // Upstream `Users` (packages/ui/icons/glyphs.ts; the team space glyph
+    // `AppRail` uses in upstream v0.15.0).
     case "agents":
       return [
-        createElement("path", { key: "hb8ula", d: "M12 8V4H8" }),
-        createElement("rect", { key: "enze0r", width: "16", height: "12", x: "4", y: "8", rx: "2" }),
-        createElement("path", { key: "vft8re", d: "M2 14h2" }),
-        createElement("path", { key: "4cs60a", d: "M20 14h2" }),
-        createElement("path", { key: "1xurst", d: "M15 13v2" }),
-        createElement("path", { key: "rq6x2g", d: "M9 13v2" }),
+        createElement("path", { key: "hb8ula", d: "M6.25 14.5 L4.38 14.5 C3.44 14.5 3.05 14.5 2.77 14.23 C2.5 13.95 2.5 13.56 2.5 12.63 L2.5 8.5 C2.5 6.25 2.5 5.32 3.16 4.66 C3.82 4 4.75 4 7 4 L12.63 4 C13.56 4 13.95 4 14.23 4.27 C14.5 4.55 14.5 4.94 14.5 5.88 L14.5 7.75" }),
+        createElement("path", { key: "enze0r", d: "M8.25 14.75 C8.25 12.25 8.25 11.21 8.98 10.48 C9.71 9.75 10.75 9.75 13.25 9.75 L16.5 9.75 C19 9.75 20.04 9.75 20.77 10.48 C21.5 11.21 21.5 12.25 21.5 14.75 L21.5 16 C21.5 18.5 21.5 19.54 20.77 20.27 C20.04 21 19 21 16.5 21 L13.25 21 C10.75 21 9.71 21 8.98 20.27 C8.25 19.54 8.25 18.5 8.25 16 Z", className: "icon-body" }),
+        createElement("path", { key: "1xurst", d: "M12.5 14.25v2M17.25 14.25v2", className: "icon-cut" }),
       ];
     case "skills":
       return [

@@ -530,6 +530,7 @@ func TestEveryAgentConfigurationRouteRefusesMachineCredentials(t *testing.T) {
 		"GET /api/workspaces/{id}/mcp-servers":                  "library members pick from for their own agents",
 		"GET /api/workspaces/{id}/runtime-profiles":             "profiles members pick for their own agents",
 		"GET /api/workspaces/{id}/runtime-profiles/{profileId}": "profiles members pick for their own agents",
+		"GET /api/workspaces/{id}/github/diagnostics":           "connection state shown to every member",
 		"GET /api/workspaces/{id}/github/installations":         "connection state shown to every member",
 		"GET /api/workspaces/{id}/vcs/connections":              "connection state shown to every member",
 		"GET /api/workspaces/{id}/qoder":                        "connection state shown to every member",

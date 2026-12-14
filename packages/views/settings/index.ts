@@ -1,4 +1,4 @@
-export { SettingsPage, TierConfigPage } from "./components";
+export { SettingsPage, TierConfigPage, FeedbackTriageTab, FeedbackTriageSettingsTab, FeedbackTriagePanel, WorkspaceFeedbackTriageTab } from "./components";
 export type { ExtraSettingsGroup, ExtraSettingsTab } from "./components";
 export {
   SettingsCard,

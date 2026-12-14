@@ -67,6 +67,15 @@ export type ContentLeading = (typeof CONTENT_LEADINGS)[number];
 export const DENSITIES = ["compact", "default", "comfortable"] as const;
 export type Density = (typeof DENSITIES)[number];
 
+/**
+ * UI scaling levels, as percentages of the normal size. The app shell is
+ * zoomed by the chosen factor; the same ladder the dsh island offers for its
+ * panel, so the two surfaces feel consistent.
+ */
+export const UI_SCALES = [80, 90, 100, 110, 125, 150] as const;
+export type UiScale = (typeof UI_SCALES)[number];
+export const DEFAULT_UI_SCALE: UiScale = 100;
+
 export interface AppearancePreferences {
   theme: string;
   /** Option values per theme id, so switching themes keeps each one's choices. */
@@ -80,6 +89,8 @@ export interface AppearancePreferences {
   contentLeading: ContentLeading;
   codeFont: CodeFont;
   density: Density;
+  /** Percentage zoom of the whole app shell (100 = normal). */
+  uiScale: UiScale;
   reduceMotion: boolean;
   highContrast: boolean;
 }
@@ -96,6 +107,7 @@ export const DEFAULT_APPEARANCE: AppearancePreferences = {
   contentLeading: "default",
   codeFont: "geist",
   density: "default",
+  uiScale: DEFAULT_UI_SCALE,
   reduceMotion: false,
   highContrast: false,
 };
@@ -170,6 +182,7 @@ export function sanitizeAppearance(stored: unknown): AppearancePreferences {
     contentLeading: pick("contentLeading", oneOf(CONTENT_LEADINGS)),
     codeFont: pick("codeFont", oneOf(CODE_FONTS)),
     density: pick("density", oneOf(DENSITIES)),
+    uiScale: pick("uiScale", oneOf(UI_SCALES)),
     reduceMotion: pick("reduceMotion", (v): v is boolean => typeof v === "boolean"),
     highContrast: pick("highContrast", (v): v is boolean => typeof v === "boolean"),
   };
@@ -257,6 +270,8 @@ export function appearanceRootVariables(
     "--content-scale": prefs.contentSize === FOLLOW_UI ? null : String(prefs.contentSize / 14),
     "--content-leading": leading?.[0] ?? null,
     "--content-leading-cjk": leading?.[1] ?? null,
+    "--ui-scale":
+      prefs.uiScale === DEFAULT_UI_SCALE ? null : String(prefs.uiScale),
     ...densityVariables(prefs.density),
   };
 }
@@ -349,6 +364,17 @@ export const useAppearanceStore = create<AppearanceState>()(
 
 onDefaultStorageAdapterChanged(() => void useAppearanceStore.persist.rehydrate());
 
+/**
+ * The app shell's `zoom` factor (Appearance → UI scaling), 1 when scaling is
+ * off. Inside the `[data-ui-scale]` subtree `getBoundingClientRect()` reports
+ * viewport px while `scrollTop`, `clientHeight` and inline lengths stay
+ * shell-local, so geometry read there must be divided by this factor before it
+ * is added to a scroll offset. Readable outside React, for scroll helpers.
+ */
+export function uiScaleFactor(): number {
+  return useAppearanceStore.getState().uiScale / 100;
+}
+
 /** The saved preferences without the store's actions. */
 export function selectAppearance(state: AppearanceState): AppearancePreferences {
   return {
@@ -363,6 +389,7 @@ export function selectAppearance(state: AppearanceState): AppearancePreferences 
     contentLeading: state.contentLeading,
     codeFont: state.codeFont,
     density: state.density,
+    uiScale: state.uiScale,
     reduceMotion: state.reduceMotion,
     highContrast: state.highContrast,
   };

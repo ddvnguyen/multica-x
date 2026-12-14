@@ -18,9 +18,11 @@
  *    viewport, never by rows inside or below it.
  * 2. A one-shot ResizeObserver, created after Virtuoso's, runs after its
  *    synchronous resize handling (`skipAnimationFrameInResizeObserver`) in the
- *    same frame, and applies whatever residual remains to `scrollTop` — before
- *    the frame paints, whether Virtuoso compensated, skipped or overshot.
+ *    same frame, and applies whatever residual remains to `scrollTop` — before * the frame paints, whether Virtuoso compensated, skipped or overshot.
  */
+
+import { uiScaleFactor } from "@multica/core/appearance";
+
 
 interface PendingRow { row: HTMLElement; previousHeight: number }
 
@@ -41,7 +43,11 @@ export function keepThreadRowAnchored(container: HTMLElement, row: HTMLElement, 
 }
 
 function settle(container: HTMLElement, pending: PendingRow[]) {
-  const viewportTop = container.getBoundingClientRect().top;
+  // `scrollTop` and the recorded row heights are shell-local px while a rect
+  // inside the zoomed app shell (`[data-ui-scale]`) is scaled, so every rect
+  // read is converted before it is compared with them.
+  const scale = uiScaleFactor();
+  const viewportTop = container.getBoundingClientRect().top / scale;
   const ordered = pending
     .filter(({ row }) => row.isConnected && container.contains(row))
     .sort((a, b) => (a.row.compareDocumentPosition(b.row) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
@@ -51,8 +57,9 @@ function settle(container: HTMLElement, pending: PendingRow[]) {
   let lastAbove: HTMLElement | null = null;
   for (const { row, previousHeight } of ordered) {
     const rect = row.getBoundingClientRect();
-    const previousBottom = rect.top - shiftAbove + previousHeight;
-    const delta = rect.height - previousHeight;
+    const top = rect.top / scale;
+    const previousBottom = top - shiftAbove + previousHeight;
+    const delta = rect.height / scale - previousHeight;
     if (previousBottom > viewportTop) break;
     shiftAbove += delta;
     lastAbove = row;
@@ -63,14 +70,14 @@ function settle(container: HTMLElement, pending: PendingRow[]) {
   const candidates = [...container.querySelectorAll<HTMLElement>(ANCHOR_CANDIDATES)];
   const anchor = lastAbove
     ? candidates.find((el) => !el.contains(lastAbove!) && !!(lastAbove!.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))
-    : candidates.find((el) => el.getBoundingClientRect().top >= viewportTop);
+    : candidates.find((el) => el.getBoundingClientRect().top / scale >= viewportTop);
   if (!anchor) return;
-  const expectedTop = anchor.getBoundingClientRect().top - shiftAbove;
+  const expectedTop = anchor.getBoundingClientRect().top / scale - shiftAbove;
 
   const observer = new ResizeObserver(() => {
     observer.disconnect();
     if (!anchor.isConnected) return;
-    const residual = anchor.getBoundingClientRect().top - expectedTop;
+    const residual = anchor.getBoundingClientRect().top / scale - expectedTop;
     if (Math.abs(residual) >= 1) container.scrollTop += residual;
   });
   observer.observe(anchor);

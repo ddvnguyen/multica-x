@@ -2,6 +2,7 @@ import { createElement as bundledCreateElement } from "react";
 import type { DshClientContext, DshSidebarRightTabs, DshUiWorkspace } from "../dsh";
 import { followDshSessionDeepLink } from "./dsh-deep-link";
 import { startIsland } from "./island";
+import { setDshUiWorkspace } from "./island-app";
 import type { IslandRoute } from "./navigation";
 import { FAMILY_ROOTS } from "./navigation";
 import { bindShell, startBoundSidebarAutoCollapse } from "./shell";
@@ -11,7 +12,6 @@ import type {
   SidebarRightLike,
   WorkspacesLike,
 } from "./shell-link";
-import { familyOfRoute } from "./tabs";
 import {
   createRailIcon,
   createSeatComponent,
@@ -19,7 +19,7 @@ import {
   type RailGlyph,
 } from "./seat";
 import { startUnreadPoll } from "./unread-store";
-import { createSteerComposer, STEER_COMPOSER_ENTRY } from "./steer-composer";
+import { createMmxTaskChip, MMX_TASK_CHIP_ENTRY } from "./mmx-task-chip";
 import {
   SIDE_PREVIEW_KIND,
   SIDE_PREVIEW_TAB_ID,
@@ -27,31 +27,34 @@ import {
   canOpenSidePreview,
 } from "./side-preview";
 import { createIssuePreviewBody } from "./side-preview-tab";
+import { PANEL_OF_FAMILY } from "./panel-spaces";
 
 /**
  * Browser face of the Multica panel.
  *
- * One rail row per Multica view, additive and without shadowing:
+ * Two rail rows, additive and without shadowing (M-846 B1):
  *
  * - `sidebar.panellist` (a `list`) renders one sidebar button per registration
  *   and addresses the matching `main` cell by list id. Each entry below is one
  *   of those rows; the sidebar owns the button, the label and the selection
- *   state, which is why the menu is seven rows rather than a dropdown the plugin
- *   would have to position inside someone else's column. The list has no
- *   grouping API, so the grouping is expressed by adjacent order (30–36) and a
- *   shared glyph family, and each label carries the product name because the
+ *   state. The list has no grouping API, so the grouping is expressed by
+ *   adjacent order (30–31), and each label carries the product name because the
  *   collapsed rail shows only a glyph and a tooltip.
  * - `main` (a `keyed` slot) gets one cell per entry: the seat the React 19
  *   island mounts into, opening at that entry's own view. `priority: -100` is
  *   the additive convention the shipped panels use; nothing shipped is replaced.
  *
- * The seventh row is Settings: the fork's own page, with the surfaces this panel
- * does not render hidden and one MOCT group added. It is a rail row and not a
- * route inside another row because a settings page is a destination a reader
- * returns to, and the shell's rail is where destinations live.
+ * The rows are the two spaces, not the seven families: Work opens the issues
+ * family and Team opens the agents family. The families each space owns are
+ * listed one level down in the upstream side panel inside the island
+ * (`client/panel-spaces.ts` + `SpacePanelContent` in `island-app.tsx`):
+ * Work shows the Inbox sections and the project tree, Team shows the agent
+ * groups. Decisions, Chat and Settings move to the header as their own icon
+ * buttons in B2; they stay island families so a restored tab or a deep link
+ * still renders.
  *
  * The rows are also the shell's record of which MMX view is showing: the island
- * selects the row that owns the active tab's family (`client/shell.ts`), so the
+ * selects the row that owns the active tab's space (`client/shell.ts`), so the
  * highlight can never disagree with the tab strip (M-197).
  */
 export interface MulticaEntry {
@@ -65,56 +68,35 @@ export interface MulticaEntry {
   glyph: RailGlyph;
 }
 
-/** The seven entries, with Decisions beside Inbox. */
+/** The two spaces: Work covers issues and inbox, Team covers the agent side.
+ *
+ * The glyphs are the upstream 0.15 rail icons: Work draws what
+ * `routeIconForPath(p.issues())` resolves to (the `ListTodo` page icon) and
+ * Team draws `Users`, the glyph `AppRail` uses for the team space. The
+ * geometry below is copied verbatim from `packages/ui/icons/glyphs.ts` (which
+ * matches upstream v0.15.0 exactly); `icon-body` / `icon-cut` classes are
+ * inert in the shell, which has no icon stylesheet, so the rows read as plain
+ * stroked glyphs and inherit the shell's colour and active state.
+ */
 export const MULTICA_ENTRIES: readonly MulticaEntry[] = [
   {
     id: "multica",
-    label: "Multica Issues",
+    label: "Multica Work",
     route: FAMILY_ROOTS.issues,
     glyph: "issues",
   },
   {
-    id: "multica-agents",
-    label: "Multica Agents",
+    id: "multica-team",
+    label: "Multica Team",
     route: FAMILY_ROOTS.agents,
     glyph: "agents",
   },
-  {
-    id: "multica-skills",
-    label: "Multica Skills",
-    route: FAMILY_ROOTS.skills,
-    glyph: "skills",
-  },
-  {
-    id: "multica-inbox",
-    label: "Multica Inbox",
-    route: FAMILY_ROOTS.inbox,
-    glyph: "inbox",
-  },
-  {
-    id: "multica-decisions",
-    label: "Multica Decisions",
-    route: FAMILY_ROOTS.decisions,
-    glyph: "decisions",
-  },
-  {
-    id: "multica-chat",
-    label: "Multica Chat",
-    route: FAMILY_ROOTS.chat,
-    glyph: "chat",
-  },
-  {
-    id: "multica-settings",
-    label: "Multica Settings",
-    route: FAMILY_ROOTS.settings,
-    glyph: "settings",
-  },
 ];
 
-/** The entry the panel opened with; kept as the first row's id. */
+/** The space the panel opens with; kept as the first row's id. */
 export const MULTICA_PANEL_ID = "multica";
 
-/** First rail row's order; the entries follow in sequence. */
+/** First space's order; the entries follow in sequence. */
 const FIRST_ORDER = 30;
 
 /**
@@ -130,9 +112,12 @@ const FIRST_ORDER = 30;
  * ordering; the apply body still reads each one tolerantly, so a host built
  * without the right sidebar keeps the rail rows anyway.
  *
- * No session-navigation service is injected (M-316): the toggle opens the panel
- * beside MMX or not at all, and selecting a Session is the shell's navigation —
- * the one thing that would replace MMX with the dsh page.
+ * `uiWorkspace` is the shell's session navigation, and injecting it is what
+ * makes `apply` run after ui-workspace has provided the face: read without the
+ * inject, it was still undefined at apply time and the `?dsh_session=` boot
+ * link had nothing to navigate with (M-810). The rail rows still never select a
+ * Session (M-316) — the toggle opens the panel beside MMX or not at all; the
+ * deep link is the one caller, and it is an address the reader asked for.
  */
 export const inject = [
   "slots",
@@ -140,6 +125,7 @@ export const inject = [
   "sidebarRight",
   "workspaces",
   "sessions",
+  "uiWorkspace",
 ];
 
 let hostCreateElement: HostCreateElement | null = null;
@@ -229,6 +215,7 @@ export function apply(ctx: DshClientContext): void {
   // the page's one chance to select it. Tolerant like every other face read: a
   // host without ui-workspace keeps the app exactly as the link found it.
   const uiWorkspace = (face(ctx, "uiWorkspace") ?? null) as DshUiWorkspace | null;
+  setDshUiWorkspace(uiWorkspace);
   const deepLinkDone = followDshSessionDeepLink({
     search: typeof location === "undefined" ? "" : location.search,
     sessions,
@@ -252,7 +239,7 @@ export function apply(ctx: DshClientContext): void {
   // toggle disables itself there (M-316) instead of putting a Session on
   // screen.
   if (sidebarRight !== null && typeof sidebarRight.hostPanel === "function") {
-    runClientEffect(ctx, "multica: sidebarRight.hostPanel for the seven MMX panels", () => {
+    runClientEffect(ctx, "multica: sidebarRight.hostPanel for the MMX panels", () => {
       const disposers = MULTICA_ENTRIES.map((entry) =>
         sidebarRight.hostPanel?.(entry.id) ?? null,
       ).filter((dispose): dispose is () => void => dispose !== null);
@@ -275,12 +262,7 @@ export function apply(ctx: DshClientContext): void {
   // the island and by the auto-collapse subscription below.
   const layout = layoutFace;
   if (layout !== null) {
-    bindShell({
-      layout,
-      panelOfFamily: new Map(
-        MULTICA_ENTRIES.map((entry) => [familyOfRoute(entry.route), entry.id]),
-      ),
-    });
+    bindShell({ layout, panelOfFamily: PANEL_OF_FAMILY });
     // Page-lifetime, like the rail dot's poller: `apply` returns void and the
     // shell unloads a plugin with the page.
     startBoundSidebarAutoCollapse();
@@ -310,17 +292,15 @@ export function apply(ctx: DshClientContext): void {
     );
   }
 
-  // The dsh chat's composer for an MMX-owned session (M-136).
+  // Compact MMX task indicator in the dsh session header (M-910).
   //
-  // The selector is the whole safety story: it declines unless exactly one
-  // *running* MMX turn pins this session and negotiated `task-supplement-v1`
-  // with permission for this viewer. A session with no owner, two owners, or a
-  // run that cannot take a message keeps the shell's composer and M-142's
-  // banner.
-  ctx.slots.inject("conversation.composer", () =>
+  // The shell keeps its native InputBar untouched; this chip only shows that
+  // the session belongs to an MMX task and navigates back to the issue on
+  // click. It renders nothing unless `selectSessionIndicator(sessionId)` matches.
+  ctx.slots.inject("conversation.session.header.actions", () =>
     ctx.slots.register(
-      { ...STEER_COMPOSER_ENTRY },
-      createSteerComposer(createElement),
+      { ...MMX_TASK_CHIP_ENTRY },
+      createMmxTaskChip(createElement),
     ),
   );
 

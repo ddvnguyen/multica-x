@@ -48,6 +48,10 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[{"id":"effort","category":"thought_level","currentValue":"high","options":[{"value":"high"},{"value":"default"}]}]}}\n' "$id" ;;
     *'"method":"session/prompt"'*)
       prompt_id=$id
+      if [ "$FAKE_MODE" = "rate-limit" ]; then
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"session_info_update","_meta":{"opencode/retry":{"attempt":2,"nextRetryAt":"'"$FAKE_RETRY_AT"'","error":{"type":"provider.rate-limit","message":"Rate limit exceeded. Please try again later.","status":429,"retryAfterMs":'"$FAKE_RETRY_AFTER_MS"'}}}}}}'
+        continue
+      fi
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"tool_call","toolCallId":"call-1","name":"bash","title":"bash","kind":"execute","status":"pending","rawInput":{"cwd":"/w"}}}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"in_progress","kind":"execute","title":"sleep 1","rawInput":{"command":"sleep 1","cwd":"/w"}}}}'
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_fake","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"in_progress","kind":"execute","title":"sleep 1","rawInput":{"command":"sleep 1","cwd":"/w"}}}}'
@@ -65,18 +69,22 @@ done
 `
 }
 
-func newFakeOpencodeACP(t *testing.T, version, mode string) (Backend, string) {
+func newFakeOpencodeACP(t *testing.T, version, mode string, extraEnv ...string) (Backend, string) {
 	t.Helper()
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "opencode")
 	writeTestExecutable(t, bin, []byte(fakeOpencodeACPScript()))
 	logPath := filepath.Join(dir, "requests.log")
+	env := map[string]string{"FAKE_LOG": logPath, "FAKE_MODE": mode}
+	for i := 0; i+1 < len(extraEnv); i += 2 {
+		env[extraEnv[i]] = extraEnv[i+1]
+	}
 	backend, err := New("opencode", Config{
 		ExecutablePath: bin,
 		CLIVersion:     version,
 		BuiltinRuntime: true,
 		Logger:         slog.Default(),
-		Env:            map[string]string{"FAKE_LOG": logPath, "FAKE_MODE": mode},
+		Env:            env,
 	})
 	if err != nil {
 		t.Fatalf("new opencode backend: %v", err)
@@ -265,5 +273,118 @@ func TestOpencodeACPTimeoutTearsDownStalledSetupWrite(t *testing.T) {
 	}
 	if res.Status != "timeout" {
 		t.Fatalf("result = %+v", res)
+	}
+}
+
+// rateLimitRetryAt formats the fake's scheduled-retry instant the way the
+// recorded opencode v2.5.1 frame states it: an absolute RFC3339 timestamp.
+func rateLimitRetryAt(t *testing.T, in time.Duration) string {
+	t.Helper()
+	return time.Now().Add(in).UTC().Format(time.RFC3339)
+}
+
+// M-889: the recorded _meta["opencode/retry"] frame must end the run as a
+// rate-limit failure that carries the provider's reset — the text
+// taskfailure.Classify turns into agent_error.provider_capacity_or_rate_limit
+// and the tier fail path parses for the cooldown — instead of the run sitting
+// silent until the first-output watchdog kills it as idle_watchdog.
+func TestOpencodeACPFailsRateLimitRetryInsteadOfIdleWatchdog(t *testing.T) {
+	t.Parallel()
+	backend, logPath := newFakeOpencodeACP(t, "opencode v2.5.1", "rate-limit",
+		"FAKE_RETRY_AT", rateLimitRetryAt(t, 15*time.Minute),
+		"FAKE_RETRY_AFTER_MS", "58795000")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "do it", ExecOptions{
+		Cwd:                 t.TempDir(),
+		Timeout:             25 * time.Second,
+		FirstOutputWatchdog: 150 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for range session.Messages {
+	}
+	var res Result
+	select {
+	case res = <-session.Result:
+	case <-time.After(30 * time.Second):
+		t.Fatal("rate-limited run did not finish")
+	}
+	if res.Status != "failed" {
+		t.Fatalf("status = %q (error %q), want failed", res.Status, res.Error)
+	}
+	for _, want := range []string{"429", "rate limit", "resets in 16h 20m"} {
+		if !strings.Contains(res.Error, want) {
+			t.Errorf("error %q does not contain %q", res.Error, want)
+		}
+	}
+	if res.SessionID != "ses_fake" {
+		t.Errorf("session id = %q, want ses_fake so the failure keeps its transcript", res.SessionID)
+	}
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"method":"session/cancel"`) {
+		t.Fatalf("the waiting turn was not cancelled:\n%s", raw)
+	}
+}
+
+// With no silence bound handed to the backend (watchdog suite disabled) the
+// run cannot know it would be killed, so the scheduled retry stays OpenCode's
+// business: the turn keeps waiting and ends on its own timeout, never as a
+// premature rate-limit failure.
+func TestOpencodeACPRateLimitRetryWaitsWithoutSilenceBound(t *testing.T) {
+	t.Parallel()
+	backend, _ := newFakeOpencodeACP(t, "opencode v2.5.1", "rate-limit",
+		"FAKE_RETRY_AT", rateLimitRetryAt(t, 15*time.Minute),
+		"FAKE_RETRY_AFTER_MS", "58795000")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "do it", ExecOptions{
+		Cwd:     t.TempDir(),
+		Timeout: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for range session.Messages {
+	}
+	res := <-session.Result
+	if res.Status != "timeout" {
+		t.Fatalf("status = %q (error %q), want timeout", res.Status, res.Error)
+	}
+	if strings.Contains(res.Error, "rate limit") {
+		t.Fatalf("run failed on the rate limit with no silence bound: %q", res.Error)
+	}
+}
+
+// A retry that lands inside the silence budget still completes the turn
+// today — OpenCode defaults a missing retry-after to 60 s — so that frame must
+// be left alone rather than turned into a failure.
+func TestOpencodeACPRateLimitRetryInsideBoundIsAbsorbed(t *testing.T) {
+	t.Parallel()
+	backend, _ := newFakeOpencodeACP(t, "opencode v2.5.1", "rate-limit",
+		"FAKE_RETRY_AT", rateLimitRetryAt(t, 5*time.Second),
+		"FAKE_RETRY_AFTER_MS", "5000")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "do it", ExecOptions{
+		Cwd:                 t.TempDir(),
+		Timeout:             3 * time.Second,
+		FirstOutputWatchdog: 150 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for range session.Messages {
+	}
+	res := <-session.Result
+	if res.Status != "timeout" {
+		t.Fatalf("status = %q (error %q), want timeout", res.Status, res.Error)
+	}
+	if strings.Contains(res.Error, "rate limit") {
+		t.Fatalf("a retry inside the budget must not fail the run: %q", res.Error)
 	}
 }

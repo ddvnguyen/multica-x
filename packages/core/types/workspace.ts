@@ -97,6 +97,8 @@ export interface ModelTier {
   ctx_max_tokens: number;
   /** Compaction trigger as a percentage of `ctx_max_tokens` (default 75). */
   compact_at_pct: number;
+  /** M-800: per-tier CLI args merged after the agent's own custom_args. Optional for older APIs. */
+  custom_args?: string[];
   /**
    * Provider-refusal cooldown deadline (M-352). Present only while a 429/quota
    * failure has the tier out of the resolver's idx order; the Settings row
@@ -111,6 +113,8 @@ export interface ModelTierRoleSetting {
   role: string;
   auto_pick: boolean;
   idx: number;
+  /** M-888: auto-pick only when task difficulty (1..5) is at least this. */
+  min_difficulty?: number;
 }
 
 export interface ModelTierInput {
@@ -142,6 +146,10 @@ export interface ModelTierInput {
   is_free?: boolean;
   ctx_max_tokens?: number;
   compact_at_pct?: number;
+  // M-800: per-tier CLI args merged after the agent's own custom_args at
+  // claim time (antigravity only, e.g. --agent codemode-dev). Omitted on
+  // update keeps the stored value; explicit [] clears it.
+  custom_args?: string[];
 }
 
 /**

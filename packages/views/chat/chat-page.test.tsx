@@ -156,9 +156,11 @@ const layout = vi.hoisted(() => ({ width: 1440 }));
 const keyboardRef = vi.hoisted(() => ({
   value: null as { occludedBottom: number; viewportHeight: number } | null,
 }));
-vi.mock("./components/use-visual-viewport-keyboard", () => ({
-  useVisualViewportKeyboard: () => keyboardRef.value,
-}));
+vi.mock("./components/use-visual-viewport-keyboard", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("./components/use-visual-viewport-keyboard")>();
+  return { ...actual, useVisualViewportKeyboard: () => keyboardRef.value };
+});
 vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => layout.width < 768,
   useIsCompact: () => layout.width < 768,
@@ -585,6 +587,10 @@ describe("ChatPage responsive layout", () => {
 describe("ChatPage mobile keyboard viewport", () => {
   const keyboard = { occludedBottom: 300, viewportHeight: 500 };
 
+  afterEach(() => {
+    useAppearanceStore.getState().reset();
+  });
+
   function chatPageRoot(): HTMLElement {
     const root = document.querySelector('[data-testid="chat-page"]');
     if (!root) throw new Error("chat page root not rendered");
@@ -625,6 +631,20 @@ describe("ChatPage mobile keyboard viewport", () => {
     renderPage("session=session-1");
 
     expect(chatPageRoot().style.position).toBe("");
+  });
+
+  it("divides the fit by the UI scale because zoom multiplies lengths", () => {
+    // The page sits inside the app shell's zoomed wrapper: the hook measures
+    // real viewport px, so every length in the fixed fit is zoomed again.
+    layout.width = PHONE;
+    storeRef.current = { activeSessionId: "session-1" };
+    keyboardRef.value = keyboard;
+    useAppearanceStore.getState().set({ uiScale: 125 });
+    renderPage("session=session-1");
+
+    const root = chatPageRoot();
+    expect(root.style.bottom).toBe("240px");
+    expect(root.style.height).toBe("400px");
   });
 });
 

@@ -14,6 +14,13 @@ export interface CommentRun {
   hasReply: boolean;
   /** Messages delivered to this run while it worked, in timeline order. */
   steers?: readonly DeliveredSteer[];
+  /**
+   * M-919: enqueue time of the first attempt in an auto-tier failover chain.
+   * A replacement run keeps the chain's original slot in the timeline instead
+   * of jumping down when it is enqueued, so tier switching never moves the
+   * block the reader is watching.
+   */
+  rootCreatedAt?: string;
 }
 
 export const EMPTY_COMMENT_RUNS: CommentRun[] = [];
@@ -75,6 +82,15 @@ export function buildCommentRunView(
   // backend links that task to the issue after success so it remains available
   // in Execution history, but it must not become an unanchored Activity block.
   const inlineTasks = tasks.filter((task) => task.kind !== "quick_create");
+  // M-919: fold superseded auto-tier attempts. The failed row names its
+  // replacement once one is enqueued; the replacement also names its
+  // predecessor. Either side is enough to hide an intermediate failure, and a
+  // terminal failure (nothing superseded it) stays visible.
+  const supersededFailoverIds = new Set<string>();
+  for (const task of inlineTasks) {
+    if (task.failover_superseded_by_task_id) supersededFailoverIds.add(task.id);
+    if (task.failover_of_task_id) supersededFailoverIds.add(task.failover_of_task_id);
+  }
   const comments = new Map(timeline.filter((entry) => entry.type === "comment").map((entry) => [entry.id, entry]));
   const supplementalByTask = new Map<string, string[]>();
   const steersByTask = new Map<string, DeliveredSteer[]>();
@@ -124,6 +140,11 @@ export function buildCommentRunView(
   for (const task of [...inlineTasks].sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? "") || (a.id ?? "").localeCompare(b.id ?? ""))) {
     const reply = replies.get(task.id);
     if (isObsoleteCommentRun(task) && !reply) continue;
+    // An intermediate tier attempt has a successor: showing its red card would
+    // be the very flicker M-919 removes. A reply (unlikely on a failed run)
+    // keeps it, because the reader then has something to read.
+    if (!reply && (task.status === "failed" || task.status === "cancelled")
+      && supersededFailoverIds.has(task.id)) continue;
     let anchorId: string | undefined;
     let source: AgentTask | undefined = task;
     const visited = new Set<string>();
@@ -192,8 +213,10 @@ export function buildCommentRunView(
       for (const output of topLevelOutputs.get(task.id) ?? []) parents.set(output.id, anchorId);
       parents.set(reply.id, anchorId);
     }
+    const rootTask = task.failover_root_task_id ? byTask.get(task.failover_root_task_id) : undefined;
     placements.push({ task, commentId: reply?.id ?? anchorId,
-      anchorCommentId: anchorId ?? reply?.parent_id ?? undefined, hasReply: !!reply, steers: steersByTask.get(task.id) });
+      anchorCommentId: anchorId ?? reply?.parent_id ?? undefined, hasReply: !!reply, steers: steersByTask.get(task.id),
+      rootCreatedAt: rootTask && rootTask.id !== task.id ? rootTask.created_at : undefined });
   }
   // Use the same projected tree for run grouping, replies, resolution, and navigation.
   const cyclic = new Set<string>();
@@ -272,7 +295,7 @@ function publishedReply(run: CommentRun, entryById: ReadonlyMap<string, Timeline
 function runSortTime(run: CommentRun, entryById: ReadonlyMap<string, TimelineEntry>): number {
   const reply = publishedReply(run, entryById);
   if (reply) return Date.parse(reply.created_at);
-  if (isActiveCommentRun(run.task)) return Date.parse(run.task.created_at);
+  if (isActiveCommentRun(run.task)) return Date.parse(run.rootCreatedAt ?? run.task.created_at);
   return Date.parse(run.task.completed_at ?? run.task.created_at);
 }
 
@@ -298,7 +321,9 @@ export function orderTimelineWithRuns(
   // timestamps keep the server's `created_at ASC, id ASC` order, the same
   // invariant sortTimelineEntriesAsc holds for the flat cache.
   const slotRow = (item: TimelineEntry | CommentRun): { created_at: string; id: string } =>
-    "task" in item ? publishedReply(item, entryById) ?? item.task : item;
+    "task" in item
+      ? publishedReply(item, entryById) ?? (item.rootCreatedAt ? { created_at: item.rootCreatedAt, id: item.task.id } : item.task)
+      : item;
   return [...entries.filter((entry) => !slotted.has(entry.id)), ...runs].sort((a, b) => {
     const left = sortTime(a), right = sortTime(b);
     if (left !== right) return left < right ? -1 : 1;

@@ -9,6 +9,7 @@ import { api } from "@multica/core/api";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { AgentRuntime, AgentTask } from "@multica/core/types/agent";
 import { useTranscriptViewStore } from "@multica/core/agents/stores";
+import { useInsightTabsStore } from "@multica/core/issues/stores/insight-tabs-store";
 import { renderWithI18n } from "../../test/i18n";
 import { AgentTranscriptDialog } from "./agent-transcript-dialog";
 import type { DeliveredSteer } from "@multica/core/issues/run-steering";
@@ -286,6 +287,7 @@ beforeEach(() => {
     sortDirection: "chronological",
     selectedFilterKeys: [],
   });
+  useInsightTabsStore.setState({ enabled: true });
 });
 
 afterEach(() => {
@@ -1498,6 +1500,107 @@ describe("clearing a run's log", () => {
     const ctxBtn = screen.getByRole("tab", { name: "Context" });
     await act(async () => { ctxBtn.click(); });
     expect(screen.getByText("Context composition")).toBeInTheDocument();
+  });
+
+  it("shows only the Transcript when the insight tabs are turned off", async () => {
+    useInsightTabsStore.setState({ enabled: false });
+    renderDialog([
+      { seq: 1, type: "text", content: "Final delivered reply", created_at: baseTask.started_at! },
+    ]);
+
+    expect(screen.queryByRole("tab", { name: "Trajectory" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Context" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    // The transcript itself is untouched.
+    expect(screen.getByText("Final delivered reply")).toBeInTheDocument();
+  });
+});
+
+describe("AgentTranscriptDialog — open session action", () => {
+  it("links to the run's own dsh session from the header when the server set one", () => {
+    renderDialog([], {
+      task: { ...baseTask, dsh_session_url: "http://dsh/?dsh_session=ses-abc" },
+    });
+
+    const link = screen.getByRole("link", { name: "Open session" });
+    expect(link).toHaveAttribute("href", "http://dsh/?dsh_session=ses-abc");
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
+  it("omits the action when the run has no dsh session", () => {
+    renderDialog();
+    expect(screen.queryByRole("link", { name: "Open session" })).toBeNull();
+  });
+});
+
+
+describe("steering replies in the full log", () => {
+  const steer: DeliveredSteer = {
+    id: "reply-1", actorType: "user", actorId: "user-1",
+    content: "Check the boundary case.\nPreserve the original test.",
+    deliveredAt: "2026-06-08T08:00:20Z",
+  };
+  const orderedItems: TimelineItem[] = [
+    { seq: 1, type: "text", content: "Before delivery", created_at: "2026-06-08T08:00:10Z" },
+    { seq: 2, type: "text", content: "After delivery", created_at: "2026-06-08T08:00:30Z" },
+  ];
+
+  it("shows the full reply, actual author and delivery timestamp between agent steps", () => {
+    renderDialog(orderedItems, { steers: [steer] });
+    const row = screen.getByText("Message added by Ada").closest("[data-steer-comment]")!;
+    expect(row).toHaveTextContent("Check the boundary case. Preserve the original test.");
+    expect(row.querySelector("time")).toHaveAttribute("dateTime", steer.deliveredAt);
+    const contents = screen.getAllByTestId("rich-content");
+    expect(contents.map((node) => node.textContent)).toEqual(["Before delivery", steer.content, "After delivery"]);
+  });
+
+  it("searches reply bodies and authors, and offers a separate message facet", () => {
+    renderDialog(orderedItems, { steers: [steer] });
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Added message" }));
+    expect(screen.getAllByTestId("rich-content")).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText("Search this run..."), { target: { value: "Ada" } });
+    expect(screen.getByText("Message added by Ada")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search this run..."), { target: { value: "boundary case" } });
+    expect(screen.getByText("Message added by Ada")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search this run..."), { target: { value: "absent word" } });
+    expect(screen.queryByText("Message added by Ada")).not.toBeInTheDocument();
+  });
+
+  it("copies replies in the chosen order with timestamps, authors and secret redaction", async () => {
+    useTranscriptViewStore.setState({ sortDirection: "newest_first" });
+    renderDialog(orderedItems, { steers: [{ ...steer, content: `${steer.content}\napi_key=sk-secret-value` }] });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy all" })); });
+    const copied = copyTextMock.mock.calls[0]![0] as string;
+    expect(copied.indexOf("After delivery")).toBeLessThan(copied.indexOf("Message added by Ada"));
+    expect(copied.indexOf("Message added by Ada")).toBeLessThan(copied.indexOf("Before delivery"));
+    expect(copied).toContain("[2026-06-08T08:00:20.000Z] [Message added by Ada]");
+    expect(copied).toContain("Preserve the original test.");
+    expect(copied).not.toContain("sk-secret-value");
+    expect(screen.queryByText(/sk-secret-value/)).not.toBeInTheDocument();
+  });
+
+  it("loads receipts for other entry points and updates an already open log on delivery", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    renderWithI18n(<QueryClientProvider client={client}>
+      <AgentTranscriptDialog open onOpenChange={vi.fn()} task={liveTask} items={orderedItems} agentName="Codex" isLive />
+    </QueryClientProvider>);
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(api.listTimeline).toHaveBeenCalledWith(baseTask.issue_id, expect.anything());
+    const reply: TimelineEntry = {
+      type: "comment", id: steer.id, actor_type: steer.actorType, actor_id: steer.actorId,
+      content: steer.content, created_at: "2026-06-08T08:00:15Z",
+      supplements: [{ task_id: baseTask.id, status: "pending" }],
+    };
+    act(() => client.setQueryData(issueKeys.timeline(baseTask.issue_id), [reply]));
+    expect(screen.queryByText("Message added by Ada")).not.toBeInTheDocument();
+    await act(async () => {
+      client.setQueryData(issueKeys.timeline(baseTask.issue_id), [{
+        ...reply, supplements: [{ task_id: baseTask.id, status: "delivered", delivered_at: steer.deliveredAt }],
+      }]);
+    });
+    await waitFor(() => expect(screen.getByText("Message added by Ada")).toBeInTheDocument());
+    expect(screen.getAllByTestId("rich-content")).toHaveLength(3);
+    client.clear();
   });
 });
 

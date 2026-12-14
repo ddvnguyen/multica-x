@@ -487,6 +487,9 @@ if [ "$DRY_RUN" = 1 ]; then
   log "dry-run: would sync the plugin bundle and restart $DSH_Z_WEB_UNIT only if its content changed, then assert health and comment on $(resolve_card "$SHA" || printf 'no card')"
   web_unit_enabled "$DSH_Z_WEB_UNIT" \
     || log "dry-run: $DSH_Z_WEB_UNIT is disabled; plugin/sidebar-right changes would install without a restart"
+  if [ -n "${LANE_WEB_UNIT:-}" ]; then
+    log "dry-run: would install web-dist-$SHA into lane-web/releases/${SHA:0:9} and restart $LANE_WEB_UNIT on :${LANE_WEB_PORT:-3190}"
+  fi
   log "dry-run: disk ${DF_BEFORE}G free (refuse below ${AUTODEPLOY_MIN_FREE_GB}G), keeping $AUTODEPLOY_KEEP_RELEASES releases"
   # M-482: the dry run fails when the migrate target differs from the serving
   # DB, so a missing mmx-switch.env surfaces here instead of in production.
@@ -518,6 +521,14 @@ PLUGIN_PRESENT=0
 if gh run download "$RUN_ID" --repo "$AUTODEPLOY_REPO" -n "dsh-plugin-$SHA" -D "$ART/dsh-plugin" 2>/dev/null; then
   PLUGIN_PRESENT=1
 fi
+# The lane board web (M-132 A) is the default-brand apps/web build. Like the
+# plugin it is optional: a push that never runs the frontend job keeps the
+# installed board.
+WEB_PRESENT=0
+if [ -n "${LANE_WEB_UNIT:-}" ] \
+  && gh run download "$RUN_ID" --repo "$AUTODEPLOY_REPO" -n "web-dist-$SHA" -D "$ART/web" 2>/dev/null; then
+  WEB_PRESENT=1
+fi
 
 step "verify-artifact"
 [ -x "$ART/multica-be/bin/server" ] || fail "multica-be artifact has no bin/server"
@@ -525,6 +536,10 @@ step "verify-artifact"
 ART_SHA="$(jq -r '.sha // empty' "$ART/multica-be/release.json")"
 BUILT_AT="$(jq -r '.builtAt // "unknown"' "$ART/multica-be/release.json")"
 log "artifact verified: sha $SHA, built $BUILT_AT"
+if [ "$WEB_PRESENT" = 1 ]; then
+  [ -f "$ART/web/apps/web/.next/standalone/apps/web/server.js" ] \
+    || fail "web-dist artifact has no standalone apps/web/server.js"
+fi
 
 step "supersede-check"
 if [ -z "$FORCE_SHA" ]; then
@@ -602,6 +617,20 @@ systemctl --user restart "$MULTICA_BE_Z_UNIT"
 step "health"
 assert_health "$SHA" || fail "health check failed after the switch"
 
+step "lane-web"
+# M-132 A: the :3190 board follows the backend. Install the same SHA's
+# web-dist and restart lane-web-z.service. The backend is already healthy at
+# this point, so a broken web install fails the tick (and rolls back) rather
+# than leaving a board that silently serves an older release.
+if [ -n "${LANE_WEB_UNIT:-}" ] && [ "$WEB_PRESENT" = 1 ]; then
+  if [ -f "$LANE_RUNTIME_ENV" ]; then . "$LANE_RUNTIME_ENV"; fi
+  install_lane_web "$SHA" "$ART/web" || fail "could not install lane web $SHA"
+elif [ -n "${LANE_WEB_UNIT:-}" ]; then
+  log "no web-dist artifact in run $RUN_ID; keeping the installed lane board"
+else
+  log "LANE_WEB_UNIT unset; not managing a lane board web"
+fi
+
 step "daemon-refresh"
 # M-301: ordinary autodeploy must refresh the z daemon so session logic becomes
 # active on the deployed build. Safe: never interrupts an active task (defers
@@ -658,6 +687,7 @@ fi
 step "cleanup"
 rm -rf "$ART"
 prune_releases
+prune_lane_web_releases
 prune_backups
 rm -f "$LANE_ROOT/data/autodeploy.failed"
 

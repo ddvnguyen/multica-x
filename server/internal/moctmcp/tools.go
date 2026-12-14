@@ -120,5 +120,13 @@ func toolDescriptors() []map[string]any {
 				},
 			},
 		},
+		{
+			"name":        "owner_presence",
+			"description": "Check whether the workspace Owner is currently online. Returns ownerOnline (bool), state, lastBeat (RFC3339 or empty), since, and surfaces. The workspace ref comes from the run's env scope; the tool takes no arguments. Fails as a tool error when moct-be is unreachable.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
+		},
 	}
 }

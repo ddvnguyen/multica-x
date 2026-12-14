@@ -363,6 +363,10 @@ type terminalTaskReport struct {
 	failureReason  string
 	// noToolCallsStarted accompanies a verified Trae prompt failure.
 	noToolCallsStarted bool
+	// outputBytes is the assistant output the run produced before failing.
+	// Carried to the server so a zero-tool, zero-output watchdog stop can be
+	// cooled and failed over (M-887).
+	outputBytes int64
 	// sessionRolloutMissing is true when the daemon withheld this task's Codex
 	// session because its rollout was not in the store (MUL-5305). The server
 	// clears the resume pointer and flags the continuity gap for the next claim.
@@ -387,6 +391,9 @@ type terminalTaskReport struct {
 	// model is the resolved model the run executed with (S1/M-667), stamped
 	// into the run row's result JSONB. Same outbox rule as above.
 	model string
+	// contextCursor is the per-part turn-prompt cursor committed at completion
+	// or parked checkpoint (M-830). Carried through the outbox for replay.
+	contextCursor map[string]string
 }
 
 type terminalReportSendFunc func(context.Context, terminalTaskReport, []time.Duration) error
@@ -3607,6 +3614,60 @@ func repoIdentity(rawURL string) string {
 
 var scpLikeURL = regexp.MustCompile(`^(?:[^@\s/]+@)?([^:\s/]+):(.+)$`)
 
+// opencodeMCPCallRE matches an opencode CodeMode MCP call inside an
+// `execute` code block: "await tools.<server>.<tool>({…})".
+var opencodeMCPCallRE = regexp.MustCompile(`tools\.(\w+)\.(\w+)\s*\(`)
+
+// opencodeMCPNamesInCommand extracts MCP tool names from an opencode
+// CodeMode `execute` code string. OpenCode CodeMode calls MCP tools as
+// "await tools.<server>.<tool>({…})". This function returns the unique
+// "<server>.<tool>" names found in the code, in first-seen order.
+func opencodeMCPNamesInCommand(code string) []string {
+	if code == "" {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var result []string
+	for _, m := range opencodeMCPCallRE.FindAllStringSubmatch(code, -1) {
+		name := m[1] + "." + m[2]
+		if _, dup := seen[name]; !dup {
+			seen[name] = struct{}{}
+			result = append(result, name)
+		}
+	}
+	return result
+}
+
+// executeCodeFromInput returns the code an opencode `execute` tool call runs.
+// OpenCode 2.x CodeMode sends it as `code`; older/other shapes use
+// `command`, so accept that as a fallback.
+func executeCodeFromInput(input map[string]any) string {
+	if input == nil {
+		return ""
+	}
+	if code, ok := input["code"].(string); ok {
+		return code
+	}
+	if cmd, ok := input["command"].(string); ok {
+		return cmd
+	}
+	return ""
+}
+
+// toolUseLogLine renders the daemon log line for one tool call. MCP calls made
+// from inside opencode's `execute` are otherwise invisible (logged as plain
+// `execute`), so name them as countable `mcp=<server>.<tool>` tokens.
+func toolUseLogLine(n int32, tool string, input map[string]any) string {
+	line := fmt.Sprintf("tool #%d: %s", n, tool)
+	if tool != "execute" {
+		return line
+	}
+	if names := opencodeMCPNamesInCommand(executeCodeFromInput(input)); len(names) > 0 {
+		line += " mcp=" + strings.Join(names, ",")
+	}
+	return line
+}
+
 // resolveWorkspaceRepoURL returns the registered URL to use for cache and
 // checkout operations. Exact matches take precedence across both sources;
 // aliases prefer workspace bindings, then task repositories.
@@ -6396,7 +6457,7 @@ func (d *Daemon) reportInterruptedTask(ctx context.Context, taskID string, ack T
 	if status, statusErr := d.client.GetTaskStatus(ctx, taskID); statusErr == nil && isAgentTaskParked(status) {
 		taskLog.Info("task parked on human answer, reporting session",
 			"session_recorded", result.SessionID != "")
-		if parkErr := d.client.ReportTaskBlocked(ctx, taskID, result.SessionID, result.WorkDir); parkErr != nil {
+		if parkErr := d.client.ReportTaskBlocked(ctx, taskID, result.SessionID, result.WorkDir, result.ContextCursor); parkErr != nil {
 			// Best-effort: an old server without the route answers 404, and a
 			// transient failure leaves the parked row without a session. Both
 			// degrade to the documented behaviour — the answer run starts
@@ -7214,6 +7275,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			sessionStart:          result.SessionStart,
 			lastContextTokens:     result.LastContextTokens,
 			model:                 result.Model,
+			contextCursor:         result.ContextCursor,
 		})
 		if err == nil {
 			return
@@ -7261,6 +7323,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			branchName:            result.BranchName,
 			failureReason:         failureReason,
 			noToolCallsStarted:    result.NoToolCallsStarted,
+			outputBytes:           result.OutputBytes,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
 			initContext:           result.InitContext,
@@ -7366,7 +7429,7 @@ func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report terminalTask
 	}
 	switch report.kind {
 	case terminalTaskReportComplete:
-		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, report.initContext, report.sessionStart, report.lastContextTokens, report.model, schedule)
+		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, report.initContext, report.sessionStart, report.lastContextTokens, report.model, report.contextCursor, schedule)
 	case terminalTaskReportFail:
 		return d.client.failTaskWithRetrySchedule(ctx, report, schedule)
 	default:
@@ -10124,8 +10187,53 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// same prompt slot, same memory part on the run row, same "never block a
 	// task" rule.
 	memoryBlock, memoryPart := memoryInjectPrompt(ctx, d.cfg, task, taskLog)
+	ownerStatus := ownerStatusInjectPrompt(ctx, d.cfg.MoctBaseURL, task, taskLog)
+	ownerStatusBlock, ownerStatusPart := ownerStatus.Block, ownerStatus.Part
+	// M-830: stamp the turn-prompt mode on the memory part. Delta only when
+	// the composer selects delta mode; otherwise init. Reused is true when
+	// this part is unchanged since the last committed turn and is therefore
+	// omitted from the delta prompt.
+	// M-831: the owner-status part carries the same mode, and its own omission
+	// rule decides Reused (planOwnerStatusPart).
+	deltaMode := composerDeltaMode(task)
+	if deltaMode {
+		memoryPart.Mode = "delta"
+		if task.ContextCursor["memory"] == initctx.Hash(memoryBlock) {
+			memoryPart.Reused = true
+		}
+	} else {
+		memoryPart.Mode = "init"
+	}
+	ownerPlan := planOwnerStatusPart(task, ownerStatusBlock, ownerStatus.State, deltaMode)
+	ownerStatusPart.Mode = ownerPlan.Mode
+	// Omit the memory block from THIS prompt on a delta turn when it is
+	// unchanged, so the cached prefix stays stable and only changed parts are
+	// sent. The option itself stays on promptOptions: both cold-rebuild paths
+	// (the clock-check retirement above and the fresh-session retry below)
+	// rebuild the prompt from the same options after the session has been
+	// lost, and a cold rebuild always runs in init mode — dropping the option
+	// here would silently strip memory from every cold rebuild while the
+	// deferred cursor commit still records the unchanged-memory hash
+	// (M-830 review). So the delta omission drops the option from the main
+	// build below only, never from the shared slice.
+	var memoryOptionIdx = -1
+	memoryOmit := false
 	if memoryBlock != "" {
+		memoryOptionIdx = len(promptOptions)
 		promptOptions = append(promptOptions, WithMoctInject(memoryBlock))
+		memoryOmit = deltaMode && task.ContextCursor["memory"] == initctx.Hash(memoryBlock)
+	}
+	// M-831: owner presence is claim-scoped like memory, but its omission rule
+	// is its own — a delta turn drops it only while the presence state is
+	// unchanged AND the turn is not an ask/plan resume, where a stale
+	// reachability fact would change whether the agent asks at all.
+	var ownerStatusOptionIdx = -1
+	ownerStatusOmit := false
+	if ownerStatusBlock != "" {
+		ownerStatusOptionIdx = len(promptOptions)
+		promptOptions = append(promptOptions, WithOwnerStatus(ownerStatusBlock))
+		ownerStatusOmit = ownerPlan.Omit
+		ownerStatusPart.Reused = ownerPlan.Reused
 	}
 	// MEMORY_SHADOW (M-616): read a second memory backend on this same claim and
 	// record its block on the run row, never injecting it. Fired here and joined
@@ -10160,7 +10268,29 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			promptOptions = append(promptOptions, WithWorktreeCommitsAllLeftovers())
 		}
 	}
-	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+	// M-830/M-831 delta omission: the main prompt drops the memory and
+	// owner-status options when they are unchanged; the shared slice keeps them
+	// for the cold rebuilds. The drop is by index, not position: options can be
+	// appended after these (shared-local-dir, worktree), and buildRuntimePrompt
+	// appends its own. Each index was captured when its option was appended.
+	mainOptions := promptOptions
+	dropped := map[int]bool{}
+	if memoryOmit && memoryOptionIdx >= 0 {
+		dropped[memoryOptionIdx] = true
+	}
+	if ownerStatusOmit && ownerStatusOptionIdx >= 0 {
+		dropped[ownerStatusOptionIdx] = true
+	}
+	if len(dropped) > 0 {
+		mainOptions = make([]PromptOption, 0, len(promptOptions)-len(dropped))
+		for i, opt := range promptOptions {
+			if dropped[i] {
+				continue
+			}
+			mainOptions = append(mainOptions, opt)
+		}
+	}
+	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, mainOptions...)
 
 	// Pass task-scoped auth credentials and context so the spawned agent CLI
 	// can call the Multica API and the local daemon (e.g. `multica repo checkout`).
@@ -10541,6 +10671,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if family := agent.Family(provider); family == "opencode" || family == "codearts" {
 		idleWatchdogTimeout = d.cfg.OpenCodeIdleWatchdog
 	}
+	// M-919: an auto-tier claim carries its per-tier selection budget. It
+	// only ever shortens the global first-output watchdog (30s cloud / 120s
+	// local vs 150s), so an older server's zero and an explicit pick keep the
+	// current behaviour.
+	var tierFirstOutputTimeout time.Duration
+	if task.FirstOutputTimeoutSec > 0 {
+		tierFirstOutputTimeout = time.Duration(task.FirstOutputTimeoutSec) * time.Second
+	}
 	// The ask channel exists only when the server echoed the capability. A
 	// backend without it keeps its ask tool disabled, so a daemon paired with
 	// a server that has no question endpoints behaves exactly as before.
@@ -10561,6 +10699,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		SemanticInactivityTimeout:  d.cfg.CodexSemanticInactivityTimeout,
 		FirstTurnNoProgressTimeout: d.cfg.CodexFirstTurnNoProgressTimeout,
 		IdleWatchdogTimeout:        idleWatchdogTimeout,
+		TierFirstOutputTimeout:     tierFirstOutputTimeout,
 		HandshakeTimeout:           d.cfg.CodexHandshakeTimeout,
 		TurnInterruptTimeout:       d.cfg.CodexTurnInterruptTimeout,
 		ThreadHandshakeTimeout:     d.cfg.CodexThreadHandshakeTimeout,
@@ -10671,10 +10810,43 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		seedPart = initctx.SeedPartFor(sessionStart.SeedTokens, sessionStart.SeedTrimmed, sessionStart.SeedDropped,
 			"summary of "+sessionStart.Candidate.SessionID+" plus this run's trigger; capped at 32K tokens")
 	}
-	initContext := newInitContext(provider, runtimeBrief, memoryPart, prompt, memoryBlock, task, seedPart)
+	// Price only the blocks this prompt actually carries: an omitted delta part
+	// is not in `prompt`, so subtracting it would under-report the task part.
+	includedMemory, includedOwnerStatus := memoryBlock, ownerStatusBlock
+	if memoryOmit {
+		includedMemory = ""
+	}
+	if ownerStatusOmit {
+		includedOwnerStatus = ""
+	}
+	initContext := newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, prompt, includedMemory, includedOwnerStatus, task, seedPart)
 	defer func() {
 		applyMemoryShadow(initContext, shadow)
 		taskResult.InitContext = marshalInitContext(initContext)
+		// M-830: commit a per-part turn-prompt cursor keyed by part. Only
+		// non-empty blocks are tracked so an appearing/disappearing part
+		// reads as a part-set change on the next turn (selecting init).
+		if task.ContextComposerDelta {
+			cursor := map[string]string{}
+			cursor["memory"] = initctx.Hash(memoryBlock)
+			// M-831: keyed on the presence STATE, not the block hash — the block
+			// carries a timestamp, so a hash would never match twice.
+			if ownerStatus.State != "" {
+				cursor[ownerStatusCursorKey] = ownerStatus.State
+			}
+			if b := buildProjectWorkflowBlock(task); b != "" {
+				cursor["workflow"] = initctx.Hash(b)
+			}
+			if b := buildIssueDecisionRecordsBlock(task); b != "" {
+				cursor["decision_records"] = initctx.Hash(b)
+			}
+			if b := buildParentIssueBlock(task); b != "" {
+				cursor["parent"] = initctx.Hash(b)
+			}
+			if len(cursor) > 0 {
+				taskResult.ContextCursor = cursor
+			}
+		}
 	}()
 
 	d.registerActiveRepoCheckoutTask(agentToken, activeRepoCheckoutTask{
@@ -10888,6 +11060,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		execOpts.ForkParent, execOpts.Seed = "", ""
 		task.PriorSessionID = ""
 		task.PriorSessionResumeUnavailable = true
+		// M-830: a fresh retry always rebuilds in init mode.
+		memoryPart.Mode = "init"
+		memoryPart.Reused = false
 		execOpts.ResumeContinuityNotice = ""
 		taskCtx.PriorSessionResumed = false
 		runtimeBriefWritten = false
@@ -10915,7 +11090,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// — so both the seed row and the run row's verdict follow it.
 		sessionStart = dshSessionStartPlan{Verdict: dshSessionStartFresh, Reason: "fresh-session retry"}
 		seedPart = initctx.SeedPart()
-		initContext = newInitContext(provider, runtimeBrief, memoryPart, freshPrompt, memoryBlock, task, seedPart)
+		// The cold rebuild sends the full option set, so both claim-scoped
+		// blocks are in this prompt and both are subtracted.
+		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, freshPrompt, memoryBlock, ownerStatusBlock, task, seedPart)
 		execOpts.WarmPoolBriefHash = agent.HashWarmBrief(runtimeBrief.Content)
 
 		receiptInput.Prompt = freshPrompt
@@ -10978,7 +11155,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Reason:          "bridge did not fork",
 		}
 		seedPart = initctx.SeedPart()
-		initContext = newInitContext(provider, runtimeBrief, memoryPart, prompt, memoryBlock, task, seedPart)
+		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, prompt, memoryBlock, ownerStatusBlock, task, seedPart)
 	}
 
 	// Worktree mode: if the agent finished with its work somewhere Finalize
@@ -11189,14 +11366,29 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if comment == "" {
 			comment = idleWatchdogReason(d.cfg.AgentIdleWatchdog)
 		}
+		// M-887: the backends assemble Result.Output at turn end, so a
+		// watchdog kill can leave it empty even after streamed text. The
+		// drain observer saw every message; any observed output means the run
+		// was not wasted, and a size of 1 is enough for the server's
+		// zero-output test without inventing a byte count.
+		outputBytes := int64(len(result.Output))
+		if outputBytes == 0 && outputObserver.sawOutput() {
+			outputBytes = 1
+		}
 		return TaskResult{
 			Status:        "blocked",
 			Comment:       comment,
 			SessionID:     result.SessionID,
 			WorkDir:       env.WorkDir,
 			EnvRoot:       env.RootDir,
-			FailureReason: "idle_watchdog",
-			Usage:         usageEntries,
+			FailureReason: taskfailure.ReasonIdleWatchdog.String(),
+			// M-887: the server cools the member and fails over only when the
+			// stop was wasted — no tool call and no output. The watchdog is the
+			// visible symptom of a provider that accepted the task and went
+			// silent (an upstream 429 over ACP), not of a hung tool.
+			NoToolCallsStarted: tools == 0,
+			OutputBytes:        outputBytes,
+			Usage:              usageEntries,
 		}, nil
 	case "cancelled":
 		// handleTask distinguishes daemon shutdown from explicit cancellation
@@ -11671,6 +11863,41 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	agentCtx, agentCancel := context.WithCancel(ctx)
 	defer agentCancel()
 
+	// The silence budgets the watchdog below will apply are computed before
+	// Execute so the backend receives them on the same ExecOptions: a run that
+	// has produced no message is force-stopped after the first-output budget
+	// when it is armed (and the idle window otherwise), and the opencode ACP
+	// backend needs that bound to fail a known provider rate limit whose
+	// scheduled retry lands after it rather than waiting into the kill (M-889).
+	idleWindow := d.cfg.AgentIdleWatchdog
+	// A provider may opt into a shorter per-run no-message budget. The global
+	// zero remains authoritative so MULTICA_AGENT_IDLE_WATCHDOG=0 still disables
+	// the entire watchdog suite. Tool calls continue to use AgentToolWatchdog.
+	if idleWindow > 0 && opts.IdleWatchdogTimeout > 0 && opts.IdleWatchdogTimeout < idleWindow {
+		idleWindow = opts.IdleWatchdogTimeout
+	}
+	var idleWatchdogThreshold atomic.Int64
+	idleWatchdogThreshold.Store(int64(idleWindow))
+	// A run that has not produced its first message or tool call yet gets the
+	// shorter first-output budget instead of the full idle window. It is only
+	// meaningful while the idle watchdog is enabled and only when it is
+	// strictly shorter, so any inconsistent value simply drops the early
+	// budget and leaves the idle window as the sole bound.
+	firstOutputBudget := d.cfg.AgentFirstOutputWatchdog
+	// M-919: a per-tier selection budget from the claim shortens the budget
+	// when it is tighter; the global zero (watchdog suite disabled) still wins.
+	if opts.TierFirstOutputTimeout > 0 && (firstOutputBudget <= 0 || opts.TierFirstOutputTimeout < firstOutputBudget) {
+		firstOutputBudget = opts.TierFirstOutputTimeout
+	}
+	if firstOutputBudget > 0 && (idleWindow <= 0 || firstOutputBudget >= idleWindow) {
+		firstOutputBudget = 0
+	}
+	silentRunBound := firstOutputBudget
+	if silentRunBound == 0 {
+		silentRunBound = idleWindow
+	}
+	opts.FirstOutputWatchdog = silentRunBound
+
 	session, err := backend.Execute(agentCtx, prompt, opts)
 	if err != nil {
 		// One provider-agnostic boundary for launches: every backend's
@@ -11755,25 +11982,9 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	var idleWatchdogFired atomic.Bool
 	// idleWatchdogThreshold records (as nanos) which silence budget actually
 	// tripped the watchdog — the idle window or the larger in-flight-tool
-	// window — so the failure message reports the real duration.
-	idleWindow := d.cfg.AgentIdleWatchdog
-	// A provider may opt into a shorter per-run no-message budget. The global
-	// zero remains authoritative so MULTICA_AGENT_IDLE_WATCHDOG=0 still disables
-	// the entire watchdog suite. Tool calls continue to use AgentToolWatchdog.
-	if idleWindow > 0 && opts.IdleWatchdogTimeout > 0 && opts.IdleWatchdogTimeout < idleWindow {
-		idleWindow = opts.IdleWatchdogTimeout
-	}
-	var idleWatchdogThreshold atomic.Int64
-	idleWatchdogThreshold.Store(int64(idleWindow))
-	// A run that has not produced its first message or tool call yet gets the
-	// shorter first-output budget instead of the full idle window. It is only
-	// meaningful while the idle watchdog is enabled and only when it is
-	// strictly shorter, so any inconsistent value simply drops the early
-	// budget and leaves the idle window as the sole bound.
-	firstOutputBudget := d.cfg.AgentFirstOutputWatchdog
-	if firstOutputBudget > 0 && (idleWindow <= 0 || firstOutputBudget >= idleWindow) {
-		firstOutputBudget = 0
-	}
+	// window — so the failure message reports the real duration. It, and the
+	// silence budgets it reports on, were computed above, before Execute, so
+	// the backend could receive the same bound on its ExecOptions.
 	// watchdogReason names the budget that actually fired. Reading both flags
 	// here rather than at each terminal branch keeps the three branches (result
 	// hand-off, result delivered after cancel, plain force stop) worded the same.
@@ -12004,7 +12215,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				case agent.MessageToolUse:
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
-					taskLog.Info(fmt.Sprintf("tool #%d: %s", n, msg.Tool))
+					taskLog.Info(toolUseLogLine(n, msg.Tool, msg.Input))
 					mu.Lock()
 					sealPendingLocked()
 					if msg.CallID != "" {

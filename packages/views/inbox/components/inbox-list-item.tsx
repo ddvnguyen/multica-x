@@ -8,6 +8,7 @@ import { StatusIcon } from "../../issues/components/status-icon";
 import {
   IssueAgentActivityIndicator,
 } from "../../issues/components/issue-agent-activity-indicator";
+import { LatestRunTierBadge } from "../../issues/components/latest-run-tier-badge";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { Archive, ArchiveRestore } from "@multica/ui/icons";
@@ -212,6 +213,7 @@ export function InboxListItem({
                 hoverCard={false}
               />
             )}
+            <LatestRunTierBadge stamp={item.latest_run} />
             {/* On the detail line rather than the title's, so the title keeps
                 the whole first line to itself. */}
             {item.issue_status && (

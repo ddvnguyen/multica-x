@@ -437,11 +437,12 @@ type TaskProjectWorkflowData struct {
 // TaskDecisionRecordData is the current Owner-authored decision context for
 // an issue task. It mirrors the CLI's current decision read response.
 type TaskDecisionRecordData struct {
-	ID        string `json:"id"`
-	Problem   string `json:"problem"`
-	Decided   string `json:"decided"`
-	Rationale string `json:"rationale"`
-	Scope     string `json:"scope"`
+	ID         string `json:"id"`
+	Problem    string `json:"problem"`
+	Decided    string `json:"decided"`
+	Rationale  string `json:"rationale"`
+	Scope      string `json:"scope"`
+	OwnerQuote string `json:"owner_quote,omitempty"`
 }
 
 // ClaimParentIssue points a sub-issue's run at its parent issue, where the
@@ -588,6 +589,16 @@ type AgentTaskResponse struct {
 	ProjectResources   []ProjectResourceData    `json:"project_resources,omitempty"`   // resources attached to the project
 	CreatedAt          string                   `json:"created_at"`
 	PriorSessionID     string                   `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
+	// ContextCursor is the per-part hash committed by the run this task resumes
+	// (M-830). Absent on old servers and on sessions that never committed one;
+	// an absent or incomplete set reads as "no cursor" and selects init mode.
+	ContextCursor map[string]string `json:"context_cursor,omitempty"`
+	// ContextComposerDelta is the workspace switch for the two-layer turn-prompt
+	// init/delta composer (M-830). Absent/false keeps byte-identical prompts.
+	ContextComposerDelta bool `json:"context_composer_delta,omitempty"`
+	// PriorForkParentContextCursor is the fork parent's last committed turn-prompt
+	// cursor (M-830). Absent on old servers.
+	PriorForkParentContextCursor map[string]string `json:"prior_fork_parent_context_cursor,omitempty"`
 	// PriorSessionEndedAt is when that session's run reached a terminal state
 	// (RFC3339, S3-B2/M-138). The daemon's seeded-session decision measures the
 	// cache's warmth from this instead of guessing from the trigger time.
@@ -836,6 +847,22 @@ type AgentTaskResponse struct {
 	// wire.
 	TierQualityFallback   bool `json:"tier_quality_fallback,omitempty"`
 	TierQualityUnverified bool `json:"tier_quality_unverified,omitempty"`
+	// FirstOutputTimeoutSec is the per-run silence budget the daemon applies
+	// before the run's first message or tool call (M-919). Set only on an
+	// auto-tier claim: 30s cloud, 120s local; absent (0) keeps the global
+	// 150s watchdog for explicit picks and tier-less runs. Mirror field:
+	// internal/daemon/types.go, same JSON name.
+	FirstOutputTimeoutSec int `json:"first_output_timeout_sec,omitempty"`
+	// Failover* describe the auto-tier failover chain a run belongs to
+	// (M-919). They ride the task's prompt context; a run outside a chain
+	// leaves them zero/empty and its UI is unchanged.
+	FailoverRootTaskID         string        `json:"failover_root_task_id,omitempty"`
+	FailoverOfTaskID           string        `json:"failover_of_task_id,omitempty"`
+	FailoverSupersededByTaskID string        `json:"failover_superseded_by_task_id,omitempty"`
+	FailoverAttempt            int           `json:"failover_attempt,omitempty"`
+	FailoverMaxAttempts        int           `json:"failover_max_attempts,omitempty"`
+	FailoverFrom               *FailoverHop  `json:"failover_from,omitempty"`
+	FailoverHistory            []FailoverHop `json:"failover_history,omitempty"`
 	// Usage is this run's own token consumption, one entry per (provider, model)
 	// it used — the same grain `task_usage` stores and the same grain the client
 	// prices at. Hydrated on issue execution logs and explicit agent-history
@@ -1122,6 +1149,28 @@ func effectiveTaskSquadID(t db.AgentTaskQueue) pgtype.UUID {
 	return t.SquadID
 }
 
+// FailoverHop is one superseded attempt of an auto-tier failover chain
+// (M-919): which run, on which tier member, and why it was left behind. It
+// mirrors service.failoverChainHop on the wire.
+type FailoverHop struct {
+	TaskID    string `json:"task_id,omitempty"`
+	TierID    string `json:"tier_id,omitempty"`
+	TierName  string `json:"tier_name,omitempty"`
+	RuntimeID string `json:"runtime_id,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Attempt   int    `json:"attempt,omitempty"`
+}
+
+// taskFailoverContext is the chain metadata stored in a task's prompt context.
+type taskFailoverContext struct {
+	RootTaskID   string        `json:"failover_root_task_id"`
+	OfTaskID     string        `json:"failover_of_task_id"`
+	SupersededBy string        `json:"failover_superseded_by_task_id"`
+	Attempt      int           `json:"failover_attempt"`
+	From         *FailoverHop  `json:"failover_from"`
+	History      []FailoverHop `json:"failover_history"`
+}
+
 func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 	var cancellation struct {
 		TaskID                  string `json:"comment_change_cancelled_task_id"`
@@ -1167,6 +1216,12 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		SystemRule string `json:"wakeup_system"`
 	}
 	_ = json.Unmarshal(t.Context, &wakeupContext)
+	var failover taskFailoverContext
+	_ = json.Unmarshal(t.Context, &failover)
+	failoverMaxAttempts := 0
+	if failover.Attempt > 0 {
+		failoverMaxAttempts = service.TierFailoverMaxAttempts()
+	}
 	handoffNote := ""
 	if t.HandoffNote.Valid {
 		handoffNote = t.HandoffNote.String
@@ -1251,9 +1306,16 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		// The run's stamped model. UI surfaces use it as the suffix when a
 		// run carries no tier (or its tier was deleted); the daemon claim
 		// path overwrites it with the OpenClaw fallback when unstamped.
-		ModelOverride:         modelOverride,
-		TierQualityFallback:   t.TierQualityFallback,
-		TierQualityUnverified: t.TierQualityUnverified,
+		ModelOverride:              modelOverride,
+		TierQualityFallback:        t.TierQualityFallback,
+		TierQualityUnverified:      t.TierQualityUnverified,
+		FailoverRootTaskID:         failover.RootTaskID,
+		FailoverOfTaskID:           failover.OfTaskID,
+		FailoverSupersededByTaskID: failover.SupersededBy,
+		FailoverAttempt:            failover.Attempt,
+		FailoverMaxAttempts:        failoverMaxAttempts,
+		FailoverFrom:               failover.From,
+		FailoverHistory:            failover.History,
 	}
 }
 

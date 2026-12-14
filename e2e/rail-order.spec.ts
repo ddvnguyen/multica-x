@@ -40,14 +40,14 @@ test("rail spaces reorder by drag and keep their order", async ({ page }) => {
 
   // Dropping Team on Work must not also open Team.
   await dragOnto(page, "team", "work");
-  expect(await railOrder(page)).toEqual(["team", "work", "docs", "decisions", "autopilots"]);
+  expect(await railOrder(page)).toEqual(["team", "work", "docs", "chat", "decisions", "autopilots"]);
   await expect(page).toHaveURL(new RegExp(`/${slug}/issues`));
 
   await dragOnto(page, "work", "autopilots");
-  expect(await railOrder(page)).toEqual(["team", "docs", "decisions", "autopilots", "work"]);
+  expect(await railOrder(page)).toEqual(["team", "docs", "chat", "decisions", "autopilots", "work"]);
 
   await reloadAppPage(page);
-  expect(await railOrder(page)).toEqual(["team", "docs", "decisions", "autopilots", "work"]);
+  expect(await railOrder(page)).toEqual(["team", "docs", "chat", "decisions", "autopilots", "work"]);
 
   // A plain click after a drag still works.
   await page.locator("[data-rail-item='work'] a").click();

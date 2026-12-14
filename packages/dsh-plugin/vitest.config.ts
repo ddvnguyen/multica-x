@@ -28,6 +28,14 @@ export default defineConfig({
     // `@property` rules the shim registers are extracted from it (M-148), and
     // vitest stubs CSS to an empty module by default.
     css: true,
+    // The island suites mount the whole fork app inside a shadow root and wait
+    // for it to settle. On a loaded CI runner that mount regularly takes longer
+    // than vitest's 5s default (a cold transform of the fork's module graph plus
+    // the compiled Tailwind stylesheet), which turned into "Test timed out"
+    // rather than a real assertion failure. The waits inside the tests are
+    // bounded by their own deadlines, so a generous ceiling only stops slow
+    // machines from failing them; a real hang still fails.
+    testTimeout: 20_000,
     include: ["tests/**/*.test.{ts,tsx}"],
     setupFiles: ["./tests/setup.ts"],
   },

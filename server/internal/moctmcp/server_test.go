@@ -497,3 +497,99 @@ func TestMemoryNoteScopeRefusalNamesRefFormat(t *testing.T) {
 		t.Errorf("scope refusal should name the accepted ref format, got %s", body)
 	}
 }
+
+func TestOwnerPresenceOnline(t *testing.T) {
+	var gotPath string
+	var gotQuery url.Values
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotQuery = r.URL.Query()
+		_, _ = io.WriteString(w, `{"state":"online","since":"2026-01-01T00:00:00Z","last_beat_at":"2026-01-01T00:01:00Z","surfaces":["web","dsh-plugin"]}`)
+	})
+	frames := drive(t, client, testScope(),
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"owner_presence","arguments":{}}}`)
+	if len(frames) != 1 || frames[0].Error != nil {
+		t.Fatalf("unexpected frames %+v", frames)
+	}
+	if gotPath != "/team/v1/presence" {
+		t.Errorf("upstream path = %q", gotPath)
+	}
+	if ws := gotQuery.Get("workspaceId"); ws != testWorkspaceRef {
+		t.Errorf("workspaceId query = %q, want %q", ws, testWorkspaceRef)
+	}
+	body := toolText(t, frames[0])
+	var result map[string]any
+	if err := json.Unmarshal([]byte(body), &result); err != nil {
+		t.Fatalf("decode tool result %q: %v", body, err)
+	}
+	if online, _ := result["ownerOnline"].(bool); !online {
+		t.Errorf("ownerOnline = %v, want true", result["ownerOnline"])
+	}
+	if state, _ := result["state"].(string); state != "online" {
+		t.Errorf("state = %q, want online", state)
+	}
+	if lastBeat, _ := result["lastBeat"].(string); lastBeat != "2026-01-01T00:01:00Z" {
+		t.Errorf("lastBeat = %q", lastBeat)
+	}
+	if since, _ := result["since"].(string); since != "2026-01-01T00:00:00Z" {
+		t.Errorf("since = %q", since)
+	}
+	if surfaces, ok := result["surfaces"].([]any); ok {
+		if len(surfaces) != 2 {
+			t.Errorf("surfaces len = %d, want 2", len(surfaces))
+		}
+	} else {
+		t.Errorf("surfaces = %v, want array", result["surfaces"])
+	}
+}
+
+func TestOwnerPresenceOffline(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":"offline","since":"","last_beat_at":"","surfaces":[]}`)
+	})
+	frames := drive(t, client, testScope(),
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"owner_presence","arguments":{}}}`)
+	if len(frames) != 1 || frames[0].Error != nil {
+		t.Fatalf("unexpected frames %+v", frames)
+	}
+	body := toolText(t, frames[0])
+	var result map[string]any
+	if err := json.Unmarshal([]byte(body), &result); err != nil {
+		t.Fatalf("decode tool result %q: %v", body, err)
+	}
+	if online, _ := result["ownerOnline"].(bool); online {
+		t.Errorf("ownerOnline = true, want false for offline state")
+	}
+	if state, _ := result["state"].(string); state != "offline" {
+		t.Errorf("state = %q, want offline", state)
+	}
+}
+
+func TestOwnerPresenceServerError(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"ok":false,"error":"internal"}`)
+	})
+	frames := drive(t, client, testScope(),
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"owner_presence","arguments":{}}}`)
+	if len(frames) != 1 {
+		t.Fatalf("expected 1 frame, got %+v", frames)
+	}
+	// A moct-be error surfaces as isError:true in the tool result, not a
+	// JSON-RPC-level error.
+	var result struct {
+		IsError bool `json:"isError"`
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(frames[0].Result, &result); err != nil {
+		t.Fatalf("decode result %s: %v", frames[0].Result, err)
+	}
+	if !result.IsError {
+		t.Errorf("expected isError:true, got result %s", frames[0].Result)
+	}
+	if len(result.Content) == 0 || !strings.Contains(result.Content[0].Text, "owner_presence") {
+		t.Errorf("error text should mention owner_presence, got %v", result.Content)
+	}
+}

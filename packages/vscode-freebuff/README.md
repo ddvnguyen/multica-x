@@ -1,8 +1,9 @@
 # freebuff-vscode
 
-VS Code (code-server) extension that shows the full, unchanged Freebuff web UI
-in one editor tab, plus a runtime selector in the Freebuff activity-bar view.
-Slice 2a of M-733; the side-bar menu is slice 2b (M-755), not here.
+VS Code (code-server) extension that shows the Freebuff web UI in one editor
+tab, with the app's left menu moved to the VS Code side bar (the side bar copy
+shows the menu; the tab collapses its own menu and hides the duplicate icon
+rail). A runtime selector lives in the Freebuff activity-bar view.
 
 Closing the tab tears down its streams and sockets. A write the page already
 posted (a string-body POST such as the exit engagement) is not aborted and

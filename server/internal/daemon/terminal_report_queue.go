@@ -57,6 +57,7 @@ type persistedTerminalTaskReport struct {
 	DurableWorkDir        string    `json:"durable_work_dir,omitempty"`
 	FailureReason         string    `json:"failure_reason,omitempty"`
 	NoToolCallsStarted    bool      `json:"no_tool_calls_started,omitempty"`
+	OutputBytes           int64     `json:"output_bytes,omitempty"`
 	SessionRolloutMissing bool      `json:"session_rollout_missing,omitempty"`
 	RetiredSessionID      string    `json:"retired_session_id,omitempty"`
 	// InitContext is the run's per-part price of its first request (M-140),
@@ -94,6 +95,8 @@ func sameTerminalReport(a, b terminalTaskReport) bool {
 		a.workDir == b.workDir &&
 		a.durableWorkDir == b.durableWorkDir &&
 		a.failureReason == b.failureReason &&
+		a.noToolCallsStarted == b.noToolCallsStarted &&
+		a.outputBytes == b.outputBytes &&
 		a.sessionRolloutMissing == b.sessionRolloutMissing &&
 		a.retiredSessionID == b.retiredSessionID &&
 		a.sessionStart == b.sessionStart &&
@@ -184,6 +187,7 @@ func persistedTerminalReport(report terminalTaskReport, createdAt time.Time) (pe
 		DurableWorkDir:        report.durableWorkDir,
 		FailureReason:         report.failureReason,
 		NoToolCallsStarted:    report.noToolCallsStarted,
+		OutputBytes:           report.outputBytes,
 		SessionRolloutMissing: report.sessionRolloutMissing,
 		RetiredSessionID:      report.retiredSessionID,
 		InitContext:           report.initContext,
@@ -220,6 +224,7 @@ func (record persistedTerminalTaskReport) terminalReport() (terminalTaskReport, 
 		durableWorkDir:        record.DurableWorkDir,
 		failureReason:         record.FailureReason,
 		noToolCallsStarted:    record.NoToolCallsStarted,
+		outputBytes:           record.OutputBytes,
 		sessionRolloutMissing: record.SessionRolloutMissing,
 		retiredSessionID:      record.RetiredSessionID,
 		initContext:           record.InitContext,

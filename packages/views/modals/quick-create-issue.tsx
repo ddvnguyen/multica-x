@@ -75,7 +75,7 @@ import { useComposerVoice, VoiceDialogFooter, VoiceMicButton } from "../voice";
 import { ProjectPicker } from "../projects/components/project-picker";
 import { DueDatePicker, PriorityIcon, PriorityPicker } from "../issues/components";
 import { canAssignAgent } from "../issues/components/pickers/assignee-picker";
-import { TierPickFlow } from "../issues/components/pickers/tier-pick-flow";
+import { TierPickRow } from "../issues/components/pickers/tier-pick-row";
 import { isAgentRunnable, isRoleAgent, useAgentRoleTypeEnabled } from "@multica/core/agents";
 import {
   PropertyPicker,
@@ -84,7 +84,7 @@ import {
   PickerEmpty,
 } from "../issues/components/pickers/property-picker";
 import { useAuthStore } from "@multica/core/auth";
-import { memberListOptions, modelTiersOptions } from "@multica/core/workspace/queries";
+import { memberListOptions } from "@multica/core/workspace/queries";
 import {
   ContentEditor,
   type ContentEditorRef,
@@ -1292,55 +1292,3 @@ function ActorChip({
   );
 }
 
-/** M-359 single-tier pick for the quick-created run (null = Auto).
- * M-633: Role-only — scoped to the picked Role's tier_role table. */
-function TierPickRow({
-  tierId,
-  tierRole,
-  onPick,
-}: {
-  tierId: string | null;
-  tierRole?: string;
-  onPick: (tierId: string | null) => void;
-}) {
-  const { t } = useT("modals");
-  const wsId = useWorkspaceId();
-  const [open, setOpen] = useState(false);
-  const { data: tiers = [] } = useQuery(modelTiersOptions(wsId));
-  const { data: roleTiers } = useQuery({
-    ...modelTiersOptions(wsId, tierRole),
-    enabled: !!tierRole,
-  });
-  const enabled = useMemo(() => {
-    const source = tierRole ? (roleTiers ?? []) : tiers;
-    return source.filter((tier) => tier.enabled);
-  }, [tiers, roleTiers, tierRole]);
-  if (enabled.length === 0) return null;
-  const pick = (next: string | null) => {
-    onPick(next);
-    setOpen(false);
-  };
-  return (
-    <div className="px-5 pt-1 pb-2 shrink-0">
-      <PropertyPicker
-        open={open}
-        onOpenChange={setOpen}
-        width="w-64"
-        trigger={
-          <span className="truncate">
-            {tierId
-              ? `#${enabled.find((tier) => tier.id === tierId)?.name ?? tierId.slice(0, 8)}`
-              : t(($) => $.create_issue.tier.tier_auto_trigger)}
-          </span>
-        }
-      >
-        <TierPickFlow
-          tiers={enabled}
-          selectedTierId={tierId}
-          onPick={pick}
-          onAuto={() => pick(null)}
-        />
-      </PropertyPicker>
-    </div>
-  );
-}

@@ -6,6 +6,9 @@ IssueAskPlan,
   PlanSectionVersion,
 } from "../issues/ask-plan";
 import type {
+  BatchAgentEnvResult,
+  BatchAgentEnvStatus,
+  BatchUpdateAgentEnvResponse,
   BatchIssueOutcome,
   BatchIssueResult,
   BatchUpdateIssuesResponse,
@@ -488,14 +491,23 @@ export const PRAutoCompleteSchema = z.object({
   target_status: z.string().optional().catch(undefined),
 }).loose();
 
+// Whether PRs can reach the workspace at all. Older backends omit it, and a
+// malformed block degrades to null like auto_complete.
+export const PRAutoLinkSchema = z.object({
+  active: z.boolean(),
+  reason: z.string().optional().catch(undefined),
+}).loose();
+
 export const IssuePullRequestsResponseSchema = z.object({
   pull_requests: z.array(GitHubPullRequestSchema).default([]),
   auto_complete: PRAutoCompleteSchema.nullable().optional().default(null).catch(null),
+  auto_link: PRAutoLinkSchema.nullable().optional().default(null).catch(null),
 }).loose();
 
 export const EMPTY_ISSUE_PULL_REQUESTS_RESPONSE: IssuePullRequestsResponse = {
   pull_requests: [],
   auto_complete: null,
+  auto_link: null,
 };
 
 // An action record from a newer server with an unknown action is dropped;
@@ -1312,6 +1324,8 @@ const TimelineEntrySchema = z.object({
   source_tier_name: z.string().nullable().optional().catch(undefined),
   source_model_override: z.string().nullable().optional().catch(undefined),
   source_runtime_id: z.string().nullable().optional().catch(undefined),
+  actor_source: z.string().nullable().optional(),
+  actor_source_label: z.string().nullable().optional(),
   supplements: CommentSupplementReceiptsSchema,
   supplement_task_id: z.string().optional().catch(undefined),
   supplement_status: z.enum(["pending", "delivering", "delivered", "failed"]).optional().catch(undefined),
@@ -1513,6 +1527,9 @@ export const EMPTY_NOTIFICATION_PREFERENCE_RESPONSE: NotificationPreferenceRespo
 export const CreateFeedbackResponseSchema = z.object({
   id: z.string(),
   created_at: z.string(),
+  issue_id: z.string().optional(),
+  issue_identifier: z.string().optional(),
+  triage_status: z.string().optional(),
 }).loose();
 
 export const EMPTY_CREATE_FEEDBACK_RESPONSE: CreateFeedbackResponse = {
@@ -1539,6 +1556,8 @@ export const CommentSchema = z.object({
   source_tier_name: z.string().nullable().optional().catch(undefined),
   source_model_override: z.string().nullable().optional().catch(undefined),
   source_runtime_id: z.string().nullable().optional().catch(undefined),
+  actor_source: z.string().nullable().optional(),
+  actor_source_label: z.string().nullable().optional(),
   supplements: CommentSupplementReceiptsSchema,
   supplement_task_id: z.string().optional().catch(undefined),
   supplement_status: z.enum(["pending", "delivering", "delivered", "failed"]).optional().catch(undefined),
@@ -1748,6 +1767,36 @@ const IssueBlockerSchema = z.object({
   via: z.string(), closed: z.boolean(),
 });
 
+// M-907: the latest visible run's tier stamp on list / board / inbox rows.
+// Additive display metadata: every field degrades independently so one
+// malformed value costs the row its badge, never the row itself (a malformed
+// stamp must not blank the whole list via parseWithFallback). Absent when
+// the issue has no visible run, or the latest run is a legacy single-runtime
+// (untiered, unstamped) run.
+export const IssueLatestRunStampSchema = z.object({
+  tier_id: z.string().nullish().catch(undefined),
+  tier_explicit: z.boolean().nullish().catch(undefined),
+  tier_parked: z.boolean().nullish().catch(undefined),
+  tier_name: z.string().nullish().catch(undefined),
+  model_override: z.string().nullish().catch(undefined),
+  runtime_id: z.string().nullish().catch(undefined),
+  failover_from: z.object({
+    tier_id: z.string().nullish().catch(undefined),
+    tier_name: z.string().nullish().catch(undefined),
+    runtime_id: z.string().nullish().catch(undefined),
+    reason: z.string().nullish().catch(undefined),
+  }).loose().nullish().catch(undefined),
+
+}).loose();
+
+const IssueAutopilotOriginSchema = z.object({
+  autopilot_id: z.string().optional(),
+  autopilot_title: z.string().optional(),
+  trigger_source: z.string().optional(),
+  triggered_at: z.string().optional(),
+  webhook_event: z.string().optional(),
+}).loose();
+
 export const IssueSchema = z.object({
   blocked_count: z.number().int().nonnegative().optional().catch(undefined),
   blocked_by: z.array(IssueBlockerSchema).optional().catch(undefined),
@@ -1815,6 +1864,12 @@ export const IssueSchema = z.object({
   // Detail-only and potentially large. A malformed additive field must not
   // erase an otherwise usable issue returned by a mixed-version server.
   source_context: IssueSourceContextSchema.optional().catch(undefined),
+  // M-907: the latest visible run's tier stamp (list / board / inbox rows).
+  // Absent on older backends and on issues with no visible (or only legacy
+  // untiered) runs; a malformed stamp degrades to absent, never to a lost row.
+  latest_run: IssueLatestRunStampSchema.optional().catch(undefined),
+  // Detail-only lightweight origin metadata for autopilot-created issues.
+  autopilot_origin: IssueAutopilotOriginSchema.optional().catch(undefined),
 }).loose();
 
 export const ListIssuesResponseSchema = z.object({
@@ -2633,9 +2688,25 @@ const TaskUsageSchema = z.object({
   credits_micros: z.number().optional().catch(undefined),
 }).loose();
 
+const FailoverHopSchema = z.object({
+  task_id: z.string().optional(),
+  tier_id: z.string().optional(),
+  tier_name: z.string().optional(),
+  runtime_id: z.string().optional(),
+  reason: z.string().optional(),
+  attempt: z.number().optional(),
+});
+// `GET /api/tasks/:id/usage`: one run's usage for the transcript dialog. A
+// body that does not parse reads as "no usage recorded", never as an error.
+export const TaskUsageResponseSchema = z.object({
+  usage: z.array(TaskUsageSchema).catch([]),
+}).loose();
+
 export const AgentTaskSchema = z.object({
   wakeup_id: z.string().optional().catch(undefined),
   cancelled_by_comment_change: z.boolean().optional().catch(undefined),
+  reassigned_to_task_id: z.string().optional().catch(undefined),
+  reassigned_to_agent_id: z.string().optional().catch(undefined),
   cancelled_by: TaskCancellationActorSchema.optional().catch(undefined),
   id: z.string(),
   agent_id: z.string().default(""),
@@ -2682,6 +2753,15 @@ export const AgentTaskSchema = z.object({
   // the cached tier / model / id prefix, never the whole row.
   tier_name: z.string().optional().catch(undefined),
   model_override: z.string().optional().catch(undefined),
+  // M-919 auto-tier failover chain. Individually optional so a partially
+  // upgraded server never erases a whole execution-log row.
+  failover_root_task_id: z.string().optional().catch(undefined),
+  failover_of_task_id: z.string().optional().catch(undefined),
+  failover_superseded_by_task_id: z.string().optional().catch(undefined),
+  failover_attempt: z.number().optional().catch(undefined),
+  failover_max_attempts: z.number().optional().catch(undefined),
+  failover_from: FailoverHopSchema.optional().catch(undefined),
+  failover_history: z.array(FailoverHopSchema).optional().catch(undefined),
   // M-423 quality signals read by TierBadge. They were stored but never
   // serialized before M-660, which left the badge's fallback/unverified
   // states dead on the wire.
@@ -2750,6 +2830,12 @@ export const QuestionSchema = z.object({
 }).loose();
 
 export const QuestionListSchema = z.array(QuestionSchema);
+export const ReassignTaskResponseSchema = z.object({
+  cancelled_task: AgentTaskSchema,
+  task: AgentTaskSchema,
+  coalesced: z.boolean().default(false),
+  assignee_updated: z.boolean().default(false),
+});
 
 export const AgentTaskPageSchema = z.object({
   tasks: AgentTaskListSchema,
@@ -3582,6 +3668,10 @@ export const UserSchema = z.object({
   language: z.string().nullable().default(null),
   profile_description: z.string().default(""),
   timezone: z.string().nullable().default(null),
+  github_login: z.string().nullable().optional().catch(undefined),
+  github_noreply_email: z.string().nullable().optional().catch(undefined),
+  git_name: z.string().nullable().optional().catch(undefined),
+  git_email: z.string().nullable().optional().catch(undefined),
   // No default: absence is the "server cannot track" signal. A malformed
   // value degrades to that state instead of discarding the whole user.
   whats_new_seen_version: z.string().nullable().optional().catch(undefined),
@@ -3806,6 +3896,10 @@ export const InboxItemListSchema = z.array(
       created_at: z.string(),
       snoozed_until: z.string().nullish(),
       snoozed_at: z.string().nullish(),
+      // M-907: the linked issue's latest visible run tier stamp. Absent on
+      // older backends and on rows whose issue has no visible (or only legacy
+      // untiered) runs; malformed degrades to absent, never to a lost row.
+      latest_run: IssueLatestRunStampSchema.optional().catch(undefined),
     })
     .loose(),
 );
@@ -4467,6 +4561,60 @@ export const BatchUpdateIssuesResponseSchema = z
 /** A batch response that failed validation: whatever was written is unknown. */
 export const UNCONFIRMED_BATCH_UPDATE: BatchUpdateIssuesResponse = { updated: 0, unconfirmed: true };
 
+const BATCH_AGENT_ENV_STATUSES: readonly string[] = [
+  "updated",
+  "unchanged",
+  "skipped",
+  "failed",
+] satisfies BatchAgentEnvStatus[];
+
+const envKeyList = z.array(z.string()).catch([]);
+
+// A status this client does not know is not a confirmed write: it reads as
+// skipped, never as updated.
+const BatchAgentEnvResultSchema = z
+  .object({
+    agent_id: z.string().min(1),
+    status: z.string(),
+    reason: z.string().optional().catch(undefined),
+    added: envKeyList.optional(),
+    overwritten: envKeyList.optional(),
+    removed: envKeyList.optional(),
+  })
+  .loose()
+  .transform(
+    (value): BatchAgentEnvResult => ({
+      agent_id: value.agent_id,
+      status: BATCH_AGENT_ENV_STATUSES.includes(value.status)
+        ? (value.status as BatchAgentEnvStatus)
+        : "skipped",
+      ...(value.reason !== undefined ? { reason: value.reason } : {}),
+      added: value.added ?? [],
+      overwritten: value.overwritten ?? [],
+      removed: value.removed ?? [],
+    }),
+  );
+
+export const BatchUpdateAgentEnvResponseSchema = z
+  .object({
+    dry_run: z.boolean().catch(false),
+    results: z.array(BatchAgentEnvResultSchema),
+  })
+  .loose()
+  .transform(
+    (value): BatchUpdateAgentEnvResponse => ({
+      dry_run: value.dry_run,
+      results: value.results,
+    }),
+  );
+
+/** A batch env response that failed validation: whatever was written is unknown. */
+export const UNCONFIRMED_BATCH_AGENT_ENV: BatchUpdateAgentEnvResponse = {
+  dry_run: false,
+  results: [],
+  unconfirmed: true,
+};
+
 const WorkspaceSubscriptionPriceSchema = (
   expected: "month" | "year",
 ) =>
@@ -5091,8 +5239,8 @@ export const EMPTY_REDEEM_DINGTALK_BINDING_TOKEN_RESPONSE: RedeemDingTalkBinding
 };
 
 // WeCom smart-bot ("智能机器人" / aibot) installation responses. `.loose()` so a
-// newer backend field never fails the parse on an older desktop build (see
-// CLAUDE.md → API Compatibility). Defaults are chosen so a malformed response
+// newer backend field never fails the parse on an older desktop build.
+// Defaults are chosen so a malformed response
 // degrades safely: `configured` defaults false (renders the "ask your operator"
 // state rather than a Connect dialog whose submit is guaranteed to fail), and a
 // missing `status` defaults to "revoked" rather than "active" so a broken read
@@ -5422,6 +5570,8 @@ export const ModelTierSchema = z.object({
     role: z.string().default(""),
     auto_pick: z.boolean().default(true),
     idx: z.number().int().default(0),
+    // M-888: older backends omit it; 1 means "every task".
+    min_difficulty: z.number().int().min(1).max(5).default(1),
   })).optional(),
   // M-497: position inside the requested role's list. Present only on
   // role-filtered (?role=) reads and role reorder responses.
@@ -5435,6 +5585,9 @@ export const ModelTierSchema = z.object({
   is_free: z.boolean().default(true),
   ctx_max_tokens: z.number().int().default(280000),
   compact_at_pct: z.number().int().default(75),
+  // M-800: per-tier CLI args merged after the agent's own custom_args at
+  // claim time (antigravity only). Additive so older backends keep parsing.
+  custom_args: z.array(z.string()).default([]),
   // M-352: set only while a provider-refusal cooldown keeps the tier out of
   // the resolver's idx order.
   cooldown_until: z.string().optional(),
@@ -5540,6 +5693,7 @@ export const EMPTY_MODEL_TIER: ModelTier = {
   is_free: true,
   ctx_max_tokens: 280000,
   compact_at_pct: 75,
+  custom_args: [],
   created_at: "",
   updated_at: "",
 };
@@ -5690,7 +5844,7 @@ export const IssueWakeupSummaryRowSchema = IssueWakeupSchema.pick({
   id: true, issue_id: true, agent_id: true, agent_name: true, kind: true, mode: true,
   event_types: true, filter_task_id: true, filter_agent_name: true, interval_seconds: true,
   filter_actor_type: true, filter_actor_id: true, filter_actor_name: true,
-  cron_expression: true, timezone: true, next_fire_at: true, condition: true,
+  cron_expression: true, timezone: true, next_fire_at: true, expires_at: true, condition: true,
 }).extend({ active_count: z.number().int().positive(), event_count: z.number().int().nonnegative() });
 
 export const WorkspaceWakeupPageSchema = z.object({
@@ -6064,4 +6218,54 @@ export const TaskInsightsResponseSchema = z.object({
   receipt: ContextReceiptSchema.nullable().optional().catch(undefined),
   usage: z.array(TaskUsageSchema).optional().catch(undefined),
   memory_summary: z.unknown().optional().catch(undefined),
+
+}).loose();
+
+// Public MCP OAuth 2.1 grant list (consumed by Settings -> Multica MCP on Web & Desktop).
+// Uses loose() and tolerant defaults so future fields never break older desktop clients.
+export const McpOAuthGrantSchema = z.object({
+  id: z.string(),
+  client_id: z.string().default(""),
+  client_name: z.string().default(""),
+  workspace_id: z.string().default(""),
+  workspace_name: z.string().default(""),
+  workspace_slug: z.string().default(""),
+  scopes: z.array(z.string()).catch([]).default([]),
+  last_used_at: z.string().nullable().catch(null).default(null),
+  created_at: z.string().default(""),
+}).loose();
+
+export const McpOAuthGrantListSchema = z.array(McpOAuthGrantSchema);
+
+export const McpCallLogSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().nullable().optional(),
+  user_id: z.string().default(""),
+  user_name: z.string().optional().catch("").default(""),
+  auth_type: z.string().default("pat"),
+  token_id: z.string().nullable().optional(),
+  grant_id: z.string().nullable().optional(),
+  token_name: z.string().default(""),
+  token_prefix: z.string().default(""),
+  client_name: z.string().default(""),
+  tool_name: z.string().default(""),
+  action_kind: z.enum(["read", "write"]).catch("read"),
+  status: z.enum(["ok", "error", "denied"]).catch("ok"),
+  error_message: z.string().optional(),
+  duration_ms: z.number().int().catch(0).default(0),
+  target_type: z.string().optional(),
+  target_id: z.string().optional(),
+  issue_id: z.string().nullable().optional(),
+  issue_identifier: z.string().optional(),
+  summary: z.string().optional(),
+  idempotency_key: z.string().optional(),
+  created_at: z.string().default(""),
+}).loose();
+
+export const ListMcpCallLogsResponseSchema = z.object({
+  logs: z.array(McpCallLogSchema).catch([]).default([]),
+  clients: z.array(z.string()).catch([]).default([]),
+  has_more: z.boolean().catch(false).default(false),
+  next_cursor: z.string().optional(),
+  can_view_workspace: z.boolean().optional().catch(false).default(false),
 }).loose();

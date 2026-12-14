@@ -86,7 +86,7 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     id: "agent-1",
     workspace_id: WS,
     runtime_id: "rt-claude",
-    name: "Agent",
+    name: "Test Agent",
     description: "",
     instructions: "",
     avatar_url: null,
@@ -98,11 +98,11 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     invocation_targets: [],
     status: "idle",
     max_concurrent_tasks: 1,
-    model: "",
+    model: "claude-sonnet-4-5",
     owner_id: "user-1",
     skills: [],
-    created_at: new Date(NOW - 60_000).toISOString(),
-    updated_at: new Date(NOW - 60_000).toISOString(),
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
     archived_at: null,
     archived_by: null,
     ...overrides,
@@ -131,15 +131,15 @@ function qoder(overrides: Partial<QoderConnection> = {}): QoderConnection {
 
 function renderPage({
   runtimes = [makeRuntime()],
-  agents = [],
   connection = qoder(),
   desktop = false,
+  agents = [],
 }: {
   /** `null` leaves the runtime list unseeded, so the page renders loading. */
   runtimes?: AgentRuntime[] | null;
-  agents?: Agent[];
   connection?: QoderConnection;
   desktop?: boolean;
+  agents?: Agent[];
 } = {}) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -199,6 +199,26 @@ describe("RuntimesPage", () => {
     // fireEvent returns false when a handler called preventDefault().
     expect(fireEvent.contextMenu(within(qoderRow).getByText("Qoder Cloud Agents"))).toBe(true);
     expect(qoderRow).not.toHaveAttribute("data-menu-open");
+  });
+
+  it("counts only non-archived agents in the Agents column", () => {
+    renderPage({
+      runtimes: [makeRuntime()],
+      agents: [
+        makeAgent({ id: "agent-active", runtime_id: "rt-claude" }),
+        makeAgent({
+          id: "agent-archived",
+          runtime_id: "rt-claude",
+          archived_at: "2026-02-01T00:00:00Z",
+        }),
+      ],
+    });
+
+    const row = screen
+      .getByText("dev-machine.local")
+      .closest<HTMLElement>('[role="row"]')!;
+    expect(within(row).getByText("1")).toBeInTheDocument();
+    expect(within(row).queryByText("2")).not.toBeInTheDocument();
   });
 
   it("lists machines and cloud services in one table", () => {
@@ -386,32 +406,5 @@ describe("RuntimesPage", () => {
       ).toHaveTextContent(connection.configured ? "2" : "1");
       unmount();
     }
-  });
-
-  it("leaves archived agents out of the agent counts", () => {
-    const qoderRuntime = makeRuntime({
-      id: "rt-qoder",
-      daemon_id: "qoder-managed-ws-test",
-      name: "Qoder Cloud Agents",
-      provider: "qoder_cloud",
-      runtime_mode: "cloud",
-      device_info: "",
-    });
-    const archived = { archived_at: new Date(NOW).toISOString(), archived_by: "user-1" };
-    renderPage({
-      runtimes: [makeRuntime(), qoderRuntime],
-      agents: [
-        makeAgent({ id: "a-active" }),
-        makeAgent({ id: "a-archived", ...archived }),
-        makeAgent({ id: "q-active", runtime_id: "rt-qoder" }),
-        makeAgent({ id: "q-archived", runtime_id: "rt-qoder", ...archived }),
-      ],
-      connection: qoder({ configured: true, enabled: true, status: "online" }),
-    });
-
-    const machineRow = screen.getByRole("row", { name: /dev-machine\.local/ });
-    expect(within(machineRow).getAllByRole("gridcell")[2]).toHaveTextContent(/^1$/);
-    const qoderRow = screen.getByRole("row", { name: /Qoder Cloud Agents/ });
-    expect(within(qoderRow).getAllByRole("gridcell")[2]).toHaveTextContent(/^1$/);
   });
 });

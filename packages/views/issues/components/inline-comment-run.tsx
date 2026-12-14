@@ -136,6 +136,17 @@ function RunStopControl({ task }: { task: AgentTask }) {
   </>;
 }
 
+/**
+ * M-919: an auto-tier run that has not produced a message or tool call yet is
+ * still picking its tier (or being retried on the next one). The timeline shows
+ * one calm "Selecting tier" line for that window instead of a tier badge that
+ * flickers from a failed member to the next, and no red error card in between.
+ */
+export function isSelectingTier(task: AgentTask, steps: readonly unknown[], hasReply: boolean): boolean {
+  return !task.tier_explicit && (!!task.tier_id || !!task.tier_parked)
+    && isActiveCommentRun(task) && !hasReply && steps.length === 0;
+}
+
 export function InlineCommentRun({ run, className, viewState, showIdentity = false, presentation = "inline", replyTo, replacesFailureNotice = false }: {
   run: CommentRun;
   className?: string;
@@ -225,6 +236,15 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
     : current?.kind === "thinking" ? thinkingPreview(current.item.content, formatText) || t(($) => $.inline_run.thinking)
     : current?.kind === "error" ? t(($) => $.inline_run.error)
     : t(($) => $.inline_run.waiting_response);
+  const selectingTier = isSelectingTier(task, steps, hasReply);
+  const attempt = task.failover_attempt ?? 1;
+  const maxAttempts = task.failover_max_attempts ?? 5;
+  const selectionLabel = selectingTier && attempt > 1
+    ? t(($) => $.inline_run.selecting_tier_attempt, { attempt, max: maxAttempts })
+    : t(($) => $.inline_run.selecting_tier);
+  const selectionHistory = selectingTier
+    ? (task.failover_history ?? []).map((hop) => `${hop.tier_name || hop.tier_id || "?"}: ${hop.reason || ""}`).join("\n")
+    : "";
   const summary = task.status === "queued" ? t(($) => $.inline_run.queued)
     : task.status === "dispatched" ? t(($) => $.inline_run.starting)
     : task.status === "waiting_local_directory" ? t(($) => $.inline_run.waiting_directory)
@@ -293,7 +313,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
             <span className="truncate">{statusText}</span>
           </TruncatedTooltip>}
         </span>
-        {showProgress && tierBadge}
+        {showProgress && !selectingTier && tierBadge}
         <button type="button"
           className={cn("flex min-w-0 items-center gap-1.5 rounded-xs py-1 text-left text-label text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             showProgress ? "flex-1 text-body" : "ml-auto shrink-0",
@@ -303,7 +323,10 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
           onClick={(event) => { state.disclosure.onTrigger(event); setExpanded(!expanded); }}>
           {showProgress
             ? <><RunActivityIndicator status={task.status} animate={animationVisibility.visible} />
-                <RunActivitySummary summary={summary} /></>
+                <RunActivitySummary
+                  summary={selectingTier ? selectionLabel : summary}
+                  title={selectingTier && selectionHistory ? selectionHistory : undefined}
+                /></>
             : <span className={cn(showIdentity && "@max-[32rem]/run:sr-only")}>{activityLabel}</span>}
           {!showProgress && stepLabel && <span className="text-faint-foreground @max-[32rem]/run:hidden">· {stepLabel}</span>}
           <ChevronRight ref={state.disclosure.chevronRef} aria-hidden className={cn("size-3.5 shrink-0", expanded && "rotate-90")} />
@@ -487,10 +510,10 @@ function RunActivityIndicator({ status, animate }: { status: AgentTask["status"]
   return <Clock3 aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />;
 }
 
-function RunActivitySummary({ summary }: { summary: string }) {
+function RunActivitySummary({ summary, title }: { summary: string; title?: string }) {
   // Update the existing text node. Replacing it for every streamed message
   // invalidates ancestor :has() styles across the entire issue page.
-  return <span data-run-summary className="grid h-[1lh] min-w-0 flex-1 overflow-hidden" title={summary}>
+  return <span data-run-summary className="grid h-[1lh] min-w-0 flex-1 overflow-hidden" title={title ?? summary}>
     <span className="col-start-1 row-start-1 block min-w-0 max-w-full truncate">{summary}</span>
   </span>;
 }

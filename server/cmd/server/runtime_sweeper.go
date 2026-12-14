@@ -209,6 +209,7 @@ func runRuntimeSweeper(ctx context.Context, queries *db.Queries, liveness handle
 		sweepStaleTasks(ctx, queries, taskSvc, bus, reconnectGrace, detachedTaskTimeout)
 		sweepExpiredQueuedTasks(ctx, queries, taskSvc, reconnectGrace)
 		sweepDeferredChatFinalizations(ctx, queries, taskSvc)
+		sweepTierRestamps(ctx, taskSvc)
 	})
 }
 
@@ -742,6 +743,23 @@ func sweepDeferredChatFinalizations(ctx context.Context, queries *db.Queries, ta
 		}
 	}
 	slog.Info("chat finalize sweeper: settled deferred cancellations", "count", len(rows))
+	return
+}
+
+// sweepTierRestamps runs the M-351 runtimeless and M-897 stale-stamped tier
+// sweeps on the periodic tick so cooldown expiries, bounded-window expiries,
+// and runtime cap raises move queued rows even when no task completes or
+// fails in between. Both sweeps are bounded and skip cleanly when idle.
+func sweepTierRestamps(ctx context.Context, taskSvc *service.TaskService) (stats runtimeSweepStageStats) {
+	startedAt := time.Now()
+	defer func() {
+		observeRuntimeSweepStage(taskServiceMetrics(taskSvc), obsmetrics.RuntimeSweepStageTierRestamp, startedAt, stats)
+	}()
+
+	stamped := taskSvc.RestampRuntimelessTierTasks(ctx)
+	moved := taskSvc.RestampStaleStampedTierTasks(ctx)
+	stats.candidates = len(stamped) + len(moved)
+	stats.changed = len(stamped) + len(moved)
 	return
 }
 

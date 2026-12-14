@@ -7,7 +7,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"log/slog"
-	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -858,8 +857,9 @@ func (s *JevShadow) SnapshotRoute(ctx context.Context, issue db.Issue, prevAssig
 	}
 	// Difficulty rides along when set; absence is itself a signal (B4: only
 	// 0.5% of cards carry these fields). Same deterministic lookup as
-	// difficultyFromProperties: active workspace number defs, lowest
-	// property-UUID wins on duplicates, JSON-number 1..5 or omitted.
+	// difficultyFromProperties: active workspace number/select defs, lowest
+	// property-UUID wins on duplicates, select option or legacy JSON number
+	// (Scope 1..5, Complexity 1..10) or omitted.
 	if important, complexity, ok := routeDifficulty(ctx, s.db, issue); ok {
 		snap.Important, snap.Complexity = important, complexity
 	}
@@ -874,22 +874,27 @@ func routeDifficulty(ctx context.Context, database db.DBTX, issue db.Issue) (imp
 		return nil, nil, false
 	}
 	rows, err := database.Query(ctx, `
-		SELECT id::text, lower(name) FROM issue_property
-		 WHERE workspace_id = $1::uuid AND archived_at IS NULL AND type = 'number'
+		SELECT id::text, lower(name), type, config FROM issue_property
+		 WHERE workspace_id = $1::uuid AND archived_at IS NULL AND type IN ('number', 'select')
 		   AND lower(name) IN ('important_level', 'complexity')
 		 ORDER BY id ASC`)
 	if err != nil {
 		return nil, nil, false
 	}
 	defer rows.Close()
-	want := map[string]string{}
+	type diffDef struct {
+		id, typ string
+		config  []byte
+	}
+	want := map[string]diffDef{}
 	for rows.Next() {
-		var id, name string
-		if err := rows.Scan(&id, &name); err != nil {
+		var id, name, typ string
+		var config []byte
+		if err := rows.Scan(&id, &name, &typ, &config); err != nil {
 			continue
 		}
-		if prev, seen := want[name]; !seen || id < prev {
-			want[name] = id
+		if prev, seen := want[name]; !seen || id < prev.id {
+			want[name] = diffDef{id: id, typ: typ, config: config}
 		}
 	}
 	if len(want) == 0 {
@@ -900,15 +905,17 @@ func routeDifficulty(ctx context.Context, database db.DBTX, issue db.Issue) (imp
 		return nil, nil, false
 	}
 	read := func(name string) *int32 {
-		id, defined := want[name]
+		def, defined := want[name]
 		if !defined {
 			return nil
 		}
-		var f float64
-		if err := json.Unmarshal(bag[id], &f); err != nil || f != math.Trunc(f) || f < 1 || f > 5 {
+		level, ok := difficultyLevelFromStored(bag[def.id], db.IssueProperty{
+			Name: name, Type: def.typ, Config: def.config,
+		})
+		if !ok {
 			return nil
 		}
-		return new(int32(f))
+		return new(int32(level))
 	}
 	important, complexity = read("important_level"), read("complexity")
 	if important == nil && complexity == nil {

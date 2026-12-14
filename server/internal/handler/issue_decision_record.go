@@ -32,6 +32,7 @@ type issueDecisionRecordResponse struct {
 	CreatedAt        string  `json:"created_at"`
 	Scope            string  `json:"scope"`
 	ProjectID        *string `json:"project_id"`
+	OwnerQuote       string  `json:"owner_quote"`
 }
 
 type createIssueDecisionRecordRequest struct {
@@ -41,6 +42,7 @@ type createIssueDecisionRecordRequest struct {
 	ProblemCommentID *string `json:"problem_comment_id"`
 	SupersedesID     *string `json:"supersedes_id"`
 	Scope            string  `json:"scope"`
+	Quote            *string `json:"quote"`
 }
 
 // CreateIssueDecisionRecord lets an agent persist a decision only when it cites
@@ -108,6 +110,22 @@ func (h *Handler) CreateIssueDecisionRecord(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "comment_id must reference a human comment on this issue")
 		return
 	}
+	// M-902: store the cited human text verbatim. By default the whole
+	// cited comment; --quote narrows it to an exact subset, verified
+	// against the comment so agents cannot invent Owner wording.
+	ownerQuote := comment.Content
+	if req.Quote != nil {
+		q := strings.TrimSpace(*req.Quote)
+		if q == "" {
+			writeError(w, http.StatusBadRequest, "quote must not be empty")
+			return
+		}
+		if !strings.Contains(comment.Content, q) {
+			writeError(w, http.StatusBadRequest, "quote must be a verbatim subset of the cited comment")
+			return
+		}
+		ownerQuote = q
+	}
 	problemCommentID := pgtype.UUID{}
 	if req.ProblemCommentID != nil {
 		problemCommentID, ok = parseUUIDOrBadRequest(w, *req.ProblemCommentID, "problem_comment_id")
@@ -125,7 +143,7 @@ func (h *Handler) CreateIssueDecisionRecord(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	if existing, lookupErr := h.Queries.GetIssueDecisionRecordByCommentAndDecided(r.Context(), db.GetIssueDecisionRecordByCommentAndDecidedParams{CommentID: commentID, Decided: req.Decided}); lookupErr == nil {
-		writeJSON(w, http.StatusOK, decisionRecordResponse(existing.ID, existing.IssueID, existing.CommentID, existing.Problem, existing.ProblemCommentID, existing.Decided, existing.Rationale, existing.SupersedesID, pgtype.UUID{}, existing.SourceKind, existing.ActorID, existing.CreatedAt, existing.Scope, existing.ProjectID))
+		writeJSON(w, http.StatusOK, decisionRecordResponse(existing.ID, existing.IssueID, existing.CommentID, existing.Problem, existing.ProblemCommentID, existing.Decided, existing.Rationale, existing.SupersedesID, pgtype.UUID{}, existing.SourceKind, existing.ActorID, existing.CreatedAt, existing.Scope, existing.ProjectID, existing.OwnerQuote))
 		return
 	} else if !errors.Is(lookupErr, pgx.ErrNoRows) {
 		writeError(w, http.StatusInternalServerError, "failed to check existing issue decision")
@@ -152,7 +170,7 @@ func (h *Handler) CreateIssueDecisionRecord(w http.ResponseWriter, r *http.Reque
 		CommentID: commentID, Problem: req.Problem, ProblemCommentID: problemCommentID,
 		Decided: req.Decided, Rationale: "", SupersedesID: supersedesID,
 		SourceKind: "agent_recorded", ActorID: actorID,
-		Scope: req.Scope, ProjectID: projectID,
+		Scope: req.Scope, ProjectID: projectID, OwnerQuote: ownerQuote,
 	}
 	if err := h.Queries.CreateIssueDecisionRecord(r.Context(), params); err != nil {
 		var pgErr *pgconn.PgError
@@ -172,7 +190,7 @@ func (h *Handler) CreateIssueDecisionRecord(w http.ResponseWriter, r *http.Reque
 	if record.ID != params.ID {
 		status = http.StatusOK
 	}
-	writeJSON(w, status, decisionRecordResponse(record.ID, record.IssueID, record.CommentID, record.Problem, record.ProblemCommentID, record.Decided, record.Rationale, record.SupersedesID, pgtype.UUID{}, record.SourceKind, record.ActorID, record.CreatedAt, record.Scope, record.ProjectID))
+	writeJSON(w, status, decisionRecordResponse(record.ID, record.IssueID, record.CommentID, record.Problem, record.ProblemCommentID, record.Decided, record.Rationale, record.SupersedesID, pgtype.UUID{}, record.SourceKind, record.ActorID, record.CreatedAt, record.Scope, record.ProjectID, record.OwnerQuote))
 }
 
 func (h *Handler) ListIssueDecisionRecords(w http.ResponseWriter, r *http.Request) {
@@ -195,6 +213,7 @@ func (h *Handler) ListIssueDecisionRecords(w http.ResponseWriter, r *http.Reques
 			response = append(response, decisionRecordResponse(
 				row.ID, row.IssueID, row.CommentID, row.Problem, row.ProblemCommentID, row.Decided, row.Rationale,
 				row.SupersedesID, row.SupersededByID, row.SourceKind, row.ActorID, row.CreatedAt, row.Scope, row.ProjectID,
+				row.OwnerQuote,
 			))
 		}
 		writeJSON(w, http.StatusOK, response)
@@ -213,6 +232,7 @@ func (h *Handler) ListIssueDecisionRecords(w http.ResponseWriter, r *http.Reques
 		response = append(response, decisionRecordResponse(
 			row.ID, row.IssueID, row.CommentID, row.Problem, row.ProblemCommentID, row.Decided, row.Rationale,
 			row.SupersedesID, row.SupersededByID, row.SourceKind, row.ActorID, row.CreatedAt, row.Scope, row.ProjectID,
+			row.OwnerQuote,
 		))
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -226,12 +246,14 @@ func decisionRecordResponse(
 	actorID pgtype.UUID,
 	createdAt pgtype.Timestamptz,
 	scope string, projectID pgtype.UUID,
+	ownerQuote string,
 ) issueDecisionRecordResponse {
 	item := issueDecisionRecordResponse{
 		ID: uuidToString(id), IssueID: uuidToString(issueID),
 		CommentID: uuidToString(commentID), Problem: problem, Decided: decided,
 		Rationale: rationale, SourceKind: sourceKind,
 		ActorID: uuidToString(actorID), CreatedAt: createdAt.Time.UTC().Format(time.RFC3339Nano), Scope: scope,
+		OwnerQuote: ownerQuote,
 	}
 	if problemCommentID.Valid {
 		value := uuidToString(problemCommentID)

@@ -630,6 +630,13 @@ export function onIssueUpdated(
       qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
     }
     qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });
+  } else if (changed.status) {
+    // A child's status flip also moves its parent's progress chip, but a
+    // parent change would leave both ids null when the parent's id only
+    // lives in a cache this updater does not scan. The child-progress map
+    // is a single cheap query; invalidate it on any status change so the
+    // chip stays real-time.
+    qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
   }
   reconcileIssueFullSnapshotRevision(qc, wsId, issue.id, issue.revision);
 }

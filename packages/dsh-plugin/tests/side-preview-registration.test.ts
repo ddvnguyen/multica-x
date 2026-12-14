@@ -154,15 +154,7 @@ describe("side preview registration", () => {
       warned.mockRestore();
     }
 
-    expect(claims).toEqual([
-      "multica",
-      "multica-agents",
-      "multica-skills",
-      "multica-inbox",
-      "multica-decisions",
-      "multica-chat",
-      "multica-settings",
-    ]);
+    expect(claims).toEqual(["multica", "multica-team"]);
     expect(tabTypes).toHaveLength(1);
   });
 });

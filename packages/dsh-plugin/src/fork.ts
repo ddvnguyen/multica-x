@@ -30,6 +30,8 @@ export type { InboxWorkspaceUnread } from "@multica/core/types/inbox";
 
 // Navigation and view state.
 export { NavigationProvider } from "@multica/views/navigation";
+export { spaceForPath } from "@multica/core/paths";
+export type { AppSpaceId } from "@multica/core/paths";
 export { IssueOpeningCapabilityProvider } from "@multica/views/issues/issue-opening-capability";
 export {
   useTabPresentation,
@@ -37,6 +39,13 @@ export {
 } from "@multica/views/layout";
 export type { TabPresentationResult } from "@multica/views/layout";
 export { PageChromeProvider } from "@multica/views/layout";
+// The upstream side-bar panels (M-846 Slice A): the island renders the same
+// panel content the web/desktop shell shows beside the page — Work's Inbox
+// sections and project tree, Team's agent groups — instead of a parallel
+// strip. `SpacePanelContent` picks the panel by space and renders null for
+// spaces without one (Chat, Decisions, Settings), so the island only needs to
+// decide whether the active route has a panel, never what it contains.
+export { SpacePanelContent } from "@multica/views/layout";
 // M-330: the island mounts the same width owner the dashboard does, so its
 // list-and-detail pages (Inbox, Chat) get the resize edge and the shared column
 // widths the web has. `storage` hands those widths the island's namespaced
@@ -66,6 +75,7 @@ export {
 // The side stacks the preview tab renders in dsh's right column (M-336, G6).
 // Each is the view's own composition, not a second one.
 export { IssueSideStack } from "@multica/views/issues/components";
+export { DshSessionOpenerProvider, useDshSessionOpener } from "@multica/views/common/task-transcript";
 export { AgentSideStack } from "@multica/views/agents";
 export { RuntimeSideStack } from "@multica/views/runtimes";
 export { SkillSideStack } from "@multica/views/skills";
@@ -79,6 +89,17 @@ export { InboxPage } from "@multica/views/inbox";
 export { DecisionsPage } from "@multica/views/decisions";
 export { decisionsOptions } from "@multica/core/decisions";
 export { ChatPage } from "@multica/views/chat";
+// The header's other two destinations (M-846 B2): the fork's own Docs and
+// Automation pages, mounted at the paths their workspace links already push.
+export {
+  DocsHomePage,
+  DocPage,
+  DocHistoryPage,
+} from "@multica/views/docs";
+export {
+  AutopilotsPage,
+  AutopilotDetailPage,
+} from "@multica/views/autopilots/components";
 
 // Dialogs. The fork's pages ask for a dialog through a module-level store and
 // one component renders whatever the store names; the island has no layout that
@@ -124,6 +145,11 @@ export {
   Pin,
   PinOff,
   Search,
+  FileText,
+  Bot,
+  Settings,
+  MessageSquare,
+  ListChecks,
 } from "@multica/ui/icons";
 export { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 export { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";

@@ -29,6 +29,7 @@ vi.mock("@multica/core/properties", () => ({
 vi.mock("@multica/core/paths", () => ({
   issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({ issueDetail: (id: string) => `/acme/issues/${id}` }),
+  useCurrentWorkspace: () => ({ id: "ws-1", slug: "acme" }),
 }));
 
 vi.mock("@multica/core/issues/stores/view-store-context", () => ({
@@ -80,13 +81,13 @@ const issue = {
   properties: {},
 } as unknown as Issue;
 
-function renderRow(peekedId: string | null = null, parity: RowParity = "even") {
+function renderRow(peekedId: string | null = null, parity: RowParity = "even", rowIssue: Issue = issue) {
   return render(
     <NavigationProvider value={navigation}>
       <IssueOpeningCapabilityProvider>
           <IssuePeekActionsContext.Provider value={peek}>
             <IssuePeekIdContext.Provider value={peekedId}>
-              <ListRow issue={issue} parity={parity} />
+              <ListRow issue={rowIssue} parity={parity} />
             </IssuePeekIdContext.Provider>
           </IssuePeekActionsContext.Provider>
         </IssueOpeningCapabilityProvider>
@@ -151,5 +152,47 @@ describe("ListRow theme hooks", () => {
     expect(checkbox).toHaveAttribute("data-slot", "checkbox");
     expect(checkbox.tagName).not.toBe("INPUT");
     expect(screen.getByText("MUL-1")).toHaveClass("tabular-nums");
+  });
+});
+
+// M-907: the list row carries the latest run's tier stamp beside the agent
+// activity mark, and nothing extra for plain-Agent runs.
+describe("ListRow latest run tier stamp", () => {
+  beforeEach(() => {
+    useIssueSelectionStore.getState().clear();
+  });
+
+  function renderStampedRow(latestRun: Issue["latest_run"]) {
+    return renderRow(null, "even", { ...issue, latest_run: latestRun });
+  }
+
+  it("renders the tier badge for a Role-triggered run", () => {
+    const { container } = renderStampedRow({
+      tier_id: "tier-a",
+      tier_name: "fast",
+      tier_explicit: true,
+      model_override: "model-a",
+      runtime_id: "rt-a",
+    });
+    expect(container.querySelector('[data-mc="latest-run-tier-badge"]')).not.toBeNull();
+  });
+
+  it("renders the badge for a failover replacement run", () => {
+    const { container } = renderStampedRow({
+      tier_id: "tier-a",
+      tier_name: "fast",
+      failover_from: { tier_name: "old", reason: "provider_quota_limit" },
+    });
+    expect(container.querySelector('[data-mc="latest-run-tier-badge"]')).not.toBeNull();
+  });
+
+  it("renders nothing extra for a plain-Agent run", () => {
+    const { container } = renderStampedRow({ model_override: "model-a", runtime_id: "rt-a" });
+    expect(container.querySelector('[data-mc="latest-run-tier-badge"]')).toBeNull();
+  });
+
+  it("renders nothing extra without a stamp", () => {
+    const { container } = renderStampedRow(undefined);
+    expect(container.querySelector('[data-mc="latest-run-tier-badge"]')).toBeNull();
   });
 });

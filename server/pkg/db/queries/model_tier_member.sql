@@ -40,6 +40,51 @@ SET position = $2,
 WHERE id = $1
 RETURNING *;
 
+-- name: IncrementModelTierMemberIdleStrikes :one
+-- M-887: one more consecutive silent-stop (idle_watchdog, zero tools, zero
+-- output) on this member. Returns the new strike count so the caller can size
+-- the cooldown window (doubling from 30m up to 6h).
+UPDATE model_tier_member
+SET idle_watchdog_strikes = idle_watchdog_strikes + 1,
+    updated_at = now()
+WHERE id = $1
+RETURNING idle_watchdog_strikes;
+
+-- name: ResetModelTierMemberIdleStrikes :exec
+-- M-887: a run completed on this member, so the silent-stop streak is over.
+UPDATE model_tier_member
+SET idle_watchdog_strikes = 0,
+    updated_at = now()
+WHERE id = $1 AND idle_watchdog_strikes <> 0;
+
+-- name: IncrementModelTierMemberQuotaStrikes :one
+-- M-914: one more consecutive unparsed quota/rate-limit refusal on this
+-- member. Returns the new strike count so the caller can size the cooldown
+-- window (15m → 30m → 1h → 2h → 6h).
+UPDATE model_tier_member
+SET quota_strikes = quota_strikes + 1,
+    updated_at = now()
+WHERE id = $1
+RETURNING quota_strikes;
+
+-- name: ResetModelTierMemberQuotaStrikes :exec
+-- M-914: a run completed on this member (or a refusal named a precise reset),
+-- so the unparsed-quota streak is over.
+UPDATE model_tier_member
+SET quota_strikes = 0,
+    updated_at = now()
+WHERE id = $1 AND quota_strikes <> 0;
+
+-- name: PropagateModelTierMemberCooldown :exec
+-- M-914: cool every enabled member sharing one quota pool (runtime_id,
+-- model) to the same deadline. Quotas are per upstream key, not per tier
+-- row, so a refusal on one tier's member must hold the sibling tier's member
+-- off the same model instead of letting the next resolve re-hit it.
+UPDATE model_tier_member
+SET cooldown_until = $3,
+    updated_at = now()
+WHERE runtime_id = $1 AND model = $2 AND enabled = TRUE;
+
 -- name: DeleteModelTierMember :exec
 DELETE FROM model_tier_member WHERE id = $1;
 

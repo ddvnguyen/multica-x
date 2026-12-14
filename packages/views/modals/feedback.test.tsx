@@ -6,7 +6,9 @@ let storedDraftMessage = "saved draft";
 let liveEditorMarkdown = "";
 const feedbackMocks = vi.hoisted(() => ({
   getShareableUrl: vi.fn((path: string) => `https://app.example${path}`),
+  push: vi.fn(),
   mutateAsync: vi.fn(),
+  captureScreenshot: vi.fn(async (): Promise<{ blob: Blob; width: number; height: number } | null> => null),
   // The fragment the adapter reports for the page the modal is opened from.
   hash: { current: "" },
 }));
@@ -50,6 +52,11 @@ vi.mock("../i18n", () => ({
           report_type_aria: "Report type",
           report_severity: "Severity",
           report_severity_aria: "Severity (optional)",
+          report_include_screenshot: "Include screenshot",
+          report_include_screenshot_hint: "Captures this dialog.",
+          report_include_logs: "Include recent errors and API calls",
+          report_screenshot_attached: "Screenshot attached",
+          view_reports: "View reports",
         },
         // The `editor` namespace's shared upload-gate copy. This mock ignores
         // the namespace argument, so both bundles live in one object.
@@ -60,7 +67,15 @@ vi.mock("../i18n", () => ({
   }),
 }));
 
-vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ id: "ws1" }) }));
+vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => ({ id: "ws1", slug: "test-workspace" }),
+  // The modal navigates through the path builders, never a literal path.
+  useWorkspacePaths: () => ({
+    reports: () => "/test-workspace/reports",
+    issueDetail: (ref: string) => `/test-workspace/issues/${ref}`,
+  }),
+  issueRouteRef: (issue: { identifier?: string | null }) => issue.identifier ?? "",
+}));
 // Only the adapter is stubbed: `currentPath()` stays real, because how it
 // composes pathname + search + fragment is exactly what these tests check.
 vi.mock("../navigation", async (importOriginal) => ({
@@ -70,6 +85,7 @@ vi.mock("../navigation", async (importOriginal) => ({
     searchParams: new URLSearchParams("view=board"),
     hash: feedbackMocks.hash.current,
     getShareableUrl: feedbackMocks.getShareableUrl,
+    push: feedbackMocks.push,
   }),
 }));
 vi.mock("@multica/core/hooks/use-file-upload", () => ({
@@ -88,6 +104,8 @@ vi.mock("@multica/core/feedback", () => ({
     route: "/",
     viewport: "1280x800",
   }),
+  collectReportLogs: () => ({ errors: [], api: [] }),
+  captureReportScreenshot: feedbackMocks.captureScreenshot,
   isFeedbackContext: (value: unknown) =>
     typeof value === "object" &&
     value !== null &&
@@ -161,6 +179,7 @@ describe("FeedbackModal", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     feedbackMocks.mutateAsync.mockReset().mockResolvedValue(undefined);
     feedbackMocks.getShareableUrl.mockClear();
+    feedbackMocks.push.mockReset();
     feedbackMocks.hash.current = "";
   });
 
@@ -184,6 +203,17 @@ describe("FeedbackModal", () => {
     expect(screen.getByLabelText("feedback editor")).toHaveValue(
       "saved draft\n\n---\n\nkind: desktop_route_error",
     );
+  });
+
+  it("opens the Reports view at the workspace path and closes the modal (M-905)", () => {
+    storedDraftMessage = "";
+    const onClose = vi.fn();
+    render(<FeedbackModal onClose={onClose} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "View reports" }));
+
+    expect(feedbackMocks.push).toHaveBeenCalledWith("/test-workspace/reports");
+    expect(onClose).toHaveBeenCalled();
   });
 
   it("submits the editor's latest markdown before debounced state catches up", async () => {
@@ -374,6 +404,64 @@ describe("FeedbackModal", () => {
       expect(payload.type).toBeUndefined();
       expect(payload.severity).toBeUndefined();
       expect(payload.host).toBeUndefined();
+    });
+  });
+
+  describe("report attachments (M-789 S2)", () => {
+    async function submitReport() {
+      storedDraftMessage = "";
+      render(<FeedbackModal onClose={vi.fn()} data={{ report: true }} />);
+      const editor = screen.getByLabelText("feedback editor");
+      fireEvent.change(editor, { target: { value: "island crashed" } });
+      liveEditorMarkdown = "island crashed";
+      fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
+      await waitFor(() => expect(feedbackMocks.mutateAsync).toHaveBeenCalled());
+      return feedbackMocks.mutateAsync.mock.calls[0]![0];
+    }
+
+    it("shows screenshot/logs checkboxes only in report mode", () => {
+      storedDraftMessage = "";
+      render(<FeedbackModal onClose={vi.fn()} />);
+      expect(screen.queryByLabelText("Include screenshot")).toBeNull();
+      expect(screen.queryByLabelText("Include recent errors and API calls")).toBeNull();
+    });
+
+    it("attaches screenshot and logs by default in report mode", async () => {
+      const blob = new Blob(["png"], { type: "image/png" });
+      feedbackMocks.captureScreenshot.mockResolvedValue({ blob, width: 800, height: 600 });
+      const payload = await submitReport();
+      expect(feedbackMocks.captureScreenshot).toHaveBeenCalled();
+      expect(payload.screenshot).toBe(blob);
+      expect(payload.client_logs).toEqual({ errors: [], api: [] });
+    });
+
+    it("submits without screenshot when capture fails", async () => {
+      feedbackMocks.captureScreenshot.mockResolvedValue(null);
+      const payload = await submitReport();
+      expect(payload.screenshot).toBeUndefined();
+      expect(payload.client_logs).toEqual({ errors: [], api: [] });
+    });
+
+    it("omits screenshot and logs when unticked", async () => {
+      storedDraftMessage = "";
+      render(<FeedbackModal onClose={vi.fn()} data={{ report: true }} />);
+      fireEvent.click(screen.getByLabelText("Include screenshot"));
+      fireEvent.click(screen.getByLabelText("Include recent errors and API calls"));
+
+      const editor = screen.getByLabelText("feedback editor");
+      fireEvent.change(editor, { target: { value: "no attachments" } });
+      liveEditorMarkdown = "no attachments";
+      // Clear leaked async completions from prior report-mode submits: each
+      // submit's capture resolves in a later microtask, so isolate this one.
+      feedbackMocks.captureScreenshot.mockClear();
+      feedbackMocks.mutateAsync.mockClear();
+      fireEvent.keyDown(editor, { key: "Enter", metaKey: true });
+
+      await waitFor(() => expect(feedbackMocks.mutateAsync).toHaveBeenCalled());
+      const payload = feedbackMocks.mutateAsync.mock.calls[0]![0];
+      expect(feedbackMocks.captureScreenshot).not.toHaveBeenCalled();
+      expect(payload.screenshot).toBeUndefined();
+      expect(payload.client_logs).toBeUndefined();
     });
   });
 });

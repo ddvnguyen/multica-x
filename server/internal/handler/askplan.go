@@ -1623,15 +1623,17 @@ func (h *Handler) GetIssueAskPlan(w http.ResponseWriter, r *http.Request) {
 
 // TaskBlockedRequest is the daemon's park report body.
 type TaskBlockedRequest struct {
-	SessionID string `json:"session_id,omitempty"`
-	WorkDir   string `json:"work_dir,omitempty"`
+	SessionID     string            `json:"session_id,omitempty"`
+	WorkDir       string            `json:"work_dir,omitempty"`
+	Provider      string            `json:"provider,omitempty"`
+	ContextCursor map[string]string `json:"context_cursor,omitempty"`
 }
 
 // BlockTask handles POST /api/daemon/tasks/{taskId}/blocked: the daemon
 // observed the blocked status on its cancel poll, interrupted the local agent,
 // and reports the session so the answer's resume run can continue it.
 func (h *Handler) BlockTask(w http.ResponseWriter, r *http.Request) {
-	task, _, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, chi.URLParam(r, "taskId"))
+	task, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, chi.URLParam(r, "taskId"))
 	if !ok {
 		return
 	}
@@ -1645,6 +1647,29 @@ func (h *Handler) BlockTask(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("record blocked task session failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to record parked session")
 		return
+	}
+	// M-830: commit the turn-prompt cursor on a parked checkpoint too, so an
+	// answer run can resume in delta mode. Best-effort.
+	if req.SessionID != "" && len(req.ContextCursor) > 0 {
+		provider := req.Provider
+		if provider == "" {
+			provider = h.taskRuntimeProvider(r.Context(), task.RuntimeID)
+		}
+		if provider == "" {
+			provider = "dsh"
+		}
+		for part, hash := range req.ContextCursor {
+			if err := h.Queries.UpsertSessionContextCursor(r.Context(), db.UpsertSessionContextCursorParams{
+				WorkspaceID: parseUUID(workspaceID),
+				Provider:    provider,
+				SessionID:   req.SessionID,
+				Part:        part,
+				Hash:        hash,
+				ComposedAt:  pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+			}); err != nil {
+				slog.Warn("block task: failed to upsert session context cursor", "task_id", chi.URLParam(r, "taskId"), "part", part, "error", err)
+			}
+		}
 	}
 	if recorded == nil {
 		// Not blocked anymore — advisory no-op, same contract as a late ack.

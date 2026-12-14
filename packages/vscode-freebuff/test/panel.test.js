@@ -9,6 +9,7 @@ const http = require('node:http')
 const os = require('node:os')
 const path = require('node:path')
 const Module = require('node:module')
+const vm = require('node:vm')
 
 const panels = []
 const commands = new Map()
@@ -304,6 +305,55 @@ test('loading page: press and open queue exactly one delivery', async () => {
   }
 })
 
+test('rail destination: ready page receives it immediately and only once', async () => {
+  const { server } = await startRuntime()
+  try {
+    await activateExtension()
+    const panel = await openTestTab()
+    const webview = panel.webview
+    ext.__test.beginPage(webview, 'pg-nav-ready', vscodeConfig.runtimeUrl)
+    webview.receive({ page: 'pg-nav-ready', type: 'fb-page-ready' })
+    ext.__test.pressNavInTab(testContext(), 'Sites')
+    const navs = () => webview.sent.filter((m) => m.type === 'fb-nav')
+    assert.deepEqual(navs(), [{ type: 'fb-nav', label: 'Sites' }])
+    // A reload re-announces readiness: the destination must not replay.
+    ext.__test.beginPage(webview, 'pg-nav-reload', vscodeConfig.runtimeUrl)
+    webview.receive({ page: 'pg-nav-reload', type: 'fb-page-ready' })
+    assert.equal(navs().length, 1)
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('rail destination: a loading page is handed the queued one on ready', async () => {
+  const { server } = await startRuntime()
+  try {
+    await activateExtension()
+    const panel = await openTestTab()
+    const webview = panel.webview
+    commands.get('freebuff.reload')({})
+    ext.__test.beginPage(webview, 'pg-nav-loading', vscodeConfig.runtimeUrl)
+    ext.__test.pressNavInTab(testContext(), 'Settings')
+    assert.equal(webview.sent.filter((m) => m.type === 'fb-nav').length, 0)
+    webview.receive({ page: 'pg-nav-loading', type: 'fb-page-ready' })
+    assert.deepEqual(webview.sent.filter((m) => m.type === 'fb-nav'), [{ type: 'fb-nav', label: 'Settings' }])
+  } finally {
+    ext.__test.closeWebviewConnections()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('rail destination: only a plain rail label may become a selector', () => {
+  assert.equal(ext.__test.navSelector('Home'), 'button.shell-nav-button[aria-label="Home"]')
+  assert.equal(ext.__test.navSelector('Join our Discord'), 'button.shell-nav-button[aria-label="Join our Discord"]')
+  for (const bad of ['', ' Site', 'x"] , body {display:none} ["', 'a b', null, 42, 'x'.repeat(41)]) {
+    assert.equal(ext.__test.navSelector(bad), null, 'refused ' + String(bad))
+  }
+})
+
 test('runtime switch clears queued thread-open and press', async () => {
   const { server } = await startRuntime()
   try {
@@ -327,6 +377,102 @@ test('runtime switch clears queued thread-open and press', async () => {
     server.close()
   }
 })
+
+test('tab layout css removes the frame chrome and hides no ad', () => {
+  const css = ext.__test.TAB_CSS
+  assert.match(css, /\.workspace-frame\s*\{/)
+  assert.match(css, /margin-left: 0 !important/)
+  assert.match(css, /margin-right: 0 !important/)
+  assert.match(css, /margin-bottom: 0 !important/)
+  assert.match(css, /\.workspace-frame-edge \{ display: none !important; \}/)
+  // The icon rail duplicates the side bar header, so the tab hides it.
+  assert.match(css, /\.shell-navigation \{ display: none !important; \}/)
+  assert.doesNotMatch(css, /ad-|ads?[-_]|sidebar-ad|sponsor/i)
+})
+
+// Runs the injected tab script against a tiny fake DOM. `tick()` calls the
+// pending 500 ms interval callback once; the script clears the interval when
+// it is done, so a cleared timer is the observable "stopped" signal.
+function runTabScript({ collapsed = false, buttonAfter = 0, clickCollapses = true } = {}) {
+  const state = { collapsed, clicks: 0, ticks: 0 }
+  const button = {
+    click: () => {
+      state.clicks += 1
+      if (clickCollapses) state.collapsed = true
+    },
+  }
+  const aside = {
+    getAttribute: (name) => (name === 'data-collapsed' ? String(state.collapsed) : null),
+    hasAttribute: (name) => name === 'inert' && state.collapsed,
+  }
+  const document = {
+    querySelector(selector) {
+      if (selector === '.project-sidebar') return aside
+      if (selector === '.shell-sidebar-toggle[aria-label="Collapse left sidebar"]') {
+        return state.ticks >= buttonAfter ? button : null
+      }
+      return null
+    },
+  }
+  const timers = []
+  const ctx = {
+    document,
+    window: { addEventListener: () => {} },
+    setInterval: (fn) => { timers.push(fn); return timers.length },
+    clearInterval: (id) => { timers[id - 1] = null },
+  }
+  vm.createContext(ctx)
+  const code = ext.__test.TAB_SCRIPT.replace(/^<script>\s*/, '').replace(/\s*<\/script>$/, '')
+  vm.runInContext(code, ctx)
+  return {
+    state,
+    pending: () => timers.some(Boolean),
+    tick(n = 1) {
+      for (let i = 0; i < n; i++) {
+        const fn = timers[0]
+        if (!fn) return
+        state.ticks += 1
+        fn()
+      }
+    },
+  }
+}
+
+test('tab script collapses the menu once and does not fight a reopen', () => {
+  const run = runTabScript()
+  run.tick()
+  assert.equal(run.state.clicks, 1)
+  assert.equal(run.state.collapsed, true)
+  assert.equal(run.pending(), false, 'the interval is cleared after the first collapse')
+  run.state.collapsed = false // the person reopens the menu
+  run.tick(5)
+  assert.equal(run.state.clicks, 1, 'no second click after a reopen')
+})
+
+test('tab script leaves an already collapsed menu alone', () => {
+  const run = runTabScript({ collapsed: true })
+  run.tick()
+  assert.equal(run.state.clicks, 0)
+  assert.equal(run.pending(), false)
+})
+
+test('tab script retries until the toggle exists, then stops', () => {
+  const run = runTabScript({ buttonAfter: 2 })
+  run.tick(1)
+  assert.equal(run.state.clicks, 0)
+  run.tick(1)
+  assert.equal(run.state.clicks, 1)
+  assert.equal(run.pending(), false)
+})
+
+test('tab script gives up after the retry budget', () => {
+  const run = runTabScript({ clickCollapses: false })
+  run.tick(45)
+  // The loop clears itself at tries > 40, so the 41st tick is the last click.
+  assert.equal(run.state.clicks, 41)
+  assert.equal(run.pending(), false)
+})
+
 
 test('tab dispose clears queued thread-open and press', async () => {
   const { server } = await startRuntime()

@@ -806,3 +806,50 @@ SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg('runtime_id')::uuid::text
 -- idx_agent_task_queue_runtime_active (migration 606).
 SELECT count(*) FROM agent_task_queue
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory');
+
+-- name: CountActiveTasksByTierMember :one
+-- Capacity-bearing tasks stamped on one tier member (M-887). The tier slot
+-- quota (model_tier_member.provider_slots) is a property of the member's
+-- provider/model route, not of the host runtime: counting per runtime let two
+-- tiers sharing a runtime starve each other. Served by the partial index
+-- idx_agent_task_queue_tier_member_active (migration 856).
+SELECT count(*) FROM agent_task_queue
+WHERE tier_member_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory');
+
+-- name: CountActiveTasksByLegacyTier :one
+-- Capacity-bearing tasks on a pre-M481 tier that has no members, so rows carry
+-- only tier_id. Member-stamped rows are excluded: a tier with members counts
+-- through CountActiveTasksByTierMember instead and must not be double counted.
+SELECT count(*) FROM agent_task_queue
+WHERE tier_id = $1
+  AND tier_member_id IS NULL
+  AND status IN ('dispatched', 'running', 'waiting_local_directory');
+
+-- name: CountQueuedTasksByRuntime :one
+-- M-897: queued-but-unclaimed rows already stamped on a runtime. Active-only
+-- counts let a wakeup burst stamp every task onto the same tier because each
+-- enqueue saw 0 active; the enqueue/restamp capacity formula counts these
+-- alongside active rows so burst enqueues spill to the next free tier (or
+-- park with tier_parked=true). Parked rows are excluded: they hold no stamp
+-- to defend and the runtimeless sweep re-resolves them separately.
+-- Claim-time checks stay active-only so a queued row never blocks its own
+-- claim. Served by the partial index idx_agent_task_queue_runtime_queued
+-- (migration 861).
+SELECT count(*) FROM agent_task_queue
+WHERE runtime_id = $1 AND status = 'queued' AND NOT tier_parked;
+
+-- name: CountQueuedTasksByTierMember :one
+-- M-897: queued-but-unclaimed rows already stamped on one tier member, the
+-- enqueue-side companion to CountActiveTasksByTierMember. Served by the
+-- partial index idx_agent_task_queue_tier_member_queued (migration 859).
+SELECT count(*) FROM agent_task_queue
+WHERE tier_member_id = $1 AND status = 'queued' AND NOT tier_parked;
+
+-- name: CountQueuedTasksByLegacyTier :one
+-- M-897: queued-but-unclaimed rows on a pre-M481 tier with no members, the
+-- enqueue-side companion to CountActiveTasksByLegacyTier. Served by the
+-- partial index idx_agent_task_queue_legacy_tier_queued (migration 860).
+SELECT count(*) FROM agent_task_queue
+WHERE tier_id = $1
+  AND tier_member_id IS NULL
+  AND status = 'queued' AND NOT tier_parked;

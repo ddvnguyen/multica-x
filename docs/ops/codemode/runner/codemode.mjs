@@ -228,13 +228,13 @@ async function doctor() {
   }
 
   const plugin = path.join(process.env.HOME || '', '.gemini/config/plugins/codemode');
-  const files = ['plugin.json', 'agents/codemode.md', 'skills/codemode-runner/SKILL.md'];
+  const files = ['plugin.json', 'agents/codemode.md', 'agents/codemode-dev.md', 'skills/codemode-runner/SKILL.md'];
   const missing = files.filter((f) => !existsSync(path.join(plugin, f)));
   add('plugin-files', missing.length === 0, missing.length ? `missing: ${missing.join(', ')}` : plugin);
 
   const ag = await run('agy', ['agents']);
-  const listed = /(^|\s)codemode(\s|$)/m.test(ag.stdout || '');
-  add('agy-agent-listed', listed, listed ? 'agy agents lists codemode' : `not listed: ${clip(ag.stdout || ag.stderr, 300)}`);
+  const listed = /(^|\s)codemode(\s|$)/m.test(ag.stdout || '') && /(^|\s)codemode-dev(\s|$)/m.test(ag.stdout || '');
+  add('agy-agent-listed', listed, listed ? 'agy agents lists codemode, codemode-dev' : `not listed: ${clip(ag.stdout || ag.stderr, 300)}`);
 
   const outside = [LOG_DIR, path.join(ROOT, 'node_modules'), process.env.npm_config_cache || '']
     .filter((p) => p && !p.startsWith('/mnt/workspace/'));
