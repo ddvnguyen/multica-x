@@ -3086,10 +3086,15 @@ func (s *TaskService) sendDirectChatMessageWithOverride(
 		if tierErr != nil {
 			return tierErr
 		}
-		// Only plain human messages use the text-only supplement transport.
-		// Locking the turn serializes the binding with every terminal transition.
+		// Plain human messages use the text-only supplement transport, minus
+		// a member's explicit skill selection: the injection cannot invoke a
+		// skill, so that message needs its own turn. Attachments ride fine —
+		// the composer inlines each one's `/api/attachments/<id>/download`
+		// markdown into the content, so a steered turn reads the references
+		// like any channel-ingested message. Locking the turn serializes the
+		// binding with every terminal transition.
 		var task db.AgentTaskQueue
-		if steer && uploaderType == "member" && len(attachmentIDs) == 0 && !strings.Contains(content, "](slash://skill/") {
+		if steer && uploaderType == "member" && !strings.Contains(content, "](slash://skill/") {
 			task, err = qtx.LockRunningChatTaskForSupplement(ctx, session.ID)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("find running chat turn: %w", err)
@@ -4521,7 +4526,6 @@ func (s *TaskService) claimTaskWithOutcome(ctx context.Context, agentID, runtime
 			AgentID:          agentID,
 			RuntimeID:        claimRuntimeID,
 			PrepareLeaseSecs: prepareLeaseDuration.Seconds(),
-			RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
 		})
 		claimAgentMs = time.Since(t0).Milliseconds()
 		if err != nil {
@@ -4680,7 +4684,6 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 			ClaimRecoverySecs:  claimResponseRecoveryWindow.Seconds(),
 			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
 			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-			RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 		})
 		if err == nil {
 			s.ReclaimCheck.MarkChecked(
@@ -5110,10 +5113,7 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 	// promoted task would sit unclaimed until the empty key's TTL. Also emits
 	// the deferred→queued UI event and the enqueue analytics sample.
 	s.cancelSupersededDeferredRetries(ctx, uniqueIDs)
-	promoted, err := s.Queries.PromoteDueDeferredTasksForRuntimes(ctx, db.PromoteDueDeferredTasksForRuntimesParams{
-		RuntimeIds:       uniqueIDs,
-		RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
-	})
+	promoted, err := s.Queries.PromoteDueDeferredTasksForRuntimes(ctx, uniqueIDs)
 	if isDuplicatePendingTaskErr(err) {
 		// Same tolerance as the single-runtime path, and it matters more here:
 		// one contended row would otherwise fail the claim for EVERY runtime in
@@ -5152,7 +5152,6 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 			HeldTaskIds:        recovery.HeldTaskIDs,
 			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
 			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-			RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 			MaxTasks:           int32(maxTasks),
 		})
 		if err != nil {
@@ -5197,7 +5196,6 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 			ClaimRecoverySecs:  claimResponseRecoveryWindow.Seconds(),
 			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
 			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-			RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 			MaxTasks:           int32(maxTasks - len(claimed)),
 		})
 		if err != nil {
@@ -5435,10 +5433,7 @@ func (s *TaskService) cancelSupersededDeferredRetries(ctx context.Context, runti
 
 func (s *TaskService) PromoteDueDeferredTasksForRuntime(ctx context.Context, runtimeID pgtype.UUID) error {
 	s.cancelSupersededDeferredRetries(ctx, []pgtype.UUID{runtimeID})
-	tasks, err := s.Queries.PromoteDueDeferredTasksForRuntime(ctx, db.PromoteDueDeferredTasksForRuntimeParams{
-		RuntimeID:        runtimeID,
-		RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
-	})
+	tasks, err := s.Queries.PromoteDueDeferredTasksForRuntime(ctx, runtimeID)
 	if isDuplicatePendingTaskErr(err) {
 		// The NOT EXISTS fence inside the query cannot see an enqueue that has
 		// not committed yet, so a rerun landing in the same instant still

@@ -3,7 +3,7 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { revealElement } from "./use-run-comment-motion";
-import { CheckCircle2, ChevronRight, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
+import { CheckCircle2, ChevronRight, CornerUpLeft, ListChevronsDownUp, Copy, Link2, Loader2, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, SmilePlus, Trash2 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Card } from "@multica/ui/components/ui/card";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
@@ -154,6 +154,8 @@ interface CommentCardProps {
   onCreateSubIssue?: (commentId: string, prompt?: string) => void;
   /** Resolve/unresolve any comment in this thread (commentId = the target row). */
   onResolveToggle?: (commentId: string, resolved: boolean) => void;
+  /** Pin/unpin any comment in this thread; absent for viewers who cannot pin. */
+  onPinToggle?: (commentId: string, pinned: boolean) => void;
   /** Copy a deep link (`#comment-…`) to a single comment in this thread. */
   onCopyLink?: (commentId: string) => void;
   /** Scroll to and flash a comment in this thread. */
@@ -693,6 +695,7 @@ function useCommentMenuGroups({
   canEdit,
   canDelete,
   resolve,
+  onPinToggle,
   onStartEdit,
   onReply,
   onAddReaction,
@@ -705,6 +708,7 @@ function useCommentMenuGroups({
   canEdit: boolean;
   canDelete: boolean;
   resolve?: Pick<RowActionItem, "icon" | "label" | "onSelect">;
+  onPinToggle?: (commentId: string, pinned: boolean) => void;
   onStartEdit: () => void;
   onReply?: () => void;
   onAddReaction: () => void;
@@ -725,6 +729,12 @@ function useCommentMenuGroups({
   }
   const act: RowActionItem[] = [];
   if (resolve) act.push({ key: "resolve", ...resolve });
+  if (onPinToggle) {
+    const pinned = !!entry.pinned_at;
+    act.push(pinned
+      ? { key: "pin", icon: <PinOff className="h-3.5 w-3.5" />, label: t(($) => $.comment.pin.unpin_action), onSelect: () => onPinToggle(entry.id, false) }
+      : { key: "pin", icon: <Pin className="h-3.5 w-3.5" />, label: t(($) => $.comment.pin.pin_action), onSelect: () => onPinToggle(entry.id, true) });
+  }
   if (onCreateSubIssue && entry.comment_type === "comment") {
     act.push({
       key: "sub-issue",
@@ -797,6 +807,28 @@ function useAfterMenuClose() {
   return { finalFocus, schedule };
 }
 
+/** "Pinned" after a pinned comment's timestamp; the tooltip names who pinned it. */
+function PinnedMarker({ entry }: { entry: TimelineEntry }) {
+  const { t } = useT("issues");
+  const { getActorName } = useActorName();
+  if (!entry.pinned_at) return null;
+  const label = (
+    <span className="inline-flex shrink-0 cursor-default items-center gap-1 text-caption font-medium text-muted-foreground">
+      <Pin className="h-3 w-3" aria-hidden />
+      {t(($) => $.comment.pin.pinned_marker)}
+    </span>
+  );
+  if (!entry.pinned_by_type || !entry.pinned_by_id) return label;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={label} />
+      <TooltipContent side="top">
+        {t(($) => $.comment.pin.pinned_by, { name: getActorName(entry.pinned_by_type, entry.pinned_by_id) })}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function CommentRow({
   runHeader,
   runMetadata,
@@ -813,6 +845,7 @@ function CommentRow({
   onToggleReaction,
   onCreateSubIssue,
   onResolveToggle,
+  onPinToggle,
   onCopyLink,
   onFocusReply,
 }: {
@@ -834,6 +867,7 @@ function CommentRow({
   onToggleReaction: (commentId: string, emoji: string) => void;
   onCreateSubIssue?: (commentId: string, prompt?: string) => void;
   onResolveToggle?: (commentId: string, resolved: boolean) => void;
+  onPinToggle?: (commentId: string, pinned: boolean) => void;
   onCopyLink?: (commentId: string) => void;
   /** Moves the caret into the thread's reply box. */
   onFocusReply?: () => void;
@@ -872,6 +906,7 @@ function CommentRow({
     onAddReaction: afterClose.schedule(() => setReactionOpen(true)),
     onCopyLink,
     onCreateSubIssue,
+    onPinToggle,
     onDelete: () => setConfirmDelete(true),
   });
   const scopeRef = useCommentScope(entry, edit.editing ? null : menuGroups, onCreateSubIssue);
@@ -932,6 +967,7 @@ function CommentRow({
             {new Date(entry.created_at).toLocaleString(locale)}
           </TooltipContent>
         </Tooltip>
+        <PinnedMarker entry={entry} />
 
         <SteerBadge issueId={issueId} entry={entry} />
         {runHeader}
@@ -1229,6 +1265,7 @@ function CommentCardImpl({
   onToggleReaction,
   onCreateSubIssue,
   onResolveToggle,
+  onPinToggle,
   onCopyLink,
   onJumpToComment,
   onCollapseResolved,
@@ -1315,6 +1352,7 @@ function CommentCardImpl({
     onAddReaction: afterClose.schedule(() => setReactionOpen(true)),
     onCopyLink,
     onCreateSubIssue,
+    onPinToggle,
     onDelete: () => setConfirmDelete(true),
   });
   const rootScopeRef = useCommentScope(entry, !open || isDeletedComment(entry) || edit.editing ? null : menuGroups, onCreateSubIssue);
@@ -1362,7 +1400,7 @@ function CommentCardImpl({
       replyTo={row.replyTo && <ReplyToQuote entry={row.replyTo} onJump={onJumpToComment} />}
       commentProps={row.reply ? {
         issueId, entry: row.reply, replies: [], currentUserId, canModerate, onReply, onEdit, onDelete,
-        onToggleReaction, onCreateSubIssue, onResolveToggle, onCopyLink, highlightedCommentId, enteringRunIds,
+        onToggleReaction, onCreateSubIssue, onResolveToggle, onPinToggle, onCopyLink, highlightedCommentId, enteringRunIds,
       } : undefined} />
   ) : renderReply(row, managedAnchor);
 
@@ -1395,6 +1433,7 @@ function CommentCardImpl({
             onToggleReaction={onToggleReaction}
             onCreateSubIssue={onCreateSubIssue}
             onResolveToggle={onResolveToggle}
+            onPinToggle={onPinToggle}
             onCopyLink={onCopyLink}
             onFocusReply={currentUserId ? focusReply : undefined}
           />
@@ -1584,6 +1623,7 @@ function CommentCardImpl({
                       {new Date(entry.created_at).toLocaleString(locale)}
                     </TooltipContent>
                   </Tooltip>
+                  <PinnedMarker entry={entry} />
 
                   <SteerBadge issueId={issueId} entry={entry} />
                   {renderRuns(entry.id, "header")}

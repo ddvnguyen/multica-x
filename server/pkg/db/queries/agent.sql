@@ -1295,8 +1295,6 @@ WHERE id = (
                 OR r.visibility = 'private'
             )
             AND r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
       AND NOT EXISTS (
           SELECT 1 FROM agent_task_queue active
@@ -1515,8 +1513,6 @@ WHERE id = (
                 )
             )
             AND r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT 1
@@ -1568,8 +1564,6 @@ WITH candidates AS MATERIALIZED (
                 )
             )
             AND r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT @max_tasks::int
@@ -1621,8 +1615,6 @@ WITH candidates AS MATERIALIZED (
                 )
             )
             AND r.status = 'online'
-            AND COALESCE(r.last_seen_at, r.updated_at) >=
-                now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT @max_tasks::int
@@ -1657,11 +1649,7 @@ WHERE status = 'dispatched'
   -- A scalar subquery, unlike EXISTS, cannot become a hashed SubPlan, so
   -- generic plans also look the runtime up by primary key.
   AND COALESCE((
-    SELECT (
-        r.status = 'online'
-        AND COALESCE(r.last_seen_at, r.updated_at) >=
-            now() - make_interval(secs => @runtime_stale_secs::double precision)
-      )
+    SELECT r.status = 'online'
       OR COALESCE(r.last_seen_at, r.updated_at) <
          now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
     FROM agent_runtime r
@@ -3147,8 +3135,6 @@ WITH due AS (
         SELECT 1 FROM agent_runtime r
         WHERE r.id = t.runtime_id
           AND r.status = 'online'
-          AND COALESCE(r.last_seen_at, r.updated_at) >=
-              now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
       AND NOT EXISTS (
         SELECT 1 FROM agent_task_queue occupant
@@ -3216,8 +3202,6 @@ WHERE t.runtime_id = ANY(@runtime_ids::uuid[])
     SELECT 1 FROM agent_runtime r
     WHERE r.id = t.runtime_id
       AND r.status = 'online'
-      AND COALESCE(r.last_seen_at, r.updated_at) >=
-          now() - make_interval(secs => @runtime_stale_secs::double precision)
   )
   AND (
     t.fire_at > now()
@@ -3253,8 +3237,6 @@ WITH due AS (
         SELECT 1 FROM agent_runtime r
         WHERE r.id = t.runtime_id
           AND r.status = 'online'
-          AND COALESCE(r.last_seen_at, r.updated_at) >=
-              now() - make_interval(secs => @runtime_stale_secs::double precision)
       )
       AND NOT EXISTS (
         SELECT 1 FROM agent_task_queue occupant

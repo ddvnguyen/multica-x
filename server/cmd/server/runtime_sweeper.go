@@ -643,7 +643,6 @@ func sweepStaleTasks(ctx context.Context, queries *db.Queries, taskSvc *service.
 	undelivered, err := taskSvc.FailUndeliveredDispatchedTasks(ctx, db.FailUndeliveredDispatchedTasksParams{
 		DeliveryWindowSecs:        service.DispatchDeliveryWindow.Seconds(),
 		DispatchTimeoutSecs:       dispatchTimeoutSeconds,
-		RuntimeStaleSecs:          staleThresholdSeconds,
 		RuntimeReconnectGraceSecs: reconnectGrace.Seconds(),
 	})
 	if err != nil {

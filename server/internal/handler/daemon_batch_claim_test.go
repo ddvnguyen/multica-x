@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
@@ -154,7 +153,7 @@ func TestNextDeferredTaskFireAtForRuntimes_OmitsIneligibleOverdueTasks(t *testin
 				})
 			}
 
-			next, err := testHandler.Queries.NextDeferredTaskFireAtForRuntimes(t.Context(), db.NextDeferredTaskFireAtForRuntimesParams{RuntimeIds: []pgtype.UUID{parseUUID(runtimeID)}, RuntimeStaleSecs: 150.0})
+			next, err := testHandler.Queries.NextDeferredTaskFireAtForRuntimes(t.Context(), []pgtype.UUID{parseUUID(runtimeID)})
 			if err != nil {
 				t.Fatalf("NextDeferredTaskFireAtForRuntimes: %v", err)
 			}

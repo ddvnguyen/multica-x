@@ -764,7 +764,7 @@ func TestPresetFallbackPreservesRequestedTierAndRechecksOwnerOnRetry(t *testing.
 	go func() {
 		<-start
 		claimed, err := qq.ClaimAgentTask(ctx, db.ClaimAgentTaskParams{
-			AgentID: agent.ID, RuntimeID: util.MustParseUUID(rtB), PrepareLeaseSecs: 60, RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
+			AgentID: agent.ID, RuntimeID: util.MustParseUUID(rtB), PrepareLeaseSecs: 60,
 		})
 		claim <- claimResult{task: claimed, err: err}
 	}()

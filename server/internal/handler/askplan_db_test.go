@@ -944,7 +944,7 @@ func TestRoleAgentPlanApproveAndAskAnswerResumeAndClaim(t *testing.T) {
 	claimed, err := testHandler.Queries.ClaimAgentTask(t.Context(), db.ClaimAgentTaskParams{
 		AgentID:          parseUUID(roleAgentID),
 		RuntimeID:        parseUUID(runtimeID),
-		RuntimeStaleSecs: 300,
+		PrepareLeaseSecs: 60,
 	})
 	if err != nil || uuidToString(claimed.ID) != planResumeID {
 		t.Fatalf("ClaimAgentTask(plan resume) = (%v, %v), want %s", claimed.ID, err, planResumeID)
@@ -978,7 +978,7 @@ func TestRoleAgentPlanApproveAndAskAnswerResumeAndClaim(t *testing.T) {
 	claimedAsk, err := testHandler.Queries.ClaimAgentTask(t.Context(), db.ClaimAgentTaskParams{
 		AgentID:          parseUUID(roleAgentID),
 		RuntimeID:        parseUUID(runtimeID),
-		RuntimeStaleSecs: 300,
+		PrepareLeaseSecs: 60,
 	})
 	if err != nil || uuidToString(claimedAsk.ID) != askResumeID {
 		t.Fatalf("ClaimAgentTask(ask resume) = (%v, %v), want %s", claimedAsk.ID, err, askResumeID)
