@@ -185,6 +185,12 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 	if reason == ReasonInvocationNotAllowed && !suppressRun {
 		h.noteTriggerFailure(r.Context(), issue, issueRunInvocationDeniedNotice, pgtype.UUID{})
 	}
+	// A blocker decline is not a refusal the caller must repair — the
+	// blockers_done system wakeup rearms the wait — but without a notice the
+	// write reads as a run that silently failed to start (M-928).
+	if reason == ReasonBlockedByIssue && !suppressRun {
+		h.noteTriggerFailure(r.Context(), issue, issueRunBlockedByIssueNotice, pgtype.UUID{})
+	}
 	return &IssueRunOutcome{
 		TargetType: issue.AssigneeType.String,
 		TargetID:   uuidToString(issue.AssigneeID),
@@ -196,6 +202,11 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 // issueRunInvocationDeniedNotice names neither the mover nor the agent's access
 // settings, so every member who can read the issue may see it.
 const issueRunInvocationDeniedNotice = "This change did not start the assignee: whoever made it is not allowed to invoke it, and it will not start on its own when blockers finish. Someone allowed to invoke it can start it, for example by mentioning it in a comment."
+
+// issueRunBlockedByIssueNotice explains a blocker decline: no run was queued,
+// and none needs a manual repair — the blockers_done wait rearms and the run
+// starts once the blockers finish.
+const issueRunBlockedByIssueNotice = "This change did not start the assignee: the issue is waiting on open blockers. No action is needed — the run starts automatically once the blockers finish."
 
 // declinedRunStatus maps a decline reason to its status, matching the comment
 // path: a run already pending or active covers the write, backlog parks it,
