@@ -195,7 +195,7 @@ func TestAuthAndDaemonAuth_RejectMCPOAuthAccessToken(t *testing.T) {
 	rawOAuth := "moa_0123456789abcdef0123456789abcdef"
 
 	t.Run("REST Auth rejects moa_ token", func(t *testing.T) {
-		h := Auth(nil, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := Auth(nil, nil, nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			t.Fatal("REST handler must not accept moa_ OAuth access token")
 		}))
 		req := httptest.NewRequest(http.MethodGet, "/api/issues", nil)

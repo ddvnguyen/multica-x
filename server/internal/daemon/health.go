@@ -676,6 +676,8 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	mux.HandleFunc("/health", d.healthHandler(startedAt))
 	mux.HandleFunc("/shutdown", d.shutdownHandler())
 	mux.HandleFunc("/gc", d.gcHandler())
+	mux.HandleFunc("/disk-usage", d.diskUsageHandler())
+	mux.HandleFunc("/storage/clean", d.storageCleanHandler())
 	mux.HandleFunc("/drain/", d.drainHandler())
 	mux.HandleFunc("/repo/checkout", d.repoCheckoutHandler())
 	mux.HandleFunc("/environments/start", d.environmentStartHandler())

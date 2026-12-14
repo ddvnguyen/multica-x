@@ -695,5 +695,4 @@ describe("isSelectingTier (M-919)", () => {
   it("never applies to a run outside a tier", () => {
     expect(isSelectingTier({ ...base, status: "running" }, [], false)).toBe(false);
   });
->>>>>>> refs/remotes/gh/multica-moct
 });
