@@ -304,7 +304,7 @@ func (s *TaskService) resolveRoleTierWithOverride(ctx context.Context, role db.A
 	now := time.Now()
 	// M-935: warm-session affinity before the cost ladder (same contract as
 	// the Agent auto path).
-	if res, ok := s.warmAffinityResolution(ctx, role, issueID, override.ThreadCommentID, override.SkipWarmAffinity, eligible, membersByTier, runtimes, required, idxOf); ok {
+	if res, ok := s.warmAffinityResolution(ctx, role, issueID, override.ThreadCommentID, override.SkipWarmAffinity, eligible, membersByTier, runtimes, required); ok {
 		return res, nil
 	}
 	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {

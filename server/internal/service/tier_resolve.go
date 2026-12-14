@@ -443,7 +443,7 @@ func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, 
 	// M-935: a warm member holding this conversation's session beats the
 	// cost ladder when the daemon would resume it. Never waits: a busy
 	// warm member falls through to the ladder below.
-	if res, ok := s.warmAffinityResolution(ctx, agent, issueID, override.ThreadCommentID, override.SkipWarmAffinity, eligible, membersByTier, runtimes, required, idxOf); ok {
+	if res, ok := s.warmAffinityResolution(ctx, agent, issueID, override.ThreadCommentID, override.SkipWarmAffinity, eligible, membersByTier, runtimes, required); ok {
 		return res, nil
 	}
 	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {

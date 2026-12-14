@@ -359,3 +359,53 @@ func TestWarmAffinity_RoleThreadKeepsTierPicksWarmMember(t *testing.T) {
 		t.Fatalf("thread member = %s, want warm member %s", util.UUIDToString(res.memberID), util.UUIDToString(m2.ID))
 	}
 }
+
+func TestWarmAffinity_MemberRepointedToOtherRuntimeFallsBack(t *testing.T) {
+	w := newWarm935Setup(t)
+	w.seedWarmSession(t, "sess-repoint", nil)
+	// The warm member moves to another runtime: the session behind it is a
+	// cold cache even though the tier, model and idle window still match.
+	if _, err := w.s.pool.Exec(context.Background(),
+		`UPDATE model_tier_member SET runtime_id = $1 WHERE id = $2`,
+		util.MustParseUUID(util.UUIDToString(w.rtCheap)), w.warmMember.ID); err != nil {
+		t.Fatalf("repoint member: %v", err)
+	}
+	res := w.resolve(t, TierTriggerOverride{})
+	wantTier935(t, w, res, w.cheapTier, w.cheapMember, "repointed member falls back")
+}
+
+func TestWarmAffinity_InflightOldModelFallsBack(t *testing.T) {
+	w := newWarm935Setup(t)
+	// A queued run stamped with the old model while its member was already
+	// reconfigured: resuming would miss the provider cache.
+	w.s.fx.Task(t, util.UUIDToString(w.eng.ID), testutil.Cols{
+		"issue_id": w.issue, "runtime_id": util.UUIDToString(w.rtWarm),
+		"tier_id":        util.UUIDToString(w.warmTier.ID),
+		"tier_member_id": util.UUIDToString(w.warmMember.ID),
+		"model_override": "m-stale-model",
+		"status":         "queued",
+	})
+	res := w.resolve(t, TierTriggerOverride{})
+	wantTier935(t, w, res, w.cheapTier, w.cheapMember, "in-flight old model falls back")
+}
+
+func TestWarmAffinity_ThreadScopedInflightOtherThreadSkips(t *testing.T) {
+	w := newWarm935Setup(t)
+	if _, err := w.s.pool.Exec(context.Background(),
+		`UPDATE agent_runtime SET session_policy = '{"scope":"thread"}' WHERE id = $1`,
+		util.MustParseUUID(util.UUIDToString(w.rtWarm))); err != nil {
+		t.Fatalf("thread scope: %v", err)
+	}
+	rootA := w.s.fx.Comment(t, w.issue, "thread A", testutil.Cols{})
+	rootB := w.s.fx.Comment(t, w.issue, "thread B", testutil.Cols{})
+	// The in-flight run lives on another thread: a different conversation.
+	w.s.fx.Task(t, util.UUIDToString(w.eng.ID), testutil.Cols{
+		"issue_id": w.issue, "runtime_id": util.UUIDToString(w.rtWarm),
+		"trigger_comment_id": rootA,
+		"tier_id":            util.UUIDToString(w.warmTier.ID),
+		"tier_member_id":     util.UUIDToString(w.warmMember.ID),
+		"status":             "queued",
+	})
+	res := w.resolve(t, TierTriggerOverride{ThreadCommentID: util.MustParseUUID(rootB)})
+	wantTier935(t, w, res, w.cheapTier, w.cheapMember, "other-thread in-flight skips")
+}

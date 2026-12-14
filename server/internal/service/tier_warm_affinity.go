@@ -35,7 +35,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/util"
@@ -89,7 +88,6 @@ type warmAffinitySource struct {
 	tierID        pgtype.UUID
 	memberID      pgtype.UUID
 	runtimeID     pgtype.UUID
-	model         string
 	terminalAt    time.Time
 	terminalOK    bool
 	contextTokens int64
@@ -120,7 +118,6 @@ func (s *TaskService) warmAffinityResolution(
 	membersByTier map[string][]db.ModelTierMember,
 	runtimes map[string]db.AgentRuntime,
 	required int,
-	idxOf func(db.ModelTier) int32,
 ) (tierResolution, bool) {
 	var none tierResolution
 	if skip || !issueID.Valid || len(eligible) == 0 {
@@ -221,7 +218,7 @@ func (s *TaskService) warmAffinityResolution(
 			src.threadID = util.UUIDToString(inflight.CommentThreadID)
 		}
 		if inflight.ModelOverride.Valid {
-			src.model = inflight.ModelOverride.String
+			src.priorModel = inflight.ModelOverride.String
 		}
 		sources = append(sources, src)
 	}
@@ -352,7 +349,7 @@ func (s *TaskService) checkWarmSource(
 	if free, err := LegacyTierFreeSlots(ctx, s.Queries, tier, rt); err != nil || free <= 0 {
 		return none, false // never wait for a busy member
 	}
-	if !s.warmSessionGate(agent, rt, tier.Model, src, threadRootStr, false) {
+	if !s.warmSessionGate(agent, rt, tier.Model, src, threadRootStr) {
 		return none, false
 	}
 	return tierResolutionFor(tierAvailability{tier: tier, runtime: rt}, false, !tier.Quality.Valid), true
@@ -381,7 +378,7 @@ func (s *TaskService) checkWarmMember(
 	if free, err := MemberFreeSlots(ctx, s.Queries, member, rt); err != nil || free <= 0 {
 		return none, false // never wait for a busy member
 	}
-	if !s.warmSessionGate(agent, rt, member.Model, src, threadRootStr, true) {
+	if !s.warmSessionGate(agent, rt, member.Model, src, threadRootStr) {
 		return none, false
 	}
 	return tierResolutionForMember(tierMemberAvailability{tier: tier, member: member, runtime: rt}, false, !tier.Quality.Valid), true
@@ -397,7 +394,6 @@ func (s *TaskService) warmSessionGate(
 	candidateModel string,
 	src warmAffinitySource,
 	threadRootStr string,
-	hasMember bool,
 ) bool {
 	var agentPolicy *sessionpolicy.Policy
 	if ap, err := sessionpolicy.FromAgentConfig(agent.RuntimeConfig); err == nil {
@@ -409,6 +405,12 @@ func (s *TaskService) warmSessionGate(
 	}
 	effective := sessionpolicy.Merge(agentPolicy, runtimePolicy)
 	if effective.Policy != nil && *effective.Policy == sessionpolicy.PolicyAlwaysNew {
+		return false
+	}
+	// Same runtime: the claim resumes only when prior.RuntimeID ==
+	// task.RuntimeID. A member repointed to another runtime (or a session
+	// from a retired runtime) is a cold cache.
+	if src.runtimeID.Valid && util.UUIDToString(src.runtimeID) != util.UUIDToString(rt.ID) {
 		return false
 	}
 	threadScoped := effective.ThreadScope()
@@ -425,29 +427,19 @@ func (s *TaskService) warmSessionGate(
 	// conversation. A thread-filtered session source is inside the thread
 	// by construction.
 	if threadScoped && threadRootStr != "" {
-		if src.threadID != "" && src.threadID != threadRootStr && !src.fromThread {
-			return false
-		}
-		if src.fromThread {
-			// Thread session: judged by the resume window below.
-		} else if src.threadID != "" && src.threadID != threadRootStr {
+		if !src.fromThread && src.threadID != "" && src.threadID != threadRootStr {
 			return false
 		}
 		// An issue-level source under a thread scope is the fork parent:
-		// judge it by the fork window.
+		// judge it by the fork window. A slightly negative age is clock
+		// skew and still reads as warm.
 		if !src.fromThread && src.terminalOK {
 			forkMax := effective.ForkMaxIdle()
 			if forkMax <= 0 {
 				return false
 			}
-			if age := time.Since(src.terminalAt); age < 0 || age > forkMax {
-				// A slightly negative age is clock skew; judge as just-ended
-				// only for the resume path. For a fork parent, skew still
-				// reads as warm (age 0 <= window).
-				if age < 0 {
-				} else {
-					return false
-				}
+			if age := time.Since(src.terminalAt); age > forkMax {
+				return false
 			}
 		}
 	}
@@ -473,14 +465,12 @@ func (s *TaskService) warmSessionGate(
 	if ceiling := effective.ContextCeiling(); src.contextTokens > 0 && ceiling > 0 && src.contextTokens >= ceiling {
 		return false
 	}
-	// Same model: either side unknown keeps pre-S1 behaviour.
+	// Same model: either side unknown keeps pre-S1 behaviour. In-flight
+	// sources carry the stamped override as the prior model; a reconfigured
+	// member (model changed since the stamp) is a cold cache.
 	if prior, current := src.priorModel, candidateModel; prior != "" && current != "" && prior != current {
-		// In-flight sources carry the stamped override as the model; a
-		// reconfigured member (model changed since the stamp) is a cold
-		// cache.
 		return false
 	}
-	_ = hasMember
 	return true
 }
 
@@ -501,17 +491,13 @@ func (s *TaskService) warmMemberInTier(
 	if !tier.Enabled || tier.ManualOnly {
 		return none, false
 	}
-	eligible := map[string]db.ModelTier{util.UUIDToString(tier.ID): tier}
 	// required=0: the caller already applied the quality floor to the tier.
-	res, ok := s.warmAffinityResolution(ctx, agent, issueID, triggerCommentID, false, []db.ModelTier{tier}, membersByTier, runtimes, 0, func(db.ModelTier) int32 { return 0 })
+	res, ok := s.warmAffinityResolution(ctx, agent, issueID, triggerCommentID, false, []db.ModelTier{tier}, membersByTier, runtimes, 0)
 	if !ok {
 		return none, false
 	}
 	if util.UUIDToString(res.tierID) != util.UUIDToString(tier.ID) {
 		return none, false
 	}
-	_ = eligible
 	return res, true
 }
-
-var _ = pgx.ErrNoRows
