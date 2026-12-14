@@ -54,7 +54,8 @@ SELECT f.id, f.user_id, f.workspace_id, f.message, f.metadata, f.created_at,
        (SELECT w.issue_prefix FROM workspace w WHERE w.id = i.workspace_id) || '-' || i.number AS issue_identifier,
        i.status     AS issue_status,
        i.assignee_id   AS issue_assignee_id,
-       i.assignee_type AS issue_assignee_type
+       i.assignee_type AS issue_assignee_type,
+       COALESCE((SELECT w.slug FROM workspace w WHERE w.id = i.workspace_id), '') AS issue_workspace_slug
 FROM feedback f
 LEFT JOIN issue i ON i.id = f.issue_id
 WHERE f.workspace_id = sqlc.narg('workspace_id')::uuid

@@ -28,7 +28,7 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
-db "github.com/multica-ai/multica/server/pkg/db/generated"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
@@ -985,6 +985,43 @@ func SweepFeedbackScreenshots(ctx context.Context, queries *db.Queries, store sw
 	return deleted, nil
 }
 
+// feedbackHostFromMetadata pulls the stored host context out of a feedback
+// row's metadata column, or nil when the report carried none. The queue reads
+// rows (not the PATCH payload) so the host badge never costs a second query.
+func feedbackHostFromMetadata(raw []byte) *FeedbackHostContext {
+	if len(raw) == 0 {
+		return nil
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal(raw, &metadata); err != nil {
+		return nil
+	}
+	v, ok := metadata["host"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	host := &FeedbackHostContext{}
+	if s, ok := v["host"].(string); ok {
+		host.Host = s
+	}
+	if s, ok := v["version"].(string); ok {
+		host.Version = s
+	}
+	if s, ok := v["route"].(string); ok {
+		host.Route = s
+	}
+	if s, ok := v["viewport"].(string); ok {
+		host.Viewport = s
+	}
+	if s, ok := v["theme"].(string); ok {
+		host.Theme = s
+	}
+	if host.Host == "" {
+		return nil
+	}
+	return host
+}
+
 // FeedbackListItem is one row of the Reports queue (M-844).
 type FeedbackListItem struct {
 	ID                string `json:"id"`
@@ -1001,6 +1038,12 @@ type FeedbackListItem struct {
 	IssueStatus       string `json:"issue_status,omitempty"`
 	IssueAssigneeID   string `json:"issue_assignee_id,omitempty"`
 	IssueAssigneeType string `json:"issue_assignee_type,omitempty"`
+	// IssueWorkspaceSlug is the slug of the workspace the linked card lives in,
+	// which is the triage target and not necessarily the reporter's workspace,
+	// so the queue can link to the card without guessing a slug.
+	IssueWorkspaceSlug string `json:"issue_workspace_slug,omitempty"`
+	// Host is the client-sniffed host context, for the row's host badge.
+	Host *FeedbackHostContext `json:"host,omitempty"`
 }
 
 // FeedbackDetail is the full report row (M-844).
@@ -1019,6 +1062,8 @@ type FeedbackDetail struct {
 	ScreenshotURL   string         `json:"screenshot_url,omitempty"`
 	IssueID         string         `json:"issue_id,omitempty"`
 	IssueIdentifier string         `json:"issue_identifier,omitempty"`
+	// See FeedbackListItem.IssueWorkspaceSlug.
+	IssueWorkspaceSlug string `json:"issue_workspace_slug,omitempty"`
 }
 
 // ListFeedback serves GET /api/feedback.
@@ -1112,6 +1157,10 @@ func (h *Handler) ListFeedback(w http.ResponseWriter, r *http.Request) {
 		if row.IssueAssigneeType.Valid {
 			item.IssueAssigneeType = row.IssueAssigneeType.String
 		}
+		if v, ok := row.IssueWorkspaceSlug.(string); ok {
+			item.IssueWorkspaceSlug = v
+		}
+		item.Host = feedbackHostFromMetadata(row.Metadata)
 		out = append(out, item)
 	}
 	// next cursor
@@ -1190,6 +1239,9 @@ func (h *Handler) GetFeedbackDetail(w http.ResponseWriter, r *http.Request) {
 		detail.IssueID = uuidToString(fb.IssueID)
 		if iss, err := h.Queries.GetIssue(r.Context(), fb.IssueID); err == nil {
 			detail.IssueIdentifier = service.IssueIdentifier(h.getIssuePrefix(r.Context(), iss.WorkspaceID), iss.Number)
+			if ws, err := h.Queries.GetWorkspace(r.Context(), iss.WorkspaceID); err == nil {
+				detail.IssueWorkspaceSlug = ws.Slug
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, detail)
@@ -1318,30 +1370,10 @@ func (h *Handler) PatchFeedback(w http.ResponseWriter, r *http.Request) {
 		var host *FeedbackHostContext
 		var urlStr string
 		var clientLogs *FeedbackClientLogs
+		host = feedbackHostFromMetadata(fb.Metadata)
 		if metadata != nil {
 			if v, ok := metadata["url"].(string); ok {
 				urlStr = v
-			}
-			if v, ok := metadata["host"].(map[string]any); ok {
-				hh := &FeedbackHostContext{}
-				if s, ok := v["host"].(string); ok {
-					hh.Host = s
-				}
-				if s, ok := v["version"].(string); ok {
-					hh.Version = s
-				}
-				if s, ok := v["route"].(string); ok {
-					hh.Route = s
-				}
-				if s, ok := v["viewport"].(string); ok {
-					hh.Viewport = s
-				}
-				if s, ok := v["theme"].(string); ok {
-					hh.Theme = s
-				}
-				if hh.Host != "" {
-					host = hh
-				}
 			}
 			if v, ok := metadata["client_logs"]; ok {
 				if b, err := json.Marshal(v); err == nil {
