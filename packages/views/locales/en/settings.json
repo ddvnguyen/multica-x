@@ -2423,7 +2423,7 @@
     "move_down": "Move {{name}} down",
     "name_label": "Name",
     "name_placeholder": "e.g. fast, default, fallback",
-    "name_required": "Use 1-40 lowercase letters, digits, or hyphens.",
+    "name_required": "Use 1-40 lowercase letters, digits, or - . _ | ( ) [ ].",
     "runtime_label": "Runtime",
     "runtime_placeholder": "Select a runtime",
     "runtime_none": "No runtime",
