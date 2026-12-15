@@ -231,7 +231,8 @@ const (
 	// RuntimeClaimFreshnessSeconds is the age the fork's tier resolver
 	// (tier_resolve.go) still applies when it asks whether a runtime can take
 	// work now. Upstream v0.15 dropped the name because its release paths trust
-	// agent_runtime.status instead; the fork keeps the same 150s bound.
+	// agent_runtime.status instead; the fork keeps the same 150s bound. Drop this
+	// alias once tier_resolve.go and runtime_sweeper.go stop reading it.
 	RuntimeClaimFreshnessSeconds = RuntimeHeartbeatStaleSeconds
 	// claimResponseRecoveryWindow must exceed daemon client.Timeout for
 	// /tasks/claim (30s) plus /tasks/{id}/start (30s) plus scheduling slack.
