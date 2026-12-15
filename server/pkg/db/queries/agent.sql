@@ -368,20 +368,6 @@ WHERE workspace_id = @workspace_id AND owner_id = @owner_id
   AND kind = 'user' AND system_key IS NOT NULL AND system_key <> ''
 RETURNING *;
 
--- name: ArchiveAgentsByIDs :many
--- Narrow archive that only touches the explicit ID list. Used by the
--- cascade-delete endpoint so the user's expected_active_agent_ids list
--- is the authoritative bound on what gets archived: any agent that
--- appeared on the runtime after the user opened the dialog is filtered
--- out here so it can't be silently archived even in the (vanishingly
--- rare) case where a row-level race slips past the runtime FOR UPDATE
--- lock. Returns the affected rows so the caller can broadcast
--- agent:archived per agent.
-UPDATE agent
-SET archived_at = now(), archived_by = @archived_by, updated_at = now()
-WHERE id = ANY(@agent_ids::uuid[]) AND archived_at IS NULL
-RETURNING *;
-
 -- name: ListActiveAgentsByRuntime :many
 -- Returns every non-archived agent bound to a runtime. Backs the cascade
 -- delete dialog: when DELETE /api/runtimes/:id refuses with
@@ -3188,7 +3174,7 @@ ORDER BY atq.priority DESC, atq.created_at ASC;
 -- name: NextDeferredTaskFireAtForRuntimes :one
 -- Returns the next future deferred task for a daemon's authorized runtime set,
 -- or an eligible task that crossed fire_at during this claim. Overdue tasks
--- whose runtime is offline/stale or that are blocked by an existing issue+agent
+-- whose runtime is offline or that are blocked by an existing issue+agent
 -- occupant are omitted so they cannot cause a tight poll loop. Keep both fences
 -- in sync with PromoteDueDeferredTasksForRuntimes: a task that cannot be
 -- promoted must not advertise an immediate follow-up claim. The response
@@ -3570,11 +3556,6 @@ WHERE NOT sqlc.arg(active_only)::boolean
    OR atq.status IN ('queued', 'dispatched', 'waiting_local_directory', 'running')
 ORDER BY atq.created_at DESC, atq.id;
 
--- name: UpdateAgentStatus :one
-UPDATE agent SET status = $2, updated_at = now()
-WHERE id = $1
-RETURNING *;
-
 -- name: RefreshAgentStatusFromTasks :one
 -- Persisted agent.status has no queued/resource-wait bucket. Keep dispatched
 -- as working because the daemon is actively preparing that task, but do not
@@ -3930,6 +3911,7 @@ SET status = 'cancelled',
         'reassigned_cancelled_task_id', id::text,
         'reassigned_to_task_id', sqlc.arg('reassigned_to_task_id')::text,
         'reassigned_to_agent_id', sqlc.arg('reassigned_to_agent_id')::text
+
     )
 WHERE id = sqlc.arg('id')::uuid
   AND status = 'queued'

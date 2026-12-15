@@ -891,6 +891,16 @@ type AgentTaskResponse struct {
 	// ClaimFence names the active same-agent run this queued run is waiting
 	// behind (M-769). Nil everywhere else, including on every non-queued row.
 	ClaimFence *TaskClaimFence `json:"claim_fence,omitempty"`
+	// Agent Git identity fields (MUL-10855). Omitted on legacy payloads and safe
+	// for older daemons to ignore.
+	RuntimeOwnerID       string `json:"runtime_owner_id,omitempty"`
+	AccountableUserID    string `json:"accountable_user_id,omitempty"`
+	InitiatorGitHubLogin string `json:"initiator_github_login,omitempty"`
+	InitiatorGitName     string `json:"initiator_git_name,omitempty"`
+	InitiatorGitEmail    string `json:"initiator_git_email,omitempty"`
+	AgentGitIdentityMode string `json:"agent_git_identity_mode,omitempty"`
+	GitHubBotName        string `json:"github_bot_name,omitempty"`
+	GitHubBotEmail       string `json:"github_bot_email,omitempty"`
 }
 
 // TaskAttribution is the wire shape of a run's accountable-human provenance
@@ -921,10 +931,13 @@ type TaskAttribution struct {
 // AttributionUser is a departed-member-safe user ref, resolved from the global user
 // table. Name/Email/AvatarURL are empty until hydrated.
 type AttributionUser struct {
-	ID        string `json:"id"`
-	Name      string `json:"name,omitempty"`
-	Email     string `json:"email,omitempty"`
-	AvatarURL string `json:"avatar_url,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Email       string `json:"email,omitempty"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+	GitHubLogin string `json:"github_login,omitempty"`
+	GitName     string `json:"git_name,omitempty"`
+	GitEmail    string `json:"git_email,omitempty"`
 }
 
 // TaskEvidence is the kind-tagged handle to a run's direct cause (a comment,
@@ -1006,6 +1019,10 @@ func (h *Handler) hydrateTaskAttributions(ctx context.Context, attrs []*TaskAttr
 			if u.AvatarUrl.Valid {
 				ref.AvatarURL = h.resolveAvatarURL(u.AvatarUrl.String)
 			}
+			if u.GithubLogin.Valid {
+				ref.GitHubLogin = strings.TrimSpace(u.GithubLogin.String)
+			}
+			ref.GitName, ref.GitEmail = effectiveUserGitIdentity(u.Name, u.GithubUserID, u.GithubLogin, u.GitName, u.GitEmail)
 		}
 	}
 	for _, a := range attrs {
@@ -3976,7 +3993,7 @@ func (h *Handler) acpThinkingDecision(ctx context.Context, provider string, runt
 	if !agent.UsesACPCatalogThinking(provider) {
 		return acpEffortPresent
 	}
-	snapshot, partial := h.currentModelCatalog(ctx, uuidToString(runtimeID), provider)
+	snapshot, partial := h.currentModelCatalog(ctx, uuidToString(runtimeID), uuidToString(runtimeID), provider)
 	if partial {
 		for _, entry := range snapshot.Models {
 			if model == "" && !entry.Default || model != "" && entry.ID != model {
@@ -4258,6 +4275,14 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list agent tasks")
 		return
 	}
+	if err := h.redactHiddenDocTasks(r.Context(), agent.WorkspaceID, h.privateViewerID(r), tasks, resp); err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		slog.Warn("list agent tasks: resolve doc visibility failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
+		writeError(w, http.StatusInternalServerError, "failed to list agent tasks")
+		return
+	}
 	h.hydrateTaskSupplementMetadata(r.Context(), r, agent.WorkspaceID, tasks, resp)
 	if err := h.redactHiddenProjectTasks(r, workspaceID, tasks, resp); err != nil {
 		if writeQueryCancellation(w, r, err) {
@@ -4442,13 +4467,18 @@ func (h *Handler) ListWorkspaceWorkingAgents(w http.ResponseWriter, r *http.Requ
 			writeProjectAccessError(w, r, workspaceID, err)
 			return
 		}
-		// A missing parent is not hidden; the query below finds nothing.
-		if err == nil && !hidden.CanSeeProject(parentProjectID) {
+		// A parent primary no longer has answers empty too: a lagging replica
+		// can still list its children.
+		if err != nil || !hidden.CanSeeProject(parentProjectID) {
 			writeJSON(w, http.StatusOK, []WorkspaceWorkingAgent{})
 			return
 		}
 	}
 
+	// Working-agent presence is a display read that clients refetch after task
+	// lifecycle events, so it reads the replica when one is configured. Agent
+	// access and hidden projects are still resolved on primary below. A lagging
+	// replica can show the previous membership until the next task event.
 	rows, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessWorkingAgents, dbreader.EventualConsistency,
 		func(ctx context.Context, q *db.Queries) ([]db.ListWorkspaceWorkingAgentsRow, error) {
 			return q.ListWorkspaceWorkingAgents(ctx, db.ListWorkspaceWorkingAgentsParams{
@@ -4616,6 +4646,9 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// Stays on primary: the rows carry each agent's latest run output, which a
+	// lagging replica could still return after an admin purged that run's log,
+	// and the issue menu's Stop action picks its tasks from this snapshot.
 	tasks, err := h.Queries.ListWorkspaceAgentTaskSnapshot(r.Context(), parseUUID(workspaceID))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")
@@ -4644,6 +4677,11 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")
 		return
 	}
+	if err := h.redactHiddenDocTasks(r.Context(), parseUUID(workspaceID), h.privateViewerID(r), kept, resp); err != nil {
+		slog.Warn("agent task snapshot: resolve doc visibility failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")
+		return
+	}
 	if err := h.redactHiddenProjectTasks(r, workspaceID, kept, resp); err != nil {
 		slog.Warn("agent task snapshot: resolve project access failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")
@@ -4654,7 +4692,64 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 	// capability and the caller's permission the map stays empty and the chat
 	// keeps its read-only composer (M-136). Fail-closed like every other caller.
 	h.hydrateTaskSupplementMetadata(r.Context(), r, parseUUID(workspaceID), kept, resp)
+	h.hydrateSnapshotIssueMetadata(r.Context(), workspaceID, resp)
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// hydrateSnapshotIssueMetadata populates issue_identifier and issue_title on
+// non-restricted issue tasks in one batch read. Called after
+// redactHiddenProjectTasks so restricted private-project tasks never receive
+// issue titles or identifiers.
+func (h *Handler) hydrateSnapshotIssueMetadata(ctx context.Context, workspaceID string, resp []AgentTaskResponse) {
+	seen := make(map[string]struct{})
+	issueIDs := make([]pgtype.UUID, 0)
+	for i := range resp {
+		if resp[i].Restricted || resp[i].IssueID == "" {
+			continue
+		}
+		if _, dup := seen[resp[i].IssueID]; dup {
+			continue
+		}
+		seen[resp[i].IssueID] = struct{}{}
+		issueIDs = append(issueIDs, parseUUID(resp[i].IssueID))
+	}
+	if len(issueIDs) == 0 {
+		return
+	}
+	wsUUID := parseUUID(workspaceID)
+	ws, err := h.Queries.GetWorkspace(ctx, wsUUID)
+	if err != nil {
+		slog.Warn("agent task snapshot: get workspace for issue metadata failed", "workspace_id", workspaceID, "error", err)
+		return
+	}
+	refs, err := h.Queries.ListIssueRefsInWorkspace(ctx, db.ListIssueRefsInWorkspaceParams{
+		WorkspaceID: wsUUID,
+		Ids:         issueIDs,
+	})
+	if err != nil {
+		slog.Warn("agent task snapshot: list issue refs failed", "workspace_id", workspaceID, "error", err)
+		return
+	}
+	type issueMeta struct {
+		identifier string
+		title      string
+	}
+	byID := make(map[string]issueMeta, len(refs))
+	for _, ref := range refs {
+		byID[uuidToString(ref.ID)] = issueMeta{
+			identifier: service.IssueIdentifier(ws.IssuePrefix, ref.Number),
+			title:      ref.Title,
+		}
+	}
+	for i := range resp {
+		if resp[i].Restricted || resp[i].IssueID == "" {
+			continue
+		}
+		if meta, ok := byID[resp[i].IssueID]; ok {
+			resp[i].IssueIdentifier = meta.identifier
+			resp[i].IssueTitle = meta.title
+		}
+	}
 }

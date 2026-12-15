@@ -323,6 +323,11 @@ func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID strin
 		}
 		return true
 	}
+	// Same workspace-bound PAT rule as requireDaemonWorkspaceAccess: batch
+	// claim and deregister skip another workspace's runtimes.
+	if patBoundToOtherWorkspace(r, workspaceID) {
+		return false
+	}
 	userID := requestUserID(r)
 	if userID == "" {
 		return false
@@ -398,7 +403,11 @@ func normalizeWorkspaceRepos(repos []RepoData) []RepoData {
 			continue
 		}
 		seen[url] = struct{}{}
-		normalized = append(normalized, RepoData{URL: url, Description: repo.Description, Ref: repo.Ref, SparsePaths: repo.SparsePaths})
+		normalized = append(normalized, RepoData{
+			URL:         url,
+			Description: repo.Description,
+			SparsePaths: repo.SparsePaths,
+		})
 	}
 	return normalized
 }
@@ -1455,10 +1464,6 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("deregister: runtime not authorized for caller", "runtime_id", rid)
 			continue
 		}
-		if patBoundToOtherWorkspace(r, wsID) {
-			slog.Warn("deregister: runtime in a different workspace than the bound PAT", "runtime_id", rid)
-			continue
-		}
 
 		if err := h.setRuntimeOffline(r.Context(), rt.ID, req.OfflineReasons[rid]); err != nil {
 			slog.Warn("deregister: failed to set offline", "runtime_id", rid, "error", err)
@@ -1491,7 +1496,10 @@ type DaemonHeartbeatRequest = protocol.DaemonHeartbeatRequestPayload
 // heartbeatHasPendingTimeout bounds the cheap HasPending probe on the
 // heartbeat hot path. Probes are read-only (ZCARD in Redis) so a timeout is
 // ack-safe: the worst case is "we didn't find out if anything was queued this
-// tick" and the next heartbeat (default 15s later) will try again.
+// tick" and the next heartbeat (default 15s later) will try again. It applies
+// when each store is probed on its own; when the stores share one Redis client
+// the probes ride the liveness write's round trip instead (see
+// runHeartbeatRedisRound).
 //
 // PopPending is deliberately NOT bounded this way — its Redis implementation
 // runs a Lua claim script whose ZREM + SET-running side effects cannot be
@@ -1623,7 +1631,8 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	authMs = time.Since(start).Milliseconds()
 
 	updateStart := time.Now()
-	if err := h.recordHeartbeat(r.Context(), rt, nil); err != nil {
+	redisRound := h.runHeartbeatRedisRound(r.Context(), uuidToString(rt.ID), runtimeID)
+	if err := h.recordHeartbeat(r.Context(), rt, redisRound); err != nil {
 		updateMs = time.Since(updateStart).Milliseconds()
 		outcome = "error_update"
 		writeError(w, http.StatusInternalServerError, "heartbeat failed")
@@ -1631,7 +1640,7 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	updateMs = time.Since(updateStart).Milliseconds()
 
-	ack, m, err := h.processHeartbeat(r.Context(), runtimeID, req, nil)
+	ack, m, err := h.processHeartbeat(r.Context(), runtimeID, req, redisRound)
 	probeModelMs = m.ProbeModelMs
 	popModelMs = m.PopModelMs
 	probeSkillsMs = m.ProbeSkillsMs
@@ -1703,7 +1712,11 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 		}
 		lease.MarkMembershipVerified(now)
 	}
-	if err := h.recordHeartbeatLease(ctx, runtimeID, lease, nil); err != nil {
+	// One pipelined Redis round trip covers the liveness write and every
+	// pending-work probe. It runs only after the membership check above so a
+	// revoked principal's runtime is never refreshed.
+	redisRound := h.runHeartbeatRedisRound(ctx, runtimeID, runtimeID)
+	if err := h.recordHeartbeatLease(ctx, runtimeID, lease, redisRound); err != nil {
 		if isNotFound(err) {
 			if h.DaemonRuntimeGone != nil {
 				h.NotifyRuntimeGone(runtimeID)
@@ -1713,7 +1726,7 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 		}
 		return nil, err
 	}
-	ack, _, err := h.processHeartbeat(ctx, runtimeID, req, nil)
+	ack, _, err := h.processHeartbeat(ctx, runtimeID, req, redisRound)
 	return ack, err
 }
 
@@ -1772,6 +1785,10 @@ func runtimeGoneHeartbeatAck(runtimeID string) *protocol.DaemonHeartbeatAckPaylo
 // The actual DB write is delegated to h.HeartbeatScheduler so production can
 // coalesce many runtimes' bumps into one bulk UPDATE per tick. See
 // heartbeat_scheduler.go for the two implementations.
+//
+// redisRound, when non-nil, already carries this beat's liveness write (see
+// runHeartbeatRedisRound); recordHeartbeat then uses its result instead of
+// calling LivenessStore.Touch again.
 func (h *Handler) recordHeartbeat(ctx context.Context, rt db.AgentRuntime, redisRound *heartbeatRedisRound) error {
 	return h.recordHeartbeatState(ctx, rt.ID, uuidToString(rt.ID), heartbeatLivenessState{
 		Status:          rt.Status,
@@ -1894,6 +1911,10 @@ type heartbeatMetrics struct {
 // heartbeats using only the runtime ID. Each transport records liveness first:
 // HTTP uses its stateless runtime row, while WebSocket uses the connection
 // lease. Auth and request decoding also remain transport-specific.
+//
+// redisRound, when non-nil, already answered every HasPending probe in the
+// same Redis round trip as the liveness write; otherwise each store is probed
+// in turn under heartbeatHasPendingTimeout.
 func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req protocol.DaemonHeartbeatRequestPayload, redisRound *heartbeatRedisRound) (*protocol.DaemonHeartbeatAckPayload, heartbeatMetrics, error) {
 	var m heartbeatMetrics
 
@@ -1902,7 +1923,7 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	ack := &protocol.DaemonHeartbeatAckPayload{
 		RuntimeID:          runtimeID,
 		Status:             "ok",
-		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1},
+		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1, protocol.DaemonCapabilityTaskTerminalHintV1},
 	}
 
 	var pipelinedUpdate, pipelinedModel, pipelinedSkills, pipelinedImport *heartbeatProbe
@@ -2375,11 +2396,6 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		if rt.DaemonID.Valid && rt.DaemonID.String != req.DaemonID {
 			continue
 		}
-		// Workspace-bound PAT (MUL-10994): a runtime in another workspace is
-		// not claimable by a token bound elsewhere.
-		if patBoundToOtherWorkspace(r, uuidToString(rt.WorkspaceID)) {
-			continue
-		}
 		runtimeByID[uuidToString(rt.ID)] = rt
 		authorized = append(authorized, rt.ID)
 	}
@@ -2711,6 +2727,7 @@ func (h *Handler) finalizeClaimDelivery(
 			// can never leak stale user context to the daemon.
 			response.RequestingUserName = ""
 			response.RequestingUserProfileDescription = ""
+			response.RuntimeOwnerID = ""
 		}
 		agent, aerr := qtx.GetAgentForUpdate(ctx, task.AgentID)
 		if aerr != nil {
@@ -2740,6 +2757,9 @@ func (h *Handler) finalizeClaimDelivery(
 		}
 		if err := requireTaskStartersAreMembers(ctx, qtx, task, agent.WorkspaceID); err != nil {
 			return err
+		}
+		if response != nil {
+			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
 		}
 		if owner, oerr := qtx.GetUser(ctx, locked.OwnerID); oerr != nil {
 			slog.Debug("failed to load locked runtime owner for brief injection",
@@ -4906,6 +4926,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			readExpert := moct.ExpertRef(uuidToString(composition.RoleID))
 			resp.MoctReadExpertID = &readExpert
 		}
+		resp.AgentGitIdentityMode = workspaceAgentGitIdentityMode(ws.Settings)
+		if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
+			resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentity(r.Context())
+		}
 	} else {
 		slog.Warn("task claim: failed to load workspace for context injection",
 			"task_id", uuidToString(task.ID),
@@ -5027,12 +5051,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// installed daemons as well as current ones. Direct trigger authors remain
 	// available separately through trigger_author_*.
 	h.hydrateTaskAttributions(r.Context(), []*TaskAttribution{resp.Attribution})
+	if resp.Attribution != nil && resp.Attribution.Initiator != nil {
+		resp.AccountableUserID = resp.Attribution.Initiator.ID
+	}
 	if resp.Attribution != nil && resp.Attribution.Originator != nil {
 		originator := resp.Attribution.Originator
 		resp.InitiatorType = "member"
 		resp.InitiatorID = originator.ID
 		resp.InitiatorName = originator.Name
 		resp.InitiatorEmail = originator.Email
+		resp.InitiatorGitHubLogin = originator.GitHubLogin
+		resp.InitiatorGitName = originator.GitName
+		resp.InitiatorGitEmail = originator.GitEmail
 	}
 
 	return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, nil
@@ -6092,14 +6122,22 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 		// conversation. Replay explicit mentions, or a worker reply that the
 		// creation path already accepted and recorded in this run's input plan.
 		// Recomputed routing still checks current permissions and the self guard.
+		accepted := slices.Contains(plannedCommentIDs, c.ID) || unreadSteers[uuidToString(c.ID)]
 		if actorType != "member" {
-			triggers = keepReplayableAgentTriggers(triggers, slices.Contains(plannedCommentIDs, c.ID) || unreadSteers[uuidToString(c.ID)])
+			triggers = keepReplayableAgentTriggers(triggers, accepted)
 		}
 		scoped := make([]commentAgentTrigger, 0, 1)
 		for _, trigger := range triggers {
 			if uuidToString(trigger.Agent.ID) == agentID {
 				scoped = append(scoped, trigger)
 			}
+		}
+		if len(scoped) == 0 && accepted {
+			scoped = h.replayAcceptedAgentFallback(ctx, issue, c.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
+				ExcludeTriggerCommentID: c.ID,
+				AuthoringTaskID:         c.SourceTaskID,
+				OriginatorUserID:        originatorUserID,
+			}, agentID)
 		}
 		if len(scoped) == 0 {
 			continue
@@ -6278,9 +6316,10 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 	return out
 }
 
-// resolveDelegatedFailureClaimComment rewrites an internal delegated-failure
-// recovery signal row into the prompt text and reply target of the original
-// discussion thread, so the daemon never surfaces the hidden signal row.
+// resolveDelegatedFailureClaimComment dynamically builds the coordinator LLM
+// recovery prompt and reply routing target for a delegated-failure outbox row
+// at claim time (MUL-10854), keeping internal UUIDs, control directives, and
+// raw stderr out of comment.content while keeping legacy daemons compatible.
 func (h *Handler) resolveDelegatedFailureClaimComment(ctx context.Context, comment db.Comment) (promptContent string, replyOverride bool, replyParentID string, ok bool) {
 	if !service.IsDelegatedFailureRecoveryComment(comment) {
 		return "", false, "", false
@@ -6572,11 +6611,17 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		// This invalidates the existing task and issue-usage queries without
 		// broadcasting token counts or changing task progress/status.
 		h.Bus.Publish(events.Event{
-			Type:        protocol.EventTaskUsage,
-			WorkspaceID: workspaceID,
-			ActorType:   "system",
-			TaskID:      uuidToString(task.ID),
-			Payload:     protocol.TaskUsageUpdatedPayload{TaskID: uuidToString(task.ID)},
+			Type:          protocol.EventTaskUsage,
+			WorkspaceID:   workspaceID,
+			ActorType:     "system",
+			TaskID:        uuidToString(task.ID),
+			ChatSessionID: uuidToString(task.ChatSessionID),
+			Payload: protocol.TaskUsageUpdatedPayload{
+				TaskID:        uuidToString(task.ID),
+				IssueID:       uuidToString(task.IssueID),
+				ChatSessionID: uuidToString(task.ChatSessionID),
+				DocID:         uuidToString(task.DocID),
+			},
 		})
 	}
 
@@ -7494,6 +7539,12 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	// The daemon is still holding the tool call at this point; expiring here
 	// means its next poll returns "expired" instead of waiting for the TTL.
 	h.expireQuestionsForTask(r.Context(), task.ID)
+	if task.IssueID.Valid {
+		h.recordIssueActivity(r.Context(), issue.WorkspaceID, task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
+			"task_id":  uuidToString(task.ID),
+			"agent_id": uuidToString(task.AgentID),
+		})
+	}
 	resp := taskToResponse(*task, workspaceID)
 	// Keep this issue-scoped surface consistent with the list endpoints so a
 	// cancelled row keeps its resolved "on behalf of" name in the UI.

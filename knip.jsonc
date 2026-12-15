@@ -50,7 +50,11 @@
       ],
       // Consumed by `extends` in tsconfig.node.json / tsconfig.web.json.
       // knip follows `extends` from the default tsconfig.json only.
-      "ignoreDependencies": ["@multica/tsconfig"]
+      "ignoreDependencies": ["@multica/tsconfig"],
+      // Upstream v0.15 desktop settings route. The fork mounts the shared
+      // SettingsPage from routes.tsx instead, so this file stays unreferenced
+      // until the route is ported (kept, not deleted, so syncs stay clean).
+      "ignore": ["src/renderer/src/pages/settings-page.tsx"]
     },
 
     "apps/docs": {},
@@ -96,7 +100,15 @@
       "project": ["**/*.{ts,tsx}"]
     },
     "packages/views": {
-      "project": ["**/*.{ts,tsx}"]
+      "project": ["**/*.{ts,tsx}"],
+      // Upstream v0.15 pieces not yet wired into the fork's issue-detail.tsx
+      // timeline and editor (M-924 follow-up). Kept so future upstream syncs
+      // merge cleanly; remove an entry when its consumer lands.
+      "ignore": [
+        "editor/extensions/issue-mention-suggestion.tsx",
+        "issues/components/pinned-comments.tsx",
+        "issues/components/process-activity-block.tsx"
+      ]
     },
     "packages/ee": {
       "project": ["**/*.{ts,tsx}"]

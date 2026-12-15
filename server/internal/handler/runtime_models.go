@@ -371,8 +371,9 @@ func (h *Handler) InitiateListModels(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "no enabled account matches this selection")
 		return
 	}
+	cacheKey := modelCatalogCacheKey(resolvedRuntimeID, account)
 	if r.URL.Query().Get("force") != "true" {
-		if cached, _ := h.currentModelCatalog(r.Context(), resolvedRuntimeID, rt.Provider); cached != nil {
+		if cached, _ := h.currentModelCatalog(r.Context(), resolvedRuntimeID, cacheKey, rt.Provider); cached != nil {
 			age := cached.Age(time.Now())
 			if age >= modelCatalogRevalidateAfter {
 				h.revalidateModelCatalog(r.Context(), resolvedRuntimeID, account)
@@ -419,8 +420,8 @@ func modelCatalogCacheKey(runtimeID, account string) string {
 	return runtimeID + ":" + account
 }
 
-func (h *Handler) currentModelCatalog(ctx context.Context, runtimeID, provider string) (*ModelCatalogSnapshot, bool) {
-	complete := h.cachedModelCatalog(ctx, runtimeID)
+func (h *Handler) currentModelCatalog(ctx context.Context, runtimeID, cacheKey, provider string) (*ModelCatalogSnapshot, bool) {
+	complete := h.cachedModelCatalog(ctx, cacheKey)
 	if provider == "hermes" {
 		partial := h.cachedModelCatalog(ctx, partialEffortCatalogKey(runtimeID))
 		if partial != nil && (complete == nil || partial.StoredAt.After(complete.StoredAt)) {
@@ -609,7 +610,7 @@ func (h *Handler) ReportModelListResult(w http.ResponseWriter, r *http.Request) 
 			// last known good catalog instead, labelled as cached so clients
 			// keep revalidating it. With nothing cached, this report's models
 			// are still the best the picker can offer.
-			if cached, _ := h.currentModelCatalog(r.Context(), runtimeID, rt.Provider); cached != nil {
+			if cached, _ := h.currentModelCatalog(r.Context(), runtimeID, runtimeID, rt.Provider); cached != nil {
 				models, unavailable, supported = cached.Models, cached.UnavailableModels, cached.Supported
 				storedAt := cached.StoredAt
 				cachedAt = &storedAt

@@ -308,7 +308,6 @@ func (h *Handler) steerCommentAgentTriggers(ctx context.Context, issue db.Issue,
 			continue
 		}
 		// M-359: key steered outcomes by agent+tier slot, like the
-		// enqueue results they merge into.
 		steered[commentEnqueueResultKey(trigger)] = commentEnqueueResult{status: DispatchSteered, reason: ReasonSteered}
 		h.signalTaskSupplement(ctx, bound.RuntimeID, bound.TaskID)
 	}
@@ -474,8 +473,10 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: created.CreatedAt, UpdatedAt: created.UpdatedAt, ParentID: created.ParentID,
 		WorkspaceID: created.WorkspaceID, ResolvedAt: created.ResolvedAt,
 		ResolvedByType: created.ResolvedByType, ResolvedByID: created.ResolvedByID,
+		PinnedAt: created.PinnedAt, PinnedByType: created.PinnedByType, PinnedByID: created.PinnedByID,
 		SourceTaskID: created.SourceTaskID, QuickActionID: created.QuickActionID,
-		ViaPluginID: created.ViaPluginID, Revision: created.Revision,
+		ViaPluginID: created.ViaPluginID, ActorSource: created.ActorSource,
+		ActorSourceLabel: created.ActorSourceLabel, Revision: created.Revision,
 		RecoverySettledAt: created.RecoverySettledAt, DeletedAt: created.DeletedAt,
 	}
 	resp := commentToResponse(comment, nil, nil)
@@ -487,9 +488,11 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		FailureReason: textToPtr(created.SupplementFailureReason),
 		DeliveredAt:   timestampToPtr(created.SupplementDeliveredAt),
 	}})
-	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), "member", uuidToString(authorID), map[string]any{
+	payload := map[string]any{
 		"comment": resp, "issue_title": issue.Title, "issue_revision": created.IssueRevision,
-	})
+	}
+	service.AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
+	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), "member", uuidToString(authorID), payload)
 	h.notifyTaskSupplementAvailable(r.Context(), task)
 	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), "member", uuidToString(authorID))
 	writeJSON(w, http.StatusCreated, resp)
@@ -774,6 +777,11 @@ type ackTaskSupplementRequest struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// ClaimTaskSupplement hands the daemon the next message for a running task.
+// Every running task polls it, and almost every poll finds nothing
+// (MUL-10995). An idle poll is answered from the claim gate when it can be,
+// and otherwise costs one read (GetTaskSupplementClaimState). The claiming
+// write runs only when that read finds something to claim.
 func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
 	taskUUID, ok := parseUUIDOrBadRequest(w, taskID, "task_id")
@@ -799,7 +807,7 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	}
 
 	state, err := h.Queries.GetTaskSupplementClaimState(r.Context(), db.GetTaskSupplementClaimStateParams{
-		TaskID: parseUUID(taskID), IncludeAgentAuthored: rendersAuthorType,
+		TaskID: taskUUID, IncludeAgentAuthored: rendersAuthorType,
 	})
 	if err != nil {
 		// The daemon interrupts the run on 404, so only a missing row may
@@ -853,6 +861,7 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	h.claimTaskSupplement(w, r, taskUUID, state.ChatSessionID.Valid && !state.IssueID.Valid, state.ScopeWorkspaceID, rendersAuthorType)
 }
 
+// claimTaskSupplement runs the claiming write for an authorized caller.
 func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, taskID pgtype.UUID, chatOnly bool, wsUUID pgtype.UUID, rendersAuthorType bool) {
 	if chatOnly {
 		row, err := h.Queries.ClaimNextChatTaskSupplement(r.Context(), taskID)
