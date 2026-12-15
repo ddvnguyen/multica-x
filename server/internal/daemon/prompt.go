@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -102,7 +103,15 @@ func backendResumeContinuityNotice(task Task) string {
 //
 // Returns "" when none of the blocks apply.
 func perTurnContextBlocks(task Task, opts promptOpts) string {
+	// The composer mode is computed once per prompt build by the caller and
+	// threaded through opts: recomputing it here from a task the retry path
+	// already mutated is how a delta-built omission and an init-built prompt
+	// desynced. When the caller did not thread a mode, fall back to computing
+	// it so older call sites keep their behavior.
 	delta := composerDeltaMode(task)
+	if opts.composerDeltaSet {
+		delta = opts.composerDelta
+	}
 	cursor := task.ContextCursor
 	var b strings.Builder
 	b.WriteString(buildSharedLocalDirectoryBlock(opts.sharedLocalDirectory))
@@ -307,6 +316,11 @@ type promptOpts struct {
 	worktreeBranch              string
 	worktreeBase                string
 	worktreeCommitsAllLeftovers bool
+	// composerDelta carries the turn-prompt mode computed once per prompt
+	// build. composerDeltaSet distinguishes an explicitly threaded init
+	// (false) from a caller that did not thread a mode at all.
+	composerDelta    bool
+	composerDeltaSet bool
 }
 
 // WithFreebuffDesktop selects the Desktop-specific introduction without
@@ -344,6 +358,15 @@ func WithMoctInject(block string) PromptOption {
 // to ask or proceed autonomously.
 func WithOwnerStatus(block string) PromptOption {
 	return func(o *promptOpts) { o.ownerStatus = block }
+}
+
+// WithComposerDeltaMode threads the turn-prompt mode computed once per prompt
+// build through to the prompt builder. Every prompt build — the initial build,
+// the clock-check rebuild, and the fresh-session retry — computes the mode
+// from its own task state and threads that value, so a task mutation between
+// two evaluations can never desync the daemon and prompt-builder decisions.
+func WithComposerDeltaMode(delta bool) PromptOption {
+	return func(o *promptOpts) { o.composerDelta, o.composerDeltaSet = delta, true }
 }
 
 // WithWorktreeReplayConflicts names the files whose merge this turn has to
@@ -1429,6 +1452,33 @@ func buildEditedTriggerNote(task Task) string {
 // resumed session receives, trigger or folded-in (MUL-8218).
 const editedCommentGuidance = "The text quoted in this prompt is the current version and the only one to act on; treat any earlier wording, and plans that depended on it, as withdrawn. Work already done in this session (file changes, commands, posted comments) still happened and was not rolled back — re-evaluate what remains against the current text instead of repeating it or assuming it was undone."
 
+// maxConsecutiveDeltaTurns bounds how many resumed turns may compose in delta
+// mode before forcing a full re-init. Provider-side compaction can silently
+// drop earlier memory/decision blocks the cursor still treats as seen, and a
+// session resumed every few hours would otherwise never re-init on the idle
+// bound alone. Ten keeps the token win of delta turns while bounding the drift
+// of a long-lived session.
+const maxConsecutiveDeltaTurns = 10
+
+// deltaTurnsCursorKey tracks the consecutive delta-turn count inside the
+// existing session_context_cursor part map, so no migration or claim change is
+// needed: the server already persists opaque (part, hash) rows. The value is a
+// base-10 count; absent or unparseable reads as zero.
+const deltaTurnsCursorKey = "delta_turns"
+
+// sessionStartCursorKey tracks when the current init/delta run of turns began,
+// as RFC3339 in the same cursor map. A session older than sessionAgeBound
+// re-inits even when every resume was recent, which is the conservative
+// fallback the plan asks for on providers without compaction hooks. Absent on
+// pre-change cursors, which then rely on the turn-count cap until their next
+// init writes it.
+const sessionStartCursorKey = "session_start"
+
+// sessionAgeBound caps the total age of one init/delta run of turns. It
+// matches the existing idle bound so a session resumed every few hours still
+// re-inits on age after the same interval that an idle session re-inits on.
+const sessionAgeBound = 6 * time.Hour
+
 // composerDeltaMode reports whether this run should compose its turn-prompt
 // layer in delta mode (M-830). It is the single decision point shared by the
 // daemon and the prompt builder, so the two never disagree about whether a
@@ -1450,10 +1500,11 @@ func composerDeltaMode(task Task) bool {
 	// "memory" and "owner_status" are tracked separately from the turn-prompt
 	// part set: they are claim-scoped blocks whose own omission rules decide
 	// whether they are sent, so their presence in the cursor must not be read
-	// as a part-set change (M-830, M-831).
+	// as a part-set change (M-830, M-831). The delta bookkeeping keys below
+	// are likewise excluded: they bound delta runs, they are not prompt parts.
 	current := currentTurnPromptPartKeys(task)
 	for k := range task.ContextCursor {
-		if k == "memory" || k == ownerStatusCursorKey {
+		if k == "memory" || k == ownerStatusCursorKey || k == deltaTurnsCursorKey || k == sessionStartCursorKey {
 			continue
 		}
 		if !current[k] {
@@ -1465,6 +1516,22 @@ func composerDeltaMode(task Task) bool {
 			return false
 		}
 	}
+	// Too many consecutive delta turns -> init. Absent or unparseable counts
+	// as zero so pre-change cursors keep working until their next init.
+	if n, err := strconv.Atoi(strings.TrimSpace(task.ContextCursor[deltaTurnsCursorKey])); err == nil {
+		if n >= maxConsecutiveDeltaTurns {
+			return false
+		}
+	}
+	// Session run older than the age bound -> init. Absent or unparseable
+	// starts do not force init, so old cursors rely on the turn-count cap.
+	if start := strings.TrimSpace(task.ContextCursor[sessionStartCursorKey]); start != "" {
+		if t, err := time.Parse(time.RFC3339, start); err == nil {
+			if time.Since(t) > sessionAgeBound {
+				return false
+			}
+		}
+	}
 	// Session older than 6h -> init.
 	if ended := strings.TrimSpace(task.PriorSessionEndedAt); ended != "" {
 		if t, err := time.Parse(time.RFC3339, ended); err == nil {
@@ -1474,6 +1541,29 @@ func composerDeltaMode(task Task) bool {
 		}
 	}
 	return true
+}
+
+// nextDeltaCursorMeta advances the delta bookkeeping keys for the cursor this
+// run commits. An init run restarts the run of turns at zero from now; a delta
+// run increments the previous count and keeps its start, seeding both from
+// now when the previous cursor predates them. Pure so the commit site and the
+// tests share one rule.
+func nextDeltaCursorMeta(prev map[string]string, wasDelta bool, now time.Time) (deltaTurns, sessionStart string) {
+	now = now.UTC()
+	if !wasDelta {
+		return "0", now.Format(time.RFC3339)
+	}
+	n := 0
+	if raw := strings.TrimSpace(prev[deltaTurnsCursorKey]); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
+			n = parsed
+		}
+	}
+	start := strings.TrimSpace(prev[sessionStartCursorKey])
+	if _, err := time.Parse(time.RFC3339, start); err != nil {
+		start = now.Format(time.RFC3339)
+	}
+	return strconv.Itoa(n + 1), start
 }
 
 // currentTurnPromptPartKeys returns the set of non-empty turn-prompt parts

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -2742,8 +2743,8 @@ func TestComposerDeltaModeAgeCheck(t *testing.T) {
 	recentTime := time.Now().Add(-1 * time.Hour).Format(time.RFC3339)
 
 	tests := []struct {
-		name     string
-		endedAt  string
+		name      string
+		endedAt   string
 		wantDelta bool
 	}{
 		{"no end time (assume recent)", "", true},
@@ -2960,10 +2961,10 @@ func TestMemoryPartDeltaStamping(t *testing.T) {
 		t.Parallel()
 		// Simulate a part that was stamped delta+reused on the main build.
 		memoryPart := initctx.PartReport{
-			Part:    initctx.PartMemory,
+			Part:     initctx.PartMemory,
 			Measured: true,
-			Mode:    "delta",
-			Reused:  true,
+			Mode:     "delta",
+			Reused:   true,
 		}
 		// Fresh retry resets (daemon.go ~10844-10845).
 		memoryPart.Mode = "init"
@@ -3103,4 +3104,205 @@ func TestMemoryPartDeltaStamping(t *testing.T) {
 			t.Error("composerDeltaMode = false; expected delta mode when cursor has only 'memory' and no turn-prompt parts are present")
 		}
 	})
+}
+
+// --- M-896: delta-turn hardening ---
+
+// TestComposerDeltaModeTurnCap verifies the consecutive-delta-turn bound: a
+// cursor at or above the cap forces init even with a valid cursor and fresh
+// hashes, while below the cap still allows delta.
+func TestComposerDeltaModeTurnCap(t *testing.T) {
+	t.Parallel()
+
+	base := func(turns string) Task {
+		return Task{
+			ContextComposerDelta: true,
+			PriorSessionID:       "sess-1",
+			ContextCursor: map[string]string{
+				"memory":      "hash1",
+				"delta_turns": turns,
+			},
+		}
+	}
+
+	if got := composerDeltaMode(base("0")); !got {
+		t.Error("composerDeltaMode = false with delta_turns=0, want delta")
+	}
+	if got := composerDeltaMode(base("9")); !got {
+		t.Error("composerDeltaMode = false with delta_turns=9, want delta")
+	}
+	if got := composerDeltaMode(base(strconv.Itoa(maxConsecutiveDeltaTurns))); got {
+		t.Errorf("composerDeltaMode = true at the cap (%d), want init", maxConsecutiveDeltaTurns)
+	}
+	if got := composerDeltaMode(base("99")); got {
+		t.Error("composerDeltaMode = true above the cap, want init")
+	}
+	// Unparseable counts as zero: pre-change cursors keep working.
+	if got := composerDeltaMode(base("not-a-number")); !got {
+		t.Error("composerDeltaMode = false with unparseable delta_turns, want delta")
+	}
+}
+
+// TestComposerDeltaModeSessionStartAge verifies the session-start age bound: a
+// run of turns older than the bound re-inits even when every resume was
+// recent, while a recent start still allows delta.
+func TestComposerDeltaModeSessionStartAge(t *testing.T) {
+	t.Parallel()
+
+	oldStart := time.Now().Add(-7 * time.Hour).Format(time.RFC3339)
+	recentStart := time.Now().Add(-1 * time.Hour).Format(time.RFC3339)
+
+	for _, tt := range []struct {
+		name  string
+		start string
+		want  bool
+	}{
+		{"absent start allows delta", "", true},
+		{"recent start allows delta", recentStart, true},
+		{"old start forces init", oldStart, false},
+		{"unparseable start allows delta", "not-a-time", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			task := Task{
+				ContextComposerDelta: true,
+				PriorSessionID:       "sess-1",
+				ContextCursor: map[string]string{
+					"memory":        "hash1",
+					"session_start": tt.start,
+				},
+			}
+			if tt.start == "" {
+				delete(task.ContextCursor, "session_start")
+			}
+			if got := composerDeltaMode(task); got != tt.want {
+				t.Errorf("composerDeltaMode() = %v with session_start=%q, want %v", got, tt.start, tt.want)
+			}
+		})
+	}
+}
+
+// TestComposerDeltaModeIgnoresBookkeepingKeys verifies the delta bookkeeping
+// keys never read as a part-set change on their own.
+func TestComposerDeltaModeIgnoresBookkeepingKeys(t *testing.T) {
+	t.Parallel()
+
+	task := Task{
+		ContextComposerDelta: true,
+		PriorSessionID:       "sess-1",
+		ContextCursor: map[string]string{
+			"memory":        "hash1",
+			"delta_turns":   "3",
+			"session_start": time.Now().Add(-1 * time.Hour).Format(time.RFC3339),
+		},
+	}
+	if !composerDeltaMode(task) {
+		t.Error("composerDeltaMode = false with only bookkeeping keys beside memory, want delta")
+	}
+}
+
+// TestNextDeltaCursorMeta verifies the cursor commit advances the bookkeeping:
+// init restarts the run of turns, delta increments it and keeps its start.
+func TestNextDeltaCursorMeta(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	start := now.Add(-1 * time.Hour).Format(time.RFC3339)
+
+	t.Run("init resets count and start", func(t *testing.T) {
+		t.Parallel()
+		prev := map[string]string{"delta_turns": "9", "session_start": start}
+		turns, gotStart := nextDeltaCursorMeta(prev, false, now)
+		if turns != "0" {
+			t.Errorf("delta_turns = %q after init, want %q", turns, "0")
+		}
+		if gotStart != now.Format(time.RFC3339) {
+			t.Errorf("session_start = %q after init, want %q", gotStart, now.Format(time.RFC3339))
+		}
+	})
+
+	t.Run("delta increments and keeps start", func(t *testing.T) {
+		t.Parallel()
+		prev := map[string]string{"delta_turns": "3", "session_start": start}
+		turns, gotStart := nextDeltaCursorMeta(prev, true, now)
+		if turns != "4" {
+			t.Errorf("delta_turns = %q after delta, want %q", turns, "4")
+		}
+		if gotStart != start {
+			t.Errorf("session_start = %q after delta, want %q", gotStart, start)
+		}
+	})
+
+	t.Run("delta seeds missing keys from now", func(t *testing.T) {
+		t.Parallel()
+		turns, gotStart := nextDeltaCursorMeta(map[string]string{"memory": "hash1"}, true, now)
+		if turns != "1" {
+			t.Errorf("delta_turns = %q with missing count, want %q", turns, "1")
+		}
+		if gotStart != now.Format(time.RFC3339) {
+			t.Errorf("session_start = %q with missing start, want %q", gotStart, now.Format(time.RFC3339))
+		}
+	})
+}
+
+// TestPerTurnContextBlocksThreadedMode verifies the single-decision rule: the
+// prompt builder uses the threaded mode even when the task was mutated after
+// the mode was computed, so the daemon and prompt-builder decisions cannot
+// desync across the fresh-session retry.
+func TestPerTurnContextBlocksThreadedMode(t *testing.T) {
+	t.Parallel()
+
+	workflowProbe := Task{IssueID: "issue-1", ProjectWorkflow: &ProjectWorkflowData{Brief: "workflow content"}}
+	decisionProbe := Task{IssueID: "issue-1", DecisionRecords: []DecisionRecordData{{ID: "dr-1", Problem: "test problem", Decided: "test decision", Rationale: "test rationale", Scope: "issue"}}}
+	parentProbe := Task{IssueID: "issue-1", ParentIssue: &ParentIssueData{ID: "parent-1", Title: "Parent Issue", Status: "in_progress"}}
+	workflowBlock := buildProjectWorkflowBlock(workflowProbe)
+	decisionBlock := buildIssueDecisionRecordsBlock(decisionProbe)
+	parentBlock := buildParentIssueBlock(parentProbe)
+	if workflowBlock == "" || decisionBlock == "" || parentBlock == "" {
+		t.Skip("test requires non-empty workflow/decision/parent blocks")
+	}
+	cursor := map[string]string{
+		"memory":           "some-hash",
+		"workflow":         initctx.Hash(workflowBlock),
+		"decision_records": initctx.Hash(decisionBlock),
+		"parent":           initctx.Hash(parentBlock),
+	}
+
+	deltaTask := Task{
+		IssueID:              "issue-1",
+		ContextComposerDelta: true,
+		PriorSessionID:       "sess-1",
+		ContextCursor:        cursor,
+		ProjectWorkflow:      &ProjectWorkflowData{Brief: "workflow content"},
+		DecisionRecords:      []DecisionRecordData{{ID: "dr-1", Problem: "test problem", Decided: "test decision", Rationale: "test rationale", Scope: "issue"}},
+		ParentIssue:          &ParentIssueData{ID: "parent-1", Title: "Parent Issue", Status: "in_progress"},
+	}
+	if !composerDeltaMode(deltaTask) {
+		t.Fatal("fixture task is not delta-eligible; cannot test threading")
+	}
+
+	// Mutate the task the way the fresh-session retry does: the recomputed
+	// mode is init, but the threaded decision stays delta and the prompt
+	// must still omit the unchanged part.
+	mutated := deltaTask
+	mutated.PriorSessionID = ""
+	mutated.PriorSessionResumeUnavailable = true
+	if composerDeltaMode(mutated) {
+		t.Fatal("mutated task still computes delta; fixture does not model the retry")
+	}
+	threaded := perTurnContextBlocks(mutated, promptOpts{composerDelta: true, composerDeltaSet: true})
+	if strings.Contains(threaded, "[Project workflow]") {
+		t.Error("threaded delta=true still rendered the unchanged workflow part after the task mutated to init")
+	}
+	unthreaded := perTurnContextBlocks(mutated, promptOpts{})
+	if !strings.Contains(unthreaded, "[Project workflow]") {
+		t.Error("recomputed init mode omitted the workflow part; expected the full init prompt")
+	}
+
+	// The other direction: a delta-eligible task with a threaded init still
+	// renders the full prompt.
+	initThreaded := perTurnContextBlocks(deltaTask, promptOpts{composerDelta: false, composerDeltaSet: true})
+	if !strings.Contains(initThreaded, "[Project workflow]") {
+		t.Error("threaded delta=false omitted the workflow part on a delta-eligible task")
+	}
 }

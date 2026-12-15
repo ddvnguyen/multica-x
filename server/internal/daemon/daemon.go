@@ -10355,6 +10355,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// M-831: the owner-status part carries the same mode, and its own omission
 	// rule decides Reused (planOwnerStatusPart).
 	deltaMode := composerDeltaMode(task)
+	// Thread the once-computed mode through every prompt build below. The
+	// prompt builder uses the threaded value instead of recomputing it, so a
+	// task mutation between two evaluations (fresh-session retry, clock-check
+	// retirement) can never desync the daemon and prompt-builder decisions.
+	promptOptions = append(promptOptions, WithComposerDeltaMode(deltaMode))
+	commitDelta := deltaMode
 	if deltaMode {
 		memoryPart.Mode = "delta"
 		if task.ContextCursor["memory"] == initctx.Hash(memoryBlock) {
@@ -10757,6 +10763,22 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			runtimeBrief = freshBrief
 			runtimeBriefWritten = true
 		}
+		// The retirement cleared the resume, so recompute the mode for this
+		// rebuild and re-thread it: the shared slice still carries the
+		// pre-retirement value.
+		clockDelta := composerDeltaMode(task)
+		promptOptions = append(promptOptions, WithComposerDeltaMode(clockDelta))
+		commitDelta = clockDelta
+		if clockDelta {
+			memoryPart.Mode = "delta"
+			memoryPart.Reused = task.ContextCursor["memory"] == initctx.Hash(memoryBlock)
+		} else {
+			memoryPart.Mode = "init"
+			memoryPart.Reused = false
+		}
+		ownerPlan := planOwnerStatusPart(task, ownerStatusBlock, ownerStatus.State, clockDelta)
+		ownerStatusPart.Mode = ownerPlan.Mode
+		ownerStatusPart.Reused = ownerPlan.Reused
 		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
 	}
 	backend, err := agent.ResolveBackend(provider, backendConfig)
@@ -11002,6 +11024,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if b := buildParentIssueBlock(task); b != "" {
 				cursor["parent"] = initctx.Hash(b)
 			}
+			// Bound consecutive delta turns and the total age of one run of
+			// turns. Stored in the same cursor map so no migration or claim
+			// change is needed; excluded from the part-set check.
+			deltaTurns, sessionStart := nextDeltaCursorMeta(task.ContextCursor, commitDelta, time.Now())
+			cursor[deltaTurnsCursorKey] = deltaTurns
+			cursor[sessionStartCursorKey] = sessionStart
 			if len(cursor) > 0 {
 				taskResult.ContextCursor = cursor
 			}
@@ -11219,9 +11247,22 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		execOpts.ForkParent, execOpts.Seed = "", ""
 		task.PriorSessionID = ""
 		task.PriorSessionResumeUnavailable = true
-		// M-830: a fresh retry always rebuilds in init mode.
-		memoryPart.Mode = "init"
-		memoryPart.Reused = false
+		// M-830: a fresh retry always rebuilds in init mode. Recompute from
+		// the mutated task and re-thread it so the rebuilt prompt and the
+		// run-row reports agree on the same single decision.
+		freshDelta := composerDeltaMode(task)
+		promptOptions = append(promptOptions, WithComposerDeltaMode(freshDelta))
+		commitDelta = freshDelta
+		if freshDelta {
+			memoryPart.Mode = "delta"
+			memoryPart.Reused = task.ContextCursor["memory"] == initctx.Hash(memoryBlock)
+		} else {
+			memoryPart.Mode = "init"
+			memoryPart.Reused = false
+		}
+		ownerPlan := planOwnerStatusPart(task, ownerStatusBlock, ownerStatus.State, freshDelta)
+		ownerStatusPart.Mode = ownerPlan.Mode
+		ownerStatusPart.Reused = ownerPlan.Reused
 		execOpts.ResumeContinuityNotice = ""
 		taskCtx.PriorSessionResumed = false
 		runtimeBriefWritten = false
