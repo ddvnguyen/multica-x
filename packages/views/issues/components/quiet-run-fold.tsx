@@ -34,7 +34,7 @@ export function QuietRunFold({ runs, expanded, onToggle }: {
       >
         <ChevronRight
           className={cn(
-            "h-3 w-3 shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "h-3 w-3 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
             expanded && "rotate-90",
           )}
         />

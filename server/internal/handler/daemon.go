@@ -398,7 +398,7 @@ func normalizeWorkspaceRepos(repos []RepoData) []RepoData {
 			continue
 		}
 		seen[url] = struct{}{}
-		normalized = append(normalized, RepoData{URL: url, Description: repo.Description})
+		normalized = append(normalized, RepoData{URL: url, Description: repo.Description, Ref: repo.Ref, SparsePaths: repo.SparsePaths})
 	}
 	return normalized
 }
@@ -1455,6 +1455,10 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("deregister: runtime not authorized for caller", "runtime_id", rid)
 			continue
 		}
+		if patBoundToOtherWorkspace(r, wsID) {
+			slog.Warn("deregister: runtime in a different workspace than the bound PAT", "runtime_id", rid)
+			continue
+		}
 
 		if err := h.setRuntimeOffline(r.Context(), rt.ID, req.OfflineReasons[rid]); err != nil {
 			slog.Warn("deregister: failed to set offline", "runtime_id", rid, "error", err)
@@ -2369,6 +2373,11 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		// with a NULL daemon_id (e.g. cloud runtimes) are not machine-pinned, so
 		// they stay claimable — same tolerance as the WS handler.
 		if rt.DaemonID.Valid && rt.DaemonID.String != req.DaemonID {
+			continue
+		}
+		// Workspace-bound PAT (MUL-10994): a runtime in another workspace is
+		// not claimable by a token bound elsewhere.
+		if patBoundToOtherWorkspace(r, uuidToString(rt.WorkspaceID)) {
 			continue
 		}
 		runtimeByID[uuidToString(rt.ID)] = rt

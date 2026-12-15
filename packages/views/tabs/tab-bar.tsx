@@ -477,7 +477,7 @@ function SortableTabItemView({
               "pointer-events-none absolute inset-x-0 rounded-lg transition-colors",
               compact ? "inset-y-1" : "inset-y-1.5",
               isActive
-                ? "bg-page-canvas shadow-[var(--surface-shadow)] ring-1 ring-surface-border"
+                ? "bg-page-canvas shadow-surface ring-1 ring-surface-border"
                 : "bg-page-canvas/50 group-hover/tab:bg-page-canvas/80",
               isDragging && "opacity-60",
             )}

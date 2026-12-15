@@ -31,7 +31,7 @@ function McpOAuthAuthorizeRouteContent() {
   if (isLoading || !user) {
     return (
       <div className="flex h-full items-center justify-center bg-background">
-        <Loader2 className="size-6 animate-spin text-muted-foreground motion-reduce:animate-none" />
+        <Loader2 className="size-6 animate-spin motion-reduce:animate-none text-muted-foreground motion-reduce:animate-none" />
       </div>
     );
   }

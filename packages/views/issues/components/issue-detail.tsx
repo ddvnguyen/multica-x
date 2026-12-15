@@ -711,7 +711,7 @@ function ActivityBlock({
         >
           <ChevronRight
             className={cn(
-              "h-3 w-3 shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+              "h-3 w-3 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
               expanded && "rotate-90",
             )}
           />
@@ -1326,7 +1326,7 @@ export function IssueLoadError({
         actions={
           <>
             <Button size="sm" disabled={isRetrying} aria-busy={isRetrying} onClick={() => { void onRetry(); }}>
-              {isRetrying && <Loader2 aria-hidden="true" className="animate-spin" />}
+              {isRetrying && <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
               {t(($) => $.detail.load_retry)}
             </Button>
             {showBackLink && (
@@ -4562,7 +4562,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   >
                     <ChevronDown
                       className={cn(
-                        "h-3.5 w-3.5 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+                        "h-3.5 w-3.5 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
                         subIssuesCollapsed && "-rotate-90",
                       )}
                     />

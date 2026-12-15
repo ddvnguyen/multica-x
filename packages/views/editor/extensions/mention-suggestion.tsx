@@ -1382,7 +1382,7 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
         data-kind="tier"
         role="listbox"
         aria-label={t(($) => $.mention.tier_list_label)}
-        className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto overscroll-contain rounded-md border bg-popover py-1 shadow-md"
+        className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto overscroll-contain rounded-md border bg-popover py-1 shadow-surface"
       >
         {items.map((item, i) => (
           <button

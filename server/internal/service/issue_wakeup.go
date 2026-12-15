@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -870,7 +871,10 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 		}
 		if len(dueQ) == 0 && !dueDrained && room > 0 {
 			limit := min(wakeupTickBatch-len(inputQ), room)
-			rows, err := s.Tasks.Queries.ListDueWakeups(ctx, db.ListDueWakeupsParams{WorkspaceIds: workspaceIDs, SkipIds: claimed, RowLimit: int32(limit)})
+			rows, err := dbreader.Read(ctx, s.Tasks.readSelector(), dbreader.BusinessWakeupDueScan, dbreader.EventualConsistency,
+				func(ctx context.Context, q *db.Queries) ([]db.IssueWakeup, error) {
+					return q.ListDueWakeups(ctx, db.ListDueWakeupsParams{WorkspaceIds: workspaceIDs, SkipIds: claimed, RowLimit: int32(limit)})
+				})
 			if err != nil {
 				return errors.Join(append(errs, err)...)
 			}

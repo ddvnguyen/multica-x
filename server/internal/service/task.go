@@ -9355,6 +9355,9 @@ func taskEvent(eventType, workspaceID string, task db.AgentTaskQueue, extra ...m
 }
 
 func (s *TaskService) publishTaskEvent(eventType, workspaceID string, task db.AgentTaskQueue, extra ...map[string]any) {
+	if s.TerminalWakeup != nil && task.RuntimeID.Valid && (eventType == protocol.EventTaskCompleted || eventType == protocol.EventTaskFailed || eventType == protocol.EventTaskCancelled) {
+		s.TerminalWakeup.NotifyTaskTerminal(util.UUIDToString(task.RuntimeID), util.UUIDToString(task.ID))
+	}
 	if workspaceID == "" {
 		return
 	}

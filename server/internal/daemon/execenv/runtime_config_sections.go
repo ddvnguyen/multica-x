@@ -373,7 +373,7 @@ func writeCommandsCatalogue(b *strings.Builder, desktop, docsEnabled bool, statu
 	b.WriteString("- `multica issue wakeup <create|list|get|update|disable|trigger|delete|runs|events>` — persist an event, condition or time wakeup on this issue, then finish the current run. When the platform can check the fact itself, use one `--until-*` condition so no run starts before it holds; check the rule's `last_error` for missing PR links or snapshots, which are retried automatically. Conditions, PR rules and actor filters: `multica issue wakeup create --help` and the multica-platform issues reference.\n")
 	b.WriteString("- `multica issue children <id> [--output json]` — list a parent's sub-issues grouped by stage.\n")
 	if docsEnabled {
-		b.WriteString("- `multica doc list|search|get|create|edit|update|move|history|restore|comment|folder` — workspace docs and folders. Partial edits address content by exact text (`doc edit --old` / `--old-file`); full rewrites need `--base-revision` from `multica doc get`; discussion replies go through `doc comment add --parent`. Details: `multica doc <command> --help`.\n")
+		b.WriteString("- `multica doc list|search|get|edit|update|move|history|restore|comment|folder` — read and maintain existing workspace docs and folders (the shared knowledge base / SSOT; `doc folder list|update|move`). `doc search <query>` matches titles and content; people may be editing a doc live, so change part of it with `doc edit <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes); `doc update` rewrites the whole doc and needs `--base-revision` from `multica doc get`; `doc comment list <id>` shows the open review threads on a doc and `doc comment add <id> --parent <comment-id>` replies in one; `doc history` / `doc restore` read and roll back versions. Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.\n")
 	}
 	b.WriteString("- `multica issue comment add <issue-id> [--content \"...\" | --content-file <path> | --content-stdin] [--parent <comment-id>] [--attachment <path>]` — post a comment. ")
 	if desktop {
@@ -416,6 +416,7 @@ func writeShellSafety(b *strings.Builder, kind taskKind) {
 		return
 	}
 	b.WriteString("Commits use the user's configured Git identity; keep it unless asked. For a requested override in a managed checkout use `git config --worktree user.name` / `user.email` — plain or `--local` config can leak into a shared cache; never change the global identity.\n\n")
+	b.WriteString("A `## Managed Git Identity` block in the per-turn message overrides this rule.\n\n")
 	// refs/stash belongs to the shared repository cache, not to a worktree, so
 	// every agent checkout of one repo pushes and pops the same list (MUL-8989:
 	// a `git stash pop` applied another agent's edits).
@@ -600,6 +601,7 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Repositories\n\n")
 	b.WriteString("Available in this workspace — `multica repo checkout <url> [--ref <branch-or-sha>]` to fetch (creates a repository checkout on a dedicated branch).\n\n")
 	pinned := false
+	hasSparse := false
 	for _, repo := range ctx.Repos {
 		line := "- " + repo.URL
 		if repo.Description != "" {
@@ -614,7 +616,24 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 			pinned = true
 			line += fmt.Sprintf(" (starts from `%s`)", ref)
 		}
+		if len(repo.SparsePaths) > 0 {
+			quoted := make([]string, 0, len(repo.SparsePaths))
+			for _, p := range repo.SparsePaths {
+				if p = strings.TrimSpace(p); p != "" {
+					quoted = append(quoted, "`"+p+"`")
+				}
+			}
+			if len(quoted) > 0 {
+				hasSparse = true
+				line += " (sparse paths: " + strings.Join(quoted, ", ") + ")"
+			}
+		}
 		b.WriteString(line + "\n")
+	}
+	if hasSparse {
+		b.WriteString("\nA repository listing sparse paths is checked out in cone mode automatically (root files plus the listed directories). ")
+		b.WriteString("To read or edit other directories, run `git sparse-checkout add <dir>` inside the checkout, or `git sparse-checkout disable` to expand it fully. ")
+		b.WriteString("`--no-sparse` only applies to a repository's first checkout in this task; re-running `multica repo checkout` on this task's branch keeps the checkout sparse.\n")
 	}
 	if pinned {
 		// A project pins a repo because its work lives on that line, so a pull
@@ -813,7 +832,7 @@ func writeWorkflowChat(b *strings.Builder, desktop bool) {
 // and travel in the per-turn user message.
 func writeWorkflowDocComment(b *strings.Builder) {
 	b.WriteString("**You were asked for in a discussion on a Multica doc.** There is no Multica issue for this run; the per-turn user message names the doc, the discussion and the comment to answer.\n\n")
-	b.WriteString("- Read the doc and the whole discussion before answering.\n")
+
 	b.WriteString("- You may change the doc when the discussion asks for it or it is clearly the best answer; every change is kept in the doc's history.\n")
 	b.WriteString("- You can only reply in the discussion that asked for you. Starting a discussion, resolving one and deleting comments are left to people.\n")
 	b.WriteString("- If the task requires code, use `multica repo checkout <url>` to get it first.\n\n")
