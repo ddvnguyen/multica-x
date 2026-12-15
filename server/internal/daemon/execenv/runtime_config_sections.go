@@ -1488,12 +1488,28 @@ func writeMemoryNudgeForProvider(b *strings.Builder, kind taskKind, ctx TaskCont
 // S4 (M-668) splits it: writeOutputBody is the context-free part the shared
 // static layer renders, and the per-agent final-results warning for an issue
 // run stays in CLAUDE.md (writeFinalResults).
+func writeDocsBoundary(b *strings.Builder, kind taskKind, docsEnabled bool) {
+	if !docsEnabled {
+		return
+	}
+	surfaceHint := "deliver those on this surface instead"
+	switch kind {
+	case kindIssue:
+		surfaceHint = "deliver those in your comment on the issue instead"
+	case kindChat:
+		surfaceHint = "deliver those in your reply in this chat instead"
+	case kindDocComment:
+		surfaceHint = "deliver those in your reply in this discussion instead"
+	}
+	b.WriteString("\n**Workspace Docs are the shared knowledge base (SSOT), not a dropbox for task output:** Docs hold enduring references the team comes back to (runbooks, policies, templates, or living docs a workflow reads by ID). Never create a new doc just to keep a reply short or to park a one-off research report, analysis, draft, or checklist — " + surfaceHint + ". Only run `multica doc create` or `multica doc folder create` when the user or task instructions (issue, comment, or autopilot prompt) explicitly ask for one; reading and updating existing docs (`doc get` / `doc edit` / `doc update`) remain fine whenever the task references them.\n")
+}
+
 func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 	b.WriteString("## Output\n\n")
 	if kind == kindIssue {
 		writeFinalResultsWarning(b, ctx)
 	}
-	writeOutputBody(b, kind, ctx.ChatChannelType)
+	writeOutputBody(b, kind, ctx.ChatChannelType, ctx.DocsEnabled)
 	b.WriteString("\n")
 	writeDeliveryInvariant(b)
 }
@@ -1502,7 +1518,7 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 // writeOutput except the per-agent final-results warning.
 func writeOutputStatic(b *strings.Builder, input StaticLayerInput) {
 	b.WriteString("## Output\n\n")
-	writeOutputBody(b, input.kind, input.chatChannelType)
+	writeOutputBody(b, input.kind, input.chatChannelType, input.docsEnabled)
 	b.WriteString("\n")
 	writeDeliveryInvariant(b)
 }
@@ -1529,11 +1545,12 @@ func writeFinalResultsWarning(b *strings.Builder, ctx TaskContextForEnv) {
 
 // writeOutputBody emits the per-kind delivery policy every agent in the
 // workspace shares, so the shared layer can hold it.
-func writeOutputBody(b *strings.Builder, kind taskKind, chatChannelType string) {
+func writeOutputBody(b *strings.Builder, kind taskKind, chatChannelType string, docsEnabled bool) {
 	switch kind {
 	case kindAutopilotRunOnly:
 		b.WriteString("This is a run-only autopilot task, so there may be no issue comment to post. Your final assistant output is captured automatically as the autopilot run result. Keep it concise and state the outcome.\n\n")
 		b.WriteString("**Delivering files here:** this surface is text-only — the run result carries no attachments. Describe what you produced; do not link its path.\n")
+		writeDocsBoundary(b, kind, docsEnabled)
 	case kindQuickCreate:
 		b.WriteString("This is a quick-create task. There is NO existing issue to comment on. Your final stdout is captured automatically, and the platform turns it into the user's success or `quick_create_failed` inbox item based on whether `multica issue create` succeeded. What to print in each case is stated once, under `## Workflow`.\n\n")
 		b.WriteString("**Delivering files here:** your stdout is text-only. A file that belongs to the new issue goes on the `multica issue create` call itself via `--attachment <path>`; never put its path in the description or in your stdout line.\n")
@@ -1541,6 +1558,7 @@ func writeOutputBody(b *strings.Builder, kind taskKind, chatChannelType string) 
 		b.WriteString("⚠️ **Your result MUST be delivered as one reply in the doc discussion, with the `multica doc comment add` command the per-turn user message gives you.** The user does NOT see your terminal output or run logs — only the discussion.\n\n")
 		b.WriteString("Keep the reply concise and natural — state the outcome, not the process. Do NOT post progress updates.\n\n")
 		b.WriteString("**Delivering files here:** a doc reply carries no attachments. Describe what you produced in words; do not link its path.\n")
+		writeDocsBoundary(b, kind, docsEnabled)
 	case kindChat:
 		b.WriteString("This is a chat session. Your reply is delivered directly to the chat window the user is reading.\n\n")
 		// Two-layer channel policy (MUL-4899). This is the DELIVERY layer, and
@@ -1569,11 +1587,13 @@ func writeOutputBody(b *strings.Builder, kind taskKind, chatChannelType string) 
 			b.WriteString("**Delivering files here:** run `multica attachment upload <local-path>` — it binds the file to your reply and it renders as an attachment card. That command is the ONLY way a file reaches the user; a path written into your reply text is not.\n")
 			writeInlineBlocksPolicy(b)
 		}
+		writeDocsBoundary(b, kind, docsEnabled)
 	default:
 		b.WriteString("**Post at most ONE comment per run — your final result, only when there is a real update, before this turn exits.** Do NOT post progress updates or plans along the way. With a trigger comment, reply with that turn's `--parent`. A run with no real update checks in: `multica issue wakeup checkin` inside a `[WAKEUP]` block, `multica issue checkin` otherwise.\n\n")
 		b.WriteString("Keep comments concise and natural — state the outcome, not the process.\n\n")
 		b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
 		writeInlineBlocksPolicy(b)
+		writeDocsBoundary(b, kind, docsEnabled)
 	}
 }
 
