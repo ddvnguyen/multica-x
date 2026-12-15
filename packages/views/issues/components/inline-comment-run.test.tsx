@@ -84,9 +84,11 @@ describe("InlineCommentRun", () => {
       { task_id: id, issue_id: "issue", seq: 2, type: "tool_result", tool: "exec_command", output: "ok", created_at: "2026-09-07T00:00:06Z" },
       { task_id: id, issue_id: "issue", seq: 3, type: "text", content: "Only touching web now.", created_at: "2026-09-07T00:00:20Z" },
     ]);
-    setup(task(), false, "inline", [{
-      id: "steer", actorType: "member", actorId: "user",
-      content: "Leave desktop alone.", deliveredAt: "2026-09-07T00:00:10Z",
+    const { client } = setup(task());
+    client.setQueryData<TimelineEntry[]>(issueKeys.timeline("issue"), [{
+      id: "steer", type: "comment", actor_type: "member", actor_id: "user",
+      content: "Leave desktop alone.", created_at: "2026-09-07T00:00:08Z",
+      supplements: [{ task_id: id, agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T00:00:10Z" }],
     }]);
     await screen.findByText("Only touching web now.");
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
@@ -368,9 +370,8 @@ describe("InlineCommentRun", () => {
     expect(progress).not.toHaveClass("shimmer-text");
     expect(progress.closest("[data-run-summary]")).toHaveClass("h-[1lh]", "overflow-hidden");
     expect(document.querySelector("[data-run-loading-indicator]")).toHaveClass(
-      "animate-spin",
-      "[animation-duration:900ms]",
-      "motion-reduce:animate-none",
+      "motion-safe:animate-spin",
+      "motion-safe:[animation-duration:900ms]",
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const toggle = screen.getByRole("button", { name: /View activity/ });
@@ -662,16 +663,6 @@ describe("PlacedInlineCommentRun below a published reply", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
   });
-});
-
-it.each(["inline", "header"] as const)("passes steering replies to the %s full log", async (presentation) => {
-  vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
-  setup(task(), false, presentation, [{
-    id: "reply-1", actorType: "user", actorId: "user-1",
-    content: "Check the boundary case.", deliveredAt: "2026-09-07T00:00:10Z",
-  }]);
-  fireEvent.click(screen.getByRole("button", { name: "Open full log" }));
-  expect(await screen.findByRole("dialog")).toHaveTextContent("Check the boundary case.");
 });
 
 describe("isSelectingTier (M-919)", () => {

@@ -171,6 +171,7 @@ describe("useVisualViewportKeyboard", () => {
     it("glues the overlay to the keyboard when its box ends above the layout bottom", () => {
       const ref = overlayIn({ top: 0, bottom: 752 });
       const { result } = renderHook(() => useVisualViewportKeyboard(ref));
+      focusComposer();
       act(() => vv.resize({ height: 500 }));
       expect(result.current).toEqual({ occludedBottom: 252, viewportHeight: 500 });
     });
@@ -178,6 +179,7 @@ describe("useVisualViewportKeyboard", () => {
     it("keeps the overlay below its box's top edge", () => {
       const ref = overlayIn({ top: 47, bottom: 800 });
       const { result } = renderHook(() => useVisualViewportKeyboard(ref));
+      focusComposer();
       act(() => vv.resize({ height: 500 }));
       expect(result.current).toEqual({ occludedBottom: 300, viewportHeight: 453 });
     });
@@ -185,14 +187,15 @@ describe("useVisualViewportKeyboard", () => {
     it("tracks a pan against the box", () => {
       const ref = overlayIn({ top: 47, bottom: 752 });
       const { result } = renderHook(() => useVisualViewportKeyboard(ref));
+      focusComposer();
       act(() => vv.resize({ height: 500, offsetTop: 120 }));
       expect(result.current).toEqual({ occludedBottom: 132, viewportHeight: 500 });
     });
 
     it("falls back to the layout viewport while the overlay has no containing block", () => {
-      const { result } = renderHook(() =>
-        useVisualViewportKeyboard({ current: document.createElement("div") }),
-      );
+      const ref = { current: document.createElement("div") };
+      const { result } = renderHook(() => useVisualViewportKeyboard(ref));
+      focusComposer();
       act(() => vv.resize({ height: 500 }));
       expect(result.current).toEqual({ occludedBottom: 300, viewportHeight: 500 });
     });

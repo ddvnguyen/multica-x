@@ -72,6 +72,7 @@ import { FileCardExtension } from "./file-card";
 import { ImageView } from "./image-view";
 import { BlockMathExtension, InlineMathExtension } from "./math";
 import { HighlightExtension } from "./highlight";
+import { CalloutExtension } from "./callout";
 import {
   ToggleContentExtension,
   ToggleExtension,
@@ -223,6 +224,7 @@ export function createEditorExtensions(
     BlockMathExtension,
     InlineMathExtension,
     HighlightExtension,
+    CalloutExtension,
     ToggleExtension,
     ToggleSummaryExtension,
     ToggleContentExtension,
