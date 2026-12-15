@@ -84,7 +84,7 @@ expect_usage_failure() {
     cat "$CALLS_FILE" >&2
     exit 1
   fi
-  if ! grep -q '^usage: .*test-go.sh \[--race\] \[--only regular|agent\]$' "$OUTPUT_FILE"; then
+  if ! grep -q '^usage: .*test-go.sh \[--race\] \[--only regular|agent|db|pkg\]$' "$OUTPUT_FILE"; then
     echo "$label did not print usage" >&2
     cat "$OUTPUT_FILE" >&2
     exit 1
