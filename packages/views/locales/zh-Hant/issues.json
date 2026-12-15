@@ -770,7 +770,7 @@
     "task_failed_single": "執行失敗",
     "wakeup_child_done_all_single": "子任務已結束",
     "wakeup_child_done_stage_single": "第 {{stage}} 階段的子任務已結束",
-    "wakeup_enabled": "啟用了喚醒規則：{{condition}} · 喚醒 {{agent}}",
+    "wakeup_enabled": "為 {{agent}} 開啟了喚醒：{{condition}}",
     "wakeup_updated": "編輯了 {{agent}} 的喚醒：{{condition}}",
     "wakeup_paused_stale": "喚醒已關閉：任務 72 小時內沒有實質活動",
     "wakeup_paused_project_closed": "喚醒已關閉：任務所屬專案已取消或封存",

@@ -825,7 +825,7 @@
     "task_failed_single": "запуск завершился с ошибкой",
     "wakeup_child_done_all_single": "Подзадача завершена",
     "wakeup_child_done_stage_single": "Подзадача этапа {{stage}} завершена",
-    "wakeup_enabled": "включил пробуждение: {{condition}} · разбудить {{agent}}",
+    "wakeup_enabled": "включил(а) пробуждение для {{agent}}: {{condition}}",
     "wakeup_updated": "изменил(а) пробуждение для {{agent}}: {{condition}}",
     "wakeup_paused_stale": "Будильник выключен: по задаче не было реальной активности 72 часа",
     "wakeup_paused_project_closed": "Будильник выключен: проект задачи отменён или архивирован",

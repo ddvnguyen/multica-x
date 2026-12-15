@@ -274,7 +274,7 @@ describe("ReportsPage", () => {
 
     fireEvent.click(screen.getByRole("checkbox"));
 
-    expect(screen.getByRole("checkbox")).toHaveProperty("checked", true);
+    expect(screen.getByRole("checkbox")).toBeChecked();
   });
 
   it("shows the empty state when there are no reports", () => {
