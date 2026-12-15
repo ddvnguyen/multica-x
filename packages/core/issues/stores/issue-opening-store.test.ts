@@ -42,7 +42,7 @@ describe("issue opening preference", () => {
   it("restores the saved choice on rehydration", async () => {
     useIssueOpeningStore.getState().setOpenMode("peek");
     const saved = storage.get("multica_issue_opening")!;
-    expect(JSON.parse(saved).state).toEqual({ openMode: "peek" });
+    expect(JSON.parse(saved).state).toEqual({ openMode: "peek", dockedPeekWidth: 520 });
     useIssueOpeningStore.getState().setOpenMode("page");
     storage.set("multica_issue_opening", saved);
     await useIssueOpeningStore.persist.rehydrate();

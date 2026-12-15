@@ -1,4 +1,4 @@
-import { defineDocs, defineConfig } from "fumadocs-mdx/config";
+import { defineDocs, defineConfig, type DocsCollection } from "fumadocs-mdx/config";
 import { z } from "zod";
 
 // The default fumadocs frontmatter schema is strict and strips any field
@@ -23,7 +23,7 @@ const useCaseFrontmatterSchema = z.looseObject({
   category: z.string().optional(),
 });
 
-export const useCases = defineDocs({
+export const useCases: DocsCollection<any, any> = defineDocs({
   dir: "content/use-cases",
   docs: {
     schema: useCaseFrontmatterSchema,
