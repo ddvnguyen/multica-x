@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import {
   ContentEditor,
@@ -268,11 +269,9 @@ export function FeedbackModal({
         {reportMode && (
           <div className="flex flex-col gap-1 px-5 pb-2 shrink-0">
             <label className="flex items-center gap-2 text-caption text-muted-foreground">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={includeScreenshot}
-                onChange={(e) => setIncludeScreenshot(e.target.checked)}
-                className="rounded-sm border-border"
+                onCheckedChange={(v) => setIncludeScreenshot(v === true)}
               />
               <span>{t(($) => $.feedback.report_include_screenshot)}</span>
             </label>
@@ -280,11 +279,9 @@ export function FeedbackModal({
               {t(($) => $.feedback.report_include_screenshot_hint)}
             </p>
             <label className="flex items-center gap-2 text-caption text-muted-foreground">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={includeLogs}
-                onChange={(e) => setIncludeLogs(e.target.checked)}
-                className="rounded-sm border-border"
+                onCheckedChange={(v) => setIncludeLogs(v === true)}
               />
               <span>{t(($) => $.feedback.report_include_logs)}</span>
             </label>

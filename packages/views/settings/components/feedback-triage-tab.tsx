@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
 import { api } from "@multica/core/api";
@@ -132,11 +133,10 @@ export function FeedbackTriageTab() {
     <SettingsTab title={t(($) => $.feedback_triage.tab_title)} description={t(($) => $.feedback_triage.tab_description)} scope="workspace">
       <fieldset disabled={!editable} className="space-y-4 max-w-xl disabled:opacity-60">
         <div className="flex items-center gap-2">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={enabled}
             disabled={!editable}
-            onChange={(e) => setEnabled(e.target.checked)}
+            onCheckedChange={(v) => setEnabled(v === true)}
           />
           <Label>{t(($) => $.feedback_triage.enabled)}</Label>
         </div>

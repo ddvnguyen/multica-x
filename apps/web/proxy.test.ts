@@ -263,8 +263,8 @@ describe("proxy runtime upstream rewrites", () => {
     }
   });
 
-  it("lets logged-out browsers reach /apps/return without redirecting to /login", () => {
-    const res = proxy(makeRequest("/apps/return?app_connected=gmail&return_to=%2Facme%2Fapps"));
+  it("lets logged-out browsers reach /apps/return without redirecting to /login", async () => {
+    const res = await proxy(makeRequest("/apps/return?app_connected=gmail&return_to=%2Facme%2Fapps"));
 
     expect(res.status).toBe(200);
     expect(res.headers.get("location")).toBeNull();

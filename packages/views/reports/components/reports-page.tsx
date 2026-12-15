@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { api } from "@multica/core/api";
 import { useCurrentWorkspace, paths, issueRouteRef } from "@multica/core/paths";
 import { workspaceWorkingAgentsOptions } from "@multica/core/agents";
@@ -186,7 +187,7 @@ export function ReportsPage() {
           ))}
         </select>
         <label className="flex items-center gap-1 text-caption">
-          <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />
+          <Checkbox checked={mine} onCheckedChange={(v) => setMine(v === true)} />
           {t(($) => $.page.filter_mine)}
         </label>
       </div>

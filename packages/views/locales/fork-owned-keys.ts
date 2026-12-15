@@ -270,6 +270,10 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "dialog.event_filter_add",
     "wakeups.batch_result",
   ],
+  billing: [
+    "launch.intro",
+    "launch.trial_title_without_name",
+  ],
   chat: [
     "header.view_profile",
     "window.tier.tier_for_next_turn",
@@ -298,6 +302,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "errors.mark_done_failed",
     "snooze.col_updates",
     "snooze.col_back",
+    "labels.failed_with_detail",
   ],
   issues: [
     "agent_question",
@@ -420,6 +425,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "comment.trigger_blocked_tier_waiting_capacity",
     "comment.trigger_blocked_short_tier_unavailable",
     "comment.trigger_blocked_short_tier_waiting_capacity",
+    "comment.steer_attachment_notice",
     "agent_activity.filter_active_label",
     "agent_live.is_waiting_local_directory",
     "agent_live.queued_elapsed_prefix",
@@ -593,6 +599,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "page.tabs.wakeups",
     "tiers",
     "wakeups",
+    "dingtalk.identity_label",
   ],
   skills: [
     "actions.clear_selection",

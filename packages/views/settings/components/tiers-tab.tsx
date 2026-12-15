@@ -1407,11 +1407,10 @@ function TierEditorDialog({
                   htmlFor="tier-quality-clear"
                   className="flex items-center gap-2 text-caption text-muted-foreground"
                 >
-                  <input
+                  <Checkbox
                     id="tier-quality-clear"
-                    type="checkbox"
                     checked={clearQuality}
-                    onChange={(e) => setClearQuality(e.target.checked)}
+                    onCheckedChange={(v) => setClearQuality(v === true)}
                   />
                   {t(($) => $.tiers.quality_clear)}
                 </label>

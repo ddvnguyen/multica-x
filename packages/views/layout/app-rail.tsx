@@ -396,9 +396,11 @@ const DRAG_MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncesto
  */
 export function AppRail({
   topSlot,
+  footerSlot,
   className,
 }: {
   topSlot?: React.ReactNode;
+  footerSlot?: React.ReactNode;
   className?: string;
 }) {
   // S2 report log buffer: session-wide ring of console errors/warns + API
@@ -519,6 +521,7 @@ export function AppRail({
         </DndContext>
       )}
       <div className="mt-auto flex flex-col items-center gap-1 pt-2">
+        {footerSlot}
         {!guest && (
           <TooltipHint label={t(($) => $.rail.report_issue)} side="right">
             <button
