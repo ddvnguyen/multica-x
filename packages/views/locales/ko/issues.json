@@ -770,7 +770,7 @@
     "task_failed_single": "실행 실패",
     "wakeup_child_done_all_single": "하위 이슈가 완료되었습니다",
     "wakeup_child_done_stage_single": "{{stage}}단계 하위 이슈가 완료되었습니다",
-    "wakeup_enabled": "{{agent}} 깨우기를 켰습니다: {{condition}}",
+    "wakeup_enabled": "깨우기 규칙을 활성화했습니다: {{condition}} · {{agent}} 깨우기",
     "wakeup_updated": "{{agent}} 깨우기를 수정했습니다: {{condition}}",
     "wakeup_paused_stale": "깨우기가 꺼짐: 이 태스크에 72시간 동안 실제 활동이 없습니다",
     "wakeup_paused_project_closed": "깨우기가 꺼짐: 태스크의 프로젝트가 취소되었거나 보관되었습니다",

@@ -774,7 +774,7 @@
     "wakeup_child_done_stage_single": "La subincidencia de la etapa {{stage}} finalizó",
     "wakeup_paused_stale": "Activación desactivada: la tarea no tiene actividad real desde hace 72 horas",
     "wakeup_paused_project_closed": "Activación desactivada: el proyecto de la tarea está cancelado o archivado",
-    "wakeup_enabled": "activó una activación para {{agent}}: {{condition}}",
+    "wakeup_enabled": "activó la regla de activación: {{condition}} · activar a {{agent}}",
     "wakeup_updated": "editó una activación para {{agent}}: {{condition}}",
     "blocker_added": "añadió el bloqueo {{identifier}}",
     "blocker_added_hidden": "añadió un bloqueo",

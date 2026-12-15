@@ -793,7 +793,7 @@
     "task_failed_single": "l'exécution a échoué",
     "wakeup_child_done_all_single": "La sous-tâche est terminée",
     "wakeup_child_done_stage_single": "La sous-tâche de l'étape {{stage}} est terminée",
-    "wakeup_enabled": "a activé un réveil pour {{agent}} : {{condition}}",
+    "wakeup_enabled": "a activé le réveil : {{condition}} · réveiller {{agent}}",
     "wakeup_updated": "a modifié un réveil pour {{agent}} : {{condition}}",
     "wakeup_paused_stale": "Réveil désactivé : aucune activité réelle sur cette tâche depuis 72 heures",
     "wakeup_paused_project_closed": "Réveil désactivé : le projet de la tâche est annulé ou archivé",

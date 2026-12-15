@@ -333,9 +333,6 @@ function ListRowContent({
           className={`flex min-w-0 flex-1 items-center gap-1.5 outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:outline-ring ${isDragging ? "pointer-events-none" : ""}`}
           {...peekLinkProps}
         >
-          <span className="min-w-16 shrink-0 text-caption text-issue-row-identifier">
-            {issue.identifier}
-          </span>
           <LatestRunTierBadge stamp={issue.latest_run} />
           <span className="min-w-0 truncate">{issue.title}</span>
           {/* Keep custom names visible when this row appears outside a status section. */}

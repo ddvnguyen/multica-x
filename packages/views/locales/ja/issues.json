@@ -770,7 +770,7 @@
     "task_failed_single": "実行に失敗しました",
     "wakeup_child_done_all_single": "サブ課題が完了しました",
     "wakeup_child_done_stage_single": "ステージ {{stage}} のサブ課題が完了しました",
-    "wakeup_enabled": "{{agent}} の起動をオンにしました：{{condition}}",
+    "wakeup_enabled": "ウェイクアップを有効化しました：{{condition}} · {{agent}} を起動",
     "wakeup_updated": "{{agent}} の起動を編集しました：{{condition}}",
     "wakeup_paused_stale": "起動をオフにしました：このタスクには 72 時間、実質的な活動がありません",
     "wakeup_paused_project_closed": "起動をオフにしました：タスクのプロジェクトがキャンセルまたはアーカイブされています",

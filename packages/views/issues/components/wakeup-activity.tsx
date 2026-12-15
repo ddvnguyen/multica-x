@@ -14,7 +14,8 @@ type ActorName = (type: string, id: string) => string;
 export const WAKEUP_ACTIVITY_ACTIONS = new Set([
   "wakeup_created",
   "wakeup_enabled",
-  "wakeup_updated",
+  "wakeup_disabled",
+  "wakeup_deleted",
   "wakeup_triggered",
   "wakeup_timed_out",
   "wakeup_paused",
@@ -108,7 +109,17 @@ export function formatWakeupActivity(
         ? t(($) => $.activity.wakeup_created_scheduled, { condition, agent })
         : t(($) => $.activity.wakeup_created, { condition, agent });
     case "wakeup_enabled":
-      return t(($) => $.activity.wakeup_enabled, { condition, agent });
+      return preview && !preview.condition && preview.kind !== "event"
+        ? t(($) => $.activity.wakeup_enabled_scheduled, { condition, agent })
+        : t(($) => $.activity.wakeup_enabled, { condition, agent });
+    case "wakeup_disabled":
+      return preview && !preview.condition && preview.kind !== "event"
+        ? t(($) => $.activity.wakeup_disabled_scheduled, { condition, agent })
+        : t(($) => $.activity.wakeup_disabled, { condition, agent });
+    case "wakeup_deleted":
+      return preview && !preview.condition && preview.kind !== "event"
+        ? t(($) => $.activity.wakeup_deleted_scheduled, { condition, agent })
+        : t(($) => $.activity.wakeup_deleted, { condition, agent });
     case "wakeup_updated":
       return t(($) => $.activity.wakeup_updated, { condition, agent });
     case "wakeup_triggered": {
