@@ -1088,3 +1088,5 @@ set when the host defines it; `--background`, colours and fonts follow the
 | `--radius-input` | length (px) | Inputs. |
 
 <!-- embed-tokens:end -->
+
+The lane web build ships these tokens unchanged from upstream v0.15.0.
