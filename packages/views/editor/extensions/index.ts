@@ -56,6 +56,7 @@ import {
 } from "./issue-identifier-autolink";
 import { SlashCommandExtension } from "./slash-command-extension";
 import { createSlashCommandSuggestion, createBuiltinCommandSuggestion } from "./slash-command-suggestion";
+import { createIssueHashMentionExtension } from "./issue-mention-suggestion";
 import type { BuiltinCommandSuggestionOptions } from "./slash-command-suggestion";
 import { createBlockInsertSuggestion } from "./block-insert-suggestion";
 import { SuggestionTriggerArmingExtension } from "./suggestion-trigger-arming";
@@ -251,6 +252,11 @@ export function createEditorExtensions(
     // the disableMentions gate.
     ...(!options.disableMentions && options.queryClient
       ? [createTierPickExtension(options.queryClient)]
+      : []),
+    // `#` Issue quick mention — uses the same trigger-arming & local index
+    // pipeline as `@`, while yielding cleanly to `# ` / `##` Markdown headings.
+    ...(!options.disableMentions && options.queryClient
+      ? [createIssueHashMentionExtension(options.queryClient)]
       : []),
     // Linear-style bare identifier → issue mention. Attached only when a
     // resolver is provided AND mention creation is enabled (an editor that

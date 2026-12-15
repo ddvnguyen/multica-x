@@ -230,7 +230,8 @@
     "./tabs": "./tabs/index.ts",
     "./undo": "./undo/index.ts",
     "./issues/undo": "./issues/undo.ts",
-    "./issues/delegated-failure": "./issues/delegated-failure.ts"
+    "./issues/delegated-failure": "./issues/delegated-failure.ts",
+    "./issues/pinned-comments": "./issues/pinned-comments.ts"
   },
   "dependencies": {
     "@formatjs/intl-localematcher": "catalog:",
