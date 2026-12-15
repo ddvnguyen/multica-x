@@ -238,7 +238,6 @@ import { useIssueDetailScrollRestore } from "../hooks/use-issue-detail-scroll-re
 import { useIssueTimelineAnchor } from "../hooks/use-issue-timeline-anchor";
 import { revealTimelineList, scrollToTimelineComment } from "../utils/scroll-to-timeline-comment";
 import { buildTimelineFindUnits, type TimelineFindUnit } from "../utils/timeline-find-units";
-import type { TimelineRowItem } from "../utils/timeline-row-content";
 import { estimateTimelineItemHeights, timelineCharsPerLine } from "../utils/timeline-height-estimates";
 import { useJumpToLatest } from "../hooks/use-jump-to-latest";
 import { useNewCommentsWhileAway } from "../hooks/use-new-comments-while-away";
@@ -2194,7 +2193,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const findUnits = useMemo(() => {
     let built: TimelineFindUnit[] | null = null;
     const folds = { expandedResolved, collapsed: new Set(collapsedThreadIds) };
-    return () => (built ??= buildTimelineFindUnits(items as unknown as readonly TimelineRowItem[], timelineView.threadReplies, commentRuns, folds));
+    return () => (built ??= buildTimelineFindUnits(items, timelineView.threadReplies, commentRuns, folds));
   }, [items, timelineView.threadReplies, commentRuns, expandedResolved, collapsedThreadIds]);
   const [findReveal, setFindReveal] = useState<{ unit: TimelineFindUnit; done: () => void } | null>(null);
   const revealFindUnit = useCallback((unit: TimelineFindUnit, done: () => void) => {
@@ -2337,7 +2336,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const activityCounts = new Map<string, number>();
     for (const item of items) if (item.kind === "activity-group") activityCounts.set(item.id, item.entries.length);
     return estimateTimelineItemHeights(
-      items as unknown as readonly TimelineRowItem[],
+      items,
       timelineView.threadReplies,
       commentRuns,
       { expandedResolved, collapsed: new Set(collapsedThreadIds) },
