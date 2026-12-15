@@ -126,6 +126,7 @@ type AppConfig struct {
 	// which is continuously deployed so its users can't act on the version —
 	// and empty for dev builds that aren't stamped via -X main.version.
 	ServerVersion string `json:"server_version,omitempty"`
+	ServerCommit  string `json:"server_commit,omitempty"`
 }
 
 // GetConfig is mounted on the public (unauthenticated) route group because
@@ -167,6 +168,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	// the Help popover's version row would just be noise there (MUL-4108).
 	if !isOfficialCloudDeployment() {
 		config.ServerVersion = h.cfg.ServerVersion
+		config.ServerCommit = h.cfg.ServerCommit
 	} else {
 		config.DaemonSetupTarget = "cloud"
 	}

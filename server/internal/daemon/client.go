@@ -117,6 +117,10 @@ type Client struct {
 
 	detachedRuntime bool
 
+	// HostStats is an optional callback the daemon sets so heartbeats can
+	// attach a cached host telemetry sample (M-832).
+	HostStats func() *hostStats
+
 	workspaceMu                    sync.Mutex
 	workspaceETag                  string
 	workspaceCache                 []WorkspaceInfo
@@ -1043,12 +1047,29 @@ type (
 )
 
 func (c *Client) SendHeartbeat(ctx context.Context, runtimeID string) (*HeartbeatResponse, error) {
-	var resp HeartbeatResponse
-	if err := c.postJSON(ctx, "/api/daemon/heartbeat", map[string]any{
+	body := map[string]any{
 		"runtime_id":             runtimeID,
 		"supports_batch_import":  true,
 		"supports_queued_update": true,
-	}, &resp); err != nil {
+	}
+	if c.HostStats != nil {
+		if hs := c.HostStats(); hs != nil {
+			if hs.DiskFreeGB != nil {
+				body["disk_free_gb"] = *hs.DiskFreeGB
+			}
+			if hs.DiskMount != "" {
+				body["disk_mount"] = hs.DiskMount
+			}
+			if hs.Load1 != nil {
+				body["load1"] = *hs.Load1
+			}
+			if hs.MemAvailGB != nil {
+				body["mem_avail_gb"] = *hs.MemAvailGB
+			}
+		}
+	}
+	var resp HeartbeatResponse
+	if err := c.postJSON(ctx, "/api/daemon/heartbeat", body, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
