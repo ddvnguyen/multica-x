@@ -6,7 +6,7 @@ REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 GUARD_SCRIPT="$SCRIPT_DIR/go-test-with-agent-cli-guard.sh"
 
 usage() {
-  echo "usage: $0 [--race] [--only regular|agent]" >&2
+  echo "usage: $0 [--race] [--only regular|agent|db|pkg]" >&2
 }
 
 # The regular group runs ordinary packages, then migration tests with bounded
@@ -22,7 +22,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --only)
       case "${2:-}" in
-        regular|agent) only=$2 ;;
+        regular|agent|db|pkg) only=$2 ;;
         *)
           usage
           exit 2
@@ -41,21 +41,37 @@ cd "$REPO_ROOT/server"
 
 if [ "$only" != agent ]; then
   packages=$(go list ./...)
-  regular_packages=()
+  selected=()
   for package in $packages; do
+    # pkg/agent always runs in its own throttled invocation.
     case "$package" in
-      */cmd/migrate|*/pkg/agent|*/pkg/agent/*) ;;
-      *) regular_packages+=("$package") ;;
+      */cmd/migrate|*/pkg/agent|*/pkg/agent/*) continue ;;
     esac
+    case "$only" in
+      db)
+        # Everything outside pkg/: cmd/, internal/, module root.
+        case "$package" in */pkg/*) continue ;; esac
+        ;;
+      pkg)
+        case "$package" in */pkg/*) ;; *) continue ;; esac
+        ;;
+    esac
+    selected+=("$package")
   done
-  "$GUARD_SCRIPT" -- go "${go_test_args[@]}" "${regular_packages[@]}"
+  if [ "${#selected[@]}" -eq 0 ]; then
+    echo "test-go.sh --only $only selected no packages" >&2
+    exit 2
+  fi
+  "$GUARD_SCRIPT" -- go "${go_test_args[@]}" "${selected[@]}"
   # Parallel migration fixtures each hold admin and schema pools, and index
   # cleanup hooks open additional connections. Keep them within the shared
   # Postgres budget without reducing the explicit concurrent-runner tests.
-  "$GUARD_SCRIPT" -- go "${go_test_args[@]}" -parallel 2 ./cmd/migrate
+  if [ "$only" = db ] || [ "$only" = regular ] || [ "$only" = all ]; then
+    "$GUARD_SCRIPT" -- go "${go_test_args[@]}" -parallel 2 ./cmd/migrate
+  fi
 fi
 
-if [ "$only" != regular ]; then
+if [ "$only" = all ] || [ "$only" = agent ]; then
   # Subprocess-backed agent tests have hard deadlines. Limit both package and
   # within-package parallelism so race builds do not starve their parent loops.
   "$GUARD_SCRIPT" -- go "${go_test_args[@]}" -p 2 -parallel 2 ./pkg/agent/...
