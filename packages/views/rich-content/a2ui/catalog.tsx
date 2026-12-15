@@ -204,7 +204,7 @@ function TabsViewImpl({
             className={cn(
               "rounded-sm px-2.5 py-1 text-caption transition-colors",
               index === safeSelected
-                ? "bg-card text-foreground shadow-sm"
+                ? "bg-card text-foreground shadow-surface"
                 : "text-muted-foreground",
             )}
           >

@@ -47,8 +47,8 @@ func (r *portalSessionUserRow) Scan(dest ...interface{}) error {
 	if r.err != nil {
 		return r.err
 	}
-	if len(dest) != 19 {
-		return fmt.Errorf("portalSessionUserRow: got %d destinations, want 19", len(dest))
+	if len(dest) != 23 {
+		return fmt.Errorf("portalSessionUserRow: got %d destinations, want 23", len(dest))
 	}
 	setters := []func() error{
 		func() error {
@@ -201,6 +201,38 @@ func (r *portalSessionUserRow) Scan(dest ...interface{}) error {
 				return fmt.Errorf("dest[18] is %T, want *pgtype.Timestamptz", dest[18])
 			}
 			*v = r.user.DeletedAt
+			return nil
+		},
+		func() error {
+			v, ok := dest[19].(*pgtype.Int8)
+			if !ok {
+				return fmt.Errorf("dest[19] is %T, want *pgtype.Int8", dest[19])
+			}
+			*v = r.user.GithubUserID
+			return nil
+		},
+		func() error {
+			v, ok := dest[20].(*pgtype.Text)
+			if !ok {
+				return fmt.Errorf("dest[20] is %T, want *pgtype.Text", dest[20])
+			}
+			*v = r.user.GithubLogin
+			return nil
+		},
+		func() error {
+			v, ok := dest[21].(*pgtype.Text)
+			if !ok {
+				return fmt.Errorf("dest[21] is %T, want *pgtype.Text", dest[21])
+			}
+			*v = r.user.GitName
+			return nil
+		},
+		func() error {
+			v, ok := dest[22].(*pgtype.Text)
+			if !ok {
+				return fmt.Errorf("dest[22] is %T, want *pgtype.Text", dest[22])
+			}
+			*v = r.user.GitEmail
 			return nil
 		},
 	}

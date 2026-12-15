@@ -23,7 +23,7 @@ import { IssueDetailPage } from "../pages/issue-detail-page";
 import { IssueOpeningCapabilityProvider } from "@multica/views/issues/issue-opening-capability";
 import { IssueWindowNavigationProvider } from "../platform/issue-window-navigation";
 import { DocumentTitleSync } from "./document-title-sync";
-import { TRAFFIC_LIGHT_CLEARANCE } from "./window-toolbar";
+import { useWindowChrome } from "../hooks/use-window-chrome";
 
 export function IssueWindow({ context }: { context: IssueWindowContext }) {
   const router = useMemo(
@@ -100,8 +100,6 @@ function IssueWindowRoute() {
   );
 }
 
-const ISSUE_WINDOW_TITLE_BAR = { leadingInset: TRAFFIC_LIGHT_CLEARANCE };
-
 // The issue page's 48px header is the title bar: trafficLightPosition centres
 // the lights on it, so stacking a separate drag strip above it would leave
 // the lights alone in an empty row. States with no page header keep the strip.
@@ -112,13 +110,29 @@ function IssueWindowFrame({
   children: React.ReactNode;
   pageOwnsTitleBar?: boolean;
 }) {
+  const {
+    hasTrafficLights,
+    hasTitleBarOverlay,
+    issueTitleBarLeadingInset,
+  } = useWindowChrome();
+  const titleBarValue = useMemo(
+    () =>
+      pageOwnsTitleBar && issueTitleBarLeadingInset !== null
+        ? { leadingInset: issueTitleBarLeadingInset }
+        : null,
+    [pageOwnsTitleBar, issueTitleBarLeadingInset],
+  );
+  const showDragStrip =
+    hasTitleBarOverlay || (!pageOwnsTitleBar && hasTrafficLights);
+
   return (
     <div
       data-dedicated-issue-window="true"
+      data-titlebar-overlay={hasTitleBarOverlay ? "true" : undefined}
       className="flex h-screen min-h-0 flex-col bg-page-canvas text-foreground"
     >
-      {!pageOwnsTitleBar && <DragStrip />}
-      <WindowTitleBarProvider value={pageOwnsTitleBar ? ISSUE_WINDOW_TITLE_BAR : null}>
+      {showDragStrip && <DragStrip />}
+      <WindowTitleBarProvider value={titleBarValue}>
         <div className="flex min-h-0 flex-1 overflow-hidden">{children}</div>
       </WindowTitleBarProvider>
     </div>

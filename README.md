@@ -7,11 +7,12 @@
   <img alt="Multica" src="docs/assets/logo-light.gif" width="240">
 </picture>
 
-**Agents that show up on the board.**
+**The team workspace for your coding agents.**
 
-Multica is a source-available workspace where you assign work to AI coding agents the way you'd
-assign it to a teammate — they pick up the issue, report progress, raise blockers, and hand it
-back for review. Self-hostable, works with the agent CLIs you already use, no lock-in.
+Multica connects Antigravity, Claude Code, Codex, and the other coding agents your team already
+uses to one shared board. Assign issues, run recurring checks in the background, and review every
+diff together — on your own machines or in the cloud. Source-available, self-hostable, no vendor
+lock-in.
 
 [![CI](https://github.com/multica-ai/multica/actions/workflows/ci.yml/badge.svg)](https://github.com/multica-ai/multica/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/multica-ai/multica?style=flat)](https://github.com/multica-ai/multica/releases)
@@ -44,72 +45,14 @@ back for review. Self-hostable, works with the agent CLIs you already use, no lo
 </p>
 
 <p align="center">
-  <sub><em>Your next 10 hires won't be human.</em></sub>
+  <sub><em>Where humans and AI agents ship as one team.</em></sub>
 </p>
-
----
-
-## multica-moct-x
-
-> **This repository is a fork.** Everything below the fork section is upstream
-> `multica-ai/multica` (`v0.6.5`; fork base `cbd75011`, recorded in
-> [`packages/dsh-plugin/FORK.md`](packages/dsh-plugin/FORK.md)). The section
-> describes the fork's own integration; upstream content starts at
-> [What is Multica?](#what-is-multica) and is kept intact.
-
-**multica-moct-x** runs this fork of Multica inside DeepSeek Harness (dsh) as
-a native plugin, on top of MOCT — the team-memory service. Two backends, two
-databases, one thin seam; no iframe, no loopback page.
-
-```mermaid
-flowchart LR
-  subgraph dsh["dsh shell (browser + host)"]
-    IS["React 19 island<br/>@multica/dsh-plugin"]
-  end
-  MB["multica-be<br/>Go + PostgreSQL<br/>WORK PLANE"] --> PG[("issues, board,<br/>agents, skills")]
-  D["Multica daemon"] --> MB
-  D -->|"pre-run memory inject<br/>+ multica moct-mcp tools"| MO["moct-be<br/>TS + Turso<br/>MEMORY PLANE"]
-  MO --> T[("typed memory,<br/>decisions, conventions")]
-  IS -->|"/multica/* (proxied)"| MB
-```
-
-- **One writer per entity**: `multica-be` owns issues/threads/board/agents;
-  `moct-be` owns memory. The seam is one typed HTTP client, and *memory never
-  blocks a run* — if MOCT is down, tasks run without it.
-- **The UI is a plugin** (`packages/dsh-plugin`): the fork's own board and
-  issue page in a React 19 island, transport proxied through the dsh host so
-  no Multica token reaches the browser. GitHub/Slack integrations, billing,
-  autopilots and squads are **hidden in the panel, not deleted** — they stay
-  reachable from the Multica web app.
-
-| Doc | What it covers |
-|---|---|
-| [docs/moct-x/architecture.md](docs/moct-x/architecture.md) | two backends, ownership, identity split, ADR summary |
-| [docs/moct-x/seam.md](docs/moct-x/seam.md) | the MOCT seam: inject, tools, config, failure mode |
-| [docs/moct-x/dsh-plugin.md](docs/moct-x/dsh-plugin.md) | the dsh plugin: island, proxy, fork-entry gate |
-| [docs/moct-x/interactions.md](docs/moct-x/interactions.md) | ask/plan parity: parked questions answered through the steer path |
-| [docs/moct-x/operations.md](docs/moct-x/operations.md) | lanes, `deploy/dsh-z`, env vars, CI, runbooks |
-| [docs/moct-x/fork-and-upstream.md](docs/moct-x/fork-and-upstream.md) | fork bases, divergence map, upstream merges |
-| [docs/moct-x/glossary.md](docs/moct-x/glossary.md) | work/memory plane, seam, lane, island, ref |
-| [docs/moct-seam.md](docs/moct-seam.md) | the seam contract itself (ref grammar, endpoints, write semantics) |
-
-**Build/run on a dsh lane:** provision the proving lane with
-`bash deploy/dsh-z/deploy.sh` (idempotent; loopback-only; see
-[deploy/dsh-z/README.md](deploy/dsh-z/README.md)). Develop the plugin with
-`pnpm --filter @multica/dsh-plugin build`, `pnpm --filter @multica/dsh-plugin test`, or `pnpm --filter @multica/dsh-plugin lint` (see
-[packages/dsh-plugin/README.md](packages/dsh-plugin/README.md)). Upstream
-build/self-host instructions below apply unchanged.
-
-Verified at `multica-moct` commit `ac8a04078`.
-
-**Unverified:** live lane behavior and external MOCT internals were not re-tested;
-see the Unverified sections in the linked documents.
 
 ---
 
 ## What is Multica?
 
-You already run Claude Code, Codex, and three other agents. Each one lives in its own terminal
+You already run Antigravity, Claude Code, Codex, and other coding agents. Each one lives in its own terminal
 tab, forgets everything when the session ends, and leaves you re-explaining the same context for
 the fourth time today. The more agents you add, the more of your day goes to babysitting them.
 
@@ -125,17 +68,17 @@ Multica fits when:
 - **Several people share the same agents** and need to control who can run each one, see what each
   is working on, and review what it delivers. See
   [Share an agent pool across a team](https://multica.ai/docs/team-agent-pool).
-- **Your team mixes agent CLIs** — Claude Code for some, Codex or Cursor for others — and wants one
-  board for all of them instead of one app per vendor.
+- **Your team mixes agent CLIs** — Antigravity for some, Claude Code, Codex, or Cursor for others —
+  and wants one board for all of them instead of one app per vendor.
 - **Agents should run on machines you control** — laptops, build servers, VMs — with the tool
-  logins you already pay for, and the platform itself can be self-hosted.
+  logins you already pay for, and Multica itself can be self-hosted.
 - **Work repeats** — triage, audits, dependency bumps — and should run on a schedule or webhook.
 
 It's probably not what you need when:
 
 - You're one developer running a few agents side by side and want a diff viewer and terminal per
   task: a local worktree manager fits better.
-- You want a vendor's agent running in its own cloud sandboxes, with no machine of yours to keep online.
+- You want a single vendor's closed cloud agent with no shared team board or mix of coding tools.
 - Planning is the center of your process: Multica has projects, workflows, and Gantt views, but no
   sprints, cycles, or roadmaps.
 
@@ -147,13 +90,13 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 
 ## Build the team.
 
-*Claude Code, Codex, Cursor, Kimi — you don't pick one. You hire them all.*
+*Antigravity, Claude Code, Codex, Cursor — you don't pick one. Connect them all.*
 
 <p align="center">
   <img src="docs/assets/readme/team.webp" alt="An agent's page in Multica: Builder is online and working on an issue, next to its recent runs, runtime, and success rate" width="100%">
 </p>
 
-- **[The agent CLIs you already use](#supported-agent-clis-31) →** Claude Code, Codex, Cursor, Copilot, Kimi, OpenCode, and more.
+- **[The agent CLIs you already use](#supported-agent-clis-31) →** Antigravity, Claude Code, Codex, Cursor, Copilot, OpenCode, and more.
 - **[Agents as teammates](https://multica.ai/docs/agents) →** Give each one a name, a provider, and a runtime — they show up on the board like anyone else.
 - **[Squads](https://multica.ai/docs/squads) →** Put agents and people on one team; the leader routes the work.
 - **[Skills](https://multica.ai/docs/skills) →** Turn a solved problem into a playbook every agent reuses.
@@ -181,7 +124,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 </p>
 
 - **[Execution log](https://multica.ai/docs/tasks) →** Replay every tool call, command, and error, timestamped.
-- **[Steer a running agent](https://multica.ai/docs/providers#steer-a-running-run) →** Reply while it works and the message lands in the current run, not the next one. Claude Code, Codex, Cursor Agent, DeepSeek Harness, Grok, Hermes, Kiro, Pi, and Antigravity today.
+- **[Steer a running agent](https://multica.ai/docs/providers#steer-a-running-run) →** Reply while it works and the message lands in the current run, not the next one. Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, MiniMax Code, Pi, Antigravity, and DeepSeek Harness today.
 - **Usage analytics →** See what each run cost, per agent and per issue.
 - **[Review gates](https://multica.ai/docs/issues) →** Work lands in review, not in main. You decide what ships.
 - **[Inbox](https://multica.ai/docs/inbox) →** Get pinged when an agent needs a call, not for every step.
@@ -220,8 +163,8 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 Self-hosting for use inside your organization is free under the [license](#license).
 
 The one prerequisite: the machine that will run agents needs at least one
-[supported agent CLI](#supported-agent-clis-31) installed and signed in — Claude Code, Codex, Cursor, and
-friends. Multica drives them; it doesn't ship them.
+[supported agent CLI](#supported-agent-clis-31) installed and signed in — Antigravity, Claude Code,
+Codex, Cursor, and friends. Multica drives them; it doesn't ship them.
 
 <details>
 <summary><b>Self-hosting the whole thing</b></summary>
@@ -311,7 +254,7 @@ How they differ — models, MCP, session resume, steering, and skills — is in
 | Connect Git and chat tools | [GitHub](https://multica.ai/docs/github-integration) · [Self-hosted Git](https://multica.ai/docs/vcs-integration) · [Channels](https://multica.ai/docs/channels) |
 | Run it on my own infrastructure | [Self-hosting](SELF_HOSTING.md) · [Security model](https://multica.ai/docs/security-model) · [Environment variables](https://multica.ai/docs/environment-variables) |
 | Script it | [CLI reference](https://multica.ai/docs/cli) · [CLI and daemon guide](CLI_AND_DAEMON.md) · [Auth tokens](https://multica.ai/docs/auth-tokens) |
-| Drive Multica from Codex, Claude Code, or Cursor | [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
+| Drive Multica from Antigravity, Claude Code, Codex, or Cursor | [Multica MCP](https://multica.ai/docs/multica-mcp) · [Multica CLI skill](https://github.com/multica-ai/multica-cli) |
 | Compare Multica with other tools | [Linear and Jira](https://multica.ai/docs/compare/linear-jira) · [OpenHands, Devin, Factory](https://multica.ai/docs/compare/openhands-devin-factory) · [Worktree managers](https://multica.ai/docs/compare/worktree-managers) |
 | Work out why an agent is stuck | [Runs](https://multica.ai/docs/tasks) · [Troubleshooting](https://multica.ai/docs/troubleshooting) |
 
@@ -341,9 +284,9 @@ and [Português (Brasil)](https://multica.ai/docs/pt-BR).
                         │  Agent daemon  │  runs on your machine, next to your code
                         └───────┬────────┘
                                 │  spawns
-              ┌─────────────────┴──────────────────┐
-              │  Claude Code · Codex · Cursor · …  │
-              └────────────────────────────────────┘
+            ┌───────────────────┴─────────────────────┐
+            │  Antigravity · Claude Code · Codex · …  │
+            └─────────────────────────────────────────┘
 ```
 
 | Layer | Stack |

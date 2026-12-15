@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { api } from "@multica/core/api";
 import { useCurrentWorkspace, paths, issueRouteRef } from "@multica/core/paths";
 import { workspaceWorkingAgentsOptions } from "@multica/core/agents";
@@ -186,7 +187,7 @@ export function ReportsPage() {
           ))}
         </select>
         <label className="flex items-center gap-1 text-caption">
-          <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />
+          <Checkbox checked={mine} onCheckedChange={(v) => setMine(v === true)} />
           {t(($) => $.page.filter_mine)}
         </label>
       </div>
@@ -234,7 +235,7 @@ export function ReportsPage() {
                   )}
                   {isWorking(item) && (
                     <span
-                      className="size-1.5 shrink-0 rounded-full bg-emerald-500 animate-pulse"
+                      className="size-1.5 shrink-0 rounded-full bg-success animate-pulse motion-reduce:animate-none"
                       role="img"
                       aria-label={t(($) => $.page.agent_running)}
                       title={t(($) => $.page.agent_running)}
@@ -272,7 +273,7 @@ export function ReportsPage() {
                 {detail.metadata?.host != null && (
                   <div className="text-caption">
                     <div className="font-medium">{t(($) => $.detail.host)}</div>
-                    <pre className="text-xs bg-muted p-2 rounded-md overflow-auto">
+                    <pre className="text-caption bg-muted p-2 rounded-md overflow-auto">
                       {JSON.stringify(detail.metadata.host, null, 2)}
                     </pre>
                   </div>
@@ -280,7 +281,7 @@ export function ReportsPage() {
                 {logErrors(detail.metadata).length > 0 && (
                   <div className="text-caption">
                     <div className="font-medium">{t(($) => $.detail.client_logs)}</div>
-                    <table className="mt-1 w-full text-xs">
+                    <table className="mt-1 w-full text-caption">
                       <thead>
                         <tr className="text-left text-muted-foreground">
                           <th className="py-1 pr-2 font-normal">{t(($) => $.detail.log_source)}</th>
@@ -301,7 +302,7 @@ export function ReportsPage() {
                 {logCalls(detail.metadata).length > 0 && (
                   <div className="text-caption">
                     <div className="font-medium">{t(($) => $.detail.recent_calls)}</div>
-                    <table className="mt-1 w-full text-xs">
+                    <table className="mt-1 w-full text-caption">
                       <tbody>
                         {logCalls(detail.metadata).map((call, index) => (
                           <tr key={`${call.method}-${call.path}-${index}`} className="border-t">

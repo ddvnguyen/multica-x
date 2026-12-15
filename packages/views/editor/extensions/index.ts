@@ -72,6 +72,13 @@ import { FileCardExtension } from "./file-card";
 import { ImageView } from "./image-view";
 import { BlockMathExtension, InlineMathExtension } from "./math";
 import { HighlightExtension } from "./highlight";
+import { CalloutExtension } from "./callout";
+import {
+  ToggleContentExtension,
+  ToggleExtension,
+  ToggleSummaryExtension,
+} from "./toggle";
+import type { AgentSkillSummary } from "@multica/core/types";
 import { codeLowlight } from "../syntax-highlight";
 
 const LinkExtension = Link.extend({ inclusive: false }).configure({
@@ -139,6 +146,8 @@ export interface EditorExtensionsOptions {
    * - "blocks" — the document block menu: headings, lists, code, tables, uploads.
    */
   slashCommandMode?: "skill" | "command" | "blocks";
+  /** Skills of the composer's active agent, read live without remounting. */
+  getSlashSkills?: () => AgentSkillSummary[];
   /**
    * Quick actions and Issue target-agent skills offered in the "command" `/`
    * menu, plus the resolver that turns a quick-action pick into draft text.
@@ -215,6 +224,10 @@ export function createEditorExtensions(
     BlockMathExtension,
     InlineMathExtension,
     HighlightExtension,
+    CalloutExtension,
+    ToggleExtension,
+    ToggleSummaryExtension,
+    ToggleContentExtension,
     Markdown.configure({ ...MARKDOWN_OPTIONS, marked: createMarkedInstance() }),
     // Make Cmd+C / Cmd+X / drag write Markdown source to clipboard text/plain
     // so users can copy rich content out as the original Markdown.
@@ -258,7 +271,7 @@ export function createEditorExtensions(
           : options.slashCommandMode === "command"
             ? createBuiltinCommandSuggestion(options.quickActionMenu)
             : options.queryClient
-              ? createSlashCommandSuggestion(options.queryClient)
+              ? createSlashCommandSuggestion(options.getSlashSkills ?? (() => []))
               : { char: "/", allow: () => false },
     }),
     Typography,

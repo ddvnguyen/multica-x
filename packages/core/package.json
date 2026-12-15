@@ -227,7 +227,10 @@
     "./issues/ask-plan": "./issues/ask-plan.ts",
     "./runtimes/freebuff": "./runtimes/freebuff.ts",
     "./runtimes/accounts": "./runtimes/accounts.ts",
-    "./tabs": "./tabs/index.ts"
+    "./tabs": "./tabs/index.ts",
+    "./undo": "./undo/index.ts",
+    "./issues/undo": "./issues/undo.ts",
+    "./issues/delegated-failure": "./issues/delegated-failure.ts"
   },
   "dependencies": {
     "@formatjs/intl-localematcher": "catalog:",

@@ -442,7 +442,7 @@ export function AgentDetailInspector({
                     value={showingRole ? "role" : "agent"}
                     disabled={!canEdit}
                     onChange={(event) => requestTypeChange(event.target.value)}
-                    className="max-w-44 truncate rounded-md border bg-background px-2 py-1 text-sm"
+                    className="max-w-44 truncate rounded-md border bg-background px-2 py-1 text-body"
                   >
                     <option value="agent">
                       {t(($) => $.inspector.type_agent)}
@@ -466,7 +466,7 @@ export function AgentDetailInspector({
                   onChange={(event) => {
                     void update({ tier_role: event.target.value || null });
                   }}
-                  className="max-w-44 truncate rounded-md border bg-background px-2 py-1 text-sm"
+                  className="max-w-44 truncate rounded-md border bg-background px-2 py-1 text-body"
                 >
                   <option value="">
                     {t(($) => $.inspector.tier_role_none)}
@@ -868,7 +868,7 @@ function ImplementsRoleRow({
           const next = event.target.value;
           void onUpdate({ implements_role_id: next || null });
         }}
-        className="max-w-44 truncate rounded-md border bg-background px-2 py-1 text-sm"
+        className="max-w-44 truncate rounded-md border bg-background px-2 py-1 text-body"
       >
         <option value="">{t(($) => $.inspector.implements_role_none)}</option>
         {roles.map((entry) => (
@@ -939,7 +939,7 @@ function RolePreviewRow({
           : undefined
       }
     >
-      <div className="space-y-2 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+      <div className="space-y-2 rounded-md border bg-muted/30 px-3 py-2 text-body">
         {data.role_instructions ? (
           <p className="whitespace-pre-wrap text-muted-foreground">
             {data.role_instructions}

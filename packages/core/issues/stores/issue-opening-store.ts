@@ -7,11 +7,20 @@ import {
 
 export type IssueOpenMode = "page" | "peek" | "tab";
 
+export const DOCKED_PEEK_WIDTH = { min: 380, default: 520, max: 880 } as const;
+
+export function clampDockedPeekWidth(width: number): number {
+  return Math.round(Math.min(DOCKED_PEEK_WIDTH.max, Math.max(DOCKED_PEEK_WIDTH.min, width)));
+}
+
 interface IssueOpeningState {
   openMode: IssueOpenMode;
   hasUserChoice: boolean;
   setOpenMode: (openMode: IssueOpenMode) => void;
   setDefaultOpenMode: (openMode: IssueOpenMode) => void;
+  /** Width of the peek docked beside the Chat conversation. */
+  dockedPeekWidth: number;
+  setDockedPeekWidth: (width: number) => void;
 }
 
 // Like theme and comment-composer preferences, this personal navigation habit
@@ -23,22 +32,29 @@ export const useIssueOpeningStore = create<IssueOpeningState>()(
       hasUserChoice: false,
       setOpenMode: (openMode) => set({ openMode, hasUserChoice: true }),
       setDefaultOpenMode: (openMode) => set({ openMode }),
+      dockedPeekWidth: DOCKED_PEEK_WIDTH.default,
+      setDockedPeekWidth: (width) => set({ dockedPeekWidth: clampDockedPeekWidth(width) }),
     }),
     {
       name: "multica_issue_opening",
       storage: createJSONStorage(() => defaultStorage),
-      partialize: ({ openMode }) => ({ openMode }),
-      merge: (persisted, current) => ({
-        ...current,
-        openMode: persisted && typeof persisted === "object" &&
-          "openMode" in persisted &&
-          (persisted.openMode === "peek" || persisted.openMode === "tab")
-          ? persisted.openMode
-          : "page",
-        hasUserChoice: Boolean(persisted && typeof persisted === "object" &&
-          "openMode" in persisted &&
-          (persisted.openMode === "page" || persisted.openMode === "peek" || persisted.openMode === "tab")),
-      }),
+      partialize: ({ openMode, dockedPeekWidth }) => ({ openMode, dockedPeekWidth }),
+      merge: (persisted, current) => {
+        const saved = (persisted && typeof persisted === "object" ? persisted : {}) as Record<string, unknown>;
+        return {
+          ...current,
+          openMode: saved.openMode === "peek" || saved.openMode === "tab"
+            ? saved.openMode
+            : "page",
+          hasUserChoice: Boolean(saved && typeof saved === "object" &&
+            "openMode" in saved &&
+            (saved.openMode === "page" || saved.openMode === "peek" || saved.openMode === "tab")),
+          dockedPeekWidth:
+            typeof saved.dockedPeekWidth === "number" && Number.isFinite(saved.dockedPeekWidth)
+              ? clampDockedPeekWidth(saved.dockedPeekWidth)
+              : DOCKED_PEEK_WIDTH.default,
+        };
+      },
     },
   ),
 );

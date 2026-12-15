@@ -749,6 +749,7 @@ func TestProvisionDshMulticaProfile_CancellationKillsTheWholeTree(t *testing.T) 
 	if runtime.GOOS == "windows" {
 		t.Skip("shell fixture; the tree is a Job Object there")
 	}
+	pinnedDshHome(t)
 	dir := t.TempDir()
 	record := filepath.Join(dir, "late-write.log")
 	pidFile := filepath.Join(dir, "grandchild.pid")

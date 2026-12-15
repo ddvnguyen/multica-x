@@ -508,7 +508,7 @@ function TierRolesDialog({
                 ) : (
                   <>
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">
+                      <p className="truncate text-body font-medium">
                         {roleLabel(entry.key)}
                       </p>
                       <p className="truncate text-caption text-muted-foreground">
@@ -1407,11 +1407,10 @@ function TierEditorDialog({
                   htmlFor="tier-quality-clear"
                   className="flex items-center gap-2 text-caption text-muted-foreground"
                 >
-                  <input
+                  <Checkbox
                     id="tier-quality-clear"
-                    type="checkbox"
                     checked={clearQuality}
-                    onChange={(e) => setClearQuality(e.target.checked)}
+                    onCheckedChange={(v) => setClearQuality(v === true)}
                   />
                   {t(($) => $.tiers.quality_clear)}
                 </label>
@@ -1445,7 +1444,7 @@ function TierEditorDialog({
                 {roles.length === 0 ? (
                   <span
                     data-testid="tier-roles-none"
-                    className="text-sm text-muted-foreground"
+                    className="text-body text-muted-foreground"
                   >
                     {t(($) => $.tiers.roles_none)}
                   </span>
@@ -1498,7 +1497,7 @@ function TierEditorDialog({
                         <label
                           key={entry}
                           htmlFor={`tier-role-${entry}`}
-                          className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-surface-hover"
+                          className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-body hover:bg-surface-hover"
                         >
                           <Checkbox
                             id={`tier-role-${entry}`}
@@ -1582,7 +1581,7 @@ function TierEditorDialog({
                         <select
                           data-testid={`tier-role-min-difficulty-${role}`}
                           aria-labelledby={`${settingId}-label`}
-                          className="h-8 rounded-md border bg-background px-2 text-sm"
+                          className="h-8 rounded-md border bg-background px-2 text-body"
                           value={roleMinDifficulty[role] ?? 1}
                           onChange={(event) =>
                             setRoleMinDifficulty((prev) => ({
@@ -1616,7 +1615,7 @@ function TierEditorDialog({
               {quotaKinds.length === 0 ? (
                 <span
                   data-testid="tier-quota-none"
-                  className="text-sm text-muted-foreground"
+                  className="text-body text-muted-foreground"
                 >
                   {t(($) => $.tiers.quota_none)}
                 </span>
@@ -1662,7 +1661,7 @@ function TierEditorDialog({
                     <label
                       key={entry.kind}
                       htmlFor={`tier-quota-${entry.kind}`}
-                      className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-surface-hover"
+                      className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-body hover:bg-surface-hover"
                     >
                       <Checkbox
                         id={`tier-quota-${entry.kind}`}
@@ -1775,7 +1774,7 @@ function TierEditorDialog({
             </div>
             {rows === null ? (
               <p className="flex items-center gap-2 px-2 py-3 text-body text-muted-foreground">
-                <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.tiers.loading)}
               </p>
             ) : rows.length === 0 ? (

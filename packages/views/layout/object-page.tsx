@@ -314,7 +314,7 @@ export function ObjectSection({
               <ChevronRight
                 aria-hidden="true"
                 className={cn(
-                  "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+                  "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
                   open && "rotate-90",
                 )}
               />
@@ -335,7 +335,7 @@ export function ObjectSection({
           inert={!open}
           style={{ visibility: open ? "visible" : "hidden" }}
           className={cn(
-            "grid transition-[grid-template-rows,opacity,visibility] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+            "grid transition-[grid-template-rows,opacity,visibility] duration-150 ease-ui-out motion-reduce:transition-none",
             open ? "visible grid-rows-[1fr] opacity-100" : "invisible grid-rows-[0fr] opacity-0",
           )}
         >
@@ -445,7 +445,7 @@ export function ObjectPanelSection({
           {title}
           <ChevronRight
             className={cn(
-              "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+              "!size-3 shrink-0 stroke-[2.5] text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
               open && "rotate-90",
             )}
           />

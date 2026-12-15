@@ -238,6 +238,7 @@ import { useIssueDetailScrollRestore } from "../hooks/use-issue-detail-scroll-re
 import { useIssueTimelineAnchor } from "../hooks/use-issue-timeline-anchor";
 import { revealTimelineList, scrollToTimelineComment } from "../utils/scroll-to-timeline-comment";
 import { buildTimelineFindUnits, type TimelineFindUnit } from "../utils/timeline-find-units";
+import type { TimelineRowItem } from "../utils/timeline-row-content";
 import { estimateTimelineItemHeights, timelineCharsPerLine } from "../utils/timeline-height-estimates";
 import { useJumpToLatest } from "../hooks/use-jump-to-latest";
 import { useNewCommentsWhileAway } from "../hooks/use-new-comments-while-away";
@@ -710,7 +711,7 @@ function ActivityBlock({
         >
           <ChevronRight
             className={cn(
-              "h-3 w-3 shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+              "h-3 w-3 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
               expanded && "rotate-90",
             )}
           />
@@ -914,15 +915,14 @@ function SubIssueRow({
               )}
             />
           )}
-          <input
-            type="checkbox"
+          <Checkbox
             checked={selected}
-            onChange={() => toggleSelected(child.id)}
+            onCheckedChange={() => toggleSelected(child.id)}
             aria-label={t(($) => $.detail.select_sub_issue_aria, {
               identifier: child.identifier,
             })}
             className={cn(
-              "absolute inset-0 cursor-pointer accent-primary transition-opacity",
+              "absolute inset-0 cursor-pointer transition-opacity",
               selected
                 ? "opacity-100"
                 : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100",
@@ -1326,7 +1326,7 @@ export function IssueLoadError({
         actions={
           <>
             <Button size="sm" disabled={isRetrying} aria-busy={isRetrying} onClick={() => { void onRetry(); }}>
-              {isRetrying && <Loader2 aria-hidden="true" className="animate-spin" />}
+              {isRetrying && <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
               {t(($) => $.detail.load_retry)}
             </Button>
             {showBackLink && (
@@ -2194,7 +2194,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const findUnits = useMemo(() => {
     let built: TimelineFindUnit[] | null = null;
     const folds = { expandedResolved, collapsed: new Set(collapsedThreadIds) };
-    return () => (built ??= buildTimelineFindUnits(items, timelineView.threadReplies, commentRuns, folds));
+    return () => (built ??= buildTimelineFindUnits(items as unknown as readonly TimelineRowItem[], timelineView.threadReplies, commentRuns, folds));
   }, [items, timelineView.threadReplies, commentRuns, expandedResolved, collapsedThreadIds]);
   const [findReveal, setFindReveal] = useState<{ unit: TimelineFindUnit; done: () => void } | null>(null);
   const revealFindUnit = useCallback((unit: TimelineFindUnit, done: () => void) => {
@@ -2337,7 +2337,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const activityCounts = new Map<string, number>();
     for (const item of items) if (item.kind === "activity-group") activityCounts.set(item.id, item.entries.length);
     return estimateTimelineItemHeights(
-      items,
+      items as unknown as readonly TimelineRowItem[],
       timelineView.threadReplies,
       commentRuns,
       { expandedResolved, collapsed: new Set(collapsedThreadIds) },
@@ -4562,7 +4562,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   >
                     <ChevronDown
                       className={cn(
-                        "h-3.5 w-3.5 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+                        "h-3.5 w-3.5 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
                         subIssuesCollapsed && "-rotate-90",
                       )}
                     />
@@ -4577,16 +4577,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   {/* issue.id, not the route param — the endpoint takes a
                       UUID and the route may carry a human-readable id. */}
                   {!guest && <SubIssuesAgentWorkingChip parentIssueId={issue.id} />}
-                  {!guest && <input
-                    type="checkbox"
+                  {!guest && <Checkbox
                     checked={allChildrenSelected}
-                    ref={(el) => {
-                      if (el) el.indeterminate = someChildrenSelected && !allChildrenSelected;
-                    }}
-                    onChange={handleToggleSelectAllChildren}
+                    indeterminate={someChildrenSelected && !allChildrenSelected}
+                    onCheckedChange={handleToggleSelectAllChildren}
                     aria-label={t(($) => $.detail.select_all_sub_issues_aria)}
                     className={cn(
-                      "ml-1 cursor-pointer accent-primary transition-opacity",
+                      "ml-1 cursor-pointer transition-opacity",
                       someChildrenSelected
                         ? "opacity-100"
                         : "opacity-0 group-hover/sub-issues:opacity-100 focus-visible:opacity-100",

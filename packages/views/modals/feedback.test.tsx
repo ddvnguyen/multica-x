@@ -445,8 +445,8 @@ describe("FeedbackModal", () => {
     it("omits screenshot and logs when unticked", async () => {
       storedDraftMessage = "";
       render(<FeedbackModal onClose={vi.fn()} data={{ report: true }} />);
-      fireEvent.click(screen.getByLabelText("Include screenshot"));
-      fireEvent.click(screen.getByLabelText("Include recent errors and API calls"));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Include screenshot" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Include recent errors and API calls" }));
 
       const editor = screen.getByLabelText("feedback editor");
       fireEvent.change(editor, { target: { value: "no attachments" } });

@@ -34,6 +34,10 @@ export interface Comment {
   resolved_at: string | null;
   resolved_by_type: CommentAuthorType | null;
   resolved_by_id: string | null;
+  /** Pinned to the top of the issue (MUL-10636). Older servers omit these. */
+  pinned_at?: string | null;
+  pinned_by_type?: CommentAuthorType | null;
+  pinned_by_id?: string | null;
   source_task_id?: string | null;
   /** M-683: read-time tier/model stamp of the comment's source run. */
   source_tier_id?: string | null;
@@ -45,6 +49,9 @@ export interface Comment {
   // keys off the id rather than a dedicated `type`, because `type` is
   // client-supplied on the generic comment endpoint and would be forgeable.
   quick_action_id?: string | null;
+  /** Server-stamped external write source (e.g. "mcp") and client name snapshot (MUL-10961). */
+  actor_source?: string | null;
+  actor_source_label?: string | null;
   // Set only on a comment deleted while it still had replies (#8296): the
   // server keeps an empty tombstone so the replies keep their parent. Older
   // servers omit it.

@@ -94,7 +94,6 @@ func TestFailStaleTasksDetachedTimeoutIsBounded(t *testing.T) {
 				DispatchTimeoutSecs: 300,
 				// Out of reach, so the legacy running branch cannot fire.
 				RunningTimeoutSecs:        24 * 3600,
-				RuntimeStaleSecs:          staleThresholdSeconds,
 				RuntimeReconnectGraceSecs: 600,
 				DetachedTimeoutSecs:       tc.timeoutSecs,
 			})
@@ -173,7 +172,7 @@ func TestDetachedOfflineTaskUsesDetachedTimeout(t *testing.T) {
 			t.Fatal("offline sweeper failed detached task within bound")
 		}
 	}
-	params := db.FailStaleTasksParams{DispatchTimeoutSecs: 300, RunningTimeoutSecs: 3600, RuntimeStaleSecs: staleThresholdSeconds, RuntimeReconnectGraceSecs: 600, DetachedTimeoutSecs: 4 * 3600}
+	params := db.FailStaleTasksParams{DispatchTimeoutSecs: 300, RunningTimeoutSecs: 3600, RuntimeReconnectGraceSecs: 600, DetachedTimeoutSecs: 4 * 3600}
 	failed, err = q.FailStaleTasks(ctx, params)
 	if err != nil {
 		t.Fatal(err)

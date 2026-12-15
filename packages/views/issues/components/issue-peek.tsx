@@ -76,16 +76,32 @@ const ARROW_STEPS: Record<string, Step> = {
  * Besides a focused card's own Space (see DraggableBoardCard), Space peeks the
  * issue under the pointer, so mouse users need not Tab to it first.
  */
-export function IssuePeekHost({ children }: { children: ReactNode }) {
+export function IssuePeekHost({
+  children,
+  layout = "float",
+  scopeLabel,
+}: {
+  children: ReactNode;
+  layout?: "float" | "dock";
+  scopeLabel?: string;
+}) {
   const { supportsPeek, openSidePreview } = useIssueOpeningCapability();
   // A host that owns the side column (MMX, M-336) already has somewhere to
   // preview an issue: the fork's floating panel would be a second preview in
   // the same column, so this host renders its children and nothing else.
   if (!supportsPeek || openSidePreview !== null) return <>{children}</>;
-  return <IssuePeekHostContent>{children}</IssuePeekHostContent>;
+  return <IssuePeekHostContent layout={layout} scopeLabel={scopeLabel}>{children}</IssuePeekHostContent>;
 }
 
-function IssuePeekHostContent({ children }: { children: ReactNode }) {
+function IssuePeekHostContent({
+  children,
+  layout,
+  scopeLabel,
+}: {
+  children: ReactNode;
+  layout: "float" | "dock";
+  scopeLabel?: string;
+}) {
   const [peekId, setPeekId] = useState<string | null>(null);
   const [columns, setColumns] = useState<IssuePeekColumns | null>(null);
 
@@ -175,6 +191,8 @@ function IssuePeekHostContent({ children }: { children: ReactNode }) {
             // appears once one is open (M-330).
             data-issue-peek-host=""
             data-peek-open={openId ? "" : undefined}
+            data-peek-layout={layout}
+            title={scopeLabel}
             className="group/peek relative flex min-h-0 flex-1 flex-col [--issue-peek-width:520px]"
             onPointerOver={(event) => {
               hoveredCardRef.current =
@@ -227,7 +245,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
       data-issue-peek=""
       className={cn(
         "absolute right-2 top-2 z-30 flex w-[min(var(--issue-peek-width),calc(100%-1rem))] flex-col overflow-hidden",
-        "rounded-xl bg-background shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
+        "rounded-xl bg-background shadow-floating ring-1 ring-floating-border",
         // Stops above the chat launcher, which owns the dashboard's
         // bottom-right corner — the panel's composer would sit under it.
         "above-chat-launcher",

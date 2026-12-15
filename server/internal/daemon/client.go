@@ -509,6 +509,10 @@ type TaskSupplement struct {
 	AuthorName string `json:"author_name"`
 	Content    string `json:"content"`
 	Mode       string `json:"mode"`
+	// Attachments bound to the steered comment or message. Older servers
+	// omit the field; the references inlined into the content stay the only
+	// attachment signal then.
+	Attachments []TaskSupplementAttachment `json:"attachments,omitempty"`
 }
 
 func (c *Client) ClaimTaskSupplement(ctx context.Context, taskID string) (*TaskSupplement, error) {

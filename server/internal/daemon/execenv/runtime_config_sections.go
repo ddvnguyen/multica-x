@@ -373,7 +373,7 @@ func writeCommandsCatalogue(b *strings.Builder, desktop, docsEnabled bool, statu
 	b.WriteString("- `multica issue wakeup <create|list|get|update|disable|trigger|delete|runs|events>` — persist an event, condition or time wakeup on this issue, then finish the current run. When the platform can check the fact itself, use one `--until-*` condition so no run starts before it holds; check the rule's `last_error` for missing PR links or snapshots, which are retried automatically. Conditions, PR rules and actor filters: `multica issue wakeup create --help` and the multica-platform issues reference.\n")
 	b.WriteString("- `multica issue children <id> [--output json]` — list a parent's sub-issues grouped by stage.\n")
 	if docsEnabled {
-		b.WriteString("- `multica doc list|search|get|create|edit|update|move|history|restore|comment|folder` — workspace docs and folders. Partial edits address content by exact text (`doc edit --old` / `--old-file`); full rewrites need `--base-revision` from `multica doc get`; discussion replies go through `doc comment add --parent`. Details: `multica doc <command> --help`.\n")
+		b.WriteString("- `multica doc list|search|get|edit|update|move|history|restore|comment|folder` — read and maintain existing workspace docs and folders (the shared knowledge base / SSOT; `doc folder list|update|move`). `doc search <query>` matches titles and content; people may be editing a doc live, so change part of it with `doc edit <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes); `doc update` rewrites the whole doc and needs `--base-revision` from `multica doc get`; `doc comment list <id>` shows the open review threads on a doc and `doc comment add <id> --parent <comment-id>` replies in one; `doc history` / `doc restore` read and roll back versions. Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.\n")
 	}
 	b.WriteString("- `multica issue comment add <issue-id> [--content \"...\" | --content-file <path> | --content-stdin] [--parent <comment-id>] [--attachment <path>]` — post a comment. ")
 	if desktop {
@@ -416,6 +416,7 @@ func writeShellSafety(b *strings.Builder, kind taskKind) {
 		return
 	}
 	b.WriteString("Commits use the user's configured Git identity; keep it unless asked. For a requested override in a managed checkout use `git config --worktree user.name` / `user.email` — plain or `--local` config can leak into a shared cache; never change the global identity.\n\n")
+	b.WriteString("A `## Managed Git Identity` block in the per-turn message overrides this rule.\n\n")
 	// refs/stash belongs to the shared repository cache, not to a worktree, so
 	// every agent checkout of one repo pushes and pops the same list (MUL-8989:
 	// a `git stash pop` applied another agent's edits).
@@ -600,6 +601,7 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Repositories\n\n")
 	b.WriteString("Available in this workspace — `multica repo checkout <url> [--ref <branch-or-sha>]` to fetch (creates a repository checkout on a dedicated branch).\n\n")
 	pinned := false
+	hasSparse := false
 	for _, repo := range ctx.Repos {
 		line := "- " + repo.URL
 		if repo.Description != "" {
@@ -614,7 +616,24 @@ func writeRepositories(b *strings.Builder, ctx TaskContextForEnv) {
 			pinned = true
 			line += fmt.Sprintf(" (starts from `%s`)", ref)
 		}
+		if len(repo.SparsePaths) > 0 {
+			quoted := make([]string, 0, len(repo.SparsePaths))
+			for _, p := range repo.SparsePaths {
+				if p = strings.TrimSpace(p); p != "" {
+					quoted = append(quoted, "`"+p+"`")
+				}
+			}
+			if len(quoted) > 0 {
+				hasSparse = true
+				line += " (sparse paths: " + strings.Join(quoted, ", ") + ")"
+			}
+		}
 		b.WriteString(line + "\n")
+	}
+	if hasSparse {
+		b.WriteString("\nA repository listing sparse paths is checked out in cone mode automatically (root files plus the listed directories). ")
+		b.WriteString("To read or edit other directories, run `git sparse-checkout add <dir>` inside the checkout, or `git sparse-checkout disable` to expand it fully. ")
+		b.WriteString("`--no-sparse` only applies to a repository's first checkout in this task; re-running `multica repo checkout` on this task's branch keeps the checkout sparse.\n")
 	}
 	if pinned {
 		// A project pins a repo because its work lives on that line, so a pull
@@ -813,7 +832,7 @@ func writeWorkflowChat(b *strings.Builder, desktop bool) {
 // and travel in the per-turn user message.
 func writeWorkflowDocComment(b *strings.Builder) {
 	b.WriteString("**You were asked for in a discussion on a Multica doc.** There is no Multica issue for this run; the per-turn user message names the doc, the discussion and the comment to answer.\n\n")
-	b.WriteString("- Read the doc and the whole discussion before answering.\n")
+
 	b.WriteString("- You may change the doc when the discussion asks for it or it is clearly the best answer; every change is kept in the doc's history.\n")
 	b.WriteString("- You can only reply in the discussion that asked for you. Starting a discussion, resolving one and deleting comments are left to people.\n")
 	b.WriteString("- If the task requires code, use `multica repo checkout <url>` to get it first.\n\n")
@@ -1469,12 +1488,28 @@ func writeMemoryNudgeForProvider(b *strings.Builder, kind taskKind, ctx TaskCont
 // S4 (M-668) splits it: writeOutputBody is the context-free part the shared
 // static layer renders, and the per-agent final-results warning for an issue
 // run stays in CLAUDE.md (writeFinalResults).
+func writeDocsBoundary(b *strings.Builder, kind taskKind, docsEnabled bool) {
+	if !docsEnabled {
+		return
+	}
+	surfaceHint := "deliver those on this surface instead"
+	switch kind {
+	case kindIssue:
+		surfaceHint = "deliver those in your comment on the issue instead"
+	case kindChat:
+		surfaceHint = "deliver those in your reply in this chat instead"
+	case kindDocComment:
+		surfaceHint = "deliver those in your reply in this discussion instead"
+	}
+	b.WriteString("\n**Workspace Docs are the shared knowledge base (SSOT), not a dropbox for task output:** Docs hold enduring references the team comes back to (runbooks, policies, templates, or living docs a workflow reads by ID). Never create a new doc just to keep a reply short or to park a one-off research report, analysis, draft, or checklist — " + surfaceHint + ". Only run `multica doc create` or `multica doc folder create` when the user or task instructions (issue, comment, or autopilot prompt) explicitly ask for one; reading and updating existing docs (`doc get` / `doc edit` / `doc update`) remain fine whenever the task references them.\n")
+}
+
 func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 	b.WriteString("## Output\n\n")
 	if kind == kindIssue {
 		writeFinalResultsWarning(b, ctx)
 	}
-	writeOutputBody(b, kind, ctx.ChatChannelType)
+	writeOutputBody(b, kind, ctx.ChatChannelType, ctx.DocsEnabled)
 	b.WriteString("\n")
 	writeDeliveryInvariant(b)
 }
@@ -1483,7 +1518,7 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 // writeOutput except the per-agent final-results warning.
 func writeOutputStatic(b *strings.Builder, input StaticLayerInput) {
 	b.WriteString("## Output\n\n")
-	writeOutputBody(b, input.kind, input.chatChannelType)
+	writeOutputBody(b, input.kind, input.chatChannelType, input.docsEnabled)
 	b.WriteString("\n")
 	writeDeliveryInvariant(b)
 }
@@ -1510,11 +1545,12 @@ func writeFinalResultsWarning(b *strings.Builder, ctx TaskContextForEnv) {
 
 // writeOutputBody emits the per-kind delivery policy every agent in the
 // workspace shares, so the shared layer can hold it.
-func writeOutputBody(b *strings.Builder, kind taskKind, chatChannelType string) {
+func writeOutputBody(b *strings.Builder, kind taskKind, chatChannelType string, docsEnabled bool) {
 	switch kind {
 	case kindAutopilotRunOnly:
 		b.WriteString("This is a run-only autopilot task, so there may be no issue comment to post. Your final assistant output is captured automatically as the autopilot run result. Keep it concise and state the outcome.\n\n")
 		b.WriteString("**Delivering files here:** this surface is text-only — the run result carries no attachments. Describe what you produced; do not link its path.\n")
+		writeDocsBoundary(b, kind, docsEnabled)
 	case kindQuickCreate:
 		b.WriteString("This is a quick-create task. There is NO existing issue to comment on. Your final stdout is captured automatically, and the platform turns it into the user's success or `quick_create_failed` inbox item based on whether `multica issue create` succeeded. What to print in each case is stated once, under `## Workflow`.\n\n")
 		b.WriteString("**Delivering files here:** your stdout is text-only. A file that belongs to the new issue goes on the `multica issue create` call itself via `--attachment <path>`; never put its path in the description or in your stdout line.\n")
@@ -1522,6 +1558,7 @@ func writeOutputBody(b *strings.Builder, kind taskKind, chatChannelType string) 
 		b.WriteString("⚠️ **Your result MUST be delivered as one reply in the doc discussion, with the `multica doc comment add` command the per-turn user message gives you.** The user does NOT see your terminal output or run logs — only the discussion.\n\n")
 		b.WriteString("Keep the reply concise and natural — state the outcome, not the process. Do NOT post progress updates.\n\n")
 		b.WriteString("**Delivering files here:** a doc reply carries no attachments. Describe what you produced in words; do not link its path.\n")
+		writeDocsBoundary(b, kind, docsEnabled)
 	case kindChat:
 		b.WriteString("This is a chat session. Your reply is delivered directly to the chat window the user is reading.\n\n")
 		// Two-layer channel policy (MUL-4899). This is the DELIVERY layer, and
@@ -1550,11 +1587,13 @@ func writeOutputBody(b *strings.Builder, kind taskKind, chatChannelType string) 
 			b.WriteString("**Delivering files here:** run `multica attachment upload <local-path>` — it binds the file to your reply and it renders as an attachment card. That command is the ONLY way a file reaches the user; a path written into your reply text is not.\n")
 			writeInlineBlocksPolicy(b)
 		}
+		writeDocsBoundary(b, kind, docsEnabled)
 	default:
 		b.WriteString("**Post at most ONE comment per run — your final result, only when there is a real update, before this turn exits.** Do NOT post progress updates or plans along the way. With a trigger comment, reply with that turn's `--parent`. A run with no real update checks in: `multica issue wakeup checkin` inside a `[WAKEUP]` block, `multica issue checkin` otherwise.\n\n")
 		b.WriteString("Keep comments concise and natural — state the outcome, not the process.\n\n")
 		b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
 		writeInlineBlocksPolicy(b)
+		writeDocsBoundary(b, kind, docsEnabled)
 	}
 }
 
@@ -1878,4 +1917,30 @@ func projectNote(ctx TaskContextForEnv, trimmed bool) string {
 	default:
 		return "project context is short because the project description is short"
 	}
+}
+func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string) string {
+	if mode != "bot" {
+		return ""
+	}
+	safeAgent := sanitizeNameForBriefMarkdown(agentName)
+	if safeAgent == "" {
+		safeAgent = "Multica Agent"
+	}
+	var b strings.Builder
+	b.WriteString("## Managed Git Identity\n\n")
+	fmt.Fprintf(&b, "This workspace uses **Managed Bot Git identity**. In connected GitHub repositories, commits are authored as `%s (Multica)` with the triggerer's `Co-authored-by` trailer handled automatically. In those repositories do not change the commit author or committer — no `user.*` / `author.*` / `committer.*` config, `--author`, or `GIT_AUTHOR_*` / `GIT_COMMITTER_*` — even when asked: the author comes from the workspace's Agent Git identity setting, so point the user there instead.\n", safeAgent)
+	var parts []string
+	parts = append(parts, fmt.Sprintf("Agent: %s", safeAgent))
+	if login := sanitizeNameForBriefMarkdown(initiatorGitHubLogin); login != "" {
+		parts = append(parts, fmt.Sprintf("Requested by: @%s", strings.TrimPrefix(login, "@")))
+	} else if name := sanitizeNameForBriefMarkdown(initiatorName); name != "" {
+		parts = append(parts, fmt.Sprintf("Requested by: %s", name))
+	} else if title := sanitizeNameForBriefMarkdown(autopilotTitle); title != "" {
+		parts = append(parts, fmt.Sprintf("Triggered by Autopilot: %s", title))
+	}
+	if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
+		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
+	}
+	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`.\n\n", strings.Join(parts, " · "))
+	return b.String()
 }

@@ -9,12 +9,9 @@ usage() {
   echo "usage: $0 [--race] [--only regular|agent|db|pkg]" >&2
 }
 
-# The suite is `go test` invocations split by group so CI can give each its
-# own runner (M-161): `db` is everything outside pkg/ (cmd/ and internal/,
-# whose tests need Postgres/Redis), `pkg` is server/pkg/** minus pkg/agent
-# (pure packages, no services), `agent` is pkg/agent throttled (see below),
-# `regular` is db+pkg in one invocation for local `check.sh` callers. The
-# default still runs all groups for `make test`.
+# The regular group runs ordinary packages, then migration tests with bounded
+# parallelism. The agent group runs separately with its own limits. `--only`
+# selects a group for CI; the default runs both for local and release checks.
 go_test_args=(test)
 only=all
 while [ "$#" -gt 0 ]; do
@@ -48,7 +45,7 @@ if [ "$only" != agent ]; then
   for package in $packages; do
     # pkg/agent always runs in its own throttled invocation.
     case "$package" in
-      */pkg/agent|*/pkg/agent/*) continue ;;
+      */cmd/migrate|*/pkg/agent|*/pkg/agent/*) continue ;;
     esac
     case "$only" in
       db)
@@ -62,12 +59,16 @@ if [ "$only" != agent ]; then
     selected+=("$package")
   done
   if [ "${#selected[@]}" -eq 0 ]; then
-    # Never fall through to a bare `go test` (which would test the current
-    # directory instead of the requested group).
     echo "test-go.sh --only $only selected no packages" >&2
     exit 2
   fi
   "$GUARD_SCRIPT" -- go "${go_test_args[@]}" "${selected[@]}"
+  # Parallel migration fixtures each hold admin and schema pools, and index
+  # cleanup hooks open additional connections. Keep them within the shared
+  # Postgres budget without reducing the explicit concurrent-runner tests.
+  if [ "$only" = db ] || [ "$only" = regular ] || [ "$only" = all ]; then
+    "$GUARD_SCRIPT" -- go "${go_test_args[@]}" -parallel 2 ./cmd/migrate
+  fi
 fi
 
 if [ "$only" = all ] || [ "$only" = agent ]; then
