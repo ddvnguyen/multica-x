@@ -344,6 +344,7 @@
     "alphabetical_order": "A a Z",
     "reverse_alphabetical_order": "Z a A",
     "group_status": "Status",
+    "group_none": "Sem agrupamento",
     "group_assignee": "Responsável",
     "group_parent": "Tarefa principal",
     "group_project": "Projeto",
@@ -364,6 +365,7 @@
     "card_labels": "Etiquetas",
     "card_child_progress": "Progresso das subtarefas",
     "card_pull_requests": "Pull requests",
+    "show_related_tasks": "Mostrar tarefas relacionadas",
     "show_sub_issues": "Mostrar subtarefas",
     "layout_options": "Opções de {{layout}}"
   },
@@ -478,7 +480,15 @@
   },
   "list": {
     "empty_status": "Nenhuma tarefa",
-    "add_issue_tooltip": "Adicionar tarefa"
+    "add_issue_tooltip": "Adicionar tarefa",
+    "collapse_sub_issues": "Recolher subtarefas",
+    "expand_sub_issues": "Expandir subtarefas"
+  },
+  "dialog": {
+    "title": "Issue",
+    "close": "Fechar",
+    "size_wide": "Largo",
+    "size_default": "Largura padrão"
   },
   "swimlane": {
     "no_parent": "Sem tarefa principal",

@@ -90,6 +90,33 @@ type DecisionRecordData struct {
 	OwnerQuote string `json:"owner_quote,omitempty"`
 }
 
+// TaskMachineStatusData mirrors handler.TaskMachineStatusData (M-832): the scoped
+// host/lane machine status delivered at claim time. Own runtime/host plus
+// active workspace-level alerts only — no full-fleet dump.
+type TaskMachineStatusData struct {
+	RuntimeID     string  `json:"runtime_id,omitempty"`
+	Name          string  `json:"name,omitempty"`
+	Status        string  `json:"status,omitempty"`
+	LastSeenAt    string  `json:"last_seen_at,omitempty"`
+	DiskFreeGB    *float64 `json:"disk_free_gb,omitempty"`
+	DiskMount     string  `json:"disk_mount,omitempty"`
+	Load1         *float64 `json:"load1,omitempty"`
+	MemAvailGB    *float64 `json:"mem_avail_gb,omitempty"`
+	ServerVersion string  `json:"server_version,omitempty"`
+	ServerCommit  string  `json:"server_commit,omitempty"`
+	Issues        []TaskMachineStatusIssue `json:"issues,omitempty"`
+}
+
+// TaskMachineStatusIssue is one active workspace-level alert.
+type TaskMachineStatusIssue struct {
+	Kind       string `json:"kind"`
+	RuntimeID  string `json:"runtime_id,omitempty"`
+	DaemonID   string `json:"daemon_id,omitempty"`
+	DiskMount  string `json:"disk_mount,omitempty"`
+	DiskFreeGB *float64 `json:"disk_free_gb,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+}
+
 // Task represents a claimed task from the server.
 // Agent data (name, skills) is populated by the claim endpoint.
 type Task struct {
@@ -146,6 +173,10 @@ type Task struct {
 	// the built-in-only form. IssueStatusesOmitted is the cap overflow count.
 	IssueStatuses        []IssueStatusData     `json:"issue_statuses,omitempty"`
 	IssueStatusesOmitted int                   `json:"issue_statuses_omitted,omitempty"`
+	// MachineStatus is the scoped host/lane machine status for this run
+	// (M-832). Absent on older servers or when assembly failed: the daemon
+	// then omits the part. Mirror field: internal/handler/agent.go.
+	MachineStatus *TaskMachineStatusData `json:"machine_status,omitempty"`
 	ProjectWorkflow      *ProjectWorkflowData  `json:"project_workflow,omitempty"`
 	DecisionRecords      []DecisionRecordData  `json:"decision_records,omitempty"`
 	ThreadName           string                `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history

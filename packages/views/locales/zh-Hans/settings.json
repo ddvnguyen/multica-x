@@ -634,6 +634,7 @@
     "opening": {
       "title": "打开任务",
       "click": "点击卡片或行时打开",
+      "dialog": "对话框",
       "page": "详情页",
       "peek": "悬浮预览",
       "hint": "按住 Shift 点击会打开另一种。"

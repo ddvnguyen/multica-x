@@ -335,6 +335,40 @@ describe("IssueCursorProvider", () => {
     }
   });
 
+  it("yields j/k/Enter/Space/x/Escape while an issue dialog is mounted", () => {
+    render(<Harness columns={LIST} />);
+    press("j");
+    expect(cursorId()).toBe("i-1");
+
+    // The dialog takes no focus and sets no modal; the cursor yields on the
+    // marker alone, whether the key comes from the page or a row.
+    const dialog = document.createElement("div");
+    dialog.setAttribute("data-issue-dialog", "");
+    document.body.appendChild(dialog);
+    try {
+      press("j");
+      expect(cursorId()).toBe("i-1");
+      press("k");
+      expect(cursorId()).toBe("i-1");
+      press("j", {}, screen.getByText("i-1"));
+      expect(cursorId()).toBe("i-1");
+      press("Enter");
+      expect(navigation.push).not.toHaveBeenCalled();
+      press(" ");
+      expect(screen.getByTestId("peek")).toHaveTextContent("");
+      press("x");
+      expect(selectedIds()).toEqual([]);
+      press("Escape");
+      expect(cursorId()).toBe("i-1");
+    } finally {
+      dialog.remove();
+    }
+
+    // Once the dialog unmounts the cursor owns the keys again.
+    press("j");
+    expect(cursorId()).toBe("i-2");
+  });
+
   it("gives the command bar the cursor's issue while it shows", () => {
     render(<Harness columns={LIST} />);
     expect(cursorContexts()).toEqual([]);

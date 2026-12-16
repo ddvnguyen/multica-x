@@ -62,19 +62,30 @@ func (tm *trashManager) trashDir() string {
 // Start runs an immediate crash-recovery sweep of any entries left in
 // `.gc-trash/` from a prior daemon exit, then drains newly enqueued entries
 // serially until ctx is cancelled.
+func (tm *trashManager) loggerOr() *slog.Logger {
+	if tm == nil || tm.logger == nil {
+		return slog.Default()
+	}
+	return tm.logger
+}
+
 func (tm *trashManager) Start(ctx context.Context) {
 	if tm == nil || tm.workspacesRoot == "" {
 		return
 	}
 	// Crash recovery: drain any leftovers from an earlier run right away.
-	tm.DrainOnce(ctx)
+	if removed, failed := tm.DrainOnce(ctx); failed > 0 {
+		tm.loggerOr().Warn("gc: trash sweep finished with failures", "removed", removed, "failed", failed)
+	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tm.notifyCh:
-			tm.DrainOnce(ctx)
+			if removed, failed := tm.DrainOnce(ctx); failed > 0 {
+				tm.loggerOr().Warn("gc: trash sweep finished with failures", "removed", removed, "failed", failed)
+			}
 		}
 	}
 }
@@ -115,7 +126,7 @@ func (tm *trashManager) Enqueue(targetPath string) (bool, error) {
 	}
 
 	if err := ensureNonSymlinkDir(trashDir); err != nil {
-		tm.logger.Warn("gc: trash dir unavailable; falling back to synchronous remove", "trash_dir", trashDir, "error", err)
+		tm.loggerOr().Warn("gc: trash dir unavailable; falling back to synchronous remove", "trash_dir", trashDir, "error", err)
 		return false, removeTreeLinkSafe(targetPath)
 	}
 
@@ -124,7 +135,7 @@ func (tm *trashManager) Enqueue(targetPath string) (bool, error) {
 	if err := os.Rename(targetPath, dst); err != nil {
 		// Cross-device rename (EXDEV), sharing violations, or permission quirks:
 		// fall back to synchronous link-safe deletion.
-		tm.logger.Debug("gc: rename-to-trash fell back to sync remove", "path", targetPath, "error", err)
+		tm.loggerOr().Debug("gc: rename-to-trash fell back to sync remove", "path", targetPath, "error", err)
 		return false, removeTreeLinkSafe(targetPath)
 	}
 
@@ -152,19 +163,24 @@ func (tm *trashManager) DrainOnce(ctx context.Context) (removed int, failed int)
 
 	tInfo, err := os.Lstat(trashDir)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			tm.loggerOr().Warn("gc: trash root stat failed", "path", trashDir, "error", err)
+		}
 		return 0, 0
 	}
 	if tInfo.Mode()&linkedDirModes != 0 || !tInfo.IsDir() {
-		tm.logger.Warn("gc: refusing to sweep non-directory or symlinked trash root", "path", trashDir)
+		tm.loggerOr().Warn("gc: refusing to sweep non-directory or symlinked trash root", "path", trashDir)
 		return 0, 0
 	}
 
 	entries, err := os.ReadDir(trashDir)
 	if err != nil {
+		tm.loggerOr().Warn("gc: trash root read failed", "path", trashDir, "error", err)
 		return 0, 0
 	}
 	for _, entry := range entries {
 		if ctx.Err() != nil {
+			tm.loggerOr().Warn("gc: trash sweep interrupted", "path", trashDir, "removed", removed, "failed", failed)
 			break
 		}
 		name := entry.Name()
@@ -174,6 +190,9 @@ func (tm *trashManager) DrainOnce(ctx context.Context) (removed int, failed int)
 		entryPath := filepath.Join(trashDir, name)
 		eInfo, statErr := os.Lstat(entryPath)
 		if statErr != nil {
+			if !errors.Is(statErr, os.ErrNotExist) {
+				tm.loggerOr().Warn("gc: trash entry stat failed", "path", entryPath, "error", statErr)
+			}
 			continue
 		}
 		if eInfo.Mode()&linkedDirModes != 0 {
@@ -181,12 +200,13 @@ func (tm *trashManager) DrainOnce(ctx context.Context) (removed int, failed int)
 				removed++
 			} else {
 				failed++
+				tm.loggerOr().Warn("gc: async trash remove failed", "path", entryPath, "error", rmErr)
 			}
 			continue
 		}
 		if rmErr := removeTreeLinkSafe(entryPath); rmErr != nil {
 			failed++
-			tm.logger.Warn("gc: async trash remove failed", "path", entryPath, "error", rmErr)
+			tm.loggerOr().Warn("gc: async trash remove failed", "path", entryPath, "error", rmErr)
 			continue
 		}
 		removed++
@@ -257,8 +277,33 @@ func newTrashEntryName(base string) string {
 	return fmt.Sprintf("%s%d-%s-%s", gcTrashEntryPrefix, time.Now().UnixNano(), hex.EncodeToString(buf[:]), sanitized)
 }
 
+// makeTreeWritable clears read-only permission bits throughout root so that
+// os.RemoveAll can delete trees that contain read-only files or directories
+// (such as a Go module cache, whose entries are 0444/0555). Linked
+// directories are skipped so external targets are never touched. Errors are
+// ignored: this is a best-effort precondition for removal.
+func makeTreeWritable(root string) {
+	info, err := os.Lstat(root)
+	if err != nil || info.Mode()&linkedDirModes != 0 {
+		return
+	}
+	if !info.IsDir() {
+		_ = os.Chmod(root, info.Mode().Perm()|0o200)
+		return
+	}
+	_ = os.Chmod(root, info.Mode().Perm()|0o700)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		makeTreeWritable(filepath.Join(root, e.Name()))
+	}
+}
+
 // removeTreeLinkSafe unlinks any nested symlinks or Windows directory junctions
 // before calling os.RemoveAll so link targets outside root can never be touched.
+// Read-only subtrees (e.g. Go module caches) are made writable first.
 func removeTreeLinkSafe(root string) error {
 	info, err := os.Lstat(root)
 	if err != nil {
@@ -271,6 +316,7 @@ func removeTreeLinkSafe(root string) error {
 		return os.Remove(root)
 	}
 	if info.IsDir() {
+		makeTreeWritable(root)
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil || p == root {
 				return nil

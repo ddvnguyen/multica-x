@@ -179,6 +179,49 @@ func (q *Queries) IncrementModelTierMemberQuotaStrikes(ctx context.Context, id p
 	return quota_strikes, err
 }
 
+const listCooldownModelTierMembers = `-- name: ListCooldownModelTierMembers :many
+SELECT id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at, idle_watchdog_strikes, quota_strikes FROM model_tier_member
+WHERE cooldown_until > now() AND quota_strikes > 0
+ORDER BY cooldown_until ASC
+`
+
+// Members currently cooling down after repeated quota refusals (M-832). Bounded
+// to a small set; caller filters by workspace runtimes.
+func (q *Queries) ListCooldownModelTierMembers(ctx context.Context) ([]ModelTierMember, error) {
+	rows, err := q.db.Query(ctx, listCooldownModelTierMembers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelTierMember{}
+	for rows.Next() {
+		var i ModelTierMember
+		if err := rows.Scan(
+			&i.ID,
+			&i.TierID,
+			&i.Position,
+			&i.Provider,
+			&i.Model,
+			&i.ThinkingLevel,
+			&i.RuntimeID,
+			&i.ProviderSlots,
+			&i.CooldownUntil,
+			&i.Enabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.IdleWatchdogStrikes,
+			&i.QuotaStrikes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEnabledModelTierMembersByTier = `-- name: ListEnabledModelTierMembersByTier :many
 SELECT id, tier_id, position, provider, model, thinking_level, runtime_id, provider_slots, cooldown_until, enabled, created_at, updated_at, idle_watchdog_strikes, quota_strikes FROM model_tier_member
 WHERE tier_id = $1 AND enabled = TRUE

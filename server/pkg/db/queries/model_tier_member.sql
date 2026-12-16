@@ -85,6 +85,13 @@ SET cooldown_until = $3,
     updated_at = now()
 WHERE runtime_id = $1 AND model = $2 AND enabled = TRUE;
 
+-- name: ListCooldownModelTierMembers :many
+-- Members currently cooling down after repeated quota refusals (M-832). Bounded
+-- to a small set; caller filters by workspace runtimes.
+SELECT * FROM model_tier_member
+WHERE cooldown_until > now() AND quota_strikes > 0
+ORDER BY cooldown_until ASC;
+
 -- name: DeleteModelTierMember :exec
 DELETE FROM model_tier_member WHERE id = $1;
 

@@ -336,6 +336,7 @@
     "alphabetical_order": "De A à Z",
     "reverse_alphabetical_order": "De Z à A",
     "group_status": "Statut",
+    "group_none": "Aucun regroupement",
     "group_assignee": "Assigné à",
     "group_parent": "Tâche parente",
     "group_project": "Projet",
@@ -356,6 +357,7 @@
     "card_labels": "Étiquettes",
     "card_child_progress": "Avancement des sous-tâches",
     "card_pull_requests": "Pull requests",
+    "show_related_tasks": "Afficher les tâches liées",
     "show_sub_issues": "Afficher les sous-tâches",
     "layout_options": "Options de la vue {{layout}}"
   },
@@ -474,7 +476,15 @@
   },
   "list": {
     "empty_status": "Aucune tâche",
-    "add_issue_tooltip": "Ajouter une tâche"
+    "add_issue_tooltip": "Ajouter une tâche",
+    "collapse_sub_issues": "Réduire les sous-tâches",
+    "expand_sub_issues": "Développer les sous-tâches"
+  },
+  "dialog": {
+    "title": "Tâche",
+    "close": "Fermer",
+    "size_wide": "Large",
+    "size_default": "Largeur par défaut"
   },
   "swimlane": {
     "no_parent": "Sans parent",

@@ -10,6 +10,23 @@ upstream sync runbook lists fork-owned conflict areas, including daemon,
 handler, data layer, plugin and UI (`docs/fork-sync.md`); the seam itself is in
 `server/internal/moct/`.
 
+## Migrations
+
+Upstream migrations stay in `server/migrations/`; every migration owned by this
+fork lives in `server/migrations/fork/`. The loader (`migrations.Files`) applies
+upstream files first and fork files second, and rolls them back in reverse, so
+moving the fork files did not change apply order or any `schema_migrations`
+stem. The fork directory is a separate number series continuing from `952_*`;
+the renumber ledger (`forkMigrationRenames` in
+`server/cmd/migrate/migrate_fork_renumber.go`) is frozen and exists only so
+databases that recorded a historical stem can still upgrade. A sync never
+renumbers a migration again.
+
+Own-table rule: new MMX state goes in MMX-owned tables created by migrations
+under `server/migrations/fork/`, not in new columns on upstream tables. Keeping
+upstream tables untouched lets a sync take upstream schema changes without
+fork conflict.
+
 ## Sync and record a base
 
 The existing [fork sync runbook](../fork-sync.md) documents prerequisites,

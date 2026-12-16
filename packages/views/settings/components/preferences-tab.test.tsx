@@ -530,7 +530,7 @@ describe("PreferencesTab — Scope", () => {
       within(group)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["Full page", "Side preview", "New tab"]);
+    ).toEqual(["Full page", "Side preview", "New tab", "Dialog"]);
     expect(within(group).getByRole("button", { name: "Full page" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -560,6 +560,6 @@ describe("PreferencesTab — Scope", () => {
       within(group)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["New tab"]);
+    ).toEqual(["New tab", "Dialog"]);
   });
 });

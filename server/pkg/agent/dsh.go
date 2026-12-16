@@ -236,6 +236,17 @@ type dshFrame struct {
 	State            string                `json:"state,omitempty"`
 	Command          string                `json:"command,omitempty"`
 	Reason           string                `json:"reason,omitempty"`
+	// Additive `progress` frame (U0): harness-native background work
+	// (subagents and DSH job-registry jobs) while the root turn is idle.
+	// Older daemons ignore the unknown frame type; newer ones stamp liveness
+	// from it without adding a transcript row.
+	Source string `json:"source,omitempty"`
+	Phase  string `json:"phase,omitempty"`
+	JobID  string `json:"id,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	Active *int   `json:"active,omitempty"`
 }
 
 type dshThinkingFrame struct {
@@ -849,6 +860,13 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 			state.forkUsed.Store(!frame.Resumed && frame.SessionID != "" && frame.SessionID != state.forkParent)
 		}
 		trySend(ch, Message{Type: MessageStatus, Status: "running", SessionID: frame.SessionID})
+	case "progress":
+		// Harness-native background work while the root turn is idle (U0).
+		// A bare status frame resets the daemon's idle clock (any message on
+		// the stream does) without counting as first output or writing a
+		// transcript row, so a run waiting on DSH jobs/subagents is never
+		// mistaken for a hung one.
+		trySend(ch, Message{Type: MessageStatus, Status: "progress", Content: dshProgressText(frame)})
 	case "text":
 		if frame.Content != "" {
 			trySend(ch, Message{Type: MessageText, Content: frame.Content})
@@ -1021,6 +1039,25 @@ func dshTurnEnded(state *dshRunState) bool {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	return state.turnEnded
+}
+
+// dshProgressText renders one `progress` frame as a compact diagnostic string
+// for logs and tests. It is never persisted to the transcript.
+func dshProgressText(frame dshFrame) string {
+	parts := []string{frame.Source, frame.Phase}
+	if frame.JobID != "" {
+		parts = append(parts, frame.JobID)
+	}
+	if frame.Label != "" {
+		parts = append(parts, frame.Label)
+	}
+	if frame.Status != "" {
+		parts = append(parts, frame.Status)
+	}
+	if frame.Active != nil {
+		parts = append(parts, strconv.Itoa(*frame.Active))
+	}
+	return strings.TrimSpace(strings.Join(parts, " "))
 }
 
 // dshQuestionInput is the structured half of a question row: the same list the

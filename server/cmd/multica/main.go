@@ -79,6 +79,7 @@ func init() {
 	daemonCmd.GroupID = groupRuntime
 	runtimeCmd.GroupID = groupRuntime
 	moctMCPCmd.GroupID = groupRuntime
+	mcpCmd.GroupID = groupRuntime
 	askPlanMCPCmd.GroupID = groupRuntime
 	environmentCmd.GroupID = groupRuntime
 
@@ -116,6 +117,7 @@ func init() {
 	rootCmd.AddCommand(daemonCmd)
 	rootCmd.AddCommand(runtimeCmd)
 	rootCmd.AddCommand(moctMCPCmd)
+	rootCmd.AddCommand(mcpCmd)
 	rootCmd.AddCommand(askPlanMCPCmd)
 	rootCmd.AddCommand(authCmd)
 	rootCmd.AddCommand(userCmd)

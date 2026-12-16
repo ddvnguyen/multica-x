@@ -313,6 +313,7 @@ type promptOpts struct {
 	worktreeReplayConflicts     []string
 	moctInject                  string
 	ownerStatus                 string
+	machineStatus               string
 	worktreeBranch              string
 	worktreeBase                string
 	worktreeCommitsAllLeftovers bool
@@ -358,6 +359,12 @@ func WithMoctInject(block string) PromptOption {
 // to ask or proceed autonomously.
 func WithOwnerStatus(block string) PromptOption {
 	return func(o *promptOpts) { o.ownerStatus = block }
+}
+
+// WithMachineStatus hands BuildPrompt the scoped machine-status prompt block
+// fetched for this claim (M-832).
+func WithMachineStatus(block string) PromptOption {
+	return func(o *promptOpts) { o.machineStatus = block }
 }
 
 // WithComposerDeltaMode threads the turn-prompt mode computed once per prompt
@@ -557,6 +564,9 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 	}
 	if opts.ownerStatus != "" {
 		body = opts.ownerStatus + body
+	}
+	if opts.machineStatus != "" {
+		body = opts.machineStatus + body
 	}
 	// Run-scoped context is appended, never prepended: everything ahead of it
 	// is stable across runs of a resumed session, and appending keeps it after
@@ -1504,7 +1514,7 @@ func composerDeltaMode(task Task) bool {
 	// are likewise excluded: they bound delta runs, they are not prompt parts.
 	current := currentTurnPromptPartKeys(task)
 	for k := range task.ContextCursor {
-		if k == "memory" || k == ownerStatusCursorKey || k == deltaTurnsCursorKey || k == sessionStartCursorKey {
+		if k == "memory" || k == ownerStatusCursorKey || k == machineStatusCursorKey || k == deltaTurnsCursorKey || k == sessionStartCursorKey {
 			continue
 		}
 		if !current[k] {

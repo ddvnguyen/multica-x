@@ -5,7 +5,15 @@ import {
   onDefaultStorageAdapterChanged,
 } from "../../platform/storage";
 
-export type IssueOpenMode = "page" | "peek" | "tab";
+/**
+ * What a plain click on an issue opens. `dialog` (M-920) is a modal overlay
+ * over the current view — no route change, no new tab — and it can also be
+ * resized between Default and Wide (see `dialogSize`).
+ */
+export type IssueOpenMode = "page" | "peek" | "tab" | "dialog";
+
+/** Width of the issue dialog: a compact panel or ~2/3 of the viewport. */
+export type IssueDialogSize = "default" | "wide";
 
 export const DOCKED_PEEK_WIDTH = { min: 380, default: 520, max: 880 } as const;
 
@@ -16,10 +24,12 @@ export function clampDockedPeekWidth(width: number): number {
 interface IssueOpeningState {
   openMode: IssueOpenMode;
   hasUserChoice: boolean;
-  setOpenMode: (openMode: IssueOpenMode) => void;
-  setDefaultOpenMode: (openMode: IssueOpenMode) => void;
+  dialogSize: IssueDialogSize;
   /** Width of the peek docked beside the Chat conversation. */
   dockedPeekWidth: number;
+  setOpenMode: (openMode: IssueOpenMode) => void;
+  setDefaultOpenMode: (openMode: IssueOpenMode) => void;
+  setDialogSize: (size: IssueDialogSize) => void;
   setDockedPeekWidth: (width: number) => void;
 }
 
@@ -30,25 +40,30 @@ export const useIssueOpeningStore = create<IssueOpeningState>()(
     (set) => ({
       openMode: "page",
       hasUserChoice: false,
+      dialogSize: "default",
+      dockedPeekWidth: DOCKED_PEEK_WIDTH.default,
       setOpenMode: (openMode) => set({ openMode, hasUserChoice: true }),
       setDefaultOpenMode: (openMode) => set({ openMode }),
-      dockedPeekWidth: DOCKED_PEEK_WIDTH.default,
+      setDialogSize: (dialogSize) => set({ dialogSize }),
       setDockedPeekWidth: (width) => set({ dockedPeekWidth: clampDockedPeekWidth(width) }),
     }),
     {
       name: "multica_issue_opening",
       storage: createJSONStorage(() => defaultStorage),
-      partialize: ({ openMode, dockedPeekWidth }) => ({ openMode, dockedPeekWidth }),
+      partialize: ({ openMode, dialogSize, dockedPeekWidth }) => ({ openMode, dialogSize, dockedPeekWidth }),
       merge: (persisted, current) => {
         const saved = (persisted && typeof persisted === "object" ? persisted : {}) as Record<string, unknown>;
+        const mode = saved.openMode;
+        const validMode =
+          mode === "page" || mode === "peek" || mode === "tab" || mode === "dialog"
+            ? mode
+            : "page";
         return {
           ...current,
-          openMode: saved.openMode === "peek" || saved.openMode === "tab"
-            ? saved.openMode
-            : "page",
-          hasUserChoice: Boolean(saved && typeof saved === "object" &&
-            "openMode" in saved &&
-            (saved.openMode === "page" || saved.openMode === "peek" || saved.openMode === "tab")),
+          openMode: validMode,
+          hasUserChoice:
+            mode === "page" || mode === "peek" || mode === "tab" || mode === "dialog",
+          dialogSize: saved.dialogSize === "wide" ? "wide" : "default",
           dockedPeekWidth:
             typeof saved.dockedPeekWidth === "number" && Number.isFinite(saved.dockedPeekWidth)
               ? clampDockedPeekWidth(saved.dockedPeekWidth)

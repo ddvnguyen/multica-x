@@ -397,6 +397,54 @@ func TestAntigravityBackgroundTaskSafetyAllKinds(t *testing.T) {
 	}
 }
 
+// TestDshBackgroundTaskSafetyAllKinds pins M-970 (U0): DSH's native
+// subagents and job-registry background jobs are allowed and awaited in the
+// same run; only unmanaged detached shell processes remain forbidden.
+func TestDshBackgroundTaskSafetyAllKinds(t *testing.T) {
+	t.Parallel()
+	for name, ctx := range map[string]TaskContextForEnv{
+		"comment":      {IssueID: "i", TriggerCommentID: "c"},
+		"assignment":   {IssueID: "i"},
+		"autopilot":    {AutopilotRunID: "r"},
+		"quick-create": {QuickCreatePrompt: "p"},
+		"chat":         {ChatSessionID: "c"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dsh := buildMetaSkillContent("dsh", ctx)
+			for _, want := range []string{
+				"## Background Task Safety",
+				"waits for both subagent tasks and DSH background jobs",
+				"completion notification",
+				"Yield the model turn while waiting",
+				"do not poll job output, `job_list`, or sleep-loop",
+				"detached from the DSH job registry",
+				"have no such wakeup",
+				"are not run-owned: do not wait",
+				"GitHub Actions after a successful push",
+				"NOT your delivery acceptance criteria",
+			} {
+				if !strings.Contains(dsh, want) {
+					t.Errorf("dsh brief missing %q\n---\n%s", want, dsh)
+				}
+			}
+			for _, banned := range []string{"no background-completion wakeup", "Never background-and-yield", "whatever a tool response promises"} {
+				if strings.Contains(dsh, banned) {
+					t.Errorf("dsh brief must not forbid native background work (%q)\n---\n%s", banned, dsh)
+				}
+			}
+			for _, provider := range []string{"claude", "codex", "codebuddy", "hermes", "opencode"} {
+				other := buildMetaSkillContent(provider, ctx)
+				if strings.Contains(other, "DSH background jobs") || strings.Contains(other, "Yield the model turn while waiting") {
+					t.Fatalf("%s inherited DSH's background-work exception", provider)
+				}
+				if !strings.Contains(other, "Never background-and-yield") {
+					t.Fatalf("%s lost the generic no-background rule", provider)
+				}
+			}
+		})
+	}
+}
+
 // TestBackgroundTaskSafetySlimHardPins asserts the slim brief carries the
 // same hardened Background Task Safety pins as the legacy brief (MUL-4140).
 // The verbose path is covered by
@@ -406,7 +454,7 @@ func TestAntigravityBackgroundTaskSafetyAllKinds(t *testing.T) {
 // the MUL-4091 mechanism.
 func TestBackgroundTaskSafetySlimHardPins(t *testing.T) {
 
-	out := buildMetaSkillContent("claude", TaskContextForEnv{
+	out := buildMetaSkillContent("codex", TaskContextForEnv{
 		IssueID: "i-1", TriggerCommentID: "tc-1",
 		AgentName: "Eve", AgentID: "eve-1",
 	})
@@ -467,5 +515,27 @@ func TestBackgroundTaskSafetySlimHardPins(t *testing.T) {
 	// precisely no longer run-owned after handoff.
 	if strings.Contains(out, "The rules above") {
 		t.Errorf("slim Background Task Safety must not reintroduce the ambiguous \"The rules above\" scoping sentence\n---\n%s", out)
+	}
+}
+
+// TestBackgroundTaskSafetySlimAllowsClaudeBackgroundTasks pins the Claude
+// policy: Claude Code managed background tasks and subagents are native and
+// keep their completion wakeup, while processes detached from Claude still
+// have no wakeup.
+func TestBackgroundTaskSafetySlimAllowsClaudeBackgroundTasks(t *testing.T) {
+	out := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "i-1"})
+	for _, want := range []string{
+		"Claude Code managed background tasks (`run_in_background`) and subagents",
+		"completion notifications in the same run",
+		"Yield the model subturn while waiting",
+		"have no such wakeup",
+		"Never background-and-yield",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("claude Background Task Safety missing pin %q\n---\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "no background-completion wakeup") {
+		t.Errorf("claude brief must not deny its native background-completion wakeup\n---\n%s", out)
 	}
 }

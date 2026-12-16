@@ -60,15 +60,15 @@ Computed per run; the table maps where conflicts land, not a substitute for it.
 ## Rules
 
 - The script never pushes and never opens a PR.
-- Migration numbers are shared: it warns when an upstream migration reuses a
-  number we already spent. Renumber ours; never edit a released upstream
-  migration.
+- Upstream migrations stay in `server/migrations/`; fork migrations live in
+  `server/migrations/fork/` with their own sequential numbers (`952_*` and up).
+  A sync cannot collide on a migration number; do not put fork migrations in
+  the upstream directory, and never edit a released upstream migration.
 - The version key in `schema_migrations` is the full file stem
-  (`migrations.ExtractVersion`), not the number. Moving a migration to a new
-  stem is therefore two changes: the files, and one entry in
-  `forkMigrationRenames` (`server/cmd/migrate/migrate_fork_renumber.go`) so a
-  lane that already recorded the old stem renames its row instead of re-running
-  the SQL. Gate keys in `server/cmd/migrate/main.go` follow the files.
+  (`migrations.ExtractVersion`), not the number. Renumbering is retired: the
+  `forkMigrationRenames` ledger in
+  `server/cmd/migrate/migrate_fork_renumber.go` is frozen and applies only to
+  historical lanes. Gate keys in `server/cmd/migrate/main.go` follow the files.
 - The sync runs on the Freebuff Desktop lane via the Orchestrator (Owner
   decision), not from a free-runtime run.
 - The sync must keep MMX working: `--check` prints the `scripts/mmx-version.mjs

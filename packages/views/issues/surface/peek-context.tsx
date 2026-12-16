@@ -6,6 +6,7 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
 import { useIssueOpeningCapability, type SidePreviewOpenTarget } from "./issue-opening-capability";
+import { useIssueDialogActions } from "./issue-dialog-context";
 
 /**
  * Side peek: Shift+Click (or Space) on an issue — a board or swimlane card, a
@@ -191,6 +192,7 @@ type PeekIssue = Pick<Issue, "id" | "identifier">;
  */
 export function useIssuePeekClick() {
   const peek = useIssuePeekActions();
+  const dialog = useIssueDialogActions();
   const capability = useIssueOpeningCapability();
   const { push } = useNavigation();
   const paths = useWorkspacePaths();
@@ -217,6 +219,14 @@ export function useIssuePeekClick() {
     if (target === "tab") {
       if (event) event.preventDefault();
       return capability.openIssueInTab(tabIssueId);
+    }
+    if (target === "dialog") {
+      if (!dialog) return false;
+      event?.preventDefault();
+      // M-920: the dialog steps with locateInColumns, which is keyed by issue
+      // id — an identifier never matches and J/K would go dead on open.
+      dialog.open(issue.id);
+      return true;
     }
     if (target === "peek") {
       // A host that owns the side column (MMX, M-336) draws the preview there;
@@ -251,7 +261,7 @@ export function useIssuePeekClick() {
       return true;
     }
     return false;
-  }, [peek, capability, push, paths]);
+  }, [peek, dialog, capability, push, paths]);
 }
 
 /** Route a non-issue detail link through the shared New tab / Side preview choice. */
@@ -298,9 +308,10 @@ export function useSidePreviewTargetClick() {
 /** Empty outside a peek host, so other issue links retain normal navigation. */
 export function useIssuePeekLinkProps(issue: PeekIssue) {
   const peek = useIssuePeekActions();
+  const dialog = useIssueDialogActions();
   const handlePeekClick = useIssuePeekClick();
   const capability = useIssueOpeningCapability();
-  const hasOpeningHandler = peek !== null || capability.supportsTabs;
+  const hasOpeningHandler = peek !== null || capability.supportsTabs || dialog !== null;
   const { id, identifier } = issue;
   return useMemo(
     () =>

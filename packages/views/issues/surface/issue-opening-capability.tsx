@@ -71,6 +71,8 @@ function resolveOpenMode(
   if (!hasUserChoice) return inPlace;
   if (mode === "tab") return supportsTabs ? "tab" : inPlace;
   if (mode === "peek") return supportsPeek ? "peek" : inPlace;
+  // M-920: the dialog is a view-agnostic overlay, so every host can show it.
+  if (mode === "dialog") return "dialog";
   return inPlace;
 }
 

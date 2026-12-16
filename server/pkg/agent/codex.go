@@ -1319,6 +1319,15 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			default:
 			}
 		},
+		onSubagentOutput: func(threadID, text string) {
+			outputMu.Lock()
+			output.appendSubagentAnswer(text)
+			outputMu.Unlock()
+			// Surface the child result in the run transcript too.
+			msg := Message{Type: MessageText, Content: text}
+			observeMessage(msg)
+			trySend(msgCh, msg)
+		},
 	})
 	if !warmHit {
 		go proc.readStdout()
@@ -1720,7 +1729,10 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			processExitErr == nil &&
 			threadID != "" &&
 			proc.Alive() &&
-			runCtx.Err() == nil
+			runCtx.Err() == nil &&
+			// Multi-agent turns close the process after draining child
+			// threads so no idle child thread survives into the next turn.
+			!c.hadSubagentThreads()
 
 		var u TokenUsage
 		var cleanupConfirmed bool
@@ -2427,6 +2439,20 @@ func (s *codexOutputSelection) observeFinalAnswer(text string) {
 	}
 }
 
+// appendSubagentAnswer folds a drained child thread's final answer into the
+// parent deliverable. Multiple children keep their completion order.
+func (s *codexOutputSelection) appendSubagentAnswer(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	s.finalAnswerObserved = true
+	if strings.TrimSpace(s.finalAnswer) == "" {
+		s.finalAnswer = text
+		return
+	}
+	s.finalAnswer = strings.TrimRight(s.finalAnswer, "\n") + "\n\n" + text
+}
+
 // codexDeliverableOutput picks Result.Output from what the turn produced: the
 // message the app-server itself labelled `phase: "final_answer"`, or — for the
 // legacy `agent_message` protocol, which carries no phase — the most recent
@@ -2522,8 +2548,12 @@ type codexClient struct {
 	// onReconnect receives the reason of each retrying error notification.
 	// A reconnect proves the app-server is alive, not that the model made
 	// progress, so it is reported apart from onSemanticActivity.
-	onReconnect              func(reason string)
-	onTurnDone               func(aborted bool)
+	onReconnect func(reason string)
+	onTurnDone  func(aborted bool)
+	// onSubagentOutput receives a settled child thread's final answer so the
+	// parent run's deliverable includes subagent results the parent ended
+	// before collecting itself.
+	onSubagentOutput         func(threadID, text string)
 	guardianRateLimitCircuit *codexGuardianRateLimitCircuit
 	onGuardianRateLimit      func()
 	// rateLimits merges account/rateLimits/updated notifications; nil when
@@ -2568,6 +2598,15 @@ type codexClient struct {
 	notificationProtocol string // "unknown", "legacy", "raw"
 	turnCompleted        bool
 
+	// childMu guards the Codex subagent threads multiplexed on this client's
+	// stdio pipe. The stdout reader updates them; the lifecycle goroutine reads
+	// whether any were spawned so a multi-agent process is never parked.
+	childMu           sync.Mutex
+	childThreads      map[string]*codexChildThread
+	parentTurnPending bool
+	parentTurnAborted bool
+	subagentSpawned   bool
+
 	usageMu sync.Mutex
 	usage   TokenUsage // accumulated from turn events
 	// usageTotal is the last accepted cumulative v2 usage snapshot for the
@@ -2588,6 +2627,22 @@ type codexClient struct {
 	stepModel   string
 	turnErrorMu sync.Mutex
 	turnError   string // captured from turn/completed status=failed or terminal error notifications
+}
+
+// codexChildThread tracks one spawned Codex subagent thread. A child is active
+// until its thread status reports idle/systemError or the thread closes. Its
+// final agent message is folded into the parent run's deliverable while the
+// parent waits for all child threads to settle.
+type codexChildThread struct {
+	parentID string
+	active   bool
+	done     bool
+	// finalAnswer is the last agent message labelled final_answer (or the last
+	// unlabelled agent message when the app-server carries no phase).
+	finalAnswer  string
+	lastAgentMsg string
+	lastPhase    string
+	answerSent   bool
 }
 
 type codexAgentMessageStream struct {
@@ -3154,6 +3209,434 @@ func codexPermissionsApprovalResponse(params json.RawMessage, logger *slog.Logge
 	}
 }
 
+// ── Codex subagent thread tracking ──
+//
+// With Codex native multi-agent enabled, spawnAgent creates child threads that
+// are multiplexed on the same app-server stdio pipe. The parent turn can end
+// before those threads finish, so the adapter tracks child threads, keeps the
+// parent turn open until they settle, and folds their final answers into the
+// run's deliverable. Memory-consolidation and review subagent threads are not
+// spawned agents and stay filtered out.
+
+func codexThreadSourceIsSpawnedSubagent(source any) bool {
+	m, ok := source.(map[string]any)
+	if !ok {
+		return false
+	}
+	sub, ok := m["subAgent"]
+	if !ok {
+		return false
+	}
+	subMap, ok := sub.(map[string]any)
+	if !ok {
+		return false
+	}
+	_, ok = subMap["thread_spawn"]
+	return ok
+}
+
+func (c *codexClient) ensureChildThreadsLocked() {
+	if c.childThreads == nil {
+		c.childThreads = make(map[string]*codexChildThread)
+	}
+}
+
+func (c *codexClient) isTrackedParentThreadLocked(parentID, mainThreadID string) bool {
+	if parentID == "" {
+		return false
+	}
+	if mainThreadID != "" && parentID == mainThreadID {
+		return true
+	}
+	_, ok := c.childThreads[parentID]
+	return ok
+}
+
+func (c *codexClient) trackChildThreadLocked(id, parentID string, active bool) *codexChildThread {
+	if id == "" || id == parentID {
+		return nil
+	}
+	c.ensureChildThreadsLocked()
+	child := c.childThreads[id]
+	if child == nil {
+		child = &codexChildThread{parentID: parentID}
+		c.childThreads[id] = child
+	}
+	if parentID != "" {
+		child.parentID = parentID
+	}
+	c.subagentSpawned = true
+	if active {
+		child.active = true
+		child.done = false
+		child.finalAnswer = ""
+		child.lastAgentMsg = ""
+		child.lastPhase = ""
+		child.answerSent = false
+	}
+	return child
+}
+
+func (c *codexClient) activeChildCountLocked() int {
+	n := 0
+	for _, child := range c.childThreads {
+		if child != nil && child.active && !child.done {
+			n++
+		}
+	}
+	return n
+}
+
+func (c *codexClient) hasActiveChildThreads() bool {
+	c.childMu.Lock()
+	defer c.childMu.Unlock()
+	return c.activeChildCountLocked() > 0
+}
+
+func (c *codexClient) hadSubagentThreads() bool {
+	c.childMu.Lock()
+	defer c.childMu.Unlock()
+	return c.subagentSpawned
+}
+
+func (c *codexClient) resetChildThreads() {
+	c.childMu.Lock()
+	c.childThreads = nil
+	c.parentTurnPending = false
+	c.parentTurnAborted = false
+	c.subagentSpawned = false
+	c.childMu.Unlock()
+}
+
+func (c *codexClient) reportSubagentActivity(method string) {
+	if c.onSemanticActivity != nil {
+		c.onSemanticActivity("subagent:" + method)
+	}
+}
+
+// observeThreadStarted registers a spawned subagent thread before the normal
+// thread filter drops its notifications. It returns true when the notification
+// belongs to a tracked child and must not reach the parent's turn handlers.
+func (c *codexClient) observeThreadStarted(params map[string]any) bool {
+	thread, _ := params["thread"].(map[string]any)
+	if thread == nil {
+		return false
+	}
+	id, _ := thread["id"].(string)
+	parentID, _ := thread["parentThreadId"].(string)
+	if id == "" || parentID == "" {
+		return false
+	}
+	if !codexThreadSourceIsSpawnedSubagent(thread["source"]) {
+		return false
+	}
+	statusType := ""
+	if status, ok := thread["status"].(map[string]any); ok {
+		statusType, _ = status["type"].(string)
+	}
+	mainThreadID := c.getThreadID()
+	c.childMu.Lock()
+	if !c.isTrackedParentThreadLocked(parentID, mainThreadID) {
+		c.childMu.Unlock()
+		return false
+	}
+	// Default to active: a new child thread has work to do. Only an explicit
+	// idle/systemError snapshot starts settled.
+	settled := statusType == "idle" || statusType == "systemError"
+	child := c.trackChildThreadLocked(id, parentID, !settled)
+	if child != nil && settled {
+		child.active = false
+		child.done = true
+	}
+	c.childMu.Unlock()
+	c.reportSubagentActivity("thread/started")
+	return true
+}
+
+var codexTerminalChildStatuses = map[string]struct{}{
+	"completed":   {},
+	"errored":     {},
+	"interrupted": {},
+	"shutdown":    {},
+	"notFound":    {},
+	"closed":      {},
+	"idle":        {},
+	"systemError": {},
+}
+
+func codexChildStatusIsTerminal(status string) bool {
+	_, ok := codexTerminalChildStatuses[status]
+	return ok
+}
+
+func codexChildStatusIsActive(status string) bool {
+	switch status {
+	case "pendingInit", "running", "active":
+		return true
+	}
+	return false
+}
+
+// updateChildThreadStatusLocked updates one child's active/done state, and
+// returns a final answer to emit exactly once when the child transitions to
+// settled.
+func (c *codexClient) updateChildThreadStatusLocked(id, status string) (childID, answer string, settledNow bool) {
+	child := c.childThreads[id]
+	if child == nil {
+		return "", "", false
+	}
+	if codexChildStatusIsActive(status) {
+		child.active = true
+		child.done = false
+		// A resumed child gets a fresh answer slot.
+		child.finalAnswer = ""
+		child.lastAgentMsg = ""
+		child.lastPhase = ""
+		child.answerSent = false
+		return "", "", false
+	}
+	if !codexChildStatusIsTerminal(status) {
+		return "", "", false
+	}
+	wasActive := child.active || !child.done
+	child.active = false
+	child.done = true
+	if !wasActive || child.answerSent {
+		return "", "", false
+	}
+	answer = child.finalAnswer
+	if answer == "" && child.lastPhase == "" {
+		answer = child.lastAgentMsg
+	}
+	if strings.TrimSpace(answer) == "" {
+		return "", "", false
+	}
+	child.answerSent = true
+	return id, answer, true
+}
+
+// finishParentTurnIfReadyLocked reports whether the deferred parent turn can
+// now be delivered (all child threads have settled).
+func (c *codexClient) finishParentTurnIfReadyLocked() (notify bool, aborted bool) {
+	if !c.parentTurnPending || c.activeChildCountLocked() > 0 {
+		return false, false
+	}
+	aborted = c.parentTurnAborted
+	c.parentTurnPending = false
+	c.parentTurnAborted = false
+	return true, aborted
+}
+
+func (c *codexClient) emitSubagentOutput(threadID, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if c.onSubagentOutput != nil {
+		c.onSubagentOutput(threadID, text)
+	}
+}
+
+// settleChildAfterUpdate fires onTurnDone when the last child thread settles
+// and the parent turn already completed.
+func (c *codexClient) settleChildAfterUpdate() {
+	c.childMu.Lock()
+	notify, aborted := c.finishParentTurnIfReadyLocked()
+	c.childMu.Unlock()
+	if notify && c.onTurnDone != nil {
+		c.onTurnDone(aborted)
+	}
+}
+
+// observeChildNotification handles notifications from tracked child threads
+// (and collab tool items on the parent). It returns true when the notification
+// was consumed and must not be fed into the parent's turn state.
+func (c *codexClient) observeChildNotification(method string, params map[string]any) bool {
+	if method == "thread/started" {
+		return c.observeThreadStarted(params)
+	}
+	if method == "thread/status/changed" {
+		id, _ := params["threadId"].(string)
+		status := extractNestedString(params, "status", "type")
+		c.childMu.Lock()
+		_, ok := c.childThreads[id]
+		if !ok {
+			c.childMu.Unlock()
+			return false
+		}
+		childID, answer, settled := c.updateChildThreadStatusLocked(id, status)
+		c.childMu.Unlock()
+		if settled {
+			c.emitSubagentOutput(childID, answer)
+		}
+		c.reportSubagentActivity(method)
+		if settled {
+			c.settleChildAfterUpdate()
+		}
+		return true
+	}
+	if method == "thread/closed" {
+		id, _ := params["threadId"].(string)
+		c.childMu.Lock()
+		_, ok := c.childThreads[id]
+		if !ok {
+			c.childMu.Unlock()
+			return false
+		}
+		childID, answer, settled := c.updateChildThreadStatusLocked(id, "closed")
+		c.childMu.Unlock()
+		if settled {
+			c.emitSubagentOutput(childID, answer)
+		}
+		if settled {
+			c.settleChildAfterUpdate()
+		}
+		return true
+	}
+
+	id, _ := params["threadId"].(string)
+	if id == "" {
+		return false
+	}
+	c.childMu.Lock()
+	_, tracked := c.childThreads[id]
+	c.childMu.Unlock()
+	if !tracked {
+		return false
+	}
+	if method == "item/completed" {
+		if item, ok := params["item"].(map[string]any); ok {
+			itemType, _ := item["type"].(string)
+			if itemType == "agentMessage" {
+				text, _ := item["text"].(string)
+				phase, _ := item["phase"].(string)
+				c.childMu.Lock()
+				if child := c.childThreads[id]; child != nil {
+					child.lastAgentMsg = text
+					child.lastPhase = phase
+					if phase == "final_answer" && strings.TrimSpace(text) != "" {
+						child.finalAnswer = text
+					}
+				}
+				c.childMu.Unlock()
+			}
+		}
+	}
+	if method == "turn/completed" {
+		status := extractNestedString(params, "turn", "status")
+		settledStatus := status
+		switch status {
+		case "completed", "failed", "cancelled", "canceled", "aborted", "interrupted":
+		default:
+			settledStatus = "completed"
+		}
+		c.childMu.Lock()
+		childID, answer, settled := c.updateChildThreadStatusLocked(id, settledStatus)
+		c.childMu.Unlock()
+		if settled {
+			c.emitSubagentOutput(childID, answer)
+		}
+		c.reportSubagentActivity(method)
+		if settled {
+			c.settleChildAfterUpdate()
+		}
+		return true
+	}
+	c.reportSubagentActivity(method)
+	return true
+}
+
+// observeCollabAgentToolCall tracks spawnAgent/resumeAgent/closeAgent results
+// and the per-agent states snapshots Codex attaches to collab items. This
+// supplements thread/started for app-server versions that omit child thread
+// metadata on the spawn path.
+func (c *codexClient) observeCollabAgentToolCall(method string, item map[string]any) {
+	status, _ := item["status"].(string)
+	senderID, _ := item["senderThreadId"].(string)
+	tool, _ := item["tool"].(string)
+	var receivers []string
+	if raw, ok := item["receiverThreadIds"].([]any); ok {
+		for _, v := range raw {
+			if id, ok := v.(string); ok && id != "" {
+				receivers = append(receivers, id)
+			}
+		}
+	}
+	states, _ := item["agentsStates"].(map[string]any)
+
+	mainThreadID := c.getThreadID()
+	c.childMu.Lock()
+	senderTracked := senderID != "" && c.isTrackedParentThreadLocked(senderID, mainThreadID)
+	if !senderTracked {
+		c.childMu.Unlock()
+		return
+	}
+	var outputs []struct{ id, text string }
+	settledAny := false
+	emit := func(id string, childID, answer string, settled bool) {
+		if settled && answer != "" {
+			outputs = append(outputs, struct{ id, text string }{id: childID, text: answer})
+		}
+		if settled {
+			settledAny = true
+		}
+	}
+	// spawnAgent/resumeAgent receiver lists establish child ownership.
+	if tool == "spawnAgent" || tool == "resumeAgent" {
+		for _, id := range receivers {
+			// Do not create a settled child from a still-running spawn item.
+			active := !codexChildStatusIsTerminal(status)
+			if s := stateStatusFor(states, id); s != "" && codexChildStatusIsTerminal(s) {
+				active = false
+			}
+			c.trackChildThreadLocked(id, senderID, active)
+		}
+	} else if tool == "closeAgent" {
+		for _, id := range receivers {
+			if c.childThreads[id] != nil {
+				childID, answer, settled := c.updateChildThreadStatusLocked(id, "closed")
+				emit(id, childID, answer, settled)
+			}
+		}
+	}
+	for id, raw := range states {
+		state, _ := raw.(map[string]any)
+		s, _ := state["status"].(string)
+		if s == "" {
+			continue
+		}
+		// agentsStates only covers threads already spawned from this sender.
+		if c.childThreads[id] == nil {
+			if tool == "spawnAgent" || tool == "resumeAgent" {
+				c.trackChildThreadLocked(id, senderID, codexChildStatusIsActive(s))
+			} else {
+				continue
+			}
+		}
+		childID, answer, settled := c.updateChildThreadStatusLocked(id, s)
+		emit(id, childID, answer, settled)
+	}
+	c.childMu.Unlock()
+	for _, out := range outputs {
+		c.emitSubagentOutput(out.id, out.text)
+	}
+	if len(receivers) > 0 || len(states) > 0 {
+		c.reportSubagentActivity("collab/" + tool + "/" + status)
+	}
+	if settledAny {
+		c.settleChildAfterUpdate()
+	}
+}
+
+func stateStatusFor(states map[string]any, id string) string {
+	raw, ok := states[id]
+	if !ok {
+		return ""
+	}
+	state, _ := raw.(map[string]any)
+	s, _ := state["status"].(string)
+	return s
+}
+
 func (c *codexClient) handleNotification(raw map[string]json.RawMessage) {
 	var method string
 	_ = json.Unmarshal(raw["method"], &method)
@@ -3169,6 +3652,12 @@ func (c *codexClient) handleNotification(raw map[string]json.RawMessage) {
 		if update, ok := parseCodexRateLimitsUpdated(params); ok {
 			c.rateLimits.apply(update)
 		}
+	}
+	// Track spawned child threads (and fold their output into the parent run)
+	// before the current-turn gate. Child notifications must never mutate the
+	// parent's turn state; tracked children also keep the watchdog alive.
+	if c.observeChildNotification(method, params) {
+		return
 	}
 	// Filter multiplexed subagent threads before the current-turn gate. The
 	// gate mutates started/turnID on turn/started; letting another thread reach
@@ -3721,7 +4210,24 @@ func (c *codexClient) handleRawNotification(method string, params map[string]any
 		// notification before publishing the terminal boundary.
 		c.flushAgentMessageDeltas()
 
-		if c.onTurnDone != nil {
+		// A completed parent turn can race still-running spawned child threads.
+		// Keep the parent turn open (and the watchdog alive through child
+		// semantic activity) until every child settles. Cancelled or failed
+		// parent turns do not drain: they tear the process tree down, which also
+		// removes any child threads.
+		deferForChildren := !aborted && status != "failed" && c.hasActiveChildThreads()
+		notify := true
+		if deferForChildren {
+			c.childMu.Lock()
+			c.parentTurnPending = true
+			c.parentTurnAborted = false
+			active := c.activeChildCountLocked()
+			c.childMu.Unlock()
+			notify = false
+			c.cfg.Logger.Info("codex parent turn completed; waiting for child threads to settle",
+				"thread_id", threadID, "turn_id", turnID, "active_children", active)
+		}
+		if notify && c.onTurnDone != nil {
 			c.onTurnDone(aborted)
 		}
 
@@ -3930,6 +4436,9 @@ func (c *codexClient) handleItemNotification(method string, params map[string]an
 	}
 	if item == nil && method != "item/agentMessage/delta" {
 		return
+	}
+	if itemType == "collabAgentToolCall" {
+		c.observeCollabAgentToolCall(method, item)
 	}
 	if _, ok := codexToolItemTypes[itemType]; ok && c.onToolActivity != nil &&
 		!codexIsUserShellCommand(item["source"]) {

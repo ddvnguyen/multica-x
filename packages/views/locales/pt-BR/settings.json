@@ -640,6 +640,7 @@
     "opening": {
       "title": "Abertura de tarefas",
       "click": "Clicar em um cartão ou linha abre",
+      "dialog": "Diálogo",
       "page": "Página inteira",
       "peek": "Pré-visualização lateral",
       "hint": "Shift+Clique abre a outra opção."

@@ -322,8 +322,13 @@ function BoardViewImpl({
     : null;
   // A persisted `property:<id>` grouping whose definition is gone (archived,
   // deleted, other workspace) falls back to status columns.
+  // M-920: "No grouping" belongs to the list view; a board without columns
+  // has no structure, so it keeps status columns rather than rendering one
+  // undifferentiated stack.
   const grouping: IssueGrouping =
-    groupingPropertyId && !groupingProperty ? "status" : storeGrouping;
+    storeGrouping === "none" || (groupingPropertyId && !groupingProperty)
+      ? "status"
+      : storeGrouping;
   const groupingOptionIds = useMemo(
     () =>
       groupingProperty

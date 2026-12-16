@@ -38,8 +38,10 @@ func TestNewInitContextDoesNotDoubleCountMemory(t *testing.T) {
 		briefFixture(),
 		initctx.PartReport{Part: initctx.PartMemory, Tokens: initctx.Estimate(block), Measured: true, Note: "1 entries"},
 		initctx.PartReport{Part: initctx.PartOwnerStatus, Measured: true, Note: "owner offline"},
+		initctx.PartReport{Part: initctx.PartMachineStatus, Measured: true, Note: "no machine status"},
 		block+body,
 		block,
+		"",
 		"",
 		Task{IssueID: "issue-1", TriggerCommentID: "comment-1"},
 		initctx.SeedPart(),
@@ -72,9 +74,12 @@ func TestNewInitContextDoesNotDoubleCountOwnerStatus(t *testing.T) {
 		briefFixture(),
 		initctx.PartReport{Part: initctx.PartMemory, Tokens: initctx.Estimate(memory), Measured: true, Note: "1 entries"},
 		initctx.PartReport{Part: initctx.PartOwnerStatus, Tokens: initctx.Estimate(owner), Measured: true, Note: "owner presence: state=online"},
+		initctx.PartReport{Part: initctx.PartMachineStatus, Measured: true, Note: "machine status"},
 		owner+memory+body,
 		memory,
 		owner,
+		"",
+
 		Task{IssueID: "issue-1", TriggerCommentID: "comment-1"},
 		initctx.SeedPart(),
 	)
@@ -103,7 +108,9 @@ func TestNewInitContextPricesOnlyIncludedBlocks(t *testing.T) {
 		briefFixture(),
 		initctx.PartReport{Part: initctx.PartMemory, Mode: "delta", Reused: true, Measured: true, Note: "unchanged"},
 		initctx.PartReport{Part: initctx.PartOwnerStatus, Mode: "delta", Reused: true, Measured: true, Note: "unchanged"},
+		initctx.PartReport{Part: initctx.PartMachineStatus, Mode: "delta", Reused: true, Measured: true, Note: "unchanged"},
 		body,
+		"",
 		"",
 		"",
 		Task{IssueID: "issue-1", TriggerCommentID: "comment-1"},
@@ -122,7 +129,7 @@ func TestNewInitContextPricesOnlyIncludedBlocks(t *testing.T) {
 func TestNewInitContextRendersEveryPartInOrder(t *testing.T) {
 	t.Parallel()
 
-	report := newInitContext("dsh", briefFixture(), initctx.PartReport{Part: initctx.PartMemory, Measured: true, Note: "no memory for this scope"}, initctx.PartReport{Part: initctx.PartOwnerStatus, Measured: true, Note: "owner offline"}, "task", "", "", Task{IssueID: "issue-1"}, initctx.SeedPart())
+	report := newInitContext("dsh", briefFixture(), initctx.PartReport{Part: initctx.PartMemory, Measured: true, Note: "no memory for this scope"}, initctx.PartReport{Part: initctx.PartOwnerStatus, Measured: true, Note: "owner offline"}, initctx.PartReport{Part: initctx.PartMachineStatus, Measured: true, Note: "no machine status"}, "task", "", "", "", Task{IssueID: "issue-1"}, initctx.SeedPart())
 
 	if len(report.Parts) != len(initctx.Order) {
 		t.Fatalf("report has %d parts, want %d", len(report.Parts), len(initctx.Order))

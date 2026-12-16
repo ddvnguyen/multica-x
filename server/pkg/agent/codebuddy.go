@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // codebuddyBackend implements Backend by spawning the CodeBuddy CLI
@@ -158,10 +161,10 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 	if opts.Cwd != "" {
 		cmd.Dir = opts.Cwd
 	}
-	// Multica closes stdin after the first result and cannot wait for
-	// cross-turn task_notification events. Force CodeBuddy's documented
-	// headless disable so Bash/PowerShell/Agent never take the background
-	// path (CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS; see CLI headless docs).
+	// CodeBuddy native background tasks stay on by default: stdin is kept open
+	// past the first result until its background work settles, so
+	// task_notification events reach this run. Operators can restore the old
+	// headless behavior for rollback with MULTICA_CODEBUDDY_DISABLE_BACKGROUND_TASKS=1.
 	cmd.Env = buildCodebuddyEnv(b.cfg.Env)
 
 	stdout, err := cmd.StdoutPipe()
@@ -236,6 +239,11 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 		resultIsError := false
 		sawBackgroundTask := false
 		sawStartedEvent := false
+		// Native background tasks are tracked by task_id so stdin stays open
+		// past the first result until their notifications arrive. The harness
+		// (not Multica) owns the wait; this only keeps the pipe alive to see it.
+		activeBackgroundTasks := make(map[string]struct{})
+		var backgroundTaskOutput strings.Builder
 		topLevelError := ""
 		fatalStartupError := false
 		var sessionID string
@@ -295,10 +303,16 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 				// CodeBuddy background lifecycle rides on system subtypes
 				// (task_started / task_progress / task_updated /
 				// task_notification), not Claude's async_launched tool_result.
-				// With CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS these should
-				// never appear; if they do, fail rather than report success.
 				if codebuddySystemIsBackgroundTask(msg.Subtype) {
 					sawBackgroundTask = true
+					b.handleBackgroundTaskEvent(msg, activeBackgroundTasks, &backgroundTaskOutput, msgCh)
+					// The first result must not end the stream while the CLI is
+					// still waiting on a background task: its notification is
+					// the answer the agent produced after yielding its turn.
+					// stdin closes when the last task settles (or on cancel).
+					if sawResult && len(activeBackgroundTasks) == 0 {
+						closeStdin()
+					}
 				}
 				trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 			case "result":
@@ -318,7 +332,12 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 					// ceiling and forces every multi-turn run fresh. Keep the
 					// last assistant-turn value (0 when no turn was measured).
 				}
-				closeStdin()
+				// A result only ends the stream when no background task is
+				// outstanding. Otherwise stdin stays open until the terminal
+				// task_notification arrives (handled in the system case above).
+				if len(activeBackgroundTasks) == 0 {
+					closeStdin()
+				}
 			case "error":
 				// Startup failures can leave CodeBuddy alive and silent (issue
 				// #9200). Once a run has emitted system/assistant activity, the
@@ -381,8 +400,30 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 		writeErr := <-writeDone
 
 		completionGuardError := ""
-		if sawBackgroundTask {
-			completionGuardError = "codebuddy emitted a background task system event; Multica-managed runs require foreground execution (set CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS=1)"
+		// M-956: a success result with no assistant output, tool call or token
+		// usage is a provider or bridge that never ran the turn. Reported as
+		// completed it defeats tier failover and keeps the member warm. A quiet
+		// run that did work has an assistant event or usage.
+		if sawResult && !resultIsError && assistantEventCount == 0 && toolUseCount == 0 &&
+			finalResultText == "" && lastAssistantText == "" && len(usage) == 0 {
+			completionGuardError = "codebuddy returned " + taskfailure.GhostCompletionWitness + ", tool calls, or token usage"
+		}
+		// Rollback only: with background tasks forced off, a stray task event
+		// means the CLI did not honor the disable and the run cannot be trusted.
+		if sawBackgroundTask && codebuddyBackgroundTasksDisabled() {
+			completionGuardError = "codebuddy emitted a background task system event while background tasks were forced off (set MULTICA_CODEBUDDY_DISABLE_BACKGROUND_TASKS=0 to allow them)"
+		}
+		// A completed task_notification carries the work the agent did after
+		// yielding its turn. Fold it into the deliverable so the result is not
+		// just the pre-background narration. Failed turns keep their own error.
+		if !resultIsError {
+			if taskText := strings.TrimSpace(backgroundTaskOutput.String()); taskText != "" {
+				if finalResultText != "" {
+					finalResultText += "\n\n" + taskText
+				} else {
+					finalResultText = taskText
+				}
+			}
 		}
 		finalStatus, finalOutput, finalError := finalizeStreamResult(
 			"codebuddy",
@@ -582,8 +623,9 @@ func (b *codebuddyBackend) handleControlRequest(msg codebuddySDKMessage, stdin *
 	}
 	// Do not rewrite run_in_background here: under bypassPermissions most
 	// tools never emit control_request, and CodeBuddy does not use Claude's
-	// async_launched tool_result shape. Background work is disabled via
-	// CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS before tool execution.
+	// async_launched tool_result shape. Native background tasks are allowed by
+	// default; MULTICA_CODEBUDDY_DISABLE_BACKGROUND_TASKS=1 restores the old
+	// forced-off behavior via CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS.
 	b.allowControlRequest(stdin, msg.RequestID, inputMap)
 }
 
@@ -603,11 +645,32 @@ func promptFrame(prompt string) map[string]any {
 	}
 }
 
+// CodeBuddy's documented headless kill switch. It is only forced when the
+// operator opts into the pre-U4 behavior; native background tasks are allowed
+// by default now that the adapter keeps stdin open until they settle.
 const codebuddyDisableBackgroundTasksEnv = "CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS"
+
+// MulticaCodebuddyDisableBackgroundTasksEnv restores the old behavior where
+// every CodeBuddy background task was forced off. Any truthy value (1, true,
+// yes, on) disables them; unset/empty/false allows them. This is the rollback
+// switch for the U4 adapter change, not a per-task setting.
+const MulticaCodebuddyDisableBackgroundTasksEnv = "MULTICA_CODEBUDDY_DISABLE_BACKGROUND_TASKS"
+
+func codebuddyBackgroundTasksDisabled() bool {
+	raw := strings.TrimSpace(os.Getenv(MulticaCodebuddyDisableBackgroundTasksEnv))
+	switch strings.ToLower(raw) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
 
 // CodeBuddy's PowerShell tool moves a command to the background when it hits
 // its foreground timeout and only honors this variable — the headless
-// background-task disable above does not stop it (issue #9200).
+// background-task disable does not stop it (issue #9200). It stays forced: an
+// auto-backgrounded shell is detached from the CLI's task registry and has no
+// completion notification to wait for. Explicit run_in_background tasks are
+// CLI-managed and unaffected by this variable.
 const codebuddyDisableBashAutoBackgroundEnv = "CODEBUDDY_BASH_AUTO_BACKGROUND_DISABLED"
 
 // A user-scope SERVER__PORT (shared by several tools' configs) pins every
@@ -616,22 +679,23 @@ const codebuddyDisableBashAutoBackgroundEnv = "CODEBUDDY_BASH_AUTO_BACKGROUND_DI
 // the OS assign a free port per run.
 const codebuddyInternalPortEnv = "SERVER__PORT"
 
-// buildCodebuddyEnv merges task env and always forces background tasks off,
-// a random internal HTTP port and the PowerShell auto-background disable.
-// Multica's adapter closes stdin after the first result; CodeBuddy's
-// background lifecycle can push task_notification after that point, which we
-// cannot observe. The official CLI documents the disable variable for exactly
-// that headless shape (https://www.codebuddy.ai/docs/cli/headless).
+// buildCodebuddyEnv merges task env with a random internal HTTP port and the
+// PowerShell auto-background disable. The CLI's headless background-task kill
+// switch is forced only when the operator sets
+// MULTICA_CODEBUDDY_DISABLE_BACKGROUND_TASKS for rollback.
 //
 // Append the forced entries last so os/exec's platform-aware dedup
 // (case-insensitive on Windows, last-wins) keeps them even when the
 // inherited or custom_env key differs only by case.
 func buildCodebuddyEnv(extra map[string]string) []string {
-	return append(buildEnv(extra),
+	env := append(buildEnv(extra),
 		codebuddyInternalPortEnv+"=0",
 		codebuddyDisableBashAutoBackgroundEnv+"=1",
-		codebuddyDisableBackgroundTasksEnv+"=1",
 	)
+	if codebuddyBackgroundTasksDisabled() {
+		env = append(env, codebuddyDisableBackgroundTasksEnv+"=1")
+	}
+	return env
 }
 
 // codebuddySystemIsBackgroundTask reports CodeBuddy's real background-task
@@ -643,6 +707,92 @@ func codebuddySystemIsBackgroundTask(subtype string) bool {
 	default:
 		return false
 	}
+}
+
+// handleBackgroundTaskEvent tracks the CLI's background-task lifecycle and
+// forwards a completed task's output into the run transcript and final answer.
+// task_started opens a task; task_notification closes it. task_updated with a
+// terminal status also closes it for CLIs that use that subtype instead.
+func (b *codebuddyBackend) handleBackgroundTaskEvent(
+	msg codebuddySDKMessage,
+	active map[string]struct{},
+	output *strings.Builder,
+	ch chan<- Message,
+) {
+	taskID := strings.TrimSpace(msg.TaskID)
+	if taskID == "" {
+		taskID = strings.TrimSpace(msg.ToolUseID)
+	}
+	switch msg.Subtype {
+	case "task_started":
+		if taskID != "" {
+			active[taskID] = struct{}{}
+		}
+	case "task_notification":
+		if taskID != "" {
+			delete(active, taskID)
+		}
+		if text := codebuddyBackgroundTaskText(msg); text != "" {
+			trySend(ch, Message{Type: MessageText, Content: text})
+			if output.Len() > 0 {
+				output.WriteString("\n\n")
+			}
+			output.WriteString(text)
+		}
+	case "task_updated":
+		if codebuddyTaskStatusIsTerminal(msg.Status) && taskID != "" {
+			delete(active, taskID)
+		}
+	}
+}
+
+func codebuddyTaskStatusIsTerminal(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "completed", "complete", "failed", "error", "stopped", "cancelled", "canceled":
+		return true
+	}
+	return false
+}
+
+func codebuddyBackgroundTaskText(msg codebuddySDKMessage) string {
+	if text := strings.TrimSpace(msg.TaskOutput); text != "" {
+		return text
+	}
+	// A notification may carry its text in the shared `message` field, which
+	// is decoded into Message. Accept a plain string or a content-block body.
+	if text := codebuddyBackgroundMessageText(msg.Message); text != "" {
+		return text
+	}
+	return strings.TrimSpace(msg.ResultText)
+}
+
+func codebuddyBackgroundMessageText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return strings.TrimSpace(text)
+	}
+	var body struct {
+		Text    string `json:"text"`
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return ""
+	}
+	if body.Text != "" {
+		return strings.TrimSpace(body.Text)
+	}
+	for _, block := range body.Content {
+		if block.Type == "text" && block.Text != "" {
+			return strings.TrimSpace(block.Text)
+		}
+	}
+	return ""
 }
 
 // ── Codebuddy SDK JSON types ──
@@ -680,6 +830,14 @@ type codebuddySDKMessage struct {
 	// control_response fields — the CLI nests both subtype and error, unlike
 	// the top-level error event above.
 	Response json.RawMessage `json:"response,omitempty"`
+
+	// background-task system event fields (task_started/task_notification/...).
+	// Do not add a `message` tag here: `Message` above already owns it, and
+	// encoding/json drops both fields when two fields share a tag at one level.
+	TaskID     string `json:"task_id,omitempty"`
+	ToolUseID  string `json:"tool_use_id,omitempty"`
+	Status     string `json:"status,omitempty"`
+	TaskOutput string `json:"output,omitempty"`
 }
 
 type codebuddyLogEntry struct {

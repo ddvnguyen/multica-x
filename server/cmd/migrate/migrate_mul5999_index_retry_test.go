@@ -56,6 +56,11 @@ var migrationCorpus = sync.OnceValues(func() (map[string]migrationSQL, error) {
 	if err != nil {
 		return nil, err
 	}
+	forkPaths, err := filepath.Glob(filepath.Join("..", "..", "migrations", "fork", "*.sql"))
+	if err != nil {
+		return nil, err
+	}
+	paths = append(paths, forkPaths...)
 	parsed := make([]migrationSQL, len(paths))
 	var g errgroup.Group
 	g.SetLimit(16)

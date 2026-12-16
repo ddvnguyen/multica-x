@@ -43,6 +43,9 @@ const (
 	// time. Tells the agent whether the workspace owner is online so it can
 	// decide whether to ask a question or proceed autonomously (M-831).
 	PartOwnerStatus Part = "owner_status"
+	// PartMachineStatus is the scoped host/lane machine status block: this
+	// task's own runtime/host plus active workspace-level alerts (M-832).
+	PartMachineStatus Part = "machine_status"
 	// PartProject is the project context block inside the brief.
 	PartProject Part = "project"
 	// PartTask is the per-turn task prompt: the trigger, the issue id, and the
@@ -63,6 +66,7 @@ var Order = []Part{
 	PartSkills,
 	PartMemory,
 	PartOwnerStatus,
+	PartMachineStatus,
 	PartProject,
 	PartTask,
 	PartSeed,
@@ -81,6 +85,7 @@ const (
 	BudgetSkills       = 3000
 	BudgetMemory       = 6000
 	BudgetOwnerStatus  = 500
+	BudgetMachineStatus = 300
 	BudgetProject      = 3000
 	BudgetTask         = 3000
 	BudgetSeed         = 2000
@@ -126,6 +131,8 @@ func Budget(p Part) int {
 		return BudgetMemory
 	case PartOwnerStatus:
 		return BudgetOwnerStatus
+	case PartMachineStatus:
+		return BudgetMachineStatus
 	case PartProject:
 		return BudgetProject
 	case PartTask:

@@ -22,6 +22,9 @@
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
+// The git listing below is intentionally non-recursive: fork migrations live
+// in server/migrations/fork/ and are a separate number series, so they cannot
+// collide with upstream numbers here.
 const MIGRATIONS_DIR = "server/migrations";
 // Mirrors firstUniqueMigrationNumber in migrations_lint_test.go: earlier
 // numbers carry historical duplicates.
