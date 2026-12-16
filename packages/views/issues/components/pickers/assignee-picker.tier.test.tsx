@@ -116,18 +116,18 @@ describe("AssigneePicker tier step", () => {
     });
   });
 
-  // M-683: the harness is derived from the runtime (decision 01a20be2). A
-  // model served by exactly one runtime has nothing to choose on step two, so
-  // the picker writes the tier directly and names the runtime inline.
-  it("picks a single-runtime model directly and writes the tier id", async () => {
+  // M-957: the tier picker is a flat Role tier list. Line 1 names the tier,
+  // Line 2 names the model that will run, and picking the row writes the tier.
+  it("picks a tier row directly and writes the tier id", async () => {
     const user = userEvent.setup();
     const onUpdate = vi.fn();
     renderTierPicker(onUpdate);
 
     await openTierStep(user);
-    expect(await screen.findByText("Codebuddy · #fast")).toBeTruthy();
-    await user.click(await screen.findByText("model-a"));
+    expect(await screen.findByText("#fast")).toBeTruthy();
+    expect(await screen.findByText("model-a")).toBeTruthy();
     expect(screen.queryByText("Runtime")).toBeNull();
+    await user.click(screen.getByText("#fast"));
 
     expect(onUpdate).toHaveBeenCalledWith({
       assignee_type: "agent",
@@ -143,8 +143,9 @@ describe("AssigneePicker tier step", () => {
     renderTierPicker(onUpdate);
 
     await openTierStep(user, "Picky");
+    expect(await screen.findByText("#fast")).toBeTruthy();
     expect(await screen.findByText("model-a")).toBeTruthy();
-    expect(screen.queryByText("model-b")).toBeNull();
+    expect(screen.queryByText("#slow")).toBeNull();
   });
 
   it("unassigned picks bypass the tier step", async () => {
@@ -169,5 +170,46 @@ describe("AssigneePicker tier step", () => {
     await user.click(row);
 
     expect(onUpdate).toHaveBeenCalledWith({ assignee_type: null, assignee_id: null });
+  });
+});
+
+// M-957: the selected Role's tier tag renders INSIDE the assignee trigger next
+// to the Agent name — not as a separate row below the toolbar.
+describe("AssigneePicker inline tier tag", () => {
+  function renderTrigger(assigneeId: string, tierId: string | null | undefined, tierName?: string) {
+    return render(
+      <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+        <AssigneePicker
+          assigneeType="agent"
+          assigneeId={assigneeId}
+          onUpdate={vi.fn()}
+          tierId={tierId}
+          {...(tierName !== undefined ? { tierName } : {})}
+        />
+      </I18nProvider>,
+    );
+  }
+
+  it("shows #auto inside the pill for a Role on Auto", () => {
+    renderTrigger("role-1", null);
+    expect(screen.getByTestId("assignee-tier-tag")).toHaveTextContent("#auto");
+  });
+
+  it("resolves a pinned tier id to its #name inside the pill", () => {
+    renderTrigger("role-1", "tier-a");
+    expect(screen.getByTestId("assignee-tier-tag")).toHaveTextContent("#fast");
+  });
+
+  it("prefers an explicit tierName (e.g. from issue.latest_run)", () => {
+    renderTrigger("role-1", "tier-gone", "gemini-neon");
+    expect(screen.getByTestId("assignee-tier-tag")).toHaveTextContent("#gemini-neon");
+  });
+
+  it("renders no tier tag for a plain Agent or when no tier prop is passed", () => {
+    const { unmount } = renderTrigger("agent-1", "tier-a");
+    expect(screen.queryByTestId("assignee-tier-tag")).toBeNull();
+    unmount();
+    renderTrigger("role-1", undefined);
+    expect(screen.queryByTestId("assignee-tier-tag")).toBeNull();
   });
 });

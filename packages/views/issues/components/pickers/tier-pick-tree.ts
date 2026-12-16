@@ -184,3 +184,82 @@ export function buildTierPickTree(
 export function tierPickModelCount(model: TierPickModel): number {
   return model.harnesses.reduce((total, harness) => total + harness.entries.length, 0);
 }
+
+/** One flat Role tier row (M-957): the tier label plus the member a run will
+ * actually land on. */
+export interface TierPickRow {
+  tier: ModelTier;
+  /** Active member, or undefined when the tier only has legacy columns. */
+  member?: ModelTierMember;
+  provider: string;
+  model: string;
+  runtimeId?: string;
+  /** Enabled, non-cooling members — how many runtimes a run could land on. */
+  activeMemberCount: number;
+}
+
+/**
+ * The member a run will actually use (M-957): first enabled, non-cooling
+ * member in position order, falling back to the first enabled member (and
+ * finally any member) so a tier that is entirely cooling still shows what it
+ * would run.
+ */
+export function activeTierPickMember(
+  members: readonly ModelTierMember[] | undefined,
+  now: number = Date.now(),
+): ModelTierMember | undefined {
+  if (!members || members.length === 0) return undefined;
+  const ordered = [...members].sort(
+    (a, b) =>
+      a.position - b.position ||
+      (a.created_at ?? "").localeCompare(b.created_at ?? "") ||
+      (a.id ?? "").localeCompare(b.id ?? ""),
+  );
+  const enabled = ordered.filter((member) => member.enabled !== false);
+  return enabled.find((member) => !isFutureCooldown(member.cooldown_until, now)) ?? enabled[0] ?? ordered[0];
+}
+
+/**
+ * Flat Role tier list for the picker (M-957): one row per eligible tier,
+ * ordered by the role's tier `idx`, carrying the concrete member a run will
+ * use. Replaces the model → runtime drill-down with a direct, scannable list.
+ */
+export function buildTierPickRows(
+  tiers: readonly ModelTier[],
+  membersByTier: ReadonlyMap<string, readonly ModelTierMember[]> = new Map(),
+  options: { includeDisabled?: boolean; now?: number } = {},
+): TierPickRow[] {
+  const now = options.now;
+  const rows: TierPickRow[] = [];
+
+  for (const tier of tiers) {
+    if (!options.includeDisabled && tier.enabled === false) continue;
+    const rawMembers = membersByTier.get(tier.id) ?? [];
+    if (!options.includeDisabled) {
+      if (isFutureCooldown(tier.cooldown_until, now)) continue;
+      if (tierAllMembersCooling(rawMembers, now)) continue;
+    }
+    const candidates = options.includeDisabled
+      ? rawMembers
+      : rawMembers.filter((member) => member.enabled !== false);
+    const member = activeTierPickMember(candidates, now);
+    const provider = (member?.provider || tier.provider || "").trim();
+    const model = (member?.model || tier.model || "").trim();
+    const runtimeId = member?.runtime_id || tier.runtime_id || undefined;
+    if (!model && !provider) continue;
+    rows.push({
+      tier,
+      ...(member ? { member } : {}),
+      provider,
+      model,
+      ...(runtimeId ? { runtimeId } : {}),
+      activeMemberCount: rawMembers.filter(
+        (candidate) => candidate.enabled !== false && !isFutureCooldown(candidate.cooldown_until, now),
+      ).length,
+    });
+  }
+
+  return rows.sort(
+    (a, b) => a.tier.idx - b.tier.idx || a.tier.name.localeCompare(b.tier.name),
+  );
+}

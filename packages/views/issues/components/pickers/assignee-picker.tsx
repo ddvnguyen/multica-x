@@ -79,6 +79,12 @@ interface AssigneePickerProps {
    * the tier step is Role-only.
    */
   tierPick?: boolean;
+  /** Optional tier id bound to the currently selected Role. When present
+   *  (or null for Auto), the selected tier tag renders inside the trigger
+   *  next to the Agent/Role name (M-957). */
+  tierId?: string | null;
+  /** Optional tier name override; otherwise resolved from `tierId`. */
+  tierName?: string | null;
   side?: React.ComponentProps<typeof PropertyPicker>["side"];
   /**
    * Whether a pick feeds the local ranking right away. The create-issue
@@ -133,6 +139,8 @@ function AssigneePickerImpl({
   tierPick = false,
   side,
   recordPicks = true,
+  tierId,
+  tierName,
 }: AssigneePickerProps) {
   const { t } = useT("issues");
   const [internalOpen, setInternalOpen] = useState(false);
@@ -146,6 +154,14 @@ function AssigneePickerImpl({
     assigneeType && assigneeId
       ? getActorName(assigneeType, assigneeId)
       : t(($) => $.pickers.assignee.trigger_unassigned);
+
+  const selectedAgent =
+    assigneeType === "agent" && assigneeId
+      ? choices.agents.find((a) => a.id === assigneeId)
+      : undefined;
+  const selectedIsRole = !!selectedAgent && isRoleAgent(selectedAgent);
+  const showTierTag =
+    selectedIsRole && (tierId !== undefined || tierName != null);
 
   return (
     <PropertyPicker
@@ -167,6 +183,7 @@ function AssigneePickerImpl({
           <>
             <ActorAvatar actorType={assigneeType} actorId={assigneeId} size="sm" enableHoverCard showStatusDot />
             <span className="truncate">{triggerLabel}</span>
+            {showTierTag && <InlineTierTag tierId={tierId} tierName={tierName} />}
           </>
         ) : (
           <span className="text-muted-foreground">{t(($) => $.pickers.assignee.trigger_unassigned)}</span>
@@ -187,6 +204,32 @@ function AssigneePickerImpl({
         }}
       />
     </PropertyPicker>
+  );
+}
+
+/**
+ * M-957: the selected Role's tier tag, rendered INSIDE the assignee pill next
+ * to the Agent name instead of a detached row under the toolbar. `tierId ===
+ * null` means Auto; a tier name is resolved from the workspace catalog only
+ * when the caller did not already supply one (and only when a tag renders, so
+ * pickers without a tier prop add no query).
+ */
+function InlineTierTag({ tierId, tierName }: { tierId?: string | null; tierName?: string | null }) {
+  const wsId = useWorkspaceId();
+  const needsLookup = !!tierId && !tierName;
+  const { data: tiers } = useQuery({
+    ...modelTiersOptions(wsId),
+    enabled: needsLookup,
+  });
+  const name = tierName?.trim() || (tierId ? tiers?.find((tier) => tier.id === tierId)?.name : undefined);
+  const label = name ? `#${name}` : tierId ? `#${tierId.slice(0, 8)}` : "#auto";
+  return (
+    <span
+      data-testid="assignee-tier-tag"
+      className="inline-flex shrink-0 items-center rounded-md bg-muted px-1.5 py-0.5 text-caption text-muted-foreground"
+    >
+      {label}
+    </span>
   );
 }
 
@@ -636,10 +679,10 @@ function AssigneeOptions({
  * directly and never reach here. The list is scoped to the Role's tier_role
  * table; the unscoped list query is kept as the empty-role fallback (a Role
  * with no tier_role set reads today's unscoped list), never for Agents.
- * The flow walks model → runtime through the tier's members; the leaf shows
- * the tier config (`#name`, model) before the pick is written back as one
- * `tier_id` update. Disabled tiers stay hidden — picking one would only 409
- * at send.
+ * M-957: the list is flat — one two-line row per tier (label, then the
+ * runtime icon + model that will run) — and picking a row writes the pick back
+ * as one `tier_id` update. Disabled tiers stay hidden — picking one would only
+ * 409 at send.
  */
 function TierStep({
   agentName,

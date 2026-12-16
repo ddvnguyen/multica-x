@@ -3590,7 +3590,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {locked(<StatusPicker status={issue.status} onUpdate={handleUpdateField} align="start" projectId={issue.project_id} issue={issue} />)}
           </PropRow>
           <PropRow interactive={false} label={t(($) => $.detail.prop_assignee)}>
-            {locked(<AssigneePicker assigneeType={issue.assignee_type} assigneeId={issue.assignee_id} onUpdate={handleUpdateField} align="start" />)}
+            {locked(
+              <AssigneePicker
+                assigneeType={issue.assignee_type}
+                assigneeId={issue.assignee_id}
+                onUpdate={handleUpdateField}
+                align="start"
+                tierId={issue.latest_run?.tier_id ?? undefined}
+                tierName={issue.latest_run?.tier_name ?? undefined}
+              />,
+            )}
           </PropRow>
           <PropRow interactive={false} label={t(($) => $.detail.prop_priority)}>
             {locked(<PriorityPicker priority={issue.priority} onUpdate={handleUpdateField} align="start" />)}
@@ -3629,7 +3638,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             />
           </PropRow>
           <PropRow label={t(($) => $.detail.prop_assignee)}>
-            <AssigneePicker assigneeType={issue.assignee_type} assigneeId={issue.assignee_id} onUpdate={handleUpdateField} align="start" tierPick />
+            <AssigneePicker
+              assigneeType={issue.assignee_type}
+              assigneeId={issue.assignee_id}
+              onUpdate={handleUpdateField}
+              align="start"
+              tierPick
+              tierId={issue.latest_run?.tier_id ?? undefined}
+              tierName={issue.latest_run?.tier_name ?? undefined}
+            />
           </PropRow>
           {visibleOptionalProps.has("project") && (
             <PropRow label={t(($) => $.detail.prop_project)}>
