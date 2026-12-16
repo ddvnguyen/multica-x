@@ -833,8 +833,9 @@ func LaunchHeader(agentType string) string {
 // deferred SupplementResult contract.
 func wrapSupplement(fn func(context.Context, string, string) error) func(context.Context, string, string) (*SupplementResult, error) {
 	return func(ctx context.Context, text string, mode string) (*SupplementResult, error) {
-		done := make(chan error, 1)
-		go func() { done <- fn(ctx, text, mode) }()
-		return &SupplementResult{Done: done}, nil
+		if err := fn(ctx, text, mode); err != nil {
+			return nil, err
+		}
+		return nil, nil
 	}
 }

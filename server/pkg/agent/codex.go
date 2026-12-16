@@ -1870,9 +1870,10 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	}()
 
 	supplement := func(supplementCtx context.Context, instruction string, mode string) (*SupplementResult, error) {
-		done := make(chan error, 1)
-		go func() { done <- supplementCodexTurn(supplementCtx, c, instruction, mode) }()
-		return &SupplementResult{Done: done}, nil
+		if err := supplementCodexTurn(supplementCtx, c, instruction, mode); err != nil {
+			return nil, err
+		}
+		return nil, nil
 	}
 	supplementReady := func() bool {
 		return c.getThreadID() != "" && c.activeTurnID() != ""

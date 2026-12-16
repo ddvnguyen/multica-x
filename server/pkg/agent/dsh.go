@@ -965,10 +965,12 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 // supplement. Rejected means the turn could not take it, which the daemon
 // settles as turn_ended so the retry route offers a resend.
 func dshDeferredQueueError(frame dshFrame) error {
-	if strings.TrimSpace(frame.Reason) != "" {
-		return fmt.Errorf("turn ended before the queued message was applied: %w", errors.New(strings.TrimSpace(frame.Reason)))
+	reason := strings.TrimSpace(frame.Reason)
+	base := ErrSupplementTurnEnded
+	if reason != "" {
+		base = fmt.Errorf("%s: %w", reason, ErrSupplementTurnEnded)
 	}
-	return fmt.Errorf("turn ended before the queued message was applied: %w", ErrSupplementTurnEnded)
+	return fmt.Errorf("turn ended before the queued message was applied: %w", base)
 }
 
 // markDshTurnEnded latches the terminal result so a queue waiter that already
@@ -1283,6 +1285,9 @@ func dshSupplement(state *dshRunState, instruction, mode string, ctx context.Con
 				}
 				state.mu.Unlock()
 				err := dshRejection(is)
+				if strings.EqualFold(strings.TrimSpace(is.Reason), "run_finished") || strings.TrimSpace(is.Reason) == "" {
+					err = fmt.Errorf("turn ended before the queued message was applied: %w", ErrSupplementTurnEnded)
+				}
 				if queuedDone != nil {
 					select {
 					case queuedDone <- err:
@@ -1295,23 +1300,8 @@ func dshSupplement(state *dshRunState, instruction, mode string, ctx context.Con
 				state.mu.Lock()
 				state.pendingInbox = ""
 				state.mu.Unlock()
-				if is.State == "applied" {
-					// resolve pre-registered slot
-					state.mu.Lock()
-					for i, d := range state.queueDeferred {
-						if d == queuedDone {
-							state.queueDeferred = append(state.queueDeferred[:i], state.queueDeferred[i+1:]...)
-							break
-						}
-					}
-					state.mu.Unlock()
-					select {
-					case queuedDone <- nil:
-					default:
-					}
-					return &SupplementResult{Done: queuedDone}, nil
-				}
-				// accepted: slot already registered; just return it.
+				// Deferred: handleDshFrame resolves the slot on `applied`
+				// (or `result`); do not resolve locally here.
 				return &SupplementResult{Done: queuedDone}, nil
 			default:
 				continue
@@ -1378,14 +1368,6 @@ func waitForDshInboxState(state *dshRunState, command string, ctx context.Contex
 			}
 			switch is.State {
 			case "accepted":
-				if command != "queue" {
-					return nil
-				}
-				// Accepted-but-not-applied: keep waiting for `applied`.
-				// Delivery accounting already happened in handleDshFrame.
-				if err := waitForDshQueueApplied(state, command, ctx, ch); err != nil {
-					return err
-				}
 				return nil
 			case "applied":
 				return nil
@@ -1401,71 +1383,6 @@ func waitForDshInboxState(state *dshRunState, command string, ctx context.Contex
 			}
 		case <-timer.C:
 			return ErrDshInboxUnconfirmed
-		}
-	}
-}
-
-// waitForDshQueueApplied waits for the bridge to apply an accepted queue
-// message. There is no timer here: the wait is bounded by the turn itself —
-// the terminal result frame or ctx cancellation ends it. Applied delivery
-// accounting stays in handleDshFrame, which sees every frame whether or not
-// a waiter is parked.
-func waitForDshQueueApplied(state *dshRunState, command string, ctx context.Context, ch <-chan dshInboxState) error {
-	ended := dshTurnEndedChan(state)
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ended:
-			// The bridge prints `applied` immediately before the result, so
-			// when the turn ends the applied frame is usually already in the
-			// buffer and this select simply got the end first. Drain what is
-			// buffered before calling the supplement unapplied.
-			if is, ok := drainDshQueueState(ch, command); ok {
-				if is.State == "rejected" {
-					return dshRejection(is)
-				}
-				return nil
-			}
-			return fmt.Errorf("turn ended before the queued message was applied: %w", ErrSupplementTurnEnded)
-		case is := <-ch:
-			if is.Command != "" && is.Command != command {
-				continue
-			}
-			switch is.State {
-			case "applied":
-				return nil
-			case "accepted":
-				// Duplicate accept for the same command; still waiting.
-				continue
-			case "rejected":
-				return dshRejection(is)
-			default:
-				continue
-			}
-		}
-	}
-}
-
-// drainDshQueueState returns the last terminal (applied/rejected) frame for
-// command that is already buffered, without blocking.
-func drainDshQueueState(ch <-chan dshInboxState, command string) (dshInboxState, bool) {
-	var last dshInboxState
-	found := false
-	for {
-		select {
-		case is, ok := <-ch:
-			if !ok {
-				return last, found
-			}
-			if is.Command != "" && is.Command != command {
-				continue
-			}
-			if is.State == "applied" || is.State == "rejected" {
-				last, found = is, true
-			}
-		default:
-			return last, found
 		}
 	}
 }

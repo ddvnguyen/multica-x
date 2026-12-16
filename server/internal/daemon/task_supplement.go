@@ -266,12 +266,12 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 			defer pendingAcks.Done()
 			var derr error
 			select {
-			case derr = <-done:
+			case v, ok := <-done:
+				if ok {
+					derr = v
+				}
 			case <-ctx.Done():
-			}
-			select {
-			case derr = <-done:
-			default:
+				derr = agent.ErrSupplementTurnEnded
 			}
 			reason := taskSupplementFailureReason(ctx, derr)
 			ackCtx, cancelAck := context.WithTimeout(context.WithoutCancel(ctx), taskSupplementAckTimeout)
