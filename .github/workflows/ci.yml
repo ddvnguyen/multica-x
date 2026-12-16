@@ -1063,6 +1063,7 @@ jobs:
           mkdir -p dist/multica-be/bin
           cp -a server/bin/server server/bin/migrate server/bin/multica dist/multica-be/bin/
           cp -a server/migrations dist/multica-be/migrations
+          test -d dist/multica-be/migrations/fork
           # M-155's single source for the release.json body (same script the
           # lane deploy uses), so CI and deploy emit the identical file.
           node scripts/mmx-version.mjs --release-json --ref "$GITHUB_REF_NAME" --sha "$GITHUB_SHA" > dist/multica-be/release.json

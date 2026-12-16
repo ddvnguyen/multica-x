@@ -239,7 +239,7 @@ Multica 每次執行都會重新整理其中的 skill 和派生配置。模型�
 
 守護程序管理的 Codex 執行預設關閉 Codex 原生記憶，避免本機或前一次執行留下的記憶帶進別的工作區。設定只寫入這次執行專用的 `CODEX_HOME/config.toml`（`features.memories` 和 `memories.generate_memories`、`memories.use_memories` 均為 `false`），不改你的 `~/.codex/config.toml`。需要保留原生記憶時，在守護程序的環境中設定 `MULTICA_CODEX_MEMORY=1`。
 
-Codex 原生子 AI 代理同樣預設關閉：父執行緒結束時，Multica 就把這次執行判為結束，仍在執行的子 AI 代理的結果會丟失。接受這個風險的話，設定 `MULTICA_CODEX_MULTI_AGENT=1`。
+Codex 原生子 AI 代理現在預設開啟：父輪次結束後，Multica 會追蹤子執行緒、等待它們完成，並把它們的回答納入執行結果，因此仍在執行的子 AI 代理的結果不會再遺失。需要退回舊行為時，將 `MULTICA_CODEX_MULTI_AGENT` 設為 `0`（或 `false`、`no`、`off`）。
 
 ## 執行時共享 [#私有與公開]
 

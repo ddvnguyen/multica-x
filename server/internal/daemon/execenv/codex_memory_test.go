@@ -543,14 +543,13 @@ features.multi_agent = true
 	if strings.Contains(got, "features.memories = true") {
 		t.Errorf("expected user features.memories = true stripped, got:\n%s", got)
 	}
-	if strings.Contains(got, "features.multi_agent = true") {
-		t.Errorf("expected user features.multi_agent = true stripped, got:\n%s", got)
-	}
+	requireSingleManagedLine(t, got, "features.multi_agent = true")
 
-	// File must parse as valid TOML with everything disabled.
+	// File must parse as valid TOML with memory disabled and multi-agent
+	// enabled by default.
 	parsed := parseTOML(t, got)
 	requireMemoryDisabled(t, parsed)
-	requireMultiAgentDisabled(t, parsed)
+	requireMultiAgentEnabled(t, parsed)
 
 	// Re-running all three must be idempotent.
 	if err := ensureCodexSandboxConfig(configPath, policy, "0.121.0", nil); err != nil {
