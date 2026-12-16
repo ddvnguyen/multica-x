@@ -32,6 +32,7 @@ type Identity struct {
 	WorkspaceID      string
 	ActorID          string
 	Admin            bool
+	IsOwner          bool
 	AgentInWorkspace func(context.Context, string) (bool, error)
 	// RoleInWorkspace reports whether an agent id names a Role in this
 	// workspace (M-542). Used only to contain null-workspace Role knowledge:
@@ -333,6 +334,47 @@ func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, identity Identity,
 		} else {
 			target += "/" + route.kind + "?" + q.Encode()
 		}
+	case "presence_heartbeat":
+		// moct-be reads a JSON body, not query params. Client identity fields
+		// (clientId, surface) come from the client; workspace, actor and
+		// isOwner are stamped server-side from the authenticated member so a
+		// client cannot spoof another actor or Owner status.
+		data, err := readBody(r)
+		if err != nil {
+			writeError(w, err.status, err.message)
+			return
+		}
+		var input struct {
+			ClientID string `json:"clientId"`
+			Surface  string `json:"surface"`
+		}
+		if json.Unmarshal(data, &input) != nil {
+			writeError(w, 400, "body must be a JSON object with clientId and surface")
+			return
+		}
+		if strings.TrimSpace(input.ClientID) == "" || len(input.ClientID) > 100 {
+			writeError(w, 400, "clientId must be a string of 1..100 characters")
+			return
+		}
+		if strings.TrimSpace(input.Surface) == "" || len(input.Surface) > 50 {
+			writeError(w, 400, "surface must be a string of 1..50 characters")
+			return
+		}
+		body, _ = json.Marshal(map[string]any{
+			"workspaceId": "multica:ws:" + identity.WorkspaceID,
+			"actorRef":    "multica:user:" + identity.ActorID,
+			"clientId":    input.ClientID,
+			"surface":     input.Surface,
+			"isOwner":     identity.IsOwner,
+		})
+		target = "/team/v1/presence/heartbeat"
+		method = http.MethodPost
+	case "presence_get":
+		q := url.Values{
+			"workspaceId": {"multica:ws:" + identity.WorkspaceID},
+		}
+		target = "/team/v1/presence?" + q.Encode()
+		method = http.MethodGet
 	default:
 		writeError(w, http.StatusNotFound, "not found")
 		return
@@ -384,6 +426,21 @@ func match(method, path string) (matchedRoute, int) {
 			}
 			return matchedRoute{}, 405
 		}
+	}
+	if len(parts) == 4 && parts[0] == "team" && parts[1] == "v1" && parts[2] == "presence" {
+		switch parts[3] {
+		case "heartbeat":
+			if post {
+				return matchedRoute{kind: "presence_heartbeat"}, 0
+			}
+			return matchedRoute{}, 405
+		}
+	}
+	if len(parts) == 3 && parts[0] == "team" && parts[1] == "v1" && parts[2] == "presence" {
+		if get {
+			return matchedRoute{kind: "presence_get"}, 0
+		}
+		return matchedRoute{}, 405
 	}
 	if len(parts) == 5 && parts[0] == "team" && parts[1] == "v1" && parts[2] == "memory" && recordID.MatchString(parts[3]) {
 		switch parts[4] {

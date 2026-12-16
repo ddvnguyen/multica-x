@@ -93,6 +93,11 @@ rollback.sh --list                  # releases on disk, newest first
   exactly that SHA. When the pin is unreachable the tick skips without touching
   anything; when the pinned SHA has no green CI push run (no artifacts) yet it
   also skips and retries next tick. `--sha` still overrides the pin for drills.
+* **"Green" means the whole CI run.** `run_for_sha` lists runs with
+  `--status success`, so one cancelled job (for example `macos-processtree`
+  when no hosted macOS runner is assigned) makes the run `failure` even though
+  the required `ci` check passed, and the lane silently skips that SHA. Re-run
+  the failed job, or deploy a later SHA whose run is green.
 * **Pinned SHA wins.** The pin is re-read after the download, so a SHA
   superseded by a newer release mid-download is dropped for the next tick
   instead of deployed.

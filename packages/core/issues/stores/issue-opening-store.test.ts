@@ -35,14 +35,14 @@ function adapterLanded(): void {
 
 beforeEach(() => {
   storage.clear();
-  useIssueOpeningStore.setState({ openMode: "page", hasUserChoice: false, dialogSize: "default" });
+  useIssueOpeningStore.setState({ openMode: "page", hasUserChoice: false, dialogSize: "default", dockedPeekWidth: 520 });
 });
 
 describe("issue opening preference", () => {
   it("restores the saved choice on rehydration", async () => {
     useIssueOpeningStore.getState().setOpenMode("peek");
     const saved = storage.get("multica_issue_opening")!;
-    expect(JSON.parse(saved).state).toEqual({ openMode: "peek", dialogSize: "default" });
+    expect(JSON.parse(saved).state).toEqual({ openMode: "peek", dialogSize: "default", dockedPeekWidth: 520 });
     useIssueOpeningStore.getState().setOpenMode("page");
     storage.set("multica_issue_opening", saved);
     await useIssueOpeningStore.persist.rehydrate();

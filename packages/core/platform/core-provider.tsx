@@ -28,6 +28,7 @@ import {
   configureShortcutPlatform,
   configureShortcutRuntime,
 } from "../shortcuts/platform";
+import { MoctHeartbeat } from "./moct-heartbeat";
 
 // Module-level singletons — created once at first render, never recreated.
 // Vite HMR preserves module-level state, so these survive hot reloads.
@@ -146,6 +147,7 @@ function initCore({
 
 export function CoreProvider({
   children,
+  surface,
   apiBaseUrl = "",
   wsUrl = "ws://localhost:8080/ws",
   storage = defaultStorage,
@@ -215,6 +217,9 @@ export function CoreProvider({
         {identity?.platform !== "desktop" && (
           <ClientUsageReporter storage={storage} identity={identity} />
         )}
+        {/* Owner presence needs the member list, so it mounts inside the query
+            provider rather than beside the other boot effects. */}
+        <MoctHeartbeat surface={surface} authStore={authStore} apiBaseUrl={apiBaseUrl} />
         <WSProvider
           wsUrl={wsUrl}
           authStore={authStore}

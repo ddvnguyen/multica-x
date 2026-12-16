@@ -1,4 +1,4 @@
-export { SettingsPage, TierConfigPage } from "./components";
+export { SettingsPage, TierConfigPage, FeedbackTriageTab, FeedbackTriageSettingsTab, FeedbackTriagePanel, WorkspaceFeedbackTriageTab } from "./components";
 export type { ExtraSettingsGroup, ExtraSettingsTab } from "./components";
 export {
   SettingsCard,
@@ -6,6 +6,7 @@ export {
   SettingsSaveState,
   SettingsSection,
   SettingsTab,
+  SettingsViewTabs,
 } from "./components/settings-layout";
 export type {
   SettingsSaveStatus,

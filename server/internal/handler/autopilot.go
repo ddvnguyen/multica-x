@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -1913,6 +1914,12 @@ func isValidAutopilotAssigneeType(t string) bool {
 // went offline by trigger time". Save-time validation exists so the user gets
 // immediate feedback ("bind a runtime first") instead of discovering the
 // Autopilot is inert at the next schedule tick.
+//
+// M-928: a Role is model-free (M-501) — its runtime is stamped from the tier
+// at enqueue, so "no runtime bound" is its normal shape. The runtime
+// requirement therefore resolves through roleRunnableForAutopilot, the same
+// flag-gated test AgentReadiness uses, or no autopilot could ever be created
+// or reactivated for a Role even though dispatch admits it.
 func (h *Handler) validateAutopilotAssigneeForSave(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -1935,7 +1942,7 @@ func (h *Handler) validateAutopilotAssigneeForSave(
 			writeError(w, http.StatusUnprocessableEntity, "assignee agent is archived; pick a different agent")
 			return false
 		}
-		if requireRuntime && !agent.RuntimeID.Valid {
+		if requireRuntime && !agent.RuntimeID.Valid && !h.roleRunnableForAutopilot(r.Context(), workspaceID, agent) {
 			writeError(w, http.StatusUnprocessableEntity, "assignee agent needs a runtime before this autopilot can be active")
 			return false
 		}
@@ -1971,7 +1978,7 @@ func (h *Handler) validateAutopilotAssigneeForSave(
 			writeError(w, http.StatusUnprocessableEntity, "squad leader is archived; pick a different squad or rotate the leader before assigning autopilot")
 			return false
 		}
-		if requireRuntime && !leader.RuntimeID.Valid {
+		if requireRuntime && !leader.RuntimeID.Valid && !h.roleRunnableForAutopilot(r.Context(), workspaceID, leader) {
 			writeError(w, http.StatusUnprocessableEntity, "squad leader needs a runtime before this autopilot can be active")
 			return false
 		}
@@ -1987,6 +1994,16 @@ func (h *Handler) validateAutopilotAssigneeForSave(
 		writeError(w, http.StatusBadRequest, "assignee_type must be agent or squad")
 		return false
 	}
+}
+
+// roleRunnableForAutopilot is the save-time half of AgentReadiness for a
+// model-free Role: subtype "role" with the workspace's Role flag on is
+// runnable without a bound runtime. A flag-off Role-shaped row keeps the
+// pre-M-510 Agent path and still needs a runtime, matching dispatch, the
+// turn-end router and runtime teardown.
+func (h *Handler) roleRunnableForAutopilot(ctx context.Context, workspaceID pgtype.UUID, agent db.Agent) bool {
+	return agent.Subtype == "role" &&
+		featureflags.AgentRoleTypeEnabledForWorkspace(ctx, h.FeatureFlags, util.UUIDToString(workspaceID))
 }
 
 func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request) {

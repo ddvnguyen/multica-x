@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { IssueStatus, IssuePriority, ProjectStatus, PropertyFilterValue } from "../../types";
+import type { WorkspaceIssueActorKind } from "../surface/scope";
 import { PROJECT_STATUS_ORDER } from "../../projects/config";
 import { createWorkspaceAwareStorage, registerForWorkspaceRehydration } from "../../platform/workspace-storage";
 import { defaultStorage } from "../../platform/storage";
@@ -144,6 +145,7 @@ export interface ActorFilterValue {
 /** The query-defining filter fields as one value — what a saved view fixes,
  *  and what resets restore. */
 export interface FilterSnapshot {
+  assigneeTypeFilter: WorkspaceIssueActorKind;
   statusFilters: IssueStatus[];
   priorityFilters: IssuePriority[];
   assigneeFilters: ActorFilterValue[];
@@ -314,6 +316,9 @@ export function normalizeSortForGrouping(
 export interface IssueViewState {
   viewMode: ViewMode;
   grouping: IssueGrouping;
+  /** Coarse assignee-type filter ("all" | "members" | "agents") on workspace
+   *  and project surfaces. Saved views persist this in `scope_variant`. */
+  assigneeTypeFilter: WorkspaceIssueActorKind;
   statusFilters: IssueStatus[];
   priorityFilters: IssuePriority[];
   assigneeFilters: ActorFilterValue[];
@@ -421,6 +426,7 @@ export interface IssueViewState {
   setGanttZoom: (zoom: GanttZoom) => void;
   toggleGanttShowCompleted: () => void;
   setGrouping: (grouping: IssueGrouping) => void;
+  setAssigneeTypeFilter: (value: WorkspaceIssueActorKind) => void;
   toggleStatusFilter: (status: IssueStatus) => void;
   togglePriorityFilter: (priority: IssuePriority) => void;
   toggleAssigneeFilter: (value: ActorFilterValue) => void;
@@ -487,6 +493,7 @@ export interface IssueViewState {
 export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): IssueViewState => ({
   viewMode: "board",
   grouping: "status",
+  assigneeTypeFilter: "all",
   statusFilters: [],
   priorityFilters: [],
   assigneeFilters: [],
@@ -549,6 +556,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
         state.sortDirection,
       ),
     })),
+  setAssigneeTypeFilter: (assigneeTypeFilter) => set({ assigneeTypeFilter }),
   toggleStatusFilter: (status) =>
     set((state) => ({
       statusFilters: state.statusFilters.includes(status)
@@ -683,6 +691,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
     })),
   clearFilters: () =>
     set({
+      assigneeTypeFilter: "all",
       statusFilters: [],
       priorityFilters: [],
       assigneeFilters: [],
@@ -859,6 +868,7 @@ export const viewStorePersistOptions = (name: string) => ({
   partialize: (state: IssueViewState) => ({
     viewMode: state.viewMode,
     grouping: state.grouping,
+    assigneeTypeFilter: state.assigneeTypeFilter,
     statusFilters: state.statusFilters,
     priorityFilters: state.priorityFilters,
     assigneeFilters: state.assigneeFilters,
@@ -966,6 +976,12 @@ export function mergeViewStatePersisted<T extends IssueViewState>(
     ...current,
     ...p,
     hiddenStatuses: statusesFromStorage(p.hiddenStatuses ?? legacy?.hiddenStatusCategories, current.hiddenStatuses, p.hiddenStatuses === undefined),
+    assigneeTypeFilter:
+      p.assigneeTypeFilter === "members" ||
+      p.assigneeTypeFilter === "agents" ||
+      p.assigneeTypeFilter === "all"
+        ? p.assigneeTypeFilter
+        : current.assigneeTypeFilter,
     listCollapsedStatuses: statusesFromStorage(p.listCollapsedStatuses, current.listCollapsedStatuses, p.hiddenStatuses === undefined),
     listRelatedTasks: p.listRelatedTasks === undefined ? current.listRelatedTasks : p.listRelatedTasks === true,
     listCollapsedParents: Array.isArray(p.listCollapsedParents)

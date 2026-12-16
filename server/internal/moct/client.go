@@ -140,6 +140,21 @@ func (c *Client) Inject(ctx context.Context, p InjectParams) (*Injection, error)
 	}
 	return &out, nil
 }
+// Presence fetches workspace-level Owner presence from moct-be. Returns
+// Presence whose State is "online" when any Owner client has heartbeated
+// within the last 150 seconds. Non-fatal on error per docs/moct-seam.md.
+func (c *Client) Presence(ctx context.Context, workspaceRef string) (*Presence, error) {
+	if workspaceRef == "" {
+		return nil, errors.New("moct: presence needs workspaceRef")
+	}
+	q := url.Values{}
+	q.Set("workspaceId", workspaceRef)
+	var out Presence
+	if err := c.do(ctx, http.MethodGet, teamPath+"/presence", q, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
 
 // SearchParams are the query params of GET /team/v1/memory (memory_search).
 type SearchParams struct {

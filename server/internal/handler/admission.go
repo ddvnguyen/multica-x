@@ -69,6 +69,7 @@ const (
 	ReasonAlreadyActive         = dispatch.ReasonAlreadyActive
 	ReasonSelfTriggerSuppressed = dispatch.ReasonSelfTriggerSuppressed
 	ReasonIssueInTriage         = dispatch.ReasonIssueInTriage
+	ReasonBlockedByIssue        = dispatch.ReasonBlockedByIssue
 	ReasonProjectAccessBlocked  = dispatch.ReasonProjectAccessBlocked
 	ReasonTierUnavailable       = dispatch.ReasonTierUnavailable
 	ReasonTierWaitingCapacity   = dispatch.ReasonTierWaitingCapacity
@@ -143,6 +144,8 @@ func dispatchBlockedFallbackMessage(code DispatchReasonCode) string {
 		return "a run is already active for this target"
 	case ReasonIssueInTriage:
 		return "the issue is in Triage and has no owner to run yet; accept it out of Triage first"
+	case ReasonBlockedByIssue:
+		return "the issue is waiting on open blockers; the run starts once they finish"
 	case ReasonProjectAccessBlocked:
 		return "the agent's owner is not a member of this private project"
 	case ReasonTierUnavailable:

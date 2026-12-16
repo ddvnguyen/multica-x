@@ -971,7 +971,7 @@ export function PlanReviewPanel({
         <div
           role="dialog"
           aria-label={t(($) => $.ask_plan.comment_on_passage)}
-          className="fixed z-50 w-max max-w-[calc(100vw-16px)] rounded-md border border-border bg-background px-2 py-1.5 shadow-md"
+          className="fixed z-50 w-max max-w-[calc(100vw-16px)] rounded-md border border-border bg-background px-2 py-1.5 shadow-surface"
           style={{ left: tooltip.x, top: tooltip.y }}
         >
           <div className="flex items-center gap-1.5">
@@ -1007,7 +1007,7 @@ export function PlanReviewPanel({
         <div
           role="dialog"
           aria-label={t(($) => $.ask_plan.comment_on_passage)}
-          className="fixed z-50 w-72 max-w-[calc(100vw-16px)] rounded-md border border-border bg-background px-2.5 py-2 shadow-md"
+          className="fixed z-50 w-72 max-w-[calc(100vw-16px)] rounded-md border border-border bg-background px-2.5 py-2 shadow-surface"
           style={{ left: composer.x, top: composer.y }}
         >
           <form

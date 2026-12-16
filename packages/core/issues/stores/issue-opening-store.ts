@@ -15,13 +15,22 @@ export type IssueOpenMode = "page" | "peek" | "tab" | "dialog";
 /** Width of the issue dialog: a compact panel or ~2/3 of the viewport. */
 export type IssueDialogSize = "default" | "wide";
 
+export const DOCKED_PEEK_WIDTH = { min: 380, default: 520, max: 880 } as const;
+
+export function clampDockedPeekWidth(width: number): number {
+  return Math.round(Math.min(DOCKED_PEEK_WIDTH.max, Math.max(DOCKED_PEEK_WIDTH.min, width)));
+}
+
 interface IssueOpeningState {
   openMode: IssueOpenMode;
   hasUserChoice: boolean;
   dialogSize: IssueDialogSize;
+  /** Width of the peek docked beside the Chat conversation. */
+  dockedPeekWidth: number;
   setOpenMode: (openMode: IssueOpenMode) => void;
   setDefaultOpenMode: (openMode: IssueOpenMode) => void;
   setDialogSize: (size: IssueDialogSize) => void;
+  setDockedPeekWidth: (width: number) => void;
 }
 
 // Like theme and comment-composer preferences, this personal navigation habit
@@ -32,27 +41,33 @@ export const useIssueOpeningStore = create<IssueOpeningState>()(
       openMode: "page",
       hasUserChoice: false,
       dialogSize: "default",
+      dockedPeekWidth: DOCKED_PEEK_WIDTH.default,
       setOpenMode: (openMode) => set({ openMode, hasUserChoice: true }),
       setDefaultOpenMode: (openMode) => set({ openMode }),
       setDialogSize: (dialogSize) => set({ dialogSize }),
+      setDockedPeekWidth: (width) => set({ dockedPeekWidth: clampDockedPeekWidth(width) }),
     }),
     {
       name: "multica_issue_opening",
       storage: createJSONStorage(() => defaultStorage),
-      partialize: ({ openMode, dialogSize }) => ({ openMode, dialogSize }),
+      partialize: ({ openMode, dialogSize, dockedPeekWidth }) => ({ openMode, dialogSize, dockedPeekWidth }),
       merge: (persisted, current) => {
-        const stored = persisted && typeof persisted === "object" ? persisted as {
-          openMode?: unknown;
-          dialogSize?: unknown;
-        } : null;
-        const mode = stored?.openMode;
+        const saved = (persisted && typeof persisted === "object" ? persisted : {}) as Record<string, unknown>;
+        const mode = saved.openMode;
+        const validMode =
+          mode === "page" || mode === "peek" || mode === "tab" || mode === "dialog"
+            ? mode
+            : "page";
         return {
           ...current,
-          openMode: mode === "page" || mode === "peek" || mode === "tab" || mode === "dialog"
-            ? mode
-            : "page",
-          hasUserChoice: mode === "page" || mode === "peek" || mode === "tab" || mode === "dialog",
-          dialogSize: stored?.dialogSize === "wide" ? "wide" : "default",
+          openMode: validMode,
+          hasUserChoice:
+            mode === "page" || mode === "peek" || mode === "tab" || mode === "dialog",
+          dialogSize: saved.dialogSize === "wide" ? "wide" : "default",
+          dockedPeekWidth:
+            typeof saved.dockedPeekWidth === "number" && Number.isFinite(saved.dockedPeekWidth)
+              ? clampDockedPeekWidth(saved.dockedPeekWidth)
+              : DOCKED_PEEK_WIDTH.default,
         };
       },
     },

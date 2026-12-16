@@ -177,16 +177,27 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 	// Leaving Triage needs no case of its own. Triage is not a status, so accept
 	// clears this field and then takes the ordinary create / assign path; there
 	// is no "was in triage" transition for this predicate to recognise.
-	blocked, err := s.Queries.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
-	if err != nil || blocked {
-		return IssueRunTrigger{}, false
-	}
 	if issue.TriageState.Valid {
 		return declineRun(dispatch.ReasonIssueInTriage)
 	}
 	// Backlog is the parking lot: assigning into backlog never starts a run.
 	if source == RunSourceAssign && currentStatus == "backlog" {
 		return declineRun(dispatch.ReasonDeferred)
+	}
+	// Open blockers gate entry, not active work (M-928): a status promotion out
+	// of backlog and an assign/create landing in backlog or todo must wait for
+	// the blockers_done wakeup, but an assign or workflow handoff on a card
+	// that is already active (planing_2, in_progress, agent_review_deploy, …)
+	// is a handoff to the next owner and must still enqueue — suppressing it
+	// silently strands the card with no run and no explanation.
+	if source == RunSourceStatus || currentStatus == "backlog" || currentStatus == "todo" {
+		blocked, err := s.Queries.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
+		if err != nil {
+			return declineRun(dispatch.ReasonInternalError)
+		}
+		if blocked {
+			return declineRun(dispatch.ReasonBlockedByIssue)
+		}
 	}
 
 	switch issue.AssigneeType.String {

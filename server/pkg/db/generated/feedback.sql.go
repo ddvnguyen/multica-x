@@ -247,7 +247,8 @@ SELECT f.id, f.user_id, f.workspace_id, f.message, f.metadata, f.created_at,
        (SELECT w.issue_prefix FROM workspace w WHERE w.id = i.workspace_id) || '-' || i.number AS issue_identifier,
        i.status     AS issue_status,
        i.assignee_id   AS issue_assignee_id,
-       i.assignee_type AS issue_assignee_type
+       i.assignee_type AS issue_assignee_type,
+       COALESCE((SELECT w.slug FROM workspace w WHERE w.id = i.workspace_id), '') AS issue_workspace_slug
 FROM feedback f
 LEFT JOIN issue i ON i.id = f.issue_id
 WHERE f.workspace_id = $1::uuid
@@ -275,23 +276,24 @@ type ListFeedbackParams struct {
 }
 
 type ListFeedbackRow struct {
-	ID                pgtype.UUID        `json:"id"`
-	UserID            pgtype.UUID        `json:"user_id"`
-	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
-	Message           string             `json:"message"`
-	Metadata          []byte             `json:"metadata"`
-	CreatedAt         pgtype.Timestamptz `json:"created_at"`
-	Type              pgtype.Text        `json:"type"`
-	Severity          pgtype.Text        `json:"severity"`
-	Status            string             `json:"status"`
-	IssueID           pgtype.UUID        `json:"issue_id"`
-	TriagedAt         pgtype.Timestamptz `json:"triaged_at"`
-	ScreenshotPath    pgtype.Text        `json:"screenshot_path"`
-	PurgeAfter        pgtype.Timestamptz `json:"purge_after"`
-	IssueIdentifier   interface{}        `json:"issue_identifier"`
-	IssueStatus       pgtype.Text        `json:"issue_status"`
-	IssueAssigneeID   pgtype.UUID        `json:"issue_assignee_id"`
-	IssueAssigneeType pgtype.Text        `json:"issue_assignee_type"`
+	ID                 pgtype.UUID        `json:"id"`
+	UserID             pgtype.UUID        `json:"user_id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	Message            string             `json:"message"`
+	Metadata           []byte             `json:"metadata"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	Type               pgtype.Text        `json:"type"`
+	Severity           pgtype.Text        `json:"severity"`
+	Status             string             `json:"status"`
+	IssueID            pgtype.UUID        `json:"issue_id"`
+	TriagedAt          pgtype.Timestamptz `json:"triaged_at"`
+	ScreenshotPath     pgtype.Text        `json:"screenshot_path"`
+	PurgeAfter         pgtype.Timestamptz `json:"purge_after"`
+	IssueIdentifier    interface{}        `json:"issue_identifier"`
+	IssueStatus        pgtype.Text        `json:"issue_status"`
+	IssueAssigneeID    pgtype.UUID        `json:"issue_assignee_id"`
+	IssueAssigneeType  pgtype.Text        `json:"issue_assignee_type"`
+	IssueWorkspaceSlug interface{}        `json:"issue_workspace_slug"`
 }
 
 // M-844: workspace-scoped report queue. Filters are all optional (NULL = no
@@ -334,6 +336,7 @@ func (q *Queries) ListFeedback(ctx context.Context, arg ListFeedbackParams) ([]L
 			&i.IssueStatus,
 			&i.IssueAssigneeID,
 			&i.IssueAssigneeType,
+			&i.IssueWorkspaceSlug,
 		); err != nil {
 			return nil, err
 		}

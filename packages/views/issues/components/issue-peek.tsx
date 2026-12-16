@@ -77,7 +77,15 @@ const ARROW_STEPS: Record<string, Step> = {
  * Besides a focused card's own Space (see DraggableBoardCard), Space peeks the
  * issue under the pointer, so mouse users need not Tab to it first.
  */
-export function IssuePeekHost({ children }: { children: ReactNode }) {
+export function IssuePeekHost({
+  children,
+  layout = "float",
+  scopeLabel,
+}: {
+  children: ReactNode;
+  layout?: "float" | "dock";
+  scopeLabel?: string;
+}) {
   const { supportsPeek, openSidePreview } = useIssueOpeningCapability();
   // M-920: the column order lives above the dialog host so the dialog's J/K
   // can step the same published order the peek steps. A host that owns the
@@ -113,7 +121,7 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
   }
   return (
     <IssuePeekColumnsContext.Provider value={columns}>
-      <IssuePeekHostContent publishColumns={publishColumns}>
+      <IssuePeekHostContent layout={layout} scopeLabel={scopeLabel} publishColumns={publishColumns}>
         {children}
       </IssuePeekHostContent>
     </IssuePeekColumnsContext.Provider>
@@ -122,9 +130,13 @@ export function IssuePeekHost({ children }: { children: ReactNode }) {
 
 function IssuePeekHostContent({
   children,
+  layout,
+  scopeLabel,
   publishColumns,
 }: {
   children: ReactNode;
+  layout: "float" | "dock";
+  scopeLabel?: string;
   publishColumns: (columns: IssuePeekColumns | null) => void;
 }) {
   const [peekId, setPeekId] = useState<string | null>(null);
@@ -216,6 +228,8 @@ function IssuePeekHostContent({
             // appears once one is open (M-330).
             data-issue-peek-host=""
             data-peek-open={openId ? "" : undefined}
+            data-peek-layout={layout}
+            title={scopeLabel}
             className="group/peek relative flex min-h-0 flex-1 flex-col [--issue-peek-width:520px]"
             onPointerOver={(event) => {
               hoveredCardRef.current =
@@ -268,7 +282,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
       data-issue-peek=""
       className={cn(
         "absolute right-2 top-2 z-30 flex w-[min(var(--issue-peek-width),calc(100%-1rem))] flex-col overflow-hidden",
-        "rounded-xl bg-background shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
+        "rounded-xl bg-background shadow-floating ring-1 ring-floating-border",
         // Stops above the chat launcher, which owns the dashboard's
         // bottom-right corner — the panel's composer would sit under it.
         "above-chat-launcher",

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 const quotaLedgerIssueNumber int32 = 86
@@ -95,7 +96,7 @@ func quotaAgentAvailable(ledger turnEndRouterQuotaLedger, agentID string, now ti
 	return until.IsZero() || !now.Before(until)
 }
 
-func isAssignedRouterAgentAvailable(ctx context.Context, q *db.Queries, issue db.Issue, agentID pgtype.UUID) (string, error) {
+func isAssignedRouterAgentAvailable(ctx context.Context, q *db.Queries, issue db.Issue, agentID pgtype.UUID, flags *featureflag.Service) (string, error) {
 	ledger, _, err := loadTurnEndRouterQuotaConfig(ctx, q, issue)
 	if err != nil {
 		return "quota_ledger_unavailable", err
@@ -107,7 +108,12 @@ func isAssignedRouterAgentAvailable(ctx context.Context, q *db.Queries, issue db
 	if err != nil {
 		return "agent_unavailable", nil
 	}
-	if agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
+	if agent.ArchivedAt.Valid {
+		return "agent_unavailable", nil
+	}
+	// M-928: a flag-enabled Role is runtimeless by design — its run resolves
+	// a tier at enqueue — so a missing runtime binding is not unavailability.
+	if !agent.RuntimeID.Valid && !roleRunEnabledWithFlags(ctx, flags, agent) {
 		return "agent_unavailable", nil
 	}
 	active, err := q.CountRunningTasks(ctx, agent.ID)
@@ -123,8 +129,9 @@ func isAssignedRouterAgentAvailable(ctx context.Context, q *db.Queries, issue db
 // selectTurnEndRouterAgent resolves a role from M-86's quota ledger and seat
 // lists, then rejects cooled, archived, unbound, or currently saturated agents.
 // It intentionally does not estimate remaining quota: M-86 records only
-// observed cooldown signals.
-func selectTurnEndRouterAgent(ctx context.Context, q *db.Queries, issue db.Issue, destination string) (db.Agent, string, error) {
+// observed cooldown signals. Flag-enabled Roles pass the runtime gate — they
+// resolve their runtime from tiers at enqueue (M-928).
+func selectTurnEndRouterAgent(ctx context.Context, q *db.Queries, issue db.Issue, destination string, flags *featureflag.Service) (db.Agent, string, error) {
 	ledger, seats, err := loadTurnEndRouterQuotaConfig(ctx, q, issue)
 	if err != nil {
 		return db.Agent{}, "quota_ledger_unavailable", err
@@ -164,7 +171,10 @@ func selectTurnEndRouterAgent(ctx context.Context, q *db.Queries, issue db.Issue
 			continue
 		}
 		agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: parsed, WorkspaceID: issue.WorkspaceID})
-		if err != nil || agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
+		if err != nil || agent.ArchivedAt.Valid {
+			continue
+		}
+		if !agent.RuntimeID.Valid && !roleRunEnabledWithFlags(ctx, flags, agent) {
 			continue
 		}
 		active, err := q.CountRunningTasks(ctx, agent.ID)

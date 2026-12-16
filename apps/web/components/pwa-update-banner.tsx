@@ -69,7 +69,7 @@ export function PwaUpdateBanner({ version }: { version?: string }) {
   return (
     <div
       role="status"
-      className="fixed inset-x-0 top-0 z-[100] flex items-center justify-center gap-3 bg-foreground px-4 py-2 text-sm text-background"
+      className="fixed inset-x-0 top-0 z-100 flex items-center justify-center gap-3 bg-foreground px-4 py-2 text-body text-background"
     >
       <span>Update available — refresh for the latest version.</span>
       <button

@@ -57,7 +57,8 @@
     "report_include_screenshot": "Include screenshot",
     "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
     "report_include_logs": "Include recent errors and API calls",
-    "report_screenshot_attached": "Screenshot attached"
+    "report_screenshot_attached": "Screenshot attached",
+    "view_reports": "View reports"
   },
   "issue_picker": {
     "search_placeholder": "Search issues...",

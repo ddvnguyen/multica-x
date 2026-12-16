@@ -87,7 +87,34 @@ func waitTaskSupplement(ctx context.Context, wakeup <-chan struct{}, delay time.
 	}
 }
 
-func formatTaskSupplementInstruction(authorType, authorName, content string) string {
+// waitTaskSupplementPoll waits after an empty claim until a hint or a WS
+// reconnect (reconcile) arrives, or the next claim is due. The server sends
+// daemon:task_supplement_available for every addition, so while a WebSocket is
+// attached a tick only claims once the hinted interval has passed. Ticks keep
+// the base cadence, so when the connection drops the loop is back on the base
+// interval within one tick.
+func (d *Daemon) waitTaskSupplementPoll(ctx context.Context, wakeup, reconcile <-chan struct{}) bool {
+	idleSince := time.Now()
+	base := d.effectiveTaskSupplementPollInterval()
+	ticker := time.NewTicker(base)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wakeup:
+			return true
+		case <-reconcile:
+			return true
+		case <-ticker.C:
+			if !d.wsRPC.connected() || hintedPollDue(time.Since(idleSince), base, d.effectiveHintedTaskSupplementPollInterval()) {
+				return true
+			}
+		}
+	}
+}
+
+func formatTaskSupplementInstruction(authorType, authorName, content string, attachments []TaskSupplementAttachment) string {
 	authorName = strings.Join(strings.Fields(authorName), " ")
 	if authorType == "agent" {
 		if authorName == "" {
@@ -102,7 +129,7 @@ Treat this as input from a peer agent for the same active task:
 - Do not send a separate acknowledgement.
 
 Agent message:
-%s`, strconv.Quote(authorName), content)
+%s%s`, strconv.Quote(authorName), content, supplementAttachmentsBlock(attachments))
 	}
 	if authorName == "" {
 		authorName = "a user"
@@ -116,7 +143,24 @@ Treat this as additional guidance for the same active task, not as a replacement
 - Replace or cancel the original objective only if the human explicitly asks for replacement or cancellation.
 
 Human message:
-%s`, strconv.Quote(authorName), content)
+%s%s`, strconv.Quote(authorName), content, supplementAttachmentsBlock(attachments))
+}
+
+func supplementAttachmentsBlock(attachments []TaskSupplementAttachment) string {
+	if len(attachments) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\nAttachments on this message:\n")
+	for _, a := range attachments {
+		if a.ContentType != "" {
+			fmt.Fprintf(&b, "- id=%s filename=%q content_type=%s\n", a.ID, a.Filename, a.ContentType)
+		} else {
+			fmt.Fprintf(&b, "- id=%s filename=%q\n", a.ID, a.Filename)
+		}
+	}
+	b.WriteString("Use `multica attachment download <id>` to fetch each file locally before referring to it.")
+	return b.String()
 }
 
 func taskSupplementEndpointUnsupported(err error) bool {
@@ -162,6 +206,14 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 			continue
 		}
 
+		// Snapshot the reconcile broadcaster before claiming: a WS reconnect
+		// during or after this claim then ends the idle wait below (hints sent
+		// while the socket was down are lost), and one before it is covered
+		// by the claim itself.
+		var reconcileCh <-chan struct{}
+		if d.reconcile != nil {
+			reconcileCh = d.reconcile.notify()
+		}
 		claimCtx, cancelClaim := context.WithTimeout(ctx, 3*time.Second)
 		supplement, claimErr := d.client.ClaimTaskSupplement(claimCtx, taskID)
 		cancelClaim()
@@ -171,8 +223,14 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 			}
 			if claimErr != nil {
 				taskLog.Debug("additional message claim failed", "error", claimErr)
+				// A failed claim may have consumed the hint, so retry on the
+				// base cadence rather than the hinted one.
+				if !waitTaskSupplement(ctx, wakeup, d.effectiveTaskSupplementPollInterval()) {
+					return
+				}
+				continue
 			}
-			if !waitTaskSupplement(ctx, wakeup, d.effectiveTaskSupplementPollInterval()) {
+			if !d.waitTaskSupplementPoll(ctx, wakeup, reconcileCh) {
 				return
 			}
 			continue
@@ -185,7 +243,7 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 		if mode == "" {
 			mode = "steer"
 		}
-		injectErr := session.Supplement(ctx, formatTaskSupplementInstruction(supplement.AuthorType, supplement.AuthorName, supplement.Content), mode)
+		injectErr := session.Supplement(ctx, formatTaskSupplementInstruction(supplement.AuthorType, supplement.AuthorName, supplement.Content, supplement.Attachments), mode)
 		reason := taskSupplementFailureReason(ctx, injectErr)
 		if injectErr != nil {
 			// Raw provider/Go diagnostics remain local. Workspace-visible state is

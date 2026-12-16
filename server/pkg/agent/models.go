@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,8 +135,9 @@ type Catalog struct {
 	// effort metadata from a static fallback. Fallback remains true for older servers.
 	EffortDiscoveryIncomplete bool
 	// CLIThinkingLevels is the effort vocabulary the installed binary itself
-	// accepts, read from the binary (claude's `--help`) rather than from any
-	// model list. nil means it is unknown; a non-nil empty slice means the
+	// accepts, read from the binary (claude's `--help`, codex's version)
+	// rather than from any model list. nil means it is unknown or left to the
+	// binary to enforce per model; a non-nil empty slice means the
 	// binary has no effort flag at all.
 	//
 	// It is the one capability an unverified catalog still enforces: it
@@ -407,9 +407,12 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 			return discovered(discoverDevinModels(callCtx, runtimeCmd))
 		})
 	case "mcode":
-		// MCode's ACP server does not expose session-scoped model selection or
-		// a model catalog. The configured MCode runtime owns the model choice.
-		return Catalog{Models: []Model{}}, nil
+		// MCode advertises its catalog as the `model` config option in
+		// session/new, which the shared ACP parser reads. A runtime that
+		// advertises none degrades to the empty catalog and manual entry.
+		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return discovered(discoverMcodeModels(callCtx, runtimeCmd))
+		})
 	case "muse":
 		// Meta Muse Code advertises its catalog over MSP model/list, a
 		// session-free query, and applies the pick through session/start
@@ -670,15 +673,14 @@ func qualifyDshModelID(catalog Catalog, model string) (string, bool) {
 // in splitZcodeModelSelection.
 func ModelSelectionSupported(providerType string) bool {
 	switch providerType {
-	case "qwenpaw", "mcode", "zeroclaw", "museapp":
+	case "qwenpaw", "zeroclaw", "museapp":
 		// QwenPaw's `session/set_model` persists to agent.json at the agent
 		// scope, not the session scope. Calling it would mutate the user's
 		// shared, persistent agent config. Model override is therefore
 		// unsupported — the runtime uses whatever model is configured in
 		// the agent profile. If QwenPaw makes model selection session-scoped
-		// upstream, this can be reverted to `true`. MCode similarly exposes no
-		// model option through ACP, so its runtime configuration remains the
-		// source of truth. ZeroClaw goes further: `session/set_model` is not in
+		// upstream, this can be reverted to `true`.
+		// ZeroClaw goes further: `session/set_model` is not in
 		// its ACP dispatch table at all (0.8.4 answers -32601) and no handler
 		// reads a model param, so the model comes from the ZeroClaw agent
 		// profile (`agents.<alias>.model_provider`) and nothing Multica sends
@@ -970,6 +972,29 @@ func discoverTraecliModels(ctx context.Context, runtimeCmd Command) ([]Model, er
 	})
 }
 
+// discoverMcodeModels spins up a throwaway `mcode acp` process and reads the
+// catalog MCode advertises as the `model` config option in session/new. MCode
+// dispatches no session/set_model, so the shared probe switches models through
+// that config option, and a variant MCode refuses is left out of the catalog.
+func discoverMcodeModels(ctx context.Context, runtimeCmd Command) ([]Model, error) {
+	models, err := discoverACPModels(ctx, runtimeCmd, acpDiscoveryProvider{
+		defaultBin:          "mcode",
+		clientName:          "multica-model-discovery",
+		tmpdirPrefix:        "multica-mcode-discovery-",
+		annotate:            annotateACPThinkingForSessionModel,
+		probeModelEffort:    true,
+		pruneRejectedModels: true,
+		waitForSessionStart: mcodeWaitForSessionStartup,
+	})
+	// MCode ids are composite (`m:<provider>:<model>:v:<variant>`), so the
+	// shared parser's `provider:` prefix read would group every entry under
+	// "m". Leave them ungrouped.
+	for i := range models {
+		models[i].Provider = ""
+	}
+	return models, err
+}
+
 // cursorStaticModels is a minimal fallback used when
 // `cursor-agent --list-models` isn't available (binary missing,
 // offline, etc). The real catalog is fetched dynamically because
@@ -1078,40 +1103,11 @@ func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attem
 	metadataCtx, cancelMetadata := context.WithTimeout(ctx, attemptTimeout)
 	version, _ := detectCLIVersion(metadataCtx, runtimeCmd)
 	parsed, versionErr := parseSemver(version)
+	usesV2 := versionErr == nil && parsed.Major >= 2
 	var models []Model
-	if versionErr == nil && parsed.Major >= 2 {
-		// Use a private server so profile environment and cwd are inherited and
-		// discovery does not start a resident service. An explicitly selected
-		// server in the runtime prefix must still win.
-		if directory, err := os.Getwd(); err == nil {
-			query := url.Values{"location[directory]": {directory}}
-			args := []string{"api", "GET", "/api/model?" + query.Encode()}
-			server, standalone := opencodeConnectionFromArgs(runtimeCmd.Prefix)
-			addedStandalone := server == "" && !standalone
-			fetch := func(extra ...string) []Model {
-				cmd := runtimeCmd.exec(metadataCtx, append(append([]string(nil), args...), extra...)...)
-				hideAgentWindow(cmd)
-				out, err := outputOwned(cmd, runtimeCmd.logger)
-				if err != nil {
-					return nil
-				}
-				return parseOpenCodeV2Models(out)
-			}
-			if addedStandalone {
-				models = fetch("--standalone")
-				if len(models) == 0 {
-					// OpenCode 2.5.x answers GET /api/model from a fresh private
-					// server before providers and config have loaded, so the
-					// catalog (and every model's variants, i.e. the thinking
-					// levels) comes back empty and discovery would drop to plain
-					// model IDs. The resident service has them loaded; ask it
-					// instead of publishing a catalog with no thinking levels.
-					models = fetch()
-				}
-			} else {
-				models = fetch()
-			}
-		}
+	var metadataIncomplete bool
+	if usesV2 {
+		models, metadataIncomplete = discoverOpenCodeV2Models(metadataCtx, runtimeCmd)
 	} else {
 		cmd := runtimeCmd.exec(metadataCtx, "models", "--verbose")
 		hideAgentWindow(cmd)
@@ -1122,22 +1118,29 @@ func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attem
 	metadataTimedOut := metadataCtx.Err() == context.DeadlineExceeded
 	cancelMetadata()
 	if len(models) > 0 {
-		return Catalog{Models: models}, nil
+		return Catalog{Models: models, Fallback: metadataIncomplete}, nil
 	}
 
 	// A timed-out metadata probe must not expire the plain listing.
 	fallbackCtx, cancelFallback := context.WithTimeout(ctx, attemptTimeout)
 	defer cancelFallback()
-	cmd := runtimeCmd.exec(fallbackCtx, "models")
+	args := []string{"models"}
+	if usesV2 && !parsed.lessThan(openCodeColdCatalogVersion) {
+		server, standalone := opencodeConnectionFromArgs(runtimeCmd.Prefix)
+		if server == "" && !standalone {
+			args = append(args, "--standalone")
+		}
+	}
+	cmd := runtimeCmd.exec(fallbackCtx, args...)
 	hideAgentWindow(cmd)
 	out, _ := outputOwned(cmd, runtimeCmd.logger)
 	models = parseOpenCodeModels(string(out))
 	if len(models) == 0 {
-		return Catalog{Models: []Model{}}, nil
+		return Catalog{Models: []Model{}, Fallback: metadataIncomplete}, nil
 	}
-	// After a timeout, the plain IDs can populate the picker but cannot
-	// validate saved variants or replace an existing complete catalog.
-	return Catalog{Models: models, Fallback: metadataTimedOut}, nil
+	// V2's plain listing contains IDs only. It can't validate saved variants
+	// or replace an existing complete catalog, even if the API failed quickly.
+	return Catalog{Models: models, Fallback: usesV2 || metadataTimedOut}, nil
 }
 
 // OpenCode 2.x GET /api/model returns Location.response(Model.Info[]): an
@@ -1153,10 +1156,10 @@ func parseOpenCodeV2Models(output []byte) []Model {
 			} `json:"variants"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(output, &response); err != nil {
+	if err := json.Unmarshal(output, &response); err != nil || response.Data == nil {
 		return nil
 	}
-	var models []Model
+	models := make([]Model, 0, len(response.Data))
 	seen := make(map[string]bool)
 	for _, entry := range response.Data {
 		if entry.ID == "" || entry.ProviderID == "" {
@@ -2378,6 +2381,15 @@ type acpDiscoveryProvider struct {
 	// probeModelEffort switches the throwaway session onto each non-current
 	// model to read that model's own effort catalog; see probeACPModelEffort.
 	probeModelEffort bool
+	// pruneRejectedModels drops the models the runtime refuses to switch to,
+	// so a provider that advertises unusable variants offers only what it
+	// accepts. Off by default: a refusal then only leaves that model's effort
+	// catalog unknown, which is what the incomplete flag is for.
+	pruneRejectedModels bool
+	// waitForSessionStart runs after initialize and before session/new, for a
+	// runtime that is not ready to open a session the moment it has answered
+	// initialize (mcode, #7516).
+	waitForSessionStart func(context.Context) error
 	// timeout bounds the whole handshake — spawn, initialize, session/new.
 	// Zero means acpDiscoveryDefaultTimeout.
 	//
@@ -2586,6 +2598,12 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 		}
 	}
 
+	if p.waitForSessionStart != nil {
+		if err := p.waitForSessionStart(runCtx); err != nil {
+			return fail("session startup wait", err)
+		}
+	}
+
 	sessionResult, err := requestACP("session/new", map[string]any{
 		"cwd":        tmp,
 		"mcpServers": []any{},
@@ -2629,21 +2647,31 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 		}, models, sessionResult)
 	}
 	if p.probeModelEffort {
-		probeIncomplete := false
-		probeACPModelEffort(runCtx, func(_ context.Context, method string, params any) (json.RawMessage, error) {
-			result, err := requestACP(method, params)
-			if err != nil {
-				probeIncomplete = true
-			}
-			return result, err
+		rejected, incomplete := probeACPModelEffort(runCtx, func(_ context.Context, method string, params any) (json.RawMessage, error) {
+			return requestACP(method, params)
 		}, sessionResult, models)
 		if err := ctx.Err(); err != nil {
 			return fail("per-model effort discovery", err)
 		}
+		if p.pruneRejectedModels && len(rejected) > 0 {
+			drop := make(map[string]bool, len(rejected))
+			for _, id := range rejected {
+				drop[id] = true
+			}
+			kept := make([]Model, 0, len(models))
+			for _, model := range models {
+				if !drop[model.ID] {
+					kept = append(kept, model)
+				}
+			}
+			models = kept
+		} else if len(rejected) > 0 {
+			incomplete = true
+		}
 		// Effort metadata is optional: a rejected or slow model switch must
 		// not discard the catalog or claim unknown capabilities are absent.
 		// Unprobed models keep nil Thinking; confirmed metadata survives.
-		if probeIncomplete || runCtx.Err() != nil {
+		if incomplete || runCtx.Err() != nil {
 			return models, errACPEffortDiscoveryIncomplete
 		}
 	}

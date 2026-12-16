@@ -254,7 +254,7 @@ export function AgentConfigurationPanel({
                   aria-label={t(($) => $.creation_studio.tier_role_label)}
                   value={draft.tierRole ?? ""}
                   onChange={(event) => set("tierRole", event.target.value)}
-                  className="max-w-64 truncate rounded-md border bg-background px-2 py-1.5 text-sm"
+                  className="max-w-64 truncate rounded-md border bg-background px-2 py-1.5 text-body"
                 >
                   <option value="">
                     {t(($) => $.creation_studio.tier_role_none)}

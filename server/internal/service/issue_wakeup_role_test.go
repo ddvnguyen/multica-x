@@ -89,7 +89,7 @@ func TestIssueWakeupRoleFireStampsTierAndClaimable(t *testing.T) {
 	}
 	claimed, err := s.qq.ClaimAgentTask(ctx, db.ClaimAgentTaskParams{
 		AgentID: role.ID, RuntimeID: task.RuntimeID,
-		PrepareLeaseSecs: 60, RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
+		PrepareLeaseSecs: 60,
 	})
 	if err != nil {
 		t.Fatalf("claim tier-stamped Role wakeup task: %v", err)

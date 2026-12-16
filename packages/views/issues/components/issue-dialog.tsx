@@ -218,6 +218,7 @@ function IssueDialog({
             <IssueDetail
               key={issueId}
               issueId={issueId}
+              layoutId="issue-dialog"
               variant="dialog"
               dialogWide={wide}
               defaultSidebarOpen={wide}

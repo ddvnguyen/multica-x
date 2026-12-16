@@ -48,6 +48,7 @@ import { CodeTab } from "./code-tab";
 import { ChannelsTab } from "./channels-tab";
 import { NotificationsTab } from "./notifications-tab";
 import { LabelsTab } from "./labels-tab";
+import { FeedbackTriageTab } from "./feedback-triage-tab";
 import { WorkflowsTab } from "../../workflows/workflows-tab";
 import { PropertiesTab } from "./properties-tab";
 import { QuickActionsTab } from "./quick-actions-tab";
@@ -291,6 +292,13 @@ export function SettingsPage({
               t(($) => $.page.tabs.properties),
               ListPlus,
               <PropertiesTab />,
+              { wide: true, adminOnly: true },
+            ),
+            entry(
+              "feedback-triage",
+              t(($) => $.feedback_triage.tab_title),
+              Settings,
+              <FeedbackTriageTab />,
               { wide: true, adminOnly: true },
             ),
             entry(

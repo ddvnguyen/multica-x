@@ -556,7 +556,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         (isSearching || searchedQuery !== normalizedQuery);
 
       return (
-        <div className="rounded-md border bg-popover p-2 text-caption text-muted-foreground shadow-md">
+        <div className="rounded-md border bg-popover p-2 text-caption text-muted-foreground shadow-menu">
           {isWaitingForServer
             ? t(($) => $.mention.searching)
             : t(($) => $.mention.no_results)}
@@ -621,8 +621,8 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
           // controller. This is the single height authority; do not add a second
           // fixed max-height above it or the list can overflow the viewport.
           contextLayout
-            ? "max-h-[min(420px,var(--suggestion-available-height,420px))] w-96 rounded-lg shadow-xl"
-            : "max-h-[min(300px,var(--suggestion-available-height,300px))] w-72 rounded-md shadow-md",
+            ? "max-h-[min(420px,var(--suggestion-available-height,420px))] w-96 rounded-lg shadow-floating"
+            : "max-h-[min(300px,var(--suggestion-available-height,300px))] w-72 rounded-md shadow-menu",
         )}
       >
         {groups.map((group) => (
@@ -845,15 +845,18 @@ function projectToMention(p: {
 
 /**
  * Docs a mention query offers: title matches (substring or pinyin), or the most
- * recently updated docs before anything is typed. Untitled docs are skipped —
- * there is nothing to type to find them, and nothing to show in the chip.
+ * recently updated docs before anything is typed. Untitled docs and private
+ * docs are skipped — private drafts should not be suggested into shared
+ * issues or team docs.
  */
 export function matchDocMentions(
-  docs: readonly Pick<DocSummary, "id" | "title" | "updatedAt">[],
+  docs: readonly Pick<DocSummary, "id" | "title" | "updatedAt" | "visibility">[],
   query: string,
 ): MentionItem[] {
   const q = query.trim().toLowerCase();
-  const titled = docs.filter((d) => d.title.trim() !== "");
+  const titled = docs.filter(
+    (d) => d.title.trim() !== "" && d.visibility !== "private",
+  );
   const picked = q
     ? titled
         .filter((d) => d.title.toLowerCase().includes(q) || matchesPinyin(d.title, q))
@@ -1379,7 +1382,7 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
         data-kind="tier"
         role="listbox"
         aria-label={t(($) => $.mention.tier_list_label)}
-        className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto overscroll-contain rounded-md border bg-popover py-1 shadow-md"
+        className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto overscroll-contain rounded-md border bg-popover py-1 shadow-surface"
       >
         {items.map((item, i) => (
           <button
@@ -1436,31 +1439,49 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
  * Disabled tiers are shown but not selectable — picking one would only 409
  * at send.
  */
+/**
+ * The preceding agent mention at `from`, plus whether it targets a Role. The
+ * node carries no subtype (Roles serialize as `mention://agent/<uuid>`), so the
+ * Role check resolves the id against the cached agent list.
+ */
+function roleMentionAt(
+  qc: QueryClient,
+  doc: ProseMirrorNode,
+  from: number,
+): { pos: number; node: ProseMirrorNode; role: string | null } | null {
+  let found: { pos: number; node: ProseMirrorNode } | null = null;
+  // `shouldShow` can run against a range measured on the incoming transaction
+  // while `doc` is still the previous state; clamp so the range stays valid.
+  const to = Math.min(from, doc.content.size);
+  doc.nodesBetween(Math.max(0, to - 6), to, (node, pos) => {
+    if (node.type.name === "mention" && node.attrs.type === "agent") {
+      found = { pos, node };
+    }
+  });
+  if (!found) return null;
+  const resolved: { pos: number; node: ProseMirrorNode } = found;
+  const wsId = getCurrentWsId();
+  const cached = (qc.getQueryData(workspaceKeys.agents(wsId ?? "")) ?? []) as Agent[];
+  const roleTypeEnabled =
+    !!wsId && featureFlagEnabled(configStore.getState().featureFlags, AGENT_ROLE_TYPE_FLAG);
+  const target = cached.find((agent) => agent.id === resolved.node.attrs.id);
+  if (!roleTypeEnabled || !target || !isRoleAgent(target)) return null;
+  return { pos: resolved.pos, node: resolved.node, role: target.tier_role || null };
+}
+
+/**
+ * True when the M-359/M-660 `#tier` picker claims the `#` at `from` (a Role
+ * mention directly precedes it and has a tier table). Shared with the `#`
+ * issue picker so it yields instead of stacking a second menu (M-944).
+ */
+export function isTierPickTriggerAt(qc: QueryClient, doc: ProseMirrorNode, from: number): boolean {
+  return roleMentionAt(qc, doc, from)?.role != null;
+}
+
 export function createTierPickSuggestion(
   qc: QueryClient,
 ): Omit<SuggestionOptions<TierPickItem>, "editor"> {
   const pluginKey = new PluginKey("tierPickSuggestion");
-
-  // The preceding agent mention, plus whether it targets a Role. The node
-  // carries no subtype (Roles serialize as `mention://agent/<uuid>`), so the
-  // Role check resolves the id against the cached agent list.
-  const roleMentionAt = (doc: ProseMirrorNode, from: number): { pos: number; node: ProseMirrorNode; role: string | null } | null => {
-    let found: { pos: number; node: ProseMirrorNode } | null = null;
-    doc.nodesBetween(Math.max(0, from - 6), from, (node, pos) => {
-      if (node.type.name === "mention" && node.attrs.type === "agent") {
-        found = { pos, node };
-      }
-    });
-    if (!found) return null;
-    const resolved: { pos: number; node: ProseMirrorNode } = found;
-    const wsId = getCurrentWsId();
-    const cached = (qc.getQueryData(workspaceKeys.agents(wsId ?? "")) ?? []) as Agent[];
-    const roleTypeEnabled =
-      !!wsId && featureFlagEnabled(configStore.getState().featureFlags, AGENT_ROLE_TYPE_FLAG);
-    const target = cached.find((agent) => agent.id === resolved.node.attrs.id);
-    if (!roleTypeEnabled || !target || !isRoleAgent(target)) return null;
-    return { pos: resolved.pos, node: resolved.node, role: target.tier_role || null };
-  };
 
   return {
     char: "#",
@@ -1469,7 +1490,7 @@ export function createTierPickSuggestion(
     items: async ({ query, editor }) => {
       // No range here in v3 — the cursor sits just past the trigger, same
       // spot `shouldShow` gated on, so resolve the preceding Role from it.
-      const found = roleMentionAt(editor.state.doc, editor.state.selection.from);
+      const found = roleMentionAt(qc, editor.state.doc, editor.state.selection.from);
       const wsId = getCurrentWsId();
       if (!found?.role || !wsId) return [];
       // The comment composer does not mount the role-scoped query. Fetch it
@@ -1491,14 +1512,14 @@ export function createTierPickSuggestion(
       }
       return buildTierPickItems(qc, query, found.role);
     },
-    shouldShow: ({ editor, range }) => {
-      const found = roleMentionAt(editor.state.doc, range.from);
+    shouldShow: ({ editor, range, transaction }) => {
+      const found = roleMentionAt(qc, transaction?.doc ?? editor.state.doc, range.from);
       return isTriggerArmedAt(editor, range.from) && found?.role != null;
     },
     command: ({ editor, range, props }) => {
       // The trigger is spent either way; dismissing must not touch it again.
       autoTierTriggerEditors.delete(editor);
-      const found = roleMentionAt(editor.state.doc, range.from);
+      const found = roleMentionAt(qc, editor.state.doc, range.from);
       if (!found?.role) return;
       if (props.isAuto) {
         // M-660 Auto: no explicit tier. Drop the transient `#` and leave the

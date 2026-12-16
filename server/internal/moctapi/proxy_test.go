@@ -339,3 +339,126 @@ func TestVersionsContainsNullWorkspaceRoleKnowledge(t *testing.T) {
 		})
 	}
 }
+
+func TestPresenceHeartbeatRoute(t *testing.T) {
+	tests := []struct {
+		name, body string
+		wantCode  int
+	}{
+		{
+			name:     "valid body with isOwner true stamps server-side fields",
+			body:     `{"clientId":"claude-desktop","surface":"web"}`,
+			wantCode: http.StatusOK,
+		},
+		{
+			name:     "missing clientId returns 400",
+			body:     `{"surface":"web"}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "empty clientId returns 400",
+			body:     `{"clientId":"","surface":"web"}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "clientId over 100 chars returns 400",
+			body:     `{"clientId":"` + strings.Repeat("a", 101) + `","surface":"web"}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "missing surface returns 400",
+			body:     `{"clientId":"desktop"}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "surface over 50 chars returns 400",
+			body:     `{"clientId":"desktop","surface":"` + strings.Repeat("s", 51) + `"}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "non-JSON body returns 400",
+			body:     `not-json`,
+			wantCode: http.StatusBadRequest,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotPath, gotMethod string
+			var gotBody map[string]any
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath = r.URL.Path
+				gotMethod = r.Method
+				data, _ := io.ReadAll(r.Body)
+				_ = json.Unmarshal(data, &gotBody)
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			defer backend.Close()
+			proxy := New(backend.URL)
+			req := httptest.NewRequest("POST", "http://app.test/team/v1/presence/heartbeat",
+				strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			res := httptest.NewRecorder()
+			proxy.Serve(res, req,
+				Identity{WorkspaceID: "ws-a", ActorID: "user-a", Admin: true, IsOwner: true},
+				"/team/v1/presence/heartbeat")
+			if res.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d; body=%s", res.Code, tc.wantCode, res.Body.String())
+			}
+			if tc.wantCode != http.StatusOK {
+				return
+			}
+			if gotPath != "/team/v1/presence/heartbeat" {
+				t.Errorf("upstream path = %q", gotPath)
+			}
+			if gotMethod != "POST" {
+				t.Errorf("upstream method = %q, want POST", gotMethod)
+			}
+			// Verify server-side stamping.
+			if ws, _ := gotBody["workspaceId"].(string); ws != "multica:ws:ws-a" {
+				t.Errorf("workspaceId = %q, want multica:ws:ws-a", ws)
+			}
+			if ar, _ := gotBody["actorRef"].(string); ar != "multica:user:user-a" {
+				t.Errorf("actorRef = %q, want multica:user:user-a", ar)
+			}
+			if isOwner, _ := gotBody["isOwner"].(bool); !isOwner {
+				t.Error("isOwner = false, want true (identity.IsOwner was true)")
+			}
+			if cid, _ := gotBody["clientId"].(string); cid != "claude-desktop" && tc.name == "valid body with isOwner true stamps server-side fields" {
+				t.Errorf("clientId = %q, want claude-desktop", cid)
+			}
+			if surf, _ := gotBody["surface"].(string); surf != "web" && tc.name == "valid body with isOwner true stamps server-side fields" {
+				t.Errorf("surface = %q, want web", surf)
+			}
+		})
+	}
+}
+
+func TestPresenceGetRoute(t *testing.T) {
+	var gotPath, gotMethod string
+	var gotQuery url.Values
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotMethod = r.Method
+		gotQuery = r.URL.Query()
+		_, _ = io.WriteString(w, `{"state":"online","since":"2026-01-01T00:00:00Z","last_beat_at":"2026-01-01T00:01:00Z","surfaces":["web"]}`)
+	}))
+	defer backend.Close()
+	proxy := New(backend.URL)
+	req := httptest.NewRequest("GET", "http://app.test/team/v1/presence", nil)
+	res := httptest.NewRecorder()
+	proxy.Serve(res, req,
+		Identity{WorkspaceID: "ws-a", ActorID: "user-a", Admin: true, IsOwner: true},
+		"/team/v1/presence")
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d body %s", res.Code, res.Body.String())
+	}
+	if gotPath != "/team/v1/presence" {
+		t.Errorf("upstream path = %q", gotPath)
+	}
+	if gotMethod != "GET" {
+		t.Errorf("upstream method = %q, want GET", gotMethod)
+	}
+	if ws := gotQuery.Get("workspaceId"); ws != "multica:ws:ws-a" {
+		t.Errorf("workspaceId query = %q, want multica:ws:ws-a", ws)
+	}
+}

@@ -715,8 +715,11 @@ func TestPlanTakeoverSupersedesAndRetiresOrphanedBlockedTask(t *testing.T) {
 	taskB := dbfx.Task(t, agentB, testutil.Cols{"issue_id": f.issueID, "runtime_id": runtimeB, "status": "running"})
 	fB := askPlanFixture{runtimeID: runtimeB, agentID: agentB, issueID: f.issueID, taskID: taskB}
 
-	// Agent B supersedes with a new plan -> Agent A's plan is cancelled and
-	// Agent A's orphaned blocked task is retired cleanly.
+	// Agent B supersedes with a new plan -> Agent A's plan is cancelled. Agent
+	// A's parked task was already settled completed at the changes_requested
+	// verdict (M-928: the resume was enqueued there), so the supersede's
+	// orphan retire is a no-op here — it stays for parks whose resume never
+	// enqueued.
 	planB := createPlanForTask(t, fB, "Agent B plan", []string{"Goal"})
 	if planB.ID == created.ID {
 		t.Fatalf("expected new plan id, got %s", planB.ID)
@@ -727,8 +730,8 @@ func TestPlanTakeoverSupersedesAndRetiresOrphanedBlockedTask(t *testing.T) {
 	if planAStatus != "cancelled" {
 		t.Fatalf("old plan status = %q, want cancelled", planAStatus)
 	}
-	if taskAStatus != "cancelled" {
-		t.Fatalf("orphaned blocked task status = %q, want cancelled", taskAStatus)
+	if taskAStatus != "completed" {
+		t.Fatalf("settled parked task status = %q, want completed", taskAStatus)
 	}
 
 	// Agent B writes, submits, and Owner approves cleanly.
@@ -941,7 +944,7 @@ func TestRoleAgentPlanApproveAndAskAnswerResumeAndClaim(t *testing.T) {
 	claimed, err := testHandler.Queries.ClaimAgentTask(t.Context(), db.ClaimAgentTaskParams{
 		AgentID:          parseUUID(roleAgentID),
 		RuntimeID:        parseUUID(runtimeID),
-		RuntimeStaleSecs: 300,
+		PrepareLeaseSecs: 60,
 	})
 	if err != nil || uuidToString(claimed.ID) != planResumeID {
 		t.Fatalf("ClaimAgentTask(plan resume) = (%v, %v), want %s", claimed.ID, err, planResumeID)
@@ -975,7 +978,7 @@ func TestRoleAgentPlanApproveAndAskAnswerResumeAndClaim(t *testing.T) {
 	claimedAsk, err := testHandler.Queries.ClaimAgentTask(t.Context(), db.ClaimAgentTaskParams{
 		AgentID:          parseUUID(roleAgentID),
 		RuntimeID:        parseUUID(runtimeID),
-		RuntimeStaleSecs: 300,
+		PrepareLeaseSecs: 60,
 	})
 	if err != nil || uuidToString(claimedAsk.ID) != askResumeID {
 		t.Fatalf("ClaimAgentTask(ask resume) = (%v, %v), want %s", claimedAsk.ID, err, askResumeID)

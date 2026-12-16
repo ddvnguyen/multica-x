@@ -283,3 +283,37 @@ describe("BoardCardContent assignee picker run confirmation", () => {
     );
   });
 });
+
+// M-907: the board card carries the latest run's tier stamp beside the agent
+// activity mark, and nothing extra for plain-Agent runs.
+describe("BoardCardContent latest run tier stamp", () => {
+  function renderStampedCard(latestRun: Issue["latest_run"]) {
+    const stamped = { ...makeIssue("agent"), latest_run: latestRun };
+    return render(
+      <NavigationProvider value={navigation}>
+        <IssueSurfaceActionsProvider actions={actions}>
+          <BoardCardContent issue={stamped} />
+        </IssueSurfaceActionsProvider>
+      </NavigationProvider>,
+    );
+  }
+
+  it("renders the tier badge for a Role-triggered run", () => {
+    const { container } = renderStampedCard({
+      tier_id: "tier-a",
+      tier_name: "fast",
+      tier_explicit: false,
+    });
+    expect(container.querySelector('[data-mc="latest-run-tier-badge"]')).not.toBeNull();
+  });
+
+  it("renders nothing extra for a plain-Agent run", () => {
+    const { container } = renderStampedCard({ model_override: "model-a" });
+    expect(container.querySelector('[data-mc="latest-run-tier-badge"]')).toBeNull();
+  });
+
+  it("renders nothing extra without a stamp", () => {
+    const { container } = renderStampedCard(undefined);
+    expect(container.querySelector('[data-mc="latest-run-tier-badge"]')).toBeNull();
+  });
+});

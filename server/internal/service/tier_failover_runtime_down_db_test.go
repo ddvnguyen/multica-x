@@ -33,16 +33,6 @@ func (f *tierFailoverFixture) offlineRuntime(t *testing.T, rtID string) {
 	}
 }
 
-// staleHeartbeat ages a runtime's heartbeat without taking it offline, for
-// the queued-expiry path which reads heartbeat age directly.
-func (f *tierFailoverFixture) staleHeartbeat(t *testing.T, rtID string) {
-	t.Helper()
-	if _, err := f.pool.Exec(context.Background(),
-		`UPDATE agent_runtime SET last_seen_at = now() - interval '2 hours', updated_at = now() - interval '2 hours' WHERE id = $1`, rtID); err != nil {
-		t.Fatalf("stale heartbeat: %v", err)
-	}
-}
-
 // backdateTask ages a task's queue wait past any reconnect grace.
 func (f *tierFailoverFixture) backdateTask(t *testing.T, taskID pgtype.UUID) {
 	t.Helper()
@@ -230,7 +220,9 @@ func TestRuntimeDownFailover_QueuedExpiryFailsOver(t *testing.T) {
 		t.Fatalf("clear task context: %v", err)
 	}
 	f.backdateTask(t, first.ID)
-	f.staleHeartbeat(t, f.rtA)
+	// Upstream v0.15 trusts agent_runtime.status: only an offline runtime
+	// (past the reconnect grace) releases its queue.
+	f.offlineRuntime(t, f.rtA)
 	f.setIssueInProgress(t)
 
 	failed, err := f.svc.ExpireStaleQueuedTasks(ctx, db.ExpireStaleQueuedTasksParams{

@@ -2,6 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { ModelTier } from "@multica/core/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -58,6 +59,11 @@ function renderBadge(props: {
   showModel?: boolean;
   explicit?: boolean;
   parked?: boolean;
+  failoverFrom?: {
+    tierId?: string | null;
+    tierName?: string | null;
+    reason?: string | null;
+  } | null;
 }) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -122,5 +128,27 @@ describe("TierBadge", () => {
   it("renders the model alone when the run carries no tier", async () => {
     renderBadge({ modelOverride: "model-a", runtimeId: "rt-a" });
     expect(await screen.findByText("Model A Display", {}, { timeout: 2000 })).toBeTruthy();
+  });
+
+  // M-907: the S3 lineage adds a "switched from" line to the tooltip when
+  // the stamped run is a failover replacement.
+  it("adds the switched-from line when the run failed over", async () => {
+    renderBadge({
+      tierId: "tier-a",
+      failoverFrom: { tierId: "tier-old", tierName: "old", reason: "provider_quota_limit" },
+    });
+    const badge = await screen.findByText("fast", {}, { timeout: 2000 });
+    await userEvent.hover(badge);
+    expect(
+      await screen.findByText(/Switched from old: provider_quota_limit\./, {}, { timeout: 2000 }),
+    ).toBeTruthy();
+  });
+
+  it("omits the switched-from line without failover lineage", async () => {
+    renderBadge({ tierId: "tier-a" });
+    const badge = await screen.findByText("fast", {}, { timeout: 2000 });
+    await userEvent.hover(badge);
+    await screen.findByText(/picked by the resolver/, {}, { timeout: 2000 });
+    expect(screen.queryByText(/Switched from/)).toBeNull();
   });
 });

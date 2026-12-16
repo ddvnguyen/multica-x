@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import {
   ContentEditor,
@@ -32,7 +33,7 @@ import {
   type FeedbackReportSeverity,
   type FeedbackReportType,
 } from "@multica/core/feedback";
-import { useCurrentWorkspace } from "@multica/core/paths";
+import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useConfigStore } from "@multica/core/config";
 import { useT } from "../i18n";
 import { useShortcut } from "@multica/core/shortcuts";
@@ -73,6 +74,7 @@ export function FeedbackModal({
   const { t } = useT("modals");
   const { t: tEditor } = useT("editor");
   const workspace = useCurrentWorkspace();
+  const p = useWorkspacePaths();
   const navigation = useOptionalNavigation();
   const draft = useFeedbackDraftStore((s) => s.draft);
   const setDraft = useFeedbackDraftStore((s) => s.setDraft);
@@ -191,7 +193,7 @@ export function FeedbackModal({
           action: {
             label: t(($) => $.feedback.toast_open_issue, { identifier: issueIdentifier }),
             onClick: () => {
-              navigation.push(`/issues/${issueIdentifier}`);
+              navigation.push(p.issueDetail(issueRouteRef({ id: "", identifier: issueIdentifier })));
             },
           },
         });
@@ -267,11 +269,9 @@ export function FeedbackModal({
         {reportMode && (
           <div className="flex flex-col gap-1 px-5 pb-2 shrink-0">
             <label className="flex items-center gap-2 text-caption text-muted-foreground">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={includeScreenshot}
-                onChange={(e) => setIncludeScreenshot(e.target.checked)}
-                className="rounded-sm border-border"
+                onCheckedChange={(v) => setIncludeScreenshot(v === true)}
               />
               <span>{t(($) => $.feedback.report_include_screenshot)}</span>
             </label>
@@ -279,11 +279,9 @@ export function FeedbackModal({
               {t(($) => $.feedback.report_include_screenshot_hint)}
             </p>
             <label className="flex items-center gap-2 text-caption text-muted-foreground">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={includeLogs}
-                onChange={(e) => setIncludeLogs(e.target.checked)}
-                className="rounded-sm border-border"
+                onCheckedChange={(v) => setIncludeLogs(v === true)}
               />
               <span>{t(($) => $.feedback.report_include_logs)}</span>
             </label>
@@ -311,11 +309,25 @@ export function FeedbackModal({
         </div>
 
         <div className="flex items-center justify-between px-4 py-3 border-t shrink-0">
-          <FileUploadButton
-            size="sm"
-            multiple
-            onSelect={(file) => editorRef.current?.uploadFile(file)}
-          />
+          <div className="flex items-center gap-2">
+            <FileUploadButton
+              size="sm"
+              multiple
+              onSelect={(file) => editorRef.current?.uploadFile(file)}
+            />
+            {navigation && (
+              <button
+                type="button"
+                className="text-caption text-brand underline"
+                onClick={() => {
+                  navigation.push(p.reports());
+                  onClose();
+                }}
+              >
+                {t(($) => $.feedback.view_reports)}
+              </button>
+            )}
+          </div>
           <Button
             size="sm"
             onClick={handleSubmit}

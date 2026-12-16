@@ -10,6 +10,7 @@ import { api } from "@multica/core/api";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useT } from "../../i18n";
 import { DeleteAccountDialog } from "./delete-account-dialog";
+import { GitIdentitySection } from "./git-identity-section";
 import {
   SettingsCard,
   SettingsRow,
@@ -194,6 +195,10 @@ export function AccountTab() {
       </SettingsSection>
       {/* Build identity (M-155): renders only when the host stamped one. */}
       <MmxVersionRow />
+
+      <GitIdentitySection />
+
+      <GitIdentitySection />
 
       <SettingsSection title={t(($) => $.workspace.danger_zone)}>
         <SettingsCard>

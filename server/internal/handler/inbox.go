@@ -58,6 +58,11 @@ type InboxItemResponse struct {
 	// When that snooze began; the issue's rows written after it arrived
 	// while it was away.
 	SnoozedAt *string `json:"snoozed_at,omitempty"`
+	// LatestRun is the linked issue's latest visible run tier stamp (M-907),
+	// so the row can carry a TierBadge without a per-row run fetch. Omitted
+	// when the row links no issue, or that issue has no visible (or only
+	// legacy untiered) runs.
+	LatestRun *IssueRunStamp `json:"latest_run,omitempty"`
 }
 
 func inboxToResponse(i db.InboxItem) InboxItemResponse {
@@ -291,6 +296,7 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	for i, item := range items {
 		resp[i] = inboxRowToResponse(item, issuePrefix)
 	}
+	h.hydrateInboxRunStamps(r.Context(), wsUUID, resp)
 
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -372,6 +378,7 @@ func (h *Handler) ListArchivedInbox(w http.ResponseWriter, r *http.Request) {
 	for i, item := range items {
 		resp[i] = archivedInboxRowToResponse(item, issuePrefix)
 	}
+	h.hydrateInboxRunStamps(r.Context(), wsUUID, resp)
 
 	writeJSON(w, http.StatusOK, resp)
 }

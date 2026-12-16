@@ -801,7 +801,7 @@ describe("TiersTab", () => {
     // The save closed the dialog: reopen, then checked clear sends null.
     fireEvent.click(screen.getByRole("button", { name: /edit/i }));
     editor = await screen.findByTestId("tier-editor");
-    fireEvent.click(screen.getByLabelText(/clear to unknown/i));
+    fireEvent.click(screen.getByRole("checkbox", { name: /clear to unknown/i }));
     fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
     await waitFor(() => {
       expect(mockUpdate).toHaveBeenCalledTimes(2);

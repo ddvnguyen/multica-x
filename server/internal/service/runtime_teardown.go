@@ -126,11 +126,20 @@ func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID
 	}
 	out.UnboundAgents = unbound
 
-	unboundIDs := make([]pgtype.UUID, len(unbound))
-	for i, agent := range unbound {
-		unboundIDs[i] = agent.ID
+	// M-928: Roles never bind runtimes — a missing binding is their normal
+	// shape, not a teardown event — so unbinding one (e.g. a legacy row that
+	// once carried a runtime_id) must not pause its autopilots for
+	// agent_runtime_required. Admission still skips genuinely unrunnable
+	// targets through AgentReadiness; the pause is never the right response
+	// for a Role.
+	pauseIDs := make([]pgtype.UUID, 0, len(unbound))
+	for _, agent := range unbound {
+		if agent.Subtype == "role" {
+			continue
+		}
+		pauseIDs = append(pauseIDs, agent.ID)
 	}
-	paused, err := qtx.PauseAutopilotsByUnboundAgents(ctx, unboundIDs)
+	paused, err := qtx.PauseAutopilotsByUnboundAgents(ctx, pauseIDs)
 	if err != nil {
 		return out, fmt.Errorf("pause autopilots: %w", err)
 	}

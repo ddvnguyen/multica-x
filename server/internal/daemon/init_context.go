@@ -18,24 +18,29 @@ import (
 
 // newInitContext prices the first request this run will send.
 //
-// memoryBlock is the MOCT block that BuildPrompt prepends verbatim to the task
-// prompt, so it is subtracted from the prompt's byte count before the task part
-// is priced: counting it twice would report a run as larger than it is and make
-// the memory part's budget meaningless.
+// memoryBlock and ownerStatusBlock are the claim-scoped blocks BuildPrompt
+// prepends verbatim to the task prompt, so they are subtracted from the
+// prompt's byte count before the task part is priced: counting them twice would
+// report a run as larger than it is and make each block's own budget
+// meaningless. Callers pass "" for a block this prompt does not carry (a delta
+// turn that omitted it), so the subtraction always matches the bytes actually
+// sent.
 //
 // seed is the seed row for this run: initctx.SeedPart() when the session
 // resumed or started fresh, initctx.SeedPartFor(...) when the daemon composed
 // a summary seed for a forked dsh session (S3-B2/M-138). It is a parameter
 // rather than a constant so the row reports what this run actually sent.
-func newInitContext(provider string, brief execenv.RuntimeBrief, memory initctx.PartReport, prompt, memoryBlock string, task Task, seed initctx.PartReport) *initctx.Report {
-	parts := make([]initctx.PartReport, 0, len(brief.Parts)+4)
+func newInitContext(provider string, brief execenv.RuntimeBrief, memory initctx.PartReport, ownerStatus initctx.PartReport, machineStatus initctx.PartReport, prompt, memoryBlock, ownerStatusBlock, machineStatusBlock string, task Task, seed initctx.PartReport) *initctx.Report {
+	parts := make([]initctx.PartReport, 0, len(brief.Parts)+6)
 	parts = append(parts, brief.Parts...)
 	parts = append(parts,
 		initctx.ToolPart(provider),
 		memory,
+		ownerStatus,
+		machineStatus,
 		initctx.PartReport{
 			Part:     initctx.PartTask,
-			Tokens:   initctx.EstimateBytes(len(prompt) - len(memoryBlock)),
+			Tokens:   initctx.EstimateBytes(len(prompt) - len(memoryBlock) - len(ownerStatusBlock) - len(machineStatusBlock)),
 			Measured: true,
 			Note:     "per-turn task prompt from the " + taskSurface(task) + " surface; never trimmed, so a small one is a short trigger",
 		},

@@ -94,6 +94,13 @@ const (
 	// nothing is pending — the trigger is answered by accepting the issue out of
 	// Triage, not by waiting.
 	ReasonIssueInTriage ReasonCode = "issue_in_triage"
+	// ReasonBlockedByIssue: the issue write could have started a run but the
+	// issue still has open blockers, so no run was enqueued (M-928). Like
+	// ReasonIssueInTriage it is a property of the ISSUE, not the target, and is
+	// enumeration-safe. The blockers_done system wakeup rearms the wait, so the
+	// run starts once the blockers finish — unlike a refusal the caller must
+	// repair, this one resolves on its own.
+	ReasonBlockedByIssue ReasonCode = "blocked_by_issue"
 	// ReasonProjectAccessBlocked: the issue is in a private project that the
 	// run's member or the agent's owner cannot access (MUL-8472). The caller
 	// already sees the issue, so the code reveals nothing new about it.
