@@ -446,3 +446,72 @@ func TestContinueUnfinishedRacesWakeupDispatch(t *testing.T) {
 		t.Fatalf("follow-up tasks = %d, want exactly 1", got)
 	}
 }
+
+// M-938 U3: a run's own final-report comment is not progress. Counting it
+// would make progressSince almost always true and suppress both the silent
+// continuation cap and the Orchestrator/Leader escalation.
+func TestContinuationProgressIgnoresComments(t *testing.T) {
+	f, _, issue, agent := continueFixture(t, "in_progress")
+	prev := continueCompletedRun(t, f, issue, agent, "in_progress", pgtype.UUID{}, pgtype.UUID{})
+	f.Comment(t, util.UUIDToString(issue), "next I will X — final report written inside the run")
+	if progressSince(context.Background(), f.q, mustGetIssue(t, f, issue), prev) {
+		t.Fatal("a comment created during the run counted as progress")
+	}
+}
+
+// M-938 U3: talkativeness must not reset the two-continuation cap. Comments
+// posted between silent runs keep the silence count and still escalate.
+func TestCommentsDoNotResetSilentContinuationCap(t *testing.T) {
+	ctx := context.Background()
+	f, svc, issue, agent := continueFixture(t, "in_progress")
+	prev := continueCompletedRun(t, f, issue, agent, "in_progress", pgtype.UUID{}, pgtype.UUID{})
+	for i := 1; i <= maxSilentContinuationsPerEpisode; i++ {
+		f.Comment(t, util.UUIDToString(issue), fmt.Sprintf("comment between silent runs %d", i))
+		d := svc.DecideContinueUnfinishedStep(ctx, prev)
+		if d.Outcome != "queued" {
+			t.Fatalf("silent exit %d = %q, want queued continuation", i, d.Outcome)
+		}
+		f.Exec(t, "UPDATE agent_task_queue SET created_at=now()-interval '3 minutes',started_at=now()-interval '4 minutes',status='completed',completed_at=now(),result='null' WHERE id=$1", d.ContinuationID)
+		var err error
+		prev, err = f.q.GetAgentTask(ctx, parseTestUUID(t, d.ContinuationID))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.Comment(t, util.UUIDToString(issue), "one more comment before the cap")
+	if d := svc.DecideContinueUnfinishedStep(ctx, prev); d.Outcome != "queued:orchestrator" {
+		t.Fatalf("cap after comments = %q, want queued:orchestrator", d.Outcome)
+	}
+}
+
+// M-938 U3: a consulted agent's run carries no workflow_step; the reassignment
+// guard must still stop it from queueing a continuation for the assignee.
+func TestRunWithoutWorkflowStepSuppressesReassigned(t *testing.T) {
+	f, svc, issue, agent := continueFixture(t, "in_progress")
+	other := f.privateAgentOwnedBy(t, f.UserID, "cont-assignee")
+	f.Exec(t, "UPDATE issue SET assignee_id=$1 WHERE id=$2", other, util.UUIDToString(issue))
+	task := continueCompletedRun(t, f, issue, agent, "in_progress", pgtype.UUID{}, pgtype.UUID{})
+	task.WorkflowStep = pgtype.Text{}
+
+	d := svc.DecideContinueUnfinishedStep(context.Background(), task)
+	if d.Outcome != "suppressed:reassigned" {
+		t.Fatalf("consulted-agent no-step outcome = %q, want suppressed:reassigned", d.Outcome)
+	}
+	if got := continuePendingCount(t, f, issue); got != 0 {
+		t.Fatalf("reassigned no-step run queued %d tasks, want 0", got)
+	}
+}
+
+// M-938 U3: agent_review_deploy is a working handoff step, not a terminal one;
+// a run ending there must still be eligible for continuation routing.
+func TestAgentReviewDeployStepIsCovered(t *testing.T) {
+	f, svc, issue, agent := continueFixture(t, "agent_review_deploy")
+	task := continueCompletedRun(t, f, issue, agent, "agent_review_deploy", pgtype.UUID{}, pgtype.UUID{})
+	d := svc.DecideContinueUnfinishedStep(context.Background(), task)
+	if d.Outcome == "skipped:terminal_step" || d.Outcome == "skipped:no_step" {
+		t.Fatalf("agent_review_deploy outcome = %q, want continuation routing", d.Outcome)
+	}
+	if d.Outcome != "queued" {
+		t.Fatalf("agent_review_deploy outcome = %q, want queued", d.Outcome)
+	}
+}
