@@ -115,7 +115,7 @@ func TestKiroSupplementSteersActivePrompt(t *testing.T) {
 	waitKiroSupplementReady(t, session)
 	messages := drainKiroMessages(session)
 
-	if err := session.Supplement(ctx, "The word is PINEAPPLE.", "steer"); err != nil {
+	if err := (func() error { r,e := session.Supplement(ctx, "The word is PINEAPPLE.", "steer"); if r != nil { if e2 := <-r.Done; e2 != nil { e = e2 } }; return e })(); err != nil {
 		t.Fatalf("steer: %v", err)
 	}
 	result := <-session.Result
@@ -129,7 +129,7 @@ func TestKiroSupplementSteersActivePrompt(t *testing.T) {
 	if session.SupplementReady() {
 		t.Fatal("supplement stayed ready after session/prompt completed")
 	}
-	if err := session.Supplement(ctx, "too late", "steer"); err == nil {
+	if err := (func() error { r,e := session.Supplement(ctx, "too late", "steer"); if r != nil { if e2 := <-r.Done; e2 != nil { e = e2 } }; return e })(); err == nil {
 		t.Fatal("supplement after the turn ended must fail, not report delivery")
 	}
 	requests, err := os.ReadFile(requestsPath)
@@ -154,7 +154,7 @@ func TestKiroSupplementRequiresQueuedAcknowledgement(t *testing.T) {
 			env["KIRO_WAIT_FOR_STEER"] = "1"
 			session, ctx := startKiroSteerSession(t, env, true)
 			waitKiroSupplementReady(t, session)
-			if err := session.Supplement(ctx, "hello", "steer"); err == nil {
+			if err := (func() error { r,e := session.Supplement(ctx, "hello", "steer"); if r != nil { if e2 := <-r.Done; e2 != nil { e = e2 } }; return e })(); err == nil {
 				t.Fatal("unacknowledged steer must not be reported as delivered")
 			}
 			// The turn is still live; t.Cleanup cancels ctx and reaps the fake.

@@ -388,7 +388,7 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 	if requestID == "" {
 		requestID = "multica-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	}
-	state := dshRunState{usage: make(map[string]TokenUsage), requestID: requestID, inboxStateCh: make(chan dshInboxState, 1), readyCh: make(chan struct{})}
+	state := dshRunState{usage: make(map[string]TokenUsage), requestID: requestID, inboxStateCh: make(chan dshInboxState, 16), readyCh: make(chan struct{})}
 	command := dshExecuteCommand{
 		Version: DshProtocolVersion, Type: "execute", RequestID: requestID,
 		Cwd: opts.Cwd, Prompt: prompt, ResumeSessionID: opts.ResumeSessionID,
@@ -695,7 +695,7 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 		// is answered; otherwise the message is steered (next step) or queued
 		// (next turn) per the supplement's mode. SupplementReady is true once
 		// the bridge confirmed the agent session.
-		Supplement: func(ctx context.Context, instruction string, mode string) error {
+		Supplement: func(ctx context.Context, instruction string, mode string) (*SupplementResult, error) {
 			return dshSupplement(&state, instruction, mode, ctx)
 		},
 		SupplementReady: state.live.Load,
@@ -739,10 +739,26 @@ type dshRunState struct {
 	live             atomic.Bool
 	// inbox_state correlation (M-134 amendment). A buffered channel carries the
 	// most recent matching frame; pendingInbox names the command currently
-	// awaiting an ack so stale frames are ignored.
+	// awaiting an ack so stale frames are ignored. The buffer holds a short
+	// burst (accepted followed by applied) so a frame that arrives before the
+	// waiter is scheduled is still observed.
 	inboxStateCh   chan dshInboxState
 	pendingInbox   string
 	inboxStartedAt time.Time
+	// Queue delivery tracking (M-912 P0). A queue supplement counts as
+	// delivered only once the bridge reports `applied`: `accepted` means the
+	// bridge holds it for the next turn, and a turn that ends first would
+	// drop it silently. The queue waiter parks on the turn end instead, so
+	// the supplement fails visibly rather than waiting past the run.
+	// turnEnded latches when the terminal result frame arrives. A queue
+	// waiter that already saw `accepted` watches turnEndedCh and fails with
+	// ErrSupplementTurnEnded instead of waiting past the run. Lazily
+	// created: states built by hand in tests have no channel until needed.
+	turnEnded   bool
+	turnEndedCh chan struct{}
+
+	// M-912 required design: deferred queue supplements in FIFO order.
+	queueDeferred []chan error
 
 	// S3-B2 (M-138): the ready frame gates the seeded start. readyCh is closed
 	// the first time `ready` arrives so Execute can send a fork command only
@@ -801,6 +817,26 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		}
 		state.mu.Unlock()
 	case "inbox_state":
+		// M-912 required design: resolve deferred queue supplements in FIFO
+		// order. applied -> oldest succeeds; rejected -> oldest fails.
+		if frame.Command == "queue" && (frame.State == "applied" || frame.State == "rejected") {
+			state.mu.Lock()
+			if len(state.queueDeferred) > 0 {
+				done := state.queueDeferred[0]
+				state.queueDeferred = state.queueDeferred[1:]
+				state.mu.Unlock()
+				var resErr error
+				if frame.State == "rejected" {
+					resErr = dshDeferredQueueError(frame)
+				}
+				select {
+				case done <- resErr:
+				default:
+				}
+			} else {
+				state.mu.Unlock()
+			}
+		}
 		state.mu.Lock()
 		pending := state.pendingInbox
 		started := state.inboxStartedAt
@@ -917,6 +953,16 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 	case "protocol_error":
 		state.protocolError = strings.TrimSpace(frame.Code + ": " + frame.Message)
 	case "result":
+		state.mu.Lock()
+		for _, done := range state.queueDeferred {
+			select {
+			case done <- fmt.Errorf("turn ended before the queued message was applied: %w", ErrSupplementTurnEnded):
+			default:
+			}
+		}
+		state.queueDeferred = nil
+		state.mu.Unlock()
+		markDshTurnEnded(state)
 		errorText := ""
 		if frame.Error != nil {
 			errorText = strings.TrimSpace(frame.Error.Code + ": " + frame.Error.Message)
@@ -931,6 +977,68 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 			state.result.SessionID = state.sessionID
 		}
 	}
+}
+
+// removeDshDeferred unregisters a pre-registered deferred queue slot. It is
+// used for the local failure paths (command writer gone, send error, ctx end,
+// ack timeout) so a stale slot cannot later be resolved by an unrelated frame.
+// The caller must hold state.mu.
+func removeDshDeferred(state *dshRunState, done chan error) {
+	for i, d := range state.queueDeferred {
+		if d == done {
+			state.queueDeferred = append(state.queueDeferred[:i], state.queueDeferred[i+1:]...)
+			return
+		}
+	}
+}
+
+// dshDeferredQueueError is the resolution error for a rejected queued
+// supplement. Rejected means the turn could not take it, which the daemon
+// settles as turn_ended so the retry route offers a resend.
+func dshDeferredQueueError(frame dshFrame) error {
+	reason := strings.TrimSpace(frame.Reason)
+	base := ErrSupplementTurnEnded
+	if reason != "" {
+		base = fmt.Errorf("%s: %w", reason, ErrSupplementTurnEnded)
+	}
+	return fmt.Errorf("turn ended before the queued message was applied: %w", base)
+}
+
+// markDshTurnEnded latches the terminal result so a queue waiter that already
+// saw `accepted` stops waiting for an `applied` that can never arrive. Safe
+// for hand-built states: the channel is only created when a waiter needs it,
+// while the flag alone is enough for a waiter that starts after the result.
+func markDshTurnEnded(state *dshRunState) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.turnEnded {
+		return
+	}
+	state.turnEnded = true
+	if state.turnEndedCh != nil {
+		close(state.turnEndedCh)
+	}
+}
+
+// dshTurnEndedChan returns the channel closed when the terminal result frame
+// arrives, creating it on first use under the state lock.
+func dshTurnEndedChan(state *dshRunState) <-chan struct{} {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.turnEndedCh == nil {
+		state.turnEndedCh = make(chan struct{})
+		if state.turnEnded {
+			close(state.turnEndedCh)
+		}
+	}
+	return state.turnEndedCh
+}
+
+// dshTurnEnded reports whether the terminal result frame has arrived.
+func dshTurnEnded(state *dshRunState) bool {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.turnEnded
 }
 
 // dshProgressText renders one `progress` frame as a compact diagnostic string
@@ -1055,14 +1163,29 @@ func dshSupplementContent(instruction string) string {
 
 // dshSupplement delivers a human message to the bridge as an answer (when a
 // question is parked), a steer (next step) or a queue (next turn), per mode.
-func dshSupplement(state *dshRunState, instruction, mode string, ctx context.Context) error {
+// A steer returns once the bridge accepts it. A queue returns only once the
+// bridge applies it; an accepted queue that loses its turn fails with
+// ErrSupplementTurnEnded so the daemon settles it as failed (turn_ended)
+// instead of dropping it silently.
+func dshSupplement(state *dshRunState, instruction, mode string, ctx context.Context) (*SupplementResult, error) {
 	if mode == "" {
 		mode = "steer"
+	}
+	// If the turn already ended, a queue supplement cannot be delivered.
+	if mode == "queue" && dshTurnEnded(state) {
+		done := make(chan error, 1)
+		done <- fmt.Errorf("turn ended before the queued message was applied: %w", ErrSupplementTurnEnded)
+		close(done)
+		return &SupplementResult{Done: done}, nil
 	}
 	state.mu.Lock()
 	if state.pendingCallID != "" {
 		state.mu.Unlock()
-		return answerDshQuestion(state, instruction)
+		err := answerDshQuestion(state, instruction)
+		done := make(chan error, 1)
+		done <- err
+		close(done)
+		return &SupplementResult{Done: done}, err
 	}
 	var capable bool
 	if mode == "queue" {
@@ -1074,10 +1197,9 @@ func dshSupplement(state *dshRunState, instruction, mode string, ctx context.Con
 	if !capable {
 		questionsCapable := state.questionsCapable
 		state.mu.Unlock()
-		return dshSupplementUnsupported(mode, questionsCapable)
+		return nil, dshSupplementUnsupported(mode, questionsCapable)
 	}
 	state.inboxStartedAt = time.Now()
-	// Drain stale frames from any previous command.
 	for len(state.inboxStateCh) > 0 {
 		<-state.inboxStateCh
 	}
@@ -1091,23 +1213,124 @@ func dshSupplement(state *dshRunState, instruction, mode string, ctx context.Con
 	} else {
 		cmd = dshSteerCommand{Version: DshProtocolVersion, Type: "steer", RequestID: state.requestID, Message: content}
 	}
+	// Pre-register a deferred slot for queue supplements so a frame that is
+	// scanned before this call registers (applied/rejected/result) still
+	// resolves the same done channel.
+	var queuedDone chan error
+	if mode == "queue" {
+		queuedDone = make(chan error, 1)
+		state.mu.Lock()
+		state.queueDeferred = append(state.queueDeferred, queuedDone)
+		state.mu.Unlock()
+	}
 	if state.writeCommand == nil {
 		state.mu.Lock()
 		state.pendingInbox = ""
+		removeDshDeferred(state, queuedDone)
 		state.mu.Unlock()
-		return errors.New("dsh command writer is unavailable")
+		return nil, errors.New("dsh command writer is unavailable")
 	}
 	if err := state.writeCommand(cmd); err != nil {
+		if mode == "queue" && queuedDone != nil {
+			state.mu.Lock()
+			removeDshDeferred(state, queuedDone)
+			state.pendingInbox = ""
+			state.mu.Unlock()
+			select {
+			case queuedDone <- err:
+			default:
+			}
+		} else {
+			state.mu.Lock()
+			state.pendingInbox = ""
+			state.mu.Unlock()
+		}
+		return nil, err
+	}
+
+	if mode != "queue" {
+		err := waitForDshInboxState(state, mode, ctx)
 		state.mu.Lock()
 		state.pendingInbox = ""
 		state.mu.Unlock()
-		return err
+		done := make(chan error, 1)
+		done <- err
+		close(done)
+		return &SupplementResult{Done: done}, err
 	}
-	err := waitForDshInboxState(state, mode, ctx)
+
+	// queue: wait for accepted (or applied/rejected) with timeout.
 	state.mu.Lock()
-	state.pendingInbox = ""
+	ch := state.inboxStateCh
 	state.mu.Unlock()
-	return err
+	timer := time.NewTimer(dshInboxAckTimeout)
+	defer timer.Stop()
+	ended := dshTurnEndedChan(state)
+	for {
+		select {
+		case <-ctx.Done():
+			state.mu.Lock()
+			state.pendingInbox = ""
+			removeDshDeferred(state, queuedDone)
+			state.mu.Unlock()
+			if queuedDone != nil {
+				select {
+				case queuedDone <- ctx.Err():
+				default:
+				}
+				return &SupplementResult{Done: queuedDone}, ctx.Err()
+			}
+			return nil, ctx.Err()
+		case <-ended:
+			state.mu.Lock()
+			state.pendingInbox = ""
+			removeDshDeferred(state, queuedDone)
+			state.mu.Unlock()
+			if queuedDone != nil {
+				select {
+				case queuedDone <- fmt.Errorf("turn ended before the queued message was applied: %w", ErrSupplementTurnEnded):
+				default:
+				}
+				return &SupplementResult{Done: queuedDone}, nil
+			}
+			done := make(chan error, 1)
+			done <- fmt.Errorf("turn ended before the queued message was applied: %w", ErrSupplementTurnEnded)
+			close(done)
+			return &SupplementResult{Done: done}, nil
+		case is := <-ch:
+			if is.Command != "" && is.Command != "queue" {
+				continue
+			}
+			switch is.State {
+			case "accepted", "applied", "rejected":
+				// handleDshFrame is the only resolver of deferred queue slots:
+				// `applied` succeeds the oldest, `rejected` fails the oldest as
+				// turn-ended, and `result` fails every remaining slot. This
+				// first-ack waiter must not resolve locally — with several
+				// queues pending, a rejection read here belongs to an older
+				// command and would fail this newest slot instead.
+				state.mu.Lock()
+				state.pendingInbox = ""
+				state.mu.Unlock()
+				return &SupplementResult{Done: queuedDone}, nil
+			default:
+				continue
+			}
+		case <-timer.C:
+			state.mu.Lock()
+			state.pendingInbox = ""
+			removeDshDeferred(state, queuedDone)
+			state.mu.Unlock()
+			if queuedDone != nil {
+				select {
+				case queuedDone <- ErrDshInboxUnconfirmed:
+				default:
+				}
+				return &SupplementResult{Done: queuedDone}, ErrDshInboxUnconfirmed
+			}
+			return nil, ErrDshInboxUnconfirmed
+		}
+	}
 }
 
 // dshSupplementUnsupported names the capability the bridge is missing for a
@@ -1119,11 +1342,12 @@ func dshSupplementUnsupported(mode string, questionsCapable bool) error {
 	return fmt.Errorf("dsh runtime bridge cannot take a %s: its ready frame does not advertise `%s` (a parked question would have been answered instead, but no question is pending)", mode, mode)
 }
 
-// waitForDshInboxState waits for the bridge's answer to one steer/queue.
-// `accepted` (or `applied`, if it arrives first) means the bridge took the
-// message: delivered. `rejected` is a failure carrying the bridge's reason.
-// No answer within dshInboxAckTimeout is ErrDshInboxUnconfirmed, never a
-// silent success; `applied` is not awaited.
+// waitForDshInboxState waits for the bridge's answer to one steer. `accepted`
+// (or `applied`, if it arrives first) means the bridge took it: delivered.
+// `rejected` is a failure carrying the bridge's reason. No answer within
+// dshInboxAckTimeout is ErrDshInboxUnconfirmed, never a silent success.
+// Queues do not use this wait: their deferred slots are resolved by
+// handleDshFrame (and the local ctx/send-failure paths) instead.
 func waitForDshInboxState(state *dshRunState, command string, ctx context.Context) error {
 	state.mu.Lock()
 	ch := state.inboxStateCh
@@ -1142,7 +1366,9 @@ func waitForDshInboxState(state *dshRunState, command string, ctx context.Contex
 				continue
 			}
 			switch is.State {
-			case "accepted", "applied":
+			case "accepted":
+				return nil
+			case "applied":
 				return nil
 			case "rejected":
 				if strings.TrimSpace(is.Reason) != "" {

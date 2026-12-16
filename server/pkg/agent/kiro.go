@@ -658,9 +658,10 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 
 	session := &Session{Messages: msgCh, Result: resCh}
 	if opts.EnableTaskSupplement {
-		session.Supplement = func(ctx context.Context, text, _ string) error {
+		__legacySupp := func(ctx context.Context, text, _ string) error {
 			return supplements.send(ctx, text)
 		}
+		session.Supplement = wrapSupplement(__legacySupp)
 		session.SupplementReady = supplements.ready
 	}
 	return session, nil

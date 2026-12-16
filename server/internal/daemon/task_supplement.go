@@ -195,6 +195,8 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 	if session == nil || session.Supplement == nil || session.SupplementReady == nil {
 		return
 	}
+	var pendingAcks sync.WaitGroup
+	defer pendingAcks.Wait()
 	for {
 		if ctx.Err() != nil {
 			return
@@ -243,20 +245,50 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 		if mode == "" {
 			mode = "steer"
 		}
-		injectErr := session.Supplement(ctx, formatTaskSupplementInstruction(supplement.AuthorType, supplement.AuthorName, supplement.Content, supplement.Attachments), mode)
-		reason := taskSupplementFailureReason(ctx, injectErr)
+		res, injectErr := session.Supplement(ctx, formatTaskSupplementInstruction(supplement.AuthorType, supplement.AuthorName, supplement.Content, supplement.Attachments), mode)
 		if injectErr != nil {
-			// Raw provider/Go diagnostics remain local. Workspace-visible state is
-			// restricted to the stable reason code sent below.
+			reason := taskSupplementFailureReason(ctx, injectErr)
 			taskLog.Warn("additional message injection failed", "comment_id", supplement.CommentID, "reason", reason, "error", injectErr)
+			ackCtx, cancelAck := context.WithTimeout(context.WithoutCancel(ctx), taskSupplementAckTimeout)
+			_ = d.client.AckTaskSupplement(ackCtx, taskID, supplement.CommentID, false, reason)
+			cancelAck()
+			continue
 		}
-
-		ackCtx, cancelAck := context.WithTimeout(context.WithoutCancel(ctx), taskSupplementAckTimeout)
-		ackErr := d.client.AckTaskSupplement(ackCtx, taskID, supplement.CommentID, injectErr == nil, reason)
-		cancelAck()
-		if ackErr != nil {
-			taskLog.Warn("additional message acknowledgement failed", "comment_id", supplement.CommentID, "error", ackErr)
+		if res == nil || res.Done == nil {
+			ackCtx, cancelAck := context.WithTimeout(context.WithoutCancel(ctx), taskSupplementAckTimeout)
+			_ = d.client.AckTaskSupplement(ackCtx, taskID, supplement.CommentID, true, "")
+			cancelAck()
+			continue
 		}
+		commentID := supplement.CommentID
+		pendingAcks.Add(1)
+		go func(done <-chan error) {
+			defer pendingAcks.Done()
+			var derr error
+			select {
+			case v, ok := <-done:
+				if ok {
+					derr = v
+				}
+			case <-ctx.Done():
+				// A delivered value already buffered in Done wins over the run
+				// ending: otherwise a resend would duplicate the message.
+				select {
+				case v, ok := <-done:
+					if ok {
+						derr = v
+					}
+				default:
+					derr = agent.ErrSupplementTurnEnded
+				}
+			}
+			reason := taskSupplementFailureReason(ctx, derr)
+			ackCtx, cancelAck := context.WithTimeout(context.WithoutCancel(ctx), taskSupplementAckTimeout)
+			if ackErr := d.client.AckTaskSupplement(ackCtx, taskID, commentID, derr == nil, reason); ackErr != nil {
+				taskLog.Warn("additional message acknowledgement failed", "comment_id", commentID, "error", ackErr)
+			}
+			cancelAck()
+		}(res.Done)
 		// Do not sleep after a claim: drain already-ordered pending rows one at a
 		// time. When empty, the branch above returns to the bounded wait.
 	}

@@ -1085,12 +1085,13 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		// Pi's RPC protocol steers the live turn and has no queue-to-next-turn
 		// command, so a queue-mode supplement is refused rather than silently
 		// downgraded to a steer the user did not ask for.
-		session.Supplement = func(ctx context.Context, text, mode string) error {
+		__legacySupp := func(ctx context.Context, text, mode string) error {
 			if mode == "queue" {
 				return fmt.Errorf("pi runtime cannot queue a supplement for the next turn; it steers the active turn only")
 			}
 			return supplements.send(ctx, text)
 		}
+		session.Supplement = wrapSupplement(__legacySupp)
 		session.SupplementReady = supplements.ready
 	}
 	return session, nil

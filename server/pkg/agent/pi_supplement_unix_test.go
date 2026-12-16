@@ -47,7 +47,7 @@ cat >/dev/null
 			time.Sleep(time.Millisecond)
 		}
 	}
-	if err := session.Supplement(ctx, "change course", "steer"); err != nil {
+	res, err := session.Supplement(ctx, "change course", "steer"); if res != nil { if e := <-res.Done; e != nil { err = e } }; if err != nil {
 		t.Fatal(err)
 	}
 	for range session.Messages {

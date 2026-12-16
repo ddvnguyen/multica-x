@@ -38,7 +38,7 @@ func (b *supplementRepairBackend) Execute(ctx context.Context, prompt string, op
 	return &agent.Session{
 		Messages: messages, Result: results,
 		SupplementReady: func() bool { return true },
-		Supplement:      func(context.Context, string, string) error { return nil },
+		Supplement:      func(context.Context, string, string) (*agent.SupplementResult, error) { return nil, nil },
 	}, nil
 }
 
