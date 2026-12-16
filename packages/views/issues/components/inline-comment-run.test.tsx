@@ -90,7 +90,11 @@ describe("InlineCommentRun", () => {
       content: "Leave desktop alone.", created_at: "2026-09-07T00:00:08Z",
       supplements: [{ task_id: id, agent_id: "agent", status: "delivered", delivered_at: "2026-09-07T00:00:10Z" }],
     }]);
-    await screen.findByText("Only touching web now.");
+    // M-975: narration div renders outside the fold while active. The selector
+    // scope cannot match directly because the mocked ReadonlyContent wraps the
+    // text in an inner div, so assert via getAllByText and walk to the wrapper.
+    const steerNarration = (await screen.findAllByText("Only touching web now.")).find((node) => node.closest("[data-run-narration]"));
+    expect(steerNarration).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
     const steer = await screen.findByText("Message added by Reviewer");
     const row = steer.closest("[data-steer-comment]")!;
@@ -136,7 +140,10 @@ describe("InlineCommentRun", () => {
         input: { questions: [{ id: "q1", question: "Which checkout?", options: [{ label: "Web" }] }] } },
     ]);
     setup(task());
-    await waitFor(() => expect(screen.getByText("❓ The agent needs your answer")).toBeInTheDocument());
+    // The fold trigger shows the raw ask line and the live narration wrapper
+    // repeats it, so scope the assertion to the narration wrapper.
+    const narrated = (await screen.findAllByText("❓ The agent needs your answer")).find((node) => node.closest("[data-run-narration]"));
+    expect(narrated).toBeDefined();
     expect(screen.queryByRole("button", { name: "Answer" })).not.toBeInTheDocument();
   });
 
@@ -154,7 +161,9 @@ describe("InlineCommentRun", () => {
     };
     vi.mocked(api.listTaskMessages).mockResolvedValue([message]);
     const { client } = setup(task());
-    await screen.findByText("Checking the PR");
+    // M-975: narration div renders outside the fold while active.
+    const prNarration = (await screen.findAllByText("Checking the PR")).find((node) => node.closest("[data-run-narration]"));
+    expect(prNarration).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
     const preview = screen.getAllByText("Checking the PR").find((node) => node.closest("summary"))!;
     expect(screen.queryByTestId("step-body")).not.toBeInTheDocument();
@@ -444,7 +453,8 @@ describe("InlineCommentRun", () => {
       });
     }
     await receive({ type: "text", content: "Checking navigation." });
-    await screen.findByText("Checking navigation.");
+    // M-975: text appears both in the narration wrapper and in the fold summary.
+    await screen.findAllByText("Checking navigation.");
     await receive({ type: "tool_use", tool: "exec_command", input: { command: "pnpm test" } });
     await screen.findByText("pnpm test");
     await receive({ type: "tool_result", tool: "exec_command", output: "12 passed" });
@@ -453,10 +463,87 @@ describe("InlineCommentRun", () => {
     await receive({ type: "text", content: "  " });
     expect(screen.getByText("pnpm test")).toBeInTheDocument();
     await receive({ type: "text", content: "Tests passed. Reviewing the changes." });
-    await screen.findByText("Tests passed. Reviewing the changes.");
+    // M-975: text appears both in the narration wrapper and in the fold summary.
+    await screen.findAllByText("Tests passed. Reviewing the changes.");
     await waitFor(() =>
       expect(screen.queryByText("pnpm test")).not.toBeInTheDocument(),
     );
+  });
+
+  it("lifts the newest narration inline while a tool is running, updating when new prose arrives (M-975)", async () => {
+    const events: TaskMessagePayload[] = [
+      { task_id: id, issue_id: "issue", seq: 1, type: "text", content: "Reading the component tree." },
+      { task_id: id, issue_id: "issue", seq: 2, type: "tool_use", tool: "exec_command", input: { command: "pnpm vitest run" } },
+    ];
+    vi.mocked(api.listTaskMessages).mockResolvedValue([...events]);
+    const { client } = setup(task());
+    // M-975: narration div renders outside the fold while active.
+    const treeNarration = (await screen.findAllByText("Reading the component tree.")).find((node) => node.closest("[data-run-narration]"));
+    expect(treeNarration).toBeDefined();
+    await screen.findByText("pnpm vitest run");
+    expect(document.querySelector("[data-run-narration]")).toHaveTextContent("Reading the component tree.");
+    // New prose arrives: the lift updates to the newest text step.
+    events.push({ task_id: id, issue_id: "issue", seq: 3, type: "text", content: "Reading the test files next." });
+    await act(async () => {
+      client.setQueryData(chatKeys.taskMessages(id), [...events]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(screen.queryByText("Reading the component tree.")).not.toBeInTheDocument());
+    expect(document.querySelector("[data-run-narration]")).toHaveTextContent("Reading the test files next.");
+  });
+
+  it("lifts narration only while a run is active and un-answered (M-975)", async () => {
+    const narration: TaskMessagePayload = { task_id: id, issue_id: "issue", seq: 1, type: "text", content: "Comparing the two branches." };
+    const tool: TaskMessagePayload = { task_id: id, issue_id: "issue", seq: 2, type: "tool_use", tool: "exec_command", input: { command: "pnpm run lint" } };
+
+    // A reply exists: nothing is lifted even with a tool leading.
+    cleanup();
+    vi.mocked(api.listTaskMessages).mockResolvedValue([narration, tool]);
+    setup(task(), true);
+    await screen.findByRole("button", { name: "View activity · 2 steps" });
+    expect(document.querySelector("[data-run-narration]")).not.toBeInTheDocument();
+
+    // The newest step is prose: it IS lifted when the run is active.
+    cleanup();
+    vi.mocked(api.listTaskMessages).mockResolvedValue([narration]);
+    setup(task());
+    const branchNarration = (await screen.findAllByText("Comparing the two branches.")).find((node) => node.closest("[data-run-narration]"));
+    expect(branchNarration).toBeDefined();
+
+    // No prose before the tool: nothing to lift.
+    cleanup();
+    vi.mocked(api.listTaskMessages).mockResolvedValue([tool]);
+    setup(task());
+    await screen.findByText("pnpm run lint");
+    expect(document.querySelector("[data-run-narration]")).not.toBeInTheDocument();
+
+    // The run ended: nothing is lifted even with a tool leading.
+    cleanup();
+    vi.mocked(api.listTaskMessages).mockResolvedValue([narration, tool]);
+    setup(task({ status: "completed", completed_at: "2026-09-07T00:01:23Z" }));
+    expect(await screen.findByText("Completed")).toBeInTheDocument();
+    expect(document.querySelector("[data-run-narration]")).not.toBeInTheDocument();
+  });
+
+  it("renders streaming text inline when it is the newest step (M-975)", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      { task_id: id, issue_id: "issue", seq: 1, type: "text", content: "Streaming prose is visible inline." },
+    ]);
+    setup(task());
+    const streamingNarration = (await screen.findAllByText("Streaming prose is visible inline.")).find((node) => node.closest("[data-run-narration]"));
+    expect(streamingNarration).toBeDefined();
+  });
+
+  it("redacts secrets in the lifted narration (M-975)", async () => {
+    const secret = `ghp_${"x".repeat(36)}`;
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      { task_id: id, issue_id: "issue", seq: 1, type: "text", content: `Using token ${secret} to run.` },
+      { task_id: id, issue_id: "issue", seq: 2, type: "tool_use", tool: "exec_command", input: { command: "pnpm build" } },
+    ]);
+    setup(task());
+    const tokenNarration = (await screen.findAllByText("Using token [REDACTED GITHUB TOKEN] to run.")).find((node) => node.closest("[data-run-narration]"));
+    expect(tokenNarration).toBeDefined();
+    expect(document.body.innerHTML).not.toContain(secret);
   });
 
   it("keeps completed replies readable without fetching or duplicating their deliverable", () => {

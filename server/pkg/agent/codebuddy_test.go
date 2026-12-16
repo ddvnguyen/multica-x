@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -543,37 +545,65 @@ func TestCodebuddyHandleControlRequestApprovesInCodebuddyShape(t *testing.T) {
 }
 
 func TestBuildCodebuddyEnvDisablesBackgroundTasks(t *testing.T) {
-	t.Parallel()
-
-	env := buildCodebuddyEnv(map[string]string{"FOO": "bar"})
-	if got := lastEnvValueFold(env, codebuddyDisableBackgroundTasksEnv); got != "1" {
-		t.Fatalf("expected %s=1 in child env, got %q (env=%v)", codebuddyDisableBackgroundTasksEnv, got, env)
+	// Not parallel: the rollback switch lives in the process environment and
+	// is controlled with t.Setenv below.
+	rollbackKey := MulticaCodebuddyDisableBackgroundTasksEnv
+	original, had := os.LookupEnv(rollbackKey)
+	if err := os.Unsetenv(rollbackKey); err != nil {
+		t.Fatal(err)
 	}
-
-	// Exact-key override in caller env must still lose to the appended force.
-	env = buildCodebuddyEnv(map[string]string{codebuddyDisableBackgroundTasksEnv: "0"})
-	if got := lastEnvValueFold(env, codebuddyDisableBackgroundTasksEnv); got != "1" {
-		t.Fatalf("expected forced %s=1 even when caller passes 0, got %q", codebuddyDisableBackgroundTasksEnv, got)
-	}
-
-	// Windows os/exec dedups case-insensitively and keeps the last entry. A
-	// lowercase custom_env key must not outvote the forced disable.
-	env = buildCodebuddyEnv(map[string]string{
-		strings.ToLower(codebuddyDisableBackgroundTasksEnv): "0",
-	})
-	if got := lastEnvValueFold(env, codebuddyDisableBackgroundTasksEnv); got != "1" {
-		t.Fatalf("expected forced %s=1 to win over lowercase override, got %q (env=%v)",
-			codebuddyDisableBackgroundTasksEnv, got, env)
-	}
-	lastExact := ""
-	for _, entry := range env {
-		key, value, ok := strings.Cut(entry, "=")
-		if ok && key == codebuddyDisableBackgroundTasksEnv {
-			lastExact = value
+	t.Cleanup(func() {
+		if had {
+			_ = os.Setenv(rollbackKey, original)
+		} else {
+			_ = os.Unsetenv(rollbackKey)
 		}
+	})
+
+	// Native background tasks are allowed by default: the adapter keeps stdin
+	// open for them, so the CLI kill switch is not forced into the child env.
+	env := buildCodebuddyEnv(map[string]string{"FOO": "bar"})
+	if got := lastEnvValueFold(env, codebuddyDisableBackgroundTasksEnv); got != "" {
+		t.Fatalf("expected no forced %s by default, got %q (env=%v)", codebuddyDisableBackgroundTasksEnv, got, env)
 	}
-	if lastExact != "1" {
-		t.Fatalf("forced entry must be last exact key so os/exec Windows dedup keeps it, got last=%q env=%v", lastExact, env)
+	// These two entries are forced regardless of the rollback switch.
+	if got := lastEnvValueFold(env, codebuddyInternalPortEnv); got != "0" {
+		t.Fatalf("expected forced %s=0 in child env, got %q (env=%v)", codebuddyInternalPortEnv, got, env)
+	}
+	if got := lastEnvValueFold(env, codebuddyDisableBashAutoBackgroundEnv); got != "1" {
+		t.Fatalf("expected forced %s=1 in child env, got %q (env=%v)", codebuddyDisableBashAutoBackgroundEnv, got, env)
+	}
+
+	// A non-truthy rollback value leaves native background tasks enabled.
+	t.Setenv(rollbackKey, "0")
+	env = buildCodebuddyEnv(map[string]string{"FOO": "bar"})
+	if got := lastEnvValueFold(env, codebuddyDisableBackgroundTasksEnv); got != "" {
+		t.Fatalf("expected no forced %s with a false rollback switch, got %q", codebuddyDisableBackgroundTasksEnv, got)
+	}
+
+	// Opting into the rollback forces the kill switch. An exact-key or
+	// lowercase caller override must lose to the appended force.
+	t.Setenv(rollbackKey, "1")
+	for _, extra := range []map[string]string{
+		{"FOO": "bar"},
+		{codebuddyDisableBackgroundTasksEnv: "0"},
+		{strings.ToLower(codebuddyDisableBackgroundTasksEnv): "0"},
+	} {
+		env = buildCodebuddyEnv(extra)
+		if got := lastEnvValueFold(env, codebuddyDisableBackgroundTasksEnv); got != "1" {
+			t.Fatalf("expected forced %s=1 with rollback enabled, got %q (env=%v)",
+				codebuddyDisableBackgroundTasksEnv, got, env)
+		}
+		lastExact := ""
+		for _, entry := range env {
+			key, value, ok := strings.Cut(entry, "=")
+			if ok && key == codebuddyDisableBackgroundTasksEnv {
+				lastExact = value
+			}
+		}
+		if lastExact != "1" {
+			t.Fatalf("forced entry must be last exact key so os/exec Windows dedup keeps it, got last=%q env=%v", lastExact, env)
+		}
 	}
 }
 
@@ -653,7 +683,7 @@ func TestCodebuddyExecuteResumeRejectedFromStderr(t *testing.T) {
 	}
 }
 
-func TestCodebuddyExecuteFailsOnBackgroundTaskStarted(t *testing.T) {
+func TestCodebuddyExecuteWaitsForBackgroundTaskNotification(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fixture is POSIX-only")
@@ -661,7 +691,13 @@ func TestCodebuddyExecuteFailsOnBackgroundTaskStarted(t *testing.T) {
 
 	// Replay the CodeBuddy 2.150.0 background-task shape from the headless
 	// docs: Bash tool_use → system/task_started → text tool_result → success
-	// result. Without a completion guard this used to report completed.
+	// result, then a late task_notification with the work done after the
+	// turn yielded. The notification is emitted from a background subshell
+	// while the main script blocks reading stdin. If the adapter closed stdin
+	// at the first result (the old behavior), the process would exit before
+	// the notification and its answer would be lost.
+	const resultText = "Started the build in the background."
+	const notificationText = "Build finished successfully."
 	fakePath := filepath.Join(t.TempDir(), "codebuddy")
 	script := "#!/bin/sh\n" +
 		"IFS= read -r _\n" +
@@ -670,6 +706,11 @@ func TestCodebuddyExecuteFailsOnBackgroundTaskStarted(t *testing.T) {
 		`printf '%s\n' '{"type":"system","subtype":"task_started","task_id":"bash-1","tool_use_id":"toolu_01","description":"sleep 60","task_type":"Bash","session_id":"sess-bg"}'` + "\n" +
 		`printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_01","content":"Started the build in the background."}]}}'` + "\n" +
 		`printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"sess-bg","result":"Started the build in the background."}'` + "\n" +
+		"( sleep 0.2; " +
+		`printf '%s\n' '{"type":"system","subtype":"task_notification","task_id":"bash-1","output":"Build finished successfully.","session_id":"sess-bg"}'` +
+		" ) &\n" +
+		"IFS= read -r _\n" +
+		"wait\n" +
 		"exit 0\n"
 	writeTestExecutable(t, fakePath, []byte(script))
 
@@ -681,8 +722,19 @@ func TestCodebuddyExecuteFailsOnBackgroundTaskStarted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
+	var (
+		mu           sync.Mutex
+		texts        []string
+		messagesDone = make(chan struct{})
+	)
 	go func() {
-		for range session.Messages {
+		defer close(messagesDone)
+		for msg := range session.Messages {
+			if msg.Type == MessageText {
+				mu.Lock()
+				texts = append(texts, msg.Content)
+				mu.Unlock()
+			}
 		}
 	}()
 
@@ -691,14 +743,32 @@ func TestCodebuddyExecuteFailsOnBackgroundTaskStarted(t *testing.T) {
 		if !ok {
 			t.Fatal("result channel closed without a value")
 		}
-		if result.Status != "failed" {
-			t.Fatalf("expected failed when system/task_started appears, got %q (%q)", result.Status, result.Error)
+		if result.Status != "completed" {
+			t.Fatalf("expected completed when a task_notification settles the task, got %q (%q)", result.Status, result.Error)
 		}
-		if !strings.Contains(result.Error, "background task") {
-			t.Fatalf("expected background-task error, got %q", result.Error)
+		wantOutput := resultText + "\n\n" + notificationText
+		if result.Output != wantOutput {
+			t.Fatalf("output = %q, want %q", result.Output, wantOutput)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("timeout waiting for result")
+	}
+
+	select {
+	case <-messagesDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timeout draining messages")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	found := false
+	for _, text := range texts {
+		if text == notificationText {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("completion notification text was not delivered to the transcript: %v", texts)
 	}
 }
 

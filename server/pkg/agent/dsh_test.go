@@ -91,6 +91,49 @@ printf '%s\n' '{"v":1,"type":"result","request_id":"task-1","status":"completed"
 	}
 }
 
+func TestDshBackendProgressFramesReportStatusActivity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	bin := writeDshFixture(t, `
+printf '%s\n' '{"v":1,"type":"ready","runtime":"dsh","plugin_version":"test","capabilities":{}}'
+IFS= read -r command
+printf '%s\n' '{"v":1,"type":"session","request_id":"task-p","session_id":"session-p","resumed":false}'
+printf '%s\n' '{"v":1,"type":"text","request_id":"task-p","content":"working"}'
+printf '%s\n' '{"v":1,"type":"progress","request_id":"task-p","source":"jobs","phase":"started","id":"bash-1","kind":"bash","label":"sleep 5","status":"running","active":1}'
+printf '%s\n' '{"v":1,"type":"progress","request_id":"task-p","source":"quiescence","phase":"heartbeat","active":1,"detail":"waiting for background jobs"}'
+printf '%s\n' '{"v":1,"type":"result","request_id":"task-p","status":"completed","session_id":"session-p","output":"working","resume_rejected":false}'
+`)
+	b, err := New("dsh", Config{ExecutablePath: bin, TaskID: "task-p", Logger: slog.Default()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := b.Execute(context.Background(), "go", ExecOptions{Cwd: t.TempDir(), Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var messages []Message
+	for message := range session.Messages {
+		messages = append(messages, message)
+	}
+	result := <-session.Result
+	if result.Status != "completed" {
+		t.Fatalf("bad result: %#v", result)
+	}
+	var progress []Message
+	for _, message := range messages {
+		if message.Type == MessageStatus && message.Status == "progress" {
+			progress = append(progress, message)
+		}
+	}
+	if len(progress) != 2 {
+		t.Fatalf("expected 2 progress status frames, got %d: %#v", len(progress), messages)
+	}
+	if !strings.Contains(progress[0].Content, "jobs started bash-1") || !strings.Contains(progress[1].Content, "quiescence heartbeat") {
+		t.Fatalf("unexpected progress content: %#v", progress)
+	}
+}
+
 func TestDshBackendCancellationUsesProtocol(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell fixture")
