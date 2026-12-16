@@ -19,6 +19,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -90,8 +91,13 @@ func readDigest(t *testing.T, h *Handler, f ownerDigestFixture) digestBody {
 }
 
 // TestOwnerReturnDigest_ReturnsAllThreeCategories pins the GET contract: the
-// response carries exactly the wait card, the open plan and the auto_default
-// card — the three things the digest item points at.
+// response carries the wait card, the open plan and the auto_default card —
+// the three things the digest item points at.
+//
+// The digest lists are workspace-scoped, and parallel ask tests park open
+// wait cards in the same shared workspace (card.timeout_action defaults to
+// 'wait'), so the wait-card assertion is containment by ID, never a global
+// count (see the Testing rule in AGENTS.md).
 func TestOwnerReturnDigest_ReturnsAllThreeCategories(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -99,8 +105,8 @@ func TestOwnerReturnDigest_ReturnsAllThreeCategories(t *testing.T) {
 	f := newOwnerDigestFixture(t)
 
 	body := readDigest(t, testHandler, f)
-	if len(body.WaitCards) != 1 || body.WaitCards[0].ID != f.waitCardID {
-		t.Fatalf("wait_cards = %+v, want exactly %s", body.WaitCards, f.waitCardID)
+	if !slices.ContainsFunc(body.WaitCards, func(c cardResponse) bool { return c.ID == f.waitCardID }) {
+		t.Fatalf("wait_cards = %+v, want to contain %s", body.WaitCards, f.waitCardID)
 	}
 	if len(body.OpenPlans) != 1 || body.OpenPlans[0].ID != f.planID {
 		t.Fatalf("open_plans = %+v, want exactly %s", body.OpenPlans, f.planID)
