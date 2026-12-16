@@ -2,7 +2,9 @@ version: "2"
 sql:
   - engine: "postgresql"
     queries: "pkg/db/queries/"
-    schema: "migrations/"
+    schema:
+      - "migrations/"
+      - "migrations/fork/"
     gen:
       go:
         package: "db"
@@ -21,7 +23,9 @@ sql:
   # packages never compile against it.
   - engine: "postgresql"
     queries: "ee/projectfolder/queries.sql"
-    schema: "migrations/"
+    schema:
+      - "migrations/"
+      - "migrations/fork/"
     gen:
       go:
         package: "folderdb"

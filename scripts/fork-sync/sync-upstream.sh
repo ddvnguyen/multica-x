@@ -47,8 +47,11 @@ die() {
 count_lines() { awk 'NF { n++ } END { print n + 0 }'; }
 
 # Migration files directly under server/migrations/ at a revision, name only.
+# The recursive listing also sees server/migrations/fork/; that directory is a
+# separate number series and must not be compared with upstream migrations.
 migration_files_of() {
   git ls-tree -r --name-only "$1" -- server/migrations/ 2>/dev/null |
+    { grep -v '^server/migrations/fork/' || true; } |
     sed 's#.*/##' |
     { grep -E '^[0-9]+_.*\.up\.sql$' || true; } |
     sort
@@ -195,9 +198,8 @@ fi
 
 if [ "$collision_count" -gt 0 ]; then
   printf '\nmigration number collisions:\n%s' "$collisions"
-  printf 'Renumber the fork migration(s) before merging, and extend forkMigrationRenames in\n'
-  printf 'server/cmd/migrate so rows recorded under the old stem move to the new one: the\n'
-  printf 'schema_migrations version key is the full file stem, not the number.\n'
+  printf 'Fork migrations belong in server/migrations/fork/ with the next sequential\n'
+  printf 'number there; do not add fork migrations to server/migrations/.\n'
 fi
 
 if [ "$mode" = check ]; then

@@ -49,26 +49,38 @@ func searchRoots() []string {
 	return roots
 }
 
-// Files returns sorted migration files for the given direction ("up" or
-// "down").
+// Files returns migration files for the given direction ("up" or "down") in
+// apply order: upstream files first, then fork files. A "down" run reverses the
+// whole list, so rollback stays the exact inverse of apply.
 func Files(direction string) ([]string, error) {
 	dir, err := ResolveDir()
 	if err != nil {
 		return nil, err
 	}
+	return filesInDir(dir, direction)
+}
 
+// filesInDir holds the ordering rule separately from directory discovery: from
+// inside this package ResolveDir can match the package directory itself, which
+// has no SQL files. Tests pass the unambiguous migrations path directly.
+func filesInDir(dir, direction string) ([]string, error) {
 	suffix := "." + direction + ".sql"
 	files, err := filepath.Glob(filepath.Join(dir, "*"+suffix))
 	if err != nil {
 		return nil, err
 	}
-
-	if direction == "down" {
-		sort.Sort(sort.Reverse(sort.StringSlice(files)))
-	} else {
-		sort.Strings(files)
+	forkFiles, err := filepath.Glob(filepath.Join(dir, "fork", "*"+suffix))
+	if err != nil {
+		return nil, err
 	}
-	return files, nil
+
+	sort.Strings(files)
+	sort.Strings(forkFiles)
+	all := append(files, forkFiles...)
+	if direction == "down" {
+		sort.Sort(sort.Reverse(sort.StringSlice(all)))
+	}
+	return all, nil
 }
 
 // AllVersions returns every "up" migration version found on disk, in apply
