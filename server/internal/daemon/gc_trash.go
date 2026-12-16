@@ -135,7 +135,7 @@ func (tm *trashManager) Enqueue(targetPath string) (bool, error) {
 	if err := os.Rename(targetPath, dst); err != nil {
 		// Cross-device rename (EXDEV), sharing violations, or permission quirks:
 		// fall back to synchronous link-safe deletion.
-		tm.logger.Debug("gc: rename-to-trash fell back to sync remove", "path", targetPath, "error", err)
+		tm.loggerOr().Debug("gc: rename-to-trash fell back to sync remove", "path", targetPath, "error", err)
 		return false, removeTreeLinkSafe(targetPath)
 	}
 
