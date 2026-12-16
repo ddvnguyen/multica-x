@@ -238,7 +238,7 @@ Multica refreshes the home's skills and derived configuration for each run. Prov
 
 Daemon-managed Codex runs have Codex native memory turned off by default, so memories from this machine or an earlier run do not carry into another workspace. The setting is written only to that run's own `CODEX_HOME/config.toml` (`features.memories`, `memories.generate_memories`, and `memories.use_memories` all `false`); your `~/.codex/config.toml` is not changed. To keep native memory, set `MULTICA_CODEX_MEMORY=1` in the daemon's environment.
 
-Codex native subagents are off by default as well: Multica treats the run as finished when the parent thread finishes, and results from subagents still working are lost. If you accept that risk, set `MULTICA_CODEX_MULTI_AGENT=1`.
+Codex native subagents are enabled by default: after the parent turn finishes, Multica tracks the child threads, waits for them, and folds their answers into the run result, so results from subagents still working are no longer lost. To restore the old behavior for rollback, set `MULTICA_CODEX_MULTI_AGENT=0` (or `false`, `no`, or `off`).
 
 ## Runtime sharing [#private-and-public-runtimes]
 

@@ -238,7 +238,7 @@ O Multica atualiza as skills e a configuração derivada do home a cada execuç�
 
 Execuções do Codex gerenciadas pelo daemon têm a memória nativa do Codex desativada por padrão, para que memórias desta máquina ou de uma execução anterior não vazem para outro espaço de trabalho. A configuração é gravada apenas no `CODEX_HOME/config.toml` da própria execução (`features.memories`, `memories.generate_memories` e `memories.use_memories` todos como `false`); seu `~/.codex/config.toml` não é alterado. Para manter a memória nativa, defina `MULTICA_CODEX_MEMORY=1` no ambiente do daemon.
 
-Subagentes nativos do Codex também vêm desativados por padrão: o Multica considera a execução finalizada quando a thread principal termina, e resultados de subagentes que ainda estiverem trabalhando são perdidos. Se você aceitar esse risco, defina `MULTICA_CODEX_MULTI_AGENT=1`.
+Subagentes nativos do Codex vêm ativados por padrão: depois que a thread principal termina, o Multica acompanha as threads filhas, espera por elas e inclui as respostas delas no resultado da execução, para que os resultados de subagentes ainda em andamento não sejam perdidos. Para voltar ao comportamento anterior, defina `MULTICA_CODEX_MULTI_AGENT=0` (ou `false`, `no` ou `off`).
 
 ## Compartilhamento de runtimes [#private-and-public-runtimes]
 

@@ -23,16 +23,15 @@ import (
 // flushed their output. The result is a class of premature-completion
 // failures where useful child-agent work is dropped.
 //
-// Until either Codex exposes a "parent done but children still open"
-// lifecycle state with drain/cancel primitives, or the Multica runtime
-// models child threads as first-class task entities, the daemon disables
-// Codex native multi-agent by default for daemon-managed task sessions.
-// The override only touches the per-task `CODEX_HOME/config.toml`; the
-// user's global `~/.codex/config.toml` is never modified.
+// The Multica Codex adapter now tracks spawned child threads, waits for them
+// to settle after the parent turn completes, and folds their final answers
+// into the parent run's deliverable. Codex native multi-agent is therefore
+// enabled by default for daemon-managed task sessions through the per-task
+// `CODEX_HOME/config.toml`; the user's global `~/.codex/config.toml` is never
+// modified.
 //
-// Users who explicitly want Codex native subagents inside a Multica task
-// (and accept the lifecycle risk) can keep the feature enabled by setting
-// `MULTICA_CODEX_MULTI_AGENT=1` in the daemon environment.
+// Operators can restore the old forced-off behavior for rollback by setting
+// `MULTICA_CODEX_MULTI_AGENT=0` (or false/no/off) in the daemon environment.
 //
 // Newer Codex releases select the multi-agent version per model:
 // an explicit config override wins, otherwise the model catalog's
@@ -65,10 +64,10 @@ import (
 //     remain valid. An explicit `[features.multi_agent_v2]` table receives
 //     its own managed block; otherwise a dotted enabled key is used.
 
-// MulticaCodexMultiAgentEnv is the env var users can set to keep Codex
-// native multi-agent enabled inside daemon-managed tasks. Anything truthy
-// (1, true, yes, on; case-insensitive) keeps the feature on; everything
-// else (including unset) disables it.
+// MulticaCodexMultiAgentEnv is the rollback switch for Codex native
+// multi-agent inside daemon-managed tasks. It is enabled by default; setting
+// the variable to a falsy value (0, false, no, off; case-insensitive)
+// restores the old forced-off behavior.
 const MulticaCodexMultiAgentEnv = "MULTICA_CODEX_MULTI_AGENT"
 
 // multicaMultiAgentBeginMarker / multicaMultiAgentEndMarker delimit the
@@ -119,15 +118,15 @@ var (
 	rootDottedAgentsEnabledRe = regexp.MustCompile(`^\s*agents\s*\.\s*enabled\s*=`)
 )
 
-// codexMultiAgentEnabled reports whether the user opted into keeping Codex
-// native multi-agent on for daemon-managed tasks.
+// codexMultiAgentEnabled reports whether Codex native multi-agent stays on
+// for daemon-managed tasks. Default is true; explicit falsy values opt out.
 func codexMultiAgentEnabled() bool {
 	raw := strings.TrimSpace(os.Getenv(MulticaCodexMultiAgentEnv))
 	switch strings.ToLower(raw) {
-	case "1", "true", "yes", "on":
-		return true
+	case "0", "false", "no", "off":
+		return false
 	}
-	return false
+	return true
 }
 
 func codexAgentsEnabledSupported(detectedVersion string) bool {
@@ -138,14 +137,18 @@ func codexAgentsEnabledSupported(detectedVersion string) bool {
 // renderMulticaMultiAgentBlock returns the daemon-managed multi-agent
 // block. The body uses `multi_agent = false` when injected inside a
 // `[features]` table, and `features.multi_agent = false` otherwise.
-func renderMulticaMultiAgentBlock(inFeaturesTable, disableV2 bool) string {
+func renderMulticaMultiAgentBlock(inFeaturesTable, disableV2, enabled bool) string {
 	var b strings.Builder
 	b.WriteString(multicaMultiAgentBeginMarker)
 	b.WriteString("\n")
+	value := "false"
+	if enabled {
+		value = "true"
+	}
 	if inFeaturesTable {
-		b.WriteString("multi_agent = false\n")
+		b.WriteString("multi_agent = " + value + "\n")
 	} else {
-		b.WriteString("features.multi_agent = false\n")
+		b.WriteString("features.multi_agent = " + value + "\n")
 	}
 	if disableV2 {
 		if inFeaturesTable {
@@ -166,14 +169,18 @@ func renderMulticaMultiAgentV2Block() string {
 // renderMulticaAgentsBlock returns the daemon-managed agents block. The
 // body uses `enabled = false` when injected inside an `[agents]` table,
 // and `agents.enabled = false` otherwise.
-func renderMulticaAgentsBlock(inAgentsTable bool) string {
+func renderMulticaAgentsBlock(inAgentsTable, enabled bool) string {
 	var b strings.Builder
 	b.WriteString(multicaAgentsBeginMarker)
 	b.WriteString("\n")
+	value := "false"
+	if enabled {
+		value = "true"
+	}
 	if inAgentsTable {
-		b.WriteString("enabled = false\n")
+		b.WriteString("enabled = " + value + "\n")
 	} else {
-		b.WriteString("agents.enabled = false\n")
+		b.WriteString("agents.enabled = " + value + "\n")
 	}
 	b.WriteString(multicaAgentsEndMarker)
 	b.WriteString("\n")
@@ -308,8 +315,8 @@ func hasRootFeaturesTable(content string) bool {
 // immediately after the first `[features]` header line. Caller must have
 // already stripped any prior managed block and any user-set `multi_agent`
 // directive from inside the table.
-func injectManagedBlockIntoFeaturesTable(content string, disableV2 bool) string {
-	return injectAfterHeader(content, rootFeaturesTableHeaderRe, renderMulticaMultiAgentBlock(true, disableV2))
+func injectManagedBlockIntoFeaturesTable(content string, disableV2, enabled bool) string {
+	return injectAfterHeader(content, rootFeaturesTableHeaderRe, renderMulticaMultiAgentBlock(true, disableV2, enabled))
 }
 
 // hasRootAgentsTable reports whether the file contains a top-level
@@ -334,23 +341,14 @@ func hasRootMultiAgentV2Table(content string) bool {
 }
 
 // ensureCodexMultiAgentConfig writes the daemon-managed multi-agent and
-// agents blocks into the per-task config.toml so Codex native subagents
-// stay disabled.
+// agents blocks into the per-task config.toml so Codex native subagents stay
+// enabled by default (or disabled when MULTICA_CODEX_MULTI_AGENT is falsy).
 // Idempotent: running it twice produces the same file.
-//
-// When MULTICA_CODEX_MULTI_AGENT is set to a truthy value, the function is
-// a no-op — the user has explicitly opted into Codex native subagents and
-// accepts the lifecycle risk. Toggling the env var across prepare runs is
-// not supported: the per-task config is short-lived (recreated per task),
-// so users should set the var once at daemon start.
 func ensureCodexMultiAgentConfig(configPath, detectedVersion string, logger *slog.Logger) error {
-	if codexMultiAgentEnabled() {
-		if logger != nil {
-			logger.Info("codex multi-agent: leaving Codex native multi-agent untouched per MULTICA_CODEX_MULTI_AGENT",
-				"config_path", configPath,
-			)
-		}
-		return nil
+	enabled := codexMultiAgentEnabled()
+	if logger != nil {
+		logger.Info("codex multi-agent: writing managed config",
+			"config_path", configPath, "enabled", enabled)
 	}
 
 	data, err := os.ReadFile(configPath)
@@ -381,10 +379,10 @@ func ensureCodexMultiAgentConfig(configPath, detectedVersion string, logger *slo
 	// In-table injections happen first so the root-prepended blocks land
 	// at the very top of the file (above any user tables).
 	if hasFeatures {
-		existing = injectManagedBlockIntoFeaturesTable(existing, disableDottedV2)
+		existing = injectManagedBlockIntoFeaturesTable(existing, disableDottedV2, enabled)
 	}
 	if supportsAgentsEnabled && hasAgents {
-		existing = injectAfterHeader(existing, rootAgentsTableHeaderRe, renderMulticaAgentsBlock(true))
+		existing = injectAfterHeader(existing, rootAgentsTableHeaderRe, renderMulticaAgentsBlock(true, enabled))
 	}
 	if supportsAgentsEnabled && hasV2Table {
 		existing = injectAfterHeader(existing, rootMultiAgentV2TableHeaderRe, renderMulticaMultiAgentV2Block())
@@ -392,10 +390,10 @@ func ensureCodexMultiAgentConfig(configPath, detectedVersion string, logger *slo
 
 	var prepend strings.Builder
 	if !hasFeatures {
-		prepend.WriteString(renderMulticaMultiAgentBlock(false, disableDottedV2))
+		prepend.WriteString(renderMulticaMultiAgentBlock(false, disableDottedV2, enabled))
 	}
 	if supportsAgentsEnabled && !hasAgents {
-		prepend.WriteString(renderMulticaAgentsBlock(false))
+		prepend.WriteString(renderMulticaAgentsBlock(false, enabled))
 	}
 	prependStr := prepend.String()
 

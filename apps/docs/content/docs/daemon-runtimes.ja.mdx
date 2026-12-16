@@ -238,7 +238,7 @@ Multica は実行ごとにホーム内のスキルと派生設定を更新しま
 
 デーモンが管理する Codex の実行では、Codex のネイティブメモリが既定でオフになります。このマシンや以前の実行のメモリが別のワークスペースに持ち込まれないようにするためです。設定はその実行専用の `CODEX_HOME/config.toml` にだけ書かれ（`features.memories`、`memories.generate_memories`、`memories.use_memories` をすべて `false`）、`~/.codex/config.toml` は変更されません。ネイティブメモリを残したい場合は、デーモンの環境で `MULTICA_CODEX_MEMORY=1` を設定します。
 
-Codex のネイティブサブエージェントも既定でオフです。Multica は親スレッドが終わった時点で実行を終了とみなすため、まだ動いているサブエージェントの結果は失われます。このリスクを受け入れる場合は `MULTICA_CODEX_MULTI_AGENT=1` を設定します。
+Codex のネイティブサブエージェントは既定で有効です。親ターンが終わった後も Multica は子スレッドを追跡して完了を待ち、その回答を実行結果に含めるため、まだ動いているサブエージェントの結果も失われません。以前の動作に戻す場合は `MULTICA_CODEX_MULTI_AGENT` に `0`（または `false`、`no`、`off`）を設定します。
 
 ## ランタイムの共有 [#プライベートと公開]
 
