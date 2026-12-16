@@ -4371,6 +4371,53 @@ func TestIdleWatchdogTickInterval_NeverPollsFasterThanThirtySecondsInProduction(
 	}
 }
 
+// progressHeartbeatBackend stays silent on the transcript after its first text
+// while harness-native background work is pending, emitting only `progress`
+// status frames (what the DSH bridge does while waiting on jobs/subagents).
+type progressHeartbeatBackend struct{}
+
+func (b progressHeartbeatBackend) Execute(ctx context.Context, _ string, _ agent.ExecOptions) (*agent.Session, error) {
+	msgCh := make(chan agent.Message, 16)
+	resCh := make(chan agent.Result, 1)
+	go func() {
+		defer close(msgCh)
+		defer close(resCh)
+		msgCh <- agent.Message{Type: agent.MessageText, Content: "working"}
+		for i := 0; i < 10; i++ {
+			select {
+			case <-ctx.Done():
+				resCh <- agent.Result{Status: "cancelled"}
+				return
+			case <-time.After(25 * time.Millisecond):
+			}
+			msgCh <- agent.Message{Type: agent.MessageStatus, Status: "progress", Content: "jobs heartbeat"}
+		}
+		resCh <- agent.Result{Status: "completed", Output: "working"}
+	}()
+	return &agent.Session{Messages: msgCh, Result: resCh}, nil
+}
+
+// TestExecuteAndDrain_IdleWatchdog_ProgressStatusKeepsRunAlive pins U0's
+// no-false-idle guarantee: sparse progress status frames reset the idle clock
+// even though they are not transcript output.
+func TestExecuteAndDrain_IdleWatchdog_ProgressStatusKeepsRunAlive(t *testing.T) {
+	t.Parallel()
+
+	d := newTestDaemon(t)
+	d.cfg.AgentIdleWatchdog = 100 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	result, _, err := d.executeAndDrain(ctx, progressHeartbeatBackend{}, "p", agent.ExecOptions{}, slog.Default(), "t-progress", "", new(atomic.Int32), false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.Status != "completed" {
+		t.Fatalf("progress frames must keep the idle watchdog quiet; got status=%q error=%q", result.Status, result.Error)
+	}
+}
+
 func TestExecuteAndDrain_IdleWatchdog_FiresOnInactivity(t *testing.T) {
 	t.Parallel()
 
@@ -7255,7 +7302,7 @@ func TestTaskResultContextCursorNotCommittedOnFailure(t *testing.T) {
 	// On failure, the defer still runs but the cursor map is only populated
 	// if ContextComposerDelta is true. The actual gating happens in the
 	// handler side (CompleteTask vs FailTask).
-	
+
 	// Verify that an empty cursor map doesn't get sent
 	if len(result.ContextCursor) != 0 {
 		t.Errorf("failed task result should have empty ContextCursor, got %v", result.ContextCursor)
@@ -7270,25 +7317,25 @@ func TestTaskResultContextCursorCommittedOnSuccess(t *testing.T) {
 	// This test verifies the structure: when ContextComposerDelta is true,
 	// the defer block in runTask populates ContextCursor with hashes for
 	// each non-empty turn-prompt part.
-	
+
 	task := Task{
 		ContextComposerDelta: true,
 		IssueID:              "issue-1",
 	}
-	
+
 	// Simulate what the defer block does
 	cursor := map[string]string{}
-	
+
 	// Memory part (always tracked when flag is on)
 	memoryBlock := "test memory content"
 	cursor["memory"] = initctx.Hash(memoryBlock)
-	
+
 	// Workflow part (only if non-empty)
 	workflowBlock := buildProjectWorkflowBlock(task)
 	if workflowBlock != "" {
 		cursor["workflow"] = initctx.Hash(workflowBlock)
 	}
-	
+
 	// Verify cursor structure
 	if len(cursor) == 0 {
 		t.Error("cursor should not be empty when flag is on")

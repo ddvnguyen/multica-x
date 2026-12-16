@@ -74,14 +74,17 @@ func multicaCLICommand() string {
 // readiness verification, durable logs, and a cleanup handle.
 //
 // Antigravity keeps `agy -p` alive while its own task commands and subagents
-// run, so only work detached from the agy process loses the wakeup; the generic
-// wording would forbid the model subturn its runtime needs. Codex and CodeBuddy
-// likewise keep their process open for their own child threads / background
-// tasks (M-974), but only work detached from that managed registry loses the
-// wakeup. Every variant keeps the universal no-background-and-yield pins.
+// run, and DSH keeps its harness process alive while its native subagents and
+// job-registry background jobs run (U0, M-970). Codex and CodeBuddy likewise
+// keep their process open for their own child threads / background tasks (M-974).
+// Only work detached from those managed registries loses the wakeup; the generic
+// wording would forbid the native background work those runtimes are designed
+// for. Every variant keeps the universal no-background-and-yield pins.
 func writeBackgroundTaskSafetySlim(b *strings.Builder, provider string) {
 	b.WriteString("## Background Task Safety\n\n")
 	switch provider {
+	case "dsh":
+		b.WriteString("Multica keeps the DSH harness process alive while its native background work runs and waits for both subagent tasks and DSH background jobs (`run_in_background` / job tools) to settle. A job or subagent completion is delivered in the same run as a native completion notification. Yield the model turn while waiting and let DSH wake you when the work finishes — do not poll job output, `job_list`, or sleep-loop. Only processes detached from the DSH job registry (`nohup`, `&`, or similar) have no such wakeup: they are orphaned when the run ends. If you need their result, keep them in the job registry or run them synchronously in the foreground.\n\n")
 	case "antigravity":
 		b.WriteString("Multica marks the task terminal when the `agy -p` process exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. Non-daemon `task-XXX` commands and subagents managed by agy keep `agy -p` alive and deliver completion notifications in the same process. Stop calling tools and yield the model subturn while waiting, without polling `manage_task` or task logs. Processes detached from agy (such as `&` or `nohup`) have no such wakeup; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. For detached work, never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
 	case "claude":
