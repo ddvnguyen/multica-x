@@ -12,31 +12,56 @@ import (
 )
 
 func TestMigrationNumericPrefixesAreUnique(t *testing.T) {
-	files := migrationFilesForLint(t, "*.up.sql")
+	// Upstream (server/migrations/) and fork (server/migrations/fork/) migrations
+	// are separate number series, so uniqueness is enforced per directory.
+	for _, dir := range migrationDirsForLint(t) {
+		t.Run(filepath.Base(dir), func(t *testing.T) {
+			files := migrationFilesForLintInDir(t, dir, "*.up.sql")
 
-	// Migrations through 128 contain historical duplicate numeric prefixes.
-	// From 129 onward, keep the numeric sequence unique so release tooling and
-	// operators can identify one schema change unambiguously by its number.
-	const firstUniqueMigrationNumber = 129
-	stemByNumber := make(map[int]string)
-	for _, file := range files {
-		stem, _, ok := splitMigrationFilename(filepath.Base(file))
-		if !ok {
-			continue
+			// Migrations through 128 contain historical duplicate numeric prefixes.
+			// From 129 onward, keep the numeric sequence unique so release tooling and
+			// operators can identify one schema change unambiguously by its number.
+			const firstUniqueMigrationNumber = 129
+			stemByNumber := make(map[int]string)
+			for _, file := range files {
+				stem, _, ok := splitMigrationFilename(filepath.Base(file))
+				if !ok {
+					continue
+				}
+				prefix, _, ok := strings.Cut(stem, "_")
+				if !ok {
+					continue
+				}
+				number, err := strconv.Atoi(prefix)
+				if err != nil || number < firstUniqueMigrationNumber {
+					continue
+				}
+				if previous, exists := stemByNumber[number]; exists {
+					t.Errorf("migrations %s and %s share numeric prefix %s", previous, stem, prefix)
+					continue
+				}
+				stemByNumber[number] = stem
+			}
+		})
+	}
+}
+
+func TestMigrationStemsAreUniqueAcrossDirectories(t *testing.T) {
+	// schema_migrations records the full stem, so the same stem in both
+	// directories would be one version recorded twice.
+	seen := make(map[string]string)
+	for _, dir := range migrationDirsForLint(t) {
+		for _, file := range migrationFilesForLintInDir(t, dir, "*.up.sql") {
+			stem, _, ok := splitMigrationFilename(filepath.Base(file))
+			if !ok {
+				continue
+			}
+			if previous, exists := seen[stem]; exists {
+				t.Errorf("migration stem %s exists in both %s and %s", stem, previous, dir)
+				continue
+			}
+			seen[stem] = dir
 		}
-		prefix, _, ok := strings.Cut(stem, "_")
-		if !ok {
-			continue
-		}
-		number, err := strconv.Atoi(prefix)
-		if err != nil || number < firstUniqueMigrationNumber {
-			continue
-		}
-		if previous, exists := stemByNumber[number]; exists {
-			t.Errorf("migrations %s and %s share numeric prefix %s", previous, stem, prefix)
-			continue
-		}
-		stemByNumber[number] = stem
 	}
 }
 
@@ -65,7 +90,17 @@ func TestMigrationFilesHaveMatchingDirections(t *testing.T) {
 func migrationFilesForLint(t *testing.T, pattern string) []string {
 	t.Helper()
 
-	dir := realMigrationsDir(t)
+	var files []string
+	for _, dir := range migrationDirsForLint(t) {
+		files = append(files, migrationFilesForLintInDir(t, dir, pattern)...)
+	}
+	sort.Strings(files)
+	return files
+}
+
+func migrationFilesForLintInDir(t *testing.T, dir, pattern string) []string {
+	t.Helper()
+
 	files, err := filepath.Glob(filepath.Join(dir, pattern))
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +110,13 @@ func migrationFilesForLint(t *testing.T, pattern string) []string {
 	}
 	sort.Strings(files)
 	return files
+}
+
+func migrationDirsForLint(t *testing.T) []string {
+	t.Helper()
+
+	dir := realMigrationsDir(t)
+	return []string{dir, filepath.Join(dir, "fork")}
 }
 
 func realMigrationsDir(t *testing.T) string {

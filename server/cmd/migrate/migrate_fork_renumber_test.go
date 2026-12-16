@@ -38,11 +38,16 @@ func TestForkMigrationRenamesMatchFiles(t *testing.T) {
 	prevNew, prevShift := 0, 0
 	for _, pair := range forkMigrationRenames {
 		oldVersion, newVersion := pair[0], pair[1]
-		if _, err := os.Stat(filepath.Join("..", "..", "migrations", newVersion+".up.sql")); err != nil {
+		if _, err := os.Stat(filepath.Join("..", "..", "migrations", "fork", newVersion+".up.sql")); err != nil {
 			t.Errorf("new stem %q has no up migration: %v", newVersion, err)
 		}
-		if _, err := os.Stat(filepath.Join("..", "..", "migrations", oldVersion+".up.sql")); err == nil {
-			t.Errorf("old stem %q still exists on disk; the rename is done in the tree", oldVersion)
+		for _, dir := range []string{
+			filepath.Join("..", "..", "migrations"),
+			filepath.Join("..", "..", "migrations", "fork"),
+		} {
+			if _, err := os.Stat(filepath.Join(dir, oldVersion+".up.sql")); err == nil {
+				t.Errorf("old stem %q still exists on disk; the rename is done in the tree", oldVersion)
+			}
 		}
 		if oldStems[oldVersion] {
 			t.Errorf("old stem %q is renamed twice", oldVersion)
@@ -111,8 +116,8 @@ func TestForkMigrationRenameOrderChainsGenerations(t *testing.T) {
 	cases := map[string][]string{
 		"lane on v0.8.1 stems": append(rowsFor(617, 636),
 			"637_agent_plan_review_threads", "638_issue_workflow_continue_unfinished", "640_agent_question_card_trigger_comment"),
-		"lane on v0.8.2 stems": rowsBetween("637_runtime_profile_add_freebuff", "667_ask_plan_reminder"),
-		"lane on v0.9.0 stems": rowsBetween("658_runtime_profile_add_freebuff", "696_drop_pending_issue_agent_thread_v3"),
+		"lane on v0.8.2 stems":           rowsBetween("637_runtime_profile_add_freebuff", "667_ask_plan_reminder"),
+		"lane on v0.9.0 stems":           rowsBetween("658_runtime_profile_add_freebuff", "696_drop_pending_issue_agent_thread_v3"),
 		"lane still on pre-v0.8.1 stems": rowsFor(595, 616),
 	}
 
