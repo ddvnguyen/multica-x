@@ -19,7 +19,7 @@ import {
   type RailGlyph,
 } from "./seat";
 import { startUnreadPoll } from "./unread-store";
-import { createSteerComposer, STEER_COMPOSER_ENTRY } from "./steer-composer";
+import { createMmxTaskChip, MMX_TASK_CHIP_ENTRY } from "./mmx-task-chip";
 import {
   SIDE_PREVIEW_KIND,
   SIDE_PREVIEW_TAB_ID,
@@ -292,17 +292,15 @@ export function apply(ctx: DshClientContext): void {
     );
   }
 
-  // The dsh chat's composer for an MMX-owned session (M-136).
+  // Compact MMX task indicator in the dsh session header (M-910).
   //
-  // The selector is the whole safety story: it declines unless exactly one
-  // *running* MMX turn pins this session and negotiated `task-supplement-v1`
-  // with permission for this viewer. A session with no owner, two owners, or a
-  // run that cannot take a message keeps the shell's composer and M-142's
-  // banner.
-  ctx.slots.inject("conversation.composer", () =>
+  // The shell keeps its native InputBar untouched; this chip only shows that
+  // the session belongs to an MMX task and navigates back to the issue on
+  // click. It renders nothing unless `selectSessionIndicator(sessionId)` matches.
+  ctx.slots.inject("conversation.session.header.actions", () =>
     ctx.slots.register(
-      { ...STEER_COMPOSER_ENTRY },
-      createSteerComposer(createElement),
+      { ...MMX_TASK_CHIP_ENTRY },
+      createMmxTaskChip(createElement),
     ),
   );
 

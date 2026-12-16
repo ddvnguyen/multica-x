@@ -6,3 +6,5 @@ export { TiersTab } from "./tiers-tab";
 export { TierConfigPage } from "./tier-config-page";
 export { LabelsTab } from "./labels-tab";
 export { BillingTab } from "./billing-tab";
+
+export { FeedbackTriageTab, FeedbackTriageSettingsTab, FeedbackTriagePanel, WorkspaceFeedbackTriageTab } from "./feedback-triage-tab";

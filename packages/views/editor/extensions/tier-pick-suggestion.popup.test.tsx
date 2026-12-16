@@ -64,7 +64,7 @@ describe("TierPickList popup chrome (M-492)", () => {
     expect(listbox).toHaveAttribute("data-mc", "editor-menu");
     expect(listbox).toHaveAttribute("data-kind", "tier");
     // Opaque surface + border + shadow keep page text from bleeding through.
-    expect(listbox).toHaveClass("bg-popover", "border", "shadow-md", "rounded-md");
+    expect(listbox).toHaveClass("bg-popover", "border", "shadow-surface", "rounded-md");
     // One scroll container clamped to the floating-ui viewport budget.
     expect(listbox).toHaveClass("overflow-y-auto");
     expect(listbox.className).toContain(

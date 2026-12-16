@@ -60,6 +60,7 @@ vi.mock("./quick-actions-tab", stub("QuickActionsTab"));
 vi.mock("./keyboard-shortcuts-tab", stub("KeyboardShortcutsTab"));
 vi.mock("./plugins-tab", stub("PluginsTab"));
 vi.mock("./mcp-tab", stub("McpTab"));
+vi.mock("./multica-mcp-tab", stub("MulticaMcpTab"));
 vi.mock("./billing-tab", stub("BillingTab"));
 // The search index reads cached notification preferences; the shell has none.
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
@@ -262,6 +263,7 @@ describe("SettingsPage scroll restoration", () => {
     expect(labels.getAttribute("data-tab-scroll-root")).toBe("settings:labels:");
     expect(labels.scrollTop).toBe(0);
   });
+
 });
 
 describe("SettingsPage Plugin feature flag", () => {
@@ -454,7 +456,7 @@ describe("SettingsPage information architecture", () => {
     expect(
       within(general).getByLabelText("Only owners and admins can change this"),
     ).toBeInTheDocument();
-    // Labels stay editable for every member, so they carry no lock.
+    // Labels stay available to every member, so they carry no lock.
     const labels = screen.getByRole("link", { name: "Labels" });
     expect(within(labels).queryByLabelText(/Only owners/)).toBeNull();
   });

@@ -491,7 +491,13 @@ func TestSplitTierSuffix(t *testing.T) {
 		{"Helper#tier-1", "Helper", "tier-1", true},
 		{"Helper#", "Helper#", "", false},
 		{"C#", "C#", "", false},
-		{"Helper#bad_tier", "Helper#bad_tier", "", false},
+		{"Helper#bad_tier", "Helper", "bad_tier", true},
+		{"Helper#muse-ember-1.1-free", "Helper", "muse-ember-1.1-free", true},
+		{"Helper#x|y", "Helper", "x|y", true},
+		{"Helper#m(1)", "Helper", "m(1)", true},
+		{"Helper#m[1]", "Helper", "m[1]", true},
+		{"Helper#.bad", "Helper#.bad", "", false},
+		{"Helper#has space", "Helper#has space", "", false},
 		{"a#b#c", "a#b", "c", true},
 		{"Helper#" + string(make([]byte, 41)), "Helper#" + string(make([]byte, 41)), "", false},
 	}
@@ -500,6 +506,16 @@ func TestSplitTierSuffix(t *testing.T) {
 		if agent != tt.wantAgent || tier != tt.wantTier || hasTier != tt.wantHasTier {
 			t.Errorf("SplitTierSuffix(%q) = (%q, %q, %v), want (%q, %q, %v)",
 				tt.label, agent, tier, hasTier, tt.wantAgent, tt.wantTier, tt.wantHasTier)
+		}
+	}
+}
+
+func TestMentionReTierLabelWithBrackets(t *testing.T) {
+	for _, label := range []string{"A#m[1]", "A#m(1)", "A#x|y", "A#a.b_c"} {
+		md := "[@" + label + "](mention://agent/00000000-0000-0000-0000-000000000001)"
+		m := MentionRe.FindStringSubmatch(md)
+		if m == nil || m[1] != label {
+			t.Errorf("MentionRe label for %q = %v", md, m)
 		}
 	}
 }

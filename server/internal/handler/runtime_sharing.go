@@ -175,9 +175,14 @@ func applyRuntimeAccessRevocation(ctx context.Context, qtx *db.Queries, next db.
 	if err != nil {
 		return updated, result, nil, err
 	}
-	ids := make([]pgtype.UUID, len(result.UnboundAgents))
-	for i, a := range result.UnboundAgents {
-		ids[i] = a.ID
+	ids := make([]pgtype.UUID, 0, len(result.UnboundAgents))
+	for _, a := range result.UnboundAgents {
+		// M-928: Roles never bind runtimes, so revoking access never strands
+		// a Role — its autopilots must not pause for agent_runtime_required.
+		if a.Subtype == "role" {
+			continue
+		}
+		ids = append(ids, a.ID)
 	}
 	result.PausedAutopilots, err = qtx.PauseAutopilotsByUnboundAgents(ctx, ids)
 	return updated, result, readyChats, err

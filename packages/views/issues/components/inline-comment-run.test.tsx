@@ -11,6 +11,8 @@ import type { AgentTask, TimelineEntry } from "@multica/core/types";
 import type { TaskMessagePayload } from "@multica/core/types/events";
 import { renderWithI18n } from "../../test/i18n";
 import { InlineCommentRun, PlacedInlineCommentRun, REPLY_PENDING_CALL_NOTICE_MS } from "./inline-comment-run";
+import type { CommentRun, DeliveredSteer } from "./comment-runs";
+import { isSelectingTier } from "./inline-comment-run";
 
 const dispatchReasonCodeMock = vi.hoisted(() => vi.fn());
 
@@ -23,7 +25,7 @@ vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActo
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => <span /> }));
 vi.mock("../../editor", () => ({ ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock("../../common/task-transcript/agent-transcript-dialog", () => ({
-  AgentTranscriptDialog: ({ contentState, isLive }: { contentState?: ReactNode; isLive?: boolean }) => <div role="dialog" data-live={isLive}>{contentState ?? "Full transcript"}</div>,
+  AgentTranscriptDialog: ({ contentState, isLive, steers }: { contentState?: ReactNode; isLive?: boolean; steers?: readonly DeliveredSteer[] }) => <div role="dialog" data-live={isLive}>{contentState ?? "Full transcript"}{steers?.map((steer) => <div key={steer.id}>{steer.content}</div>)}</div>,
   StepBody: ({ item }: { item: { content?: string; output?: string } }) => <div data-testid="step-body">{item.content ?? item.output}</div>,
 }));
 
@@ -42,11 +44,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" = "inline") {
+function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" = "inline", steers?: CommentRun["steers"]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const view = (current: AgentTask, reply = hasReply) => <TooltipProvider>
     <QueryClientProvider client={client}>
-      <InlineCommentRun run={{ task: current, commentId: "comment", hasReply: reply }} presentation={presentation} />
+      <InlineCommentRun run={{ task: current, commentId: "comment", hasReply: reply, steers }} presentation={presentation} />
     </QueryClientProvider>
   </TooltipProvider>;
   const rendered = renderWithI18n(view(initialTask));
@@ -660,5 +662,29 @@ describe("PlacedInlineCommentRun below a published reply", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+  });
+});
+
+describe("isSelectingTier (M-919)", () => {
+  const base = {
+    id: "t", agent_id: "a", runtime_id: "r", issue_id: "i", priority: 0,
+    created_at: "2026-09-07T00:00:00Z", dispatched_at: null, started_at: null,
+    completed_at: null, result: null, error: null,
+  } as const;
+
+  it("is true for an active auto-tier run with no steps yet", () => {
+    expect(isSelectingTier({ ...base, status: "running", tier_id: "tier" }, [], false)).toBe(true);
+  });
+
+  it("is false once the first step arrives", () => {
+    expect(isSelectingTier({ ...base, status: "running", tier_id: "tier" }, [{}], false)).toBe(false);
+  });
+
+  it("never applies to an explicit tier pick", () => {
+    expect(isSelectingTier({ ...base, status: "running", tier_id: "tier", tier_explicit: true }, [], false)).toBe(false);
+  });
+
+  it("never applies to a run outside a tier", () => {
+    expect(isSelectingTier({ ...base, status: "running" }, [], false)).toBe(false);
   });
 });

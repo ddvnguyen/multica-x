@@ -428,6 +428,10 @@ export interface AgentTask {
   failure_reason?: TaskFailureReason | (string & {}) | "";
   /** The input comment was edited or deleted, invalidating this run. */
   cancelled_by_comment_change?: boolean;
+  /** Non-empty when this queued run was cancelled because it was switched to another agent. */
+  reassigned_to_task_id?: string;
+  /** Target agent ID when this queued run was switched to another agent. */
+  reassigned_to_agent_id?: string;
   /** Present on cancellations recorded by a backend with actor provenance. */
   cancelled_by?: TaskCancellationActor;
   created_at: string;
@@ -502,6 +506,37 @@ export interface AgentTask {
   tier_explicit?: boolean;
   tier_parked?: boolean;
   tier_name?: string;
+  /**
+   * M-919 auto-tier failover chain. These ride the task's prompt context, so a
+   * run outside a chain leaves them absent and its UI is unchanged.
+   *
+   * `failover_superseded_by_task_id` is stamped on a failed attempt once its
+   * replacement is enqueued; the issue timeline folds that attempt away so no
+   * red error card appears between tier switches. `failover_attempt` is
+   * 1-based, `failover_max_attempts` is the chain bound (5 by default), and
+   * `failover_history` lists every superseded hop.
+   */
+  failover_root_task_id?: string;
+  failover_of_task_id?: string;
+  failover_superseded_by_task_id?: string;
+  failover_attempt?: number;
+  failover_max_attempts?: number;
+  failover_from?: {
+    task_id?: string;
+    tier_id?: string;
+    tier_name?: string;
+    runtime_id?: string;
+    reason?: string;
+    attempt?: number;
+  };
+  failover_history?: Array<{
+    task_id?: string;
+    tier_id?: string;
+    tier_name?: string;
+    runtime_id?: string;
+    reason?: string;
+    attempt?: number;
+  }>;
   /**
    * M-660: the concrete model this run was stamped with — the tier member's
    * model at enqueue, or the agent's persistent OpenClaw override when no
@@ -675,6 +710,13 @@ export interface TaskContextReceiptResponse {
   /** Null when the run has none: an older daemon, or a run that never launched. */
   receipt: ContextReceipt | null;
   recorded_at?: string;
+}
+
+export interface ReassignTaskResponse {
+  cancelled_task: AgentTask;
+  task: AgentTask;
+  coalesced: boolean;
+  assignee_updated: boolean;
 }
 
 /**
@@ -1260,6 +1302,42 @@ export interface AgentEnvResponse {
  */
 export interface UpdateAgentEnvRequest {
   custom_env: Record<string, string>;
+}
+
+/**
+ * Body for `POST /api/agents/env/batch`: set or remove the same keys on many
+ * agents at once. A merge — keys not named here are left alone. With
+ * `dry_run` the server only reports what it would do.
+ */
+export interface BatchUpdateAgentEnvRequest {
+  agent_ids: string[];
+  set?: Record<string, string>;
+  unset?: string[];
+  dry_run?: boolean;
+}
+
+export type BatchAgentEnvStatus = "updated" | "unchanged" | "skipped" | "failed";
+
+/**
+ * What a batch env request does to one agent, by key name only — values are
+ * never returned. A key the agent already has is `overwritten` whether or
+ * not the new value matches.
+ */
+export interface BatchAgentEnvResult {
+  agent_id: string;
+  status: BatchAgentEnvStatus;
+  /** Set on `skipped` / `failed`: not_found, forbidden, unsupported_runtime, error. */
+  reason?: string;
+  added: string[];
+  overwritten: string[];
+  removed: string[];
+}
+
+export interface BatchUpdateAgentEnvResponse {
+  dry_run: boolean;
+  results: BatchAgentEnvResult[];
+  /** The response could not be read, so which agents changed is unknown. */
+  unconfirmed?: boolean;
 }
 
 // Skills

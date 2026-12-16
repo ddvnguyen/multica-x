@@ -203,7 +203,7 @@ export function SkillsTab({
                   {canEdit && (
                     <>
                       {busy ? (
-                        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground motion-reduce:animate-none" />
+                        <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none text-muted-foreground motion-reduce:animate-none" />
                       ) : (
                         <Switch
                           checked={enabled}
@@ -328,7 +328,7 @@ export function SkillsTab({
                     skill.can_disable === true &&
                     skill.root &&
                     (busy ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-muted-foreground motion-reduce:animate-none" />
+                      <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none text-muted-foreground motion-reduce:animate-none" />
                     ) : (
                       <Switch
                         checked={!disabled}

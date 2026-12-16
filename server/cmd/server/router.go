@@ -43,9 +43,11 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
 	"github.com/multica-ai/multica/server/internal/integrations/wecom"
 	"github.com/multica-ai/multica/server/internal/integrations/weixin"
+	"github.com/multica-ai/multica/server/internal/mcpoauth"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/publicmcp"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -427,9 +429,10 @@ func strictPositiveDurationEnv(name string, fallback time.Duration) (time.Durati
 	return value, nil
 }
 
-func seatCapacityExecutor(cloudURL string) seatcapacity.Executor {
+func seatCapacityExecutor(cloudURL, serviceToken string) seatcapacity.Executor {
 	executor, err := seatcapacity.New(seatcapacity.Config{
-		BaseURL: cloudURL,
+		BaseURL:      cloudURL,
+		ServiceToken: serviceToken,
 	})
 	if err == nil {
 		return executor
@@ -487,6 +490,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		AppURL:                         appURLFromEnv(),
 		TrustedProxies:                 parseTrustedProxies(os.Getenv("MULTICA_TRUSTED_PROXIES")),
 		CloudURL:                       strings.TrimSpace(os.Getenv("MULTICA_CLOUD_URL")),
+		CloudServiceToken:              strings.TrimSpace(os.Getenv("MULTICA_CLOUD_SERVICE_TOKEN")),
 		CloudTimeout:                   35 * time.Second,
 		AttachmentDownloadMode:         os.Getenv("ATTACHMENT_DOWNLOAD_MODE"),
 		AttachmentDownloadURLTTL:       envDuration("ATTACHMENT_DOWNLOAD_URL_TTL", 30*time.Minute),
@@ -526,9 +530,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	h.TaskService.FeatureFlags = opts.FeatureFlags
 	h.TaskService.Metrics = opts.BusinessMetrics
 	h.IssueService.Metrics = opts.BusinessMetrics
+	if signupConfig.CloudURL != "" && signupConfig.CloudServiceToken == "" {
+		// Cloud rejects unauthenticated calls, so Billing, entitlement policy
+		// and seat capacity would all fail.
+		slog.Warn("MULTICA_CLOUD_URL is set but MULTICA_CLOUD_SERVICE_TOKEN is empty; Cloud will reject these requests")
+	}
 	entitlementClient, entitlementErr := entitlement.New(entitlement.Config{
-		BaseURL:  signupConfig.CloudURL,
-		Observer: opts.BusinessMetrics,
+		BaseURL:      signupConfig.CloudURL,
+		ServiceToken: signupConfig.CloudServiceToken,
+		Observer:     opts.BusinessMetrics,
 	})
 	if entitlementErr != nil {
 		slog.Error("entitlement policy client disabled by malformed Multica Cloud URL", "error", entitlementErr)
@@ -553,7 +563,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Multica Cloud billing and strict seat capacity are one managed deployment. Reuse
 	// the same base URL so Billing cannot be readable while invitation writes
 	// silently skip Cloud's authoritative seat policy.
-	h.SeatCapacity = seatCapacityExecutor(signupConfig.CloudURL)
+	h.SeatCapacity = seatCapacityExecutor(signupConfig.CloudURL, signupConfig.CloudServiceToken)
 	capacityLocker := seatcapacity.NewWorkspaceLocker(pool)
 	h.SeatCapacityLocker = capacityLocker
 	if seatcapacity.CanRunWorker(h.SeatCapacity) {
@@ -1902,6 +1912,53 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/summary-decision", h.RecordTaskSummaryDecision)
 	})
 
+	// Public Multica MCP Gateway (Streamable HTTP JSON-RPC 2.0, MUL-10911)
+	// and OAuth 2.1 Authorization Server (MUL-10948).
+	// Accepts Bearer OAuth 2.1 access tokens (moa_) and personal access tokens
+	// (mul_) — never cookies or mat_ task tokens — and dispatches solely to the
+	// curated internal domain router below with X-Actor-Source: mcp stamped server-side.
+	mcpPublicURL := strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PUBLIC_URL")), "/")
+	mcpOAuthService := mcpoauth.New(mcpoauth.Config{
+		Queries:      queries,
+		Pool:         pool,
+		AppURL:       appURLFromEnv(),
+		PublicAPIURL: mcpPublicURL,
+	})
+	mcpOAuthDCRRL := middleware.RateLimit(rdb, envPositiveInt("RATE_LIMIT_MCP_OAUTH_DCR", 20), time.Hour, trustedProxies)
+	r.Group(func(r chi.Router) {
+		r.Use(mcpoauth.PublicCORS)
+		r.Get("/.well-known/oauth-protected-resource", mcpOAuthService.HandleProtectedResourceMetadata)
+		r.Get("/.well-known/oauth-protected-resource/*", mcpOAuthService.HandleProtectedResourceMetadata)
+		r.Get("/.well-known/oauth-authorization-server", mcpOAuthService.HandleAuthorizationServerMetadata)
+		r.Get("/.well-known/openid-configuration", mcpOAuthService.HandleAuthorizationServerMetadata)
+		r.Options("/.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Options("/.well-known/oauth-protected-resource/*", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Options("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Options("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Get("/oauth/authorize", mcpOAuthService.HandleAuthorizeRedirect)
+		r.With(mcpOAuthDCRRL).Post("/oauth/register", mcpOAuthService.HandleRegister)
+		r.Options("/oauth/register", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Post("/oauth/token", mcpOAuthService.HandleToken)
+		r.Options("/oauth/token", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		r.Post("/oauth/revoke", mcpOAuthService.HandleRevoke)
+		r.Options("/oauth/revoke", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	})
+
+	mcpService := publicmcp.New(publicmcp.Config{
+		Backend: newPublicMCPBackendRouter(h, queries),
+		AppURL:  appURLFromEnv(),
+		Queries: queries,
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(mcpoauth.PublicCORS)
+		r.Use(middleware.MCPAuthWithPublicURL(queries, patCache, mcpPublicURL))
+		r.Use(middleware.MCPRateLimit(rdb, envPositiveInt("RATE_LIMIT_PUBLIC_MCP", 120), time.Minute))
+		r.Handle("/mcp", mcpService)
+		r.Handle("/w/{slug}/mcp", mcpService)
+		r.Handle("/api/mcp", mcpService)
+		r.Handle("/api/w/{slug}/mcp", mcpService)
+	})
+
 	// Public Plugin Action API. This is the stable, globally versioned contract
 	// exposed on the Plugin API origin. It accepts only mpi_/mpc_ bearer tokens;
 	// browser sessions use the bridge group below and cannot cross this trust
@@ -2399,6 +2456,17 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Delete("/{id}", h.RevokePersonalAccessToken)
 		})
 
+		// Public MCP OAuth 2.1 consent & grant management is human-only:
+		// machine credentials (agents, PATs with X-Actor-Source, MCP tokens)
+		// must never approve OAuth clients or list/revoke a user's grants.
+		r.Route("/api/oauth/mcp", func(r chi.Router) {
+			r.Use(handler.RequireHumanActor)
+			r.Get("/client", mcpOAuthService.HandleGetClientInfo)
+			r.Post("/authorize", mcpOAuthService.HandleAuthorize)
+			r.Get("/grants", mcpOAuthService.HandleListGrants)
+			r.Delete("/grants/{id}", mcpOAuthService.HandleRevokeGrant)
+		})
+
 		// Cloud Billing proxy. multica-cloud serves billing on its
 		// shared :8080 /api/v1 listener. All routes here forward
 		// to /api/v1/billing/* with X-User-ID stamped from the
@@ -2470,6 +2538,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Assignee frequency
 			r.Get("/api/assignee-frequency", h.GetAssigneeFrequency)
+
+			// External Multica MCP call logs (member's own invocations in this workspace, MUL-10961).
+			r.With(handler.RequireHumanActor).Get("/api/mcp/logs", h.ListMCPCallLogs)
 
 			// Local search index sync for Web/Desktop (MUL-7754). Human clients
 			// only: agents search through /api/issues/search.
@@ -3019,6 +3090,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Tasks (user-facing, with ownership check)
 			r.Post("/api/tasks/{taskId}/cancel", h.CancelTaskByUser)
 			r.Post("/api/tasks/{taskId}/rerun", h.RerunTaskByUser)
+			r.Post("/api/tasks/{taskId}/reassign", h.ReassignTaskByUser)
 
 			// Workspace-wide agent task snapshot for presence derivation:
 			// every active task + each agent's most recent terminal task.
@@ -3309,10 +3381,20 @@ type patResolver struct {
 }
 
 func (pr *patResolver) ResolveToken(ctx context.Context, token string) (string, bool) {
+	return pr.ResolveTokenForWorkspace(ctx, token, "")
+}
+
+func (pr *patResolver) ResolveTokenForWorkspace(ctx context.Context, token, workspaceID string) (string, bool) {
 	hash := auth.HashToken(token)
 
-	if userID, ok := pr.cache.Get(ctx, hash); ok {
-		return userID, true
+	if entry, ok := pr.cache.GetEntry(ctx, hash); ok {
+		if !auth.PATAllowsREST(entry.Scopes) {
+			return "", false
+		}
+		if entry.WorkspaceID != "" && (workspaceID == "" || entry.WorkspaceID != workspaceID) {
+			return "", false
+		}
+		return entry.UserID, true
 	}
 
 	pat, err := pr.queries.GetPersonalAccessTokenByHash(ctx, hash)
@@ -3321,15 +3403,30 @@ func (pr *patResolver) ResolveToken(ctx context.Context, token string) (string, 
 	}
 
 	userID := util.UUIDToString(pat.UserID)
+	wsID := ""
+	if pat.WorkspaceID.Valid {
+		wsID = util.UUIDToString(pat.WorkspaceID)
+	}
+	entry := auth.CachedPAT{
+		UserID:      userID,
+		TokenPrefix: pat.TokenPrefix,
+		Scopes:      pat.Scopes,
+		WorkspaceID: wsID,
+	}
 
 	var expiresAt time.Time
 	if pat.ExpiresAt.Valid {
 		expiresAt = pat.ExpiresAt.Time
 	}
-	pr.cache.Set(ctx, hash, userID, auth.TTLForExpiry(time.Now(), expiresAt))
+	pr.cache.SetEntry(ctx, hash, entry, auth.TTLForExpiry(time.Now(), expiresAt))
 
-	// Cache miss = first WS auth in this TTL window. Refresh last_used_at;
-	// subsequent connects within the window skip the write.
+	if !auth.PATAllowsREST(pat.Scopes) {
+		return "", false
+	}
+	if wsID != "" && (workspaceID == "" || wsID != workspaceID) {
+		return "", false
+	}
+
 	go pr.queries.UpdatePersonalAccessTokenLastUsed(context.Background(), pat.ID)
 
 	return userID, true
@@ -3429,4 +3526,55 @@ func wecomMetricsOrNil(m *obsmetrics.WecomMetrics) wecom.Metrics {
 		return nil
 	}
 	return m
+}
+
+// newPublicMCPBackendRouter builds the strictly allowlisted in-process router
+// invoked by the public MCP gateway. Sensitive routes (billing, PAT minting,
+// agent secrets, member admin, destructive deletes) are intentionally absent.
+func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Handler {
+	r := chi.NewRouter()
+	r.Get("/api/workspaces", h.ListWorkspaces)
+
+	r.Group(func(r chi.Router) {
+		r.Use(middleware.RequireWorkspaceMember(queries))
+
+		r.Route("/api/issues", func(r chi.Router) {
+			r.Get("/search", h.SearchIssues)
+			r.Get("/", h.ListIssues)
+			r.Post("/", h.CreateIssue)
+			r.Route("/{id}", func(r chi.Router) {
+				r.Get("/", h.GetIssue)
+				r.Put("/", h.UpdateIssue)
+				r.Post("/description/edits", h.EditIssueDescription)
+				r.Get("/comments", h.ListComments)
+				r.Get("/pinned-comments", h.ListPinnedComments)
+				r.Post("/comments", h.CreateComment)
+			})
+		})
+
+		r.Route("/api/docs", func(r chi.Router) {
+			r.Use(h.PreferTrigger)
+			r.Get("/", h.ListDocTree)
+			r.Get("/search", h.SearchDocs)
+			r.Post("/", h.CreateDoc)
+			r.Route("/{id}", func(r chi.Router) {
+				r.Get("/", h.GetDoc)
+				r.Patch("/", h.UpdateDoc)
+				r.Post("/edits", h.EditDoc)
+			})
+		})
+
+		r.Route("/api/projects", func(r chi.Router) {
+			r.Get("/search", h.SearchProjects)
+			r.Get("/", h.ListProjects)
+			r.Route("/{id}", func(r chi.Router) {
+				r.Get("/", h.GetProject)
+				r.Get("/resources", h.ListProjectResources)
+			})
+		})
+
+		r.Get("/api/agents", h.ListAgents)
+		r.Get("/api/squads", h.ListSquads)
+	})
+	return r
 }

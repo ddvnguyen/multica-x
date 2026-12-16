@@ -53,6 +53,7 @@ func issueRunOutcomeNote(o *issueRunOutcome, noStart bool) string {
 func blockedRunReason(code string) string {
 	text := map[string]string{
 		"issue_in_triage":         "the issue is in Triage; accept it first",
+		"blocked_by_issue":        "the issue is waiting on open blockers; the run starts once they finish",
 		"agent_runtime_required":  "the assignee has no runtime; bind it to one",
 		"target_unavailable":      "the assignee is archived or no longer exists",
 		"runtime_offline":         "the assignee's runtime is offline",

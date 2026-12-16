@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { SessionPolicy } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
@@ -461,13 +462,11 @@ function ToggleRow({
     >
       {canEdit ? (
         <label className="inline-flex items-center gap-2 text-caption">
-          <input
-            type="checkbox"
+          <Checkbox
             aria-label={label}
-            className="size-4 rounded-sm border-input"
             checked={value ?? inherited}
             disabled={disabled}
-            onChange={(event) => onCommit(event.target.checked)}
+            onCheckedChange={(v) => onCommit(v === true)}
           />
           <span>
             {value === null ? t(($) => $.session_policy.inherit_short) : null}

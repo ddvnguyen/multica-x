@@ -480,8 +480,14 @@ func decideResumeCandidate(in sessionStartInput, candidate dshSessionCandidate, 
 
 	// Without an end time the cache cannot be judged warm, so nothing is
 	// resumed. The candidate stays on the plan so the log line names the
-	// skipped session.
-	if candidate.EndedAt.IsZero() {
+	// skipped session. Antigravity is exempt: its conversations live in the
+	// CLI's store, not in a local cache the daemon re-reads, so there is no
+	// warmth to judge — and a resume miss fails fast with "conversation not
+	// found", which the backend reports as ResumeRejected so the daemon
+	// retries fresh within the same task (#12282). Attempting the resume
+	// keeps continuity when the conversation is still there; the
+	// reachability check below still applies.
+	if candidate.EndedAt.IsZero() && in.Provider != "antigravity" {
 		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
 			Reason: dshSessionStartReasonEndUnknown}
 	}
@@ -505,9 +511,13 @@ func decideResumeCandidate(in sessionStartInput, candidate dshSessionCandidate, 
 	}
 
 	age := in.Now.Sub(candidate.EndedAt)
-	if age < 0 {
+	if age < 0 || (candidate.EndedAt.IsZero() && in.Provider == "antigravity") {
 		// A clock that disagrees with the server's is not evidence of
 		// warmth; treat it as just-ended rather than as a negative age.
+		// An unknown end time is the same: only Antigravity reaches this
+		// line without one (see above), and unjudgeable is not cold — the
+		// reachability check below and ResumeRejected on a miss (#12282)
+		// are the guards for that case.
 		age = 0
 	}
 	if age > in.Cfg.ResumeMaxIdle {

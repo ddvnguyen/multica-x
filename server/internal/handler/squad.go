@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -509,7 +510,12 @@ func (h *Handler) UpdateSquad(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		params.LeaderID = lid
-		newLeaderRuntimeBound = newLeader.RuntimeID.Valid
+		// A flag-enabled Role has no runtime by design — it resolves a tier
+		// at enqueue — so rotating to one is not an unrunnable leader
+		// (M-928). Without this the squad's autopilots pause with no path
+		// back, the same stranding as runtime teardown.
+		newLeaderRuntimeBound = newLeader.RuntimeID.Valid ||
+			(newLeader.Subtype == "role" && featureflags.AgentRoleTypeEnabledForWorkspace(r.Context(), h.FeatureFlags, workspaceID))
 	}
 
 	updated, err := qtx.UpdateSquad(r.Context(), params)

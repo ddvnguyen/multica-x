@@ -273,6 +273,7 @@ export function IslandApp({
         localeAdapter={localeAdapter}
         resources={{ [locale]: RESOURCES[locale] }}
         syncUserLocale={false}
+        surface="dsh-plugin"
       >
         <PortalContainerProvider container={portalHost}>
           <DshSessionOpenerProvider value={opener}>

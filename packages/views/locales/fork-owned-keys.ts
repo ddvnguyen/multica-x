@@ -270,12 +270,17 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "dialog.event_filter_add",
     "wakeups.batch_result",
   ],
+  billing: [
+    "launch.intro",
+    "launch.trial_title_without_name",
+  ],
   chat: [
     "header.view_profile",
     "window.tier.tier_for_next_turn",
     "window.tier.tier_auto",
   ],
   decisions: [],
+  reports: [],
   editor: [
     "mention.role_badge",
     "mention.tier_disabled",
@@ -297,6 +302,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "errors.mark_done_failed",
     "snooze.col_updates",
     "snooze.col_back",
+    "labels.failed_with_detail",
   ],
   issues: [
     "agent_question",
@@ -419,6 +425,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "comment.trigger_blocked_tier_waiting_capacity",
     "comment.trigger_blocked_short_tier_unavailable",
     "comment.trigger_blocked_short_tier_waiting_capacity",
+    "comment.steer_attachment_notice",
     "agent_activity.filter_active_label",
     "agent_live.is_waiting_local_directory",
     "agent_live.queued_elapsed_prefix",
@@ -461,6 +468,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "execution_log.tier_parked_detail",
     "execution_log.tier_explicit_detail",
     "execution_log.tier_auto_detail",
+    "execution_log.tier_failover_detail",
     "runs_timeline.stat_elapsed",
     "pickers.assignee.agent_runtime_required",
     "pickers.assignee.squad_runtime_required",
@@ -579,6 +587,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
   ],
   settings: [
     "composio",
+    "feedback_triage",
     "issue.opening.tab",
     "mmx",
     "preferences.appearance_title",
@@ -590,6 +599,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "page.tabs.wakeups",
     "tiers",
     "wakeups",
+    "dingtalk.identity_label",
   ],
   skills: [
     "actions.clear_selection",
@@ -637,6 +647,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
   modals: [
     "create_issue.tier.tier_auto_trigger",
     "create_issue.tier.tier_auto",
+    "feedback.view_reports",
   ],
   squads: [
     "detail_tabs",

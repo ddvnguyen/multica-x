@@ -147,7 +147,7 @@ export function AgentPresetEditor({ agentId, canEdit }: { agentId: string; canEd
           >
             {tiersQuery.isPending ? (
               <div className="flex items-center gap-2 px-3 py-4 text-caption text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
                 {t(($) => $.inspector.presets_loading)}
               </div>
             ) : tiers.length === 0 ? (

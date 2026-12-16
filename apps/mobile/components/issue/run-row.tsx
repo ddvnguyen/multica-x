@@ -16,6 +16,7 @@ import type { AgentTask } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { RunCancelButton } from "./run-cancel-button";
+import { TierStamp } from "./tier-stamp";
 import { useActorLookup } from "@/data/use-actor-name";
 import { runFailureBadgeLabel } from "@/lib/run-failure-badge";
 import { timeAgo } from "@/lib/time-ago";
@@ -67,6 +68,7 @@ export function RunRow({ task, issueId }: Props) {
             {timestamp ? timeAgo(timestamp) : ""}
           </Text>
         </View>
+        <TierStamp task={task} />
       </View>
       {isActive ? <RunCancelButton taskId={task.id} issueId={issueId} /> : null}
       {isTerminal ? (

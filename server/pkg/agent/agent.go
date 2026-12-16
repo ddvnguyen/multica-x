@@ -102,6 +102,13 @@ type ExecOptions struct {
 	// daemon-wide zero still disables the watchdog entirely, and an in-flight
 	// tool continues to use the separate tool watchdog budget.
 	IdleWatchdogTimeout time.Duration
+	// TierFirstOutputTimeout optionally shortens the first-output budget for an
+	// auto-tier claim (M-919): the server sends 30s for a cloud tier and 120s
+	// for a local tier, so a refusing tier moves on in tens of seconds while a
+	// slow local prefill keeps its minute-plus. Zero keeps the daemon's global
+	// DefaultAgentFirstOutputWatchdog, which is what an explicit pick and a
+	// tier-less run use. The daemon-wide watchdog zero (disabled) still wins.
+	TierFirstOutputTimeout time.Duration
 	// FirstOutputWatchdog is the effective bound the daemon's watchdog applies
 	// to a run that has produced no message yet: the first-output budget when
 	// it is armed, otherwise the idle window, and zero when the watchdog suite
@@ -649,6 +656,8 @@ func IsSupportedType(agentType string) bool {
 // no fallback — rather than silently inheriting a guess-based retry. Remove an
 // entry as soon as its backend learns to report rejections.
 var resumeRejectionUndetectable = map[string]bool{
+	// antigravity sets ResumeRejected when the resumed conversation is gone.
+	// Every other startup failure still has no rejection signal.
 	"antigravity": true,
 	"copilot":     true,
 	"cursor":      true,

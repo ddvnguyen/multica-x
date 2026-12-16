@@ -28,7 +28,7 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
-db "github.com/multica-ai/multica/server/pkg/db/generated"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
@@ -637,7 +637,9 @@ func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback,
 	var projectUUID pgtype.UUID
 	if err := projectUUID.Scan(projectIDStr); err != nil || !projectUUID.Valid {
 		slog.Warn("invalid feedback triage project id", append(logger.RequestAttrs(r), "error", err)...)
-		h.Metrics.RecordFeedbackTriageFailed("unconfigured")
+		if h.Metrics != nil {
+			h.Metrics.RecordFeedbackTriageFailed("unconfigured")
+		}
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	proj, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectUUID, WorkspaceID: targetWS})
@@ -712,7 +714,9 @@ func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback,
 	res, err := h.IssueService.Create(r.Context(), params, service.IssueCreateOpts{})
 	if err != nil {
 		slog.Warn("create feedback triage card failed", append(logger.RequestAttrs(r), "error", err, "feedback_id", uuidToString(fb.ID))...)
-		h.Metrics.RecordFeedbackTriageFailed("create_failed")
+		if h.Metrics != nil {
+			h.Metrics.RecordFeedbackTriageFailed("create_failed")
+		}
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	if _, err := h.Queries.LinkFeedbackIssue(r.Context(), db.LinkFeedbackIssueParams{
@@ -723,7 +727,9 @@ func (h *Handler) maybeCreateFeedbackTriageCard(r *http.Request, fb db.Feedback,
 	}
 
 	if failureReason != "" {
-		h.Metrics.RecordFeedbackTriageFailed(failureReason)
+		if h.Metrics != nil {
+			h.Metrics.RecordFeedbackTriageFailed(failureReason)
+		}
 		warning := "⚠️ Feedback triage misconfigured: " + failureReason + ". Card filed unassigned."
 		_, _ = h.Queries.CreateComment(r.Context(), db.CreateCommentParams{
 			ID:          dbid.NewV7(),
@@ -985,6 +991,43 @@ func SweepFeedbackScreenshots(ctx context.Context, queries *db.Queries, store sw
 	return deleted, nil
 }
 
+// feedbackHostFromMetadata pulls the stored host context out of a feedback
+// row's metadata column, or nil when the report carried none. The queue reads
+// rows (not the PATCH payload) so the host badge never costs a second query.
+func feedbackHostFromMetadata(raw []byte) *FeedbackHostContext {
+	if len(raw) == 0 {
+		return nil
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal(raw, &metadata); err != nil {
+		return nil
+	}
+	v, ok := metadata["host"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	host := &FeedbackHostContext{}
+	if s, ok := v["host"].(string); ok {
+		host.Host = s
+	}
+	if s, ok := v["version"].(string); ok {
+		host.Version = s
+	}
+	if s, ok := v["route"].(string); ok {
+		host.Route = s
+	}
+	if s, ok := v["viewport"].(string); ok {
+		host.Viewport = s
+	}
+	if s, ok := v["theme"].(string); ok {
+		host.Theme = s
+	}
+	if host.Host == "" {
+		return nil
+	}
+	return host
+}
+
 // FeedbackListItem is one row of the Reports queue (M-844).
 type FeedbackListItem struct {
 	ID                string `json:"id"`
@@ -1001,6 +1044,12 @@ type FeedbackListItem struct {
 	IssueStatus       string `json:"issue_status,omitempty"`
 	IssueAssigneeID   string `json:"issue_assignee_id,omitempty"`
 	IssueAssigneeType string `json:"issue_assignee_type,omitempty"`
+	// IssueWorkspaceSlug is the slug of the workspace the linked card lives in,
+	// which is the triage target and not necessarily the reporter's workspace,
+	// so the queue can link to the card without guessing a slug.
+	IssueWorkspaceSlug string `json:"issue_workspace_slug,omitempty"`
+	// Host is the client-sniffed host context, for the row's host badge.
+	Host *FeedbackHostContext `json:"host,omitempty"`
 }
 
 // FeedbackDetail is the full report row (M-844).
@@ -1019,6 +1068,8 @@ type FeedbackDetail struct {
 	ScreenshotURL   string         `json:"screenshot_url,omitempty"`
 	IssueID         string         `json:"issue_id,omitempty"`
 	IssueIdentifier string         `json:"issue_identifier,omitempty"`
+	// See FeedbackListItem.IssueWorkspaceSlug.
+	IssueWorkspaceSlug string `json:"issue_workspace_slug,omitempty"`
 }
 
 // ListFeedback serves GET /api/feedback.
@@ -1112,6 +1163,10 @@ func (h *Handler) ListFeedback(w http.ResponseWriter, r *http.Request) {
 		if row.IssueAssigneeType.Valid {
 			item.IssueAssigneeType = row.IssueAssigneeType.String
 		}
+		if v, ok := row.IssueWorkspaceSlug.(string); ok {
+			item.IssueWorkspaceSlug = v
+		}
+		item.Host = feedbackHostFromMetadata(row.Metadata)
 		out = append(out, item)
 	}
 	// next cursor
@@ -1190,6 +1245,9 @@ func (h *Handler) GetFeedbackDetail(w http.ResponseWriter, r *http.Request) {
 		detail.IssueID = uuidToString(fb.IssueID)
 		if iss, err := h.Queries.GetIssue(r.Context(), fb.IssueID); err == nil {
 			detail.IssueIdentifier = service.IssueIdentifier(h.getIssuePrefix(r.Context(), iss.WorkspaceID), iss.Number)
+			if ws, err := h.Queries.GetWorkspace(r.Context(), iss.WorkspaceID); err == nil {
+				detail.IssueWorkspaceSlug = ws.Slug
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, detail)
@@ -1318,30 +1376,10 @@ func (h *Handler) PatchFeedback(w http.ResponseWriter, r *http.Request) {
 		var host *FeedbackHostContext
 		var urlStr string
 		var clientLogs *FeedbackClientLogs
+		host = feedbackHostFromMetadata(fb.Metadata)
 		if metadata != nil {
 			if v, ok := metadata["url"].(string); ok {
 				urlStr = v
-			}
-			if v, ok := metadata["host"].(map[string]any); ok {
-				hh := &FeedbackHostContext{}
-				if s, ok := v["host"].(string); ok {
-					hh.Host = s
-				}
-				if s, ok := v["version"].(string); ok {
-					hh.Version = s
-				}
-				if s, ok := v["route"].(string); ok {
-					hh.Route = s
-				}
-				if s, ok := v["viewport"].(string); ok {
-					hh.Viewport = s
-				}
-				if s, ok := v["theme"].(string); ok {
-					hh.Theme = s
-				}
-				if hh.Host != "" {
-					host = hh
-				}
 			}
 			if v, ok := metadata["client_logs"]; ok {
 				if b, err := json.Marshal(v); err == nil {
@@ -1407,34 +1445,9 @@ func (h *Handler) UpdateFeedbackTriageSettings(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	targetWS := wsUUID
-	if strings.TrimSpace(req.TargetWorkspaceID) != "" {
-		u, err := uuid.Parse(strings.TrimSpace(req.TargetWorkspaceID))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid target_workspace_id")
-			return
-		}
-		targetWS = pgtype.UUID{Bytes: u, Valid: true}
-	}
-	// Validate project ids against the target workspace.
-	projectIDs := []string{req.DefaultProjectID}
-	for _, v := range req.RoutesByType {
-		projectIDs = append(projectIDs, v)
-	}
-	for _, pid := range projectIDs {
-		pid = strings.TrimSpace(pid)
-		if pid == "" {
-			continue
-		}
-		pu, err := uuid.Parse(pid)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid project id")
-			return
-		}
-		if _, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: pgtype.UUID{Bytes: pu, Valid: true}, WorkspaceID: targetWS}); err != nil {
-			writeError(w, http.StatusBadRequest, "project not found in target workspace")
-			return
-		}
+	if err := h.validateFeedbackTriageSettings(r.Context(), wsUUID, req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	updated, err := h.setWorkspaceSetting(r, workspaceID, "feedback_triage", req)
 	if err != nil {
@@ -1444,4 +1457,47 @@ func (h *Handler) UpdateFeedbackTriageSettings(w http.ResponseWriter, r *http.Re
 	}
 	h.publishWorkspaceSettingsChanged(r, updated)
 	writeJSON(w, http.StatusOK, map[string]any{"feedback_triage": req, "editable": true})
+}
+
+// validateFeedbackTriageSettings checks that a feedback_triage settings object
+// is well-formed: project ids must resolve to projects in the target workspace
+// (or the source workspace when target_workspace_id is unset). Both the
+// dedicated triage-settings endpoint and the generic workspace settings PATCH
+// go through this check so neither path can store a routing target that would
+// file cards into an unrelated or missing project.
+func (h *Handler) validateFeedbackTriageSettings(ctx context.Context, sourceWS pgtype.UUID, settings feedbackTriageSettings) error {
+	targetWS := sourceWS
+	if v := strings.TrimSpace(settings.TargetWorkspaceID); v != "" {
+		u, err := uuid.Parse(v)
+		if err != nil {
+			return fmt.Errorf("feedback_triage.target_workspace_id must be a valid uuid")
+		}
+		targetWS = pgtype.UUID{Bytes: u, Valid: true}
+	}
+	if !targetWS.Valid {
+		return fmt.Errorf("feedback_triage.target_workspace_id invalid")
+	}
+	checkProject := func(id string) error {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return nil
+		}
+		var pu pgtype.UUID
+		if err := pu.Scan(id); err != nil || !pu.Valid {
+			return fmt.Errorf("feedback_triage project id %q is not a valid uuid", id)
+		}
+		if _, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{ID: pu, WorkspaceID: targetWS}); err != nil {
+			return fmt.Errorf("feedback_triage project id %q is not a project in the target workspace", id)
+		}
+		return nil
+	}
+	if err := checkProject(settings.DefaultProjectID); err != nil {
+		return err
+	}
+	for _, id := range settings.RoutesByType {
+		if err := checkProject(id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

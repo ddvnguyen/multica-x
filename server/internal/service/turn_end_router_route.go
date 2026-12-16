@@ -132,7 +132,7 @@ func (s *TaskService) maybeRouteGreenPRInTx(ctx context.Context, q *db.Queries, 
 }
 
 func (s *TaskService) createPRReviewWakeupInTx(ctx context.Context, q *db.Queries, issue db.Issue, source db.AgentTaskQueue, step string) (string, string, error) {
-	target, availability, err := selectTurnEndRouterAgent(ctx, q, issue, "architect")
+	target, availability, err := selectTurnEndRouterAgent(ctx, q, issue, "architect", s.FeatureFlags)
 	if err != nil {
 		slog.Warn("turn-end-router: PR review fallback unavailable", "issue_id", util.UUIDToString(issue.ID), "reason", availability, "error", err)
 		return "suppressed:" + availability, "", nil
@@ -189,7 +189,7 @@ func (s *TaskService) routeAgentInTx(ctx context.Context, q *db.Queries, issue d
 	if mode == "off" {
 		return "suppressed:mode_off", "", nil
 	}
-	target, availability, err := selectTurnEndRouterAgent(ctx, q, issue, destination)
+	target, availability, err := selectTurnEndRouterAgent(ctx, q, issue, destination, s.FeatureFlags)
 	if err != nil {
 		slog.Warn("turn-end-router: role selection unavailable", "issue_id", util.UUIDToString(issue.ID), "destination", destination, "reason", availability, "error", err)
 		return "suppressed:" + availability, "", nil

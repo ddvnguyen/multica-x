@@ -6,6 +6,7 @@ let storedDraftMessage = "saved draft";
 let liveEditorMarkdown = "";
 const feedbackMocks = vi.hoisted(() => ({
   getShareableUrl: vi.fn((path: string) => `https://app.example${path}`),
+  push: vi.fn(),
   mutateAsync: vi.fn(),
   captureScreenshot: vi.fn(async (): Promise<{ blob: Blob; width: number; height: number } | null> => null),
   // The fragment the adapter reports for the page the modal is opened from.
@@ -55,6 +56,7 @@ vi.mock("../i18n", () => ({
           report_include_screenshot_hint: "Captures this dialog.",
           report_include_logs: "Include recent errors and API calls",
           report_screenshot_attached: "Screenshot attached",
+          view_reports: "View reports",
         },
         // The `editor` namespace's shared upload-gate copy. This mock ignores
         // the namespace argument, so both bundles live in one object.
@@ -65,7 +67,15 @@ vi.mock("../i18n", () => ({
   }),
 }));
 
-vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ id: "ws1" }) }));
+vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => ({ id: "ws1", slug: "test-workspace" }),
+  // The modal navigates through the path builders, never a literal path.
+  useWorkspacePaths: () => ({
+    reports: () => "/test-workspace/reports",
+    issueDetail: (ref: string) => `/test-workspace/issues/${ref}`,
+  }),
+  issueRouteRef: (issue: { identifier?: string | null }) => issue.identifier ?? "",
+}));
 // Only the adapter is stubbed: `currentPath()` stays real, because how it
 // composes pathname + search + fragment is exactly what these tests check.
 vi.mock("../navigation", async (importOriginal) => ({
@@ -75,6 +85,7 @@ vi.mock("../navigation", async (importOriginal) => ({
     searchParams: new URLSearchParams("view=board"),
     hash: feedbackMocks.hash.current,
     getShareableUrl: feedbackMocks.getShareableUrl,
+    push: feedbackMocks.push,
   }),
 }));
 vi.mock("@multica/core/hooks/use-file-upload", () => ({
@@ -168,6 +179,7 @@ describe("FeedbackModal", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     feedbackMocks.mutateAsync.mockReset().mockResolvedValue(undefined);
     feedbackMocks.getShareableUrl.mockClear();
+    feedbackMocks.push.mockReset();
     feedbackMocks.hash.current = "";
   });
 
@@ -191,6 +203,17 @@ describe("FeedbackModal", () => {
     expect(screen.getByLabelText("feedback editor")).toHaveValue(
       "saved draft\n\n---\n\nkind: desktop_route_error",
     );
+  });
+
+  it("opens the Reports view at the workspace path and closes the modal (M-905)", () => {
+    storedDraftMessage = "";
+    const onClose = vi.fn();
+    render(<FeedbackModal onClose={onClose} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "View reports" }));
+
+    expect(feedbackMocks.push).toHaveBeenCalledWith("/test-workspace/reports");
+    expect(onClose).toHaveBeenCalled();
   });
 
   it("submits the editor's latest markdown before debounced state catches up", async () => {
@@ -422,8 +445,8 @@ describe("FeedbackModal", () => {
     it("omits screenshot and logs when unticked", async () => {
       storedDraftMessage = "";
       render(<FeedbackModal onClose={vi.fn()} data={{ report: true }} />);
-      fireEvent.click(screen.getByLabelText("Include screenshot"));
-      fireEvent.click(screen.getByLabelText("Include recent errors and API calls"));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Include screenshot" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Include recent errors and API calls" }));
 
       const editor = screen.getByLabelText("feedback editor");
       fireEvent.change(editor, { target: { value: "no attachments" } });

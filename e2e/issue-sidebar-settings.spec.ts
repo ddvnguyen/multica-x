@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { createTestApi, loginAsDefault, waitForPageText } from "./helpers";
+import {
+  createTestApi,
+  gotoWithRetry,
+  loginAsDefault,
+  waitForPageText,
+} from "./helpers";
 
 for (const height of [420, 900]) {
   test(`sidebar settings contain switch hit areas at ${height}px height`, async ({ page }) => {
@@ -8,7 +13,7 @@ for (const height of [420, 900]) {
     try {
       const issue = await api.createIssue("Sidebar settings overflow regression");
       const slug = await loginAsDefault(page);
-      await page.goto(`/${slug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
+      await gotoWithRetry(page, `/${slug}/issues/${issue.identifier}`);
       await waitForPageText(page, issue.title);
       await page.getByRole("button", { name: "Customize sidebar", exact: true }).click();
       const settings = page.getByRole("dialog");

@@ -306,18 +306,6 @@ WHERE id = $1
   AND kind = 'webhook'
 RETURNING *;
 
--- name: SetAutopilotTriggerWebhookToken :one
--- Sets the webhook token at creation time. CreateAutopilotTrigger inserts the
--- row first (using its full 8-arg signature), then this query attaches the
--- token. Splitting the create + token-set keeps the existing CreateAutopilotTrigger
--- query usable by the schedule path without forcing every caller to think
--- about webhook_token.
-UPDATE autopilot_trigger
-SET webhook_token = $2,
-    updated_at = now()
-WHERE id = $1
-RETURNING *;
-
 -- name: SetAutopilotTriggerSigningSecret :one
 -- Writes the signing secret for a webhook trigger. Kept as a dedicated query
 -- (not a field on UpdateAutopilotTrigger) so the request body for the
@@ -644,16 +632,35 @@ ORDER BY t.id;
 -- accountable + originator_source='unattributed' so the row is still not a
 -- NULL-source bypass (MUL-4302 §2).
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid) AS runtime_id
+    SELECT a.id, CASE
+        WHEN COALESCE(sqlc.narg(tier_parked)::boolean, FALSE) THEN NULL
+        WHEN sqlc.narg(tier_id)::uuid IS NOT NULL
+          OR sqlc.narg(model_override)::text IS NOT NULL
+          OR sqlc.narg(thinking_level_override)::text IS NOT NULL
+          OR sqlc.narg(service_tier_override)::text IS NOT NULL
+        THEN sqlc.narg(runtime_id)::uuid
+        ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid)
+    END AS runtime_id
     FROM agent a
     WHERE a.id = sqlc.arg(agent_id)
-      AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid))
+      AND lock_task_owner_rows(a.id, NULL, CASE
+        WHEN COALESCE(sqlc.narg(tier_parked)::boolean, FALSE) THEN NULL
+        WHEN sqlc.narg(tier_id)::uuid IS NOT NULL
+          OR sqlc.narg(model_override)::text IS NOT NULL
+          OR sqlc.narg(thinking_level_override)::text IS NOT NULL
+          OR sqlc.narg(service_tier_override)::text IS NOT NULL
+        THEN sqlc.narg(runtime_id)::uuid
+        ELSE COALESCE(a.runtime_id, sqlc.narg(runtime_id)::uuid)
+      END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, autopilot_run_id, trigger_summary,
     originator_user_id, accountable_user_id, rule_version_id,
     originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
+    model_override, thinking_level_override, service_tier_override,
+    tier_id, tier_member_id, tier_parked, tier_explicit,
+    tier_quality_fallback, tier_quality_unverified,
     id
 )
 SELECT
@@ -664,6 +671,15 @@ SELECT
     sqlc.narg(originator_source),
     sqlc.narg(trigger_evidence_kind),
     sqlc.narg(trigger_evidence_ref_id),
+    sqlc.narg(model_override),
+    sqlc.narg(thinking_level_override),
+    sqlc.narg(service_tier_override),
+    sqlc.narg(tier_id),
+    sqlc.narg(tier_member_id),
+    COALESCE(sqlc.narg(tier_parked)::boolean, FALSE),
+    COALESCE(sqlc.narg(tier_explicit)::boolean, FALSE),
+    COALESCE(sqlc.narg(tier_quality_fallback)::boolean, FALSE),
+    COALESCE(sqlc.narg(tier_quality_unverified)::boolean, FALSE),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING *;
@@ -862,11 +878,6 @@ RETURNING *;
 -- name: DeleteAutopilotCollaborator :exec
 DELETE FROM autopilot_collaborator
 WHERE autopilot_id = $1 AND user_type = $2 AND user_id = $3;
-
--- name: DeleteAutopilotCollaboratorsForAutopilot :exec
--- Application-layer cleanup run inside the autopilot delete transaction.
-DELETE FROM autopilot_collaborator
-WHERE autopilot_id = $1;
 
 -- name: DeleteAutopilotCollaboratorsByMember :exec
 -- Collaborator grants carry no FK, so member removal must prune them in the

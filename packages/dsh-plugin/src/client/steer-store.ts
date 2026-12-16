@@ -30,8 +30,16 @@ export interface OwnedSession {
   taskId: string;
   /** The issue the run belongs to; the supplement route is issue-scoped. */
   issueId: string;
+  /** Human-readable issue key (e.g. `M-846`) when supplied by the snapshot. */
+  issueIdentifier?: string;
   /** Agent that owns the run, for the takeover's header line. */
   agentId: string;
+}
+
+/** Indicator state for a dsh session owned by an MMX task. */
+export interface SessionIndicator {
+  readonly owner: OwnedSession;
+  readonly status: "running" | "ended";
 }
 
 /** One message this composer queued, with the state the server last reported. */
@@ -49,6 +57,7 @@ export interface QueuedSupplement {
 }
 
 let owned = new Map<string, OwnedSession>();
+let ended = new Map<string, OwnedSession>();
 const listeners = new Set<() => void>();
 const queued = new Map<string, QueuedSupplement[]>();
 
@@ -82,15 +91,26 @@ export function setAgentTasks(tasks: readonly AgentTask[] | null | undefined): v
       clashes.add(sessionId);
       continue;
     }
+    const issueIdentifier = task.issue_identifier?.trim();
     next.set(sessionId, {
       taskId: task.id,
       issueId: task.issue_id,
+      ...(issueIdentifier ? { issueIdentifier } : {}),
       agentId: task.agent_id,
     });
   }
   for (const sessionId of clashes) next.delete(sessionId);
-  if (sameOwners(owned, next)) return;
+  const nextEnded = new Map(ended);
+  for (const sessionId of clashes) nextEnded.delete(sessionId);
+  for (const sessionId of next.keys()) nextEnded.delete(sessionId);
+  for (const [sessionId, prev] of owned) {
+    if (!next.has(sessionId) && !clashes.has(sessionId)) {
+      nextEnded.set(sessionId, prev);
+    }
+  }
+  if (sameOwners(owned, next) && sameOwners(ended, nextEnded)) return;
   owned = next;
+  ended = nextEnded;
   notify();
 }
 
@@ -98,6 +118,16 @@ export function setAgentTasks(tasks: readonly AgentTask[] | null | undefined): v
 export function selectOwnedSession(sessionId: string | undefined | null): OwnedSession | null {
   if (sessionId === undefined || sessionId === null) return null;
   return owned.get(sessionId) ?? null;
+}
+
+/** The MMX task indicator for a dsh session (running or recently ended), or null. */
+export function selectSessionIndicator(sessionId: string | undefined | null): SessionIndicator | null {
+  if (sessionId === undefined || sessionId === null) return null;
+  const live = owned.get(sessionId);
+  if (live !== undefined) return { owner: live, status: "running" };
+  const past = ended.get(sessionId);
+  if (past !== undefined) return { owner: past, status: "ended" };
+  return null;
 }
 
 /** Observe ownership and queue changes; the returned function unsubscribes. */
@@ -134,6 +164,7 @@ export function removeQueued(taskId: string, commentId: string): void {
 /** Clear everything. Tests only: a page reload is what ends a real store. */
 export function resetSteerStore(): void {
   owned = new Map();
+  ended = new Map();
   queued.clear();
   notify();
 }
@@ -149,6 +180,7 @@ function sameOwners(a: Map<string, OwnedSession>, b: Map<string, OwnedSession>):
     if (other === undefined) return false;
     if (other.taskId !== value.taskId) return false;
     if (other.issueId !== value.issueId) return false;
+    if (other.issueIdentifier !== value.issueIdentifier) return false;
     if (other.agentId !== value.agentId) return false;
   }
   return true;

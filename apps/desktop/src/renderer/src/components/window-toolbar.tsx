@@ -28,6 +28,7 @@ import {
 } from "@multica/views/layout";
 import { ActionShortcutKeycaps } from "@multica/views/common/shortcut-keycaps";
 import { useT } from "@multica/views/i18n";
+import { useWindowChrome } from "../hooks/use-window-chrome";
 import { useTabHistory } from "@multica/views/tabs";
 import { browsingHistoryKeyForUrl } from "@multica/core/tabs";
 
@@ -177,6 +178,7 @@ function HistoryMenuItem({
 
 export function WindowToolbar() {
   const { t } = useT("layout");
+  const { toolbarLeadingInset, toolbarWidth } = useWindowChrome();
   const shell = useAppShell();
   const {
     canGoBack,
@@ -258,8 +260,8 @@ export function WindowToolbar() {
       style={
         {
           WebkitAppRegion: "drag",
-          width: WINDOW_TOOLBAR_CLEARANCE,
-          paddingLeft: TRAFFIC_LIGHT_CLEARANCE,
+          width: toolbarWidth,
+          paddingLeft: toolbarLeadingInset,
         } as React.CSSProperties
       }
     >

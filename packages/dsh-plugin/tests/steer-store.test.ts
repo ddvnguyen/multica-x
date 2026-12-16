@@ -7,6 +7,7 @@ import {
   removeQueued,
   resetSteerStore,
   selectOwnedSession,
+  selectSessionIndicator,
   setAgentTasks,
   subscribe,
   TASK_SUPPLEMENT_CAPABILITY,
@@ -119,6 +120,36 @@ describe("ownership map", () => {
     unsubscribe();
     setAgentTasks([]);
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("tracks running and ended state for selectSessionIndicator, and clears on clash", () => {
+    setAgentTasks([task({ id: "t-1", issue_identifier: "M-846" })]);
+    expect(selectSessionIndicator("sess-1")).toEqual({
+      owner: {
+        taskId: "t-1",
+        issueId: "issue-1",
+        issueIdentifier: "M-846",
+        agentId: "agent-1",
+      },
+      status: "running",
+    });
+
+    // Run ends: selectOwnedSession becomes null, indicator transitions to ended.
+    setAgentTasks([task({ id: "t-1", status: "completed", issue_identifier: "M-846" })]);
+    expect(selectOwnedSession("sess-1")).toBeNull();
+    expect(selectSessionIndicator("sess-1")).toEqual({
+      owner: {
+        taskId: "t-1",
+        issueId: "issue-1",
+        issueIdentifier: "M-846",
+        agentId: "agent-1",
+      },
+      status: "ended",
+    });
+
+    // Two running owners clash: both selectOwnedSession and selectSessionIndicator decline.
+    setAgentTasks([task({ id: "t-1" }), task({ id: "t-2" })]);
+    expect(selectSessionIndicator("sess-1")).toBeNull();
   });
 });
 

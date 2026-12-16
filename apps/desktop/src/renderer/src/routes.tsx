@@ -30,14 +30,11 @@ import { DesktopChooseRuntimePage } from "./components/desktop-choose-runtime-pa
 import { AgentCreatedPage } from "./pages/agent-created-page";
 import { SquadsPage, SquadDetailPage as SquadDetailPageView } from "@multica/views/squads/components";
 import { AllViewsPage } from "@multica/views/issue-views";
+import { ReportsPage } from "@multica/views/reports";
 import { InboxPage } from "@multica/views/inbox";
 import { DecisionsPage } from "@multica/views/decisions";
 import { ChatPage } from "@multica/views/chat";
-import { SettingsPage } from "@multica/views/settings";
-import { useT } from "@multica/views/i18n";
-import { Download, Server } from "@multica/ui/icons";
-import { DaemonSettingsTab } from "./components/daemon-settings-tab";
-import { UpdatesSettingsTab } from "./components/updates-settings-tab";
+import { DesktopSettingsRoute } from "./pages/settings-page";
 import { WorkspaceRouteLayout } from "./components/workspace-route-layout";
 import { DesktopRouteErrorPage } from "./components/route-error-page";
 import { IssueViewUrlSync } from "./platform/issue-view-tabs";
@@ -45,33 +42,6 @@ import { useRenderedRouteStore } from "./stores/rendered-route-store";
 
 const WORKSPACE_VIEW_SCOPE = { scope_type: "workspace" } as const;
 const MY_VIEW_SCOPE = { scope_type: "my" } as const;
-
-/**
- * Wraps `SettingsPage` so the desktop-only extra tabs can pull their labels
- * from i18n. The route element has to be a component (not a literal JSX
- * value) for `useT` to run.
- */
-function DesktopSettingsRoute() {
-  const { t } = useT("settings");
-  return (
-    <SettingsPage
-      extraDeviceTabs={[
-        {
-          value: "daemon",
-          label: t(($) => $.desktop.daemon.title),
-          icon: Server,
-          content: <DaemonSettingsTab />,
-        },
-        {
-          value: "updates",
-          label: t(($) => $.desktop.tabs.updates),
-          icon: Download,
-          content: <UpdatesSettingsTab />,
-        },
-      ]}
-    />
-  );
-}
 
 /**
  * Publishes the committed pathname. A layout effect, so the shell's update
@@ -179,6 +149,7 @@ export const appRoutes: RouteObject[] = [
           { path: "members/:id", element: <MemberDetailPage /> },
           { path: "squads", element: <SquadsPage /> },
           { path: "views", element: <AllViewsPage /> },
+          { path: "reports", element: <ReportsPage /> },
           { path: "squads/:id", element: <SquadDetailPageView /> },
           { path: "inbox", element: <InboxPage /> },
           { path: "decisions", element: <DecisionsPage /> },

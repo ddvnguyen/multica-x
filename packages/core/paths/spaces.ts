@@ -35,6 +35,8 @@ const SPACE_BY_SEGMENT: Record<string, AppSpaceId> = {
   issues: "work",
   projects: "work",
   views: "work",
+  // The Feedback Triage queue is reached from the Work panel (M-905).
+  reports: "work",
   decisions: "decisions",
   agents: "team",
   squads: "team",

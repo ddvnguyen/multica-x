@@ -146,7 +146,7 @@ export function ChatTabLeading({
         data-chat-tab-running
         className="flex size-4 shrink-0 items-center justify-center"
       >
-        <Loader2 aria-hidden className="size-3.5 animate-spin" />
+        <Loader2 aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />
       </span>
     );
   }

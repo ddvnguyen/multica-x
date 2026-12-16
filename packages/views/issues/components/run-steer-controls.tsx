@@ -170,7 +170,7 @@ function SteerableRun({
                     : "text-muted-foreground hover:bg-accent hover:text-foreground",
                 )}
               >
-                {sending === "queue" && <Loader2 className="h-3 w-3 animate-spin" />}
+                {sending === "queue" && <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />}
                 {t(($) => $.execution_log.steer_queue)}
               </button>
             )}
@@ -185,7 +185,7 @@ function SteerableRun({
                   : "text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
-              {sending === "steer" && <Loader2 className="h-3 w-3 animate-spin" />}
+              {sending === "steer" && <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />}
               {t(($) => $.execution_log.steer_now)}
             </button>
           </div>

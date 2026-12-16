@@ -188,6 +188,23 @@ WHERE id = $1
   AND trigger_evidence_kind = 'plan_verdict'
 RETURNING *;
 
+-- name: SettleParkedAskPlanTask :one
+-- M-928: settle a parked ask/plan task whose card was answered or verdict
+-- applied and whose resume run (or pending-slot handoff) is now enqueued. The
+-- parked row keeps its evidence kind + ref so the resume lineage stays
+-- intact, but it is terminal now: sweeps and liveness checks must read zero
+-- active human waits for the issue. CAS on blocked + wait_reason keeps a
+-- concurrent cancel/timeout from double-settling.
+UPDATE agent_task_queue
+SET status = 'completed',
+    completed_at = now(),
+    wait_reason = NULL,
+    prepare_lease_expires_at = NULL
+WHERE id = $1
+  AND status = 'blocked'
+  AND wait_reason = 'awaiting human answer'
+RETURNING *;
+
 -- name: RecordAgentPlanReview :one
 -- Verdict history append (587). Nothing here is ever updated.
 INSERT INTO agent_plan_review (

@@ -539,6 +539,16 @@ SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
 		}
 	}
 
+	// The web list and board render from this endpoint, not from GET
+	// /api/issues, so the M-907 latest-run stamp must be hydrated here too —
+	// one batched query per page, after the snapshot commit, like the list and
+	// grouped paths.
+	rowPtrs := make([]*IssueResponse, len(responseRows))
+	for index := range responseRows {
+		rowPtrs[index] = &responseRows[index].Issue
+	}
+	baseHandler.hydrateIssueRunStampPtrs(r.Context(), compiled.workspaceID, rowPtrs)
+
 	response := issueTableRowsResponse{
 		QueryFingerprint: compiled.fingerprint,
 		GroupKey:         groupKey,

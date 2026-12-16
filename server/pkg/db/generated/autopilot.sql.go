@@ -305,16 +305,35 @@ func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRun
 const createAutopilotTask = `-- name: CreateAutopilotTask :one
 
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $12::uuid) AS runtime_id
+    SELECT a.id, CASE
+        WHEN COALESCE($16::boolean, FALSE) THEN NULL
+        WHEN $14::uuid IS NOT NULL
+          OR $11::text IS NOT NULL
+          OR $12::text IS NOT NULL
+          OR $13::text IS NOT NULL
+        THEN $21::uuid
+        ELSE COALESCE(a.runtime_id, $21::uuid)
+    END AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, NULL, COALESCE(a.runtime_id, $12::uuid))
+      AND lock_task_owner_rows(a.id, NULL, CASE
+        WHEN COALESCE($16::boolean, FALSE) THEN NULL
+        WHEN $14::uuid IS NOT NULL
+          OR $11::text IS NOT NULL
+          OR $12::text IS NOT NULL
+          OR $13::text IS NOT NULL
+        THEN $21::uuid
+        ELSE COALESCE(a.runtime_id, $21::uuid)
+      END)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, autopilot_run_id, trigger_summary,
     originator_user_id, accountable_user_id, rule_version_id,
     originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
+    model_override, thinking_level_override, service_tier_override,
+    tier_id, tier_member_id, tier_parked, tier_explicit,
+    tier_quality_fallback, tier_quality_unverified,
     id
 )
 SELECT
@@ -325,24 +344,42 @@ SELECT
     $8,
     $9,
     $10,
-    COALESCE($11::uuid, gen_random_uuid())
+    $11,
+    $12,
+    $13,
+    $14,
+    $15,
+    COALESCE($16::boolean, FALSE),
+    COALESCE($17::boolean, FALSE),
+    COALESCE($18::boolean, FALSE),
+    COALESCE($19::boolean, FALSE),
+    COALESCE($20::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id
 `
 
 type CreateAutopilotTaskParams struct {
-	AgentID              pgtype.UUID `json:"agent_id"`
-	Priority             int32       `json:"priority"`
-	AutopilotRunID       pgtype.UUID `json:"autopilot_run_id"`
-	TriggerSummary       pgtype.Text `json:"trigger_summary"`
-	OriginatorUserID     pgtype.UUID `json:"originator_user_id"`
-	AccountableUserID    pgtype.UUID `json:"accountable_user_id"`
-	RuleVersionID        pgtype.UUID `json:"rule_version_id"`
-	OriginatorSource     pgtype.Text `json:"originator_source"`
-	TriggerEvidenceKind  pgtype.Text `json:"trigger_evidence_kind"`
-	TriggerEvidenceRefID pgtype.UUID `json:"trigger_evidence_ref_id"`
-	ID                   pgtype.UUID `json:"id"`
-	RuntimeID            pgtype.UUID `json:"runtime_id"`
+	AgentID               pgtype.UUID `json:"agent_id"`
+	Priority              int32       `json:"priority"`
+	AutopilotRunID        pgtype.UUID `json:"autopilot_run_id"`
+	TriggerSummary        pgtype.Text `json:"trigger_summary"`
+	OriginatorUserID      pgtype.UUID `json:"originator_user_id"`
+	AccountableUserID     pgtype.UUID `json:"accountable_user_id"`
+	RuleVersionID         pgtype.UUID `json:"rule_version_id"`
+	OriginatorSource      pgtype.Text `json:"originator_source"`
+	TriggerEvidenceKind   pgtype.Text `json:"trigger_evidence_kind"`
+	TriggerEvidenceRefID  pgtype.UUID `json:"trigger_evidence_ref_id"`
+	ModelOverride         pgtype.Text `json:"model_override"`
+	ThinkingLevelOverride pgtype.Text `json:"thinking_level_override"`
+	ServiceTierOverride   pgtype.Text `json:"service_tier_override"`
+	TierID                pgtype.UUID `json:"tier_id"`
+	TierMemberID          pgtype.UUID `json:"tier_member_id"`
+	TierParked            pgtype.Bool `json:"tier_parked"`
+	TierExplicit          pgtype.Bool `json:"tier_explicit"`
+	TierQualityFallback   pgtype.Bool `json:"tier_quality_fallback"`
+	TierQualityUnverified pgtype.Bool `json:"tier_quality_unverified"`
+	ID                    pgtype.UUID `json:"id"`
+	RuntimeID             pgtype.UUID `json:"runtime_id"`
 }
 
 // =====================
@@ -376,6 +413,15 @@ func (q *Queries) CreateAutopilotTask(ctx context.Context, arg CreateAutopilotTa
 		arg.OriginatorSource,
 		arg.TriggerEvidenceKind,
 		arg.TriggerEvidenceRefID,
+		arg.ModelOverride,
+		arg.ThinkingLevelOverride,
+		arg.ServiceTierOverride,
+		arg.TierID,
+		arg.TierMemberID,
+		arg.TierParked,
+		arg.TierExplicit,
+		arg.TierQualityFallback,
+		arg.TierQualityUnverified,
 		arg.ID,
 		arg.RuntimeID,
 	)
@@ -572,17 +618,6 @@ type DeleteAutopilotCollaboratorsByMemberParams struct {
 // they were granted before. Scoped to the workspace like the subscriber prune.
 func (q *Queries) DeleteAutopilotCollaboratorsByMember(ctx context.Context, arg DeleteAutopilotCollaboratorsByMemberParams) error {
 	_, err := q.db.Exec(ctx, deleteAutopilotCollaboratorsByMember, arg.WorkspaceID, arg.UserID)
-	return err
-}
-
-const deleteAutopilotCollaboratorsForAutopilot = `-- name: DeleteAutopilotCollaboratorsForAutopilot :exec
-DELETE FROM autopilot_collaborator
-WHERE autopilot_id = $1
-`
-
-// Application-layer cleanup run inside the autopilot delete transaction.
-func (q *Queries) DeleteAutopilotCollaboratorsForAutopilot(ctx context.Context, autopilotID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteAutopilotCollaboratorsForAutopilot, autopilotID)
 	return err
 }
 
@@ -2374,51 +2409,6 @@ type SetAutopilotTriggerSigningSecretParams struct {
 // webhook triggers to avoid corrupting unrelated state.
 func (q *Queries) SetAutopilotTriggerSigningSecret(ctx context.Context, arg SetAutopilotTriggerSigningSecretParams) (AutopilotTrigger, error) {
 	row := q.db.QueryRow(ctx, setAutopilotTriggerSigningSecret, arg.ID, arg.SigningSecret)
-	var i AutopilotTrigger
-	err := row.Scan(
-		&i.ID,
-		&i.AutopilotID,
-		&i.Kind,
-		&i.Enabled,
-		&i.CronExpression,
-		&i.Timezone,
-		&i.NextRunAt,
-		&i.WebhookToken,
-		&i.Label,
-		&i.LastFiredAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.Provider,
-		&i.SigningSecret,
-		&i.EventFilters,
-		&i.PublishedByType,
-		&i.PublishedByID,
-		&i.CreatedByType,
-		&i.CreatedByID,
-	)
-	return i, err
-}
-
-const setAutopilotTriggerWebhookToken = `-- name: SetAutopilotTriggerWebhookToken :one
-UPDATE autopilot_trigger
-SET webhook_token = $2,
-    updated_at = now()
-WHERE id = $1
-RETURNING id, autopilot_id, kind, enabled, cron_expression, timezone, next_run_at, webhook_token, label, last_fired_at, created_at, updated_at, provider, signing_secret, event_filters, published_by_type, published_by_id, created_by_type, created_by_id
-`
-
-type SetAutopilotTriggerWebhookTokenParams struct {
-	ID           pgtype.UUID `json:"id"`
-	WebhookToken pgtype.Text `json:"webhook_token"`
-}
-
-// Sets the webhook token at creation time. CreateAutopilotTrigger inserts the
-// row first (using its full 8-arg signature), then this query attaches the
-// token. Splitting the create + token-set keeps the existing CreateAutopilotTrigger
-// query usable by the schedule path without forcing every caller to think
-// about webhook_token.
-func (q *Queries) SetAutopilotTriggerWebhookToken(ctx context.Context, arg SetAutopilotTriggerWebhookTokenParams) (AutopilotTrigger, error) {
-	row := q.db.QueryRow(ctx, setAutopilotTriggerWebhookToken, arg.ID, arg.WebhookToken)
 	var i AutopilotTrigger
 	err := row.Scan(
 		&i.ID,

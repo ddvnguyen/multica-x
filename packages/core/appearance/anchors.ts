@@ -23,6 +23,8 @@ export const THEME_ANCHORS = {
   "board-column": "One column on a board.",
   "board-card":
     "One issue card on a board; `data-status`, `data-priority` and `data-assignee-type` as on `issue-row`.",
+  "latest-run-tier-badge":
+    "The latest run's tier badge on an issue list row, board card or inbox row; absent when the latest run is a plain-Agent run or the issue has no visible run.",
   "status-icon":
     "The status glyph (an svg). A custom status adds `data-color`, its hex colour, and `data-palette`, its colour slot.",
   "priority-icon": "The priority glyph (an svg).",
@@ -48,6 +50,7 @@ export const THEME_ANCHORS = {
   "issue-title": "The issue's title above its description, reading and editing.",
   "issue-properties": "The properties sidebar next to an issue.",
   "issue-activity": "The activity and comments under an issue.",
+  "list-epic-tree": "The collapsible Epic → child tree in the list view overview.",
   "object-page":
     "The page of one project, agent, squad, runtime, member, autopilot or skill; `data-type` names which.",
   "command-palette": "The search and command palette.",

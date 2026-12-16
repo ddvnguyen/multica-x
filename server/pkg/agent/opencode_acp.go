@@ -842,10 +842,12 @@ type opencodeRateLimitRetry struct {
 // opencodeRetryFailoverBudget is the M-914 fail-fast budget for an explicit
 // provider retry: a scheduled retry that cannot land within 45s fails the
 // turn so the tier layer can hand the work to the next tier, instead of
-// holding the run silent for minutes. It is deliberately shorter than the
-// blind first-output watchdog (150s, kept for working runs that take a while
-// before first output): an explicit retry frame proves the provider refused,
-// so there is no "still working" case to protect.
+// holding the run silent for minutes. It sits inside the Owner's 30–60s
+// fail-fast window and stays deliberately shorter than the blind first-output
+// watchdog (150s, kept for working runs that take a while before first
+// output): an explicit retry frame proves the provider refused, so there is no
+// "still working" case to protect. M-919 leaves it alone — the auto-tier
+// per-attempt budget rides on the claim's first_output_timeout_sec instead.
 const opencodeRetryFailoverBudget = 45 * time.Second
 
 // opencodeACPRateLimitRetry reads the retry a session/update announces in
