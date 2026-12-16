@@ -15,6 +15,7 @@ import {
 } from "../fork";
 import { shadowAppearanceCss } from "./popup-seat";
 import type { PopupSeat } from "./popup-seat";
+import { STORAGE_PREFIX } from "./storage";
 
 const THEME_CSS_ELEMENT_ID = "multica-theme-css";
 const STYLE_ELEMENT_ID = "multica-appearance";
@@ -101,8 +102,8 @@ export function mountAppearanceIsland(
   const unsubSafe = useThemeSafeMode.subscribe(applyAll);
 
   const onStorage = (event: StorageEvent) => {
-    if (event.key === APPEARANCE_STORAGE_KEY) void useAppearanceStore.persist.rehydrate();
-    if (event.key === INSTALLED_THEMES_STORAGE_KEY) void useInstalledThemesStore.persist.rehydrate();
+    if (event.key === STORAGE_PREFIX + APPEARANCE_STORAGE_KEY) void useAppearanceStore.persist.rehydrate();
+    if (event.key === STORAGE_PREFIX + INSTALLED_THEMES_STORAGE_KEY) void useInstalledThemesStore.persist.rehydrate();
   };
   window.addEventListener("storage", onStorage);
 

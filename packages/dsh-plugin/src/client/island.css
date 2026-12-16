@@ -35,6 +35,7 @@
  * apps/desktop/src/renderer/src/globals.css and apps/web/app/globals.css.
  */
 :root {
+  /* `--font-ui` / `--font-cjk` come from the theme or the reader's choice. */
   --font-sans: var(--font-ui, "Inter Variable", "Inter"),
     var(--font-cjk, var(--font-cjk-sans));
   --font-cjk-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
