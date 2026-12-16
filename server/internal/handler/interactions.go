@@ -50,12 +50,16 @@ const (
 	interactionsDefaultTimeoutSeconds = 300
 	// The bounds are the validation the card asks for. A minute is below any
 	// useful human answer; a day is above any run that still wants resuming.
-	interactionsMinTimeoutSeconds = 60
-	interactionsMaxTimeoutSeconds = 86400
+	interactionsMinTimeoutSeconds       = 60
+	interactionsMaxTimeoutSeconds       = 86400
+	askPlanOfflineTimeoutDefaultSeconds = 300
+	askPlanOfflineTimeoutMinSeconds     = 300
+	askPlanOfflineTimeoutMaxSeconds     = 600
 
 	// askPlanTimeoutSettingKey is the settings key of the ask/plan wait, on
 	// workspace (the default) and on project (the override).
-	askPlanTimeoutSettingKey = "ask_plan_timeout_seconds"
+	askPlanTimeoutSettingKey        = "ask_plan_timeout_seconds"
+	askPlanOfflineTimeoutSettingKey = "ask_plan_offline_timeout_seconds"
 	// moctMemoryInjectSettingKey is the workspace switch for the pre-run memory
 	// block. Absent means on: the seam has injected since M-101, and an upgrade
 	// must not silently turn memory off for every existing workspace.
@@ -81,6 +85,9 @@ type InteractionsResponse struct {
 	// TimeoutSecondsSet is false while the workspace default is still the
 	// built-in one.
 	TimeoutSecondsSet bool `json:"timeout_seconds_set"`
+	// AskPlanOfflineTimeoutSeconds is the offline blip floor for auto-approve
+	// cards.
+	AskPlanOfflineTimeoutSeconds int `json:"ask_plan_offline_timeout_seconds"`
 	// The bounds travel with the value so an editor validates against the
 	// server's rule instead of a copy of it that can drift.
 	MinTimeoutSeconds int `json:"min_timeout_seconds"`
@@ -109,7 +116,8 @@ type MoctSettingsResponse struct {
 // states a JSON body can express: absent (malformed request), null (back to the
 // default) and a value.
 type UpdateInteractionsRequest struct {
-	TimeoutSeconds json.RawMessage `json:"timeout_seconds"`
+	TimeoutSeconds               json.RawMessage `json:"timeout_seconds"`
+	AskPlanOfflineTimeoutSeconds json.RawMessage `json:"ask_plan_offline_timeout_seconds"`
 }
 
 // UpdateMoctSettingsRequest is the same contract for the toggle.
@@ -326,6 +334,46 @@ func validTimeoutSeconds(seconds int) bool {
 	return seconds >= interactionsMinTimeoutSeconds && seconds <= interactionsMaxTimeoutSeconds
 }
 
+func validOfflineTimeoutSeconds(seconds int) bool {
+	return seconds >= askPlanOfflineTimeoutMinSeconds && seconds <= askPlanOfflineTimeoutMaxSeconds
+}
+
+// EffectiveAskPlanOfflineTimeoutSeconds resolves the offline blip floor from
+// the workspace settings, defaulting to 300s.
+func EffectiveAskPlanOfflineTimeoutSeconds(workspaceSettings []byte) int {
+	if seconds, ok := settingNumber(workspaceSettings, askPlanOfflineTimeoutSettingKey); ok && validOfflineTimeoutSeconds(seconds) {
+		return seconds
+	}
+	return askPlanOfflineTimeoutDefaultSeconds
+}
+
+// parseOfflineTimeoutSeconds mirrors parseTimeoutSeconds for the offline floor.
+func parseOfflineTimeoutSeconds(raw json.RawMessage) (seconds int, clear bool, message string) {
+	const malformed = "ask_plan_offline_timeout_seconds must be a whole number of seconds or null"
+	if len(raw) == 0 {
+		return 0, false, ""
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "null" {
+		return 0, true, ""
+	}
+	if trimmed == "" || !(trimmed[0] == '-' || (trimmed[0] >= '0' && trimmed[0] <= '9')) {
+		return 0, false, malformed
+	}
+	var number json.Number
+	if err := json.Unmarshal([]byte(trimmed), &number); err != nil {
+		return 0, false, malformed
+	}
+	parsed, err := number.Int64()
+	if err != nil {
+		return 0, false, malformed
+	}
+	if !validOfflineTimeoutSeconds(int(parsed)) {
+		return 0, false, "ask_plan_offline_timeout_seconds must be between 300 and 600"
+	}
+	return int(parsed), false, ""
+}
+
 // TimeoutSource names which setting supplied the effective ask/plan wait.
 // M-131 amendment 1: the resolver answers the source alongside the seconds —
 // the sweep's durable escalation comment names it, and the settings response
@@ -477,6 +525,7 @@ func (h *Handler) GetInteractions(w http.ResponseWriter, r *http.Request) {
 // `editable` is the reader's own permission, not the value's.
 func (h *Handler) writeInteractionsResponse(w http.ResponseWriter, r *http.Request, ws db.Workspace, editable bool) {
 	seconds, set := workspaceTimeoutSeconds(ws)
+	offlineSeconds := EffectiveAskPlanOfflineTimeoutSeconds(ws.Settings)
 	overrides, err := h.projectInteractionOverrides(r, ws)
 	if err != nil {
 		slog.Error("list project interaction overrides failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -484,12 +533,13 @@ func (h *Handler) writeInteractionsResponse(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, InteractionsResponse{
-		TimeoutSeconds:    seconds,
-		TimeoutSecondsSet: set,
-		MinTimeoutSeconds: interactionsMinTimeoutSeconds,
-		MaxTimeoutSeconds: interactionsMaxTimeoutSeconds,
-		Editable:          editable,
-		Overrides:         overrides,
+		TimeoutSeconds:              seconds,
+		TimeoutSecondsSet:           set,
+		AskPlanOfflineTimeoutSeconds: offlineSeconds,
+		MinTimeoutSeconds:           interactionsMinTimeoutSeconds,
+		MaxTimeoutSeconds:           interactionsMaxTimeoutSeconds,
+		Editable:                    editable,
+		Overrides:                   overrides,
 	})
 }
 
@@ -529,30 +579,66 @@ func (h *Handler) UpdateInteractions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	seconds, clear, message := parseTimeoutSeconds(req.TimeoutSeconds)
-	if message != "" {
-		writeError(w, http.StatusBadRequest, message)
+	onlineProvided := len(req.TimeoutSeconds) > 0
+	offlineProvided := len(req.AskPlanOfflineTimeoutSeconds) > 0
+	if !onlineProvided && !offlineProvided {
+		writeError(w, http.StatusBadRequest, "timeout_seconds or ask_plan_offline_timeout_seconds is required")
 		return
 	}
-	var (
-		updated db.Workspace
-		err     error
-	)
-	if clear {
-		updated, err = h.clearWorkspaceSetting(r, workspaceID, askPlanTimeoutSettingKey)
-	} else {
-		updated, err = h.setWorkspaceSetting(r, workspaceID, askPlanTimeoutSettingKey, seconds)
-	}
+	updated, err := h.Queries.GetWorkspace(r.Context(), parseUUID(workspaceID))
 	if err != nil {
-		slog.Error("update interactions failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to update interactions")
+		writeError(w, http.StatusInternalServerError, "failed to load workspace")
 		return
+	}
+	// Validate both inputs before mutating either, so a bad offline value
+	// cannot leave the online value half-applied.
+	var onlineSeconds int
+	var onlineClear bool
+	var onlineMessage string
+	if onlineProvided {
+		onlineSeconds, onlineClear, onlineMessage = parseTimeoutSeconds(req.TimeoutSeconds)
+		if onlineMessage != "" {
+			writeError(w, http.StatusBadRequest, onlineMessage)
+			return
+		}
+	}
+	var offlineSeconds int
+	var offlineClear bool
+	var offlineMessage string
+	if offlineProvided {
+		offlineSeconds, offlineClear, offlineMessage = parseOfflineTimeoutSeconds(req.AskPlanOfflineTimeoutSeconds)
+		if offlineMessage != "" {
+			writeError(w, http.StatusBadRequest, offlineMessage)
+			return
+		}
+	}
+	if onlineProvided {
+		if onlineClear {
+			updated, err = h.clearWorkspaceSetting(r, workspaceID, askPlanTimeoutSettingKey)
+		} else {
+			updated, err = h.setWorkspaceSetting(r, workspaceID, askPlanTimeoutSettingKey, onlineSeconds)
+		}
+		if err != nil {
+			slog.Error("update interactions failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to update interactions")
+			return
+		}
+	}
+	if offlineProvided {
+		if offlineClear {
+			updated, err = h.clearWorkspaceSetting(r, workspaceID, askPlanOfflineTimeoutSettingKey)
+		} else {
+			updated, err = h.setWorkspaceSetting(r, workspaceID, askPlanOfflineTimeoutSettingKey, offlineSeconds)
+		}
+		if err != nil {
+			slog.Error("update interactions failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to update interactions")
+			return
+		}
 	}
 	slog.Info("ask/plan timeout updated",
-		append(logger.RequestAttrs(r), "workspace_id", workspaceID, "cleared", clear)...)
+		append(logger.RequestAttrs(r), "workspace_id", workspaceID)...)
 	h.publishWorkspaceSettingsChanged(r, updated)
-	// The write just succeeded through the admin-gated route, so this reader is
-	// an owner or admin by construction.
 	h.writeInteractionsResponse(w, r, updated, true)
 }
 

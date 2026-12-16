@@ -130,7 +130,8 @@
     "blockers_done": "待機中のタスクが終了しました",
     "agent_question": "回答待ち",
     "plan_review": "プランの承認待ち",
-    "memory_pending": "承認待ちのメモリ"
+    "memory_pending": "承認待ちのメモリ",
+    "owner_return_digest": "Owner returned"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",

@@ -132,7 +132,8 @@
     "blockers_done": "Waiting tasks ended",
     "agent_question": "Needs your answer",
     "plan_review": "Plan ready for review",
-    "memory_pending": "Memory waiting for approval"
+    "memory_pending": "Memory waiting for approval",
+    "owner_return_digest": "Owner returned"
   },
   "labels": {
     "set_status_to": "Set status to",

@@ -423,3 +423,63 @@ SET sections = @sections,
 WHERE id = $1 AND revision = @base_revision
   AND status IN ('draft', 'in_review', 'changes_requested')
 RETURNING *;
+
+-- name: CountPendingWaitQuestionCardsByWorkspace :one
+SELECT count(*)::bigint AS count
+FROM agent_question_card
+WHERE workspace_id = $1 AND status = 'open' AND timeout_action = 'wait';
+
+-- name: ListPendingWaitQuestionCardsByWorkspace :many
+SELECT * FROM agent_question_card
+WHERE workspace_id = $1 AND status = 'open' AND timeout_action = 'wait'
+ORDER BY created_at DESC;
+
+-- name: ListAutoDefaultAnsweredCardsSince :many
+SELECT * FROM agent_question_card
+WHERE workspace_id = $1
+  AND status = 'answered'
+  AND answered_by_type = 'auto_default'
+  AND answered_at >= $2
+ORDER BY answered_at DESC;
+
+-- name: CountOpenPlansByWorkspace :one
+SELECT count(*)::bigint AS count
+FROM agent_plan
+WHERE workspace_id = $1 AND status = 'in_review';
+
+-- name: ListOpenPlansByWorkspace :many
+SELECT * FROM agent_plan
+WHERE workspace_id = $1 AND status = 'in_review'
+ORDER BY updated_at DESC;
+
+-- name: CountAutoDefaultAnsweredCardsSince :one
+SELECT count(*)::bigint AS count
+FROM agent_question_card
+WHERE workspace_id = $1
+  AND status = 'answered'
+  AND answered_by_type = 'auto_default'
+  AND answered_at >= $2;
+
+-- name: ConfirmAutoDefaultQuestionCard :one
+UPDATE agent_question_card
+SET answered_by = $2,
+    answered_by_type = 'member',
+    answered_at = now(),
+    updated_at = now()
+WHERE id = $1
+  AND status = 'answered'
+  AND answered_by_type = 'auto_default'
+RETURNING *;
+
+-- name: ReopenAutoDefaultQuestionCard :one
+UPDATE agent_question_card
+SET status = 'open',
+    answers = NULL,
+    answered_by = NULL,
+    answered_by_type = 'member',
+    answered_at = NULL,
+    updated_at = now()
+WHERE id = $1
+  AND status = 'answered'
+  AND answered_by_type = 'auto_default'
+RETURNING *;

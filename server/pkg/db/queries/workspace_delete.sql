@@ -950,6 +950,14 @@ deleted_moct_pending AS (
     DELETE FROM moct_pending_notified
     WHERE moct_pending_notified.workspace_id = $1
 ),
+-- M-833: owner presence state lives one row per workspace and must be purged
+-- by the workspace teardown so the return-digest manifest stays honest.
+-- Moved to 952 (owner_presence_state was 951) to keep the numeric sequence
+-- monotonic with the new table; the delete still runs in leaf-data teardown.
+deleted_owner_presence_state AS (
+    DELETE FROM owner_presence_state
+    WHERE owner_presence_state.workspace_id = $1
+),
 -- M-567 agent-role rows name agents outside the workspace; the manifest owns
 -- the decision, the workspace library rows delete with their workspace.
 deleted_workspace_mcp_servers AS (

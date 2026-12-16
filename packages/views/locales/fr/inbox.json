@@ -132,7 +132,8 @@
     "blockers_done": "Les tâches attendues sont terminées",
     "agent_question": "Votre réponse attendue",
     "plan_review": "Plan à valider",
-    "memory_pending": "Mémoire en attente d’approbation"
+    "memory_pending": "Mémoire en attente d’approbation",
+    "owner_return_digest": "Owner returned"
   },
   "labels": {
     "set_status_to": "Statut défini sur",

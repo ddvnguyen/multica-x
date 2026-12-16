@@ -27,6 +27,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,9 @@ type askPlanSweepOpts struct {
 	// before any sweep saw it. Never a candidate, never escalated.
 	answered bool
 	parkAge  time.Duration
+	// noCardTimeout makes an auto_approve card carry no card-level timeout, so
+	// the presence ladder applies instead of an explicit override.
+	noCardTimeout bool
 	// workspaceSettings / projectSettings are raw JSONB carrying (or omitting)
 	// ask_plan_timeout_seconds; empty means leave the row untouched.
 	workspaceSettings string
@@ -205,7 +209,9 @@ func setupAskPlanSweepFixture(t *testing.T, opts askPlanSweepOpts) askPlanSweepF
 				questions = `[{"prompt":"Pick one?","options":[{"label":"Thursday","default":true},{"label":"Friday"}]}]`
 			}
 			timeoutAction = "auto_approve"
-			timeoutSeconds = 300
+			if !opts.noCardTimeout {
+				timeoutSeconds = 300
+			}
 		}
 		if err := testPool.QueryRow(ctx, `
 			INSERT INTO agent_question_card (id, workspace_id, issue_id, task_id, agent_id,
@@ -244,6 +250,25 @@ func sweepAskPlanRound(t *testing.T) int {
 		t.Fatalf("sweepExpiredAskPlanParks: %v", err)
 	}
 	return escalated
+}
+
+// askPlanSweepWithPresence runs one round with the presence backend at raw.
+// It points MOCT_BASE_URL at the fake for the duration of the round and
+// restores it afterwards, so the round's ladder is the one being exercised.
+func askPlanSweepWithPresence(t *testing.T, raw string) int {
+	t.Helper()
+	old, had := os.LookupEnv("MOCT_BASE_URL")
+	if err := os.Setenv("MOCT_BASE_URL", raw); err != nil {
+		t.Fatalf("set MOCT_BASE_URL: %v", err)
+	}
+	t.Cleanup(func() {
+		if had {
+			_ = os.Setenv("MOCT_BASE_URL", old)
+			return
+		}
+		_ = os.Unsetenv("MOCT_BASE_URL")
+	})
+	return sweepAskPlanRound(t)
 }
 
 func askPlanTaskService() *service.TaskService {

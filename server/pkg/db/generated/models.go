@@ -240,7 +240,6 @@ type AgentRuntime struct {
 	SharedWith         []pgtype.UUID      `json:"shared_with"`
 	MaxConcurrentTasks pgtype.Int4        `json:"max_concurrent_tasks"`
 	SessionPolicy      []byte             `json:"session_policy"`
-	HostTelemetry      []byte             `json:"host_telemetry"`
 }
 
 type AgentSkill struct {
@@ -2026,6 +2025,13 @@ type NotificationPreference struct {
 	UserID      pgtype.UUID        `json:"user_id"`
 	Preferences []byte             `json:"preferences"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type OwnerPresenceState struct {
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	LastState      string             `json:"last_state"`
+	LastStateSince pgtype.Timestamptz `json:"last_state_since"`
+	LastDigestAt   pgtype.Timestamptz `json:"last_digest_at"`
 }
 
 type PersonalAccessToken struct {

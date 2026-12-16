@@ -31,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -1880,4 +1881,192 @@ func (h *Handler) deliverAskPlanInbox(r *http.Request, workspaceID, issueID pgty
 		}
 	}
 	return nil
+}
+
+// GetOwnerReturnDigest handles GET /api/workspaces/{id}/owner-return-digest.
+// Returns the pending wait cards, open plans, and recent auto-default-answered
+// cards that back an owner_return_digest inbox item, so the UI can render
+// confirm/reopen actions.
+func (h *Handler) GetOwnerReturnDigest(w http.ResponseWriter, r *http.Request) {
+	workspaceID, ok := h.workspaceIDFromURL(w, r)
+	if !ok {
+		return
+	}
+	member, ok := h.requireWorkspaceMember(w, r, util.UUIDToString(workspaceID), "workspace not found")
+	if !ok {
+		return
+	}
+	if member.Role != "owner" {
+		writeError(w, http.StatusForbidden, "only workspace owners can view the return digest")
+		return
+	}
+	waitCards, err := h.Queries.ListPendingWaitQuestionCardsByWorkspace(r.Context(), workspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list wait cards")
+		return
+	}
+	openPlans, err := h.Queries.ListOpenPlansByWorkspace(r.Context(), workspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list open plans")
+		return
+	}
+	since := time.Now().Add(-7 * 24 * time.Hour)
+	autoCards, err := h.Queries.ListAutoDefaultAnsweredCardsSince(r.Context(), db.ListAutoDefaultAnsweredCardsSinceParams{
+		WorkspaceID: workspaceID,
+		AnsweredAt:  pgtype.Timestamptz{Time: since, Valid: true},
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list auto-default cards")
+		return
+	}
+	if waitCards == nil {
+		waitCards = []db.AgentQuestionCard{}
+	}
+	if openPlans == nil {
+		openPlans = []db.AgentPlan{}
+	}
+	if autoCards == nil {
+		autoCards = []db.AgentQuestionCard{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"wait_cards":         waitCards,
+		"open_plans":         openPlans,
+		"auto_default_cards": autoCards,
+	})
+}
+
+// ConfirmAutoDefaultQuestionCard handles POST .../question-cards/{cardId}/confirm-auto-default.
+func (h *Handler) ConfirmAutoDefaultQuestionCard(w http.ResponseWriter, r *http.Request) {
+	workspaceID, ok := h.workspaceIDFromURL(w, r)
+	if !ok {
+		return
+	}
+	cardID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "cardId"), "card_id")
+	if !ok {
+		return
+	}
+	card, err := h.Queries.GetAgentQuestionCard(r.Context(), cardID)
+	if err != nil || card.WorkspaceID != workspaceID {
+		writeError(w, http.StatusNotFound, "question card not found")
+		return
+	}
+	if card.Status != "answered" || card.AnsweredByType != "auto_default" {
+		writeError(w, http.StatusConflict, "card is not an auto-default answer")
+		return
+	}
+	member, ok := h.requireWorkspaceMember(w, r, util.UUIDToString(workspaceID), "workspace not found")
+	if !ok {
+		return
+	}
+	if member.Role != "owner" {
+		writeError(w, http.StatusForbidden, "only workspace owners can confirm")
+		return
+	}
+	issue, err := h.Queries.GetIssue(r.Context(), card.IssueID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load issue")
+		return
+	}
+	userID := parseUUID(requestUserID(r))
+	// CAS first: refuse a card that is no longer an auto-default answer.
+	updated, err := h.Queries.ConfirmAutoDefaultQuestionCard(r.Context(), db.ConfirmAutoDefaultQuestionCardParams{
+		ID:         cardID,
+		AnsweredBy: userID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusConflict, "card is not an auto-default answer")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to confirm card")
+		return
+	}
+	commentID := dbid.NewV7()
+	content := "Confirmed the auto-approved default answer for question card " + util.UUIDToString(card.ID) + "."
+	created, err := h.Queries.CreateComment(r.Context(), db.CreateCommentParams{
+		ID:          commentID,
+		IssueID:     card.IssueID,
+		WorkspaceID: card.WorkspaceID,
+		AuthorType:  "system",
+		AuthorID:    pgtype.UUID{Valid: true},
+		Content:     content,
+		Type:        "system",
+	})
+	if err != nil {
+		slog.Warn("confirm auto-default: comment failed", "error", err)
+	}
+	_ = created
+	problem := "Question card " + util.UUIDToString(card.ID)
+	decided := "Confirmed auto-approved default answer"
+	params := db.CreateIssueDecisionRecordParams{
+		ID:          dbid.NewV7(),
+		WorkspaceID: card.WorkspaceID,
+		IssueID:     card.IssueID,
+		CommentID:   commentID,
+		Problem:     problem,
+		Decided:     decided,
+		SourceKind:  "ask_answer",
+		ActorID:     userID,
+		Scope:       "issue",
+		ProjectID:   issue.ProjectID,
+		OwnerQuote:  content,
+	}
+	if err := h.Queries.CreateIssueDecisionRecord(r.Context(), params); err != nil {
+		slog.Warn("confirm auto-default: decision record failed", "error", err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"card": cardToResponse(updated)})
+}
+
+// ReopenAutoDefaultQuestionCard handles POST .../question-cards/{cardId}/reopen.
+func (h *Handler) ReopenAutoDefaultQuestionCard(w http.ResponseWriter, r *http.Request) {
+	workspaceID, ok := h.workspaceIDFromURL(w, r)
+	if !ok {
+		return
+	}
+	cardID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "cardId"), "card_id")
+	if !ok {
+		return
+	}
+	card, err := h.Queries.GetAgentQuestionCard(r.Context(), cardID)
+	if err != nil || card.WorkspaceID != workspaceID {
+		writeError(w, http.StatusNotFound, "question card not found")
+		return
+	}
+	if card.Status != "answered" || card.AnsweredByType != "auto_default" {
+		writeError(w, http.StatusConflict, "card is not an auto-default answer")
+		return
+	}
+	member, ok := h.requireWorkspaceMember(w, r, util.UUIDToString(workspaceID), "workspace not found")
+	if !ok {
+		return
+	}
+	if member.Role != "owner" {
+		writeError(w, http.StatusForbidden, "only workspace owners can reopen")
+		return
+	}
+	updated, err := h.Queries.ReopenAutoDefaultQuestionCard(r.Context(), cardID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusConflict, "card is not an auto-default answer")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to reopen card")
+		return
+	}
+	// post system comment
+	userID := parseUUID(requestUserID(r))
+	memberName := requestUserID(r)
+	_ = memberName
+	content := "Auto-default answer for question card " + util.UUIDToString(card.ID) + " was reopened by " + requestUserID(r) + "; the decision is no longer binding."
+	h.Queries.CreateComment(r.Context(), db.CreateCommentParams{
+		ID:          dbid.NewV7(),
+		IssueID:     card.IssueID,
+		WorkspaceID: card.WorkspaceID,
+		AuthorType:  "system",
+		AuthorID:    pgtype.UUID{Valid: true},
+		Content:     content,
+		Type:        "system",
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"card": cardToResponse(updated)})
+	_ = userID
 }
