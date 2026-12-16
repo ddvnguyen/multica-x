@@ -155,9 +155,16 @@ function IssueDialog({
       if (event.defaultPrevented || event.repeat || isImeComposing(event)) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (isEditableShortcutTarget(event.target)) return;
-      // Only yield to a genuinely nested popup (menu/listbox/alertdialog).
-      // The dialog itself must keep J/K/Esc so its own handler below runs.
-      if (event.target instanceof Element && event.target.closest('[role="menu"], [role="listbox"], [role="alertdialog"]')) return;
+      // Yield to genuinely nested popups/modal layers; the dialog itself keeps
+      // J/K/Esc so its own handler below runs.
+      if (document.querySelector("[data-base-ui-inert]") !== null) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          '[role="menu"], [role="listbox"], [role="alertdialog"], [data-slot="popover-content"], [role="dialog"]:not([data-issue-dialog])',
+        )
+      )
+        return;
       if (useModalStore.getState().modal) return;
       if (event.key === "Escape") {
         event.preventDefault();
@@ -178,10 +185,13 @@ function IssueDialog({
   }, [issueId, onNavigate, onClose]);
 
   // Move focus into the dialog on open so its keys are owned by it (and the
-  // list cursor's capture listener yields; see issue-cursor.tsx).
+  // list cursor's capture listener yields; see issue-cursor.tsx). Restore on
+  // issueId change, since IssueDetail unmounts the nav/actions.
   useEffect(() => {
-    dialogRef.current?.focus();
-  }, []);
+    if (!dialogRef.current?.contains(document.activeElement)) {
+      dialogRef.current?.focus();
+    }
+  }, [issueId]);
 
   return (
     <motion.div

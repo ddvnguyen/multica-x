@@ -207,6 +207,7 @@ function IssuePeekHostContent({
       // A focused control keeps its own Space: buttons press, inputs type.
       if (isEditableShortcutTarget(event.target) || isControlTarget(event.target)) return;
       if (isPortalLayerShortcutTarget(event.target)) return;
+      if (document.querySelector("[data-issue-dialog]")) return;
       if (useModalStore.getState().modal) return;
       const hovered = hoveredCardRef.current;
       if (!hovered) return;
