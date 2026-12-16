@@ -1370,6 +1370,15 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 					"have no such wakeup",
 				}
 			}
+			if tc.name == "claude" {
+				// Claude Code managed background tasks and subagents keep the
+				// CLI process alive; detached processes stay restricted.
+				providerPins = []string{
+					"completion notifications in the same run",
+					"Yield the model subturn while waiting",
+					"have no such wakeup",
+				}
+			}
 			for _, want := range providerPins {
 				if !strings.Contains(s, want) {
 					t.Errorf("%s missing provider boundary %q", tc.name, want)

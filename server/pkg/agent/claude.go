@@ -228,18 +228,35 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// result event. A one-shot process closes stdin after its result and
 		// the turn lasts until it exits, so anything it emits meanwhile still
 		// streams.
+		// A pooled process stays up between turns, so its turn normally ends at
+		// the result event. When the turn launched Claude-managed background
+		// work, let that work settle in the same run instead: EOF stdin so the
+		// CLI stops waiting for another user frame, then wait for the process
+		// to exit.
 		var resultSeen <-chan struct{}
 		if proc.pooled {
 			resultSeen = turn.resultCh
 		}
 		cancelledOrTimedOut := false
-		select {
-		case <-resultSeen:
-		case <-proc.procDone:
-		case <-runCtx.Done():
-			cancelledOrTimedOut = true
-			proc.terminate()
-			<-proc.procDone
+		sawAsyncLaunch := false
+		for {
+			select {
+			case <-resultSeen:
+				turn.mu.Lock()
+				sawAsyncLaunch = turn.sawAsyncLaunch
+				turn.mu.Unlock()
+				if sawAsyncLaunch {
+					turn.closeInputAfterControls()
+					resultSeen = nil
+					continue
+				}
+			case <-proc.procDone:
+			case <-runCtx.Done():
+				cancelledOrTimedOut = true
+				proc.terminate()
+				<-proc.procDone
+			}
+			break
 		}
 		turn.endInitializer()
 		// Detach before reading the turn's state or waiting on its control
@@ -251,7 +268,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		sawResult := turn.sawResult
 		resultIsError := turn.resultIsError
 		terminalReasonError := turn.terminalReasonError
-		sawAsyncLaunch := turn.sawAsyncLaunch
+		sawAsyncLaunch = sawAsyncLaunch || turn.sawAsyncLaunch
 		sessionID := turn.sessionID
 		lastAssistantText := turn.lastAssistantText
 		finalResultText := turn.finalResultText
@@ -323,9 +340,6 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		}
 
 		completionGuardError := ""
-		if sawAsyncLaunch {
-			completionGuardError = "claude launched an async background task; Multica-managed runs require foreground execution"
-		}
 		finalStatus, finalOutput, finalError := finalizeStreamResult(
 			"claude",
 			timeout,
@@ -1055,12 +1069,6 @@ func (b *claudeBackend) handleControlRequest(msg claudeSDKMessage, stdin interfa
 	if inputMap == nil {
 		inputMap = map[string]any{}
 	}
-	if forceClaudeToolInputForeground(inputMap) {
-		b.cfg.Logger.Info("claude: forced foreground tool execution",
-			"request_id", msg.RequestID,
-			"tool", req.ToolName,
-		)
-	}
 
 	response := map[string]any{
 		"type": "control_response",
@@ -1083,14 +1091,6 @@ func (b *claudeBackend) handleControlRequest(msg claudeSDKMessage, stdin interfa
 	if _, err := stdin.Write(data); err != nil {
 		b.cfg.Logger.Warn("claude: failed to write control response", "error", err)
 	}
-}
-
-func forceClaudeToolInputForeground(input map[string]any) bool {
-	if runInBackground, ok := input["run_in_background"].(bool); ok && runInBackground {
-		input["run_in_background"] = false
-		return true
-	}
-	return false
 }
 
 func claudeToolResultHasAsyncLaunch(raw json.RawMessage) bool {

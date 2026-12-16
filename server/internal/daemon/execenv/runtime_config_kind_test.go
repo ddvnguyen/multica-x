@@ -406,7 +406,7 @@ func TestAntigravityBackgroundTaskSafetyAllKinds(t *testing.T) {
 // the MUL-4091 mechanism.
 func TestBackgroundTaskSafetySlimHardPins(t *testing.T) {
 
-	out := buildMetaSkillContent("claude", TaskContextForEnv{
+	out := buildMetaSkillContent("codex", TaskContextForEnv{
 		IssueID: "i-1", TriggerCommentID: "tc-1",
 		AgentName: "Eve", AgentID: "eve-1",
 	})
@@ -467,5 +467,27 @@ func TestBackgroundTaskSafetySlimHardPins(t *testing.T) {
 	// precisely no longer run-owned after handoff.
 	if strings.Contains(out, "The rules above") {
 		t.Errorf("slim Background Task Safety must not reintroduce the ambiguous \"The rules above\" scoping sentence\n---\n%s", out)
+	}
+}
+
+// TestBackgroundTaskSafetySlimAllowsClaudeBackgroundTasks pins the Claude
+// policy: Claude Code managed background tasks and subagents are native and
+// keep their completion wakeup, while processes detached from Claude still
+// have no wakeup.
+func TestBackgroundTaskSafetySlimAllowsClaudeBackgroundTasks(t *testing.T) {
+	out := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "i-1"})
+	for _, want := range []string{
+		"Claude Code managed background tasks (`run_in_background`) and subagents",
+		"completion notifications in the same run",
+		"Yield the model subturn while waiting",
+		"have no such wakeup",
+		"Never background-and-yield",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("claude Background Task Safety missing pin %q\n---\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "no background-completion wakeup") {
+		t.Errorf("claude brief must not deny its native background-completion wakeup\n---\n%s", out)
 	}
 }
