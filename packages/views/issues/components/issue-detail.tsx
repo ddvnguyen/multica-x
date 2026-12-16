@@ -1321,12 +1321,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // M-920: when the dialog flips from Default to Wide, `allowPeekSidebar`
   // becomes true but the IssueDetail instance (keyed on issueId) does not
   // remount, so `desktopSidebarOpen` would stay at its initial `false` and the
-  // ResizablePanel would mount at defaultSize=0. Sync it open here.
+  // ResizablePanel would mount at defaultSize=0. Edge-trigger on the
+  // false -> true transition only, so a manual collapse in Wide mode is not
+  // snapped back open.
+  const allowPeekSidebarRef = useRef(allowPeekSidebar);
   useEffect(() => {
-    if (allowPeekSidebar && !desktopSidebarOpen) {
+    const wasAllowed = allowPeekSidebarRef.current;
+    allowPeekSidebarRef.current = allowPeekSidebar;
+    if (allowPeekSidebar && !wasAllowed) {
       beginDesktopSidebarToggle(true);
     }
-  }, [allowPeekSidebar, desktopSidebarOpen, beginDesktopSidebarToggle]);
+  }, [allowPeekSidebar, beginDesktopSidebarToggle]);
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [parentIssueOpen, setParentIssueOpen] = useState(true);
   const [visibleOptionalProps, setVisibleOptionalProps] = useState<Set<OptionalPropKey>>(
