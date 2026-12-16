@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -31,6 +32,8 @@ const mmxBuild = process.env.MMX_BUILD_JSON
  */
 export default defineConfig({
   plugins: [react(), tailwindcss(), islandPropertyRules()],
+  // The island keeps its own Light/Dark setting (see src/client/theme-mode.ts).
+  resolve: { alias: [{ find: /^next-themes$/, replacement: fileURLToPath(new URL("./src/client/theme-mode.ts", import.meta.url)) }] },
   define: {
     "process.env.NODE_ENV": JSON.stringify("production"),
     "import.meta.env.MODE": JSON.stringify("production"),
