@@ -170,10 +170,14 @@ export function RailWorkspaces() {
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
   const guest = useIsGuest(wsId);
-  // `/moct/*` is not a guest route; a shared-link reader must not trigger it.
+  // `/moct/*` is not a guest route. `useIsGuest` is false while the member
+  // list loads, so waiting only for it sends a 403 on every guest page. Gate
+  // the read on the member list actually having resolved (same query key as
+  // `useIsGuest`, so this adds no request).
+  const { isSuccess: membershipKnown } = useQuery(memberListOptions(wsId ?? ""));
   const { data: ownerPresence } = useQuery({
     ...ownerPresenceOptions(wsId ?? ""),
-    enabled: !!wsId && !guest,
+    enabled: !!wsId && membershipKnown === true && !guest,
   });
   const workspaceCreationDisabled = useConfigStore((s) => s.workspaceCreationDisabled);
   const { data: workspaces = EMPTY_WORKSPACES } = useQuery(workspaceListOptions());
