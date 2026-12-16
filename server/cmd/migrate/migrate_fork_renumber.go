@@ -47,6 +47,12 @@ import (
 // migration's newest stem: a generation that has been superseded collapses into
 // the newer one, which is why 595, 617, 637 and 658 all point at 697. Two entries
 // sharing a target is correct, not a duplicate.
+//
+// This ledger is frozen: it exists only so a database that recorded an old stem
+// can still upgrade. Upstream and fork files now live in separate directories
+// (server/migrations/ and server/migrations/fork/), so fork numbers no longer
+// collide with upstream numbers. Do not add another generation here: new fork
+// migrations continue sequentially (952_* and up) inside server/migrations/fork/.
 var forkMigrationRenames = [][2]string{
 	{"595_runtime_profile_add_freebuff", "865_runtime_profile_add_freebuff"},
 	{"596_agent_question_card", "866_agent_question_card"},
