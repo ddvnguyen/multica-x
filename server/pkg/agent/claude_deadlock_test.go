@@ -177,13 +177,13 @@ func runFakeClaudeBackgroundControlRequest() {
 		fmt.Fprintf(os.Stderr, "unexpected control response: %s\n", line)
 		os.Exit(34)
 	}
-	if runInBackground, ok := resp.Response.Response.UpdatedInput["run_in_background"].(bool); !ok || runInBackground {
-		fmt.Fprintf(os.Stderr, "expected foreground updatedInput, got: %s\n", line)
+	if runInBackground, ok := resp.Response.Response.UpdatedInput["run_in_background"].(bool); !ok || !runInBackground {
+		fmt.Fprintf(os.Stderr, "expected background updatedInput to be preserved, got: %s\n", line)
 		os.Exit(35)
 	}
 
 	fmt.Println(`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-bg","content":"foreground completed"}]}}`)
-	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"session_id":"sess-background-control","result":"done after foreground rewrite"}`)
+	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"session_id":"sess-background-control","result":"done after background preserved"}`)
 }
 
 func runFakeClaudeAsyncLaunchedToolResult() {
@@ -306,7 +306,7 @@ func TestClaudeExecuteRespondsToControlRequest(t *testing.T) {
 	}
 }
 
-func TestClaudeExecuteForcesBackgroundControlRequestForeground(t *testing.T) {
+func TestClaudeExecutePreservesBackgroundControlRequest(t *testing.T) {
 	t.Parallel()
 
 	self, err := os.Executable()
@@ -343,18 +343,18 @@ func TestClaudeExecuteForcesBackgroundControlRequestForeground(t *testing.T) {
 		if result.Status != "completed" {
 			t.Fatalf("expected status=completed, got %q (error=%q)", result.Status, result.Error)
 		}
-		if result.Output != "done after foreground rewrite" {
-			t.Fatalf("expected foreground rewrite result, got %q", result.Output)
+		if result.Output != "done after background preserved" {
+			t.Fatalf("expected background preserved result, got %q", result.Output)
 		}
 		if result.SessionID != "sess-background-control" {
 			t.Fatalf("expected session id sess-background-control, got %q", result.SessionID)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("timeout waiting for result — claude backend did not foreground background control_request")
+		t.Fatal("timeout waiting for result — claude backend did not answer background control_request")
 	}
 }
 
-func TestClaudeExecuteFailsLoudlyOnAsyncLaunchedToolResult(t *testing.T) {
+func TestClaudeExecuteCompletesAsyncLaunchedToolResult(t *testing.T) {
 	t.Parallel()
 
 	self, err := os.Executable()
@@ -388,16 +388,16 @@ func TestClaudeExecuteFailsLoudlyOnAsyncLaunchedToolResult(t *testing.T) {
 		if !ok {
 			t.Fatal("result channel closed without a value")
 		}
-		if result.Status != "failed" {
-			t.Fatalf("expected status=failed, got %q (error=%q)", result.Status, result.Error)
+		if result.Status != "completed" {
+			t.Fatalf("expected status=completed for async launched work, got %q (error=%q)", result.Status, result.Error)
 		}
-		if !strings.Contains(result.Error, "async background task") {
-			t.Fatalf("expected async background task error, got %q", result.Error)
+		if result.Output != "parent turn completed early" {
+			t.Fatalf("expected async launched result output, got %q", result.Output)
 		}
 		if result.SessionID != "sess-async-launched" {
 			t.Fatalf("expected session id sess-async-launched, got %q", result.SessionID)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("timeout waiting for result — claude backend did not fail async_launched tool result")
+		t.Fatal("timeout waiting for result — claude backend did not complete async_launched tool result")
 	}
 }

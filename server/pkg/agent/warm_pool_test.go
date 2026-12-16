@@ -848,3 +848,75 @@ func TestCachedDiscoveryStaleWhileRevalidate(t *testing.T) {
 		t.Fatalf("post-refresh hit = (%+v, %v)", c5, err)
 	}
 }
+
+// TestClaudeWarmPoolWaitsForAsyncBackgroundWork verifies that a pooled turn
+// which launches Claude-managed background work waits for the process to exit
+// after the background notification, returns the final result, and never
+// re-parks that process.
+func TestClaudeWarmPoolWaitsForAsyncBackgroundWork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	fakeClaude := filepath.Join(dir, "claude")
+	script := `#!/bin/sh
+IFS= read -r line
+printf '{"type":"system","session_id":"claude-warm-async"}\n'
+printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-bg","content":{"status":"async_launched","message":"background task launched"}}]}}\n'
+printf '{"type":"result","subtype":"success","is_error":false,"session_id":"claude-warm-async","result":"parent turn completed early"}\n'
+sleep 0.3
+printf '{"type":"result","subtype":"success","is_error":false,"session_id":"claude-warm-async","result":"background task completed"}\n'
+while IFS= read -r _; do :; done
+`
+	writeTestExecutable(t, fakeClaude, []byte(script))
+
+	pool := NewWarmSessionPool(WarmSessionPoolConfig{
+		IdleTTL: 30 * time.Second,
+		MaxIdle: 4,
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	defer pool.Close()
+
+	b, err := New("claude", Config{
+		ExecutablePath: fakeClaude,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		TaskID:         "task-async",
+		WarmPool:       pool,
+	})
+	if err != nil {
+		t.Fatalf("New(claude): %v", err)
+	}
+	start := time.Now()
+	sess, err := b.Execute(context.Background(), "launch async work", ExecOptions{
+		Cwd:     dir,
+		Timeout: 10 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	go func() {
+		for range sess.Messages {
+		}
+	}()
+	select {
+	case result, ok := <-sess.Result:
+		if !ok {
+			t.Fatal("result channel closed without a value")
+		}
+		if result.Status != "completed" {
+			t.Fatalf("expected status=completed, got %q (error=%q)", result.Status, result.Error)
+		}
+		if result.Output != "background task completed" {
+			t.Fatalf("expected post-background final result, got %q", result.Output)
+		}
+		if elapsed := time.Since(start); elapsed < 250*time.Millisecond {
+			t.Fatalf("turn returned before background work settled (%v)", elapsed)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() after async turn = %d, want 0 (must not re-park)", pool.Len())
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("timeout waiting for result — pooled claude did not wait for background work")
+	}
+}

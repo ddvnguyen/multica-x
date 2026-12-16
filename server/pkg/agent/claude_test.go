@@ -382,7 +382,7 @@ func TestClaudeHandleControlRequestAutoApproves(t *testing.T) {
 	}
 }
 
-func TestClaudeHandleControlRequestForcesBackgroundToolsForeground(t *testing.T) {
+func TestClaudeHandleControlRequestPreservesBackgroundTools(t *testing.T) {
 	t.Parallel()
 
 	for _, toolName := range []string{"Bash", "Agent"} {
@@ -419,8 +419,8 @@ func TestClaudeHandleControlRequestForcesBackgroundToolsForeground(t *testing.T)
 				t.Fatalf("expected behavior allow, got %v", innerResp["behavior"])
 			}
 			updatedInput := innerResp["updatedInput"].(map[string]any)
-			if updatedInput["run_in_background"] != false {
-				t.Fatalf("expected run_in_background=false, got %v", updatedInput["run_in_background"])
+			if updatedInput["run_in_background"] != true {
+				t.Fatalf("expected run_in_background=true to be preserved, got %v", updatedInput["run_in_background"])
 			}
 			if updatedInput["command"] != "sleep 60" {
 				t.Fatalf("expected original command to be preserved, got %v", updatedInput["command"])
