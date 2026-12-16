@@ -532,7 +532,7 @@ describe("SettingsPage host-supplied groups and hidden pages", () => {
   });
 
   it("drops a subgroup and a group that hidden pages emptied", () => {
-    renderWithI18n(<SettingsPage hiddenTabs={["code", "channels", "mcp", "tiers"]} />);
+    renderWithI18n(<SettingsPage hiddenTabs={["code", "channels", "mcp", "multica-mcp", "tiers"]} />);
 
     // The nav lists each subgroup as its own labelled section.
     expect(
@@ -555,7 +555,7 @@ describe("SettingsPage host-supplied groups and hidden pages", () => {
     const input = screen.getByRole("searchbox", { name: "Search settings" });
 
     // Code is gone from the index, not just the navigation.
-    fireEvent.change(input, { target: { value: "github" } });
+    fireEvent.change(input, { target: { value: "repositories" } });
     expect(screen.getByText("No matching settings")).toBeInTheDocument();
 
     // A host group's page is reachable by name.

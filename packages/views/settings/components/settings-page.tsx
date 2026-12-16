@@ -14,6 +14,7 @@ import {
   MessagesSquare,
   Mic,
   Palette,
+  Plug,
   Search,
   Server,
   Settings,
@@ -57,6 +58,7 @@ import { localVoiceAPI } from "../../platform/local-voice";
 import { VoiceInputTab } from "./voice-input-tab";
 import { PluginsTab } from "./plugins-tab";
 import { McpTab } from "./mcp-tab";
+import { MulticaMcpTab } from "./multica-mcp-tab";
 import { TiersTab } from "./tiers-tab";
 import { BillingTab } from "./billing-tab";
 import {
@@ -326,6 +328,12 @@ export function SettingsPage({
             entry("mcp", t(($) => $.page.tabs.mcp), Server, <McpTab />, {
               adminOnly: true,
             }),
+            entry(
+              "multica-mcp",
+              t(($) => $.page.tabs.multica_mcp),
+              Plug,
+              <MulticaMcpTab />,
+            ),
             entry("tiers", t(($) => $.page.tabs.tiers), Layers, <TiersTab />, {
               wide: true,
               adminOnly: true,
