@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func TestBuildCodebuddyArgs_Basic(t *testing.T) {
@@ -942,5 +944,52 @@ func TestBuildCodebuddyEnvForcesRandomInternalPortAndBashBackground(t *testing.T
 		if (key == "SERVER__PORT" && lastExact != "0") || (key == "CODEBUDDY_BASH_AUTO_BACKGROUND_DISABLED" && lastExact != "1") {
 			t.Fatalf("forced %s entry must be last exact key for Windows dedup, got last=%q (env=%v)", key, lastExact, env)
 		}
+	}
+}
+
+func TestCodebuddyExecuteGhostCompletion(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	const toolUse = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}`
+	for _, tc := range []struct{ name, assistant, want string }{
+		{"no activity fails", "", "failed"},
+		{"quiet tool run completes", toolUse, "completed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fakePath := filepath.Join(t.TempDir(), "codebuddy")
+			script := "#!/bin/sh\nIFS= read -r _\n" +
+				`printf '%s\n' '{"type":"system","subtype":"init","session_id":"s"}'` + "\n"
+			if tc.assistant != "" {
+				script += `printf '%s\n' '` + tc.assistant + "'\n"
+			}
+			script += `printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":""}'` + "\n"
+			writeTestExecutable(t, fakePath, []byte(script))
+
+			b := &codebuddyBackend{cfg: Config{ExecutablePath: fakePath, Logger: slog.Default()}}
+			session, err := b.Execute(context.Background(), "prompt", ExecOptions{Timeout: 5 * time.Second})
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			go func() {
+				for range session.Messages {
+				}
+			}()
+			select {
+			case result := <-session.Result:
+				if result.Status != tc.want {
+					t.Fatalf("status = %q (%q), want %q", result.Status, result.Error, tc.want)
+				}
+				if tc.want == "failed" {
+					if got := taskfailure.Classify(result.Error); got != taskfailure.ReasonAgentProviderServerError {
+						t.Fatalf("Classify(%q) = %q", result.Error, got)
+					}
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("timeout waiting for result")
+			}
+		})
 	}
 }

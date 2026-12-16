@@ -246,11 +246,19 @@ func classifyFreebuffError(lower string) (Reason, bool) {
 	return "", false
 }
 
+// GhostCompletionWitness is how a backend words a "successful" run that
+// produced nothing at all (M-956). It classifies as a provider server error,
+// which with zero output cools the tier member and fails over (M-919).
+const GhostCompletionWitness = "an empty terminal result with no assistant output"
+
 func classifyAgentErrorText(lower string) Reason {
 	if reason, ok := classifyFreebuffError(lower); ok {
 		return reason
 	}
 	switch {
+	case strings.Contains(lower, GhostCompletionWitness):
+		return ReasonAgentProviderServerError
+
 	// A concurrent-request rejection can contain both "access token" and HTTP
 	// 403. Its specific semantic witness must beat the broader context and auth
 	// rules below; this classification does not itself make the reason retryable.
