@@ -151,7 +151,7 @@ func TestTaskSupplementLoopClaimsOnReconnect(t *testing.T) {
 	d.wsRPC.attach(func(frame []byte) (*wsOutbound, error) { return &wsOutbound{data: frame}, nil })
 	session := &agent.Session{
 		SupplementReady: func() bool { return true },
-		Supplement:      func(context.Context, string, string) error { return nil },
+		Supplement:      func(context.Context, string, string) (*agent.SupplementResult, error) { return nil, nil },
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
