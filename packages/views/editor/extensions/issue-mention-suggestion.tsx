@@ -33,6 +33,7 @@ import { useT } from "../../i18n";
 import { matchesPinyin } from "./pinyin-match";
 import { createSuggestionPopupRender } from "./suggestion-popup";
 import { isTriggerArmedAt } from "./suggestion-trigger-arming";
+import { isTierPickTriggerAt } from "./mention-suggestion";
 
 export interface IssueHashItem {
   id: string;
@@ -232,6 +233,9 @@ export function createIssueHashMentionSuggestion(
     allowSpaces: false,
     allowedPrefixes: null,
     allow: ({ state, range }) => {
+      // M-359/M-660: the `#tier` picker owns the `#` right after a Role
+      // mention; never stack the issue picker over it.
+      if (isTierPickTriggerAt(qc, state.doc, range.from)) return false;
       const $from = state.doc.resolve(range.from);
       const mentionType = state.schema.nodes.mention;
       if (!mentionType || !$from.parent.type.contentMatch.matchType(mentionType)) {
@@ -245,6 +249,7 @@ export function createIssueHashMentionSuggestion(
     },
     shouldShow: ({ editor, range, transaction }) => {
       if (!isTriggerArmedAt(editor, range.from)) return false;
+      if (isTierPickTriggerAt(qc, transaction.doc, range.from)) return false;
       if (!isHashBoundary(transaction.doc, range.from)) return false;
       // Typing `##` for H2 / H3 dismisses the picker immediately.
       const typed = transaction.doc.textBetween(range.from + 1, range.to);

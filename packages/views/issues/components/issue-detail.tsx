@@ -3881,6 +3881,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       return (
         <ActivityStreamBlock
           rows={item.rows}
+          newestFirst={timelineNewestFirst}
           showOlder={showOlderActivityStream}
           onShowOlder={() => setShowOlderActivityStream(true)}
           expandedQuietStretches={expandedActivityIds}
@@ -3903,6 +3904,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return (
       <ProcessActivityBlock
         events={item.events}
+        newestFirst={timelineNewestFirst}
         isTrailing={item.id === lastActivityGroupId}
         manuallyExpanded={expandedActivityIds.has(item.id)}
         manuallyCollapsed={collapsedActivityIds.has(item.id)}

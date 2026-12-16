@@ -5771,6 +5771,110 @@ describe("IssueDetail (shared)", () => {
     expect(screen.queryByRole("button", { name: /Show \d+ more activit/i })).not.toBeInTheDocument();
   });
 
+  it("renders Activity filter stream newest-first with the reveal button on the older end", async () => {
+    useTimelineDisplayStore.setState({ order: "newest-first" });
+    const entries: TimelineEntry[] = [
+      {
+        type: "comment", id: "c-anchor", actor_type: "member", actor_id: "user-1",
+        content: "Opening comment", parent_id: null,
+        created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
+      },
+      ...Array.from({ length: 23 }, (_, i): TimelineEntry => ({
+        type: "activity",
+        id: `act-${i + 1}`,
+        actor_type: "member",
+        actor_id: "user-1",
+        action: i === 0 ? "created" : i % 2 === 1 ? "status_changed" : "priority_changed",
+        details:
+          i === 0
+            ? {}
+            : i % 2 === 1
+              ? { from: "todo", to: "in_progress" }
+              : { from: "low", to: "high" },
+        created_at: new Date(Date.UTC(2026, 0, 17, 1, i, 0)).toISOString(),
+      })),
+    ];
+    mockApiObj.listTimeline.mockResolvedValue(entries);
+
+    const { container } = renderIssueDetail();
+    await screen.findByText("Opening comment");
+
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
+    await waitFor(() => expect(container.querySelector("[data-activity-stream]")).not.toBeNull());
+
+    const stream = container.querySelector("[data-activity-stream]")!;
+    const revealButton = screen.getByRole("button", { name: /Show 4 more activities/i });
+    const rows = stream.querySelector(":scope > div")!;
+    expect(rows.compareDocumentPosition(revealButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(container.querySelector('[data-activity-comment-id="c-anchor"]')).toBeNull();
+  });
+
+  // M-290 follow-up: the newest-first reversal used to stop at the group
+  // boundary, so entries inside an activity-group block still read
+  // oldest-first while the page around them read newest-first.
+  it("renders activity-group entries newest-first inside the block when the preference is newest-first", async () => {
+    useTimelineDisplayStore.setState({ order: "newest-first" });
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "activity", id: "act-old", actor_type: "member", actor_id: "user-1",
+        action: "title_changed", details: { from: "Old title", to: "Older title" },
+        created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z",
+      },
+      {
+        type: "activity", id: "act-new", actor_type: "member", actor_id: "user-1",
+        action: "description_updated", details: {},
+        created_at: "2026-01-17T00:01:00Z", updated_at: "2026-01-17T00:01:00Z",
+      },
+    ]);
+    const { container } = renderIssueDetail();
+    await screen.findByText("updated the description");
+
+    const html = container.innerHTML;
+    expect(html.indexOf("updated the description")).toBeLessThan(html.indexOf("Older title"));
+  });
+
+  // M-290 follow-up: the "Show N more" affordance folds the older end of the
+  // trailing block, so in newest-first mode it belongs at the block's
+  // trailing (older) end, not ahead of the newest entries.
+  it.each([
+    { order: "oldest-first" as const, linkBeforeEntries: true },
+    { order: "newest-first" as const, linkBeforeEntries: false },
+  ])("places the show-more link on the older end of the block ($order)", async ({ order, linkBeforeEntries }) => {
+    useTimelineDisplayStore.setState({ order });
+    mockApiObj.listTimeline.mockResolvedValue(
+      Array.from({ length: 10 }, (_, i) => (
+        i % 2 === 0
+          ? {
+            type: "activity", id: `act-${i}`, actor_type: "member", actor_id: "user-1",
+            action: "title_changed", details: { from: `T${i}`, to: `U${i}` },
+            created_at: `2026-01-17T00:${String(i).padStart(2, "0")}:00Z`,
+            updated_at: `2026-01-17T00:${String(i).padStart(2, "0")}:00Z`,
+          }
+          : {
+            type: "activity", id: `act-${i}`, actor_type: "member", actor_id: "user-1",
+            action: "description_updated", details: {},
+            created_at: `2026-01-17T00:${String(i).padStart(2, "0")}:00Z`,
+            updated_at: `2026-01-17T00:${String(i).padStart(2, "0")}:00Z`,
+          }
+      )),
+    );
+    const { container } = renderIssueDetail();
+    // 10 entries, limit 4 → the 6 oldest fold behind the link.
+    await screen.findByText("Show 6 more activities");
+
+    const html = container.innerHTML;
+    const linkPos = html.indexOf("Show 6 more activities");
+    // Newest-first renders entries 9..6, so the last rendered entry is U6;
+    // oldest-first renders 6..9, so the first rendered entry is U6.
+    const edgePos = html.indexOf("U6");
+    expect(edgePos).toBeGreaterThan(-1);
+    if (linkBeforeEntries) {
+      expect(linkPos).toBeLessThan(edgePos);
+    } else {
+      expect(linkPos).toBeGreaterThan(edgePos);
+    }
+  });
+
 });
 
 describe("groupSubIssuesByStage", () => {

@@ -15,8 +15,7 @@ export type TimelineRowItem =
   | { kind: "comment"; id: string; entry: TimelineEntry }
   | { kind: "resolved-bar"; id: string; entry: TimelineEntry }
   | { kind: "activity-group"; id: string }
-  | { kind: "activity-stream"; id: string }
-  | { kind: "run-fold"; id: string };
+  | { kind: "activity-stream"; id: string };
 
 /** What the reader has folded: resolved threads they opened, threads they collapsed. */
 export interface TimelineFolds {
@@ -95,9 +94,9 @@ export function timelineRowContent(
   commentRuns: ReadonlyMap<string, readonly CommentRun[]>,
   folds: TimelineFolds,
 ): TimelineRowContent {
-  // Process groups, the flattened activity stream and quiet-run fold headers
-  // have no Markdown body to find; an open fold lists its runs as their own rows.
-  if (item.kind === "activity-group" || item.kind === "activity-stream" || item.kind === "run-fold") {
+  // Process groups and the flattened activity stream have no Markdown body to
+  // find; a quiet-run fold lists its runs as their own rows.
+  if (item.kind === "activity-group" || item.kind === "activity-stream") {
     return { shape: "activity" };
   }
   if (item.kind === "resolved-bar") return { shape: "resolved-bar" };
