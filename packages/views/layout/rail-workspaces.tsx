@@ -15,6 +15,8 @@ import {
 import { paths, useCurrentWorkspace } from "@multica/core/paths";
 import type { Invitation, Workspace } from "@multica/core/types";
 import { useAuthStore } from "@multica/core/auth";
+import { useIsGuest } from "@multica/core/permissions";
+import { ownerPresenceOptions, type OwnerPresenceSnapshot } from "@multica/core/platform";
 import {
   memberListOptions,
   myInvitationListOptions,
@@ -46,6 +48,39 @@ const EMPTY_SLUGS: ReadonlySet<string> = new Set();
 
 function UnreadDot({ className }: { className?: string }) {
   return <span aria-hidden className={cn("size-2 shrink-0 rounded-full bg-brand", className)} />;
+}
+
+/**
+ * Owner presence from MOCT, drawn on the workspace tile.
+ *
+ * A fetch failure is `unknown` (neutral), never a green dot and never a claim
+ * that the Owner left: MOCT only calls offline after its 150s beat expiry.
+ */
+function OwnerPresenceMark({ presence }: { presence: OwnerPresenceSnapshot | undefined }) {
+  const { t } = useT("layout");
+  const state = presence?.state ?? "unknown";
+  const label =
+    state === "online"
+      ? t(($) => $.rail.owner_online)
+      : state === "offline"
+        ? t(($) => $.rail.owner_offline)
+        : t(($) => $.rail.owner_presence_unknown);
+  return (
+    <span
+      data-owner-presence={state}
+      role="img"
+      aria-label={label}
+      title={presence?.since ? `${label} · ${presence.since}` : label}
+      className={cn(
+        "absolute -bottom-0.5 -right-0.5 size-2.5 shrink-0 rounded-full ring-2 ring-app-shell transition-colors duration-200 motion-reduce:transition-none",
+        state === "online"
+          ? "bg-success"
+          : state === "offline"
+            ? "bg-muted-foreground/40"
+            : "bg-muted-foreground/20",
+      )}
+    />
+  );
 }
 
 // Shift alone, the browser's "open in new window" gesture. Cmd/Ctrl+Shift
@@ -134,6 +169,12 @@ export function RailWorkspaces() {
   const { t } = useT("layout");
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
+  const guest = useIsGuest(wsId);
+  // `/moct/*` is not a guest route; a shared-link reader must not trigger it.
+  const { data: ownerPresence } = useQuery({
+    ...ownerPresenceOptions(wsId ?? ""),
+    enabled: !!wsId && !guest,
+  });
   const workspaceCreationDisabled = useConfigStore((s) => s.workspaceCreationDisabled);
   const { data: workspaces = EMPTY_WORKSPACES } = useQuery(workspaceListOptions());
   const { data: invitations = EMPTY_INVITATIONS } = useQuery(myInvitationListOptions());
@@ -182,6 +223,7 @@ export function RailWorkspaces() {
             {(otherUnread || invitations.length > 0) && (
               <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />
             )}
+            {!guest && <OwnerPresenceMark presence={ownerPresence} />}
           </DropdownMenuTrigger>
         </TooltipHint>
         <DropdownMenuContent side="right" align="start" sideOffset={10} className="w-64">

@@ -7,6 +7,16 @@ export { createWorkspaceAwareStorage, setCurrentWorkspace, getCurrentSlug, getCu
 export { clearWorkspaceStorage } from "./storage-cleanup";
 export { clearClientSessionData } from "./session-cleanup";
 export {
+  ownerPresenceKeys,
+  ownerPresenceOptions,
+  ownerPresencePath,
+  parseOwnerPresence,
+  UNKNOWN_OWNER_PRESENCE,
+  OWNER_PRESENCE_REFETCH_MS,
+  type OwnerPresenceSnapshot,
+  type OwnerPresenceState,
+} from "./owner-presence";
+export {
   registerSystemNotificationClickHandler,
   isWebNotificationSupported,
   getWebNotificationPermission,

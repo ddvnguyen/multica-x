@@ -14,7 +14,11 @@ const state = vi.hoisted(() => ({
   workspaceCreationDisabled: false,
   openWorkspaceInNewWindow: undefined as undefined | Mock<(slug: string) => void>,
   workspacesInOtherWindows: undefined as undefined | (() => string[]),
+  ownerPresence: undefined as { state: "online" | "offline" | "unknown"; since?: string } | undefined,
+  guest: false,
 }));
+
+vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => state.guest }));
 
 vi.mock("@multica/core/workspace/mutations", () => ({
   useSetWorkspacePinned: () => ({ mutate: state.setPinned }),
@@ -65,6 +69,7 @@ vi.mock("@multica/core/workspace/queries", () => ({
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
+    if (queryKey.includes("owner-presence")) return { data: state.ownerPresence };
     if (queryKey[0] === "workspaces") return { data: state.workspaces };
     if (queryKey[0] === "invitations") return { data: state.invitations };
     if (queryKey[0] === "inbox") return { data: state.summary };
@@ -91,6 +96,8 @@ beforeEach(() => {
   state.workspaceCreationDisabled = false;
   state.openWorkspaceInNewWindow = undefined;
   state.workspacesInOtherWindows = undefined;
+  state.ownerPresence = undefined;
+  state.guest = false;
 });
 
 describe("RailWorkspaces", () => {
@@ -104,6 +111,35 @@ describe("RailWorkspaces", () => {
     expect(items.map((el) => el.textContent?.slice(1))).toEqual(["WS 2", "WS 3", "WS 4", "WS 5", "WS 6", "Active WS"]);
     expect(within(menu).getByRole("menuitem", { name: /Active WS$/ })).toHaveAttribute("aria-current", "page");
     expect(within(menu).getByRole("menuitem", { name: /WS 3$/ })).toHaveAttribute("href", "/ws3/issues");
+  });
+
+  it("shows the live owner presence from MOCT on the workspace tile", () => {
+    state.ownerPresence = { state: "online", since: "2026-12-16T16:21:21.588Z" };
+    const first = renderWithI18n(<RailWorkspaces />);
+    const mark = screen.getByRole("img", { name: "Owner online" });
+    expect(mark).toHaveAttribute("data-owner-presence", "online");
+    expect(mark.getAttribute("title")).toContain("2026-12-16T16:21:21.588Z");
+
+    first.unmount();
+    state.ownerPresence = { state: "offline", since: "2026-12-16T16:38:41.779Z" };
+    renderWithI18n(<RailWorkspaces />);
+    expect(screen.getByRole("img", { name: "Owner offline" })).toHaveAttribute(
+      "data-owner-presence",
+      "offline",
+    );
+  });
+
+  it("renders a neutral mark when presence is unknown and none for guests", () => {
+    const first = renderWithI18n(<RailWorkspaces />);
+    expect(screen.getByRole("img", { name: "Owner status unknown" })).toHaveAttribute(
+      "data-owner-presence",
+      "unknown",
+    );
+
+    first.unmount();
+    state.guest = true;
+    renderWithI18n(<RailWorkspaces />);
+    expect(screen.queryByRole("img", { name: "Owner status unknown" })).not.toBeInTheDocument();
   });
 
   it("marks pinned workspaces and offers a pin control without navigating", async () => {

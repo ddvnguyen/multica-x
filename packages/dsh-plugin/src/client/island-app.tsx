@@ -34,6 +34,7 @@ import { useZoom } from "./zoom-store";
 import { runtimesDeviceTab } from "./moct-runtimes";
 import { ShellButtons } from "./shell-buttons";
 import { UnreadReporter } from "./unread-reporter";
+import { OwnerPresenceReporter } from "./owner-presence-reporter";
 import { SteerReporter } from "./steer-reporter";
 import { DecisionsBadgeReporter } from "./decisions-badge-reporter";
 import { AskPlanToastReporter } from "./ask-plan-toast-reporter";
@@ -382,6 +383,9 @@ function WorkspaceGate({
       {/* Beside the app itself, inside CoreProvider's QueryClientProvider:
           the reporters observe live state and write the rail dot's store. */}
       <UnreadReporter workspaceId={workspace.id} />
+      {/* Feeds the dsh rail's owner-presence dot from the same MOCT read the
+          web rail uses, without a second fetch or any credential in the shell. */}
+      <OwnerPresenceReporter workspaceId={workspace.id} />
       {/* Which running MMX turn owns each dsh session (M-136): the dsh chat's
           composer takeover reads this store, and this observer is what keeps
           it current from the same snapshot query presence already loads. */}
