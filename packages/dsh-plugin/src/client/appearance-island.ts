@@ -78,6 +78,16 @@ export function applyAppearanceTo(root: HTMLElement, shadowRoot: ShadowRoot) {
   orderStyles(shadowRoot);
 }
 
+/** Call `listener` whenever the theme or the reader's appearance choices change. */
+export function subscribeAppearance(listener: () => void): () => void {
+  const unsubscribers = [
+    useAppearanceStore.subscribe(listener),
+    useInstalledThemesStore.subscribe(listener),
+    useThemeSafeMode.subscribe(listener),
+  ];
+  return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+}
+
 export function mountAppearanceIsland(
   host: HTMLElement,
   shadowRoot: ShadowRoot,
@@ -97,9 +107,7 @@ export function mountAppearanceIsland(
   };
   applyAll();
 
-  const unsubAppearance = useAppearanceStore.subscribe(applyAll);
-  const unsubInstalled = useInstalledThemesStore.subscribe(applyAll);
-  const unsubSafe = useThemeSafeMode.subscribe(applyAll);
+  const unsubscribe = subscribeAppearance(applyAll);
 
   const onStorage = (event: StorageEvent) => {
     if (event.key === STORAGE_PREFIX + APPEARANCE_STORAGE_KEY) void useAppearanceStore.persist.rehydrate();
@@ -123,9 +131,7 @@ export function mountAppearanceIsland(
   const stopListening = window.setTimeout(() => window.removeEventListener("keydown", onKeyDown), 3000);
 
   return () => {
-    unsubAppearance();
-    unsubInstalled();
-    unsubSafe();
+    unsubscribe();
     window.removeEventListener("storage", onStorage);
     window.clearTimeout(stopListening);
     window.clearTimeout(hold);

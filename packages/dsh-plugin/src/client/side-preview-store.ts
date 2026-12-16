@@ -1,4 +1,6 @@
+import { applyAppearanceTo, subscribeAppearance } from "./appearance-island";
 import { ISLAND_CSS } from "./popup-seat";
+import { islandPrefersDark, subscribeThemeMode } from "./theme-mode";
 import type { SidePreviewTargetRef } from "./side-preview";
 
 /**
@@ -49,6 +51,7 @@ let snapshot: readonly SidePreviewTarget[] = EMPTY;
 let nextKey = 0;
 let flushScheduled = false;
 let theme: MutationObserver | null = null;
+let offAppearance: (() => void) | null = null;
 
 /** The surface classes the fork's tokens and utilities need. */
 function buildSurface(doc: Document, container: HTMLElement): HTMLElement {
@@ -83,11 +86,17 @@ function shellIsDark(doc: Document): boolean {
   );
 }
 
-/** Paint every surface from the shell's theme, now and on every switch. */
+/** Paint every surface from the island's theme, now and on every switch. */
 function syncTheme(): void {
   for (const entry of entries) {
     const doc = entry.container.ownerDocument;
-    entry.surface.classList.toggle("dark", shellIsDark(doc));
+    const dark = islandPrefersDark(shellIsDark(doc));
+    // Both: the token blocks match the shadow host, the utilities an ancestor
+    // inside the shadow tree.
+    entry.container.classList.toggle("dark", dark);
+    entry.surface.classList.toggle("dark", dark);
+    const shadow = entry.container.shadowRoot;
+    if (shadow) applyAppearanceTo(entry.container, shadow);
     if (theme === null && typeof MutationObserver !== "undefined") {
       theme = new MutationObserver(syncTheme);
       theme.observe(doc.documentElement, {
@@ -99,6 +108,15 @@ function syncTheme(): void {
   if (entries.length === 0) {
     theme?.disconnect();
     theme = null;
+    offAppearance?.();
+    offAppearance = null;
+  } else if (offAppearance === null) {
+    const offStores = subscribeAppearance(syncTheme);
+    const offMode = subscribeThemeMode(syncTheme);
+    offAppearance = () => {
+      offStores();
+      offMode();
+    };
   }
 }
 
@@ -217,6 +235,8 @@ export function resetSidePreviewTargets(): void {
   snapshot = EMPTY;
   theme?.disconnect();
   theme = null;
+  offAppearance?.();
+  offAppearance = null;
   for (const listener of listeners) listener();
 }
 

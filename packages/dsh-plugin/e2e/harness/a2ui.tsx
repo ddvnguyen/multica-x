@@ -188,7 +188,10 @@ function mountTarget(): HTMLElement {
   style.textContent = islandCss;
   const surface = document.createElement("div");
   surface.className = "multica-island-surface";
-  if (dark) surface.classList.add("dark");
+  if (dark) {
+    host.classList.add("dark");
+    surface.classList.add("dark");
+  }
   const root = document.createElement("div");
   root.className = "multica-island-root";
   root.dataset.a2uiHarnessRoot = "";
