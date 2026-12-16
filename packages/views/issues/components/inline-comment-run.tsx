@@ -252,6 +252,24 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
     : task.status === "waiting_local_directory" ? t(($) => $.inline_run.waiting_directory)
     : activitySummary;
   const showProgress = active && !hasReply;
+  // While the run is active and un-answered, the agent's most recent prose is
+  // lifted out of the collapsible activity fold and rendered inline, so the
+  // user can read what the agent is saying without expanding the fold
+  // (M-975). When the newest step is a tool call, the narration from the
+  // prior text step is lifted instead, so the user sees both the tool and
+  // what the agent said before starting it.
+  const liveNarration = showProgress
+    ? (() => {
+        const last = steps[steps.length - 1];
+        if (!last) return null;
+        const textStep = last.kind === "text"
+          ? last
+          : [...steps].reverse().find((step) => step.kind === "text");
+        if (!textStep || textStep.kind !== "text") return null;
+        const content = redactSecrets(formatText(textStep.item.content ?? "")).trim();
+        return content.length > 0 ? content : null;
+      })()
+    : null;
   const activityLabel = t(($) => $.inline_run.view_activity);
   const stepLabel = steps.length > 0 ? t(($) => $.inline_run.steps, { count: steps.length }) : "";
   const transcript = fullLogOpen && <AgentTranscriptDialog open onOpenChange={setFullLogOpen}
@@ -407,6 +425,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
             draftKey={`ask:${task.id}:${ask.seq}`}
           />
         )}
+        {liveNarration && <div className="mt-2 text-body" data-run-narration><ReadonlyContent content={liveNarration} /></div>}
         {output && <div className="mt-2 text-body" data-find-unit={runOutputKey(task.id)}><ReadonlyContent content={redactSecrets(output)} /></div>}
         {needsAction && rawError && <TruncatedTooltip content={rawError} focusable>
           <p
