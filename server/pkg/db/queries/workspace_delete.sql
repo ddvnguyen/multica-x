@@ -481,6 +481,13 @@ deleted_issue_vcs_links AS (
     WHERE issue_id IN (SELECT id FROM ws_issues)
        OR pull_request_id IN (SELECT id FROM ws_vcs_prs)
 ),
+deleted_issue_role_tier_bindings AS (
+    -- M-958: sticky (issue, agent, role/tier) binding. No workspace_id and no
+    -- FKs per repo rule, so teardown owns it via the workspace's issue/agent sets.
+    DELETE FROM issue_role_tier_binding
+    WHERE issue_id IN (SELECT id FROM ws_issues)
+       OR agent_id IN (SELECT id FROM ws_agents)
+),
 deleted_issue_pr_automation AS (
     DELETE FROM issue_pr_automation WHERE workspace_id = $1
 ),
