@@ -2,7 +2,9 @@ import { act, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement, type ReactElement } from "react";
 
-vi.mock("../src/fork", () => ({
+vi.mock("../src/fork", async (importOriginal) => ({
+  // The preview surfaces take the installed theme through the real stores.
+  ...(await importOriginal<typeof import("../src/fork")>()),
   IssueSideStack: ({ issueId }: { issueId: string }) =>
     createElement("div", { "data-issue": issueId }),
   AgentSideStack: ({ agentId }: { agentId: string }) =>
