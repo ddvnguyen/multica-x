@@ -522,6 +522,22 @@ func TestTaskSupplementLoopCtxEndAcksTurnEnded(t *testing.T) {
 	assertSupplementAck(t, h.nextAck(t), "comment-2", false, protocol.TaskSupplementFailureTurnEnded)
 }
 
+// A value already delivered into Done must win when the run ctx ends at the
+// same moment. A random select here would ack turn_ended and prompt a resend.
+func TestTaskSupplementLoopDeliveredDoneWinsOverCtxEnd(t *testing.T) {
+	done := make(chan error, 1)
+	done <- nil
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h := newSupplementLoopHarness(t, []map[string]string{scriptedSupplement("comment-delivered", "hold this", "queue")},
+		func(context.Context, int, string) (*agent.SupplementResult, error) {
+			cancel()
+			return &agent.SupplementResult{Done: done}, nil
+		})
+	h.run(ctx)
+	assertSupplementAck(t, h.nextAck(t), "comment-delivered", true, "")
+}
+
 // (c) The bridge's `rejected run_finished` for a pending queue is a retryable
 // turn end, not a provider rejection.
 func TestTaskSupplementLoopRejectedRunFinishedAcksTurnEnded(t *testing.T) {

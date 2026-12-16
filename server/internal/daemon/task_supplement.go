@@ -271,7 +271,16 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 					derr = v
 				}
 			case <-ctx.Done():
-				derr = agent.ErrSupplementTurnEnded
+				// A delivered value already buffered in Done wins over the run
+				// ending: otherwise a resend would duplicate the message.
+				select {
+				case v, ok := <-done:
+					if ok {
+						derr = v
+					}
+				default:
+					derr = agent.ErrSupplementTurnEnded
+				}
 			}
 			reason := taskSupplementFailureReason(ctx, derr)
 			ackCtx, cancelAck := context.WithTimeout(context.WithoutCancel(ctx), taskSupplementAckTimeout)
