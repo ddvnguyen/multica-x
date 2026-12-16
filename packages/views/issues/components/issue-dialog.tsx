@@ -178,7 +178,7 @@ function IssueDialog({
   return (
     <motion.div
       data-issue-dialog-overlay=""
-      className="fixed inset-0 z-40 flex justify-end bg-black/30 backdrop-blur-[1px]"
+      className="fixed inset-0 z-40 flex justify-end bg-black/30 backdrop-blur-[1px] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1, transition: { duration: UI_MOTION_DURATION.fast } }}
       exit={{ opacity: 0, transition: { duration: UI_MOTION_DURATION.fast } }}
