@@ -420,6 +420,33 @@ type TaskIssueStatusData struct {
 	Description string `json:"description,omitempty"`
 }
 
+// TaskMachineStatusData is the scoped host/lane machine status delivered at
+// claim time (M-832): only this task's own runtime/host plus active
+// workspace-level alerts. No full-fleet dump.
+type TaskMachineStatusData struct {
+	RuntimeID     string                   `json:"runtime_id,omitempty"`
+	Name          string                   `json:"name,omitempty"`
+	Status        string                   `json:"status,omitempty"`
+	LastSeenAt    string                   `json:"last_seen_at,omitempty"`
+	DiskFreeGB    *float64                 `json:"disk_free_gb,omitempty"`
+	DiskMount     string                   `json:"disk_mount,omitempty"`
+	Load1         *float64                 `json:"load1,omitempty"`
+	MemAvailGB    *float64                 `json:"mem_avail_gb,omitempty"`
+	ServerVersion string                   `json:"server_version,omitempty"`
+	ServerCommit  string                   `json:"server_commit,omitempty"`
+	Issues        []TaskMachineStatusIssue `json:"issues,omitempty"`
+}
+
+// TaskMachineStatusIssue is one active workspace-level alert.
+type TaskMachineStatusIssue struct {
+	Kind       string   `json:"kind"`
+	RuntimeID  string   `json:"runtime_id,omitempty"`
+	DaemonID   string   `json:"daemon_id,omitempty"`
+	DiskMount  string   `json:"disk_mount,omitempty"`
+	DiskFreeGB *float64 `json:"disk_free_gb,omitempty"`
+	Reason     string   `json:"reason,omitempty"`
+}
+
 // TaskProjectWorkflowData is the workflow of the project a task's issue
 // belongs to (MUL-7420), sent only when that workflow says more than the
 // runtime's status rules: a named workflow, or a Default that hands off.
@@ -558,6 +585,10 @@ type AgentTaskResponse struct {
 	// the cap, so the brief can say the list is incomplete instead of
 	// presenting a truncated catalog as the whole one.
 	IssueStatusesOmitted int `json:"issue_statuses_omitted,omitempty"`
+	// MachineStatus is the scoped host/lane machine status for this run
+	// (M-832). Best-effort: assembly failure degrades to nil and never blocks
+	// the claim. Mirror field: internal/daemon/types.go.
+	MachineStatus *TaskMachineStatusData `json:"machine_status,omitempty"`
 	// ProjectWorkflow is the issue's project workflow, when it has one other
 	// than the Default (MUL-7420). Absent keeps the brief unchanged.
 	ProjectWorkflow    *TaskProjectWorkflowData `json:"project_workflow,omitempty"`

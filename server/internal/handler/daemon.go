@@ -2061,6 +2061,10 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 		}
 	}
 
+	// M-832: persist host telemetry (best-effort, throttled by caller cadence).
+	if req.DiskFreeGB != nil || req.Load1 != nil || req.MemAvailGB != nil {
+		h.persistHostTelemetry(ctx, runtimeID, req)
+	}
 	return ack, m, nil
 }
 
@@ -4930,6 +4934,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
 			resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentity(r.Context())
 		}
+		// M-832: scoped machine status assembly (best-effort).
+		resp.MachineStatus = h.assembleTaskMachineStatus(r.Context(), runtime, ws, h.cfg.ServerVersion, h.cfg.ServerCommit)
 	} else {
 		slog.Warn("task claim: failed to load workspace for context injection",
 			"task_id", uuidToString(task.ID),

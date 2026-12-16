@@ -555,6 +555,12 @@ type DaemonHeartbeatRequestPayload struct {
 	// SupportsQueuedUpdate: the daemon can hold a deferrable update while
 	// busy and install it once idle (see DaemonHeartbeatPendingUpdate).
 	SupportsQueuedUpdate bool `json:"supports_queued_update,omitempty"`
+	// Host telemetry (M-832). Optional pointer fields so older daemons or
+	// unsupported OSes do not read as zero.
+	DiskFreeGB  *float64 `json:"disk_free_gb,omitempty"`
+	DiskMount   string   `json:"disk_mount,omitempty"`
+	Load1       *float64 `json:"load1,omitempty"`
+	MemAvailGB  *float64 `json:"mem_avail_gb,omitempty"`
 }
 
 // DaemonHeartbeatAckPayload is the server's reply to DaemonHeartbeatRequestPayload.

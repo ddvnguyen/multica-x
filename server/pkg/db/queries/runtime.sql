@@ -171,6 +171,16 @@ SET visibility = @visibility, shared_with = @shared_with::uuid[], updated_at = n
 WHERE id = @id
 RETURNING *;
 
+-- name: UpdateAgentRuntimeHostTelemetry :one
+-- Persists a host telemetry snapshot (M-832) into the dedicated host_telemetry
+-- jsonb column, which is NOT touched by UpsertAgentRuntime* (those only
+-- overwrite metadata). Throttling (>=60s or threshold crossing) is enforced by
+-- the caller; this statement just performs the upsert.
+UPDATE agent_runtime
+SET host_telemetry = @host_telemetry::jsonb, updated_at = now()
+WHERE id = @id
+RETURNING *;
+
 -- name: UpdateAgentRuntimeCustomName :one
 -- Sets or clears a runtime's user-facing custom name (MUL-4217). custom_name
 -- overrides the daemon-proposed `name` for display; passing NULL reverts to

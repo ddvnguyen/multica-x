@@ -30,16 +30,17 @@ import (
 // resumed or started fresh, initctx.SeedPartFor(...) when the daemon composed
 // a summary seed for a forked dsh session (S3-B2/M-138). It is a parameter
 // rather than a constant so the row reports what this run actually sent.
-func newInitContext(provider string, brief execenv.RuntimeBrief, memory initctx.PartReport, ownerStatus initctx.PartReport, prompt, memoryBlock, ownerStatusBlock string, task Task, seed initctx.PartReport) *initctx.Report {
-	parts := make([]initctx.PartReport, 0, len(brief.Parts)+5)
+func newInitContext(provider string, brief execenv.RuntimeBrief, memory initctx.PartReport, ownerStatus initctx.PartReport, machineStatus initctx.PartReport, prompt, memoryBlock, ownerStatusBlock, machineStatusBlock string, task Task, seed initctx.PartReport) *initctx.Report {
+	parts := make([]initctx.PartReport, 0, len(brief.Parts)+6)
 	parts = append(parts, brief.Parts...)
 	parts = append(parts,
 		initctx.ToolPart(provider),
 		memory,
 		ownerStatus,
+		machineStatus,
 		initctx.PartReport{
 			Part:     initctx.PartTask,
-			Tokens:   initctx.EstimateBytes(len(prompt) - len(memoryBlock) - len(ownerStatusBlock)),
+			Tokens:   initctx.EstimateBytes(len(prompt) - len(memoryBlock) - len(ownerStatusBlock) - len(machineStatusBlock)),
 			Measured: true,
 			Note:     "per-turn task prompt from the " + taskSurface(task) + " surface; never trimmed, so a small one is a short trigger",
 		},

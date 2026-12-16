@@ -624,6 +624,11 @@ type Daemon struct {
 	warmPool   *agent.WarmSessionPool
 	logger     *slog.Logger
 
+	// hostStats / hostStatsAt cache a host telemetry sample (~30s) so WS and
+	// HTTP heartbeats attach the same snapshot without sampling every beat.
+	hostStats   *hostStats
+	hostStatsAt time.Time
+
 	// gitCALastErr is the last applyGitCACerts failure, so a persistent one
 	// (e.g. on Windows) is logged once rather than on every repo refresh.
 	gitCALastErr atomic.Pointer[string]
@@ -1093,6 +1098,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.executionEnvironmentCommand = defaultExecutionEnvironmentCommand
 	d.runner = taskRunnerFunc(d.runTask)
 	d.runUpdateFn = d.runUpdate
+	client.HostStats = d.cachedHostStats
 	return d
 }
 
@@ -10348,6 +10354,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	memoryBlock, memoryPart := memoryInjectPrompt(ctx, d.cfg, task, taskLog)
 	ownerStatus := ownerStatusInjectPrompt(ctx, d.cfg.MoctBaseURL, task, taskLog)
 	ownerStatusBlock, ownerStatusPart := ownerStatus.Block, ownerStatus.Part
+	machineStatus := machineStatusInjectPrompt(ctx, task, taskLog)
+	machineStatusBlock, machineStatusPart := machineStatus.Block, machineStatus.Part
 	// M-830: stamp the turn-prompt mode on the memory part. Delta only when
 	// the composer selects delta mode; otherwise init. Reused is true when
 	// this part is unchanged since the last committed turn and is therefore
@@ -10371,6 +10379,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	ownerPlan := planOwnerStatusPart(task, ownerStatusBlock, ownerStatus.State, deltaMode)
 	ownerStatusPart.Mode = ownerPlan.Mode
+	machinePlan := planMachineStatusPart(task, machineStatusBlock, machineStatus.IssuesHash, deltaMode)
+	machineStatusPart.Mode = machinePlan.Mode
 	// Omit the memory block from THIS prompt on a delta turn when it is
 	// unchanged, so the cached prefix stays stable and only changed parts are
 	// sent. The option itself stays on promptOptions: both cold-rebuild paths
@@ -10399,6 +10409,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		promptOptions = append(promptOptions, WithOwnerStatus(ownerStatusBlock))
 		ownerStatusOmit = ownerPlan.Omit
 		ownerStatusPart.Reused = ownerPlan.Reused
+	}
+	var machineStatusOptionIdx = -1
+	machineStatusOmit := false
+	if machineStatusBlock != "" {
+		machineStatusOptionIdx = len(promptOptions)
+		promptOptions = append(promptOptions, WithMachineStatus(machineStatusBlock))
+		machineStatusOmit = machinePlan.Omit
+		machineStatusPart.Reused = machinePlan.Reused
 	}
 	// MEMORY_SHADOW (M-616): read a second memory backend on this same claim and
 	// record its block on the run row, never injecting it. Fired here and joined
@@ -10445,6 +10463,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	if ownerStatusOmit && ownerStatusOptionIdx >= 0 {
 		dropped[ownerStatusOptionIdx] = true
+	}
+	if machineStatusOmit && machineStatusOptionIdx >= 0 {
+		dropped[machineStatusOptionIdx] = true
 	}
 	if len(dropped) > 0 {
 		mainOptions = make([]PromptOption, 0, len(promptOptions)-len(dropped))
@@ -10779,6 +10800,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ownerPlan := planOwnerStatusPart(task, ownerStatusBlock, ownerStatus.State, clockDelta)
 		ownerStatusPart.Mode = ownerPlan.Mode
 		ownerStatusPart.Reused = ownerPlan.Reused
+		machinePlan := planMachineStatusPart(task, machineStatusBlock, machineStatus.IssuesHash, clockDelta)
+		machineStatusPart.Mode = machinePlan.Mode
+		machineStatusPart.Reused = machinePlan.Reused
 		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
 	}
 	backend, err := agent.ResolveBackend(provider, backendConfig)
@@ -10993,14 +11017,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	// Price only the blocks this prompt actually carries: an omitted delta part
 	// is not in `prompt`, so subtracting it would under-report the task part.
-	includedMemory, includedOwnerStatus := memoryBlock, ownerStatusBlock
+	includedMemory, includedOwnerStatus, includedMachineStatus := memoryBlock, ownerStatusBlock, machineStatusBlock
 	if memoryOmit {
 		includedMemory = ""
 	}
 	if ownerStatusOmit {
 		includedOwnerStatus = ""
 	}
-	initContext := newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, prompt, includedMemory, includedOwnerStatus, task, seedPart)
+	if machineStatusOmit {
+		includedMachineStatus = ""
+	}
+	initContext := newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, machineStatusPart, prompt, includedMemory, includedOwnerStatus, includedMachineStatus, task, seedPart)
 	defer func() {
 		applyMemoryShadow(initContext, shadow)
 		taskResult.InitContext = marshalInitContext(initContext)
@@ -11014,6 +11041,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			// carries a timestamp, so a hash would never match twice.
 			if ownerStatus.State != "" {
 				cursor[ownerStatusCursorKey] = ownerStatus.State
+			}
+			if machineStatus.IssuesHash != "" {
+				cursor[machineStatusCursorKey] = machineStatus.IssuesHash
 			}
 			if b := buildProjectWorkflowBlock(task); b != "" {
 				cursor["workflow"] = initctx.Hash(b)
@@ -11263,6 +11293,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ownerPlan := planOwnerStatusPart(task, ownerStatusBlock, ownerStatus.State, freshDelta)
 		ownerStatusPart.Mode = ownerPlan.Mode
 		ownerStatusPart.Reused = ownerPlan.Reused
+		machinePlan := planMachineStatusPart(task, machineStatusBlock, machineStatus.IssuesHash, freshDelta)
+		machineStatusPart.Mode = machinePlan.Mode
+		machineStatusPart.Reused = machinePlan.Reused
 		execOpts.ResumeContinuityNotice = ""
 		taskCtx.PriorSessionResumed = false
 		runtimeBriefWritten = false
@@ -11292,7 +11325,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		seedPart = initctx.SeedPart()
 		// The cold rebuild sends the full option set, so both claim-scoped
 		// blocks are in this prompt and both are subtracted.
-		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, freshPrompt, memoryBlock, ownerStatusBlock, task, seedPart)
+		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, machineStatusPart, freshPrompt, memoryBlock, ownerStatusBlock, machineStatusBlock, task, seedPart)
 		execOpts.WarmPoolBriefHash = agent.HashWarmBrief(runtimeBrief.Content)
 
 		receiptInput.Prompt = freshPrompt
@@ -11355,7 +11388,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Reason:          "bridge did not fork",
 		}
 		seedPart = initctx.SeedPart()
-		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, prompt, memoryBlock, ownerStatusBlock, task, seedPart)
+		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, machineStatusPart, prompt, memoryBlock, ownerStatusBlock, machineStatusBlock, task, seedPart)
 	}
 
 	// Worktree mode: if the agent finished with its work somewhere Finalize
