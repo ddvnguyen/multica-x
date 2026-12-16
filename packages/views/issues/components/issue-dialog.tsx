@@ -193,7 +193,7 @@ function IssueDialog({
         data-issue-dialog=""
         data-size={dialogSize}
         className={cn(
-          "m-2 flex min-h-0 flex-col overflow-hidden rounded-xl bg-background shadow-[var(--floating-shadow)] ring-1 ring-floating-border",
+          "m-2 flex min-h-0 flex-col overflow-hidden rounded-xl bg-background shadow-floating ring-1 ring-floating-border",
           wide
             ? "w-[min(66.667vw,calc(100vw-1rem))]"
             : "w-[min(640px,calc(100vw-1rem))]",
