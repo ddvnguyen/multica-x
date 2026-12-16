@@ -74,7 +74,9 @@ Treat this as additional guidance for the same active task, not as a replacement
 
 Human message:
 Also include the codeword ORCHID-19 in your final reply.`
-	if err := session.Supplement(ctx, guidance, "steer"); err != nil {
+	res, err := session.Supplement(ctx, guidance, "steer")
+	if res != nil { if e := <-res.Done; e != nil { err = e } }
+	if err != nil {
 		t.Fatalf("supplement was not delivered: %v", err)
 	}
 
