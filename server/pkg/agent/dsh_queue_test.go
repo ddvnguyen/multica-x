@@ -139,3 +139,124 @@ func TestDshTurnEndedLatch(t *testing.T) {
 		t.Fatal("turn-ended channel is not closed after the result frame")
 	}
 }
+
+// M-912 P0: a rejected/applied frame resolves the oldest deferred queue slot
+// only. With several queues pending, resolving the newest locally would fail
+// it with an older command's rejection.
+func TestDshQueueFramesResolveOldestInFIFO(t *testing.T) {
+	msgs := make(chan Message, 16)
+	state := &dshRunState{requestID: "task-q", inboxStateCh: make(chan dshInboxState, 8)}
+	first, second := make(chan error, 1), make(chan error, 1)
+	state.queueDeferred = []chan error{first, second}
+
+	handleDshFrame(dshFrame{
+		Version: DshProtocolVersion, Type: "inbox_state", RequestID: "task-q",
+		Command: "queue", State: "rejected", Reason: "run_finished",
+	}, "task-q", msgs, state)
+	select {
+	case err := <-first:
+		if !errors.Is(err, ErrSupplementTurnEnded) {
+			t.Fatalf("oldest rejection error = %v, want ErrSupplementTurnEnded", err)
+		}
+	default:
+		t.Fatal("oldest deferred queue was not resolved by the rejection")
+	}
+	select {
+	case err := <-second:
+		t.Fatalf("newer deferred queue resolved by an older rejection: %v", err)
+	default:
+	}
+
+	handleDshFrame(dshFrame{
+		Version: DshProtocolVersion, Type: "inbox_state", RequestID: "task-q",
+		Command: "queue", State: "applied",
+	}, "task-q", msgs, state)
+	select {
+	case err := <-second:
+		if err != nil {
+			t.Fatalf("newer applied error = %v, want delivered", err)
+		}
+	default:
+		t.Fatal("newer deferred queue was not resolved by applied")
+	}
+	state.mu.Lock()
+	remaining := len(state.queueDeferred)
+	state.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("deferred slots left = %d, want 0", remaining)
+	}
+}
+
+// M-912 P0: the first-ack waiter must leave frame resolution to
+// handleDshFrame. A rejected frame is also copied to the shared ack channel;
+// consuming it locally used to fail the newest slot with the older rejection.
+func TestDshQueueWaiterDoesNotResolveRejectionLocally(t *testing.T) {
+	state := &dshRunState{requestID: "task-q", inboxStateCh: make(chan dshInboxState, 4), queueCapable: true}
+	state.writeCommand = func(any) error { return nil }
+	resCh := make(chan *SupplementResult, 1)
+	go func() {
+		res, err := dshSupplement(state, "Human message:\nhold this", "queue", context.Background())
+		if err != nil {
+			resCh <- nil
+			return
+		}
+		resCh <- res
+	}()
+	deadline := time.Now().Add(time.Second)
+	for {
+		state.mu.Lock()
+		registered := len(state.queueDeferred)
+		state.mu.Unlock()
+		if registered == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("deferred queue slot was not registered")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	state.inboxStateCh <- dshInboxState{Command: "queue", State: "rejected", Reason: "run_finished"}
+	var res *SupplementResult
+	select {
+	case res = <-resCh:
+	case <-time.After(time.Second):
+		t.Fatal("queue waiter did not return on the first ack")
+	}
+	if res == nil || res.Done == nil {
+		t.Fatal("queue supplement returned no deferred result")
+	}
+	select {
+	case err := <-res.Done:
+		t.Fatalf("first-ack waiter resolved the rejection locally: %v", err)
+	default:
+	}
+	handleDshFrame(dshFrame{
+		Version: DshProtocolVersion, Type: "inbox_state", RequestID: "task-q",
+		Command: "queue", State: "rejected", Reason: "run_finished",
+	}, "task-q", make(chan Message, 4), state)
+	select {
+	case err := <-res.Done:
+		if !errors.Is(err, ErrSupplementTurnEnded) {
+			t.Fatalf("handleDshFrame rejection error = %v, want ErrSupplementTurnEnded", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("handleDshFrame did not resolve the deferred queue")
+	}
+}
+
+// M-912 P0: a pre-registered slot must be unregistered when no command writer
+// is available, so a later frame cannot resolve it on behalf of this failed
+// supplement.
+func TestDshQueueWriterUnavailableUnregistersDeferredSlot(t *testing.T) {
+	state := &dshRunState{requestID: "task-q", inboxStateCh: make(chan dshInboxState, 4), queueCapable: true}
+	res, err := dshSupplement(state, "Human message:\nhold this", "queue", context.Background())
+	if err == nil || res != nil {
+		t.Fatalf("dshSupplement without a writer = (%#v, %v), want (nil, error)", res, err)
+	}
+	state.mu.Lock()
+	remaining := len(state.queueDeferred)
+	state.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("deferred slots left = %d, want 0", remaining)
+	}
+}

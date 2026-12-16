@@ -381,3 +381,194 @@ func TestChatSupplementRetryPromptUsesResumeInputOnlyWithPriorSession(t *testing
 		t.Fatal("legacy payload lost input")
 	}
 }
+
+// M-912 P0: the daemon settles a deferred supplement from the one value its
+// Done channel actually carries. A closed channel, an expired ctx and a
+// rejected run_finished must all be read once and acked as failures; a pending
+// queue must never hold up the next claim (notably a steer).
+
+type supplementAckRecord struct {
+	commentID string
+	delivered bool
+	reason    string
+}
+
+// supplementLoopHarness drives runTaskSupplementLoop against a scripted claim
+// endpoint. Once the script is exhausted the endpoint answers 412, which ends
+// the loop without relying on a timer; the loop drains its ack goroutines in
+// its own defer, so the harness can wait for the loop to return before reading.
+type supplementLoopHarness struct {
+	claims      []map[string]string
+	acks        chan supplementAckRecord
+	claimCount  atomic.Int32
+	injectCount atomic.Int32
+	inject      func(context.Context, int, string) (*agent.SupplementResult, error)
+	daemon      *Daemon
+	session     *agent.Session
+}
+
+func newSupplementLoopHarness(t *testing.T, claims []map[string]string, inject func(context.Context, int, string) (*agent.SupplementResult, error)) *supplementLoopHarness {
+	t.Helper()
+	h := &supplementLoopHarness{
+		claims: claims,
+		acks:   make(chan supplementAckRecord, len(claims)+1),
+		inject: inject,
+	}
+	h.daemon = taskSupplementTestDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/supplements/claim"):
+			i := int(h.claimCount.Add(1)) - 1
+			if i >= len(claims) {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(claims[i])
+		case strings.HasSuffix(r.URL.Path, "/ack"):
+			var body struct {
+				Delivered bool   `json:"delivered"`
+				Error     string `json:"error"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			segments := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+			h.acks <- supplementAckRecord{
+				commentID: segments[len(segments)-2],
+				delivered: body.Delivered,
+				reason:    body.Error,
+			}
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	})
+	h.session = &agent.Session{
+		SupplementReady: func() bool { return true },
+		Supplement: func(ctx context.Context, _ string, mode string) (*agent.SupplementResult, error) {
+			return h.inject(ctx, int(h.injectCount.Add(1))-1, mode)
+		},
+	}
+	return h
+}
+
+func (h *supplementLoopHarness) run(ctx context.Context) {
+	h.daemon.runTaskSupplementLoop(ctx, h.session, "task-deferred", nil, h.daemon.logger)
+}
+
+func (h *supplementLoopHarness) nextAck(t *testing.T) supplementAckRecord {
+	t.Helper()
+	select {
+	case ack := <-h.acks:
+		return ack
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for supplement ack")
+		return supplementAckRecord{}
+	}
+}
+
+func assertSupplementAck(t *testing.T, ack supplementAckRecord, commentID string, delivered bool, reason string) {
+	t.Helper()
+	if ack.commentID != commentID || ack.delivered != delivered || ack.reason != reason {
+		t.Fatalf("ack = %#v, want commentID=%q delivered=%v reason=%q", ack, commentID, delivered, reason)
+	}
+}
+
+func scriptedSupplement(commentID, content, mode string) map[string]string {
+	return map[string]string{"comment_id": commentID, "author_name": "Ada", "content": content, "mode": mode}
+}
+
+// (a) A closed Done holding an error must be read once. Reading it twice gave
+// nil on the second receive and acked an undelivered message as delivered.
+func TestTaskSupplementLoopClosedDoneAcksErrorOnce(t *testing.T) {
+	done := make(chan error, 1)
+	done <- fmt.Errorf("queue: %w", agent.ErrSupplementTurnEnded)
+	close(done)
+	h := newSupplementLoopHarness(t, []map[string]string{scriptedSupplement("comment-1", "hold this", "queue")},
+		func(context.Context, int, string) (*agent.SupplementResult, error) {
+			return &agent.SupplementResult{Done: done}, nil
+		})
+	h.run(t.Context())
+	assertSupplementAck(t, h.nextAck(t), "comment-1", false, protocol.TaskSupplementFailureTurnEnded)
+	select {
+	case extra := <-h.acks:
+		t.Fatalf("second ack for one supplement: %#v", extra)
+	default:
+	}
+}
+
+// (b) If ctx ends before Done resolves, the unresolved receive must settle as
+// turn_ended, not as a nil-error delivery.
+func TestTaskSupplementLoopCtxEndAcksTurnEnded(t *testing.T) {
+	injected := make(chan struct{})
+	h := newSupplementLoopHarness(t, []map[string]string{scriptedSupplement("comment-2", "hold this", "queue")},
+		func(context.Context, int, string) (*agent.SupplementResult, error) {
+			close(injected)
+			return &agent.SupplementResult{Done: make(chan error)}, nil
+		})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	loopDone := make(chan struct{})
+	go func() { defer close(loopDone); h.run(ctx) }()
+	select {
+	case <-injected:
+	case <-time.After(2 * time.Second):
+		t.Fatal("supplement was not injected")
+	}
+	cancel()
+	select {
+	case <-loopDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("loop did not stop after ctx cancellation")
+	}
+	assertSupplementAck(t, h.nextAck(t), "comment-2", false, protocol.TaskSupplementFailureTurnEnded)
+}
+
+// (c) The bridge's `rejected run_finished` for a pending queue is a retryable
+// turn end, not a provider rejection.
+func TestTaskSupplementLoopRejectedRunFinishedAcksTurnEnded(t *testing.T) {
+	rejected := fmt.Errorf("turn ended before the queued message was applied: run_finished: %w", agent.ErrSupplementTurnEnded)
+	h := newSupplementLoopHarness(t, []map[string]string{scriptedSupplement("comment-3", "hold this", "queue")},
+		func(context.Context, int, string) (*agent.SupplementResult, error) { return nil, rejected })
+	h.run(t.Context())
+	assertSupplementAck(t, h.nextAck(t), "comment-3", false, protocol.TaskSupplementFailureTurnEnded)
+}
+
+// (d) A queue still pending on its Done does not block the loop: the next
+// claim is a steer, and its ack lands at once rather than waiting for the
+// queue to resolve.
+func TestTaskSupplementLoopQueuePendingSteerAcksAtOnce(t *testing.T) {
+	queueDone := make(chan error, 1)
+	steered := make(chan struct{})
+	h := newSupplementLoopHarness(t, []map[string]string{
+		scriptedSupplement("comment-queue", "queue me", "queue"),
+		scriptedSupplement("comment-steer", "steer now", "steer"),
+	}, func(_ context.Context, _ int, mode string) (*agent.SupplementResult, error) {
+		if mode == "queue" {
+			return &agent.SupplementResult{Done: queueDone}, nil
+		}
+		done := make(chan error, 1)
+		done <- nil
+		close(done)
+		close(steered)
+		return &agent.SupplementResult{Done: done}, nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	loopDone := make(chan struct{})
+	go func() { defer close(loopDone); h.run(ctx) }()
+	select {
+	case <-steered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("steer was not injected while the queue was pending")
+	}
+	assertSupplementAck(t, h.nextAck(t), "comment-steer", true, "")
+	cancel()
+	select {
+	case <-loopDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("loop did not stop after ctx cancellation")
+	}
+	assertSupplementAck(t, h.nextAck(t), "comment-queue", false, protocol.TaskSupplementFailureTurnEnded)
+	if got := h.injectCount.Load(); got != 2 {
+		t.Fatalf("injections = %d, want 2 (queue then steer)", got)
+	}
+}
