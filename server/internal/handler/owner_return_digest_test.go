@@ -85,7 +85,7 @@ func readDigest(t *testing.T, h *Handler, f ownerDigestFixture) digestBody {
 	w := testutil.Call(t, h.GetOwnerReturnDigest, f.digestRequest(t, http.MethodGet,
 		"/api/workspaces/"+testWorkspaceID+"/owner-return-digest", nil)).Want(http.StatusOK)
 	var body digestBody
-	w.JSON(&body);
+	w.JSON(&body)
 	return body
 }
 
@@ -157,12 +157,12 @@ func TestOwnerReturnDigest_EmptyWorkspaceIsNotAnError(t *testing.T) {
 		OpenPlans   []json.RawMessage `json:"open_plans"`
 		AutoDefault []json.RawMessage `json:"auto_default_cards"`
 	}
-	w.JSON(&empty);
+	w.JSON(&empty)
 	if len(empty.WaitCards) != 0 || len(empty.OpenPlans) != 0 || len(empty.AutoDefault) != 0 {
 		t.Fatalf("empty digest body = %s, want three empty arrays", w.Body.String())
 	}
 	var body digestBody
-	w.JSON(&body);
+	w.JSON(&body)
 	// Decode the raw body so nil vs empty is observable: the sweeper and this
 	// read must both treat "no rows" as empty, never as an error.
 	var raw struct {
@@ -170,7 +170,7 @@ func TestOwnerReturnDigest_EmptyWorkspaceIsNotAnError(t *testing.T) {
 		OpenPlans   []json.RawMessage `json:"open_plans"`
 		AutoDefault []json.RawMessage `json:"auto_default_cards"`
 	}
-	w.JSON(&raw);
+	w.JSON(&raw)
 	if raw.WaitCards == nil || raw.OpenPlans == nil || raw.AutoDefault == nil {
 		t.Fatalf("expected empty (not null) digest arrays, got %s", w.Body.String())
 	}
@@ -351,7 +351,7 @@ func TestInteractions_SurfacesOfflineFloorAndValidatesTogether(t *testing.T) {
 		t.Helper()
 		w := testutil.Call(t, testHandler.GetInteractions, req).Want(http.StatusOK)
 		var body InteractionsResponse
-		w.JSON(&body);
+		w.JSON(&body)
 		return body
 	}
 

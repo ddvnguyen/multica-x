@@ -533,13 +533,13 @@ func (h *Handler) writeInteractionsResponse(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, InteractionsResponse{
-		TimeoutSeconds:              seconds,
-		TimeoutSecondsSet:           set,
+		TimeoutSeconds:               seconds,
+		TimeoutSecondsSet:            set,
 		AskPlanOfflineTimeoutSeconds: offlineSeconds,
-		MinTimeoutSeconds:           interactionsMinTimeoutSeconds,
-		MaxTimeoutSeconds:           interactionsMaxTimeoutSeconds,
-		Editable:                    editable,
-		Overrides:                   overrides,
+		MinTimeoutSeconds:            interactionsMinTimeoutSeconds,
+		MaxTimeoutSeconds:            interactionsMaxTimeoutSeconds,
+		Editable:                     editable,
+		Overrides:                    overrides,
 	})
 }
 
