@@ -85,7 +85,12 @@ func TestDshQueueWaitsForApplied(t *testing.T) {
 			for message := range session.Messages {
 				if message.Type == MessageStatus {
 					go func() {
-						supplementErr <- session.Supplement(context.Background(), "Human message:\nhold this", tc.mode)
+						res, err := session.Supplement(context.Background(), "Human message:\nhold this", tc.mode)
+						if err != nil {
+							supplementErr <- err
+							return
+						}
+						supplementErr <- <-res.Done
 					}()
 				}
 			}

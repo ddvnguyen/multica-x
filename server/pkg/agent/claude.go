@@ -409,7 +409,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 
 	session := &Session{Messages: msgCh, Result: resCh}
 	if supplements != nil {
-		session.Supplement = supplements.supplement
+		session.Supplement = wrapSupplement(supplements.supplement)
 		session.SupplementReady = supplements.ready
 	}
 	return session, nil

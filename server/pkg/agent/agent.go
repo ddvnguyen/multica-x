@@ -317,7 +317,11 @@ type Session struct {
 	// active provider turn. Nil means the backend cannot safely do so.
 	// Adapters bound their own transport calls; a hook-based adapter may wait
 	// for the next provider boundary until ctx or the execution is cancelled.
-	Supplement func(context.Context, string, string) error
+	// The returned result carries a Done channel that resolves with the final
+	// delivery error (nil on success); for a deferred delivery (e.g. a queued
+	// dsh message) the call returns before delivery completes and the caller
+	// acks from a goroutine reading Done.
+	Supplement func(context.Context, string, string) (*SupplementResult, error)
 	// SupplementReady reports whether Supplement currently targets a live,
 	// provider-confirmed turn. The daemon must not claim durable input before
 	// this becomes true: claiming during provider initialization would convert
@@ -359,6 +363,13 @@ type Session struct {
 	Messages <-chan Message
 	// Result receives exactly one value — the final outcome — then closes.
 	Result <-chan Result
+}
+
+// SupplementResult is the handle returned by Session.Supplement. Done resolves
+// with the final delivery error (nil on success) for both immediate and
+// deferred deliveries.
+type SupplementResult struct {
+	Done <-chan error
 }
 
 // MessageType identifies the kind of Message.
@@ -806,4 +817,15 @@ func LaunchHeader(agentType string) string {
 		return desc.LaunchHeader
 	}
 	return ""
+}
+
+
+// wrapSupplement adapts a legacy error-returning supplement function to the
+// deferred SupplementResult contract.
+func wrapSupplement(fn func(context.Context, string, string) error) func(context.Context, string, string) (*SupplementResult, error) {
+	return func(ctx context.Context, text string, mode string) (*SupplementResult, error) {
+		done := make(chan error, 1)
+		go func() { done <- fn(ctx, text, mode) }()
+		return &SupplementResult{Done: done}, nil
+	}
 }

@@ -38,7 +38,7 @@ func TestTaskSupplementLoopWaitsForTurnReadyBeforeClaim(t *testing.T) {
 	var ready atomic.Bool
 	session := &agent.Session{
 		SupplementReady: ready.Load,
-		Supplement:      func(context.Context, string, string) error { return nil },
+		Supplement:      func(context.Context, string, string) (*agent.SupplementResult, error) { return nil, nil },
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -106,12 +106,18 @@ func TestTaskSupplementLoopAcknowledgesBeforeTurnEnds(t *testing.T) {
 			injections := 0
 			session := &agent.Session{
 				SupplementReady: func() bool { return true },
-				Supplement: func(_ context.Context, instruction string, mode string) error {
+				Supplement: func(_ context.Context, instruction string, mode string) (*agent.SupplementResult, error) {
 					injections++
 					if !strings.Contains(instruction, "Preserve and complete the original objective") || !strings.Contains(instruction, "Create evidence.txt") {
 						t.Errorf("injected instruction lost framing or content: %q", instruction)
 					}
-					return tc.err
+					if tc.err != nil {
+						return nil, tc.err
+					}
+					done := make(chan error, 1)
+					done <- nil
+					close(done)
+					return &agent.SupplementResult{Done: done}, nil
 				},
 			}
 			wakeup, unsubscribe := d.taskSupplementSignals.subscribe("task-ack")
@@ -144,9 +150,12 @@ func (b *supplementGateBackend) Execute(_ context.Context, _ string, opts agent.
 		Messages:        messages,
 		Result:          results,
 		SupplementReady: func() bool { return true },
-		Supplement: func(context.Context, string, string) error {
+		Supplement: func(context.Context, string, string) (*agent.SupplementResult, error) {
 			b.supplementCalls.Add(1)
-			return nil
+			done := make(chan error, 1)
+			done <- nil
+			close(done)
+			return &agent.SupplementResult{Done: done}, nil
 		},
 	}, nil
 }

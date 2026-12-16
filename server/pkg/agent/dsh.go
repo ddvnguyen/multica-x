@@ -684,7 +684,7 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 		// is answered; otherwise the message is steered (next step) or queued
 		// (next turn) per the supplement's mode. SupplementReady is true once
 		// the bridge confirmed the agent session.
-		Supplement: func(ctx context.Context, instruction string, mode string) error {
+		Supplement: func(ctx context.Context, instruction string, mode string) (*SupplementResult, error) {
 			return dshSupplement(&state, instruction, mode, ctx)
 		},
 		SupplementReady: state.live.Load,
@@ -746,6 +746,9 @@ type dshRunState struct {
 	turnEnded   bool
 	turnEndedCh chan struct{}
 
+	// M-912 required design: deferred queue supplements in FIFO order.
+	queueDeferred []chan error
+
 	// S3-B2 (M-138): the ready frame gates the seeded start. readyCh is closed
 	// the first time `ready` arrives so Execute can send a fork command only
 	// after the capability is known; forkCapable carries that capability.
@@ -803,6 +806,26 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		}
 		state.mu.Unlock()
 	case "inbox_state":
+		// M-912 required design: resolve deferred queue supplements in FIFO
+		// order. applied -> oldest succeeds; rejected -> oldest fails.
+		if frame.Command == "queue" && (frame.State == "applied" || frame.State == "rejected") {
+			state.mu.Lock()
+			if len(state.queueDeferred) > 0 {
+				done := state.queueDeferred[0]
+				state.queueDeferred = state.queueDeferred[1:]
+				state.mu.Unlock()
+				var resErr error
+				if frame.State == "rejected" {
+					resErr = dshDeferredQueueError(frame)
+				}
+				select {
+				case done <- resErr:
+				default:
+				}
+			} else {
+				state.mu.Unlock()
+			}
+		}
 		state.mu.Lock()
 		pending := state.pendingInbox
 		started := state.inboxStartedAt
@@ -912,6 +935,15 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 	case "protocol_error":
 		state.protocolError = strings.TrimSpace(frame.Code + ": " + frame.Message)
 	case "result":
+		state.mu.Lock()
+		for _, done := range state.queueDeferred {
+			select {
+			case done <- fmt.Errorf("turn ended before the queued message was applied: %w", ErrSupplementTurnEnded):
+			default:
+			}
+		}
+		state.queueDeferred = nil
+		state.mu.Unlock()
 		markDshTurnEnded(state)
 		errorText := ""
 		if frame.Error != nil {
@@ -927,6 +959,16 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 			state.result.SessionID = state.sessionID
 		}
 	}
+}
+
+// dshDeferredQueueError is the resolution error for a rejected queued
+// supplement. Rejected means the turn could not take it, which the daemon
+// settles as turn_ended so the retry route offers a resend.
+func dshDeferredQueueError(frame dshFrame) error {
+	if strings.TrimSpace(frame.Reason) != "" {
+		return fmt.Errorf("turn ended before the queued message was applied: %w", errors.New(strings.TrimSpace(frame.Reason)))
+	}
+	return fmt.Errorf("turn ended before the queued message was applied: %w", ErrSupplementTurnEnded)
 }
 
 // markDshTurnEnded latches the terminal result so a queue waiter that already
@@ -1073,14 +1115,25 @@ func dshSupplementContent(instruction string) string {
 // bridge applies it; an accepted queue that loses its turn fails with
 // ErrSupplementTurnEnded so the daemon settles it as failed (turn_ended)
 // instead of dropping it silently.
-func dshSupplement(state *dshRunState, instruction, mode string, ctx context.Context) error {
+func dshSupplement(state *dshRunState, instruction, mode string, ctx context.Context) (*SupplementResult, error) {
 	if mode == "" {
 		mode = "steer"
+	}
+	// If the turn already ended, a queue supplement cannot be delivered.
+	if mode == "queue" && dshTurnEnded(state) {
+		done := make(chan error, 1)
+		done <- fmt.Errorf("turn ended before the queued message was applied: %w", ErrSupplementTurnEnded)
+		close(done)
+		return &SupplementResult{Done: done}, nil
 	}
 	state.mu.Lock()
 	if state.pendingCallID != "" {
 		state.mu.Unlock()
-		return answerDshQuestion(state, instruction)
+		err := answerDshQuestion(state, instruction)
+		done := make(chan error, 1)
+		done <- err
+		close(done)
+		return &SupplementResult{Done: done}, err
 	}
 	var capable bool
 	if mode == "queue" {
@@ -1092,10 +1145,9 @@ func dshSupplement(state *dshRunState, instruction, mode string, ctx context.Con
 	if !capable {
 		questionsCapable := state.questionsCapable
 		state.mu.Unlock()
-		return dshSupplementUnsupported(mode, questionsCapable)
+		return nil, dshSupplementUnsupported(mode, questionsCapable)
 	}
 	state.inboxStartedAt = time.Now()
-	// Drain stale frames from any previous command.
 	for len(state.inboxStateCh) > 0 {
 		<-state.inboxStateCh
 	}
@@ -1109,23 +1161,183 @@ func dshSupplement(state *dshRunState, instruction, mode string, ctx context.Con
 	} else {
 		cmd = dshSteerCommand{Version: DshProtocolVersion, Type: "steer", RequestID: state.requestID, Message: content}
 	}
+	// Pre-register a deferred slot for queue supplements so a frame that is
+	// scanned before this call registers (applied/rejected/result) still
+	// resolves the same done channel.
+	var queuedDone chan error
+	if mode == "queue" {
+		queuedDone = make(chan error, 1)
+		state.mu.Lock()
+		state.queueDeferred = append(state.queueDeferred, queuedDone)
+		state.mu.Unlock()
+	}
 	if state.writeCommand == nil {
 		state.mu.Lock()
 		state.pendingInbox = ""
 		state.mu.Unlock()
-		return errors.New("dsh command writer is unavailable")
+		return nil, errors.New("dsh command writer is unavailable")
 	}
 	if err := state.writeCommand(cmd); err != nil {
+		if mode == "queue" && queuedDone != nil {
+			state.mu.Lock()
+			// remove queuedDone
+			for i, d := range state.queueDeferred {
+				if d == queuedDone {
+					state.queueDeferred = append(state.queueDeferred[:i], state.queueDeferred[i+1:]...)
+					break
+				}
+			}
+			state.pendingInbox = ""
+			state.mu.Unlock()
+			select {
+			case queuedDone <- err:
+			default:
+			}
+		} else {
+			state.mu.Lock()
+			state.pendingInbox = ""
+			state.mu.Unlock()
+		}
+		return nil, err
+	}
+
+	if mode != "queue" {
+		err := waitForDshInboxState(state, mode, ctx)
 		state.mu.Lock()
 		state.pendingInbox = ""
 		state.mu.Unlock()
-		return err
+		done := make(chan error, 1)
+		done <- err
+		close(done)
+		return &SupplementResult{Done: done}, err
 	}
-	err := waitForDshInboxState(state, mode, ctx)
+
+	// queue: wait for accepted (or applied/rejected) with timeout.
 	state.mu.Lock()
-	state.pendingInbox = ""
+	ch := state.inboxStateCh
 	state.mu.Unlock()
-	return err
+	timer := time.NewTimer(dshInboxAckTimeout)
+	defer timer.Stop()
+	ended := dshTurnEndedChan(state)
+	for {
+		select {
+		case <-ctx.Done():
+			state.mu.Lock()
+			state.pendingInbox = ""
+			// remove slot
+			if queuedDone != nil {
+				for i, d := range state.queueDeferred {
+					if d == queuedDone {
+						state.queueDeferred = append(state.queueDeferred[:i], state.queueDeferred[i+1:]...)
+						break
+					}
+				}
+			}
+			state.mu.Unlock()
+			if queuedDone != nil {
+				select {
+				case queuedDone <- ctx.Err():
+				default:
+				}
+				return &SupplementResult{Done: queuedDone}, ctx.Err()
+			}
+			return nil, ctx.Err()
+		case <-ended:
+			state.mu.Lock()
+			state.pendingInbox = ""
+			if queuedDone != nil {
+				for i, d := range state.queueDeferred {
+					if d == queuedDone {
+						state.queueDeferred = append(state.queueDeferred[:i], state.queueDeferred[i+1:]...)
+						break
+					}
+				}
+			}
+			state.mu.Unlock()
+			if queuedDone != nil {
+				select {
+				case queuedDone <- fmt.Errorf("turn ended before the queued message was applied: %w", ErrSupplementTurnEnded):
+				default:
+				}
+				return &SupplementResult{Done: queuedDone}, nil
+			}
+			done := make(chan error, 1)
+			done <- fmt.Errorf("turn ended before the queued message was applied: %w", ErrSupplementTurnEnded)
+			close(done)
+			return &SupplementResult{Done: done}, nil
+		case is := <-ch:
+			if is.Command != "" && is.Command != "queue" {
+				continue
+			}
+			switch is.State {
+			case "rejected":
+				state.mu.Lock()
+				state.pendingInbox = ""
+				if queuedDone != nil {
+					for i, d := range state.queueDeferred {
+						if d == queuedDone {
+							state.queueDeferred = append(state.queueDeferred[:i], state.queueDeferred[i+1:]...)
+							break
+						}
+					}
+				}
+				state.mu.Unlock()
+				err := dshRejection(is)
+				if queuedDone != nil {
+					select {
+					case queuedDone <- err:
+					default:
+					}
+					return &SupplementResult{Done: queuedDone}, nil
+				}
+				return nil, err
+			case "accepted", "applied":
+				state.mu.Lock()
+				state.pendingInbox = ""
+				state.mu.Unlock()
+				if is.State == "applied" {
+					// resolve pre-registered slot
+					state.mu.Lock()
+					for i, d := range state.queueDeferred {
+						if d == queuedDone {
+							state.queueDeferred = append(state.queueDeferred[:i], state.queueDeferred[i+1:]...)
+							break
+						}
+					}
+					state.mu.Unlock()
+					select {
+					case queuedDone <- nil:
+					default:
+					}
+					return &SupplementResult{Done: queuedDone}, nil
+				}
+				// accepted: slot already registered; just return it.
+				return &SupplementResult{Done: queuedDone}, nil
+			default:
+				continue
+			}
+		case <-timer.C:
+			state.mu.Lock()
+			state.pendingInbox = ""
+			if queuedDone != nil {
+				for i, d := range state.queueDeferred {
+					if d == queuedDone {
+						state.queueDeferred = append(state.queueDeferred[:i], state.queueDeferred[i+1:]...)
+						break
+					}
+				}
+			}
+			state.mu.Unlock()
+			if queuedDone != nil {
+				select {
+				case queuedDone <- ErrDshInboxUnconfirmed:
+				default:
+				}
+				return &SupplementResult{Done: queuedDone}, ErrDshInboxUnconfirmed
+			}
+			return nil, ErrDshInboxUnconfirmed
+		}
+	}
 }
 
 // dshSupplementUnsupported names the capability the bridge is missing for a

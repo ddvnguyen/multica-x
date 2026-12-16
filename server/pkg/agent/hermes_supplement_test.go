@@ -134,7 +134,7 @@ func TestHermesSupplementSteersActiveTurn(t *testing.T) {
 	waitHermesSupplementReady(t, session)
 	messages := drainHermesMessages(session)
 
-	if err := session.Supplement(ctx, "The word is PINEAPPLE.\nKeep going.", "steer"); err != nil {
+	if err := (func() error { r,e := session.Supplement(ctx, "The word is PINEAPPLE.\nKeep going.", "steer"); if r != nil { if e2 := <-r.Done; e2 != nil { e = e2 } }; return e })(); err != nil {
 		t.Fatalf("steer: %v", err)
 	}
 	result := <-session.Result
@@ -154,7 +154,7 @@ func TestHermesSupplementSteersActiveTurn(t *testing.T) {
 	if session.SupplementReady() {
 		t.Fatal("supplement stayed ready after session/prompt completed")
 	}
-	if err := session.Supplement(ctx, "too late", "steer"); !errors.Is(err, ErrSupplementTurnEnded) {
+	res, err := session.Supplement(ctx, "too late", "steer"); if res != nil { if e := <-res.Done; e != nil { err = e } }; if !errors.Is(err, ErrSupplementTurnEnded) {
 		t.Fatalf("supplement after the turn ended: err=%v, want ErrSupplementTurnEnded", err)
 	}
 	requests, err := os.ReadFile(requestsPath)
@@ -173,7 +173,7 @@ func TestHermesSupplementRequiresAcknowledgement(t *testing.T) {
 		"HERMES_STEER_MODE":      "noack",
 	}, true)
 	waitHermesSupplementReady(t, session)
-	err := session.Supplement(ctx, "hello", "steer")
+	res, err := session.Supplement(ctx, "hello", "steer"); if res != nil { if e := <-res.Done; e != nil { err = e } }
 	if err == nil {
 		t.Fatal("unacknowledged steer must not be reported as delivered")
 	}
@@ -194,7 +194,9 @@ func TestHermesSupplementCancelsSteerThatMissedTheTurn(t *testing.T) {
 	waitHermesSupplementReady(t, session)
 	messages := drainHermesMessages(session)
 
-	if err := session.Supplement(ctx, "hello", "steer"); !errors.Is(err, ErrSupplementTurnEnded) {
+	res, err := session.Supplement(ctx, "hello", "steer")
+	if res != nil { if e := <-res.Done; e != nil { err = e } }
+	if !errors.Is(err, ErrSupplementTurnEnded) {
 		t.Fatalf("err=%v, want ErrSupplementTurnEnded for a steer that missed the turn", err)
 	}
 	result := <-session.Result

@@ -834,17 +834,19 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	session := &Session{Messages: msgCh, Result: resCh}
 	switch {
 	case supplements != nil:
-		session.Supplement = func(ctx context.Context, text string, _ string) error {
+		__legacySupp := func(ctx context.Context, text string, _ string) error {
 			return supplements.supplement(ctx, text)
 		}
+		session.Supplement = wrapSupplement(__legacySupp)
 		session.SupplementReady = supplements.ready
 	case supplementErr != nil:
 		// The daemon already offered steering for this run and there is no way
 		// to withdraw it, so settle each message as failed right away instead of
 		// leaving it pending until the turn ends.
-		session.Supplement = func(context.Context, string, string) error {
+		__legacySupp := func(context.Context, string, string) error {
 			return fmt.Errorf("agy hooks unavailable: %w", supplementErr)
 		}
+		session.Supplement = wrapSupplement(__legacySupp)
 		session.SupplementReady = func() bool { return runCtx.Err() == nil }
 	}
 	return session, nil

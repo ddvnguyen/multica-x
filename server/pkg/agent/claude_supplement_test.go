@@ -359,7 +359,7 @@ func testClaudeSupplementExecute(t *testing.T, delay string, handshakeTimeout ti
 		case <-time.After(time.Millisecond):
 		}
 	}
-	if err := session.Supplement(ctx, strings.Repeat("context ", 8192), "steer"); err != nil {
+	res, err := session.Supplement(ctx, strings.Repeat("context ", 8192), "steer"); if res != nil { if e := <-res.Done; e != nil { err = e } }; if err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -373,7 +373,7 @@ func testClaudeSupplementExecute(t *testing.T, delay string, handshakeTimeout ti
 	if session.SupplementReady() {
 		t.Fatal("completed process still accepts supplements")
 	}
-	if err := session.Supplement(ctx, "late input", "steer"); err == nil {
+	res, err = session.Supplement(ctx, "late input", "steer"); if res != nil { if e := <-res.Done; e != nil { err = e } }; if err == nil {
 		t.Fatal("late input accepted")
 	}
 }

@@ -492,15 +492,16 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	}
 	switch {
 	case supplements != nil:
-		session.Supplement = supplements.supplement
+		session.Supplement = wrapSupplement(supplements.supplement)
 		session.SupplementReady = supplements.ready
 	case supplementErr != nil:
 		// The daemon already offered steering for this run and there is no way
 		// to withdraw it, so settle each message as failed right away instead of
 		// leaving it pending until the turn ends.
-		session.Supplement = func(context.Context, string, string) error {
+		__legacySupp := func(context.Context, string, string) error {
 			return fmt.Errorf("cursor hooks unavailable: %w", supplementErr)
 		}
+		session.Supplement = wrapSupplement(__legacySupp)
 		session.SupplementReady = func() bool { return runCtx.Err() == nil }
 	}
 	return session, nil

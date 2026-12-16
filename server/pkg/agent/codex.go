@@ -984,12 +984,12 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 	resCh := make(chan Result, 1)
 	var sessionMu sync.RWMutex
 	currentSession := firstSession
-	supplement := func(supplementCtx context.Context, instruction string, mode string) error {
+	supplement := func(supplementCtx context.Context, instruction string, mode string) (*SupplementResult, error) {
 		sessionMu.RLock()
 		session := currentSession
 		sessionMu.RUnlock()
 		if session == nil || session.Supplement == nil {
-			return errors.New("codex turn does not accept additional messages")
+			return nil, errors.New("codex turn does not accept additional messages")
 		}
 		return session.Supplement(supplementCtx, instruction, mode)
 	}
@@ -1869,8 +1869,10 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		}
 	}()
 
-	supplement := func(supplementCtx context.Context, instruction string, mode string) error {
-		return supplementCodexTurn(supplementCtx, c, instruction, mode)
+	supplement := func(supplementCtx context.Context, instruction string, mode string) (*SupplementResult, error) {
+		done := make(chan error, 1)
+		go func() { done <- supplementCodexTurn(supplementCtx, c, instruction, mode) }()
+		return &SupplementResult{Done: done}, nil
 	}
 	supplementReady := func() bool {
 		return c.getThreadID() != "" && c.activeTurnID() != ""
