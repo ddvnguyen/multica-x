@@ -71,6 +71,12 @@ describe("estimateTimelineItemHeights", () => {
     expect(bar).toBeLessThan(100);
   });
 
+  it("sizes a quiet-run fold header as an activity line", () => {
+    const [fold] = estimateTimelineItemHeights([{ kind: "run-fold", id: "fold-1" }], new Map(), new Map(), OPEN, options);
+    const [activity] = estimateTimelineItemHeights([{ kind: "activity-group", id: "activity" }], new Map(), new Map(), OPEN, options);
+    expect(fold).toBe(activity);
+  });
+
   it("adds a run's output to its block", () => {
     const task = { id: "run", status: "completed", result: { comment: long } } as unknown as AgentTask;
     const run: CommentRun = { task, hasReply: false };
