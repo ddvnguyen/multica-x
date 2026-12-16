@@ -159,6 +159,7 @@ export function IssueCursorProvider({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || isImeComposing(event)) return;
+      if (document.querySelector("[data-issue-dialog]")) return;
       if (!isCursorKeyTarget(event.target)) return;
       if (useModalStore.getState().modal) return;
       const state = stateRef.current;
