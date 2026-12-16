@@ -239,7 +239,7 @@ Multica 每次运行都会刷新其中的 skill 和派生配置。模型服务�
 
 守护进程管理的 Codex 运行默认关闭 Codex 原生记忆，避免本机或前一次运行留下的记忆带进别的工作区。设置只写入这次运行专用的 `CODEX_HOME/config.toml`（`features.memories` 和 `memories.generate_memories`、`memories.use_memories` 均为 `false`），不改你的 `~/.codex/config.toml`。需要保留原生记忆时，在守护进程的环境中设置 `MULTICA_CODEX_MEMORY=1`。
 
-Codex 原生子智能体同样默认关闭：父线程结束时，Multica 就把这次运行判为结束，仍在执行的子智能体的结果会丢失。接受这个风险的话，设置 `MULTICA_CODEX_MULTI_AGENT=1`。
+Codex 原生子智能体现在默认开启：父轮次结束后，Multica 会继续跟踪子线程、等待它们完成，并把它们的回答纳入运行结果，因此仍在执行的子智能体的结果不会再丢失。需要回退到旧行为时，将 `MULTICA_CODEX_MULTI_AGENT` 设为 `0`（或 `false`、`no`、`off`）。
 
 ## 运行时共享 [#私有与公开]
 

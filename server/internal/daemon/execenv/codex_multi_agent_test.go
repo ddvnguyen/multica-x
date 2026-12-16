@@ -22,17 +22,18 @@ func parseTOML(t *testing.T, content string) map[string]any {
 	return parsed
 }
 
-// requireMultiAgentDisabled asserts that both feature flags and agents.enabled
-// are false, including the V2 flag that takes precedence over agents.enabled.
-func requireMultiAgentDisabled(t *testing.T, parsed map[string]any) {
+// requireMultiAgentEnabled asserts that multi-agent and agents.enabled are
+// both enabled by default, while the V2 flag stays disabled to avoid
+// conflicting configurations.
+func requireMultiAgentEnabled(t *testing.T, parsed map[string]any) {
 	t.Helper()
-	requireAgentsDisabled(t, parsed)
+	requireAgentsEnabled(t, parsed)
 	features, ok := parsed["features"].(map[string]any)
 	if !ok {
 		t.Fatalf("expected `features` table in parsed config, got: %#v", parsed["features"])
 	}
-	if features["multi_agent"] != false {
-		t.Errorf("expected features.multi_agent = false, got: %#v", features["multi_agent"])
+	if features["multi_agent"] != true {
+		t.Errorf("expected features.multi_agent = true, got: %#v", features["multi_agent"])
 	}
 	v2, ok := features["multi_agent_v2"].(map[string]any)
 	if !ok || v2["enabled"] != false {
@@ -40,9 +41,9 @@ func requireMultiAgentDisabled(t *testing.T, parsed map[string]any) {
 	}
 }
 
-// requireAgentsDisabled asserts that the parsed config has the explicit
-// agents.enabled override set to false.
-func requireAgentsDisabled(t *testing.T, parsed map[string]any) {
+// requireAgentsEnabled asserts that the parsed config has agents.enabled
+// explicitly set to true (the new default).
+func requireAgentsEnabled(t *testing.T, parsed map[string]any) {
 	t.Helper()
 	agents, ok := parsed["agents"].(map[string]any)
 	if !ok {
@@ -52,8 +53,23 @@ func requireAgentsDisabled(t *testing.T, parsed map[string]any) {
 	if !ok {
 		t.Fatalf("expected agents.enabled to be a bool, got: %#v", agents["enabled"])
 	}
-	if v {
-		t.Errorf("expected agents.enabled = false, got true")
+	if !v {
+		t.Errorf("expected agents.enabled = true, got false")
+	}
+}
+
+// requireSingleManagedLine asserts that line appears exactly once: a
+// user-written directive was stripped and replaced by the single managed one.
+func requireSingleManagedLine(t *testing.T, content, line string) {
+	t.Helper()
+	count := 0
+	for _, candidate := range strings.Split(content, "\n") {
+		if strings.TrimSpace(candidate) == line {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("expected exactly one %q line, got %d:\n%s", line, count, content)
 	}
 }
 
@@ -201,8 +217,8 @@ func TestEnsureCodexMultiAgentConfigEmptyFile(t *testing.T) {
 		t.Fatalf("read result: %v", err)
 	}
 	got := string(data)
-	if !strings.Contains(got, "features.multi_agent = false") {
-		t.Errorf("expected managed block to set features.multi_agent = false at root, got:\n%s", got)
+	if !strings.Contains(got, "features.multi_agent = true") {
+		t.Errorf("expected managed block to set features.multi_agent = true at root, got:\n%s", got)
 	}
 	if !strings.Contains(got, multicaMultiAgentBeginMarker) {
 		t.Errorf("expected begin marker, got:\n%s", got)
@@ -210,7 +226,7 @@ func TestEnsureCodexMultiAgentConfigEmptyFile(t *testing.T) {
 	if !strings.Contains(got, multicaMultiAgentEndMarker) {
 		t.Errorf("expected end marker, got:\n%s", got)
 	}
-	requireMultiAgentDisabled(t, parseTOML(t, got))
+	requireMultiAgentEnabled(t, parseTOML(t, got))
 }
 
 func TestEnsureCodexMultiAgentConfigDottedKey(t *testing.T) {
@@ -235,16 +251,14 @@ model = "o3"
 
 	data, _ := os.ReadFile(configPath)
 	got := string(data)
-	if strings.Contains(got, "features.multi_agent = true") {
-		t.Errorf("expected user features.multi_agent = true to be stripped, got:\n%s", got)
-	}
-	if !strings.Contains(got, "features.multi_agent = false") {
-		t.Errorf("expected managed features.multi_agent = false at root, got:\n%s", got)
+	requireSingleManagedLine(t, got, "features.multi_agent = true")
+	if strings.Contains(got, "features.multi_agent_v2 = true") {
+		t.Errorf("expected user features.multi_agent_v2 = true to be stripped, got:\n%s", got)
 	}
 	if !strings.Contains(got, `[profiles.default]`) || !strings.Contains(got, `model = "o3"`) {
 		t.Errorf("expected unrelated content preserved, got:\n%s", got)
 	}
-	requireMultiAgentDisabled(t, parseTOML(t, got))
+	requireMultiAgentEnabled(t, parseTOML(t, got))
 }
 
 func TestEnsureCodexMultiAgentConfigDottedKeyWithWhitespace(t *testing.T) {
@@ -268,7 +282,7 @@ features . multi_agent = true
 	if strings.Contains(got, "features . multi_agent = true") {
 		t.Errorf("expected user features . multi_agent = true to be stripped, got:\n%s", got)
 	}
-	requireMultiAgentDisabled(t, parseTOML(t, got))
+	requireMultiAgentEnabled(t, parseTOML(t, got))
 }
 
 func TestEnsureCodexMultiAgentConfigFeaturesTable(t *testing.T) {
@@ -294,13 +308,12 @@ model = "o3"
 	data, _ := os.ReadFile(configPath)
 	got := string(data)
 
-	// User's `multi_agent = true` must be gone, our managed `multi_agent = false`
-	// must be inside the [features] table (NOT at the root as a dotted key,
-	// which would redefine the table and break the strict TOML parser).
-	if strings.Contains(got, "multi_agent = true") {
-		t.Errorf("expected user multi_agent = true to be stripped, got:\n%s", got)
-	}
-	if strings.Contains(got, "features.multi_agent = false") {
+	// The user's `multi_agent = true` must be stripped and replaced by the
+	// single managed `multi_agent = true` inside the [features] table (NOT at
+	// the root as a dotted key, which would redefine the table and break the
+	// strict TOML parser).
+	requireSingleManagedLine(t, got, "multi_agent = true")
+	if strings.Contains(got, "features.multi_agent = true") {
 		t.Errorf("managed block must NOT use root dotted-key form when [features] table exists (would redefine the table); got:\n%s", got)
 	}
 	if !strings.Contains(got, "[features]") {
@@ -310,8 +323,8 @@ model = "o3"
 		t.Errorf("expected sibling features.* keys preserved, got:\n%s", got)
 	}
 
-	// Output must parse as valid TOML and have features.multi_agent = false.
-	requireMultiAgentDisabled(t, parseTOML(t, got))
+	// Output must parse as valid TOML and have features.multi_agent = true.
+	requireMultiAgentEnabled(t, parseTOML(t, got))
 }
 
 func TestEnsureCodexMultiAgentConfigFeaturesTableHeaderVariants(t *testing.T) {
@@ -343,15 +356,13 @@ experimental_thinking = true
 
 			data, _ := os.ReadFile(configPath)
 			got := string(data)
-			if strings.Contains(got, "features.multi_agent = false") {
+			if strings.Contains(got, "features.multi_agent = true") {
 				t.Errorf("managed block must NOT use root dotted-key form when [features] table exists; got:\n%s", got)
 			}
-			if strings.Contains(got, "multi_agent = true") {
-				t.Errorf("expected user multi_agent = true to be stripped, got:\n%s", got)
-			}
+			requireSingleManagedLine(t, got, "multi_agent = true")
 
 			parsed := parseTOML(t, got)
-			requireMultiAgentDisabled(t, parsed)
+			requireMultiAgentEnabled(t, parsed)
 			features := parsed["features"].(map[string]any)
 			if v, _ := features["experimental_thinking"].(bool); !v {
 				t.Errorf("expected user's features.experimental_thinking preserved, got %v", features["experimental_thinking"])
@@ -376,7 +387,7 @@ func TestEnsureCodexMultiAgentConfigFeaturesTableEmpty(t *testing.T) {
 	}
 
 	data, _ := os.ReadFile(configPath)
-	requireMultiAgentDisabled(t, parseTOML(t, string(data)))
+	requireMultiAgentEnabled(t, parseTOML(t, string(data)))
 }
 
 func TestEnsureCodexMultiAgentConfigFeaturesSubtableOnly(t *testing.T) {
@@ -400,12 +411,12 @@ thinking = true
 
 	data, _ := os.ReadFile(configPath)
 	got := string(data)
-	if !strings.Contains(got, "features.multi_agent = false") {
+	if !strings.Contains(got, "features.multi_agent = true") {
 		t.Errorf("expected root dotted-key form when only sub-tables exist, got:\n%s", got)
 	}
 
 	parsed := parseTOML(t, got)
-	requireMultiAgentDisabled(t, parsed)
+	requireMultiAgentEnabled(t, parsed)
 	features := parsed["features"].(map[string]any)
 	exp, _ := features["experimental"].(map[string]any)
 	if v, _ := exp["thinking"].(bool); !v {
@@ -474,54 +485,138 @@ max_threads = 4
 				t.Errorf("expected no rewrite on second pass (file was touched)")
 			}
 			// Final output must parse as valid TOML.
-			requireMultiAgentDisabled(t, parseTOML(t, string(second)))
+			requireMultiAgentEnabled(t, parseTOML(t, string(second)))
 		})
 	}
 }
 
+// unsetMultiAgentEnvForTest removes the rollback switch for the duration of a
+// non-parallel test and restores the caller's environment afterwards.
+func unsetMultiAgentEnvForTest(t *testing.T) {
+	t.Helper()
+	previous, existed := os.LookupEnv(MulticaCodexMultiAgentEnv)
+	if err := os.Unsetenv(MulticaCodexMultiAgentEnv); err != nil {
+		t.Fatalf("unset %s: %v", MulticaCodexMultiAgentEnv, err)
+	}
+	t.Cleanup(func() {
+		if existed {
+			_ = os.Setenv(MulticaCodexMultiAgentEnv, previous)
+		} else {
+			_ = os.Unsetenv(MulticaCodexMultiAgentEnv)
+		}
+	})
+}
+
+// The rollback switch only disables multi-agent; it never suppresses config
+// management. A falsy value writes false, every other state writes true.
 func TestEnsureCodexMultiAgentConfigEscapeHatch(t *testing.T) {
 	// Cannot run in parallel: mutates process env.
-	dir := t.TempDir()
-	configPath := filepath.Join(dir, "config.toml")
-	original := `model = "o3"
+	cases := []struct {
+		name  string
+		env   string
+		unset bool
+		want  bool
+	}{
+		{name: "rollback", env: "0", want: false},
+		{name: "rollback_mixed_case", env: " OFF ", want: false},
+		{name: "truthy", env: "1", want: true},
+		{name: "empty", env: "", want: true},
+		{name: "unset", unset: true, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.unset {
+				unsetMultiAgentEnvForTest(t)
+			} else {
+				t.Setenv(MulticaCodexMultiAgentEnv, tc.env)
+			}
+
+			configPath := filepath.Join(t.TempDir(), "config.toml")
+			original := `model = "o3"
 features.multi_agent = true
 features.multi_agent_v2 = true
 agents.enabled = true
 `
-	if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
-	}
+			if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
+				t.Fatalf("write fixture: %v", err)
+			}
+			if err := ensureCodexMultiAgentConfig(configPath, "0.145.0", nil); err != nil {
+				t.Fatalf("ensureCodexMultiAgentConfig failed: %v", err)
+			}
 
-	t.Setenv(MulticaCodexMultiAgentEnv, "1")
+			data, _ := os.ReadFile(configPath)
+			got := string(data)
+			wantValue := "true"
+			if !tc.want {
+				wantValue = "false"
+			}
+			if !strings.Contains(got, multicaMultiAgentBeginMarker) ||
+				!strings.Contains(got, multicaAgentsBeginMarker) {
+				t.Errorf("expected managed blocks for every env state, got:\n%s", got)
+			}
+			requireSingleManagedLine(t, got, "features.multi_agent = "+wantValue)
+			if !strings.Contains(got, "agents.enabled = "+wantValue) {
+				t.Errorf("expected agents.enabled = %s, got:\n%s", wantValue, got)
+			}
+			parsed := parseTOML(t, got)
+			features := parsed["features"].(map[string]any)
+			if features["multi_agent"] != tc.want {
+				t.Errorf("expected features.multi_agent = %t, got %#v", tc.want, features["multi_agent"])
+			}
+			agents := parsed["agents"].(map[string]any)
+			if agents["enabled"] != tc.want {
+				t.Errorf("expected agents.enabled = %t, got %#v", tc.want, agents["enabled"])
+			}
+			v2 := features["multi_agent_v2"].(map[string]any)
+			if v2["enabled"] != false {
+				t.Errorf("expected V2 to stay disabled for rollback compatibility, got %#v", v2)
+			}
 
-	if err := ensureCodexMultiAgentConfig(configPath, "0.145.0", nil); err != nil {
-		t.Fatalf("ensureCodexMultiAgentConfig failed: %v", err)
-	}
-
-	data, _ := os.ReadFile(configPath)
-	got := string(data)
-	if got != original {
-		t.Errorf("expected file untouched when escape hatch set\n--- got ---\n%s\n--- want ---\n%s", got, original)
+			if err := ensureCodexMultiAgentConfig(configPath, "0.145.0", nil); err != nil {
+				t.Fatalf("ensureCodexMultiAgentConfig (rerun) failed: %v", err)
+			}
+			repeated, _ := os.ReadFile(configPath)
+			if string(repeated) != got {
+				t.Errorf("managed config was not idempotent\n--- first ---\n%s\n--- second ---\n%s", got, repeated)
+			}
+		})
 	}
 }
 
 func TestCodexMultiAgentEnabledTruthy(t *testing.T) {
-	for _, v := range []string{"1", "true", "TRUE", "yes", "On"} {
-		t.Run(v, func(t *testing.T) {
-			t.Setenv(MulticaCodexMultiAgentEnv, v)
+	for _, tc := range []struct {
+		name  string
+		value string
+		unset bool
+	}{
+		{name: "unset", unset: true},
+		{name: "empty", value: ""},
+		{name: "1", value: "1"},
+		{name: "true", value: "true"},
+		{name: "TRUE", value: "TRUE"},
+		{name: "yes", value: "yes"},
+		{name: "On", value: "On"},
+		{name: "anything else", value: "anything else"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.unset {
+				unsetMultiAgentEnvForTest(t)
+			} else {
+				t.Setenv(MulticaCodexMultiAgentEnv, tc.value)
+			}
 			if !codexMultiAgentEnabled() {
-				t.Errorf("expected %q to be truthy", v)
+				t.Errorf("expected %q to leave multi-agent enabled", tc.value)
 			}
 		})
 	}
 }
 
 func TestCodexMultiAgentEnabledFalsy(t *testing.T) {
-	for _, v := range []string{"", "0", "false", "no", "off", "anything else"} {
+	for _, v := range []string{"0", "false", "no", "off", "FALSE", " No ", "\toff\n"} {
 		t.Run(v, func(t *testing.T) {
 			t.Setenv(MulticaCodexMultiAgentEnv, v)
 			if codexMultiAgentEnabled() {
-				t.Errorf("expected %q to be falsy", v)
+				t.Errorf("expected %q to disable multi-agent", v)
 			}
 		})
 	}
@@ -555,12 +650,10 @@ features.multi_agent = true
 	if !strings.Contains(got, multicaMultiAgentBeginMarker) {
 		t.Errorf("expected multi-agent managed block, got:\n%s", got)
 	}
-	if strings.Contains(got, "features.multi_agent = true") {
-		t.Errorf("expected user features.multi_agent = true to be stripped, got:\n%s", got)
-	}
+	requireSingleManagedLine(t, got, "features.multi_agent = true")
 
-	// File must parse as valid TOML and have multi_agent disabled.
-	requireMultiAgentDisabled(t, parseTOML(t, got))
+	// File must parse as valid TOML and have multi_agent enabled by default.
+	requireMultiAgentEnabled(t, parseTOML(t, got))
 
 	// Re-running both should be idempotent.
 	if err := ensureCodexSandboxConfig(configPath, policy, "0.121.0", nil); err != nil {
@@ -576,7 +669,7 @@ features.multi_agent = true
 }
 
 // Regression for PR #1845 review: when the user's config has a `[features]`
-// table, naively writing `features.multi_agent = false` at the TOML root
+// table, naively writing `features.multi_agent = true` at the TOML root
 // implicitly redefines the same table. The strict TOML parser used by
 // Codex (`toml-rs`) rejects that with `table 'features' already exists`.
 func TestRegressionFeaturesTableProducesValidTOML(t *testing.T) {
@@ -597,7 +690,7 @@ experimental_thinking = true
 
 	data, _ := os.ReadFile(configPath)
 	parsed := parseTOML(t, string(data))
-	requireMultiAgentDisabled(t, parsed)
+	requireMultiAgentEnabled(t, parsed)
 
 	features := parsed["features"].(map[string]any)
 	if v, _ := features["experimental_thinking"].(bool); !v {
@@ -605,7 +698,7 @@ experimental_thinking = true
 	}
 }
 
-func TestEnsureCodexMultiAgentConfigEmptyFileWritesAgentsDisabled(t *testing.T) {
+func TestEnsureCodexMultiAgentConfigEmptyFileWritesAgentsEnabled(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -617,12 +710,12 @@ func TestEnsureCodexMultiAgentConfigEmptyFileWritesAgentsDisabled(t *testing.T) 
 
 	data, _ := os.ReadFile(configPath)
 	got := string(data)
-	for _, want := range []string{multicaAgentsBeginMarker, "agents.enabled = false", multicaAgentsEndMarker} {
+	for _, want := range []string{multicaAgentsBeginMarker, "agents.enabled = true", multicaAgentsEndMarker} {
 		if !strings.Contains(got, want) {
 			t.Errorf("expected %q in output, got:\n%s", want, got)
 		}
 	}
-	requireMultiAgentDisabled(t, parseTOML(t, got))
+	requireMultiAgentEnabled(t, parseTOML(t, got))
 }
 
 func TestEnsureCodexMultiAgentConfigAgentsTable(t *testing.T) {
@@ -648,12 +741,12 @@ enabled = true
 
 	data, _ := os.ReadFile(configPath)
 	got := string(data)
-	if strings.Contains(got, "agents.enabled = false") {
+	if strings.Contains(got, "agents.enabled = true") {
 		t.Errorf("managed block must NOT use root dotted-key form when [agents] table exists; got:\n%s", got)
 	}
 
 	parsed := parseTOML(t, got)
-	requireMultiAgentDisabled(t, parsed)
+	requireMultiAgentEnabled(t, parsed)
 	agents := parsed["agents"].(map[string]any)
 	if v, _ := agents["max_threads"].(int64); v != 4 {
 		t.Errorf("expected agents.max_threads preserved, got %#v", agents["max_threads"])
@@ -685,7 +778,7 @@ agents . enabled = true
 	if strings.Contains(got, "agents . enabled = true") {
 		t.Errorf("expected user agents.enabled = true to be stripped, got:\n%s", got)
 	}
-	requireMultiAgentDisabled(t, parseTOML(t, got))
+	requireMultiAgentEnabled(t, parseTOML(t, got))
 }
 
 func TestEnsureCodexMultiAgentConfigAgentsRoleSubtableOnly(t *testing.T) {
@@ -708,11 +801,11 @@ description = "Research-focused role."
 
 	data, _ := os.ReadFile(configPath)
 	got := string(data)
-	if !strings.Contains(got, "agents.enabled = false") {
+	if !strings.Contains(got, "agents.enabled = true") {
 		t.Errorf("expected root dotted-key form when only role sub-tables exist, got:\n%s", got)
 	}
 	parsed := parseTOML(t, got)
-	requireMultiAgentDisabled(t, parsed)
+	requireMultiAgentEnabled(t, parsed)
 	role, _ := parsed["agents"].(map[string]any)["researcher"].(map[string]any)
 	if v, _ := role["description"].(string); v != "Research-focused role." {
 		t.Errorf("expected [agents.researcher] preserved, got %#v", role)
@@ -748,7 +841,7 @@ unified_exec = false
 		t.Errorf("expected exactly one multi-agent block, got %d:\n%s", n, got)
 	}
 	parsed := parseTOML(t, got)
-	requireMultiAgentDisabled(t, parsed)
+	requireMultiAgentEnabled(t, parsed)
 	if v, _ := parsed["features"].(map[string]any)["unified_exec"].(bool); v {
 		t.Errorf("expected features.unified_exec preserved as false, got:\n%s", got)
 	}
@@ -799,12 +892,12 @@ description = "Research-focused role."
 			}
 			parsed := parseTOML(t, string(data))
 			features := parsed["features"].(map[string]any)
-			if features["multi_agent"] != false {
-				t.Errorf("expected legacy multi-agent disabled, got %#v", features)
+			if features["multi_agent"] != true {
+				t.Errorf("expected legacy multi-agent enabled by default, got %#v", features)
 			}
 			agents := parsed["agents"].(map[string]any)
 			if tc.modern {
-				requireMultiAgentDisabled(t, parsed)
+				requireMultiAgentEnabled(t, parsed)
 			} else {
 				if _, exists := features["multi_agent_v2"]; exists {
 					t.Error("unexpected V2 flag for unsupported version")
@@ -875,8 +968,8 @@ description = "Research-focused role."
 				}
 				parsed := parseTOML(t, string(data))
 				features := parsed["features"].(map[string]any)
-				if features["multi_agent"] != false {
-					t.Errorf("legacy multi-agent not disabled: %#v", features)
+				if features["multi_agent"] != true {
+					t.Errorf("legacy multi-agent not enabled: %#v", features)
 				}
 				if _, exists := features["multi_agent_v2"]; exists {
 					t.Error("V2 managed flag survived downgrade")
@@ -912,7 +1005,7 @@ description = "Research-focused role."
 				if err != nil {
 					t.Fatal(err)
 				}
-				requireMultiAgentDisabled(t, parseTOML(t, string(upgraded)))
+				requireMultiAgentEnabled(t, parseTOML(t, string(upgraded)))
 			})
 		}
 	}
@@ -989,8 +1082,8 @@ second line""" }
 				}
 				parsed := parseTOML(t, string(data))
 				features := parsed["features"].(map[string]any)
-				if features["multi_agent"] != false {
-					t.Errorf("legacy feature not disabled: %#v", features)
+				if features["multi_agent"] != true {
+					t.Errorf("legacy feature not enabled: %#v", features)
 				}
 				v2, ok := features["multi_agent_v2"].(map[string]any)
 				if !ok {
@@ -1000,7 +1093,7 @@ second line""" }
 					if v2["enabled"] != false {
 						t.Errorf("V2 not disabled: %#v", v2)
 					}
-					requireAgentsDisabled(t, parsed)
+					requireAgentsEnabled(t, parsed)
 				} else if _, exists := v2["enabled"]; exists {
 					t.Error("managed V2 setting survived downgrade")
 				}

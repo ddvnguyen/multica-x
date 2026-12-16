@@ -47,6 +47,7 @@ type codexTurnHooks struct {
 	onSemanticActivity       func(description string)
 	onReconnect              func(reason string)
 	onTurnDone               func(aborted bool)
+	onSubagentOutput         func(threadID, text string)
 	guardianRateLimitCircuit *codexGuardianRateLimitCircuit
 	onGuardianRateLimit      func()
 	rateLimits               *rateLimitTracker
@@ -72,6 +73,7 @@ func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
 	c.onSemanticActivity = h.onSemanticActivity
 	c.onReconnect = h.onReconnect
 	c.onTurnDone = h.onTurnDone
+	c.onSubagentOutput = h.onSubagentOutput
 	c.guardianRateLimitCircuit = h.guardianRateLimitCircuit
 	c.onGuardianRateLimit = h.onGuardianRateLimit
 	c.rateLimits = h.rateLimits
@@ -79,6 +81,7 @@ func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
 	c.agentMessageStreams = nil
 	c.agentMessageOrder = nil
 	c.turnCompleted = false
+	c.resetChildThreads()
 	c.setActiveTurnID("")
 
 	c.turnErrorMu.Lock()
@@ -114,10 +117,12 @@ func (c *codexClient) detachTurnHooks() {
 	c.onSemanticActivity = nil
 	c.onReconnect = nil
 	c.onTurnDone = nil
+	c.onSubagentOutput = nil
 	c.onGuardianRateLimit = nil
 	c.rateLimits = nil
 	c.agentMessageStreams = nil
 	c.agentMessageOrder = nil
+	c.resetChildThreads()
 	c.setActiveTurnID("")
 }
 
