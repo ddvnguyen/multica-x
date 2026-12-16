@@ -13,7 +13,6 @@ import { ErrorBoundary } from "@multica/ui/components/common/error-boundary";
 import {
   createShortcutChord,
   isEditableShortcutTarget,
-  isPortalLayerShortcutTarget,
 } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import { useModalStore } from "@multica/core/modals";
@@ -94,6 +93,7 @@ function IssueDialog({
   const dialogSize = useIssueOpeningStore((s) => s.dialogSize);
   const wide = dialogSize === "wide";
   const columns = useIssuePeekColumns();
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   // Advance off a deleted issue the way the peek does: land on the next (or
   // previous) surviving item, or close when none remains. The list/board cache
@@ -155,7 +155,9 @@ function IssueDialog({
       if (event.defaultPrevented || event.repeat || isImeComposing(event)) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (isEditableShortcutTarget(event.target)) return;
-      if (isPortalLayerShortcutTarget(event.target)) return;
+      // Only yield to a genuinely nested popup (menu/listbox/alertdialog).
+      // The dialog itself must keep J/K/Esc so its own handler below runs.
+      if (event.target instanceof Element && event.target.closest('[role="menu"], [role="listbox"], [role="alertdialog"]')) return;
       if (useModalStore.getState().modal) return;
       if (event.key === "Escape") {
         event.preventDefault();
@@ -175,6 +177,12 @@ function IssueDialog({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [issueId, onNavigate, onClose]);
 
+  // Move focus into the dialog on open so its keys are owned by it (and the
+  // list cursor's capture listener yields; see issue-cursor.tsx).
+  useEffect(() => {
+    dialogRef.current?.focus();
+  }, []);
+
   return (
     <motion.div
       data-issue-dialog-overlay=""
@@ -187,6 +195,8 @@ function IssueDialog({
       }}
     >
       <motion.div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={t(($) => $.dialog.title)}
