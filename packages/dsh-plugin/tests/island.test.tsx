@@ -601,6 +601,7 @@ describe("mountIsland", () => {
   // M-330 gave MMX one open mode while the side preview had nowhere to go;
   // M-336 corrected that. Both modes are on offer again, and `Side preview`
   // always has an implementation — the host's column, or the fork's peek below.
+  // M-920 adds the view-agnostic Dialog, so the island offers three modes.
   it("offers both open modes in Preferences", async () => {
     stubBackend();
     const host = hostElement();
@@ -616,7 +617,7 @@ describe("mountIsland", () => {
       ].map((button) => button.textContent?.trim());
 
     await settle(() => {
-      expect(openModes()).toEqual(["New tab", "Side preview"]);
+      expect(openModes()).toEqual(["New tab", "Side preview", "Dialog"]);
     });
   });
 

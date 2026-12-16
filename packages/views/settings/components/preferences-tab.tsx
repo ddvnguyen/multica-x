@@ -439,6 +439,9 @@ function IssueOpeningRow() {
             ...(capability.supportsPage && capability.supportsTabs
               ? [["tab", t(($) => $.issue.opening.tab)] as const]
               : []),
+            // M-920: the modal dialog works on every host; its size is chosen
+            // inside the dialog (Default / Wide).
+            ["dialog", t(($) => $.issue.opening.dialog)] as const,
           ]}
         />
       </div>

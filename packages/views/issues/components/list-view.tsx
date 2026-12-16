@@ -34,6 +34,7 @@ import { ListEpicTree } from "./list-epic-tree";
 import { useDragSettle } from "./use-drag-settle";
 import { createIssueDropAnimation, ISSUE_DRAG_OVERLAY_CLASS } from "./drag-drop-animation";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
+import { buildFlatRows, buildListTreeRows, type ListTreeRow } from "./list-tree";
 import { useT } from "../../i18n";
 import {
   type DragMoveUpdates,
@@ -87,6 +88,7 @@ function ListViewImpl({
   childProgressMap = EMPTY_PROGRESS_MAP,
   projectMap,
   statusPagination,
+  nonePage,
   projectId,
   onMoveIssue,
   onCreateIssue,
@@ -96,6 +98,8 @@ function ListViewImpl({
   childProgressMap?: Map<string, ChildProgress>;
   projectMap?: Map<string, Project>;
   statusPagination: IssueStatusPagination;
+  /** M-920: the single globally-sorted page backing the flat list. */
+  nonePage?: IssueStatusPageState;
   projectId?: string;
   onMoveIssue?: (issueId: string, updates: DragMoveUpdates, onSettled?: () => void) => void;
   onCreateIssue?: (defaults: IssueCreateDefaults) => void;
@@ -107,6 +111,18 @@ function ListViewImpl({
     (s) => s.toggleListCollapsed
   );
   const sortBy = useViewStore((s) => s.sortBy);
+  // M-920: "No grouping" renders one flat list; the related-task tree nests
+  // sub-issues under their parents. Both are personal view preferences.
+  // `?? ...` keeps partial test stores (and snapshots from before M-920) on
+  // the established status-grouped list instead of silently flattening.
+  const grouping = useViewStore((s) => s.grouping) ?? "status";
+  const listRelatedTasks = useViewStore((s) => s.listRelatedTasks) ?? false;
+  const listCollapsedParents = useViewStore((s) => s.listCollapsedParents) ?? EMPTY_IDS;
+  const toggleListParentCollapsed = useViewStore((s) => s.toggleListParentCollapsed);
+  const collapsedParents = useMemo(
+    () => new Set(listCollapsedParents),
+    [listCollapsedParents],
+  );
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
   const catalog = useIssueStatuses(wsId);
@@ -121,10 +137,29 @@ function ListViewImpl({
     [visibleStatuses, listCollapsedStatuses]
   );
 
-  const dragEnabled = !!onMoveIssue;
+  // M-920: only "No grouping" renders flat; every other grouping (status and
+  // any select-property grouping the Display menu offers) renders status
+  // groups. A flat list has no status columns to drop into, so drag stays
+  // off; reordering still belongs to the grouped views.
+  const flatMode = grouping === "none";
+  const dragEnabled = !!onMoveIssue && !flatMode && !listRelatedTasks;
 
-  // Side peek steps through the list top to bottom, skipping collapsed groups.
+  // Side peek (and the issue dialog's J/K) step the displayed order top to
+  // bottom, skipping collapsed groups. Sections register their displayed
+  // (tree-aware) row order; this host publishes the combined single column
+  // once, so concurrent sections cannot overwrite each other.
   const peek = useIssuePeekActions();
+  const sectionOrdersRef = useRef(new Map<string, readonly string[]>());
+  const [sectionOrdersVersion, setSectionOrdersVersion] = useState(0);
+  const registerSectionOrder = useCallback((key: string, ids: readonly string[]) => {
+    sectionOrdersRef.current.set(key, ids);
+    setSectionOrdersVersion((version) => version + 1);
+  }, []);
+  const unregisterSectionOrder = useCallback((key: string) => {
+    if (sectionOrdersRef.current.delete(key)) {
+      setSectionOrdersVersion((version) => version + 1);
+    }
+  }, []);
 
   const groups = useMemo(
     () => buildListGroups(visibleStatuses),
@@ -174,10 +209,21 @@ function ListViewImpl({
   }
 
   useEffect(() => {
-    peek?.publishColumns([
-      expandedStatuses.flatMap((status) => columns[statusGroupId(status)] ?? EMPTY_IDS),
-    ]);
-  }, [peek, expandedStatuses, columns]);
+    if (flatMode) {
+      peek?.publishColumns([
+        [...(sectionOrdersRef.current.get("flat") ?? EMPTY_IDS)],
+      ]);
+    } else {
+      peek?.publishColumns([
+        expandedStatuses.flatMap(
+          (status) =>
+            sectionOrdersRef.current.get(status) ??
+            columns[statusGroupId(status)] ??
+            EMPTY_IDS,
+        ),
+      ]);
+    }
+  }, [peek, flatMode, expandedStatuses, columns, sectionOrdersVersion]);
   useEffect(() => () => peek?.publishColumns(null), [peek]);
 
   const collisionDetection = useMemo(
@@ -394,7 +440,26 @@ function ListViewImpl({
     [restoreScrollRef],
   );
 
-  const content = (
+  const flatContent = (
+    <FlatIssueSection
+      issues={issues}
+      related={listRelatedTasks}
+      collapsedParents={collapsedParents}
+      onToggleParent={toggleListParentCollapsed}
+      childProgressMap={childProgressMap}
+      projectMap={projectMap}
+      projectId={projectId}
+      page={nonePage ?? EMPTY_STATUS_PAGE}
+      registerSectionOrder={registerSectionOrder}
+      unregisterSectionOrder={unregisterSectionOrder}
+      scrollParent={scrollEl}
+      rowHeight={rowHeight}
+    />
+  );
+
+  const content = flatMode ? (
+    flatContent
+  ) : (
     <>
       <ListEpicTree
         issues={issues}
@@ -435,6 +500,11 @@ function ListViewImpl({
               disableSorting={disableSorting}
               scrollParent={scrollEl}
               rowHeight={rowHeight}
+              related={listRelatedTasks}
+              collapsedParents={collapsedParents}
+              onToggleParent={toggleListParentCollapsed}
+              registerSectionOrder={registerSectionOrder}
+              unregisterSectionOrder={unregisterSectionOrder}
             />
           );
         })}
@@ -489,6 +559,11 @@ function StatusAccordionItem({
   disableSorting,
   scrollParent,
   rowHeight,
+  related,
+  collapsedParents,
+  onToggleParent,
+  registerSectionOrder,
+  unregisterSectionOrder,
 }: {
   status: IssueStatus;
   issueIds: string[];
@@ -503,6 +578,11 @@ function StatusAccordionItem({
   disableSorting: boolean;
   scrollParent: HTMLElement | null;
   rowHeight: number | undefined;
+  related: boolean;
+  collapsedParents: ReadonlySet<string>;
+  onToggleParent: (issueId: string) => void;
+  registerSectionOrder: (key: string, ids: readonly string[]) => void;
+  unregisterSectionOrder: (key: string) => void;
 }) {
   const { t } = useT("issues");
   const selection = useIssueSurfaceSelection();
@@ -553,18 +633,44 @@ function StatusAccordionItem({
     [page],
   );
 
-  const computeItemKey = (_index: number, issue: Issue) => issue.id;
-  const itemContent = (index: number, issue: Issue) =>
-    dragEnabled ? (
+  const treeRows = useMemo(
+    () => related
+      ? buildListTreeRows(issues, collapsedParents)
+      : buildFlatRows(issues),
+    [issues, related, collapsedParents],
+  );
+
+  // M-920: publish this section's displayed (tree-aware) order so J/K follows
+  // what is on screen. Collapsed sections contribute nothing.
+  const treeOrderKey = useMemo(
+    () => (isExpanded ? treeRows.map((row) => row.issue.id).join(",") : ""),
+    [isExpanded, treeRows],
+  );
+  useEffect(() => {
+    registerSectionOrder(
+      status,
+      isExpanded ? treeRows.map((row) => row.issue.id) : EMPTY_IDS,
+    );
+    return () => unregisterSectionOrder(status);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- order key carries the content
+  }, [registerSectionOrder, unregisterSectionOrder, status, isExpanded, treeOrderKey]);
+
+  const computeItemKey = (_index: number, row: ListTreeRow) => row.issue.id;
+  const itemContent = (index: number, row: ListTreeRow) => {
+    const issue = row.issue;
+    const project =
+      issue.project_id && issue.project_id !== projectId
+        ? projectMap?.get(issue.project_id)
+        : undefined;
+    const treeToggle = row.hasChildren
+      ? { expanded: !row.collapsed, onToggle: () => onToggleParent(issue.id) }
+      : undefined;
+    return dragEnabled && row.depth === 0 ? (
       <DraggableListRow
         issue={issue}
         parity={rowParity(index)}
         childProgress={childProgressMap.get(issue.id)}
-        project={
-          issue.project_id && issue.project_id !== projectId
-            ? projectMap?.get(issue.project_id)
-            : undefined
-        }
+        project={project}
         hideProjectSlot={!!projectId}
         disableSorting={disableSorting}
       />
@@ -573,14 +679,13 @@ function StatusAccordionItem({
         issue={issue}
         parity={rowParity(index)}
         childProgress={childProgressMap.get(issue.id)}
-        project={
-          issue.project_id && issue.project_id !== projectId
-            ? projectMap?.get(issue.project_id)
-            : undefined
-        }
+        project={project}
+        indent={row.depth}
+        treeToggle={treeToggle}
         hideProjectSlot={!!projectId}
       />
     );
+  };
 
   // Rows virtualize into the page's shared scroll parent. Only render when the
   // section is expanded and non-empty — a Virtuoso in a collapsed (0-height /
@@ -596,9 +701,9 @@ function StatusAccordionItem({
       scrollParent ? (
         <Virtuoso
           customScrollParent={scrollParent}
-          data={issues}
+          data={treeRows}
           computeItemKey={computeItemKey}
-          initialItemCount={Math.min(issues.length, VIRTUOSO_SEED_COUNT)}
+          initialItemCount={Math.min(treeRows.length, VIRTUOSO_SEED_COUNT)}
           defaultItemHeight={rowHeight}
           increaseViewportBy={{ top: 400, bottom: 400 }}
           components={listComponents}
@@ -606,7 +711,7 @@ function StatusAccordionItem({
         />
       ) : (
         <VirtuosoSeed
-          data={issues}
+          data={treeRows}
           itemContent={itemContent}
           computeItemKey={computeItemKey}
           estimatedItemHeight={LIST_ROW_HEIGHT}
@@ -703,6 +808,143 @@ function StatusAccordionItem({
         )}
       </AccordionPanel>
     </AccordionItem>
+  );
+}
+
+/**
+ * M-920: the "No grouping" list — every issue in one flat section in the
+ * server's global order (the `{ kind: "none" }` branch), optionally as a
+ * related-task tree. No status headers, no drag targets; the active sort and
+ * filters still decide the rows.
+ */
+function FlatIssueSection({
+  issues,
+  related,
+  collapsedParents,
+  onToggleParent,
+  childProgressMap,
+  projectMap,
+  projectId,
+  page,
+  registerSectionOrder,
+  unregisterSectionOrder,
+  scrollParent,
+  rowHeight,
+}: {
+  issues: Issue[];
+  related: boolean;
+  collapsedParents: ReadonlySet<string>;
+  onToggleParent: (issueId: string) => void;
+  childProgressMap: Map<string, ChildProgress>;
+  projectMap?: Map<string, Project>;
+  projectId?: string;
+  /** The single globally-sorted page backing the flat list. */
+  page: IssueStatusPageState;
+  registerSectionOrder: (key: string, ids: readonly string[]) => void;
+  unregisterSectionOrder: (key: string) => void;
+  scrollParent: HTMLElement | null;
+  rowHeight: number | undefined;
+}) {
+  const { t } = useT("issues");
+  const rows = useMemo(
+    () => related
+      ? buildListTreeRows(issues, collapsedParents)
+      : buildFlatRows(issues),
+    [issues, related, collapsedParents],
+  );
+  // M-920: publish the displayed (tree-aware) order so J/K follows the flat
+  // list exactly as rendered — including nested sub-issues.
+  const flatOrderKey = useMemo(
+    () => rows.map((row) => row.issue.id).join(","),
+    [rows],
+  );
+  useEffect(() => {
+    registerSectionOrder(
+      "flat",
+      rows.map((row) => row.issue.id),
+    );
+    return () => unregisterSectionOrder("flat");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- order key carries the content
+  }, [registerSectionOrder, unregisterSectionOrder, flatOrderKey]);
+  const loading = page.isLoading || page.isFetching;
+
+  const components = useMemo(
+    () => ({
+      Footer: () =>
+        page.hasMore ? (
+          <div className="flex justify-center py-3">
+            <Button variant="outline" size="sm" disabled={loading} onClick={page.loadMore}>
+              {loading ? t(($) => $.table.loading_branch) : t(($) => $.table.load_more)}
+            </Button>
+          </div>
+        ) : null,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- page identity covers the footer state
+    [page.hasMore, loading, t],
+  );
+
+  const computeItemKey = (_index: number, row: ListTreeRow) => row.issue.id;
+  const itemContent = (index: number, row: ListTreeRow) => {
+    const issue = row.issue;
+    const project =
+      issue.project_id && issue.project_id !== projectId
+        ? projectMap?.get(issue.project_id)
+        : undefined;
+    return (
+      <ListRow
+        issue={issue}
+        parity={rowParity(index)}
+        childProgress={childProgressMap.get(issue.id)}
+        project={project}
+        indent={row.depth}
+        treeToggle={
+          row.hasChildren
+            ? { expanded: !row.collapsed, onToggle: () => onToggleParent(issue.id) }
+            : undefined
+        }
+      />
+    );
+  };
+
+  if (rows.length === 0) {
+    if (page.isError) {
+      return (
+        <ListLoadMoreFooter
+          hasMore={page.hasMore}
+          isLoading={page.isLoading || page.isFetching}
+          total={page.total}
+          onLoadMore={page.loadMore}
+          isError
+          onRetry={page.retry}
+          errorLabel={t(($) => $.detail.section_load_failed_retry)}
+        />
+      );
+    }
+    return (
+      <p className="py-6 text-center text-caption text-muted-foreground">
+        {t(($) => $.list.empty_status)}
+      </p>
+    );
+  }
+
+  return scrollParent ? (
+    <Virtuoso
+      customScrollParent={scrollParent}
+      data={rows}
+      computeItemKey={computeItemKey}
+      initialItemCount={Math.min(rows.length, VIRTUOSO_SEED_COUNT)}
+      defaultItemHeight={rowHeight}
+      increaseViewportBy={{ top: 400, bottom: 400 }}
+      components={components}
+      itemContent={itemContent}
+    />
+  ) : (
+    <VirtuosoSeed
+      data={rows}
+      itemContent={itemContent}
+      computeItemKey={computeItemKey}
+      estimatedItemHeight={LIST_ROW_HEIGHT}
+    />
   );
 }
 

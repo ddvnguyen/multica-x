@@ -421,6 +421,7 @@ function IssueSurfaceContent({
                 onMoveIssue={controller.moveIssue}
                 onCreateIssue={canCreate ? openCreateIssue : undefined}
                 statusPagination={controller.statusPagination!}
+                nonePage={controller.nonePage}
               />
             )}
             {controller.viewMode === "table" && (

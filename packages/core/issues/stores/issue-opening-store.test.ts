@@ -35,18 +35,45 @@ function adapterLanded(): void {
 
 beforeEach(() => {
   storage.clear();
-  useIssueOpeningStore.setState({ openMode: "page", hasUserChoice: false });
+  useIssueOpeningStore.setState({ openMode: "page", hasUserChoice: false, dialogSize: "default", dockedPeekWidth: 520 });
 });
 
 describe("issue opening preference", () => {
   it("restores the saved choice on rehydration", async () => {
     useIssueOpeningStore.getState().setOpenMode("peek");
     const saved = storage.get("multica_issue_opening")!;
-    expect(JSON.parse(saved).state).toEqual({ openMode: "peek", dockedPeekWidth: 520 });
+    expect(JSON.parse(saved).state).toEqual({ openMode: "peek", dialogSize: "default", dockedPeekWidth: 520 });
     useIssueOpeningStore.getState().setOpenMode("page");
     storage.set("multica_issue_opening", saved);
     await useIssueOpeningStore.persist.rehydrate();
     expect(useIssueOpeningStore.getState().openMode).toBe("peek");
+  });
+
+  it("restores the dialog mode and its width", async () => {
+    useIssueOpeningStore.getState().setOpenMode("dialog");
+    useIssueOpeningStore.getState().setDialogSize("wide");
+    const saved = storage.get("multica_issue_opening")!;
+    useIssueOpeningStore.getState().setOpenMode("page");
+    useIssueOpeningStore.getState().setDialogSize("default");
+    storage.set("multica_issue_opening", saved);
+    await useIssueOpeningStore.persist.rehydrate();
+    expect(useIssueOpeningStore.getState()).toMatchObject({
+      openMode: "dialog",
+      hasUserChoice: true,
+      dialogSize: "wide",
+    });
+  });
+
+  it("resets an unknown dialog size to the default width", async () => {
+    storage.set(
+      "multica_issue_opening",
+      JSON.stringify({ state: { openMode: "dialog", dialogSize: "gigantic" }, version: 0 }),
+    );
+    await useIssueOpeningStore.persist.rehydrate();
+    expect(useIssueOpeningStore.getState()).toMatchObject({
+      openMode: "dialog",
+      dialogSize: "default",
+    });
   });
 
   it("restores the new-tab preference", async () => {

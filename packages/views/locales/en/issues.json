@@ -349,6 +349,7 @@
     "alphabetical_order": "A to Z",
     "reverse_alphabetical_order": "Z to A",
     "group_status": "Status",
+    "group_none": "No grouping",
     "group_assignee": "Assignee",
     "group_parent": "Parent issue",
     "group_project": "Project",
@@ -369,6 +370,7 @@
     "card_labels": "Labels",
     "card_child_progress": "Sub-issue progress",
     "card_pull_requests": "Pull requests",
+    "show_related_tasks": "Show related tasks",
     "show_sub_issues": "Show sub-issues",
     "layout_options": "{{layout}} options"
   },
@@ -487,7 +489,15 @@
   },
   "list": {
     "empty_status": "No issues",
-    "add_issue_tooltip": "Add issue"
+    "add_issue_tooltip": "Add issue",
+    "collapse_sub_issues": "Collapse sub-issues",
+    "expand_sub_issues": "Expand sub-issues"
+  },
+  "dialog": {
+    "title": "Issue",
+    "close": "Close",
+    "size_wide": "Wide",
+    "size_default": "Default width"
   },
   "swimlane": {
     "no_parent": "No parent",

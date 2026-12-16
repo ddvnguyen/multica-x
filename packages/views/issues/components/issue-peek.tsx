@@ -32,6 +32,7 @@ import { WindowTitleBarProvider } from "../../platform/window-title-bar";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
 import { IssueDetail } from "./issue-detail";
+import { IssueDialogHost } from "./issue-dialog";
 import {
   IssuePeekActionsContext,
   IssuePeekColumnsContext,
@@ -86,33 +87,69 @@ export function IssuePeekHost({
   scopeLabel?: string;
 }) {
   const { supportsPeek, openSidePreview } = useIssueOpeningCapability();
+  // M-920: the column order lives above the dialog host so the dialog's J/K
+  // can step the same published order the peek steps. A host that owns the
+  // side column (MMX, M-336) never mounts the floating peek, but it still
+  // publishes the order so the dialog keeps J/K there.
+  const [columns, setColumns] = useState<IssuePeekColumns | null>(null);
+  const publishColumns = useCallback(
+    (next: IssuePeekColumns | null) => setColumns(next),
+    [],
+  );
+  const mmxStubActions = useMemo<IssuePeekActions>(
+    () => ({
+      open: () => {},
+      toggle: () => {},
+      close: () => {},
+      publishColumns,
+    }),
+    [publishColumns],
+  );
   // A host that owns the side column (MMX, M-336) already has somewhere to
   // preview an issue: the fork's floating panel would be a second preview in
   // the same column, so this host renders its children and nothing else.
-  if (!supportsPeek || openSidePreview !== null) return <>{children}</>;
-  return <IssuePeekHostContent layout={layout} scopeLabel={scopeLabel}>{children}</IssuePeekHostContent>;
+  // M-920: even with no peek of its own, the surface still hosts the issue
+  // dialog, so "Open in dialog" works on every host.
+  if (!supportsPeek || openSidePreview !== null) {
+    return (
+      <IssuePeekColumnsContext.Provider value={columns}>
+        <IssuePeekActionsContext.Provider value={mmxStubActions}>
+          <IssueDialogHost>{children}</IssueDialogHost>
+        </IssuePeekActionsContext.Provider>
+      </IssuePeekColumnsContext.Provider>
+    );
+  }
+  return (
+    <IssuePeekColumnsContext.Provider value={columns}>
+      <IssuePeekHostContent layout={layout} scopeLabel={scopeLabel} publishColumns={publishColumns}>
+        {children}
+      </IssuePeekHostContent>
+    </IssuePeekColumnsContext.Provider>
+  );
 }
 
 function IssuePeekHostContent({
   children,
   layout,
   scopeLabel,
+  publishColumns,
 }: {
   children: ReactNode;
   layout: "float" | "dock";
   scopeLabel?: string;
+  publishColumns: (columns: IssuePeekColumns | null) => void;
 }) {
   const [peekId, setPeekId] = useState<string | null>(null);
-  const [columns, setColumns] = useState<IssuePeekColumns | null>(null);
+  const columns = useIssuePeekColumns();
 
   const actions = useMemo<IssuePeekActions>(
     () => ({
       open: (issueId) => setPeekId(issueId),
       toggle: (issueId) => setPeekId((current) => (current === issueId ? null : issueId)),
       close: () => setPeekId(null),
-      publishColumns: setColumns,
+      publishColumns,
     }),
-    [],
+    [publishColumns],
   );
   const openId = peekId;
   const position = useMemo(() => locateInColumns(columns, openId), [columns, openId]);
@@ -181,10 +218,10 @@ function IssuePeekHostContent({
   }, [actions]);
 
   return (
+    <IssueDialogHost>
     <IssuePeekActionsContext.Provider value={actions}>
       <IssuePeekIdContext.Provider value={openId}>
         <IssuePeekPositionContext.Provider value={position}>
-          <IssuePeekColumnsContext.Provider value={columns}>
           <div
             // Marks the host itself, open or closed: a surface that declares
             // no peek must not mount this at all, and `data-peek-open` only
@@ -213,10 +250,10 @@ function IssuePeekHostContent({
               )}
             </AnimatePresence>
           </div>
-          </IssuePeekColumnsContext.Provider>
         </IssuePeekPositionContext.Provider>
       </IssuePeekIdContext.Provider>
     </IssuePeekActionsContext.Provider>
+    </IssueDialogHost>
   );
 }
 

@@ -323,6 +323,7 @@
     "alphabetical_order": "De la A a la Z",
     "reverse_alphabetical_order": "De la Z a la A",
     "group_status": "Estado",
+    "group_none": "Sin agrupar",
     "group_assignee": "Asignado",
     "group_parent": "Tarea principal",
     "group_project": "Proyecto",
@@ -343,6 +344,7 @@
     "card_labels": "Etiquetas",
     "card_child_progress": "Progreso de subtareas",
     "card_pull_requests": "Pull requests",
+    "show_related_tasks": "Mostrar tareas relacionadas",
     "show_sub_issues": "Mostrar subtareas",
     "columns_section": "Columnas",
     "columns_locked_by_filter": "Quita el filtro de estado para mostrar u ocultar columnas.",
@@ -464,7 +466,15 @@
   },
   "list": {
     "empty_status": "Sin tareas",
-    "add_issue_tooltip": "Añadir tarea"
+    "add_issue_tooltip": "Añadir tarea",
+    "collapse_sub_issues": "Contraer subtareas",
+    "expand_sub_issues": "Expandir subtareas"
+  },
+  "dialog": {
+    "title": "Incidencia",
+    "close": "Cerrar",
+    "size_wide": "Ancho",
+    "size_default": "Ancho predeterminado"
   },
   "swimlane": {
     "no_parent": "Sin principal",
