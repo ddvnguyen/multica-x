@@ -130,6 +130,8 @@ func (s *TaskService) parkOverrun(ctx context.Context, task db.AgentTaskQueue, a
 			TierMemberID:          res.memberID,
 			TierQualityFallback:   res.qualityFallback,
 			TierQualityUnverified: res.qualityUnverified,
+			IsWarmResume:          res.isWarmResume,
+			WarmWaitUntil:         res.warmWaitUntil,
 		})
 		if err != nil {
 			logTierPark("fallback restamp", err)

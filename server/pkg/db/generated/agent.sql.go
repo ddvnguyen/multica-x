@@ -3612,10 +3612,10 @@ func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams
 
 const createDeferredChannelIssueTask = `-- name: CreateDeferredChannelIssueTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $34::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $36::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $34::uuid))
+      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $36::uuid))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -3627,6 +3627,7 @@ INSERT INTO agent_task_queue (
     model_override, thinking_level_override, service_tier_override, tier_id, tier_member_id,
     tier_parked, tier_explicit,
     tier_quality_fallback, tier_quality_unverified,
+    is_warm_resume, warm_wait_until,
     workflow_step, id
 )
 SELECT
@@ -3662,9 +3663,11 @@ SELECT
     COALESCE($30::boolean, FALSE),
     COALESCE($31::boolean, FALSE),
     COALESCE($32::boolean, FALSE),
+    COALESCE($33::boolean, FALSE),
+    $34::timestamptz,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
     (SELECT i.status FROM issue i WHERE i.id = $2),
-    COALESCE($33::uuid, gen_random_uuid())
+    COALESCE($35::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id, is_warm_resume, warm_wait_until
 `
@@ -3702,6 +3705,8 @@ type CreateDeferredChannelIssueTaskParams struct {
 	TierExplicit          pgtype.Bool        `json:"tier_explicit"`
 	TierQualityFallback   pgtype.Bool        `json:"tier_quality_fallback"`
 	TierQualityUnverified pgtype.Bool        `json:"tier_quality_unverified"`
+	IsWarmResume          pgtype.Bool        `json:"is_warm_resume"`
+	WarmWaitUntil         pgtype.Timestamptz `json:"warm_wait_until"`
 	ID                    pgtype.UUID        `json:"id"`
 	RuntimeID             pgtype.UUID        `json:"runtime_id"`
 }
@@ -3747,6 +3752,8 @@ func (q *Queries) CreateDeferredChannelIssueTask(ctx context.Context, arg Create
 		arg.TierExplicit,
 		arg.TierQualityFallback,
 		arg.TierQualityUnverified,
+		arg.IsWarmResume,
+		arg.WarmWaitUntil,
 		arg.ID,
 		arg.RuntimeID,
 	)
@@ -12849,29 +12856,33 @@ SET runtime_id = $1,
     tier_member_id = $6,
     tier_quality_fallback = $7,
     tier_quality_unverified = $8,
+    is_warm_resume = COALESCE($9::boolean, FALSE),
+    warm_wait_until = $10::timestamptz,
     context = CASE
-        WHEN COALESCE($9::text, '') = ''
+        WHEN COALESCE($11::text, '') = ''
         THEN COALESCE(context, '{}'::jsonb) - 'preset_fallback_reason'
-        ELSE COALESCE(context, '{}'::jsonb) || jsonb_build_object('preset_fallback_reason', $9::text)
+        ELSE COALESCE(context, '{}'::jsonb) || jsonb_build_object('preset_fallback_reason', $11::text)
     END,
     tier_parked = FALSE
-WHERE id = $10
+WHERE id = $12
   AND status = 'queued'
   AND tier_parked
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id, is_warm_resume, warm_wait_until
 `
 
 type RestampQueuedTierTaskParams struct {
-	RuntimeID             pgtype.UUID `json:"runtime_id"`
-	ModelOverride         pgtype.Text `json:"model_override"`
-	ThinkingLevelOverride pgtype.Text `json:"thinking_level_override"`
-	ServiceTierOverride   pgtype.Text `json:"service_tier_override"`
-	TierID                pgtype.UUID `json:"tier_id"`
-	TierMemberID          pgtype.UUID `json:"tier_member_id"`
-	TierQualityFallback   bool        `json:"tier_quality_fallback"`
-	TierQualityUnverified bool        `json:"tier_quality_unverified"`
-	PresetFallbackReason  string      `json:"preset_fallback_reason"`
-	ID                    pgtype.UUID `json:"id"`
+	RuntimeID             pgtype.UUID        `json:"runtime_id"`
+	ModelOverride         pgtype.Text        `json:"model_override"`
+	ThinkingLevelOverride pgtype.Text        `json:"thinking_level_override"`
+	ServiceTierOverride   pgtype.Text        `json:"service_tier_override"`
+	TierID                pgtype.UUID        `json:"tier_id"`
+	TierMemberID          pgtype.UUID        `json:"tier_member_id"`
+	TierQualityFallback   bool               `json:"tier_quality_fallback"`
+	TierQualityUnverified bool               `json:"tier_quality_unverified"`
+	IsWarmResume          bool               `json:"is_warm_resume"`
+	WarmWaitUntil         pgtype.Timestamptz `json:"warm_wait_until"`
+	PresetFallbackReason  string             `json:"preset_fallback_reason"`
+	ID                    pgtype.UUID        `json:"id"`
 }
 
 // M-351: stamp a runtime-less queued tier row on promotion. The fence keeps
@@ -12888,6 +12899,8 @@ func (q *Queries) RestampQueuedTierTask(ctx context.Context, arg RestampQueuedTi
 		arg.TierMemberID,
 		arg.TierQualityFallback,
 		arg.TierQualityUnverified,
+		arg.IsWarmResume,
+		arg.WarmWaitUntil,
 		arg.PresetFallbackReason,
 		arg.ID,
 	)

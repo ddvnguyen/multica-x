@@ -277,15 +277,22 @@ func warmCacheWindow(agent db.Agent, rt db.AgentRuntime, src warmAffinitySource,
 	if effective.Policy != nil && *effective.Policy == sessionpolicy.PolicyAlwaysNew {
 		return 0
 	}
+	resume := effective.ResumeMaxIdle()
 	if effective.ThreadScope() && threadRootStr != "" && !src.fromThread && src.terminalOK {
-		return effective.ForkMaxIdle()
+		// A fork parent must pass both gates, so its cache window is the
+		// tighter of the two — not the fork window alone.
+		fork := effective.ForkMaxIdle()
+		if fork > 0 && (resume <= 0 || fork < resume) {
+			resume = fork
+		}
 	}
-	return effective.ResumeMaxIdle()
+	return resume
 }
 
 // warmWaitUntilFor bounds a cache-preserving wait by both the session's own
-// cache window and tierParkTimeout. A window too short to be worth waiting on
-// returns invalid so the caller uses the normal ladder immediately.
+// cache window and tierParkTimeout. Every warm stamp gets a deadline so the
+// claim fence cannot grant burst slots after the cache has gone cold; a wait
+// too short to be useful is rejected by the caller, not here.
 func (s *TaskService) warmWaitUntilFor(
 	agent db.Agent, rt db.AgentRuntime, src warmAffinitySource, threadRootStr string, now time.Time,
 ) pgtype.Timestamptz {
@@ -300,9 +307,6 @@ func (s *TaskService) warmWaitUntilFor(
 	limit := now.Add(s.tierParkTimeout())
 	if !deadline.Before(limit) {
 		deadline = limit
-	}
-	if !deadline.After(now.Add(30 * time.Second)) {
-		return pgtype.Timestamptz{}
 	}
 	return pgtype.Timestamptz{Time: deadline, Valid: true}
 }
@@ -401,6 +405,7 @@ func (s *TaskService) checkWarmSource(
 	}
 	res := tierResolutionFor(tierAvailability{tier: tier, runtime: rt}, false, !tier.Quality.Valid)
 	res.isWarmResume = true
+	res.warmWaitUntil = s.warmWaitUntilFor(agent, rt, src, threadRootStr, now)
 	return res, true
 }
 
@@ -434,6 +439,7 @@ func (s *TaskService) checkWarmMember(
 	}
 	res := tierResolutionForMember(tierMemberAvailability{tier: tier, member: member, runtime: rt}, false, !tier.Quality.Valid)
 	res.isWarmResume = true
+	res.warmWaitUntil = s.warmWaitUntilFor(agent, rt, src, threadRootStr, now)
 	return res, true
 }
 

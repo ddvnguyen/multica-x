@@ -448,7 +448,7 @@ func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, 
 	// M-958: the sticky (issue, role/agent) identity wins over the cost
 	// ladder while its bound tier stays healthy. An explicit pick never
 	// reaches this auto path.
-	if res, ok := s.boundTierResolution(ctx, agent, issueID, override, eligible, membersByTier, runtimes, required, now); ok {
+	if res, ok := s.boundTierResolution(ctx, agent, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf); ok {
 		return res, nil
 	}
 	// M-935: a warm member holding this conversation's session beats the

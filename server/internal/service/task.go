@@ -1776,8 +1776,11 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 				ThinkingLevelOverride: createParams.ThinkingLevelOverride,
 				ServiceTierOverride:   createParams.ServiceTierOverride,
 				TierID:                createParams.TierID,
+				TierMemberID:          createParams.TierMemberID,
 				TierParked:            createParams.TierParked,
 				TierExplicit:          createParams.TierExplicit,
+				IsWarmResume:          createParams.IsWarmResume,
+				WarmWaitUntil:         createParams.WarmWaitUntil,
 				FireAt:                fireAt,
 			})
 		}
@@ -5573,6 +5576,8 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 			TierMemberID:          res.memberID,
 			TierQualityFallback:   res.qualityFallback,
 			TierQualityUnverified: res.qualityUnverified,
+			IsWarmResume:          res.isWarmResume,
+			WarmWaitUntil:         res.warmWaitUntil,
 		})
 		if serr != nil {
 			slog.Warn("role tier restamp write failed: task stays queued",
@@ -5656,6 +5661,8 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 		TierQualityFallback:   res.qualityFallback,
 		TierQualityUnverified: res.qualityUnverified,
 		PresetFallbackReason:  res.presetFallbackReason,
+		IsWarmResume:          res.isWarmResume,
+		WarmWaitUntil:         res.warmWaitUntil,
 	})
 	if serr != nil {
 		slog.Warn("tier restamp write failed: task stays queued",

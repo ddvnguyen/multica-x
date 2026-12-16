@@ -35,6 +35,8 @@ func (s *TaskService) boundTierResolution(
 	runtimes map[string]db.AgentRuntime,
 	required int,
 	now time.Time,
+	difficulty int,
+	minDiffOf func(db.ModelTier) int,
 ) (tierResolution, bool) {
 	var none tierResolution
 	if !issueID.Valid || override.SkipWarmAffinity || override.TierID.Valid {
@@ -69,6 +71,11 @@ func (s *TaskService) boundTierResolution(
 			return none, false
 		}
 		if !s.boundManualOnlyAuthorized(ctx, agent.WorkspaceID, override) {
+			return none, false
+		}
+		// M-888: re-admitting a manual-only tier must still pass the same
+		// min_difficulty gate the normal preference path applies.
+		if minDiffOf != nil && minDiffOf(full) > difficulty {
 			return none, false
 		}
 		extraMembers, extraRuntimes := s.batchTierMembersAndRuntimes(ctx, []db.ModelTier{full})
@@ -116,7 +123,6 @@ func (s *TaskService) boundTierResolution(
 		}
 		return s.boundLegacyResolution(ctx, agent, *tier, rt, issueID, override.ThreadCommentID, now)
 	}
-
 	// Is the daemon going to resume a session on this member? The same
 	// sources and gate as M-935 affinity decide warmth; a failed tier source
 	// never pins a stale cache.
@@ -141,28 +147,35 @@ func (s *TaskService) boundTierResolution(
 			break
 		}
 	}
+	var wait pgtype.Timestamptz
+	if warm {
+		wait = s.warmWaitUntilFor(agent, runtime, warmSrc, warmRoot, now)
+	}
 
 	free, err := MemberFreeSlotsForKind(ctx, s.Queries, *member, runtime, warm)
 	if err != nil {
 		return none, false
 	}
+	if free <= 0 && !warm {
+		// A fresh (or cache-cold) turn must not queue behind a full member:
+		// another tier/member may be free, and Owner decision 01a26e08 says
+		// auto picks never wait behind a busy tier. A quota-out bound tier
+		// releases its identity here and is rebound by the ladder.
+		return none, false
+	}
 	res := tierResolutionForMember(tierMemberAvailability{
 		tier: *tier, member: *member, runtime: runtime,
 	}, false, !tier.Quality.Valid)
-	res.isWarmResume = warm
-	if free > 0 {
+	if !warm || !wait.Valid {
 		return res, true
 	}
-	if warm {
-		wait := s.warmWaitUntilFor(agent, runtime, warmSrc, warmRoot, now)
-		if !wait.Valid {
-			return none, false // cache is effectively gone: use the ladder
-		}
-		res.warmWaitUntil = wait
+	res.isWarmResume = true
+	res.warmWaitUntil = wait
+	if free <= 0 && !wait.Time.After(now.Add(30*time.Second)) {
+		return none, false // too little cache left to justify pinning
 	}
-	// A healthy bound member with no free slot keeps the task pinned here:
-	// the claim fence will take it as soon as a slot opens (with the warm
-	// burst when applicable). No fallback to a cold tier.
+	// A warm member with no free slot keeps the task pinned until its cache
+	// window closes; the claim fence takes it as soon as a slot opens.
 	return res, true
 }
 
@@ -189,15 +202,19 @@ func (s *TaskService) boundLegacyResolution(
 	if err != nil {
 		return tierResolution{}, false
 	}
-	res := tierResolutionFor(tierAvailability{tier: tier, runtime: rt}, false, !tier.Quality.Valid)
-	res.isWarmResume = warm
-	if free <= 0 && warm {
-		wait := s.warmWaitUntilFor(agent, rt, warmSrc, warmRoot, now)
-		if !wait.Valid {
-			return tierResolution{}, false
-		}
-		res.warmWaitUntil = wait
+	if free <= 0 && !warm {
+		return tierResolution{}, false
 	}
+	res := tierResolutionFor(tierAvailability{tier: tier, runtime: rt}, false, !tier.Quality.Valid)
+	if !warm {
+		return res, true
+	}
+	wait := s.warmWaitUntilFor(agent, rt, warmSrc, warmRoot, now)
+	if !wait.Valid {
+		return tierResolution{}, false
+	}
+	res.isWarmResume = true
+	res.warmWaitUntil = wait
 	return res, true
 }
 

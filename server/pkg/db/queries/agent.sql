@@ -758,6 +758,7 @@ INSERT INTO agent_task_queue (
     model_override, thinking_level_override, service_tier_override, tier_id, tier_member_id,
     tier_parked, tier_explicit,
     tier_quality_fallback, tier_quality_unverified,
+    is_warm_resume, warm_wait_until,
     workflow_step, id
 )
 SELECT
@@ -793,6 +794,8 @@ SELECT
     COALESCE(sqlc.narg('tier_explicit')::boolean, FALSE),
     COALESCE(sqlc.narg('tier_quality_fallback')::boolean, FALSE),
     COALESCE(sqlc.narg('tier_quality_unverified')::boolean, FALSE),
+    COALESCE(sqlc.narg('is_warm_resume')::boolean, FALSE),
+    sqlc.narg('warm_wait_until')::timestamptz,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
     (SELECT i.status FROM issue i WHERE i.id = sqlc.narg(issue_id)),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
@@ -3668,6 +3671,8 @@ SET runtime_id = @runtime_id,
     tier_member_id = @tier_member_id,
     tier_quality_fallback = @tier_quality_fallback,
     tier_quality_unverified = @tier_quality_unverified,
+    is_warm_resume = COALESCE(@is_warm_resume::boolean, FALSE),
+    warm_wait_until = @warm_wait_until::timestamptz,
     context = CASE
         WHEN COALESCE(@preset_fallback_reason::text, '') = ''
         THEN COALESCE(context, '{}'::jsonb) - 'preset_fallback_reason'

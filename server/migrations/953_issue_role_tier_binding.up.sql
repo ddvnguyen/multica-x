@@ -11,6 +11,4 @@ CREATE TABLE IF NOT EXISTS issue_role_tier_binding (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (issue_id, agent_id)
 );
-
--- Index for common lookup pattern: find binding for (issue, agent).
-CREATE INDEX IF NOT EXISTS idx_issue_role_tier_binding_issue_agent ON issue_role_tier_binding(issue_id, agent_id);
+-- The PRIMARY KEY already indexes (issue_id, agent_id); no extra index needed.
