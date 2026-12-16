@@ -240,6 +240,7 @@ type AgentRuntime struct {
 	SharedWith         []pgtype.UUID      `json:"shared_with"`
 	MaxConcurrentTasks pgtype.Int4        `json:"max_concurrent_tasks"`
 	SessionPolicy      []byte             `json:"session_policy"`
+	HostTelemetry      []byte             `json:"host_telemetry"`
 }
 
 type AgentSkill struct {
