@@ -51,6 +51,7 @@ const member = (over: Record<string, unknown>) => ({
   provider: "freebuff",
   model: "deepseek-v4.1-flash",
   provider_slots: 1,
+  resume_concurrency: 0,
   enabled: true,
   created_at: "2026-08-14T00:00:00Z",
   updated_at: "2026-08-14T00:00:00Z",
@@ -891,7 +892,7 @@ describe("TiersTab", () => {
     );
   });
 
-  it("shows Runtime, Model, Thinking and Slots without free-text selectors", async () => {
+  it("shows Runtime, Model, Thinking, Slots and Resume without free-text selectors", async () => {
     data.members = {
       "tier-1": [
         member({
@@ -911,6 +912,7 @@ describe("TiersTab", () => {
     expect(within(row).getByText("Model")).toBeInTheDocument();
     expect(within(row).getByText("Thinking")).toBeInTheDocument();
     expect(within(row).getByLabelText("Slots")).toHaveValue("1");
+    expect(within(row).getByLabelText("Resume")).toHaveValue("0");
     expect(within(row).getAllByRole("button")).toHaveLength(6);
     expect(within(row).getByText("legacy-model")).toBeInTheDocument();
     expect(within(row).getByText("legacy-thinking")).toBeInTheDocument();
@@ -994,7 +996,37 @@ describe("TiersTab", () => {
       thinking_level: "custom-thinking",
       runtime_id: "",
       provider_slots: 1,
+      resume_concurrency: 0,
     });
+  });
+
+  it("persists resume_concurrency and rejects a negative value", async () => {
+    data.members = {
+      "tier-1": [member({ id: "member-1", resume_concurrency: 2 })],
+    };
+    data.tiers = [tier({ id: "tier-1", name: "fast", idx: 0 })];
+    render(<TiersTab />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByRole("button", { name: /edit/i }));
+    const row = await screen.findByTestId("tier-member-row-0");
+    expect(within(row).getByLabelText("Resume")).toHaveValue("2");
+    fireEvent.change(within(row).getByLabelText("Resume"), {
+      target: { value: "3" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(mockUpdateMember).toHaveBeenCalled());
+    expect(mockUpdateMember.mock.calls[0]![0]).toMatchObject({
+      resume_concurrency: 3,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /edit/i }));
+    const reopened = await screen.findByTestId("tier-member-row-0");
+    fireEvent.change(within(reopened).getByLabelText("Resume"), {
+      target: { value: "-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    expect(
+      await screen.findByText(/Resume concurrency must be a whole number/i),
+    ).toBeInTheDocument();
   });
 
   it("rejects a new member line without a runtime or model", async () => {

@@ -204,4 +204,16 @@ SELECT EXISTS (
               AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
               AND active.id <> $1
           ) >= GREATEST(m.provider_slots, 1)
+               -- M-958: warm-session resumes may use the member's extra
+               -- resume_concurrency burst slots; fresh tasks may not.
+               + CASE
+                   WHEN EXISTS (
+                       SELECT 1 FROM agent_task_queue atq
+                       WHERE atq.id = $1
+                         AND atq.is_warm_resume
+                         AND (atq.warm_wait_until IS NULL OR atq.warm_wait_until > now())
+                   )
+                   THEN GREATEST(m.resume_concurrency, 0)
+                   ELSE 0
+                 END
 ) AS over_capacity;

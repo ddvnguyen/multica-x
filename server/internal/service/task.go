@@ -1712,6 +1712,8 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 		TierExplicit:          tierExplicit,
 		TierQualityFallback:   pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
 		TierQualityUnverified: pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
+		IsWarmResume:          pgtype.Bool{Bool: tierRes.isWarmResume, Valid: tierRes.isWarmResume},
+		WarmWaitUntil:         tierRes.warmWaitUntil,
 		RequestedPresetID:     override.PresetID,
 		RequestedTierID:       override.TierID,
 		PresetFallbackReason:  pgtype.Text{String: tierRes.presetFallbackReason, Valid: tierRes.presetFallbackReason != ""},
@@ -1795,6 +1797,9 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 		slog.Error("task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "error", err)
 		return db.AgentTaskQueue{}, fmt.Errorf("create task: %w", err)
 	}
+	// M-958: bind the identity only once the row exists. A warm-resume wait
+	// keeps the same (tier, member) on the next turn of this issue.
+	s.stampTierBinding(ctx, task, override)
 
 	slog.Info("task enqueued",
 		"task_id", util.UUIDToString(task.ID),
@@ -1981,6 +1986,8 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 		TierExplicit:          tierExplicit,
 		TierQualityFallback:   pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
 		TierQualityUnverified: pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
+		IsWarmResume:          pgtype.Bool{Bool: tierRes.isWarmResume, Valid: tierRes.isWarmResume},
+		WarmWaitUntil:         tierRes.warmWaitUntil,
 		IssueID:               issue.ID,
 		Priority:              priorityToInt(issue.Priority),
 		TriggerCommentID:      triggerCommentID,
@@ -2031,6 +2038,8 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 		slog.Error("mention task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID), "error", err)
 		return db.AgentTaskQueue{}, fmt.Errorf("create task: %w", err)
 	}
+	// M-958: record the resolved identity only for a real enqueued row.
+	s.stampTierBinding(ctx, task, override)
 
 	slog.Info("mention task enqueued", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID), "is_leader_task", isLeader)
 	s.RecordHumanDelegation(ctx, attr)
@@ -5570,6 +5579,7 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 				"task_id", util.UUIDToString(task.ID), "error", serr)
 			return task, false
 		}
+		s.stampTierBinding(ctx, stamped, TierTriggerOverride{})
 		return stamped, true
 	}
 	// M-359: an explicit-pick row waits on ITS tier only — never the
@@ -5652,6 +5662,7 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 			"task_id", util.UUIDToString(task.ID), "error", serr)
 		return task, false
 	}
+	s.stampTierBinding(ctx, stamped, TierTriggerOverride{})
 	return stamped, true
 }
 

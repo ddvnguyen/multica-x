@@ -1,0 +1,255 @@
+package service
+
+// M-958: sticky (issue, agent) -> (tier, member) identity and the
+// cache-preserving warm-resume queue.
+//
+// Once auto-tier has picked a tier for a Role on an issue, every later turn on
+// that (issue, agent) reuses it. Only an explicit pick or an unhealthy/quietly
+// unavailable bound tier may change it. A warm session on a full member stays
+// pinned until its cache window closes instead of dropping to a cold tier.
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+// boundTierResolution honours an existing issue_role_tier_binding ahead of the
+// normal cost ladder. ok=false means "no usable binding": the caller runs the
+// ladder unchanged. Explicit picks (@Role#tier, picker, preset) never reach
+// here — they are resolved and stamped before the auto path — and failover
+// replacements opt out via SkipWarmAffinity.
+func (s *TaskService) boundTierResolution(
+	ctx context.Context,
+	agent db.Agent,
+	issueID pgtype.UUID,
+	override TierTriggerOverride,
+	eligible []db.ModelTier,
+	membersByTier map[string][]db.ModelTierMember,
+	runtimes map[string]db.AgentRuntime,
+	required int,
+	now time.Time,
+) (tierResolution, bool) {
+	var none tierResolution
+	if !issueID.Valid || override.SkipWarmAffinity || override.TierID.Valid {
+		return none, false
+	}
+	binding, err := s.Queries.GetIssueRoleTierBinding(ctx, db.GetIssueRoleTierBindingParams{
+		IssueID: issueID, AgentID: agent.ID,
+	})
+	if err != nil {
+		return none, false // no rows (or a transient read error): use the ladder
+	}
+	if !binding.TierID.Valid {
+		return none, false
+	}
+
+	var tier *db.ModelTier
+	for i := range eligible {
+		if util.UUIDToString(eligible[i].ID) == util.UUIDToString(binding.TierID) {
+			tier = &eligible[i]
+			break
+		}
+	}
+	if tier == nil {
+		// A manual-only tier is excluded from the auto list, but an Owner's
+		// own trigger may still reuse it (M-798). Every other reason the
+		// bound tier left the eligible set (disabled, gated, removed from
+		// the role, below the quality floor) sends us to the ladder.
+		full, ferr := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
+			ID: binding.TierID, WorkspaceID: agent.WorkspaceID,
+		})
+		if ferr != nil || !full.Enabled || !full.ManualOnly {
+			return none, false
+		}
+		if !s.boundManualOnlyAuthorized(ctx, agent.WorkspaceID, override) {
+			return none, false
+		}
+		extraMembers, extraRuntimes := s.batchTierMembersAndRuntimes(ctx, []db.ModelTier{full})
+		for id, rt := range extraRuntimes {
+			runtimes[id] = rt
+		}
+		membersByTier[util.UUIDToString(full.ID)] = extraMembers[util.UUIDToString(full.ID)]
+		tier = &full
+	}
+	if required > 0 && tierEffectiveQuality(*tier) < required {
+		return none, false
+	}
+
+	// Prefer the bound member; fall back to any healthy member of the tier
+	// when it was disabled, cooled down, repointed or removed.
+	var member *db.ModelTierMember
+	var runtime db.AgentRuntime
+	members := membersByTier[util.UUIDToString(tier.ID)]
+	if binding.TierMemberID.Valid {
+		for i := range members {
+			if util.UUIDToString(members[i].ID) == util.UUIDToString(binding.TierMemberID) {
+				if m, rt, ok := healthyBoundMember(members[i], runtimes, now); ok {
+					member, runtime = &m, rt
+				}
+				break
+			}
+		}
+	}
+	if member == nil {
+		for i := range members {
+			if m, rt, ok := healthyBoundMember(members[i], runtimes, now); ok {
+				member, runtime = &m, rt
+				break
+			}
+		}
+	}
+	if member == nil {
+		// Legacy tier with no member rows: the tier itself carries the route.
+		if !tier.RuntimeID.Valid || tierCoolingDown(tier.CooldownUntil, now) {
+			return none, false
+		}
+		rt, ok := runtimes[util.UUIDToString(tier.RuntimeID)]
+		if !ok || !isRuntimeClaimable(rt) {
+			return none, false
+		}
+		return s.boundLegacyResolution(ctx, agent, *tier, rt, issueID, override.ThreadCommentID, now)
+	}
+
+	// Is the daemon going to resume a session on this member? The same
+	// sources and gate as M-935 affinity decide warmth; a failed tier source
+	// never pins a stale cache.
+	warm := false
+	var warmSrc warmAffinitySource
+	var warmRoot string
+	if sourceList, root := s.collectWarmSources(ctx, agent, issueID, override.ThreadCommentID); len(sourceList) > 0 {
+		for _, src := range sourceList {
+			if util.UUIDToString(src.tierID) != util.UUIDToString(tier.ID) {
+				continue
+			}
+			if src.memberID.Valid && util.UUIDToString(src.memberID) != util.UUIDToString(member.ID) {
+				continue
+			}
+			if warmAffinityTierFailure(src.failureReason) {
+				continue
+			}
+			if !s.warmSessionGate(agent, runtime, member.Model, src, root) {
+				continue
+			}
+			warm, warmSrc, warmRoot = true, src, root
+			break
+		}
+	}
+
+	free, err := MemberFreeSlotsForKind(ctx, s.Queries, *member, runtime, warm)
+	if err != nil {
+		return none, false
+	}
+	res := tierResolutionForMember(tierMemberAvailability{
+		tier: *tier, member: *member, runtime: runtime,
+	}, false, !tier.Quality.Valid)
+	res.isWarmResume = warm
+	if free > 0 {
+		return res, true
+	}
+	if warm {
+		wait := s.warmWaitUntilFor(agent, runtime, warmSrc, warmRoot, now)
+		if !wait.Valid {
+			return none, false // cache is effectively gone: use the ladder
+		}
+		res.warmWaitUntil = wait
+	}
+	// A healthy bound member with no free slot keeps the task pinned here:
+	// the claim fence will take it as soon as a slot opens (with the warm
+	// burst when applicable). No fallback to a cold tier.
+	return res, true
+}
+
+func (s *TaskService) boundLegacyResolution(
+	ctx context.Context, agent db.Agent, tier db.ModelTier, rt db.AgentRuntime,
+	issueID pgtype.UUID, triggerCommentID pgtype.UUID, now time.Time,
+) (tierResolution, bool) {
+	warm := false
+	var warmSrc warmAffinitySource
+	var warmRoot string
+	if sources, root := s.collectWarmSources(ctx, agent, issueID, triggerCommentID); len(sources) > 0 {
+		for _, src := range sources {
+			if util.UUIDToString(src.tierID) != util.UUIDToString(tier.ID) {
+				continue
+			}
+			if warmAffinityTierFailure(src.failureReason) || !s.warmSessionGate(agent, rt, tier.Model, src, root) {
+				continue
+			}
+			warm, warmSrc, warmRoot = true, src, root
+			break
+		}
+	}
+	free, err := LegacyTierFreeSlots(ctx, s.Queries, tier, rt)
+	if err != nil {
+		return tierResolution{}, false
+	}
+	res := tierResolutionFor(tierAvailability{tier: tier, runtime: rt}, false, !tier.Quality.Valid)
+	res.isWarmResume = warm
+	if free <= 0 && warm {
+		wait := s.warmWaitUntilFor(agent, rt, warmSrc, warmRoot, now)
+		if !wait.Valid {
+			return tierResolution{}, false
+		}
+		res.warmWaitUntil = wait
+	}
+	return res, true
+}
+
+// healthyBoundMember applies the same health gates the affinity and ladder
+// paths use. A failing member is skipped, but it never cools or disables the
+// binding here — the caller falls through to the ladder and a successful
+// stamp there rebinds the identity.
+func healthyBoundMember(member db.ModelTierMember, runtimes map[string]db.AgentRuntime, now time.Time) (db.ModelTierMember, db.AgentRuntime, bool) {
+	if !member.Enabled || tierCoolingDown(member.CooldownUntil, now) || !member.RuntimeID.Valid {
+		return member, db.AgentRuntime{}, false
+	}
+	rt, ok := runtimes[util.UUIDToString(member.RuntimeID)]
+	if !ok || !isRuntimeClaimable(rt) {
+		return member, db.AgentRuntime{}, false
+	}
+	return member, rt, true
+}
+
+// boundManualOnlyAuthorized preserves M-779/M-798: a manual-only tier bound
+// by an Owner's explicit pick is only reused when another Owner-triggered
+// turn (or the Owner-authored waking comment in the same thread) spends it.
+func (s *TaskService) boundManualOnlyAuthorized(ctx context.Context, workspaceID pgtype.UUID, override TierTriggerOverride) bool {
+	if override.ThreadAuthorID.Valid && s.isWorkspaceOwner(ctx, workspaceID, override.ThreadAuthorID) {
+		return true
+	}
+	if override.Requester.Valid && s.isWorkspaceOwner(ctx, workspaceID, override.Requester) {
+		return true
+	}
+	return false
+}
+
+// stampTierBinding upserts the identity for a stamped task. Called only after
+// the queue row was written, so a coalesced enqueue never leaves a binding
+// without a corresponding run. An explicit @Role#tier pick always rebinds;
+// auto picks bind only when the tier is new or the previous one failed over.
+func (s *TaskService) stampTierBinding(ctx context.Context, task db.AgentTaskQueue, override TierTriggerOverride) {
+	if !task.IssueID.Valid || !task.TierID.Valid || !task.AgentID.Valid {
+		return
+	}
+	boundBy := "auto"
+	if task.TierExplicit || override.TierID.Valid {
+		boundBy = "explicit"
+	}
+	if _, err := s.Queries.UpsertIssueRoleTierBinding(ctx, db.UpsertIssueRoleTierBindingParams{
+		IssueID:      task.IssueID,
+		AgentID:      task.AgentID,
+		TierID:       task.TierID,
+		TierMemberID: task.TierMemberID,
+		BoundBy:      boundBy,
+	}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		// A binding is a cache optimisation: a failed write must never fail
+		// the enqueue it decorates.
+		logTierPark("upsert issue role tier binding", err)
+	}
+}

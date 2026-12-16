@@ -62,6 +62,12 @@ func (s *TaskService) tierParkOverdue(task db.AgentTaskQueue) bool {
 	if !task.CreatedAt.Valid {
 		return false
 	}
+	// M-958: while the session cache is still live, the task is waiting on
+	// its own warm member — not on a generic tier — so neither the fallback
+	// move nor the tier_exhausted failure may fire yet.
+	if task.IsWarmResume && task.WarmWaitUntil.Valid && time.Now().Before(task.WarmWaitUntil.Time) {
+		return false
+	}
 	return time.Since(task.CreatedAt.Time) >= s.tierParkTimeout()
 }
 
