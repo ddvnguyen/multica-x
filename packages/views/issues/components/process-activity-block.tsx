@@ -396,6 +396,7 @@ function ProcessEventRow({
 
 export interface ProcessActivityBlockProps extends ProcessRowRenderContext {
   events: readonly ProcessEvent[];
+  newestFirst?: boolean;
   isTrailing: boolean;
   manuallyExpanded: boolean;
   manuallyCollapsed: boolean;
@@ -412,6 +413,7 @@ export interface ProcessActivityBlockProps extends ProcessRowRenderContext {
  */
 export function ProcessActivityBlock({
   events,
+  newestFirst = false,
   isTrailing,
   manuallyExpanded,
   manuallyCollapsed,
@@ -509,8 +511,19 @@ export function ProcessActivityBlock({
     ));
   };
 
-  const showSpine = display.visibleEvents.length >= 2;
+  const visibleEvents = newestFirst ? [...display.visibleEvents].reverse() : display.visibleEvents;
+  const showSpine = visibleEvents.length >= 2;
   const indentList = display.showHeader && display.expanded;
+  const showOlderButton = display.expanded && display.hiddenOlderCount > 0 ? (
+    <button
+      type="button"
+      onClick={onToggleShowOlder}
+      className="-mx-2 flex w-fit max-w-[calc(100%+1rem)] items-center gap-1.5 rounded-md px-2 py-0.5 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <ChevronRight className="h-3 w-3 shrink-0 text-faint-foreground" />
+      <span>{t(($) => $.activity.show_more_activities, { count: display.hiddenOlderCount })}</span>
+    </button>
+  ) : null;
 
   return (
     <div
@@ -541,18 +554,9 @@ export function ProcessActivityBlock({
         </button>
       )}
 
-      {display.expanded && display.hiddenOlderCount > 0 && (
-        <button
-          type="button"
-          onClick={onToggleShowOlder}
-          className="-mx-2 flex w-fit max-w-[calc(100%+1rem)] items-center gap-1.5 rounded-md px-2 py-0.5 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ChevronRight className="h-3 w-3 shrink-0 text-faint-foreground" />
-          <span>{t(($) => $.activity.show_more_activities, { count: display.hiddenOlderCount })}</span>
-        </button>
-      )}
+      {!newestFirst && showOlderButton}
 
-      {display.expanded && display.visibleEvents.length > 0 && (
+      {display.expanded && visibleEvents.length > 0 && (
         <div
           className={cn(
             "relative flex flex-col gap-2.5",
@@ -561,7 +565,7 @@ export function ProcessActivityBlock({
               "before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border",
           )}
         >
-          {display.visibleEvents.map((event) => (
+          {visibleEvents.map((event) => (
             <ProcessEventRow
               key={event.kind === "quiet-run" ? event.run.task.id : event.entry.id}
               event={event}
@@ -582,12 +586,15 @@ export function ProcessActivityBlock({
           ))}
         </div>
       )}
+
+      {newestFirst && showOlderButton}
     </div>
   );
 }
 
 export interface ActivityStreamBlockProps extends ProcessRowRenderContext {
   rows: readonly ActivityStreamRow[];
+  newestFirst?: boolean;
   showOlder: boolean;
   onShowOlder: () => void;
   expandedQuietStretches: ReadonlySet<string>;
@@ -651,10 +658,11 @@ function CommentActivityRow({
  * (MUL-10723): removes comment-driven secondary folds, projects comments and
  * replies as compact clickable timeline rows, keeps 2+ consecutive quiet-only
  * runs aggregated, and caps initial display to the 20 most recent rows with a
- * single top "Show N more" control.
+ * single "Show N more" control on the older end of the stream.
  */
 export function ActivityStreamBlock({
   rows,
+  newestFirst = false,
   showOlder,
   onShowOlder,
   expandedQuietStretches,
@@ -685,21 +693,23 @@ export function ActivityStreamBlock({
     locale,
     requesterName,
   };
-  const showSpine = visibleRows.length >= 2;
+  const orderedRows = newestFirst ? [...visibleRows].reverse() : visibleRows;
+  const showSpine = orderedRows.length >= 2;
+  const showOlderButton = hiddenOlderCount > 0 ? (
+    <button
+      type="button"
+      onClick={onShowOlder}
+      className="-mx-2 flex w-fit max-w-[calc(100%+1rem)] items-center gap-1.5 rounded-md px-2 py-0.5 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <ChevronRight className="h-3 w-3 shrink-0 text-faint-foreground" />
+      <span>{t(($) => $.activity.show_more_activities, { count: hiddenOlderCount })}</span>
+    </button>
+  ) : null;
 
   return (
     <div className="flex flex-col gap-2 pb-3 px-4 max-md:px-3" data-activity-stream>
-      {hiddenOlderCount > 0 && (
-        <button
-          type="button"
-          onClick={onShowOlder}
-          className="-mx-2 flex w-fit max-w-[calc(100%+1rem)] items-center gap-1.5 rounded-md px-2 py-0.5 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ChevronRight className="h-3 w-3 shrink-0 text-faint-foreground" />
-          <span>{t(($) => $.activity.show_more_activities, { count: hiddenOlderCount })}</span>
-        </button>
-      )}
-      {visibleRows.length > 0 && (
+      {!newestFirst && showOlderButton}
+      {orderedRows.length > 0 && (
         <div
           className={cn(
             "relative flex flex-col gap-2.5",
@@ -707,7 +717,7 @@ export function ActivityStreamBlock({
               "before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border",
           )}
         >
-          {visibleRows.map((row) => {
+          {orderedRows.map((row) => {
             if (row.kind === "event") {
               return (
                 <ProcessEventRow
@@ -784,6 +794,7 @@ export function ActivityStreamBlock({
           })}
         </div>
       )}
+      {newestFirst && showOlderButton}
     </div>
   );
 }

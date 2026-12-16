@@ -67,15 +67,6 @@ describe("buildTimelineFindUnits", () => {
       { ...OPEN, expandedResolved: new Set([root.id]) }))).toEqual(["root", "reply", "answer"]);
   });
 
-  it("treats a quiet-run fold header as activity, not as a run", () => {
-    // A fold header carries no run of its own; an open fold lists its runs as
-    // rows of their own, so only those contribute bodies.
-    const fold: TimelineRowItem = { kind: "run-fold", id: "fold-1" };
-    expect(buildTimelineFindUnits([fold], new Map(), new Map(), OPEN)).toEqual([]);
-    const items: TimelineRowItem[] = [fold, { kind: "run", id: standalone.task.id, run: standalone }];
-    expect(keys(buildTimelineFindUnits(items, new Map(), new Map(), OPEN))).toEqual(["run:run-3"]);
-  });
-
   it("leaves out a failure notice, which renders as its run's block", () => {
     const failed = task("run-1", { status: "failed" });
     const notice = comment("notice", "agent exited with status 1", {

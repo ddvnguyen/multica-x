@@ -9,7 +9,7 @@ import {
 import { IssueAppRequests } from "../../common/app-requests";
 import { IssueFlowCard } from "../../workflows/issue-flow-card";
 import { useStatusLabel } from "../utils/status-label";
-import { formatActivity, latestSquadHandoffRound, squadHandoffNote, type ActivityT } from "./activity-text";
+import { activityLabels, latestSquadHandoffRound, type ActivityT } from "./activity-text";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useId, Fragment, type ComponentProps, type ReactNode } from "react";
 import { AnimatePresence } from "motion/react";
@@ -27,13 +27,11 @@ import { OpenQuestionsSection } from "./open-questions-section";
 import {
   AlertTriangle,
   ArrowUpDown,
-  Calendar,
   CalendarClock,
   FolderKanban,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
-  ChevronRight,
   FileQuestion,
   Loader2,
   Lock,
@@ -62,13 +60,6 @@ import {
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useDocCollab, type DocCollaborator } from "../../docs/components/use-doc-collab";
 import { ContentEditor, ReadonlyContent, type ContentEditorRef, TitleEditor, type TitleEditorRef, useFileDropZone, FileDropOverlay, useLazyEditor, useEditorUpload, PreviewSequenceProvider, collectPreviewSequence, ImageThumbnailsProvider } from "../../editor";
-import {
-  WAKEUP_ACTIVITY_ACTIONS,
-  WakeupActivityIcon,
-  formatWakeupActivity,
-  wakeupActivityChip,
-} from "./wakeup-activity";
-import { useWakeupText } from "./wakeup-presentation";
 import type { ImageSequenceBlock } from "@multica/core/attachments/image-sequence";
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import {
@@ -99,11 +90,12 @@ import {
 } from "../../chat/components/use-visual-viewport-keyboard";
 import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
-import { TimelineHandoff } from "../../workflows/timeline-handoff";
 import { PropertyIcon } from "../../common/property-icon";
-import type { Attachment, InboxItem, Issue, IssueDecisionRecord, IssueProperty, IssueStatus, IssueStatusCategory, IssuePriority, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
+import type { Attachment, InboxItem, Issue, IssueDecisionRecord, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
+import { selectPinnedComments } from "@multica/core/issues/pinned-comments";
+import { normalizeDelegatedFailureTimeline } from "@multica/core/issues/delegated-failure";
 import { formatDateOnly, isPastDateOnly } from "@multica/core/issues/date";
 import { useUpdateIssue } from "@multica/core/issues/mutations";
 import { toast } from "sonner";
@@ -129,8 +121,17 @@ import { LocalDirectoryHint } from "../../projects/components/local-directory-hi
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
 import { EMPTY_COMMENT_RUNS, buildCommentRunView, orderTimelineWithRuns, type CommentRun } from "./comment-runs";
-import { QuietRunFold } from "./quiet-run-fold";
-import { foldQuietRuns, type QuietRunFold as QuietRunFoldGroup } from "../utils/fold-quiet-runs";
+import { ActivityStreamBlock, ProcessActivityBlock } from "./process-activity-block";
+import {
+  buildActivityOnlyStream,
+  groupTimelineWithProcess,
+  resolveProcessGroupDisplay,
+  sliceActivityStream,
+  trailingProcessGroupId,
+  type ActivityStreamRow,
+  type ProcessEvent,
+  type UnifiedTimelineGroup,
+} from "../utils/process-timeline";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { SourceContextBadge } from "./source-context-viewer";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
@@ -138,6 +139,7 @@ import { CommentInput } from "./comment-input";
 import { useCommentAnnotations } from "./use-comment-annotations";
 import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
 import { ResolvedThreadBar } from "./resolved-thread-bar";
+import { PinnedComments } from "./pinned-comments";
 import { ThreadMinimap, type ThreadMinimapThread } from "./thread-minimap";
 import { collectThreadParticipants, collectThreadReplies, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
@@ -170,7 +172,6 @@ import {
 } from "./deliverables/deliverable-link";
 import { useQuery } from "@tanstack/react-query";
 import { useIssueReadState } from "@multica/core/issues/read-state";
-import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -394,48 +395,6 @@ function shortDate(date: string | null, locale: string): string {
  * opened. A mark removed because its original was deleted has nowhere to
  * link, so it renders as plain text.
  */
-function duplicateActivityLink(entry: TimelineEntry): { id: string; identifier: string } | null {
-  const details = (entry.details ?? {}) as Record<string, string>;
-  switch (entry.action) {
-    case "duplicate_marked":
-    case "duplicate_unmarked":
-      if (details.reason === "original_deleted") return null;
-      return details.original_id && details.original_identifier
-        ? { id: details.original_id, identifier: details.original_identifier }
-        : null;
-    case "duplicate_added":
-    case "duplicate_removed":
-      return details.duplicate_id && details.duplicate_identifier
-        ? { id: details.duplicate_id, identifier: details.duplicate_identifier }
-        : null;
-    default:
-      return null;
-  }
-}
-
-/** Activity copy with the issue it names turned into a link. */
-function ActivityText({ entry, text }: { entry: TimelineEntry; text: string }) {
-  const paths = useWorkspacePaths();
-  const link = duplicateActivityLink(entry);
-  // The identifier in the activity is a snapshot; the cache knows the current one.
-  const linkRef = useIssueRouteRef(useWorkspaceId(), link?.id ?? "");
-  const at = link ? text.indexOf(link.identifier) : -1;
-  if (!link || at < 0) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, at)}
-      <AppLink
-        href={paths.issueDetail(linkRef)}
-        newTabTitle={link.identifier}
-        className="font-medium text-foreground underline-offset-4 hover:underline"
-      >
-        {link.identifier}
-      </AppLink>
-      {text.slice(at + link.identifier.length)}
-    </>
-  );
-}
-
 // Helpers
 
 // Stable reference for threads with no replies. Inline `[]` would create a
@@ -535,32 +494,22 @@ const EMPTY_COLLAPSED_IDS: string[] = [];
 // `timelineView.groups` (consecutive same-actor activities still collapse
 // into one activity-group row) but project it into a discriminated union
 // the itemContent dispatcher can switch on.
+type TimelineFilter = "all" | "comments" | "activity";
+
 type TimelineItem =
   | { kind: "run"; id: string; run: CommentRun; entry?: TimelineEntry }
   | { kind: "comment"; id: string; entry: TimelineEntry }
   | { kind: "resolved-bar"; id: string; entry: TimelineEntry }
-  | { kind: "activity-group"; id: string; entries: TimelineEntry[] }
-  | { kind: "run-fold"; id: string; runs: CommentRun[]; expanded: boolean };
-
-type TimelineGroup = {
-  type: "comment" | "activities";
-  entries: TimelineEntry[];
-} | { type: "run"; run: CommentRun; entry?: TimelineEntry };
-
-type RawTimelineGroup = TimelineGroup | QuietRunFoldGroup<TimelineGroup>;
+  | { kind: "activity-group"; id: string; events: ProcessEvent[] }
+  | { kind: "activity-stream"; id: string; rows: ActivityStreamRow[] };
 
 function flattenGroups(
-  groups: ReadonlyArray<RawTimelineGroup>,
+  groups: ReadonlyArray<UnifiedTimelineGroup>,
   expandedResolved: ReadonlySet<string>,
-  expandedRunFolds: ReadonlySet<string>,
 ): TimelineItem[] {
   const out: TimelineItem[] = [];
   for (const group of groups) {
-    if (group.type === "run-fold") {
-      const expanded = expandedRunFolds.has(group.id);
-      out.push({ kind: "run-fold", id: group.id, runs: group.runs, expanded });
-      if (expanded) out.push(...flattenGroups(group.groups, expandedResolved, expandedRunFolds));
-    } else if (group.type === "run") {
+    if (group.type === "run") {
       out.push({ kind: "run", id: group.entry?.id ?? group.run.task.id, run: group.run, entry: group.entry });
     } else if (group.type === "comment") {
       const entry = group.entries[0]!;
@@ -574,8 +523,8 @@ function flattenGroups(
     } else {
       out.push({
         kind: "activity-group",
-        id: group.entries[0]!.id,
-        entries: group.entries,
+        id: group.id,
+        events: group.events,
       });
     }
   }
@@ -621,11 +570,6 @@ function TimelineSkeleton() {
   );
 }
 
-// When the trailing block is expanded, we still truncate its body to the most
-// recent N entries — a single block of 50 status flips drowns the comment area
-// as badly as N blocks of 1 would. Older entries fold behind a "Show N more
-// activities" line that expands in place.
-const LAST_ACTIVITY_BLOCK_VISIBLE_LIMIT = 8;
 /** Rows Virtuoso keeps mounted beyond the viewport, in px each way. */
 const TIMELINE_OVERSCAN = { top: 800, bottom: 800 };
 /** Upper bound on a deep link holding the overscan back (see landingOverscanStep). */
@@ -634,206 +578,6 @@ const LANDING_OVERSCAN_HOLD_MAX_MS = 3000;
 const LANDING_CHROME_HOLD_MAX_MS = 500;
 /** Overscan while a deep link lands, then on each idle step after it, before TIMELINE_OVERSCAN. */
 const LANDING_OVERSCAN_STEPS = [0, 200, 400];
-
-// Collapsible wrapper for an activity block. Older blocks default to a single
-// "N activities" summary line so the timeline isn't dominated by status /
-// priority / assignee churn; the trailing block stays expanded because it
-// usually answers "what just happened?". Expansion state is owned by the
-// parent so it survives Virtuoso's mount/unmount on scroll.
-function ActivityBlock({
-  entries,
-  expanded,
-  onToggle,
-  truncateOlder,
-  showOlder,
-  onToggleShowOlder,
-  newestFirst,
-  getActorName,
-  resolveStatusLabel,
-  resolveStatusCategory,
-  resolveStatusColor,
-  resolveStatusIcon,
-  t,
-  timeAgo,
-  locale,
-  requesterName,
-}: {
-  entries: TimelineEntry[];
-  expanded: boolean;
-  onToggle: () => void;
-  // Trailing block only: when true, the body shows only the most recent
-  // LAST_ACTIVITY_BLOCK_VISIBLE_LIMIT entries with the older ones folded
-  // behind a "Show N more activities" inline toggle.
-  truncateOlder: boolean;
-  showOlder: boolean;
-  onToggleShowOlder: () => void;
-  // Page-level reading order. When newest-first, the block's entries render
-  // newest-first and the "Show N more" affordance moves to the block's
-  // trailing end (the older side), mirroring the top-level reversal.
-  newestFirst: boolean;
-  getActorName: (type: string, id: string) => string;
-  resolveStatusLabel: (statusKey: string) => string;
-  resolveStatusCategory: (statusKey: string) => IssueStatusCategory;
-  /** A custom status's own `#rrggbb`; null for built-ins and unknown keys. */
-  resolveStatusColor: (statusKey: string) => string | null;
-  resolveStatusIcon: (statusKey: string) => string | null;
-  t: ActivityT;
-  timeAgo: (dateStr: string) => string;
-  locale: string;
-  requesterName?: string;
-}) {
-  const wakeupText = useWakeupText();
-  const hiddenOlderCount =
-    expanded && truncateOlder && !showOlder && entries.length > LAST_ACTIVITY_BLOCK_VISIBLE_LIMIT
-      ? entries.length - LAST_ACTIVITY_BLOCK_VISIBLE_LIMIT
-      : 0;
-  const visibleEntries =
-    hiddenOlderCount > 0 ? entries.slice(-LAST_ACTIVITY_BLOCK_VISIBLE_LIMIT) : entries;
-  // In newest-first mode the block reads newest-first like the rest of the
-  // page; the entries themselves are stored oldest-first, so reverse the
-  // rendered slice (the slice still keeps the most recent N).
-  const orderedVisibleEntries = newestFirst ? [...visibleEntries].reverse() : visibleEntries;
-  // Hide the "v N activities" collapse header while we're in the truncated
-  // default state. The "Show N more" link is the only control users need
-  // when they're glancing at recent activity — stacking two chevron rows
-  // looked like nested folds and added visual noise without value. Once the
-  // user explicitly reveals older entries, the header reappears so they can
-  // fold the whole block back to a single count line.
-  const showHeader = !expanded || hiddenOlderCount === 0;
-  return (
-    <div className={cn("pb-3 px-4 max-md:px-3", expanded && "flex flex-col gap-3")}>
-      {showHeader && (
-        <button
-          type="button"
-          onClick={onToggle}
-          className="flex items-center gap-1.5 text-label text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ChevronRight
-            className={cn(
-              "h-3 w-3 shrink-0 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
-              expanded && "rotate-90",
-            )}
-          />
-          <span>{t(($) => $.activity.activity_count, { count: entries.length })}</span>
-        </button>
-      )}
-      {expanded && hiddenOlderCount > 0 && !newestFirst && (
-        <button
-          type="button"
-          onClick={onToggleShowOlder}
-          className="flex items-center gap-1.5 text-label text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ChevronRight className="h-3 w-3 shrink-0" />
-          <span>{t(($) => $.activity.show_more_activities, { count: hiddenOlderCount })}</span>
-        </button>
-      )}
-      {expanded && orderedVisibleEntries.map((entry) => {
-        const details = (entry.details ?? {}) as Record<string, string>;
-        // Duplicate rows replace the status rows of the same write, so they
-        // carry the status glyph those rows would have had.
-        const isStatusChange = entry.action === "status_changed";
-        const markedDuplicate = entry.action === "duplicate_marked";
-        const unmarkedDuplicate = entry.action === "duplicate_unmarked" && !!details.to;
-        const isPriorityChange = entry.action === "priority_changed";
-        const isStartDateChange = entry.action === "start_date_changed";
-        const isDueDateChange = entry.action === "due_date_changed";
-
-        const isWakeup = WAKEUP_ACTIVITY_ACTIONS.has(entry.action ?? "");
-        const chip = isWakeup
-          ? wakeupActivityChip(entry, t, wakeupText, getActorName)
-          : entry.action === "squad_handoff"
-            ? squadHandoffNote(entry, t)
-            : null;
-        let leadIcon: React.ReactNode;
-        if (isWakeup) {
-          leadIcon = <WakeupActivityIcon entry={entry} />;
-        } else if ((isStatusChange && details.to) || markedDuplicate || unmarkedDuplicate) {
-          const to = markedDuplicate ? "cancelled" : details.to;
-          leadIcon = (
-            <StatusIcon
-              status={to as IssueStatus}
-              category={resolveStatusCategory(to ?? "")}
-              color={resolveStatusColor(to ?? "")}
-              icon={resolveStatusIcon(to ?? "")}
-              className="h-4 w-4 shrink-0"
-            />
-          );
-        } else if (isPriorityChange && details.to) {
-          leadIcon = <PriorityIcon priority={details.to as IssuePriority} className="h-4 w-4 shrink-0" />;
-        } else if (isStartDateChange) {
-          leadIcon = <CalendarClock className="h-4 w-4 shrink-0 text-muted-foreground" />;
-        } else if (isDueDateChange) {
-          leadIcon = <Calendar className="h-4 w-4 shrink-0 text-muted-foreground" />;
-        } else {
-          leadIcon = (
-            <ActorAvatar
-              actorType={entry.actor_type}
-              actorId={entry.actor_id}
-              name={entry.actor_name}
-              avatarUrl={entry.actor_avatar_url}
-              profileRequiresDirectoryEntry
-              size="sm"
-            />
-          );
-        }
-
-        const handoff = isStatusChange && !!details.handoff_to_id;
-        return (
-          <div key={entry.id} className="text-label text-muted-foreground">
-            <div className="flex items-center">
-              <div className="mr-2 flex w-4 shrink-0 justify-center">{leadIcon}</div>
-              <div className="flex min-w-0 flex-1 items-center gap-1">
-                {/* The platform's own entries read as a sentence without an actor. */}
-                {!(isWakeup && entry.actor_type === "system") && (
-                  <span className="shrink-0 font-medium">
-                    {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
-                  </span>
-                )}
-                <span className="truncate">
-                  <ActivityText
-                    entry={entry}
-                    text={isWakeup
-                      ? formatWakeupActivity(entry, t, wakeupText, getActorName)
-                      : formatActivity(entry, t, locale, getActorName, resolveStatusLabel, requesterName)}
-                  />
-                </span>
-                {chip && (
-                  <span className="ml-auto inline-flex max-w-48 shrink-0 items-center gap-1 truncate rounded-xs bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">
-                    {chip}
-                  </span>
-                )}
-                {(entry.coalesced_count ?? 1) > 1 && entry.action !== "task_completed" && entry.action !== "task_failed" && (
-                  <span className="shrink-0 rounded-xs bg-muted px-1.5 py-0.5 text-caption font-medium tabular-nums text-muted-foreground">
-                    {t(($) => $.activity.coalesced_badge, { count: entry.coalesced_count ?? 1 })}
-                  </span>
-                )}
-                <Tooltip>
-                  <TooltipTrigger render={
-                    <span className={cn("shrink-0 cursor-default", !chip && "ml-auto")}>
-                      {timeAgo(entry.created_at)}
-                    </span>
-                  } />
-                  <TooltipContent side="top">{new Date(entry.created_at).toLocaleString(locale)}</TooltipContent>
-                </Tooltip>
-              </div>
-            </div>
-            {handoff && <div className="ml-6"><TimelineHandoff details={details} /></div>}
-          </div>
-        );
-      })}
-      {hiddenOlderCount > 0 && newestFirst && (
-        <button
-          type="button"
-          onClick={onToggleShowOlder}
-          className="flex items-center gap-1.5 text-label text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ChevronRight className="h-3 w-3 shrink-0" />
-          <span>{t(($) => $.activity.show_more_activities, { count: hiddenOlderCount })}</span>
-        </button>
-      )}
-    </div>
-  );
-}
 
 // SubIssueRow — sub-issue list item with inline status & assignee editing
 
@@ -1820,14 +1564,34 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // "show all" choice, and so the choice survives the block losing its
   // trailing position when a new comment lands after it.
   const [showOlderActivityIds, setShowOlderActivityIds] = useState<Set<string>>(() => new Set());
-  // Quiet-run folds the reader opened. Closed by default; not persisted.
-  const [expandedRunFolds, setExpandedRunFolds] = useState<ReadonlySet<string>>(() => new Set());
-  const setRunFoldExpanded = useCallback((foldId: string, expanded: boolean) => {
-    setExpandedRunFolds((prev) => {
-      if (prev.has(foldId) === expanded) return prev;
+  const [showOlderActivityStream, setShowOlderActivityStream] = useState(false);
+  const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all");
+  const cancelActiveLandingRef = useRef<(() => void) | null>(null);
+  const handleTimelineFilterChange = useCallback((next: TimelineFilter) => {
+    cancelActiveLandingRef.current?.();
+    setTimelineFilter(next);
+  }, []);
+  useEffect(() => {
+    setTimelineFilter("all");
+    setShowOlderActivityStream(false);
+  }, [id]);
+  const expandActivityBlock = useCallback((groupId: string) => {
+    setExpandedActivityIds((prev) => {
+      if (prev.has(groupId)) return prev;
       const next = new Set(prev);
-      if (expanded) next.add(foldId);
-      else next.delete(foldId);
+      next.add(groupId);
+      return next;
+    });
+    setCollapsedActivityIds((prev) => {
+      if (!prev.has(groupId)) return prev;
+      const next = new Set(prev);
+      next.delete(groupId);
+      return next;
+    });
+    setShowOlderActivityIds((prev) => {
+      if (prev.has(groupId)) return prev;
+      const next = new Set(prev);
+      next.add(groupId);
       return next;
     });
   }, []);
@@ -1971,7 +1735,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const {
     timeline, loading: timelineLoading, dataUpdatedAt: timelineUpdatedAt,
     submitComment, submitReply,
-    editComment, deleteComment, toggleResolveComment, toggleReaction: handleToggleReaction,
+    editComment, deleteComment, toggleResolveComment, togglePinComment, toggleReaction: handleToggleReaction,
   } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId);
 
   const { data: commentTasks, isLoading: commentTasksLoading } = useQuery({ ...issueTasksOptions(id), enabled: !guest });
@@ -1982,12 +1746,23 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (timelineLoading || commentTasksLoading) releaseLandingChrome();
   }, [timelineLoading, commentTasksLoading, releaseLandingChrome]);
   const enteringRunIds = useNewRunIds(id, commentTasks);
+  const { entries: normalizedTimeline, anchorRedirects } = useMemo(
+    () => normalizeDelegatedFailureTimeline(timeline),
+    [timeline],
+  );
   const previousCommentRuns = useRef(new Map<string, CommentRun[]>());
   const { runs: commentRuns, timeline: displayTimeline, standaloneRuns } = useMemo(() => {
-    const next = buildCommentRunView(commentTasks ?? [], timeline, previousCommentRuns.current);
+    const next = buildCommentRunView(
+      commentTasks ?? [],
+      normalizedTimeline,
+      previousCommentRuns.current,
+      anchorRedirects,
+    );
     previousCommentRuns.current = next.runs;
     return next;
-  }, [commentTasks, timeline]);
+  }, [commentTasks, normalizedTimeline, anchorRedirects]);
+  const pinnedComments = useMemo(() => selectPinnedComments(normalizedTimeline), [normalizedTimeline]);
+  const handlePinToggle = guest ? undefined : togglePinComment;
   // Scope entering run IDs per thread and reuse unchanged Sets so a new run in
   // one thread never busts React.memo on sibling CommentCards.
   const prevThreadEnteringRef = useRef(new Map<string, ReadonlySet<string>>());
@@ -2082,11 +1857,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     // - squad_leader_evaluated: never coalesce; outcome/reason are audit data
     const COALESCE_MS = 2 * 60 * 1000;
     const NO_TIME_LIMIT_ACTIONS = new Set(["task_completed", "task_failed", "wakeup_checkin"]);
-    // Duplicate marks name a different issue on every row.
+    // Actions that name a distinct target or audit trail item must not overwrite each other.
     const NEVER_COALESCE_ACTIONS = new Set([
       "squad_leader_evaluated",
       "squad_handoff",
       "wakeup_created",
+      "wakeup_enabled",
+      "wakeup_disabled",
+      "wakeup_deleted",
       "wakeup_triggered",
       "wakeup_timed_out",
       "wakeup_paused",
@@ -2094,6 +1872,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       "duplicate_unmarked",
       "duplicate_added",
       "duplicate_removed",
+      "project_changed",
+      "parent_changed",
+      "stage_changed",
+      "blocker_added",
+      "blocker_removed",
+      "pr_linked",
+      "pr_unlinked",
+      "property_changed",
+      "task_cancelled",
+      "task_rerun",
+      "task_reassigned",
     ]);
     // Unanchored runs keep their enqueue-time slot while working, then use
     // the published reply's time or the run's end time.
@@ -2116,6 +1905,19 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           (NO_TIME_LIMIT_ACTIONS.has(entry.action!) ||
             Math.abs(new Date(entry.created_at).getTime() - new Date(prev.created_at).getTime()) <= COALESCE_MS)
         ) {
+          if (entry.action === "label_added" || entry.action === "label_removed") {
+            const merged = [...activityLabels(prev)];
+            for (const item of activityLabels(entry)) {
+              const dup = merged.some((m) => (item.id && m.id ? m.id === item.id : m.name === item.name));
+              if (!dup) merged.push(item);
+            }
+            coalesced[coalesced.length - 1] = {
+              ...entry,
+              details: { ...(entry.details ?? {}), labels: merged },
+              coalesced_count: merged.length,
+            };
+            continue;
+          }
           coalesced[coalesced.length - 1] = { ...entry, coalesced_count: (prev.coalesced_count ?? 1) + 1 };
           continue;
         }
@@ -2123,50 +1925,73 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       coalesced.push(entry);
     }
 
-    // Group consecutive activities together so the connector line works
-    const groups: TimelineGroup[] = [];
-    for (const entry of coalesced) {
-      if ("task" in entry) {
-        groups.push({ type: "run", run: entry, entry: entry.hasReply && entry.commentId ? entryById.get(entry.commentId) : undefined });
-      } else if (entry.type === "activity") {
-        const last = groups[groups.length - 1];
-        if (last?.type === "activities") {
-          last.entries.push(entry);
-        } else {
-          groups.push({ type: "activities", entries: [entry] });
-        }
-      } else {
-        groups.push({ type: "comment", entries: [entry] });
-      }
-    }
-
-    return { threadReplies, groups: foldQuietRuns(groups) };
+    return { threadReplies, groups: groupTimelineWithProcess(coalesced, entryById) };
   }, [displayTimeline, standaloneRuns]);
-  // Which fold, if any, holds each quiet run, so a link to one can open it.
-  const runFoldByTask = useMemo(() => {
+  // Map each quiet run's task ID to its containing process group so deep links
+  // and the header run chip can reveal and land on it.
+  const processGroupByTask = useMemo(() => {
     const map = new Map<string, string>();
     for (const group of timelineView.groups) {
-      if (group.type === "run-fold") for (const run of group.runs) map.set(run.task.id, group.id);
+      if (group.type !== "activities") continue;
+      for (const event of group.events) {
+        if (event.kind === "quiet-run") map.set(event.run.task.id, group.id);
+      }
     }
     return map;
   }, [timelineView.groups]);
 
-  // Flat array consumed by <Virtuoso>. Recomputed when timelineView.groups
-  // changes (timeline events) or expandedResolved flips (user toggles a
-  // resolved thread). Kept in a useMemo so Virtuoso's data identity is stable
-  // across unrelated re-renders.
-  //
+  // Flat array of all timeline items before applying the header filter.
+  // Recomputed when timelineView.groups changes (timeline events) or
+  // expandedResolved flips (user toggles a resolved thread). Kept in a
+  // useMemo so Virtuoso's data identity is stable across unrelated re-renders.
+  const allItems = useMemo<TimelineItem[]>(
+    () => flattenGroups(timelineView.groups, expandedResolved),
+    [timelineView.groups, expandedResolved],
+  );
+  const activityCommentEntries = useMemo(
+    () =>
+      displayTimeline.filter(
+        (entry) => entry.type === "comment" && !isDeletedComment(entry) && entry.comment_type !== "system",
+      ),
+    [displayTimeline],
+  );
+  const { discussionCount, processEventCount } = useMemo(() => {
+    let discussion = 0;
+    let processEvents = 0;
+    for (const item of allItems) {
+      if (item.kind === "activity-group") processEvents += item.events.length;
+      else discussion += 1;
+    }
+    return { discussionCount: discussion, processEventCount: processEvents };
+  }, [allItems]);
+  const showTimelineFilter = discussionCount > 0 && processEventCount > 0;
+  const effectiveTimelineFilter: TimelineFilter =
+    !showTimelineFilter ? "all" : timelineFilter;
+  const activityStreamRows = useMemo<ActivityStreamRow[]>(() => {
+    const events: ProcessEvent[] = [];
+    for (const item of allItems) {
+      if (item.kind === "activity-group") events.push(...item.events);
+    }
+    return buildActivityOnlyStream(events, activityCommentEntries);
+  }, [allItems, activityCommentEntries]);
+  const activityTabCount = processEventCount + activityCommentEntries.length;
+  const filteredItems = useMemo<TimelineItem[]>(() => {
+    if (effectiveTimelineFilter === "all") return allItems;
+    if (effectiveTimelineFilter === "comments") {
+      return allItems.filter((item) => item.kind !== "activity-group");
+    }
+    return activityStreamRows.length > 0
+      ? [{ kind: "activity-stream", id: "activity-stream", rows: activityStreamRows }]
+      : [];
+  }, [allItems, effectiveTimelineFilter, activityStreamRows]);
   // Newest-first reverses the top-level presentation only: grouping,
   // coalescing, thread nesting and every id-based lookup keep working on the
-  // same rows, just in the opposite page order.
-  const chronologicalItems = useMemo<TimelineItem[]>(
-    () => flattenGroups(timelineView.groups, expandedResolved, expandedRunFolds),
-    [timelineView.groups, expandedResolved, expandedRunFolds],
-  );
+  // same rows, just in the opposite page order. The activity stream keeps its
+  // own most-recent-first order.
   const timelineNewestFirst = useTimelineDisplayStore((s) => s.order === "newest-first");
   const items = useMemo<TimelineItem[]>(
-    () => timelineNewestFirst ? [...chronologicalItems].reverse() : chronologicalItems,
-    [chronologicalItems, timelineNewestFirst],
+    () => timelineNewestFirst && effectiveTimelineFilter !== "activity" ? [...filteredItems].reverse() : filteredItems,
+    [filteredItems, timelineNewestFirst, effectiveTimelineFilter],
   );
   // Toggling the reading order re-anchors the viewport on the latest entry:
   // newest-first puts it at the top, oldest-first at the bottom. Without
@@ -2221,14 +2046,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     closeFind();
   }, [id, closeFind]);
 
-  // ID of the trailing activity block — the only one expanded by default.
-  const lastActivityGroupId = useMemo(() => {
-    for (let i = timelineView.groups.length - 1; i >= 0; i--) {
-      const g = timelineView.groups[i]!;
-      if (g.type === "activities") return g.entries[0]!.id;
-    }
-    return null;
-  }, [timelineView.groups]);
+  // ID of the trailing process block — ONLY when nothing (comment or active/
+  // failed run) follows it.
+  const lastActivityGroupId = useMemo(
+    () => trailingProcessGroupId(timelineView.groups),
+    [timelineView.groups],
+  );
 
   // Map of reply-comment id → root-comment id, so a deep-link to a reply
   // (which lives inside a CommentCard, not in the flat items array) can fall
@@ -2244,18 +2067,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return map;
   }, [timelineView.threadReplies]);
 
-  // A deep link to a folded quiet run opens its fold, so the run has a row to land on.
-  const highlightRunFoldId = highlightCommentId ? runFoldByTask.get(highlightCommentId) : undefined;
-  useEffect(() => {
-    if (highlightRunFoldId) setRunFoldExpanded(highlightRunFoldId, true);
-  }, [highlightRunFoldId, setRunFoldExpanded]);
+  // Process group holding a deep-linked quiet run, if any. Expansion and filter
+  // reset happen inside the one-shot deep-link landing effect below so manual
+  // filter toggles are never overwritten after the deep link has landed.
+  const highlightProcessGroupId = highlightCommentId ? processGroupByTask.get(highlightCommentId) : undefined;
 
   // The anchor a deep-link target renders under. A failed run's notification
   // names its task, but a run that left a reply (its failure notice included)
   // renders under the reply's id, in a thread slot and at the top level alike.
   const highlightTargetId = useMemo(() => {
     if (!highlightCommentId) return undefined;
-    const topLevel = items.find((it) => it.kind === "run" && it.run.task.id === highlightCommentId);
+    const topLevel = allItems.find((it) => it.kind === "run" && it.run.task.id === highlightCommentId);
     if (topLevel) return topLevel.id;
     for (const runs of commentRuns.values()) {
       const run = runs.find((candidate) => candidate.task.id === highlightCommentId);
@@ -2266,7 +2088,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       return reply && !isDeletedComment(reply) ? reply.id : run.task.id;
     }
     return highlightCommentId;
-  }, [highlightCommentId, items, commentRuns, displayTimeline]);
+  }, [highlightCommentId, allItems, commentRuns, displayTimeline]);
 
   // Thread root of a deep-link target. A run sits in a slot inside the thread
   // it answers, so it unfolds and scrolls with that thread exactly like a
@@ -2303,7 +2125,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const minimapThreads = useMemo<ThreadMinimapThread[]>(
     () =>
       items.flatMap((it) => {
-        if (it.kind === "activity-group" || it.kind === "run-fold" || !it.entry) return [];
+        if (it.kind === "activity-group" || it.kind === "activity-stream" || !it.entry) return [];
         const replies = timelineView.threadReplies.get(it.id) ?? EMPTY_REPLIES;
         const resolution = deriveThreadResolution(it.entry, replies);
         return [
@@ -2333,8 +2155,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const timelineMeasured = measuredTimelineId === id;
   const timelineHeightEstimates = useMemo(() => {
     if (timelineMeasured || scrollContainerWidth <= 0) return undefined;
-    const activityCounts = new Map<string, number>();
-    for (const item of items) if (item.kind === "activity-group") activityCounts.set(item.id, item.entries.length);
+    const processGroups = new Map<string, readonly ProcessEvent[]>();
+    for (const item of items) if (item.kind === "activity-group") processGroups.set(item.id, item.events);
     return estimateTimelineItemHeights(
       items,
       timelineView.threadReplies,
@@ -2342,19 +2164,29 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       { expandedResolved, collapsed: new Set(collapsedThreadIds) },
       {
         charsPerLine: timelineCharsPerLine(scrollContainerWidth),
-        // Mirrors renderItem: only the trailing block opens by default, and it
-        // shows its latest entries until the reader asks for older ones.
         activityLines: (itemId) => {
-          const expanded = expandedActivityIds.has(itemId) || (!collapsedActivityIds.has(itemId) && itemId === lastActivityGroupId);
-          if (!expanded) return 0;
-          const count = activityCounts.get(itemId) ?? 0;
-          return itemId === lastActivityGroupId && !showOlderActivityIds.has(itemId)
-            ? Math.min(count, LAST_ACTIVITY_BLOCK_VISIBLE_LIMIT) : count;
+          if (itemId === "activity-stream") {
+            const { visibleRows } = sliceActivityStream(activityStreamRows, showOlderActivityStream);
+            return visibleRows.reduce(
+              (sum, row) => sum + 1 + (row.kind === "quiet-stretch" && expandedActivityIds.has(row.id) ? row.runs.length : 0),
+              0,
+            );
+          }
+          const events = processGroups.get(itemId);
+          if (!events) return 0;
+          const display = resolveProcessGroupDisplay({
+            events,
+            isTrailing: itemId === lastActivityGroupId,
+            manuallyExpanded: expandedActivityIds.has(itemId),
+            manuallyCollapsed: collapsedActivityIds.has(itemId),
+            showOlder: showOlderActivityIds.has(itemId),
+          });
+          return display.visibleEvents.length;
         },
       },
     );
   }, [timelineMeasured, scrollContainerWidth, items, timelineView.threadReplies, commentRuns, expandedResolved,
-    collapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId]);
+    collapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId, activityStreamRows, showOlderActivityStream]);
   // Whether Virtuoso can place a row by index. Without estimates it needs one
   // measured row first: the timeline is scrolled into view to get it. With
   // estimates it already can, and that detour would mount the top of the
@@ -2380,7 +2212,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   });
   // Keyed to `away`, not `visible`: mobile hides the button past the top of
   // the page, but the reader has not reached the new comments there.
-  const newComments = useNewCommentsWhileAway(timeline, {
+  const newComments = useNewCommentsWhileAway(normalizedTimeline, {
     ready: !timelineLoading,
     away: jumpToLatest.away,
     userId: user?.id,
@@ -2638,6 +2470,36 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       replyToRoot.has(commentId) ? jumpToReply(commentId) : jumpToThread(commentId),
     [replyToRoot, jumpToReply, jumpToThread],
   );
+  const [pendingCommentJumpId, setPendingCommentJumpId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pendingCommentJumpId || effectiveTimelineFilter === "activity") return;
+    const target = pendingCommentJumpId;
+    setPendingCommentJumpId(null);
+    jumpToMinimapTarget(target);
+  }, [pendingCommentJumpId, effectiveTimelineFilter, jumpToMinimapTarget]);
+
+  // A pinned root that is resolved shows as a folded bar, and one the reader
+  // collapsed shows only its header; open it so the jump lands on the comment
+  // itself. A reply's folds are opened by jumpToReply.
+  const jumpToPinnedComment = useCallback(
+    (commentId: string) => {
+      if (!replyToRoot.has(commentId)) {
+        const item = allItems.find((it) => it.id === commentId);
+        if (item?.kind === "resolved-bar" || (item?.kind === "run" && item.entry?.resolved_at && !expandedResolved.has(commentId))) {
+          toggleResolvedExpand(commentId, true);
+        }
+        const collapse = useCommentCollapseStore.getState();
+        if (collapse.isCollapsed(id, commentId)) collapse.toggle(id, commentId);
+      }
+      if (effectiveTimelineFilter === "activity") {
+        setTimelineFilter("all");
+        setPendingCommentJumpId(commentId);
+        return;
+      }
+      jumpToMinimapTarget(commentId);
+    },
+    [id, allItems, effectiveTimelineFilter, replyToRoot, expandedResolved, toggleResolvedExpand, jumpToMinimapTarget],
+  );
   // With comments that arrived while the reader was away, land on the first
   // of them so they read in order; otherwise go to the very end.
   const firstNewCommentId = newComments.ids[0];
@@ -2654,34 +2516,56 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const jumpToLatestLabel = newComments.ids.length > 0
     ? t(($) => $.timeline.new_comments, { count: newComments.ids.length })
     : t(($) => $.timeline.jump_to_latest);
-  // Header chip jump to a run's block. A run is either its own top-level row
-  // or a slot inside the thread it answers, so find that row, undo whatever
-  // folds the thread, scroll the row into place, then let the effect below
-  // align the block itself once it mounts.
-  const [pendingRunJump, setPendingRunJump] = useState<{ taskId: string; rootId: string; flashId: string } | null>(null);
+  // Header chip jump to a run's block. A run is either its own top-level row,
+  // a quiet run inside a process group, or a slot inside the thread it answers,
+  // so find that row in `allItems`, undo whatever hides or folds it, scroll the
+  // row into place (deferring when a filter switch must commit first), then let
+  // the effect below align the block itself once it mounts.
+  const [pendingRunJump, setPendingRunJump] = useState<{
+    taskId: string;
+    rootId: string;
+    flashId: string;
+    scrollItemId?: string;
+  } | null>(null);
   const jumpToRun = useCallback(
     (taskId: string) => {
-      let index = items.findIndex((it) => it.kind === "run" && it.run.task.id === taskId);
-      let run = index >= 0 ? (items[index] as Extract<TimelineItem, { kind: "run" }>).run : undefined;
-      const foldId = runFoldByTask.get(taskId);
-      if (!run && foldId) {
-        // Open the fold; the run's row mounts below it, where the landing finds it.
-        setRunFoldExpanded(foldId, true);
-        const foldIndex = items.findIndex((it) => it.id === foldId);
-        if (foldIndex >= 0) virtuosoRef.current?.scrollToIndex({ index: foldIndex, align: "start", offset: -16 });
+      const groupId = processGroupByTask.get(taskId);
+      if (groupId) {
+        expandActivityBlock(groupId);
+        if (effectiveTimelineFilter === "activity") {
+          setShowOlderActivityStream(true);
+          const stretch = activityStreamRows.find(
+            (row) => row.kind === "quiet-stretch" && row.runs.some((r) => r.task.id === taskId),
+          );
+          if (stretch) expandActivityBlock(stretch.id);
+          virtuosoRef.current?.scrollToIndex({ index: 0, align: "start", offset: -16 });
+          setPendingRunJump({ taskId, rootId: taskId, flashId: taskId });
+          return;
+        }
+        if (effectiveTimelineFilter === "comments") {
+          setTimelineFilter("all");
+          setPendingRunJump({ taskId, rootId: taskId, flashId: taskId, scrollItemId: groupId });
+          return;
+        }
+        const groupIndex = items.findIndex((it) => it.id === groupId);
+        if (groupIndex >= 0) {
+          virtuosoRef.current?.scrollToIndex({ index: groupIndex, align: "start", offset: -16 });
+        }
         setPendingRunJump({ taskId, rootId: taskId, flashId: taskId });
         return;
       }
+
+      let rootItem = allItems.find((it) => it.kind === "run" && it.run.task.id === taskId);
+      let run = rootItem?.kind === "run" ? rootItem.run : undefined;
       if (!run) {
         for (const [rootId, runs] of commentRuns) {
           run = runs.find((candidate) => candidate.task.id === taskId);
           if (run) {
-            index = items.findIndex((it) => it.id === rootId);
+            rootItem = allItems.find((it) => it.id === rootId);
             break;
           }
         }
       }
-      const rootItem = items[index];
       if (!run || !rootItem) return;
       const root = "entry" in rootItem ? rootItem.entry : undefined;
       const headsThread = run.hasReply && run.commentId === rootItem.id;
@@ -2695,17 +2579,31 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       ) {
         toggleResolvedExpand(root.id, true);
       }
-      virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
-      setPendingRunJump({ taskId, rootId: rootItem.id, flashId: run.hasReply && run.commentId ? run.commentId : taskId });
+      const flashId = run.hasReply && run.commentId ? run.commentId : taskId;
+      if (effectiveTimelineFilter === "activity") {
+        setTimelineFilter("all");
+        setPendingRunJump({ taskId, rootId: rootItem.id, flashId, scrollItemId: rootItem.id });
+        return;
+      }
+      const index = items.findIndex((it) => it.id === rootItem.id);
+      if (index >= 0) {
+        virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
+      }
+      setPendingRunJump({ taskId, rootId: rootItem.id, flashId });
     },
-    [id, items, commentRuns, runFoldByTask, setRunFoldExpanded, expandedResolved, timelineView.threadReplies, toggleResolvedExpand],
+    [id, items, allItems, activityStreamRows, commentRuns, processGroupByTask, effectiveTimelineFilter, expandActivityBlock, expandedResolved, timelineView.threadReplies, toggleResolvedExpand],
   );
   // Same frame-by-frame landing as a reply jump. A run that has replied may
   // only show as a log button in its comment's header, so align that comment.
   useEffect(() => {
     const container = scrollContainerEl;
     if (!pendingRunJump || !container) return;
-    const { taskId, rootId, flashId } = pendingRunJump;
+    const { taskId, rootId, flashId, scrollItemId } = pendingRunJump;
+    if (scrollItemId) {
+      const idx = items.findIndex((it) => it.id === scrollItemId);
+      if (idx < 0) return;
+      virtuosoRef.current?.scrollToIndex({ index: idx, align: "start", offset: -16 });
+    }
     let rafId = 0;
     let frames = 0;
     let last = -1;
@@ -2737,7 +2635,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     };
     rafId = requestAnimationFrame(align);
     return () => cancelAnimationFrame(rafId);
-  }, [pendingRunJump, scrollContainerEl, flashJumpTarget]);
+  }, [pendingRunJump, items, scrollContainerEl, flashJumpTarget]);
 
   const {
     reactions: issueReactions,
@@ -2915,6 +2813,57 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       return;
     }
 
+    // One-shot filter reset / process-group expansion for an unconsumed deep
+    // link. Kept inside the landing guard so manual filter changes after
+    // landing are never bounced back.
+    if (highlightProcessGroupId) {
+      if (effectiveTimelineFilter === "comments") {
+        setTimelineFilter("all");
+        return;
+      }
+      if (effectiveTimelineFilter === "activity") {
+        const { visibleRows } = sliceActivityStream(activityStreamRows, showOlderActivityStream);
+        const matchingRow = activityStreamRows.find(
+          (row) =>
+            (row.kind === "event" && row.event.kind === "quiet-run" && row.event.run.task.id === highlightCommentId) ||
+            (row.kind === "quiet-stretch" && row.runs.some((r) => r.task.id === highlightCommentId)),
+        );
+        if (matchingRow) {
+          if (!visibleRows.some((row) => row.id === matchingRow.id)) {
+            setShowOlderActivityStream(true);
+            return;
+          }
+          if (matchingRow.kind === "quiet-stretch" && !expandedActivityIds.has(matchingRow.id)) {
+            expandActivityBlock(matchingRow.id);
+            return;
+          }
+        }
+      }
+      const groupItem = items.find(
+        (it): it is Extract<TimelineItem, { kind: "activity-group" }> =>
+          it.kind === "activity-group" && it.id === highlightProcessGroupId,
+      );
+      if (groupItem) {
+        const display = resolveProcessGroupDisplay({
+          events: groupItem.events,
+          isTrailing: groupItem.id === lastActivityGroupId,
+          manuallyExpanded: expandedActivityIds.has(groupItem.id),
+          manuallyCollapsed: collapsedActivityIds.has(groupItem.id),
+          showOlder: showOlderActivityIds.has(groupItem.id),
+        });
+        const visible = display.visibleEvents.some(
+          (ev) => ev.kind === "quiet-run" && ev.run.task.id === highlightCommentId,
+        );
+        if (!visible) {
+          expandActivityBlock(highlightProcessGroupId);
+          return;
+        }
+      }
+    } else if (effectiveTimelineFilter === "activity") {
+      setTimelineFilter("all");
+      return;
+    }
+
     const targetId = highlightTargetId ?? highlightCommentId;
     const rootId = highlightRootId ?? targetId;
     const collapse = useCommentCollapseStore.getState();
@@ -2955,6 +2904,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (targetIdx < 0) return;
     const markUserCancelled = () => {
       completed = true;
+      cancelActiveLandingRef.current = null;
       interruptedLandingRef.current = null;
       didHighlightRef.current = highlightCommentId;
       writeViewState(issueHighlightMementoKey(id), highlightCommentId);
@@ -2964,11 +2914,20 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       releaseLandingOverscan();
     };
     let completed = false;
+    cancelActiveLandingRef.current = markUserCancelled;
     if (!timelineSized) {
       // Virtuoso measures nothing while the list is below the viewport, and
       // without height estimates it cannot place the target until it does.
       const list = virtualTimelineRef.current;
-      return list ? revealTimelineList(container, list, markUserCancelled) : undefined;
+      if (!list) {
+        cancelActiveLandingRef.current = null;
+        return undefined;
+      }
+      const stopReveal = revealTimelineList(container, list, markUserCancelled);
+      return () => {
+        stopReveal();
+        cancelActiveLandingRef.current = null;
+      };
     }
 
     interruptedLandingRef.current = null;
@@ -2995,6 +2954,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     });
     return () => {
       cancel();
+      cancelActiveLandingRef.current = null;
       // A commit while the landing is still aligning (a realtime comment, a
       // run refresh, the refetch of a cached timeline) re-runs this effect and
       // cancels the loop here. Once the anchor has mounted, the guards above
@@ -3005,7 +2965,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         interruptedLandingRef.current = highlightCommentId;
       }
     };
-  }, [highlightCommentId, highlightTargetId, highlightRequestToken, activeDeliverableJump, id, writeViewState, items, targetIdx, scrollContainerEl, highlightRootId, expandedResolved, timelineView, toggleResolvedExpand, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
+  }, [highlightCommentId, highlightTargetId, highlightProcessGroupId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, activityStreamRows, showOlderActivityStream, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
 
   // Land on the comment in-page find stepped to, the way a deep link lands.
   useEffect(() => {
@@ -3865,6 +3825,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
             onResolveToggle: handleResolveToggle,
+            onPinToggle: handlePinToggle,
             onCopyLink: actions.copyCommentLink, onJumpToComment: jumpToComment,
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
             expandedResolvedIds: expandedResolved, onResolvedExpandChange: toggleResolvedExpand,
@@ -3905,6 +3866,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onToggleReaction={handleToggleReaction}
             onCreateSubIssue={guest ? undefined : openCommentSubIssue}
             onResolveToggle={handleResolveToggle}
+            onPinToggle={handlePinToggle}
             onCopyLink={actions.copyCommentLink}
             onJumpToComment={jumpToComment}
             onCollapseResolved={isResolved ? () => toggleResolvedExpand(item.id, false) : undefined}
@@ -3915,27 +3877,41 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         </ResolvedToggleReveal>
       );
     }
-    if (item.kind === "run-fold") {
-      return <QuietRunFold runs={item.runs} expanded={item.expanded}
-        onToggle={() => setRunFoldExpanded(item.id, !item.expanded)} />;
+    if (item.kind === "activity-stream") {
+      return (
+        <ActivityStreamBlock
+          rows={item.rows}
+          newestFirst={timelineNewestFirst}
+          showOlder={showOlderActivityStream}
+          onShowOlder={() => setShowOlderActivityStream(true)}
+          expandedQuietStretches={expandedActivityIds}
+          onToggleQuietStretch={toggleActivityBlock}
+          onJumpToComment={jumpToPinnedComment}
+          highlightedId={highlightedId}
+          getActorName={getActorName}
+          resolveStatusLabel={resolveStatusLabel}
+          resolveStatusCategory={resolveStatusCategory}
+          resolveStatusColor={resolveStatusColor}
+          resolveStatusIcon={resolveStatusIcon}
+          t={t}
+          timeAgo={timeAgo}
+          locale={locale}
+          requesterName={requesterName}
+        />
+      );
     }
-    // activity-group
-    const expanded = expandedActivityIds.has(item.id)
-      ? true
-      : collapsedActivityIds.has(item.id)
-        ? false
-        : item.id === lastActivityGroupId;
-    const truncateOlder = item.id === lastActivityGroupId;
-    const showOlder = showOlderActivityIds.has(item.id);
+    // activity-group (unified activities + quiet runs)
     return (
-      <ActivityBlock
-        entries={item.entries}
-        expanded={expanded}
-        onToggle={() => toggleActivityBlock(item.id, expanded)}
-        truncateOlder={truncateOlder}
-        showOlder={showOlder}
-        onToggleShowOlder={() => showOlderActivities(item.id)}
+      <ProcessActivityBlock
+        events={item.events}
         newestFirst={timelineNewestFirst}
+        isTrailing={item.id === lastActivityGroupId}
+        manuallyExpanded={expandedActivityIds.has(item.id)}
+        manuallyCollapsed={collapsedActivityIds.has(item.id)}
+        showOlder={showOlderActivityIds.has(item.id)}
+        onToggle={(currentlyExpanded) => toggleActivityBlock(item.id, currentlyExpanded)}
+        onToggleShowOlder={() => showOlderActivities(item.id)}
+        highlightedId={highlightedId}
         getActorName={getActorName}
         resolveStatusLabel={resolveStatusLabel}
         resolveStatusCategory={resolveStatusCategory}
@@ -4668,10 +4644,50 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1">
                 <h2 className="text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
                 <TimelineOrderToggle t={t} />
+                {showTimelineFilter && (
+                  <div
+                    role="tablist"
+                    aria-label={t(($) => $.timeline.filter_label)}
+                    data-timeline-filter
+                    className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+                  >
+                    {(
+                      [
+                        { value: "all" as const, label: t(($) => $.timeline.filter_all), count: null },
+                        { value: "comments" as const, label: t(($) => $.timeline.filter_comments), count: discussionCount },
+                        { value: "activity" as const, label: t(($) => $.timeline.filter_activity), count: activityTabCount },
+                      ] as const
+                    ).map((tab) => {
+                      const active = effectiveTimelineFilter === tab.value;
+                      return (
+                        <button
+                          key={tab.value}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => handleTimelineFilterChange(tab.value)}
+                          className={cn(
+                            "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            active
+                              ? "bg-surface text-foreground shadow-surface"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <span>{tab.label}</span>
+                          {tab.count !== null && (
+                            <span className="text-micro tabular-nums text-muted-foreground">
+                              {tab.count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 {/* A delegated subscription is one the user never opted into
@@ -4803,6 +4819,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 )}
               </div>
             </div>
+
+            <PinnedComments comments={pinnedComments} onJump={jumpToPinnedComment} />
 
             <LocalDirectoryHint
               projectId={issue.project_id}
