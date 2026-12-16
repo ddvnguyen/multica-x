@@ -1123,6 +1123,10 @@ func (s *AutopilotService) dispatchRunOnly(ctx context.Context, ap db.Autopilot,
 	} else {
 		autopilotAttr = triggerOwnerAttribution(ctx, s.Queries, run.TriggerID, ap.WorkspaceID, ap.ID, attribution.EvidenceAutopilotRun, run.ID)
 	}
+	// Capture the human this run acts for before the fallback fills in an
+	// audit-only accountable owner: a Role pick is authorized against that
+	// human, exactly like TaskService's rolePickRequester on issue enqueues.
+	roleRequester := autopilotAttr.UserID
 	// If no precise human resolved (a version-less autopilot), degrade to
 	// owner_fallback (accountable = agent owner), or skip the dispatch when the
 	// workspace is fail-closed (MUL-4302 §3.5).
@@ -1131,12 +1135,38 @@ func (s *AutopilotService) dispatchRunOnly(ctx context.Context, ap db.Autopilot,
 		return &errDispatchSkipped{reason: formatAdmissionReason(ap, "workspace fail-closed: no accountable human for autopilot run"), code: dispatch.ReasonAttributionBlocked}
 	}
 	apSource, _, apEvidenceKind, apEvidenceRef := attributionCreateParams(ctx, autopilotAttr)
+
+	// M-947: Role / use_tiers assignees resolve their runtime+tier through the
+	// same TaskService path as issue enqueues. A Role has runtime_id = NULL on
+	// its agent row, so stamping agent.RuntimeID directly violated
+	// agent_task_queue_active_requires_runtime; full tier capacity parks the
+	// row with tier_parked = true so the restamp sweep promotes it later.
+	tierRes, tierParked, tierQueuedOnly, tierErr := s.TaskSvc.applyTierResolutionWithOverride(ctx, agent, pgtype.UUID{}, nil, TierTriggerOverride{}, roleRequester)
+	if tierErr != nil {
+		switch {
+		case errors.Is(tierErr, errRoleUnavailable):
+			return &errDispatchSkipped{reason: formatAdmissionReason(ap, "assignee role is unavailable"), code: dispatch.ReasonTargetUnavailable}
+		case errors.Is(tierErr, errRoleAccessDenied):
+			return &errDispatchSkipped{reason: formatAdmissionReason(ap, "not allowed to invoke assignee role"), code: dispatch.ReasonInvocationNotAllowed}
+		}
+		return fmt.Errorf("resolve tier: %w", tierErr)
+	}
+	tierExplicit := tierExplicitFlag(tierRes.tierID, TierTriggerOverride{})
 	task, err := s.Queries.CreateAutopilotTask(ctx, db.CreateAutopilotTaskParams{
-		ID:             dbid.NewV7(),
-		AgentID:        agent.ID,
-		RuntimeID:      agent.RuntimeID,
-		Priority:       0,
-		AutopilotRunID: run.ID,
+		ID:                    dbid.NewV7(),
+		AgentID:               agent.ID,
+		RuntimeID:             tierRes.runtimeID,
+		ModelOverride:         tierRes.modelOverride,
+		ThinkingLevelOverride: tierRes.thinkingLevel,
+		ServiceTierOverride:   tierRes.serviceTier,
+		TierID:                tierRes.tierID,
+		TierMemberID:          tierRes.memberID,
+		TierParked:            tierParked,
+		TierExplicit:          tierExplicit,
+		TierQualityFallback:   pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
+		TierQualityUnverified: pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
+		Priority:              0,
+		AutopilotRunID:        run.ID,
 		// Snapshot the autopilot title so task rows self-describe later
 		// without joining back to autopilot. Truncated for the same
 		// transmission-cost reason as comment-driven summaries.
@@ -1172,8 +1202,13 @@ func (s *AutopilotService) dispatchRunOnly(ctx context.Context, ap db.Autopilot,
 	// inserts the task row directly via Queries.CreateAutopilotTask
 	// (bypassing TaskService.Enqueue*), so without this the runtime
 	// would not get a wakeup and any cached "empty" verdict would
-	// stall the task until the TTL expired.
-	s.TaskSvc.NotifyTaskEnqueued(ctx, task)
+	// stall the task until the TTL expired. A parked row carries no
+	// runtime yet, so it is only broadcast (like tierQueuedOnly enqueues).
+	if tierQueuedOnly || task.TierParked {
+		s.TaskSvc.broadcastQueuedOnly(ctx, task)
+	} else {
+		s.TaskSvc.NotifyTaskEnqueued(ctx, task)
+	}
 
 	slog.Info("autopilot dispatched (run_only)",
 		"autopilot_id", util.UUIDToString(ap.ID),
