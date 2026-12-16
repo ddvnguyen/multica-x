@@ -38,7 +38,7 @@ func TestForkMigrationRenamesMatchFiles(t *testing.T) {
 	prevNew, prevShift := 0, 0
 	for _, pair := range forkMigrationRenames {
 		oldVersion, newVersion := pair[0], pair[1]
-		if _, err := os.Stat(filepath.Join("..", "..", "migrations", newVersion+".up.sql")); err != nil {
+		if _, err := os.Stat(filepath.Join("..", "..", "migrations", "fork", newVersion+".up.sql")); err != nil {
 			t.Errorf("new stem %q has no up migration: %v", newVersion, err)
 		}
 		if _, err := os.Stat(filepath.Join("..", "..", "migrations", oldVersion+".up.sql")); err == nil {

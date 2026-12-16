@@ -58,9 +58,23 @@ func Files(direction string) ([]string, error) {
 	}
 
 	suffix := "." + direction + ".sql"
-	files, err := filepath.Glob(filepath.Join(dir, "*"+suffix))
+	// Upstream migrations live directly under dir; fork migrations live under
+	// dir/fork. Apply upstream first, then fork, in each direction (reverse
+	// for "down"). Upstream numbers are below all fork numbers, so this keeps
+	// the historical apply order unchanged.
+	var files []string
+	upstream, err := filepath.Glob(filepath.Join(dir, "*"+suffix))
 	if err != nil {
 		return nil, err
+	}
+	files = append(files, upstream...)
+	forkDir := filepath.Join(dir, "fork")
+	if info, err := os.Stat(forkDir); err == nil && info.IsDir() {
+		fork, err := filepath.Glob(filepath.Join(forkDir, "*"+suffix))
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, fork...)
 	}
 
 	if direction == "down" {

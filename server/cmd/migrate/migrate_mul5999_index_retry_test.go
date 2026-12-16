@@ -52,9 +52,13 @@ type migrationSQL struct {
 // time. The files are read concurrently for the same reason: there are about a
 // thousand, and on a bind-mounted checkout every read is a round trip.
 var migrationCorpus = sync.OnceValues(func() (map[string]migrationSQL, error) {
-	paths, err := filepath.Glob(filepath.Join("..", "..", "migrations", "*.sql"))
-	if err != nil {
-		return nil, err
+	var paths []string
+	for _, d := range []string{filepath.Join("..", "..", "migrations"), filepath.Join("..", "..", "migrations", "fork")} {
+		matched, err := filepath.Glob(filepath.Join(d, "*.sql"))
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, matched...)
 	}
 	parsed := make([]migrationSQL, len(paths))
 	var g errgroup.Group

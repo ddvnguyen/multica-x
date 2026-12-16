@@ -28,3 +28,22 @@ fork entry and stylesheet are governed by the same file
 
 - The recorded `v0.6.5` label was not independently verified against an upstream tag.
 - No upstream sync or conflict resolution was run during this audit.
+
+## Fork migration ownership (M-960)
+
+Fork migrations (865_* through 951_*, and all future ones) live under
+`server/migrations/fork/`. Upstream migrations stay directly under
+`server/migrations/`. The loader (`server/internal/migrations/migrations.go`)
+applies upstream files first, then `fork/` files.
+
+### Own-table rule
+
+New MMX state goes in MMX-owned tables created by migrations under
+`server/migrations/fork/`, not as new columns on upstream tables. This keeps
+upstream tables untouched so merges stay clean.
+
+### Renumbering freeze
+
+`forkMigrationRenames` in `server/cmd/migrate/migrate_fork_renumber.go` is
+frozen: no further renumbering. Future fork migrations continue sequentially
+(`952_*`...) inside `server/migrations/fork/`.

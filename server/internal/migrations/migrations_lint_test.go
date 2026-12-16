@@ -66,9 +66,13 @@ func migrationFilesForLint(t *testing.T, pattern string) []string {
 	t.Helper()
 
 	dir := realMigrationsDir(t)
-	files, err := filepath.Glob(filepath.Join(dir, pattern))
-	if err != nil {
-		t.Fatal(err)
+	var files []string
+	for _, d := range []string{dir, filepath.Join(dir, "fork")} {
+		matched, err := filepath.Glob(filepath.Join(d, pattern))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, matched...)
 	}
 	if len(files) == 0 {
 		t.Fatalf("no migration files matched %s in %s", pattern, dir)

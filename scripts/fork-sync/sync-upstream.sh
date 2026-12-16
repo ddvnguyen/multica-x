@@ -47,8 +47,10 @@ die() {
 count_lines() { awk 'NF { n++ } END { print n + 0 }'; }
 
 # Migration files directly under server/migrations/ at a revision, name only.
+# Only the top-level directory is considered: fork migrations live under
+# server/migrations/fork/ and are excluded from upstream collision checks.
 migration_files_of() {
-  git ls-tree -r --name-only "$1" -- server/migrations/ 2>/dev/null |
+  git ls-tree --name-only "$1" -- server/migrations/ 2>/dev/null |
     sed 's#.*/##' |
     { grep -E '^[0-9]+_.*\.up\.sql$' || true; } |
     sort
