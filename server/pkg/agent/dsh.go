@@ -377,7 +377,7 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 	if requestID == "" {
 		requestID = "multica-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	}
-	state := dshRunState{usage: make(map[string]TokenUsage), requestID: requestID, inboxStateCh: make(chan dshInboxState, 1), readyCh: make(chan struct{})}
+	state := dshRunState{usage: make(map[string]TokenUsage), requestID: requestID, inboxStateCh: make(chan dshInboxState, 1), readyCh: make(chan struct{}), resultDone: make(chan struct{})}
 	command := dshExecuteCommand{
 		Version: DshProtocolVersion, Type: "execute", RequestID: requestID,
 		Cwd: opts.Cwd, Prompt: prompt, ResumeSessionID: opts.ResumeSessionID,
@@ -733,6 +733,16 @@ type dshRunState struct {
 	pendingInbox   string
 	inboxStartedAt time.Time
 
+	// M-912: queue supplements accepted by the bridge but not yet reported
+	// as applied. Incremented when an inbox_state "accepted" lands for a
+	// queue command, decremented when "applied" lands. A terminal result
+	// arriving while any remain means the queued message was dropped.
+	queuePending int
+	// Closed when the bridge emits its terminal result frame, so a queued
+	// supplement waiting for "applied" can fail instead of hanging.
+	resultDone chan struct{}
+	resultOnce sync.Once
+
 	// S3-B2 (M-138): the ready frame gates the seeded start. readyCh is closed
 	// the first time `ready` arrives so Execute can send a fork command only
 	// after the capability is known; forkCapable carries that capability.
@@ -790,6 +800,14 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		}
 		state.mu.Unlock()
 	case "inbox_state":
+		// M-912: a queue supplement reported applied is no longer pending.
+		if frame.Command == "queue" && frame.State == "applied" {
+			state.mu.Lock()
+			if state.queuePending > 0 {
+				state.queuePending--
+			}
+			state.mu.Unlock()
+		}
 		state.mu.Lock()
 		pending := state.pendingInbox
 		started := state.inboxStartedAt
@@ -903,6 +921,11 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		if frame.Error != nil {
 			errorText = strings.TrimSpace(frame.Error.Code + ": " + frame.Error.Message)
 		}
+		state.resultOnce.Do(func() {
+			if state.resultDone != nil {
+				close(state.resultDone)
+			}
+		})
 		state.result = &Result{
 			Status: frame.Status, Output: frame.Output, Error: errorText,
 			SessionID: frame.SessionID, Usage: state.usage, ResumeRejected: frame.ResumeRejected,
@@ -1083,42 +1106,97 @@ func dshSupplementUnsupported(mode string, questionsCapable bool) error {
 }
 
 // waitForDshInboxState waits for the bridge's answer to one steer/queue.
-// `accepted` (or `applied`, if it arrives first) means the bridge took the
-// message: delivered. `rejected` is a failure carrying the bridge's reason.
-// No answer within dshInboxAckTimeout is ErrDshInboxUnconfirmed, never a
-// silent success; `applied` is not awaited.
+// For steer, `accepted` (or `applied`, if it arrives first) means the bridge
+// took the message: delivered. For queue, `accepted` only means the message
+// was queued for the next turn; delivery requires a later `applied` frame,
+// and a terminal result arriving first makes the supplement fail visibly
+// (M-912) instead of being dropped silently. `rejected` carries the bridge's
+// reason. No answer within dshInboxAckTimeout is ErrDshInboxUnconfirmed.
 func waitForDshInboxState(state *dshRunState, command string, ctx context.Context) error {
 	state.mu.Lock()
 	ch := state.inboxStateCh
+	rd := state.resultDone
 	state.mu.Unlock()
 	if ch == nil {
 		return ErrDshInboxUnconfirmed
 	}
+
+	// Phase 1: wait for the first inbox_state answer.
 	timer := time.NewTimer(dshInboxAckTimeout)
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-rd:
+			// Terminal result arrived before any ack.
+			if command == "queue" {
+				return fmt.Errorf("dsh: %w", ErrSupplementTurnEnded)
+			}
+			return ErrDshInboxUnconfirmed
 		case is := <-ch:
 			if is.Command != "" && is.Command != command {
 				continue
 			}
 			switch is.State {
-			case "accepted", "applied":
+			case "rejected":
+				if strings.TrimSpace(is.Reason) != "" {
+					return errors.New(strings.TrimSpace(is.Reason))
+				}
+				return errors.New("dsh rejected the supplement")
+			case "applied":
+				return nil
+			case "accepted":
+				if command != "queue" {
+					return nil
+				}
+				// Queue: accepted is not delivery. Track it as pending-applied
+				// (M-912) and keep waiting for applied.
+				state.mu.Lock()
+				state.queuePending++
+				state.mu.Unlock()
+				// Stop enforcing the ack timeout; applied may arrive much later,
+				// bounded by the turn (resultDone) or ctx instead.
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				goto waitApplied
+			default:
+				continue
+			}
+		case <-timer.C:
+			return ErrDshInboxUnconfirmed
+		}
+	}
+
+waitApplied:
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-rd:
+			return fmt.Errorf("dsh: %w", ErrSupplementTurnEnded)
+		case is := <-ch:
+			if is.Command != "" && is.Command != command {
+				continue
+			}
+			switch is.State {
+			case "applied":
 				return nil
 			case "rejected":
 				if strings.TrimSpace(is.Reason) != "" {
 					return errors.New(strings.TrimSpace(is.Reason))
 				}
 				return errors.New("dsh rejected the supplement")
+			case "accepted":
+				// Duplicate accepted frame; keep waiting.
+				continue
 			default:
-				// A state this daemon does not know confirms nothing; keep
-				// waiting for one it does, up to the same deadline.
 				continue
 			}
-		case <-timer.C:
-			return ErrDshInboxUnconfirmed
 		}
 	}
 }
