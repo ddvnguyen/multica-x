@@ -123,8 +123,17 @@ func TestRenderOwnerStatusBlock(t *testing.T) {
 	if !strings.Contains(offline, "**offline**") {
 		t.Errorf("offline block = %q, want it to say the Owner is offline", offline)
 	}
-	if !strings.Contains(offline, "Do NOT use the `ask` tool") {
-		t.Errorf("offline block = %q, want it to forbid the ask tool", offline)
+	if !strings.Contains(offline, "`ask` tool") {
+		t.Errorf("offline block = %q, want it to keep the ask tool available", offline)
+	}
+	if strings.Contains(offline, "Do NOT") {
+		t.Errorf("offline block = %q, want no \"Do NOT\" directive that discourages asking", offline)
+	}
+	if !strings.Contains(offline, "autonomously") {
+		t.Errorf("offline block = %q, want it to encourage autonomous progress", offline)
+	}
+	if !strings.Contains(offline, "Architect") {
+		t.Errorf("offline block = %q, want it to name the periodic Architect support wake", offline)
 	}
 	if strings.Contains(offline, "Online since") {
 		t.Errorf("offline block = %q, want no online timestamp", offline)
