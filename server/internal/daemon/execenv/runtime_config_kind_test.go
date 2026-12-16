@@ -397,6 +397,54 @@ func TestAntigravityBackgroundTaskSafetyAllKinds(t *testing.T) {
 	}
 }
 
+// TestDshBackgroundTaskSafetyAllKinds pins M-970 (U0): DSH's native
+// subagents and job-registry background jobs are allowed and awaited in the
+// same run; only unmanaged detached shell processes remain forbidden.
+func TestDshBackgroundTaskSafetyAllKinds(t *testing.T) {
+	t.Parallel()
+	for name, ctx := range map[string]TaskContextForEnv{
+		"comment":      {IssueID: "i", TriggerCommentID: "c"},
+		"assignment":   {IssueID: "i"},
+		"autopilot":    {AutopilotRunID: "r"},
+		"quick-create": {QuickCreatePrompt: "p"},
+		"chat":         {ChatSessionID: "c"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dsh := buildMetaSkillContent("dsh", ctx)
+			for _, want := range []string{
+				"## Background Task Safety",
+				"waits for both subagent tasks and DSH background jobs",
+				"completion notification",
+				"Yield the model turn while waiting",
+				"do not poll job output, `job_list`, or sleep-loop",
+				"detached from the DSH job registry",
+				"have no such wakeup",
+				"are not run-owned: do not wait",
+				"GitHub Actions after a successful push",
+				"NOT your delivery acceptance criteria",
+			} {
+				if !strings.Contains(dsh, want) {
+					t.Errorf("dsh brief missing %q\n---\n%s", want, dsh)
+				}
+			}
+			for _, banned := range []string{"no background-completion wakeup", "Never background-and-yield", "whatever a tool response promises"} {
+				if strings.Contains(dsh, banned) {
+					t.Errorf("dsh brief must not forbid native background work (%q)\n---\n%s", banned, dsh)
+				}
+			}
+			for _, provider := range []string{"claude", "codex", "codebuddy", "hermes", "opencode"} {
+				other := buildMetaSkillContent(provider, ctx)
+				if strings.Contains(other, "DSH background jobs") || strings.Contains(other, "Yield the model turn while waiting") {
+					t.Fatalf("%s inherited DSH's background-work exception", provider)
+				}
+				if !strings.Contains(other, "Never background-and-yield") {
+					t.Fatalf("%s lost the generic no-background rule", provider)
+				}
+			}
+		})
+	}
+}
+
 // TestBackgroundTaskSafetySlimHardPins asserts the slim brief carries the
 // same hardened Background Task Safety pins as the legacy brief (MUL-4140).
 // The verbose path is covered by
