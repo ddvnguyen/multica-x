@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // codebuddyBackend implements Backend by spawning the CodeBuddy CLI
@@ -381,6 +383,14 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 		writeErr := <-writeDone
 
 		completionGuardError := ""
+		// M-956: a success result with no assistant output, tool call or token
+		// usage is a provider or bridge that never ran the turn. Reported as
+		// completed it defeats tier failover and keeps the member warm. A quiet
+		// run that did work has an assistant event or usage.
+		if sawResult && !resultIsError && assistantEventCount == 0 && toolUseCount == 0 &&
+			finalResultText == "" && lastAssistantText == "" && len(usage) == 0 {
+			completionGuardError = "codebuddy returned " + taskfailure.GhostCompletionWitness + ", tool calls, or token usage"
+		}
 		if sawBackgroundTask {
 			completionGuardError = "codebuddy emitted a background task system event; Multica-managed runs require foreground execution (set CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS=1)"
 		}

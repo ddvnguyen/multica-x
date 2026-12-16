@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
@@ -313,6 +314,37 @@ func TestTierFailover_NoEligibleMemberDoesNotEnqueue(t *testing.T) {
 
 	if queued := f.queuedTasks(t); len(queued) != 0 {
 		t.Fatalf("no-eligible-member produced %d run(s), want none", len(queued))
+	}
+}
+
+// TestTierFailover_GhostCompletionCoolsAndFailsOver is M-956: an empty
+// "successful" run, failed by the backend guard, cools the tier and hands the
+// turn to the next one.
+func TestTierFailover_GhostCompletionCoolsAndFailsOver(t *testing.T) {
+	f := newTierFailoverFixture(t)
+	ctx := context.Background()
+
+	first, err := f.svc.EnqueueTaskForIssue(ctx, f.issue)
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	f.runTask(t, first.ID)
+	msg := "codebuddy returned " + taskfailure.GhostCompletionWitness + ", tool calls, or token usage"
+	if _, _, err := f.svc.FailTaskWithReport(ctx, first.ID, protocol.TaskFailRequest{
+		Error: msg, FailureReason: taskfailure.Classify(msg).String(), NoToolCallsStarted: true,
+	}); err != nil {
+		t.Fatalf("fail: %v", err)
+	}
+
+	queued := f.queuedTasks(t)
+	if len(queued) != 1 {
+		t.Fatalf("ghost completion produced %d run(s), want 1", len(queued))
+	}
+	if got := util.UUIDToString(queued[0].TierID); got != f.tierB {
+		t.Fatalf("replacement on tier %s, want %s", got, f.tierB)
+	}
+	if !f.tierCooldownUntil(t, f.tierA).Valid {
+		t.Fatal("ghost completion did not cool the failed tier")
 	}
 }
 
