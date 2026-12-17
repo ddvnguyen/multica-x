@@ -37,23 +37,27 @@ func applySharedPnpmStoreEnv(env map[string]string, storeDir string) {
 // partial report is more useful than no report at all.
 func (d *Daemon) collectDiskSizeClasses(ctx context.Context) DiskSizeClasses {
 	out := DiskSizeClasses{GeneratedAt: time.Now()}
-	root := d.cfg.SharedCacheRoot
-	if root != "" {
-		for _, c := range []struct {
-			dir   string
-			bytes *int64
-		}{
-			{filepath.Join(root, "go-build"), &out.GoBuildCacheBytes},
-			{filepath.Join(root, "go-mod"), &out.GoModuleCacheBytes},
-			{d.cfg.SharedPnpmStoreDir, &out.PnpmStoreBytes},
-		} {
-			size, err := dirSizeContext(ctx, c.dir)
-			if err != nil {
-				d.logger.Warn("disk size report: class scan failed", "dir", c.dir, "error", err)
-				continue
-			}
-			*c.bytes = size
+	type sizeClass struct {
+		dir   string
+		bytes *int64
+	}
+	var classes []sizeClass
+	if root := d.cfg.SharedCacheRoot; root != "" {
+		classes = append(classes,
+			sizeClass{filepath.Join(root, "go-build"), &out.GoBuildCacheBytes},
+			sizeClass{filepath.Join(root, "go-mod"), &out.GoModuleCacheBytes},
+		)
+	}
+	if store := d.cfg.SharedPnpmStoreDir; store != "" {
+		classes = append(classes, sizeClass{store, &out.PnpmStoreBytes})
+	}
+	for _, c := range classes {
+		size, err := dirSizeContext(ctx, c.dir)
+		if err != nil {
+			d.logger.Warn("disk size report: class scan failed", "dir", c.dir, "error", err)
+			continue
 		}
+		*c.bytes = size
 	}
 	if d.cfg.WorkspacesRoot != "" {
 		report, err := ScanDiskUsage(d.cfg.WorkspacesRoot, d.cfg.GCArtifactPatterns)

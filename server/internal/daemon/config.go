@@ -677,25 +677,27 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 
-	// M-991: one shared, writable cache root for all toolchains. Default to a
-	// sibling of the workspaces parent (<disk>/cache for the usual layout) so a
-	// named profile still shares the same store; operators can point at their
-	// own path. Only the path is configured here — the daemon never prunes it.
+	// M-991: shared tool-cache paths are opt-in. Deriving them from the workspaces
+	// root lands on the wrong disk for common layouts (even the system root disk)
+	// and would create a new cache instead of reusing the existing one, so nothing
+	// is configured unless an operator sets MULTICA_SHARED_CACHE_ROOT or
+	// MULTICA_SHARED_PNPM_STORE explicitly. The daemon never prunes these paths.
 	sharedCacheRoot := strings.TrimSpace(os.Getenv("MULTICA_SHARED_CACHE_ROOT"))
-	if sharedCacheRoot == "" {
-		sharedCacheRoot = filepath.Join(filepath.Dir(filepath.Dir(workspacesRoot)), "cache")
-	}
-	sharedCacheRoot, err = filepath.Abs(sharedCacheRoot)
-	if err != nil {
-		return Config{}, fmt.Errorf("resolve shared cache root: %w", err)
+	if sharedCacheRoot != "" {
+		sharedCacheRoot, err = filepath.Abs(sharedCacheRoot)
+		if err != nil {
+			return Config{}, fmt.Errorf("resolve shared cache root: %w", err)
+		}
 	}
 	sharedPnpmStoreDir := strings.TrimSpace(os.Getenv("MULTICA_SHARED_PNPM_STORE"))
-	if sharedPnpmStoreDir == "" {
+	if sharedPnpmStoreDir == "" && sharedCacheRoot != "" {
 		sharedPnpmStoreDir = filepath.Join(sharedCacheRoot, "pnpm-store")
 	}
-	sharedPnpmStoreDir, err = filepath.Abs(sharedPnpmStoreDir)
-	if err != nil {
-		return Config{}, fmt.Errorf("resolve shared pnpm store: %w", err)
+	if sharedPnpmStoreDir != "" {
+		sharedPnpmStoreDir, err = filepath.Abs(sharedPnpmStoreDir)
+		if err != nil {
+			return Config{}, fmt.Errorf("resolve shared pnpm store: %w", err)
+		}
 	}
 	diskSizeReportInterval, err := durationFromEnv("MULTICA_DISK_SIZE_REPORT_INTERVAL", DefaultDiskSizeReportInterval)
 	if err != nil {

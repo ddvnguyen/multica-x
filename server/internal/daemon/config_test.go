@@ -2009,3 +2009,65 @@ func TestLoadConfig_DetachedRuntimeFollowsLauncherAvailability(t *testing.T) {
 		t.Fatal("DetachedRuntime must stay off when MULTICA_DETACHED_RUNTIME is unset")
 	}
 }
+
+func TestLoadConfig_SharedCachePathsRequireExplicitEnv(t *testing.T) {
+	stageFakeAgent(t)
+	t.Setenv("MULTICA_SHARED_CACHE_ROOT", "")
+	t.Setenv("MULTICA_SHARED_PNPM_STORE", "")
+
+	newConfig := func() Config {
+		t.Helper()
+		cfg, err := LoadConfig(Overrides{
+			ServerURL:      "http://localhost:8080",
+			WorkspacesRoot: filepath.Join(t.TempDir(), "workspaces"),
+		})
+		if err != nil {
+			t.Fatalf("LoadConfig: %v", err)
+		}
+		return cfg
+	}
+
+	// Without opt-in nothing is derived from the workspaces root, and an agent
+	// is free to keep its own pnpm store setting.
+	cfg := newConfig()
+	if cfg.SharedCacheRoot != "" || cfg.SharedPnpmStoreDir != "" {
+		t.Fatalf("derived shared paths = %q / %q, want both empty", cfg.SharedCacheRoot, cfg.SharedPnpmStoreDir)
+	}
+	agentEnv := map[string]string{"npm_config_store_dir": "/agent/store"}
+	applySharedPnpmStoreEnv(agentEnv, cfg.SharedPnpmStoreDir)
+	if got := agentEnv["npm_config_store_dir"]; got != "/agent/store" {
+		t.Fatalf("agent store dir = %q, want unchanged /agent/store", got)
+	}
+
+	// An explicit store is injected after custom_env and wins.
+	t.Setenv("MULTICA_SHARED_PNPM_STORE", "/shared/pnpm-store")
+	cfg = newConfig()
+	want, err := filepath.Abs("/shared/pnpm-store")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SharedPnpmStoreDir != want {
+		t.Fatalf("SharedPnpmStoreDir = %q, want %q", cfg.SharedPnpmStoreDir, want)
+	}
+	agentEnv = map[string]string{"npm_config_store_dir": "/agent/store"}
+	applySharedPnpmStoreEnv(agentEnv, cfg.SharedPnpmStoreDir)
+	if got := agentEnv["npm_config_store_dir"]; got != want {
+		t.Fatalf("enforced store dir = %q, want %q", got, want)
+	}
+
+	// An explicit cache root may supply the store path; it is never derived
+	// from the workspaces root.
+	t.Setenv("MULTICA_SHARED_PNPM_STORE", "")
+	t.Setenv("MULTICA_SHARED_CACHE_ROOT", "/shared/cache")
+	cfg = newConfig()
+	root, err := filepath.Abs("/shared/cache")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SharedCacheRoot != root {
+		t.Fatalf("SharedCacheRoot = %q, want %q", cfg.SharedCacheRoot, root)
+	}
+	if wantStore := filepath.Join(root, "pnpm-store"); cfg.SharedPnpmStoreDir != wantStore {
+		t.Fatalf("SharedPnpmStoreDir = %q, want %q", cfg.SharedPnpmStoreDir, wantStore)
+	}
+}
