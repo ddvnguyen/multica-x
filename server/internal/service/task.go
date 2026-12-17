@@ -8292,6 +8292,17 @@ func IsDelegatedFailureRecoveryComment(comment db.Comment) bool {
 // Lifecycle is checked only at dispatch: even an unresolved or paused status
 // must leave a durable signal that can be replayed when it becomes executable.
 func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, failed db.AgentTaskQueue) (*delegatedFailureRecoveryTarget, error) {
+	return loadDelegatedFailureRecoveryTargetFiltered(ctx, q, failed, true)
+}
+
+// loadDelegatedFailureRecoveryTargetFiltered is the same validation with an
+// explicit infra filter. Signal creation uses the filtered form. Replay loads
+// unfiltered and applies the suppression decision itself so the escape hatch's
+// intentional wake stays dispatchable.
+func loadDelegatedFailureRecoveryTargetFiltered(ctx context.Context, q *db.Queries, failed db.AgentTaskQueue, filterInfra bool) (*delegatedFailureRecoveryTarget, error) {
+	if filterInfra && failed.FailureReason.Valid && taskfailure.IsInfraFailure(failed.FailureReason.String) {
+		return nil, nil
+	}
 	if failed.Status != "failed" || !failed.DelegatedFromTaskID.Valid || failed.AutopilotRunID.Valid ||
 		(failed.TriggerEvidenceKind.Valid && failed.TriggerEvidenceKind.String == string(attribution.EvidenceDelegatedFailure)) {
 		return nil, nil
@@ -8360,6 +8371,10 @@ func canDispatchDelegatedFailureRecovery(ctx context.Context, q *db.Queries, iss
 // the comment itself is platform-authored so it does not create subscriber or
 // mention-notification side effects.
 func (s *TaskService) ensureDelegatedFailureRecoveryComment(ctx context.Context, failedID pgtype.UUID) (*delegatedFailureRecoveryTarget, bool, error) {
+	return s.ensureDelegatedFailureRecoveryCommentFiltered(ctx, failedID, true)
+}
+
+func (s *TaskService) ensureDelegatedFailureRecoveryCommentFiltered(ctx context.Context, failedID pgtype.UUID, filterInfra bool) (*delegatedFailureRecoveryTarget, bool, error) {
 	var target *delegatedFailureRecoveryTarget
 	var handoff db.ActivityLog
 	created := false
@@ -8368,7 +8383,7 @@ func (s *TaskService) ensureDelegatedFailureRecoveryComment(ctx context.Context,
 		if err != nil {
 			return fmt.Errorf("lock failed task: %w", err)
 		}
-		target, err = loadDelegatedFailureRecoveryTarget(ctx, qtx, failed)
+		target, err = loadDelegatedFailureRecoveryTargetFiltered(ctx, qtx, failed, filterInfra)
 		if err != nil || target == nil {
 			return err
 		}
@@ -8769,7 +8784,26 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 // delegated terminal; the production terminal paths deliberately retain their
 // legacy raw-error notice alongside the richer coordinator recovery signal.
 func (s *TaskService) recoverDelegatedTaskFailure(ctx context.Context, failed db.AgentTaskQueue) (handled bool, err error) {
-	target, _, err := s.ensureDelegatedFailureRecoveryComment(ctx, failed.ID)
+	reason := ""
+	if failed.FailureReason.Valid {
+		reason = failed.FailureReason.String
+	}
+	suppressed, checkErr := shouldSuppressDelegatedFailureInfra(ctx, s.Queries, failed)
+	if checkErr != nil {
+		slog.Warn("delegated failure infra classification failed; using normal recovery",
+			"task_id", util.UUIDToString(failed.ID), "error", checkErr)
+	} else if suppressed {
+		if noticeErr := s.recordDelegatedFailureInfraSuppression(ctx, failed.ID, reason); noticeErr != nil {
+			slog.Warn("delegated failure infra suppression notice failed",
+				"task_id", util.UUIDToString(failed.ID), "error", noticeErr)
+		}
+		s.observeDelegatedFailureInfraSuppression(failed, reason)
+		return true, nil
+	}
+	// The escape hatch (or a classification failure) keeps the existing wake
+	// path so a genuinely stuck card still reaches an agent that can reassign.
+	filterInfra := !taskfailure.IsInfraFailure(reason)
+	target, _, err := s.ensureDelegatedFailureRecoveryCommentFiltered(ctx, failed.ID, filterInfra)
 	if err != nil || target == nil {
 		return false, err
 	}
@@ -8855,9 +8889,29 @@ func (s *TaskService) dispatchDelegatedFailureRecoveryComment(ctx context.Contex
 	if err != nil {
 		return delegatedFailureRecoveryCovered, fmt.Errorf("load failed recovery source: %w", err)
 	}
-	target, err := loadDelegatedFailureRecoveryTarget(ctx, s.Queries, failed)
+	target, err := loadDelegatedFailureRecoveryTargetFiltered(ctx, s.Queries, failed, false)
 	if err != nil || target == nil {
 		return delegatedFailureRecoveryCovered, err
+	}
+	// Replay makes the same suppression decision as the first call. A legacy
+	// unsettled infra comment (written before this filter existed) is settled
+	// here; the escape hatch's one intentional wake stays dispatchable.
+	suppressed, checkErr := shouldSuppressDelegatedFailureInfra(ctx, s.Queries, failed)
+	if checkErr != nil {
+		return delegatedFailureRecoveryCovered, fmt.Errorf("classify delegated failure for replay: %w", checkErr)
+	}
+	if suppressed {
+		if !comment.RecoverySettledAt.Valid {
+			if _, settleErr := s.Queries.SettleDelegatedFailureRecoveryComment(ctx, comment.ID); settleErr != nil {
+				return delegatedFailureRecoveryCovered, fmt.Errorf("settle suppressed infra recovery: %w", settleErr)
+			}
+		}
+		reason := ""
+		if failed.FailureReason.Valid {
+			reason = failed.FailureReason.String
+		}
+		s.observeDelegatedFailureInfraSuppression(failed, reason)
+		return delegatedFailureRecoveryCovered, nil
 	}
 	if target.issue.ID != comment.IssueID || target.issue.WorkspaceID != comment.WorkspaceID {
 		return delegatedFailureRecoveryCovered, fmt.Errorf("delegated failure recovery comment scope mismatch")

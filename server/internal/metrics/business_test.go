@@ -210,6 +210,7 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.RecordStorageQuotaDecision("enforce", "upload", "rejected")
 	m.RecordTierParkFailover("engineer", "local")
 	m.RecordTierExhausted("engineer", "local")
+	m.RecordDelegatedFailureSuppressed("runtime_recovery")
 	m.ObserveRuntimeSweepStage(RuntimeSweepStageLiveness, time.Second, 2, 1)
 
 	families, err := registry.Gather()
