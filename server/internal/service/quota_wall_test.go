@@ -103,9 +103,20 @@ func TestQuotaWallDefersMachineTriggersAcrossWorkspaces(t *testing.T) {
 
 	failedAt := time.Now().UTC().Add(-2 * time.Hour)
 	// A dateless reset: parsed against the failure (earlier today), the wall
-	// ended an hour ago; parsed against read time it rolls to tomorrow.
-	msg := fmt.Sprintf("You've hit your 5-hour limit · resets %02d:%02dam (UTC)",
-		failedAt.Hour(), failedAt.Minute())
+	// ended an hour ago; parsed against read time it rolls to tomorrow. Format a
+	// real 12-hour clock so the parser accepts it at every hour of the day.
+	clockHour := int(failedAt.Hour())
+	meridiem := "am"
+	if clockHour >= 12 {
+		meridiem = "pm"
+		if clockHour > 12 {
+			clockHour -= 12
+		}
+	} else if clockHour == 0 {
+		clockHour = 12
+	}
+	msg := fmt.Sprintf("You've hit your 5-hour limit · resets %d:%02d%s (UTC)",
+		clockHour, failedAt.Minute(), meridiem)
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, failure_reason, error, completed_at)
 		  VALUES ($1, $2, $3, 'failed', 1, $4, $5, $6)`,
