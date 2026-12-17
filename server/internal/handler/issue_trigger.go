@@ -695,17 +695,23 @@ func (h *Handler) foldMentionCommentsIntoTask(ctx context.Context, taskID pgtype
 	}
 	defer tx.Rollback(ctx)
 
-	// Update the target task with folded comment IDs (only queued tasks per migration 150)
-	_, err = tx.Exec(ctx, `UPDATE agent_task_queue SET trigger_comment_id = $2, coalesced_comment_ids = coalesced_comment_ids || $3::uuid[], trigger_summary = $4 WHERE id = $1 AND status = 'queued'`, taskID, primary, coalesced, h.TaskService.BuildCommentTriggerSummary(ctx, issue.WorkspaceID, primary))
-	if err != nil {
-		slog.Error("M-994 foldMentionCommentsIntoTask: failed to update task", "task_id", uuidToString(taskID), "error", err)
-		return
-	}
-
-	// Drop the now-folded mention tasks (only queued ones per migration 150)
+	// Drop the folded mention tasks before updating the survivor. Setting
+	// trigger_comment_id fires the migration-451 BEFORE UPDATE trigger, which
+	// rewrites comment_thread_id to the folded comment's thread root; while the
+	// mention tasks still hold that pending slot the update hits
+	// idx_one_pending_task_per_issue_agent_requested_tier (23505). Both statements
+	// stay in one transaction, so a failed update rolls the delete back and a
+	// trigger can never vanish (review item 3).
 	_, err = tx.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued' AND trigger_comment_id = ANY($3::uuid[]) AND created_at > now() - interval '30 seconds'`, issue.ID, agentID, mentionComments)
 	if err != nil {
 		slog.Error("M-994 foldMentionCommentsIntoTask: failed to delete mention tasks", "issue_id", uuidToString(issue.ID), "agent_id", uuidToString(agentID), "error", err)
+		return
+	}
+
+	// Update the surviving task with the folded comment IDs (queued only).
+	_, err = tx.Exec(ctx, `UPDATE agent_task_queue SET trigger_comment_id = $2, coalesced_comment_ids = coalesced_comment_ids || $3::uuid[], trigger_summary = $4 WHERE id = $1 AND status = 'queued'`, taskID, primary, coalesced, h.TaskService.BuildCommentTriggerSummary(ctx, issue.WorkspaceID, primary))
+	if err != nil {
+		slog.Error("M-994 foldMentionCommentsIntoTask: failed to update task", "task_id", uuidToString(taskID), "error", err)
 		return
 	}
 
