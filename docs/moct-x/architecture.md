@@ -38,6 +38,27 @@ Memory and work state can diverge: failed pre-run injection returns an empty
 block and the run continues (`server/internal/daemon/moct_memory.go:82-106`).
 See [seam.md](seam.md) for the switch and tool failures.
 
+## Report intake (Insights workspace)
+
+`POST /api/feedback` keeps the upstream contract — the report dialog, the
+per-user hourly rate limit and the `feedback` row are unchanged, and the
+response shape stays compatible with older desktop/CLI clients. MMX adds one
+fork hook (`server/internal/handler/feedback_mmx.go`): when both
+`MMX_INSIGHTS_WORKSPACE_ID` and `MMX_INSIGHTS_PROJECT_ID` are set, a typed
+report is filed as a labeled issue in that workspace/project. `type` and
+`severity` become machine-readable issue labels (for `mmx-scan` / `mmx-retro`),
+the screenshot and the full redacted client-log buffer become durable issue
+attachments, and the source workspace, URL, version and host go in the issue
+description. With either variable unset the behavior is pure upstream: the
+report is stored and no issue is filed.
+
+The former custom Reports page, queue read/patch APIs, screenshot route and
+screenshot sweeper are removed; the `feedback list` / `feedback triage` CLI
+subcommands are gone too (`feedback report` remains). Reports created before
+this integration are converted by the one-off, idempotent
+`server/cmd/backfill_insights_issues` command, which is run by an operator and
+is deliberately not part of migrations or startup.
+
 ## Decision record summary
 
 M-93/M-97 chose two services and one writer per entity over a single MOCT

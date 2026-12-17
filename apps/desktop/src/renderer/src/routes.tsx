@@ -30,7 +30,6 @@ import { DesktopChooseRuntimePage } from "./components/desktop-choose-runtime-pa
 import { AgentCreatedPage } from "./pages/agent-created-page";
 import { SquadsPage, SquadDetailPage as SquadDetailPageView } from "@multica/views/squads/components";
 import { AllViewsPage } from "@multica/views/issue-views";
-import { ReportsPage } from "@multica/views/reports";
 import { InboxPage } from "@multica/views/inbox";
 import { DecisionsPage } from "@multica/views/decisions";
 import { ChatPage } from "@multica/views/chat";
@@ -149,7 +148,6 @@ export const appRoutes: RouteObject[] = [
           { path: "members/:id", element: <MemberDetailPage /> },
           { path: "squads", element: <SquadsPage /> },
           { path: "views", element: <AllViewsPage /> },
-          { path: "reports", element: <ReportsPage /> },
           { path: "squads/:id", element: <SquadDetailPageView /> },
           { path: "inbox", element: <InboxPage /> },
           { path: "decisions", element: <DecisionsPage /> },

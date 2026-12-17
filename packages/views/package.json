@@ -34,7 +34,6 @@
     "./modals/registry": "./modals/registry.tsx",
     "./modals/create-issue": "./modals/create-issue.tsx",
     "./my-issues": "./my-issues/index.ts",
-    "./reports": "./reports/index.ts",
     "./skills": "./skills/index.ts",
     "./apps": "./apps/index.ts",
     "./agents": "./agents/index.ts",
