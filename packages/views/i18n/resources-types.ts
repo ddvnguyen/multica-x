@@ -29,7 +29,6 @@ import type usage from "../locales/en/usage.json";
 import type squads from "../locales/en/squads.json";
 import type billing from "../locales/en/billing.json";
 import type decisions from "../locales/en/decisions.json";
-import type reports from "../locales/en/reports.json";
 import type moct from "../locales/en/moct.json";
 
 // Module augmentation enables i18next v26 selector API across the monorepo:
@@ -74,7 +73,6 @@ declare global {
     squads: typeof squads;
     billing: typeof billing;
     decisions: typeof decisions;
-    reports: typeof reports;
     moct: typeof moct;
   }
 }

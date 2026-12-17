@@ -315,18 +315,6 @@ export function FeedbackModal({
               multiple
               onSelect={(file) => editorRef.current?.uploadFile(file)}
             />
-            {navigation && (
-              <button
-                type="button"
-                className="text-caption text-brand underline"
-                onClick={() => {
-                  navigation.push(p.reports());
-                  onClose();
-                }}
-              >
-                {t(($) => $.feedback.view_reports)}
-              </button>
-            )}
           </div>
           <Button
             size="sm"

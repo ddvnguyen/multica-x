@@ -31,6 +31,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -o bin/ \
       ./cmd/server ./cmd/multica ./cmd/migrate ./cmd/maintenance \
       ./cmd/backfill_task_usage_hourly ./cmd/backfill_codex_usage_cache \
+      ./cmd/backfill_insights_issues \
       ./cmd/agent_secrets ./cmd/rekey_secrets
 
 # --- Runtime stage ---
@@ -46,6 +47,7 @@ COPY --from=builder /src/server/bin/migrate .
 COPY --from=builder /src/server/bin/maintenance .
 COPY --from=builder /src/server/bin/backfill_task_usage_hourly .
 COPY --from=builder /src/server/bin/backfill_codex_usage_cache .
+COPY --from=builder /src/server/bin/backfill_insights_issues .
 COPY --from=builder /src/server/bin/agent_secrets .
 COPY --from=builder /src/server/bin/rekey_secrets .
 COPY server/migrations/ ./migrations/
