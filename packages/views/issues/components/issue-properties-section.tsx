@@ -328,7 +328,15 @@ export function IssuePropertiesSection({
           />
         </PropRow>
         <PropRow label={t(($) => $.detail.prop_assignee)}>
-          <AssigneePicker assigneeType={issue.assignee_type} assigneeId={issue.assignee_id} onUpdate={handleUpdateField} align="start" tierPick />
+          <AssigneePicker
+            assigneeType={issue.assignee_type}
+            assigneeId={issue.assignee_id}
+            onUpdate={handleUpdateField}
+            align="start"
+            tierPick
+            tierId={issue.latest_run?.tier_id ?? undefined}
+            tierName={issue.latest_run?.tier_name ?? undefined}
+          />
         </PropRow>
         <PropRow label={t(($) => $.detail.prop_project)}>
           <IssueProjectPicker

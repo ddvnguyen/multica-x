@@ -57,6 +57,8 @@ export function IssuePropertyPills({
         triggerRender={<PillButton />}
         align="start"
         tierPick
+        tierId={issue.latest_run?.tier_id ?? undefined}
+        tierName={issue.latest_run?.tier_name ?? undefined}
       />
       <ProjectPicker
         projectId={issue.project_id}

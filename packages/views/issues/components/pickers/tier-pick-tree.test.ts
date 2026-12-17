@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelTier, ModelTierMember } from "@multica/core/types";
-import { buildTierPickTree, tierPickModelCount } from "./tier-pick-tree";
+import { activeTierPickMember, buildTierPickRows, buildTierPickTree, tierPickModelCount } from "./tier-pick-tree";
 
 function tier(overrides: Partial<ModelTier> = {}): ModelTier {
   return {
@@ -142,5 +142,111 @@ describe("buildTierPickTree", () => {
 
     expect(tree.map((model) => model.label)).toEqual(["deepseek", "sonnet-5-5"]);
     expect(tree[0]!.harnesses.map((harness) => harness.key)).toEqual(["freebuff", "codebuddy"]);
+  });
+});
+
+// M-957: the flat Role tier list. One row per tier in idx order, carrying the
+// member a run will actually use (first enabled, non-cooling in position
+// order), falling back to the tier's legacy columns.
+describe("buildTierPickRows (M-957)", () => {
+  const NOW = new Date("2026-06-01T00:00:00Z").getTime();
+
+  it("orders rows by the role tier idx", () => {
+    const rows = buildTierPickRows(
+      [tier({ id: "late", name: "late", idx: 5 }), tier({ id: "early", name: "early", idx: 0 })],
+      new Map(),
+      { now: NOW },
+    );
+    expect(rows.map((row) => row.tier.name)).toEqual(["early", "late"]);
+  });
+
+  it("picks the first enabled, non-cooling member in position order", () => {
+    const rows = buildTierPickRows(
+      [tier()],
+      new Map([
+        [
+          "tier-a",
+          [
+            member({ id: "off", position: 0, enabled: false, model: "m-off" }),
+            member({
+              id: "cool",
+              position: 1,
+              enabled: true,
+              model: "m-cool",
+              cooldown_until: "2026-06-01T01:00:00Z",
+            }),
+            member({ id: "ready", position: 2, enabled: true, model: "m-ready", runtime_id: "rt-2" }),
+            member({ id: "later", position: 3, enabled: true, model: "m-later" }),
+          ],
+        ],
+      ]),
+      { now: NOW },
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.model).toBe("m-ready");
+    expect(rows[0]!.runtimeId).toBe("rt-2");
+    expect(rows[0]!.member?.id).toBe("ready");
+    // ready + later can run; off is disabled and cool is cooling.
+    expect(rows[0]!.activeMemberCount).toBe(2);
+  });
+
+  it("hides a tier whose members are all cooling, but admin mode still names the fallback", () => {
+    const members = new Map([
+      [
+        "tier-a",
+        [
+          member({ id: "cool", position: 0, model: "m-cool", cooldown_until: "2026-06-01T01:00:00Z" }),
+        ],
+      ],
+    ]);
+    expect(buildTierPickRows([tier()], members, { now: NOW })).toHaveLength(0);
+
+    const admin = buildTierPickRows([tier()], members, { includeDisabled: true, now: NOW });
+    expect(admin[0]!.model).toBe("m-cool");
+    expect(admin[0]!.activeMemberCount).toBe(0);
+  });
+
+  it("falls back to the legacy tier columns when a tier has no members", () => {
+    const rows = buildTierPickRows(
+      [tier({ provider: "freebuff", model: "m-legacy", runtime_id: "rt-cb" })],
+      new Map(),
+      { now: NOW },
+    );
+    expect(rows[0]!.model).toBe("m-legacy");
+    expect(rows[0]!.provider).toBe("freebuff");
+    expect(rows[0]!.runtimeId).toBe("rt-cb");
+    expect(rows[0]!.member).toBeUndefined();
+  });
+
+  it("hides disabled, tier-cooling and fully-cooling tiers", () => {
+    const rows = buildTierPickRows(
+      [
+        tier({ id: "on", name: "on", idx: 0 }),
+        tier({ id: "disabled", name: "disabled", idx: 1, enabled: false }),
+        tier({ id: "tier-cool", name: "tier-cool", idx: 2, cooldown_until: "2026-06-01T01:00:00Z" }),
+        tier({ id: "members-cool", name: "members-cool", idx: 3 }),
+      ],
+      new Map([
+        [
+          "members-cool",
+          [member({ id: "c", tier_id: "members-cool", cooldown_until: "2026-06-01T01:00:00Z" })],
+        ],
+      ]),
+      { now: NOW },
+    );
+    expect(rows.map((row) => row.tier.name)).toEqual(["on"]);
+  });
+
+  it("activeTierPickMember skips cooling/disabled rows but still returns a fallback", () => {
+    expect(
+      activeTierPickMember(
+        [
+          member({ id: "off", position: 0, enabled: false }),
+          member({ id: "cool", position: 1, cooldown_until: "2026-06-01T01:00:00Z" }),
+        ],
+        NOW,
+      )?.id,
+    ).toBe("cool");
+    expect(activeTierPickMember([], NOW)).toBeUndefined();
   });
 });

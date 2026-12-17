@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import type { DshHostContext } from "./dsh.js";
+import type { DshExternalWriters, DshHostContext } from "./dsh.js";
 import { createExternalWriterDelegate } from "./external-writer.js";
 import {
   MulticaProxy,
@@ -22,11 +22,12 @@ import {
  * answer 503 with the reason, and `/multica/config` carries that reason to the
  * island, instead of the plugin failing and taking the rail row down with it.
  */
-export const inject = {
-  webServer: { required: true },
-  connection: { required: false },
-  externalWriters: { required: false },
-} as const;
+// Cordis 4's object form of `inject` requires every declared key (the fiber
+// stays INACTIVE until each service exists); there is no `required: false`.
+// `externalWriters` is optional and only offered by M-913 hosts, so it is read
+// through the Cordis registry (`ctx.reflect.get`) in `apply` instead of being
+// declared here.
+export const inject = ["webServer", "connection"] as const;
 
 /** Same path the island reads; kept here so the two faces cannot drift. */
 export const CONFIG_PATH = `${PROXY_PREFIX}/config`;
@@ -127,8 +128,8 @@ export function apply(ctx: DshHostContext, config?: unknown): void {
     };
   }, "multica: /multica transport");
 
-  if (ctx.externalWriters !== undefined && settings !== null) {
-    const writers = ctx.externalWriters;
+  const writers = ctx.reflect?.get?.("externalWriters") as DshExternalWriters | undefined;
+  if (writers !== undefined && settings !== null) {
     const delegate = createExternalWriterDelegate(settings);
     ctx.effect(() => writers.register(delegate), "multica: externalWriters");
   }

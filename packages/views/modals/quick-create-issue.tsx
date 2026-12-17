@@ -33,7 +33,7 @@ import { api, ApiError } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { AppLink, resolveClickIntent } from "../navigation";
-import { agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
+import { agentListOptions, modelTiersOptions, squadListOptions } from "@multica/core/workspace/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { isProjectArchived } from "@multica/core/projects";
 import {
@@ -75,7 +75,7 @@ import { useComposerVoice, VoiceDialogFooter, VoiceMicButton } from "../voice";
 import { ProjectPicker } from "../projects/components/project-picker";
 import { DueDatePicker, PriorityIcon, PriorityPicker } from "../issues/components";
 import { canAssignAgent } from "../issues/components/pickers/assignee-picker";
-import { TierPickRow } from "../issues/components/pickers/tier-pick-row";
+import { TierPickFlow } from "../issues/components/pickers/tier-pick-flow";
 import { isAgentRunnable, isRoleAgent, useAgentRoleTypeEnabled } from "@multica/core/agents";
 import {
   PropertyPicker,
@@ -316,7 +316,12 @@ export function AgentCreatePanel({
 
   const pickActor = useCallback(
     (next: ActorSelection) => {
-      setActor(next);
+      // A pinned tier belongs to the Role it was picked for: a new actor (or a
+      // cleared one) drops it rather than carrying it to an unrelated run.
+      setActor((prev) => {
+        if (!prev || prev.type !== next.type || prev.id !== next.id) setTierId(null);
+        return next;
+      });
       setAgent({ actorType: next.type, actorId: next.id });
       setError(null);
     },
@@ -819,16 +824,12 @@ export function AgentCreatePanel({
             selectedAgent={selectedAgent}
             selectedSquad={selectedSquad}
             onPick={pickActor}
+            tierPick={roleTypeEnabled}
+            tierId={isRoleActor ? tierId : undefined}
+            onTierPick={setTierId}
             t={t}
           />
         </div>
-
-        {/* M-359 tier for this run — Auto (resolver) by default, or one
-            pinned tier. M-633: Role-only; plain Agents message/run directly
-            with no tier row. */}
-        {isRoleActor && (
-          <TierPickRow tierId={tierId} tierRole={selectedAgent?.tier_role} onPick={setTierId} />
-        )}
 
         {selectedAgent && versionBlocked && (
           <div className="mx-5 mb-2 shrink-0 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-foreground">
@@ -1107,6 +1108,9 @@ function ActorPicker({
   selectedAgent,
   selectedSquad,
   onPick,
+  tierPick = false,
+  tierId,
+  onTierPick,
   t,
 }: {
   actor: ActorSelection | null;
@@ -1116,11 +1120,29 @@ function ActorPicker({
   selectedAgent: Agent | undefined;
   selectedSquad: Squad | undefined;
   onPick: (next: ActorSelection) => void;
+  /** M-957: picking a Role advances to the tier step instead of confirming. */
+  tierPick?: boolean;
+  /** Selected Role's tier (null = Auto). The tag renders inside the actor chip. */
+  tierId?: string | null;
+  onTierPick?: (tierId: string | null) => void;
   t: ReturnType<typeof useT<"modals">>["t"];
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
+  const [tierAgent, setTierAgent] = useState<{ id: string; name: string; tierRole?: string } | null>(null);
+  const wsId = useWorkspaceId();
   const query = filter.trim().toLowerCase();
+  const selectedIsRole = !!selectedAgent && isRoleAgent(selectedAgent);
+  const resolveTag = tierPick && selectedIsRole && tierId !== undefined;
+  const { data: allTiers = [] } = useQuery({
+    ...modelTiersOptions(wsId),
+    enabled: resolveTag && !!tierId,
+  });
+  const selectedTierLabel = resolveTag
+    ? tierId
+      ? `#${allTiers.find((tier) => tier.id === tierId)?.name ?? tierId.slice(0, 8)}`
+      : "#auto"
+    : undefined;
 
   const filteredAgents = useMemo(
     () => visibleAgents.filter((a) => a.name.toLowerCase().includes(query) || matchesPinyin(a.name, query)),
@@ -1159,6 +1181,7 @@ function ActorPicker({
             actor={a}
             name={nameOf(a)}
             selected={sameActor(a, displayActor)}
+            tierLabel={sameActor(a, displayActor) ? selectedTierLabel : undefined}
             shortcut={QUICK_SWITCH_SHORTCUTS[i]}
             onClick={() => onPick(a)}
           />
@@ -1170,6 +1193,7 @@ function ActorPicker({
               actor={pinnedActor}
               name={nameOf(pinnedActor)}
               selected
+              tierLabel={selectedTierLabel}
               onClick={() => onPick(pinnedActor)}
             />
           </>
@@ -1179,7 +1203,10 @@ function ActorPicker({
         open={open}
         onOpenChange={(v: boolean) => {
           setOpen(v);
-          if (!v) setFilter("");
+          if (!v) {
+            setFilter("");
+            setTierAgent(null);
+          }
         }}
         width="w-64"
         align="start"
@@ -1205,7 +1232,19 @@ function ActorPicker({
           )
         }
       >
-        {filteredAgents.length === 0 && filteredSquads.length === 0 ? (
+        {tierAgent && tierPick && onTierPick ? (
+          <ActorTierStep
+            agentName={tierAgent.name}
+            tierRole={tierAgent.tierRole}
+            onBack={() => setTierAgent(null)}
+            onPick={(pickedTierId) => {
+              onPick({ type: "agent", id: tierAgent.id });
+              onTierPick(pickedTierId);
+              setTierAgent(null);
+              setOpen(false);
+            }}
+          />
+        ) : filteredAgents.length === 0 && filteredSquads.length === 0 ? (
           query ? (
             <PickerEmpty />
           ) : (
@@ -1222,6 +1261,10 @@ function ActorPicker({
                     key={a.id}
                     selected={actor?.type === "agent" && actor.id === a.id}
                     onClick={() => {
+                      if (tierPick && onTierPick && isRoleAgent(a)) {
+                        setTierAgent({ id: a.id, name: a.name, tierRole: a.tier_role || undefined });
+                        return;
+                      }
                       onPick({ type: "agent", id: a.id });
                       setOpen(false);
                     }}
@@ -1256,16 +1299,59 @@ function ActorPicker({
   );
 }
 
+/**
+ * M-957: the Role's tier step inside the ActorPicker popover. The list is flat
+ * and scoped to the Role's tier_role table (Auto first), replacing the
+ * detached tier row that used to float under the actor line.
+ */
+function ActorTierStep({
+  agentName,
+  tierRole,
+  onBack,
+  onPick,
+}: {
+  agentName: string;
+  tierRole?: string;
+  onBack: () => void;
+  onPick: (tierId: string | null) => void;
+}) {
+  const wsId = useWorkspaceId();
+  const { data: tiers = [] } = useQuery(modelTiersOptions(wsId));
+  const { data: roleTiers } = useQuery({
+    ...modelTiersOptions(wsId, tierRole),
+    enabled: !!tierRole,
+  });
+  const eligible = useMemo(() => {
+    const source = tierRole ? (roleTiers ?? []) : tiers;
+    return source.filter(
+      (tier) =>
+        tier.enabled &&
+        !(tier.cooldown_until && new Date(tier.cooldown_until).getTime() > Date.now()),
+    );
+  }, [tiers, roleTiers, tierRole]);
+  return (
+    <>
+      <PickerItem selected={false} onClick={onBack}>
+        <span className="text-muted-foreground">← {agentName}</span>
+      </PickerItem>
+      <TierPickFlow tiers={eligible} onPick={onPick} onAuto={() => onPick(null)} />
+    </>
+  );
+}
+
 function ActorChip({
   actor,
   name,
   selected,
+  tierLabel,
   shortcut,
   onClick,
 }: {
   actor: ActorSelection;
   name: string;
   selected: boolean;
+  /** M-957: Role tier tag rendered inside the selected chip. */
+  tierLabel?: string;
   shortcut?: ShortcutChord;
   onClick: () => void;
 }) {
@@ -1279,7 +1365,7 @@ function ActorChip({
         aria-pressed={selected}
         onClick={onClick}
         className={cn(
-          "inline-flex h-6 min-w-0 max-w-36 items-center gap-1.5 rounded-md pr-2 pl-1 transition-colors cursor-pointer",
+          "inline-flex h-6 min-w-0 max-w-44 items-center gap-1.5 rounded-md pr-2 pl-1 transition-colors cursor-pointer",
           selected
             ? "bg-surface-selected font-medium text-surface-selected-foreground"
             : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -1287,6 +1373,14 @@ function ActorChip({
       >
         <ActorAvatar actorType={actor.type} actorId={actor.id} size="xs" />
         <span className="truncate">{name}</span>
+        {tierLabel && (
+          <span
+            data-testid="actor-tier-tag"
+            className="shrink-0 rounded-xs bg-muted px-1 py-0.5 text-micro font-normal text-muted-foreground"
+          >
+            {tierLabel}
+          </span>
+        )}
       </button>
     </TooltipHint>
   );

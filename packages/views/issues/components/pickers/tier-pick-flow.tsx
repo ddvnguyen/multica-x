@@ -1,21 +1,22 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { ModelTier, ModelTierMember } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { runtimeDisplayLabel, runtimeModelsOptions } from "@multica/core/runtimes";
+import { providerDisplayName, runtimeDisplayLabel, runtimeModelsOptions } from "@multica/core/runtimes";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { modelTierMembersOptions } from "@multica/core/workspace/queries";
 import { useT } from "../../../i18n";
+import { ProviderLogo } from "../../../runtimes/components/provider-logo";
 import { PickerItem, PickerSection } from "./property-picker";
-import { buildTierPickTree, tierPickModelCount } from "./tier-pick-tree";
+import { buildTierPickRows } from "./tier-pick-tree";
 
 /**
- * Fetches the member lists and runtime names a tier flow needs. The tier list
- * response intentionally carries only profiles (M-481), so one cached member
- * query per visible tier is the established pattern (tiers-tab.tsx does the
- * same). Callers pass the already agent-filtered tiers.
+ * Fetches the member lists and runtime metadata a tier flow needs. The tier
+ * list response intentionally carries only profiles (M-481), so one cached
+ * member query per visible tier is the established pattern (tiers-tab.tsx does
+ * the same). Callers pass the already agent-filtered tiers.
  */
 export function useTierPickData(tiers: readonly ModelTier[]) {
   const wsId = useWorkspaceId();
@@ -44,26 +45,26 @@ export function useTierPickData(tiers: readonly ModelTier[]) {
     [runtimeById],
   );
 
-  return { membersByTier, runtimeLabel };
+  return { membersByTier, runtimeLabel, runtimeById };
 }
 
 /**
- * M-493: the shared model → runtime step flow for picking one tier.
+ * M-957: the flat Role tier picker.
  *
- * A tier is a profile of ordered members, and a member is a (runtime, model)
- * mapping — the harness is derived from the runtime, so it is not a choice
- * (decision `01a20be2`, M-554). The first step picks the model, the second the
- * runtime that serves it; the leaf renders the tier config (`#name` and the
- * model) so the caller only needs the tier id.
+ * One row per eligible tier, ordered by the Role's tier `idx`, with Auto first
+ * when `onAuto` is supplied. Each row renders on two lines:
+ *   Line 1: `#tier-name` (plus `+N` when several members can run it)
+ *   Line 2: runtime icon + the model display name the run will actually use
  *
- * Model rows prefer the runtime catalog's display label: Freebuff-style
- * runtimes publish opaque ids (`m-8db1ccbba6`), and an id tells nobody what
- * model they are about to run (M-660). The id remains the fallback for a
- * runtime whose catalog is unavailable.
+ * The active member is the first enabled, non-cooling member in pick order
+ * (falling back to the tier's legacy columns), and its model id is resolved
+ * through the runtime catalog label so opaque ids like `m-8db1ccbba6` read as
+ * the model they mean (M-660). The full runtime name and tier details live in
+ * the row tooltip.
  *
  * The component is presentational: callers supply the already agent-filtered
- * tier list, their member map, and what to do with the pick. `onAuto` renders
- * the resolver row; omit it when Auto is not a valid choice.
+ * tier list and their member map. `onAuto` renders the resolver row; omit it
+ * when Auto is not a valid choice.
  */
 export function TierPickFlow({
   tiers,
@@ -73,8 +74,6 @@ export function TierPickFlow({
   onPick,
   onAuto,
   autoLabel,
-  selectedModelKey,
-  onModelChange,
 }: {
   tiers: readonly ModelTier[];
   /** Override the member data (e.g. an admin view that includes disabled rows). */
@@ -86,40 +85,27 @@ export function TierPickFlow({
   /** When supplied, an "Auto (resolver picks)" row is rendered first. */
   onAuto?: () => void;
   autoLabel?: string;
-  /** Optional controlled model step (used when the flow is embedded in a
-   *  larger picker that wants to remember where the user was). */
-  selectedModelKey?: string | null;
-  onModelChange?: (modelKey: string | null) => void;
 }) {
   const { t } = useT("issues");
   const autoData = useTierPickData(tiers);
   const effectiveMembers = membersByTier ?? autoData.membersByTier;
-  const effectiveRuntimeLabel = runtimeLabel ?? autoData.runtimeLabel;
-  const tree = useMemo(
-    () => buildTierPickTree(tiers, effectiveMembers, { runtimeLabel: effectiveRuntimeLabel }),
-    [tiers, effectiveMembers, effectiveRuntimeLabel],
+  const rows = useMemo(
+    () => buildTierPickRows(tiers, effectiveMembers),
+    [tiers, effectiveMembers],
   );
-  const [localModel, setLocalModel] = useState<string | null>(null);
 
-  const model = selectedModelKey === undefined ? localModel : selectedModelKey;
-  const setModel = (next: string | null) => {
-    if (selectedModelKey === undefined) setLocalModel(next);
-    else onModelChange?.(next);
-  };
-
-  // One catalog per runtime in the tree, so every model row can show the name
-  // the runtime itself uses. Bounded by the number of runtimes, not members.
+  // One catalog per runtime a row can run on, so the row names the model the
+  // runtime itself calls it. Bounded by the number of runtimes, not tiers.
   const runtimeIds = useMemo(
     () =>
       [
         ...new Set(
-          tree
-            .flatMap((candidate) => candidate.harnesses.flatMap((harness) => harness.entries))
-            .map((entry) => entry.runtimeId)
+          rows
+            .map((row) => row.runtimeId)
             .filter((id): id is string => Boolean(id)),
         ),
       ].sort(),
-    [tree],
+    [rows],
   );
   const catalogQueries = useQueries({
     queries: runtimeIds.map((runtimeId) => runtimeModelsOptions(runtimeId)),
@@ -134,16 +120,7 @@ export function TierPickFlow({
     [catalogQueries, runtimeIds],
   );
 
-  const currentModel = tree.find((candidate) => candidate.key === model);
-  const entries = useMemo(
-    () =>
-      [...(currentModel?.harnesses.flatMap((harness) => harness.entries) ?? [])].sort(
-        (a, b) => a.order - b.order,
-      ),
-    [currentModel],
-  );
-
-  if (tree.length === 0) {
+  if (rows.length === 0) {
     return (
       <div className="px-3 py-4 text-center text-caption text-muted-foreground">
         {t(($) => $.pickers.tier.tier_none_hint)}
@@ -151,78 +128,54 @@ export function TierPickFlow({
     );
   }
 
-  if (!currentModel) {
-    return (
-      <>
-        <PickerSection label={t(($) => $.pickers.tier.pick_model)}>
-          {onAuto && (
-            <PickerItem selected={!selectedTierId} onClick={onAuto}>
-              <span className="truncate">{autoLabel ?? t(($) => $.pickers.tier.tier_auto)}</span>
-            </PickerItem>
-          )}
-          {tree.map((candidate) => {
-            // A model served by exactly one runtime has nothing to choose on
-            // step two, so picking it picks its single tier directly (M-683).
-            const candidateEntries = candidate.harnesses.flatMap((harness) => harness.entries);
-            const singleEntry = candidateEntries.length === 1 ? candidateEntries[0] : undefined;
-            return (
-              <PickerItem
-                key={candidate.key}
-                selected={singleEntry ? selectedTierId === singleEntry.tier.id : false}
-                onClick={() => {
-                  if (singleEntry) onPick(singleEntry.tier.id);
-                  else setModel(candidate.key);
-                }}
-                tooltip={
-                  singleEntry
-                    ? singleEntry.runtimeLabel
-                    : t(($) => $.pickers.tier.pick_model_count, {
-                        count: tierPickModelCount(candidate),
-                      })
-                }
-              >
-                <span className="block min-w-0 flex-1 text-left">
-                  <span className="block truncate text-label font-medium">
-                    {modelLabel(
-                      singleEntry?.runtimeId ?? candidate.harnesses[0]?.entries[0]?.runtimeId,
-                      candidate.label,
-                    ) ?? candidate.label}
-                  </span>
-                  {singleEntry && (
-                    <span className="mt-0.5 block truncate text-micro text-muted-foreground">
-                      {singleEntry.runtimeLabel} · {singleEntry.tierLabel}
+  return (
+    <>
+      {onAuto && (
+        <PickerItem selected={!selectedTierId} onClick={onAuto}>
+          <span className="truncate">{autoLabel ?? t(($) => $.pickers.tier.tier_auto)}</span>
+        </PickerItem>
+      )}
+      <PickerSection label={t(($) => $.pickers.tier.tier_group)}>
+        {rows.map((row) => {
+          const runtime = row.runtimeId ? autoData.runtimeById.get(row.runtimeId) : undefined;
+          const runtimeText = row.runtimeId
+            ? (runtimeLabel?.(row.runtimeId) ?? autoData.runtimeLabel(row.runtimeId) ??
+              (runtime ? runtimeDisplayLabel(runtime) : undefined))
+            : row.provider
+              ? providerDisplayName(row.provider)
+              : undefined;
+          const modelText = modelLabel(row.runtimeId, row.model) ?? row.model;
+          const tooltip = [runtimeText, `#${row.tier.name}`, modelText]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            <PickerItem
+              key={row.tier.id}
+              selected={selectedTierId === row.tier.id}
+              onClick={() => onPick(row.tier.id)}
+              tooltip={tooltip}
+            >
+              <span className="block min-w-0 flex-1 text-left">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-label font-medium">#{row.tier.name}</span>
+                  {row.activeMemberCount > 1 && (
+                    <span className="shrink-0 rounded-xs bg-muted px-1 text-micro text-muted-foreground">
+                      +{row.activeMemberCount - 1}
                     </span>
                   )}
                 </span>
-              </PickerItem>
-            );
-          })}
-        </PickerSection>
-      </>
-    );
-  }
-
-  return (
-    <>
-      <PickerItem selected={false} onClick={() => setModel(null)}>
-        <span className="text-muted-foreground">{t(($) => $.pickers.tier.back_to_models)}</span>
-      </PickerItem>
-      <PickerSection label={t(($) => $.pickers.tier.pick_runtime)}>
-        {entries.map((entry) => (
-          <PickerItem
-            key={entry.key}
-            selected={selectedTierId === entry.tier.id}
-            onClick={() => onPick(entry.tier.id)}
-            tooltip={entry.runtimeLabel}
-          >
-            <span className="block min-w-0 flex-1 text-left">
-              <span className="block truncate text-label font-medium">{entry.runtimeLabel}</span>
-              <span className="mt-0.5 block truncate text-micro text-muted-foreground">
-                {entry.tierLabel} · {modelLabel(entry.runtimeId, entry.model) ?? entry.modelLabel}
+                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground">
+                  <ProviderLogo
+                    provider={row.provider || row.tier.provider || ""}
+                    runtime={runtime}
+                    className="size-3.5 shrink-0"
+                  />
+                  <span className="truncate">{modelText || "—"}</span>
+                </span>
               </span>
-            </span>
-          </PickerItem>
-        ))}
+            </PickerItem>
+          );
+        })}
       </PickerSection>
     </>
   );
