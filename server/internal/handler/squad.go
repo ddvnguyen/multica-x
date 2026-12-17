@@ -15,6 +15,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -1396,16 +1397,27 @@ func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, au
 		}
 	}
 
+	// M-994: mention + assign coalescing for squad leaders.
+	var mentionComments []string
+	if run, ok := middleware.TaskRunFromContext(ctx); ok && run.TaskID.Valid {
+		mentionComments = h.recentMentionCommentIDs(ctx, uuidToString(issue.ID), uuidToString(squad.LeaderID), uuidToString(run.TaskID))
+	}
 	// The member who performed the assign/promote is the accountable human for the
 	// leader run (MUL-4302 §4) — the same principal the gate above judged. An agent
 	// author is not a human, so only a member actor is threaded.
+	var task db.AgentTaskQueue
 	if workflowHandoff {
-		_, err = h.TaskService.EnqueueTaskForWorkflowSquadLeaderWithCorrection(ctx, issue, squad.LeaderID, squad.ID, handoffNote, memberActorUserID(authorType, authorID), wasCorrected)
+		task, err = h.TaskService.EnqueueTaskForWorkflowSquadLeaderWithCorrection(ctx, issue, squad.LeaderID, squad.ID, handoffNote, memberActorUserID(authorType, authorID), wasCorrected)
 	} else {
-		_, err = h.TaskService.EnqueueTaskForSquadLeaderWithHandoffAndCorrection(ctx, issue, squad.LeaderID, squad.ID, handoffNote, memberActorUserID(authorType, authorID), wasCorrected)
+		task, err = h.TaskService.EnqueueTaskForSquadLeaderWithHandoffAndCorrection(ctx, issue, squad.LeaderID, squad.ID, handoffNote, memberActorUserID(authorType, authorID), wasCorrected)
 	}
 	if err != nil {
 		return issueEnqueueFailure(issue, squad.LeaderID, err)
+	}
+	if len(mentionComments) > 0 {
+		if run, ok := middleware.TaskRunFromContext(ctx); ok && run.TaskID.Valid {
+			h.foldMentionCommentsIntoTask(ctx, task.ID, issue, squad.LeaderID, mentionComments, run.TaskID)
+		}
 	}
 	return DispatchQueued, ReasonQueued
 }

@@ -2966,6 +2966,22 @@ func (h *Handler) enqueueSingleCommentTriggerWithOutcome(ctx context.Context, is
 	fail := func(err error) (DispatchStatus, DispatchReasonCode, error) {
 		return DispatchBlocked, commentEnqueueFailureReason(err), err
 	}
+	// M-994: mention + assign coalescing. When an agent posts a comment
+	// mentioning an agent within 30s of assigning the same issue (same actor),
+	// fold the mention into the existing assignment task instead of spawning
+	// a second run. Member actors (no task run) are never coalesced.
+	if triggerCommentID.Valid {
+		if run, ok := middleware.TaskRunFromContext(ctx); ok && run.TaskID.Valid {
+			assignTaskID := h.recentAssignmentTask(ctx, uuidToString(issue.ID), uuidToString(trigger.Agent.ID), uuidToString(run.TaskID))
+			if assignTaskID != "" {
+				if _, err := h.DB.Exec(ctx, `UPDATE agent_task_queue SET trigger_comment_id = $2, trigger_summary = $3 WHERE id = $1`, assignTaskID, triggerCommentID, h.TaskService.BuildCommentTriggerSummary(ctx, issue.WorkspaceID, triggerCommentID)); err != nil {
+					slog.Warn("mention+assign coalesce: update assignment task failed", "error", err)
+				} else {
+					return DispatchCoalesced, ReasonCoalesced, nil
+				}
+			}
+		}
+	}
 	switch trigger.Source {
 	case commentTriggerSourceIssueAssignee:
 		if trigger.Squad != nil {
