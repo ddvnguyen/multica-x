@@ -635,6 +635,19 @@
   "properties": {
     "title": "プロパティ",
     "description": "タスクにカスタム項目を追加します。",
+    "create_form": {
+      "title": "新規タスクフォーム",
+      "description": "手動作成フォームに表示するカスタムプロパティとその順序、必須項目を選択します。",
+      "empty": "新規タスクフォームを設定するにはプロパティを作成してください。",
+      "show": "表示",
+      "required": "必須",
+      "show_aria": "新規タスクフォームに {{name}} を表示",
+      "required_aria": "新規タスクフォームで {{name}} を必須にする",
+      "move_up": "{{name}} を上に移動",
+      "move_down": "{{name}} を下に移動",
+      "saved": "新規タスクフォームを保存しました。",
+      "save_failed": "新規タスクフォームを保存できませんでした。"
+    },
     "search_placeholder": "名前で絞り込み...",
     "new_property": "新規プロパティ",
     "show_archived": "アーカイブ済みを表示",

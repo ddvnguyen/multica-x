@@ -130,6 +130,7 @@
     "./labels/queries": "./labels/queries.ts",
     "./labels/mutations": "./labels/mutations.ts",
     "./properties": "./properties/index.ts",
+    "./properties/create-form": "./properties/create-form.ts",
     "./properties/queries": "./properties/queries.ts",
     "./properties/mutations": "./properties/mutations.ts",
     "./quick-actions": "./quick-actions/index.ts",

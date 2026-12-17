@@ -638,6 +638,19 @@
   "properties": {
     "title": "Propiedades",
     "description": "Añade campos personalizados a las tareas.",
+    "create_form": {
+      "title": "Formulario de nueva tarea",
+      "description": "Elige qué propiedades personalizadas aparecen en el formulario manual de nueva tarea, en qué orden y cuáles son obligatorias.",
+      "empty": "Crea una propiedad para configurar el formulario de nueva tarea.",
+      "show": "Mostrar",
+      "required": "Obligatoria",
+      "show_aria": "Mostrar {{name}} en el formulario de nueva tarea",
+      "required_aria": "Hacer obligatoria {{name}} en el formulario de nueva tarea",
+      "move_up": "Subir {{name}}",
+      "move_down": "Bajar {{name}}",
+      "saved": "Formulario de nueva tarea guardado.",
+      "save_failed": "No se pudo guardar el formulario de nueva tarea."
+    },
     "search_placeholder": "Filtrar por nombre...",
     "new_property": "Nueva propiedad",
     "show_archived": "Mostrar archivadas",

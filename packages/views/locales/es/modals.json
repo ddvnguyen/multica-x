@@ -151,6 +151,7 @@
     "repos_remove_aria": "Quitar {{repo}}"
   },
   "create_issue": {
+    "property_required": "Obligatoria",
     "sr_manual": "Nueva tarea",
     "sr_agent": "Crear tarea con agente",
     "manual_breadcrumb": "Crear manualmente",

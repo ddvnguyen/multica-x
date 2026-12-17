@@ -172,6 +172,7 @@
     "repos_pill_count_many": "{{count}} репозиториев"
   },
   "create_issue": {
+    "property_required": "Обязательное",
     "sr_manual": "Новая задача",
     "sr_agent": "Создать задачу с агентом",
     "manual_breadcrumb": "Создать вручную",

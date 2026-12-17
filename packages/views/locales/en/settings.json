@@ -659,6 +659,19 @@
   "properties": {
     "title": "Properties",
     "description": "Add custom fields to issues.",
+    "create_form": {
+      "title": "New-issue form",
+      "description": "Choose which custom properties appear on the manual new-issue form, in what order, and which are required.",
+      "empty": "Create a property to configure the new-issue form.",
+      "show": "Show",
+      "required": "Required",
+      "show_aria": "Show {{name}} on the new-issue form",
+      "required_aria": "Require {{name}} on the new-issue form",
+      "move_up": "Move {{name}} up",
+      "move_down": "Move {{name}} down",
+      "saved": "New-issue form saved.",
+      "save_failed": "Could not save the new-issue form."
+    },
     "search_placeholder": "Filter by name...",
     "new_property": "New property",
     "show_archived": "Show archived",

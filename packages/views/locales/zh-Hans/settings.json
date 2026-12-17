@@ -635,6 +635,19 @@
   "properties": {
     "title": "属性",
     "description": "为任务添加自定义字段。",
+    "create_form": {
+      "title": "新建任务表单",
+      "description": "选择手动新建任务表单中显示哪些自定义属性、显示顺序以及哪些为必填项。",
+      "empty": "创建属性以配置新建任务表单。",
+      "show": "显示",
+      "required": "必填",
+      "show_aria": "在新建任务表单中显示 {{name}}",
+      "required_aria": "在新建任务表单中将 {{name}} 设为必填",
+      "move_up": "上移 {{name}}",
+      "move_down": "下移 {{name}}",
+      "saved": "新建任务表单已保存。",
+      "save_failed": "无法保存新建任务表单。"
+    },
     "search_placeholder": "按名称筛选...",
     "new_property": "新建属性",
     "show_archived": "显示已归档",
