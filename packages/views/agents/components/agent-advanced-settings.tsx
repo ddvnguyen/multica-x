@@ -242,7 +242,7 @@ export function AgentAdvancedSettings({
                               : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                           )}
                         >
-                          {t(($) => $.tabs[item.labelKey])}
+                          {t(($) => $.tabs[item.labelKey as keyof typeof $.tabs])}
                         </button>
                       );
                     })}
@@ -261,7 +261,7 @@ export function AgentAdvancedSettings({
                 )}
               >
                 <h2 className="text-title-sm font-medium text-balance">
-                  {t(($) => $.tabs[active.labelKey])}
+                  {t(($) => $.tabs[active.labelKey as keyof typeof $.tabs])}
                 </h2>
                 <div className="mt-6">
                   {active.id === "general" && (

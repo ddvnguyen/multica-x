@@ -182,17 +182,17 @@ function ThemeThumb({ theme }: { theme: ThemeSample }) {
 }
 
 function ThemesArt() {
-  const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   return (
     <Surface className="top-4 left-6 w-[30rem]">
       <div className="flex items-center gap-2 px-4 pt-3">
-        <span className="text-body font-semibold">{t(($) => $.appearance.store.title)}</span>
+        <span className="text-body font-semibold">{tMoct(($) => $.settings.appearance.store.title)}</span>
         <span className="rounded-sm bg-muted px-1.5 text-micro font-medium text-muted-foreground">
-          {t(($) => $.appearance.import.beta)}
+          {tMoct(($) => $.settings.appearance.import.beta)}
         </span>
         <div className="ml-3 flex h-7 w-44 items-center gap-1.5 rounded-md px-2 text-caption text-muted-foreground ring-1 ring-border">
           <Search className="size-3.5 shrink-0" />
-          <span className="truncate">{t(($) => $.appearance.store.search)}</span>
+          <span className="truncate">{tMoct(($) => $.settings.appearance.store.search)}</span>
         </div>
       </div>
       <div className="grid grid-cols-3 gap-2.5 p-4 pt-3">
@@ -206,16 +206,16 @@ function ThemesArt() {
               </div>
               <div className="mt-1.5 flex items-center justify-between gap-2">
                 <span className="truncate text-micro text-muted-foreground">
-                  {t(($) => $.appearance.store.by, { author: SAMPLE.author })}
+                  {tMoct(($) => $.settings.appearance.store.by, { author: SAMPLE.author })}
                 </span>
                 {theme.inUse ? (
                   <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 text-micro font-medium text-muted-foreground">
                     <Check className="size-3" />
-                    {t(($) => $.appearance.store.in_use)}
+                    {tMoct(($) => $.settings.appearance.store.in_use)}
                   </span>
                 ) : (
                   <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-primary px-1.5 text-micro font-medium text-primary-foreground">
-                    {t(($) => $.appearance.store.install)}
+                    {tMoct(($) => $.settings.appearance.store.install)}
                   </span>
                 )}
               </div>

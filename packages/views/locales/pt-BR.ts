@@ -25,6 +25,7 @@ import ptBRUsage from "./pt-BR/usage.json";
 import ptBRUi from "./pt-BR/ui.json";
 import ptBRSquads from "./pt-BR/squads.json";
 import ptBRBilling from "./pt-BR/billing.json";
+import ptBRMoct from "./pt-BR/moct.json";
 
 const resources: LocaleResources = {
   docs: ptBRDocs,
@@ -53,8 +54,6 @@ const resources: LocaleResources = {
   ui: ptBRUi,
   squads: ptBRSquads,
   billing: ptBRBilling,
-  decisions: ptBRDecisions,
-  reports: ptBRReports,
   moct: ptBRMoct,
 };
 

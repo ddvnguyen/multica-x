@@ -866,11 +866,11 @@ function RunDayList({ timeline, issueId, showIssue }: { timeline: RunTimeline; i
 }
 
 function useStatusReason(task: AgentTask): string | null {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const { t: tAgents } = useT("agents");
   const { getActorName } = useActorName();
   if (task.status === "cancelled" && task.reassigned_to_agent_id) {
-    return t(($) => $.inline_run.reassigned_to_agent, {
+    return tMoct(($) => $.issues.inline_run.reassigned_to_agent, {
       name: getActorName("agent", task.reassigned_to_agent_id),
     });
   }

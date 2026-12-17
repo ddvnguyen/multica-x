@@ -43,6 +43,7 @@ export function docThreadRuns(runs: readonly DocTaskRun[], threadId: string): Do
 
 export function DocThreadRun({ docId, run }: { docId: string; run: DocTaskRun }) {
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const { t: tAgents } = useT("agents");
   const { t: tDocs } = useT("docs");
   const { getActorName } = useActorName();
@@ -84,7 +85,7 @@ export function DocThreadRun({ docId, run }: { docId: string; run: DocTaskRun })
           size="icon-xs"
           variant="ghost"
           className="ml-auto text-muted-foreground"
-          label={stopping ? t(($) => $.inline_run.stopping) : t(($) => $.inline_run.stop)}
+          label={stopping ? tMoct(($) => $.issues.inline_run.stopping) : tMoct(($) => $.issues.inline_run.stop)}
           disabled={stopping}
           onClick={() => setConfirmStop(true)}
         >

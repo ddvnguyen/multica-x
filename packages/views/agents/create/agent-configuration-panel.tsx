@@ -85,6 +85,7 @@ export function AgentConfigurationPanel({
   runtimeSummary?: ReactNode;
 }) {
   const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const conversationStartersSupported = useConfigStore(
     (state) => state.agentConversationStartersSupported,
   );
@@ -201,23 +202,23 @@ export function AgentConfigurationPanel({
       </SettingsSection>
       {roleTypeEnabled ? (
         <SettingsSection
-          title={t(($) => $.creation_studio.sections.type)}
+          title={tMoct(($) => $.agents.creation_studio.sections.type)}
         >
           <SettingsCard>
             <DraftFieldRow
               compact={compact}
-              label={t(($) => $.creation_studio.type_label)}
-              description={t(($) => $.creation_studio.type_hint)}
+              label={tMoct(($) => $.agents.creation_studio.type_label)}
+              description={tMoct(($) => $.agents.creation_studio.type_hint)}
             >
               <div
                 className="flex gap-2"
                 role="radiogroup"
-                aria-label={t(($) => $.creation_studio.type_label)}
+                aria-label={tMoct(($) => $.agents.creation_studio.type_label)}
               >
                 {(
                   [
-                    { value: undefined, label: t(($) => $.creation_studio.type_agent) },
-                    { value: "role", label: t(($) => $.creation_studio.type_role) },
+                    { value: undefined, label: tMoct(($) => $.agents.creation_studio.type_agent) },
+                    { value: "role", label: tMoct(($) => $.agents.creation_studio.type_role) },
                   ] as const
                 ).map((option) => {
                   const selected =
@@ -247,17 +248,17 @@ export function AgentConfigurationPanel({
             {isRole ? (
               <DraftFieldRow
                 compact={compact}
-                label={t(($) => $.creation_studio.tier_role_label)}
-                description={t(($) => $.creation_studio.tier_role_hint)}
+                label={tMoct(($) => $.agents.creation_studio.tier_role_label)}
+                description={tMoct(($) => $.agents.creation_studio.tier_role_hint)}
               >
                 <select
-                  aria-label={t(($) => $.creation_studio.tier_role_label)}
+                  aria-label={tMoct(($) => $.agents.creation_studio.tier_role_label)}
                   value={draft.tierRole ?? ""}
                   onChange={(event) => set("tierRole", event.target.value)}
                   className="max-w-64 truncate rounded-md border bg-background px-2 py-1.5 text-body"
                 >
                   <option value="">
-                    {t(($) => $.creation_studio.tier_role_none)}
+                    {tMoct(($) => $.agents.creation_studio.tier_role_none)}
                   </option>
                   {tierRoles.map((entry) => (
                     <option key={entry.key} value={entry.key}>
@@ -296,7 +297,7 @@ export function AgentConfigurationPanel({
           </DraftFieldRow>
           {isRole ? (
             <p className="px-4 py-3 text-caption text-muted-foreground">
-              {t(($) => $.creation_studio.role_skills_note)}
+              {tMoct(($) => $.agents.creation_studio.role_skills_note)}
             </p>
           ) : qoderRuntime ? (
             <p className="px-4 py-3 text-caption text-muted-foreground">

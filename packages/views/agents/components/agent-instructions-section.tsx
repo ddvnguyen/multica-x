@@ -71,6 +71,7 @@ export function AgentInstructionsSection({
   onUpdate: (id: string, data: Record<string, unknown>) => Promise<void>;
 }) {
   const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const [editing, setEditing] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -112,7 +113,7 @@ export function AgentInstructionsSection({
     roleTypeEnabled && !isRoleAgent(agent) ? (agent.implements_role_id ?? null) : null;
 
   const title = showingRole
-    ? t(($) => $.sections.instructions_role_title)
+    ? tMoct(($) => $.agents.sections.instructions_role_title)
     : t(($) => $.tabs.instructions);
   const ownInstructions = agent.instructions ?? "";
 
@@ -154,7 +155,7 @@ export function AgentInstructionsSection({
         <>
           {showingRole ? (
             <p className="text-body text-muted-foreground">
-              {t(($) => $.sections.instructions_role_hint)}
+              {tMoct(($) => $.agents.sections.instructions_role_hint)}
             </p>
           ) : null}
           {editing ? (
@@ -168,7 +169,7 @@ export function AgentInstructionsSection({
             />
           ) : showingRole && !ownInstructions.trim() ? (
             <p className="rounded-lg border border-dashed bg-card px-4 py-3 text-body text-muted-foreground">
-              {t(($) => $.sections.instructions_role_empty)}
+              {tMoct(($) => $.agents.sections.instructions_role_empty)}
             </p>
           ) : showingRole ? (
             <InstructionsPreview content={ownInstructions} />
@@ -184,7 +185,7 @@ export function AgentInstructionsSection({
           {showingRole && !editing ? (
             <div className="space-y-1">
               <p className="text-caption font-medium">
-                {t(($) => $.sections.instructions_role_skills)}
+                {tMoct(($) => $.agents.sections.instructions_role_skills)}
               </p>
               <RoleSkills skills={agent.skills ?? []} />
             </div>
@@ -242,7 +243,7 @@ function InstructionsFromRole({
   roleId: string;
   fallbackInstructions: string;
 }) {
-  const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const paths = useWorkspacePaths();
   const { data, isLoading, isError } = useRolePreview(agentId, true);
   if (isLoading || isError || !data) {
@@ -254,7 +255,7 @@ function InstructionsFromRole({
         href={paths.agentDetail(roleId)}
         className="text-caption font-medium text-brand hover:underline"
       >
-        {t(($) => $.sections.instructions_inherited_from, {
+        {tMoct(($) => $.agents.sections.instructions_inherited_from, {
           name: data.role_name ?? roleId.slice(0, 8),
         })}
       </AppLink>
@@ -271,7 +272,7 @@ function InstructionsFromRole({
         </div>
       ) : (
         <p className="text-body text-muted-foreground">
-          {t(($) => $.sections.instructions_no_additions)}
+          {tMoct(($) => $.agents.sections.instructions_no_additions)}
         </p>
       )}
       <RoleSkills skills={data.skills} />
@@ -284,7 +285,7 @@ function RoleSkills({
 }: {
   skills: ReadonlyArray<{ id: string; name: string; source?: string | null }>;
 }) {
-  const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   if (skills.length === 0) return null;
   return (
     <ul className="space-y-0.5">
@@ -292,8 +293,8 @@ function RoleSkills({
         <li key={skill.id} className="flex items-center gap-1.5 text-caption">
           <span className="rounded-md bg-muted px-1.5 py-0.5">
             {skill.source === "agent"
-              ? t(($) => $.inspector.role_preview_skill_agent)
-              : t(($) => $.inspector.role_preview_skill_role)}
+              ? tMoct(($) => $.agents.inspector.role_preview_skill_agent)
+              : tMoct(($) => $.agents.inspector.role_preview_skill_role)}
           </span>
           <span className="truncate">{skill.name}</span>
         </li>

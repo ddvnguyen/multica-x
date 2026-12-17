@@ -48,7 +48,7 @@ export function formatAgentNames(locale: string, names: string[]): string {
 
 /** "Added to Lambda's run": marks a message that steered a running turn. */
 export function SteerBadge({ issueId, entry }: { issueId: string; entry: TimelineEntry }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const locale = useLocale();
   const receipts = commentSupplementReceipts(entry);
   const { getActorName } = useActorName();
@@ -63,7 +63,7 @@ export function SteerBadge({ issueId, entry }: { issueId: string; entry: Timelin
       <CornerDownRight aria-hidden className="size-3 shrink-0" />
       <span className="truncate">
         {names !== null
-          ? t(($) => $.inline_run.steer_badge, { names })
+          ? tMoct(($) => $.issues.inline_run.steer_badge, { names })
           : <BadgeLegacyName issueId={issueId} receipt={receipts[0]!} />}
       </span>
     </span>
@@ -71,9 +71,9 @@ export function SteerBadge({ issueId, entry }: { issueId: string; entry: Timelin
 }
 
 function BadgeLegacyName({ issueId, receipt }: { issueId: string; receipt: CommentSupplementReceipt }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const { name } = useReceiptAgentName(issueId, receipt);
-  return <>{t(($) => $.inline_run.steer_badge, { names: name })}</>;
+  return <>{tMoct(($) => $.issues.inline_run.steer_badge, { names: name })}</>;
 }
 
 /** One line per running turn the message steered, following its delivery. */
@@ -94,7 +94,7 @@ function SteerReceipt({ issueId, entry, receipt }: {
   entry: TimelineEntry;
   receipt: CommentSupplementReceipt;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const { name, task } = useReceiptAgentName(issueId, receipt);
   const retry = useRetryTaskSupplement(issueId);
   const resend = useCreateComment(issueId);
@@ -121,7 +121,7 @@ function SteerReceipt({ issueId, entry, receipt }: {
       await resend.mutateAsync({ content, parentId, suppressAgentIds: others.length > 0 ? others : undefined });
       setResent(true);
     } catch {
-      toast.error(t(($) => $.inline_run.steer_resend_failed));
+      toast.error(tMoct(($) => $.issues.inline_run.steer_resend_failed));
     } finally {
       setResending(false);
     }
@@ -131,7 +131,7 @@ function SteerReceipt({ issueId, entry, receipt }: {
     return (
       <p role="status" className="flex items-center gap-1.5 text-caption text-muted-foreground">
         <Spinner aria-hidden className="size-3.5 motion-reduce:animate-none" />
-        <span>{t(($) => $.inline_run.steer_waiting, { name })}</span>
+        <span>{tMoct(($) => $.issues.inline_run.steer_waiting, { name })}</span>
       </p>
     );
   }
@@ -139,7 +139,7 @@ function SteerReceipt({ issueId, entry, receipt }: {
     return (
       <p className="flex items-center gap-1.5 text-caption text-muted-foreground">
         <Check aria-hidden className="size-3.5 shrink-0 text-success" />
-        <span>{t(($) => $.inline_run.steer_read, { name })}</span>
+        <span>{tMoct(($) => $.issues.inline_run.steer_read, { name })}</span>
       </p>
     );
   }
@@ -148,35 +148,35 @@ function SteerReceipt({ issueId, entry, receipt }: {
   // task status can show it before the receipt update arrives.
   const reasonCode = inFlight ? "turn_ended" : receipt.failure_reason;
   const reason = reasonCode === "turn_ended"
-    ? t(($) => $.inline_run.supplement_failure_turn_ended)
+    ? tMoct(($) => $.issues.inline_run.supplement_failure_turn_ended)
     : reasonCode === "turn_not_started"
-      ? t(($) => $.inline_run.supplement_failure_turn_not_started)
+      ? tMoct(($) => $.issues.inline_run.supplement_failure_turn_not_started)
       : reasonCode === "provider_rejected"
-        ? t(($) => $.inline_run.supplement_failure_provider_rejected)
+        ? tMoct(($) => $.issues.inline_run.supplement_failure_provider_rejected)
         : reasonCode === "timeout"
-          ? t(($) => $.inline_run.supplement_failure_timeout)
-          : t(($) => $.inline_run.supplement_failure_unknown);
+          ? tMoct(($) => $.issues.inline_run.supplement_failure_timeout)
+          : tMoct(($) => $.issues.inline_run.supplement_failure_unknown);
   const canRetry = !terminal && reasonCode !== "turn_ended";
   return (
     <div role="alert" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-destructive">
       <span className="inline-flex items-center gap-1.5">
         <AlertCircle aria-hidden className="size-3.5 shrink-0" />
-        {t(($) => $.inline_run.steer_not_received, { name, reason })}
+        {tMoct(($) => $.issues.inline_run.steer_not_received, { name, reason })}
       </span>
       {canRetry && (
         <Button type="button" size="xs" variant="outline" className="text-foreground" disabled={retry.isPending}
           onClick={() => retry.mutate({ taskId: receipt.task_id, commentId: entry.id }, {
-            onError: () => toast.error(t(($) => $.inline_run.supplement_retry_failed)),
+            onError: () => toast.error(tMoct(($) => $.issues.inline_run.supplement_retry_failed)),
           })}>
           {retry.isPending ? <Loader2 className="size-3 motion-safe:animate-spin motion-reduce:animate-none" /> : <RotateCcw className="size-3" />}
-          {t(($) => $.inline_run.supplement_retry)}
+          {tMoct(($) => $.issues.inline_run.supplement_retry)}
         </Button>
       )}
       {!resent && (
         <Button type="button" size="xs" variant="outline" className="text-foreground" disabled={resending || resend.isPending}
           onClick={() => void resendToAgent()}>
           {resending || resend.isPending ? <Loader2 className="size-3 motion-safe:animate-spin motion-reduce:animate-none" /> : <CornerDownRight className="size-3" />}
-          {t(($) => $.inline_run.steer_resend)}
+          {tMoct(($) => $.issues.inline_run.steer_resend)}
         </Button>
       )}
     </div>
