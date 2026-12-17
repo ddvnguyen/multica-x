@@ -304,8 +304,14 @@ printf '%s\n' '{"v":1,"type":"result","request_id":"task-q","status":"completed"
 			t.Fatal("SupplementReady false while the question is parked")
 		}
 		supplementCalls++
-		supplementErr = session.Supplement(context.Background(),
+		res, err := session.Supplement(context.Background(),
 			"[ADDITIONAL GUIDANCE] Human \"Alice\" added guidance while you were working.\n\nHuman message:\nApprove", "steer")
+		supplementErr = err
+		if res != nil {
+			if e := <-res.Done; e != nil && supplementErr == nil {
+				supplementErr = e
+			}
+		}
 	}
 	if supplementCalls != 1 {
 		t.Fatalf("question messages = %d, want 1", supplementCalls)
@@ -338,7 +344,7 @@ printf '%s\n' '{"v":1,"type":"result","request_id":"task-q","status":"completed"
 	if result.Status != "completed" {
 		t.Fatalf("bad result: %#v", result)
 	}
-	if err := session.Supplement(context.Background(), "again", "steer"); err == nil || !strings.Contains(err.Error(), "no question is pending") {
+	res, err := session.Supplement(context.Background(), "again", "steer"); if res != nil { if e := <-res.Done; e != nil { err = e } }; if err == nil || !strings.Contains(err.Error(), "no question is pending") {
 		t.Fatalf("second Supplement should report no pending question, got %v", err)
 	}
 }
@@ -372,7 +378,16 @@ printf '%s\n' '{"v":1,"type":"result","request_id":"task-old","status":"complete
 				t.Fatal("SupplementReady false after the session frame")
 			}
 			go func() {
-				supplementErr <- session.Supplement(context.Background(), "answer me", "steer")
+				res, err := session.Supplement(context.Background(), "answer me", "steer")
+				if err != nil {
+					supplementErr <- err
+					return
+				}
+				if res != nil {
+					supplementErr <- <-res.Done
+				} else {
+					supplementErr <- nil
+				}
 			}()
 		}
 	}
@@ -730,7 +745,18 @@ printf '%s\n' '{"v":1,"type":"result","request_id":"task-s","status":"completed"
 			supplementErr := make(chan error, 1)
 			for message := range session.Messages {
 				if message.Type == MessageStatus {
-					go func() { supplementErr <- session.Supplement(context.Background(), "use staging", "steer") }()
+					go func() {
+						res, err := session.Supplement(context.Background(), "use staging", "steer")
+						if err != nil {
+							supplementErr <- err
+							return
+						}
+						if res != nil {
+							supplementErr <- <-res.Done
+						} else {
+							supplementErr <- nil
+						}
+					}()
 				}
 			}
 			if result := <-session.Result; result.Status != "completed" {
@@ -776,7 +802,7 @@ func TestDshSupplementUnsupportedNamesTheMissingCapability(t *testing.T) {
 				inboxStateCh:     make(chan dshInboxState, 1),
 				writeCommand:     func(any) error { wrote = true; return nil },
 			}
-			err := dshSupplement(state, "Human message:\nhi", tc.mode, context.Background())
+			_, err := dshSupplement(state, "Human message:\nhi", tc.mode, context.Background())
 			if err == nil {
 				t.Fatal("expected a capability refusal")
 			}

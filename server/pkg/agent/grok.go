@@ -623,7 +623,7 @@ func (b *grokBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 
 	session := &Session{Messages: msgStream.ch, Result: resCh}
 	if opts.EnableTaskSupplement {
-		session.Supplement = supplements.send
+		session.Supplement = wrapSupplement(supplements.send)
 		session.SupplementReady = supplements.ready
 	}
 	return session, nil

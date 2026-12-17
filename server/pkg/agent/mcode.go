@@ -487,9 +487,10 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 
 	session := &Session{Messages: msgStream.ch, Result: resCh}
 	if opts.EnableTaskSupplement {
-		session.Supplement = func(ctx context.Context, text string, _ string) error {
+		__legacySupp := func(ctx context.Context, text string, _ string) error {
 			return supplements.send(ctx, text)
 		}
+		session.Supplement = wrapSupplement(__legacySupp)
 		session.SupplementReady = supplements.ready
 	}
 	return session, nil

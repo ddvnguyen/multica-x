@@ -198,7 +198,7 @@ func TestGrokSupplementTargetsActivePrompt(t *testing.T) {
 			messages = append(messages, msg)
 		}
 	}()
-	if err := session.Supplement(ctx, "Reply with 111 instead of continuing the task.", "steer"); err != nil {
+	res, err := session.Supplement(ctx, "Reply with 111 instead of continuing the task.", "steer"); if res != nil { if e := <-res.Done; e != nil { err = e } }; if err != nil {
 		t.Fatalf("send interjection: %v", err)
 	}
 	result := <-session.Result
@@ -263,7 +263,7 @@ func TestGrokSupplementTimesOutIndependentlyAndAllowsNextMessage(t *testing.T) {
 	// DeadlineExceeded here can only come from grokSupplementTimeout.
 	firstSupplement := make(chan error, 1)
 	go func() {
-		firstSupplement <- session.Supplement(ctx, "The first interjection will not be acknowledged.", "steer")
+		func() { r, err := session.Supplement(ctx, "The first interjection will not be acknowledged.", "steer"); if err != nil { firstSupplement <- err; return }; if r != nil { firstSupplement <- <-r.Done } else { firstSupplement <- nil } }()
 	}()
 	select {
 	case err = <-firstSupplement:
@@ -285,7 +285,7 @@ func TestGrokSupplementTimesOutIndependentlyAndAllowsNextMessage(t *testing.T) {
 		t.Fatal("an interject timeout ended the active Grok prompt")
 	}
 
-	if err := session.Supplement(ctx, "The next interjection should still be delivered.", "steer"); err != nil {
+	res, err := session.Supplement(ctx, "The next interjection should still be delivered.", "steer"); if res != nil { if e := <-res.Done; e != nil { err = e } }; if err != nil {
 		cancel()
 		t.Fatalf("second supplement after timeout: %v", err)
 	}
@@ -333,7 +333,7 @@ func TestGrokSupplementReportsACPRejection(t *testing.T) {
 	if !session.SupplementReady() {
 		t.Fatal("supplement never became ready during active prompt")
 	}
-	err = session.Supplement(ctx, "A test message", "steer")
+	res, e := session.Supplement(ctx, "A test message", "steer"); err = e; if res != nil { if e2 := <-res.Done; e2 != nil { err = e2 } }
 	if err == nil || !strings.Contains(err.Error(), "method not found") {
 		t.Fatalf("supplement error=%v, want ACP method-not-found error", err)
 	}
@@ -386,7 +386,7 @@ func TestGrokSupplementHandlesObservedNestedResultStatus(t *testing.T) {
 			if !session.SupplementReady() {
 				t.Fatal("supplement never became ready during active prompt")
 			}
-			err = session.Supplement(ctx, "A test message", "steer")
+			res, e := session.Supplement(ctx, "A test message", "steer"); err = e; if res != nil { if e2 := <-res.Done; e2 != nil { err = e2 } }
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("supplement error=%v, want %q", err, tc.wantErr)
