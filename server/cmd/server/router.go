@@ -2144,6 +2144,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Put("/plans/{planId}/sections", h.WritePlanSection)
 					r.Post("/plans/{planId}/submit", h.SubmitPlan)
 					r.With(handler.RequireHumanActor).Post("/question-cards/{cardId}/answer", h.AnswerQuestionCard)
+					r.With(handler.RequireHumanActor).Post("/question-cards/{cardId}/confirm-auto-default", h.ConfirmAutoDefaultQuestionCard)
+					r.With(handler.RequireHumanActor).Post("/question-cards/{cardId}/reopen", h.ReopenAutoDefaultQuestionCard)
 					r.With(handler.RequireHumanActor).Post("/plans/{planId}/verdict", h.ReviewPlan)
 					// M-275: the plan page's review threads and section history.
 					// Commenting, resolving and editing a section are the human's
@@ -2165,6 +2167,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// neither value describes a person — and the writes below are
 					// admin-gated.
 					r.Get("/interactions", h.GetInteractions)
+					r.Get("/owner-return-digest", h.GetOwnerReturnDigest)
 					r.Get("/moct", h.GetMoctSettings)
 					// M-616: the memory compare aggregate (vote split and median
 					// bytes/latency per backend). Counts only, member-visible.

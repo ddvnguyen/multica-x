@@ -219,6 +219,8 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "detail.empty",
     "detail.open_memory",
     "types.memory_pending",
+    "types.owner_return_digest",
+    "digest",
     "kept.notification_archived",
     "errors.mark_done_failed",
     "snooze.col_updates",

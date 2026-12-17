@@ -130,7 +130,8 @@
     "blockers_done": "等待的任务已结束",
     "agent_question": "等待你的回答",
     "plan_review": "计划等待审批",
-    "memory_pending": "等待审批的记忆"
+    "memory_pending": "等待审批的记忆",
+    "owner_return_digest": "Owner returned"
   },
   "labels": {
     "set_status_to": "状态设为",

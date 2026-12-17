@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"log/slog"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/handler"
+	"github.com/multica-ai/multica/server/internal/moct"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -65,6 +68,29 @@ func sweepAskPlanParks(ctx context.Context, queries *db.Queries, taskSvc *servic
 	if err != nil {
 		return 0, 0, err
 	}
+	// Per-round presence cache: one moct-be read per workspace per round.
+	presenceCache := map[string]*moct.Presence{}
+	getPresence := func(workspaceID pgtype.UUID) *moct.Presence {
+		key := util.UUIDToString(workspaceID)
+		if v, ok := presenceCache[key]; ok {
+			return v
+		}
+		var p *moct.Presence
+		baseURL := strings.TrimSpace(os.Getenv("MOCT_BASE_URL"))
+		if baseURL != "" {
+			client, cerr := moct.NewClient(moct.Config{BaseURL: baseURL})
+			if cerr == nil {
+				pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
+				if pr, perr := client.Presence(pctx, "multica:ws:"+key); perr == nil {
+					p = pr
+				}
+			}
+		}
+		presenceCache[key] = p
+		return p
+	}
+
 	now := time.Now()
 	for _, c := range candidates {
 		if !c.ParkedAt.Valid {
@@ -72,9 +98,28 @@ func sweepAskPlanParks(ctx context.Context, queries *db.Queries, taskSvc *servic
 			// treat an unknown clock as expired — never reap what we cannot date.
 			continue
 		}
-		seconds, _ := handler.EffectiveAskPlanTimeoutSeconds(c.ProjectSettings, c.WorkspaceSettings)
-		if c.TimeoutSeconds.Valid {
+		seconds, source := handler.EffectiveAskPlanTimeoutSeconds(c.ProjectSettings, c.WorkspaceSettings)
+		cardOverride := c.TimeoutSeconds.Valid
+		if cardOverride {
 			seconds = int(c.TimeoutSeconds.Int32)
+		}
+		// Presence-aware ladder applies only to auto_approve cards without an
+		// explicit card-level timeout. Fail-conservative: unknown presence
+		// (moct-be outage/slow/error) is treated as online.
+		if c.CardID.Valid && c.TimeoutAction.String == "auto_approve" && !cardOverride {
+			pres := getPresence(c.WorkspaceID)
+			online := true
+			if pres != nil && pres.State == "offline" {
+				online = false
+			}
+			if online {
+				if source == handler.TimeoutSourceDefault {
+					seconds = 900
+				}
+				// project/workspace override wins, even below 900s
+			} else {
+				seconds = handler.EffectiveAskPlanOfflineTimeoutSeconds(c.WorkspaceSettings)
+			}
 		}
 		elapsed := now.Sub(c.ParkedAt.Time)
 		if !c.RemindedAt.Valid && elapsed >= time.Duration(seconds)*time.Second/2 && elapsed < time.Duration(seconds)*time.Second {

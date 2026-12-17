@@ -130,7 +130,8 @@
     "blockers_done": "等待的任務已結束",
     "agent_question": "等待你的回答",
     "plan_review": "計畫等待審批",
-    "memory_pending": "等待審批的記憶"
+    "memory_pending": "等待審批的記憶",
+    "owner_return_digest": "Owner returned"
   },
   "labels": {
     "set_status_to": "狀態設為",

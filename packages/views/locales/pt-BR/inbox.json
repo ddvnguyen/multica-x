@@ -123,7 +123,8 @@
     "app_action_result": "Resultado da ação do app",
     "doc_comment": "Novo comentário em um documento",
     "doc_mentioned": "Mencionado em um documento",
-    "blockers_done": "Tarefas aguardadas concluídas"
+    "blockers_done": "Tarefas aguardadas concluídas",
+    "owner_return_digest": "Proprietário retornou"
   },
   "labels": {
     "set_status_to": "Definiu o status para",

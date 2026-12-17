@@ -839,6 +839,8 @@ func main() {
 	// their own 5-minute tick — the poll is one moct-be read per workspace,
 	// not per project, so it stays off the 30-second liveness tick.
 	go runMoctPendingSweeper(sweepCtx, queries, bus)
+	// M-833: owner return digest on offline -> online transitions.
+	go runOwnerReturnDigestSweeper(sweepCtx, queries, bus)
 	// Seven-day runtime retention does not share the 30-second liveness tick:
 	// its bounded transactions run independently once per hour, so a slow GC
 	// round cannot delay offline detection or task recovery.

@@ -132,7 +132,8 @@
     "doc_comment": "Новый комментарий в документе",
     "doc_mentioned": "Вас упомянули в документе",
     "blockers_done": "Ожидаемые задачи завершены",
-    "memory_pending": "Память ожидает подтверждения"
+    "memory_pending": "Память ожидает подтверждения",
+    "owner_return_digest": "Owner returned"
   },
   "labels": {
     "set_status_to": "Установлен статус",

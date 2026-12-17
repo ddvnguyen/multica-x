@@ -130,7 +130,8 @@
     "blockers_done": "대기 중인 작업 종료",
     "agent_question": "답변 대기",
     "plan_review": "계획 승인 대기",
-    "memory_pending": "승인 대기 중인 메모리"
+    "memory_pending": "승인 대기 중인 메모리",
+    "owner_return_digest": "Owner returned"
   },
   "labels": {
     "set_status_to": "상태 변경:",
