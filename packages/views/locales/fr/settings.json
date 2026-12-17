@@ -2299,5 +2299,11 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sans clé",
     "endpoint_hint": "Collez cette URL dans tout client MCP standard (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, etc.) pour autoriser l'accès via votre navigateur.",
     "quick_setup_title": "Configuration rapide par client"
+  },
+  "tiers": {
+    "ceiling_label": "Resume ceiling (tokens)",
+    "ceiling_placeholder": "Model default",
+    "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
+    "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
   }
 }

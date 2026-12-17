@@ -8,10 +8,11 @@ import type { IssueLatestRunStamp, ModelTier } from "@multica/core/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import enIssues from "../../locales/en/issues.json";
 import enCommon from "../../locales/en/common.json";
+import enMoct from "../../locales/en/moct.json";
 import { LatestRunTierBadge } from "./latest-run-tier-badge";
 
 const TEST_RESOURCES = {
-  en: { common: enCommon, issues: enIssues },
+  en: { common: enCommon, issues: enIssues, moct: enMoct },
 };
 
 const TIERS: ModelTier[] = [

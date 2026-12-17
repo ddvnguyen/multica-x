@@ -1729,7 +1729,15 @@
     "cache_hit_value": "{{percent}} · {{amount}} ahorrados",
     "detail_time": "Hora",
     "detail_branch": "Rama",
-    "credits_count": "{{credits}} créditos de {{provider}}"
+    "credits_count": "{{credits}} créditos de {{provider}}",
+    "stat_elapsed": "Elapsed",
+    "detail_session": "Session",
+    "detail_session_start": "Session start",
+    "detail_session_start_reason": "Session start reason",
+    "detail_work_dir": "Work dir",
+    "session_start_fresh": "Fresh",
+    "session_start_resumed": "Resumed (warm)",
+    "session_start_seeded": "Seeded from {{session}}"
   },
   "deliverables": {
     "section_title": "Entregables",

@@ -1089,7 +1089,15 @@
     "detail_cache": "缓存命中",
     "cache_hit_value": "{{percent}} · 节省 {{amount}}",
     "detail_time": "时间",
-    "detail_branch": "分支"
+    "detail_branch": "分支",
+    "stat_elapsed": "Elapsed",
+    "detail_session": "Session",
+    "detail_session_start": "Session start",
+    "detail_session_start_reason": "Session start reason",
+    "detail_work_dir": "Work dir",
+    "session_start_fresh": "Fresh",
+    "session_start_resumed": "Resumed (warm)",
+    "session_start_seeded": "Seeded from {{session}}"
   },
   "terminate_dialog": {
     "title": "确定停止本次运行？",

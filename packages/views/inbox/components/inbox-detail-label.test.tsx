@@ -2,6 +2,7 @@ import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { InboxItem } from "@multica/core/types";
 import en from "../../locales/en/inbox.json";
+import enMoct from "../../locales/en/moct.json";
 import zhHansIssues from "../../locales/zh-Hans/issues.json";
 import { InboxDetailLabel } from "./inbox-detail-label";
 
@@ -45,7 +46,7 @@ vi.mock("../../i18n", () => ({
   useLocale: () => "zh-Hans",
   useT: (namespace: string) => ({
     t: (accessor: (dict: unknown) => string, params?: Record<string, string>) => {
-      const template = accessor(namespace === "issues" ? zhHansIssues : en);
+      const template = accessor(namespace === "issues" ? zhHansIssues : namespace === "moct" ? enMoct : en);
       if (!params) return template;
       return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => params[key] ?? "");
     },

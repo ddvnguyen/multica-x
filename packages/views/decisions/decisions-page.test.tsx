@@ -160,7 +160,8 @@ function interpolate(template: string, values?: Record<string, unknown>) {
 vi.mock("../i18n", async () => {
   const decisions = (await import("../locales/en/decisions.json")).default;
   const issues = (await import("../locales/en/issues.json")).default;
-  const bundles: Record<string, unknown> = { decisions, issues };
+  const moct = (await import("../locales/en/moct.json")).default;
+  const bundles: Record<string, unknown> = { decisions, issues, moct };
   return {
     useT: (namespace: string) => ({
       t: (

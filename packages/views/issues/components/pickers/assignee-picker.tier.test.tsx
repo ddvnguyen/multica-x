@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enIssues from "../../../locales/en/issues.json";
+import enMoct from "../../../locales/en/moct.json";
 import { AssigneePicker } from "./assignee-picker";
 
 const AGENTS = [
@@ -71,7 +72,7 @@ vi.mock("../../../common/actor-avatar", () => ({
 describe("AssigneePicker tier step", () => {
   function renderTierPicker(onUpdate: (u: unknown) => void) {
     return render(
-      <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+      <I18nProvider locale="en" resources={{ en: { issues: enIssues, moct: enMoct } }}>
         <AssigneePicker
           assigneeType={null}
           assigneeId={null}
@@ -152,7 +153,7 @@ describe("AssigneePicker tier step", () => {
     const user = userEvent.setup();
     const onUpdate = vi.fn();
     render(
-      <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+      <I18nProvider locale="en" resources={{ en: { issues: enIssues, moct: enMoct } }}>
         <AssigneePicker
           assigneeType={null}
           assigneeId={null}
@@ -178,7 +179,7 @@ describe("AssigneePicker tier step", () => {
 describe("AssigneePicker inline tier tag", () => {
   function renderTrigger(assigneeId: string, tierId: string | null | undefined, tierName?: string) {
     return render(
-      <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+      <I18nProvider locale="en" resources={{ en: { issues: enIssues, moct: enMoct } }}>
         <AssigneePicker
           assigneeType="agent"
           assigneeId={assigneeId}
