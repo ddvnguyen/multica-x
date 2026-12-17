@@ -107,6 +107,9 @@ func TestGetIssueRoundTrips(t *testing.T) {
 		token    = "GetTaskTokenByHash"
 		statuses = "ListIssueStatusEntries"
 		detail   = "GetIssueSourceContextByIssue+ListIssueBlockers+ListIssueDependents+ListLabelsForIssues+ListIssueReactions+ListAttachmentsByIssue"
+		// M-999: the detail surface hydrates the bound-identity run stamp with
+		// one batched read on top of the upstream detail chain.
+		stamps = "ListLatestRunStampsForIssues"
 	)
 
 	plain := dbfx.Issue(t, "round trips plain")
@@ -134,25 +137,25 @@ func TestGetIssueRoundTrips(t *testing.T) {
 	}
 	check := func(t *testing.T, ref, token string, want ...string) {
 		t.Helper()
-		if got := trips(t, ref, token, want...); len(got) > 6 {
-			t.Fatalf("%d round trips, want at most 6", len(got))
+		if got := trips(t, ref, token, want...); len(got) > 7 {
+			t.Fatalf("%d round trips, want at most 7", len(got))
 		}
 	}
 
 	t.Run("member by id", func(t *testing.T) {
-		check(t, plain, "", member, issue, hidden, prefix, detail)
+		check(t, plain, "", member, issue, hidden, prefix, detail, stamps)
 	})
 	t.Run("member by key", func(t *testing.T) {
 		// The workspace read that checks the key's prefix also renders it.
-		check(t, "HAN-"+strconv.Itoa(number), "", member, prefix, "GetIssueByNumber", hidden, detail)
+		check(t, "HAN-"+strconv.Itoa(number), "", member, prefix, "GetIssueByNumber", hidden, detail, stamps)
 	})
 	t.Run("task token", func(t *testing.T) {
-		check(t, plain, taskToken, token, member, issue, private, prefix, detail)
+		check(t, plain, taskToken, token, member, issue, private, prefix, detail, stamps)
 	})
 	t.Run("custom status", func(t *testing.T) {
 		createTestCustomStatus(t, "round_trips_custom", "started")
 		custom := dbfx.Issue(t, "round trips custom", testutil.Cols{"status": "round_trips_custom"})
-		check(t, custom, "", member, issue, hidden, prefix, detail, statuses)
+		check(t, custom, "", member, issue, hidden, prefix, detail, statuses, stamps)
 	})
 	t.Run("private project", func(t *testing.T) {
 		projectID := dbfx.Project(t, "round trips private", testutil.Cols{"visibility": projectaccess.VisibilityPrivate})
@@ -160,12 +163,12 @@ func TestGetIssueRoundTrips(t *testing.T) {
 		secret := dbfx.Issue(t, "round trips secret", testutil.Cols{"project_id": projectID})
 		// The issue loader's visibility check reads the hidden projects; the
 		// rest of the request reuses them.
-		check(t, secret, "", member, issue, hidden, prefix, detail)
+		check(t, secret, "", member, issue, hidden, prefix, detail, stamps)
 
 		// A run's hidden projects take their own chain of reads once the
 		// workspace has a private project. It is read once per request now,
 		// not once per step (three times for this issue before).
 		runHidden := []string{private, "GetAgentTask", "GetAgent", private, member, hidden}
-		trips(t, secret, taskToken, append(append([]string{token, member, issue}, runHidden...), prefix, detail)...)
+		trips(t, secret, taskToken, append(append([]string{token, member, issue}, runHidden...), prefix, detail, stamps)...)
 	})
 }
