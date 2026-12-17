@@ -410,10 +410,8 @@ func TestShouldCleanTaskDir_DoneButRecentSkipped(t *testing.T) {
 	})
 
 	action := d.shouldCleanTaskDir(context.Background(), taskDir)
-	// A recently done issue still skips full cleanup; the narrow status-change
-	// cache reap is allowed to act on its regenerable caches (M-991).
-	if action != gcActionSkip && action != gcActionReapRegenerableCaches {
-		t.Fatalf("unexpected action for recently-done issue: %d", action)
+	if action != gcActionSkip {
+		t.Fatalf("expected gcActionSkip for recently-done issue, got %d", action)
 	}
 }
 

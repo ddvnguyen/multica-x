@@ -2477,6 +2477,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.taskWakeupLoop(ctx, taskWakeups)
 	go d.heartbeatLoop(ctx)
 	go d.gcLoop(ctx)
+	go d.diskSizeReportLoop(ctx)
 	if d.trash != nil {
 		go d.trash.Start(ctx)
 	}
@@ -10652,6 +10653,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	// M-991 item 2: enforce one shared pnpm store. After custom-env layering so
+	// an agent cannot silently start a new per-workdir store.
+	applySharedPnpmStoreEnv(agentEnv, d.cfg.SharedPnpmStoreDir)
 	// In the user's repository, keep the runtime brief's rule files out of
 	// the agent's own `git add -A`. After custom env, which may carry its own
 	// GIT_CONFIG_* entries.

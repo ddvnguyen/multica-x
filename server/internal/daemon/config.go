@@ -152,17 +152,6 @@ var DefaultGCArtifactPatterns = []string{
 	".build",
 }
 
-// RegenerableGoCachePatterns is a deliberately narrow set of tool-cache
-// directory basenames reaped when an issue enters a settled status (M-991).
-// It excludes node_modules and source-like build outputs on purpose: a
-// status-change reap must never delete a checkout's dependencies or sources.
-// The artifact matcher confines basename matches to workdir/ and preserves
-// Git-tracked files and nested checkouts.
-var RegenerableGoCachePatterns = []string{
-	".gocache", "gocache", ".gotmp", "gotmp", ".gomodcache", "gomodcache",
-	".pnpm-store", "pnpm-store", "cache-go",
-}
-
 // Config holds all daemon configuration.
 type Config struct {
 	ServerBaseURL   string
@@ -176,6 +165,15 @@ type Config struct {
 	Profile         string                // profile name (empty = default)
 	Agents          map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, museapp (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
 	WorkspacesRoot  string                // base path for execution envs (default: ~/multica_workspaces)
+	// SharedCacheRoot is the writable, shared tool-cache root (go-build, go-mod,
+	// pnpm-store). Derived as a sibling of the workspaces root or overridden by
+	// MULTICA_SHARED_CACHE_ROOT. Never deleted by the daemon (M-991).
+	SharedCacheRoot string
+	// SharedPnpmStoreDir is the single pnpm content-addressable store exported to
+	// every task so pnpm stops creating a fresh store inside each workdir (M-991).
+	SharedPnpmStoreDir string
+	// DiskSizeReportInterval controls the daily size-by-class log line; 0 disables it.
+	DiskSizeReportInterval time.Duration
 	// MessageSink names where a dsh-runtime task's transcript is owned. Only
 	// "dsh" is recognized (M-102): sessions go to the shared dsh store and the
 	// daemon stops reporting transcript frames — the server's drain-path gate
@@ -679,6 +677,31 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 
+	// M-991: one shared, writable cache root for all toolchains. Default to a
+	// sibling of the workspaces parent (<disk>/cache for the usual layout) so a
+	// named profile still shares the same store; operators can point at their
+	// own path. Only the path is configured here — the daemon never prunes it.
+	sharedCacheRoot := strings.TrimSpace(os.Getenv("MULTICA_SHARED_CACHE_ROOT"))
+	if sharedCacheRoot == "" {
+		sharedCacheRoot = filepath.Join(filepath.Dir(filepath.Dir(workspacesRoot)), "cache")
+	}
+	sharedCacheRoot, err = filepath.Abs(sharedCacheRoot)
+	if err != nil {
+		return Config{}, fmt.Errorf("resolve shared cache root: %w", err)
+	}
+	sharedPnpmStoreDir := strings.TrimSpace(os.Getenv("MULTICA_SHARED_PNPM_STORE"))
+	if sharedPnpmStoreDir == "" {
+		sharedPnpmStoreDir = filepath.Join(sharedCacheRoot, "pnpm-store")
+	}
+	sharedPnpmStoreDir, err = filepath.Abs(sharedPnpmStoreDir)
+	if err != nil {
+		return Config{}, fmt.Errorf("resolve shared pnpm store: %w", err)
+	}
+	diskSizeReportInterval, err := durationFromEnv("MULTICA_DISK_SIZE_REPORT_INTERVAL", DefaultDiskSizeReportInterval)
+	if err != nil {
+		return Config{}, err
+	}
+
 	// Health port: override > default
 	healthPort := DefaultHealthPort
 	if overrides.HealthPort > 0 {
@@ -859,6 +882,9 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		Profile:                         profile,
 		Agents:                          agents,
 		WorkspacesRoot:                  workspacesRoot,
+		SharedCacheRoot:                 sharedCacheRoot,
+		SharedPnpmStoreDir:              sharedPnpmStoreDir,
+		DiskSizeReportInterval:          diskSizeReportInterval,
 		MessageSink:                     messageSink,
 		DetachedRuntime:                 detachedRuntime,
 		DshSummary:                      dshSummary,
