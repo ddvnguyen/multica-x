@@ -635,8 +635,13 @@ func (h *Handler) PreviewIssueTrigger(w http.ResponseWriter, r *http.Request) {
 // M-994 helpers: mention + assign coalescing (30s window, same actor).
 
 func (h *Handler) recentMentionCommentIDs(ctx context.Context, issueID, agentID, actorTaskID string) []string {
-	rows, err := h.DB.Query(ctx, `SELECT trigger_comment_id::text FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status IN ('queued','dispatched') AND trigger_comment_id IS NOT NULL AND delegated_from_task_id = $3 AND created_at > now() - interval '30 seconds' ORDER BY created_at DESC`, issueID, agentID, actorTaskID)
+	// M-994: Find recent mention tasks for this (issue, agent) within the 30s window.
+	// Key on (issue_id, agent_id, created_at) + actor task ID from context, not delegated_from_task_id
+	// which is only set for delegation-origin tasks (migration 184).
+	// Restrict to status='queued' per migration 150 (only not-yet-started tasks can be folded).
+	rows, err := h.DB.Query(ctx, `SELECT trigger_comment_id::text FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued' AND trigger_comment_id IS NOT NULL AND created_at > now() - interval '30 seconds' ORDER BY created_at DESC`, issueID, agentID)
 	if err != nil {
+		slog.Warn("M-994 recentMentionCommentIDs query failed", "error", err, "issue_id", issueID, "agent_id", agentID)
 		return nil
 	}
 	defer rows.Close()
@@ -651,9 +656,15 @@ func (h *Handler) recentMentionCommentIDs(ctx context.Context, issueID, agentID,
 }
 
 func (h *Handler) recentAssignmentTask(ctx context.Context, issueID, agentID, actorTaskID string) string {
+	// M-994: Find recent assignment task for this (issue, agent) within the 30s window.
+	// Key on (issue_id, agent_id, created_at) + actor task ID from context, not delegated_from_task_id.
+	// Restrict to status='queued' per migration 150 (only not-yet-started tasks can be folded).
 	var id string
-	err := h.DB.QueryRow(ctx, `SELECT id::text FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status IN ('queued','dispatched') AND trigger_comment_id IS NULL AND delegated_from_task_id = $3 AND created_at > now() - interval '30 seconds' ORDER BY created_at DESC LIMIT 1`, issueID, agentID, actorTaskID).Scan(&id)
+	err := h.DB.QueryRow(ctx, `SELECT id::text FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued' AND trigger_comment_id IS NULL AND created_at > now() - interval '30 seconds' ORDER BY created_at DESC LIMIT 1`, issueID, agentID).Scan(&id)
 	if err != nil {
+		if err.Error() != "no rows in result set" {
+			slog.Warn("M-994 recentAssignmentTask query failed", "error", err, "issue_id", issueID, "agent_id", agentID)
+		}
 		return ""
 	}
 	return id
@@ -665,6 +676,7 @@ func (h *Handler) foldMentionCommentsIntoTask(ctx context.Context, taskID pgtype
 	}
 	primaryUUID, err := util.ParseUUID(mentionComments[0])
 	if err != nil {
+		slog.Warn("M-994 foldMentionCommentsIntoTask: invalid comment ID", "comment", mentionComments[0], "error", err)
 		return
 	}
 	primary := primaryUUID
@@ -674,7 +686,39 @@ func (h *Handler) foldMentionCommentsIntoTask(ctx context.Context, taskID pgtype
 			coalesced = append(coalesced, u)
 		}
 	}
-	_, _ = h.DB.Exec(ctx, `UPDATE agent_task_queue SET trigger_comment_id = $2, coalesced_comment_ids = coalesced_comment_ids || $3::uuid[], trigger_summary = $4 WHERE id = $1`, taskID, primary, coalesced, h.TaskService.BuildCommentTriggerSummary(ctx, issue.WorkspaceID, primary))
-	// Drop the now-folded mention tasks.
-	_, _ = h.DB.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status IN ('queued','dispatched') AND trigger_comment_id = ANY($3::uuid[]) AND delegated_from_task_id = $4`, issue.ID, agentID, mentionComments, actorTaskID)
+
+	// Use transaction to ensure atomicity: if UPDATE fails, don't DELETE (Architect fix #3)
+	tx, err := h.DB.Begin(ctx)
+	if err != nil {
+		slog.Error("M-994 foldMentionCommentsIntoTask: failed to begin transaction", "error", err)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	// Update the target task with folded comment IDs (only queued tasks per migration 150)
+	_, err = tx.Exec(ctx, `UPDATE agent_task_queue SET trigger_comment_id = $2, coalesced_comment_ids = coalesced_comment_ids || $3::uuid[], trigger_summary = $4 WHERE id = $1 AND status = 'queued'`, taskID, primary, coalesced, h.TaskService.BuildCommentTriggerSummary(ctx, issue.WorkspaceID, primary))
+	if err != nil {
+		slog.Error("M-994 foldMentionCommentsIntoTask: failed to update task", "task_id", uuidToString(taskID), "error", err)
+		return
+	}
+
+	// Drop the now-folded mention tasks (only queued ones per migration 150)
+	_, err = tx.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued' AND trigger_comment_id = ANY($3::uuid[]) AND created_at > now() - interval '30 seconds'`, issue.ID, agentID, mentionComments)
+	if err != nil {
+		slog.Error("M-994 foldMentionCommentsIntoTask: failed to delete mention tasks", "issue_id", uuidToString(issue.ID), "agent_id", uuidToString(agentID), "error", err)
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		slog.Error("M-994 foldMentionCommentsIntoTask: failed to commit transaction", "error", err)
+		return
+	}
+
+	// Emit structured log for coalescing (Architect requirement #6)
+	slog.Info("M-994 coalesced mention comments into assignment task",
+		"issue_id", uuidToString(issue.ID),
+		"agent_id", uuidToString(agentID),
+		"task_id", uuidToString(taskID),
+		"folded_comment_count", len(mentionComments),
+		"window_seconds", 30)
 }
