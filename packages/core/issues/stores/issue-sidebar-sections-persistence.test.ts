@@ -13,7 +13,7 @@ const SAVED_ORDER = [
   "properties", "quick_actions", "wakeups", "plugins", "parent", "sub_issues", "waiting", "duplicates",
   "pull_requests", "environments", "deliverables", "apps", "execution_log", "details", "metadata",
 ];
-const RETIRED = new Set(["sub_issues", "details", "waiting"]);
+const RETIRED = new Set(["sub_issues", "details", "waiting", "duplicates"]);
 
 async function reloadPreferences() {
   const saved = localStorage.getItem(STORAGE_KEY)!;
@@ -45,7 +45,7 @@ describe("issue sidebar persisted preferences", () => {
     // The fork's ask/plan section (M-109) sits right under the parent card,
     // ahead of Sub-issues, in both the default order and hydrated saves.
     expect(order.indexOf("open_questions")).toBe(order.indexOf("parent") + 1);
-    expect(order.indexOf("relations")).toBe(order.indexOf("duplicates") + 1);
+    expect(order.indexOf("relations")).toBe(order.indexOf("open_questions") + 1);
     expect(state.hidden).toEqual(["parent", "apps"]);
     await reloadPreferences();
     expect(selectIssueSidebarOrder(useIssueSidebarSectionsStore.getState())).toEqual(order);

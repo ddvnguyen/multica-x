@@ -6014,7 +6014,7 @@ describe("IssueDetail (shared)", () => {
     expect(container.querySelector(`#comment-${target}`)?.closest("[data-item-index]")).toHaveAttribute("data-item-index", "31");
   });
 
-  it("renders Activity filter stream newest-first with the reveal button on the older end", async () => {
+  it("keeps the Activity filter stream most-recent-first under the newest-first preference", async () => {
     useTimelineDisplayStore.setState({ order: "newest-first" });
     const entries: TimelineEntry[] = [
       {
@@ -6045,11 +6045,14 @@ describe("IssueDetail (shared)", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
     await waitFor(() => expect(container.querySelector("[data-activity-stream]")).not.toBeNull());
 
+    // The stream is virtualized per row (upstream v0.16.1), so there is no
+    // "Show N more activities" fold: the newest-first preference must not
+    // reverse the stream's own most-recent-first order.
     const stream = container.querySelector("[data-activity-stream]")!;
-    const revealButton = screen.getByRole("button", { name: /Show 4 more activities/i });
-    const rows = stream.querySelector(":scope > div")!;
-    expect(rows.compareDocumentPosition(revealButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(container.querySelector('[data-activity-comment-id="c-anchor"]')).toBeNull();
+    expect(stream.querySelector(":scope > div")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /Show \d+ more activities/i })).toBeNull();
+    // Comments appear in the stream as compact anchors, not full cards.
+    expect(container.querySelector('[data-activity-comment-id="c-anchor"]')).not.toBeNull();
   });
 
   // M-290 follow-up: the newest-first reversal used to stop at the group

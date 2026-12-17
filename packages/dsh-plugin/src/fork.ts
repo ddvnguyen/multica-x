@@ -21,6 +21,7 @@ export { ownerPresenceOptions } from "@multica/core/platform";
 export type { OwnerPresenceSnapshot, OwnerPresenceState } from "@multica/core/platform";
 export { WorkspaceSlugProvider } from "@multica/core/paths";
 export { useCurrentMember } from "@multica/core/permissions";
+export { isImeComposing } from "@multica/core/utils";
 export { useWorkspaceList } from "@multica/core/workspace";
 
 // The account-level inbox unread summary the rail dot reports on: the same

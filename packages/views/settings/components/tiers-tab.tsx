@@ -91,6 +91,7 @@ import {
   SettingsSection,
   SettingsTab,
 } from "./settings-layout";
+import { isImeComposing } from "@multica/core/utils";
 
 /**
  * Workspace tier profiles (M-350, M-481). A tier is a profile — index, roles,
@@ -459,6 +460,7 @@ function TierRolesDialog({
                       data-testid="tier-role-rename-input"
                       onChange={(e) => setRenameValue(e.target.value)}
                       onKeyDown={(e) => {
+                        if (isImeComposing(e)) return;
                         if (e.key === "Enter") void handleRename(entry.key);
                       }}
                     />
@@ -558,6 +560,7 @@ function TierRolesDialog({
               placeholder={t(($) => $.tiers.role_key_placeholder)}
               onChange={(e) => setNewKey(e.target.value)}
               onKeyDown={(e) => {
+                if (isImeComposing(e)) return;
                 if (e.key === "Enter") void handleCreate();
               }}
             />

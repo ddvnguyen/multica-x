@@ -24,6 +24,7 @@ import {
   cn,
   useScrollFade,
   useSearchStore,
+  isImeComposing,
 } from "../fork";
 import { useTabPresentation, ResourceLeadingVisual } from "../fork";
 import type { NavigationAdapter } from "../fork";
@@ -452,6 +453,7 @@ function SearchButton() {
       className="h-7 w-40 shrink-0 rounded-md border border-border bg-transparent px-2 text-sm outline-none"
       onFocus={() => useSearchStore.getState().setOpen(true)}
       onKeyDown={(e) => {
+        if (isImeComposing(e)) return;
         if (e.key === "Escape") {
           e.preventDefault();
           setExpanded(false);

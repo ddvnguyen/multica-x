@@ -179,7 +179,7 @@ export function CommentRunLogButton({ run, viewState, earlierOutput = false }: {
   /** An earlier comment from the run; only the run's own entry is a jump target. */
   earlierOutput?: boolean;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const [localFullLogOpen, setLocalFullLogOpen] = useState(false);
   const [localLogFromKeyboard, setLocalLogFromKeyboard] = useState(false);
   const fullLogOpen = viewState ? viewState.fullLogOpen : localFullLogOpen;
@@ -195,11 +195,11 @@ export function CommentRunLogButton({ run, viewState, earlierOutput = false }: {
     <Tooltip>
       <TooltipTrigger render={<Button type="button" size="icon-sm" variant="ghost"
         className="text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50"
-        aria-label={t(($) => $.inline_run.full_log)} aria-haspopup="dialog" aria-expanded={fullLogOpen}
+        aria-label={tMoct(($) => $.issues.inline_run.full_log)} aria-haspopup="dialog" aria-expanded={fullLogOpen}
         onClick={openFullLog}>
         <ScrollText aria-hidden className="size-3.5" />
       </Button>} />
-      <TooltipContent>{t(($) => $.inline_run.full_log)}</TooltipContent>
+      <TooltipContent>{tMoct(($) => $.issues.inline_run.full_log)}</TooltipContent>
     </Tooltip>
     {fullLogOpen && <HeaderTranscriptDialog run={run} logFromKeyboard={logFromKeyboard} onOpenChange={setFullLogOpen} />}
   </span>;
@@ -210,7 +210,7 @@ function HeaderTranscriptDialog({ run, logFromKeyboard, onOpenChange }: {
   logFromKeyboard: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const { getActorName } = useActorName();
   const { task } = run;
   const active = isActiveCommentRun(task);
@@ -218,9 +218,9 @@ function HeaderTranscriptDialog({ run, logFromKeyboard, onOpenChange }: {
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   return <AgentTranscriptDialog open onOpenChange={onOpenChange}
     task={task} items={items} steers={run.steers ?? NO_STEERS} agentName={getActorName("agent", task.agent_id)} isLive={active} finalFocus={logFromKeyboard}
-    contentState={isPending ? <p role="status" className="text-body text-muted-foreground">{t(($) => $.inline_run.loading)}</p>
-      : isError ? <div role="alert" className="text-body text-destructive">{t(($) => $.inline_run.load_failed)}
-        <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button>
+    contentState={isPending ? <p role="status" className="text-body text-muted-foreground">{tMoct(($) => $.issues.inline_run.loading)}</p>
+      : isError ? <div role="alert" className="text-body text-destructive">{tMoct(($) => $.issues.inline_run.load_failed)}
+        <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{tMoct(($) => $.issues.inline_run.try_again)}</button>
       </div> : undefined} />;
 }
 
@@ -517,14 +517,6 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
 }
 
 const PRE_RUN_STATUSES: AgentTask["status"][] = ["queued", "dispatched", "waiting_local_directory"];
-
-interface DeliveredSteer {
-  id: string;
-  actorType: string;
-  actorId: string;
-  content: string;
-  deliveredAt: string;
-}
 
 const NO_STEERS: DeliveredSteer[] = [];
 

@@ -20,6 +20,7 @@ import {
   type Load,
   type MoctConnection,
 } from "./seam";
+import { isImeComposing } from "@multica/core/utils";
 
 /**
  * The MOCT group in the settings page.
@@ -433,6 +434,7 @@ function TimeoutEditor({
         disabled={saving}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
+          if (isImeComposing(event)) return;
           if (event.key === "Enter") {
             event.preventDefault();
             submit();

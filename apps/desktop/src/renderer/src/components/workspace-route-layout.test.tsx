@@ -185,13 +185,15 @@ describe("WorkspaceRouteLayout", () => {
     }
     const view = render(
       <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={[{ pathname: "/acme/issues", state: { tabId: "one" } }]}>
-          <Routes>
-            <Route path=":workspaceSlug" element={<WorkspaceRouteLayout />}>
-              <Route path="issues" element={<Page />} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
+        <NavigationProvider value={navigationAdapter}>
+          <MemoryRouter initialEntries={[{ pathname: "/acme/issues", state: { tabId: "one" } }]}>
+            <Routes>
+              <Route path=":workspaceSlug" element={<WorkspaceRouteLayout />}>
+                <Route path="issues" element={<Page />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </NavigationProvider>
       </QueryClientProvider>,
     );
     const page = view.getByRole("button");

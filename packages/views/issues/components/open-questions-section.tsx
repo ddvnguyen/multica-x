@@ -10,6 +10,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { ChevronRight, CircleHelp } from "@multica/ui/icons";
 import { Input } from "@multica/ui/components/ui/input";
 import { useLocale, useT } from "../../i18n";
+import { isImeComposing } from "@multica/core/utils";
 
 // The owner-facing half of structured questions (M-81).
 //
@@ -147,6 +148,7 @@ function QuestionCard({ question }: { question: Question }) {
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
+            if (isImeComposing(e)) return;
             if (e.key === "Enter") submit(text);
           }}
           placeholder={t(($) => $.questions.other_placeholder)}

@@ -56,7 +56,6 @@ export function useIssueSidebarSectionLabels(): Record<IssueSidebarSection, stri
     plugins: t(($) => $.plugins.panels),
     parent: t(($) => $.detail.section_parent_issue),
     open_questions: t(($) => $.questions.section_title),
-    duplicates: t(($) => $.duplicates.section_title),
     relations: t(($) => $.relations.title),
     pull_requests: t(($) => $.detail.section_pull_requests),
     environments: t(($) => $.environments.section_title),

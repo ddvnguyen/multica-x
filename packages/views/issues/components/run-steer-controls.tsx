@@ -21,6 +21,7 @@ import {
 } from "@multica/ui/components/ui/tooltip";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
+import { isImeComposing } from "@multica/core/utils";
 
 /**
  * Steer or queue one message into one exact running turn (M-136).
@@ -146,7 +147,8 @@ function SteerableRun({
             placeholder={t(($) => $.execution_log.steer_placeholder)}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              if (isImeComposing(event)) return;
+              if (event.key !== "Enter") return;
               if (event.shiftKey) return;
               event.preventDefault();
               // Enter takes the default action; the modifier takes the other

@@ -650,7 +650,6 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
     const [searchedQuery, setSearchedQuery] = useState("");
     const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
     const normalizedQuery = query.trim();
-    const wsId = getCurrentWsId() ?? "";
     // M-633: presets pin a tier, and only Roles pick tiers. Scope the rows
     // to presets whose agent is a Role (flag-on); plain-Agent presets stay
     // stored but are no longer offered. Flag off = empty, as before.

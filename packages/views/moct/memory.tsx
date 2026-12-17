@@ -22,6 +22,7 @@ import {
   type Load,
   type MoctConnection,
 } from "./seam";
+import { isImeComposing } from "@multica/core/utils";
 
 /**
  * The Memory entry of the MOCT group (S2-D): the workspace's memory records,
@@ -1001,6 +1002,7 @@ function Filters({
             disabled={busy}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
+              if (isImeComposing(event)) return;
               if (event.key === "Enter") {
                 event.preventDefault();
                 onApply({ q: draft });

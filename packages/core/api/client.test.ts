@@ -2451,7 +2451,7 @@ describe("ApiClient explicit workspace targeting", () => {
     expect(createHeaders["X-Workspace-Slug"]).toBe("");
 
     const sendMock = stubOk({ message_id: "m1", task_id: "t1", created_at: "2026-08-01T00:00:00Z" });
-    await new ApiClient("https://api.example.test").sendChatMessage("session-1", "hello", undefined, {
+    await new ApiClient("https://api.example.test").sendChatMessage("session-1", "hello", undefined, undefined, {
       queue: true,
       workspace: { workspaceId: "ws-source" },
     });

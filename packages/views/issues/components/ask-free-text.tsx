@@ -4,6 +4,7 @@ import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, type Keyboard
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
+import { isImeComposing } from "@multica/core/utils";
 
 // The ask/plan free-text field, shared by every surface that answers a parked
 // run: `AgentQuestionCard` (thread, Inbox, Decisions) and the plan panel's
@@ -85,7 +86,7 @@ export const AskFreeText = forwardRef<HTMLTextAreaElement, AskFreeTextProps>(fun
         aria-describedby={hint !== undefined && hintId !== undefined ? hintId : undefined}
         onKeyDown={(event) => {
           onKeyDown?.(event);
-          if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+          if (event.defaultPrevented || isImeComposing(event)) return;
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
             onSubmit?.();
