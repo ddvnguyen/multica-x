@@ -117,7 +117,7 @@ func (q *Queries) HasOpenIssueBlockers(ctx context.Context, arg HasOpenIssueBloc
 
 const listIssueBlockers = `-- name: ListIssueBlockers :many
 SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
- (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
+ issue_status_closes_barrier(i.workspace_id,i.status,b.via) AS closed
 FROM effective_issue_blocker b JOIN issue i ON i.id=b.blocker_issue_id AND i.workspace_id=b.workspace_id
 LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
 WHERE b.workspace_id = $1 AND b.issue_id=ANY($2::uuid[])
@@ -138,7 +138,7 @@ type ListIssueBlockersRow struct {
 	ProjectID pgtype.UUID `json:"project_id"`
 	Private   bool        `json:"private"`
 	Via       string      `json:"via"`
-	Closed    pgtype.Bool `json:"closed"`
+	Closed    bool        `json:"closed"`
 }
 
 func (q *Queries) ListIssueBlockers(ctx context.Context, arg ListIssueBlockersParams) ([]ListIssueBlockersRow, error) {
@@ -173,7 +173,7 @@ func (q *Queries) ListIssueBlockers(ctx context.Context, arg ListIssueBlockersPa
 
 const listIssueDependents = `-- name: ListIssueDependents :many
 SELECT i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
- (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
+ issue_status_closes_barrier(i.workspace_id,i.status,b.via) AS closed
 FROM effective_issue_blocker b JOIN issue i ON i.id=b.issue_id AND i.workspace_id=b.workspace_id
 LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
 WHERE b.workspace_id = $1 AND b.blocker_issue_id = $2
@@ -193,7 +193,7 @@ type ListIssueDependentsRow struct {
 	ProjectID pgtype.UUID `json:"project_id"`
 	Private   bool        `json:"private"`
 	Via       string      `json:"via"`
-	Closed    pgtype.Bool `json:"closed"`
+	Closed    bool        `json:"closed"`
 }
 
 // The reverse of ListIssueBlockers: the issues that wait on one issue.
