@@ -273,6 +273,87 @@ func TestFromAgentConfig(t *testing.T) {
 	}
 }
 
+// M-1008: family/catalog ceiling defaults when nothing explicit is set.
+func TestModelDefaultContextCeiling(t *testing.T) {
+	cases := []struct {
+		name          string
+		provider      string
+		model         string
+		catalogWindow int64
+		want          int64
+	}{
+		{"gemini 1m family", "antigravity", "gemini-4-hydrogen-high", 0, 850000},
+		{"explicit 1m tag", "claude", "claude-sonnet-4-5[1m]", 0, 850000},
+		{"codex family", "codex", "gpt-5-codex", 0, 340000},
+		{"codex by model", "opencode", "openai/gpt-5-codex", 0, 340000},
+		{"200k claude", "claude", "claude-sonnet-4-5", 0, 170000},
+		{"unknown keeps built-in", "dsh", "some-local-model", 0, DefaultContextCeilingTokens},
+		{"catalog window at 85pct", "dsh", "some-local-model", 400000, 340000},
+		{"catalog beats family", "antigravity", "gemini-x", 200000, 170000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ModelDefaultContextCeiling(tc.provider, tc.model, tc.catalogWindow); got != tc.want {
+				t.Fatalf("ModelDefaultContextCeiling(%q, %q, %d) = %d, want %d", tc.provider, tc.model, tc.catalogWindow, got, tc.want)
+			}
+		})
+	}
+}
+
+// M-1008 precedence: Agent explicit > tier explicit > Runtime explicit >
+// model default. A genuine 280000 anywhere explicit is honored exactly.
+func TestResolveEffectiveContextCeilings(t *testing.T) {
+	agentCeiling := ptr(int64(280000))
+	tierCeiling := ptr(int64(450000))
+	runtimeCeiling := ptr(int64(300000))
+
+	// Family default when nothing is explicit: 454115 on a Gemini model fits.
+	effective := ResolveEffective(nil, nil, nil, "antigravity", "gemini-4-hydrogen-high", 0)
+	if got := effective.ContextCeiling(); got != 850000 {
+		t.Fatalf("gemini default ceiling = %d, want 850000", got)
+	}
+
+	// Tier explicit beats runtime explicit and the family default.
+	effective = ResolveEffective(nil, &Policy{ContextCeilingTokens: runtimeCeiling}, tierCeiling, "antigravity", "gemini-4-hydrogen-high", 0)
+	if got := effective.ContextCeiling(); got != 450000 {
+		t.Fatalf("tier ceiling = %d, want 450000", got)
+	}
+
+	// Agent explicit beats tier explicit — a genuine 280000 is honored.
+	effective = ResolveEffective(&Policy{ContextCeilingTokens: agentCeiling}, &Policy{ContextCeilingTokens: runtimeCeiling}, tierCeiling, "codex", "gpt-5-codex", 0)
+	if got := effective.ContextCeiling(); got != 280000 {
+		t.Fatalf("agent genuine-280k ceiling = %d, want 280000", got)
+	}
+
+	// A genuine tier 280000 is honored too (no sentinel).
+	genuine := ptr(int64(280000))
+	effective = ResolveEffective(nil, nil, genuine, "antigravity", "gemini-4-hydrogen-high", 0)
+	if got := effective.ContextCeiling(); got != 280000 {
+		t.Fatalf("tier genuine-280k ceiling = %d, want 280000", got)
+	}
+
+	// Runtime explicit beats the family default.
+	effective = ResolveEffective(nil, &Policy{ContextCeilingTokens: runtimeCeiling}, nil, "codex", "gpt-5-codex", 0)
+	if got := effective.ContextCeiling(); got != 300000 {
+		t.Fatalf("runtime ceiling = %d, want 300000", got)
+	}
+
+	// Codex family default.
+	effective = ResolveEffective(nil, nil, nil, "codex", "gpt-5-codex", 0)
+	if got := effective.ContextCeiling(); got != 340000 {
+		t.Fatalf("codex default ceiling = %d, want 340000", got)
+	}
+
+	// The lowered tier ceiling re-clamps the inherited auto-compact.
+	effective = ResolveEffective(nil, nil, ptr(int64(150000)), "antigravity", "gemini-4-hydrogen-high", 0)
+	if got := effective.ContextCeiling(); got != 150000 {
+		t.Fatalf("lowered ceiling = %d, want 150000", got)
+	}
+	if got := effective.AutoCompact(); got != 150000 {
+		t.Fatalf("auto-compact = %d, want clamped to 150000", got)
+	}
+}
+
 // TestClaudeAutoCompactWindow keeps the single source of the 233000 constant:
 // a 200k trigger plus the 33k offset the Claude CLI reserves.
 func TestClaudeAutoCompactWindow(t *testing.T) {

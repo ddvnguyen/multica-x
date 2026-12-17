@@ -1074,6 +1074,13 @@ function readSessionStart(result: unknown): SessionStart | null {
   return { kind: "other", text: raw };
 }
 
+function readSessionStartReason(result: unknown): string | null {
+  if (!result || typeof result !== "object") return null;
+  const raw = (result as { session_start_reason?: unknown })
+    .session_start_reason;
+  return typeof raw === "string" && raw ? raw : null;
+}
+
 function readWorkDir(result: unknown): string | null {
   if (!result || typeof result !== "object") return null;
   const raw = (result as { work_dir?: unknown }).work_dir;
@@ -1118,6 +1125,7 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
   // each row is omitted rather than shown as a dash.
   const sessionId = run.task.session_id || null;
   const start = readSessionStart(run.task.result);
+  const startReason = readSessionStartReason(run.task.result);
   const workDir = readWorkDir(run.task.result);
   const hm = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
   const tokenCount: Record<CostPartKey, number> = usage
@@ -1227,6 +1235,12 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
                     ? t(($) => $.runs_timeline.session_start_seeded, { session: start.session })
                     : start.text}
             </dd>
+          </>
+        )}
+        {startReason && (
+          <>
+            <dt className="text-muted-foreground">{t(($) => $.runs_timeline.detail_session_start_reason)}</dt>
+            <dd className="min-w-0 break-words font-mono text-micro">{startReason}</dd>
           </>
         )}
         {workDir && (

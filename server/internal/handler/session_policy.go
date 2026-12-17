@@ -101,7 +101,12 @@ func agentConfigWithSessionPolicy(base []byte, raw json.RawMessage) ([]byte, err
 // `auto_compact_tokens: 0` decodes fine but would derive a 33000-token Claude
 // window, which is a run no operator asked for. The returned policy is always
 // fully populated.
-func resolveEffectiveSessionPolicy(runtime db.AgentRuntime, agent db.Agent) *sessionpolicy.Policy {
+// tier may be nil (a task with no tier, or a tier that failed to load); the
+// model is the run's resolved model override when known. Both only feed the
+// context-ceiling fallback (M-1008): the tier's explicit ceiling sits between
+// the agent and runtime levels, and provider/model pick the family default
+// when nothing explicit is configured.
+func resolveEffectiveSessionPolicy(runtime db.AgentRuntime, agent db.Agent, tier *db.ModelTier, taskModel string) *sessionpolicy.Policy {
 	var runtimePolicy *sessionpolicy.Policy
 	parsed, err := sessionpolicy.Decode(runtime.SessionPolicy)
 	if err != nil {
@@ -126,6 +131,27 @@ func resolveEffectiveSessionPolicy(runtime db.AgentRuntime, agent db.Agent) *ses
 		agentPolicy = parsed
 	}
 
-	effective := sessionpolicy.Merge(agentPolicy, runtimePolicy)
+	var tierCeiling *int64
+	provider := runtime.Provider
+	model := taskModel
+	if tier != nil {
+		if tier.ContextCeilingTokens.Valid {
+			ceiling := int64(tier.ContextCeilingTokens.Int32)
+			tierCeiling = &ceiling
+		}
+		if tier.Provider != "" {
+			provider = tier.Provider
+		}
+		if model == "" {
+			model = tier.Model
+		}
+	}
+	if model == "" && agent.Model.Valid {
+		model = agent.Model.String
+	}
+	// No server-side model catalog carries a context window today (the cached
+	// catalog has no such field), so the catalog term is 0 and the family
+	// defaults in sessionpolicy carry the fallback.
+	effective := sessionpolicy.ResolveEffective(agentPolicy, runtimePolicy, tierCeiling, provider, model, 0)
 	return &effective
 }

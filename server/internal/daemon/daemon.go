@@ -392,6 +392,9 @@ type terminalTaskReport struct {
 	// through the outbox for the same reason as initContext: a replayed
 	// callback must not lose the fact the run recorded.
 	sessionStart string
+	// sessionStartReason is the gate's reason for the sessionStart verdict
+	// (M-1008), carried through the outbox like sessionStart.
+	sessionStartReason string
 	// lastContextTokens is the run's last request context size (S1/M-667).
 	// Carried through the outbox for the same reason: a replayed callback
 	// must report the same telemetry as the original attempt.
@@ -2393,6 +2396,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		logFields = append(logFields, "profile", d.cfg.Profile)
 	}
 	d.logger.Info("starting daemon", logFields...)
+	ensureSharedGoCacheDirs(d.cfg.SharedCacheRoot, d.logger)
 	// Sweep orphaned ZCode provider credential snapshots left by a prior
 	// crash/SIGKILL (prepareZcodeRuntimeEnv writes 0600 files under
 	// $TMPDIR/multica-zcode-providers-*; normal exits remove them in defer).
@@ -7375,6 +7379,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			retiredSessionID:      result.RetiredSessionID,
 			initContext:           result.InitContext,
 			sessionStart:          result.SessionStart,
+			sessionStartReason:    result.SessionStartReason,
 			lastContextTokens:     result.LastContextTokens,
 			model:                 result.Model,
 			contextCursor:         result.ContextCursor,
@@ -7430,6 +7435,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			retiredSessionID:      result.RetiredSessionID,
 			initContext:           result.InitContext,
 			sessionStart:          result.SessionStart,
+			sessionStartReason:    result.SessionStartReason,
 			lastContextTokens:     result.LastContextTokens,
 			model:                 result.Model,
 		}); err != nil {
@@ -7531,7 +7537,7 @@ func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report terminalTask
 	}
 	switch report.kind {
 	case terminalTaskReportComplete:
-		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, report.initContext, report.sessionStart, report.lastContextTokens, report.model, report.contextCursor, schedule)
+		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, report.initContext, report.sessionStart, report.sessionStartReason, report.lastContextTokens, report.model, report.contextCursor, schedule)
 	case terminalTaskReportFail:
 		return d.client.failTaskWithRetrySchedule(ctx, report, schedule)
 	default:
@@ -10173,7 +10179,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// decision and applies the unified policy/model/ceiling overrides on top.
 	// Non-dsh providers are decided below, after the reachability gates, so
 	// the gate and those gates judge the same session with the same answer.
-	sessionGateCfg := sessionGateConfigForPolicy(task.EffectiveSessionPolicy)
+	sessionGateCfg := sessionGateConfigForPolicyModel(task.EffectiveSessionPolicy, provider, model)
 	if override, ok := sessionGatePolicyFromEnv(sessionGatePolicyEnv()); ok {
 		sessionGateCfg.Policy = override
 	}
@@ -10230,7 +10236,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// without this the run starts fresh while saying "resumed". Runs before
 		// the resume gate, which then judges the candidate the decision picked.
 		applyDshSessionStartPlan(&task, &taskCtx, sessionStart)
-		defer func() { taskResult.SessionStart = sessionStart.Verdict }()
+		defer func() {
+			taskResult.SessionStart = sessionStart.Verdict
+			taskResult.SessionStartReason = sessionStart.Reason
+		}()
 	}
 
 	// usesCustomProfileCommand is the same provenance the backend receives as
@@ -10314,7 +10323,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// run row. A decided resume is executed from these fields; a fresh
 		// verdict clears the pointer the gates above deliberately left.
 		applyDshSessionStartPlan(&task, &taskCtx, sessionStart)
-		defer func() { taskResult.SessionStart = sessionStart.Verdict }()
+		defer func() {
+			taskResult.SessionStart = sessionStart.Verdict
+			taskResult.SessionStartReason = sessionStart.Reason
+		}()
 	}
 
 	// S4 (M-668): write the shared static prompt layer, then tell the brief to
@@ -10672,6 +10684,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// M-991 item 2: enforce one shared pnpm store. After custom-env layering so
 	// an agent cannot silently start a new per-workdir store.
 	applySharedPnpmStoreEnv(agentEnv, d.cfg.SharedPnpmStoreDir)
+	// M-1012: enforce the shared Go build/module caches and keep Go build temp
+	// inside the task's own temp dir. After custom-env layering so an agent
+	// cannot silently point Go at a per-workdir cache.
+	applySharedGoCacheEnv(agentEnv, d.cfg.SharedCacheRoot, taskTempDir)
 	// In the user's repository, keep the runtime brief's rule files out of
 	// the agent's own `git add -A`. After custom env, which may carry its own
 	// GIT_CONFIG_* entries.
@@ -11846,6 +11862,18 @@ func shouldRetryWithFreshSession(result agent.Result, priorSessionID string, too
 	// same way, the user sees the same error once, and the single-retry budget
 	// bounds the cost. That is the same trade the branch above already makes.
 	if taskfailure.AuthMethodUnresolved(result.Error) {
+		return true
+	}
+	// Fourth form of positive evidence (M-1008): the resumed session loaded
+	// fine but the provider refused the replayed history for size — a
+	// context overflow. A fresh session clears exactly that history, and
+	// the retry block retires the oversized id so no later run resumes it.
+	// Applies to every backend, like UnresumableHistory above: the evidence
+	// is in the provider's own error classification, not in a backend
+	// signal. The tools == 0 gate above still applies — a run that already
+	// used a tool is never re-run; its session is retired at report time by
+	// the resume-unsafe classification instead.
+	if taskfailure.Classify(result.Error) == taskfailure.ReasonAgentContextOverflow {
 		return true
 	}
 	// Everything below is a bounded compatibility path for the backends that

@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"time"
 )
@@ -30,6 +32,41 @@ func applySharedPnpmStoreEnv(env map[string]string, storeDir string) {
 		return
 	}
 	env["npm_config_store_dir"] = storeDir
+}
+
+// applySharedGoCacheEnv pins Go's build cache, module cache, and build temp
+// directory for a managed task (M-1012). Called AFTER the agent's custom_env
+// is layered so an agent cannot point Go at a new per-workdir cache. GOTMPDIR
+// uses the task's own temp dir rather than a subdir of the shared cache root:
+// Go does not clean GOTMPDIR after a SIGKILL, and the shared cache root is
+// never pruned (Owner decision 01a28224), while the task temp dir is already
+// reaped on exit and by the GC sweep. Confined sandboxes that cannot write the
+// shared cache root (dsh workspace-write, reasonix --workspace-only, macOS and
+// Windows codex workspace-write) keep their own private caches; granting them
+// the shared root would weaken workspace isolation.
+func applySharedGoCacheEnv(env map[string]string, cacheRoot, taskTempDir string) {
+	if env == nil || cacheRoot == "" {
+		return
+	}
+	env["GOCACHE"] = filepath.Join(cacheRoot, "go-build")
+	env["GOMODCACHE"] = filepath.Join(cacheRoot, "go-mod")
+	if taskTempDir != "" {
+		env["GOTMPDIR"] = taskTempDir
+	}
+}
+
+// ensureSharedGoCacheDirs creates the shared Go cache directories best-effort
+// so the first build on a fresh host has a writable destination (M-1012).
+func ensureSharedGoCacheDirs(cacheRoot string, logger *slog.Logger) {
+	if cacheRoot == "" {
+		return
+	}
+	for _, name := range []string{"go-build", "go-mod"} {
+		dir := filepath.Join(cacheRoot, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			logger.Warn("shared Go cache dir unavailable", "dir", dir, "error", err)
+		}
+	}
 }
 
 // collectDiskSizeClasses measures each class independently. A missing or
