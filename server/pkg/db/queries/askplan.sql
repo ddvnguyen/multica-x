@@ -472,12 +472,17 @@ WHERE id = $1
 RETURNING *;
 
 -- name: ReopenAutoDefaultQuestionCard :one
+-- M-833: a reopened auto-default becomes a normal wait card. It is then
+-- listed in the Owner return digest (which selects open 'wait' cards) and
+-- answerable through the standard answer route, instead of being stranded
+-- open with an auto_approve policy nothing is waiting on.
 UPDATE agent_question_card
 SET status = 'open',
     answers = NULL,
     answered_by = NULL,
     answered_by_type = 'member',
     answered_at = NULL,
+    timeout_action = 'wait',
     updated_at = now()
 WHERE id = $1
   AND status = 'answered'

@@ -1511,6 +1511,7 @@ SET status = 'open',
     answered_by = NULL,
     answered_by_type = 'member',
     answered_at = NULL,
+    timeout_action = 'wait',
     updated_at = now()
 WHERE id = $1
   AND status = 'answered'
@@ -1518,6 +1519,10 @@ WHERE id = $1
 RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds
 `
 
+// M-833: a reopened auto-default becomes a normal wait card. It is then
+// listed in the Owner return digest (which selects open 'wait' cards) and
+// answerable through the standard answer route, instead of being stranded
+// open with an auto_approve policy nothing is waiting on.
 func (q *Queries) ReopenAutoDefaultQuestionCard(ctx context.Context, id pgtype.UUID) (AgentQuestionCard, error) {
 	row := q.db.QueryRow(ctx, reopenAutoDefaultQuestionCard, id)
 	var i AgentQuestionCard

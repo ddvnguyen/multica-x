@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -54,8 +55,9 @@ func newOwnerDigestFixture(t *testing.T) ownerDigestFixture {
 	})
 	f.autoCardID = dbfx.Insert(t, "agent_question_card", testutil.Cols{
 		"workspace_id": testWorkspaceID, "issue_id": issueID, "task_id": taskID,
-		"agent_id": agentID, "status": "answered", "questions": "[]",
-		"answers": `[{"selected":[0]}]`, "answered_at": "now()",
+		"agent_id": agentID, "status": "answered",
+		"questions": `[{"prompt":"Which release day?","options":[{"label":"Thursday"},{"label":"Friday"}]}]`,
+		"answers":   `[{"selected":[0]}]`, "answered_at": "now()",
 		"timeout_action": "auto_approve", "answered_by_type": "auto_default",
 	})
 	f.planID = dbfx.Insert(t, "agent_plan", testutil.Cols{
@@ -113,6 +115,15 @@ func TestOwnerReturnDigest_ReturnsAllThreeCategories(t *testing.T) {
 	}
 	if len(body.AutoDefault) != 1 || body.AutoDefault[0].ID != f.autoCardID {
 		t.Fatalf("auto_default_cards = %+v, want exactly %s", body.AutoDefault, f.autoCardID)
+	}
+	// Questions must be real JSON arrays, not base64-encoded []byte from the
+	// raw db row — the digest UI parses them into the ask-plan card shape.
+	var questions []cardQuestion
+	if err := json.Unmarshal(body.AutoDefault[0].Questions, &questions); err != nil {
+		t.Fatalf("digest questions are not a JSON array: %v (%s)", err, body.AutoDefault[0].Questions)
+	}
+	if len(questions) != 1 || questions[0].Prompt != "Which release day?" {
+		t.Fatalf("digest questions = %+v, want the seeded prompt", questions)
 	}
 }
 
@@ -249,6 +260,18 @@ func TestConfirmAutoDefaultQuestionCard_WritesOneDecisionRecord(t *testing.T) {
 	if n := systemCommentCountForCard(t, f.autoCardID); n != 1 {
 		t.Fatalf("confirmation comments = %d, want 1", n)
 	}
+	// The decision record must carry the question and the chosen answer, not
+	// just a card UUID a reader cannot interpret.
+	var problem, decided string
+	if err := testPool.QueryRow(t.Context(), `
+		SELECT problem, decided FROM issue_decision_record
+		WHERE issue_id = (SELECT issue_id FROM agent_question_card WHERE id = $1)`, f.autoCardID).
+		Scan(&problem, &decided); err != nil {
+		t.Fatalf("read decision record: %v", err)
+	}
+	if !strings.Contains(problem, "Which release day?") || !strings.Contains(decided, "Thursday") {
+		t.Fatalf("decision record = %q / %q, want the question and chosen answer", problem, decided)
+	}
 }
 
 // TestConfirmAutoDefaultQuestionCard_RefusesAlreadyConfirmed pins the CAS: a
@@ -313,14 +336,14 @@ func TestReopenAutoDefaultQuestionCard_ReturnsItToOpen(t *testing.T) {
 		f.digestRequest(t, http.MethodPost, "/api/question-cards/"+f.autoCardID+"/reopen", nil)).
 		Want(http.StatusOK)
 
-	var status, byType string
+	var status, byType, timeoutAction string
 	if err := testPool.QueryRow(t.Context(),
-		`SELECT status, answered_by_type FROM agent_question_card WHERE id = $1`, f.autoCardID).
-		Scan(&status, &byType); err != nil {
+		`SELECT status, answered_by_type, timeout_action FROM agent_question_card WHERE id = $1`, f.autoCardID).
+		Scan(&status, &byType, &timeoutAction); err != nil {
 		t.Fatalf("read card: %v", err)
 	}
-	if status != "open" || byType != "member" {
-		t.Fatalf("card = %q/%q, want open/member (no person decided)", status, byType)
+	if status != "open" || byType != "member" || timeoutAction != "wait" {
+		t.Fatalf("card = %q/%q/%q, want open/member/wait (no person decided, Owner can answer)", status, byType, timeoutAction)
 	}
 	// A reopen alone must not invent a decision record; it leaves any existing
 	// one for audit.
@@ -331,6 +354,41 @@ func TestReopenAutoDefaultQuestionCard_ReturnsItToOpen(t *testing.T) {
 	testutil.Call(t, testHandler.ReopenAutoDefaultQuestionCard,
 		f.digestRequest(t, http.MethodPost, "/api/question-cards/"+f.autoCardID+"/reopen", nil)).
 		Want(http.StatusConflict)
+}
+
+// TestReopenedAutoDefaultCardIsListedAndAnswerable pins the other half of the
+// revert path: a reopened card must be visible in the digest (as a wait card)
+// and answerable through the normal human answer route, not stranded open.
+func TestReopenedAutoDefaultCardIsListedAndAnswerable(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newOwnerDigestFixture(t)
+
+	testutil.Call(t, testHandler.ReopenAutoDefaultQuestionCard,
+		f.digestRequest(t, http.MethodPost, "/api/question-cards/"+f.autoCardID+"/reopen", nil)).
+		Want(http.StatusOK)
+
+	if body := readDigest(t, testHandler, f); !slices.ContainsFunc(body.WaitCards, func(c cardResponse) bool {
+		return c.ID == f.autoCardID
+	}) {
+		t.Fatalf("wait_cards = %+v, want the reopened card %s", body.WaitCards, f.autoCardID)
+	}
+
+	answerReq := f.digestRequest(t, http.MethodPost,
+		"/api/workspaces/"+testWorkspaceID+"/question-cards/"+f.autoCardID+"/answer",
+		map[string]any{"answers": []map[string]any{{"selected": []int{1}}}})
+	testutil.Call(t, testHandler.AnswerQuestionCard, answerReq).Want(http.StatusOK)
+
+	var status, byType string
+	if err := testPool.QueryRow(t.Context(),
+		`SELECT status, answered_by_type FROM agent_question_card WHERE id = $1`, f.autoCardID).
+		Scan(&status, &byType); err != nil {
+		t.Fatalf("read card after answer: %v", err)
+	}
+	if status != "answered" || byType != "member" {
+		t.Fatalf("card = %q/%q, want answered/member (Owner answered it)", status, byType)
+	}
 }
 
 // TestInteractions_SurfacesOfflineFloorAndValidatesTogether pins the settings

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -123,9 +124,10 @@ func TestSubmitAskParksTaskAndCreatesCard(t *testing.T) {
 	}
 }
 
-// M-709: an auto_approve ask stores its policy and the resolved deadline, so
-// the sweeper and the UI read the same number.
-func TestSubmitAskAutoApproveStoresPolicy(t *testing.T) {
+// M-833: an auto_approve ask created without an explicit deadline must leave
+// timeout_seconds NULL. A frozen value would be treated by the sweeper as a
+// card override and disable the presence-aware ladder for every real card.
+func TestSubmitAskAutoApproveLeavesDeadlineToPresenceLadder(t *testing.T) {
 	f := newAskPlanFixture(t)
 	body := validAskBody()
 	body["timeout_action"] = "auto_approve"
@@ -139,13 +141,44 @@ func TestSubmitAskAutoApproveStoresPolicy(t *testing.T) {
 	).Want(http.StatusAccepted).JSON(&resp)
 
 	var action string
-	var seconds int
+	var seconds pgtype.Int4
 	dbfx.QueryRow(t, `SELECT timeout_action, timeout_seconds FROM agent_question_card WHERE id=$1`, resp.CardID).Scan(&action, &seconds)
 	if action != "auto_approve" {
 		t.Fatalf("timeout_action = %q, want auto_approve", action)
 	}
-	if seconds <= 0 {
-		t.Fatalf("timeout_seconds = %d, want the resolved effective timeout", seconds)
+	if seconds.Valid {
+		t.Fatalf("timeout_seconds = %d, want NULL so the presence ladder runs", seconds.Int32)
+	}
+	// No fixed deadline means no truthful auto_approve_at to advertise.
+	card, err := testHandler.Queries.GetAgentQuestionCard(t.Context(), parseUUID(resp.CardID))
+	if err != nil {
+		t.Fatalf("read card: %v", err)
+	}
+	if got := cardToResponse(card).AutoApproveAt; got != nil {
+		t.Fatalf("auto_approve_at = %q, want unset for a presence-resolved deadline", *got)
+	}
+}
+
+// M-833: an explicit caller deadline remains a card override (and the UI can
+// show that fixed timestamp).
+func TestSubmitAskAutoApproveKeepsExplicitDeadline(t *testing.T) {
+	f := newAskPlanFixture(t)
+	body := validAskBody()
+	body["timeout_action"] = "auto_approve"
+	body["timeout_seconds"] = 420
+	body["questions"] = []map[string]any{{
+		"prompt":  "Which release day?",
+		"options": []map[string]any{{"label": "Thursday", "default": true}, {"label": "Friday"}},
+	}}
+	var resp askResponse
+	testutil.Call(t, testHandler.SubmitAsk,
+		agentAskRequest(t, f, http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/tasks/"+f.taskID+"/ask", body),
+	).Want(http.StatusAccepted).JSON(&resp)
+
+	var seconds pgtype.Int4
+	dbfx.QueryRow(t, `SELECT timeout_seconds FROM agent_question_card WHERE id=$1`, resp.CardID).Scan(&seconds)
+	if !seconds.Valid || seconds.Int32 != 420 {
+		t.Fatalf("timeout_seconds = %+v, want 420", seconds)
 	}
 }
 

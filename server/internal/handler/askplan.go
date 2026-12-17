@@ -337,12 +337,12 @@ func cardToResponse(c db.AgentQuestionCard) cardResponse {
 		s := c.AnsweredAt.Time.UTC().Format(time.RFC3339Nano)
 		resp.AnsweredAt = &s
 	}
-	if c.Status == "open" && resp.TimeoutAction == "auto_approve" && c.CreatedAt.Valid {
-		seconds := int32(interactionsDefaultTimeoutSeconds)
-		if c.TimeoutSeconds.Valid {
-			seconds = c.TimeoutSeconds.Int32
-		}
-		s := c.CreatedAt.Time.Add(time.Duration(seconds) * time.Second).UTC().Format(time.RFC3339Nano)
+	// Only a card-level timeout is a fixed deadline we can display. Without
+	// one, the sweeper resolves the deadline every round from project settings
+	// and live Owner presence (online 900s/project override, offline floor),
+	// so there is no truthful timestamp to render — leave it unset.
+	if c.Status == "open" && resp.TimeoutAction == "auto_approve" && c.CreatedAt.Valid && c.TimeoutSeconds.Valid {
+		s := c.CreatedAt.Time.Add(time.Duration(c.TimeoutSeconds.Int32) * time.Second).UTC().Format(time.RFC3339Nano)
 		resp.AutoApproveAt = &s
 	}
 	return resp
@@ -422,12 +422,11 @@ func (h *Handler) SubmitAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	var timeoutSeconds *int32
 	if req.TimeoutSeconds != nil {
+		// An explicit caller deadline stays a card override. Otherwise leave
+		// timeout_seconds NULL: the sweeper resolves the deadline each round
+		// from the project settings and live Owner presence, so a frozen value
+		// here would disable the presence-aware ladder for every real card.
 		timeoutSeconds = req.TimeoutSeconds
-	} else if timeoutAction == "auto_approve" {
-		// Persist the resolved deadline so the sweeper and the UI read the
-		// same number the project's settings page shows.
-		resolved := int32(h.effectiveAskPlanTimeoutForIssue(r, task.IssueID))
-		timeoutSeconds = &resolved
 	}
 
 	card, err := h.TaskService.CreateQuestionCard(r.Context(), task, workspaceID, req.Context, questionsJSON, timeoutAction, timeoutSeconds)
@@ -1730,30 +1729,6 @@ func validateAskRequest(req askRequest) error {
 	return nil
 }
 
-// effectiveAskPlanTimeoutForIssue resolves the same per-project timeout the
-// settings surfaces and the sweeper use, so an auto_approve card created
-// without an explicit deadline stores exactly the number that will govern it.
-func (h *Handler) effectiveAskPlanTimeoutForIssue(r *http.Request, issueID pgtype.UUID) int {
-	issue, err := h.Queries.GetIssue(r.Context(), issueID)
-	if err != nil {
-		return interactionsDefaultTimeoutSeconds
-	}
-	var projectSettings, workspaceSettings []byte
-	if issue.ProjectID.Valid {
-		if project, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
-			ID:          issue.ProjectID,
-			WorkspaceID: issue.WorkspaceID,
-		}); err == nil {
-			projectSettings = project.Settings
-		}
-	}
-	if ws, err := h.Queries.GetWorkspace(r.Context(), issue.WorkspaceID); err == nil {
-		workspaceSettings = ws.Settings
-	}
-	seconds, _ := EffectiveAskPlanTimeoutSeconds(projectSettings, workspaceSettings)
-	return seconds
-}
-
 // validateCardAnswers enforces one answer per question in order, with the
 // selected indexes inside the option range (team-room normalizeDecisionAnswers).
 func validateCardAnswers(questionsJSON []byte, answers []planAnswerItem) error {
@@ -1919,20 +1894,63 @@ func (h *Handler) GetOwnerReturnDigest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list auto-default cards")
 		return
 	}
-	if waitCards == nil {
-		waitCards = []db.AgentQuestionCard{}
+	// Use the same response converters as the ask-plan panel: raw db rows
+	// carry []byte questions/answers/sections, which encoding/json would emit
+	// as base64 strings instead of the JSON arrays the digest UI reads.
+	waitResponses := make([]cardResponse, 0, len(waitCards))
+	for _, c := range waitCards {
+		waitResponses = append(waitResponses, cardToResponse(c))
 	}
-	if openPlans == nil {
-		openPlans = []db.AgentPlan{}
+	planResponses := make([]planResponse, 0, len(openPlans))
+	for _, p := range openPlans {
+		planResponses = append(planResponses, planToResponse(p))
 	}
-	if autoCards == nil {
-		autoCards = []db.AgentQuestionCard{}
+	autoResponses := make([]cardResponse, 0, len(autoCards))
+	for _, c := range autoCards {
+		autoResponses = append(autoResponses, cardToResponse(c))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"wait_cards":         waitCards,
-		"open_plans":         openPlans,
-		"auto_default_cards": autoCards,
+		"wait_cards":         waitResponses,
+		"open_plans":         planResponses,
+		"auto_default_cards": autoResponses,
 	})
+}
+
+// confirmedAskDecision renders the questions and the auto-approved answers
+// into the human decision record. A bare card UUID is not a decision a later
+// reader can act on.
+func confirmedAskDecision(card db.AgentQuestionCard) (string, string) {
+	var questions []cardQuestion
+	var answers []planAnswerItem
+	_ = json.Unmarshal(card.Questions, &questions)
+	_ = json.Unmarshal(card.Answers, &answers)
+	problems := make([]string, 0, len(questions))
+	decisions := make([]string, 0, len(questions))
+	for i, q := range questions {
+		problems = append(problems, "Q"+strconv.Itoa(i+1)+": "+q.Prompt)
+		chosen := []string{}
+		if i < len(answers) {
+			for _, idx := range answers[i].Selected {
+				if idx >= 0 && idx < len(q.Options) {
+					chosen = append(chosen, q.Options[idx].Label)
+				}
+			}
+			if len(chosen) == 0 && strings.TrimSpace(answers[i].Text) != "" {
+				chosen = append(chosen, answers[i].Text)
+			}
+		}
+		if len(chosen) == 0 {
+			chosen = []string{"(no option selected)"}
+		}
+		decisions = append(decisions, "A"+strconv.Itoa(i+1)+": "+strings.Join(chosen, ", "))
+	}
+	if len(problems) == 0 {
+		problems = append(problems, "question card "+util.UUIDToString(card.ID))
+	}
+	if len(decisions) == 0 {
+		decisions = append(decisions, "auto-approved defaults")
+	}
+	return strings.Join(problems, " | "), strings.Join(decisions, " | ")
 }
 
 // ConfirmAutoDefaultQuestionCard handles POST .../question-cards/{cardId}/confirm-auto-default.
@@ -1968,8 +1986,20 @@ func (h *Handler) ConfirmAutoDefaultQuestionCard(w http.ResponseWriter, r *http.
 		return
 	}
 	userID := parseUUID(requestUserID(r))
-	// CAS first: refuse a card that is no longer an auto-default answer.
-	updated, err := h.Queries.ConfirmAutoDefaultQuestionCard(r.Context(), db.ConfirmAutoDefaultQuestionCardParams{
+	problem, decided := confirmedAskDecision(card)
+	commentID := dbid.NewV7()
+	content := "Confirmed the auto-approved default answer: " + decided + "."
+	// CAS, comment and decision record commit together. A partial write would
+	// leave an answered card with no human decision on record and no way to
+	// retry, because the CAS refuses every later confirmation.
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start confirmation")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+	updated, err := qtx.ConfirmAutoDefaultQuestionCard(r.Context(), db.ConfirmAutoDefaultQuestionCardParams{
 		ID:         cardID,
 		AnsweredBy: userID,
 	})
@@ -1981,9 +2011,7 @@ func (h *Handler) ConfirmAutoDefaultQuestionCard(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusInternalServerError, "failed to confirm card")
 		return
 	}
-	commentID := dbid.NewV7()
-	content := "Confirmed the auto-approved default answer for question card " + util.UUIDToString(card.ID) + "."
-	created, err := h.Queries.CreateComment(r.Context(), db.CreateCommentParams{
+	if _, err := qtx.CreateComment(r.Context(), db.CreateCommentParams{
 		ID:          commentID,
 		IssueID:     card.IssueID,
 		WorkspaceID: card.WorkspaceID,
@@ -1991,14 +2019,11 @@ func (h *Handler) ConfirmAutoDefaultQuestionCard(w http.ResponseWriter, r *http.
 		AuthorID:    pgtype.UUID{Valid: true},
 		Content:     content,
 		Type:        "system",
-	})
-	if err != nil {
-		slog.Warn("confirm auto-default: comment failed", "error", err)
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to record confirmation comment")
+		return
 	}
-	_ = created
-	problem := "Question card " + util.UUIDToString(card.ID)
-	decided := "Confirmed auto-approved default answer"
-	params := db.CreateIssueDecisionRecordParams{
+	if err := qtx.CreateIssueDecisionRecord(r.Context(), db.CreateIssueDecisionRecordParams{
 		ID:          dbid.NewV7(),
 		WorkspaceID: card.WorkspaceID,
 		IssueID:     card.IssueID,
@@ -2010,9 +2035,13 @@ func (h *Handler) ConfirmAutoDefaultQuestionCard(w http.ResponseWriter, r *http.
 		Scope:       "issue",
 		ProjectID:   issue.ProjectID,
 		OwnerQuote:  content,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to record decision")
+		return
 	}
-	if err := h.Queries.CreateIssueDecisionRecord(r.Context(), params); err != nil {
-		slog.Warn("confirm auto-default: decision record failed", "error", err)
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit confirmation")
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"card": cardToResponse(updated)})
 }
