@@ -205,17 +205,6 @@ describe("FeedbackModal", () => {
     );
   });
 
-  it("opens the Reports view at the workspace path and closes the modal (M-905)", () => {
-    storedDraftMessage = "";
-    const onClose = vi.fn();
-    render(<FeedbackModal onClose={onClose} />);
-
-    fireEvent.click(screen.getByRole("button", { name: "View reports" }));
-
-    expect(feedbackMocks.push).toHaveBeenCalledWith("/test-workspace/reports");
-    expect(onClose).toHaveBeenCalled();
-  });
-
   it("submits the editor's latest markdown before debounced state catches up", async () => {
     storedDraftMessage = "";
     render(<FeedbackModal onClose={vi.fn()} />);

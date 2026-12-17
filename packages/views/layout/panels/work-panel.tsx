@@ -272,19 +272,6 @@ export function WorkPanel() {
             />
           )}
 
-          {/* The Feedback Triage queue (M-905): every report filed from this
-              workspace's clients, with its linked card. */}
-          {wsId && (
-            <PanelList className="mt-px">
-              <PanelLink
-                href={p.reports()}
-                icon={<ClipboardList />}
-                label={t(($) => $.nav.reports)}
-                active={isPathWithin(pathname, p.reports())}
-                className="text-caption"
-              />
-            </PanelList>
-          )}
         </PanelBody>
       </IssueContextMenuProvider>
     </>
