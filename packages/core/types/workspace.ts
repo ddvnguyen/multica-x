@@ -166,6 +166,8 @@ export interface ModelTierMember {
   thinking_level?: string;
   runtime_id?: string;
   provider_slots: number;
+  /** Extra slots for warm-session resumes when provider_slots are full. */
+  resume_concurrency: number;
   cooldown_until?: string;
   enabled: boolean;
   created_at: string;
@@ -180,6 +182,7 @@ export interface ModelTierMemberInput {
   /** Empty string unbinds the runtime. */
   runtime_id?: string;
   provider_slots?: number;
+  resume_concurrency?: number;
   enabled?: boolean;
 }
 

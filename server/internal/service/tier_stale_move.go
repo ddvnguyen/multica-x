@@ -143,6 +143,14 @@ func (s *TaskService) moveStaleStampedTierTask(ctx context.Context, task db.Agen
 	if err != nil {
 		return task, staleMoveStay
 	}
+	// M-958: a cache-preserving wait pins the task to its warm member. Do
+	// not re-resolve it onto a cold tier while the cache is still valid and
+	// the member remains healthy; the claim fence takes it as soon as a
+	// slot opens.
+	if task.IsWarmResume && task.WarmWaitUntil.Valid && time.Now().Before(task.WarmWaitUntil.Time) &&
+		s.warmStampHealthy(ctx, agent, task) {
+		return task, staleMoveStay
+	}
 	// A stamp that still has a free slot stays: the task is claimable where
 	// it sits and hopping runtimes would only race the claim.
 	if s.staleStampHasCapacity(ctx, agent, task) {
@@ -178,6 +186,8 @@ func (s *TaskService) moveStaleStampedTierTask(ctx context.Context, task db.Agen
 			"task_id", util.UUIDToString(task.ID), "error", merr)
 		return task, staleMoveStay
 	}
+	// M-958: a moved row is the new identity for this (issue, role).
+	s.stampTierBinding(ctx, moved, TierTriggerOverride{})
 	return moved, staleMoveMoved
 }
 
@@ -201,7 +211,9 @@ func (s *TaskService) staleStampHasCapacity(ctx context.Context, agent db.Agent,
 		if rerr != nil || !isRuntimeClaimable(rt) {
 			return false
 		}
-		free, ferr := MemberFreeSlots(ctx, s.Queries, member, rt)
+		// M-958: a warm row may use the member's resume_concurrency burst,
+		// exactly as the claim fence does.
+		free, ferr := MemberFreeSlotsForKind(ctx, s.Queries, member, rt, warmBurstActive(task, now))
 		return ferr == nil && free > 0
 	}
 	tier, err := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
@@ -220,6 +232,31 @@ func (s *TaskService) staleStampHasCapacity(ctx context.Context, agent db.Agent,
 	}
 	free, ferr := LegacyTierFreeSlots(ctx, s.Queries, tier, rt)
 	return ferr == nil && free > 0
+}
+
+// warmStampHealthy reports whether the member a warm task is pinned to is
+// still enabled, not cooling and on a claimable runtime. It deliberately
+// ignores capacity: a full warm member is still healthy and the task waits
+// for its slot (or its cache deadline), while an unhealthy member releases
+// the pin immediately.
+func (s *TaskService) warmStampHealthy(ctx context.Context, agent db.Agent, task db.AgentTaskQueue) bool {
+	now := time.Now()
+	if task.TierMemberID.Valid {
+		member, err := s.Queries.GetModelTierMember(ctx, task.TierMemberID)
+		if err != nil || !member.RuntimeID.Valid || !member.Enabled || tierCoolingDown(member.CooldownUntil, now) {
+			return false
+		}
+		rt, err := s.Queries.GetAgentRuntime(ctx, member.RuntimeID)
+		return err == nil && isRuntimeClaimable(rt)
+	}
+	tier, err := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
+		ID: task.TierID, WorkspaceID: agent.WorkspaceID,
+	})
+	if err != nil || !tier.RuntimeID.Valid || !tier.Enabled || tierCoolingDown(tier.CooldownUntil, now) {
+		return false
+	}
+	rt, err := s.Queries.GetAgentRuntime(ctx, tier.RuntimeID)
+	return err == nil && isRuntimeClaimable(rt)
 }
 
 // reResolveStampedTierTask runs the same resolution the restamp path uses —

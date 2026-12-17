@@ -18,8 +18,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // tierNamePattern keeps names slug-safe: M-359 addresses tiers as
@@ -1494,15 +1494,16 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 				memberCooldown = pgtype.Timestamptz{}
 			}
 			_, _ = h.Queries.UpdateModelTierMember(r.Context(), db.UpdateModelTierMemberParams{
-				ID:            m.ID,
-				Position:      m.Position,
-				Provider:      updated.Provider,
-				Model:         updated.Model,
-				ThinkingLevel: updated.ThinkingLevel,
-				RuntimeID:     updated.RuntimeID,
-				ProviderSlots: updated.ProviderSlots,
-				CooldownUntil: memberCooldown,
-				Enabled:       updated.Enabled,
+				ID:                m.ID,
+				Position:          m.Position,
+				Provider:          updated.Provider,
+				Model:             updated.Model,
+				ThinkingLevel:     updated.ThinkingLevel,
+				RuntimeID:         updated.RuntimeID,
+				ProviderSlots:     updated.ProviderSlots,
+				ResumeConcurrency: m.ResumeConcurrency,
+				CooldownUntil:     memberCooldown,
+				Enabled:           updated.Enabled,
 			})
 		} else if len(members) > 1 {
 			h.syncTierLegacyFromMembers(r, updated)
@@ -1797,31 +1798,33 @@ func (h *Handler) ReorderModelTiers(w http.ResponseWriter, r *http.Request) {
 // ── Model tier members (M-481) ───────────────────────────────────────────────
 
 type ModelTierMemberResponse struct {
-	ID            string `json:"id"`
-	TierID        string `json:"tier_id"`
-	Position      int    `json:"position"`
-	Provider      string `json:"provider"`
-	Model         string `json:"model"`
-	ThinkingLevel string `json:"thinking_level,omitempty"`
-	RuntimeID     string `json:"runtime_id,omitempty"`
-	ProviderSlots int    `json:"provider_slots"`
-	CooldownUntil string `json:"cooldown_until,omitempty"`
-	Enabled       bool   `json:"enabled"`
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
+	ID                string `json:"id"`
+	TierID            string `json:"tier_id"`
+	Position          int    `json:"position"`
+	Provider          string `json:"provider"`
+	Model             string `json:"model"`
+	ThinkingLevel     string `json:"thinking_level,omitempty"`
+	RuntimeID         string `json:"runtime_id,omitempty"`
+	ProviderSlots     int    `json:"provider_slots"`
+	ResumeConcurrency int    `json:"resume_concurrency"`
+	CooldownUntil     string `json:"cooldown_until,omitempty"`
+	Enabled           bool   `json:"enabled"`
+	CreatedAt         string `json:"created_at"`
+	UpdatedAt         string `json:"updated_at"`
 }
 
 func modelTierMemberToResponse(m db.ModelTierMember) ModelTierMemberResponse {
 	resp := ModelTierMemberResponse{
-		ID:            uuidToString(m.ID),
-		TierID:        uuidToString(m.TierID),
-		Position:      int(m.Position),
-		Provider:      m.Provider,
-		Model:         m.Model,
-		ProviderSlots: int(m.ProviderSlots),
-		Enabled:       m.Enabled,
-		CreatedAt:     timestampToString(m.CreatedAt),
-		UpdatedAt:     timestampToString(m.UpdatedAt),
+		ID:                uuidToString(m.ID),
+		TierID:            uuidToString(m.TierID),
+		Position:          int(m.Position),
+		Provider:          m.Provider,
+		Model:             m.Model,
+		ProviderSlots:     int(m.ProviderSlots),
+		ResumeConcurrency: int(m.ResumeConcurrency),
+		Enabled:           m.Enabled,
+		CreatedAt:         timestampToString(m.CreatedAt),
+		UpdatedAt:         timestampToString(m.UpdatedAt),
 	}
 	if m.ThinkingLevel.Valid {
 		resp.ThinkingLevel = m.ThinkingLevel.String
@@ -1836,13 +1839,14 @@ func modelTierMemberToResponse(m db.ModelTierMember) ModelTierMemberResponse {
 }
 
 type modelTierMemberInput struct {
-	Position      *int    `json:"position"`
-	Provider      *string `json:"provider"`
-	Model         *string `json:"model"`
-	ThinkingLevel *string `json:"thinking_level"`
-	RuntimeID     *string `json:"runtime_id"`
-	ProviderSlots *int    `json:"provider_slots"`
-	Enabled       *bool   `json:"enabled"`
+	Position          *int    `json:"position"`
+	Provider          *string `json:"provider"`
+	Model             *string `json:"model"`
+	ThinkingLevel     *string `json:"thinking_level"`
+	RuntimeID         *string `json:"runtime_id"`
+	ProviderSlots     *int    `json:"provider_slots"`
+	ResumeConcurrency *int    `json:"resume_concurrency"`
+	Enabled           *bool   `json:"enabled"`
 }
 
 func normalizeTierMemberInput(in modelTierMemberInput, cur *db.ModelTierMember, forCreate bool) (db.CreateModelTierMemberParams, *pgtype.UUID, error) {
@@ -1855,6 +1859,7 @@ func normalizeTierMemberInput(in modelTierMemberInput, cur *db.ModelTierMember, 
 		params.ThinkingLevel = cur.ThinkingLevel
 		params.RuntimeID = cur.RuntimeID
 		params.ProviderSlots = cur.ProviderSlots
+		params.ResumeConcurrency = cur.ResumeConcurrency
 		params.CooldownUntil = cur.CooldownUntil
 		params.Enabled = cur.Enabled
 	}
@@ -1912,6 +1917,14 @@ func normalizeTierMemberInput(in modelTierMemberInput, cur *db.ModelTierMember, 
 		params.ProviderSlots = int32(*in.ProviderSlots)
 	} else if forCreate {
 		params.ProviderSlots = 1
+	}
+	if in.ResumeConcurrency != nil {
+		if *in.ResumeConcurrency < 0 || *in.ResumeConcurrency > 1000 {
+			return params, nil, errors.New("resume_concurrency must be between 0 and 1000")
+		}
+		params.ResumeConcurrency = int32(*in.ResumeConcurrency)
+	} else if forCreate {
+		params.ResumeConcurrency = 0
 	}
 	if in.Enabled != nil {
 		params.Enabled = *in.Enabled
@@ -2157,15 +2170,16 @@ func (h *Handler) UpdateModelTierMember(w http.ResponseWriter, r *http.Request) 
 		params.CooldownUntil = pgtype.Timestamptz{}
 	}
 	updated, err := h.Queries.UpdateModelTierMember(r.Context(), db.UpdateModelTierMemberParams{
-		ID:            memberUUID,
-		Position:      params.Position,
-		Provider:      params.Provider,
-		Model:         params.Model,
-		ThinkingLevel: params.ThinkingLevel,
-		RuntimeID:     params.RuntimeID,
-		ProviderSlots: params.ProviderSlots,
-		CooldownUntil: params.CooldownUntil,
-		Enabled:       params.Enabled,
+		ID:                memberUUID,
+		Position:          params.Position,
+		Provider:          params.Provider,
+		Model:             params.Model,
+		ThinkingLevel:     params.ThinkingLevel,
+		RuntimeID:         params.RuntimeID,
+		ProviderSlots:     params.ProviderSlots,
+		ResumeConcurrency: params.ResumeConcurrency,
+		CooldownUntil:     params.CooldownUntil,
+		Enabled:           params.Enabled,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update tier member")

@@ -340,6 +340,8 @@ type AgentTaskQueue struct {
 	TierQualityFallback   bool               `json:"tier_quality_fallback"`
 	TierQualityUnverified bool               `json:"tier_quality_unverified"`
 	TierMemberID          pgtype.UUID        `json:"tier_member_id"`
+	IsWarmResume          bool               `json:"is_warm_resume"`
+	WarmWaitUntil         pgtype.Timestamptz `json:"warm_wait_until"`
 }
 
 type AgentTier struct {
@@ -1556,6 +1558,15 @@ type IssueReaction struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type IssueRoleTierBinding struct {
+	IssueID      pgtype.UUID        `json:"issue_id"`
+	AgentID      pgtype.UUID        `json:"agent_id"`
+	TierID       pgtype.UUID        `json:"tier_id"`
+	TierMemberID pgtype.UUID        `json:"tier_member_id"`
+	BoundBy      string             `json:"bound_by"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+}
+
 type IssueSourceContext struct {
 	ID               pgtype.UUID        `json:"id"`
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
@@ -1996,6 +2007,7 @@ type ModelTierMember struct {
 	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
 	IdleWatchdogStrikes int32              `json:"idle_watchdog_strikes"`
 	QuotaStrikes        int32              `json:"quota_strikes"`
+	ResumeConcurrency   int32              `json:"resume_concurrency"`
 }
 
 type ModelTierRole struct {
