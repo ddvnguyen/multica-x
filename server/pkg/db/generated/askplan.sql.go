@@ -889,6 +889,47 @@ func (q *Queries) GetAgentQuestionCardForUpdate(ctx context.Context, id pgtype.U
 	return i, err
 }
 
+const getAgentQuestionCardInWorkspace = `-- name: GetAgentQuestionCardInWorkspace :one
+SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds FROM agent_question_card
+WHERE id = $1 AND workspace_id = $2
+`
+
+type GetAgentQuestionCardInWorkspaceParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Workspace-scoped lookup for the Owner return digest actions: a card id from
+// another workspace matches no row, so confirm/reopen can 404 without ever
+// reading another workspace's card state.
+func (q *Queries) GetAgentQuestionCardInWorkspace(ctx context.Context, arg GetAgentQuestionCardInWorkspaceParams) (AgentQuestionCard, error) {
+	row := q.db.QueryRow(ctx, getAgentQuestionCardInWorkspace, arg.ID, arg.WorkspaceID)
+	var i AgentQuestionCard
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.TaskID,
+		&i.AgentID,
+		&i.Status,
+		&i.Context,
+		&i.Questions,
+		&i.Answers,
+		&i.AnsweredBy,
+		&i.AnsweredAt,
+		&i.WithdrawnAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TriggerCommentID,
+		&i.EscalatedAt,
+		&i.AnsweredByType,
+		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
+	)
+	return i, err
+}
+
 const getOpenAgentPlanByIssue = `-- name: GetOpenAgentPlanByIssue :one
 SELECT id, workspace_id, issue_id, task_id, agent_id, title, status, revision, submitted_revision, sections, approved_by, approved_at, cancelled_at, created_at, updated_at, escalated_at, reminded_at FROM agent_plan
 WHERE issue_id = $1 AND status IN ('draft', 'in_review', 'changes_requested')

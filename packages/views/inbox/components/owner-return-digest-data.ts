@@ -145,9 +145,15 @@ export const ownerReturnDigestApi = {
       ),
     };
   },
-  async act(cardId: string, action: "confirm-auto-default" | "reopen"): Promise<void> {
+  // Confirm and reopen are registered workspace-scoped (see router.go), so the
+  // URL carries the workspace id like every other card action.
+  async act(
+    wsId: string,
+    cardId: string,
+    action: "confirm-auto-default" | "reopen",
+  ): Promise<void> {
     await api.request(
-      `/api/question-cards/${encodeURIComponent(cardId)}/${action}`,
+      `/api/workspaces/${encodeURIComponent(wsId)}/question-cards/${encodeURIComponent(cardId)}/${action}`,
       { method: "POST" },
     );
   },
@@ -184,7 +190,7 @@ export function useOwnerReturnDigestAction(wsId: string) {
       cardId: string;
       issueId: string;
       action: DigestAction;
-    }) => ownerReturnDigestApi.act(cardId, action),
+    }) => ownerReturnDigestApi.act(wsId, cardId, action),
     onSettled: (_result, _error, { issueId }) => {
       void qc.invalidateQueries({ queryKey: ownerReturnDigestKeys.all(wsId) });
       if (issueId) {

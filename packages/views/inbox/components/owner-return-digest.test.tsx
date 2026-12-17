@@ -169,9 +169,10 @@ describe("OwnerReturnDigest", () => {
     fireEvent.click(within(card).getByTestId("digest-confirm"));
 
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith("/api/question-cards/auto-1/confirm-auto-default", {
-        method: "POST",
-      }),
+      expect(request).toHaveBeenCalledWith(
+        "/api/workspaces/ws-1/question-cards/auto-1/confirm-auto-default",
+        { method: "POST" },
+      ),
     );
     await waitFor(() => expect(within(card).getByText(en.digest.confirmed)).toBeTruthy());
     expect(within(card).queryByTestId("digest-confirm")).toBeNull();
@@ -189,9 +190,10 @@ describe("OwnerReturnDigest", () => {
     fireEvent.click(within(card).getByTestId("digest-reopen"));
 
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith("/api/question-cards/auto-1/reopen", {
-        method: "POST",
-      }),
+      expect(request).toHaveBeenCalledWith(
+        "/api/workspaces/ws-1/question-cards/auto-1/reopen",
+        { method: "POST" },
+      ),
     );
     await waitFor(() => expect(within(card).getByText(en.digest.reopened)).toBeTruthy());
     expect(getCalls("owner-return-digest")).toBeGreaterThanOrEqual(2);

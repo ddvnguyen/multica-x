@@ -105,17 +105,19 @@ describe("ownerReturnDigestApi", () => {
   it("posts confirm and reopen to the card's owner-only routes", async () => {
     request.mockResolvedValue({ card: CARD });
 
-    await ownerReturnDigestApi.act("card-1", "confirm-auto-default");
-    await ownerReturnDigestApi.act("card-1", "reopen");
+    await ownerReturnDigestApi.act("ws-1", "card-1", "confirm-auto-default");
+    await ownerReturnDigestApi.act("ws-1", "card-1", "reopen");
 
     expect(request).toHaveBeenNthCalledWith(
       1,
-      "/api/question-cards/card-1/confirm-auto-default",
+      "/api/workspaces/ws-1/question-cards/card-1/confirm-auto-default",
       { method: "POST" },
     );
-    expect(request).toHaveBeenNthCalledWith(2, "/api/question-cards/card-1/reopen", {
-      method: "POST",
-    });
+    expect(request).toHaveBeenNthCalledWith(
+      2,
+      "/api/workspaces/ws-1/question-cards/card-1/reopen",
+      { method: "POST" },
+    );
   });
 });
 

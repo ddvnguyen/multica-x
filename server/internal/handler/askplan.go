@@ -1953,31 +1953,47 @@ func confirmedAskDecision(card db.AgentQuestionCard) (string, string) {
 	return strings.Join(problems, " | "), strings.Join(decisions, " | ")
 }
 
-// ConfirmAutoDefaultQuestionCard handles POST .../question-cards/{cardId}/confirm-auto-default.
+// ConfirmAutoDefaultQuestionCard handles
+// POST /api/workspaces/{id}/question-cards/{cardId}/confirm-auto-default.
 func (h *Handler) ConfirmAutoDefaultQuestionCard(w http.ResponseWriter, r *http.Request) {
 	workspaceID, ok := h.workspaceIDFromURL(w, r)
 	if !ok {
+		return
+	}
+	// Route middleware (router.go) enforces workspace membership and
+	// RequireHumanActor; the role gate below is the handler's own because
+	// the member-level route group does not check owner/admin. A machine
+	// credential (task token) must never confirm its own card either.
+	member, ok := h.requireWorkspaceMember(w, r, util.UUIDToString(workspaceID), "workspace not found")
+	if !ok {
+		return
+	}
+	if member.Role != "owner" {
+		writeError(w, http.StatusForbidden, "only workspace owners can confirm auto-default answers")
+		return
+	}
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
 	cardID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "cardId"), "card_id")
 	if !ok {
 		return
 	}
-	card, err := h.Queries.GetAgentQuestionCard(r.Context(), cardID)
-	if err != nil || card.WorkspaceID != workspaceID {
+	// Scoped lookup: a card outside this workspace is 404, so no other
+	// workspace's card state is observable through this route.
+	card, err := h.Queries.GetAgentQuestionCardInWorkspace(r.Context(), db.GetAgentQuestionCardInWorkspaceParams{
+		ID:          cardID,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil {
 		writeError(w, http.StatusNotFound, "question card not found")
 		return
 	}
 	if card.Status != "answered" || card.AnsweredByType != "auto_default" {
+		// A non-CAS state means the card was confirmed or reopened through
+		// another route since the digest rendered it — report that, not 404.
 		writeError(w, http.StatusConflict, "card is not an auto-default answer")
-		return
-	}
-	member, ok := h.requireWorkspaceMember(w, r, util.UUIDToString(workspaceID), "workspace not found")
-	if !ok {
-		return
-	}
-	if member.Role != "owner" {
-		writeError(w, http.StatusForbidden, "only workspace owners can confirm")
 		return
 	}
 	issue, err := h.Queries.GetIssue(r.Context(), card.IssueID)
@@ -2046,34 +2062,57 @@ func (h *Handler) ConfirmAutoDefaultQuestionCard(w http.ResponseWriter, r *http.
 	writeJSON(w, http.StatusOK, map[string]any{"card": cardToResponse(updated)})
 }
 
-// ReopenAutoDefaultQuestionCard handles POST .../question-cards/{cardId}/reopen.
+// ReopenAutoDefaultQuestionCard handles
+// POST /api/workspaces/{id}/question-cards/{cardId}/reopen.
 func (h *Handler) ReopenAutoDefaultQuestionCard(w http.ResponseWriter, r *http.Request) {
 	workspaceID, ok := h.workspaceIDFromURL(w, r)
 	if !ok {
+		return
+	}
+	// Route middleware (router.go) enforces workspace membership and
+	// RequireHumanActor; the owner-only gate below is the handler's own
+	// because the member-level route group does not check roles.
+	member, ok := h.requireWorkspaceMember(w, r, util.UUIDToString(workspaceID), "workspace not found")
+	if !ok {
+		return
+	}
+	if member.Role != "owner" {
+		writeError(w, http.StatusForbidden, "only workspace owners can reopen auto-default answers")
+		return
+	}
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
 	cardID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "cardId"), "card_id")
 	if !ok {
 		return
 	}
-	card, err := h.Queries.GetAgentQuestionCard(r.Context(), cardID)
-	if err != nil || card.WorkspaceID != workspaceID {
+	card, err := h.Queries.GetAgentQuestionCardInWorkspace(r.Context(), db.GetAgentQuestionCardInWorkspaceParams{
+		ID:          cardID,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil {
 		writeError(w, http.StatusNotFound, "question card not found")
 		return
 	}
 	if card.Status != "answered" || card.AnsweredByType != "auto_default" {
+		// A non-CAS state means the card was confirmed or reopened through
+		// another route since the digest rendered it — report that, not 404.
 		writeError(w, http.StatusConflict, "card is not an auto-default answer")
 		return
 	}
-	member, ok := h.requireWorkspaceMember(w, r, util.UUIDToString(workspaceID), "workspace not found")
-	if !ok {
+	// CAS, comment commit together: a reopened card always carries the
+	// system note that the decision is no longer binding, and a failed
+	// reopen leaves no orphan comment behind.
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start reopen")
 		return
 	}
-	if member.Role != "owner" {
-		writeError(w, http.StatusForbidden, "only workspace owners can reopen")
-		return
-	}
-	updated, err := h.Queries.ReopenAutoDefaultQuestionCard(r.Context(), cardID)
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+	updated, err := qtx.ReopenAutoDefaultQuestionCard(r.Context(), cardID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusConflict, "card is not an auto-default answer")
@@ -2082,12 +2121,11 @@ func (h *Handler) ReopenAutoDefaultQuestionCard(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, "failed to reopen card")
 		return
 	}
-	// post system comment
-	userID := parseUUID(requestUserID(r))
-	memberName := requestUserID(r)
-	_ = memberName
-	content := "Auto-default answer for question card " + util.UUIDToString(card.ID) + " was reopened by " + requestUserID(r) + "; the decision is no longer binding."
-	h.Queries.CreateComment(r.Context(), db.CreateCommentParams{
+	// The system comment names the action, not the actor: the card row keeps
+	// no person reference, and the comment stays valid for whoever reads it.
+	content := "The auto-default answer on question card " + util.UUIDToString(card.ID) +
+		" was reopened; the decision is no longer binding."
+	if _, err := qtx.CreateComment(r.Context(), db.CreateCommentParams{
 		ID:          dbid.NewV7(),
 		IssueID:     card.IssueID,
 		WorkspaceID: card.WorkspaceID,
@@ -2095,7 +2133,13 @@ func (h *Handler) ReopenAutoDefaultQuestionCard(w http.ResponseWriter, r *http.R
 		AuthorID:    pgtype.UUID{Valid: true},
 		Content:     content,
 		Type:        "system",
-	})
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to record reopen comment")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit reopen")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"card": cardToResponse(updated)})
-	_ = userID
 }

@@ -20,6 +20,13 @@ RETURNING *;
 -- name: GetAgentQuestionCard :one
 SELECT * FROM agent_question_card WHERE id = $1;
 
+-- name: GetAgentQuestionCardInWorkspace :one
+-- Workspace-scoped lookup for the Owner return digest actions: a card id from
+-- another workspace matches no row, so confirm/reopen can 404 without ever
+-- reading another workspace's card state.
+SELECT * FROM agent_question_card
+WHERE id = $1 AND workspace_id = $2;
+
 -- name: ListOpenQuestionCardsByIssue :many
 SELECT * FROM agent_question_card
 WHERE issue_id = $1 AND status = 'open'
