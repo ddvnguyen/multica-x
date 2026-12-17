@@ -17,9 +17,3 @@ CREATE TABLE IF NOT EXISTS agent_github_token_audit (
     reason TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
-CREATE INDEX IF NOT EXISTS idx_agent_github_token_audit_task_created
-    ON agent_github_token_audit (task_id, created_at DESC);
-
-CREATE INDEX IF NOT EXISTS idx_agent_github_token_audit_workspace_created
-    ON agent_github_token_audit (workspace_id, created_at DESC);
