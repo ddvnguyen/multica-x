@@ -78,12 +78,11 @@ export interface DshHostContext {
   connection?: DshConnection;
   /**
    * Look up an optional service without declaring it in `inject` (Cordis
-   * `ctx.get`). Optional because structural test hosts may not expose it;
-   * every call site falls back to the direct property.
+   * `ctx.reflect.get`). Optional because structural test hosts may not expose
+   * it; callers must not fall back to a direct property read, which Cordis
+   * throws for undeclared services.
    */
-  get?(name: string): unknown;
-  /** Present when the host supports external writer delegates (M-911). */
-  externalWriters?: DshExternalWriters;
+  reflect?: { get(name: string, strict?: boolean): unknown };
 }
 
 /** One additive slot registration, in the shape dsh's slot registry takes. */

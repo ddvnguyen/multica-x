@@ -25,7 +25,8 @@ import {
 // Cordis 4's object form of `inject` requires every declared key (the fiber
 // stays INACTIVE until each service exists); there is no `required: false`.
 // `externalWriters` is optional and only offered by M-913 hosts, so it is read
-// through `ctx.get` in `apply` instead of being declared here.
+// through the Cordis registry (`ctx.reflect.get`) in `apply` instead of being
+// declared here.
 export const inject = ["webServer", "connection"] as const;
 
 /** Same path the island reads; kept here so the two faces cannot drift. */
@@ -127,7 +128,7 @@ export function apply(ctx: DshHostContext, config?: unknown): void {
     };
   }, "multica: /multica transport");
 
-  const writers = (ctx.get?.("externalWriters") ?? ctx.externalWriters) as DshExternalWriters | undefined;
+  const writers = ctx.reflect?.get?.("externalWriters") as DshExternalWriters | undefined;
   if (writers !== undefined && settings !== null) {
     const delegate = createExternalWriterDelegate(settings);
     ctx.effect(() => writers.register(delegate), "multica: externalWriters");
