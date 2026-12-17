@@ -50,6 +50,7 @@ import type {
 } from "@multica/core/types";
 import { FileText, ListTodo } from "@multica/ui/icons";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { ArchivedProjectTag } from "../../projects/components/project-archive";
@@ -1251,6 +1252,7 @@ const MAX_TIER_ITEMS = 20;
  */
 export function activeTierMember(
   members: readonly ModelTierMember[] | undefined,
+  now: number = Date.now(),
 ): ModelTierMember | undefined {
   if (!members || members.length === 0) return undefined;
   const ordered = [...members].sort(
@@ -1259,7 +1261,14 @@ export function activeTierMember(
       a.created_at.localeCompare(b.created_at) ||
       a.id.localeCompare(b.id),
   );
-  return ordered.find((member) => member.enabled !== false) ?? ordered[0];
+  const enabled = ordered.filter((member) => member.enabled !== false);
+  // M-957: the member a run will actually use is the first enabled,
+  // non-cooling one in pick order — not a cooling runtime that would fail over.
+  return (
+    enabled.find((member) => !isFutureCooldown(member.cooldown_until, now)) ??
+    enabled[0] ??
+    ordered[0]
+  );
 }
 
 /** The signed-in user's id, or null when no auth store is registered. */
@@ -1384,13 +1393,25 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
         aria-label={t(($) => $.mention.tier_list_label)}
         className="w-80 max-h-[min(300px,var(--suggestion-available-height,300px))] overflow-y-auto overscroll-contain rounded-md border bg-popover py-1 shadow-surface"
       >
-        {items.map((item, i) => (
+        {items.map((item, i) => {
+          const runtime = !item.isAuto && item.runtimeId
+            ? runtimes.find((candidate) => candidate.id === item.runtimeId)
+            : undefined;
+          const runtimeLabel = item.isAuto
+            ? undefined
+            : runtime
+              ? runtimeDisplayLabel(runtime)
+              : item.provider
+                ? providerDisplayName(item.provider)
+                : undefined;
+          return (
           <button
             key={item.id}
             type="button"
             role="option"
             aria-selected={i === selected}
             disabled={item.disabled}
+            title={runtimeLabel || undefined}
             className={cn("flex w-full items-center gap-2 px-3 py-1.5 text-left", i === selected && "bg-accent")}
             onMouseDown={(e) => {
               e.preventDefault();
@@ -1401,17 +1422,17 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
             {item.isAuto ? (
               <span className="font-medium">{t(($) => $.mention.tier_auto)}</span>
             ) : (
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">
-                  {runtimeModelDisplayName(qc, item.runtimeId, item.model) ?? item.model ?? item.name}
-                </span>
-                <span className="mt-0.5 block truncate text-micro text-muted-foreground">
-                  #{item.name}
-                  {(() => {
-                    const runtime = item.runtimeId ? runtimes.find((c) => c.id === item.runtimeId) : undefined;
-                    const runtimeLabel = runtime ? runtimeDisplayLabel(runtime) : item.provider ? providerDisplayName(item.provider) : null;
-                    return runtimeLabel ? ` · ${runtimeLabel}` : "";
-                  })()}
+              <span className="block min-w-0 flex-1">
+                <span className="block truncate text-label font-medium">#{item.name}</span>
+                <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground">
+                  <ProviderLogo
+                    provider={item.provider ?? ""}
+                    runtime={runtime}
+                    className="size-3.5 shrink-0"
+                  />
+                  <span className="truncate">
+                    {runtimeModelDisplayName(qc, item.runtimeId, item.model) ?? item.model ?? item.name}
+                  </span>
                 </span>
               </span>
             )}
@@ -1423,7 +1444,8 @@ export const TierPickList = forwardRef<MentionListRef, { items: TierPickItem[]; 
               </span>
             ) : null}
           </button>
-        ))}
+          );
+        })}
       </div>
     );
   },

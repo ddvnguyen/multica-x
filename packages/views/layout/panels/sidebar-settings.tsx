@@ -394,7 +394,7 @@ function LimitField({ value, onChange }: { value: SidebarSectionLimit; onChange:
  */
 function InboxNotificationTypes() {
   const { t } = useT("layout");
-  const { t: ts } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
   const { data } = useQuery(notificationPreferenceOptions(wsId));
@@ -404,7 +404,7 @@ function InboxNotificationTypes() {
     const next: NotificationPreferences = { ...preferences, [key]: enabled ? "all" : "muted" };
     updatePreferences.mutate(next, {
       onError: (err) =>
-        toast.error(err instanceof Error && err.message ? err.message : ts(($) => $.notifications.toast_failed)),
+        toast.error(err instanceof Error && err.message ? err.message : tMoct(($) => $.settings.notifications.toast_failed)),
     });
   };
 
@@ -417,7 +417,7 @@ function InboxNotificationTypes() {
       {INBOX_NOTIFICATION_GROUPS.map((key) => (
         <SwitchField
           key={key}
-          label={ts(($) => $.notifications.groups[key].label)}
+          label={tMoct(($) => $.settings.notifications.groups[key].label)}
           checked={notificationPreferenceValue(preferences, key) !== "muted"}
           onChange={(enabled) => toggleGroup(key, enabled)}
         />

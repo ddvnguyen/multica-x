@@ -23,22 +23,32 @@ package service
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+// warmBurstActive mirrors the claim fence: a warm row keeps its extra slots
+// only while its cache window is still open (or has no bounded wait because
+// it already had a free slot when stamped).
+func warmBurstActive(task db.AgentTaskQueue, now time.Time) bool {
+	return task.IsWarmResume && (!task.WarmWaitUntil.Valid || now.Before(task.WarmWaitUntil.Time))
+}
+
 // TierMemberFreeSlots is the one capacity formula. memberSlots is the member's
 // provider_slots (a value below 1 means one, matching the resolver's
 // historical floor), memberRunning counts the runs stamped on that member and
 // runtimeRunning counts every active run on its runtime. A NULL runtimeCap
 // means the host cap is unset and only the member quota applies.
-func TierMemberFreeSlots(memberSlots int32, memberRunning, runtimeRunning int64, runtimeCap pgtype.Int4) int64 {
+func TierMemberFreeSlots(memberSlots, resumeConcurrency int32, memberRunning, runtimeRunning int64, runtimeCap pgtype.Int4) int64 {
 	slots := int64(memberSlots)
 	if slots < 1 {
 		slots = 1
 	}
+	// M-958: add resume_concurrency burst slots for warm-session reuse.
+	slots += int64(resumeConcurrency)
 	free := slots - memberRunning
 	if runtimeCap.Valid {
 		if capFree := int64(runtimeCap.Int32) - runtimeRunning; capFree < free {
@@ -58,6 +68,15 @@ func TierMemberFreeSlots(memberSlots int32, memberRunning, runtimeRunning int64,
 // when all tiers are reserved). Claim-time checks stay active-only so a
 // queued row never blocks its own claim.
 func MemberFreeSlots(ctx context.Context, q *db.Queries, member db.ModelTierMember, rt db.AgentRuntime) (int64, error) {
+	return MemberFreeSlotsForKind(ctx, q, member, rt, false)
+}
+
+// MemberFreeSlotsForKind is MemberFreeSlots with the M-958 warm-resume flag.
+// A fresh task may use only provider_slots; a task resuming a still-warm
+// session may additionally use the member's resume_concurrency burst, while
+// the runtime host cap stays the hard ceiling for both. The claim-time SQL
+// fence applies the same distinction (TierMemberTaskOverCapacity).
+func MemberFreeSlotsForKind(ctx context.Context, q *db.Queries, member db.ModelTierMember, rt db.AgentRuntime, isWarmResume bool) (int64, error) {
 	memberCommitted, err := committedMemberCount(ctx, q, member.ID)
 	if err != nil {
 		return 0, err
@@ -66,7 +85,11 @@ func MemberFreeSlots(ctx context.Context, q *db.Queries, member db.ModelTierMemb
 	if err != nil {
 		return 0, err
 	}
-	return TierMemberFreeSlots(member.ProviderSlots, memberCommitted, runtimeCommitted, rt.MaxConcurrentTasks), nil
+	var burst int32
+	if isWarmResume {
+		burst = member.ResumeConcurrency
+	}
+	return TierMemberFreeSlots(member.ProviderSlots, burst, memberCommitted, runtimeCommitted, rt.MaxConcurrentTasks), nil
 }
 
 // LegacyTierFreeSlots is MemberFreeSlots for a pre-M481 tier with no member
@@ -80,7 +103,7 @@ func LegacyTierFreeSlots(ctx context.Context, q *db.Queries, tier db.ModelTier, 
 	if err != nil {
 		return 0, err
 	}
-	return TierMemberFreeSlots(tier.ProviderSlots, committed, runtimeCommitted, rt.MaxConcurrentTasks), nil
+	return TierMemberFreeSlots(tier.ProviderSlots, 0, committed, runtimeCommitted, rt.MaxConcurrentTasks), nil
 }
 
 // committedMemberCount is active runs plus queued non-parked rows stamped on

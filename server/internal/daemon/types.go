@@ -94,27 +94,28 @@ type DecisionRecordData struct {
 // host/lane machine status delivered at claim time. Own runtime/host plus
 // active workspace-level alerts only — no full-fleet dump.
 type TaskMachineStatusData struct {
-	RuntimeID     string  `json:"runtime_id,omitempty"`
-	Name          string  `json:"name,omitempty"`
-	Status        string  `json:"status,omitempty"`
-	LastSeenAt    string  `json:"last_seen_at,omitempty"`
-	DiskFreeGB    *float64 `json:"disk_free_gb,omitempty"`
-	DiskMount     string  `json:"disk_mount,omitempty"`
-	Load1         *float64 `json:"load1,omitempty"`
-	MemAvailGB    *float64 `json:"mem_avail_gb,omitempty"`
-	ServerVersion string  `json:"server_version,omitempty"`
-	ServerCommit  string  `json:"server_commit,omitempty"`
+	RuntimeID     string                   `json:"runtime_id,omitempty"`
+	Name          string                   `json:"name,omitempty"`
+	Status        string                   `json:"status,omitempty"`
+	LastSeenAt    string                   `json:"last_seen_at,omitempty"`
+	DiskFreeGB    *float64                 `json:"disk_free_gb,omitempty"`
+	DiskUsedPct   *float64                 `json:"disk_used_pct,omitempty"`
+	DiskMount     string                   `json:"disk_mount,omitempty"`
+	Load1         *float64                 `json:"load1,omitempty"`
+	MemAvailGB    *float64                 `json:"mem_avail_gb,omitempty"`
+	ServerVersion string                   `json:"server_version,omitempty"`
+	ServerCommit  string                   `json:"server_commit,omitempty"`
 	Issues        []TaskMachineStatusIssue `json:"issues,omitempty"`
 }
 
 // TaskMachineStatusIssue is one active workspace-level alert.
 type TaskMachineStatusIssue struct {
-	Kind       string `json:"kind"`
-	RuntimeID  string `json:"runtime_id,omitempty"`
-	DaemonID   string `json:"daemon_id,omitempty"`
-	DiskMount  string `json:"disk_mount,omitempty"`
+	Kind       string   `json:"kind"`
+	RuntimeID  string   `json:"runtime_id,omitempty"`
+	DaemonID   string   `json:"daemon_id,omitempty"`
+	DiskMount  string   `json:"disk_mount,omitempty"`
 	DiskFreeGB *float64 `json:"disk_free_gb,omitempty"`
-	Reason     string `json:"reason,omitempty"`
+	Reason     string   `json:"reason,omitempty"`
 }
 
 // Task represents a claimed task from the server.
@@ -171,28 +172,28 @@ type Task struct {
 	// order. Rendered into the brief's status-command line; empty (including on
 	// old servers that never send the field) keeps the brief byte-identical to
 	// the built-in-only form. IssueStatusesOmitted is the cap overflow count.
-	IssueStatuses        []IssueStatusData     `json:"issue_statuses,omitempty"`
-	IssueStatusesOmitted int                   `json:"issue_statuses_omitted,omitempty"`
+	IssueStatuses        []IssueStatusData `json:"issue_statuses,omitempty"`
+	IssueStatusesOmitted int               `json:"issue_statuses_omitted,omitempty"`
 	// MachineStatus is the scoped host/lane machine status for this run
 	// (M-832). Absent on older servers or when assembly failed: the daemon
 	// then omits the part. Mirror field: internal/handler/agent.go.
-	MachineStatus *TaskMachineStatusData `json:"machine_status,omitempty"`
-	ProjectWorkflow      *ProjectWorkflowData  `json:"project_workflow,omitempty"`
-	DecisionRecords      []DecisionRecordData  `json:"decision_records,omitempty"`
-	ThreadName           string                `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
-	Agent                *AgentData            `json:"agent,omitempty"`
-	ModelOverride        string                `json:"model_override,omitempty"` // claim-time snapshot of the agent's persistent OpenClaw model override
-	ConnectedApps        []ConnectedAppData    `json:"connected_apps,omitempty"` // per-run app capabilities mounted through runtime MCP overlays
-	Repos                []RepoData            `json:"repos,omitempty"`
-	ProjectID            string                `json:"project_id,omitempty"`           // active project for this task, when present
-	ProjectTitle         string                `json:"project_title,omitempty"`        // human-readable project title for context injection
-	ProjectDescription   string                `json:"project_description,omitempty"`  // durable project-level context injected into the brief
-	ProjectArchived      bool                  `json:"project_archived,omitempty"`     // project is archived; the brief says so
-	ProjectResources     []ProjectResourceData `json:"project_resources,omitempty"`    // project-scoped resources to expose to the agent
-	IsLeaderTask         bool                  `json:"is_leader_task,omitempty"`       // true when executing in the squad-leader coordinator role
-	LeaderRoleResolved   bool                  `json:"leader_role_resolved,omitempty"` // server capability: IsLeaderTask/SquadID authoritatively answer "is this a leader run". Absent on servers predating it — those before #4951 never sent is_leader_task at all, later ones send it without this guarantee — so taskIsSquadLeader falls back to the briefing marker for both (MUL-5811)
-	DocsEnabled          bool                  `json:"docs_enabled,omitempty"`         // the server's docs_v1 flag. Absent on servers predating it, which reads as false: the brief leaves out the `multica doc` and mention://doc lines
-	PriorSessionID       string                `json:"prior_session_id,omitempty"`     // Claude session ID from a previous task on this issue
+	MachineStatus      *TaskMachineStatusData `json:"machine_status,omitempty"`
+	ProjectWorkflow    *ProjectWorkflowData   `json:"project_workflow,omitempty"`
+	DecisionRecords    []DecisionRecordData   `json:"decision_records,omitempty"`
+	ThreadName         string                 `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
+	Agent              *AgentData             `json:"agent,omitempty"`
+	ModelOverride      string                 `json:"model_override,omitempty"` // claim-time snapshot of the agent's persistent OpenClaw model override
+	ConnectedApps      []ConnectedAppData     `json:"connected_apps,omitempty"` // per-run app capabilities mounted through runtime MCP overlays
+	Repos              []RepoData             `json:"repos,omitempty"`
+	ProjectID          string                 `json:"project_id,omitempty"`           // active project for this task, when present
+	ProjectTitle       string                 `json:"project_title,omitempty"`        // human-readable project title for context injection
+	ProjectDescription string                 `json:"project_description,omitempty"`  // durable project-level context injected into the brief
+	ProjectArchived    bool                   `json:"project_archived,omitempty"`     // project is archived; the brief says so
+	ProjectResources   []ProjectResourceData  `json:"project_resources,omitempty"`    // project-scoped resources to expose to the agent
+	IsLeaderTask       bool                   `json:"is_leader_task,omitempty"`       // true when executing in the squad-leader coordinator role
+	LeaderRoleResolved bool                   `json:"leader_role_resolved,omitempty"` // server capability: IsLeaderTask/SquadID authoritatively answer "is this a leader run". Absent on servers predating it — those before #4951 never sent is_leader_task at all, later ones send it without this guarantee — so taskIsSquadLeader falls back to the briefing marker for both (MUL-5811)
+	DocsEnabled        bool                   `json:"docs_enabled,omitempty"`         // the server's docs_v1 flag. Absent on servers predating it, which reads as false: the brief leaves out the `multica doc` and mention://doc lines
+	PriorSessionID     string                 `json:"prior_session_id,omitempty"`     // Claude session ID from a previous task on this issue
 	// PriorSessionEndedAt is when the run that PriorSessionID belongs to
 	// reached a terminal state (RFC3339, S3-B2/M-138). The seeded-session
 	// decision measures cache warmth from it: a session idle longer than the
@@ -544,6 +545,10 @@ type TaskResult struct {
 	// Empty for every other provider and for daemons that predate it, which
 	// reads as "not measured" rather than as one of the three.
 	SessionStart string `json:"-"`
+	// SessionStartReason is why the gate chose SessionStart (M-1008): the
+	// human-readable cause ("fresh: context 454115 at/above ceiling 850000",
+	// "warm: idle 3m0s <= 1h0m0s", ...). Empty reads as not measured.
+	SessionStartReason string `json:"-"`
 	// LastContextTokens is this run's last request context size
 	// (input + cache_read + cache_write), from agent.LastRunContextTokens
 	// (S1/M-667). Forwarded on every terminal path and stored in the run

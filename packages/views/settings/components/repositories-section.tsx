@@ -137,6 +137,7 @@ interface RepositoryDraft {
  */
 export function RepositoriesSection({ connection }: { connection: ReturnType<typeof useConnectGitHub> }) {
   const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const workspace = useCurrentWorkspace();
   const wsId = useWorkspaceId();
   const queryClient = useQueryClient();
@@ -266,7 +267,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
           toast.error(t(($) => $.github.errors.persist_failed));
           break;
         default:
-          toast.error(t(($) => $.repositories.github_connect_failed));
+          toast.error(tMoct(($) => $.settings.repositories.github_connect_failed));
       }
     } else if (githubInstallations.length > 0 && githubBrowseConfigured) {
       const installationID = navigation.searchParams.get("github_installation") ?? githubInstallations[0]!.id;
@@ -277,7 +278,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
         setGitHubPickerOpen(true);
       }
     } else if (githubInstallations.length > 0) {
-      toast.error(t(($) => $.repositories.github_browse_not_configured));
+      toast.error(tMoct(($) => $.settings.repositories.github_browse_not_configured));
     }
 
     const next = new URLSearchParams(navigation.searchParams);
@@ -306,7 +307,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
       preselectedRepositoryIDs.current.clear();
       setGitHubPickerOpen(true);
     } else {
-      toast.error(t(($) => $.repositories.github_browse_not_configured));
+      toast.error(tMoct(($) => $.settings.repositories.github_browse_not_configured));
     }
     resetConnection();
   }, [connectedInstallationID, resetConnection, canManageGitHub, githubInstallations, githubInstallationsPending, githubInstallationsFetching, githubBrowseConfigured, t]);
@@ -360,7 +361,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
       toast.error(
         error instanceof Error
           ? error.message
-          : t(($) => $.repositories.toast_save_failed),
+          : tMoct(($) => $.settings.repositories.toast_save_failed),
       );
       return false;
     } finally {
@@ -454,14 +455,14 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
 
   return (
     <SettingsSection
-      title={t(($) => $.repositories.section_title)}
+      title={tMoct(($) => $.settings.repositories.section_title)}
       anchor="repositories"
       action={
         canManageWorkspace ? (
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button size="sm" />}>
               <Plus />
-              {t(($) => $.repositories.add)}
+              {tMoct(($) => $.settings.repositories.add)}
               <ChevronDown />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto min-w-56">
@@ -471,10 +472,10 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                     <DropdownMenuItem disabled={!githubBrowseConfigured} onClick={openGitHubPicker}>
                       <GitHubMark className="size-4" />
                       <span className="flex flex-col">
-                        <span>{t(($) => $.repositories.choose_from_github)}</span>
+                        <span>{tMoct(($) => $.settings.repositories.choose_from_github)}</span>
                         {!githubBrowseConfigured ? (
                           <span className="text-caption text-muted-foreground">
-                            {t(($) => $.repositories.github_browse_not_configured)}
+                            {tMoct(($) => $.settings.repositories.github_browse_not_configured)}
                           </span>
                         ) : null}
                       </span>
@@ -487,7 +488,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                     {connectingGitHub ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <GitHubMark className="size-4" />}
                     {githubInstallations.length > 0
                       ? t(($) => $.github.add_account)
-                      : t(($) => $.repositories.connect_github)}
+                      : tMoct(($) => $.settings.repositories.connect_github)}
                   </DropdownMenuItem>
                 </>
               ) : null}
@@ -495,7 +496,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                 onClick={() => setDraft({ editingURL: null, url: "", description: "" })}
               >
                 <Pencil />
-                {t(($) => $.repositories.add_manually)}
+                {tMoct(($) => $.settings.repositories.add_manually)}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -506,8 +507,8 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
         {repositories.length === 0 ? (
           <div className="px-4 py-8 text-center text-caption text-muted-foreground">
             {canManageWorkspace
-              ? t(($) => $.repositories.empty)
-              : t(($) => $.repositories.manage_hint)}
+              ? tMoct(($) => $.settings.repositories.empty)
+              : tMoct(($) => $.settings.repositories.manage_hint)}
           </div>
         ) : (
           repositories.map((repository, index) => {
@@ -547,7 +548,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                         <IconButton
                           variant="ghost"
                           size="icon-sm"
-                          label={t(($) => $.repositories.actions_aria, {
+                          label={tMoct(($) => $.settings.repositories.actions_aria, {
                             url: repository.url,
                           })}
                         />
@@ -566,14 +567,14 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                         }
                       >
                         <Pencil />
-                        {t(($) => $.repositories.edit)}
+                        {tMoct(($) => $.settings.repositories.edit)}
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         variant="destructive"
                         onClick={() => setPendingRemovalURL(repository.url)}
                       >
                         <Trash2 />
-                        {t(($) => $.repositories.delete_confirm_action)}
+                        {tMoct(($) => $.settings.repositories.delete_confirm_action)}
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -594,10 +595,10 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
           <DialogHeader>
             <DialogTitle>
               {draft?.editingURL === null
-                ? t(($) => $.repositories.add_title)
-                : t(($) => $.repositories.edit_title)}
+                ? tMoct(($) => $.settings.repositories.add_title)
+                : tMoct(($) => $.settings.repositories.edit_title)}
             </DialogTitle>
-            <DialogDescription>{t(($) => $.repositories.description)}</DialogDescription>
+            <DialogDescription>{tMoct(($) => $.settings.repositories.description)}</DialogDescription>
           </DialogHeader>
           <form
             className="space-y-4"
@@ -607,7 +608,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
             }}
           >
             <div className="space-y-1.5">
-              <Label htmlFor="repository-url">{t(($) => $.repositories.url_label)}</Label>
+              <Label htmlFor="repository-url">{tMoct(($) => $.settings.repositories.url_label)}</Label>
               <Input
                 id="repository-url"
                 autoComplete="off"
@@ -619,18 +620,18 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                   )
                 }
                 aria-invalid={draftDuplicate || undefined}
-                placeholder={t(($) => $.repositories.url_placeholder)}
+                placeholder={tMoct(($) => $.settings.repositories.url_placeholder)}
                 className="font-mono text-caption"
               />
               {draftDuplicate ? (
                 <p className="text-caption text-destructive">
-                  {t(($) => $.repositories.duplicate)}
+                  {tMoct(($) => $.settings.repositories.duplicate)}
                 </p>
               ) : null}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="repository-description">
-                {t(($) => $.repositories.description_label)}
+                {tMoct(($) => $.settings.repositories.description_label)}
               </Label>
               <Input
                 id="repository-description"
@@ -641,7 +642,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                     current ? { ...current, description: event.target.value } : current,
                   )
                 }
-                placeholder={t(($) => $.repositories.description_placeholder)}
+                placeholder={tMoct(($) => $.settings.repositories.description_placeholder)}
               />
             </div>
             <DialogFooter>
@@ -651,14 +652,14 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                 onClick={() => setDraft(null)}
                 disabled={saving}
               >
-                {t(($) => $.repositories.github_cancel)}
+                {tMoct(($) => $.settings.repositories.github_cancel)}
               </Button>
               <Button
                 type="submit"
                 disabled={saving || !draft?.url.trim() || draftDuplicate}
                 aria-busy={saving || undefined}
               >
-                {saving ? t(($) => $.repositories.saving) : t(($) => $.repositories.save)}
+                {saving ? tMoct(($) => $.settings.repositories.saving) : tMoct(($) => $.settings.repositories.save)}
               </Button>
             </DialogFooter>
           </form>
@@ -674,10 +675,10 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
         <DialogContent className="flex max-h-[85%] flex-col gap-0 p-0 sm:max-w-2xl">
           <DialogHeader className="border-b px-6 py-5">
             <DialogTitle>
-              {t(($) => $.repositories.github_picker_title)}
+              {tMoct(($) => $.settings.repositories.github_picker_title)}
             </DialogTitle>
             <DialogDescription>
-              {t(($) => $.repositories.github_picker_description)}
+              {tMoct(($) => $.settings.repositories.github_picker_description)}
             </DialogDescription>
           </DialogHeader>
 
@@ -694,7 +695,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                 }
               >
                 <SelectTrigger
-                  aria-label={t(($) => $.repositories.github_account)}
+                  aria-label={tMoct(($) => $.settings.repositories.github_account)}
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -711,7 +712,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
               </Select>
             ) : githubInstallations[0] ? (
               <p className="text-caption text-muted-foreground">
-                {t(($) => $.repositories.github_account)}:{" "}
+                {tMoct(($) => $.settings.repositories.github_account)}:{" "}
                 <span className="font-medium text-foreground">
                   {githubInstallations[0].account_login}
                 </span>
@@ -723,11 +724,11 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
               <Input
                 value={repositorySearch}
                 onChange={(event) => setRepositorySearch(event.target.value)}
-                placeholder={t(
-                  ($) => $.repositories.github_search_placeholder,
+                placeholder={tMoct(
+                  ($) => $.settings.repositories.github_search_placeholder,
                 )}
-                aria-label={t(
-                  ($) => $.repositories.github_search_placeholder,
+                aria-label={tMoct(
+                  ($) => $.settings.repositories.github_search_placeholder,
                 )}
                 className="pl-8"
               />
@@ -738,17 +739,17 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
             {githubRepositoriesQuery.isPending ? (
               <div className="flex items-center justify-center gap-2 px-6 py-12 text-body text-muted-foreground">
                 <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
-                {t(($) => $.repositories.github_loading)}
+                {tMoct(($) => $.settings.repositories.github_loading)}
               </div>
             ) : githubRepositoriesQuery.isError ? (
               <div className="px-6 py-12 text-center text-body text-muted-foreground">
-                {t(($) => $.repositories.github_load_failed)}
+                {tMoct(($) => $.settings.repositories.github_load_failed)}
               </div>
             ) : filteredGitHubRepositories.length === 0 ? (
               <div className="px-6 py-12 text-center text-body text-muted-foreground">
                 {repositorySearch
-                  ? t(($) => $.repositories.github_no_search_results)
-                  : t(($) => $.repositories.github_empty)}
+                  ? tMoct(($) => $.settings.repositories.github_no_search_results)
+                  : tMoct(($) => $.settings.repositories.github_empty)}
               </div>
             ) : (
               <div className="divide-y">
@@ -785,17 +786,17 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                           </span>
                           {repository.private ? (
                             <Badge variant="secondary">
-                              {t(($) => $.repositories.github_private)}
+                              {tMoct(($) => $.settings.repositories.github_private)}
                             </Badge>
                           ) : null}
                           {repository.archived ? (
                             <Badge variant="outline">
-                              {t(($) => $.repositories.github_archived)}
+                              {tMoct(($) => $.settings.repositories.github_archived)}
                             </Badge>
                           ) : null}
                           {alreadyAdded ? (
                             <Badge variant="outline">
-                              {t(($) => $.repositories.github_added)}
+                              {tMoct(($) => $.settings.repositories.github_added)}
                             </Badge>
                           ) : null}
                         </span>
@@ -820,8 +821,8 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                   disabled={githubRepositoriesQuery.isFetchingNextPage}
                 >
                   {githubRepositoriesQuery.isFetchingNextPage
-                    ? t(($) => $.repositories.github_loading)
-                    : t(($) => $.repositories.github_load_more)}
+                    ? tMoct(($) => $.settings.repositories.github_loading)
+                    : tMoct(($) => $.settings.repositories.github_load_more)}
                 </Button>
               </div>
             ) : null}
@@ -829,19 +830,19 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
 
           <DialogFooter className="m-0 border-t bg-muted/30 px-6 py-4">
             <p className="mr-auto text-caption text-muted-foreground">
-              {t(($) => $.repositories.github_selected_count, {
+              {tMoct(($) => $.settings.repositories.github_selected_count, {
                 count: selectedRepositories.size,
               })}
             </p>
             <Button variant="ghost" onClick={closeGitHubPicker} disabled={saving}>
-              {t(($) => $.repositories.github_cancel)}
+              {tMoct(($) => $.settings.repositories.github_cancel)}
             </Button>
             <Button
               onClick={() => void importGitHubRepositories()}
               disabled={selectedRepositories.size === 0 || saving || (preselectingRepositories && (githubRepositoriesQuery.hasNextPage || githubRepositoriesQuery.isFetchingNextPage))}
               aria-busy={saving || undefined}
             >
-              {t(($) => $.repositories.github_import, { count: selectedRepositories.size })}
+              {tMoct(($) => $.settings.repositories.github_import, { count: selectedRepositories.size })}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -856,15 +857,15 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t(($) => $.repositories.delete_confirm_title)}
+              {tMoct(($) => $.settings.repositories.delete_confirm_title)}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {t(($) => $.repositories.delete_confirm_description)}
+              {tMoct(($) => $.settings.repositories.delete_confirm_description)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={saving}>
-              {t(($) => $.repositories.delete_confirm_cancel)}
+              {tMoct(($) => $.settings.repositories.delete_confirm_cancel)}
             </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
@@ -875,7 +876,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                 }
               }}
             >
-              {t(($) => $.repositories.delete_confirm_action)}
+              {tMoct(($) => $.settings.repositories.delete_confirm_action)}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

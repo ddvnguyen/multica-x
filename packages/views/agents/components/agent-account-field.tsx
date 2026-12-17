@@ -56,14 +56,14 @@ export function AgentAccountField({
   disabled?: boolean;
   showLabel?: boolean;
 }) {
-  const { t } = useT("agents");
+  const { t } = useT("moct");
   const { supported, all, selectable } = useAgentAccountOptions(runtimeProvider);
 
   const items = useMemo(() => {
     const out = [
-      { value: ACCOUNT_VALUE_DEFAULT, label: t(($) => $.account_field.runtime_default) },
+      { value: ACCOUNT_VALUE_DEFAULT, label: t(($) => $.agents.account_field.runtime_default) },
       ...selectable.map((a) => ({ value: a.id, label: a.label })),
-      { value: ACCOUNT_VALUE_ANY, label: t(($) => $.account_field.any) },
+      { value: ACCOUNT_VALUE_ANY, label: t(($) => $.agents.account_field.any) },
     ];
     // An agent bound to an account that has since been disabled must still
     // show it, or the trigger would render blank and look unset.
@@ -82,7 +82,7 @@ export function AgentAccountField({
     <div className="flex min-w-0 flex-col gap-1.5">
       {showLabel && (
         <Label className="text-caption text-muted-foreground">
-          {t(($) => $.account_field.label)}
+          {t(($) => $.agents.account_field.label)}
         </Label>
       )}
       <Select
@@ -95,7 +95,7 @@ export function AgentAccountField({
           }
         }}
       >
-        <SelectTrigger aria-label={t(($) => $.account_field.label)}>
+        <SelectTrigger aria-label={t(($) => $.agents.account_field.label)}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -107,7 +107,7 @@ export function AgentAccountField({
         </SelectContent>
       </Select>
       {showLabel && (
-        <p className="text-caption text-muted-foreground">{t(($) => $.account_field.hint)}</p>
+        <p className="text-caption text-muted-foreground">{t(($) => $.agents.account_field.hint)}</p>
       )}
     </div>
   );

@@ -372,14 +372,8 @@ import type {
   CreateFeedbackResponse,
   FeedbackContext,
   FeedbackKind,
-  FeedbackQueuePage,
-  FeedbackReportDetail,
   FeedbackReportSeverity,
   FeedbackReportType,
-  FeedbackTriageSettings,
-  FeedbackTriageSettingsResponse,
-  PatchFeedbackRequest,
-  PatchFeedbackResponse,
 } from "../feedback/types";
 import type { HostContextPayload } from "../feedback/host";
 import type { ReportLogBuffer } from "../feedback/report-buffer";
@@ -2319,52 +2313,6 @@ export class ApiClient {
     });
     return parseWithFallback(raw, CreateFeedbackResponseSchema, EMPTY_CREATE_FEEDBACK_RESPONSE, {
       endpoint: "POST /api/feedback",
-    });
-  }
-
-  async listFeedback(params?: {
-    status?: string;
-    type?: string;
-    severity?: string;
-    linked?: boolean;
-    mine?: boolean;
-    limit?: number;
-    cursor?: string;
-  }): Promise<FeedbackQueuePage> {
-    const search = new URLSearchParams();
-    if (params?.status) search.set("status", params.status);
-    if (params?.type) search.set("type", params.type);
-    if (params?.severity) search.set("severity", params.severity);
-    if (params?.linked !== undefined) search.set("linked", params.linked ? "true" : "false");
-    if (params?.mine) search.set("mine", "true");
-    if (params?.limit) search.set("limit", String(params.limit));
-    if (params?.cursor) search.set("cursor", params.cursor);
-    const qs = search.toString();
-    return this.fetch(`/api/feedback${qs ? `?${qs}` : ""}`);
-  }
-
-  async getFeedback(id: string): Promise<FeedbackReportDetail> {
-    return this.fetch(`/api/feedback/${id}`);
-  }
-
-  async patchFeedback(id: string, body: PatchFeedbackRequest): Promise<PatchFeedbackResponse> {
-    return this.fetch(`/api/feedback/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify(body),
-    });
-  }
-
-  async getFeedbackTriageSettings(workspaceId: string): Promise<FeedbackTriageSettingsResponse> {
-    return this.fetch(`/api/workspaces/${workspaceId}/feedback-triage`);
-  }
-
-  async updateFeedbackTriageSettings(
-    workspaceId: string,
-    settings: Partial<FeedbackTriageSettings>,
-  ): Promise<FeedbackTriageSettingsResponse> {
-    return this.fetch(`/api/workspaces/${workspaceId}/feedback-triage`, {
-      method: "PUT",
-      body: JSON.stringify(settings),
     });
   }
 

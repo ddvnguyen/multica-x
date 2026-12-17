@@ -17,6 +17,7 @@ import {
   useSubIssueDisplayStore,
 } from "@multica/core/issues/stores/sub-issue-display-store";
 import enAgents from "../../locales/en/agents.json";
+import enMoct from "../../locales/en/moct.json";
 import enCommon from "../../locales/en/common.json";
 import enInbox from "../../locales/en/inbox.json";
 import enIssues from "../../locales/en/issues.json";
@@ -26,7 +27,7 @@ import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { useAppearanceStore } from "@multica/core/appearance";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 
-const TEST_RESOURCES = { en: { agents: enAgents, common: enCommon, inbox: enInbox, issues: enIssues } };
+const TEST_RESOURCES = { en: { agents: enAgents, common: enCommon, inbox: enInbox, issues: enIssues, moct: enMoct } };
 
 const mockViewport = vi.hoisted(() => ({ isMobile: false, hasRoomForSidebar: true }));
 const mockComposerPrefs = vi.hoisted(() => ({ sticky: true }));

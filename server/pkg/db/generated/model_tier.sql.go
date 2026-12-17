@@ -72,7 +72,7 @@ INSERT INTO model_tier (
     thinking_level, service_tier, cost, quality, provider_slots, enabled,
     roles, manual_only, quota_kind, is_free,
     auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct,
-    custom_args, allow_fallback
+    custom_args, allow_fallback, context_ceiling_tokens
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     COALESCE($13::text[], '{}'::text[]),
@@ -84,33 +84,35 @@ INSERT INTO model_tier (
     COALESCE($19::int, 280000),
     COALESCE($20::int, 75),
     COALESCE($21::jsonb, '[]'::jsonb),
-    COALESCE($22::boolean, FALSE)
-) RETURNING id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args, allow_fallback
+    COALESCE($22::boolean, FALSE),
+    $23::int
+) RETURNING id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args, allow_fallback, context_ceiling_tokens
 `
 
 type CreateModelTierParams struct {
-	WorkspaceID   pgtype.UUID    `json:"workspace_id"`
-	Name          string         `json:"name"`
-	Idx           int32          `json:"idx"`
-	RuntimeID     pgtype.UUID    `json:"runtime_id"`
-	Provider      string         `json:"provider"`
-	Model         string         `json:"model"`
-	ThinkingLevel pgtype.Text    `json:"thinking_level"`
-	ServiceTier   pgtype.Text    `json:"service_tier"`
-	Cost          pgtype.Numeric `json:"cost"`
-	Quality       pgtype.Int4    `json:"quality"`
-	ProviderSlots int32          `json:"provider_slots"`
-	Enabled       bool           `json:"enabled"`
-	Roles         []string       `json:"roles"`
-	ManualOnly    pgtype.Bool    `json:"manual_only"`
-	QuotaKind     pgtype.Text    `json:"quota_kind"`
-	IsFree        pgtype.Bool    `json:"is_free"`
-	AutoPick      pgtype.Bool    `json:"auto_pick"`
-	QuotaKinds    []string       `json:"quota_kinds"`
-	CtxMaxTokens  pgtype.Int4    `json:"ctx_max_tokens"`
-	CompactAtPct  pgtype.Int4    `json:"compact_at_pct"`
-	CustomArgs    []byte         `json:"custom_args"`
-	AllowFallback pgtype.Bool    `json:"allow_fallback"`
+	WorkspaceID          pgtype.UUID    `json:"workspace_id"`
+	Name                 string         `json:"name"`
+	Idx                  int32          `json:"idx"`
+	RuntimeID            pgtype.UUID    `json:"runtime_id"`
+	Provider             string         `json:"provider"`
+	Model                string         `json:"model"`
+	ThinkingLevel        pgtype.Text    `json:"thinking_level"`
+	ServiceTier          pgtype.Text    `json:"service_tier"`
+	Cost                 pgtype.Numeric `json:"cost"`
+	Quality              pgtype.Int4    `json:"quality"`
+	ProviderSlots        int32          `json:"provider_slots"`
+	Enabled              bool           `json:"enabled"`
+	Roles                []string       `json:"roles"`
+	ManualOnly           pgtype.Bool    `json:"manual_only"`
+	QuotaKind            pgtype.Text    `json:"quota_kind"`
+	IsFree               pgtype.Bool    `json:"is_free"`
+	AutoPick             pgtype.Bool    `json:"auto_pick"`
+	QuotaKinds           []string       `json:"quota_kinds"`
+	CtxMaxTokens         pgtype.Int4    `json:"ctx_max_tokens"`
+	CompactAtPct         pgtype.Int4    `json:"compact_at_pct"`
+	CustomArgs           []byte         `json:"custom_args"`
+	AllowFallback        pgtype.Bool    `json:"allow_fallback"`
+	ContextCeilingTokens pgtype.Int4    `json:"context_ceiling_tokens"`
 }
 
 // Workspace model tiers (M-350). No FKs per repo rule: related rows are
@@ -143,6 +145,7 @@ func (q *Queries) CreateModelTier(ctx context.Context, arg CreateModelTierParams
 		arg.CompactAtPct,
 		arg.CustomArgs,
 		arg.AllowFallback,
+		arg.ContextCeilingTokens,
 	)
 	var i ModelTier
 	err := row.Scan(
@@ -172,6 +175,7 @@ func (q *Queries) CreateModelTier(ctx context.Context, arg CreateModelTierParams
 		&i.CompactAtPct,
 		&i.CustomArgs,
 		&i.AllowFallback,
+		&i.ContextCeilingTokens,
 	)
 	return i, err
 }
@@ -195,7 +199,7 @@ func (q *Queries) DeleteTierAgentSelections(ctx context.Context, tierID pgtype.U
 }
 
 const getModelTierByNameInWorkspace = `-- name: GetModelTierByNameInWorkspace :one
-SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args, allow_fallback FROM model_tier
+SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args, allow_fallback, context_ceiling_tokens FROM model_tier
 WHERE workspace_id = $1 AND lower(name) = lower($2)
 `
 
@@ -236,12 +240,13 @@ func (q *Queries) GetModelTierByNameInWorkspace(ctx context.Context, arg GetMode
 		&i.CompactAtPct,
 		&i.CustomArgs,
 		&i.AllowFallback,
+		&i.ContextCeilingTokens,
 	)
 	return i, err
 }
 
 const getModelTierInWorkspace = `-- name: GetModelTierInWorkspace :one
-SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args, allow_fallback FROM model_tier
+SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args, allow_fallback, context_ceiling_tokens FROM model_tier
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -280,6 +285,7 @@ func (q *Queries) GetModelTierInWorkspace(ctx context.Context, arg GetModelTierI
 		&i.CompactAtPct,
 		&i.CustomArgs,
 		&i.AllowFallback,
+		&i.ContextCeilingTokens,
 	)
 	return i, err
 }
@@ -311,7 +317,7 @@ func (q *Queries) ListAgentTierIDs(ctx context.Context, agentID pgtype.UUID) ([]
 
 const listAgentTiers = `-- name: ListAgentTiers :many
 
-SELECT t.id, t.workspace_id, t.name, t.idx, t.runtime_id, t.provider, t.model, t.thinking_level, t.service_tier, t.cost, t.quality, t.provider_slots, t.enabled, t.created_at, t.updated_at, t.cooldown_until, t.roles, t.manual_only, t.quota_kind, t.is_free, t.auto_pick, t.quota_kinds, t.ctx_max_tokens, t.compact_at_pct, t.custom_args, t.allow_fallback FROM model_tier t
+SELECT t.id, t.workspace_id, t.name, t.idx, t.runtime_id, t.provider, t.model, t.thinking_level, t.service_tier, t.cost, t.quality, t.provider_slots, t.enabled, t.created_at, t.updated_at, t.cooldown_until, t.roles, t.manual_only, t.quota_kind, t.is_free, t.auto_pick, t.quota_kinds, t.ctx_max_tokens, t.compact_at_pct, t.custom_args, t.allow_fallback, t.context_ceiling_tokens FROM model_tier t
 JOIN agent_tier at ON at.tier_id = t.id
 WHERE at.agent_id = $1
 ORDER BY t.idx ASC, t.created_at ASC
@@ -360,6 +366,7 @@ func (q *Queries) ListAgentTiers(ctx context.Context, agentID pgtype.UUID) ([]Mo
 			&i.CompactAtPct,
 			&i.CustomArgs,
 			&i.AllowFallback,
+			&i.ContextCeilingTokens,
 		); err != nil {
 			return nil, err
 		}
@@ -372,7 +379,7 @@ func (q *Queries) ListAgentTiers(ctx context.Context, agentID pgtype.UUID) ([]Mo
 }
 
 const listAgentTiersForRole = `-- name: ListAgentTiersForRole :many
-SELECT t.id, t.workspace_id, t.name, t.idx, t.runtime_id, t.provider, t.model, t.thinking_level, t.service_tier, t.cost, t.quality, t.provider_slots, t.enabled, t.created_at, t.updated_at, t.cooldown_until, t.roles, t.manual_only, t.quota_kind, t.is_free, t.auto_pick, t.quota_kinds, t.ctx_max_tokens, t.compact_at_pct, t.custom_args, t.allow_fallback FROM model_tier t
+SELECT t.id, t.workspace_id, t.name, t.idx, t.runtime_id, t.provider, t.model, t.thinking_level, t.service_tier, t.cost, t.quality, t.provider_slots, t.enabled, t.created_at, t.updated_at, t.cooldown_until, t.roles, t.manual_only, t.quota_kind, t.is_free, t.auto_pick, t.quota_kinds, t.ctx_max_tokens, t.compact_at_pct, t.custom_args, t.allow_fallback, t.context_ceiling_tokens FROM model_tier t
 JOIN agent_tier at ON at.tier_id = t.id
 WHERE at.agent_id = $1::uuid
   AND ($2::text IS NULL OR $2::text = ''
@@ -426,6 +433,7 @@ func (q *Queries) ListAgentTiersForRole(ctx context.Context, arg ListAgentTiersF
 			&i.CompactAtPct,
 			&i.CustomArgs,
 			&i.AllowFallback,
+			&i.ContextCeilingTokens,
 		); err != nil {
 			return nil, err
 		}
@@ -438,7 +446,7 @@ func (q *Queries) ListAgentTiersForRole(ctx context.Context, arg ListAgentTiersF
 }
 
 const listFallbackModelTiers = `-- name: ListFallbackModelTiers :many
-SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args, allow_fallback FROM model_tier
+SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args, allow_fallback, context_ceiling_tokens FROM model_tier
 WHERE workspace_id = $1
   AND allow_fallback
   AND enabled
@@ -485,6 +493,7 @@ func (q *Queries) ListFallbackModelTiers(ctx context.Context, workspaceID pgtype
 			&i.CompactAtPct,
 			&i.CustomArgs,
 			&i.AllowFallback,
+			&i.ContextCeilingTokens,
 		); err != nil {
 			return nil, err
 		}
@@ -497,7 +506,7 @@ func (q *Queries) ListFallbackModelTiers(ctx context.Context, workspaceID pgtype
 }
 
 const listModelTiers = `-- name: ListModelTiers :many
-SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args, allow_fallback FROM model_tier
+SELECT id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args, allow_fallback, context_ceiling_tokens FROM model_tier
 WHERE workspace_id = $1
 ORDER BY idx ASC, created_at ASC
 `
@@ -538,6 +547,7 @@ func (q *Queries) ListModelTiers(ctx context.Context, workspaceID pgtype.UUID) (
 			&i.CompactAtPct,
 			&i.CustomArgs,
 			&i.AllowFallback,
+			&i.ContextCeilingTokens,
 		); err != nil {
 			return nil, err
 		}
@@ -643,6 +653,18 @@ SELECT EXISTS (
               AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
               AND active.id <> $1
           ) >= GREATEST(m.provider_slots, 1)
+               -- M-958: warm-session resumes may use the member's extra
+               -- resume_concurrency burst slots; fresh tasks may not.
+               + CASE
+                   WHEN EXISTS (
+                       SELECT 1 FROM agent_task_queue atq
+                       WHERE atq.id = $1
+                         AND atq.is_warm_resume
+                         AND (atq.warm_wait_until IS NULL OR atq.warm_wait_until > now())
+                   )
+                   THEN GREATEST(m.resume_concurrency, 0)
+                   ELSE 0
+                 END
 ) AS over_capacity
 `
 
@@ -707,36 +729,38 @@ SET name = $2,
     quota_kinds = COALESCE($18::text[], quota_kinds),
     ctx_max_tokens = COALESCE($19::int, ctx_max_tokens),
     compact_at_pct = COALESCE($20::int, compact_at_pct),
-    custom_args = COALESCE($21::jsonb, custom_args),
-    allow_fallback = COALESCE($22::boolean, allow_fallback),
+    context_ceiling_tokens = $21::int,
+    custom_args = COALESCE($22::jsonb, custom_args),
+    allow_fallback = COALESCE($23::boolean, allow_fallback),
     updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args, allow_fallback
+RETURNING id, workspace_id, name, idx, runtime_id, provider, model, thinking_level, service_tier, cost, quality, provider_slots, enabled, created_at, updated_at, cooldown_until, roles, manual_only, quota_kind, is_free, auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct, custom_args, allow_fallback, context_ceiling_tokens
 `
 
 type UpdateModelTierParams struct {
-	ID            pgtype.UUID    `json:"id"`
-	Name          string         `json:"name"`
-	Idx           int32          `json:"idx"`
-	RuntimeID     pgtype.UUID    `json:"runtime_id"`
-	Provider      string         `json:"provider"`
-	Model         string         `json:"model"`
-	ThinkingLevel pgtype.Text    `json:"thinking_level"`
-	ServiceTier   pgtype.Text    `json:"service_tier"`
-	Cost          pgtype.Numeric `json:"cost"`
-	Quality       pgtype.Int4    `json:"quality"`
-	ProviderSlots int32          `json:"provider_slots"`
-	Enabled       bool           `json:"enabled"`
-	Roles         []string       `json:"roles"`
-	ManualOnly    pgtype.Bool    `json:"manual_only"`
-	QuotaKind     pgtype.Text    `json:"quota_kind"`
-	IsFree        pgtype.Bool    `json:"is_free"`
-	AutoPick      pgtype.Bool    `json:"auto_pick"`
-	QuotaKinds    []string       `json:"quota_kinds"`
-	CtxMaxTokens  pgtype.Int4    `json:"ctx_max_tokens"`
-	CompactAtPct  pgtype.Int4    `json:"compact_at_pct"`
-	CustomArgs    []byte         `json:"custom_args"`
-	AllowFallback pgtype.Bool    `json:"allow_fallback"`
+	ID                   pgtype.UUID    `json:"id"`
+	Name                 string         `json:"name"`
+	Idx                  int32          `json:"idx"`
+	RuntimeID            pgtype.UUID    `json:"runtime_id"`
+	Provider             string         `json:"provider"`
+	Model                string         `json:"model"`
+	ThinkingLevel        pgtype.Text    `json:"thinking_level"`
+	ServiceTier          pgtype.Text    `json:"service_tier"`
+	Cost                 pgtype.Numeric `json:"cost"`
+	Quality              pgtype.Int4    `json:"quality"`
+	ProviderSlots        int32          `json:"provider_slots"`
+	Enabled              bool           `json:"enabled"`
+	Roles                []string       `json:"roles"`
+	ManualOnly           pgtype.Bool    `json:"manual_only"`
+	QuotaKind            pgtype.Text    `json:"quota_kind"`
+	IsFree               pgtype.Bool    `json:"is_free"`
+	AutoPick             pgtype.Bool    `json:"auto_pick"`
+	QuotaKinds           []string       `json:"quota_kinds"`
+	CtxMaxTokens         pgtype.Int4    `json:"ctx_max_tokens"`
+	CompactAtPct         pgtype.Int4    `json:"compact_at_pct"`
+	ContextCeilingTokens pgtype.Int4    `json:"context_ceiling_tokens"`
+	CustomArgs           []byte         `json:"custom_args"`
+	AllowFallback        pgtype.Bool    `json:"allow_fallback"`
 }
 
 func (q *Queries) UpdateModelTier(ctx context.Context, arg UpdateModelTierParams) (ModelTier, error) {
@@ -761,6 +785,7 @@ func (q *Queries) UpdateModelTier(ctx context.Context, arg UpdateModelTierParams
 		arg.QuotaKinds,
 		arg.CtxMaxTokens,
 		arg.CompactAtPct,
+		arg.ContextCeilingTokens,
 		arg.CustomArgs,
 		arg.AllowFallback,
 	)
@@ -792,6 +817,7 @@ func (q *Queries) UpdateModelTier(ctx context.Context, arg UpdateModelTierParams
 		&i.CompactAtPct,
 		&i.CustomArgs,
 		&i.AllowFallback,
+		&i.ContextCeilingTokens,
 	)
 	return i, err
 }

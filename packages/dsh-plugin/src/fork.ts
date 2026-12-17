@@ -15,6 +15,10 @@
 
 // Providers and platform state.
 export { CoreProvider, setCurrentWorkspace } from "@multica/core/platform";
+// The MOCT owner-presence read the rail dots share: one query per workspace,
+// reached through the same proxy the heartbeat writer uses.
+export { ownerPresenceOptions } from "@multica/core/platform";
+export type { OwnerPresenceSnapshot, OwnerPresenceState } from "@multica/core/platform";
 export { WorkspaceSlugProvider } from "@multica/core/paths";
 export { useCurrentMember } from "@multica/core/permissions";
 export { useWorkspaceList } from "@multica/core/workspace";

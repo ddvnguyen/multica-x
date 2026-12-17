@@ -340,6 +340,8 @@ type AgentTaskQueue struct {
 	TierQualityFallback   bool               `json:"tier_quality_fallback"`
 	TierQualityUnverified bool               `json:"tier_quality_unverified"`
 	TierMemberID          pgtype.UUID        `json:"tier_member_id"`
+	IsWarmResume          bool               `json:"is_warm_resume"`
+	WarmWaitUntil         pgtype.Timestamptz `json:"warm_wait_until"`
 }
 
 type AgentTier struct {
@@ -1556,6 +1558,15 @@ type IssueReaction struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type IssueRoleTierBinding struct {
+	IssueID      pgtype.UUID        `json:"issue_id"`
+	AgentID      pgtype.UUID        `json:"agent_id"`
+	TierID       pgtype.UUID        `json:"tier_id"`
+	TierMemberID pgtype.UUID        `json:"tier_member_id"`
+	BoundBy      string             `json:"bound_by"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+}
+
 type IssueSourceContext struct {
 	ID               pgtype.UUID        `json:"id"`
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
@@ -1953,32 +1964,33 @@ type MoctPendingNotified struct {
 }
 
 type ModelTier struct {
-	ID            pgtype.UUID        `json:"id"`
-	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
-	Name          string             `json:"name"`
-	Idx           int32              `json:"idx"`
-	RuntimeID     pgtype.UUID        `json:"runtime_id"`
-	Provider      string             `json:"provider"`
-	Model         string             `json:"model"`
-	ThinkingLevel pgtype.Text        `json:"thinking_level"`
-	ServiceTier   pgtype.Text        `json:"service_tier"`
-	Cost          pgtype.Numeric     `json:"cost"`
-	Quality       pgtype.Int4        `json:"quality"`
-	ProviderSlots int32              `json:"provider_slots"`
-	Enabled       bool               `json:"enabled"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
-	CooldownUntil pgtype.Timestamptz `json:"cooldown_until"`
-	Roles         []string           `json:"roles"`
-	ManualOnly    bool               `json:"manual_only"`
-	QuotaKind     string             `json:"quota_kind"`
-	IsFree        bool               `json:"is_free"`
-	AutoPick      bool               `json:"auto_pick"`
-	QuotaKinds    []string           `json:"quota_kinds"`
-	CtxMaxTokens  int32              `json:"ctx_max_tokens"`
-	CompactAtPct  int32              `json:"compact_at_pct"`
-	CustomArgs    []byte             `json:"custom_args"`
-	AllowFallback bool               `json:"allow_fallback"`
+	ID                   pgtype.UUID        `json:"id"`
+	WorkspaceID          pgtype.UUID        `json:"workspace_id"`
+	Name                 string             `json:"name"`
+	Idx                  int32              `json:"idx"`
+	RuntimeID            pgtype.UUID        `json:"runtime_id"`
+	Provider             string             `json:"provider"`
+	Model                string             `json:"model"`
+	ThinkingLevel        pgtype.Text        `json:"thinking_level"`
+	ServiceTier          pgtype.Text        `json:"service_tier"`
+	Cost                 pgtype.Numeric     `json:"cost"`
+	Quality              pgtype.Int4        `json:"quality"`
+	ProviderSlots        int32              `json:"provider_slots"`
+	Enabled              bool               `json:"enabled"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+	CooldownUntil        pgtype.Timestamptz `json:"cooldown_until"`
+	Roles                []string           `json:"roles"`
+	ManualOnly           bool               `json:"manual_only"`
+	QuotaKind            string             `json:"quota_kind"`
+	IsFree               bool               `json:"is_free"`
+	AutoPick             bool               `json:"auto_pick"`
+	QuotaKinds           []string           `json:"quota_kinds"`
+	CtxMaxTokens         int32              `json:"ctx_max_tokens"`
+	CompactAtPct         int32              `json:"compact_at_pct"`
+	CustomArgs           []byte             `json:"custom_args"`
+	AllowFallback        bool               `json:"allow_fallback"`
+	ContextCeilingTokens pgtype.Int4        `json:"context_ceiling_tokens"`
 }
 
 type ModelTierMember struct {
@@ -1996,6 +2008,7 @@ type ModelTierMember struct {
 	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
 	IdleWatchdogStrikes int32              `json:"idle_watchdog_strikes"`
 	QuotaStrikes        int32              `json:"quota_strikes"`
+	ResumeConcurrency   int32              `json:"resume_concurrency"`
 }
 
 type ModelTierRole struct {

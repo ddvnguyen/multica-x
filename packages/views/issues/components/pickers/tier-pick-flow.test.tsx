@@ -40,6 +40,7 @@ const MEMBERS: ModelTierMember[] = [
     model: "m-8db1ccbba6",
     runtime_id: "rt-freebuff",
     provider_slots: 1,
+    resume_concurrency: 0,
     enabled: true,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
@@ -52,18 +53,18 @@ const MEMBERS: ModelTierMember[] = [
     model: "m-8db1ccbba6",
     runtime_id: "rt-go",
     provider_slots: 1,
+    resume_concurrency: 0,
     enabled: true,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
   },
 ];
 
-// A model served by exactly one runtime: the runtime step would have a single
-// row, so picking the model must pick the tier directly (M-683).
 const SOLO_TIER: ModelTier = {
   ...TIER,
   id: "tier-solo",
   name: "solo-fast",
+  idx: 1,
   model: "claude-sonnet-4",
 };
 
@@ -76,6 +77,7 @@ const SOLO_MEMBERS: ModelTierMember[] = [
     model: "claude-sonnet-4",
     runtime_id: "rt-freebuff",
     provider_slots: 1,
+    resume_concurrency: 0,
     enabled: true,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
@@ -154,60 +156,70 @@ function renderSoloFlow(onPick: (tierId: string) => void) {
   );
 }
 
-describe("TierPickFlow", () => {
-  // M-660: the harness step is gone (decision 01a20be2) — the model is the
-  // only choice, and the runtimes that serve it are the leaf rows.
-  it("walks model → runtime and picks the tier config", async () => {
+// M-957: the tier picker is a flat Role tier list. Line 1 is the tier label,
+// Line 2 is the runtime icon plus the model display name that will actually
+// run (the first enabled, non-cooling member, resolved through the catalog).
+describe("TierPickFlow flat Role tier list (M-957)", () => {
+  it("renders the tier label with the active member's model and picks the tier directly", async () => {
     const user = userEvent.setup();
     const onPick = vi.fn();
     renderFlow(onPick);
 
-    // The catalog label replaces the opaque id in the first step.
-    await user.click(await screen.findByText("DeepSeek V4.1 Flash"));
-    expect(screen.queryByText("Harness")).toBeNull();
-    expect(await screen.findByText("Freebuff Desktop")).toBeTruthy();
-    expect(await screen.findByText("OpenCode Go")).toBeTruthy();
-    // The leaf shows the runtime name AND the tier config it belongs to.
-    expect(await screen.findByText("#deepseek-flash · DeepSeek V4.1 Flash")).toBeTruthy();
+    expect(await screen.findByText("#deepseek-flash")).toBeTruthy();
+    // The catalog label replaces the opaque id.
+    expect(await screen.findByText("DeepSeek V4.1 Flash")).toBeTruthy();
     expect(screen.queryByText(/m-8db1ccbba6/)).toBeNull();
-    await user.click(await screen.findByText("Freebuff Desktop"));
+    // No model → runtime drill-down remains.
+    expect(screen.queryByText("Runtime")).toBeNull();
 
+    await user.click(screen.getByText("#deepseek-flash"));
     expect(onPick).toHaveBeenCalledWith("tier-a");
   });
 
-  it("offers the same model under a second runtime in the same step", async () => {
-    const user = userEvent.setup();
+  it("badges a tier with more than one eligible member", async () => {
     renderFlow(vi.fn());
-    await user.click(await screen.findByText("DeepSeek V4.1 Flash"));
-
-    expect(await screen.findByText("Freebuff Desktop")).toBeTruthy();
-    expect(await screen.findByText("OpenCode Go")).toBeTruthy();
-    // Each runtime keeps its own catalog label for the same model id.
-    expect(await screen.findByText("#deepseek-flash · DeepSeek V4.1 Flash (Go)")).toBeTruthy();
+    expect(await screen.findByText("+1")).toBeTruthy();
   });
 
-  it("picks a single-runtime model directly and never opens the runtime step", async () => {
-    const user = userEvent.setup();
-    const onPick = vi.fn();
-    renderSoloFlow(onPick);
-
-    // The row still names the runtime and tier config inline, because the
-    // second step — where that context used to live — is gone.
-    expect(await screen.findByText("Freebuff Desktop · #solo-fast")).toBeTruthy();
-    await user.click(await screen.findByText("Claude Sonnet 4"));
-
-    expect(onPick).toHaveBeenCalledWith("tier-solo");
-    // Still on the model list: no runtime section was rendered.
-    expect(screen.queryByText("Runtime")).toBeNull();
-    expect(screen.queryByText("← Models")).toBeNull();
+  it("orders rows by the role tier idx", async () => {
+    render(
+      <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+        <TierPickFlow
+          tiers={[SOLO_TIER, TIER]}
+          membersByTier={
+            new Map([
+              [TIER.id, MEMBERS],
+              [SOLO_TIER.id, SOLO_MEMBERS],
+            ])
+          }
+          onPick={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    const labels = (await screen.findAllByText(/^#/)).map((node) => node.textContent);
+    expect(labels).toEqual(["#deepseek-flash", "#solo-fast"]);
   });
 
-  it("renders the Auto row when the caller allows it", async () => {
+  it("renders the Auto row first when the caller allows it", async () => {
     const user = userEvent.setup();
     const onAuto = vi.fn();
     renderFlow(vi.fn(), onAuto);
 
     await user.click(await screen.findByText("Auto (resolver picks)"));
     expect(onAuto).toHaveBeenCalled();
+  });
+
+  it("shows the solo tier's model label without a runtime step", async () => {
+    const user = userEvent.setup();
+    const onPick = vi.fn();
+    renderSoloFlow(onPick);
+
+    expect(await screen.findByText("#solo-fast")).toBeTruthy();
+    expect(await screen.findByText("Claude Sonnet 4")).toBeTruthy();
+    await user.click(screen.getByText("#solo-fast"));
+
+    expect(onPick).toHaveBeenCalledWith("tier-solo");
+    expect(screen.queryByText("Runtime")).toBeNull();
+    expect(screen.queryByText("← Models")).toBeNull();
   });
 });

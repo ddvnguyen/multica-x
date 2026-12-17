@@ -95,11 +95,15 @@ describe("TierPickList rows (M-660)", () => {
     expect(command).toHaveBeenCalledWith(ITEMS[0]);
   });
 
-  it("names each tier's provider and model", () => {
+  it("renders the two-line M-957 row: tier label, then runtime icon + model", () => {
     renderList();
-    // The row leads with the model (what a run actually uses) and sublines the
-    // tier name + provider, matching the assignee picker's tier row.
-    expect(screen.getByRole("option", { name: /#fast/ })).toHaveTextContent("model-a#fast · Acme");
+    const row = screen.getByRole("option", { name: /#fast/ });
+    // Line 1 is the tier label, line 2 is the model that will run; the full
+    // runtime name lives in the row tooltip.
+    expect(row).toHaveTextContent("#fast");
+    expect(row).toHaveTextContent("model-a");
+    expect(row).toHaveAttribute("title", "Acme");
+    expect(row.querySelector("svg")).not.toBeNull();
   });
 
   it("distinguishes a manual-only tier from a disabled one", () => {

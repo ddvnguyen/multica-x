@@ -23,12 +23,12 @@ export function useAppliedMode(): PreviewMode {
 
 /** A theme's name; the built-in ones that have a translated name use it. */
 export function useThemeLabel() {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   return (theme: Theme) =>
     theme.id === "default"
-      ? t(($) => $.appearance.theme.default)
+      ? t(($) => $.settings.appearance.theme.default)
       : theme.id === "pop"
-        ? t(($) => $.appearance.theme.pop)
+        ? t(($) => $.settings.appearance.theme.pop)
         : theme.name;
 }
 

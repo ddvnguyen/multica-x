@@ -765,11 +765,11 @@ func (c *Client) ReportTaskMessages(ctx context.Context, taskID string, messages
 	}, nil)
 }
 
-func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, initContext json.RawMessage, sessionStart string, lastContextTokens int64, model string, contextCursor map[string]string) error {
-	return c.completeTaskWithRetrySchedule(ctx, taskID, output, branchName, sessionID, workDir, sessionRolloutMissing, retiredSessionID, durableWorkDir, initContext, sessionStart, lastContextTokens, model, contextCursor, defaultTerminalRetrySchedule)
+func (c *Client) CompleteTask(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, initContext json.RawMessage, sessionStart string, sessionStartReason string, lastContextTokens int64, model string, contextCursor map[string]string) error {
+	return c.completeTaskWithRetrySchedule(ctx, taskID, output, branchName, sessionID, workDir, sessionRolloutMissing, retiredSessionID, durableWorkDir, initContext, sessionStart, sessionStartReason, lastContextTokens, model, contextCursor, defaultTerminalRetrySchedule)
 }
 
-func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, initContext json.RawMessage, sessionStart string, lastContextTokens int64, model string, contextCursor map[string]string, schedule []time.Duration) error {
+func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, output, branchName, sessionID, workDir string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, initContext json.RawMessage, sessionStart string, sessionStartReason string, lastContextTokens int64, model string, contextCursor map[string]string, schedule []time.Duration) error {
 	body := map[string]any{"output": output}
 	if branchName != "" {
 		body["branch_name"] = branchName
@@ -799,6 +799,9 @@ func (c *Client) completeTaskWithRetrySchedule(ctx context.Context, taskID, outp
 	// which the server reads as "not measured".
 	if sessionStart != "" {
 		body["session_start"] = sessionStart
+	}
+	if sessionStartReason != "" {
+		body["session_start_reason"] = sessionStartReason
 	}
 	// S1 (M-667): per-run telemetry for the next claim's session gate.
 	// Absent reads as unknown, never as a small session or an empty model.
@@ -954,6 +957,7 @@ func (c *Client) failTaskWithRetrySchedule(ctx context.Context, report terminalT
 		FailureReason:         report.failureReason,
 		SessionRolloutMissing: report.sessionRolloutMissing,
 		RetiredSessionID:      report.retiredSessionID,
+		SessionStartReason:    report.sessionStartReason,
 		NoToolCallsStarted:    report.noToolCallsStarted,
 		OutputBytes:           report.outputBytes,
 	}
@@ -1056,6 +1060,9 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID string) (*Heartbea
 		if hs := c.HostStats(); hs != nil {
 			if hs.DiskFreeGB != nil {
 				body["disk_free_gb"] = *hs.DiskFreeGB
+			}
+			if hs.DiskUsedPct != nil {
+				body["disk_used_pct"] = *hs.DiskUsedPct
 			}
 			if hs.DiskMount != "" {
 				body["disk_mount"] = hs.DiskMount

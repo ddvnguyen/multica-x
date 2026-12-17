@@ -884,6 +884,7 @@ interface DraftMember {
   runtimeId: string;
   requiresRuntime: boolean;
   providerSlots: string;
+  resumeConcurrency: string;
   enabled: boolean;
 }
 
@@ -903,6 +904,7 @@ function draftFromMember(member: ModelTierMember): DraftMember {
     runtimeId: member.runtime_id ?? "",
     requiresRuntime: false,
     providerSlots: String(member.provider_slots),
+    resumeConcurrency: String(member.resume_concurrency ?? 0),
     enabled: member.enabled,
   };
 }
@@ -918,6 +920,7 @@ function blankDraftMember(): DraftMember {
     // A free provider usually runs one session at a time; the admin can raise
     // it per member (M-481 keeps slots on the member).
     providerSlots: "1",
+    resumeConcurrency: "0",
     enabled: true,
   };
 }
@@ -1010,6 +1013,10 @@ function TierEditorDialog({
   );
   const [compactPct, setCompactPct] = useState(
     String(tier?.compact_at_pct ?? 75),
+  );
+  // M-1008: explicit session resume ceiling; empty = unset (clears on save).
+  const [ceiling, setCeiling] = useState(
+    tier?.context_ceiling_tokens != null ? String(tier.context_ceiling_tokens) : "",
   );
   // M-800: raw text for the tier custom_args editor. Space-separated; the
   // agreed codemode args are `--agent codemode-dev`. Always sent on save so
@@ -1111,6 +1118,7 @@ function TierEditorDialog({
         thinking_level: row.thinkingLevel.trim(),
         runtime_id: row.runtimeId,
         provider_slots: Number(row.providerSlots),
+        resume_concurrency: Number(row.resumeConcurrency),
       };
       if (row.id) {
         await updateMember.mutateAsync({
@@ -1177,6 +1185,12 @@ function TierEditorDialog({
     const pct = Number(compactPct);
     if (!Number.isInteger(pct) || pct < 1 || pct > 100)
       nextErrors.compact = t(($) => $.tiers.compact_invalid);
+    const ceilingValue = ceiling.trim() === "" ? null : Number(ceiling);
+    if (
+      ceilingValue !== null &&
+      (!Number.isInteger(ceilingValue) || ceilingValue < 1024 || ceilingValue > 10000000)
+    )
+      nextErrors.ceiling = t(($) => $.tiers.ceiling_invalid);
     if (rows.length === 0) nextErrors.members = t(($) => $.tiers.members_empty);
     rows.forEach((row, index) => {
       const selectedProvider = runtimes.find(
@@ -1192,6 +1206,11 @@ function TierEditorDialog({
       if (!Number.isInteger(rowSlots) || rowSlots < 1)
         nextErrors[`member-slots-${row.key}`] = t(
           ($) => $.tiers.member_invalid_slots,
+        );
+      const rowResume = Number(row.resumeConcurrency);
+      if (!Number.isInteger(rowResume) || rowResume < 0)
+        nextErrors[`member-resume-${row.key}`] = t(
+          ($) => $.tiers.member_invalid_resume,
         );
       void index;
     });
@@ -1247,6 +1266,7 @@ function TierEditorDialog({
       quota_kinds: quotaKinds,
       ctx_max_tokens: ctx,
       compact_at_pct: pct,
+      context_ceiling_tokens: ceilingValue,
       ...(sendCustomArgs ? { custom_args: customArgs } : {}),
     };
 
@@ -1720,17 +1740,23 @@ function TierEditorDialog({
               )}
             </div>
             <div className="space-y-1.5">
-              {/* M-543: the badge already says "advisory"; a second label with
-                  the same word above it read as a duplicate (M-498). */}
-              <Badge
-                variant="outline"
-                data-testid="tier-context-advisory"
-                title={t(($) => $.tiers.advisory_hint)}
-              >
-                {t(($) => $.tiers.advisory_badge)}
-              </Badge>
+              <Label htmlFor="tier-ceiling">
+                {t(($) => $.tiers.ceiling_label)}
+              </Label>
+              <Input
+                id="tier-ceiling"
+                inputMode="numeric"
+                value={ceiling}
+                onChange={(e) => setCeiling(e.target.value)}
+                placeholder={t(($) => $.tiers.ceiling_placeholder)}
+              />
+              {fieldErrors.ceiling && (
+                <p className="text-caption text-destructive">
+                  {fieldErrors.ceiling}
+                </p>
+              )}
               <p className="text-caption text-muted-foreground">
-                {t(($) => $.tiers.advisory_hint)}
+                {t(($) => $.tiers.ceiling_hint)}
               </p>
             </div>
           </div>
@@ -1795,6 +1821,7 @@ function TierEditorDialog({
                     pending={pending}
                     error={fieldErrors[`member-${row.key}`]}
                     slotsError={fieldErrors[`member-slots-${row.key}`]}
+                    resumeError={fieldErrors[`member-resume-${row.key}`]}
                     onChange={(patch) => updateRow(row.key, patch)}
                     onMove={(direction) => moveRow(index, direction)}
                     onRemove={() =>
@@ -1846,6 +1873,7 @@ function MemberRowEditor({
   pending,
   error,
   slotsError,
+  resumeError,
   onChange,
   onMove,
   onRemove,
@@ -1859,6 +1887,7 @@ function MemberRowEditor({
   pending: boolean;
   error?: string;
   slotsError?: string;
+  resumeError?: string;
   onChange: (patch: Partial<DraftMember>) => void;
   onMove: (direction: -1 | 1) => void;
   onRemove: () => void;
@@ -1934,7 +1963,7 @@ function MemberRowEditor({
       data-testid={`tier-member-row-${index}`}
       className="@container space-y-1 rounded-md border bg-surface-raised/40 px-2 py-2"
     >
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-2 @[46rem]:grid-cols-[1.25rem_minmax(0,1.15fr)_minmax(0,1.15fr)_minmax(0,1fr)_4.5rem_auto]">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-2 @[46rem]:grid-cols-[1.25rem_minmax(0,1.15fr)_minmax(0,1.15fr)_minmax(0,1fr)_4.5rem_4.5rem_auto]">
         <span
           aria-hidden
           className="col-start-1 row-start-1 flex h-8 w-5 items-center text-caption text-muted-foreground"
@@ -1988,7 +2017,26 @@ function MemberRowEditor({
             onChange={(e) => onChange({ providerSlots: e.target.value })}
           />
         </div>
-        <div className="col-start-2 row-start-1 flex items-start justify-end gap-1 @[46rem]:col-start-6 @[46rem]:justify-start @[46rem]:pt-5">
+        <div className="col-start-2 row-start-4 min-w-0 space-y-1 @[46rem]:col-start-6 @[46rem]:row-start-1">
+          <Label
+            htmlFor={`member-resume-${row.key}`}
+            className="text-caption"
+            title={t(($) => $.tiers.member_resume_hint)}
+          >
+            {t(($) => $.tiers.member_resume_label)}
+          </Label>
+          <Input
+            id={`member-resume-${row.key}`}
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={3}
+            className="max-w-24 text-center tabular-nums"
+            value={row.resumeConcurrency}
+            onChange={(e) => onChange({ resumeConcurrency: e.target.value })}
+          />
+        </div>
+        <div className="col-start-2 row-start-1 flex items-start justify-end gap-1 @[46rem]:col-start-7 @[46rem]:justify-start @[46rem]:pt-5">
           <Button
             variant="ghost"
             size="sm"
@@ -2036,6 +2084,9 @@ function MemberRowEditor({
       {error && <p className="text-caption text-destructive">{error}</p>}
       {slotsError && (
         <p className="text-caption text-destructive">{slotsError}</p>
+      )}
+      {resumeError && (
+        <p className="text-caption text-destructive">{resumeError}</p>
       )}
     </li>
   );

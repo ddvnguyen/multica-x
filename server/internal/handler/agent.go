@@ -429,6 +429,7 @@ type TaskMachineStatusData struct {
 	Status        string                   `json:"status,omitempty"`
 	LastSeenAt    string                   `json:"last_seen_at,omitempty"`
 	DiskFreeGB    *float64                 `json:"disk_free_gb,omitempty"`
+	DiskUsedPct   *float64                 `json:"disk_used_pct,omitempty"`
 	DiskMount     string                   `json:"disk_mount,omitempty"`
 	Load1         *float64                 `json:"load1,omitempty"`
 	MemAvailGB    *float64                 `json:"mem_avail_gb,omitempty"`

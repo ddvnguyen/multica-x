@@ -86,6 +86,7 @@ const AUTO_ARCHIVE_PRESET_ORDER: readonly AutoArchivePreset[] = ["never", "compl
 
 export function NotificationsTab() {
   const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
   const { data } = useQuery(notificationPreferenceOptions(wsId));
@@ -99,7 +100,7 @@ export function NotificationsTab() {
     toast.error(
       err instanceof Error && err.message
         ? err.message
-        : t(($) => $.notifications.toast_failed),
+        : tMoct(($) => $.settings.notifications.toast_failed),
     );
   const save = (updated: NotificationPreferences) => {
     mutation.mutate(updated, { onError: onSaveError });
@@ -116,8 +117,8 @@ export function NotificationsTab() {
   };
 
   const othersIssuesItems: { value: OthersIssuesValue; label: string }[] = [
-    { value: "key_updates", label: t(($) => $.notifications.others_issues.key_updates) },
-    { value: "all", label: t(($) => $.notifications.others_issues.all) },
+    { value: "key_updates", label: tMoct(($) => $.settings.notifications.others_issues.key_updates) },
+    { value: "all", label: tMoct(($) => $.settings.notifications.others_issues.all) },
   ];
 
   const autoArchiveOn = autoArchiveActionsOn(preferences);
@@ -127,9 +128,9 @@ export function NotificationsTab() {
   const autoArchiveItems: { value: AutoArchivePreset | "custom"; label: string }[] = [
     ...AUTO_ARCHIVE_PRESET_ORDER.map((preset) => ({
       value: preset,
-      label: t(($) => $.notifications.leaving.auto_presets[preset]),
+      label: tMoct(($) => $.settings.notifications.leaving.auto_presets[preset]),
     })),
-    { value: "custom", label: t(($) => $.notifications.leaving.auto_presets.custom) },
+    { value: "custom", label: tMoct(($) => $.settings.notifications.leaving.auto_presets.custom) },
   ];
   // Until the member answers the one-time question, a choice made here is
   // their answer, for every workspace where it is pending.
@@ -155,8 +156,8 @@ export function NotificationsTab() {
   return (
     <SettingsTab title={t(($) => $.page.tabs.notifications)} scope="workspace-only">
       <SettingsSection
-        title={t(($) => $.notifications.title)}
-        description={t(($) => $.notifications.description)}
+        title={tMoct(($) => $.settings.notifications.title)}
+        description={tMoct(($) => $.settings.notifications.description)}
         anchor="inbox"
       >
         <SettingsCard>
@@ -168,13 +169,13 @@ export function NotificationsTab() {
                   index === 0 ? "pt-3" : "pt-4",
                 )}
               >
-                {t(($) => $.notifications.categories[category.key])}
+                {tMoct(($) => $.settings.notifications.categories[category.key])}
               </div>
               {category.key === "issues" && (
                 <SettingsRow
                   anchor="others_issues"
-                  label={t(($) => $.notifications.others_issues.label)}
-                  description={t(($) => $.notifications.others_issues.description)}
+                  label={tMoct(($) => $.settings.notifications.others_issues.label)}
+                  description={tMoct(($) => $.settings.notifications.others_issues.description)}
                 >
                   <Select
                     items={othersIssuesItems}
@@ -184,7 +185,7 @@ export function NotificationsTab() {
                     <SelectTrigger
                       size="sm"
                       className="w-40"
-                      aria-label={t(($) => $.notifications.others_issues.label)}
+                      aria-label={tMoct(($) => $.settings.notifications.others_issues.label)}
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -204,12 +205,12 @@ export function NotificationsTab() {
                   <Fragment key={key}>
                     <SettingsRow
                       anchor={key}
-                      label={t(($) => $.notifications.groups[key].label)}
-                      description={t(($) => $.notifications.groups[key].description)}
+                      label={tMoct(($) => $.settings.notifications.groups[key].label)}
+                      description={tMoct(($) => $.settings.notifications.groups[key].description)}
                     >
                       <Switch
                         checked={enabled}
-                        aria-label={t(($) => $.notifications.groups[key].label)}
+                        aria-label={tMoct(($) => $.settings.notifications.groups[key].label)}
                         onCheckedChange={(checked) => handleToggle(key, checked)}
                       />
                     </SettingsRow>
@@ -217,12 +218,12 @@ export function NotificationsTab() {
                       <SettingsRow
                         anchor="squad_handoffs"
                         className="pl-8"
-                        label={t(($) => $.notifications.groups.squad_handoffs.label)}
-                        description={t(($) => $.notifications.groups.squad_handoffs.description)}
+                        label={tMoct(($) => $.settings.notifications.groups.squad_handoffs.label)}
+                        description={tMoct(($) => $.settings.notifications.groups.squad_handoffs.description)}
                       >
                         <Switch
                           checked={notificationPreferenceValue(preferences, "squad_handoffs") !== "muted"}
-                          aria-label={t(($) => $.notifications.groups.squad_handoffs.label)}
+                          aria-label={tMoct(($) => $.settings.notifications.groups.squad_handoffs.label)}
                           onCheckedChange={(checked) => handleToggle("squad_handoffs", checked)}
                         />
                       </SettingsRow>
@@ -236,25 +237,25 @@ export function NotificationsTab() {
       </SettingsSection>
 
       <SettingsSection
-        title={t(($) => $.notifications.leaving.title)}
-        description={t(($) => $.notifications.leaving.description)}
+        title={tMoct(($) => $.settings.notifications.leaving.title)}
+        description={tMoct(($) => $.settings.notifications.leaving.description)}
         anchor="leaving_inbox"
       >
         <SettingsCard>
           <SettingsRow
-            label={t(($) => $.notifications.leaving.manual_label)}
-            description={t(($) => $.notifications.leaving.manual_description)}
+            label={tMoct(($) => $.settings.notifications.leaving.manual_label)}
+            description={tMoct(($) => $.settings.notifications.leaving.manual_description)}
           >
             <span className="text-caption text-muted-foreground">
-              {t(($) => $.notifications.leaving.manual_value)}
+              {tMoct(($) => $.settings.notifications.leaving.manual_value)}
             </span>
           </SettingsRow>
           <div>
             <SettingsRow
               anchor="auto_archive_completed"
               className={cn(autoArchiveChoice === "custom" && "pb-2")}
-              label={t(($) => $.notifications.leaving.auto_label)}
-              description={t(($) => $.notifications.leaving.auto_description)}
+              label={tMoct(($) => $.settings.notifications.leaving.auto_label)}
+              description={tMoct(($) => $.settings.notifications.leaving.auto_description)}
             >
               <Select
                 items={autoArchiveItems}
@@ -264,24 +265,24 @@ export function NotificationsTab() {
                 <SelectTrigger
                   size="sm"
                   className="w-auto min-w-56"
-                  aria-label={t(($) => $.notifications.leaving.auto_label)}
+                  aria-label={tMoct(($) => $.settings.notifications.leaving.auto_label)}
                 >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent align="end" alignItemWithTrigger={false} className="w-auto min-w-(--anchor-width)">
                   {AUTO_ARCHIVE_PRESET_ORDER.map((preset) => (
                     <SelectItem key={preset} value={preset}>
-                      {t(($) => $.notifications.leaving.auto_presets[preset])}
+                      {tMoct(($) => $.settings.notifications.leaving.auto_presets[preset])}
                       {preset === "handled" && (
                         <Badge variant="secondary">
-                          {t(($) => $.notifications.leaving.auto_recommended)}
+                          {tMoct(($) => $.settings.notifications.leaving.auto_recommended)}
                         </Badge>
                       )}
                     </SelectItem>
                   ))}
                   <SelectSeparator />
                   <SelectItem value="custom">
-                    {t(($) => $.notifications.leaving.auto_presets.custom_item)}
+                    {tMoct(($) => $.settings.notifications.leaving.auto_presets.custom_item)}
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -291,7 +292,7 @@ export function NotificationsTab() {
                 {AUTO_ARCHIVE_GROUPS.map((group) => (
                   <Fragment key={group.key}>
                     <div className="text-caption text-muted-foreground">
-                      {t(($) => $.notifications.leaving.auto_groups[group.key])}
+                      {tMoct(($) => $.settings.notifications.leaving.auto_groups[group.key])}
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {group.actions.map((action) => {
@@ -308,7 +309,7 @@ export function NotificationsTab() {
                               checked={on}
                               onCheckedChange={(checked) => handleAutoArchiveAction(action.key, checked)}
                             />
-                            {t(($) => $.notifications.leaving.auto_actions[action.label])}
+                            {tMoct(($) => $.settings.notifications.leaving.auto_actions[action.label])}
                           </label>
                         );
                       })}
@@ -320,31 +321,31 @@ export function NotificationsTab() {
           </div>
           <SettingsRow
             anchor="archived"
-            label={t(($) => $.notifications.leaving.archived_label)}
-            description={t(($) => $.notifications.leaving.archived_description)}
+            label={tMoct(($) => $.settings.notifications.leaving.archived_label)}
+            description={tMoct(($) => $.settings.notifications.leaving.archived_description)}
           >
             <AppLink
               href={`${p.inbox()}?${new URLSearchParams({ view: ARCHIVED_VIEW_PARAM })}`}
               className={buttonVariants({ variant: "outline", size: "sm" })}
             >
-              {t(($) => $.notifications.leaving.archived_action)}
+              {tMoct(($) => $.settings.notifications.leaving.archived_action)}
             </AppLink>
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
 
       <SettingsSection
-        title={t(($) => $.notifications.system.title)}
+        title={tMoct(($) => $.settings.notifications.system.title)}
         anchor={systemEnabled ? undefined : "chat_replies"}
       >
         <SettingsCard>
           <SettingsRow
             anchor="system"
-            label={t(($) => $.notifications.system.label)}
+            label={tMoct(($) => $.settings.notifications.system.label)}
           >
             <Switch
               checked={systemEnabled}
-              aria-label={t(($) => $.notifications.system.label)}
+              aria-label={tMoct(($) => $.settings.notifications.system.label)}
               onCheckedChange={(checked) => handleToggle("system_notifications", checked)}
             />
           </SettingsRow>
@@ -352,11 +353,11 @@ export function NotificationsTab() {
             <SettingsRow
               anchor="chat_replies"
               className="pl-8"
-              label={t(($) => $.notifications.groups.chat_replies.label)}
+              label={tMoct(($) => $.settings.notifications.groups.chat_replies.label)}
             >
               <Switch
                 checked={preferences.chat_replies !== "muted"}
-                aria-label={t(($) => $.notifications.groups.chat_replies.label)}
+                aria-label={tMoct(($) => $.settings.notifications.groups.chat_replies.label)}
                 onCheckedChange={(checked) => handleToggle("chat_replies", checked)}
               />
             </SettingsRow>

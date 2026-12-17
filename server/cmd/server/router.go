@@ -2040,14 +2040,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/api/auth/refresh", h.RefreshSession)
 		r.Post("/api/upload-file", h.UploadFile)
 		r.Post("/api/feedback", h.CreateFeedback)
-		// M-844: feedback queue read/patch API.
-		r.Get("/api/feedback", h.ListFeedback)
-		r.Get("/api/feedback/{id}", h.GetFeedbackDetail)
-		r.Patch("/api/feedback/{id}", h.PatchFeedback)
-		// M-789 S2: auth-gated report screenshot read. Same authed group as
-		// the submit endpoint; workspace membership is enforced inside the
-		// handler against the report's own workspace.
-		r.Get("/api/feedback/{id}/screenshot", h.GetFeedbackScreenshot)
 		r.With(handler.RequireHumanActor).Post("/api/client-usage", h.UpsertClientUsage)
 
 		// Note (MUL-4309): the generic OpenAI-compatible passthrough endpoints
@@ -2181,7 +2173,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// bytes/latency per backend). Counts only, member-visible.
 					r.Get("/memory-comparison", h.GetWorkspaceMemoryComparison)
 					r.Get("/turn-end-router", h.GetTurnEndRouterSettings)
-					r.Get("/feedback-triage", h.GetFeedbackTriageSettings)
 				})
 				// Admin-level access
 				r.Group(func(r chi.Router) {
@@ -2189,7 +2180,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Put("/interactions", h.UpdateInteractions)
 					r.Put("/moct", h.UpdateMoctSettings)
 					r.Put("/turn-end-router", h.UpdateTurnEndRouterSettings)
-					r.Put("/feedback-triage", h.UpdateFeedbackTriageSettings)
 					// Workspace settings, the shared MCP library and runtime
 					// profiles decide what every agent runs, so only a human
 					// changes them: a run of an admin's own agent may be

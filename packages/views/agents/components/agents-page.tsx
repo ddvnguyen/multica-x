@@ -267,12 +267,12 @@ function NameCell({ row }: { row: AgentListRow }) {
 // M-567: the Type column is only rendered while the flag is on, so this cell
 // can read the discriminator directly without its own flag probe.
 function TypeCell({ row }: { row: AgentListRow }) {
-  const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   return (
     <CollectionTag>
       {isRoleAgent(row.agent)
-        ? t(($) => $.row.role)
-        : t(($) => $.inspector.type_agent)}
+        ? tMoct(($) => $.agents.row.role)
+        : tMoct(($) => $.agents.inspector.type_agent)}
     </CollectionTag>
   );
 }
@@ -281,6 +281,7 @@ function TypeCell({ row }: { row: AgentListRow }) {
 // ("Online · 2 tasks") — a 0-2 integer doesn't earn its own column.
 function StatusCell({ row }: { row: AgentListRow }) {
   const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const roleTypeEnabled = useAgentRoleTypeEnabled(useWorkspaceId() ?? "");
   const { agent, presence } = row;
   if (agent.archived_at) return <span>{t(($) => $.row.archived)}</span>;
@@ -289,9 +290,9 @@ function StatusCell({ row }: { row: AgentListRow }) {
   if (roleTypeEnabled && isRoleAgent(agent)) {
     return (
       <>
-        <CollectionTag>{t(($) => $.row.role)}</CollectionTag>
+        <CollectionTag>{tMoct(($) => $.agents.row.role)}</CollectionTag>
         <span className="min-w-0 truncate text-caption text-muted-foreground">
-          {agent.tier_role || t(($) => $.row.role_tier_none)}
+          {agent.tier_role || tMoct(($) => $.agents.row.role_tier_none)}
         </span>
       </>
     );
@@ -419,6 +420,7 @@ function LastActiveCell({ row }: { row: AgentListRow }) {
 
 export function AgentsPage(_props: AgentsPageProps = {}) {
   const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const locale = useLocale();
   const wsId = useWorkspaceId();
   const roleTypeEnabled = useAgentRoleTypeEnabled(wsId ?? "");
@@ -620,7 +622,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
         ? [
             {
               key: "type" as const,
-              header: t(($) => $.columns.type),
+              header: tMoct(($) => $.agents.columns.type),
               width: 120,
               hideable: true,
               cell: (row: AgentListRow) => <TypeCell row={row} />,
@@ -795,7 +797,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
                 size="sm"
                 onClick={() => navigation.push(paths.agentTierConfig())}
               >
-                {t(($) => $.page.tier_config)}
+                {tMoct(($) => $.agents.page.tier_config)}
               </Button>
             ) : null}
             <CollectionCreateButton

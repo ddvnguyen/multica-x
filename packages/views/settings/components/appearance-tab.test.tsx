@@ -16,6 +16,7 @@ import {
   writeZip,
 } from "@multica/core/appearance";
 import enCommon from "../../locales/en/common.json";
+import enMoct from "../../locales/en/moct.json";
 import enSettings from "../../locales/en/settings.json";
 
 const themeState = vi.hoisted(() => ({
@@ -35,7 +36,7 @@ vi.mock("@multica/core/api", () => ({ api }));
 
 import { AppearanceTab } from "./appearance-tab";
 
-const TEST_RESOURCES = { en: { common: enCommon, settings: enSettings } };
+const TEST_RESOURCES = { en: { common: enCommon, settings: enSettings, moct: enMoct } };
 
 let queryClient: QueryClient;
 

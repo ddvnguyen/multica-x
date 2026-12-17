@@ -14,6 +14,7 @@ import {
 } from "@multica/core/appearance";
 import type { StoreTheme } from "@multica/core/api/schemas";
 import enCommon from "../../locales/en/common.json";
+import enMoct from "../../locales/en/moct.json";
 import enSettings from "../../locales/en/settings.json";
 
 const api = vi.hoisted(() => ({
@@ -28,7 +29,7 @@ vi.mock("@multica/ui/components/common/theme-provider", () => ({
 
 import { ThemesButton } from "./themes-dialog";
 
-const TEST_RESOURCES = { en: { common: enCommon, settings: enSettings } };
+const TEST_RESOURCES = { en: { common: enCommon, settings: enSettings, moct: enMoct } };
 
 function renderButton() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -58,7 +58,7 @@ export function SwitchQueuedAgentPicker({
   align = "end",
   onSwitched,
 }: SwitchQueuedAgentPickerProps) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const { getActorName } = useActorName();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
@@ -81,8 +81,8 @@ export function SwitchQueuedAgentPicker({
       (res) => {
         toast.success(
           res.coalesced
-            ? t(($) => $.inline_run.switch_coalesced, { name: candidate.agent.name })
-            : t(($) => $.inline_run.switch_success, { name: candidate.agent.name }),
+            ? tMoct(($) => $.issues.inline_run.switch_coalesced, { name: candidate.agent.name })
+            : tMoct(($) => $.issues.inline_run.switch_success, { name: candidate.agent.name }),
         );
         onSwitched?.();
       },
@@ -90,21 +90,21 @@ export function SwitchQueuedAgentPicker({
         const code = typeof errorCode === "function" ? errorCode(err) : undefined;
         const reason = typeof dispatchReasonCode === "function" ? dispatchReasonCode(err) : undefined;
         if (code === "task_no_longer_queued") {
-          toast.info(t(($) => $.inline_run.switch_already_started, { name: currentAgentName }));
+          toast.info(tMoct(($) => $.issues.inline_run.switch_already_started, { name: currentAgentName }));
         } else if (code === "target_already_pending") {
-          toast.info(t(($) => $.inline_run.switch_target_pending, { name: candidate.agent.name }));
+          toast.info(tMoct(($) => $.issues.inline_run.switch_target_pending, { name: candidate.agent.name }));
         } else if (reason === "invocation_not_allowed") {
-          toast.error(t(($) => $.inline_run.switch_forbidden));
+          toast.error(tMoct(($) => $.issues.inline_run.switch_forbidden));
         } else {
-          toast.error(t(($) => $.inline_run.switch_failed));
+          toast.error(tMoct(($) => $.issues.inline_run.switch_failed));
         }
       },
     );
   };
 
   const triggerLabel = switching
-    ? t(($) => $.inline_run.switching_agent)
-    : t(($) => $.inline_run.switch_agent);
+    ? tMoct(($) => $.issues.inline_run.switching_agent)
+    : tMoct(($) => $.issues.inline_run.switch_agent);
 
   const triggerRender =
     variant === "icon" ? (
@@ -144,7 +144,7 @@ export function SwitchQueuedAgentPicker({
           <ArrowLeftRight className="size-3" />
         )}
         <span className={cn(compactOnNarrow && "@max-[32rem]/run:sr-only")}>
-          {t(($) => $.inline_run.switch_agent_short)}
+          {tMoct(($) => $.issues.inline_run.switch_agent_short)}
         </span>
       </>
     );
@@ -159,7 +159,7 @@ export function SwitchQueuedAgentPicker({
       width="w-72"
       align={align}
       searchable
-      searchPlaceholder={t(($) => $.inline_run.switch_search_placeholder)}
+      searchPlaceholder={tMoct(($) => $.issues.inline_run.switch_search_placeholder)}
       onSearchChange={setFilter}
       triggerRender={triggerRender}
       trigger={triggerContent}
@@ -179,7 +179,7 @@ export function SwitchQueuedAgentPicker({
 }
 
 function SwitchFooterNote({ task, issueId }: { task: AgentTask; issueId: string }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const wsId = useWorkspaceId();
   const { data: issue } = useQuery({
     ...issueDetailOptions(wsId, issueId),
@@ -189,8 +189,8 @@ function SwitchFooterNote({ task, issueId }: { task: AgentTask; issueId: string 
   return (
     <p className="px-2 py-1 text-micro leading-snug text-muted-foreground">
       {updatesAssignee
-        ? t(($) => $.inline_run.switch_footer_updates_assignee)
-        : t(($) => $.inline_run.switch_footer_run_only)}
+        ? tMoct(($) => $.issues.inline_run.switch_footer_updates_assignee)
+        : tMoct(($) => $.issues.inline_run.switch_footer_run_only)}
     </p>
   );
 }
@@ -206,7 +206,7 @@ function SwitchAgentOptions({
   filter: string;
   onSelect: (candidate: SwitchAgentCandidate) => void;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const wsId = useWorkspaceId();
   const user = useAuthStore((s) => s.user);
   const { data: members = [] } = useQuery(memberListOptions(wsId));
@@ -243,7 +243,7 @@ function SwitchAgentOptions({
     if (query) return <PickerEmpty />;
     return (
       <div className="px-2 py-3 text-center text-body text-muted-foreground">
-        {t(($) => $.inline_run.switch_no_other_agents)}
+        {tMoct(($) => $.issues.inline_run.switch_no_other_agents)}
       </div>
     );
   }
@@ -253,18 +253,18 @@ function SwitchAgentOptions({
     const isAvailable = bucket === "available";
     const metaLabel = isAvailable
       ? presence.capacity > 0
-        ? t(($) => $.inline_run.switch_meta_available_slots, {
+        ? tMoct(($) => $.issues.inline_run.switch_meta_available_slots, {
             running: presence.runningCount,
             capacity: presence.capacity,
           })
-        : t(($) => $.inline_run.switch_meta_available)
+        : tMoct(($) => $.issues.inline_run.switch_meta_available)
       : bucket === "offline"
-        ? t(($) => $.inline_run.switch_meta_offline)
+        ? tMoct(($) => $.issues.inline_run.switch_meta_offline)
         : busyReason === "runtime_full"
-          ? t(($) => $.inline_run.switch_meta_runtime_full)
+          ? tMoct(($) => $.issues.inline_run.switch_meta_runtime_full)
           : busyReason === "busy_on_issue"
-            ? t(($) => $.inline_run.switch_meta_busy_on_issue)
-            : t(($) => $.inline_run.switch_meta_busy_slots, {
+            ? tMoct(($) => $.issues.inline_run.switch_meta_busy_on_issue)
+            : tMoct(($) => $.issues.inline_run.switch_meta_busy_slots, {
                 running: presence.runningCount,
                 capacity: presence.capacity,
               });
@@ -303,17 +303,17 @@ function SwitchAgentOptions({
   return (
     <>
       {grouped.available.length > 0 && (
-        <PickerSection label={t(($) => $.inline_run.switch_group_available)}>
+        <PickerSection label={tMoct(($) => $.issues.inline_run.switch_group_available)}>
           {grouped.available.map(renderCandidate)}
         </PickerSection>
       )}
       {grouped.busy.length > 0 && (
-        <PickerSection label={t(($) => $.inline_run.switch_group_busy)}>
+        <PickerSection label={tMoct(($) => $.issues.inline_run.switch_group_busy)}>
           {grouped.busy.map(renderCandidate)}
         </PickerSection>
       )}
       {grouped.offline.length > 0 && (
-        <PickerSection label={t(($) => $.inline_run.switch_group_offline)}>
+        <PickerSection label={tMoct(($) => $.issues.inline_run.switch_group_offline)}>
           {grouped.offline.map(renderCandidate)}
         </PickerSection>
       )}

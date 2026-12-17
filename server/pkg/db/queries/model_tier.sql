@@ -11,7 +11,7 @@ INSERT INTO model_tier (
     thinking_level, service_tier, cost, quality, provider_slots, enabled,
     roles, manual_only, quota_kind, is_free,
     auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct,
-    custom_args, allow_fallback
+    custom_args, allow_fallback, context_ceiling_tokens
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     COALESCE(sqlc.narg('roles')::text[], '{}'::text[]),
@@ -23,7 +23,8 @@ INSERT INTO model_tier (
     COALESCE(sqlc.narg('ctx_max_tokens')::int, 280000),
     COALESCE(sqlc.narg('compact_at_pct')::int, 75),
     COALESCE(sqlc.narg('custom_args')::jsonb, '[]'::jsonb),
-    COALESCE(sqlc.narg('allow_fallback')::boolean, FALSE)
+    COALESCE(sqlc.narg('allow_fallback')::boolean, FALSE),
+    sqlc.narg('context_ceiling_tokens')::int
 ) RETURNING *;
 
 -- name: GetModelTierInWorkspace :one
@@ -78,6 +79,7 @@ SET name = $2,
     quota_kinds = COALESCE(sqlc.narg('quota_kinds')::text[], quota_kinds),
     ctx_max_tokens = COALESCE(sqlc.narg('ctx_max_tokens')::int, ctx_max_tokens),
     compact_at_pct = COALESCE(sqlc.narg('compact_at_pct')::int, compact_at_pct),
+    context_ceiling_tokens = sqlc.narg('context_ceiling_tokens')::int,
     custom_args = COALESCE(sqlc.narg('custom_args')::jsonb, custom_args),
     allow_fallback = COALESCE(sqlc.narg('allow_fallback')::boolean, allow_fallback),
     updated_at = now()
@@ -204,4 +206,16 @@ SELECT EXISTS (
               AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
               AND active.id <> $1
           ) >= GREATEST(m.provider_slots, 1)
+               -- M-958: warm-session resumes may use the member's extra
+               -- resume_concurrency burst slots; fresh tasks may not.
+               + CASE
+                   WHEN EXISTS (
+                       SELECT 1 FROM agent_task_queue atq
+                       WHERE atq.id = $1
+                         AND atq.is_warm_resume
+                         AND (atq.warm_wait_until IS NULL OR atq.warm_wait_until > now())
+                   )
+                   THEN GREATEST(m.resume_concurrency, 0)
+                   ELSE 0
+                 END
 ) AS over_capacity;

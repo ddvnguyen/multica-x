@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { FreebuffAccount } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
+import enMoct from "../../locales/en/moct.json";
 import enAgents from "../../locales/en/agents.json";
 
 const getFreebuffAccounts = vi.hoisted(() => vi.fn());
@@ -18,7 +19,7 @@ vi.mock("@multica/core/api", async (orig) => ({
 
 import { AgentFreebuffAccountField } from "./agent-freebuff-account-field";
 
-const TEST_RESOURCES = { en: { common: enCommon, agents: enAgents } };
+const TEST_RESOURCES = { en: { common: enCommon, agents: enAgents, moct: enMoct } };
 
 const account = (over: Partial<FreebuffAccount>): FreebuffAccount => ({
   id: "acc-1",

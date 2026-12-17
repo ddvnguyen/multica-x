@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { notificationPreferenceKeys } from "@multica/core/notification-preferences/queries";
 import enSettings from "../../locales/en/settings.json";
+import enMoct from "../../locales/en/moct.json";
 import { useSettingsSearchIndex } from "./use-settings-search-index";
 
 vi.mock("@multica/core/paths", () => ({
@@ -22,7 +23,7 @@ function squadHandoffsAnchor(preferences?: Record<string, string>) {
   }
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={{ en: { settings: enSettings } }}>
+      <I18nProvider locale="en" resources={{ en: { settings: enSettings, moct: enMoct } }}>
         {children}
       </I18nProvider>
     </QueryClientProvider>

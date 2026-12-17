@@ -1,0 +1,656 @@
+{
+  "agents": {
+    "page": {
+      "learn_more": "Learn more →",
+      "search_placeholder": "Search agents…",
+      "tier_config": "Tier config"
+    },
+    "scope": {
+      "archived": "Archived"
+    },
+    "empty": {
+      "title": "No agents yet",
+      "description": "Create an agent, then assign it issues."
+    },
+    "columns": {
+      "type": "Type"
+    },
+    "row": {
+      "role": "Role",
+      "role_tier_none": "All roles"
+    },
+    "detail": {
+      "back_to_agents": "Agents",
+      "updated": "Updated {{when}}"
+    },
+    "inspector": {
+      "trusted_automation": {
+        "title": "Trusted automation",
+        "admin_label": "Administer the workspace",
+        "admin_desc": "Applies only to runs a person started, when everyone behind the run is a workspace owner or admin.",
+        "cross_workspace_label": "Act in other workspaces",
+        "cross_workspace_desc": "Applies only to runs a person started, in workspaces everyone behind the run belongs to."
+      },
+      "prop_type": "Agent Type",
+      "type_agent": "Agent",
+      "type_agent_role": "Agent-Role",
+      "type_change_title": "Change agent type",
+      "type_to_role_confirm": "Convert this Agent into an Agent-Role? Its Implements Role link will be cleared. Runtime, model and thinking stay stored but inactive, so switching back restores them.",
+      "type_to_agent_confirm": "Convert this Agent-Role back into an Agent? It shows \"Needs a runtime\" until a runtime is picked. Its tier role stays stored but inactive.",
+      "type_to_agent_blocked": "{{count}} agents implement this Role; unlink them first",
+      "type_active_note": "Runtime, model and thinking stay stored but inactive while this agent is a Role.",
+      "role_inherited_by": "Inherited by",
+      "role_inherited_by_hint": "Agents implementing this Role",
+      "role_inherited_none": "No agents implement this Role",
+      "section_skills": "Skills",
+      "no_description_placeholder": "No description",
+      "tiers_none_hint": "No tiers in this workspace yet. Add them in Settings → Tiers.",
+      "prop_tier_role": "Tier role",
+      "tier_role_hint": "Selects the Role tier table the tier resolver walks.",
+      "tier_role_none": "Select a tier role",
+      "role_execution_note": "Roles are model-free: the tier stamps model and runtime onto each task.",
+      "prop_implements_role": "Implements Role",
+      "implements_role_hint": "Inherit instructions and skills from a Role. Role instructions run first, then this agent's own additions.",
+      "implements_role_none": "No Role",
+      "role_preview_label": "Inherited from Role",
+      "role_preview_hint": "Preview of what a claim of this agent sends when {name} is linked.",
+      "role_preview_skill_role": "Role",
+      "role_preview_skill_agent": "Agent"
+    },
+    "overview": {
+      "agent_context": "Agent",
+      "access": "Access"
+    },
+    "sections": {
+      "instructions_inherited_from": "Inherited from {{name}}",
+      "instructions_no_additions": "No additions; inherits the Role.",
+      "instructions_role_title": "Role instructions",
+      "instructions_role_hint": "Every Agent that implements this Role inherits these.",
+      "instructions_role_empty": "No instructions yet. Agents implementing this Role inherit nothing until you add some.",
+      "instructions_role_skills": "Role skills"
+    },
+    "tabs": {
+      "overview": "Overview",
+      "page_navigation_aria": "Agent page",
+      "session_policy": "Session management"
+    },
+    "creation_studio": {
+      "sections": {
+        "type": "Type"
+      },
+      "back": "Go back",
+      "type_label": "Agent or Role",
+      "type_hint": "A Role is a model-free identity: the tier stamps model and runtime onto each task. Agents keep their own model and runtime.",
+      "type_agent": "Agent",
+      "type_role": "Role",
+      "tier_role_label": "Tier role",
+      "tier_role_hint": "Selects the Role tier table the tier resolver walks. Required for a Role.",
+      "tier_role_none": "Select a tier role",
+      "role_skills_note": "Roles carry no skills of their own: an implementing Agent inherits the preview below at claim time."
+    },
+    "tab_body": {
+      "activity": {
+        "subtitle_no_active": "No active work",
+        "subtitle_performance": "Performance",
+        "subtitle_no_recent": "Nothing finished yet",
+        "subtitle_recent_progress": "{{shown}} of {{total}} runs",
+        "subtitle_recent_latest": "{{count}} latest runs",
+        "avg_duration": "avg {{value}}",
+        "failed_count": "{{count}} failed"
+      },
+      "composio_mcp": {
+        "subtitle": "Check a toolkit to let this agent mount it as an MCP server — but only when you (its creator) are the one who triggered the run, directly or down a sub-agent chain.",
+        "loading": "Loading your connections…",
+        "load_failed": "Couldn't load your connected apps. Try again shortly.",
+        "empty_title": "No connected apps yet",
+        "empty_link_to_settings": "Connect one in Settings → Integrations",
+        "connected": "Connected",
+        "toggle_aria": "Allow {{toolkit}} for this agent",
+        "saving": "Saving…",
+        "save_failed_toast": "Couldn't save — please try again",
+        "redacted_title": "Configured — hidden from your view",
+        "redacted_hint": "Only the agent's creator can view or change which apps it may use.",
+        "shared_warning": "This agent is shared. People who can run this agent may use the Composio apps you enable here. Use Private or narrow the access list if these apps expose sensitive data.",
+        "workspace_warning": "Public to workspace: any workspace member may use these Composio apps through this agent.",
+        "open_settings": "Open settings"
+      }
+    },
+    "toolbar": {
+      "section_type": "Type",
+      "result_count_title": "Matching agents / agents in scope",
+      "filter_label": "Filter",
+      "clear_filters": "Clear filters",
+      "display": "Display",
+      "sort_by": "Sort by",
+      "direction_asc": "Ascending",
+      "direction_desc": "Descending",
+      "section_columns": "Columns"
+    },
+    "actions": {
+      "selected_one": "{{count}} selected",
+      "selected_other": "{{count}} selected",
+      "clear_selection": "Clear selection"
+    },
+    "account_field": {
+      "label": "Account",
+      "runtime_default": "Runtime default",
+      "any": "Any account",
+      "hint": "Which Freebuff account runs this agent. “Any account” picks the least busy one for each run."
+    },
+    "freebuff_account_field": {
+      "label": "Account",
+      "runtime_default": "Runtime default",
+      "hint": "Which Freebuff-CLI account runs this agent."
+    }
+  },
+  "decisions": {
+    "page": {
+      "title": "Decisions",
+      "pending_tab": "Pending",
+      "answered_tab": "Answered"
+    },
+    "list": {
+      "aria": "Decisions",
+      "loading": "Loading decisions…",
+      "error_title": "Decisions could not be loaded",
+      "error_hint": "The queue is derived from issue and task state, so a failed read is not an empty one.",
+      "retry": "Retry",
+      "empty_pending_title": "Nothing waiting",
+      "empty_pending_hint": "Questions, plans and handoffs appear here as soon as an agent asks.",
+      "empty_answered_title": "No answers yet",
+      "empty_answered_hint": "Every answer recorded from this page is kept here.",
+      "load_more": "Load more",
+      "unknown_kind": "Unrecognised source",
+      "none_selected_title": "Select a request",
+      "none_selected_hint": "Pick one on the left to read it and answer it here."
+    },
+    "kind": {
+      "question": "Question",
+      "plan": "Plan",
+      "native": "Agent question",
+      "status": "Workflow handoff"
+    },
+    "row": {
+      "by_agent": "{{agent}}",
+      "unknown_agent": "An agent",
+      "waiting": "waiting {{age}}"
+    },
+    "detail": {
+      "issue_link": "Open issue",
+      "requested": "Asked {{age}}",
+      "answered": "Answered {{age}}",
+      "by": "{{actor}}",
+      "by_lead": "{{actor}} on the Owner's behalf",
+      "by_auto_default": "Auto-approved default (no human answer)",
+      "unknown_actor": "A member",
+      "loading": "Loading the request…",
+      "error_title": "This request could not be loaded",
+      "error_hint": "It is still waiting — nothing was answered.",
+      "error_hint_answered": "Could not read this request. Try again.",
+      "retry": "Retry",
+      "answers_title": "Answer",
+      "answers_empty": "No answer text was stored.",
+      "no_answer": "No answer",
+      "review_title": "Verdict",
+      "rationale_title": "Rationale",
+      "review_comments": "Comments",
+      "review_no_comments": "No comments",
+      "native_no_form_title": "No structured form",
+      "native_no_form_hint": "This ask reached the transcript as text only, so it is answered on the issue page.",
+      "status_title": "Waiting on a workflow decision",
+      "status_hint": "This handoff is answered on the issue page for now; this list reads it from the issue itself.",
+      "unknown_title": "This build cannot answer this request",
+      "unknown_hint": "It is still waiting. Open the issue to read its context.",
+      "answered_hint": "Recorded answers are read-only. A new request arrives as its own row.",
+      "plan_comments": "Commented passages",
+      "plan_comment_resolved": "Resolved"
+    }
+  },
+  "issues": {
+    "inline_run": {
+      "label": "{{name}} run",
+      "stop": "Stop",
+      "stopping": "Stopping...",
+      "queued": "Waiting for an available agent.",
+      "starting": "Preparing the agent session.",
+      "waiting_directory": "Waiting for another run to release the working directory.",
+      "thinking": "Thinking",
+      "waiting_response": "Waiting for the agent to respond.",
+      "view_activity": "View activity",
+      "steps_one": "{{count}} step",
+      "steps_other": "{{count}} steps",
+      "loading": "Loading activity...",
+      "load_failed": "Could not load activity.",
+      "try_again": "Try again",
+      "empty": "No activity recorded yet.",
+      "full_log": "Open full log",
+      "message": "Agent message",
+      "error": "Error",
+      "waiting_result": "Waiting for the tool result...",
+      "reply_pending_call": "Still running: waiting for {{step}} to finish",
+      "supplement_failure_turn_ended": "the run ended before delivery",
+      "supplement_failure_turn_not_started": "the agent was not ready",
+      "supplement_failure_provider_rejected": "the agent rejected the message",
+      "supplement_failure_timeout": "delivery timed out",
+      "supplement_failure_unknown": "unknown reason",
+      "supplement_retry": "Retry",
+      "supplement_retry_failed": "Could not retry delivery.",
+      "steer_badge": "Added to {{names}}'s run",
+      "steer_waiting": "Waiting for {{name}} to read it",
+      "steer_read": "Read by {{name}}",
+      "steer_not_received": "{{name}} didn't get it · {{reason}}",
+      "steer_resend": "Send as a new run",
+      "steer_resend_failed": "Couldn't send it as a new run.",
+      "steer_step": "Message added by {{name}}",
+      "steer_step_read": "Read",
+      "show_earlier_one": "Show {{count}} earlier step",
+      "show_earlier_other": "Show {{count}} earlier steps",
+      "queued_offline": "Waiting for {{name}} to come online.",
+      "queued_busy_same_issue": "Waiting for {{name}}'s current run on this issue to finish.",
+      "queued_runtime_full": "Waiting for a free slot on {{name}}'s runtime.",
+      "queued_agent_busy": "Waiting for a free slot ({{name}} is busy on other tasks).",
+      "switch_agent": "Switch agent",
+      "switch_agent_short": "Switch",
+      "switching_agent": "Switching...",
+      "switch_search_placeholder": "Search agents...",
+      "switch_group_available": "Available now",
+      "switch_group_busy": "Busy (will still queue)",
+      "switch_group_offline": "Offline",
+      "switch_meta_available": "Idle",
+      "switch_meta_available_slots": "Idle · {{running}}/{{capacity}}",
+      "switch_meta_busy_slots": "Busy {{running}}/{{capacity}}",
+      "switch_meta_runtime_full": "Runtime full",
+      "switch_meta_busy_on_issue": "Running here",
+      "switch_meta_offline": "Offline",
+      "switch_footer_run_only": "Switches only this queued run; comment and assignee stay unchanged.",
+      "switch_footer_updates_assignee": "Switches this run and updates the issue assignee.",
+      "switch_no_other_agents": "No other agents available.",
+      "switch_success": "Switched to {{name}}",
+      "switch_coalesced": "Merged into {{name}}'s queued run",
+      "switch_already_started": "{{name}} already started running",
+      "switch_target_pending": "{{name}} already has a run starting on this thread",
+      "switch_forbidden": "You don't have permission to run this agent.",
+      "switch_failed": "Could not switch agent.",
+      "reassigned_to_agent": "Switched to {{name}}",
+      "selecting_tier": "Selecting tier",
+      "selecting_tier_attempt": "Selecting tier ({{attempt}}/{{max}})",
+      "show_earlier": "Show {{count}} earlier steps"
+    }
+  },
+  "reports": {
+    "page": {
+      "title": "Reports",
+      "filter_status": "Status",
+      "filter_all": "All",
+      "filter_type": "Type",
+      "filter_severity": "Severity",
+      "filter_mine": "Mine",
+      "status_new": "New",
+      "status_triaged": "Triaged",
+      "status_dismissed": "Dismissed",
+      "assignee": "Assignee",
+      "agent_running": "An agent is working on this card",
+      "loading": "Loading…",
+      "empty": "No reports."
+    },
+    "detail": {
+      "title": "Report detail",
+      "close": "Close",
+      "screenshot_alt": "Report screenshot",
+      "host": "Host",
+      "client_logs": "Client logs",
+      "log_source": "Source",
+      "log_message": "Message",
+      "recent_calls": "Recent calls"
+    },
+    "actions": {
+      "open_issue": "Open issue",
+      "file_card": "File card",
+      "dismiss": "Dismiss",
+      "mark_triaged": "Mark triaged"
+    }
+  },
+  "settings": {
+    "appearance": {
+      "reset": "Reset to defaults",
+      "color": {
+        "title": "Color"
+      },
+      "mode": {
+        "title": "Mode",
+        "light": "Light",
+        "dark": "Dark",
+        "system": "System"
+      },
+      "theme": {
+        "title": "Theme",
+        "description": "Colors, borders, shadows and corners across the app.",
+        "default": "Default",
+        "pop": "Pop",
+        "built_in": "Built in",
+        "installed": "Installed",
+        "remove": "Remove {{name}}",
+        "safe_mode": "Safe mode: your theme is paused until you close this window.",
+        "safe_mode_exit": "Use my theme",
+        "folder": "Themes folder",
+        "folder_problems": "Some themes in the themes folder don't pass the checks. Fix them and save; the last version that passed stays in use."
+      },
+      "import": {
+        "button": "Import theme",
+        "from_zip": "Theme file (.zip)",
+        "from_folder": "Theme folder",
+        "storage_full": "There isn't enough space on this device to save the theme. Remove another theme and try again.",
+        "confirm_title": "Install “{{name}}”?",
+        "warning": "A theme can restyle every page, including dialogs and warnings. Only install themes from people you trust.",
+        "author": "Author",
+        "version": "Version",
+        "replaces": "{{to}} (replaces {{from}})",
+        "includes": "Includes",
+        "cancel": "Cancel",
+        "confirm": "Install and use",
+        "error_title": "Couldn't install this theme",
+        "error_description": "Nothing was changed. The theme file has these problems:",
+        "close": "Close",
+        "has_options_one": "{{count}} option",
+        "has_options_other": "{{count}} options",
+        "has_assets_one": "{{count}} font or image",
+        "has_assets_other": "{{count}} fonts and images",
+        "beta": "Beta",
+        "beta_note": "Custom themes are in beta. The variables and manifest a theme uses may change, and a theme may need updating."
+      },
+      "store": {
+        "manage": "Manage",
+        "title": "Themes",
+        "description": "The themes you installed, and themes made by the community.",
+        "description_local": "The themes you installed.",
+        "search": "Search themes",
+        "installed_only": "Show installed only",
+        "showing_one": "Showing {{count}} theme",
+        "showing_other": "Showing {{count}} themes",
+        "installed": "Installed",
+        "loading": "Loading themes",
+        "error": "Couldn't load the theme store. Try again in a moment.",
+        "retry": "Try again",
+        "none_installed": "No themes are installed yet.",
+        "no_results": "No themes match “{{query}}”.",
+        "by": "by {{author}}",
+        "downloads_one": "{{downloads}} download",
+        "downloads_other": "{{downloads}} downloads",
+        "source": "{{repo}} on GitHub",
+        "no_preview": "No preview",
+        "screenshot_alt": "{{name}} in {{mode}} mode",
+        "install": "Install",
+        "installing": "Installing...",
+        "use": "Use",
+        "in_use": "In use",
+        "update": "Update to {{version}}",
+        "remove": "Remove",
+        "taken": "A theme with this id is installed",
+        "installed_toast": "Installed “{{name}}”.",
+        "updated": "Updated “{{name}}” to {{version}}.",
+        "install_failed": "Couldn't install “{{name}}”",
+        "warning": "Themes can restyle every page, including dialogs and warnings. Store themes are checked automatically, but they are made by the community."
+      },
+      "updates": {
+        "title": "Store themes",
+        "description_one": "You have {{count}} theme from the store.",
+        "description_other": "You have {{count}} themes from the store.",
+        "check": "Check for updates",
+        "checking": "Checking...",
+        "up_to_date": "Your store themes are up to date.",
+        "update_all": "Update all ({{count}})"
+      },
+      "own": {
+        "title": "Make your own",
+        "description": "Ask any agent to build one in a chat or an issue, import a theme as a .zip or folder, or start from a copy of the current one."
+      },
+      "tools": {
+        "duplicate": "Duplicate “{{name}}” as a new theme",
+        "open_folder": "Open themes folder",
+        "guide": "How to make a theme",
+        "duplicated_web": "Downloaded {{file}}. Unzip it, edit theme.css, then import the folder.",
+        "duplicated_desktop": "Created “{{name}}” in the themes folder. Edits to its theme.css apply when you save.",
+        "duplicate_failed": "Couldn't create the copy: {{error}}"
+      },
+      "theme_options": {
+        "title": "Theme options",
+        "description": "Provided by {{name}}.",
+        "reset": "Reset options"
+      },
+      "ui_text": {
+        "title": "Interface text",
+        "description": "Menus, buttons, lists, the sidebar and headings."
+      },
+      "latin_font": {
+        "title": "Latin font"
+      },
+      "ui_font": {
+        "inter": "Default",
+        "system": "System",
+        "serif": "Serif",
+        "mono": "Monospace"
+      },
+      "cjk_font": {
+        "title": "CJK font",
+        "description": "Chinese characters; Japanese and Korean follow it.",
+        "sans": "Sans",
+        "serif": "Serif",
+        "kai": "Kai",
+        "built_in": "Built in",
+        "local": "On this device",
+        "load_local": "Show fonts on this device...",
+        "loading": "Looking for fonts...",
+        "none": "No fonts with Chinese characters on this device.",
+        "load_failed": "Couldn't read this device's fonts.",
+        "sample": "永和九年 汉字"
+      },
+      "follow_ui": "Same as interface",
+      "theme_font": "Theme font",
+      "font_size": {
+        "title": "Font size",
+        "description": "Scales text only. Spacing and layout stay the same.",
+        "value": "{{size}} px",
+        "default": "{{size}} px · Default"
+      },
+      "content_text": {
+        "title": "Content text",
+        "description": "Issue descriptions, comments, chat and documents.",
+        "sample": "Descriptions and comments are read in full, so they can use a font made for reading while lists and buttons stay compact."
+      },
+      "code_font": {
+        "title": "Code font",
+        "description": "Code blocks, inline code and logs.",
+        "geist": "Default",
+        "jetbrains": "Ligatures",
+        "system": "System monospace"
+      },
+      "content_size": {
+        "title": "Font size",
+        "description": "Only content text. Matches the interface by default.",
+        "follow": "Match interface size"
+      },
+      "content_leading": {
+        "title": "Line height",
+        "compact": "Compact",
+        "default": "Default",
+        "relaxed": "Relaxed"
+      },
+      "layout": {
+        "title": "Layout and accessibility"
+      },
+      "density": {
+        "title": "Density",
+        "description": "Row height in issue lists, search and the sidebar, and spacing on the board.",
+        "compact": "Compact",
+        "default": "Default",
+        "comfortable": "Comfortable"
+      },
+      "reduce_motion": {
+        "title": "Reduce motion",
+        "description": "Turn off animations and transitions. When off, your system setting still applies."
+      },
+      "high_contrast": {
+        "title": "Increase contrast",
+        "description": "Darker secondary text and stronger borders."
+      },
+      "ui_scaling": {
+        "title": "UI scaling",
+        "description": "Zoom the whole interface. Saved on this device."
+      }
+    },
+    "notifications": {
+      "title": "Inbox",
+      "description": "Choose which events reach the Inbox in the Work sidebar. A turned-off event creates no notification, and turning it back on doesn't bring back what you missed.",
+      "categories": {
+        "direct": "About you",
+        "issues": "Issues you subscribe to",
+        "projects": "Projects you subscribe to",
+        "agents": "Agents"
+      },
+      "others_issues": {
+        "label": "Other people's issues",
+        "description": "Issues assigned to someone else or their agent that you follow because you created, commented on, or were mentioned in them. Key updates include @mentions, replies in threads you joined, and—when Status changes is on—statuses that need attention (In Review, Blocked, Done).",
+        "key_updates": "Key updates only",
+        "all": "All activity"
+      },
+      "leaving": {
+        "title": "Leaving the Inbox",
+        "description": "Reading a notification doesn't take it out of the Inbox.",
+        "manual_label": "Archive by hand",
+        "manual_description": "From its row in the sidebar, or the top of the notification",
+        "manual_value": "Anytime",
+        "auto_label": "Archive issues you handle",
+        "auto_description": "Only your own actions count. A later notification brings an issue back.",
+        "auto_presets": {
+          "never": "Never",
+          "completed": "When you complete it",
+          "handled": "When you complete it or trigger an agent",
+          "custom": "Custom",
+          "custom_item": "Custom..."
+        },
+        "auto_recommended": "Recommended",
+        "auto_groups": {
+          "settle": "Handling it",
+          "tidy": "Tidying it"
+        },
+        "auto_actions": {
+          "completed": "Complete",
+          "agent_trigger": "Trigger an agent",
+          "comment": "Reply",
+          "status": "Move it forward",
+          "assignee": "Reassign",
+          "priority": "Change priority",
+          "project": "Change project",
+          "dates": "Change dates",
+          "labels": "Change labels"
+        },
+        "archived_label": "Archived notifications",
+        "archived_description": "Find them again and unarchive them",
+        "archived_action": "View archived"
+      },
+      "toast_failed": "Failed to update notification settings",
+      "groups": {
+        "assignments": {
+          "label": "Assignments",
+          "description": "When you are assigned or unassigned from an issue"
+        },
+        "status_changes": {
+          "label": "Status changes",
+          "description": "When an issue you follow changes status (e.g. todo, in progress, done)"
+        },
+        "comments": {
+          "label": "Comments",
+          "description": "New comments on issues you follow"
+        },
+        "squad_handoffs": {
+          "label": "Include squad handoffs",
+          "description": "Comments a squad's leader and agents pass work to each other with. @mentions of you, failed agent runs and the report a squad finishes with still arrive."
+        },
+        "mentions": {
+          "label": "Mentions",
+          "description": "When someone @mentions you, including @all and @squad"
+        },
+        "reactions": {
+          "label": "Reactions",
+          "description": "When someone reacts to an issue you created or a comment you wrote"
+        },
+        "updates": {
+          "label": "Priority & due date",
+          "description": "When priority or due date changes on issues you follow"
+        },
+        "new_issues": {
+          "label": "New issues",
+          "description": "When an issue is created in a project you subscribe to"
+        },
+        "agent_activity": {
+          "label": "Agent activity",
+          "description": "When an agent run fails, or an app action an agent asked to run is blocked or expires"
+        },
+        "chat_replies": {
+          "label": "Include chat replies"
+        }
+      },
+      "system": {
+        "title": "System notifications",
+        "label": "Show system notifications when Multica is in the background"
+      },
+      "browser": {
+        "label": "Browser notifications",
+        "hint": "Allow this browser to show banners for Inbox notifications and chat replies.",
+        "enable": "Enable",
+        "granted": "This browser can show notification banners.",
+        "denied": "Blocked by your browser. Enable notifications for this site in your browser settings.",
+        "enabled_badge": "Enabled"
+      }
+    },
+    "labs": {
+      "toast_failed": "Failed to update setting"
+    },
+    "repositories": {
+      "section_title": "Repositories",
+      "description": "Agents can use these repositories to work on code.",
+      "url_placeholder": "https://git.example.com/org/repo.git or git@git.example.com:org/repo.git",
+      "description_placeholder": "Description (e.g. Go backend + Next.js frontend)",
+      "add": "Add repository",
+      "connect_github": "Connect GitHub",
+      "choose_from_github": "Choose from GitHub",
+      "github_browse_not_configured": "Repository browsing requires GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY.",
+      "github_connect_failed": "Could not connect GitHub. Try again.",
+      "github_picker_title": "Choose GitHub repositories",
+      "github_picker_description": "Existing manual entries are unchanged.",
+      "github_account": "GitHub account",
+      "github_search_placeholder": "Search loaded repositories",
+      "github_loading": "Loading repositories...",
+      "github_load_failed": "Could not load repositories from GitHub. Check the installation access and try again.",
+      "github_empty": "This installation has no accessible repositories.",
+      "github_no_search_results": "No loaded repositories match this search.",
+      "github_private": "Private",
+      "github_archived": "Archived",
+      "github_added": "Added",
+      "github_load_more": "Load more",
+      "github_selected_count": "{{count}} selected",
+      "github_cancel": "Cancel",
+      "github_import": "Add {{count}} repositories",
+      "github_import_one": "Add {{count}} repository",
+      "github_import_other": "Add {{count}} repositories",
+      "save": "Save",
+      "saving": "Saving...",
+      "empty": "No repositories yet.",
+      "edit_aria": "Edit repository",
+      "delete_confirm_title": "Delete repository?",
+      "delete_confirm_description": "This repository will be removed from the workspace immediately.",
+      "delete_confirm_cancel": "Cancel",
+      "delete_confirm_action": "Delete repository",
+      "manage_hint": "Only admins and owners can manage repositories.",
+      "toast_save_failed": "Failed to save repositories",
+      "add_manually": "Enter a URL...",
+      "add_title": "Add repository",
+      "edit_title": "Edit repository",
+      "edit": "Edit",
+      "url_label": "Repository URL",
+      "description_label": "Description",
+      "duplicate": "This repository is already added.",
+      "actions_aria": "Actions for {{url}}"
+    }
+  }
+}

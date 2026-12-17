@@ -778,13 +778,11 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 		// S1: the result usage is cumulative across a resumed conversation,
 		// so the last completed step is the freshest per-request context size.
-		// Fall back to the terminal result only when no step reported one.
-		var lastCtx int64
-		for _, step := range streamStepUsage {
-			if ctx := step.InputTokens + step.CacheReadTokens + step.CacheWriteTokens; ctx > lastCtx {
-				lastCtx = ctx
-			}
-		}
+		// M-1008: take the HIGHEST step index, not the maximum size — a
+		// mid-run compaction (400K -> 90K) must not leave a stale oversized
+		// value that forces the next turn fresh. The terminal result remains
+		// the fallback when no step reported usage.
+		lastCtx := antigravityLastStepContextTokens(streamStepUsage)
 		if lastCtx == 0 && streamResultUsage != nil {
 			if u := streamResultUsage.tokenUsage(); u.InputTokens+u.CacheReadTokens+u.CacheWriteTokens > 0 {
 				lastCtx = u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
@@ -867,6 +865,22 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		session.SupplementReady = func() bool { return runCtx.Err() == nil }
 	}
 	return session, nil
+}
+
+// antigravityLastStepContextTokens returns the per-request context size of
+// the highest-indexed completed step (M-1008), or 0 when no step reported
+// usage. Size-monotone selection is wrong under compaction: the largest
+// step is history, the last step is the session the next turn resumes.
+func antigravityLastStepContextTokens(steps map[int]TokenUsage) int64 {
+	bestIndex := -1
+	var ctx int64
+	for idx, step := range steps {
+		if idx > bestIndex {
+			bestIndex = idx
+			ctx = step.InputTokens + step.CacheReadTokens + step.CacheWriteTokens
+		}
+	}
+	return ctx
 }
 
 // antigravityConversationIDRe matches the glog line printmode.go writes when

@@ -22,7 +22,7 @@ const (
 	RuntimeSweepStageQueuedExpiry             = "queued_task_expiry"
 	RuntimeSweepStageDelegatedFailureRecovery = "delegated_failure_recovery"
 	RuntimeSweepStageDeferredChatFinalization = "deferred_chat_finalize"
-	RuntimeSweepStageTierRestamp = "tier_restamp"
+	RuntimeSweepStageTierRestamp              = "tier_restamp"
 	RuntimeSweepStageGC                       = "runtime_gc"
 
 	RuntimeGCSkipEligibilityChanged = "eligibility_changed"
@@ -98,6 +98,10 @@ type BusinessMetrics struct {
 	// answered, so the share served without a database read is visible
 	// (MUL-10995).
 	taskSupplementClaim *prometheus.CounterVec
+	// delegatedFailureSuppressed counts terminal delegated failures whose
+	// coordinator wake was intentionally suppressed because the failure was
+	// attributable to the runtime or provider, by canonical failure reason.
+	delegatedFailureSuppressed *prometheus.CounterVec
 
 	activeMu    sync.Mutex
 	activeTasks map[string]activeTaskLabels
@@ -347,6 +351,10 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Namespace: "multica", Subsystem: "task_supplement", Name: "claim_total",
 			Help: "Total daemon supplement claims by result: gate_hit (answered without a database read), empty (read found nothing), claimed.",
 		}, metricLabels("multica_task_supplement_claim_total")),
+		delegatedFailureSuppressed: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "delegated_failure", Name: "suppressed_total",
+			Help: "Terminal delegated failures whose coordinator wake was suppressed as infrastructure or provider failures, by canonical failure reason.",
+		}, metricLabels("multica_delegated_failure_suppressed_total")),
 		activeTasks: map[string]activeTaskLabels{},
 		events:      newBusinessEventMetrics(),
 	}
@@ -415,6 +423,7 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.issueMetadataMutation,
 		m.issueMetadataMutationDuration,
 		m.taskSupplementClaim,
+		m.delegatedFailureSuppressed,
 	}, m.events.collectors()...)
 }
 
@@ -735,6 +744,15 @@ func (m *BusinessMetrics) RecordTierExhausted(source, runtimeMode string) {
 		return
 	}
 	m.taskTierExhausted.WithLabelValues(NormalizeTaskSource(source), NormalizeRuntimeMode(runtimeMode)).Inc()
+}
+
+// RecordDelegatedFailureSuppressed counts one delegated failure whose
+// coordinator wake was suppressed as infrastructure or provider attributable.
+func (m *BusinessMetrics) RecordDelegatedFailureSuppressed(reason string) {
+	if m == nil {
+		return
+	}
+	m.delegatedFailureSuppressed.WithLabelValues(reason).Inc()
 }
 
 func (m *BusinessMetrics) RecordTaskLeaseExpired(source string) {

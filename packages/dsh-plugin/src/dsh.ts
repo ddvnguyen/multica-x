@@ -46,6 +46,26 @@ export interface DshConnection {
   admit?(request: DshGateRequest): { peer?: unknown; rejection?: number } | { rejection: number };
 }
 
+export interface DshExternalWriterClaim {
+  readonly sessionId: string;
+  readonly requestId: string;
+  readonly mode: "queue" | "steer";
+  readonly content: readonly { readonly type: "text"; readonly text: string }[];
+}
+
+export type DshExternalWriterClaimResult =
+  | { readonly status: "accepted" }
+  | { readonly status: "rejected"; readonly reason: string }
+  | { readonly status: "unclaimed" };
+
+export type DshExternalWriterDelegate = (
+  claim: DshExternalWriterClaim,
+) => DshExternalWriterClaimResult | Promise<DshExternalWriterClaimResult>;
+
+export interface DshExternalWriters {
+  register(delegate: DshExternalWriterDelegate): () => void;
+}
+
 /** The host half of a dsh plugin's context. */
 export interface DshHostContext {
   /** Run `fn` under the plugin's lifetime; the returned disposer runs on unload. */
@@ -56,6 +76,13 @@ export interface DshHostContext {
   };
   /** Present in the shipped Web composition; absent in other hosts. */
   connection?: DshConnection;
+  /**
+   * Look up an optional service without declaring it in `inject` (Cordis
+   * `ctx.reflect.get`). Optional because structural test hosts may not expose
+   * it; callers must not fall back to a direct property read, which Cordis
+   * throws for undeclared services.
+   */
+  reflect?: { get(name: string, strict?: boolean): unknown };
 }
 
 /** One additive slot registration, in the shape dsh's slot registry takes. */

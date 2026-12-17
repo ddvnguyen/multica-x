@@ -129,9 +129,32 @@ func (s *TaskService) warmAffinityResolution(
 		return none, false
 	}
 
+	sources, threadRootStr := s.collectWarmSources(ctx, agent, issueID, triggerCommentID)
+
+	eligibleByID := make(map[string]db.ModelTier, len(eligible))
+	for _, t := range eligible {
+		eligibleByID[util.UUIDToString(t.ID)] = t
+	}
+
+	now := time.Now()
+	for _, src := range sources {
+		if res, ok := s.checkWarmSource(ctx, agent, src, threadRootStr, eligibleByID, membersByTier, runtimes, required, now); ok {
+			return res, true
+		}
+	}
+	return none, false
+}
+
+// collectWarmSources is the shared warm-session lookup for M-935 affinity and
+// M-958 sticky binding. Both must judge the same in-flight/terminal sessions
+// under the same thread root, otherwise the two paths could disagree about
+// whether a cache exists to preserve.
+func (s *TaskService) collectWarmSources(
+	ctx context.Context, agent db.Agent, issueID pgtype.UUID, triggerCommentID pgtype.UUID,
+) ([]warmAffinitySource, string) {
 	tasks, err := s.Queries.ListTasksByIssue(ctx, issueID)
 	if err != nil {
-		return none, false
+		return nil, ""
 	}
 	agentKey := util.UUIDToString(agent.ID)
 	var mine []db.AgentTaskQueue
@@ -141,7 +164,7 @@ func (s *TaskService) warmAffinityResolution(
 		}
 	}
 	if len(mine) == 0 {
-		return none, false
+		return nil, ""
 	}
 
 	// Thread root for the waking comment (claim parity: GetLastTaskSession
@@ -159,9 +182,6 @@ func (s *TaskService) warmAffinityResolution(
 	}
 
 	// 1. The member of the run in flight (newest active row with a stamp).
-	// Active statuses mirror the pending-slot shape: queued, dispatched,
-	// running, waiting_local_directory. Blocked (parked ask/plan) rows resume
-	// only through their named rerun source, never the fallback.
 	var inflight *db.AgentTaskQueue
 	for i := range mine {
 		t := &mine[i]
@@ -180,7 +200,6 @@ func (s *TaskService) warmAffinityResolution(
 	}
 
 	// 2. Newest resumable sessions, thread-filtered and issue-level.
-	// GetLastTaskSession already excludes poisoned/retired/triage sessions.
 	type sessionLook struct {
 		row        db.GetLastTaskSessionRow
 		fromThread bool
@@ -196,15 +215,9 @@ func (s *TaskService) warmAffinityResolution(
 	if prior, perr := s.Queries.GetLastTaskSession(ctx, db.GetLastTaskSessionParams{
 		AgentID: agent.ID, IssueID: issueID,
 	}); perr == nil && prior.SessionID.Valid {
-		// No dedupe against the thread lookup: the same session must be
-		// judged under both filters. An issue-scoped runtime rejects the
-		// thread-filtered source in the gate and resumes the issue-level
-		// one (and vice versa for the fork parent under a thread scope).
 		looks = append(looks, sessionLook{row: prior})
 	}
 
-	// Build ordered warm sources: in-flight first, then thread session,
-	// then issue session (the fork parent under a thread scope).
 	var sources []warmAffinitySource
 	if inflight != nil {
 		src := warmAffinitySource{
@@ -245,19 +258,57 @@ func (s *TaskService) warmAffinityResolution(
 			fromThread:    l.fromThread,
 		})
 	}
+	return sources, threadRootStr
+}
 
-	eligibleByID := make(map[string]db.ModelTier, len(eligible))
-	for _, t := range eligible {
-		eligibleByID[util.UUIDToString(t.ID)] = t
+// warmCacheWindow is the remaining time the daemon would still resume this
+// session: the same policy window warmSessionGate used to accept it, capped
+// by the fork window for an issue-level fork parent under a thread scope.
+func warmCacheWindow(agent db.Agent, rt db.AgentRuntime, src warmAffinitySource, threadRootStr string) time.Duration {
+	var agentPolicy *sessionpolicy.Policy
+	if ap, err := sessionpolicy.FromAgentConfig(agent.RuntimeConfig); err == nil {
+		agentPolicy = ap
 	}
-
-	now := time.Now()
-	for _, src := range sources {
-		if res, ok := s.checkWarmSource(ctx, agent, src, threadRootStr, eligibleByID, membersByTier, runtimes, required, now); ok {
-			return res, true
+	var runtimePolicy *sessionpolicy.Policy
+	if rp, err := sessionpolicy.Decode(rt.SessionPolicy); err == nil {
+		runtimePolicy = rp
+	}
+	effective := sessionpolicy.Merge(agentPolicy, runtimePolicy)
+	if effective.Policy != nil && *effective.Policy == sessionpolicy.PolicyAlwaysNew {
+		return 0
+	}
+	resume := effective.ResumeMaxIdle()
+	if effective.ThreadScope() && threadRootStr != "" && !src.fromThread && src.terminalOK {
+		// A fork parent must pass both gates, so its cache window is the
+		// tighter of the two — not the fork window alone.
+		fork := effective.ForkMaxIdle()
+		if fork > 0 && (resume <= 0 || fork < resume) {
+			resume = fork
 		}
 	}
-	return none, false
+	return resume
+}
+
+// warmWaitUntilFor bounds a cache-preserving wait by both the session's own
+// cache window and tierParkTimeout. Every warm stamp gets a deadline so the
+// claim fence cannot grant burst slots after the cache has gone cold; a wait
+// too short to be useful is rejected by the caller, not here.
+func (s *TaskService) warmWaitUntilFor(
+	agent db.Agent, rt db.AgentRuntime, src warmAffinitySource, threadRootStr string, now time.Time,
+) pgtype.Timestamptz {
+	window := warmCacheWindow(agent, rt, src, threadRootStr)
+	if window <= 0 {
+		return pgtype.Timestamptz{}
+	}
+	deadline := now.Add(window)
+	if src.terminalOK {
+		deadline = src.terminalAt.Add(window)
+	}
+	limit := now.Add(s.tierParkTimeout())
+	if !deadline.Before(limit) {
+		deadline = limit
+	}
+	return pgtype.Timestamptz{Time: deadline, Valid: true}
 }
 
 // warmSessionTier finds the tier/member behind a session id: the newest of
@@ -349,10 +400,13 @@ func (s *TaskService) checkWarmSource(
 	if free, err := LegacyTierFreeSlots(ctx, s.Queries, tier, rt); err != nil || free <= 0 {
 		return none, false // never wait for a busy member
 	}
-	if !s.warmSessionGate(agent, rt, tier.Model, src, threadRootStr) {
+	if !s.warmSessionGate(agent, rt, tier.Model, &tier, src, threadRootStr) {
 		return none, false
 	}
-	return tierResolutionFor(tierAvailability{tier: tier, runtime: rt}, false, !tier.Quality.Valid), true
+	res := tierResolutionFor(tierAvailability{tier: tier, runtime: rt}, false, !tier.Quality.Valid)
+	res.isWarmResume = true
+	res.warmWaitUntil = s.warmWaitUntilFor(agent, rt, src, threadRootStr, now)
+	return res, true
 }
 
 // checkWarmMember validates a warm tier member: health gates first (cheap),
@@ -375,13 +429,18 @@ func (s *TaskService) checkWarmMember(
 	if !ok || !isRuntimeClaimable(rt) {
 		return none, false
 	}
-	if free, err := MemberFreeSlots(ctx, s.Queries, member, rt); err != nil || free <= 0 {
+	// M-958: a task resuming this member's warm session may use its
+	// resume_concurrency burst; fresh tasks in the ladder may not.
+	if free, err := MemberFreeSlotsForKind(ctx, s.Queries, member, rt, true); err != nil || free <= 0 {
 		return none, false // never wait for a busy member
 	}
-	if !s.warmSessionGate(agent, rt, member.Model, src, threadRootStr) {
+	if !s.warmSessionGate(agent, rt, member.Model, &tier, src, threadRootStr) {
 		return none, false
 	}
-	return tierResolutionForMember(tierMemberAvailability{tier: tier, member: member, runtime: rt}, false, !tier.Quality.Valid), true
+	res := tierResolutionForMember(tierMemberAvailability{tier: tier, member: member, runtime: rt}, false, !tier.Quality.Valid)
+	res.isWarmResume = true
+	res.warmWaitUntil = s.warmWaitUntilFor(agent, rt, src, threadRootStr, now)
+	return res, true
 }
 
 // warmSessionGate mirrors the daemon session gate's resume table for one
@@ -392,6 +451,7 @@ func (s *TaskService) warmSessionGate(
 	agent db.Agent,
 	rt db.AgentRuntime,
 	candidateModel string,
+	tier *db.ModelTier,
 	src warmAffinitySource,
 	threadRootStr string,
 ) bool {
@@ -403,7 +463,21 @@ func (s *TaskService) warmSessionGate(
 	if rp, err := sessionpolicy.Decode(rt.SessionPolicy); err == nil {
 		runtimePolicy = rp
 	}
-	effective := sessionpolicy.Merge(agentPolicy, runtimePolicy)
+	// M-1008: resolve through the same shared precedence the claim uses
+	// (Agent > tier explicit > Runtime > model default) so the warm gate and
+	// the daemon's session gate agree on the ceiling to the token.
+	var tierCeiling *int64
+	provider := rt.Provider
+	if tier != nil {
+		if tier.ContextCeilingTokens.Valid {
+			ceiling := int64(tier.ContextCeilingTokens.Int32)
+			tierCeiling = &ceiling
+		}
+		if tier.Provider != "" {
+			provider = tier.Provider
+		}
+	}
+	effective := sessionpolicy.ResolveEffective(agentPolicy, runtimePolicy, tierCeiling, provider, candidateModel, 0)
 	if effective.Policy != nil && *effective.Policy == sessionpolicy.PolicyAlwaysNew {
 		return false
 	}

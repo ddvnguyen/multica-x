@@ -5,6 +5,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import type { DocTaskRun } from "@multica/core/types";
 import { DocThreadRun } from "./doc-thread-runs";
 import enAgents from "../../locales/en/agents.json";
+import enMoct from "../../locales/en/moct.json";
 import enDocs from "../../locales/en/docs.json";
 import enIssues from "../../locales/en/issues.json";
 
@@ -34,7 +35,7 @@ function mount(task: DocTaskRun) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={{ en: { agents: enAgents, docs: enDocs, issues: enIssues } }}>
+      <I18nProvider locale="en" resources={{ en: { agents: enAgents, docs: enDocs, issues: enIssues, moct: enMoct } }}>
         <DocThreadRun docId="d1" run={task} />
       </I18nProvider>
     </QueryClientProvider>,

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { notificationPreferenceKeys } from "@multica/core/notification-preferences/queries";
 import enInbox from "../../locales/en/inbox.json";
+import enMoct from "../../locales/en/moct.json";
 import enSettings from "../../locales/en/settings.json";
 import { AutoArchivePromptDialog } from "./auto-archive-prompt-dialog";
 
@@ -27,7 +28,7 @@ function renderDialog({ prompt, active = true }: { prompt: boolean; active?: boo
   });
   render(
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={{ en: { inbox: enInbox, settings: enSettings } }}>
+      <I18nProvider locale="en" resources={{ en: { inbox: enInbox, settings: enSettings, moct: enMoct } }}>
         <AutoArchivePromptDialog wsId="ws-a" active={active} />
       </I18nProvider>
     </QueryClientProvider>,

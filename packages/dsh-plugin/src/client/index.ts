@@ -20,6 +20,7 @@ import {
 } from "./seat";
 import { startUnreadPoll } from "./unread-store";
 import { createMmxTaskChip, MMX_TASK_CHIP_ENTRY } from "./mmx-task-chip";
+import { createOwnerPresenceBadge, OWNER_PRESENCE_BADGE_ENTRY } from "./owner-presence-badge";
 import {
   SIDE_PREVIEW_KIND,
   SIDE_PREVIEW_TAB_ID,
@@ -301,6 +302,15 @@ export function apply(ctx: DshClientContext): void {
     ctx.slots.register(
       { ...MMX_TASK_CHIP_ENTRY },
       createMmxTaskChip(createElement),
+    ),
+  );
+
+  // Owner presence in the collapsed dsh rail. The island reporter pushes
+  // MOCT state into a hook-free store; the shell's badge only paints it.
+  ctx.slots.inject("sidebar.toggle.badge", () =>
+    ctx.slots.register(
+      { ...OWNER_PRESENCE_BADGE_ENTRY },
+      createOwnerPresenceBadge(createElement),
     ),
   );
 

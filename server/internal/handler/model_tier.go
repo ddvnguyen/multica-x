@@ -18,8 +18,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // tierNamePattern keeps names slug-safe: M-359 addresses tiers as
@@ -92,10 +92,13 @@ type ModelTierResponse struct {
 	QuotaKind  string   `json:"quota_kind"`
 	QuotaKinds []string `json:"quota_kinds"`
 	IsFree     bool     `json:"is_free"`
-	// Context and compaction profile (stored/shown; harness enforcement may be
-	// advisory until proven per harness).
+	// Context and compaction profile.
 	CtxMaxTokens int `json:"ctx_max_tokens"`
 	CompactAtPct int `json:"compact_at_pct"`
+	// ContextCeilingTokens is the explicit per-tier session resume ceiling
+	// (M-1008). Nil means unset: resolution falls through to the runtime
+	// policy, then the model default. Omitted from JSON when unset.
+	ContextCeilingTokens *int `json:"context_ceiling_tokens,omitempty"`
 	// CustomArgs are per-tier CLI arguments merged after agent custom_args at
 	// task launch. Validated per provider; antigravity allows --agent codemode.
 	CustomArgs []string `json:"custom_args"`
@@ -171,6 +174,10 @@ func modelTierToResponse(t db.ModelTier) ModelTierResponse {
 	if t.CooldownUntil.Valid {
 		resp.CooldownUntil = timestampToString(t.CooldownUntil)
 	}
+	if t.ContextCeilingTokens.Valid {
+		ceiling := int(t.ContextCeilingTokens.Int32)
+		resp.ContextCeilingTokens = &ceiling
+	}
 	return resp
 }
 
@@ -208,6 +215,10 @@ type modelTierInput struct {
 	QuotaKindsSet   bool                   `json:"-"`
 	CtxMaxTokens    *int                   `json:"ctx_max_tokens"`
 	CompactAtPct    *int                   `json:"compact_at_pct"`
+	// ContextCeilingTokens mirrors Quality's tri-state (M-1008): the Set flag
+	// records presence, explicit null clears to unset, omitted keeps.
+	ContextCeilingTokens    *int `json:"context_ceiling_tokens"`
+	ContextCeilingTokensSet bool `json:"-"`
 	// CustomArgs are per-tier CLI arguments merged after agent custom_args at
 	// task launch. Validated per provider; antigravity allows --agent codemode.
 	CustomArgs    []string `json:"custom_args"`
@@ -222,27 +233,28 @@ type modelTierInput struct {
 
 func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 	type alias struct {
-		Name          *string                `json:"name"`
-		Idx           *int                   `json:"idx"`
-		RuntimeID     *string                `json:"runtime_id"`
-		Provider      *string                `json:"provider"`
-		Model         *string                `json:"model"`
-		ThinkingLevel *string                `json:"thinking_level"`
-		ServiceTier   *string                `json:"service_tier"`
-		Cost          any                    `json:"cost"`
-		Quality       *int                   `json:"quality"`
-		ProviderSlots *int                   `json:"provider_slots"`
-		Enabled       *bool                  `json:"enabled"`
-		Roles         []string               `json:"roles"`
-		RoleSettings  []ModelTierRoleSetting `json:"role_settings"`
-		ManualOnly    *bool                  `json:"manual_only"`
-		AutoPick      *bool                  `json:"auto_pick"`
-		AllowFallback *bool                  `json:"allow_fallback"`
-		QuotaKind     *string                `json:"quota_kind"`
-		QuotaKinds    []string               `json:"quota_kinds"`
-		CtxMaxTokens  *int                   `json:"ctx_max_tokens"`
-		CompactAtPct  *int                   `json:"compact_at_pct"`
-		CustomArgs    []string               `json:"custom_args"`
+		Name                 *string                `json:"name"`
+		Idx                  *int                   `json:"idx"`
+		RuntimeID            *string                `json:"runtime_id"`
+		Provider             *string                `json:"provider"`
+		Model                *string                `json:"model"`
+		ThinkingLevel        *string                `json:"thinking_level"`
+		ServiceTier          *string                `json:"service_tier"`
+		Cost                 any                    `json:"cost"`
+		Quality              *int                   `json:"quality"`
+		ProviderSlots        *int                   `json:"provider_slots"`
+		Enabled              *bool                  `json:"enabled"`
+		Roles                []string               `json:"roles"`
+		RoleSettings         []ModelTierRoleSetting `json:"role_settings"`
+		ManualOnly           *bool                  `json:"manual_only"`
+		AutoPick             *bool                  `json:"auto_pick"`
+		AllowFallback        *bool                  `json:"allow_fallback"`
+		QuotaKind            *string                `json:"quota_kind"`
+		QuotaKinds           []string               `json:"quota_kinds"`
+		CtxMaxTokens         *int                   `json:"ctx_max_tokens"`
+		CompactAtPct         *int                   `json:"compact_at_pct"`
+		ContextCeilingTokens *int                   `json:"context_ceiling_tokens"`
+		CustomArgs           []string               `json:"custom_args"`
 	}
 	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
@@ -255,6 +267,7 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 	in.ManualOnly, in.AutoPick, in.QuotaKind = a.ManualOnly, a.AutoPick, a.QuotaKind
 	in.AllowFallback = a.AllowFallback
 	in.CtxMaxTokens, in.CompactAtPct = a.CtxMaxTokens, a.CompactAtPct
+	in.ContextCeilingTokens = a.ContextCeilingTokens
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return err
@@ -265,6 +278,14 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 			in.Quality = nil
 		} else {
 			in.Quality = a.Quality
+		}
+	}
+	if raw, ok := probe["context_ceiling_tokens"]; ok {
+		in.ContextCeilingTokensSet = true
+		if string(raw) == "null" {
+			in.ContextCeilingTokens = nil
+		} else {
+			in.ContextCeilingTokens = a.ContextCeilingTokens
 		}
 	}
 	if raw, ok := probe["roles"]; ok && string(raw) != "null" {
@@ -384,6 +405,7 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 		params.QuotaKinds = append([]string{}, cur.QuotaKinds...)
 		params.CtxMaxTokens = pgtype.Int4{Int32: cur.CtxMaxTokens, Valid: cur.CtxMaxTokens != 0}
 		params.CompactAtPct = pgtype.Int4{Int32: cur.CompactAtPct, Valid: cur.CompactAtPct != 0}
+		params.ContextCeilingTokens = cur.ContextCeilingTokens
 	}
 
 	name := params.Name
@@ -475,6 +497,18 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 				return params, nil, errors.New("quality must be between 0 and 100")
 			}
 			params.Quality = pgtype.Int4{Int32: int32(*in.Quality), Valid: true}
+		}
+	}
+	// ContextCeilingTokensSet mirrors Quality above (M-1008): explicit null
+	// clears to unset, omitted keeps the stored value (params seeded from cur).
+	if in.ContextCeilingTokensSet || in.ContextCeilingTokens != nil {
+		if in.ContextCeilingTokens == nil {
+			params.ContextCeilingTokens = pgtype.Int4{}
+		} else {
+			if *in.ContextCeilingTokens < 1024 || *in.ContextCeilingTokens > 10000000 {
+				return params, nil, errors.New("context_ceiling_tokens must be between 1024 and 10000000")
+			}
+			params.ContextCeilingTokens = pgtype.Int4{Int32: int32(*in.ContextCeilingTokens), Valid: true}
 		}
 	}
 	if in.ProviderSlots != nil {
@@ -1494,15 +1528,16 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 				memberCooldown = pgtype.Timestamptz{}
 			}
 			_, _ = h.Queries.UpdateModelTierMember(r.Context(), db.UpdateModelTierMemberParams{
-				ID:            m.ID,
-				Position:      m.Position,
-				Provider:      updated.Provider,
-				Model:         updated.Model,
-				ThinkingLevel: updated.ThinkingLevel,
-				RuntimeID:     updated.RuntimeID,
-				ProviderSlots: updated.ProviderSlots,
-				CooldownUntil: memberCooldown,
-				Enabled:       updated.Enabled,
+				ID:                m.ID,
+				Position:          m.Position,
+				Provider:          updated.Provider,
+				Model:             updated.Model,
+				ThinkingLevel:     updated.ThinkingLevel,
+				RuntimeID:         updated.RuntimeID,
+				ProviderSlots:     updated.ProviderSlots,
+				ResumeConcurrency: m.ResumeConcurrency,
+				CooldownUntil:     memberCooldown,
+				Enabled:           updated.Enabled,
 			})
 		} else if len(members) > 1 {
 			h.syncTierLegacyFromMembers(r, updated)
@@ -1797,31 +1832,33 @@ func (h *Handler) ReorderModelTiers(w http.ResponseWriter, r *http.Request) {
 // ── Model tier members (M-481) ───────────────────────────────────────────────
 
 type ModelTierMemberResponse struct {
-	ID            string `json:"id"`
-	TierID        string `json:"tier_id"`
-	Position      int    `json:"position"`
-	Provider      string `json:"provider"`
-	Model         string `json:"model"`
-	ThinkingLevel string `json:"thinking_level,omitempty"`
-	RuntimeID     string `json:"runtime_id,omitempty"`
-	ProviderSlots int    `json:"provider_slots"`
-	CooldownUntil string `json:"cooldown_until,omitempty"`
-	Enabled       bool   `json:"enabled"`
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
+	ID                string `json:"id"`
+	TierID            string `json:"tier_id"`
+	Position          int    `json:"position"`
+	Provider          string `json:"provider"`
+	Model             string `json:"model"`
+	ThinkingLevel     string `json:"thinking_level,omitempty"`
+	RuntimeID         string `json:"runtime_id,omitempty"`
+	ProviderSlots     int    `json:"provider_slots"`
+	ResumeConcurrency int    `json:"resume_concurrency"`
+	CooldownUntil     string `json:"cooldown_until,omitempty"`
+	Enabled           bool   `json:"enabled"`
+	CreatedAt         string `json:"created_at"`
+	UpdatedAt         string `json:"updated_at"`
 }
 
 func modelTierMemberToResponse(m db.ModelTierMember) ModelTierMemberResponse {
 	resp := ModelTierMemberResponse{
-		ID:            uuidToString(m.ID),
-		TierID:        uuidToString(m.TierID),
-		Position:      int(m.Position),
-		Provider:      m.Provider,
-		Model:         m.Model,
-		ProviderSlots: int(m.ProviderSlots),
-		Enabled:       m.Enabled,
-		CreatedAt:     timestampToString(m.CreatedAt),
-		UpdatedAt:     timestampToString(m.UpdatedAt),
+		ID:                uuidToString(m.ID),
+		TierID:            uuidToString(m.TierID),
+		Position:          int(m.Position),
+		Provider:          m.Provider,
+		Model:             m.Model,
+		ProviderSlots:     int(m.ProviderSlots),
+		ResumeConcurrency: int(m.ResumeConcurrency),
+		Enabled:           m.Enabled,
+		CreatedAt:         timestampToString(m.CreatedAt),
+		UpdatedAt:         timestampToString(m.UpdatedAt),
 	}
 	if m.ThinkingLevel.Valid {
 		resp.ThinkingLevel = m.ThinkingLevel.String
@@ -1836,13 +1873,14 @@ func modelTierMemberToResponse(m db.ModelTierMember) ModelTierMemberResponse {
 }
 
 type modelTierMemberInput struct {
-	Position      *int    `json:"position"`
-	Provider      *string `json:"provider"`
-	Model         *string `json:"model"`
-	ThinkingLevel *string `json:"thinking_level"`
-	RuntimeID     *string `json:"runtime_id"`
-	ProviderSlots *int    `json:"provider_slots"`
-	Enabled       *bool   `json:"enabled"`
+	Position          *int    `json:"position"`
+	Provider          *string `json:"provider"`
+	Model             *string `json:"model"`
+	ThinkingLevel     *string `json:"thinking_level"`
+	RuntimeID         *string `json:"runtime_id"`
+	ProviderSlots     *int    `json:"provider_slots"`
+	ResumeConcurrency *int    `json:"resume_concurrency"`
+	Enabled           *bool   `json:"enabled"`
 }
 
 func normalizeTierMemberInput(in modelTierMemberInput, cur *db.ModelTierMember, forCreate bool) (db.CreateModelTierMemberParams, *pgtype.UUID, error) {
@@ -1855,6 +1893,7 @@ func normalizeTierMemberInput(in modelTierMemberInput, cur *db.ModelTierMember, 
 		params.ThinkingLevel = cur.ThinkingLevel
 		params.RuntimeID = cur.RuntimeID
 		params.ProviderSlots = cur.ProviderSlots
+		params.ResumeConcurrency = cur.ResumeConcurrency
 		params.CooldownUntil = cur.CooldownUntil
 		params.Enabled = cur.Enabled
 	}
@@ -1912,6 +1951,14 @@ func normalizeTierMemberInput(in modelTierMemberInput, cur *db.ModelTierMember, 
 		params.ProviderSlots = int32(*in.ProviderSlots)
 	} else if forCreate {
 		params.ProviderSlots = 1
+	}
+	if in.ResumeConcurrency != nil {
+		if *in.ResumeConcurrency < 0 || *in.ResumeConcurrency > 1000 {
+			return params, nil, errors.New("resume_concurrency must be between 0 and 1000")
+		}
+		params.ResumeConcurrency = int32(*in.ResumeConcurrency)
+	} else if forCreate {
+		params.ResumeConcurrency = 0
 	}
 	if in.Enabled != nil {
 		params.Enabled = *in.Enabled
@@ -2157,15 +2204,16 @@ func (h *Handler) UpdateModelTierMember(w http.ResponseWriter, r *http.Request) 
 		params.CooldownUntil = pgtype.Timestamptz{}
 	}
 	updated, err := h.Queries.UpdateModelTierMember(r.Context(), db.UpdateModelTierMemberParams{
-		ID:            memberUUID,
-		Position:      params.Position,
-		Provider:      params.Provider,
-		Model:         params.Model,
-		ThinkingLevel: params.ThinkingLevel,
-		RuntimeID:     params.RuntimeID,
-		ProviderSlots: params.ProviderSlots,
-		CooldownUntil: params.CooldownUntil,
-		Enabled:       params.Enabled,
+		ID:                memberUUID,
+		Position:          params.Position,
+		Provider:          params.Provider,
+		Model:             params.Model,
+		ThinkingLevel:     params.ThinkingLevel,
+		RuntimeID:         params.RuntimeID,
+		ProviderSlots:     params.ProviderSlots,
+		ResumeConcurrency: params.ResumeConcurrency,
+		CooldownUntil:     params.CooldownUntil,
+		Enabled:           params.Enabled,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update tier member")

@@ -14,7 +14,12 @@ const state = vi.hoisted(() => ({
   workspaceCreationDisabled: false,
   openWorkspaceInNewWindow: undefined as undefined | Mock<(slug: string) => void>,
   workspacesInOtherWindows: undefined as undefined | (() => string[]),
+  ownerPresence: undefined as { state: "online" | "offline" | "unknown"; since?: string } | undefined,
+  guest: false,
+  presenceEnabled: undefined as boolean | undefined,
 }));
+
+vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => state.guest }));
 
 vi.mock("@multica/core/workspace/mutations", () => ({
   useSetWorkspacePinned: () => ({ mutate: state.setPinned }),
@@ -59,16 +64,21 @@ vi.mock("@multica/core/inbox/queries", () => ({
     new Set(entries.filter((s) => s.count > 0).map((s) => s.workspace_id)),
 }));
 vi.mock("@multica/core/workspace/queries", () => ({
+  memberListOptions: (wsId: string) => ({ queryKey: ["members", wsId] }),
   myInvitationListOptions: () => ({ queryKey: ["invitations"] }),
   workspaceListOptions: () => ({ queryKey: ["workspaces"] }),
 }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
-    if (queryKey[0] === "workspaces") return { data: state.workspaces };
-    if (queryKey[0] === "invitations") return { data: state.invitations };
-    if (queryKey[0] === "inbox") return { data: state.summary };
-    return { data: undefined };
+  useQuery: ({ queryKey, enabled }: { queryKey: readonly unknown[]; enabled?: boolean }) => {
+    if (queryKey.includes("owner-presence")) {
+      state.presenceEnabled = enabled;
+      return { data: state.ownerPresence, isSuccess: true };
+    }
+    if (queryKey[0] === "workspaces") return { data: state.workspaces, isSuccess: true };
+    if (queryKey[0] === "invitations") return { data: state.invitations, isSuccess: true };
+    if (queryKey[0] === "inbox") return { data: state.summary, isSuccess: true };
+    return { data: undefined, isSuccess: true };
   },
 }));
 vi.mock("@multica/ui/components/common/tooltip-hint", () => ({
@@ -91,6 +101,9 @@ beforeEach(() => {
   state.workspaceCreationDisabled = false;
   state.openWorkspaceInNewWindow = undefined;
   state.workspacesInOtherWindows = undefined;
+  state.ownerPresence = undefined;
+  state.guest = false;
+  state.presenceEnabled = undefined;
 });
 
 describe("RailWorkspaces", () => {
@@ -104,6 +117,37 @@ describe("RailWorkspaces", () => {
     expect(items.map((el) => el.textContent?.slice(1))).toEqual(["WS 2", "WS 3", "WS 4", "WS 5", "WS 6", "Active WS"]);
     expect(within(menu).getByRole("menuitem", { name: /Active WS$/ })).toHaveAttribute("aria-current", "page");
     expect(within(menu).getByRole("menuitem", { name: /WS 3$/ })).toHaveAttribute("href", "/ws3/issues");
+  });
+
+  it("shows the live owner presence from MOCT on the workspace tile", () => {
+    state.ownerPresence = { state: "online", since: "2026-12-16T16:21:21.588Z" };
+    const first = renderWithI18n(<RailWorkspaces />);
+    const mark = screen.getByRole("img", { name: "Owner online" });
+    expect(mark).toHaveAttribute("data-owner-presence", "online");
+    expect(mark.getAttribute("title")).toContain("2026-12-16T16:21:21.588Z");
+
+    first.unmount();
+    state.ownerPresence = { state: "offline", since: "2026-12-16T16:38:41.779Z" };
+    renderWithI18n(<RailWorkspaces />);
+    expect(screen.getByRole("img", { name: "Owner offline" })).toHaveAttribute(
+      "data-owner-presence",
+      "offline",
+    );
+  });
+
+  it("renders a neutral mark when presence is unknown and none for guests", () => {
+    const first = renderWithI18n(<RailWorkspaces />);
+    expect(screen.getByRole("img", { name: "Owner status unknown" })).toHaveAttribute(
+      "data-owner-presence",
+      "unknown",
+    );
+
+    first.unmount();
+    state.guest = true;
+    renderWithI18n(<RailWorkspaces />);
+    expect(screen.queryByRole("img", { name: "Owner status unknown" })).not.toBeInTheDocument();
+    // The guest page must not even request the non-guest MOCT route.
+    expect(state.presenceEnabled).toBe(false);
   });
 
   it("marks pinned workspaces and offers a pin control without navigating", async () => {

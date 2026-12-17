@@ -386,6 +386,7 @@ export function AgentTranscriptDialog({
 }: AgentTranscriptDialogProps) {
   const { t } = useT("agents");
   const { t: tIssues } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const formatSpend = useFormatSpend();
   const formatRunName = useAgentRunName();
   const locale = useLocale();
@@ -856,7 +857,7 @@ export function AgentTranscriptDialog({
     for (const row of displayRows) {
       if (row.kind === "steer") {
         const name = getActorName(row.steer.actorType, row.steer.actorId);
-        const label = tIssues(($) => $.inline_run.steer_step, { name });
+        const label = tMoct(($) => $.issues.inline_run.steer_step, { name });
         const at = timeMs(row.startedAt);
         const timestamp = at === undefined ? "" : `[${new Date(at).toISOString()}] `;
         parts.push(redactSecrets(`${timestamp}[${label}] ${row.steer.content}`));
@@ -2068,7 +2069,7 @@ function TranscriptRow(props: TranscriptRowProps) {
 }
 
 function SteerRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: TranscriptSteerStep }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const locale = useLocale();
   const { getActorName } = useActorName();
   const name = getActorName(row.steer.actorType, row.steer.actorId);
@@ -2078,8 +2079,8 @@ function SteerRow({ row, runStartMs, offsetChars }: TranscriptRowProps & { row: 
       <MessageSquare aria-hidden className="mt-1 h-3 w-3 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1 pr-2">
         <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
-          <span className="font-medium text-foreground">{t(($) => $.inline_run.steer_step, { name })}</span>
-          <span>{t(($) => $.inline_run.steer_step_read)}</span>
+          <span className="font-medium text-foreground">{tMoct(($) => $.issues.inline_run.steer_step, { name })}</span>
+          <span>{tMoct(($) => $.issues.inline_run.steer_step_read)}</span>
           <time dateTime={row.startedAt}>{formatRunTime(row.startedAt, locale)}</time>
         </div>
         <RichContent content={row.steer.content} density="compact" className="transcript-prose max-w-[62rem]" />

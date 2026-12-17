@@ -128,6 +128,7 @@ interface AgentDetailPageProps {
 
 export function AgentDetailPage({ agentId, extraSections }: AgentDetailPageProps) {
   const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const wsId = useWorkspaceId();
   // Role runtime exemption (M-499 slice 4): hoisted with the other hooks —
   // anything below the `if (!agent)` early return would break hook order.
@@ -708,8 +709,8 @@ export function AgentDetailPage({ agentId, extraSections }: AgentDetailPageProps
                   {roleTypeEnabled && !isArchived ? (
                     <span className="inline-flex shrink-0 items-center rounded-md bg-muted px-1.5 py-0.5 text-caption text-muted-foreground">
                       {isRoleAgent(agent)
-                        ? t(($) => $.row.role)
-                        : t(($) => $.inspector.type_agent)}
+                        ? tMoct(($) => $.agents.row.role)
+                        : tMoct(($) => $.agents.inspector.type_agent)}
                     </span>
                   ) : null}
                   {isArchived ? (
@@ -737,7 +738,7 @@ export function AgentDetailPage({ agentId, extraSections }: AgentDetailPageProps
                     : "text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-foreground",
                 )}
               >
-                {t(($) => $.tabs.overview)}
+                {tMoct(($) => $.agents.tabs.overview)}
               </button>
               {extraSections.map((section) => (
                 <button

@@ -19,8 +19,7 @@ import { inboxTabFromParam } from "../../inbox/components/inbox-view";
 import { IssueContextMenuProvider } from "../../issues/actions";
 import { useIssueViewActions } from "../../issue-views/use-view-actions";
 import { useT } from "../../i18n";
-import { ClipboardList } from "@multica/ui/icons";
-import { PanelBody, PanelHeader, PanelLink, PanelList, isPathWithin } from "../panel-nav";
+import { PanelBody, PanelHeader, isPathWithin } from "../panel-nav";
 import { INBOX_LIST, InboxSection, useInboxSectionRows } from "./inbox-section";
 import { PinnedSection, usePanelPins } from "./pinned-section";
 import { useKeptActiveItem } from "./sidebar-tree";
@@ -272,19 +271,6 @@ export function WorkPanel() {
             />
           )}
 
-          {/* The Feedback Triage queue (M-905): every report filed from this
-              workspace's clients, with its linked card. */}
-          {wsId && (
-            <PanelList className="mt-px">
-              <PanelLink
-                href={p.reports()}
-                icon={<ClipboardList />}
-                label={t(($) => $.nav.reports)}
-                active={isPathWithin(pathname, p.reports())}
-                className="text-caption"
-              />
-            </PanelList>
-          )}
         </PanelBody>
       </IssueContextMenuProvider>
     </>

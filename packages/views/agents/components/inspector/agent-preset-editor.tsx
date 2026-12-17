@@ -28,6 +28,7 @@ export function AgentPresetEditor({ agentId, canEdit }: { agentId: string; canEd
   const isRole = roleTypeEnabled && isRoleAgent(agent);
   const queryClient = useQueryClient();
   const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const [editing, setEditing] = useState<AgentPreset | null>(null);
   const [name, setName] = useState("");
   const [tierId, setTierId] = useState("");
@@ -152,7 +153,7 @@ export function AgentPresetEditor({ agentId, canEdit }: { agentId: string; canEd
               </div>
             ) : tiers.length === 0 ? (
               <div className="px-3 py-4 text-center text-caption text-muted-foreground">
-                {t(($) => $.inspector.tiers_none_hint)}
+                {tMoct(($) => $.agents.inspector.tiers_none_hint)}
               </div>
             ) : (
               tiers.map((tier) => (

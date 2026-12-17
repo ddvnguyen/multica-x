@@ -167,8 +167,8 @@ func renderOwnerStatusBlock(p *moct.Presence) string {
 		sb.WriteString("\nYou may use the native `ask` tool to get a human decision if needed.\n")
 	} else {
 		sb.WriteString("The workspace Owner is **offline** (state: " + p.State + ").\n")
-		sb.WriteString("Do NOT use the `ask` tool — no human is available to respond.\n")
-		sb.WriteString("Proceed autonomously using your best judgment.\n")
+		sb.WriteString("You may still use the native `ask` tool when you need a human decision — the Owner will not answer immediately, so the question waits for their return.\n")
+		sb.WriteString("Proceed autonomously as much as possible using your best judgment and recorded Owner decisions; the Architect is woken periodically (every 2–4 hours) to support engineers while the Owner is offline.\n")
 	}
 	return sb.String()
 }

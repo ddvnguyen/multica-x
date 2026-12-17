@@ -5585,6 +5585,8 @@ export const ModelTierSchema = z.object({
   is_free: z.boolean().default(true),
   ctx_max_tokens: z.number().int().default(280000),
   compact_at_pct: z.number().int().default(75),
+  // M-1008: explicit session resume ceiling; null/absent = unset.
+  context_ceiling_tokens: z.number().int().nullable().optional().default(null),
   // M-800: per-tier CLI args merged after the agent's own custom_args at
   // claim time (antigravity only). Additive so older backends keep parsing.
   custom_args: z.array(z.string()).default([]),
@@ -5607,6 +5609,7 @@ export const ModelTierMemberSchema = z.object({
   thinking_level: z.string().optional(),
   runtime_id: z.string().optional(),
   provider_slots: z.number().int().default(1),
+  resume_concurrency: z.number().int().nonnegative().default(0),
   cooldown_until: z.string().optional(),
   enabled: z.boolean().default(true),
   created_at: z.string().default(""),
@@ -5659,6 +5662,7 @@ export const EMPTY_MODEL_TIER_MEMBER: ModelTierMember = {
   provider: "",
   model: "",
   provider_slots: 1,
+  resume_concurrency: 0,
   enabled: true,
   created_at: "",
   updated_at: "",
@@ -5693,6 +5697,7 @@ export const EMPTY_MODEL_TIER: ModelTier = {
   is_free: true,
   ctx_max_tokens: 280000,
   compact_at_pct: 75,
+  context_ceiling_tokens: null,
   custom_args: [],
   created_at: "",
   updated_at: "",

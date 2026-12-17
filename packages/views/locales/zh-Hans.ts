@@ -26,6 +26,7 @@ import zhHansUi from "./zh-Hans/ui.json";
 import zhHansSquads from "./zh-Hans/squads.json";
 import zhHansBilling from "./zh-Hans/billing.json";
 import zhHansDecisions from "./zh-Hans/decisions.json";
+import zhHansMoct from "./zh-Hans/moct.json";
 
 const resources: LocaleResources = {
   docs: zhHansDocs,
@@ -55,6 +56,7 @@ const resources: LocaleResources = {
   squads: zhHansSquads,
   billing: zhHansBilling,
   decisions: zhHansDecisions,
+  moct: zhHansMoct,
 };
 
 export default resources;
