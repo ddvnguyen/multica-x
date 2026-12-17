@@ -621,7 +621,8 @@ func saveConditionDiagnostic(ctx context.Context, q *db.Queries, w db.IssueWakeu
 }
 
 // subIssue is one sub-issue as the children_done condition reads it. Closed
-// covers the done and closed status categories; Cancelled is closed without
+// covers the done and closed status categories plus the workspace's configured
+// stage-barrier-closing statuses (M-1007); Cancelled is closed without
 // finishing.
 type subIssue struct {
 	ID        pgtype.UUID
@@ -652,6 +653,12 @@ func loadSubIssues(ctx context.Context, tx pgx.Tx, q *db.Queries, parent, worksp
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
+	// The stage-barrier predicate reads the workspace's configured closing
+	// statuses (M-1007); read settings once alongside the catalog lookups.
+	var settings []byte
+	if err = tx.QueryRow(ctx, "SELECT settings FROM workspace WHERE id=$1", workspace).Scan(&settings); err != nil {
+		return nil, err
+	}
 	categories := map[string]string{}
 	for i, status := range statuses {
 		category, ok := categories[status]
@@ -662,7 +669,7 @@ func loadSubIssues(ctx context.Context, tx pgx.Tx, q *db.Queries, parent, worksp
 			categories[status] = category
 		}
 		children[i].Backlog = statuses[i] == "backlog"
-		children[i].Closed = category == "done" || category == "closed"
+		children[i].Closed = issuestatus.StatusClosesBarrier(settings, status, category, "stage")
 		children[i].Cancelled = category == "closed"
 	}
 	return children, nil

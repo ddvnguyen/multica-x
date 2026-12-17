@@ -557,18 +557,26 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			// Only an old client's flip of the retired PR switch needs the
-			// stored value; see reconcilePRMergeSettings.
+			// Settings PATCH merges over the stored object (M-1007): a client
+			// that sends only the key it edits must not clobber the rest.
 			var stored map[string]any
-			if _, sent := incoming[prAutoCompleteLegacyKey]; sent {
-				if existing, err := h.Queries.GetWorkspace(r.Context(), idUUID); err == nil {
-					_ = json.Unmarshal(existing.Settings, &stored)
-				}
+			if existing, err := h.Queries.GetWorkspace(r.Context(), idUUID); err == nil {
+				_ = json.Unmarshal(existing.Settings, &stored)
 			}
-			reconcilePRMergeSettings(stored, incoming)
+			if _, err := normalizeBarrierClosingStatusesSetting(r.Context(), h.Queries, idUUID, incoming); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			// reconcilePRMergeSettings adjusts the merged write so desktop
+			// clients from before MUL-7726 keep working; see its comment.
+			merged := mergeWorkspaceSettings(stored, incoming)
+			reconcilePRMergeSettings(stored, merged)
+			s, _ := json.Marshal(merged)
+			params.Settings = s
+		} else {
+			s, _ := json.Marshal(req.Settings)
+			params.Settings = s
 		}
-		s, _ := json.Marshal(req.Settings)
-		params.Settings = s
 	}
 	if req.Repos != nil {
 		reposJSON, err := validateAndNormalizeWorkspaceRepos(req.Repos)
