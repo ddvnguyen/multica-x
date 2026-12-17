@@ -195,34 +195,36 @@ func run() error {
 		attachReportEvidence(ctx, store, q, wsID, res.Issue.ID, fb, id)
 		filed++
 	}
-	// Second pass: attach evidence to already-linked cards whose screenshots
-	// were lost (old sweeper) — idempotent by filename.
-	linkedRows, _ := pool.Query(ctx, `SELECT id FROM feedback WHERE issue_id IS NOT NULL AND type IS NOT NULL`)
-	var linkedIDs []pgtype.UUID
-	for linkedRows.Next() {
-		var lid pgtype.UUID
-		if err := linkedRows.Scan(&lid); err == nil {
-			linkedIDs = append(linkedIDs, lid)
-		}
-	}
-	linkedRows.Close()
-	for _, lid := range linkedIDs {
-		fb, err := q.GetFeedback(ctx, lid)
-		if err != nil || !fb.IssueID.Valid {
-			continue
-		}
-		// skip if screenshot already attached
-		atts, _ := q.ListAttachmentsByIssue(ctx, db.ListAttachmentsByIssueParams{IssueID: fb.IssueID, WorkspaceID: wsID})
-		hasShot := false
-		for _, a := range atts {
-			if a.Filename == "screenshot.png" {
-				hasShot = true
+	// Second pass: attach evidence to already-linked cards whose files were
+	// lost (old sweeper) — idempotent by filename and by the linked issue's
+	// own workspace (linked cards live in other workspaces).
+	linkedRows, err := pool.Query(ctx, `SELECT id FROM feedback WHERE issue_id IS NOT NULL AND type IS NOT NULL`)
+	if err != nil {
+		slog.Warn("list linked reports failed", "error", err)
+	} else {
+		var linkedIDs []pgtype.UUID
+		for linkedRows.Next() {
+			var lid pgtype.UUID
+			if err := linkedRows.Scan(&lid); err == nil {
+				linkedIDs = append(linkedIDs, lid)
 			}
 		}
-		if hasShot {
-			continue
+		linkedRows.Close()
+		if err := linkedRows.Err(); err != nil {
+			slog.Warn("iterate linked reports failed", "error", err)
 		}
-		attachReportEvidence(ctx, store, q, wsID, fb.IssueID, fb, lid)
+		for _, lid := range linkedIDs {
+			fb, err := q.GetFeedback(ctx, lid)
+			if err != nil || !fb.IssueID.Valid {
+				continue
+			}
+			issue, err := q.GetIssue(ctx, fb.IssueID)
+			if err != nil {
+				continue
+			}
+			issueWS := issue.WorkspaceID
+			attachReportEvidence(ctx, store, q, issueWS, fb.IssueID, fb, lid)
+		}
 	}
 
 	slog.Info("insights issue backfill finished", "filed", filed, "failed", failed)
@@ -290,51 +292,7 @@ func reportTitle(message string) string {
 }
 
 func reportDescription(fb db.Feedback) string {
-	var b strings.Builder
-	b.WriteString(fb.Message)
-	b.WriteString("\n\n### Report context\n")
-	for _, line := range [][2]string{
-		{"feedback_id", uuidToString(fb.ID)},
-		{"source_workspace", uuidToString(fb.WorkspaceID)},
-		{"type", fb.Type.String},
-		{"severity", fb.Severity.String},
-	} {
-		if line[1] != "" {
-			b.WriteString("- " + line[0] + ": `" + line[1] + "`\n")
-		}
-	}
-	var meta struct {
-		URL     string `json:"url"`
-		Version string `json:"version"`
-		Host    struct {
-			Host      string `json:"host"`
-			Version   string `json:"version"`
-			Workspace string `json:"workspace"`
-			Route     string `json:"route"`
-		} `json:"host"`
-	}
-	if err := json.Unmarshal(fb.Metadata, &meta); err == nil {
-		if meta.URL != "" {
-			b.WriteString("- url: " + meta.URL + "\n")
-		}
-		if meta.Host.Host != "" {
-			v := meta.Host.Host
-			if meta.Host.Version != "" {
-				v += " " + meta.Host.Version
-			}
-			b.WriteString("- host: `" + v + "`\n")
-		}
-		if meta.Version != "" {
-			b.WriteString("- version: `" + meta.Version + "`\n")
-		}
-		if meta.Host.Workspace != "" {
-			b.WriteString("- source workspace (host): `" + meta.Host.Workspace + "`\n")
-		}
-		if meta.Host.Route != "" {
-			b.WriteString("- route: `" + meta.Host.Route + "`\n")
-		}
-	}
-	return b.String()
+	return handler.FeedbackTriageDescription(fb, fb.Message, fb.Type.String, fb.Severity.String)
 }
 
 func uuidToString(id pgtype.UUID) string {
