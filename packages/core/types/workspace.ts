@@ -97,6 +97,8 @@ export interface ModelTier {
   ctx_max_tokens: number;
   /** Compaction trigger as a percentage of `ctx_max_tokens` (default 75). */
   compact_at_pct: number;
+  /** Explicit session resume ceiling (M-1008); absent/null = unset (runtime/model default). */
+  context_ceiling_tokens?: number | null;
   /** M-800: per-tier CLI args merged after the agent's own custom_args. Optional for older APIs. */
   custom_args?: string[];
   /**
@@ -146,6 +148,8 @@ export interface ModelTierInput {
   is_free?: boolean;
   ctx_max_tokens?: number;
   compact_at_pct?: number;
+  /** Explicit session resume ceiling (M-1008); null clears on update, omitted keeps. */
+  context_ceiling_tokens?: number | null;
   // M-800: per-tier CLI args merged after the agent's own custom_args at
   // claim time (antigravity only, e.g. --agent codemode-dev). Omitted on
   // update keeps the stored value; explicit [] clears it.

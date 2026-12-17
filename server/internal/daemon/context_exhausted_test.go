@@ -16,11 +16,11 @@ import (
 // tools == 0 gate would miss the common case and leave exactly the silent
 // stall the issue reports.
 //
-// "May we re-run it?" is where the tool count belongs, and the answer here is
-// always no. A saturated session is not a rejected resume, so there is nothing
-// a fresh-session retry of THIS task would cure that letting the NEXT task
-// start clean does not — while replaying a run that already used tools
-// duplicates its side effects.
+// "May we re-run it?" is where the tool count belongs. After tools ran the
+// answer is always no: replaying duplicates side effects. Before any tool
+// (M-1008) a resumed session that overflows retires and retries fresh once —
+// the fresh session is the cure for exactly this failure, and no work has
+// been done to duplicate.
 func TestContextExhaustionNeverReplaysTheTask(t *testing.T) {
 	failed := agent.Result{
 		Status:    "failed",
@@ -29,10 +29,20 @@ func TestContextExhaustionNeverReplaysTheTask(t *testing.T) {
 			": the session's context window is exhausted and compaction could not recover it (Prompt is too long)",
 	}
 
-	for _, tools := range []int32{0, 1, 17} {
+	// M-1008 supersedes the tools==0 half of the old rule: a resumed session
+	// that overflows before any tool ran retires and retries fresh once, so
+	// the current prompt is still answered. After real work the replay ban
+	// stands — a retry would duplicate side effects.
+	for _, tools := range []int32{1, 17} {
 		if shouldRetryWithFreshSession(failed, "sess-full", tools, "claude") {
 			t.Errorf("tools=%d: a full context window must not trigger an in-task replay", tools)
 		}
+	}
+	if !shouldRetryWithFreshSession(failed, "sess-full", 0, "claude") {
+		t.Error("tools=0: a resumed session overflowing before any tool must retire and retry fresh once (M-1008)")
+	}
+	if shouldRetryWithFreshSession(failed, "", 0, "claude") {
+		t.Error("no prior session: nothing to retire or retry")
 	}
 }
 

@@ -325,6 +325,41 @@ func TestSessionGateConfigForPolicy(t *testing.T) {
 	}
 }
 
+// M-1008 backward compat: a claim from an older server carries the built-in
+// 264000 ceiling with no model awareness; the daemon re-derives the family
+// default for gemini/codex models, while any explicit non-built-in ceiling
+// (including a genuine 280000) passes through untouched.
+func TestSessionGateConfigForPolicyModel(t *testing.T) {
+	legacy := sessionpolicy.Merge(nil, nil)
+	if cfg := sessionGateConfigForPolicyModel(&legacy, "antigravity", "gemini-4-hydrogen-high"); cfg.ContextCeiling != 850000 {
+		t.Fatalf("legacy gemini ceiling = %d, want 850000", cfg.ContextCeiling)
+	}
+	if cfg := sessionGateConfigForPolicyModel(&legacy, "codex", "gpt-5-codex"); cfg.ContextCeiling != 340000 {
+		t.Fatalf("legacy codex ceiling = %d, want 340000", cfg.ContextCeiling)
+	}
+	genuine := int64(280000)
+	cfg := sessionGateConfigForPolicyModel(&sessionpolicy.Policy{ContextCeilingTokens: &genuine}, "antigravity", "gemini-4-hydrogen-high")
+	if cfg.ContextCeiling != 280000 {
+		t.Fatalf("genuine 280k ceiling = %d, want 280000 (honored)", cfg.ContextCeiling)
+	}
+	// The M-1004 shape end to end: 454115 tokens on gemini resumes warm under
+	// the family ceiling.
+	now := time.Now()
+	plan := decideSessionStart(sessionStartInput{
+		Now:                now,
+		Cfg:                sessionGateConfigForPolicyModel(&legacy, "antigravity", "gemini-4-hydrogen-high"),
+		Provider:           "antigravity",
+		Model:              "gemini-4-hydrogen-high",
+		PriorSessionID:     "sess-1",
+		PriorEndedAt:       now.Add(-3 * time.Minute).Format(time.RFC3339),
+		PriorContextTokens: 454115,
+		PriorModel:         "gemini-4-hydrogen-high",
+	})
+	if plan.Verdict != dshSessionStartResumed {
+		t.Fatalf("454115 on gemini verdict = %q (%s), want resumed warm", plan.Verdict, plan.Reason)
+	}
+}
+
 func TestApplyUnifiedOverridesKeepsDshSeed(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	// A cold dsh candidate with a fresh summary beside it: the dsh decision

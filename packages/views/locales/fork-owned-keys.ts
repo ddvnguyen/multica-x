@@ -268,6 +268,7 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "execution_log.steer_tooltip",
     "runs_timeline.detail_session",
     "runs_timeline.detail_session_start",
+    "runs_timeline.detail_session_start_reason",
     "runs_timeline.detail_work_dir",
     "runs_timeline.session_start_fresh",
     "runs_timeline.session_start_resumed",

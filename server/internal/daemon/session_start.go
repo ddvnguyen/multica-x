@@ -169,6 +169,22 @@ func sessionGateConfigForPolicy(p *sessionpolicy.Policy) sessionGateConfig {
 	return cfg
 }
 
+// sessionGateConfigForPolicyModel is sessionGateConfigForPolicy plus the
+// M-1008 backward-compat fallback: a claim from an older server carries the
+// built-in 264000 ceiling with no model awareness, so a ceiling still equal
+// to that built-in is re-derived from the provider/model family defaults
+// (gemini 850000, codex 340000, ...). Any other ceiling — including a
+// genuine 280000 — is explicit configuration and passes through untouched.
+// A new server resolves the family ceiling itself; this only matters when
+// the server predates ResolveEffective.
+func sessionGateConfigForPolicyModel(p *sessionpolicy.Policy, provider, model string) sessionGateConfig {
+	cfg := sessionGateConfigForPolicy(p)
+	if cfg.ContextCeiling == sessionpolicy.DefaultContextCeilingTokens {
+		cfg.ContextCeiling = sessionpolicy.ModelDefaultContextCeiling(provider, model, 0)
+	}
+	return cfg
+}
+
 // sessionGatePolicyFor maps the wire value onto the gate's policy. An unknown
 // value (a newer server's new policy) keeps the built-in rather than guessing.
 func sessionGatePolicyFor(p sessionpolicy.Policy) sessionGatePolicy {

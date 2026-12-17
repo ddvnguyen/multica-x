@@ -24,6 +24,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -70,6 +71,76 @@ const (
 	// for an absurd window.
 	maxSessionTokens = 10_000_000
 )
+
+// Context ceilings for model families whose catalog window is not
+// advertised to the server (M-1008). Each is 85% of the family's window,
+// leaving headroom for the follow-up turn's own tool calls: Gemini's 1M
+// window, Codex's 400K window, and the 200K Claude window.
+const (
+	ModelCeilingGemini1M   = 850000
+	ModelCeilingCodex      = 340000
+	ModelCeilingClaude200K = 170000
+)
+
+// ModelDefaultContextCeiling is the context ceiling for a model when no
+// explicit agent, tier or runtime ceiling is configured (M-1008). An
+// advertised catalog window wins at 85%; otherwise the family default
+// applies: gemini-* and *[1m]* models get the 1M ceiling, codex models get
+// 340000, 200K Claude models get 170000, and anything unknown keeps the
+// built-in ceiling. The provider participates because some harnesses run
+// several families under one name (antigravity runs Gemini and Claude).
+func ModelDefaultContextCeiling(provider, model string, catalogWindow int64) int64 {
+	if catalogWindow > 0 {
+		return catalogWindow * 85 / 100
+	}
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	model = strings.ToLower(strings.TrimSpace(model))
+	// A provider/model id keeps only the model half for family matching.
+	if i := strings.LastIndex(model, "/"); i >= 0 {
+		model = model[i+1:]
+	}
+	switch {
+	case strings.Contains(model, "[1m]"), strings.Contains(model, "gemini"):
+		return ModelCeilingGemini1M
+	case provider == "codex" || strings.Contains(model, "codex"):
+		return ModelCeilingCodex
+	case strings.Contains(model, "claude"):
+		return ModelCeilingClaude200K
+	default:
+		return DefaultContextCeilingTokens
+	}
+}
+
+// ResolveEffective merges the stored levels and then applies the M-1008
+// precedence for the context ceiling alone: an explicit agent ceiling wins,
+// then an explicit tier ceiling (tierCeiling, nil when the tier sets none),
+// then an explicit runtime ceiling, then the model/catalog default. A
+// genuine configured value such as 280000 is honored exactly — there is no
+// sentinel. Every other field keeps Merge's Agent > Runtime > built-ins
+// resolution, and auto-compact is re-clamped to the resolved ceiling.
+func ResolveEffective(agent, runtime *Policy, tierCeiling *int64, provider, model string, catalogWindow int64) Policy {
+	effective := Merge(agent, runtime)
+	agentExplicit := agent != nil && agent.ContextCeilingTokens != nil
+	runtimeExplicit := runtime != nil && runtime.ContextCeilingTokens != nil
+	switch {
+	case agentExplicit:
+		// Merge already resolved the agent's ceiling.
+	case tierCeiling != nil:
+		ceiling := *tierCeiling
+		effective.ContextCeilingTokens = &ceiling
+	case runtimeExplicit:
+		// Merge already resolved the runtime's ceiling.
+	default:
+		ceiling := ModelDefaultContextCeiling(provider, model, catalogWindow)
+		effective.ContextCeilingTokens = &ceiling
+	}
+	if effective.ContextCeilingTokens != nil && effective.AutoCompactTokens != nil &&
+		*effective.AutoCompactTokens > *effective.ContextCeilingTokens {
+		ceiling := *effective.ContextCeilingTokens
+		effective.AutoCompactTokens = &ceiling
+	}
+	return effective
+}
 
 // ClaudeAutoCompactWindow is the CLAUDE_CODE_AUTO_COMPACT_WINDOW value that
 // makes Claude Code compact at trigger tokens.

@@ -429,6 +429,26 @@ describe("IssueRunsDialog", () => {
     expect(within(details).getByText("m-8db1ccbba6")).toBeInTheDocument();
   });
 
+  it("shows the session start reason from the result (M-1008)", () => {
+    open([
+      makeTask({
+        usage: [usage()],
+        result: {
+          session_start: "fresh",
+          session_start_reason: "fresh: context 454115 at/above ceiling 850000",
+        } as AgentTask["result"],
+      }),
+    ]);
+
+    const toggle = screen.getByRole("button", { name: "Run details" });
+    fireEvent.click(toggle);
+    const details = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    expect(within(details).getByText("Session start reason")).toBeInTheDocument();
+    expect(
+      within(details).getByText("fresh: context 454115 at/above ceiling 850000"),
+    ).toBeInTheDocument();
+  });
+
   it("names a wakeup run by its rule, not as a quote", () => {
     // A wakeup run carries the thread's comment id and the rule's instruction
     // as its summary; neither is something a person said.

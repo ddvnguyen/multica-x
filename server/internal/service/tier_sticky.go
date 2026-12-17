@@ -140,7 +140,7 @@ func (s *TaskService) boundTierResolution(
 			if warmAffinityTierFailure(src.failureReason) {
 				continue
 			}
-			if !s.warmSessionGate(agent, runtime, member.Model, src, root) {
+			if !s.warmSessionGate(agent, runtime, member.Model, tier, src, root) {
 				continue
 			}
 			warm, warmSrc, warmRoot = true, src, root
@@ -191,7 +191,7 @@ func (s *TaskService) boundLegacyResolution(
 			if util.UUIDToString(src.tierID) != util.UUIDToString(tier.ID) {
 				continue
 			}
-			if warmAffinityTierFailure(src.failureReason) || !s.warmSessionGate(agent, rt, tier.Model, src, root) {
+			if warmAffinityTierFailure(src.failureReason) || !s.warmSessionGate(agent, rt, tier.Model, &tier, src, root) {
 				continue
 			}
 			warm, warmSrc, warmRoot = true, src, root

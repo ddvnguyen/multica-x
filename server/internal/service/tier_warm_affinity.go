@@ -400,7 +400,7 @@ func (s *TaskService) checkWarmSource(
 	if free, err := LegacyTierFreeSlots(ctx, s.Queries, tier, rt); err != nil || free <= 0 {
 		return none, false // never wait for a busy member
 	}
-	if !s.warmSessionGate(agent, rt, tier.Model, src, threadRootStr) {
+	if !s.warmSessionGate(agent, rt, tier.Model, &tier, src, threadRootStr) {
 		return none, false
 	}
 	res := tierResolutionFor(tierAvailability{tier: tier, runtime: rt}, false, !tier.Quality.Valid)
@@ -434,7 +434,7 @@ func (s *TaskService) checkWarmMember(
 	if free, err := MemberFreeSlotsForKind(ctx, s.Queries, member, rt, true); err != nil || free <= 0 {
 		return none, false // never wait for a busy member
 	}
-	if !s.warmSessionGate(agent, rt, member.Model, src, threadRootStr) {
+	if !s.warmSessionGate(agent, rt, member.Model, &tier, src, threadRootStr) {
 		return none, false
 	}
 	res := tierResolutionForMember(tierMemberAvailability{tier: tier, member: member, runtime: rt}, false, !tier.Quality.Valid)
@@ -451,6 +451,7 @@ func (s *TaskService) warmSessionGate(
 	agent db.Agent,
 	rt db.AgentRuntime,
 	candidateModel string,
+	tier *db.ModelTier,
 	src warmAffinitySource,
 	threadRootStr string,
 ) bool {
@@ -462,7 +463,21 @@ func (s *TaskService) warmSessionGate(
 	if rp, err := sessionpolicy.Decode(rt.SessionPolicy); err == nil {
 		runtimePolicy = rp
 	}
-	effective := sessionpolicy.Merge(agentPolicy, runtimePolicy)
+	// M-1008: resolve through the same shared precedence the claim uses
+	// (Agent > tier explicit > Runtime > model default) so the warm gate and
+	// the daemon's session gate agree on the ceiling to the token.
+	var tierCeiling *int64
+	provider := rt.Provider
+	if tier != nil {
+		if tier.ContextCeilingTokens.Valid {
+			ceiling := int64(tier.ContextCeilingTokens.Int32)
+			tierCeiling = &ceiling
+		}
+		if tier.Provider != "" {
+			provider = tier.Provider
+		}
+	}
+	effective := sessionpolicy.ResolveEffective(agentPolicy, runtimePolicy, tierCeiling, provider, candidateModel, 0)
 	if effective.Policy != nil && *effective.Policy == sessionpolicy.PolicyAlwaysNew {
 		return false
 	}
