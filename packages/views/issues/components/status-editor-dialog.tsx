@@ -9,6 +9,7 @@ import {
 import { normalizeIssueStatusCategory } from "@multica/core/issue-statuses/queries";
 import { ALL_STATUSES } from "@multica/core/issues/config";
 import { ISSUE_STATUS_ICONS } from "@multica/core/types/issue-status";
+import { isImeComposing } from "@multica/core/utils";
 import type {
   IssueStatusCategory,
   IssueStatusEntry,
@@ -239,6 +240,7 @@ export function StatusEditorDialog({
                   setDraft((current) => ({ ...current, description: event.target.value }))
                 }
                 onKeyDown={(event) => {
+                  if (isImeComposing(event)) return;
                   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
                     event.currentTarget.form?.requestSubmit();
                   }

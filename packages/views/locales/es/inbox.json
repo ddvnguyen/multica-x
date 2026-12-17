@@ -1,7 +1,6 @@
 {
   "page": {
-    "title": "Bandeja de entrada",
-    "back": "Bandeja de entrada"
+    "title": "Bandeja de entrada"
   },
   "menu": {
     "mark_all_read": "Marcar todo como leído",
@@ -34,9 +33,7 @@
     "received_today": "Hoy",
     "received_last_7_days": "Últimos 7 días",
     "received_last_30_days": "Últimos 30 días",
-    "agent_idle": "Inactivo",
-    "unread_only": "Solo no leídos",
-    "no_agents_working": "No hay agentes trabajando"
+    "agent_idle": "Inactivo"
   },
   "context_menu": {
     "mark_read": "Marcar como leído",
@@ -64,8 +61,7 @@
     "actions_aria": "Acciones de la notificación",
     "load_more": "Cargar más",
     "loading_more": "Cargando…",
-    "retry": "Reintentar",
-    "mark_done_tooltip": "Marcar como hecho"
+    "retry": "Reintentar"
   },
   "detail": {
     "select_prompt": "Selecciona una notificación para ver los detalles",
@@ -93,9 +89,7 @@
     "autopilot_quota_portal_action": "Gestionar facturación",
     "autopilot_quota_contact_upgrade": "Pide a un propietario o administrador del espacio de trabajo que mejore el plan.",
     "autopilot_quota_contact_addon": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones.",
-    "autopilot_quota_contact_addon_or_upgrade": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones o mejore el plan.",
-    "empty": "Tu bandeja de entrada está vacía",
-    "open_memory": "Abrir Memoria"
+    "autopilot_quota_contact_addon_or_upgrade": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones o mejore el plan."
   },
   "types": {
     "issue_assigned": "Asignada",
@@ -130,9 +124,7 @@
     "doc_comment": "Nuevo comentario en un documento",
     "doc_mentioned": "Te mencionaron en un documento",
     "blockers_done": "Las tareas en espera terminaron",
-    "agent_question": "Needs your answer",
-    "plan_review": "Plan ready for review",
-    "memory_pending": "Memoria pendiente de aprobación"
+    "issue_snoozed": "Recordatorio pospuesto"
   },
   "labels": {
     "set_status_to": "Establecer estado en",
@@ -175,8 +167,7 @@
     "agent_triggered": "Agente activado",
     "returns_on_activity": "Vuelve a la bandeja con nueva actividad",
     "next": "Siguiente",
-    "next_tooltip": "Abrir la siguiente: {{title}}",
-    "notification_archived": "Notificación archivada"
+    "next_tooltip": "Abrir la siguiente: {{title}}"
   },
   "errors": {
     "archived_lookup_failed": "No se ha podido cargar la notificación enlazada",
@@ -196,7 +187,7 @@
     "delete_failed": "No se pudo eliminar la notificación. Inténtalo de nuevo.",
     "unsubscribe_archive_failed": "No se pudo dar de baja",
     "undo_unsubscribe_failed": "No se pudo deshacer",
-    "mark_done_failed": "No se ha podido marcar como hecho"
+    "quick_create_recovery_failed": "No se pudieron restaurar los archivos adjuntos originales. Inténtalo de nuevo."
   },
   "delete_dialog": {
     "title": "¿Eliminar notificación?",
@@ -250,8 +241,8 @@
     "unsnooze_failed": "No se pudo recuperar",
     "view_empty": "Nada pospuesto",
     "view_empty_description": "Pospón un issue desde tu bandeja de entrada y esperará aquí hasta que sea hora de volver.",
-    "col_updates": "Mientras estaba pospuesto",
-    "col_back": "Vuelve"
+    "cancel": "Cancelar aplazamiento",
+    "toast_cancelled": "Aplazamiento cancelado"
   },
   "auto_archive_prompt": {
     "title": "Archiva las notificaciones cuando ya las has gestionado",

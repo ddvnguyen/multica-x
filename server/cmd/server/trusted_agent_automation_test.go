@@ -616,4 +616,3 @@ func TestAgentRunCannotCreateAutopilotForProtectedAssignee(t *testing.T) {
 	wantStatus(t, http.StatusCreated, trustedRun, "POST", "/api/autopilots/", create("agent", trusted))
 	wantStatus(t, http.StatusCreated, run, "POST", "/api/autopilots/", create("agent", plain))
 }
-

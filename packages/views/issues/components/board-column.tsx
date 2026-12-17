@@ -167,6 +167,7 @@ export const BoardColumn = memo(function BoardColumn({
   const viewBaseline = useViewBaseline();
   const statusFixedByView = !!status && viewBaseline?.status.has(status) === true;
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   // Renaming a list edits the workspace status catalog, and the server refuses
   // built-ins and archived rows. The menu says so rather than offering an
   // action that would be rejected after the fact.
@@ -286,13 +287,13 @@ export const BoardColumn = memo(function BoardColumn({
           {status && <WorkflowStepHandlerBadge status={status} />}
           {onCollapse && (
             <DeferredTooltip
-              content={t(($) => $.board.collapse_list)}
+              content={tMoct(($) => $.issues.board.collapse_list)}
               trigger={
                 <Button
                   variant="ghost"
                   size="icon-sm"
                   className="text-muted-foreground"
-                  aria-label={t(($) => $.board.collapse_list)}
+                  aria-label={tMoct(($) => $.issues.board.collapse_list)}
                   onClick={onCollapse}
                 >
                   <ArrowLeftRight className="size-3.5" />
@@ -307,13 +308,13 @@ export const BoardColumn = memo(function BoardColumn({
           {status && (
             <DeferredPopup
               ariaHasPopup="menu"
-              tooltip={t(($) => $.board.column_actions)}
+              tooltip={tMoct(($) => $.issues.board.column_actions)}
               triggerRender={
                 <Button
                   variant="ghost"
                   size="icon-sm"
                   className="text-muted-foreground"
-                  aria-label={t(($) => $.board.column_actions)}
+                  aria-label={tMoct(($) => $.issues.board.column_actions)}
                 >
                   <MoreHorizontal className="size-3.5" />
                 </Button>
@@ -322,7 +323,7 @@ export const BoardColumn = memo(function BoardColumn({
               {(open, onOpenChange) => (
                 <DropdownMenu open={open} onOpenChange={onOpenChange}>
                   <DeferredTooltip
-                    content={t(($) => $.board.column_actions)}
+                    content={tMoct(($) => $.issues.board.column_actions)}
                     trigger={
                       <DropdownMenuTrigger
                         render={
@@ -330,7 +331,7 @@ export const BoardColumn = memo(function BoardColumn({
                             variant="ghost"
                             size="icon-sm"
                             className="text-muted-foreground"
-                            aria-label={t(($) => $.board.column_actions)}
+                            aria-label={tMoct(($) => $.issues.board.column_actions)}
                           >
                             <MoreHorizontal className="size-3.5" />
                           </Button>
@@ -345,12 +346,12 @@ export const BoardColumn = memo(function BoardColumn({
                         title={
                           canRenameList
                             ? undefined
-                            : t(($) => $.board.rename_list_locked)
+                            : tMoct(($) => $.issues.board.rename_list_locked)
                         }
                         onClick={() => onRenameList(status)}
                       >
                         <Pencil className="size-3.5" />
-                        {t(($) => $.board.rename_list)}
+                        {tMoct(($) => $.issues.board.rename_list)}
                       </DropdownMenuItem>
                     )}
                     <DropdownMenuItem
@@ -548,7 +549,7 @@ export const CollapsedBoardColumn = memo(function CollapsedBoardColumn({
   count: number;
   onExpand: () => void;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct2 } = useT("moct");
   const wsId = useWorkspaceId();
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const labelOf = useStatusLabel(wsId);
@@ -558,7 +559,7 @@ export const CollapsedBoardColumn = memo(function CollapsedBoardColumn({
     <button
       type="button"
       onClick={onExpand}
-      aria-label={t(($) => $.board.expand_list, { name: title })}
+      aria-label={tMoct2(($) => $.issues.board.expand_list, { name: title })}
       className="group/column flex shrink-0 flex-col items-center gap-2 rounded-xl bg-muted/40 p-1.5 transition-colors hover:bg-muted/70"
       style={{ width: BOARD_COLLAPSED_WIDTH }}
     >

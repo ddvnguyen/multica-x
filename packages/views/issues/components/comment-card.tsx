@@ -60,14 +60,15 @@ import {
   standaloneAttachmentGroup,
 } from "@multica/core/attachments/image-sequence";
 import { useCommentCollapseStore, useCommentDraftStore } from "@multica/core/issues/stores";
+import { isImeComposing } from "@multica/core/utils";
 import { useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
 import { CommentsFoldBar } from "./resolved-thread-bar";
 import { deriveThreadResolution } from "./thread-utils";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
 import { ThreadAskCards } from "./ask-plan-panel";
-import { InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
-import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type CommentRun, type ThreadRunSlot } from "./comment-runs";
+import { CommentRunLogButton, InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
+import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type CommentRun, type CommentRunLog, type ThreadRunSlot } from "./comment-runs";
 import { descriptionPreview } from "./description-preview";
 import { useCommentAnnotations } from "./use-comment-annotations";
 import { useAttachmentVersions } from "./deliverables/attachment-versions";
@@ -126,6 +127,7 @@ interface CommentCardProps {
   issueId: string;
   replyScrollParent?: HTMLElement | null;
   runs?: CommentRun[];
+  earlierLogs?: ReadonlyMap<string, CommentRunLog>;
   runViewState?: InlineCommentRunState;
   enteringRunIds?: ReadonlySet<string>;
   entry: TimelineEntry;
@@ -1032,7 +1034,7 @@ function CommentRow({
         <div
           {...edit.dropZoneProps}
           className="relative pl-12 pr-4 max-md:pl-3 max-md:pr-3 pt-1"
-          onKeyDown={(e) => { if (e.key === "Escape") edit.cancelEdit(); }}
+          onKeyDown={(e) => { if (e.key === "Escape" && !isImeComposing(e)) edit.cancelEdit(); }}
         >
           <div className="text-body leading-relaxed">
             <ContentEditor
@@ -1252,6 +1254,7 @@ function CommentCardImpl({
   issueId,
   replyScrollParent,
   runs = EMPTY_COMMENT_RUNS,
+  earlierLogs,
   runViewState,
   enteringRunIds,
   entry,
@@ -1392,6 +1395,11 @@ function CommentCardImpl({
     ...(presentation === "inline" ? [<ThreadAskCards key="ask-cards" issueId={issueId} commentId={commentId} />] : []),
   ];
 
+  const renderRunHeader = (commentId: string) => {
+    const log = earlierLogs?.get(commentId);
+    return log ? <CommentRunLogButton run={log} earlierOutput /> : renderRuns(commentId, "header");
+  };
+
   // A run slot renders the run's latest comment, or its activity until it
   // posts one.
   const renderThreadRow = (row: TimelineEntry | ThreadRunSlot, managedAnchor = false) => "run" in row ? (
@@ -1421,7 +1429,7 @@ function CommentCardImpl({
           <CommentRow
             issueId={issueId}
             entry={reply}
-            runHeader={renderRuns(reply.id, "header")}
+            runHeader={renderRunHeader(reply.id)}
             runMetadata={renderRuns(reply.id)}
             currentUserId={currentUserId}
             canModerate={canModerate}
@@ -1626,7 +1634,7 @@ function CommentCardImpl({
                   <PinnedMarker entry={entry} />
 
                   <SteerBadge issueId={issueId} entry={entry} />
-                  {renderRuns(entry.id, "header")}
+                  {renderRunHeader(entry.id)}
                   {entry.actor_type === "agent" && entry.source_task_id && (
                     <WakeupSourceChip issueId={issueId} taskId={entry.source_task_id} />
                   )}
@@ -1721,7 +1729,7 @@ function CommentCardImpl({
               <div
                 {...edit.dropZoneProps}
                 className="relative pl-8 max-md:pl-0"
-                onKeyDown={(e) => { if (e.key === "Escape") edit.cancelEdit(); }}
+                onKeyDown={(e) => { if (e.key === "Escape" && !isImeComposing(e)) edit.cancelEdit(); }}
               >
                 <div className="text-body leading-relaxed">
                   <ContentEditor

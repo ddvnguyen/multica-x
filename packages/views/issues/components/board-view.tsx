@@ -293,6 +293,7 @@ function BoardViewImpl({
   groupBranches?: IssueGroupBranches;
 }) {
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const storeGrouping = useViewStore((s) => s.grouping);
   const sortBy = useViewStore((s) => s.sortBy);
   const boardWsId = useWorkspaceId();
@@ -1002,7 +1003,7 @@ function BoardViewImpl({
             className="flex h-10 shrink-0 items-center gap-2 self-start rounded-xl bg-muted/40 px-3 text-body text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
           >
             <Plus className="size-4" />
-            {t(($) => $.board.add_list)}
+            {tMoct(($) => $.issues.board.add_list)}
           </button>
         )}
         {groupBranches?.hasMoreGroups && (

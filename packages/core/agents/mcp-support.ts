@@ -1,11 +1,14 @@
-// The set of runtime providers whose backend carries `agent.mcp_config` to
-// the underlying CLI: directly through `ExecOptions.McpConfig`, through a
-// per-task preparer in `server/internal/daemon/execenv/` (cursor, openclaw,
+// The set of runtime providers whose backend carries 'agent.mcp_config' to
+// the underlying CLI: directly through 'ExecOptions.McpConfig', through a
+// per-task preparer in 'server/internal/daemon/execenv/' (cursor, openclaw,
 // omp), or through the per-run workspace plugin (antigravity). The MCP
 // config tab is hidden for every other provider so a user can't save a value
 // the runtime will silently ignore. Keep this list in sync with
-// `server/pkg/agent/version.go` (SupportsTaskMCP / taskMCPUnsupportedProviders):
-// every provider absent from both lists must appear in exactly one of them.
+// 'server/pkg/agent/version.go' (SupportsTaskMCP / taskMCPUnsupportedProviders)
+// and 'server/pkg/agent/managed_mcp_support.go' (whether a run gets Multica's
+// own MCP servers -- Connected Apps, plugin hooks): every provider absent from
+// both lists must appear in exactly one of them, and a Go test fails when the
+// two drift apart.
 const MCP_SUPPORTED_PROVIDERS = new Set([
   "antigravity",
   "claude",

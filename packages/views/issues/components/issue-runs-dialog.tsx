@@ -886,6 +886,7 @@ function useStatusReason(task: AgentTask): string | null {
 
 function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; issueId: string; showIssue: boolean; costWidth: string }) {
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const formatSpend = useFormatSpend();
   const locale = useLocale();
   const { getActorName } = useActorName();
@@ -1023,7 +1024,7 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
             isLive={task.status === "running"}
             title={t(($) => $.execution_log.transcript_tooltip)}
           />
-          <DshSessionButton task={task} title={t(($) => $.execution_log.open_session_tooltip)} />
+          <DshSessionButton task={task} title={tMoct(($) => $.issues.execution_log.open_session_tooltip)} />
           {canRetryRun(task) && <RetryRunButton task={task} issueId={issueId} />}
         </span>
         <span className={cn(COL.toggle, "flex justify-end")}>
@@ -1105,6 +1106,7 @@ function RunDetailsDisclosure({ open, children }: { open: boolean; children: Rea
 
 function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason: string | null }) {
   const { t } = useT("issues");
+  const { t: tMoct2 } = useT("moct");
   const formatSpend = useFormatSpend();
   const locale = useLocale();
   const partLabel = useCostPartLabel();
@@ -1209,7 +1211,7 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
         )}
         {sessionId && (
           <>
-            <dt className="text-muted-foreground">{t(($) => $.runs_timeline.detail_session)}</dt>
+            <dt className="text-muted-foreground">{tMoct2(($) => $.issues.runs_timeline.detail_session)}</dt>
             <TruncatedTooltip content={sessionId}>
               <dd className="min-w-0 truncate font-mono text-micro">{sessionId}</dd>
             </TruncatedTooltip>
@@ -1217,21 +1219,21 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
         )}
         {start && (
           <>
-            <dt className="text-muted-foreground">{t(($) => $.runs_timeline.detail_session_start)}</dt>
+            <dt className="text-muted-foreground">{tMoct2(($) => $.issues.runs_timeline.detail_session_start)}</dt>
             <dd className="min-w-0 break-words">
               {start.kind === "fresh"
-                ? t(($) => $.runs_timeline.session_start_fresh)
+                ? tMoct2(($) => $.issues.runs_timeline.session_start_fresh)
                 : start.kind === "resumed"
-                  ? t(($) => $.runs_timeline.session_start_resumed)
+                  ? tMoct2(($) => $.issues.runs_timeline.session_start_resumed)
                   : start.kind === "seeded"
-                    ? t(($) => $.runs_timeline.session_start_seeded, { session: start.session })
+                    ? tMoct2(($) => $.issues.runs_timeline.session_start_seeded, { session: start.session })
                     : start.text}
             </dd>
           </>
         )}
         {workDir && (
           <>
-            <dt className="text-muted-foreground">{t(($) => $.runs_timeline.detail_work_dir)}</dt>
+            <dt className="text-muted-foreground">{tMoct2(($) => $.issues.runs_timeline.detail_work_dir)}</dt>
             <TruncatedTooltip content={workDir}>
               <dd className="min-w-0 truncate font-mono text-micro">{workDir}</dd>
             </TruncatedTooltip>

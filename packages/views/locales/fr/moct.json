@@ -131,6 +131,413 @@
       "switch_success": "Basculé vers {{name}}",
       "switch_target_pending": "{{name}} a déjà une exécution en démarrage sur ce fil",
       "switching_agent": "Changement..."
+    },
+    "activity": {
+      "wakeup_paused_project_closed": "Réveil désactivé : le projet de la tâche est annulé ou archivé",
+      "wakeup_paused_stale": "Réveil désactivé : aucune activité réelle sur cette tâche depuis 72 heures",
+      "wakeup_updated": "a modifié un réveil pour {{agent}} : {{condition}}"
+    },
+    "agent_activity": {
+      "filter_active_label": "Affichage des tâches avec des agents au travail"
+    },
+    "agent_live": {
+      "is_waiting_local_directory": "{{name}} attend le répertoire local",
+      "queued_elapsed_prefix": "en file d'attente depuis {{elapsed}}",
+      "stop_button": "Arrêter",
+      "tool_count_one": "{{count}} outil",
+      "tool_count_other": "{{count}} outils",
+      "transcript_button": "Voir la transcription"
+    },
+    "agent_question": {
+      "answer_label": "Votre réponse à : {{question}}",
+      "answer_placeholder": "Votre réponse",
+      "approve": "Approuver le plan",
+      "ask_title": "L'agent attend votre réponse",
+      "auto_approve_hint": "Validera l'option par défaut à {{time}} si vous ne répondez pas",
+      "default_badge": "Par défaut",
+      "failed": "Impossible d'envoyer votre réponse. Réessayez.",
+      "multiline_hint": "Entrée pour une nouvelle ligne. ⌘/Ctrl+Entrée envoie.",
+      "multiple_choices": "Choisissez-en plusieurs",
+      "other_placeholder": "Ou écrivez votre propre réponse",
+      "plan_hint": "Approuvez-le, ou indiquez ce qu'il faut changer.",
+      "plan_title": "Plan à valider",
+      "request_changes": "Demander des modifications",
+      "send": "Répondre",
+      "sending": "Envoi…",
+      "sent": "Réponse envoyée",
+      "single_choice": "Choisissez une option",
+      "submit_shortcut": "⌘/Ctrl+Entrée envoie",
+      "wait_hint": "En attente de votre réponse — reste ouverte jusqu'à votre réponse"
+    },
+    "ask_plan": {
+      "add_comment": "Ajouter un commentaire",
+      "add_passage_comment": "Commenter",
+      "cancel": "Annuler le plan",
+      "cancel_confirm": "Cliquez à nouveau pour annuler",
+      "cancel_edit": "Arrêter la modification",
+      "clear_selection": "Effacer le passage sélectionné",
+      "comment_on_passage": "Que faut-il changer ici ?",
+      "comment_on_selection": "Commenter",
+      "comment_placeholder": "Que faut-il changer ?",
+      "comment_revision": "R{{revision}}",
+      "comment_shortcut": "⌘/Ctrl+Entrée ajoute le commentaire",
+      "comments_empty": "Aucun commentaire.",
+      "comments_heading": "Vos commentaires",
+      "comments_hide": "Masquer les commentaires",
+      "comments_show": "Afficher les commentaires ({{n}})",
+      "comments_threads": "Commentaires",
+      "comments_threads_empty": "Sélectionnez un passage pour le commenter, ou laissez un commentaire sur le plan ci-dessous.",
+      "delivered_badge": "Envoyé",
+      "edit_body": "Texte de la section",
+      "edit_heading": "Titre de la section",
+      "edit_section": "Modifier",
+      "edit_section_named": "Modifier la section {{heading}}",
+      "edit_shortcut": "⌘/Ctrl+Entrée enregistre · Échap annule",
+      "edit_stale": "L'agent a réécrit cette section après le début de votre modification. Le texte plus récent est affiché au-dessus de votre brouillon.",
+      "failed": "Impossible d'enregistrer votre relecture. Réessayez.",
+      "hide_resolved": "Masquer les résolus",
+      "history": "Historique",
+      "history_close": "Fermer l'historique",
+      "history_current": "Actuelle",
+      "history_empty": "Cette section n'a encore aucune écriture enregistrée.",
+      "history_failed": "L'historique n'a pas pu être chargé.",
+      "history_loading": "Chargement de l'historique…",
+      "history_named": "Voir l'historique de {{heading}}",
+      "history_restore": "Restaurer cette version",
+      "history_retry": "Réessayer",
+      "history_revision": "Révision {{revision}}",
+      "history_title": "Historique de {{heading}}",
+      "history_writer_agent": "Agent",
+      "history_writer_member": "Vous",
+      "pending_badge": "En attente",
+      "pending_hint": "{{n}} commentaire(s) de passage seront envoyés à l'agent avec votre verdict.",
+      "plan_changes_requested": "Modifications demandées. En attente de la révision de l'agent.",
+      "plan_draft": "L'agent prépare ce plan — il n'y a encore rien à relire.",
+      "remove_comment": "Supprimer le commentaire",
+      "reply": "Répondre",
+      "reply_placeholder": "Répondre à ce commentaire",
+      "reply_send": "Répondre",
+      "resolve": "Résoudre",
+      "resolved_badge": "Résolu",
+      "revision": "Révision {{revision}}",
+      "revision_back": "Retour à l'actuelle",
+      "revision_switcher": "Afficher une autre révision",
+      "revision_unavailable": "{{heading}} à la révision {{revision}} est antérieur à l'historique enregistré.",
+      "revision_viewing": "Révision {{revision}} sur {{current}} affichée — lecture seule.",
+      "save_section": "Enregistrer la section",
+      "saving_section": "Enregistrement…",
+      "section_empty": "Aucun contenu dans cette section pour l'instant.",
+      "sections_empty": "Ce plan n'a pas encore de sections.",
+      "selection_hint": "Sélectionnez un passage dans une section pour le commenter.",
+      "selection_quote": "« {{quote}} »",
+      "show_resolved": "Afficher {{n}} résolus",
+      "stale_notice": "Le plan a changé depuis son ouverture. La révision actuelle est affichée ci-dessus ; réessayez.",
+      "unknown_author": "Un membre"
+    },
+    "backlog_hint": {
+      "row_backlog_hint": "laisse l'agent en pause",
+      "row_backlog_label": "À planifier",
+      "row_todo_hint": "démarre l'agent",
+      "row_todo_label": "À faire"
+    },
+    "batch": {
+      "delete_dialog_warning": "Tout membre de l'espace de travail peut supprimer des tâches."
+    },
+    "board": {
+      "add_list": "Ajouter une liste",
+      "collapse_list": "Réduire la liste",
+      "column_actions": "Actions de la colonne",
+      "expand_list": "Développer {{name}}",
+      "filter_to_status": "Filtrer sur cet état",
+      "outside_workflow": "Hors du workflow de ce tableau",
+      "rename_list": "Renommer la liste",
+      "rename_list_locked": "Les listes intégrées ne peuvent pas être renommées.",
+      "workflow_columns_note": "Les colonnes viennent du workflow du tableau ; hors projet, les vues utilisent Default."
+    },
+    "comment": {
+      "steer_attachment_notice": "Seul du texte peut être ajouté à une exécution active ; les messages contenant des fichiers sont traités après sa fin.",
+      "trigger_blocked_short_tier_unavailable": "Tier invalide",
+      "trigger_blocked_short_tier_waiting_capacity": "Tier plein — en file",
+      "trigger_blocked_tier_unavailable": "Le tier sélectionné n'existe pas, est désactivé ou n'est pas disponible pour cet agent — corrigez le nom",
+      "trigger_blocked_tier_waiting_capacity": "Le tier sélectionné est plein ou hors ligne — l'exécution est en file et démarrera dès qu'une place se libère",
+      "trigger_click_to_restore": "Ne démarrera pas cette fois. Cliquez pour rétablir.",
+      "trigger_click_to_skip": "Cliquez pour ignorer cette fois.",
+      "trigger_reason_mention_squad_leader": "Dirige un squad mentionné ici.",
+      "trigger_reason_unknown": "Démarrera à partir de ce commentaire.",
+      "trigger_skipped_label": "Ignoré",
+      "trigger_will_start_count_one": "{{count}} agent démarrera à l'envoi",
+      "trigger_will_start_count_other": "{{count}} agents démarreront à l'envoi"
+    },
+    "detail": {
+      "mark_done_tooltip": "Marquer comme terminé",
+      "owner_decisions": "Décisions du propriétaire",
+      "owner_decisions_empty": "Aucune décision enregistrée",
+      "owner_decisions_failed": "Impossible de charger les décisions.",
+      "owner_decisions_loading": "Chargement des décisions…",
+      "owner_decisions_project": "Projet",
+      "owner_decisions_retry": "Réessayer",
+      "owner_decisions_superseded": "Remplacée par « {{decision}} »",
+      "pin_tooltip": "Épingler à la barre latérale",
+      "prop_created": "Création",
+      "prop_created_by": "Créé par",
+      "prop_updated": "Mise à jour",
+      "restore_to_inbox_tooltip": "Restaurer dans la boîte de réception",
+      "section_details": "Détails",
+      "sub_issues_show_less": "Réduire",
+      "sub_issues_show_more_one": "Afficher {{count}} de plus",
+      "sub_issues_show_more_other": "Afficher {{count}} de plus",
+      "unpin_tooltip": "Détacher de la barre latérale"
+    },
+    "dialog": {
+      "close": "Fermer",
+      "size_default": "Largeur par défaut",
+      "size_wide": "Large",
+      "title": "Tâche"
+    },
+    "display": {
+      "group_none": "Aucun regroupement",
+      "show_related_tasks": "Afficher les tâches liées"
+    },
+    "execution_log": {
+      "attribution": {
+        "source_agent_run": "Lancé par une exécution d'agent",
+        "source_creator_fallback": "Dérivé du créateur du ticket"
+      },
+      "compare_aggregate": "Comparaison de l’espace de travail",
+      "compare_aggregate_empty": "Aucune exécution n’a encore été marquée.",
+      "compare_aggregate_loading": "Chargement de la comparaison de l’espace de travail…",
+      "compare_aggregate_votes": "{{marked}} marquées · MOCT {{moct}} % · PowerContext {{powercontext}} % · aucun {{neither}} %",
+      "compare_by_agent": "un agent",
+      "compare_by_member": "un membre",
+      "compare_choice_neither": "Aucun",
+      "compare_choice_powercontext": "PowerContext",
+      "compare_error": "Échec de lecture : {{error}}",
+      "compare_injected": "Injecté ({{backend}})",
+      "compare_mark_title": "Plus utile :",
+      "compare_marked_by": "Enregistré : {{choice}} — par {{who}}",
+      "compare_median": "médiane {{bytes}} o · {{latency}} ms",
+      "compare_metrics": "{{bytes}} o · {{tokens}} tok · {{latency}} ms",
+      "compare_no_block": "Aucun bloc n’a été renvoyé.",
+      "compare_shadow": "Ombre ({{backend}})",
+      "compare_vote_failed": "Impossible d’enregistrer la marque.",
+      "memory_compare": "Comparaison de mémoire",
+      "memory_empty": "Aucune mémoire n’a été injectée.",
+      "memory_load_failed": "Impossible de charger le rapport mémoire.",
+      "memory_loading": "Chargement du rapport mémoire...",
+      "memory_report": "Mémoire injectée",
+      "memory_retry": "Réessayer",
+      "memory_tools_empty": "Aucun appel d’outil de mémoire dans cette exécution.",
+      "memory_tools_error": "Erreur d’exécution : {{error}}",
+      "memory_tools_no_result": "Aucun résultat n’a été enregistré pour cet appel.",
+      "memory_tools_title": "Outils de mémoire utilisés dans cette exécution",
+      "memory_tools_truncated": "Résultat tronqué.",
+      "memory_tools_unavailable": "La transcription de l’exécution est indisponible : les appels d’outils de mémoire ne peuvent pas être listés.",
+      "open_session_tooltip": "Open session",
+      "sparkline_now": "Maintenant",
+      "steer_aria": "Envoyer un message à cette exécution",
+      "steer_failed": "Impossible d’envoyer le message",
+      "steer_hint_queue": "File — tour suivant",
+      "steer_hint_steer": "Orienter — maintenant",
+      "steer_now": "Orienter",
+      "steer_placeholder": "Message pour cette exécution…",
+      "steer_promote": "Orienter maintenant",
+      "steer_promote_failed": "Impossible d’orienter ce message",
+      "steer_promoted": "Orienté vers l’exécution en cours",
+      "steer_queue": "Mettre en file",
+      "steer_queued": "En file pour le tour suivant",
+      "steer_sent": "Envoyé à l’exécution en cours",
+      "steer_target": "Exécution {{id}}",
+      "steer_tooltip": "Orienter ou mettre en file un message",
+      "strip_aria": "Coût par exécution — ouvrir la chronologie",
+      "strip_no_usage": "Aucune consommation enregistrée",
+      "tier_auto_detail": "Tier {{name}}, choisi par le résolveur.",
+      "tier_explicit_detail": "Épinglé au tier {{name}} par l'expéditeur.",
+      "tier_explicit_short": "{{name}} · explicite",
+      "tier_failover_detail": "Basculé depuis {{name}} : {{reason}}.",
+      "tier_parked_detail": "Épinglé au tier {{name}} — en attente d'une place. L'exécution utilisera ce tier, jamais un autre.",
+      "tier_parked_short": "{{name}} · en attente"
+    },
+    "labels_panel": {
+      "cancel_aria": "Annuler",
+      "delete_dialog_cancel": "Annuler",
+      "delete_dialog_confirm": "Supprimer",
+      "delete_dialog_desc_prefix": "L'étiquette ",
+      "delete_dialog_desc_suffix": " sera retirée de toutes les tâches. Cette action est irréversible.",
+      "new_aria": "Nom de la nouvelle étiquette",
+      "pick_color_aria": "Choisir une couleur",
+      "save_aria": "Enregistrer"
+    },
+    "list": {
+      "collapse_sub_issues": "Réduire les sous-tâches",
+      "expand_sub_issues": "Développer les sous-tâches"
+    },
+    "page": {
+      "breadcrumb_title": "Tâches",
+      "breadcrumb_workspace_fallback": "Espace de travail"
+    },
+    "pickers": {
+      "assignee": {
+        "agent_runtime_required": "Associez un runtime avant d'assigner du travail à cet agent",
+        "squad_runtime_required": "Associez un runtime au chef de ce squad avant d'assigner du travail"
+      },
+      "label": {
+        "manage_dialog_title": "Gérer les étiquettes"
+      },
+      "tier": {
+        "back_to_models": "← Modèles",
+        "pick_model": "Modèle",
+        "pick_model_count": "{{count}} correspondance(s)",
+        "pick_runtime": "Runtime",
+        "tier_auto": "Auto (le résolveur choisit)",
+        "tier_group": "Tier pour cette exécution",
+        "tier_none_hint": "Aucun tier disponible"
+      }
+    },
+    "plugins": {
+      "hook_activity": "Appels récents",
+      "hook_never_run": "Ce hook n'a encore jamais été exécuté."
+    },
+    "questions": {
+      "answer_failed": "Impossible d'envoyer la réponse",
+      "answered_toast": "Réponse envoyée",
+      "expires_at": "Expire à {{time}}",
+      "multi_select_hint": "Sélectionnez tout ce qui s'applique",
+      "other_placeholder": "Ou saisissez une réponse",
+      "section_title": "En attente de votre réponse",
+      "submit": "Répondre"
+    },
+    "runs_timeline": {
+      "detail_session": "Session",
+      "detail_session_start": "Démarrage de session",
+      "detail_work_dir": "Répertoire de travail",
+      "session_start_fresh": "Nouvelle",
+      "session_start_resumed": "Reprise (cache chaud)",
+      "session_start_seeded": "Amorcée depuis {{session}}",
+      "stat_elapsed": "Écoulé"
+    },
+    "save_view": {
+      "add_filter": "Ajouter un filtre",
+      "cancel": "Annuler",
+      "create": "Créer la vue",
+      "custom_property": "Propriété personnalisée",
+      "default_hint": "L'aspect initial de cette vue pour les membres ; chacun peut ensuite l'ajuster pour soi",
+      "display_defaults": "Affichage par défaut",
+      "edit_title": "Modifier la vue",
+      "filters_label": "Filtres",
+      "hint_my_any": "Fondée sur Mes tâches · Toutes",
+      "hint_my_assigned": "Fondée sur Mes tâches · Assignées",
+      "hint_my_created": "Fondée sur Mes tâches · Créées",
+      "hint_my_involved": "Fondée sur Mes tâches · Impliqué",
+      "hint_project": "Fondée sur le projet « {{title}} », disponible uniquement sur la page de ce projet",
+      "hint_project_agents": "Fondée sur les tâches du projet « {{title}} » assignées à des agents, disponible uniquement sur la page de ce projet",
+      "hint_project_members": "Fondée sur les tâches du projet « {{title}} » assignées à des membres, disponible uniquement sur la page de ce projet",
+      "hint_workspace": "Fondée sur toutes les tâches de l'espace de travail",
+      "hint_workspace_agents": "Fondée sur les tâches de l'espace de travail assignées à des agents",
+      "hint_workspace_members": "Fondée sur les tâches de l'espace de travail assignées à des membres",
+      "layout_label": "Disposition",
+      "my_private_note": "Les vues Mes tâches ne sont visibles que par vous",
+      "name_label": "Nom",
+      "name_placeholder": "ex. À relire",
+      "name_required": "Saisissez un nom de vue",
+      "title": "Enregistrer comme vue",
+      "toast_conflict": "Quelqu'un d'autre a modifié cette vue — rouvrez-la et réessayez",
+      "toast_created": "Vue créée",
+      "toast_failed": "Échec de la création de la vue",
+      "toast_updated": "Vue mise à jour",
+      "update": "Enregistrer les modifications",
+      "visibility_label": "Visibilité",
+      "visibility_private": "Visible par moi seul",
+      "visibility_workspace": "Visible par les membres de l'espace de travail"
+    },
+    "scope": {
+      "agents_label": "Agents",
+      "all_description": "Toutes les tâches de cet espace de travail"
+    },
+    "table": {
+      "export_success": "{{count}} tâches exportées",
+      "group_active": "Regroupement : {{group}}",
+      "quick_create_placeholder": "Ajouter une tâche…",
+      "quick_create_submit": "Ajouter"
+    },
+    "timeline": {
+      "order_newest_first": "Plus récents d'abord",
+      "order_oldest_first": "Plus anciens d'abord",
+      "order_toggle_hint": "Changer l'ordre de la chronologie"
+    },
+    "view_bar": {
+      "builtin_tag": "Intégrée",
+      "context_edit": "Modifier la vue",
+      "context_pin": "Épingler à la barre latérale",
+      "context_unpin": "Détacher de la barre latérale",
+      "delete": "Supprimer",
+      "delete_description": "« {{name}} » sera supprimée pour toutes les personnes qui peuvent la voir",
+      "delete_title": "Supprimer la vue ?",
+      "drag_handle": "Faire glisser pour réorganiser",
+      "manage_hint": "L'ordre et la visibilité ne concernent que vous",
+      "manage_title": "Gérer les vues",
+      "menu_label": "Vues",
+      "menu_manage": "Gérer les vues",
+      "menu_new": "Nouvelle vue",
+      "more_label": "Plus de vues",
+      "row_hide": "Masquer de la barre",
+      "row_menu": "Plus d'actions",
+      "row_show": "Afficher sur la barre",
+      "toast_deleted": "Vue supprimée",
+      "visible_toggle": "Afficher dans la barre de vues"
+    },
+    "view_selector": {
+      "edit": "Modifier la vue",
+      "empty": "Aucune vue enregistrée pour l'instant",
+      "exit": "Quitter la vue",
+      "private_group": "Privées",
+      "shared_group": "Partagées avec l'espace de travail",
+      "trigger": "Vues",
+      "unavailable": "Cette vue n'est plus disponible"
+    },
+    "views": {
+      "builtin": {
+        "snoozed": "Reportés",
+        "unread": "Non lues"
+      }
+    },
+    "wakeups": {
+      "create": {
+        "events_selected": "{{count}} événements"
+      },
+      "disabled_state": "Désactivé",
+      "system": {
+        "blocked_member": "Responsable humain ; il reçoit une notification",
+        "notify_member": "Notifier {{name}} dans sa boîte de réception",
+        "remaining_one": "encore {{count}}",
+        "remaining_other": "encore {{count}}",
+        "turned_off": "Désactivé pour cette tâche",
+        "wake_assignee": "Réveiller le responsable {{name}}"
+      },
+      "turn_off": "Désactiver",
+      "upcoming": "{{count}} règles de réveil activées"
+    },
+    "workflows": {
+      "detail": {
+        "follows_project": "(selon le projet)"
+      },
+      "editor": {
+        "next_hint": "C’est le responsable qui déplace le ticket, et il ne le renvoie que pour une reprise, pas pour un blocage. La fin d’une exécution ne change jamais l’état."
+      },
+      "mapping": {
+        "confirm_save": "Déplacer et enregistrer"
+      },
+      "menu": {
+        "switch": "Changer de workflow",
+        "view_flow": "Voir tout le flux"
+      },
+      "picker": {
+        "header": "{{workflow}} · selon le projet « {{project}} »",
+        "header_no_project": "Statuts {{workflow}} · sans projet"
+      },
+      "settings": {
+        "default_projects": "Projets sans workflow",
+        "no_handoffs": "Sans passage de relais"
+      }
     }
   },
   "settings": {
@@ -474,6 +881,37 @@
       "description_label": "Description",
       "duplicate": "Ce dépôt est déjà ajouté.",
       "actions_aria": "Actions pour {{url}}"
+    }
+  },
+  "inbox": {
+    "detail": {
+      "empty": "Votre boîte de réception est vide",
+      "open_memory": "Ouvrir la mémoire"
+    },
+    "errors": {
+      "mark_done_failed": "Échec du marquage comme traité"
+    },
+    "filters": {
+      "no_agents_working": "Aucun agent au travail",
+      "unread_only": "Non lues uniquement"
+    },
+    "kept": {
+      "notification_archived": "Notification archivée"
+    },
+    "list": {
+      "mark_done_tooltip": "Marquer comme traité"
+    },
+    "page": {
+      "back": "Boîte de réception"
+    },
+    "snooze": {
+      "col_back": "Retour",
+      "col_updates": "Pendant le report"
+    },
+    "types": {
+      "agent_question": "Votre réponse attendue",
+      "memory_pending": "Mémoire en attente d’approbation",
+      "plan_review": "Plan à valider"
     }
   }
 }

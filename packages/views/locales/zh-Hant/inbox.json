@@ -1,7 +1,6 @@
 {
   "page": {
-    "title": "收件箱",
-    "back": "收件箱"
+    "title": "收件箱"
   },
   "menu": {
     "mark_all_read": "全部標為已讀",
@@ -32,9 +31,7 @@
     "received_today": "今天",
     "received_last_7_days": "最近 7 天",
     "received_last_30_days": "最近 30 天",
-    "agent_idle": "閒置",
-    "unread_only": "只看未讀",
-    "no_agents_working": "沒有 AI 代理在工作"
+    "agent_idle": "閒置"
   },
   "context_menu": {
     "mark_read": "標為已讀",
@@ -62,8 +59,7 @@
     "actions_aria": "通知操作",
     "load_more": "載入更多",
     "loading_more": "載入中...",
-    "retry": "重試",
-    "mark_done_tooltip": "標為已完成"
+    "retry": "重試"
   },
   "detail": {
     "select_prompt": "選擇一條通知檢視詳情",
@@ -91,9 +87,7 @@
     "autopilot_quota_portal_action": "管理帳單",
     "autopilot_quota_contact_upgrade": "請聯絡工作區所有者或管理員升級方案。",
     "autopilot_quota_contact_addon": "請聯絡工作區所有者或管理員加購執行次數。",
-    "autopilot_quota_contact_addon_or_upgrade": "請聯絡工作區所有者或管理員加購執行次數或升級方案。",
-    "empty": "收件箱為空",
-    "open_memory": "打開記憶"
+    "autopilot_quota_contact_addon_or_upgrade": "請聯絡工作區所有者或管理員加購執行次數或升級方案。"
   },
   "types": {
     "issue_assigned": "已分配",
@@ -128,9 +122,7 @@
     "doc_comment": "文件有新評論",
     "doc_mentioned": "在文件中提到了你",
     "blockers_done": "等待的任務已結束",
-    "agent_question": "等待你的回答",
-    "plan_review": "計畫等待審批",
-    "memory_pending": "等待審批的記憶"
+    "issue_snoozed": "延後提醒"
   },
   "labels": {
     "set_status_to": "狀態設為",
@@ -172,8 +164,7 @@
     "agent_triggered": "已觸發 AI 代理",
     "returns_on_activity": "有新動態時會回到收件箱",
     "next": "下一條",
-    "next_tooltip": "開啟下一條：{{title}}",
-    "notification_archived": "通知已歸檔"
+    "next_tooltip": "開啟下一條：{{title}}"
   },
   "errors": {
     "archived_lookup_failed": "無法載入連結指向的通知",
@@ -193,7 +184,7 @@
     "delete_failed": "無法刪除通知，請重試。",
     "unsubscribe_archive_failed": "取消訂閱失敗",
     "undo_unsubscribe_failed": "復原失敗",
-    "mark_done_failed": "標為已完成失敗"
+    "quick_create_recovery_failed": "無法恢復原始附件，請重試。"
   },
   "delete_dialog": {
     "title": "刪除通知？",
@@ -244,8 +235,8 @@
     "unsnooze_failed": "恢復失敗",
     "view_empty": "沒有延後的項目",
     "view_empty_description": "在收件箱裡延後一個任務，它會在這裡等到時間再回來。",
-    "col_updates": "延後期間",
-    "col_back": "回來時間"
+    "cancel": "取消延後",
+    "toast_cancelled": "已取消延後"
   },
   "auto_archive_prompt": {
     "title": "處理完的通知，可以自動歸檔",

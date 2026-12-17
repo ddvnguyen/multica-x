@@ -20,7 +20,9 @@ func TestAgentPresetCRUDAndWorkspaceGate(t *testing.T) {
 	if err := testPool.QueryRow(context.Background(), `SELECT settings FROM workspace WHERE id=$1`, testWorkspaceID).Scan(&previous); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `UPDATE workspace SET settings=$1 WHERE id=$2`, previous, testWorkspaceID) })
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `UPDATE workspace SET settings=$1 WHERE id=$2`, previous, testWorkspaceID)
+	})
 	testPool.Exec(context.Background(), `UPDATE workspace SET settings=COALESCE(settings,'{}'::jsonb)||'{"agent_presets_enabled":true}'::jsonb WHERE id=$1`, testWorkspaceID)
 	agentID, _, _, tierID, _ := tierAgentFixture(t)
 	path := "/api/workspaces/" + testWorkspaceID + "/presets"
@@ -34,8 +36,16 @@ func TestAgentPresetCRUDAndWorkspaceGate(t *testing.T) {
 	if created.Code != http.StatusOK && created.Code != http.StatusCreated {
 		t.Fatalf("create preset: status %d: %s", created.Code, created.Body.String())
 	}
-	var result struct { ID string `json:"id"`; WorkspaceID string `json:"workspace_id"`; Name string `json:"name"`; AgentID string `json:"agent_id"`; TierID string `json:"tier_id"` }
-	if err := json.Unmarshal(created.Body.Bytes(), &result); err != nil { t.Fatal(err) }
+	var result struct {
+		ID          string `json:"id"`
+		WorkspaceID string `json:"workspace_id"`
+		Name        string `json:"name"`
+		AgentID     string `json:"agent_id"`
+		TierID      string `json:"tier_id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
 	if result.ID == "" || result.WorkspaceID != testWorkspaceID || result.AgentID != agentID || result.TierID != tierID {
 		t.Fatalf("unexpected preset response: %+v", result)
 	}
@@ -43,7 +53,9 @@ func TestAgentPresetCRUDAndWorkspaceGate(t *testing.T) {
 		t.Fatalf("case-insensitive duplicate status=%d body=%s", duplicate.Code, duplicate.Body.String())
 	}
 	listed := testutil.Call(t, testHandler.ListAgentPresets, withURLParam(newRequestAs(testUserID, http.MethodGet, path, nil), "id", testWorkspaceID)).Want(http.StatusOK).Text()
-	if !strings.Contains(listed, `"name":"Architect Sonnet"`) { t.Fatalf("list omitted preset: %s", listed) }
+	if !strings.Contains(listed, `"name":"Architect Sonnet"`) {
+		t.Fatalf("list omitted preset: %s", listed)
+	}
 	deleted := testutil.Call(t, testHandler.DeleteAgentPreset, withURLParams(newRequestAs(testUserID, http.MethodDelete, path+"/"+result.ID, nil), "id", testWorkspaceID, "presetId", result.ID))
 	deleted.Want(http.StatusNoContent)
 }

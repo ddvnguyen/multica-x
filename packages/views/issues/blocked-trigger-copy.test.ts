@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { blockedReasonLabel, blockedShortReasonLabel } from "./blocked-trigger-copy";
 import en from "../locales/en/issues.json";
+import moctEn from "../locales/en/moct.json";
 
 // A blocked mention's copy has to name the fix the user actually has. An unbound
 // agent (agent_runtime_required) and an agent whose machine is offline
@@ -22,10 +23,18 @@ const t = ((selector: (bundle: unknown) => Leaf) => {
   return value;
 }) as Parameters<typeof blockedReasonLabel>[1];
 
+const tMoct = ((selector: (bundle: unknown) => Leaf) => {
+  const value = selector(moctEn as unknown);
+  if (typeof value !== "string") {
+    throw new Error("selector did not resolve to a string");
+  }
+  return value;
+}) as Parameters<typeof blockedReasonLabel>[2];
+
 describe("blocked trigger copy", () => {
   it("distinguishes an unbound agent from an offline runtime", () => {
-    const unbound = blockedReasonLabel("agent_runtime_required", t);
-    const offline = blockedReasonLabel("runtime_offline", t);
+    const unbound = blockedReasonLabel("agent_runtime_required", t, tMoct);
+    const offline = blockedReasonLabel("runtime_offline", t, tMoct);
 
     expect(unbound).not.toBe(offline);
     expect(unbound).toBe(en.comment.trigger_blocked_agent_runtime_required);
@@ -35,8 +44,8 @@ describe("blocked trigger copy", () => {
   });
 
   it("distinguishes them in the short chip label too", () => {
-    const unbound = blockedShortReasonLabel("agent_runtime_required", t);
-    const offline = blockedShortReasonLabel("runtime_offline", t);
+    const unbound = blockedShortReasonLabel("agent_runtime_required", t, tMoct);
+    const offline = blockedShortReasonLabel("runtime_offline", t, tMoct);
 
     expect(unbound).not.toBe(offline);
     expect(unbound).toBe(en.comment.trigger_blocked_short_agent_runtime_required);
@@ -46,13 +55,13 @@ describe("blocked trigger copy", () => {
   // its CLI cannot run there. "Offline" copy would send the user to reconnect
   // something that is already connected.
   it("distinguishes an unusable runtime from an offline one", () => {
-    const unusable = blockedReasonLabel("runtime_unusable", t);
-    const offline = blockedReasonLabel("runtime_offline", t);
+    const unusable = blockedReasonLabel("runtime_unusable", t, tMoct);
+    const offline = blockedReasonLabel("runtime_offline", t, tMoct);
 
     expect(unusable).not.toBe(offline);
     expect(unusable).toBe(en.comment.trigger_blocked_runtime_unusable);
     expect(unusable.toLowerCase()).not.toContain("offline");
-    expect(blockedShortReasonLabel("runtime_unusable", t)).toBe(
+    expect(blockedShortReasonLabel("runtime_unusable", t, tMoct)).toBe(
       en.comment.trigger_blocked_short_runtime_unusable,
     );
   });
@@ -62,13 +71,13 @@ describe("blocked trigger copy", () => {
   // the copy must name the two real fixes and must not read as a transient
   // failure.
   it("gives runtime_access_denied dedicated actionable copy", () => {
-    const denied = blockedReasonLabel("runtime_access_denied", t);
+    const denied = blockedReasonLabel("runtime_access_denied", t, tMoct);
 
     expect(denied).toBe(en.comment.trigger_blocked_runtime_access_denied);
     expect(denied.toLowerCase()).toContain("public");
     expect(denied.toLowerCase()).toContain("bind");
     expect(denied.toLowerCase()).not.toContain("try again");
-    expect(blockedShortReasonLabel("runtime_access_denied", t)).toBe(
+    expect(blockedShortReasonLabel("runtime_access_denied", t, tMoct)).toBe(
       en.comment.trigger_blocked_short_runtime_access_denied,
     );
   });
@@ -77,20 +86,20 @@ describe("blocked trigger copy", () => {
   // reinstall the unusable copy asks for fixes nothing. Sharing one label was
   // what told DSH users to reinstall a CLI that was never the problem.
   it("distinguishes a missing runtime profile from an unusable CLI", () => {
-    const missingProfile = blockedReasonLabel("runtime_profile_missing", t);
+    const missingProfile = blockedReasonLabel("runtime_profile_missing", t, tMoct);
 
     expect(missingProfile).toBe(en.comment.trigger_blocked_runtime_profile_missing);
-    expect(missingProfile).not.toBe(blockedReasonLabel("runtime_unusable", t));
+    expect(missingProfile).not.toBe(blockedReasonLabel("runtime_unusable", t, tMoct));
     expect(missingProfile).not.toBe(en.comment.trigger_blocked_generic);
     expect(missingProfile.toLowerCase()).not.toContain("reinstall");
-    expect(blockedShortReasonLabel("runtime_profile_missing", t)).toBe(
+    expect(blockedShortReasonLabel("runtime_profile_missing", t, tMoct)).toBe(
       en.comment.trigger_blocked_short_runtime_profile_missing,
     );
   });
 
   it("degrades an unknown code to the generic label", () => {
-    expect(blockedReasonLabel("some_future_code", t)).toBe(en.comment.trigger_blocked_generic);
-    expect(blockedShortReasonLabel("some_future_code", t)).toBe(
+    expect(blockedReasonLabel("some_future_code", t, tMoct)).toBe(en.comment.trigger_blocked_generic);
+    expect(blockedShortReasonLabel("some_future_code", t, tMoct)).toBe(
       en.comment.trigger_blocked_short_generic,
     );
   });

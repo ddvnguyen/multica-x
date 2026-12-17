@@ -1,7 +1,5 @@
 "use client";
 
-import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
-
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight } from "@multica/ui/icons";
@@ -12,9 +10,10 @@ import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
-import { ActorAvatar } from "../../common/actor-avatar";
 import { AppLink, resolveClickIntent, rowLinkInteractiveProps, useIntentNavigate } from "../../navigation";
 import { StatusIcon } from "./status-icon";
+import { ActorAvatar } from "../../common/actor-avatar";
+import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
 import { useT } from "../../i18n";
 
 // Duplicate marks (MUL-7349). A duplicate is a cancelled issue that remembers
@@ -89,6 +88,9 @@ export function IssueDuplicateBanner({
  * Sidebar list of the issues marked as duplicates of this one. Every entry is
  * cancelled, so a status icon would say the same thing on each row; the
  * reporter is the signal — several faces means several people hit this.
+ *
+ * Fork UI restored after the upstream merge dropped this component (the
+ * upstream file won); issue-detail still renders it in the sidebar.
  */
 export function IssueDuplicatesSection({ issueId }: { issueId: string }) {
   const { t } = useT("issues");

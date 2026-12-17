@@ -23,7 +23,7 @@ import { useLocale, useT } from "../../i18n";
 // the section disappears entirely once the last one is answered or expires.
 
 export function OpenQuestionsSection({ issueId }: { issueId: string }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const [open, setOpen] = useState(true);
   const { data: questions = [] } = useQuery(issueOpenQuestionsOptions(issueId));
 
@@ -37,7 +37,7 @@ export function OpenQuestionsSection({ issueId }: { issueId: string }) {
         onClick={() => setOpen(!open)}
       >
         <CircleHelp className="size-3.5 shrink-0 text-warning" />
-        {t(($) => $.questions.section_title)}{" "}
+        {tMoct(($) => $.issues.questions.section_title)}{" "}
         <span className="rounded-xs bg-warning/15 px-1 text-micro font-medium tabular-nums text-warning">
           {questions.length}
         </span>
@@ -57,7 +57,7 @@ export function OpenQuestionsSection({ issueId }: { issueId: string }) {
 }
 
 function QuestionCard({ question }: { question: Question }) {
-  const { t } = useT("issues");
+  const { t: tMoct2 } = useT("moct");
   const locale = useLocale();
   const qc = useQueryClient();
   // Multi-select questions accumulate a set and submit once; single-select
@@ -68,14 +68,14 @@ function QuestionCard({ question }: { question: Question }) {
   const answer = useMutation({
     mutationFn: (value: string) => api.answerQuestion(question.id, value),
     onSuccess: () => {
-      toast.success(t(($) => $.questions.answered_toast));
+      toast.success(tMoct2(($) => $.issues.questions.answered_toast));
       void qc.invalidateQueries({ queryKey: issueKeys.questionsAll() });
     },
     onError: (err) => {
       // The server rejects a stale answer with a 409 whose message ("question
       // has expired") is more useful than a generic failure, so surface it.
       const detail = err instanceof Error ? err.message : "";
-      toast.error(detail || t(($) => $.questions.answer_failed));
+      toast.error(detail || tMoct2(($) => $.issues.questions.answer_failed));
       void qc.invalidateQueries({ queryKey: issueKeys.questionsAll() });
     },
   });
@@ -136,7 +136,7 @@ function QuestionCard({ question }: { question: Question }) {
               disabled={selected.length === 0 || answer.isPending}
               onClick={() => submit(selected.join(", "))}
             >
-              {t(($) => $.questions.submit)}
+              {tMoct2(($) => $.issues.questions.submit)}
             </Button>
           )}
         </div>
@@ -149,7 +149,7 @@ function QuestionCard({ question }: { question: Question }) {
           onKeyDown={(e) => {
             if (e.key === "Enter") submit(text);
           }}
-          placeholder={t(($) => $.questions.other_placeholder)}
+          placeholder={tMoct2(($) => $.issues.questions.other_placeholder)}
           disabled={answer.isPending}
           className="h-7 text-caption"
         />
@@ -160,12 +160,12 @@ function QuestionCard({ question }: { question: Question }) {
           disabled={!text.trim() || answer.isPending}
           onClick={() => submit(text)}
         >
-          {t(($) => $.questions.submit)}
+          {tMoct2(($) => $.issues.questions.submit)}
         </Button>
       </div>
 
       <div className="mt-1 text-micro text-muted-foreground">
-        {t(($) => $.questions.expires_at, {
+        {tMoct2(($) => $.issues.questions.expires_at, {
           time: deadline.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }),
         })}
       </div>

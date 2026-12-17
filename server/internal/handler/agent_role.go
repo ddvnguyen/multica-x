@@ -147,7 +147,8 @@ func (h *Handler) createRoleAgent(
 		return
 	}
 
-	avatarURL, ok := h.newAgentAvatar(w, r, req.AvatarURL)
+	existingAvatars, _ := h.Queries.ListActiveAgentAvatars(r.Context(), wsUUID)
+	avatarURL, ok := h.newAgentAvatar(w, r, req.AvatarURL, existingAvatars)
 	if !ok {
 		return
 	}

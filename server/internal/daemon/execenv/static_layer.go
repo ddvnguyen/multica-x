@@ -136,7 +136,7 @@ func BuildStaticLayer(input StaticLayerInput) string {
 	writeIssueBodyFormatting(&b)
 	if input.kind == kindIssue {
 		writeCommentFormatting(&b, input.desktop)
-		writeMentions(&b, input.desktop, input.docsEnabled)
+		writeMentions(&b, input.desktop, input.docsEnabled, input.kind)
 	}
 	writeAlwaysUseCLI(&b)
 	writeOutputStatic(&b, input)

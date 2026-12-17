@@ -23,6 +23,8 @@ printf '%s\n' '{"type":"tool_call","subtype":"started","call_id":"bg","tool_call
 printf '%s\n' '{"type":"tool_call","subtype":"completed","call_id":"bg","tool_call":{"shellToolCall":{"result":{"isBackground":true,"success":{"pid":-1}}}}}'
 exec sleep 30
 `
+	// Not os.WriteFile: a parallel sibling that forks while the write fd is
+	// open makes the exec below fail with ETXTBSY on Linux.
 	writeTestExecutable(t, fake, []byte(script))
 	backend, err := agent.New("cursor", agent.Config{ExecutablePath: fake, Logger: slog.Default()})
 	if err != nil {

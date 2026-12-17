@@ -38,7 +38,7 @@ export type { PageScope } from "./page-chrome";
 export { DashboardGuard } from "./dashboard-guard";
 export { AppShellCard, DashboardLayout } from "./dashboard-layout";
 export { useDashboardGuard } from "./use-dashboard-guard";
-export { AppShellCanvasSkeleton, AppShellSkeleton, WorkspaceLoader } from "./workspace-loader";
+export { AppShellCanvasSkeleton, AppShellSkeleton } from "./workspace-loader";
 export { WorkspacePresencePrefetch } from "./workspace-presence-prefetch";
 export { GlobalShortcuts } from "./global-shortcuts";
 export { NewIssueButton, SearchButton, openCreateIssueForPath } from "./global-actions";

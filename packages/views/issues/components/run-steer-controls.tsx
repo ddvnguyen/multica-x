@@ -68,7 +68,7 @@ function SteerableRun({
   issueId: string;
   className?: string;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const workspaceId = useWorkspaceId();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -93,12 +93,12 @@ function SteerableRun({
       setOpen(false);
       toast.success(
         mode === "queue"
-          ? t(($) => $.execution_log.steer_queued)
-          : t(($) => $.execution_log.steer_sent),
+          ? tMoct(($) => $.issues.execution_log.steer_queued)
+          : tMoct(($) => $.issues.execution_log.steer_sent),
       );
     } catch (error) {
       // The draft stays: a refused or failed send is retried from here.
-      toast.error(error instanceof Error ? error.message : t(($) => $.execution_log.steer_failed));
+      toast.error(error instanceof Error ? error.message : tMoct(($) => $.issues.execution_log.steer_failed));
     } finally {
       setSending(null);
     }
@@ -113,7 +113,7 @@ function SteerableRun({
               render={
                 <button
                   type="button"
-                  aria-label={t(($) => $.execution_log.steer_aria)}
+                  aria-label={tMoct(($) => $.issues.execution_log.steer_aria)}
                   className={cn(
                     "flex items-center justify-center rounded-xs p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
                     className,
@@ -125,25 +125,25 @@ function SteerableRun({
             />
           }
         />
-        <TooltipContent>{t(($) => $.execution_log.steer_tooltip)}</TooltipContent>
+        <TooltipContent>{tMoct(($) => $.issues.execution_log.steer_tooltip)}</TooltipContent>
       </Tooltip>
       <PopoverContent align="end" side="top" className="w-80 p-2">
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2 text-micro text-muted-foreground">
             <span className="truncate">
-              {t(($) => $.execution_log.steer_target, { id: task.id.slice(0, 8) })}
+              {tMoct(($) => $.issues.execution_log.steer_target, { id: task.id.slice(0, 8) })}
             </span>
             <span className="shrink-0">
               {defaultMode === "queue"
-                ? t(($) => $.execution_log.steer_hint_queue)
-                : t(($) => $.execution_log.steer_hint_steer)}
+                ? tMoct(($) => $.issues.execution_log.steer_hint_queue)
+                : tMoct(($) => $.issues.execution_log.steer_hint_steer)}
             </span>
           </div>
           <textarea
             autoFocus
             value={draft}
             rows={3}
-            placeholder={t(($) => $.execution_log.steer_placeholder)}
+            placeholder={tMoct(($) => $.issues.execution_log.steer_placeholder)}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
@@ -171,7 +171,7 @@ function SteerableRun({
                 )}
               >
                 {sending === "queue" && <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />}
-                {t(($) => $.execution_log.steer_queue)}
+                {tMoct(($) => $.issues.execution_log.steer_queue)}
               </button>
             )}
             <button
@@ -186,7 +186,7 @@ function SteerableRun({
               )}
             >
               {sending === "steer" && <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />}
-              {t(($) => $.execution_log.steer_now)}
+              {tMoct(($) => $.issues.execution_log.steer_now)}
             </button>
           </div>
         </div>

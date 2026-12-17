@@ -135,6 +135,7 @@ function appendTimelineEntry(
 
 export function useIssueTimeline(issueId: string, userId?: string, focusCommentId?: string) {
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const qc = useQueryClient();
 
   const query = useQuery(issueTimelineOptions(issueId));
@@ -379,7 +380,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
           toast.warning(
             t(($) => $.comment.posted_partial_trigger_named, {
               name,
-              reason: blockedShortReasonLabel(outcome.reason_code, t),
+              reason: blockedShortReasonLabel(outcome.reason_code, t, tMoct),
             }),
           );
           return;
@@ -389,7 +390,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         t(($) => $.comment.posted_partial_trigger, { count: unhandled.length }),
       );
     },
-    [t],
+    [t, tMoct],
   );
 
   const submitComment = useCallback(

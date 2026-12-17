@@ -427,6 +427,7 @@ function AssigneeOptions({
 }) {
   const [tierAgent, setTierAgent] = useState<{ id: string; name: string } | null>(null);
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const { userId, memberRole, agents, recent, filteredMembers, filteredAgents, filteredRoles, filteredSquads, filteredPresets } =
     choices;
   const recordPick = useRecordAssigneePick();
@@ -586,7 +587,7 @@ function AssigneeOptions({
                   !decision.allowed
                     ? decision.message
                     : !runtimeBound
-                      ? t(($) => $.pickers.assignee.agent_runtime_required)
+                      ? tMoct(($) => $.issues.pickers.assignee.agent_runtime_required)
                       : undefined
                 }
                 onClick={() => {
@@ -608,7 +609,7 @@ function AssigneeOptions({
       )}
 
       {filteredRoles.length > 0 && (
-        <PickerSection label={t(($) => $.pickers.assignee.roles_group)}>
+        <PickerSection label={tMoct(($) => $.issues.pickers.assignee.roles_group)}>
           {filteredRoles.map((a) => {
             const decision = canAssignAgentToIssue(a, {
               userId,
@@ -644,7 +645,7 @@ function AssigneeOptions({
                 <ActorAvatar actorType="agent" actorId={a.id} size="sm" showStatusDot />
                 <span className={`truncate ${allowed ? "" : "text-muted-foreground"}`}>{a.name}</span>
                 <span className="ml-auto shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-caption text-muted-foreground">
-                  {t(($) => $.pickers.assignee.role_badge)}
+                  {tMoct(($) => $.issues.pickers.assignee.role_badge)}
                 </span>
                 {a.visibility === "private" && (
                   <Lock className="h-3 w-3 text-muted-foreground" />
@@ -696,7 +697,7 @@ function TierStep({
   onBack: () => void;
   onPick: (tierId: string | null) => void;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct2 } = useT("moct");
   const wsId = useWorkspaceId();
   const { data: tiers = [] } = useQuery(modelTiersOptions(wsId));
   // A Role reads its own role table (one query, cached per role); a Role
@@ -718,7 +719,7 @@ function TierStep({
       <PickerItem selected={false} onClick={onBack}>
         <span className="text-muted-foreground">← {agentName}</span>
       </PickerItem>
-      <PickerSection label={t(($) => $.pickers.tier.tier_group)}>
+      <PickerSection label={tMoct2(($) => $.issues.pickers.tier.tier_group)}>
         <TierPickFlow
           tiers={eligible}
           onPick={onPick}

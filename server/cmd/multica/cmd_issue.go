@@ -1203,7 +1203,7 @@ func runIssuePullRequests(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
@@ -1425,17 +1425,29 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	// The endpoint takes the key itself, so this is the only issue GET; a key
+	// is not resolved to a UUID first (that fetched the issue twice).
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
 
+	output, _ := cmd.Flags().GetString("output")
+	path := "/api/issues/" + issueRef.ID
+	if output != "table" {
+		// JSON output carries pinned_comments; take them from this response
+		// instead of a second request (MUL-11318).
+		path += "?include=pinned_comments"
+	}
 	var issue map[string]any
-	if err := client.GetJSON(ctx, "/api/issues/"+issueRef.ID, &issue); err != nil {
+	if err := client.GetJSON(ctx, path, &issue); err != nil {
 		return fmt.Errorf("get issue: %w", err)
 	}
+	issueID := strVal(issue, "id")
+	if issueID == "" {
+		issueID = issueRef.ID
+	}
 
-	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
 		actors := loadActorDisplayLookup(ctx, client)
 		assignee := formatAssignee(issue, actors)
@@ -1467,17 +1479,29 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
-	if pinned, ok := loadPinnedComments(ctx, client, issueRef.ID); ok {
+	pinned, ok := issue["pinned_comments"].([]any)
+	if !ok {
+		// Servers older than ?include=pinned_comments ignore it, and a newer
+		// one leaves the field out when loading the pins failed.
+		pinned, ok = loadPinnedComments(ctx, client, issueID)
+	}
+	if ok {
+		for _, c := range pinned {
+			if m, isMap := c.(map[string]any); isMap {
+				delete(m, "reactions")
+			}
+		}
 		issue["pinned_comments"] = pinned
 	}
 	return cli.PrintJSON(os.Stdout, issue)
 }
 
-// loadPinnedComments fetches the issue's pinned comments for `issue get`.
+// loadPinnedComments fetches the issue's pinned comments from their own
+// endpoint, for servers whose issue response does not carry them.
 // A failure leaves the field out rather than failing the read: the issue is
 // what was asked for, and servers older than the endpoint answer 404.
-func loadPinnedComments(ctx context.Context, client *cli.APIClient, issueID string) ([]map[string]any, bool) {
-	var pinned []map[string]any
+func loadPinnedComments(ctx context.Context, client *cli.APIClient, issueID string) ([]any, bool) {
+	var pinned []any
 	if err := client.GetJSON(ctx, "/api/issues/"+url.PathEscape(issueID)+"/pinned-comments", &pinned); err != nil {
 		var httpErr *cli.HTTPError
 		if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
@@ -1486,10 +1510,7 @@ func loadPinnedComments(ctx context.Context, client *cli.APIClient, issueID stri
 		return nil, false
 	}
 	if pinned == nil {
-		pinned = []map[string]any{}
-	}
-	for _, c := range pinned {
-		delete(c, "reactions")
+		pinned = []any{}
 	}
 	return pinned, true
 }
@@ -1525,7 +1546,7 @@ func runIssueChildren(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
@@ -2920,7 +2941,7 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
@@ -3218,6 +3239,9 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 		fmt.Fprintf(os.Stderr, "Comment added to issue %s.\n", issueDisplay)
 		reportSteerOutcomes(os.Stderr, steerTargets, result)
 		reportBlockedMentions(os.Stderr, steerTargets, result)
+		if result["no_agent_route"] == true {
+			fmt.Fprintln(os.Stderr, "This comment triggered no agent through mentions or squad routing. If a handoff was intended, check the link and any existing wakeup.")
+		}
 	}
 
 	output, _ := cmd.Flags().GetString("output")
@@ -3457,7 +3481,7 @@ func runIssueRuns(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
@@ -3605,7 +3629,7 @@ func runIssueUsage(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}
@@ -3920,7 +3944,7 @@ func runIssueSubscriberList(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
+	issueRef, err := resolveIssuePathRef(ctx, client, args[0])
 	if err != nil {
 		return fmt.Errorf("resolve issue: %w", err)
 	}

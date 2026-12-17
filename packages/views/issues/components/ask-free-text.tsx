@@ -115,10 +115,10 @@ export const AskFreeText = forwardRef<HTMLTextAreaElement, AskFreeTextProps>(fun
 // The shortcut hint under the field: "⌘/Ctrl+Enter to send". Locale-owned
 // like the plan editors' `edit_shortcut`, not hardcoded.
 export function AskSubmitHint({ id }: { id?: string }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   return (
     <span id={id} className="text-caption text-muted-foreground">
-      {t(($) => $.agent_question.submit_shortcut)}
+      {tMoct(($) => $.issues.agent_question.submit_shortcut)}
     </span>
   );
 }

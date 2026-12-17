@@ -29,17 +29,17 @@ function argumentPreview(call: MemoryToolCall): string {
  * inject above.
  */
 function MemoryToolsUsed({ report }: { report: TaskMemoryReport | undefined }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const tools = report?.memory_tools;
   return (
     <div data-testid="memory-tools-used" className="space-y-2">
       <h4 className="font-medium text-foreground">
-        {t(($) => $.execution_log.memory_tools_title)}
+        {tMoct(($) => $.issues.execution_log.memory_tools_title)}
       </h4>
       {!tools?.available ? (
-        <p>{t(($) => $.execution_log.memory_tools_unavailable)}</p>
+        <p>{tMoct(($) => $.issues.execution_log.memory_tools_unavailable)}</p>
       ) : tools.calls.length === 0 ? (
-        <p>{t(($) => $.execution_log.memory_tools_empty)}</p>
+        <p>{tMoct(($) => $.issues.execution_log.memory_tools_empty)}</p>
       ) : (
         <ol className="space-y-2">
           {tools.calls.map((call) => {
@@ -60,10 +60,10 @@ function MemoryToolsUsed({ report }: { report: TaskMemoryReport | undefined }) {
                 </p>
                 {call.error ? (
                   <p className="mt-1 break-words text-destructive">
-                    {t(($) => $.execution_log.memory_tools_error, { error: call.error })}
+                    {tMoct(($) => $.issues.execution_log.memory_tools_error, { error: call.error })}
                   </p>
                 ) : !call.has_result ? (
-                  <p className="mt-1">{t(($) => $.execution_log.memory_tools_no_result)}</p>
+                  <p className="mt-1">{tMoct(($) => $.issues.execution_log.memory_tools_no_result)}</p>
                 ) : (
                   <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words text-caption">
                     {call.result}
@@ -71,7 +71,7 @@ function MemoryToolsUsed({ report }: { report: TaskMemoryReport | undefined }) {
                 )}
                 {call.result_truncated && (
                   <p className="mt-1 text-caption">
-                    {t(($) => $.execution_log.memory_tools_truncated)}
+                    {tMoct(($) => $.issues.execution_log.memory_tools_truncated)}
                   </p>
                 )}
               </li>
@@ -84,21 +84,21 @@ function MemoryToolsUsed({ report }: { report: TaskMemoryReport | undefined }) {
 }
 
 export function InjectedMemoryReport({ issueId, taskId }: { issueId: string; taskId: string }) {
-  const { t } = useT("issues");
+  const { t: tMoct2 } = useT("moct");
   const report = useQuery(taskMemoryReportOptions(issueId, taskId));
   const memory = report.data?.memory;
   const entries = memory?.entries ?? [];
 
   return (
-    <section aria-label={t(($) => $.execution_log.memory_report)} className="mt-4 min-w-0 border-t border-border/60 pt-3">
-      <h3 className="mb-2 font-medium">{t(($) => $.execution_log.memory_report)}</h3>
+    <section aria-label={tMoct2(($) => $.issues.execution_log.memory_report)} className="mt-4 min-w-0 border-t border-border/60 pt-3">
+      <h3 className="mb-2 font-medium">{tMoct2(($) => $.issues.execution_log.memory_report)}</h3>
       {report.isPending ? (
-        <p role="status" className="text-muted-foreground">{t(($) => $.execution_log.memory_loading)}</p>
+        <p role="status" className="text-muted-foreground">{tMoct2(($) => $.issues.execution_log.memory_loading)}</p>
       ) : report.isError ? (
         <div role="alert" className="text-muted-foreground">
-          <p>{t(($) => $.execution_log.memory_load_failed)}</p>
+          <p>{tMoct2(($) => $.issues.execution_log.memory_load_failed)}</p>
           <button type="button" className="mt-1 underline underline-offset-2" onClick={() => void report.refetch()}>
-            {t(($) => $.execution_log.memory_retry)}
+            {tMoct2(($) => $.issues.execution_log.memory_retry)}
           </button>
         </div>
       ) : (
@@ -106,7 +106,7 @@ export function InjectedMemoryReport({ issueId, taskId }: { issueId: string; tas
           <div className="space-y-2">
             {memory?.note && <p className="break-words">{memory.note}</p>}
             {entries.length === 0 ? (
-              !memory?.note && <p>{t(($) => $.execution_log.memory_empty)}</p>
+              !memory?.note && <p>{tMoct2(($) => $.issues.execution_log.memory_empty)}</p>
             ) : (
               <ul className="space-y-2">
                 {entries.map((entry) => (

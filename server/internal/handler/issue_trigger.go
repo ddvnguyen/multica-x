@@ -255,6 +255,15 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 		if !override.IsZero() {
 			return h.dispatchIssueRunWithTier(ctx, issue, trigger, actorType, actorID, handoffNote, override)
 		}
+		var err error
+		if trigger.WorkflowHandoff {
+			_, err = h.TaskService.EnqueueTaskForWorkflowHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+		} else {
+			_, err = h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+		}
+		if err == nil {
+			return DispatchQueued, ReasonQueued
+		}
 		// M-994: mention + assign coalescing. If this assign is performed by an
 		// agent that recently mentioned the same agent on this issue, fold those
 		// mentions into the new assignment task and drop the mention tasks.

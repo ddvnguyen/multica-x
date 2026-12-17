@@ -131,6 +131,413 @@
       "switch_success": "Cambiado a {{name}}",
       "switch_target_pending": "{{name}} ya tiene una ejecución iniciando en este hilo",
       "switching_agent": "Cambiando..."
+    },
+    "activity": {
+      "wakeup_paused_project_closed": "Activación desactivada: el proyecto de la tarea está cancelado o archivado",
+      "wakeup_paused_stale": "Activación desactivada: la tarea no tiene actividad real desde hace 72 horas",
+      "wakeup_updated": "editó una activación para {{agent}}: {{condition}}"
+    },
+    "agent_activity": {
+      "filter_active_label": "Viendo tareas con agentes trabajando"
+    },
+    "agent_live": {
+      "is_waiting_local_directory": "{{name}} está esperando el directorio local",
+      "queued_elapsed_prefix": "en cola desde hace {{elapsed}}",
+      "stop_button": "Detener",
+      "tool_count_one": "{{count}} herramienta",
+      "tool_count_other": "{{count}} herramientas",
+      "transcript_button": "Ver transcripción"
+    },
+    "agent_question": {
+      "answer_label": "Your answer to: {{question}}",
+      "answer_placeholder": "Your answer",
+      "approve": "Approve plan",
+      "ask_title": "The agent needs your answer",
+      "auto_approve_hint": "Aprobará la opción predeterminada a las {{time}} si no respondes",
+      "default_badge": "Predeterminada",
+      "failed": "Could not send your answer. Try again.",
+      "multiline_hint": "Intro para una línea nueva. ⌘/Ctrl+Intro envía.",
+      "multiple_choices": "Pick any",
+      "other_placeholder": "Or write your own answer",
+      "plan_hint": "Approve it, or say what to change.",
+      "plan_title": "Plan ready for review",
+      "request_changes": "Request changes",
+      "send": "Answer",
+      "sending": "Sending...",
+      "sent": "Answer sent",
+      "single_choice": "Pick one",
+      "submit_shortcut": "⌘/Ctrl+Intro envía",
+      "wait_hint": "Esperando tu respuesta — seguirá abierta hasta que respondas"
+    },
+    "ask_plan": {
+      "add_comment": "Add comment",
+      "add_passage_comment": "Comentar",
+      "cancel": "Cancel plan",
+      "cancel_confirm": "Click again to cancel",
+      "cancel_edit": "Dejar de editar",
+      "clear_selection": "Borrar el pasaje seleccionado",
+      "comment_on_passage": "¿Qué debería cambiar aquí?",
+      "comment_on_selection": "Comentar",
+      "comment_placeholder": "What should change?",
+      "comment_revision": "R{{revision}}",
+      "comment_shortcut": "⌘/Ctrl+Enter añade el comentario",
+      "comments_empty": "No comments yet.",
+      "comments_heading": "Your comments",
+      "comments_hide": "Ocultar comentarios",
+      "comments_show": "Mostrar comentarios ({{n}})",
+      "comments_threads": "Comentarios",
+      "comments_threads_empty": "Selecciona un pasaje para comentarlo, o deja un comentario sobre el plan abajo.",
+      "delivered_badge": "Enviado",
+      "edit_body": "Texto de la sección",
+      "edit_heading": "Título de la sección",
+      "edit_section": "Editar",
+      "edit_section_named": "Editar la sección {{heading}}",
+      "edit_shortcut": "⌘/Ctrl+Enter guarda · Esc cancela",
+      "edit_stale": "El agente escribió esta sección después de que empezaras a editarla. El texto más reciente está sobre tu borrador.",
+      "failed": "Could not record your review. Try again.",
+      "hide_resolved": "Ocultar resueltos",
+      "history": "Historial",
+      "history_close": "Cerrar el historial",
+      "history_current": "Actual",
+      "history_empty": "Esta sección aún no tiene escrituras registradas.",
+      "history_failed": "No se pudo cargar el historial.",
+      "history_loading": "Cargando el historial…",
+      "history_named": "Ver el historial de {{heading}}",
+      "history_restore": "Restaurar esta versión",
+      "history_retry": "Reintentar",
+      "history_revision": "Revisión {{revision}}",
+      "history_title": "Historial de {{heading}}",
+      "history_writer_agent": "Agente",
+      "history_writer_member": "Tú",
+      "pending_badge": "Pendiente",
+      "pending_hint": "{{n}} comentario(s) de pasaje se enviarán al agente con tu veredicto.",
+      "plan_changes_requested": "Changes requested. Waiting for the agent to revise and resubmit.",
+      "plan_draft": "The agent is preparing this plan — there is nothing to review yet.",
+      "remove_comment": "Remove comment",
+      "reply": "Responder",
+      "reply_placeholder": "Responder a este comentario",
+      "reply_send": "Responder",
+      "resolve": "Resolver",
+      "resolved_badge": "Resuelto",
+      "revision": "Revisión {{revision}}",
+      "revision_back": "Volver a la actual",
+      "revision_switcher": "Mostrar otra revisión",
+      "revision_unavailable": "{{heading}} en la revisión {{revision}} es anterior al historial registrado.",
+      "revision_viewing": "Viendo la revisión {{revision}} de {{current}} — solo lectura.",
+      "save_section": "Guardar sección",
+      "saving_section": "Guardando…",
+      "section_empty": "No content in this section yet.",
+      "sections_empty": "Este plan aún no tiene secciones.",
+      "selection_hint": "Selecciona un pasaje de una sección para comentarlo.",
+      "selection_quote": "«{{quote}}»",
+      "show_resolved": "Mostrar {{n}} resueltos",
+      "stale_notice": "El plan cambió desde que lo abriste. Arriba se muestra la revisión actual; inténtalo de nuevo.",
+      "unknown_author": "Un miembro"
+    },
+    "backlog_hint": {
+      "row_backlog_hint": "mantiene el agente en pausa",
+      "row_backlog_label": "Backlog",
+      "row_todo_hint": "inicia el agente",
+      "row_todo_label": "Todo"
+    },
+    "batch": {
+      "delete_dialog_warning": "Any workspace member can delete issues."
+    },
+    "board": {
+      "add_list": "Add list",
+      "collapse_list": "Collapse list",
+      "column_actions": "Column actions",
+      "expand_list": "Expand {{name}}",
+      "filter_to_status": "Filter to this status",
+      "outside_workflow": "Not in this board’s workflow",
+      "rename_list": "Rename list",
+      "rename_list_locked": "Built-in lists cannot be renamed.",
+      "workflow_columns_note": "Columns come from the board’s workflow; views outside a project use Default."
+    },
+    "comment": {
+      "steer_attachment_notice": "Solo se puede añadir texto a una ejecución activa; los mensajes con archivos se atienden cuando termine.",
+      "trigger_blocked_short_tier_unavailable": "Tier inválido",
+      "trigger_blocked_short_tier_waiting_capacity": "Tier lleno — en cola",
+      "trigger_blocked_tier_unavailable": "El tier seleccionado no existe, está desactivado o no está disponible para este agente — corrige el nombre",
+      "trigger_blocked_tier_waiting_capacity": "El tier seleccionado está lleno o sin conexión — la ejecución está en cola y empezará cuando haya capacidad",
+      "trigger_click_to_restore": "No se iniciará esta vez. Haz clic para restaurarlo.",
+      "trigger_click_to_skip": "Haz clic para omitirlo esta vez.",
+      "trigger_reason_mention_squad_leader": "Lidera un squad mencionado aquí.",
+      "trigger_reason_unknown": "Se iniciará a partir de este comentario.",
+      "trigger_skipped_label": "Omitido",
+      "trigger_will_start_count_one": "{{count}} agente se iniciará al enviar",
+      "trigger_will_start_count_other": "{{count}} agentes se iniciarán al enviar"
+    },
+    "detail": {
+      "mark_done_tooltip": "Marcar como hecho",
+      "owner_decisions": "Decisiones del propietario",
+      "owner_decisions_empty": "No hay decisiones registradas",
+      "owner_decisions_failed": "No se pudieron cargar las decisiones.",
+      "owner_decisions_loading": "Cargando decisiones…",
+      "owner_decisions_project": "Proyecto",
+      "owner_decisions_retry": "Reintentar",
+      "owner_decisions_superseded": "Sustituida por “{{decision}}”",
+      "pin_tooltip": "Fijar en la barra lateral",
+      "prop_created": "Creada",
+      "prop_created_by": "Creada por",
+      "prop_updated": "Actualizada",
+      "restore_to_inbox_tooltip": "Restore to inbox",
+      "section_details": "Detalles",
+      "sub_issues_show_less": "Contraer",
+      "sub_issues_show_more_one": "Mostrar {{count}} más",
+      "sub_issues_show_more_other": "Mostrar {{count}} más",
+      "unpin_tooltip": "Dejar de fijar de la barra lateral"
+    },
+    "dialog": {
+      "close": "Cerrar",
+      "size_default": "Ancho predeterminado",
+      "size_wide": "Ancho",
+      "title": "Incidencia"
+    },
+    "display": {
+      "group_none": "Sin agrupar",
+      "show_related_tasks": "Mostrar tareas relacionadas"
+    },
+    "execution_log": {
+      "attribution": {
+        "source_agent_run": "Iniciado por una ejecución de agente",
+        "source_creator_fallback": "Derivado del creador de la incidencia"
+      },
+      "compare_aggregate": "Comparación del espacio de trabajo",
+      "compare_aggregate_empty": "Aún no se ha marcado ninguna ejecución.",
+      "compare_aggregate_loading": "Cargando la comparación del espacio de trabajo…",
+      "compare_aggregate_votes": "{{marked}} marcadas · MOCT {{moct}} % · PowerContext {{powercontext}} % · ninguno {{neither}} %",
+      "compare_by_agent": "un agente",
+      "compare_by_member": "un miembro",
+      "compare_choice_neither": "Ninguno",
+      "compare_choice_powercontext": "PowerContext",
+      "compare_error": "Error de lectura: {{error}}",
+      "compare_injected": "Inyectado ({{backend}})",
+      "compare_mark_title": "Más útil:",
+      "compare_marked_by": "Guardado: {{choice}} — por {{who}}",
+      "compare_median": "mediana {{bytes}} B · {{latency}} ms",
+      "compare_metrics": "{{bytes}} B · {{tokens}} tok · {{latency}} ms",
+      "compare_no_block": "No se devolvió ningún bloque.",
+      "compare_shadow": "Sombra ({{backend}})",
+      "compare_vote_failed": "No se pudo guardar la marca.",
+      "memory_compare": "Comparación de memoria",
+      "memory_empty": "No se inyectó memoria.",
+      "memory_load_failed": "No se pudo cargar el informe de memoria.",
+      "memory_loading": "Cargando informe de memoria...",
+      "memory_report": "Memoria inyectada",
+      "memory_retry": "Reintentar",
+      "memory_tools_empty": "No hay llamadas a herramientas de memoria en esta ejecución.",
+      "memory_tools_error": "Error de la ejecución: {{error}}",
+      "memory_tools_no_result": "No se registró ningún resultado para esta llamada.",
+      "memory_tools_title": "Herramientas de memoria usadas en esta ejecución",
+      "memory_tools_truncated": "Resultado truncado.",
+      "memory_tools_unavailable": "La transcripción de la ejecución no está disponible, así que no se pueden listar las llamadas a herramientas de memoria.",
+      "open_session_tooltip": "Open session",
+      "sparkline_now": "Now",
+      "steer_aria": "Send a message to this run",
+      "steer_failed": "Could not send the message",
+      "steer_hint_queue": "Queue — next turn",
+      "steer_hint_steer": "Steer — now",
+      "steer_now": "Steer",
+      "steer_placeholder": "Message this run…",
+      "steer_promote": "Steer now",
+      "steer_promote_failed": "Could not steer this message",
+      "steer_promoted": "Steered into the running turn",
+      "steer_queue": "Queue",
+      "steer_queued": "Queued for the next turn",
+      "steer_sent": "Sent to the running turn",
+      "steer_target": "Run {{id}}",
+      "steer_tooltip": "Steer or queue a message",
+      "strip_aria": "Coste acumulado a lo largo del tiempo; abre la línea temporal de ejecuciones",
+      "strip_no_usage": "Sin uso registrado",
+      "tier_auto_detail": "Tier {{name}}, elegido por el resolvedor.",
+      "tier_explicit_detail": "Fijado al tier {{name}} por el remitente.",
+      "tier_explicit_short": "{{name}} · explícito",
+      "tier_failover_detail": "Cambiado desde {{name}}: {{reason}}.",
+      "tier_parked_detail": "Fijado al tier {{name}} — esperando un hueco. La ejecución usa este tier, nunca otro.",
+      "tier_parked_short": "{{name}} · en espera"
+    },
+    "labels_panel": {
+      "cancel_aria": "Cancelar",
+      "delete_dialog_cancel": "Cancelar",
+      "delete_dialog_confirm": "Eliminar",
+      "delete_dialog_desc_prefix": "La etiqueta ",
+      "delete_dialog_desc_suffix": " se quitará de todas las tareas. No se puede deshacer.",
+      "new_aria": "Nombre de la etiqueta",
+      "pick_color_aria": "Elegir un color",
+      "save_aria": "Guardar"
+    },
+    "list": {
+      "collapse_sub_issues": "Contraer subtareas",
+      "expand_sub_issues": "Expandir subtareas"
+    },
+    "page": {
+      "breadcrumb_title": "Tareas",
+      "breadcrumb_workspace_fallback": "Espacio de trabajo"
+    },
+    "pickers": {
+      "assignee": {
+        "agent_runtime_required": "Vincula un runtime antes de asignar trabajo a este agente",
+        "squad_runtime_required": "Vincula un runtime al líder de este squad antes de asignar trabajo"
+      },
+      "label": {
+        "manage_dialog_title": "Gestionar etiquetas"
+      },
+      "tier": {
+        "back_to_models": "← Modelos",
+        "pick_model": "Modelo",
+        "pick_model_count": "{{count}} asignación(es)",
+        "pick_runtime": "Runtime",
+        "tier_auto": "Auto (el resolvedor elige)",
+        "tier_group": "Tier para esta ejecución",
+        "tier_none_hint": "No hay tiers disponibles"
+      }
+    },
+    "plugins": {
+      "hook_activity": "Llamadas recientes",
+      "hook_never_run": "Este hook aún no se ha ejecutado."
+    },
+    "questions": {
+      "answer_failed": "No se pudo enviar la respuesta",
+      "answered_toast": "Respuesta enviada",
+      "expires_at": "Caduca a las {{time}}",
+      "multi_select_hint": "Selecciona todas las opciones que correspondan",
+      "other_placeholder": "O escribe tu propia respuesta",
+      "section_title": "Esperando tu respuesta",
+      "submit": "Responder"
+    },
+    "runs_timeline": {
+      "detail_session": "Session",
+      "detail_session_start": "Session start",
+      "detail_work_dir": "Work dir",
+      "session_start_fresh": "Fresh",
+      "session_start_resumed": "Resumed (warm)",
+      "session_start_seeded": "Seeded from {{session}}",
+      "stat_elapsed": "Transcurrido"
+    },
+    "save_view": {
+      "add_filter": "Add filter",
+      "cancel": "Cancel",
+      "create": "Create view",
+      "custom_property": "Custom property",
+      "default_hint": "How members first see this view; everyone can adjust for themselves afterwards",
+      "display_defaults": "Default display",
+      "edit_title": "Edit view",
+      "filters_label": "Filters",
+      "hint_my_any": "Based on My issues · All",
+      "hint_my_assigned": "Based on My issues · Assigned",
+      "hint_my_created": "Based on My issues · Created",
+      "hint_my_involved": "Based on My issues · Involved",
+      "hint_project": "Based on project “{{title}}”, available only on that project page",
+      "hint_project_agents": "Based on project “{{title}}” issues assigned to agents, available only on that project page",
+      "hint_project_members": "Based on project “{{title}}” issues assigned to members, available only on that project page",
+      "hint_workspace": "Based on all workspace issues",
+      "hint_workspace_agents": "Based on workspace issues assigned to agents",
+      "hint_workspace_members": "Based on workspace issues assigned to members",
+      "layout_label": "Layout",
+      "my_private_note": "My issues views are visible only to you",
+      "name_label": "Name",
+      "name_placeholder": "e.g. Needs review",
+      "name_required": "Enter a view name",
+      "title": "Save as view",
+      "toast_conflict": "Someone else edited this view — reopen it and try again",
+      "toast_created": "View created",
+      "toast_failed": "Failed to create view",
+      "toast_updated": "View updated",
+      "update": "Save changes",
+      "visibility_label": "Visibility",
+      "visibility_private": "Only visible to me",
+      "visibility_workspace": "Visible to workspace members"
+    },
+    "scope": {
+      "agents_label": "Agentes",
+      "all_description": "Todas las tareas de este espacio de trabajo"
+    },
+    "table": {
+      "export_success": "{{count}} tareas exportadas",
+      "group_active": "Agrupar por: {{group}}",
+      "quick_create_placeholder": "Añadir una tarea…",
+      "quick_create_submit": "Añadir"
+    },
+    "timeline": {
+      "order_newest_first": "Más recientes primero",
+      "order_oldest_first": "Más antiguos primero",
+      "order_toggle_hint": "Cambiar el orden de la cronología"
+    },
+    "view_bar": {
+      "builtin_tag": "Built-in",
+      "context_edit": "Edit view",
+      "context_pin": "Pin to sidebar",
+      "context_unpin": "Unpin from sidebar",
+      "delete": "Delete",
+      "delete_description": "“{{name}}” will be deleted for everyone who can see it",
+      "delete_title": "Delete view?",
+      "drag_handle": "Drag to reorder",
+      "manage_hint": "Order and visibility only affect you",
+      "manage_title": "Manage views",
+      "menu_label": "Views",
+      "menu_manage": "Manage views",
+      "menu_new": "New view",
+      "more_label": "More views",
+      "row_hide": "Hide from bar",
+      "row_menu": "More actions",
+      "row_show": "Show on bar",
+      "toast_deleted": "View deleted",
+      "visible_toggle": "Show in view bar"
+    },
+    "view_selector": {
+      "edit": "Edit view",
+      "empty": "No saved views yet",
+      "exit": "Exit view",
+      "private_group": "Private",
+      "shared_group": "Shared with workspace",
+      "trigger": "Views",
+      "unavailable": "This view is no longer available"
+    },
+    "views": {
+      "builtin": {
+        "snoozed": "Pospuestos",
+        "unread": "Sin leer"
+      }
+    },
+    "wakeups": {
+      "create": {
+        "events_selected": "{{count}} eventos"
+      },
+      "disabled_state": "Desactivada",
+      "system": {
+        "blocked_member": "El asignado es un miembro; recibe una notificación en la bandeja de entrada",
+        "notify_member": "Notificar a {{name}} en su bandeja de entrada",
+        "remaining_one": "{{count}} pendientes",
+        "remaining_other": "{{count}} pendientes",
+        "turned_off": "Desactivada para esta tarea",
+        "wake_assignee": "Activar al asignado {{name}}"
+      },
+      "turn_off": "Desactivar",
+      "upcoming": "{{count}} reglas de activación activadas"
+    },
+    "workflows": {
+      "detail": {
+        "follows_project": "(del proyecto)"
+      },
+      "editor": {
+        "next_hint": "El responsable mueve la tarea por su cuenta y solo la devuelve para rehacer trabajo, no por bloqueos. Que una ejecución termine nunca cambia el estado."
+      },
+      "mapping": {
+        "confirm_save": "Mover y guardar"
+      },
+      "menu": {
+        "switch": "Cambiar de flujo de trabajo",
+        "view_flow": "Ver el flujo completo"
+      },
+      "picker": {
+        "header": "{{workflow}} · from project “{{project}}”",
+        "header_no_project": "{{workflow}} statuses · no project"
+      },
+      "settings": {
+        "default_projects": "Proyectos sin flujo de trabajo",
+        "no_handoffs": "Sin traspasos"
+      }
     }
   },
   "settings": {
@@ -474,6 +881,37 @@
       "edit": "Editar",
       "edit_title": "Editar repositorio",
       "url_label": "URL del repositorio"
+    }
+  },
+  "inbox": {
+    "detail": {
+      "empty": "Tu bandeja de entrada está vacía",
+      "open_memory": "Abrir Memoria"
+    },
+    "errors": {
+      "mark_done_failed": "No se ha podido marcar como hecho"
+    },
+    "filters": {
+      "no_agents_working": "No hay agentes trabajando",
+      "unread_only": "Solo no leídos"
+    },
+    "kept": {
+      "notification_archived": "Notificación archivada"
+    },
+    "list": {
+      "mark_done_tooltip": "Marcar como hecho"
+    },
+    "page": {
+      "back": "Bandeja de entrada"
+    },
+    "snooze": {
+      "col_back": "Vuelve",
+      "col_updates": "Mientras estaba pospuesto"
+    },
+    "types": {
+      "agent_question": "Needs your answer",
+      "memory_pending": "Memoria pendiente de aprobación",
+      "plan_review": "Plan ready for review"
     }
   }
 }

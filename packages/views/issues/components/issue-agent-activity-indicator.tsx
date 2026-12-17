@@ -101,6 +101,7 @@ export const IssueAgentActivityIndicator = memo(
     className,
   }: IssueAgentActivityIndicatorProps) {
     const { t } = useT("issues");
+    const { t: tMoct } = useT("moct");
     const wsId = useWorkspaceId();
     const text = useWakeupText();
     const [open, setOpen] = useState(false);
@@ -198,7 +199,7 @@ export const IssueAgentActivityIndicator = memo(
         {wakeupCount > 0 && (
           <span
             className="inline-flex items-center gap-1 text-micro tabular-nums text-muted-foreground"
-            title={t(($) => $.wakeups.upcoming, { count: wakeupCount })}
+            title={tMoct(($) => $.issues.wakeups.upcoming, { count: wakeupCount })}
           >
             {!wakeupTriggered && <Bell className="size-3" aria-hidden="true" />}
             +{wakeupCount}
@@ -239,7 +240,7 @@ export const IssueAgentActivityIndicator = memo(
           render={
             <span
               tabIndex={0}
-              aria-label={`${label}${wakeupTriggered ? ` · ${t(($) => $.wakeups.triggered_by_wakeup)}` : ""}${wakeupCount ? ` · ${t(($) => $.wakeups.upcoming, { count: wakeupCount })}` : ""}`}
+              aria-label={`${label}${wakeupTriggered ? ` · ${t(($) => $.wakeups.triggered_by_wakeup)}` : ""}${wakeupCount ? ` · ${tMoct(($) => $.issues.wakeups.upcoming, { count: wakeupCount })}` : ""}`}
               onFocus={() => setOpen(true)}
               onBlur={() => setOpen(false)}
               className={cn(
@@ -266,7 +267,7 @@ export const IssueAgentActivityIndicator = memo(
               )}
             >
               <p className="text-muted-foreground">
-                {t(($) => $.wakeups.upcoming, { count: wakeupCount })}
+                {tMoct(($) => $.issues.wakeups.upcoming, { count: wakeupCount })}
               </p>
               {wakeups.map((wakeup) => (
                 <div key={wakeup.id}>

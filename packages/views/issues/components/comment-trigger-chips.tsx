@@ -59,6 +59,7 @@ interface CommentTriggerChipsProps {
 }
 
 type IssuesT = ReturnType<typeof useT<"issues">>["t"];
+type MoctT = ReturnType<typeof useT<"moct">>["t"];
 
 function sourceLabel(source: string, t: IssuesT): string {
   switch (source) {
@@ -149,6 +150,7 @@ export function CommentTriggerChips({
   onActionChange,
 }: CommentTriggerChipsProps) {
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   // Blocked outcomes carry no name (enumeration-safety); recover the label the
   // user typed from their own draft so each chip can say which target it is.
   const blockedLabels = useMemo(() => mentionLabelsByTarget(draftContent), [draftContent]);
@@ -181,6 +183,7 @@ export function CommentTriggerChips({
           outcome={outcome}
           label={blockedLabels.get(`${outcome.target_type}:${outcome.target_id}`)}
           t={t}
+          tMoct={tMoct}
         />
       ))}
     </div>
@@ -195,12 +198,14 @@ function BlockedTriggerChip({
   outcome,
   label,
   t,
+  tMoct,
 }: {
   outcome: CommentTriggerOutcome;
   label?: string;
   t: IssuesT;
+  tMoct: MoctT;
 }) {
-  const shortReason = blockedShortReasonLabel(outcome.reason_code, t);
+  const shortReason = blockedShortReasonLabel(outcome.reason_code, t, tMoct);
   return (
     <Tooltip>
       <TooltipTrigger
@@ -227,7 +232,7 @@ function BlockedTriggerChip({
         }
       />
       <TooltipContent side="top" className="max-w-72 text-caption">
-        {blockedReasonLabel(outcome.reason_code, t)}
+        {blockedReasonLabel(outcome.reason_code, t, tMoct)}
       </TooltipContent>
     </Tooltip>
   );

@@ -1,7 +1,6 @@
 {
   "page": {
-    "title": "Inbox",
-    "back": "Inbox"
+    "title": "Inbox"
   },
   "menu": {
     "mark_all_read": "Mark all as read",
@@ -34,9 +33,7 @@
     "received_today": "Today",
     "received_last_7_days": "Last 7 days",
     "received_last_30_days": "Last 30 days",
-    "agent_idle": "Idle",
-    "unread_only": "Unread only",
-    "no_agents_working": "No agents working"
+    "agent_idle": "Idle"
   },
   "context_menu": {
     "mark_read": "Mark as read",
@@ -64,8 +61,7 @@
     "actions_aria": "Notification actions",
     "load_more": "Load more",
     "loading_more": "Loading...",
-    "retry": "Retry",
-    "mark_done_tooltip": "Mark as done"
+    "retry": "Retry"
   },
   "detail": {
     "select_prompt": "Select a notification to view details",
@@ -93,9 +89,7 @@
     "autopilot_quota_portal_action": "Manage billing",
     "autopilot_quota_contact_upgrade": "Ask a workspace owner or admin to upgrade the plan.",
     "autopilot_quota_contact_addon": "Ask a workspace owner or admin to buy more runs.",
-    "autopilot_quota_contact_addon_or_upgrade": "Ask a workspace owner or admin to buy more runs or upgrade the plan.",
-    "empty": "Your inbox is empty",
-    "open_memory": "Open Memory"
+    "autopilot_quota_contact_addon_or_upgrade": "Ask a workspace owner or admin to buy more runs or upgrade the plan."
   },
   "types": {
     "issue_assigned": "Assigned",
@@ -130,9 +124,7 @@
     "doc_comment": "New comment on a doc",
     "doc_mentioned": "Mentioned in a doc",
     "blockers_done": "Waiting tasks ended",
-    "agent_question": "Needs your answer",
-    "plan_review": "Plan ready for review",
-    "memory_pending": "Memory waiting for approval"
+    "issue_snoozed": "Snooze reminder"
   },
   "labels": {
     "set_status_to": "Set status to",
@@ -148,8 +140,7 @@
     "created_with_agent": "Created with agent: {{identifier}}",
     "autopilot_quota_blocked": "Run blocked because the limit was reached",
     "app_tool_calls_quota_blocked": "Agents can no longer run app tools this month",
-    "children_done_stage": "Stage {{stage}}'s sub-issues finished",
-    "failed_with_detail": "Failed: {{detail}}"
+    "children_done_stage": "Stage {{stage}}'s sub-issues finished"
   },
   "toasts": {
     "source_context_retry_started": "Retry started with the original context",
@@ -176,8 +167,7 @@
     "agent_triggered": "Agent triggered",
     "returns_on_activity": "Returns to Inbox on new activity",
     "next": "Next",
-    "next_tooltip": "Open next: {{title}}",
-    "notification_archived": "Notification archived"
+    "next_tooltip": "Open next: {{title}}"
   },
   "errors": {
     "archived_lookup_failed": "Failed to load the linked notification",
@@ -197,7 +187,7 @@
     "delete_failed": "Failed to delete notification. Try again.",
     "unsubscribe_archive_failed": "Failed to unsubscribe",
     "undo_unsubscribe_failed": "Failed to undo",
-    "mark_done_failed": "Failed to mark as done"
+    "quick_create_recovery_failed": "Could not restore the original attachments. Try again."
   },
   "delete_dialog": {
     "title": "Delete notification?",
@@ -251,8 +241,8 @@
     "unsnooze_failed": "Failed to bring back",
     "view_empty": "Nothing snoozed",
     "view_empty_description": "Snooze an issue from your inbox and it waits here until it's time to come back.",
-    "col_updates": "While snoozed",
-    "col_back": "Back"
+    "cancel": "Cancel snooze",
+    "toast_cancelled": "Snooze cancelled"
   },
   "auto_archive_prompt": {
     "title": "Archive notifications once you've handled them",

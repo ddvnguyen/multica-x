@@ -83,7 +83,7 @@ export function AgentQuestionCard({
    */
   draftKey?: AskDraftKey;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const supplement = useCreateTaskSupplement(issueId);
   const fenced = useAnswerNativeQuestion(issueId);
   // Seed from the persisted draft when one exists: without this, remounting
@@ -175,7 +175,7 @@ export function AgentQuestionCard({
         submit !== undefined && cause instanceof Error && cause.message !== ""
           ? cause.message
           : null;
-      setError(detail ?? t(($) => $.agent_question.failed));
+      setError(detail ?? tMoct(($) => $.issues.agent_question.failed));
     } finally {
       setPending(false);
     }
@@ -216,7 +216,7 @@ export function AgentQuestionCard({
 
   return (
     <section
-      aria-label={plan ? t(($) => $.agent_question.plan_title) : t(($) => $.agent_question.ask_title)}
+      aria-label={plan ? tMoct(($) => $.issues.agent_question.plan_title) : tMoct(($) => $.issues.agent_question.ask_title)}
       data-agent-question={plan ? "plan" : "ask"}
       className="mt-2 min-w-0 rounded-md border border-border bg-muted/40 px-3 py-2.5"
     >
@@ -224,7 +224,7 @@ export function AgentQuestionCard({
         {plan
           ? <ClipboardList aria-hidden className="size-3.5 shrink-0 text-info" />
           : <HelpCircle aria-hidden className="size-3.5 shrink-0 text-info" />}
-        {plan ? t(($) => $.agent_question.plan_title) : t(($) => $.agent_question.ask_title)}
+        {plan ? tMoct(($) => $.issues.agent_question.plan_title) : tMoct(($) => $.issues.agent_question.ask_title)}
       </p>
 
       {planDetail !== undefined && (
@@ -248,8 +248,8 @@ export function AgentQuestionCard({
                 <>
                   <p className="mt-0.5 text-caption text-muted-foreground">
                     {question.multiSelect
-                      ? t(($) => $.agent_question.multiple_choices)
-                      : t(($) => $.agent_question.single_choice)}
+                      ? tMoct(($) => $.issues.agent_question.multiple_choices)
+                      : tMoct(($) => $.issues.agent_question.single_choice)}
                   </p>
                   <div className="mt-1.5 space-y-1">
                     {question.options.map((option, optionIndex) => {
@@ -283,7 +283,7 @@ export function AgentQuestionCard({
                               {option.label}
                               {option.default === true && (
                                 <span className="ml-1.5 rounded-xs bg-brand/10 px-1 py-0.5 text-micro text-brand">
-                                  {t(($) => $.agent_question.default_badge)}
+                                  {tMoct(($) => $.issues.agent_question.default_badge)}
                                 </span>
                               )}
                             </span>
@@ -308,9 +308,9 @@ export function AgentQuestionCard({
                   value={draft.text}
                   max={2000}
                   showCount
-                  hint={t(($) => $.agent_question.multiline_hint)}
-                  placeholder={t(($) => $.agent_question.answer_placeholder)}
-                  aria-label={t(($) => $.agent_question.answer_label, {
+                  hint={tMoct(($) => $.issues.agent_question.multiline_hint)}
+                  placeholder={tMoct(($) => $.issues.agent_question.answer_placeholder)}
+                  aria-label={tMoct(($) => $.issues.agent_question.answer_label, {
                     question: question.header ?? question.question,
                   })}
                   disabled={pending || sent}
@@ -329,9 +329,9 @@ export function AgentQuestionCard({
                   value={draft.text}
                   max={2000}
                   showCount
-                  hint={t(($) => $.agent_question.multiline_hint)}
-                  placeholder={t(($) => $.agent_question.other_placeholder)}
-                  aria-label={t(($) => $.agent_question.answer_label, {
+                  hint={tMoct(($) => $.issues.agent_question.multiline_hint)}
+                  placeholder={tMoct(($) => $.issues.agent_question.other_placeholder)}
+                  aria-label={tMoct(($) => $.issues.agent_question.answer_label, {
                     question: question.header ?? question.question,
                   })}
                   disabled={pending || sent}
@@ -352,12 +352,12 @@ export function AgentQuestionCard({
         )}
         {sent ? (
           <span className="flex items-center gap-1.5 text-caption text-success">
-            <Check aria-hidden className="size-3.5" />{t(($) => $.agent_question.sent)}
+            <Check aria-hidden className="size-3.5" />{tMoct(($) => $.issues.agent_question.sent)}
           </span>
         ) : plan ? (
           <>
             <span className="mr-auto text-caption text-muted-foreground">
-              {t(($) => $.agent_question.plan_hint)}{" "}
+              {tMoct(($) => $.issues.agent_question.plan_hint)}{" "}
               <AskSubmitHint />
             </span>
             <Button
@@ -366,7 +366,7 @@ export function AgentQuestionCard({
               disabled={pending || !ready}
               onClick={() => send(agentAnswerText(questions, drafts))}
             >
-              {t(($) => $.agent_question.request_changes)}
+              {tMoct(($) => $.issues.agent_question.request_changes)}
             </Button>
             <Button
               size="xs"
@@ -375,7 +375,7 @@ export function AgentQuestionCard({
               onClick={() => send(approveLabel ?? "")}
             >
               {pending && <Loader2 className="animate-spin motion-reduce:animate-none" />}
-              {t(($) => $.agent_question.approve)}
+              {tMoct(($) => $.issues.agent_question.approve)}
             </Button>
           </>
         ) : (
@@ -386,7 +386,7 @@ export function AgentQuestionCard({
             onClick={() => answerForm()}
           >
             {pending && <Loader2 className="animate-spin motion-reduce:animate-none" />}
-            {pending ? t(($) => $.agent_question.sending) : t(($) => $.agent_question.send)}
+            {pending ? tMoct(($) => $.issues.agent_question.sending) : tMoct(($) => $.issues.agent_question.send)}
           </Button>
         )}
       </div>

@@ -66,6 +66,9 @@ type businessEventMetrics struct {
 	feedbackTriageFailed          *prometheus.CounterVec
 	contactSalesSubmitted         *prometheus.CounterVec
 	chatOutputLocalPath           *prometheus.CounterVec
+	billingTrialStarted           *prometheus.CounterVec
+	billingCheckoutStarted        *prometheus.CounterVec
+	billingCheckoutCompleted      *prometheus.CounterVec
 }
 
 func newBusinessEventMetrics() *businessEventMetrics {
@@ -217,6 +220,18 @@ func newBusinessEventMetrics() *businessEventMetrics {
 			Name: "multica_chat_output_local_path_total",
 			Help: "Total agent chat replies that referenced a runtime-local path, by evidence kind. Observation only — the reply is still delivered.",
 		}, metricLabels("multica_chat_output_local_path_total")),
+		billingTrialStarted: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "multica_billing_trial_started_total",
+			Help: "Total workspace Business trials started, by source (new_workspace / existing_workspace).",
+		}, metricLabels("multica_billing_trial_started_total")),
+		billingCheckoutStarted: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "multica_billing_checkout_started_total",
+			Help: "Total Stripe Checkout sessions created for workspace subscriptions and add-ons.",
+		}, metricLabels("multica_billing_checkout_started_total")),
+		billingCheckoutCompleted: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "multica_billing_checkout_completed_total",
+			Help: "Total Stripe Checkout sessions completed via verified webhook.",
+		}, metricLabels("multica_billing_checkout_completed_total")),
 	}
 }
 
@@ -261,6 +276,9 @@ func (e *businessEventMetrics) collectors() []prometheus.Collector {
 		e.feedbackTriageFailed,
 		e.contactSalesSubmitted,
 		e.chatOutputLocalPath,
+		e.billingTrialStarted,
+		e.billingCheckoutStarted,
+		e.billingCheckoutCompleted,
 	}
 }
 
@@ -383,6 +401,22 @@ func (m *BusinessMetrics) IncForEvent(ev analytics.Event) {
 		).Inc()
 	case analytics.EventContactSalesSubmitted:
 		m.events.contactSalesSubmitted.WithLabelValues(NormalizeContactSalesSource(stringProp(ev.Properties, "form_source"))).Inc()
+	case analytics.EventTrialStarted:
+		m.events.billingTrialStarted.WithLabelValues(
+			NormalizeBillingTrialSource(stringProp(ev.Properties, "trial_source")),
+		).Inc()
+	case analytics.EventCheckoutStarted:
+		m.events.billingCheckoutStarted.WithLabelValues(
+			NormalizeBillingCheckoutKind(stringProp(ev.Properties, "checkout_kind")),
+			NormalizeBillingPlan(stringProp(ev.Properties, "plan")),
+			NormalizeBillingInterval(stringProp(ev.Properties, "interval")),
+		).Inc()
+	case analytics.EventCheckoutCompleted:
+		m.events.billingCheckoutCompleted.WithLabelValues(
+			NormalizeBillingCheckoutKind(stringProp(ev.Properties, "checkout_kind")),
+			NormalizeBillingPlan(stringProp(ev.Properties, "plan")),
+			NormalizeBillingInterval(stringProp(ev.Properties, "interval")),
+		).Inc()
 	default:
 		// agent_task_* lifecycle telemetry is recorded straight to Prometheus
 		// via the typed BusinessMetrics.RecordTask* methods (they take

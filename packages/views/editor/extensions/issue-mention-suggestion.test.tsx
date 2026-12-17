@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { issueKeys } from "@multica/core/issues/queries";
 import { workspaceKeys } from "@multica/core/workspace/queries";
+import { searchIssues } from "@multica/core/search-index";
 import type { Agent, Issue, ListIssuesCache } from "@multica/core/types";
 import { createEditorExtensions } from "./index";
 
@@ -287,5 +288,27 @@ describe("# issue quick mention", () => {
       expect(document.querySelector('[data-kind="issue-hash-mention"]')).not.toBeNull();
     });
     expect(document.querySelector('[data-kind="tier"]')).toBeNull();
+  });
+
+  it("places ranked searchIssues results ahead of cached list issues", async () => {
+    vi.mocked(searchIssues).mockResolvedValueOnce({
+      issues: [
+        makeIssue("iss-fresh", "MUL-10999", "Fresh search fix"),
+      ],
+      total: 1,
+    } as never);
+    const ed = await mountEditor([
+      makeIssue("iss-old", "MUL-10001", "Old cached search item"),
+    ]);
+
+    typeIntoEditor(ed, "#search");
+
+    await vi.waitFor(() => {
+      const options = Array.from(
+        document.querySelectorAll('[data-kind="issue-hash-mention"] [role="option"]'),
+      ).map((el) => el.textContent ?? "");
+      expect(options[0]).toContain("MUL-10999");
+      expect(options[1]).toContain("MUL-10001");
+    });
   });
 });

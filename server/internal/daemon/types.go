@@ -182,8 +182,9 @@ type Task struct {
 	DecisionRecords    []DecisionRecordData   `json:"decision_records,omitempty"`
 	ThreadName         string                 `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
 	Agent              *AgentData             `json:"agent,omitempty"`
-	ModelOverride      string                 `json:"model_override,omitempty"` // claim-time snapshot of the agent's persistent OpenClaw model override
-	ConnectedApps      []ConnectedAppData     `json:"connected_apps,omitempty"` // per-run app capabilities mounted through runtime MCP overlays
+	ModelOverride      string                 `json:"model_override,omitempty"`     // claim-time snapshot of the agent's persistent OpenClaw model override
+	ConnectedApps      []ConnectedAppData     `json:"connected_apps,omitempty"`     // per-run app capabilities mounted through runtime MCP overlays
+	AppsGatewayToken   string                 `json:"apps_gateway_token,omitempty"` // task-scoped run token minted for daemon-managed CLI app auth sidecars
 	Repos              []RepoData             `json:"repos,omitempty"`
 	ProjectID          string                 `json:"project_id,omitempty"`           // active project for this task, when present
 	ProjectTitle       string                 `json:"project_title,omitempty"`        // human-readable project title for context injection
@@ -439,6 +440,10 @@ type AgentData struct {
 	// daemon decodes provider-specific fields (e.g. openclaw mode +
 	// gateway endpoint, see issue #3260); other backends ignore it.
 	RuntimeConfig json.RawMessage `json:"runtime_config,omitempty"`
+	// AppsOverlayMerged reports that the server merged the Connected Apps
+	// overlay into McpConfig; McpConfigWithoutApps is McpConfig without it.
+	AppsOverlayMerged    bool            `json:"apps_overlay_merged,omitempty"`
+	McpConfigWithoutApps json.RawMessage `json:"mcp_config_without_apps,omitempty"`
 }
 
 // DisabledRuntimeSkillData is the task-wire identity of one runtime-local
@@ -502,6 +507,7 @@ type TaskUsageEntry struct {
 	// server then leaves the column NULL and the client estimates from the
 	// pricing table instead. See agent.TokenUsage.CostUSDTicks.
 	CostUSDTicks int64 `json:"cost_usd_ticks,omitempty"`
+	QuotaRefused bool  `json:"quota_refused,omitempty"`
 }
 
 // TaskResult is the outcome of executing a task.
