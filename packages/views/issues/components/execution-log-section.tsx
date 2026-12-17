@@ -446,7 +446,6 @@ export function ActiveTaskRow({
         tierName={task.tier_name}
         modelOverride={task.model_override}
         runtimeId={task.runtime_id}
-        showModel
         explicit={task.tier_explicit}
         parked={task.tier_parked}
         fallback={task.tier_quality_fallback}
@@ -613,7 +612,6 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
             tierName={task.tier_name}
             modelOverride={task.model_override}
             runtimeId={task.runtime_id}
-            showModel
             explicit={task.tier_explicit}
             parked={task.tier_parked}
             fallback={task.tier_quality_fallback}

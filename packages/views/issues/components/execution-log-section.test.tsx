@@ -584,7 +584,8 @@ describe("per-run token usage", () => {
       }),
     );
 
-    expect(await screen.findByText("fast · waiting")).toBeInTheDocument();
+    // M-999: the chip is the minimal tier label; the parked note lives in the tooltip.
+    expect(await screen.findByText("fast")).toBeInTheDocument();
   });
 
   it("keeps the tier and model stamp on a live row", async () => {
@@ -600,7 +601,7 @@ describe("per-run token usage", () => {
 
     // The chip lives outside RowStatus, so the hover swap to actions cannot
     // hide which tier and model is doing the work (M-683).
-    expect(await screen.findByText("fast · m-8db1ccbba6")).toBeInTheDocument();
+    expect(await screen.findByText("fast")).toBeInTheDocument();
   });
 });
 
@@ -627,7 +628,7 @@ describe("PastRow — run tier stamp (M-683)", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText("fast · m-8db1ccbba6")).toBeInTheDocument();
+    expect(await screen.findByText("fast")).toBeInTheDocument();
   });
 });
 

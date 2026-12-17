@@ -2775,6 +2775,11 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 
 	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
 
+	// M-999: the detail surface renders the same bound-identity tier stamp as
+	// list / board / inbox, so a reload or view switch never shows a different
+	// tier (or none).
+	h.hydrateIssueRunStampPtrs(r.Context(), issue.WorkspaceID, []*IssueResponse{&resp})
+
 	if writeQueryCancellation(w, r, r.Context().Err()) {
 		return
 	}

@@ -153,14 +153,14 @@ function renderThread(root: TimelineEntry, replies: TimelineEntry[]) {
 }
 
 describe("CommentCard — run tier stamp (M-683)", () => {
-  it("names the tier and model from the hydrated stamp with a cold task cache", async () => {
+  it("names the tier from the hydrated stamp with a cold task cache (model in tooltip)", async () => {
     renderThread(agentComment("root", null), []);
 
     // M-756 gap 6: the author name no longer carries the `[tier]` suffix;
     // the TierBadge beside it carries the tier/model info instead.
     expect(await screen.findByText("Architect Role")).toBeTruthy();
-    // The compact indicator shows the concrete model behind the opaque id.
-    expect(await screen.findByText("fast · DeepSeek V4.1 Flash")).toBeTruthy();
+    // M-999: the compact chip shows only the tier label; the model lives in the tooltip.
+    expect(await screen.findByText("fast")).toBeTruthy();
   });
 
   it("stamps a reply header too, not only the thread root", async () => {
@@ -168,7 +168,7 @@ describe("CommentCard — run tier stamp (M-683)", () => {
 
     const names = await screen.findAllByText("Architect Role");
     expect(names).toHaveLength(2);
-    const stamps = await screen.findAllByText("fast · DeepSeek V4.1 Flash");
+    const stamps = await screen.findAllByText("fast");
     expect(stamps).toHaveLength(2);
   });
 });
