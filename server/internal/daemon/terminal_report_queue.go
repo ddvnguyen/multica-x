@@ -67,6 +67,8 @@ type persistedTerminalTaskReport struct {
 	// SessionStart is how a dsh run opened its session (S3-B2/M-138), kept so
 	// a replayed callback reports the same verdict as the original attempt.
 	SessionStart string `json:"session_start,omitempty"`
+	// SessionStartReason is the gate's reason for the verdict (M-1008).
+	SessionStartReason string `json:"session_start_reason,omitempty"`
 	// LastContextTokens is the run's last request context size (S1/M-667),
 	// kept so a replayed callback reports the same telemetry.
 	LastContextTokens int64 `json:"last_context_tokens,omitempty"`
@@ -100,6 +102,7 @@ func sameTerminalReport(a, b terminalTaskReport) bool {
 		a.sessionRolloutMissing == b.sessionRolloutMissing &&
 		a.retiredSessionID == b.retiredSessionID &&
 		a.sessionStart == b.sessionStart &&
+		a.sessionStartReason == b.sessionStartReason &&
 		a.lastContextTokens == b.lastContextTokens &&
 		a.model == b.model &&
 		bytes.Equal(a.initContext, b.initContext)
@@ -192,6 +195,7 @@ func persistedTerminalReport(report terminalTaskReport, createdAt time.Time) (pe
 		RetiredSessionID:      report.retiredSessionID,
 		InitContext:           report.initContext,
 		SessionStart:          report.sessionStart,
+		SessionStartReason:    report.sessionStartReason,
 		LastContextTokens:     report.lastContextTokens,
 		Model:                 report.model,
 	}, nil
@@ -229,6 +233,7 @@ func (record persistedTerminalTaskReport) terminalReport() (terminalTaskReport, 
 		retiredSessionID:      record.RetiredSessionID,
 		initContext:           record.InitContext,
 		sessionStart:          record.SessionStart,
+		sessionStartReason:    record.SessionStartReason,
 		lastContextTokens:     record.LastContextTokens,
 		model:                 record.Model,
 	}, nil

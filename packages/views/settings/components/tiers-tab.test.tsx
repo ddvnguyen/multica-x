@@ -632,16 +632,14 @@ describe("TiersTab", () => {
     expect(screen.getByTestId("tier-quota-none")).toHaveTextContent("None");
   });
 
-  it("marks context and compaction advisory and shows the derived token count", async () => {
+  it("shows the derived compaction tokens and the resume ceiling field", async () => {
     render(<TiersTab />, { wrapper: Wrapper });
     fireEvent.click(screen.getByRole("button", { name: /add tier/i }));
     await screen.findByTestId("tier-editor");
-    expect(screen.getByTestId("tier-context-advisory")).toHaveTextContent(
-      "advisory",
-    );
-    // M-543: the badge is the only "advisory" on the field; the duplicate
-    // label above it came from a second copy of the same string.
-    expect(screen.getAllByText("advisory")).toHaveLength(1);
+    // M-1008: the advisory badge is gone; the explicit resume ceiling field
+    // (empty = model default) drives the session gate instead.
+    expect(screen.queryByTestId("tier-context-advisory")).toBeNull();
+    expect(screen.getByLabelText(/resume ceiling/i)).toBeInTheDocument();
     expect(screen.getByText(/about 210,000 tokens/i)).toBeInTheDocument();
   });
 

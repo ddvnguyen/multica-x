@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 )
 
@@ -55,6 +56,7 @@ func TestResolveEffectiveSessionPolicy(t *testing.T) {
 	effective := resolveEffectiveSessionPolicy(
 		db.AgentRuntime{SessionPolicy: runtimePolicy},
 		db.Agent{RuntimeConfig: agentConfig},
+		nil, "",
 	)
 	if effective.Policy == nil || *effective.Policy != sessionpolicy.PolicyAlwaysResume {
 		t.Fatalf("policy = %v, want the runtime's", effective.Policy)
@@ -69,6 +71,7 @@ func TestResolveEffectiveSessionPolicy(t *testing.T) {
 	effective = resolveEffectiveSessionPolicy(
 		db.AgentRuntime{SessionPolicy: []byte(`{"policy":`)},
 		db.Agent{RuntimeConfig: []byte(`{"session_policy":{"policy":"always_new"}}`)},
+		nil, "",
 	)
 	if effective.Policy == nil || *effective.Policy != sessionpolicy.PolicyAlwaysNew {
 		t.Fatalf("policy = %v, want the agent's after a broken runtime value", effective.Policy)
@@ -80,18 +83,48 @@ func TestResolveEffectiveSessionPolicy(t *testing.T) {
 	effective = resolveEffectiveSessionPolicy(
 		db.AgentRuntime{SessionPolicy: []byte(`{"auto_compact_tokens":0}`)},
 		db.Agent{},
+		nil, "",
 	)
 	if effective.AutoCompact() != sessionpolicy.DefaultAutoCompactTokens {
 		t.Fatalf("auto-compact = %d, want the built-in after an invalid stored level", effective.AutoCompact())
 	}
 
 	// Both stored levels broken or absent: the built-ins, never a zero policy.
-	effective = resolveEffectiveSessionPolicy(db.AgentRuntime{}, db.Agent{})
+	effective = resolveEffectiveSessionPolicy(db.AgentRuntime{}, db.Agent{}, nil, "")
 	if effective.Policy == nil || *effective.Policy != sessionpolicy.PolicyResumeWithinWindow {
 		t.Fatalf("policy = %v, want the built-in", effective.Policy)
 	}
 	if effective.ResumeMaxIdleMinutes == nil || *effective.ResumeMaxIdleMinutes != sessionpolicy.DefaultResumeMaxIdleMinutes {
 		t.Fatalf("idle = %v, want the built-in", effective.ResumeMaxIdleMinutes)
+	}
+}
+
+// M-1008 at the claim: a tier with no explicit ceiling resolves the model
+// family default (454115 on gemini fits under 850000), an explicit tier
+// ceiling — including a genuine 280000 — wins over the family default.
+func TestResolveEffectiveSessionPolicyTierCeiling(t *testing.T) {
+	effective := resolveEffectiveSessionPolicy(
+		db.AgentRuntime{Provider: "antigravity"},
+		db.Agent{},
+		&db.ModelTier{Provider: "antigravity", Model: "gemini-4-hydrogen-high"},
+		"",
+	)
+	if got := effective.ContextCeiling(); got != 850000 {
+		t.Fatalf("gemini tier ceiling = %d, want 850000", got)
+	}
+
+	effective = resolveEffectiveSessionPolicy(
+		db.AgentRuntime{Provider: "antigravity"},
+		db.Agent{},
+		&db.ModelTier{
+			Provider:             "antigravity",
+			Model:                "gemini-4-hydrogen-high",
+			ContextCeilingTokens: pgtype.Int4{Int32: 280000, Valid: true},
+		},
+		"",
+	)
+	if got := effective.ContextCeiling(); got != 280000 {
+		t.Fatalf("genuine tier 280k ceiling = %d, want 280000", got)
 	}
 }
 
