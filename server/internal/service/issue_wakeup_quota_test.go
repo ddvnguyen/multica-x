@@ -55,9 +55,10 @@ func TestIssueWakeupQuotaDeferralAnchoredToFailureTime(t *testing.T) {
 	}
 }
 
-// A non-manual wakeup firing inside the 120s window beside a recent non-wakeup
-// active run for the same (issue, agent) is coalesced (merged) into that run
-// instead of starting a second concurrent one.
+// A failure-evidence wake firing inside the 120s window beside a recent
+// non-wakeup active run for the same (issue, agent) is coalesced (merged)
+// into that run instead of starting a second concurrent one. Other wake
+// inputs keep their own run and their waiting-run join semantics.
 func TestIssueWakeupDedupMergesIntoRecentActiveRun(t *testing.T) {
 	f, s, issue, agent := wakeFixture(t)
 	activeID := f.Task(t, agent, testutil.Cols{
@@ -65,6 +66,9 @@ func TestIssueWakeupDedupMergesIntoRecentActiveRun(t *testing.T) {
 		"runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id='" + agent + "')"),
 	})
 	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "at", AfterSeconds: 3600, Instruction: "check again"})
+	f.Exec(t, `INSERT INTO issue_wakeup_receipt(id,wakeup_id,revision,event_key,event_type,payload)
+		VALUES(gen_random_uuid(),$1,$2,'failed-task','task.failed','{"actor_type":"agent","agent_task_id":"00000000-0000-0000-0000-000000000000"}')`,
+		util.UUIDToString(w.ID), w.Revision)
 	f.Exec(t, "UPDATE issue_wakeup SET next_fire_at = now() - interval '1 second' WHERE id=$1", util.UUIDToString(w.ID))
 	wakeDispatch(t, s, w)
 	if n := wakeRuns(t, f, w.ID); n != 0 {

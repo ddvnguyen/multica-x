@@ -1547,21 +1547,19 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			}
 			return commit()
 		}
-		// M-989 rapid-duplicate coalescing: a failure-evidence wakeup must not
+		// M-989 rapid-duplicate coalescing: a failure-evidence wake must not
 		// start a second run beside a non-wakeup run for the same (issue, agent)
 		// created inside the 120s window. A person's "wake now" is never dropped.
 		if !taskExists && !manual {
 			if activeID, _, nonWakeup, ok := recentActiveIssueTask(ctx, tx, issue.ID, w.AgentID, now); ok && nonWakeup {
-				// M-989: Only coalesce if this is a task.failed evidence wake.
 				failureEvidence := false
 				for _, r := range receipts {
-					if r.EventType == "task.failed" {
+					if r.EventType == eventcontract.EventTaskFailed {
 						failureEvidence = true
 						break
 					}
 				}
 				if failureEvidence {
-					// Duplicate failure wake; coalesce into active run.
 					if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
 						return err
 					}
@@ -1581,26 +1579,6 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 					}
 					return commit()
 				}
-			}
-		}
-				if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
-					return err
-				}
-				if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next}); err != nil {
-					return err
-				}
-				if timedOut {
-					if err = markTimedOut(); err != nil {
-						return err
-					}
-				}
-				details := wakeupTriggerDetails(db.AgentTaskQueue{}, receipts)
-				details["outcome"] = wakeupOutcomeMerged
-				details["task_id"] = util.UUIDToString(activeID)
-				if err = note(wakeupActivityTriggered, details); err != nil {
-					return err
-				}
-				return commit()
 			}
 		}
 	}
