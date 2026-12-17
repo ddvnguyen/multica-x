@@ -1249,6 +1249,8 @@ function IssueTableBodyCell({
           <AssigneePicker
             assigneeType={issue.assignee_type}
             assigneeId={issue.assignee_id}
+            tierId={issue.latest_run?.tier_id ?? undefined}
+            tierName={issue.latest_run?.tier_name ?? undefined}
             onUpdate={onUpdate}
             align="start"
             open={editorOpen}

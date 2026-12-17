@@ -8050,10 +8050,9 @@ LEFT JOIN agent_task_queue task
  AND NOT (task.escalation_for_task_id IS NOT NULL AND task.started_at IS NULL
           AND task.status IN ('deferred', 'cancelled'))
  AND (
-      b.tier_id IS NOT NULL
-      OR i.assignee_type IS DISTINCT FROM 'agent'
+      i.assignee_type IS DISTINCT FROM 'agent'
       OR i.assignee_id IS NULL
-      OR task.agent_id = i.assignee_id
+      OR (task.agent_id = i.assignee_id AND (b.tier_id IS NULL OR task.tier_id = b.tier_id))
      )
 WHERE i.id = ANY($1::uuid[])
 ORDER BY i.id,
