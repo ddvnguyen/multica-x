@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // TestQuestionCardRoutes_WorkspaceScoped verifies that confirm and reopen
