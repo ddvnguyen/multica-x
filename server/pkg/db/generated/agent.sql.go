@@ -5465,7 +5465,7 @@ func (q *Queries) FailUndeliveredDispatchedTasks(ctx context.Context, arg FailUn
 }
 
 const findRecentActiveTaskForIssueAndAgent = `-- name: FindRecentActiveTaskForIssueAndAgent :one
-SELECT id, status, (context->>'wakeup_id') IS NULL AS non_wakeup
+SELECT id, status, ((context->>'wakeup_id') IS NULL)::boolean AS non_wakeup
 FROM agent_task_queue
 WHERE issue_id = $1 AND agent_id = $2
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
@@ -5486,6 +5486,10 @@ type FindRecentActiveTaskForIssueAndAgentRow struct {
 	NonWakeup bool        `json:"non_wakeup"`
 }
 
+// M-989 rapid-duplicate coalescing: the newest non-terminal task for
+// (issue, agent) created inside the supplied window. Callers merge a human
+// comment into it (planned follow-up) or coalesce a duplicate trigger into it
+// instead of starting a second concurrent run.
 func (q *Queries) FindRecentActiveTaskForIssueAndAgent(ctx context.Context, arg FindRecentActiveTaskForIssueAndAgentParams) (FindRecentActiveTaskForIssueAndAgentRow, error) {
 	row := q.db.QueryRow(ctx, findRecentActiveTaskForIssueAndAgent, arg.IssueID, arg.AgentID, arg.Since)
 	var i FindRecentActiveTaskForIssueAndAgentRow

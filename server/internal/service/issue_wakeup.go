@@ -1552,6 +1552,22 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		// created inside the 120s window. A person's "wake now" is never dropped.
 		if !taskExists && !manual {
 			if activeID, _, nonWakeup, ok := recentActiveIssueTask(ctx, tx, issue.ID, w.AgentID, now); ok && nonWakeup {
+				// Only drop a wake if the active run was caused by a task.failed
+				// evidence event (not a human comment, plan verdict, or question answer).
+				failureEvidence := false
+				for _, r := range receipts {
+					if r.EventType == "task.failed" {
+						failureEvidence = true
+						break
+					}
+				}
+				if !failureEvidence {
+					// Not a failure wake; let it through.
+				} else {
+					// This is a duplicate failure wake; skip it.
+					continue
+				}
+			}
 				if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
 					return err
 				}

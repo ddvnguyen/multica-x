@@ -1681,13 +1681,16 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 	evidenceKind := string(attr.EvidenceKind)
 	dedupExempt := override.SkipEnqueueDedup ||
 		evidenceKind == EvidencePlanVerdict || evidenceKind == EvidenceQuestionAnswer
-	if !rerunOfTaskID.Valid && !freshRerun && !fireAt.Valid && !dedupExempt {
+	if !rerunOfTaskID.Valid && !freshRerun && !fireAt.Valid && !dedupExempt && evidenceKind != "" {
 		recent, recentErr := s.Queries.FindRecentActiveTaskForIssueAndAgent(ctx, db.FindRecentActiveTaskForIssueAndAgentParams{
 			IssueID: issue.ID,
 			AgentID: agent.ID,
 			Since:   pgtype.Timestamptz{Time: time.Now().Add(-wakeupDuplicateWindow), Valid: true},
 		})
-		if recentErr == nil {
+		// Only a duplicate of the same trigger kind coalesces (M-989): a
+		// human comment, workflow handoff or next-step run beside a different
+		// active run keeps its own queued successor.
+		if recentErr == nil && recent.TriggerEvidenceKind.Valid && recent.TriggerEvidenceKind.String == evidenceKind {
 			if triggerCommentID.Valid {
 				if _, mergeErr := s.Queries.RegisterPlannedCommentForActiveTask(ctx, db.RegisterPlannedCommentForActiveTaskParams{
 					CommentID: triggerCommentID,
@@ -7898,7 +7901,8 @@ func (s *TaskService) promoteNewestSurvivingComment(ctx context.Context, ids []p
 func (s *TaskService) enqueueRerunTask(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, isLeader bool, squadID pgtype.UUID, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, origin RunOrigin, fresh bool) (db.AgentTaskQueue, error) {
 	if issue.AssigneeType.String == "agent" && issue.AssigneeID.Valid &&
 		util.UUIDToString(issue.AssigneeID) == util.UUIDToString(agentID) {
-		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, coalescedCommentIDs, true, "", actorUserID, rerunOfTaskID, pgtype.Timestamptz{}, origin, fresh)
+		// A rerun is a deliberate replacement, never a rapid duplicate.
+		return s.enqueueIssueTaskWithCommentPlanAndOverride(ctx, issue, triggerCommentID, coalescedCommentIDs, true, "", actorUserID, rerunOfTaskID, pgtype.Timestamptz{}, origin, fresh, false, TierTriggerOverride{SkipEnqueueDedup: true}, nil)
 	}
 	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, coalescedCommentIDs, isLeader, squadID, true, "", actorUserID, rerunOfTaskID, origin, fresh, false, false)
 }
