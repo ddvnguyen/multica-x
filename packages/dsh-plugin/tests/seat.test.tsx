@@ -119,6 +119,7 @@ describe("client apply", () => {
     // row, so it registers first and once.
     expect(injected).toEqual([
       "conversation.session.header.actions",
+      "sidebar.toggle.badge",
       ...MULTICA_ENTRIES.flatMap(() => ["sidebar.panellist", "main"]),
     ]);
 
@@ -127,6 +128,17 @@ describe("client apply", () => {
     expect(rows).toHaveLength(2);
     expect(seats).toHaveLength(2);
     expect(MULTICA_ENTRIES).toHaveLength(2);
+  });
+
+  it("registers the owner-presence dot in the collapsed rail badge seat", () => {
+    const { ctx, registrations } = fakeSlots();
+    apply(ctx);
+
+    const badges = byName(registrations, "sidebar.toggle.badge");
+    expect(badges).toHaveLength(1);
+    expect(badges[0]?.options.id).toBe("owner-presence-indicator");
+    // The rail rows stay untouched: this is an additive badge, not a panel.
+    expect(byName(registrations, "sidebar.panellist")).toHaveLength(MULTICA_ENTRIES.length);
   });
 
   it("registers the MMX task indicator in the session header actions", () => {
