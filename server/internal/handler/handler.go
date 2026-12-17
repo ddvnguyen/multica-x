@@ -35,6 +35,7 @@ import (
 	composio "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
+	"github.com/multica-ai/multica/server/internal/integrations/mmxagent"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
@@ -506,7 +507,12 @@ type Handler struct {
 	// so the feature degrades cleanly on deployments without a private key.
 	// Wired in cmd/server/router.go after New.
 	PRRefresh *ghsnapshot.Manager
-	cfg       Config
+	// MMXAgent is the server-side client for the separate `mmx-agent` GitHub
+	// App that gives agent runs their own GitHub identity (M-940 S1). Nil (or
+	// disabled) fails the credential broker closed: a run never falls back to
+	// the webhook App or the Owner's gh credentials.
+	MMXAgent *mmxagent.Client
+	cfg      Config
 }
 
 func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *events.Bus, emailService *service.EmailService, store storage.Storage, cfSigner *auth.CloudFrontSigner, analyticsClient analytics.Client, cfg Config, daemonHubs ...*daemonws.Hub) *Handler {
@@ -638,6 +644,15 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	}
 	h.PRRefresh = ghsnapshot.NewManager(ghClient, queries, txStarter, h.broadcastPRSnapshotApplied)
 	taskSvc.PRSnapshotsEnabled = h.PRRefresh.Enabled()
+
+	// M-940 S1: the separate mmx-agent App that mints per-run, repo-scoped
+	// GitHub installation tokens for agent runs. Unconfigured leaves the
+	// broker closed (503), never falling back to the webhook App.
+	mmxAgentClient, err := mmxagent.NewClientFromEnv()
+	if err != nil {
+		slog.Warn("github: agent credential broker disabled (invalid mmx-agent App config)", "err", err)
+	}
+	h.MMXAgent = mmxAgentClient
 
 	return h
 }
