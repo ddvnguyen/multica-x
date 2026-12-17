@@ -144,7 +144,12 @@ func (s *TaskService) continueUnfinishedInTx(ctx context.Context, qtx *db.Querie
 		return "suppressed:mode_off", "", nil
 	}
 	_, sourceDestination := turnEndRouterTaskRouting(task)
-	if sourceDestination == "" && task.WorkflowStep.Valid && task.WorkflowStep.String != "" && (!issue.AssigneeID.Valid || issue.AssigneeID != task.AgentID) {
+	// A run by a consulted agent (a comment/mention trigger) can carry no
+	// workflow_step. decideTurnEndRouter already binds such a run to the
+	// issue's current step, so the reassignment guard must apply to it too:
+	// otherwise the run would queue a continuation for the issue's assignee
+	// even though a different agent did the work (M-938 U3).
+	if sourceDestination == "" && (!issue.AssigneeID.Valid || issue.AssigneeID != task.AgentID) {
 		return "suppressed:reassigned", "", nil
 	}
 	if pending, err := qtx.HasActiveTurnEndRouterTaskForIssue(ctx, db.HasActiveTurnEndRouterTaskForIssueParams{IssueID: issue.ID, SourceTaskID: task.ID}); err != nil {
@@ -422,12 +427,19 @@ func continuationChain(ctx context.Context, qtx *db.Queries, issue db.Issue, ste
 	return chain
 }
 
-// progressSince reports whether a continuation run produced anything
-// observable while it ran: a comment, a linked or updated PR, or a status
-// change in the activity log, all strictly after the run started.
+// progressSince reports whether a run produced anything observable while it
+// ran: a linked or updated PR, or a status change in the activity log, both
+// strictly after the run started.
+//
+// Comments deliberately do NOT count (M-938 U3). Every run posts its own final
+// report as a comment, so a comment is not evidence that the work advanced:
+// counting one let a talkative agent reset the two-continuation cap and
+// suppressed the Orchestrator/Leader escalation entirely. The signal is
+// durable state a reader can verify — a PR head moving or the issue changing
+// step — not thread activity.
+//
 // Scoping to the run's own window (not "since it completed") keeps setup the
-// test or a prior run wrote from reading as this run's progress — and a
-// same-timestamp comment from the enqueue path from blocking the guard. A
+// test or a prior run wrote from reading as this run's progress. A
 // quiet-but-correct run that wrote nothing observable costs one extra
 // continuation before the guard stops it — the accepted tradeoff from the
 // M-256 discussion.
@@ -440,15 +452,6 @@ func progressSince(ctx context.Context, qtx *db.Queries, issue db.Issue, prev db
 		return false
 	}
 	after := since.Time.Add(time.Second)
-	comments, err := qtx.ListCommentsSinceForIssue(ctx, db.ListCommentsSinceForIssueParams{
-		IssueID:     issue.ID,
-		WorkspaceID: issue.WorkspaceID,
-		CreatedAt:   pgtype.Timestamptz{Time: after, Valid: true},
-		Limit:       1,
-	})
-	if err == nil && len(comments) > 0 {
-		return true
-	}
 	prs, err := qtx.ListPullRequestsByIssue(ctx, issue.ID)
 	if err == nil {
 		for _, pr := range prs {
