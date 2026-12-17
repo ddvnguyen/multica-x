@@ -104,6 +104,9 @@ func TestQuotaWallDefersMachineTriggersAcrossWorkspaces(t *testing.T) {
 	failedAt := time.Now().UTC().Add(-2 * time.Hour)
 	// A dateless reset: parsed against the failure (earlier today), the wall
 	// ended an hour ago; parsed against read time it rolls to tomorrow.
+	// The clock must be a real 12-hour clock (hour 1-12 + am/pm): the parser
+	// rejects 24-hour values, so formatting failedAt.Hour() verbatim made this
+	// test fail whenever the failure hour was 13-23 or 0 UTC.
 	hour12 := failedAt.Hour() % 12
 	if hour12 == 0 {
 		hour12 = 12

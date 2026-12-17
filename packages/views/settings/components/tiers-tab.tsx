@@ -1014,6 +1014,10 @@ function TierEditorDialog({
   const [compactPct, setCompactPct] = useState(
     String(tier?.compact_at_pct ?? 75),
   );
+  // M-1008: explicit session resume ceiling; empty = unset (clears on save).
+  const [ceiling, setCeiling] = useState(
+    tier?.context_ceiling_tokens != null ? String(tier.context_ceiling_tokens) : "",
+  );
   // M-800: raw text for the tier custom_args editor. Space-separated; the
   // agreed codemode args are `--agent codemode-dev`. Always sent on save so
   // clearing the field rolls back to the default launch (custom_args = []).
@@ -1181,6 +1185,12 @@ function TierEditorDialog({
     const pct = Number(compactPct);
     if (!Number.isInteger(pct) || pct < 1 || pct > 100)
       nextErrors.compact = t(($) => $.tiers.compact_invalid);
+    const ceilingValue = ceiling.trim() === "" ? null : Number(ceiling);
+    if (
+      ceilingValue !== null &&
+      (!Number.isInteger(ceilingValue) || ceilingValue < 1024 || ceilingValue > 10000000)
+    )
+      nextErrors.ceiling = t(($) => $.tiers.ceiling_invalid);
     if (rows.length === 0) nextErrors.members = t(($) => $.tiers.members_empty);
     rows.forEach((row, index) => {
       const selectedProvider = runtimes.find(
@@ -1256,6 +1266,7 @@ function TierEditorDialog({
       quota_kinds: quotaKinds,
       ctx_max_tokens: ctx,
       compact_at_pct: pct,
+      context_ceiling_tokens: ceilingValue,
       ...(sendCustomArgs ? { custom_args: customArgs } : {}),
     };
 
@@ -1729,17 +1740,23 @@ function TierEditorDialog({
               )}
             </div>
             <div className="space-y-1.5">
-              {/* M-543: the badge already says "advisory"; a second label with
-                  the same word above it read as a duplicate (M-498). */}
-              <Badge
-                variant="outline"
-                data-testid="tier-context-advisory"
-                title={t(($) => $.tiers.advisory_hint)}
-              >
-                {t(($) => $.tiers.advisory_badge)}
-              </Badge>
+              <Label htmlFor="tier-ceiling">
+                {t(($) => $.tiers.ceiling_label)}
+              </Label>
+              <Input
+                id="tier-ceiling"
+                inputMode="numeric"
+                value={ceiling}
+                onChange={(e) => setCeiling(e.target.value)}
+                placeholder={t(($) => $.tiers.ceiling_placeholder)}
+              />
+              {fieldErrors.ceiling && (
+                <p className="text-caption text-destructive">
+                  {fieldErrors.ceiling}
+                </p>
+              )}
               <p className="text-caption text-muted-foreground">
-                {t(($) => $.tiers.advisory_hint)}
+                {t(($) => $.tiers.ceiling_hint)}
               </p>
             </div>
           </div>

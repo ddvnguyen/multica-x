@@ -283,6 +283,9 @@ type TaskFailRequest struct {
 	SessionRolloutMissing bool `json:"session_rollout_missing,omitempty"`
 	// A known unresumable session must also be retired for subsequent tasks.
 	RetiredSessionID string `json:"retired_session_id,omitempty"`
+	// SessionStartReason is why the daemon's session gate chose its verdict
+	// (M-1008). Absent on older daemons.
+	SessionStartReason string `json:"session_start_reason,omitempty"`
 	// Older daemons and incomplete transcripts leave this proof unset.
 	NoToolCallsStarted bool `json:"no_tool_calls_started,omitempty"`
 	// OutputBytes is how much assistant output the run produced before it

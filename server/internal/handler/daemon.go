@@ -3640,7 +3640,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// server-side, so every daemon gets the same Agent > Runtime > built-ins
 	// answer and none of them re-implements the precedence. Sent on every
 	// claim; an older daemon ignores the field.
-	resp.EffectiveSessionPolicy = resolveEffectiveSessionPolicy(runtime, agent)
+	var claimTier *db.ModelTier
+	if task.TierID.Valid {
+		if tier, tierErr := h.Queries.GetModelTierInWorkspace(r.Context(), db.GetModelTierInWorkspaceParams{ID: task.TierID, WorkspaceID: runtime.WorkspaceID}); tierErr == nil {
+			claimTier = &tier
+		} else {
+			slog.Warn("claim: model tier unavailable for session policy resolution",
+				"task_id", uuidToString(task.ID), "tier_id", uuidToString(task.TierID), "error", tierErr)
+		}
+	}
+	resp.EffectiveSessionPolicy = resolveEffectiveSessionPolicy(runtime, agent, claimTier, task.ModelOverride.String)
 	// M-499 slice 3: an Agent that implements a Role inherits the Role's
 	// instructions and enabled skills. Resolve it once here so the instruction
 	// and skill paths below compose from the same, already-authorized Role.
@@ -5997,6 +6006,9 @@ type TaskCompleteRequest struct {
 	// Absent for every other provider and for daemons that predate it, which
 	// reads as "not measured".
 	SessionStart string `json:"session_start,omitempty"`
+	// SessionStartReason is why the gate chose SessionStart (M-1008). Absent
+	// reads as not measured.
+	SessionStartReason string `json:"session_start_reason,omitempty"`
 	// Model is the resolved model this run executed with (S1/M-667), stamped
 	// by the daemon so the next claim's session gate can refuse to resume a
 	// session into a cold cache on a different model (Role tier switch).
@@ -6031,6 +6043,7 @@ func sanitizeTaskCompleteRequest(req *TaskCompleteRequest) {
 	req.BranchName = util.SanitizeTextForPostgres(req.BranchName)
 	req.RetiredSessionID = util.SanitizeTextForPostgres(req.RetiredSessionID)
 	req.SessionStart = util.SanitizeTextForPostgres(req.SessionStart)
+	req.SessionStartReason = util.SanitizeTextForPostgres(req.SessionStartReason)
 	req.Model = util.SanitizeTextForPostgres(req.Model)
 	req.InitContext = sanitizeEmbeddedJSON(req.InitContext)
 }
@@ -6117,6 +6130,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 			BranchName:            req.BranchName,
 			SessionRolloutMissing: req.SessionRolloutMissing,
 			RetiredSessionID:      req.RetiredSessionID,
+			SessionStartReason:    req.SessionStartReason,
 		})
 		return
 	}
@@ -6135,13 +6149,14 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 			"failure_reason", taskfailure.ReasonPromptPolicyRefused,
 		)
 		h.failTask(w, r, taskID, workspaceID, protocol.TaskFailRequest{
-			Error:            req.Output,
-			FailureReason:    string(taskfailure.ReasonPromptPolicyRefused),
-			SessionID:        req.SessionID,
-			WorkDir:          req.WorkDir,
-			DurableWorkDir:   req.DurableWorkDir,
-			BranchName:       req.BranchName,
-			RetiredSessionID: req.RetiredSessionID,
+			Error:              req.Output,
+			FailureReason:      string(taskfailure.ReasonPromptPolicyRefused),
+			SessionID:          req.SessionID,
+			WorkDir:            req.WorkDir,
+			DurableWorkDir:     req.DurableWorkDir,
+			BranchName:         req.BranchName,
+			RetiredSessionID:   req.RetiredSessionID,
+			SessionStartReason: req.SessionStartReason,
 		})
 		return
 	}

@@ -551,6 +551,10 @@ type TaskResult struct {
 	// Empty for every other provider and for daemons that predate it, which
 	// reads as "not measured" rather than as one of the three.
 	SessionStart string `json:"-"`
+	// SessionStartReason is why the gate chose SessionStart (M-1008): the
+	// human-readable cause ("fresh: context 454115 at/above ceiling 850000",
+	// "warm: idle 3m0s <= 1h0m0s", ...). Empty reads as not measured.
+	SessionStartReason string `json:"-"`
 	// LastContextTokens is this run's last request context size
 	// (input + cache_read + cache_write), from agent.LastRunContextTokens
 	// (S1/M-667). Forwarded on every terminal path and stored in the run
