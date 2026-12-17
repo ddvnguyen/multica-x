@@ -36,6 +36,11 @@ type tierResolution struct {
 	qualityFallback      bool
 	qualityUnverified    bool
 	presetFallbackReason string
+	// M-958: the resolver matched a still-warm session on the stamped member.
+	// A warm row may use the member's resume_concurrency burst at claim time
+	// and may queue pinned to the member until warmWaitUntil (cache expiry).
+	isWarmResume  bool
+	warmWaitUntil pgtype.Timestamptz
 }
 
 // errNoTierCapacity signals "agent uses tiers but no selected tier has a free
@@ -440,6 +445,12 @@ func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, 
 	sortTiersByCostThenIdx(eligible, idxOf)
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
 	now := time.Now()
+	// M-958: the sticky (issue, role/agent) identity wins over the cost
+	// ladder while its bound tier stays healthy. An explicit pick never
+	// reaches this auto path.
+	if res, ok := s.boundTierResolution(ctx, agent, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf); ok {
+		return res, nil
+	}
 	// M-935: a warm member holding this conversation's session beats the
 	// cost ladder when the daemon would resume it. Never waits: a busy
 	// warm member falls through to the ladder below.

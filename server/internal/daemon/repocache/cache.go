@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/daemon/coworktree"
 	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 	"github.com/multica-ai/multica/server/internal/daemon/worktreemat"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -206,6 +207,9 @@ type Cache struct {
 	cloneLocks   sync.Map // bareDirName(remote URL) -> *repoLock, across workspaces
 	caMu         sync.Mutex
 	partialClone atomic.Bool
+	// coworktree decides how new worktrees are materialised (M-941). Nil means
+	// stock "git worktree add"; the daemon installs the flag-resolved seam.
+	coworktreeSeam *coworktree.Seam
 }
 
 // ErrRepoBusy means a foreground checkout could not acquire its repository
@@ -338,7 +342,7 @@ func (l *repoLock) cancelMaintenanceAndWait() {
 
 // New creates a new repo cache rooted at the given directory.
 func New(root string, logger *slog.Logger) *Cache {
-	return &Cache{root: root, logger: logger, renameCache: os.Rename}
+	return &Cache{root: root, logger: logger, renameCache: os.Rename, coworktreeSeam: coworktree.OffSeam()}
 }
 
 // SetPartialClone configures whether newly cloned bare caches attempt
@@ -351,6 +355,23 @@ func (c *Cache) SetPartialClone(enabled bool) {
 // PartialCloneEnabled reports whether new bare clones request `--filter=blob:none`.
 func (c *Cache) PartialCloneEnabled() bool {
 	return c.partialClone.Load()
+}
+
+// SetCoworktreeSeam installs the git-coworktree seam (M-941) that decides how
+// new worktrees are materialised. Passing nil restores the stock-only default.
+func (c *Cache) SetCoworktreeSeam(seam *coworktree.Seam) {
+	if seam == nil {
+		seam = coworktree.OffSeam()
+	}
+	c.coworktreeSeam = seam
+}
+
+// CoworktreeSeam returns the installed seam for diagnostics.
+func (c *Cache) CoworktreeSeam() *coworktree.Seam {
+	if c.coworktreeSeam == nil {
+		return coworktree.OffSeam()
+	}
+	return c.coworktreeSeam
 }
 
 // lockForRepo returns the mutex dedicated to the given bare repo path. See
@@ -1238,8 +1259,9 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	}
 
 	// Create a new worktree. createWorktreeWithSparseContext may rename the branch to avoid
-	// collisions with stale per-task refs left over from previous runs.
-	actualBranch, err := createWorktreeWithSparseContext(ctx, barePath, worktreePath, branchName, baseRef, sparsePaths)
+	// collisions with stale per-task refs left over from previous runs. The cache's
+	// git-coworktree seam (M-941) decides whether the add runs through the shim.
+	actualBranch, err := createWorktreeWithSparseContext(ctx, c.CoworktreeSeam(), barePath, worktreePath, branchName, baseRef, sparsePaths)
 	if err != nil {
 		return nil, fmt.Errorf("create worktree: %w", err)
 	}
@@ -1816,10 +1838,10 @@ func gitRefExistsContext(ctx context.Context, repoPath, ref string) bool {
 var sparseCheckoutApplier = applySparseCheckoutContext
 
 func createWorktreeContext(ctx context.Context, gitRoot, worktreePath, branchName, baseRef string) (string, error) {
-	return createWorktreeWithSparseContext(ctx, gitRoot, worktreePath, branchName, baseRef, nil)
+	return createWorktreeWithSparseContext(ctx, nil, gitRoot, worktreePath, branchName, baseRef, nil)
 }
 
-func createWorktreeWithSparseContext(ctx context.Context, gitRoot, worktreePath, branchName, baseRef string, sparsePaths []string) (string, error) {
+func createWorktreeWithSparseContext(ctx context.Context, seam *coworktree.Seam, gitRoot, worktreePath, branchName, baseRef string, sparsePaths []string) (string, error) {
 	// Pre-check: if the worktree path already exists we would get a confusing
 	// "already exists" error from `git worktree add` — which used to be
 	// misclassified as a branch collision, causing the retry to leak branches
@@ -1843,7 +1865,11 @@ func createWorktreeWithSparseContext(ctx context.Context, gitRoot, worktreePath,
 		return "", err
 	}
 	noCheckout := len(sparsePaths) > 0
-	err = runWorktreeAddContext(ctx, gitRoot, worktreePath, branchName, baseRef, noCheckout)
+	addSeam := seam
+	if addSeam == nil {
+		addSeam = coworktree.OffSeam()
+	}
+	err = runWorktreeAddContext(ctx, addSeam, gitRoot, worktreePath, branchName, baseRef, noCheckout)
 	if err != nil && isBranchCollisionError(err) {
 		// Branch name collision: append timestamp and retry once.
 		branchName = fmt.Sprintf("%s-%d", branchName, time.Now().Unix())
@@ -1851,7 +1877,7 @@ func createWorktreeWithSparseContext(ctx context.Context, gitRoot, worktreePath,
 		if err != nil {
 			return "", err
 		}
-		err = runWorktreeAddContext(ctx, gitRoot, worktreePath, branchName, baseRef, noCheckout)
+		err = runWorktreeAddContext(ctx, addSeam, gitRoot, worktreePath, branchName, baseRef, noCheckout)
 	}
 	if err == nil && len(sparsePaths) > 0 {
 		err = sparseCheckoutApplier(ctx, worktreePath, sparsePaths)
@@ -1999,16 +2025,28 @@ func moveAside(path string) (string, error) {
 	return dest, nil
 }
 
-func runWorktreeAddContext(ctx context.Context, gitRoot, worktreePath, branchName, baseRef string, noCheckout bool) error {
-	args := []string{"-C", gitRoot, "worktree", "add"}
+// runWorktreeAddContext creates one linked worktree of the bare cache,
+// optionally through the git-coworktree seam (M-941). noCheckout marks sparse
+// checkouts, which stay stock: the cone-mode applier configures sparse state on
+// the tree afterwards, and a --no-checkout add has no tree to reflink.
+func runWorktreeAddContext(ctx context.Context, seam *coworktree.Seam, gitRoot, worktreePath, branchName, baseRef string, noCheckout bool) error {
+	addArgs := []string{}
 	if noCheckout {
-		args = append(args, "--no-checkout")
+		addArgs = append(addArgs, "--no-checkout")
 	}
-	args = append(args, "-b", branchName, worktreePath, baseRef)
-	if out, err := runGitCombinedOutputContext(ctx, args...); err != nil {
-		return fmt.Errorf("git worktree add: %s: %w", strings.TrimSpace(string(out)), err)
+	addArgs = append(addArgs, "-b", branchName, worktreePath, baseRef)
+	stock := func() error {
+		args := append([]string{"-C", gitRoot, "worktree", "add"}, addArgs...)
+		if out, err := runGitCombinedOutputContext(ctx, args...); err != nil {
+			return fmt.Errorf("git worktree add: %s: %w", strings.TrimSpace(string(out)), err)
+		}
+		return nil
 	}
-	return nil
+	if noCheckout {
+		return stock()
+	}
+	_, err := seam.Add(ctx, gitRoot, worktreePath, addArgs, nil, stock)
+	return err
 }
 
 // isBranchCollisionError returns true if err is specifically about a branch

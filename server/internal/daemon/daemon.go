@@ -31,6 +31,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/daemon/coworktree"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/daemon/initctx"
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
@@ -650,6 +651,13 @@ func (l *contextLock) Unlock() {
 	l.token <- struct{}{}
 }
 
+// coworktreeSeamSetter is the optional capability a repoCacheBackend may
+// implement to receive the daemon's coworktree seam. The concrete repocache
+// Cache provides it; test doubles that do not are left on the stock path.
+type coworktreeSeamSetter interface {
+	SetCoworktreeSeam(seam *coworktree.Seam)
+}
+
 type repoCacheBackend interface {
 	Lookup(workspaceID, url string) string
 	BarePath(workspaceID, url string) string
@@ -660,13 +668,14 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
-	cfg        Config
-	client     *Client
-	repoCache  repoCacheBackend
-	skillCache *SkillBundleCache
-	warmPool         *agent.WarmSessionPool
+	cfg            Config
+	client         *Client
+	repoCache      repoCacheBackend
+	coworktreeSeam *coworktree.Seam
+	skillCache     *SkillBundleCache
+	warmPool       *agent.WarmSessionPool
 	larkCLIInstaller *larkCLIInstaller
-	logger           *slog.Logger
+	logger         *slog.Logger
 
 	// hostStats / hostStatsAt cache a host telemetry sample (~30s) so WS and
 	// HTTP heartbeats attach the same snapshot without sampling every beat.
@@ -1077,10 +1086,14 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	// server can split logs/metrics by client version (parallel to the CLI).
 	client.SetVersion(cfg.CLIVersion)
 	client.SetDetachedRuntime(cfg.DetachedRuntime)
+	// The coworktree seam is resolved once from config and shared by both
+	// worktree-add sites (repocache and the local-directory execenv path).
+	coworktreeSeam := coworktree.NewSeam(cfg.Coworktree, nil)
 	d := &Daemon{
 		cfg:                         cfg,
 		client:                      client,
 		repoCache:                   repocache.New(cacheRoot, logger),
+		coworktreeSeam:              coworktreeSeam,
 		skillCache:                  NewSkillBundleCache(skillCacheRoot),
 		warmPool:                    agent.NewWarmSessionPoolFromEnv(logger),
 		logger:                      logger,
@@ -1119,6 +1132,9 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		workspaceChanges:            newWorkspaceChangeSignal(),
 		wsRPC:                       newWSRPCClient(wsRPCResponseGrace),
 		environments:                newEnvironmentService(cfg, client, environmentIgnoreCommands(cfg.Agents), logger),
+	}
+	if setter, ok := d.repoCache.(coworktreeSeamSetter); ok {
+		setter.SetCoworktreeSeam(d.coworktreeSeam)
 	}
 	d.activeEnvRootsCond = sync.NewCond(&d.activeEnvRootsMu)
 	d.activeStoresCond = sync.NewCond(&d.activeStoresMu)
@@ -2521,6 +2537,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.taskWakeupLoop(ctx, taskWakeups)
 	go d.heartbeatLoop(ctx)
 	go d.gcLoop(ctx)
+	go d.diskSizeReportLoop(ctx)
 	if d.trash != nil {
 		go d.trash.Start(ctx)
 	}
@@ -10043,7 +10060,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if err := prepareCtx.Err(); err != nil {
 				return TaskResult{}, err
 			}
-			prepParams.LocalWorktree = &execenv.LocalWorktreeParams{LocalPath: localAssignment.AbsPath}
+			prepParams.LocalWorktree = &execenv.LocalWorktreeParams{LocalPath: localAssignment.AbsPath, CoworktreeSeam: d.coworktreeSeam}
 			// Take the per-path mutex for the snapshot alone, then hand it
 			// straight back — long enough to read a consistent tree, short
 			// enough that worktree tasks still overlap for the run itself.
@@ -11012,6 +11029,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		}
 	}
+	// M-991 item 2: enforce one shared pnpm store. After custom-env layering so
+	// an agent cannot silently start a new per-workdir store.
+	applySharedPnpmStoreEnv(agentEnv, d.cfg.SharedPnpmStoreDir)
 	// In the user's repository, keep the runtime brief's rule files out of
 	// the agent's own `git add -A`. After custom env, which may carry its own
 	// GIT_CONFIG_* entries.

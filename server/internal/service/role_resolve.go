@@ -302,6 +302,11 @@ func (s *TaskService) resolveRoleTierWithOverride(ctx context.Context, role db.A
 	sortTiersByCostThenIdx(eligible, idxOf)
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
 	now := time.Now()
+	// M-958: reuse the Role's bound tier on this issue before re-ranking;
+	// only an explicit pick or an unhealthy bound tier goes to the ladder.
+	if res, ok := s.boundTierResolution(ctx, role, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf); ok {
+		return res, nil
+	}
 	// M-935: warm-session affinity before the cost ladder (same contract as
 	// the Agent auto path).
 	if res, ok := s.warmAffinityResolution(ctx, role, issueID, override.ThreadCommentID, override.SkipWarmAffinity, eligible, membersByTier, runtimes, required); ok {

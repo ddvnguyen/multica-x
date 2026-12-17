@@ -1096,6 +1096,9 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*
 			if hs.DiskFreeGB != nil {
 				body["disk_free_gb"] = *hs.DiskFreeGB
 			}
+			if hs.DiskUsedPct != nil {
+				body["disk_used_pct"] = *hs.DiskUsedPct
+			}
 			if hs.DiskMount != "" {
 				body["disk_mount"] = hs.DiskMount
 			}

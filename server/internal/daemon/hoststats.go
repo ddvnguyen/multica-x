@@ -6,11 +6,12 @@ import (
 
 // hostStats is a point-in-time host telemetry sample (M-832).
 type hostStats struct {
-	DiskFreeGB *float64
-	DiskMount  string
-	Load1      *float64
-	MemAvailGB *float64
-	SampledAt  time.Time
+	DiskFreeGB  *float64
+	DiskUsedPct *float64
+	DiskMount   string
+	Load1       *float64
+	MemAvailGB  *float64
+	SampledAt   time.Time
 }
 
 // cachedHostStats returns a sample no older than ~30s.

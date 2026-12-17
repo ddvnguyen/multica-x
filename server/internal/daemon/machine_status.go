@@ -96,11 +96,11 @@ func machineStatusSendOnDeltaTurn(task Task, issuesHash string) bool {
 // machineStatusIssueKey is the alert-identity projection used for hashing so
 // disk_free jitter does not churn the cursor (M-832 review blocker 2).
 type machineStatusIssueKey struct {
-	Kind       string `json:"kind"`
-	DaemonID   string `json:"daemon_id,omitempty"`
-	RuntimeID  string `json:"runtime_id,omitempty"`
-	DiskMount  string `json:"disk_mount,omitempty"`
-	Reason     string `json:"reason,omitempty"`
+	Kind      string `json:"kind"`
+	DaemonID  string `json:"daemon_id,omitempty"`
+	RuntimeID string `json:"runtime_id,omitempty"`
+	DiskMount string `json:"disk_mount,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 // machineStatusIssuesHash computes a stable hash of the sorted issues[] array.
@@ -155,6 +155,9 @@ func renderMachineStatusBlock(ms *TaskMachineStatusData) string {
 		sb.WriteString(fmt.Sprintf("This runtime: %s (%s), status=%s", ms.Name, ms.RuntimeID, ms.Status))
 		if ms.DiskFreeGB != nil {
 			sb.WriteString(fmt.Sprintf(", disk_free=%.1fGB", *ms.DiskFreeGB))
+		}
+		if ms.DiskUsedPct != nil {
+			sb.WriteString(fmt.Sprintf(", disk_used=%.1f%%", *ms.DiskUsedPct))
 		}
 		if ms.DiskMount != "" {
 			sb.WriteString(" on " + ms.DiskMount)

@@ -16,6 +16,7 @@ import (
 	"github.com/mattn/go-shellwords"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/daemon/coworktree"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
@@ -79,28 +80,28 @@ const (
 	// above the idle budget) disables the early budget and leaves the idle
 	// window as the only bound. MULTICA_AGENT_IDLE_WATCHDOG=0 still disables the
 	// whole watchdog suite.
-	DefaultAgentFirstOutputWatchdog       = 150 * time.Second
-	DefaultRuntimeName                    = "Local Agent"
-	DefaultWorkspaceBootstrapSyncInterval = 30 * time.Second
-	DefaultWorkspaceLegacySyncInterval    = 5 * time.Minute
-	DefaultWorkspaceSyncInterval          = 30 * time.Minute
-	DefaultWorkspaceSyncMaxBackoff        = 30 * time.Minute
-	DefaultHealthPort                     = 19514
-	DefaultMaxConcurrentTasks             = 20
-	DefaultGCInterval                     = 2 * time.Hour
-	DefaultGCTTL                          = 24 * time.Hour      // 1 day — AI-coding issues rarely stay open long
-	DefaultGCCompletedTaskTTL             = 14 * 24 * time.Hour // 14 days — bound completed issue-task env retention on every server; see the MULTICA_GC_COMPLETED_TASK_TTL comment in LoadConfig
-	DefaultGCUnchangedCheckoutTTL         = 24 * time.Hour      // 1 day — reclaim clean read-only workdir/<repo> checkouts on open issues while keeping logs/output
-	DefaultGCIdleChatCheckoutTTL          = 7 * 24 * time.Hour  // 7 days — reclaim clean workdir/<repo> checkouts on idle active chats while keeping metadata and history
-	DefaultGCOrphanTTL                    = 72 * time.Hour      // 3 days — orphans with no meta (crashes, pre-GC leftovers)
-	DefaultGCArtifactTTL                  = 12 * time.Hour      // 12h — drop regenerable artifacts once a task has been completed this long
-	DefaultGCMaxBytes               int64 = 50 * 1024 * 1024 * 1024 // 50 GiB — soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (0 disables)
-	DefaultGCCodexSessionTTL              = 14 * 24 * time.Hour // 14 days — reclaim per-issue Codex session stores untouched this long
-	DefaultGCHermesMemoryTTL              = 90 * 24 * time.Hour // 90 days — reclaim per-agent Hermes memory stores untouched this long (long: reclaiming these is visible amnesia, and they are a few markdown files)
-	DefaultGCHermesSessionTTL             = 14 * 24 * time.Hour // 14 days — reclaim per-conversation Hermes session stores untouched this long (matches Codex: these hold transcripts, and losing an idle one restarts the thread rather than the agent's notes)
-	DefaultGCRepoTTL                      = 30 * 24 * time.Hour // 30 days — evict a bare repo cache no task has checked out this long
-	DefaultGCRepoMaintenancePruneAge       = 7 * 24 * time.Hour  // 7 days — reflog expiry and `git gc --prune` horizon for bare repo maintenance
-	DefaultRepoCachePartialClone           = true                // enable `--filter=blob:none` partial bare clones with automatic fallback when unsupported	// DefaultGCTaskTempLegacyTTL is 0 — disabled. Per-task temp dirs left by a
+	DefaultAgentFirstOutputWatchdog             = 150 * time.Second
+	DefaultRuntimeName                          = "Local Agent"
+	DefaultWorkspaceBootstrapSyncInterval       = 30 * time.Second
+	DefaultWorkspaceLegacySyncInterval          = 5 * time.Minute
+	DefaultWorkspaceSyncInterval                = 30 * time.Minute
+	DefaultWorkspaceSyncMaxBackoff              = 30 * time.Minute
+	DefaultHealthPort                           = 19514
+	DefaultMaxConcurrentTasks                   = 20
+	DefaultGCInterval                           = 2 * time.Hour
+	DefaultGCTTL                                = 24 * time.Hour          // 1 day — AI-coding issues rarely stay open long
+	DefaultGCCompletedTaskTTL                   = 14 * 24 * time.Hour     // 14 days — bound completed issue-task env retention on every server; see the MULTICA_GC_COMPLETED_TASK_TTL comment in LoadConfig
+	DefaultGCUnchangedCheckoutTTL               = 24 * time.Hour          // 1 day — reclaim clean read-only workdir/<repo> checkouts on open issues while keeping logs/output
+	DefaultGCIdleChatCheckoutTTL                = 7 * 24 * time.Hour      // 7 days — reclaim clean workdir/<repo> checkouts on idle active chats while keeping metadata and history
+	DefaultGCOrphanTTL                          = 72 * time.Hour          // 3 days — orphans with no meta (crashes, pre-GC leftovers)
+	DefaultGCArtifactTTL                        = 12 * time.Hour          // 12h — drop regenerable artifacts once a task has been completed this long
+	DefaultGCMaxBytes                     int64 = 50 * 1024 * 1024 * 1024 // 50 GiB — soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (0 disables)
+	DefaultGCCodexSessionTTL                    = 14 * 24 * time.Hour     // 14 days — reclaim per-issue Codex session stores untouched this long
+	DefaultGCHermesMemoryTTL                    = 90 * 24 * time.Hour     // 90 days — reclaim per-agent Hermes memory stores untouched this long (long: reclaiming these is visible amnesia, and they are a few markdown files)
+	DefaultGCHermesSessionTTL                   = 14 * 24 * time.Hour     // 14 days — reclaim per-conversation Hermes session stores untouched this long (matches Codex: these hold transcripts, and losing an idle one restarts the thread rather than the agent's notes)
+	DefaultGCRepoTTL                            = 30 * 24 * time.Hour     // 30 days — evict a bare repo cache no task has checked out this long
+	DefaultGCRepoMaintenancePruneAge            = 7 * 24 * time.Hour      // 7 days — reflog expiry and `git gc --prune` horizon for bare repo maintenance
+	DefaultRepoCachePartialClone                = true                    // enable `--filter=blob:none` partial bare clones with automatic fallback when unsupported	// DefaultGCTaskTempLegacyTTL is 0 — disabled. Per-task temp dirs left by a
 	// daemon predating the temp dir execution lock carry no liveness signal at
 	// all, and age cannot supply one: a task may legitimately run for weeks
 	// (DefaultAgentTimeout is 0), a pre-lock daemon on another profile can
@@ -165,6 +166,15 @@ type Config struct {
 	Profile         string                // profile name (empty = default)
 	Agents          map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, museapp (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
 	WorkspacesRoot  string                // base path for execution envs (default: ~/multica_workspaces)
+	// SharedCacheRoot is the writable, shared tool-cache root (go-build, go-mod,
+	// pnpm-store). Derived as a sibling of the workspaces root or overridden by
+	// MULTICA_SHARED_CACHE_ROOT. Never deleted by the daemon (M-991).
+	SharedCacheRoot string
+	// SharedPnpmStoreDir is the single pnpm content-addressable store exported to
+	// every task so pnpm stops creating a fresh store inside each workdir (M-991).
+	SharedPnpmStoreDir string
+	// DiskSizeReportInterval controls the daily size-by-class log line; 0 disables it.
+	DiskSizeReportInterval time.Duration
 	// MessageSink names where a dsh-runtime task's transcript is owned. Only
 	// "dsh" is recognized (M-102): sessions go to the shared dsh store and the
 	// daemon stops reporting transcript frames — the server's drain-path gate
@@ -198,7 +208,7 @@ type Config struct {
 	AutoUpdateCheckInterval        time.Duration    // how often the auto-update loop polls for a new release (default: 6h)
 	AutoReloadEnabled              bool             // restart when the multica binary on disk no longer matches the running version (default: true for CLI-launched daemons)
 	PollInterval                   time.Duration    // poll interval (default: 30s)
-	WSClaimPollInterval            time.Duration // upper bound for healthy WS batch-claim safety polls; actual sleeps use downward-only jitter
+	WSClaimPollInterval            time.Duration    // upper bound for healthy WS batch-claim safety polls; actual sleeps use downward-only jitter
 	HeartbeatInterval              time.Duration
 	AgentTimeout                   time.Duration
 	CodexSemanticInactivityTimeout time.Duration
@@ -275,6 +285,10 @@ type Config struct {
 	// "plannotator" on PATH at gate time, so an operator who installed it after
 	// starting the daemon does not have to restart.
 	PlanGateBinary string
+	// Coworktree is the git-coworktree seam configuration (M-941), resolved
+	// once from MULTICA_COWORKTREE. The default is off: stock "git worktree add"
+	// everywhere. See the coworktree package for the flag's values.
+	Coworktree coworktree.Settings
 }
 
 // Overrides allows CLI flags to override environment variables and defaults.
@@ -668,6 +682,33 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 
+	// M-991: shared tool-cache paths are opt-in. Deriving them from the workspaces
+	// root lands on the wrong disk for common layouts (even the system root disk)
+	// and would create a new cache instead of reusing the existing one, so nothing
+	// is configured unless an operator sets MULTICA_SHARED_CACHE_ROOT or
+	// MULTICA_SHARED_PNPM_STORE explicitly. The daemon never prunes these paths.
+	sharedCacheRoot := strings.TrimSpace(os.Getenv("MULTICA_SHARED_CACHE_ROOT"))
+	if sharedCacheRoot != "" {
+		sharedCacheRoot, err = filepath.Abs(sharedCacheRoot)
+		if err != nil {
+			return Config{}, fmt.Errorf("resolve shared cache root: %w", err)
+		}
+	}
+	sharedPnpmStoreDir := strings.TrimSpace(os.Getenv("MULTICA_SHARED_PNPM_STORE"))
+	if sharedPnpmStoreDir == "" && sharedCacheRoot != "" {
+		sharedPnpmStoreDir = filepath.Join(sharedCacheRoot, "pnpm-store")
+	}
+	if sharedPnpmStoreDir != "" {
+		sharedPnpmStoreDir, err = filepath.Abs(sharedPnpmStoreDir)
+		if err != nil {
+			return Config{}, fmt.Errorf("resolve shared pnpm store: %w", err)
+		}
+	}
+	diskSizeReportInterval, err := durationFromEnv("MULTICA_DISK_SIZE_REPORT_INTERVAL", DefaultDiskSizeReportInterval)
+	if err != nil {
+		return Config{}, err
+	}
+
 	// Health port: override > default
 	healthPort := DefaultHealthPort
 	if overrides.HealthPort > 0 {
@@ -755,6 +796,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		gcRepoMaintenancePruneAge = DefaultGCRepoMaintenancePruneAge
 	}
 	repoCachePartialClone := boolFromEnv("MULTICA_REPO_PARTIAL_CLONE", DefaultRepoCachePartialClone)
+	coworktreeSettings := coworktree.FromEnv(os.Getenv)
 	gcArtifactPatterns := patternsFromEnv("MULTICA_GC_ARTIFACT_PATTERNS", DefaultGCArtifactPatterns)
 
 	// Auto-update config: default -> env override -> CLI override.
@@ -848,6 +890,9 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		Profile:                         profile,
 		Agents:                          agents,
 		WorkspacesRoot:                  workspacesRoot,
+		SharedCacheRoot:                 sharedCacheRoot,
+		SharedPnpmStoreDir:              sharedPnpmStoreDir,
+		DiskSizeReportInterval:          diskSizeReportInterval,
 		MessageSink:                     messageSink,
 		DetachedRuntime:                 detachedRuntime,
 		DshSummary:                      dshSummary,
@@ -865,6 +910,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCRepoMaintenanceEnabled:        gcRepoMaintenanceEnabled,
 		GCRepoMaintenancePruneAge:       gcRepoMaintenancePruneAge,
 		RepoCachePartialClone:           repoCachePartialClone,
+		Coworktree:                      coworktreeSettings,
 		GCCodexSessionTTL:               gcCodexSessionTTL,
 		GCClaudeSessionTTL:              gcClaudeSessionTTL,
 		GCHermesMemoryTTL:               gcHermesMemoryTTL,

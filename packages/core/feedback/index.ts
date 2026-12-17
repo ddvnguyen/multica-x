@@ -1,7 +1,6 @@
 export * from "./mutations";
 export {
   FEEDBACK_KINDS,
-  FEEDBACK_QUEUE_STATUSES,
   FEEDBACK_REPORT_SEVERITIES,
   FEEDBACK_REPORT_TYPES,
   isFeedbackContext,
@@ -13,16 +12,8 @@ export type {
   FeedbackErrorContext,
   FeedbackHostContext,
   FeedbackKind,
-  FeedbackQueueItem,
-  FeedbackQueuePage,
-  FeedbackQueueStatus,
-  FeedbackReportDetail,
   FeedbackReportSeverity,
   FeedbackReportType,
-  FeedbackTriageSettings,
-  FeedbackTriageSettingsResponse,
-  PatchFeedbackRequest,
-  PatchFeedbackResponse,
 } from "./types";
 export { useFeedbackDraftStore } from "./draft-store";
 export {

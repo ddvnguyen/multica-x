@@ -202,7 +202,6 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "window.tier.tier_auto",
   ],
   decisions: [],
-  reports: [],
   editor: [
     "mention.role_badge",
     "mention.tier_disabled",
@@ -508,7 +507,6 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
   ],
   settings: [
     "composio",
-    "feedback_triage",
     "issue.opening.tab",
     "mmx",
     "preferences.appearance_title",
@@ -568,7 +566,6 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
   modals: [
     "create_issue.tier.tier_auto_trigger",
     "create_issue.tier.tier_auto",
-    "feedback.view_reports",
   ],
   moct: [],
   squads: [

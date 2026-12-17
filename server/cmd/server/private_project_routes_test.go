@@ -149,7 +149,6 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"install/{sessionId}":            {why: "an integration install session"},
 	"logins/{loginId}":               {why: "a Weixin login session"},
 	"w/{slug}":                       {why: "a workspace slug for the public MCP gateway"},
-	"feedback/{id}":                  {why: "a workspace feedback report; the screenshot handler checks workspace membership, never a project"},
 }
 
 // routePrefixesNotProbed are route trees a member session cannot probe, each

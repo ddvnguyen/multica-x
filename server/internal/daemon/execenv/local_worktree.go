@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/daemon/coworktree"
 	"github.com/multica-ai/multica/server/internal/daemon/worktreemat"
 )
 
@@ -124,6 +125,10 @@ type LocalWorktreeParams struct {
 	WorkspaceID    string
 	AgentID        string
 	ConversationID string
+	// CoworktreeSeam decides how the task's worktree add is materialised
+	// (M-941). Nil means stock "git worktree add"; the daemon installs the
+	// flag-resolved seam from config.
+	CoworktreeSeam *coworktree.Seam
 }
 
 // owner is the identity a branch created for this task is recorded under.
@@ -416,7 +421,7 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	}
 
 	plan := resolveTaskBranch(gitRoot, params, headSHA, logger)
-	actualBranch, createdBranch, err := addLocalWorktree(gitRoot, worktreePath, plan, params.TaskID)
+	actualBranch, createdBranch, err := addLocalWorktree(gitRoot, worktreePath, plan, params.TaskID, params.CoworktreeSeam)
 	if err != nil {
 		return nil, err
 	}
@@ -1598,19 +1603,24 @@ func branchOwnedBy(gitRoot, branch string, owner branchOwner, logger *slog.Logge
 // git allows one worktree per branch, and refusing to run is worse than
 // delivering onto a task-scoped branch. It forks from the same base, so the
 // sibling still stands on the conversation's latest work.
-func addLocalWorktree(gitRoot, worktreePath string, plan taskBranchPlan, taskID string) (string, bool, error) {
-	var args []string
+func addLocalWorktree(gitRoot, worktreePath string, plan taskBranchPlan, taskID string, seam *coworktree.Seam) (string, bool, error) {
+	if seam == nil {
+		seam = coworktree.OffSeam()
+	}
+	// The add argument list after "worktree add". The git-coworktree seam
+	// (M-941) receives the identical arguments; stock git receives them too.
+	var addArgs []string
 	switch {
 	case plan.continues:
-		args = []string{"worktree", "add", worktreePath, plan.name}
+		addArgs = []string{worktreePath, plan.name}
 	case plan.reset:
 		// -B moves the branch to base. Nothing is lost: this path only runs
 		// once the branch has been proven an ancestor of HEAD.
-		args = []string{"worktree", "add", "-B", plan.name, worktreePath, plan.base}
+		addArgs = []string{"-B", plan.name, worktreePath, plan.base}
 	default:
-		args = []string{"worktree", "add", "-b", plan.name, worktreePath, plan.base}
+		addArgs = []string{"-b", plan.name, worktreePath, plan.base}
 	}
-	out, err := runGit(gitRoot, args...)
+	out, err := localWorktreeAdd(context.Background(), seam, gitRoot, worktreePath, addArgs)
 	if err == nil {
 		return plan.name, !plan.continues, nil
 	}
@@ -1636,7 +1646,7 @@ func addLocalWorktree(gitRoot, worktreePath string, plan taskBranchPlan, taskID 
 		case i > 1:
 			name = fmt.Sprintf("%s-%d-%d", alt, stamp, i)
 		}
-		out, err = runGit(gitRoot, "worktree", "add", "-b", name, worktreePath, plan.base)
+		out, err = localWorktreeAdd(context.Background(), seam, gitRoot, worktreePath, []string{"-b", name, worktreePath, plan.base})
 		if err == nil {
 			return name, true, nil
 		}
@@ -1646,6 +1656,41 @@ func addLocalWorktree(gitRoot, worktreePath string, plan taskBranchPlan, taskID 
 	}
 	return "", false, fmt.Errorf("execenv: git worktree add: %s: %w", strings.TrimSpace(out), err)
 }
+
+// localWorktreeAdd runs one "git worktree add" through the seam, returning the
+// combined output the fallback logic inspects. The stock path is exactly
+// runGit(gitRoot, "worktree", "add", addArgs...); the seam may run the shim
+// instead and falls back to stock on any failure.
+func localWorktreeAdd(ctx context.Context, seam *coworktree.Seam, gitRoot, worktreePath string, addArgs []string) (string, error) {
+	stock := func() error {
+		out, err := runGit(gitRoot, append([]string{"worktree", "add"}, addArgs...)...)
+		if err != nil {
+			return &worktreeAddError{out: out, err: err}
+		}
+		return nil
+	}
+	// The seam reports whether it used the shim or fell back to stock; the
+	// caller only needs the add output and error, so the result is dropped here.
+	_, err := seam.Add(ctx, gitRoot, worktreePath, addArgs, nil, stock)
+	if err == nil {
+		return "", nil
+	}
+	var waErr *worktreeAddError
+	if errors.As(err, &waErr) {
+		return waErr.out, waErr.err
+	}
+	return "", err
+}
+
+// worktreeAddError carries the stock git worktree add output so the caller's
+// branchUnavailable inspection keeps working through the seam.
+type worktreeAddError struct {
+	out string
+	err error
+}
+
+func (e *worktreeAddError) Error() string { return e.err.Error() }
+func (e *worktreeAddError) Unwrap() error { return e.err }
 
 // maxFallbackBranchAttempts caps how many fallback names addLocalWorktree tries
 // once the planned branch is unavailable.
