@@ -59,6 +59,25 @@ func TestMachineStatusInjectPromptRenders(t *testing.T) {
 	}
 }
 
+func TestMachineStatusInjectPromptRendersDiskUsedHigh(t *testing.T) {
+	t.Parallel()
+
+	task := machineStatusTask()
+	task.MachineStatus = &TaskMachineStatusData{
+		RuntimeID: "rt-1", Name: "host", Status: "online",
+		DiskFreeGB: floatPtr(21.0), DiskUsedPct: floatPtr(89.0), DiskMount: "/ws",
+		Issues: []TaskMachineStatusIssue{{
+			Kind: "disk_used_high", RuntimeID: "rt-1", DiskMount: "/ws", Reason: "used>=85%",
+		}},
+	}
+	got := machineStatusInjectPrompt(context.Background(), task, nil)
+	for _, want := range []string{"disk_used=89.0%", "disk_used_high", "used>=85%"} {
+		if !strings.Contains(got.Block, want) {
+			t.Errorf("block missing %q: %q", want, got.Block)
+		}
+	}
+}
+
 func floatPtr(v float64) *float64 { return &v }
 
 func TestPlanMachineStatusPart(t *testing.T) {

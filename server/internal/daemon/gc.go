@@ -515,6 +515,34 @@ func (d *Daemon) applyGCActionWithContext(ctx context.Context, taskDir string, a
 		}
 		d.logger.Info("gc: removed", attrs...)
 		return 1
+	case gcActionReapRegenerableCaches:
+		removed, artBytes, perPattern, sweepComplete, previewed := d.reapRegenerableCaches(ctx, taskDir, dryRun)
+		if !dryRun {
+			recordArtifactCleanup(stats, removed, artBytes, perPattern)
+			// Only record the transition once the sweep completed cleanly: a cache
+			// left behind because it was touched inside the quiet window must be
+			// retried on a later tick.
+			if sweepComplete && ctx.Err() == nil && checkedMeta != nil {
+				marker := regenerableCacheReapMarker(checkedMeta, removal.status, removal.issueUpdatedAt)
+				if err := writeRegenerableCacheReap(taskDir, marker); err != nil {
+					d.logger.Warn("gc: write regenerable cache reap marker failed", "dir", taskDir, "error", err)
+				}
+			}
+		} else {
+			for p, sz := range previewed {
+				rc.dryRunArtifactByte[p] = sz
+			}
+		}
+		if rc != nil && removed > 0 && removal.reason != "" {
+			rc.report.record(ManualGCItem{
+				Path:          taskDir,
+				Action:        "remove_artifacts",
+				Reason:        removal.reason,
+				Bytes:         artBytes,
+				PatternCounts: perPattern,
+			})
+		}
+		stats.skipped++ // task dir itself preserved
 	case gcActionCleanArtifacts:
 		matcher := newArtifactMatcher(d.cfg.GCArtifactPatterns, execenv.ManagedReclaimableArtifactSubpaths())
 		removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, dryRun)
@@ -748,6 +776,7 @@ type gcRemovalDetails struct {
 	status                  string
 	retention               time.Duration
 	verifyMergedBeforeClean bool
+	issueUpdatedAt          time.Time // issue updated_at at decision time; keys the status-change cache-reap marker
 }
 
 type gcAction int
@@ -762,6 +791,7 @@ const (
 	gcActionCleanCodexHome                  // expire a local-directory Codex home, preserving the task logbook
 	gcActionCleanWorkdirCheckouts           // drop clean unchanged/merged workdir/<repo> checkouts, keeping logs/output
 	gcActionCleanIdleChatCheckouts          // drop clean pushed workdir/<repo> checkouts on an idle active chat
+	gcActionReapRegenerableCaches           // reap only Go/pnpm tool caches on an issue status change
 )
 
 // shouldCleanTaskDir decides whether a task directory should be removed.
@@ -1049,6 +1079,19 @@ func (d *Daemon) gcDecisionIssueResultContext(ctx context.Context, taskDir strin
 					}
 				}
 			}
+		}
+	}
+
+	// M-991: once an issue enters a settled status, its task no longer needs
+	// build caches. Reap only the narrow Go/pnpm cache set, once per transition.
+	// Sources, node_modules and other artifacts are left to the normal policy.
+	if d.cfg.GCArtifactTTL > 0 && recognized && !meta.CompletedAt.IsZero() &&
+		isRegenerableCacheReapStatus(result) &&
+		!regenerableCacheReapRecorded(taskDir, regenerableCacheReapMarker(meta, result.Status, result.UpdatedAt)) {
+		return gcActionReapRegenerableCaches, gcRemovalDetails{
+			reason:         "regenerable cache sweep on issue status change",
+			status:         result.Status,
+			issueUpdatedAt: result.UpdatedAt,
 		}
 	}
 
@@ -1597,6 +1640,21 @@ func (d *Daemon) sweepTaskArtifactsWithMode(ctx context.Context, taskDir string,
 					retainedBytes, _ := dirSizeContext(ctx, path)
 					d.logger.DebugContext(ctx, "gc: artifact directory retained to preserve git content", "path", path, "pattern", pattern, "retained_bytes", retainedBytes)
 				}
+				return filepath.SkipDir
+			}
+		}
+		// Status-change cache reaps carry a quiet window: a cache touched
+		// recently may still be in use, so leave it for a later tick and fail
+		// closed when mtime cannot be determined.
+		if !matcher.newestMTimeBefore.IsZero() {
+			newest, mErr := dirNewestModTime(ctx, path)
+			if mErr != nil {
+				d.logger.Warn("gc: regenerable cache retained because mtime could not be determined", "path", path, "error", mErr)
+				complete = false
+				return filepath.SkipDir
+			}
+			if newest.After(matcher.newestMTimeBefore) {
+				logReapDebug(ctx, d, path, pattern, newest)
 				return filepath.SkipDir
 			}
 		}

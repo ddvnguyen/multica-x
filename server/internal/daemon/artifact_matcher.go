@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 const managedArtifactPatternPrefix = "managed:"
@@ -16,6 +17,9 @@ type artifactMatcher struct {
 	basenames      map[string]struct{}
 	exactPaths     map[string]string
 	exactLeafNames map[string]struct{}
+	// newestMTimeBefore, when non-zero, suppresses removal of a matched
+	// directory that was touched more recently than this cutoff.
+	newestMTimeBefore time.Time
 }
 
 func newArtifactMatcher(patterns, managedSubpaths []string) artifactMatcher {

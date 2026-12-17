@@ -2062,7 +2062,7 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	}
 
 	// M-832: persist host telemetry (best-effort, throttled by caller cadence).
-	if req.DiskFreeGB != nil || req.Load1 != nil || req.MemAvailGB != nil {
+	if req.DiskFreeGB != nil || req.DiskUsedPct != nil || req.Load1 != nil || req.MemAvailGB != nil {
 		h.persistHostTelemetry(ctx, runtimeID, req)
 	}
 	return ack, m, nil

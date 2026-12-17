@@ -79,28 +79,28 @@ const (
 	// above the idle budget) disables the early budget and leaves the idle
 	// window as the only bound. MULTICA_AGENT_IDLE_WATCHDOG=0 still disables the
 	// whole watchdog suite.
-	DefaultAgentFirstOutputWatchdog       = 150 * time.Second
-	DefaultRuntimeName                    = "Local Agent"
-	DefaultWorkspaceBootstrapSyncInterval = 30 * time.Second
-	DefaultWorkspaceLegacySyncInterval    = 5 * time.Minute
-	DefaultWorkspaceSyncInterval          = 30 * time.Minute
-	DefaultWorkspaceSyncMaxBackoff        = 30 * time.Minute
-	DefaultHealthPort                     = 19514
-	DefaultMaxConcurrentTasks             = 20
-	DefaultGCInterval                     = 2 * time.Hour
-	DefaultGCTTL                          = 24 * time.Hour      // 1 day — AI-coding issues rarely stay open long
-	DefaultGCCompletedTaskTTL             = 14 * 24 * time.Hour // 14 days — bound completed issue-task env retention on every server; see the MULTICA_GC_COMPLETED_TASK_TTL comment in LoadConfig
-	DefaultGCUnchangedCheckoutTTL         = 24 * time.Hour      // 1 day — reclaim clean read-only workdir/<repo> checkouts on open issues while keeping logs/output
-	DefaultGCIdleChatCheckoutTTL          = 7 * 24 * time.Hour  // 7 days — reclaim clean workdir/<repo> checkouts on idle active chats while keeping metadata and history
-	DefaultGCOrphanTTL                    = 72 * time.Hour      // 3 days — orphans with no meta (crashes, pre-GC leftovers)
-	DefaultGCArtifactTTL                  = 12 * time.Hour      // 12h — drop regenerable artifacts once a task has been completed this long
-	DefaultGCMaxBytes               int64 = 50 * 1024 * 1024 * 1024 // 50 GiB — soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (0 disables)
-	DefaultGCCodexSessionTTL              = 14 * 24 * time.Hour // 14 days — reclaim per-issue Codex session stores untouched this long
-	DefaultGCHermesMemoryTTL              = 90 * 24 * time.Hour // 90 days — reclaim per-agent Hermes memory stores untouched this long (long: reclaiming these is visible amnesia, and they are a few markdown files)
-	DefaultGCHermesSessionTTL             = 14 * 24 * time.Hour // 14 days — reclaim per-conversation Hermes session stores untouched this long (matches Codex: these hold transcripts, and losing an idle one restarts the thread rather than the agent's notes)
-	DefaultGCRepoTTL                      = 30 * 24 * time.Hour // 30 days — evict a bare repo cache no task has checked out this long
-	DefaultGCRepoMaintenancePruneAge       = 7 * 24 * time.Hour  // 7 days — reflog expiry and `git gc --prune` horizon for bare repo maintenance
-	DefaultRepoCachePartialClone           = true                // enable `--filter=blob:none` partial bare clones with automatic fallback when unsupported	// DefaultGCTaskTempLegacyTTL is 0 — disabled. Per-task temp dirs left by a
+	DefaultAgentFirstOutputWatchdog             = 150 * time.Second
+	DefaultRuntimeName                          = "Local Agent"
+	DefaultWorkspaceBootstrapSyncInterval       = 30 * time.Second
+	DefaultWorkspaceLegacySyncInterval          = 5 * time.Minute
+	DefaultWorkspaceSyncInterval                = 30 * time.Minute
+	DefaultWorkspaceSyncMaxBackoff              = 30 * time.Minute
+	DefaultHealthPort                           = 19514
+	DefaultMaxConcurrentTasks                   = 20
+	DefaultGCInterval                           = 2 * time.Hour
+	DefaultGCTTL                                = 24 * time.Hour          // 1 day — AI-coding issues rarely stay open long
+	DefaultGCCompletedTaskTTL                   = 14 * 24 * time.Hour     // 14 days — bound completed issue-task env retention on every server; see the MULTICA_GC_COMPLETED_TASK_TTL comment in LoadConfig
+	DefaultGCUnchangedCheckoutTTL               = 24 * time.Hour          // 1 day — reclaim clean read-only workdir/<repo> checkouts on open issues while keeping logs/output
+	DefaultGCIdleChatCheckoutTTL                = 7 * 24 * time.Hour      // 7 days — reclaim clean workdir/<repo> checkouts on idle active chats while keeping metadata and history
+	DefaultGCOrphanTTL                          = 72 * time.Hour          // 3 days — orphans with no meta (crashes, pre-GC leftovers)
+	DefaultGCArtifactTTL                        = 12 * time.Hour          // 12h — drop regenerable artifacts once a task has been completed this long
+	DefaultGCMaxBytes                     int64 = 50 * 1024 * 1024 * 1024 // 50 GiB — soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (0 disables)
+	DefaultGCCodexSessionTTL                    = 14 * 24 * time.Hour     // 14 days — reclaim per-issue Codex session stores untouched this long
+	DefaultGCHermesMemoryTTL                    = 90 * 24 * time.Hour     // 90 days — reclaim per-agent Hermes memory stores untouched this long (long: reclaiming these is visible amnesia, and they are a few markdown files)
+	DefaultGCHermesSessionTTL                   = 14 * 24 * time.Hour     // 14 days — reclaim per-conversation Hermes session stores untouched this long (matches Codex: these hold transcripts, and losing an idle one restarts the thread rather than the agent's notes)
+	DefaultGCRepoTTL                            = 30 * 24 * time.Hour     // 30 days — evict a bare repo cache no task has checked out this long
+	DefaultGCRepoMaintenancePruneAge            = 7 * 24 * time.Hour      // 7 days — reflog expiry and `git gc --prune` horizon for bare repo maintenance
+	DefaultRepoCachePartialClone                = true                    // enable `--filter=blob:none` partial bare clones with automatic fallback when unsupported	// DefaultGCTaskTempLegacyTTL is 0 — disabled. Per-task temp dirs left by a
 	// daemon predating the temp dir execution lock carry no liveness signal at
 	// all, and age cannot supply one: a task may legitimately run for weeks
 	// (DefaultAgentTimeout is 0), a pre-lock daemon on another profile can
@@ -152,6 +152,17 @@ var DefaultGCArtifactPatterns = []string{
 	".build",
 }
 
+// RegenerableGoCachePatterns is a deliberately narrow set of tool-cache
+// directory basenames reaped when an issue enters a settled status (M-991).
+// It excludes node_modules and source-like build outputs on purpose: a
+// status-change reap must never delete a checkout's dependencies or sources.
+// The artifact matcher confines basename matches to workdir/ and preserves
+// Git-tracked files and nested checkouts.
+var RegenerableGoCachePatterns = []string{
+	".gocache", "gocache", ".gotmp", "gotmp", ".gomodcache", "gomodcache",
+	".pnpm-store", "pnpm-store", "cache-go",
+}
+
 // Config holds all daemon configuration.
 type Config struct {
 	ServerBaseURL   string
@@ -198,7 +209,7 @@ type Config struct {
 	AutoUpdateCheckInterval        time.Duration    // how often the auto-update loop polls for a new release (default: 6h)
 	AutoReloadEnabled              bool             // restart when the multica binary on disk no longer matches the running version (default: true for CLI-launched daemons)
 	PollInterval                   time.Duration    // poll interval (default: 30s)
-	WSClaimPollInterval            time.Duration // upper bound for healthy WS batch-claim safety polls; actual sleeps use downward-only jitter
+	WSClaimPollInterval            time.Duration    // upper bound for healthy WS batch-claim safety polls; actual sleeps use downward-only jitter
 	HeartbeatInterval              time.Duration
 	AgentTimeout                   time.Duration
 	CodexSemanticInactivityTimeout time.Duration
