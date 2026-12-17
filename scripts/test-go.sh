@@ -9,15 +9,20 @@ usage() {
   echo "usage: $0 [--race] [--only regular|agent|db|pkg]" >&2
 }
 
-# The regular group runs ordinary packages, then migration tests with bounded
-# parallelism. The agent group runs separately with its own limits. `--only`
-# selects a group for CI; the default runs both for local and release checks.
+# The regular group runs ordinary packages, the migrate group runs migration
+# tests with bounded parallelism, and the agent group runs with its own limits.
+# `--only` selects one group for CI, where internal/handler (the slowest
+# package) also gets a group of its own so it can run on a separate runner.
+# The default runs everything for local and release checks, with
+# internal/handler in the regular group.
 go_test_args=(test)
 only=all
+race=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --race)
       go_test_args+=(-race)
+      race=true
       shift
       ;;
     --only)
@@ -37,9 +42,17 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+# A -race binary sleeps atexit_sleep_ms (1s by default) on every clean exit:
+# each package's test binary, and every helper process a test re-executes
+# from it, which inherits the race runtime. cmd/multica alone spends minutes
+# there. Append rather than replace so a caller's GORACE options still apply.
+if [ "$race" = true ]; then
+  export GORACE="${GORACE:+$GORACE }atexit_sleep_ms=0"
+fi
+
 cd "$REPO_ROOT/server"
 
-if [ "$only" != agent ]; then
+if [ "$only" = all ] || [ "$only" = regular ]; then
   packages=$(go list ./...)
   selected=()
   for package in $packages; do

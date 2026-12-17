@@ -130,7 +130,8 @@
     "blockers_done": "待機中のタスクが終了しました",
     "agent_question": "回答待ち",
     "plan_review": "プランの承認待ち",
-    "memory_pending": "承認待ちのメモリ"
+    "memory_pending": "承認待ちのメモリ",
+    "issue_snoozed": "スヌーズリマインダー"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",
@@ -193,7 +194,8 @@
     "delete_failed": "通知を削除できませんでした。もう一度お試しください。",
     "unsubscribe_archive_failed": "購読解除に失敗しました",
     "undo_unsubscribe_failed": "元に戻せませんでした",
-    "mark_done_failed": "完了にできませんでした"
+    "mark_done_failed": "完了にできませんでした",
+    "quick_create_recovery_failed": "元の添付ファイルを復元できませんでした。もう一度お試しください。"
   },
   "delete_dialog": {
     "title": "通知を削除しますか？",
@@ -245,7 +247,9 @@
     "view_empty": "スヌーズ中の項目はありません",
     "view_empty_description": "インボックスでタスクをスヌーズすると、戻る時間までここで待機します。",
     "col_updates": "スヌーズ中",
-    "col_back": "戻る時間"
+    "col_back": "戻る時間",
+    "cancel": "スヌーズをキャンセル",
+    "toast_cancelled": "スヌーズをキャンセルしました"
   },
   "auto_archive_prompt": {
     "title": "対応済みの通知を自動でアーカイブ",

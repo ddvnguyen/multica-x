@@ -384,6 +384,7 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 		false, // wasCorrected
 		failoverOverride,
 		extraContext,
+		false, // workflowHandoff
 	)
 	if err != nil {
 		switch {

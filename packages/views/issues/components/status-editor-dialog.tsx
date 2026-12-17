@@ -1,5 +1,6 @@
 "use client";
 
+import { isImeComposing } from "@multica/core/utils";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -239,6 +240,7 @@ export function StatusEditorDialog({
                   setDraft((current) => ({ ...current, description: event.target.value }))
                 }
                 onKeyDown={(event) => {
+                  if (isImeComposing(event)) return;
                   if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
                     event.currentTarget.form?.requestSubmit();
                   }

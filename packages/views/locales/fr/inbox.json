@@ -132,7 +132,8 @@
     "blockers_done": "Les tâches attendues sont terminées",
     "agent_question": "Votre réponse attendue",
     "plan_review": "Plan à valider",
-    "memory_pending": "Mémoire en attente d’approbation"
+    "memory_pending": "Mémoire en attente d’approbation",
+    "issue_snoozed": "Rappel reporté"
   },
   "labels": {
     "set_status_to": "Statut défini sur",
@@ -196,7 +197,8 @@
     "delete_failed": "Impossible de supprimer la notification. Réessayez.",
     "unsubscribe_archive_failed": "Échec du désabonnement",
     "undo_unsubscribe_failed": "Échec de l'annulation",
-    "mark_done_failed": "Échec du marquage comme traité"
+    "mark_done_failed": "Échec du marquage comme traité",
+    "quick_create_recovery_failed": "Impossible de restaurer les pièces jointes d’origine. Réessayez."
   },
   "delete_dialog": {
     "title": "Supprimer la notification ?",
@@ -251,7 +253,9 @@
     "view_empty": "Rien de reporté",
     "view_empty_description": "Reportez une tâche depuis votre boîte de réception : elle attend ici jusqu'à son retour.",
     "col_updates": "Pendant le report",
-    "col_back": "Retour"
+    "col_back": "Retour",
+    "cancel": "Annuler le report",
+    "toast_cancelled": "Report annulé"
   },
   "auto_archive_prompt": {
     "title": "Archiver les notifications une fois traitées",

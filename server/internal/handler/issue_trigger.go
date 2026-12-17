@@ -254,7 +254,12 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 		if !override.IsZero() {
 			return h.dispatchIssueRunWithTier(ctx, issue, trigger, actorType, actorID, handoffNote, override)
 		}
-		_, err := h.TaskService.EnqueueTaskForIssueWithHandoffAndCorrection(ctx, issue, handoffNote, memberActorUserID(actorType, actorID), trigger.WasCorrection)
+		var err error
+		if trigger.WorkflowHandoff {
+			_, err = h.TaskService.EnqueueTaskForWorkflowHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+		} else {
+			_, err = h.TaskService.EnqueueTaskForIssueWithHandoffAndCorrection(ctx, issue, handoffNote, memberActorUserID(actorType, actorID), trigger.WasCorrection)
+		}
 		if err == nil {
 			return DispatchQueued, ReasonQueued
 		}

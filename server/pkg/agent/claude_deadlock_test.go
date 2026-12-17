@@ -67,6 +67,18 @@ func TestMain(m *testing.M) {
 	case "pending_control_result":
 		runFakeClaudePendingControlResult()
 		os.Exit(0)
+	case "early_result_before_init":
+		runFakeClaudeEarlyResultBeforeInit()
+		os.Exit(0)
+	case "early_exit_before_init":
+		runFakeClaudeEarlyExitBeforeInit()
+		os.Exit(0)
+	case "post_result_control_request":
+		runFakeClaudePostResultControlRequest()
+		os.Exit(0)
+	case "broken_pipe_after_result":
+		runFakeClaudeBrokenPipeAfterResult()
+		os.Exit(0)
 	case "supplement":
 		runFakeClaudeSupplement()
 		os.Exit(0)
@@ -76,14 +88,14 @@ func TestMain(m *testing.M) {
 	case "control_request":
 		runFakeClaudeControlRequest()
 		os.Exit(0)
-	case "background_control_request":
-		runFakeClaudeBackgroundControlRequest()
-		os.Exit(0)
 	case "resume_interrupted_turn":
 		runFakeClaudeResumeInterruptedTurn()
 		os.Exit(0)
 	case "async_launched_tool_result":
 		runFakeClaudeAsyncLaunchedToolResult()
+		os.Exit(0)
+	case "replay":
+		runFakeClaudeReplay()
 		os.Exit(0)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown CLAUDE_FAKE_MODE: %q\n", mode)

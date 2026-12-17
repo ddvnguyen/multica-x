@@ -132,7 +132,8 @@
     "blockers_done": "Waiting tasks ended",
     "agent_question": "Needs your answer",
     "plan_review": "Plan ready for review",
-    "memory_pending": "Memory waiting for approval"
+    "memory_pending": "Memory waiting for approval",
+    "issue_snoozed": "Snooze reminder"
   },
   "labels": {
     "set_status_to": "Set status to",
@@ -197,7 +198,8 @@
     "delete_failed": "Failed to delete notification. Try again.",
     "unsubscribe_archive_failed": "Failed to unsubscribe",
     "undo_unsubscribe_failed": "Failed to undo",
-    "mark_done_failed": "Failed to mark as done"
+    "mark_done_failed": "Failed to mark as done",
+    "quick_create_recovery_failed": "Could not restore the original attachments. Try again."
   },
   "delete_dialog": {
     "title": "Delete notification?",
@@ -252,7 +254,9 @@
     "view_empty": "Nothing snoozed",
     "view_empty_description": "Snooze an issue from your inbox and it waits here until it's time to come back.",
     "col_updates": "While snoozed",
-    "col_back": "Back"
+    "col_back": "Back",
+    "cancel": "Cancel snooze",
+    "toast_cancelled": "Snooze cancelled"
   },
   "auto_archive_prompt": {
     "title": "Archive notifications once you've handled them",

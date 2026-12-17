@@ -132,7 +132,8 @@
     "blockers_done": "Las tareas en espera terminaron",
     "agent_question": "Needs your answer",
     "plan_review": "Plan ready for review",
-    "memory_pending": "Memoria pendiente de aprobación"
+    "memory_pending": "Memoria pendiente de aprobación",
+    "issue_snoozed": "Recordatorio pospuesto"
   },
   "labels": {
     "set_status_to": "Establecer estado en",
@@ -196,7 +197,8 @@
     "delete_failed": "No se pudo eliminar la notificación. Inténtalo de nuevo.",
     "unsubscribe_archive_failed": "No se pudo dar de baja",
     "undo_unsubscribe_failed": "No se pudo deshacer",
-    "mark_done_failed": "No se ha podido marcar como hecho"
+    "mark_done_failed": "No se ha podido marcar como hecho",
+    "quick_create_recovery_failed": "No se pudieron restaurar los archivos adjuntos originales. Inténtalo de nuevo."
   },
   "delete_dialog": {
     "title": "¿Eliminar notificación?",
@@ -251,7 +253,9 @@
     "view_empty": "Nada pospuesto",
     "view_empty_description": "Pospón un issue desde tu bandeja de entrada y esperará aquí hasta que sea hora de volver.",
     "col_updates": "Mientras estaba pospuesto",
-    "col_back": "Vuelve"
+    "col_back": "Vuelve",
+    "cancel": "Cancelar aplazamiento",
+    "toast_cancelled": "Aplazamiento cancelado"
   },
   "auto_archive_prompt": {
     "title": "Archiva las notificaciones cuando ya las has gestionado",

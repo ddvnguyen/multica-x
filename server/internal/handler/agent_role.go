@@ -147,16 +147,13 @@ func (h *Handler) createRoleAgent(
 		return
 	}
 
-	avatarURL, ok := h.newAgentAvatar(w, r, req.AvatarURL)
+	existingAvatars, listErr := h.Queries.ListActiveAgentAvatars(r.Context(), wsUUID)
+	isFirstAgent := listErr == nil && len(existingAvatars) == 0
+	avatarURL, ok := h.newAgentAvatar(w, r, req.AvatarURL, existingAvatars)
 	if !ok {
 		return
 	}
 	sp, _ := json.Marshal(conversationStarters)
-
-	isFirstAgent := false
-	if existing, listErr := h.Queries.ListAgents(r.Context(), wsUUID); listErr == nil {
-		isFirstAgent = len(existing) == 0
-	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {

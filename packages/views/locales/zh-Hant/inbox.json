@@ -130,7 +130,8 @@
     "blockers_done": "等待的任務已結束",
     "agent_question": "等待你的回答",
     "plan_review": "計畫等待審批",
-    "memory_pending": "等待審批的記憶"
+    "memory_pending": "等待審批的記憶",
+    "issue_snoozed": "延後提醒"
   },
   "labels": {
     "set_status_to": "狀態設為",
@@ -193,7 +194,8 @@
     "delete_failed": "無法刪除通知，請重試。",
     "unsubscribe_archive_failed": "取消訂閱失敗",
     "undo_unsubscribe_failed": "復原失敗",
-    "mark_done_failed": "標為已完成失敗"
+    "mark_done_failed": "標為已完成失敗",
+    "quick_create_recovery_failed": "無法恢復原始附件，請重試。"
   },
   "delete_dialog": {
     "title": "刪除通知？",
@@ -245,7 +247,9 @@
     "view_empty": "沒有延後的項目",
     "view_empty_description": "在收件箱裡延後一個任務，它會在這裡等到時間再回來。",
     "col_updates": "延後期間",
-    "col_back": "回來時間"
+    "col_back": "回來時間",
+    "cancel": "取消延後",
+    "toast_cancelled": "已取消延後"
   },
   "auto_archive_prompt": {
     "title": "處理完的通知，可以自動歸檔",
