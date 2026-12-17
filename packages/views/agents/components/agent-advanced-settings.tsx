@@ -117,6 +117,12 @@ export function AgentAdvancedSettings({
   lifecycle,
 }: AgentAdvancedSettingsProps) {
   const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
+  // `session_policy` is a fork-only label and lives in the moct namespace.
+  const sectionLabel = (key: SectionLabelKey) =>
+    key === "session_policy"
+      ? tMoct(($) => $.agents.tabs.session_policy)
+      : t(($) => $.tabs[key]);
   const composioMCPAppsEnabled = useFeatureEnabled(
     COMPOSIO_MCP_APPS_FLAG,
     false,
@@ -242,7 +248,7 @@ export function AgentAdvancedSettings({
                               : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                           )}
                         >
-                          {t(($) => $.tabs[item.labelKey as keyof typeof $.tabs])}
+                          {sectionLabel(item.labelKey)}
                         </button>
                       );
                     })}
@@ -261,7 +267,7 @@ export function AgentAdvancedSettings({
                 )}
               >
                 <h2 className="text-title-sm font-medium text-balance">
-                  {t(($) => $.tabs[active.labelKey as keyof typeof $.tabs])}
+                  {sectionLabel(active.labelKey)}
                 </h2>
                 <div className="mt-6">
                   {active.id === "general" && (

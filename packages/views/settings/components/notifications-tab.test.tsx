@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { notificationPreferenceKeys } from "@multica/core/notification-preferences/queries";
 import enSettings from "../../locales/en/settings.json";
+import enMoct from "../../locales/en/moct.json";
 import { NotificationsTab } from "./notifications-tab";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-a" }));
@@ -42,7 +43,7 @@ function renderTab(preferences: Record<string, string> = {}, { prompt = false } 
   });
   render(
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={{ en: { settings: enSettings } }}>
+      <I18nProvider locale="en" resources={{ en: { settings: enSettings, moct: enMoct } }}>
         <NotificationsTab />
       </I18nProvider>
     </QueryClientProvider>,
@@ -262,7 +263,7 @@ describe("notification setting hierarchy", () => {
     });
     render(
       <QueryClientProvider client={qc}>
-        <I18nProvider locale="en" resources={{ en: { settings: enSettings } }}>
+        <I18nProvider locale="en" resources={{ en: { settings: enSettings, moct: enMoct } }}>
           <NotificationsTab />
         </I18nProvider>
       </QueryClientProvider>,
