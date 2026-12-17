@@ -638,6 +638,19 @@
   "properties": {
     "title": "Propriedades",
     "description": "Adicione campos personalizados às tarefas.",
+    "create_form": {
+      "title": "Formulário de nova tarefa",
+      "description": "Escolha quais propriedades personalizadas aparecem no formulário manual de nova tarefa, em que ordem e quais são obrigatórias.",
+      "empty": "Crie uma propriedade para configurar o formulário de nova tarefa.",
+      "show": "Mostrar",
+      "required": "Obrigatória",
+      "show_aria": "Mostrar {{name}} no formulário de nova tarefa",
+      "required_aria": "Tornar {{name}} obrigatória no formulário de nova tarefa",
+      "move_up": "Mover {{name}} para cima",
+      "move_down": "Mover {{name}} para baixo",
+      "saved": "Formulário de nova tarefa salvo.",
+      "save_failed": "Não foi possível salvar o formulário de nova tarefa."
+    },
     "search_placeholder": "Filtrar por nome...",
     "new_property": "Nova propriedade",
     "show_archived": "Mostrar arquivadas",

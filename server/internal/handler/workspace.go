@@ -567,6 +567,10 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
+			if _, err := normalizeIssueCreateFormSetting(r.Context(), h.Queries, idUUID, incoming); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
 			// reconcilePRMergeSettings adjusts the merged write so desktop
 			// clients from before MUL-7726 keep working; see its comment.
 			merged := mergeWorkspaceSettings(stored, incoming)

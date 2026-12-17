@@ -175,6 +175,7 @@
     "repos_remove_aria": "{{repo}} を削除"
   },
   "create_issue": {
+    "property_required": "必須",
     "sr_manual": "新規タスク",
     "sr_agent": "エージェントでタスクを作成",
     "manual_breadcrumb": "手動で作成",

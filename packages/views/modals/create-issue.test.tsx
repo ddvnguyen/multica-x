@@ -56,6 +56,7 @@ vi.mock("../voice", () => ({
 const mockCreateCommentSubIssue = vi.hoisted(() => vi.fn());
 const mockAttachLabel = vi.hoisted(() => vi.fn());
 const mockListProperties = vi.hoisted(() => vi.fn());
+const mockWorkspaceSettings = vi.hoisted(() => ({ settings: {} as Record<string, unknown> }));
 const mockSetIssueProperty = vi.hoisted(() => vi.fn());
 const mockSetShared = vi.hoisted(() => vi.fn());
 const mockSetManual = vi.hoisted(() => vi.fn());
@@ -236,7 +237,7 @@ vi.mock("../navigation/context", () => ({
 
 vi.mock("@multica/core/paths", () => ({
   issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
-  useCurrentWorkspace: () => ({ name: "Test Workspace" }),
+  useCurrentWorkspace: () => ({ name: "Test Workspace", settings: mockWorkspaceSettings.settings }),
   useWorkspacePaths: () => ({
     issueDetail: (id: string) => `/ws-test/issues/${id}`,
     settings: () => "/ws-test/settings",
@@ -718,6 +719,7 @@ describe("CreateIssueModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockParentIssue.value = null;
+    mockWorkspaceSettings.settings = {};
     mockQuickCreateStore.keepOpen = false;
     mockCreateSettingsStore.manualCreateFields = DEFAULT_MANUAL_FIELDS;
     mockSetKeepOpen.mockImplementation((v: boolean) => {
@@ -2547,6 +2549,78 @@ describe("CreateIssueModal", () => {
       await user.click(screen.getByRole("button", { name: "Create issue" }));
       const autoPayload = mockCreateIssue.mock.calls.at(-1)?.[0];
       expect(autoPayload).not.toHaveProperty("tier_id");
+    });
+  });
+
+  describe("configured new-issue form properties", () => {
+    const property = (id: string, name: string, position: number) => ({
+      id,
+      workspace_id: "ws-test",
+      name,
+      type: "select",
+      config: { options: [{ id: "option-enterprise", name: "Enterprise", color: "#3b82f6" }] },
+      position,
+      archived: false,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    });
+
+    beforeEach(() => {
+      mockListProperties.mockResolvedValue({
+        properties: [
+          property("property-owner", "Owner team", 0),
+          property("property-tier", "Customer tier", 1),
+          property("property-extra", "Unlisted", 2),
+        ],
+        total: 3,
+      });
+    });
+
+    it("renders configured properties in order as pills, marks required ones, and hides the submenu", async () => {
+      mockWorkspaceSettings.settings = {
+        issue_create_form: [
+          { property_id: "property-tier", required: true },
+          { property_id: "property-owner", required: false },
+        ],
+      };
+      renderModal(<CreateIssueModal onClose={vi.fn()} />);
+
+      const tierButton = await screen.findByRole("button", { name: "Edit Customer tier" });
+      const ownerButton = await screen.findByRole("button", { name: "Edit Owner team" });
+      expect(tierButton.compareDocumentPosition(ownerButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Edit Unlisted" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Unlisted" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Owner team" })).toBeNull();
+      expect(tierButton.closest("[data-property-required]")).toHaveAttribute("data-property-required", "true");
+      expect(ownerButton.closest("[data-property-required]")).toBeNull();
+    });
+
+    it("blocks submit until required configured properties have a value", async () => {
+      const user = userEvent.setup();
+      mockWorkspaceSettings.settings = {
+        issue_create_form: [{ property_id: "property-tier", required: true }],
+      };
+      mockDraftStore.draft.manual.title = "Configured property issue";
+      renderModal(<CreateIssueModal onClose={vi.fn()} />);
+
+      const tierButton = await screen.findByRole("button", { name: "Edit Customer tier" });
+      await user.click(screen.getByRole("button", { name: "Create issue" }));
+      expect(mockCreateIssue).not.toHaveBeenCalled();
+      expect(tierButton.closest("[data-property-error]")).toHaveAttribute("data-property-error", "true");
+
+      await user.click(tierButton);
+      await user.click(screen.getByRole("button", { name: "Create issue" }));
+      expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+        title: "Configured property issue",
+        properties: { "property-tier": "option-enterprise" },
+      }));
+    });
+
+    it("keeps the default submenu when no form is configured", async () => {
+      renderModal(<CreateIssueModal onClose={vi.fn()} />);
+      expect(await screen.findByRole("button", { name: "Owner team" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Customer tier" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Edit Customer tier" })).toBeNull();
     });
   });
 

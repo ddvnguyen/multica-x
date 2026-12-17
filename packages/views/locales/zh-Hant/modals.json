@@ -175,6 +175,7 @@
     "repos_remove_aria": "移除 {{repo}}"
   },
   "create_issue": {
+    "property_required": "必填",
     "sr_manual": "新建任務",
     "sr_agent": "透過 AI 代理建立任務",
     "manual_breadcrumb": "手動建立",

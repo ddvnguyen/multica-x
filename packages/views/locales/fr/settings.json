@@ -638,6 +638,19 @@
   "properties": {
     "title": "Propriétés",
     "description": "Ajoutez des champs personnalisés aux tâches.",
+    "create_form": {
+      "title": "Formulaire de nouvelle tâche",
+      "description": "Choisissez quelles propriétés personnalisées apparaissent dans le formulaire manuel de nouvelle tâche, dans quel ordre et lesquelles sont obligatoires.",
+      "empty": "Créez une propriété pour configurer le formulaire de nouvelle tâche.",
+      "show": "Afficher",
+      "required": "Obligatoire",
+      "show_aria": "Afficher {{name}} dans le formulaire de nouvelle tâche",
+      "required_aria": "Rendre {{name}} obligatoire dans le formulaire de nouvelle tâche",
+      "move_up": "Monter {{name}}",
+      "move_down": "Descendre {{name}}",
+      "saved": "Formulaire de nouvelle tâche enregistré.",
+      "save_failed": "Impossible d'enregistrer le formulaire de nouvelle tâche."
+    },
     "search_placeholder": "Filtrer par nom...",
     "new_property": "Nouvelle propriété",
     "show_archived": "Afficher les archivées",

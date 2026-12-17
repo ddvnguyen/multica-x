@@ -635,6 +635,19 @@
   "properties": {
     "title": "屬性",
     "description": "為任務新增自定義欄位。",
+    "create_form": {
+      "title": "新增任務表單",
+      "description": "選擇手動新增任務表單中顯示哪些自訂屬性、顯示順序以及哪些為必填欄位。",
+      "empty": "建立屬性以設定新增任務表單。",
+      "show": "顯示",
+      "required": "必填",
+      "show_aria": "在新增任務表單中顯示 {{name}}",
+      "required_aria": "在新增任務表單中將 {{name}} 設為必填",
+      "move_up": "上移 {{name}}",
+      "move_down": "下移 {{name}}",
+      "saved": "新增任務表單已儲存。",
+      "save_failed": "無法儲存新增任務表單。"
+    },
     "search_placeholder": "按名稱篩選...",
     "new_property": "新建屬性",
     "show_archived": "顯示已歸檔",
