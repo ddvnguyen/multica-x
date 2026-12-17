@@ -3059,8 +3059,11 @@ func TestClaimTask_IssuePriorSessionRuntimeGuard(t *testing.T) {
 	if task.PriorSessionID != "" {
 		t.Fatalf("runtime mismatch: expected empty PriorSessionID, got %q", task.PriorSessionID)
 	}
-	if task.PriorWorkDir != "/tmp/old-runtime-workdir" {
-		t.Fatalf("runtime mismatch: expected PriorWorkDir='/tmp/old-runtime-workdir', got %q", task.PriorWorkDir)
+	// M-1009: the claim lookup is keyed by (runtime, model), so a prior
+	// session on another runtime is invisible entirely — neither its
+	// session id nor its workdir (a path on the other runtime) carries over.
+	if task.PriorWorkDir != "" {
+		t.Fatalf("runtime mismatch: expected empty PriorWorkDir, got %q", task.PriorWorkDir)
 	}
 	if task.ThreadName != "runtime-session-skip fixture" {
 		t.Fatalf("issue task thread_name = %q, want issue title", task.ThreadName)

@@ -20,11 +20,15 @@ package service
 // unchanged. A busy warm member never parks the task: the ladder (or the
 // park path) decides.
 //
-// Never used: explicit #tier / preset / runtime overrides (they return
-// before the auto path), manual-only tiers, failover replacements
-// (SkipWarmAffinity, plus any task whose context carries a failover chain),
-// or a warm source whose last failure was a tier reason (quota, capacity,
-// runtime down — the ladder must move on).
+// The auto ladder never uses affinity on manual-only tiers or failover
+// replacements (SkipWarmAffinity, plus any task whose context carries a
+// failover chain), nor on a warm source whose last failure was a tier
+// reason (quota, capacity, runtime down — the ladder must move on).
+// Explicit #tier / preset / runtime overrides return before the auto
+// path; a caller that has already authorized a tier (an explicit pick, an
+// owner-gated thread preference) may still refine that tier to its warm
+// member by passing allowManualOnly=true — affinity inside an already
+// chosen tier, never a tier selection of its own.
 //
 // Restamp (parked-row promotion) and the stale-move sweep share the resolve
 // functions, so they inherit affinity automatically — except parked
@@ -107,6 +111,9 @@ type warmAffinitySource struct {
 // manual-only/auto-pick already filtered); required is the quality floor.
 // triggerCommentID narrows the session lookup to the waking thread when the
 // effective policy is thread-scoped. skip disables affinity (failover).
+// allowManualOnly admits a manual-only tier that the caller already
+// authorized (explicit pick or owner-gated thread preference); the auto
+// ladder always passes false so a manual-only tier can never auto-resolve.
 // ok=false means "no warm member": run the ladder unchanged.
 func (s *TaskService) warmAffinityResolution(
 	ctx context.Context,
@@ -114,6 +121,7 @@ func (s *TaskService) warmAffinityResolution(
 	issueID pgtype.UUID,
 	triggerCommentID pgtype.UUID,
 	skip bool,
+	allowManualOnly bool,
 	eligible []db.ModelTier,
 	membersByTier map[string][]db.ModelTierMember,
 	runtimes map[string]db.AgentRuntime,
@@ -138,7 +146,7 @@ func (s *TaskService) warmAffinityResolution(
 
 	now := time.Now()
 	for _, src := range sources {
-		if res, ok := s.checkWarmSource(ctx, agent, src, threadRootStr, eligibleByID, membersByTier, runtimes, required, now); ok {
+		if res, ok := s.checkWarmSource(ctx, agent, src, threadRootStr, eligibleByID, membersByTier, runtimes, required, allowManualOnly, now); ok {
 			return res, true
 		}
 	}
@@ -353,6 +361,7 @@ func (s *TaskService) checkWarmSource(
 	membersByTier map[string][]db.ModelTierMember,
 	runtimes map[string]db.AgentRuntime,
 	required int,
+	allowManualOnly bool,
 	now time.Time,
 ) (tierResolution, bool) {
 	var none tierResolution
@@ -360,7 +369,7 @@ func (s *TaskService) checkWarmSource(
 	if !ok {
 		return none, false // not auto-eligible or below the difficulty gate
 	}
-	if !tier.Enabled || tier.ManualOnly {
+	if !tier.Enabled || (tier.ManualOnly && !allowManualOnly) {
 		return none, false
 	}
 	if required > 0 && tierEffectiveQuality(tier) < required {
@@ -443,10 +452,10 @@ func (s *TaskService) checkWarmMember(
 	return res, true
 }
 
-// warmSessionGate mirrors the daemon session gate's resume table for one
-// candidate: policy, thread scope, idle window, context ceiling, model.
-// forkParent marks the issue-level source under a thread scope (judged by
-// the fork window, not the resume window).
+// warmSessionGate judges one candidate: server-only pre-checks (runtime
+// match, thread membership, fork-parent window) stay here; the shared
+// sessionpolicy warmth contract owns policy, idle window, context ceiling
+// and model, exactly as the daemon's session gate judges them.
 func (s *TaskService) warmSessionGate(
 	agent db.Agent,
 	rt db.AgentRuntime,
@@ -478,9 +487,6 @@ func (s *TaskService) warmSessionGate(
 		}
 	}
 	effective := sessionpolicy.ResolveEffective(agentPolicy, runtimePolicy, tierCeiling, provider, candidateModel, 0)
-	if effective.Policy != nil && *effective.Policy == sessionpolicy.PolicyAlwaysNew {
-		return false
-	}
 	// Same runtime: the claim resumes only when prior.RuntimeID ==
 	// task.RuntimeID. A member repointed to another runtime (or a session
 	// from a retired runtime) is a cold cache.
@@ -518,40 +524,41 @@ func (s *TaskService) warmSessionGate(
 		}
 	}
 
-	// Idle window (resume path; fork parents already passed theirs above
-	// but must also fit here when the policy would resume rather than fork
-	// — the tighter of the two wins, so re-check unconditionally for
-	// non-thread sources).
+	// Shared warmth contract (M-1009): policy, resume window, ceiling and
+	// model are judged by sessionpolicy.EvaluateWarmth, the same table the
+	// daemon applies, so stamp and claim cannot disagree. Fork parents
+	// passed the fork window above and must still fit the resume window
+	// here — the tighter of the two wins. An in-flight source has no end
+	// time yet: EndUnknownResumable keeps it judgeable on policy/model
+	// (a reconfigured member is a cold cache) without demanding a
+	// terminal time. Pinned/parked sources never reach here (blocked rows
+	// are invisible to GetLastTaskSession and in-flight excludes blocked).
+	var endedAt time.Time
+	endUnknownResumable := false
 	if src.terminalOK {
-		window := effective.ResumeMaxIdle()
-		if window <= 0 {
-			return false
-		}
-		if age := time.Since(src.terminalAt); age > window {
-			return false
-		}
+		endedAt = src.terminalAt
+	} else {
+		endUnknownResumable = true
 	}
-	// Unknown end time (in-flight): warmth unknown but active — keep it.
-	// Pinned/parked sources never reach here (blocked rows are invisible to
-	// GetLastTaskSession and in-flight excludes blocked).
-
-	// Context ceiling: unknown (0) skips, like the gate.
-	if ceiling := effective.ContextCeiling(); src.contextTokens > 0 && ceiling > 0 && src.contextTokens >= ceiling {
-		return false
-	}
-	// Same model: either side unknown keeps pre-S1 behaviour. In-flight
-	// sources carry the stamped override as the prior model; a reconfigured
-	// member (model changed since the stamp) is a cold cache.
-	if prior, current := src.priorModel, candidateModel; prior != "" && current != "" && prior != current {
-		return false
-	}
-	return true
+	verdict := sessionpolicy.EvaluateWarmth(sessionpolicy.WarmthInput{
+		Policy:              effective,
+		Now:                 time.Now(),
+		EndedAt:             endedAt,
+		ContextTokens:       src.contextTokens,
+		PriorModel:          src.priorModel,
+		Model:               candidateModel,
+		EndUnknownResumable: endUnknownResumable,
+	})
+	return verdict.Warm
 }
 
-// warmMemberInTier refines an already-chosen tier (Role thread preference)
-// to its warm member. The tier choice stands; only the member inside it may
-// change to the run-in-flight / resumable-session member when that member
-// is healthy and the daemon would resume it.
+// warmMemberInTier refines an already-chosen tier (Role thread preference,
+// explicit pick) to its warm member. The tier choice stands; only the
+// member inside it may change to the run-in-flight / resumable-session
+// member when that member is healthy and the daemon would resume it. The
+// caller has already authorized the tier — including a manual-only tier
+// (owner-gated explicit pick or thread preference) — so manual-only is
+// admitted here; the auto ladder never reaches this helper.
 func (s *TaskService) warmMemberInTier(
 	ctx context.Context,
 	agent db.Agent,
@@ -562,11 +569,12 @@ func (s *TaskService) warmMemberInTier(
 	triggerCommentID pgtype.UUID,
 ) (tierResolution, bool) {
 	var none tierResolution
-	if !tier.Enabled || tier.ManualOnly {
+	if !tier.Enabled {
 		return none, false
 	}
 	// required=0: the caller already applied the quality floor to the tier.
-	res, ok := s.warmAffinityResolution(ctx, agent, issueID, triggerCommentID, false, []db.ModelTier{tier}, membersByTier, runtimes, 0)
+	// allowManualOnly=true: the caller already authorized this tier.
+	res, ok := s.warmAffinityResolution(ctx, agent, issueID, triggerCommentID, false, true, []db.ModelTier{tier}, membersByTier, runtimes, 0)
 	if !ok {
 		return none, false
 	}

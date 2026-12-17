@@ -237,3 +237,149 @@ func TestRestampStaleStampedTierTask_DisabledStampMoves(t *testing.T) {
 		t.Errorf("moved member = %s, want off the disabled member %s", got, util.UUIDToString(memberA))
 	}
 }
+
+// M-1009: a lone queued row on an idle provider_slots=1 member must read as
+// "stamp has capacity". The committed count includes queued rows, so without
+// self-exclusion the row counted against itself and the sweep falsely moved
+// (or churned) it. A genuinely running row still fills the slot.
+func TestStaleStampHasCapacity_ExcludesSelfMember(t *testing.T) {
+	ctx := context.Background()
+	f := newTierFailoverFixture(t)
+	if err := f.q.DeleteModelTierMembersByTier(ctx, util.MustParseUUID(f.tierA)); err != nil {
+		t.Fatalf("clear tier A members: %v", err)
+	}
+	member := seedTierMember(t, f.q, f.tierA, f.rtA, "opencode", "model-a", 0, 1)
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(context.Background(), `DELETE FROM model_tier_member WHERE id = $1`, member.ID)
+	})
+	if _, err := f.pool.Exec(ctx,
+		`UPDATE agent_runtime SET status = 'online', last_seen_at = now(), max_concurrent_tasks = NULL WHERE id = $1`,
+		util.MustParseUUID(f.rtA)); err != nil {
+		t.Fatalf("ready runtime A: %v", err)
+	}
+
+	queuedID := insertStampedQueued(t, f, f.tierA, util.UUIDToString(member.ID), f.rtA, 0)
+	task := db.AgentTaskQueue{
+		ID:           queuedID,
+		AgentID:      f.agent.ID,
+		RuntimeID:    util.MustParseUUID(f.rtA),
+		TierID:       member.TierID,
+		TierMemberID: member.ID,
+	}
+	if !f.svc.staleStampHasCapacity(ctx, f.agent, task) {
+		t.Fatal("single queued row on idle provider_slots=1 member must have capacity (self excluded)")
+	}
+
+	// A running row on the member really does fill the only slot.
+	var runningID pgtype.UUID
+	if err := f.pool.QueryRow(ctx, `
+		INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, tier_member_id, status, priority, attempt, max_attempts)
+		VALUES ($1, $2, $3, $4, 'running', 0, 1, 1)
+		RETURNING id`,
+		f.agent.ID, util.MustParseUUID(f.rtA), member.TierID, member.ID).Scan(&runningID); err != nil {
+		t.Fatalf("insert running task: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, runningID)
+	})
+	if f.svc.staleStampHasCapacity(ctx, f.agent, task) {
+		t.Fatal("stamp with its one slot running must report no capacity")
+	}
+}
+
+// M-1009: the legacy (memberless) stamp path gets the same self-exclusion.
+func TestStaleStampHasCapacity_ExcludesSelfLegacy(t *testing.T) {
+	ctx := context.Background()
+	f := newTierFailoverFixture(t)
+	if err := f.q.DeleteModelTierMembersByTier(ctx, util.MustParseUUID(f.tierA)); err != nil {
+		t.Fatalf("clear tier A members: %v", err)
+	}
+	if _, err := f.pool.Exec(ctx,
+		`UPDATE model_tier SET provider_slots = 1 WHERE id = $1`, util.MustParseUUID(f.tierA)); err != nil {
+		t.Fatalf("set tier slots: %v", err)
+	}
+	if _, err := f.pool.Exec(ctx,
+		`UPDATE agent_runtime SET status = 'online', last_seen_at = now(), max_concurrent_tasks = NULL WHERE id = $1`,
+		util.MustParseUUID(f.rtA)); err != nil {
+		t.Fatalf("ready runtime A: %v", err)
+	}
+
+	insertLegacy := func(status string) pgtype.UUID {
+		t.Helper()
+		var id pgtype.UUID
+		if err := f.pool.QueryRow(ctx, `
+			INSERT INTO agent_task_queue (agent_id, runtime_id, tier_id, status, priority, attempt, max_attempts)
+			VALUES ($1, $2, $3, $4, 0, 1, 1)
+			RETURNING id`,
+			f.agent.ID, util.MustParseUUID(f.rtA), util.MustParseUUID(f.tierA), status).Scan(&id); err != nil {
+			t.Fatalf("insert legacy %s task: %v", status, err)
+		}
+		t.Cleanup(func() {
+			_, _ = f.pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, id)
+		})
+		return id
+	}
+
+	queuedID := insertLegacy("queued")
+	task := db.AgentTaskQueue{
+		ID:        queuedID,
+		AgentID:   f.agent.ID,
+		RuntimeID: util.MustParseUUID(f.rtA),
+		TierID:    util.MustParseUUID(f.tierA),
+	}
+	if !f.svc.staleStampHasCapacity(ctx, f.agent, task) {
+		t.Fatal("single queued row on idle provider_slots=1 legacy tier must have capacity (self excluded)")
+	}
+
+	insertLegacy("running")
+	if f.svc.staleStampHasCapacity(ctx, f.agent, task) {
+		t.Fatal("legacy stamp with its one slot running must report no capacity")
+	}
+}
+
+// M-1009: a warm row whose cache window expired is sweep-eligible at once,
+// however young it is; a plain young row is not listed yet. The list is
+// global (shared test DB), so assertions are on this fixture's own row IDs.
+func TestListStaleStampedTierTasks_IncludesExpiredWarmRow(t *testing.T) {
+	ctx := context.Background()
+	f := staleMoveFixture(t, nil)
+
+	var memberA pgtype.UUID
+	if err := f.pool.QueryRow(ctx, `SELECT id FROM model_tier_member WHERE tier_id = $1`,
+		util.MustParseUUID(f.tierA)).Scan(&memberA); err != nil {
+		t.Fatalf("load member A: %v", err)
+	}
+
+	warmExpiredID := insertStampedQueued(t, f, f.tierA, util.UUIDToString(memberA), f.rtA, 0)
+	if _, err := f.pool.Exec(ctx,
+		`UPDATE agent_task_queue SET is_warm_resume = true, warm_wait_until = now() - interval '1 minute' WHERE id = $1`,
+		warmExpiredID); err != nil {
+		t.Fatalf("expire warm window: %v", err)
+	}
+	freshID := insertStampedQueued(t, f, f.tierA, util.UUIDToString(memberA), f.rtA, 0)
+
+	// Cutoff inside the park window: both rows are younger than it, so only
+	// the expired warm row qualifies (via the warm_wait_until branch).
+	rows, err := f.q.ListStaleStampedTierTasks(ctx, db.ListStaleStampedTierTasksParams{
+		OlderThan: pgtype.Timestamptz{Time: time.Now().Add(-5 * time.Minute), Valid: true},
+		LimitN:    500,
+	})
+	if err != nil {
+		t.Fatalf("list stale stamped: %v", err)
+	}
+	foundWarm, foundFresh := false, false
+	for _, row := range rows {
+		if row.ID == warmExpiredID {
+			foundWarm = true
+		}
+		if row.ID == freshID {
+			foundFresh = true
+		}
+	}
+	if !foundWarm {
+		t.Error("young warm row with expired warm_wait_until must be sweep-eligible")
+	}
+	if foundFresh {
+		t.Error("young non-warm row must not be sweep-eligible yet")
+	}
+}

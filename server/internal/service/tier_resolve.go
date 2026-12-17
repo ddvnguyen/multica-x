@@ -454,7 +454,7 @@ func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, 
 	// M-935: a warm member holding this conversation's session beats the
 	// cost ladder when the daemon would resume it. Never waits: a busy
 	// warm member falls through to the ladder below.
-	if res, ok := s.warmAffinityResolution(ctx, agent, issueID, override.ThreadCommentID, override.SkipWarmAffinity, eligible, membersByTier, runtimes, required); ok {
+	if res, ok := s.warmAffinityResolution(ctx, agent, issueID, override.ThreadCommentID, override.SkipWarmAffinity, false, eligible, membersByTier, runtimes, required); ok {
 		return res, nil
 	}
 	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
@@ -904,20 +904,22 @@ func tierTextOrNull(v pgtype.Text) pgtype.Text {
 // Missing/disabled/unselected/non-owner-manual → errUnknownTier (blocked).
 // Cooling, offline or full → errNoExplicitTierCapacity (parked, no fallback).
 func (s *TaskService) resolveExplicitTier(ctx context.Context, agent db.Agent, workspaceID pgtype.UUID, tierName string) (tierResolution, error) {
-	return s.resolveExplicitTierAs(ctx, agent, workspaceID, tierName, pgtype.UUID{})
+	return s.resolveExplicitTierAs(ctx, agent, workspaceID, tierName, pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, true)
 }
 
 // resolveExplicitTierAs is resolveExplicitTier with the triggering
 // requester's user id for the manual-only owner check. Callers that know who
 // triggered (comment mentions, assign writes, chat tier picks, quick-create)
 // MUST pass it; an invalid (unknown) requester never satisfies manual-only.
-func (s *TaskService) resolveExplicitTierAs(ctx context.Context, agent db.Agent, workspaceID pgtype.UUID, tierName string, requester pgtype.UUID) (tierResolution, error) {
+// issueID/triggerCommentID/skipWarm drive warm-member preference in the
+// stamp (M-1009); invalid issue or skipWarm=true keeps position-order.
+func (s *TaskService) resolveExplicitTierAs(ctx context.Context, agent db.Agent, workspaceID pgtype.UUID, tierName string, requester pgtype.UUID, issueID, triggerCommentID pgtype.UUID, skipWarm bool) (tierResolution, error) {
 	var none tierResolution
 	tier, err := s.LookupExplicitTierAs(ctx, agent, workspaceID, tierName, requester)
 	if err != nil {
 		return none, err
 	}
-	return s.stampExplicitTier(ctx, tier)
+	return s.stampExplicitTierWarm(ctx, agent, tier, issueID, triggerCommentID, skipWarm)
 }
 
 // resolveExplicitTierByID is resolveExplicitTier for an already-validated
@@ -925,7 +927,7 @@ func (s *TaskService) resolveExplicitTierAs(ctx context.Context, agent db.Agent,
 // unselected/non-owner-manual → errUnknownTier, cooling/offline/full →
 // errNoExplicitTierCapacity.
 func (s *TaskService) resolveExplicitTierByID(ctx context.Context, agent db.Agent, tierID pgtype.UUID) (tierResolution, error) {
-	return s.resolveExplicitTierByIDAs(ctx, agent, tierID, pgtype.UUID{})
+	return s.resolveExplicitTierByIDAs(ctx, agent, tierID, pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, true)
 }
 
 // resolveExplicitTierByIDAs is resolveExplicitTierByID with the triggering
@@ -933,7 +935,7 @@ func (s *TaskService) resolveExplicitTierByID(ctx context.Context, agent db.Agen
 // restamp path passes the task's stored originator (trusted at restamp: the
 // stamp was owner-authorized at enqueue, and membership is re-checked below);
 // any other invalid requester fails manual-only tiers.
-func (s *TaskService) resolveExplicitTierByIDAs(ctx context.Context, agent db.Agent, tierID pgtype.UUID, requester pgtype.UUID) (tierResolution, error) {
+func (s *TaskService) resolveExplicitTierByIDAs(ctx context.Context, agent db.Agent, tierID pgtype.UUID, requester pgtype.UUID, issueID, triggerCommentID pgtype.UUID, skipWarm bool) (tierResolution, error) {
 	var none tierResolution
 	tier, err := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
 		ID:          tierID,
@@ -952,9 +954,9 @@ func (s *TaskService) resolveExplicitTierByIDAs(ctx context.Context, agent db.Ag
 		return none, errUnknownTier
 	}
 	if agent.UseTiers {
-		return s.resolveExplicitTierAs(ctx, agent, agent.WorkspaceID, tier.Name, requester)
+		return s.resolveExplicitTierAs(ctx, agent, agent.WorkspaceID, tier.Name, requester, issueID, triggerCommentID, skipWarm)
 	}
-	return s.stampExplicitTier(ctx, tier)
+	return s.stampExplicitTierWarm(ctx, agent, tier, issueID, triggerCommentID, skipWarm)
 }
 
 // LookupExplicitTier validates one named tier for an explicit pick (M-359)
@@ -1017,11 +1019,31 @@ func (s *TaskService) LookupExplicitTierAs(ctx context.Context, agent db.Agent, 
 	return tier, nil
 }
 
-// stampExplicitTier applies member traversal to one validated tier profile
-// (M-481): first available member in position order wins. If all members are
-// unavailable the explicit pick parks (errNoExplicitTierCapacity), no fallback.
+// stampExplicitTier stamps one validated tier without warm preference.
+// Callers with issue context use stampExplicitTierWarm instead.
 func (s *TaskService) stampExplicitTier(ctx context.Context, tier db.ModelTier) (tierResolution, error) {
+	return s.stampExplicitTierWarm(ctx, db.Agent{}, tier, pgtype.UUID{}, pgtype.UUID{}, true)
+}
+
+// stampExplicitTierWarm applies member traversal to one validated tier
+// profile (M-481). When warm affinity is not skipped and an issue is in
+// scope, the tier's warm member wins first (isWarmResume set, the
+// resume_concurrency burst honored) because the tier was already chosen
+// explicitly — affinity only picks the member inside it, so a manual-only
+// tier the caller authorized may refine. A warm member that is busy
+// beyond even its warm slots falls back to the position-order scan below:
+// the warm preference changes WHICH member is picked, never whether the
+// explicit pick parks. First available member in position order wins;
+// if all members are unavailable the explicit pick parks
+// (errNoExplicitTierCapacity), no fallback.
+func (s *TaskService) stampExplicitTierWarm(ctx context.Context, agent db.Agent, tier db.ModelTier, issueID, triggerCommentID pgtype.UUID, skipWarm bool) (tierResolution, error) {
 	var none tierResolution
+	if !skipWarm && issueID.Valid && tier.Enabled {
+		membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, []db.ModelTier{tier})
+		if res, ok := s.warmMemberInTier(ctx, agent, tier, membersByTier, runtimes, issueID, triggerCommentID); ok {
+			return res, nil
+		}
+	}
 	members, err := s.Queries.ListEnabledModelTierMembersByTier(ctx, tier.ID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return none, err

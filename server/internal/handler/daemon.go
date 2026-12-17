@@ -4170,10 +4170,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// context across turns. The "Focus on the comment below" guard in
 			// prompt.go defends against inheriting the prior turn's "Done."
 			// marker, and GetLastTaskSession already excludes poisoned sessions.
+			// M-1009: key the lookup to this claim — a session recorded on
+			// another runtime can never resume here (hard runtime filter),
+			// and a session from the model this run will use wins over a
+			// newer one from a different model (preference only).
 			if prior, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
 				AgentID:         task.AgentID,
 				IssueID:         task.IssueID,
+				RuntimeID:       task.RuntimeID,
 				CommentThreadID: priorSessionThreadFilter(task, resp.EffectiveSessionPolicy),
+				Model:           priorSessionModelFilter(task),
 			}); err == nil && prior.SessionID.Valid {
 				if prior.RuntimeID == task.RuntimeID {
 					resp.PriorSessionID = prior.SessionID.String
@@ -6810,6 +6816,17 @@ func priorSessionThreadFilter(task *db.AgentTaskQueue, policy *sessionpolicy.Pol
 		return pgtype.UUID{}
 	}
 	return task.CommentThreadID
+}
+
+// priorSessionModelFilter returns the model a claim is about to run with, as
+// the resume lookup's model preference (M-1009). Null when the task carries
+// no usable override: GetLastTaskSession then keeps its plain newest-first
+// ordering, and a match against an empty prior_model can never fire.
+func priorSessionModelFilter(task *db.AgentTaskQueue) pgtype.Text {
+	if !task.ModelOverride.Valid || strings.TrimSpace(task.ModelOverride.String) == "" {
+		return pgtype.Text{}
+	}
+	return task.ModelOverride
 }
 
 // linkedPriorSessionCandidate is the newest terminal dsh session on an issue

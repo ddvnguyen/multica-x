@@ -1336,7 +1336,7 @@ func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent
 		if override.PresetID.Valid && (!override.PresetAgentID.Valid || util.UUIDToString(override.PresetAgentID) != util.UUIDToString(agent.ID)) {
 			return none, pgtype.Bool{}, false, errUnknownTier
 		}
-		r, rerr := s.resolveExplicitTierByIDAs(ctx, agent, override.TierID, override.Requester)
+		r, rerr := s.resolveExplicitTierByIDAs(ctx, agent, override.TierID, override.Requester, issueID, override.ThreadCommentID, override.SkipWarmAffinity)
 		if rerr == nil {
 			return r, pgtype.Bool{}, false, nil
 		}
@@ -4623,7 +4623,11 @@ func (s *TaskService) claimTaskWithOutcome(ctx context.Context, agentID, runtime
 		}
 
 		// M-887: enforce per-member (or legacy tier) provider_slots at claim;
-		// runtime-wide max_concurrent_tasks is enforced above.
+		// runtime-wide max_concurrent_tasks is enforced above. M-1009: the
+		// ClaimAgentTask candidate selection now applies the same predicate
+		// per candidate, so an over-capacity head row no longer blocks later
+		// claimable rows; this check stays as the backstop for capacity that
+		// fills between the selection snapshot and dispatch.
 		if task.TierMemberID.Valid {
 			over, overErr := qtx.TierMemberTaskOverCapacity(ctx, task.ID)
 			if overErr != nil {
@@ -5640,7 +5644,7 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 			return task, false
 		}
 	} else if task.TierExplicit && task.TierID.Valid {
-		res, err = s.resolveExplicitTierByIDAs(ctx, agent, task.TierID, task.OriginatorUserID)
+		res, err = s.resolveExplicitTierByIDAs(ctx, agent, task.TierID, task.OriginatorUserID, task.IssueID, task.TriggerCommentID, isFailoverReplacementTask(task))
 	} else {
 		if !agent.UseTiers {
 			return task, false

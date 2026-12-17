@@ -104,10 +104,16 @@ type dshSessionCandidate struct {
 // store, and so the decision itself never touches the filesystem or the
 // network.
 type dshSessionStartInput struct {
-	Now       time.Time
-	Cfg       DshSummaryConfig
-	Model     string
-	StoreRoot string
+	Now   time.Time
+	Cfg   DshSummaryConfig
+	Model string
+	// ResumeMaxIdle is the effective resume window from the resolved
+	// session policy (M-1009). The warm-RESUME gate judges this window so
+	// the daemon and the server stamp the same candidate the same way;
+	// the TTL-minus-margin window stays the background summary trigger.
+	// Zero keeps the legacy TTL-minus-margin fallback.
+	ResumeMaxIdle time.Duration
+	StoreRoot     string
 	// Prior* is the same-issue candidate, straight off the claim payload.
 	PriorSessionID string
 	PriorEndedAt   string
@@ -165,11 +171,14 @@ type dshSessionStartPlan struct {
 	SeedTokens  int
 	SeedTrimmed bool
 	SeedDropped []string
-	// Age, TTL and Margin are the numbers behind a warm/cold call, kept for
-	// the log line and for the tests.
+	// Age, TTL, Margin and Window are the numbers behind a warm/cold call,
+	// kept for the log line and for the tests. Window is the cutoff the
+	// warm gate actually judged: the effective resume window when one was
+	// supplied, else the legacy TTL-minus-margin fallback.
 	Age    time.Duration
 	TTL    time.Duration
 	Margin time.Duration
+	Window time.Duration
 	// Reason explains the verdict in one phrase. It goes to the daemon log,
 	// never to the run row (the run row carries the verdict alone).
 	Reason string
@@ -193,12 +202,22 @@ func decideDshSessionStart(in dshSessionStartInput) dshSessionStartPlan {
 	// session left behind. Judging with this run's model resumes into a cache
 	// that was never armed, or starts fresh over one that is still warm.
 	ttl := in.Cfg.ttlForModel(in.armedModel(candidate))
+	// M-1009 parity: resume is governed by the effective resume window, not
+	// the summary clock. TTL-minus-margin (45m of a 1h TTL) remains only the
+	// background summary trigger in dsh_summary.go; judging resume by it
+	// seeded/freshed candidates the server had stamped warm (the 45m-60m
+	// band at the built-in 60m window).
+	warmWindow := in.ResumeMaxIdle
+	if warmWindow <= 0 {
+		warmWindow = ttl - in.Cfg.Margin
+	}
 	plan := dshSessionStartPlan{
 		Verdict:         dshSessionStartResumed,
 		Candidate:       candidate,
 		ResumeSessionID: candidate.SessionID,
 		TTL:             ttl,
 		Margin:          in.Cfg.Margin,
+		Window:          warmWindow,
 	}
 
 	// A pinned candidate is the conversation a human just answered (S1-A1):
@@ -238,7 +257,6 @@ func decideDshSessionStart(in dshSessionStartInput) dshSessionStartPlan {
 		// treat it as just-ended rather than as a negative age.
 		plan.Age = 0
 	}
-	warmWindow := ttl - in.Cfg.Margin
 	switch {
 	case warmWindow > 0 && plan.Age < warmWindow && reachable:
 		plan.Reason = fmt.Sprintf("warm: idle %s < %s", plan.Age.Round(time.Second), warmWindow)

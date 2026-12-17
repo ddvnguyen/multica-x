@@ -10182,13 +10182,34 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if override, ok := sessionGatePolicyFromEnv(sessionGatePolicyEnv()); ok {
 		sessionGateCfg.Policy = override
 	}
+	// M-1009: qualify the model the same way resolveTaskModelSelection does
+	// before the session gate judges it, because that later resolution may
+	// promote the raw persisted id (opencode-go/<id> to dsh-opencode-go/<id>)
+	// and the gate would otherwise read the promotion as a model switch.
+	// The catalog read is qualifyTaskModel's own: it loads only when the
+	// runtime must be provider-qualified or a capability check is pending.
+	// Execution still resolves the full selection later; this feeds only
+	// the gate. The Freebuff account env overlay resolveTaskModelSelection
+	// applies is unavailable here (the task env is built later), so the
+	// gate read uses the custom-env overlay only.
+	gateModel := model
+	{
+		discoveryCmd := agent.NewCommand(entry.Path, profileFixedArgs)
+		if isFreebuffDesktopRuntime(entry.Path, task) {
+			discoveryCmd = freebuffDesktopDiscoveryEnv(agentEnvOverrides, discoveryCmd)
+		}
+		capabilityChecksPending := task.Agent != nil && (task.Agent.ThinkingLevel != "" || task.Agent.ServiceTier != "")
+		gateModel = qualifyTaskModel(provider, model, capabilityChecksPending, func() (agent.Catalog, error) {
+			return listModels(ctx, provider, discoveryCmd)
+		}, taskLog)
+	}
 	sessionStart := dshSessionStartPlan{ResumeSessionID: task.PriorSessionID}
 	if provider == "dsh" {
 		sessionStart = decideSessionStart(sessionStartInput{
 			Now:                time.Now(),
 			Cfg:                sessionGateCfg,
 			Provider:           provider,
-			Model:              model,
+			Model:              gateModel,
 			PriorSessionID:     task.PriorSessionID,
 			PriorEndedAt:       task.PriorSessionEndedAt,
 			PriorWorkDir:       task.PriorWorkDir,
@@ -10198,7 +10219,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			DshSeed: &dshSessionStartInput{
 				Now:             time.Now(),
 				Cfg:             d.cfg.DshSummary,
-				Model:           model,
+				Model:           gateModel,
 				StoreRoot:       dshStoreRoot,
 				LinkedSessionID: task.LinkedPriorSessionID,
 				LinkedIssueID:   task.LinkedPriorSessionIssueID,
@@ -10294,7 +10315,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Now:                     time.Now(),
 			Cfg:                     sessionGateCfg,
 			Provider:                provider,
-			Model:                   model,
+			Model:                   gateModel,
 			PriorSessionID:          task.PriorSessionID,
 			PriorEndedAt:            task.PriorSessionEndedAt,
 			PriorWorkDir:            task.PriorWorkDir,

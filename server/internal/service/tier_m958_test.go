@@ -197,3 +197,124 @@ func TestM958_ClaimFenceWarmResumeBurst(t *testing.T) {
 	}
 	_ = active
 }
+
+// M-1009: a manual-only tier the caller already authorized refines to its
+// warm member, while the auto ladder still never selects it. The warm
+// session sits on the second member (position 1); position order alone
+// would pick the first member.
+func m1009ManualWarmSetup(t *testing.T) (*warm935Setup, db.ModelTierMember, db.ModelTier) {
+	t.Helper()
+	w := newWarm935Setup(t)
+	ctx := context.Background()
+	member2 := seedTierMember(t, w.s.qq, util.UUIDToString(w.warmTier.ID), util.UUIDToString(w.rtWarm), "warm935", "m-warm935", 1, 99)
+	if _, err := w.s.pool.Exec(ctx, `UPDATE model_tier SET manual_only = true WHERE id = $1`, w.warmTier.ID); err != nil {
+		t.Fatalf("set manual_only: %v", err)
+	}
+	tier, err := w.s.qq.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
+		ID: w.warmTier.ID, WorkspaceID: util.MustParseUUID(w.s.wsID),
+	})
+	if err != nil {
+		t.Fatalf("reload tier: %v", err)
+	}
+	w.seedWarmSession(t, "sess-m1009-manual", testutil.Cols{
+		"tier_member_id": util.UUIDToString(member2.ID),
+	})
+	return w, member2, tier
+}
+
+func TestM1009_ManualOnlyWarmMemberInTier(t *testing.T) {
+	w, member2, tier := m1009ManualWarmSetup(t)
+	ctx := context.Background()
+	membersByTier, runtimes := w.s.svc.batchTierMembersAndRuntimes(ctx, []db.ModelTier{tier})
+	res, ok := w.s.svc.warmMemberInTier(ctx, w.eng, tier, membersByTier, runtimes,
+		util.MustParseUUID(w.issue), pgtype.UUID{})
+	if !ok {
+		t.Fatal("authorized manual-only tier must refine to its warm member")
+	}
+	if util.UUIDToString(res.memberID) != util.UUIDToString(member2.ID) {
+		t.Fatalf("member = %s, want warm member2 %s", util.UUIDToString(res.memberID), util.UUIDToString(member2.ID))
+	}
+	if !res.isWarmResume {
+		t.Fatal("warm member refinement must carry is_warm_resume")
+	}
+	// The same manual-only tier must never auto-resolve through the ladder.
+	auto := w.resolve(t, TierTriggerOverride{})
+	m958WantTier(t, auto, w.cheapTier, "manual-only never auto-resolves")
+}
+
+// An explicit stamp with issue context prefers the warm member (even on a
+// manual-only tier the caller authorized) and stamps the warm-resume
+// marks; skipping warmth restores plain position order.
+func TestM1009_ExplicitStampPrefersWarmMember(t *testing.T) {
+	w, member2, tier := m1009ManualWarmSetup(t)
+	ctx := context.Background()
+	res, err := w.s.svc.stampExplicitTierWarm(ctx, w.eng, tier,
+		util.MustParseUUID(w.issue), pgtype.UUID{}, false)
+	if err != nil {
+		t.Fatalf("stamp explicit warm: %v", err)
+	}
+	if util.UUIDToString(res.memberID) != util.UUIDToString(member2.ID) {
+		t.Fatalf("member = %s, want warm member2 %s", util.UUIDToString(res.memberID), util.UUIDToString(member2.ID))
+	}
+	if !res.isWarmResume {
+		t.Fatal("explicit warm stamp must carry is_warm_resume")
+	}
+	if !res.warmWaitUntil.Valid {
+		t.Fatal("explicit warm stamp must carry warm_wait_until")
+	}
+	cold, err := w.s.svc.stampExplicitTierWarm(ctx, w.eng, tier,
+		util.MustParseUUID(w.issue), pgtype.UUID{}, true)
+	if err != nil {
+		t.Fatalf("stamp explicit skip-warm: %v", err)
+	}
+	if util.UUIDToString(cold.memberID) != util.UUIDToString(w.warmMember.ID) {
+		t.Fatalf("skip-warm member = %s, want first-position member %s",
+			util.UUIDToString(cold.memberID), util.UUIDToString(w.warmMember.ID))
+	}
+	if cold.isWarmResume {
+		t.Fatal("skip-warm stamp must not carry is_warm_resume")
+	}
+}
+
+// A warm member busy beyond its resume_concurrency burst falls back to the
+// first free member in position order; when every member is full the
+// explicit pick still parks (errNoExplicitTierCapacity).
+func TestM1009_ExplicitStampWarmFullFallsBack(t *testing.T) {
+	w, member2, tier := m1009ManualWarmSetup(t)
+	ctx := context.Background()
+	if _, err := w.s.pool.Exec(ctx,
+		`UPDATE model_tier_member SET provider_slots = 1, resume_concurrency = 0 WHERE id = $1`, member2.ID); err != nil {
+		t.Fatalf("shrink warm member slots: %v", err)
+	}
+	w.s.fx.Task(t, util.UUIDToString(w.eng.ID), testutil.Cols{
+		"issue_id": w.issue, "runtime_id": util.UUIDToString(w.rtWarm),
+		"tier_id": util.UUIDToString(tier.ID), "tier_member_id": util.UUIDToString(member2.ID),
+		"status": "running",
+	})
+	res, err := w.s.svc.stampExplicitTierWarm(ctx, w.eng, tier,
+		util.MustParseUUID(w.issue), pgtype.UUID{}, false)
+	if err != nil {
+		t.Fatalf("stamp explicit warm-full: %v", err)
+	}
+	if util.UUIDToString(res.memberID) != util.UUIDToString(w.warmMember.ID) {
+		t.Fatalf("warm-full member = %s, want first-position member %s",
+			util.UUIDToString(res.memberID), util.UUIDToString(w.warmMember.ID))
+	}
+	if res.isWarmResume {
+		t.Fatal("position-order fallback must not carry is_warm_resume")
+	}
+	// Fill the remaining member too: the explicit pick must park, not fall back.
+	if _, err := w.s.pool.Exec(ctx,
+		`UPDATE model_tier_member SET provider_slots = 1, resume_concurrency = 0 WHERE id = $1`, w.warmMember.ID); err != nil {
+		t.Fatalf("shrink first member slots: %v", err)
+	}
+	w.s.fx.Task(t, util.UUIDToString(w.eng.ID), testutil.Cols{
+		"issue_id": w.issue, "runtime_id": util.UUIDToString(w.rtWarm),
+		"tier_id": util.UUIDToString(tier.ID), "tier_member_id": util.UUIDToString(w.warmMember.ID),
+		"status": "running",
+	})
+	if _, err := w.s.svc.stampExplicitTierWarm(ctx, w.eng, tier,
+		util.MustParseUUID(w.issue), pgtype.UUID{}, false); err != errNoExplicitTierCapacity {
+		t.Fatalf("all-full explicit stamp err = %v, want errNoExplicitTierCapacity", err)
+	}
+}

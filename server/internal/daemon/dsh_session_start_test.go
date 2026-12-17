@@ -868,3 +868,85 @@ func TestDecideDshSessionStartSingleModelUnchanged(t *testing.T) {
 		})
 	}
 }
+
+// M-1009 parity: the dsh warm-RESUME gate judges the effective resume
+// window, not TTL-minus-margin. The summary window remains the fallback
+// when no resume window is supplied and the background summary trigger.
+func TestDecideDshSessionStartResumeWindowParity(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	cfg := testSessionStartConfig() // TTL 1h, margin 15m: legacy warm window 45m
+
+	for _, tc := range []struct {
+		name       string
+		idle       time.Duration
+		resumeMax  time.Duration
+		withSumm   bool
+		want       string
+		wantWindow time.Duration
+		wantReason string
+	}{
+		{
+			name:       "50m idle inside the 60m resume window resumes",
+			idle:       50 * time.Minute,
+			resumeMax:  time.Hour,
+			want:       dshSessionStartResumed,
+			wantWindow: time.Hour,
+			wantReason: "warm: idle 50m0s < 1h0m0s",
+		},
+		{
+			name:       "70m idle past the resume window seeds from a fresh summary",
+			idle:       70 * time.Minute,
+			resumeMax:  time.Hour,
+			withSumm:   true,
+			want:       dshSessionStartSeededPrefix + "s",
+			wantWindow: time.Hour,
+			wantReason: "cold: idle 1h10m0s >= 1h0m0s",
+		},
+		{
+			name:       "exactly at the resume window is not warm",
+			idle:       time.Hour,
+			resumeMax:  time.Hour,
+			want:       dshSessionStartFresh,
+			wantWindow: time.Hour,
+			wantReason: "cold: idle 1h0m0s >= 1h0m0s",
+		},
+		{
+			name:       "unset resume window keeps the TTL-minus-margin fallback",
+			idle:       50 * time.Minute,
+			resumeMax:  0,
+			want:       dshSessionStartFresh,
+			wantWindow: 45 * time.Minute,
+			wantReason: "cold: idle 50m0s >= 45m0s",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ended := now.Add(-tc.idle)
+			store := summaryStore{}
+			if tc.withSumm {
+				store["s"] = dshSessionSummaryRecord{
+					Summary: "digest", MadeAt: ended.Add(time.Minute), ParentSession: "s",
+				}
+			}
+			plan := decideDshSessionStart(dshSessionStartInput{
+				Now:            now,
+				Cfg:            cfg,
+				ResumeMaxIdle:  tc.resumeMax,
+				PriorSessionID: "s",
+				PriorEndedAt:   ended.Format(time.RFC3339),
+				ReadSummary:    store.read,
+			})
+			if plan.Verdict != tc.want {
+				t.Fatalf("verdict = %q, want %q (reason %q)", plan.Verdict, tc.want, plan.Reason)
+			}
+			if plan.Window != tc.wantWindow {
+				t.Fatalf("window = %s, want %s", plan.Window, tc.wantWindow)
+			}
+			if plan.TTL != cfg.TTL || plan.Margin != cfg.Margin {
+				t.Fatalf("ttl/margin = %s/%s, want %s/%s (summary trigger numbers stay populated)", plan.TTL, plan.Margin, cfg.TTL, cfg.Margin)
+			}
+			if !strings.Contains(plan.Reason, tc.wantReason) {
+				t.Fatalf("reason = %q, want substring %q", plan.Reason, tc.wantReason)
+			}
+		})
+	}
+}
