@@ -16,6 +16,7 @@ import (
 	"github.com/mattn/go-shellwords"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/daemon/coworktree"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
@@ -275,6 +276,10 @@ type Config struct {
 	// "plannotator" on PATH at gate time, so an operator who installed it after
 	// starting the daemon does not have to restart.
 	PlanGateBinary string
+	// Coworktree is the git-coworktree seam configuration (M-941), resolved
+	// once from MULTICA_COWORKTREE. The default is off: stock "git worktree add"
+	// everywhere. See the coworktree package for the flag's values.
+	Coworktree coworktree.Settings
 }
 
 // Overrides allows CLI flags to override environment variables and defaults.
@@ -755,6 +760,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		gcRepoMaintenancePruneAge = DefaultGCRepoMaintenancePruneAge
 	}
 	repoCachePartialClone := boolFromEnv("MULTICA_REPO_PARTIAL_CLONE", DefaultRepoCachePartialClone)
+	coworktreeSettings := coworktree.FromEnv(os.Getenv)
 	gcArtifactPatterns := patternsFromEnv("MULTICA_GC_ARTIFACT_PATTERNS", DefaultGCArtifactPatterns)
 
 	// Auto-update config: default -> env override -> CLI override.
@@ -865,6 +871,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCRepoMaintenanceEnabled:        gcRepoMaintenanceEnabled,
 		GCRepoMaintenancePruneAge:       gcRepoMaintenancePruneAge,
 		RepoCachePartialClone:           repoCachePartialClone,
+		Coworktree:                      coworktreeSettings,
 		GCCodexSessionTTL:               gcCodexSessionTTL,
 		GCClaudeSessionTTL:              gcClaudeSessionTTL,
 		GCHermesMemoryTTL:               gcHermesMemoryTTL,
