@@ -2038,6 +2038,12 @@ func TestLoadConfig_SharedCachePathsRequireExplicitEnv(t *testing.T) {
 	if got := agentEnv["npm_config_store_dir"]; got != "/agent/store" {
 		t.Fatalf("agent store dir = %q, want unchanged /agent/store", got)
 	}
+	// M-1012: without a shared cache root the Go cache env is left untouched.
+	goEnv := map[string]string{"GOCACHE": "/agent/gocache", "GOMODCACHE": "/agent/gomodcache", "GOTMPDIR": "/agent/gotmp"}
+	applySharedGoCacheEnv(goEnv, cfg.SharedCacheRoot, "/task/tmp")
+	if goEnv["GOCACHE"] != "/agent/gocache" || goEnv["GOMODCACHE"] != "/agent/gomodcache" || goEnv["GOTMPDIR"] != "/agent/gotmp" {
+		t.Fatalf("empty cache root must not inject Go cache env: %v", goEnv)
+	}
 
 	// An explicit store is injected after custom_env and wins.
 	t.Setenv("MULTICA_SHARED_PNPM_STORE", "/shared/pnpm-store")
@@ -2069,5 +2075,18 @@ func TestLoadConfig_SharedCachePathsRequireExplicitEnv(t *testing.T) {
 	}
 	if wantStore := filepath.Join(root, "pnpm-store"); cfg.SharedPnpmStoreDir != wantStore {
 		t.Fatalf("SharedPnpmStoreDir = %q, want %q", cfg.SharedPnpmStoreDir, wantStore)
+	}
+	// With a cache root set, the shared Go caches win over agent custom_env and
+	// GOTMPDIR follows the task's own temp dir.
+	goEnv = map[string]string{"GOCACHE": "/agent/gocache", "GOMODCACHE": "/agent/gomodcache", "GOTMPDIR": "/agent/gotmp"}
+	applySharedGoCacheEnv(goEnv, cfg.SharedCacheRoot, "/task/tmp")
+	if got := goEnv["GOCACHE"]; got != filepath.Join(root, "go-build") {
+		t.Fatalf("GOCACHE = %q, want %q", got, filepath.Join(root, "go-build"))
+	}
+	if got := goEnv["GOMODCACHE"]; got != filepath.Join(root, "go-mod") {
+		t.Fatalf("GOMODCACHE = %q, want %q", got, filepath.Join(root, "go-mod"))
+	}
+	if got := goEnv["GOTMPDIR"]; got != "/task/tmp" {
+		t.Fatalf("GOTMPDIR = %q, want /task/tmp", got)
 	}
 }

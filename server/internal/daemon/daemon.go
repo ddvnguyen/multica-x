@@ -2396,6 +2396,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		logFields = append(logFields, "profile", d.cfg.Profile)
 	}
 	d.logger.Info("starting daemon", logFields...)
+	ensureSharedGoCacheDirs(d.cfg.SharedCacheRoot, d.logger)
 	// Sweep orphaned ZCode provider credential snapshots left by a prior
 	// crash/SIGKILL (prepareZcodeRuntimeEnv writes 0600 files under
 	// $TMPDIR/multica-zcode-providers-*; normal exits remove them in defer).
@@ -10683,6 +10684,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// M-991 item 2: enforce one shared pnpm store. After custom-env layering so
 	// an agent cannot silently start a new per-workdir store.
 	applySharedPnpmStoreEnv(agentEnv, d.cfg.SharedPnpmStoreDir)
+	// M-1012: enforce the shared Go build/module caches and keep Go build temp
+	// inside the task's own temp dir. After custom-env layering so an agent
+	// cannot silently point Go at a per-workdir cache.
+	applySharedGoCacheEnv(agentEnv, d.cfg.SharedCacheRoot, taskTempDir)
 	// In the user's repository, keep the runtime brief's rule files out of
 	// the agent's own `git add -A`. After custom env, which may carry its own
 	// GIT_CONFIG_* entries.
