@@ -336,7 +336,8 @@ func TestModelTierRoleBackfill(t *testing.T) {
 		  AND NOT EXISTS (
 		      SELECT 1 FROM model_tier_role m
 		      WHERE m.tier_id = t.id AND m.role = r.role
-		  )`
+		  )
+		ON CONFLICT (tier_id, role) DO NOTHING`
 	if _, err := testPool.Exec(ctx, backfill, tierID, legacyID); err != nil {
 		t.Fatalf("backfill: %v", err)
 	}
