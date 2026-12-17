@@ -1,5 +1,6 @@
 "use client";
 
+import { isImeComposing } from "@multica/core/utils";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { AskPlanSection } from "@multica/core/issues/ask-plan";
 import { Button } from "@multica/ui/components/ui/button";
@@ -49,6 +50,7 @@ export function PlanSectionEditor({
   const canSave = !saving && heading.trim() !== "";
 
   const onKey = (event: KeyboardEvent<HTMLFormElement>): void => {
+    if (isImeComposing(event)) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       if (canSave) save(heading, markdown);

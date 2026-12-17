@@ -1,5 +1,6 @@
 "use client";
 
+import { isImeComposing } from "@multica/core/utils";
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, type KeyboardEvent, type TextareaHTMLAttributes } from "react";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { cn } from "@multica/ui/lib/utils";
@@ -84,8 +85,9 @@ export const AskFreeText = forwardRef<HTMLTextAreaElement, AskFreeTextProps>(fun
         maxLength={max}
         aria-describedby={hint !== undefined && hintId !== undefined ? hintId : undefined}
         onKeyDown={(event) => {
+          if (isImeComposing(event)) return;
           onKeyDown?.(event);
-          if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+          if (event.defaultPrevented) return;
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
             onSubmit?.();

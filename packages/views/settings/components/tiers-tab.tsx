@@ -1,5 +1,6 @@
 "use client";
 
+import { isImeComposing } from "@multica/core/utils";
 import { useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -459,6 +460,7 @@ function TierRolesDialog({
                       data-testid="tier-role-rename-input"
                       onChange={(e) => setRenameValue(e.target.value)}
                       onKeyDown={(e) => {
+                        if (isImeComposing(e)) return;
                         if (e.key === "Enter") void handleRename(entry.key);
                       }}
                     />
@@ -558,6 +560,7 @@ function TierRolesDialog({
               placeholder={t(($) => $.tiers.role_key_placeholder)}
               onChange={(e) => setNewKey(e.target.value)}
               onKeyDown={(e) => {
+                if (isImeComposing(e)) return;
                 if (e.key === "Enter") void handleCreate();
               }}
             />

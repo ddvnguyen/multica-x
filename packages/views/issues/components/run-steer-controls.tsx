@@ -1,5 +1,6 @@
 "use client";
 
+import { isImeComposing } from "@multica/core/utils";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, MessageSquarePlus } from "@multica/ui/icons";
@@ -146,7 +147,8 @@ function SteerableRun({
             placeholder={tMoct(($) => $.issues.execution_log.steer_placeholder)}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              if (isImeComposing(event)) return;
+              if (event.key !== "Enter") return;
               if (event.shiftKey) return;
               event.preventDefault();
               // Enter takes the default action; the modifier takes the other
