@@ -465,4 +465,59 @@ describe("IssueStatusesTab", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
+
+  describe("stage barrier closing statuses (M-1007)", () => {
+    const BUILT_IN_DONE = entry({ id: "done", key: "done", name: "Done", category: "done", is_system: true, position: 0 });
+    const closerSwitch = () =>
+      screen.queryAllByRole("switch").find(
+        (el) => el.getAttribute("aria-label") === `${en.issue_statuses.closes_barrier}: in_review`,
+      ) ?? null;
+
+    it("offers the toggle on non-terminal statuses and hides it on Done", () => {
+      catalog = [BUILT_IN_IN_REVIEW, BUILT_IN_DONE];
+      render(<IssueStatusesTab />);
+      expect(closerSwitch()).toBeInTheDocument();
+      expect(closerSwitch()).not.toBeChecked();
+      expect(
+        screen.queryAllByRole("switch").find(
+          (el) => el.getAttribute("aria-label") === `${en.issue_statuses.closes_barrier}: done`,
+        ),
+      ).toBeUndefined();
+    });
+
+    it("reflects the stored setting and writes only the barrier key", async () => {
+      const user = userEvent.setup();
+      workspaceSettings = { co_authored_by_enabled: false };
+      catalog = [BUILT_IN_IN_REVIEW];
+      updateWorkspace.mockResolvedValue({
+        id: "ws-1",
+        settings: { co_authored_by_enabled: false, barrier_closing_statuses: ["in_review"] },
+      });
+      render(<IssueStatusesTab />);
+      await user.click(closerSwitch()!);
+      await waitFor(() =>
+        expect(updateWorkspace).toHaveBeenCalledWith("ws-1", {
+          settings: { barrier_closing_statuses: ["in_review"] },
+        }),
+      );
+    });
+
+    it("turns the toggle back off when the status is configured", async () => {
+      const user = userEvent.setup();
+      workspaceSettings = { barrier_closing_statuses: ["in_review"] };
+      catalog = [BUILT_IN_IN_REVIEW];
+      updateWorkspace.mockResolvedValue({
+        id: "ws-1",
+        settings: { barrier_closing_statuses: [] },
+      });
+      render(<IssueStatusesTab />);
+      expect(closerSwitch()).toBeChecked();
+      await user.click(closerSwitch()!);
+      await waitFor(() =>
+        expect(updateWorkspace).toHaveBeenCalledWith("ws-1", {
+          settings: { barrier_closing_statuses: [] },
+        }),
+      );
+    });
+  });
 });

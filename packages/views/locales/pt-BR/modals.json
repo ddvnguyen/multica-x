@@ -176,6 +176,7 @@
     "repos_remove_aria": "Remover {{repo}}"
   },
   "create_issue": {
+    "property_required": "Obrigatória",
     "sr_manual": "Nova tarefa",
     "sr_agent": "Criar tarefa com agente",
     "manual_breadcrumb": "Criar manualmente",

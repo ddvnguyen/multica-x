@@ -26,13 +26,14 @@ func issueBlockerGraphTouched(fields map[string]json.RawMessage) bool {
 }
 
 // blockedIssuePredicate matches issues that are still waiting: at least one
-// unfinished blocker, and the issue itself not finished. A done or cancelled
-// issue whose earlier stage is still open is not waiting for anything, so the
-// Blocked filter leaves it out. Finished means the done or closed category,
-// the same rule issue_has_open_blockers applies to blockers.
+// unfinished blocker, and the issue itself not finished. A finished issue
+// whose earlier stage is still open is not waiting for anything, so the
+// Blocked filter leaves it out. Finished uses the same barrier predicate
+// (issue_status_closes_barrier, via='stage') so a workspace that closes stage
+// barriers on a configured status treats issues in it the same way here
+// (M-1007).
 const blockedIssuePredicate = `(issue_has_open_blockers(i.workspace_id,i.id)
- AND i.status NOT IN ('done','cancelled')
- AND NOT EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed')))`
+ AND NOT issue_status_closes_barrier(i.workspace_id,i.status,'stage'))`
 
 type IssueBlockerResponse struct {
 	private   bool
@@ -110,7 +111,7 @@ func (h *Handler) newIssueBlockerFiller(ctx context.Context, ws pgtype.UUID, ids
 		prefix := h.getIssuePrefix(ctx, ws)
 		for _, row := range rows {
 			key := uuidToString(row.IssueID)
-			if !row.Closed.Bool {
+			if !row.Closed {
 				cache[key].count++
 			}
 			// A guest's hidden set also holds ordinary projects and NoProject,
@@ -119,7 +120,7 @@ func (h *Handler) newIssueBlockerFiller(ctx context.Context, ws pgtype.UUID, ids
 			if accessErr != nil || !hidden.CanSeeProject(row.ProjectID) {
 				continue
 			}
-			cache[key].refs = append(cache[key].refs, IssueBlockerResponse{private: row.Private, projectID: row.ProjectID, IssueRefResponse: IssueRefResponse{ID: uuidToString(row.ID), Identifier: fmt.Sprintf("%s-%d", prefix, row.Number), Title: row.Title, Status: row.Status}, Via: row.Via, Closed: row.Closed.Bool})
+			cache[key].refs = append(cache[key].refs, IssueBlockerResponse{private: row.Private, projectID: row.ProjectID, IssueRefResponse: IssueRefResponse{ID: uuidToString(row.ID), Identifier: fmt.Sprintf("%s-%d", prefix, row.Number), Title: row.Title, Status: row.Status}, Via: row.Via, Closed: row.Closed})
 		}
 	}
 	if len(ids) > 0 {
@@ -150,7 +151,7 @@ func issueDependentRefs(rows []db.ListIssueDependentsRow, prefix string, hidden 
 		if !hidden.CanSeeProject(row.ProjectID) {
 			continue
 		}
-		refs = append(refs, IssueBlockerResponse{private: row.Private, projectID: row.ProjectID, IssueRefResponse: IssueRefResponse{ID: uuidToString(row.ID), Identifier: fmt.Sprintf("%s-%d", prefix, row.Number), Title: row.Title, Status: row.Status}, Via: row.Via, Closed: row.Closed.Bool})
+		refs = append(refs, IssueBlockerResponse{private: row.Private, projectID: row.ProjectID, IssueRefResponse: IssueRefResponse{ID: uuidToString(row.ID), Identifier: fmt.Sprintf("%s-%d", prefix, row.Number), Title: row.Title, Status: row.Status}, Via: row.Via, Closed: row.Closed})
 	}
 	return refs
 }

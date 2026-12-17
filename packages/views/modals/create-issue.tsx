@@ -84,7 +84,12 @@ import {
   useUpdateIssue,
 } from "@multica/core/issues/mutations";
 import { useAttachLabelToIssue } from "@multica/core/labels";
-import { propertyListOptions } from "@multica/core/properties";
+import {
+  propertyListOptions,
+  parseIssueCreateForm,
+  resolveIssueCreateForm,
+  isIssuePropertyValueEmpty,
+} from "@multica/core/properties";
 import {
   ApiError,
   DuplicateIssueErrorBodySchema,
@@ -316,6 +321,36 @@ export function ManualCreatePanel({
   const isRoleSelected = roleTypeEnabled && !!selectedAgent && isRoleAgent(selectedAgent);
   const { categoryOf: draftStatusCategory, colorOf, iconOf } = useIssueStatuses(wsId);
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(wsId));
+  // M-1007: workspace-configured new-issue form. Null = default form (all
+  // active properties in the ⋯ submenu, none required). Configured properties
+  // render as always-visible toolbar pills in config order.
+  const workspace = useCurrentWorkspace();
+  const createFormFields = useMemo(
+    () => resolveIssueCreateForm(parseIssueCreateForm(workspace?.settings), workspaceProperties),
+    [workspace?.settings, workspaceProperties],
+  );
+  const createFormById = useMemo(
+    () => new Map((createFormFields ?? []).map((field) => [field.property.id, field])),
+    [createFormFields],
+  );
+  const visibleProperties = useMemo(() => {
+    if (!createFormFields) {
+      return workspaceProperties.filter(
+        (property) =>
+          Object.prototype.hasOwnProperty.call(propertyValues, property.id) ||
+          customPropertyPickerId === property.id,
+      );
+    }
+    const configured = createFormFields.map((field) => field.property);
+    const configuredIds = new Set(configured.map((property) => property.id));
+    const extra = workspaceProperties.filter(
+      (property) =>
+        !configuredIds.has(property.id) &&
+        (Object.prototype.hasOwnProperty.call(propertyValues, property.id) ||
+          customPropertyPickerId === property.id),
+    );
+    return [...configured, ...extra];
+  }, [createFormFields, workspaceProperties, propertyValues, customPropertyPickerId]);
   const { data: parentIssue } = useQuery({
     ...issueDetailOptions(wsId, parentIssueId ?? ""),
     enabled: !!parentIssueId,
@@ -871,6 +906,18 @@ export function ManualCreatePanel({
       titleEditorRef.current?.focus();
       return;
     }
+    // M-1007: configured required properties block creation and point at the
+    // first missing one, mirroring the server's invalid_issue_property path.
+    const missingRequired = createFormFields?.find(
+      (field) =>
+        field.required &&
+        isIssuePropertyValueEmpty(propertyValues[field.property.id]),
+    );
+    if (missingRequired) {
+      setPropertyErrorId(missingRequired.property.id);
+      setCustomPropertyPickerId(missingRequired.property.id);
+      return;
+    }
     void composer.submit();
   };
   const submitting = composer.submitting;
@@ -1258,18 +1305,14 @@ export function ManualCreatePanel({
 
               {/* Workspace-defined fields use the same typed editors as issue
                   detail, but write into the persisted draft until creation. */}
-              {workspaceProperties
-                .filter(
-                  (property) =>
-                    Object.prototype.hasOwnProperty.call(propertyValues, property.id) ||
-                    customPropertyPickerId === property.id,
-                )
-                .map((property) => {
+              {visibleProperties.map((property) => {
                   const value = propertyValues[property.id];
+                  const required = createFormById.get(property.id)?.required === true;
                   return (
                     <div
                       key={property.id}
                       data-property-error={propertyErrorId === property.id || undefined}
+                      data-property-required={required || undefined}
                       className={cn(
                         propertyErrorId === property.id &&
                           "rounded-md ring-2 ring-destructive",
@@ -1288,6 +1331,14 @@ export function ManualCreatePanel({
                           <>
                             <PropertyIcon property={property} className="size-3.5 text-caption" />
                             <span className="max-w-32 truncate">{property.name}</span>
+                            {required && (
+                              <>
+                                <span aria-hidden className="text-destructive">*</span>
+                                <span className="sr-only">
+                                  {t(($) => $.create_issue.property_required)}
+                                </span>
+                              </>
+                            )}
                             {value !== undefined && (
                               <span className="max-w-40 truncate text-muted-foreground">
                                 <CustomPropertyValueDisplay property={property} value={value} />
@@ -1444,7 +1495,7 @@ export function ManualCreatePanel({
                     <ArrowDown className="h-3.5 w-3.5" />
                     {t(($) => $.create_issue.add_subissue)}
                   </DropdownMenuItem>
-                  {workspaceProperties.length > 0 && (
+                  {createFormFields === null && workspaceProperties.length > 0 && (
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger>
                         <Shapes className="h-3.5 w-3.5" />

@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
   GripVertical,
   MoreHorizontal,
   Pencil,
@@ -16,16 +18,23 @@ import {
 import { toast } from "sonner";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { memberListOptions } from "@multica/core/workspace/queries";
+import { useCurrentWorkspace } from "@multica/core/paths";
+import { api } from "@multica/core/api";
+import { memberListOptions, workspaceKeys } from "@multica/core/workspace/queries";
 import {
   propertyUsageListOptions,
   useCreateProperty,
   useUpdateProperty,
 } from "@multica/core/properties";
+import {
+  ISSUE_CREATE_FORM_KEY,
+  parseIssueCreateForm,
+} from "@multica/core/properties/create-form";
 import type {
   IssueProperty,
   IssuePropertyOption,
   IssuePropertyType,
+  Workspace,
 } from "@multica/core/types";
 import { ISSUE_PROPERTY_TYPES, MAX_ISSUE_PROPERTY_SELECT_OPTIONS } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
@@ -188,6 +197,8 @@ export function PropertiesTab() {
           </p>
         )}
 
+        <NewIssueFormSection properties={properties} canManage={canManage} />
+
         <CatalogTable columns="minmax(10rem,1fr) 6rem minmax(10rem,1.4fr) 6rem 7rem">
           <CatalogHeader>
             <span>{t(($) => $.properties.columns.name)}</span>
@@ -314,6 +325,204 @@ export function PropertiesTab() {
         onClose={() => setPendingArchive(null)}
       />
     </SettingsTab>
+  );
+}
+
+interface CreateFormRow {
+  property_id: string;
+  required: boolean;
+  shown: boolean;
+}
+
+function moveCreateFormRow(rows: CreateFormRow[], propertyId: string, delta: -1 | 1): CreateFormRow[] {
+  const shownIds = rows.filter((row) => row.shown).map((row) => row.property_id);
+  const index = shownIds.indexOf(propertyId);
+  const target = index + delta;
+  if (index < 0 || target < 0 || target >= shownIds.length) return rows;
+  const reordered = [...shownIds];
+  const moved = reordered[index]!;
+  reordered[index] = reordered[target]!;
+  reordered[target] = moved;
+  const byId = new Map(rows.map((row) => [row.property_id, row]));
+  return [
+    ...reordered.map((id) => byId.get(id)!),
+    ...rows.filter((row) => !row.shown),
+  ];
+}
+
+/**
+ * M-1007: workspace-level new-issue form configuration. Lists every active
+ * property with show / required toggles and up/down ordering among the shown
+ * ones; persistence goes through workspace.settings.issue_create_form.
+ */
+function NewIssueFormSection({
+  properties,
+  canManage,
+}: {
+  properties: IssueProperty[];
+  canManage: boolean;
+}) {
+  const { t } = useT("settings");
+  const qc = useQueryClient();
+  const workspace = useCurrentWorkspace();
+  const [saving, setSaving] = useState(false);
+
+  const activeProperties = useMemo(
+    () => properties.filter((property) => !property.archived),
+    [properties],
+  );
+  const savedEntries = useMemo(
+    () => parseIssueCreateForm(workspace?.settings),
+    [workspace?.settings],
+  );
+
+  const rows = useMemo<CreateFormRow[]>(() => {
+    const activeById = new Map(activeProperties.map((property) => [property.id, property]));
+    const shown: CreateFormRow[] = [];
+    const seen = new Set<string>();
+    if (savedEntries) {
+      for (const entry of savedEntries) {
+        if (!activeById.has(entry.property_id) || seen.has(entry.property_id)) continue;
+        seen.add(entry.property_id);
+        shown.push({ property_id: entry.property_id, required: entry.required, shown: true });
+      }
+    } else {
+      for (const property of activeProperties) {
+        seen.add(property.id);
+        shown.push({ property_id: property.id, required: false, shown: true });
+      }
+    }
+    const hidden = activeProperties
+      .filter((property) => !seen.has(property.id))
+      .map((property) => ({ property_id: property.id, required: false, shown: false }));
+    return [...shown, ...hidden];
+  }, [activeProperties, savedEntries]);
+
+  const propertyById = useMemo(
+    () => new Map(activeProperties.map((property) => [property.id, property])),
+    [activeProperties],
+  );
+  const shownCount = rows.filter((row) => row.shown).length;
+
+  const save = async (nextRows: CreateFormRow[]) => {
+    if (!workspace || saving) return;
+    const payload = nextRows
+      .filter((row) => row.shown)
+      .map((row) => ({ property_id: row.property_id, required: row.required }));
+    setSaving(true);
+    try {
+      const updated = await api.updateWorkspace(workspace.id, {
+        settings: { [ISSUE_CREATE_FORM_KEY]: payload },
+      });
+      qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
+        old?.map((ws) => (ws.id === updated.id ? updated : ws)),
+      );
+      toast.success(t(($) => $.properties.create_form.saved));
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t(($) => $.properties.create_form.save_failed),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="space-y-3 rounded-lg border border-surface-border bg-card p-4">
+      <div>
+        <p className="text-body font-medium">{t(($) => $.properties.create_form.title)}</p>
+        <p className="mt-1 text-caption text-muted-foreground">
+          {t(($) => $.properties.create_form.description)}
+        </p>
+      </div>
+      {rows.length === 0 ? (
+        <p className="text-caption text-muted-foreground">
+          {t(($) => $.properties.create_form.empty)}
+        </p>
+      ) : (
+        <div className="divide-y divide-surface-border">
+          {rows.map((row) => {
+            const property = propertyById.get(row.property_id);
+            if (!property) return null;
+            const shownIndex = rows.filter((r) => r.shown).findIndex((r) => r.property_id === row.property_id);
+            return (
+              <div
+                key={row.property_id}
+                data-create-form-row={row.property_id}
+                className="flex flex-wrap items-center gap-3 py-2"
+              >
+                <PropertyIcon property={property} className="size-4 text-caption" />
+                <span className="min-w-0 flex-1 truncate text-body">{property.name}</span>
+                {canManage ? (
+                  <>
+                    <label className="flex items-center gap-1.5 text-caption text-muted-foreground">
+                      <Switch
+                        checked={row.shown}
+                        disabled={saving || (row.shown && shownCount <= 1)}
+                        onCheckedChange={(checked) =>
+                          void save(
+                            rows.map((r) =>
+                              r.property_id === row.property_id
+                                ? { ...r, shown: checked, required: checked ? r.required : false }
+                                : r,
+                            ),
+                          )
+                        }
+                        aria-label={t(($) => $.properties.create_form.show_aria, { name: property.name })}
+                      />
+                      {t(($) => $.properties.create_form.show)}
+                    </label>
+                    <label className="flex items-center gap-1.5 text-caption text-muted-foreground">
+                      <Switch
+                        checked={row.required}
+                        disabled={saving || !row.shown}
+                        onCheckedChange={(checked) =>
+                          void save(
+                            rows.map((r) =>
+                              r.property_id === row.property_id ? { ...r, required: checked } : r,
+                            ),
+                          )
+                        }
+                        aria-label={t(($) => $.properties.create_form.required_aria, { name: property.name })}
+                      />
+                      {t(($) => $.properties.create_form.required)}
+                    </label>
+                    {row.shown && (
+                      <div className="flex items-center">
+                        <IconButton
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={saving || shownIndex <= 0}
+                          label={t(($) => $.properties.create_form.move_up, { name: property.name })}
+                          onClick={() => void save(moveCreateFormRow(rows, row.property_id, -1))}
+                        >
+                          <ArrowUp className="size-4" />
+                        </IconButton>
+                        <IconButton
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={saving || shownIndex >= shownCount - 1}
+                          label={t(($) => $.properties.create_form.move_down, { name: property.name })}
+                          onClick={() => void save(moveCreateFormRow(rows, row.property_id, 1))}
+                        >
+                          <ArrowDown className="size-4" />
+                        </IconButton>
+                      </div>
+                    )}
+                  </>
+                ) : row.shown && row.required ? (
+                  <Badge variant="outline" className="shrink-0 text-micro">
+                    {t(($) => $.properties.create_form.required)}
+                  </Badge>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 
