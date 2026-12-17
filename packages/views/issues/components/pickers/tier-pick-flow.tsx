@@ -159,7 +159,7 @@ export function TierPickFlow({
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate text-label font-medium">#{row.tier.name}</span>
                   {row.activeMemberCount > 1 && (
-                    <span className="shrink-0 rounded bg-muted px-1 text-micro text-muted-foreground">
+                    <span className="shrink-0 rounded-xs bg-muted px-1 text-micro text-muted-foreground">
                       +{row.activeMemberCount - 1}
                     </span>
                   )}

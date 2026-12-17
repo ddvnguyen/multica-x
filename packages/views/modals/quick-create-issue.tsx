@@ -1376,7 +1376,7 @@ function ActorChip({
         {tierLabel && (
           <span
             data-testid="actor-tier-tag"
-            className="shrink-0 rounded bg-muted px-1 py-0.5 text-micro font-normal text-muted-foreground"
+            className="shrink-0 rounded-xs bg-muted px-1 py-0.5 text-micro font-normal text-muted-foreground"
           >
             {tierLabel}
           </span>
