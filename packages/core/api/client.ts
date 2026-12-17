@@ -372,14 +372,8 @@ import type {
   CreateFeedbackResponse,
   FeedbackContext,
   FeedbackKind,
-  FeedbackQueuePage,
-  FeedbackReportDetail,
   FeedbackReportSeverity,
   FeedbackReportType,
-  FeedbackTriageSettings,
-  FeedbackTriageSettingsResponse,
-  PatchFeedbackRequest,
-  PatchFeedbackResponse,
 } from "../feedback/types";
 import type { HostContextPayload } from "../feedback/host";
 import type { ReportLogBuffer } from "../feedback/report-buffer";
