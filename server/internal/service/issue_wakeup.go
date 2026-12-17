@@ -1552,8 +1552,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		// created inside the 120s window. A person's "wake now" is never dropped.
 		if !taskExists && !manual {
 			if activeID, _, nonWakeup, ok := recentActiveIssueTask(ctx, tx, issue.ID, w.AgentID, now); ok && nonWakeup {
-				// Only drop a wake if the active run was caused by a task.failed
-				// evidence event (not a human comment, plan verdict, or question answer).
+				// M-989: Only coalesce if this is a task.failed evidence wake.
 				failureEvidence := false
 				for _, r := range receipts {
 					if r.EventType == "task.failed" {
@@ -1561,13 +1560,29 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 						break
 					}
 				}
-				if !failureEvidence {
-					// Not a failure wake; let it through.
-				} else {
-					// This is a duplicate failure wake; skip it.
-					continue
+				if failureEvidence {
+					// Duplicate failure wake; coalesce into active run.
+					if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
+						return err
+					}
+					if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next}); err != nil {
+						return err
+					}
+					if timedOut {
+						if err = markTimedOut(); err != nil {
+							return err
+						}
+					}
+					details := wakeupTriggerDetails(db.AgentTaskQueue{}, receipts)
+					details["outcome"] = wakeupOutcomeMerged
+					details["task_id"] = util.UUIDToString(activeID)
+					if err = note(wakeupActivityTriggered, details); err != nil {
+						return err
+					}
+					return commit()
 				}
 			}
+		}
 				if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
 					return err
 				}
