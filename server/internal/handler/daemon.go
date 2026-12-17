@@ -4174,6 +4174,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// another runtime can never resume here (hard runtime filter),
 			// and a session from the model this run will use wins over a
 			// newer one from a different model (preference only).
+			priorFound := false
 			if prior, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
 				AgentID:         task.AgentID,
 				IssueID:         task.IssueID,
@@ -4181,6 +4182,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				CommentThreadID: priorSessionThreadFilter(task, resp.EffectiveSessionPolicy),
 				Model:           priorSessionModelFilter(task),
 			}); err == nil && prior.SessionID.Valid {
+				priorFound = true
 				if prior.RuntimeID == task.RuntimeID {
 					resp.PriorSessionID = prior.SessionID.String
 					resumedRunStartedAt = prior.StartedAt
@@ -4208,6 +4210,22 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					resumeAnchor = newResumedRunAnchor(prior.Status, prior.StartedAt, prior.IssueSnapshot)
 				}
 				if prior.WorkDir.Valid {
+					resp.PriorWorkDir = prior.WorkDir.String
+				}
+			}
+			// M-1009 follow-up: the keyed lookup above hides cross-runtime
+			// sessions entirely, but PriorWorkDir has always been offered
+			// best-effort regardless of runtime (the rerun-path contract; an
+			// auto-retry after a runtime move continues in the parent's
+			// workdir). When no same-runtime session exists, fall back to
+			// the newest prior row for the workdir only — PriorSessionID
+			// stays empty, so nothing resumes cross-runtime.
+			if !priorFound && resp.PriorWorkDir == "" {
+				if prior, ferr := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
+					AgentID:         task.AgentID,
+					IssueID:         task.IssueID,
+					CommentThreadID: priorSessionThreadFilter(task, resp.EffectiveSessionPolicy),
+				}); ferr == nil && prior.SessionID.Valid && prior.WorkDir.Valid {
 					resp.PriorWorkDir = prior.WorkDir.String
 				}
 			}
