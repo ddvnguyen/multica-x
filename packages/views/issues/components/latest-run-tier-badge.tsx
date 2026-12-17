@@ -12,13 +12,16 @@ import { TierBadge } from "./tier-badge";
 export function LatestRunTierBadge({ stamp }: { stamp?: IssueLatestRunStamp | null }) {
   if (!stamp || (!stamp.tier_id && !stamp.tier_name)) return null;
   return (
-    <span data-mc="latest-run-tier-badge" className="inline-flex min-w-0 shrink-0">
+    <span
+      data-mc="latest-run-tier-badge"
+      data-tier={stamp.tier_name ?? stamp.tier_id ?? undefined}
+      className="inline-flex min-w-0 shrink-0"
+    >
       <TierBadge
       tierId={stamp.tier_id ?? undefined}
       tierName={stamp.tier_name ?? undefined}
       modelOverride={stamp.model_override ?? undefined}
       runtimeId={stamp.runtime_id ?? undefined}
-      showModel={false}
       explicit={stamp.tier_explicit ?? undefined}
       parked={stamp.tier_parked ?? undefined}
       failoverFrom={

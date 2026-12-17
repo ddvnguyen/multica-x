@@ -2775,6 +2775,11 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 
 	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
 
+	// M-999: the detail surface renders the same bound-identity tier stamp as
+	// list / board / inbox, so a reload or view switch never shows a different
+	// tier (or none).
+	h.hydrateIssueRunStampPtrs(r.Context(), issue.WorkspaceID, []*IssueResponse{&resp})
+
 	if writeQueryCancellation(w, r, r.Context().Err()) {
 		return
 	}
@@ -2820,6 +2825,8 @@ func (h *Handler) ListChildIssues(w http.ResponseWriter, r *http.Request) {
 		}
 		resp[i].Labels = &labels
 	}
+	// M-999: child rows carry the same bound-identity tier stamp as the list.
+	h.hydrateIssueRunStamps(r.Context(), issue.WorkspaceID, resp)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issues": resp,
 	})
@@ -2912,6 +2919,8 @@ func (h *Handler) ListChildrenByParents(w http.ResponseWriter, r *http.Request) 
 		}
 		resp[i].Labels = &labels
 	}
+	// M-999: batched child rows carry the same bound-identity tier stamp as the list.
+	h.hydrateIssueRunStamps(r.Context(), wsUUID, resp)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issues": resp,
 	})
@@ -4844,6 +4853,10 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if statusChanged || prevIssue.ParentIssueID != issue.ParentIssueID || prevIssue.Stage != issue.Stage {
 		h.processChildEvents(r.Context(), issue.ParentIssueID, prevIssue.ParentIssueID)
 	}
+
+	// M-999: the update response carries the same bound-identity tier stamp as
+	// the list / detail responses, so an optimistic row update never drops it.
+	h.hydrateIssueRunStampPtrs(r.Context(), issue.WorkspaceID, []*IssueResponse{&resp})
 
 	// The broadcast reaches every member; the caller's own copy names the
 	// original only when the caller can see it.

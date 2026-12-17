@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { runTierLabel } from "./run-tier-label";
 
 describe("runTierLabel", () => {
-  it("renders tier name and model together", () => {
+  it("renders the compact tier label only (M-999)", () => {
     expect(
       runTierLabel({ tier_id: "tier-1", tier_name: "opus-fast", model_override: "claude-opus-5-5" }),
     ).toEqual({
       name: "opus-fast",
       model: "claude-opus-5-5",
-      text: "opus-fast · claude-opus-5-5",
+      text: "opus-fast",
       parked: false,
     });
   });

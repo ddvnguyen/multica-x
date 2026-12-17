@@ -8034,19 +8034,33 @@ func (q *Queries) ListChatFinalizeDeferredExpired(ctx context.Context, arg ListC
 }
 
 const listLatestRunStampsForIssues = `-- name: ListLatestRunStampsForIssues :many
-SELECT DISTINCT ON (task.issue_id)
-    task.issue_id,
-    task.tier_id,
-    task.tier_explicit,
-    task.tier_parked,
+SELECT DISTINCT ON (i.id)
+    i.id AS issue_id,
+    COALESCE(b.tier_id, task.tier_id)::uuid AS tier_id,
+    CASE WHEN b.tier_id IS NOT NULL THEN b.bound_by = 'explicit' ELSE COALESCE(task.tier_explicit, false) END::boolean AS tier_explicit,
+    COALESCE(task.tier_parked, false)::boolean AS tier_parked,
     task.model_override,
     task.runtime_id,
     task.context
-FROM agent_task_queue task
-WHERE task.issue_id = ANY($1::uuid[])
-  AND NOT (task.escalation_for_task_id IS NOT NULL AND task.started_at IS NULL
-           AND task.status IN ('deferred', 'cancelled'))
-ORDER BY task.issue_id, task.created_at DESC, task.id DESC
+FROM issue i
+LEFT JOIN issue_role_tier_binding b
+  ON b.issue_id = i.id
+ AND i.assignee_type = 'agent'
+ AND i.assignee_id IS NOT NULL
+ AND b.agent_id = i.assignee_id
+LEFT JOIN agent_task_queue task
+  ON task.issue_id = i.id
+ AND NOT (task.escalation_for_task_id IS NOT NULL AND task.started_at IS NULL
+          AND task.status IN ('deferred', 'cancelled'))
+ AND (
+      i.assignee_type IS DISTINCT FROM 'agent'
+      OR i.assignee_id IS NULL
+      OR (task.agent_id = i.assignee_id AND (b.tier_id IS NULL OR task.tier_id = b.tier_id))
+     )
+WHERE i.id = ANY($1::uuid[])
+ORDER BY i.id,
+         (task.agent_id IS NOT DISTINCT FROM i.assignee_id) DESC,
+         task.created_at DESC, task.id DESC
 `
 
 type ListLatestRunStampsForIssuesRow struct {
@@ -8059,12 +8073,15 @@ type ListLatestRunStampsForIssuesRow struct {
 	Context       []byte      `json:"context"`
 }
 
-// Latest run stamp per issue for the issue list / board / inbox rows (M-907):
-// which tier stamped the latest visible run, the stamped model, whether the
-// row is parked, and the failover lineage (S3, M-853) so the badge can explain
-// the switch. One row per issue; issues with no visible run are absent.
-// Visibility mirrors handler.visibleTaskHistory: an unused fallback created
-// for a run that never started must not stamp the issue.
+// Deterministic bound-identity stamp per issue for the issue list / board /
+// inbox / detail surfaces (M-907, M-999): the tier comes from the sticky
+// (issue, assignee Role) binding when one exists, else from the assigned
+// Role's own latest visible run — never from another agent's run on the same
+// issue. Issues without an agent assignee fall back to their latest visible
+// run. One row per issue; issues with neither a binding nor a visible run are
+// absent (no tier, no model). Visibility mirrors handler.visibleTaskHistory:
+// an unused fallback created for a run that never started must not stamp the
+// issue.
 func (q *Queries) ListLatestRunStampsForIssues(ctx context.Context, issueIds []pgtype.UUID) ([]ListLatestRunStampsForIssuesRow, error) {
 	rows, err := q.db.Query(ctx, listLatestRunStampsForIssues, issueIds)
 	if err != nil {

@@ -251,7 +251,6 @@ export function TaskStatusPill({
           tierName={pendingTask.tier_name}
           modelOverride={pendingTask.model_override}
           runtimeId={pendingTask.runtime_id}
-          showModel
         />
       )}
     </div>
