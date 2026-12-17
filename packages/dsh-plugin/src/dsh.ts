@@ -76,6 +76,12 @@ export interface DshHostContext {
   };
   /** Present in the shipped Web composition; absent in other hosts. */
   connection?: DshConnection;
+  /**
+   * Look up an optional service without declaring it in `inject` (Cordis
+   * `ctx.get`). Optional because structural test hosts may not expose it;
+   * every call site falls back to the direct property.
+   */
+  get?(name: string): unknown;
   /** Present when the host supports external writer delegates (M-911). */
   externalWriters?: DshExternalWriters;
 }
