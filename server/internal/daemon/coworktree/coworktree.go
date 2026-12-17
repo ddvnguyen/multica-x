@@ -85,6 +85,11 @@ func FromEnv(getenv func(string) string) Settings {
 // executes the real thing.
 type Runner func(ctx context.Context, bin, dir string, args []string, env []string) ([]byte, error)
 
+// ReflinkProbe reports whether dir can host reflink clones. Production uses
+// the platform FICLONE probe; tests inject a deterministic result so the
+// seam routing is independent of the CI runner filesystem.
+type ReflinkProbe func(dir string) bool
+
 // DefaultRunner executes the shim with the daemon's git environment.
 func DefaultRunner(ctx context.Context, bin, dir string, args []string, env []string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, runnerTimeout)
@@ -138,6 +143,7 @@ func GitEnv(parent []string) []string {
 type Seam struct {
 	settings Settings
 	runner   Runner
+	probe    ReflinkProbe
 
 	binOnce sync.Once
 	binPath string
@@ -151,7 +157,17 @@ func NewSeam(settings Settings, runner Runner) *Seam {
 	if runner == nil {
 		runner = DefaultRunner
 	}
-	return &Seam{settings: settings, runner: runner}
+	return &Seam{settings: settings, runner: runner, probe: probeReflink}
+}
+
+// WithReflinkProbe overrides the capability probe. Tests use it to exercise
+// shim routing on any filesystem, including CI runners whose temp dirs do not
+// support reflink clones. A nil probe keeps the platform default.
+func (s *Seam) WithReflinkProbe(probe ReflinkProbe) *Seam {
+	if probe != nil {
+		s.probe = probe
+	}
+	return s
 }
 
 // OffSeam is the stock-only seam the zero value and every flag-off daemon
@@ -248,7 +264,11 @@ func (s *Seam) reflinkOK(worktreePath string) bool {
 	if v, ok := s.reflinkOnce.Load(parent); ok {
 		return v.(bool)
 	}
-	ok := probeReflink(parent)
+	probe := s.probe
+	if probe == nil {
+		probe = probeReflink
+	}
+	ok := probe(parent)
 	s.reflinkOnce.Store(parent, ok)
 	return ok
 }

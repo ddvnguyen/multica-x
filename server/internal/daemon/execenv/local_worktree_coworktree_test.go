@@ -55,7 +55,8 @@ func TestPrepareLocalWorktreeCoworktreeShimFailureFallsBackToStock(t *testing.T)
 	repo := newTestRepo(t)
 	shimDir := t.TempDir()
 	shim := writeRecordingShim(t, shimDir, 3)
-	seam := coworktree.NewSeam(coworktree.Settings{Mode: coworktree.ModePath, BinaryPath: shim}, nil)
+	seam := coworktree.NewSeam(coworktree.Settings{Mode: coworktree.ModePath, BinaryPath: shim}, nil).
+		WithReflinkProbe(func(string) bool { return true })
 
 	wt, err := PrepareLocalWorktree(LocalWorktreeParams{
 		LocalPath:      repo,

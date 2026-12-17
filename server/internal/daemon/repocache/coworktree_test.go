@@ -75,7 +75,8 @@ func TestCreateWorktreeCoworktreeShimFailureFallsBackToStock(t *testing.T) {
 
 	shimDir := t.TempDir()
 	shim := writeRecordingShim(t, shimDir, 3)
-	seam := coworktree.NewSeam(coworktree.Settings{Mode: coworktree.ModePath, BinaryPath: shim}, nil)
+	seam := coworktree.NewSeam(coworktree.Settings{Mode: coworktree.ModePath, BinaryPath: shim}, nil).
+		WithReflinkProbe(func(string) bool { return true })
 	cache.SetCoworktreeSeam(seam)
 
 	res, err := cache.CreateWorktree(WorktreeParams{
@@ -110,7 +111,8 @@ func TestCreateWorktreeCoworktreeSparseStaysStock(t *testing.T) {
 
 	shimDir := t.TempDir()
 	shim := writeRecordingShim(t, shimDir, 0)
-	seam := coworktree.NewSeam(coworktree.Settings{Mode: coworktree.ModePath, BinaryPath: shim}, nil)
+	seam := coworktree.NewSeam(coworktree.Settings{Mode: coworktree.ModePath, BinaryPath: shim}, nil).
+		WithReflinkProbe(func(string) bool { return true })
 	cache.SetCoworktreeSeam(seam)
 
 	if _, err := cache.CreateWorktree(WorktreeParams{

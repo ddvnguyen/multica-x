@@ -136,10 +136,8 @@ func TestSeamNonExecutableBinaryFallsBackToStock(t *testing.T) {
 func TestSeamShimSuccessReturnsCow(t *testing.T) {
 	dir := t.TempDir()
 	bin := writeFakeBinary(t, dir, "#!/bin/sh\nexit 0\n")
-	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: bin}, (&recordingRunner{}).fn())
-	// The real reflink probe runs against worktreePath's parent; t.TempDir()
-	// is on the workspace XFS, which supports reflink. Use a path whose parent
-	// is the temp dir so the probe succeeds.
+	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: bin}, (&recordingRunner{}).fn()).
+		WithReflinkProbe(func(string) bool { return true })
 	wtPath := filepath.Join(dir, "wt")
 	result, err := seam.Add(context.Background(), dir, wtPath, []string{"-b", "x", wtPath, "HEAD"}, nil, func() error {
 		t.Fatal("stock should not run when the shim succeeds")
@@ -153,11 +151,31 @@ func TestSeamShimSuccessReturnsCow(t *testing.T) {
 	}
 }
 
+func TestSeamNoReflinkFallsBackToStock(t *testing.T) {
+	dir := t.TempDir()
+	bin := writeFakeBinary(t, dir, "#!/bin/sh\nexit 0\n")
+	runner := &recordingRunner{}
+	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: bin}, runner.fn()).
+		WithReflinkProbe(func(string) bool { return false })
+	stockRan := false
+	result, err := seam.Add(context.Background(), dir, filepath.Join(dir, "wt"), nil, nil, func() error {
+		stockRan = true
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if result != ResultStock || !stockRan || len(runner.calls) != 0 {
+		t.Fatalf("no-reflink host should run stock only: result=%q stock=%v calls=%v", result, stockRan, runner.calls)
+	}
+}
+
 func TestSeamShimFailureFallsBackToStockAndCleansUp(t *testing.T) {
 	dir := t.TempDir()
 	bin := writeFakeBinary(t, dir, "#!/bin/sh\nexit 3\n")
 	runner := &recordingRunner{err: errors.New("exit status 3")}
-	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: bin}, runner.fn())
+	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: bin}, runner.fn()).
+		WithReflinkProbe(func(string) bool { return true })
 	wtPath := filepath.Join(dir, "wt")
 	stockRan := false
 	result, err := seam.Add(context.Background(), dir, wtPath, []string{"-b", "x", wtPath, "HEAD"}, nil, func() error {
@@ -182,7 +200,8 @@ func TestSeamShimFailureAndStockFailurePropagates(t *testing.T) {
 	dir := t.TempDir()
 	bin := writeFakeBinary(t, dir, "#!/bin/sh\nexit 3\n")
 	runner := &recordingRunner{err: errors.New("exit status 3")}
-	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: bin}, runner.fn())
+	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: bin}, runner.fn()).
+		WithReflinkProbe(func(string) bool { return true })
 	wtPath := filepath.Join(dir, "wt")
 	stockErr := errors.New("stock refused")
 	result, err := seam.Add(context.Background(), dir, wtPath, []string{"-b", "x", wtPath, "HEAD"}, nil, func() error {
@@ -206,7 +225,8 @@ func TestSeamRunnerReceivesGitRootAsDir(t *testing.T) {
 	dir := t.TempDir()
 	bin := writeFakeBinary(t, dir, "#!/bin/sh\nexit 0\n")
 	runner := &recordingRunner{}
-	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: bin}, runner.fn())
+	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: bin}, runner.fn()).
+		WithReflinkProbe(func(string) bool { return true })
 	wtPath := filepath.Join(dir, "wt")
 	if _, err := seam.Add(context.Background(), dir, wtPath, []string{"-b", "x", wtPath, "HEAD"}, nil, func() error { return nil }); err != nil {
 		t.Fatalf("Add: %v", err)
