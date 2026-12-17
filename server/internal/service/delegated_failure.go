@@ -49,7 +49,11 @@ func delegatedFailureQuotaResumeNote(failed db.AgentTaskQueue, now time.Time) st
 	if failed.Error.Valid {
 		errMsg = failed.Error.String
 	}
-	at, blocked := providerQuotaBlockedUntil(reason, errMsg, now)
+	failedAt := now
+	if failed.CompletedAt.Valid {
+		failedAt = failed.CompletedAt.Time
+	}
+	at, blocked := providerQuotaBlockedUntil(reason, errMsg, failedAt, now)
 	if !blocked {
 		return ""
 	}

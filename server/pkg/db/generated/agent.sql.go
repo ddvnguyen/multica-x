@@ -5464,6 +5464,35 @@ func (q *Queries) FailUndeliveredDispatchedTasks(ctx context.Context, arg FailUn
 	return items, nil
 }
 
+const findRecentActiveTaskForIssueAndAgent = `-- name: FindRecentActiveTaskForIssueAndAgent :one
+SELECT id, status, (context->>'wakeup_id') IS NULL AS non_wakeup
+FROM agent_task_queue
+WHERE issue_id = $1 AND agent_id = $2
+  AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+  AND created_at > $3
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type FindRecentActiveTaskForIssueAndAgentParams struct {
+	IssueID pgtype.UUID        `json:"issue_id"`
+	AgentID pgtype.UUID        `json:"agent_id"`
+	Since   pgtype.Timestamptz `json:"since"`
+}
+
+type FindRecentActiveTaskForIssueAndAgentRow struct {
+	ID        pgtype.UUID `json:"id"`
+	Status    string      `json:"status"`
+	NonWakeup bool        `json:"non_wakeup"`
+}
+
+func (q *Queries) FindRecentActiveTaskForIssueAndAgent(ctx context.Context, arg FindRecentActiveTaskForIssueAndAgentParams) (FindRecentActiveTaskForIssueAndAgentRow, error) {
+	row := q.db.QueryRow(ctx, findRecentActiveTaskForIssueAndAgent, arg.IssueID, arg.AgentID, arg.Since)
+	var i FindRecentActiveTaskForIssueAndAgentRow
+	err := row.Scan(&i.ID, &i.Status, &i.NonWakeup)
+	return i, err
+}
+
 const getAgent = `-- name: GetAgent :one
 SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility, account_mode, account_id, use_tiers, role, subtype, implements_role_id, tier_role, allow_human_triggered_admin, allow_cross_workspace FROM agent
 WHERE id = $1
@@ -14005,33 +14034,4 @@ type UpdateAgentTaskSessionParams struct {
 func (q *Queries) UpdateAgentTaskSession(ctx context.Context, arg UpdateAgentTaskSessionParams) error {
 	_, err := q.db.Exec(ctx, updateAgentTaskSession, arg.ID, arg.SessionID, arg.WorkDir)
 	return err
-}
-
-const findRecentActiveTaskForIssueAndAgent = `-- name: FindRecentActiveTaskForIssueAndAgent :one
-SELECT id, status, (context->>'wakeup_id') IS NULL AS non_wakeup
-FROM agent_task_queue
-WHERE issue_id = $1 AND agent_id = $2
-  AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
-  AND created_at > $3
-ORDER BY created_at DESC
-LIMIT 1
-`
-
-type FindRecentActiveTaskForIssueAndAgentParams struct {
-	IssueID pgtype.UUID        `json:"issue_id"`
-	AgentID pgtype.UUID        `json:"agent_id"`
-	Since   pgtype.Timestamptz `json:"since"`
-}
-
-type FindRecentActiveTaskForIssueAndAgentRow struct {
-	ID        pgtype.UUID `json:"id"`
-	Status    string      `json:"status"`
-	NonWakeup bool        `json:"non_wakeup"`
-}
-
-func (q *Queries) FindRecentActiveTaskForIssueAndAgent(ctx context.Context, arg FindRecentActiveTaskForIssueAndAgentParams) (FindRecentActiveTaskForIssueAndAgentRow, error) {
-	row := q.db.QueryRow(ctx, findRecentActiveTaskForIssueAndAgent, arg.IssueID, arg.AgentID, arg.Since)
-	var i FindRecentActiveTaskForIssueAndAgentRow
-	err := row.Scan(&i.ID, &i.Status, &i.NonWakeup)
-	return i, err
 }

@@ -1254,6 +1254,11 @@ type TierTriggerOverride struct {
 	ThreadCommentID pgtype.UUID
 	ThreadAuthorID  pgtype.UUID
 
+	// SkipEnqueueDedup opts a replacement out of the M-989 120s rapid
+	// duplicate coalescing gate. Failover replacements set it so a replacement
+	// is never coalesced back into the run it is replacing.
+	SkipEnqueueDedup bool
+
 	// M-935 warm-session affinity opt-out. Failover replacements set it so
 	// the replacement goes through the cost ladder instead of sticking to
 	// the just-failed member. Like the thread fields, it never counts for
@@ -1671,9 +1676,12 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 	// still queued/dispatched/running must not start a second concurrent run.
 	// A human comment trigger is folded into the active run as a planned
 	// follow-up instead of being dropped; other duplicate triggers coalesce.
-	// Reruns, failovers, deferred tasks and corrections keep their own
-	// lifecycle and are excluded.
-	if !rerunOfTaskID.Valid && !freshRerun && !fireAt.Valid && !override.SkipWarmAffinity {
+	// Reruns, failovers, deferred tasks, answer/verdict resumes and
+	// corrections keep their own lifecycle and are excluded.
+	evidenceKind := string(attr.EvidenceKind)
+	dedupExempt := override.SkipEnqueueDedup ||
+		evidenceKind == EvidencePlanVerdict || evidenceKind == EvidenceQuestionAnswer
+	if !rerunOfTaskID.Valid && !freshRerun && !fireAt.Valid && !dedupExempt {
 		recent, recentErr := s.Queries.FindRecentActiveTaskForIssueAndAgent(ctx, db.FindRecentActiveTaskForIssueAndAgentParams{
 			IssueID: issue.ID,
 			AgentID: agent.ID,
@@ -8659,13 +8667,16 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 	}
 	// M-989: never re-arm the coordinator while the failed run is inside a
 	// provider quota backoff. The reset is re-derived from the failed row's
-	// persisted failure_reason/error (the same parser that armed the tier
-	// cooldown), so the invariant survives restarts without new state. The
+	// persisted failure_reason/error anchored to its completion time (the same
+	// parser that armed the tier cooldown), so the invariant survives restarts
+	// without new state and an old failure clears once its reset passes. The
 	// recovery comment stays pending and the sweeper replays it after reset.
-	if failedReason, failedErr := failedTaskFailure(target.failed); func() bool {
-		_, blocked := providerQuotaBlockedUntil(failedReason, failedErr, time.Now())
-		return blocked
-	}() {
+	failedReason, failedErr := failedTaskFailure(target.failed)
+	failedAt := time.Now()
+	if target.failed.CompletedAt.Valid {
+		failedAt = target.failed.CompletedAt.Time
+	}
+	if _, blocked := providerQuotaBlockedUntil(failedReason, failedErr, failedAt, time.Now()); blocked {
 		slog.Info("delegated failure recovery deferred for provider quota backoff",
 			"failed_task_id", util.UUIDToString(target.failed.ID),
 			"coordinator_agent_id", util.UUIDToString(target.agent.ID),

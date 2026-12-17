@@ -48,23 +48,29 @@ func isProviderQuotaFailure(reason, errMsg string) bool {
 }
 
 // providerQuotaResumeAt returns the instant after which a quota-failed run may
-// be resumed. It reuses tierResetAt (M-695/M-908) for every provider reset
-// form, and falls back to providerQuotaFallbackBackoff when the text states no
-// usable reset (or the instant already passed: ok is false then).
-func providerQuotaResumeAt(reason, errMsg string, now time.Time) (time.Time, bool) {
+// be resumed. failedAt anchors the calculation: a dateless "resets 9:10am"
+// resolves to the next occurrence after the failure, not after the read time,
+// so an old failure does not roll its reset forward forever. It reuses
+// tierResetAt (M-695/M-908) for every provider reset form, and falls back to
+// failedAt+providerQuotaFallbackBackoff when the text states no usable reset.
+func providerQuotaResumeAt(reason, errMsg string, failedAt time.Time) (time.Time, bool) {
 	if !isProviderQuotaFailure(reason, errMsg) {
 		return time.Time{}, false
 	}
-	if at, ok := tierResetAt(errMsg, now); ok {
+	if at, ok := tierResetAt(errMsg, failedAt); ok {
 		return at, true
 	}
-	return now.Add(providerQuotaFallbackBackoff), true
+	return failedAt.Add(providerQuotaFallbackBackoff), true
 }
 
 // providerQuotaBlockedUntil reports whether a quota-failed run is still inside
-// its backoff window, returning the instant it may resume.
-func providerQuotaBlockedUntil(reason, errMsg string, now time.Time) (time.Time, bool) {
-	at, ok := providerQuotaResumeAt(reason, errMsg, now)
+// its backoff window at now, returning the instant it may resume. failedAt is
+// the failure row's completion time; a zero failedAt falls back to now.
+func providerQuotaBlockedUntil(reason, errMsg string, failedAt, now time.Time) (time.Time, bool) {
+	if failedAt.IsZero() {
+		failedAt = now
+	}
+	at, ok := providerQuotaResumeAt(reason, errMsg, failedAt)
 	if !ok || !at.After(now) {
 		return time.Time{}, false
 	}

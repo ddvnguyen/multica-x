@@ -365,7 +365,7 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 	}
 	// M-935: a failover replacement goes through the cost ladder, never
 	// warm affinity back to the member it just failed on.
-	failoverOverride := TierTriggerOverride{SkipWarmAffinity: true}
+	failoverOverride := TierTriggerOverride{SkipWarmAffinity: true, SkipEnqueueDedup: true}
 	if failed.TriggerCommentID.Valid {
 		failoverOverride.ThreadCommentID = failed.TriggerCommentID
 	}

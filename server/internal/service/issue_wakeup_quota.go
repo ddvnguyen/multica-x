@@ -20,19 +20,22 @@ const wakeupDuplicateWindow = 120 * time.Second
 // armed the tier member cooldown (M-695/M-989), so no parallel quota state is
 // introduced. A later completed run clears the wall naturally because only the
 // newest terminal row is inspected.
-func agentLatestQuotaWall(ctx context.Context, tx pgx.Tx, agentID, workspaceID pgtype.UUID, now time.Time) (time.Time, bool) {
+func agentLatestQuotaWall(ctx context.Context, tx pgx.Tx, agentID pgtype.UUID, now time.Time) (time.Time, bool) {
 	var reason, errMsg string
+	var failedAt time.Time
 	err := tx.QueryRow(ctx, `
-		SELECT COALESCE(failure_reason, ''), COALESCE(error, '')
+		SELECT COALESCE(failure_reason, ''), COALESCE(error, ''), COALESCE(completed_at, created_at)
 		FROM agent_task_queue
-		WHERE agent_id = $1 AND workspace_id = $2
+		WHERE agent_id = $1
 		  AND status IN ('completed', 'failed', 'cancelled')
-		ORDER BY COALESCE(completed_at, updated_at) DESC
-		LIMIT 1`, agentID, workspaceID).Scan(&reason, &errMsg)
+		ORDER BY COALESCE(completed_at, created_at) DESC
+		LIMIT 1`, agentID).Scan(&reason, &errMsg, &failedAt)
 	if err != nil || reason == "" && errMsg == "" {
 		return time.Time{}, false
 	}
-	return providerQuotaBlockedUntil(reason, errMsg, now)
+	// Anchor the reset parse to the failure time, not read time: a dateless
+	// "resets 9:10am" would otherwise roll forward to tomorrow forever.
+	return providerQuotaBlockedUntil(reason, errMsg, failedAt, now)
 }
 
 // recentActiveIssueTask finds a run for (issue, agent) created inside

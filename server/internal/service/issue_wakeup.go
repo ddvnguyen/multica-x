@@ -509,7 +509,7 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	// the reset; the firing is also re-checked at dispatch in case the wall is
 	// detected later.
 	if in.Kind == "at" && next.Valid {
-		if wall, blocked := agentLatestQuotaWall(ctx, tx, agent.ID, issue.WorkspaceID, now); blocked {
+		if wall, blocked := agentLatestQuotaWall(ctx, tx, agent.ID, now); blocked {
 			resume := wall.Add(providerQuotaDeferMargin)
 			if resume.After(next.Time) {
 				next = pgtype.Timestamptz{Time: resume, Valid: true}
@@ -1298,7 +1298,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	// the future, keep pending receipts and push the rule past the reset; the
 	// wall is re-derived on each tick so no extra quota state is stored.
 	if agent.ID.Valid {
-		if wall, blocked := agentLatestQuotaWall(ctx, tx, agent.ID, w.WorkspaceID, now); blocked {
+		if wall, blocked := agentLatestQuotaWall(ctx, tx, agent.ID, now); blocked {
 			var hasPendingInput bool
 			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM issue_wakeup_receipt WHERE wakeup_id=$1 AND revision=$2 AND processed_at IS NULL)", w.ID, w.Revision).Scan(&hasPendingInput); err != nil {
 				return err
@@ -1497,31 +1497,6 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		enabled = false
 		next = pgtype.Timestamptz{}
 	}
-	// M-989 rapid-duplicate coalescing: a failure-evidence wakeup must not
-	// start a second run beside a non-wakeup run for the same (issue, agent)
-	// created inside the 120s window. A person's "wake now" is never dropped.
-	if !taskExists && !manual {
-		if activeID, _, nonWakeup, ok := recentActiveIssueTask(ctx, tx, issue.ID, w.AgentID, now); ok && nonWakeup {
-			if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
-				return err
-			}
-			if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next}); err != nil {
-				return err
-			}
-			if timedOut {
-				if err = markTimedOut(); err != nil {
-					return err
-				}
-			}
-			details := wakeupTriggerDetails(db.AgentTaskQueue{}, receipts)
-			details["outcome"] = wakeupOutcomeMerged
-			details["task_id"] = util.UUIDToString(activeID)
-			if err = note(wakeupActivityTriggered, details); err != nil {
-				return err
-			}
-			return commit()
-		}
-	}
 	// A firing the agent already knows about starts no run. One that a run of
 	// the agent waiting to start can take along keeps its inputs for that run
 	// (JoinWaitingWakeups).
@@ -1571,6 +1546,31 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 				}
 			}
 			return commit()
+		}
+		// M-989 rapid-duplicate coalescing: a failure-evidence wakeup must not
+		// start a second run beside a non-wakeup run for the same (issue, agent)
+		// created inside the 120s window. A person's "wake now" is never dropped.
+		if !taskExists && !manual {
+			if activeID, _, nonWakeup, ok := recentActiveIssueTask(ctx, tx, issue.ID, w.AgentID, now); ok && nonWakeup {
+				if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
+					return err
+				}
+				if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next}); err != nil {
+					return err
+				}
+				if timedOut {
+					if err = markTimedOut(); err != nil {
+						return err
+					}
+				}
+				details := wakeupTriggerDetails(db.AgentTaskQueue{}, receipts)
+				details["outcome"] = wakeupOutcomeMerged
+				details["task_id"] = util.UUIDToString(activeID)
+				if err = note(wakeupActivityTriggered, details); err != nil {
+					return err
+				}
+				return commit()
+			}
 		}
 	}
 	var chain []string
