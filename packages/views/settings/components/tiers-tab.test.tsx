@@ -695,6 +695,57 @@ describe("TiersTab", () => {
     expect(mockCreate.mock.calls[0]![0]).not.toHaveProperty("is_free");
   });
 
+  it("switches cost models, renders regime fields, and persists cost_model + cost_config (M-959)", async () => {
+    mockCreate.mockResolvedValue({ id: "tier-new" });
+    data.runtimes = [makeRuntime("rt-freebuff", "freebuff", "Freebuff")];
+    data.models = [{ id: "deepseek-v4.1-flash", label: "DeepSeek flash" }];
+    render(<TiersTab />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByRole("button", { name: /add tier/i }));
+    const editor = await screen.findByTestId("tier-editor");
+    fireEvent.change(editor.querySelector("#tier-name") as HTMLInputElement, {
+      target: { value: "flash" },
+    });
+    await chooseRuntimeAndModel(screen.getByTestId("tier-member-row-0"), "Freebuff", "DeepSeek flash");
+
+    // Token regime fields first.
+    expect(screen.getByTestId("tier-cost-input")).toBeInTheDocument();
+    expect(screen.queryByTestId("tier-cost-credit")).toBeNull();
+
+    // Hour regime swaps the fields.
+    fireEvent.change(screen.getByTestId("tier-cost-model-select"), {
+      target: { value: "hour_quota" },
+    });
+    expect(screen.getByTestId("tier-cost-credit")).toBeInTheDocument();
+    expect(screen.getByTestId("tier-cost-window")).toBeInTheDocument();
+    expect(screen.queryByTestId("tier-cost-input")).toBeNull();
+    fireEvent.change(screen.getByTestId("tier-cost-credit"), {
+      target: { value: "1.5" },
+    });
+
+    // Local regime swaps again.
+    fireEvent.change(screen.getByTestId("tier-cost-model-select"), {
+      target: { value: "local_power" },
+    });
+    expect(screen.getByTestId("tier-cost-watts")).toBeInTheDocument();
+    expect(screen.queryByTestId("tier-cost-credit")).toBeNull();
+
+    // Back to hour and save: the payload carries the regime + parameters.
+    fireEvent.change(screen.getByTestId("tier-cost-model-select"), {
+      target: { value: "hour_quota" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(mockCreate.mock.calls[0]![0]).toMatchObject({
+      cost_model: "hour_quota",
+      cost_config: {
+        session_window_minutes: 60,
+        credit_cost_usd: 1.5,
+        min_remaining_minutes: 5,
+      },
+      provider_slots: 1,
+    });
+  });
+
   it("adds remaining members with provider derived from each selected runtime", async () => {
     mockCreate.mockResolvedValue({ id: "tier-new" });
     data.runtimes = [

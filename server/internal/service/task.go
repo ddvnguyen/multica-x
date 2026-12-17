@@ -6053,6 +6053,10 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 				return fmt.Errorf("reset member quota strikes: %w", err)
 			}
 		}
+		// M-959: record this run in the hour_quota lease ledger (open or
+		// touch the paid window). Best-effort: a ledger failure must never
+		// roll back completion.
+		_ = touchHourQuotaLease(ctx, qtx, t, sessionID)
 		change, err = syncQoderIssue(ctx, qtx, t, true)
 		if err != nil {
 			return err
@@ -6634,6 +6638,11 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			return err
 		}
 		task = t
+
+		// M-959: a failed run still spent the provider session, so record
+		// it in the hour_quota lease ledger too (best-effort, as on the
+		// completion path).
+		_ = touchHourQuotaLease(ctx, qtx, t, sessionID)
 
 		// M-481: cooldown is per member. A 429 on one provider must not block
 		// another member of the same tier. Legacy tasks (no member_id) keep the

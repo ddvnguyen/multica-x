@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/service"
 	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -99,6 +100,11 @@ type ModelTierResponse struct {
 	// (M-1008). Nil means unset: resolution falls through to the runtime
 	// policy, then the model default. Omitted from JSON when unset.
 	ContextCeilingTokens *int `json:"context_ceiling_tokens,omitempty"`
+	// CostModel/CostConfig are the M-959 session-cost regime for this tier:
+	// token_quota, hour_quota, or local_power, plus its typed parameters as
+	// a JSON object ({} when unconfigured).
+	CostModel  string          `json:"cost_model"`
+	CostConfig json.RawMessage `json:"cost_config"`
 	// CustomArgs are per-tier CLI arguments merged after agent custom_args at
 	// task launch. Validated per provider; antigravity allows --agent codemode.
 	CustomArgs []string `json:"custom_args"`
@@ -178,6 +184,13 @@ func modelTierToResponse(t db.ModelTier) ModelTierResponse {
 		ceiling := int(t.ContextCeilingTokens.Int32)
 		resp.ContextCeilingTokens = &ceiling
 	}
+	// M-959: cost regime + parameters. A row predating migration 959 (or a
+	// cleared value) reads as token_quota with an empty config object.
+	resp.CostModel = service.CostModelFromTier(t.CostModel)
+	resp.CostConfig = t.CostConfig
+	if len(resp.CostConfig) == 0 {
+		resp.CostConfig = json.RawMessage("{}")
+	}
 	return resp
 }
 
@@ -219,6 +232,12 @@ type modelTierInput struct {
 	// records presence, explicit null clears to unset, omitted keeps.
 	ContextCeilingTokens    *int `json:"context_ceiling_tokens"`
 	ContextCeilingTokensSet bool `json:"-"`
+	// M-959: session cost regime. CostModel omitted keeps the stored value
+	// (token_quota on create); CostConfigSet records presence so an explicit
+	// {} clears parameters while omission keeps them.
+	CostModel     *string         `json:"cost_model"`
+	CostConfig    json.RawMessage `json:"cost_config"`
+	CostConfigSet bool            `json:"-"`
 	// CustomArgs are per-tier CLI arguments merged after agent custom_args at
 	// task launch. Validated per provider; antigravity allows --agent codemode.
 	CustomArgs    []string `json:"custom_args"`
@@ -255,6 +274,8 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 		CompactAtPct         *int                   `json:"compact_at_pct"`
 		ContextCeilingTokens *int                   `json:"context_ceiling_tokens"`
 		CustomArgs           []string               `json:"custom_args"`
+		CostModel            *string                `json:"cost_model"`
+		CostConfig           json.RawMessage        `json:"cost_config"`
 	}
 	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
@@ -268,6 +289,8 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 	in.AllowFallback = a.AllowFallback
 	in.CtxMaxTokens, in.CompactAtPct = a.CtxMaxTokens, a.CompactAtPct
 	in.ContextCeilingTokens = a.ContextCeilingTokens
+	in.CostModel = a.CostModel
+	in.CostConfig = a.CostConfig
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return err
@@ -299,6 +322,9 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 	if raw, ok := probe["quota_kinds"]; ok && string(raw) != "null" {
 		in.QuotaKindsSet = true
 		in.QuotaKinds = a.QuotaKinds
+	}
+	if raw, ok := probe["cost_config"]; ok && string(raw) != "null" {
+		in.CostConfigSet = true
 	}
 	if raw, ok := probe["custom_args"]; ok && string(raw) != "null" {
 		in.CustomArgsSet = true
@@ -406,6 +432,8 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 		params.CtxMaxTokens = pgtype.Int4{Int32: cur.CtxMaxTokens, Valid: cur.CtxMaxTokens != 0}
 		params.CompactAtPct = pgtype.Int4{Int32: cur.CompactAtPct, Valid: cur.CompactAtPct != 0}
 		params.ContextCeilingTokens = cur.ContextCeilingTokens
+		params.CostModel = pgtype.Text{String: service.CostModelFromTier(cur.CostModel), Valid: true}
+		params.CostConfig = append([]byte(nil), cur.CostConfig...)
 	}
 
 	name := params.Name
@@ -518,6 +546,42 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 		params.ProviderSlots = int32(*in.ProviderSlots)
 	} else if forCreate && in.ProviderSlots == nil {
 		params.ProviderSlots = 1
+	}
+	// M-959: session cost regime. Omitted keeps the stored value
+	// (token_quota on create); a present value must be one of the three
+	// regimes. cost_config, when present, must be a JSON object whose
+	// numeric values are non-negative (an explicit {} clears parameters).
+	costModel := service.CostModelFromTier(params.CostModel.String)
+	if in.CostModel != nil {
+		m := strings.TrimSpace(*in.CostModel)
+		if !service.IsValidCostModel(m) {
+			return params, nil, errors.New("cost_model must be token_quota, hour_quota or local_power")
+		}
+		costModel = m
+		params.CostModel = pgtype.Text{String: m, Valid: true}
+	} else if forCreate {
+		params.CostModel = pgtype.Text{String: service.CostModelTokenQuota, Valid: true}
+	}
+	if in.CostConfigSet {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(in.CostConfig, &obj); err != nil || obj == nil {
+			return params, nil, errors.New("cost_config must be a JSON object")
+		}
+		for key, raw := range obj {
+			var n float64
+			if err := json.Unmarshal(raw, &n); err == nil && n < 0 {
+				return params, nil, fmt.Errorf("cost_config.%s must be non-negative", key)
+			}
+		}
+		params.CostConfig = append([]byte(nil), in.CostConfig...)
+	} else if forCreate && len(params.CostConfig) == 0 {
+		params.CostConfig = []byte("{}")
+	}
+	// M-959 hour_quota invariant: one paid session per window, so the tier
+	// clamps to a single provider slot (members clamp resume too, in their
+	// handlers). Clamp, don't reject — see ClampHourQuotaSlots.
+	if slots, _ := service.ClampHourQuotaSlots(costModel, params.ProviderSlots, 0); slots != params.ProviderSlots {
+		params.ProviderSlots = slots
 	}
 	if in.Enabled != nil {
 		params.Enabled = *in.Enabled
@@ -1486,6 +1550,16 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 	if in.customArgsChanged {
 		customArgsUpdate = params.CustomArgs
 	}
+	// M-959: cost fields ride COALESCE in SQL; pass them only when the body
+	// carried them so an omitted field keeps the stored regime/config.
+	var costModelUpdate pgtype.Text
+	var costConfigUpdate []byte
+	if in.CostModel != nil {
+		costModelUpdate = params.CostModel
+	}
+	if in.CostConfigSet {
+		costConfigUpdate = params.CostConfig
+	}
 	updated, err := h.Queries.UpdateModelTier(r.Context(), db.UpdateModelTierParams{
 		ID:            tierUUID,
 		Name:          params.Name,
@@ -1509,6 +1583,8 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 		CompactAtPct:  params.CompactAtPct,
 		CustomArgs:    customArgsUpdate,
 		AllowFallback: params.AllowFallback,
+		CostModel:     costModelUpdate,
+		CostConfig:    costConfigUpdate,
 	})
 	if err != nil {
 		if isTierNameConflict(err) {
@@ -1528,16 +1604,21 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 				memberCooldown = pgtype.Timestamptz{}
 			}
 			_, _ = h.Queries.UpdateModelTierMember(r.Context(), db.UpdateModelTierMemberParams{
-				ID:                m.ID,
-				Position:          m.Position,
-				Provider:          updated.Provider,
-				Model:             updated.Model,
-				ThinkingLevel:     updated.ThinkingLevel,
-				RuntimeID:         updated.RuntimeID,
-				ProviderSlots:     updated.ProviderSlots,
-				ResumeConcurrency: m.ResumeConcurrency,
-				CooldownUntil:     memberCooldown,
-				Enabled:           updated.Enabled,
+				ID:            m.ID,
+				Position:      m.Position,
+				Provider:      updated.Provider,
+				Model:         updated.Model,
+				ThinkingLevel: updated.ThinkingLevel,
+				RuntimeID:     updated.RuntimeID,
+				ProviderSlots: updated.ProviderSlots,
+				// M-959: an hour_quota tier's single member never bursts a
+				// warm resume past the one paid session.
+				ResumeConcurrency: func() int32 {
+					_, resume := service.ClampHourQuotaSlots(updated.CostModel, updated.ProviderSlots, m.ResumeConcurrency)
+					return resume
+				}(),
+				CooldownUntil: memberCooldown,
+				Enabled:       updated.Enabled,
 			})
 		} else if len(members) > 1 {
 			h.syncTierLegacyFromMembers(r, updated)
@@ -2125,6 +2206,9 @@ func (h *Handler) CreateModelTierMember(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	params.TierID = tierUUID
+	// M-959: hour_quota members clamp to the single paid session
+	// (provider_slots=1, resume_concurrency=0) — see ClampHourQuotaSlots.
+	params.ProviderSlots, params.ResumeConcurrency = service.ClampHourQuotaSlots(tier.CostModel, params.ProviderSlots, params.ResumeConcurrency)
 	if runtimeID != nil && !h.modelTierRuntimeInWorkspace(r, wsUUID, *runtimeID) {
 		writeError(w, http.StatusBadRequest, "runtime is not in this workspace")
 		return
@@ -2183,6 +2267,8 @@ func (h *Handler) UpdateModelTierMember(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// M-959: hour_quota members clamp to the single paid session.
+	params.ProviderSlots, params.ResumeConcurrency = service.ClampHourQuotaSlots(tier.CostModel, params.ProviderSlots, params.ResumeConcurrency)
 	if runtimeID != nil && !h.modelTierRuntimeInWorkspace(r, wsUUID, *runtimeID) {
 		writeError(w, http.StatusBadRequest, "runtime is not in this workspace")
 		return

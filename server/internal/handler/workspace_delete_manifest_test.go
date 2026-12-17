@@ -136,6 +136,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"model_tier_member":                  workspaceDelete,
 	"model_tier_role":                    workspaceDelete,
 	"tier_role":                          workspaceDelete,
+	"tier_session_lease":                 workspaceDelete, // M-959: hour-quota lease ledger, workspace-owned via workspace_id.
 	"agent_mcp_server":                   workspaceDelete,
 	"moct_pending_notified":              workspaceDelete,
 	"mcp_call_log":                       workspaceDelete,
