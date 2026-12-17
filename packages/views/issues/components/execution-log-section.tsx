@@ -536,6 +536,27 @@ function QueuedTasksGroup({ tasks, issueId, showIssue }: { tasks: AgentTask[]; i
 
 // ─── Past row ──────────────────────────────────────────────────────────────
 
+// M-959: the run's per-regime cost detail for the row tooltip. Units and
+// percentages only, so no new locale strings are needed for the figures.
+function sessionCostTitle(cost: AgentTask["session_cost"]): string | null {
+  if (!cost) return null;
+  if (cost.cost_model === "token_quota" && cost.cache_hit_ratio) {
+    return "cache " + Math.round(cost.cache_hit_ratio * 100) + "%";
+  }
+  if (cost.cost_model === "hour_quota") {
+    const parts: string[] = [];
+    if (cost.lease_utilization_pct)
+      parts.push("lease " + cost.lease_utilization_pct + "%");
+    if (cost.lease_remaining_sec)
+      parts.push(Math.round(cost.lease_remaining_sec / 60) + "m left");
+    return parts.length > 0 ? parts.join(" · ") : null;
+  }
+  if (cost.cost_model === "local_power" && cost.energy_wh) {
+    return Math.round(cost.energy_wh) + " Wh";
+  }
+  return null;
+}
+
 function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueId: string; showIssue?: boolean }) {
   const { t } = useT("issues");
   const formatSpend = useFormatSpend();
@@ -584,6 +605,7 @@ function PastRow({ task, issueId, showIssue = false }: { task: AgentTask; issueI
       ? t(($) => $.runs_timeline.tokens_count, { tokens: formatTokens(usage.tokens) })
       : null,
     usage?.models.join(", "),
+    sessionCostTitle(task.session_cost),
   ].filter(Boolean).join(" · ");
 
   return (

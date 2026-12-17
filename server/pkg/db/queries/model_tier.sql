@@ -11,7 +11,8 @@ INSERT INTO model_tier (
     thinking_level, service_tier, cost, quality, provider_slots, enabled,
     roles, manual_only, quota_kind, is_free,
     auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct,
-    custom_args, allow_fallback, context_ceiling_tokens
+    custom_args, allow_fallback, context_ceiling_tokens,
+    cost_model, cost_config
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     COALESCE(sqlc.narg('roles')::text[], '{}'::text[]),
@@ -24,12 +25,22 @@ INSERT INTO model_tier (
     COALESCE(sqlc.narg('compact_at_pct')::int, 75),
     COALESCE(sqlc.narg('custom_args')::jsonb, '[]'::jsonb),
     COALESCE(sqlc.narg('allow_fallback')::boolean, FALSE),
-    sqlc.narg('context_ceiling_tokens')::int
+    sqlc.narg('context_ceiling_tokens')::int,
+    COALESCE(sqlc.narg('cost_model')::text, 'token_quota'),
+    COALESCE(sqlc.narg('cost_config')::jsonb, '{}'::jsonb)
 ) RETURNING *;
 
 -- name: GetModelTierInWorkspace :one
 SELECT * FROM model_tier
 WHERE id = $1 AND workspace_id = $2;
+
+-- M-959: unconditional by-id read for server-internal callers that already
+-- hold a tier id from a task row (the hour-quota lease touch on task
+-- completion). The workspace comes back on the row; callers must not expose
+-- it across workspaces.
+-- name: GetModelTierByID :one
+SELECT * FROM model_tier
+WHERE id = $1;
 
 -- name: SetModelTierAutoPick :exec
 UPDATE model_tier
@@ -82,6 +93,8 @@ SET name = $2,
     context_ceiling_tokens = sqlc.narg('context_ceiling_tokens')::int,
     custom_args = COALESCE(sqlc.narg('custom_args')::jsonb, custom_args),
     allow_fallback = COALESCE(sqlc.narg('allow_fallback')::boolean, allow_fallback),
+    cost_model = COALESCE(sqlc.narg('cost_model')::text, cost_model),
+    cost_config = COALESCE(sqlc.narg('cost_config')::jsonb, cost_config),
     updated_at = now()
 WHERE id = $1
 RETURNING *;

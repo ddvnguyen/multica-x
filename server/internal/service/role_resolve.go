@@ -301,6 +301,9 @@ func (s *TaskService) resolveRoleTierWithOverride(ctx context.Context, role db.A
 	eligible := gateTiersByMinDifficulty(candidates, difficulty, minDiffOf)
 	sortTiersByCostThenIdx(eligible, idxOf)
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
+	// M-959: re-rank by effective routing cost (open hour leases route at
+	// sunk cost 0; cold hour tiers route at their credit cost).
+	sortTiersByEffectiveCost(eligible, idxOf, s.effectiveCostOf(ctx, membersByTier))
 	now := time.Now()
 	// M-958: reuse the Role's bound tier on this issue before re-ranking;
 	// only an explicit pick or an unhealthy bound tier goes to the ladder.
