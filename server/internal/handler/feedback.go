@@ -313,10 +313,24 @@ func (h *Handler) storeFeedbackReport(w http.ResponseWriter, r *http.Request, us
 		metadata["host"] = host
 	}
 	if req.ClientLogs != nil {
-		if logsJSON, err := json.Marshal(req.ClientLogs); err == nil {
-			if len(logsJSON) > feedbackClientLogsMaxChars {
-				logsJSON = logsJSON[:feedbackClientLogsMaxChars]
+		trimmed := *req.ClientLogs
+		for {
+			b, err := json.Marshal(trimmed)
+			if err != nil {
+				break
 			}
+			if len(b) <= feedbackClientLogsMaxChars {
+				break
+			}
+			if len(trimmed.Errors) > 0 && len(trimmed.Errors) >= len(trimmed.API) {
+				trimmed.Errors = trimmed.Errors[:len(trimmed.Errors)-1]
+			} else if len(trimmed.API) > 0 {
+				trimmed.API = trimmed.API[:len(trimmed.API)-1]
+			} else {
+				break
+			}
+		}
+		if logsJSON, err := json.Marshal(trimmed); err == nil {
 			var logsRaw json.RawMessage = logsJSON
 			metadata["client_logs"] = logsRaw
 		} else {
@@ -384,6 +398,12 @@ func (h *Handler) storeFeedbackReport(w http.ResponseWriter, r *http.Request, us
 			Type:        pgtype.Text{String: reportType, Valid: reportType != ""},
 			Severity:    pgtype.Text{String: severity, Valid: severity != ""},
 		})
+	}
+
+	if err != nil {
+		slog.Warn("store feedback report failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to store feedback")
+		return
 	}
 
 	// The same bounded dimensions the Prometheus counter carries go on the
@@ -497,8 +517,9 @@ func normalizeFeedbackHost(host *FeedbackHostContext) *FeedbackHostContext {
 // structured context block a triager needs to reproduce the report, the
 // screenshot when one was stored, and a bounded client-log excerpt. The
 // feedback row keeps the full (32 KiB-capped) logs in metadata; the card is a
-// pointer, not the archive.
-func feedbackTriageDescription(fb db.Feedback, message, reportType, severity string, host *FeedbackHostContext, url string, clientLogs *FeedbackClientLogs) string {
+// pointer, not the archive. Shared by the live hook and the backfill so both
+// produce identical cards.
+func FeedbackTriageDescription(fb db.Feedback, message, reportType, severity string) string {
 	feedbackID := uuidToString(fb.ID)
 	var b strings.Builder
 	b.WriteString(message)
@@ -506,6 +527,7 @@ func feedbackTriageDescription(fb db.Feedback, message, reportType, severity str
 	b.WriteString("\n\n### Report context\n")
 	for _, line := range [][2]string{
 		{"feedback_id", feedbackID},
+		{"source_workspace", uuidToString(fb.WorkspaceID)},
 		{"type", reportType},
 		{"severity", severity},
 	} {
@@ -513,35 +535,57 @@ func feedbackTriageDescription(fb db.Feedback, message, reportType, severity str
 			b.WriteString("- " + line[0] + ": `" + line[1] + "`\n")
 		}
 	}
-	if host != nil {
-		version := host.Host
-		if host.Version != "" {
-			version += " " + host.Version
+
+	var meta struct {
+		URL     string `json:"url"`
+		Version string `json:"version"`
+		Host    struct {
+			Host      string `json:"host"`
+			Version   string `json:"version"`
+			Workspace string `json:"workspace"`
+			Route     string `json:"route"`
+			Viewport  string `json:"viewport"`
+			Theme     string `json:"theme"`
+		} `json:"host"`
+	}
+	if err := json.Unmarshal(fb.Metadata, &meta); err == nil {
+		if meta.URL != "" {
+			b.WriteString("- url: " + meta.URL + "\n")
 		}
-		for _, line := range [][2]string{
-			{"host", version},
-			{"route", host.Route},
-			{"viewport", host.Viewport},
-			{"theme", host.Theme},
-		} {
-			if strings.TrimSpace(line[1]) != "" {
-				b.WriteString("- " + line[0] + ": `" + line[1] + "`\n")
+		if meta.Host.Host != "" {
+			v := meta.Host.Host
+			if meta.Host.Version != "" {
+				v += " " + meta.Host.Version
+			}
+			b.WriteString("- host: `" + v + "`\n")
+			if meta.Host.Route != "" {
+				b.WriteString("- route: `" + meta.Host.Route + "`\n")
+			}
+			if meta.Host.Viewport != "" {
+				b.WriteString("- viewport: `" + meta.Host.Viewport + "`\n")
+			}
+			if meta.Host.Theme != "" {
+				b.WriteString("- theme: `" + meta.Host.Theme + "`\n")
+			}
+			if meta.Host.Workspace != "" {
+				b.WriteString("- source workspace (host): `" + meta.Host.Workspace + "`\n")
 			}
 		}
-	}
-	if strings.TrimSpace(url) != "" {
-		b.WriteString("- url: " + strings.TrimSpace(url) + "\n")
+		if meta.Version != "" {
+			b.WriteString("- version: `" + meta.Version + "`\n")
+		}
 	}
 
 	if fb.ScreenshotPath.Valid && fb.ScreenshotPath.String != "" {
-		// S2: the screenshot is copied to a durable issue attachment; the old
-		// auth-gated /api/feedback/{id}/screenshot route is gone.
 		b.WriteString("- screenshot: attached to this issue\n")
 	}
 
-	if excerpt, summary := feedbackTriageClientLogsExcerpt(clientLogs); excerpt != "" {
-		b.WriteString("\n<details><summary>Client logs (" + summary + ")</summary>\n\n")
-		b.WriteString("```json\n" + excerpt + "\n```\n\n</details>\n")
+	// client logs excerpt from metadata
+	if logs := clientLogsFromMetadata(fb.Metadata); logs != nil {
+		if excerpt, summary := feedbackTriageClientLogsExcerpt(logs); excerpt != "" {
+			b.WriteString("\n<details><summary>Client logs (" + summary + ")</summary>\n\n")
+			b.WriteString("```json\n" + excerpt + "\n```\n\n</details>\n")
+		}
 	}
 	return b.String()
 }
@@ -586,4 +630,29 @@ func feedbackTriageTitle(message string) string {
 		return "Issue report"
 	}
 	return first
+}
+
+// clientLogsFromMetadata decodes the full (32 KiB-capped) client-log buffer
+// stored under feedback.metadata.client_logs.
+func clientLogsFromMetadata(raw []byte) *FeedbackClientLogs {
+	if len(raw) == 0 {
+		return nil
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal(raw, &metadata); err != nil || metadata == nil {
+		return nil
+	}
+	v, ok := metadata["client_logs"]
+	if !ok {
+		return nil
+	}
+	encoded, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	var logs FeedbackClientLogs
+	if err := json.Unmarshal(encoded, &logs); err != nil {
+		return nil
+	}
+	return &logs
 }

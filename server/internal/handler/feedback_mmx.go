@@ -50,10 +50,12 @@ func (h *Handler) maybeCreateInsightsIssue(r *http.Request, fb db.Feedback, user
 	}
 	wsUUID, err := util.ParseUUID(wsStr)
 	if err != nil {
+		if h.Metrics != nil { h.Metrics.RecordFeedbackTriageFailed("create_failed") }
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	projUUID, err := util.ParseUUID(projStr)
 	if err != nil {
+		if h.Metrics != nil { h.Metrics.RecordFeedbackTriageFailed("create_failed") }
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	targetWS := wsUUID
@@ -63,6 +65,7 @@ func (h *Handler) maybeCreateInsightsIssue(r *http.Request, fb db.Feedback, user
 	proj, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectUUID, WorkspaceID: targetWS})
 	if err != nil {
 		slog.Warn("insights project lookup failed", "error", err)
+		if h.Metrics != nil { h.Metrics.RecordFeedbackTriageFailed("create_failed") }
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 
@@ -84,7 +87,7 @@ func (h *Handler) maybeCreateInsightsIssue(r *http.Request, fb db.Feedback, user
 	}
 
 	title := feedbackTriageTitle(message)
-	description := feedbackTriageDescription(fb, message, reportType, severity, host, url, clientLogs)
+	description := FeedbackTriageDescription(fb, message, reportType, severity)
 
 	params := service.IssueCreateParams{
 		WorkspaceID:  targetWS,
@@ -102,6 +105,7 @@ func (h *Handler) maybeCreateInsightsIssue(r *http.Request, fb db.Feedback, user
 	res, err := h.IssueService.Create(r.Context(), params, service.IssueCreateOpts{})
 	if err != nil {
 		slog.Warn("create insights issue failed", "error", err)
+		if h.Metrics != nil { h.Metrics.RecordFeedbackTriageFailed("create_failed") }
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	if _, err := h.Queries.LinkFeedbackIssue(r.Context(), db.LinkFeedbackIssueParams{
@@ -109,17 +113,22 @@ func (h *Handler) maybeCreateInsightsIssue(r *http.Request, fb db.Feedback, user
 		IssueID: res.Issue.ID,
 	}); err != nil {
 		slog.Warn("link feedback to insights issue failed", "error", err)
+		if h.Metrics != nil { h.Metrics.RecordFeedbackTriageFailed("create_failed") }
 	}
 
 	// Screenshot and full client logs are durable issue attachments, not
 	// expiring feedback objects — the old 60d/3d screenshot sweeper is gone.
 	AttachInsightsFiles(r.Context(), h.Storage, h.Queries, targetWS, res.Issue.ID, userID, png, clientLogs)
 
-	return feedbackTriageOutcome{
-		IssueID:         uuidToString(res.Issue.ID),
-		IssueIdentifier: service.IssueIdentifier(h.getIssuePrefix(r.Context(), res.Issue.WorkspaceID), res.Issue.Number),
-		Status:          feedbackTriageFiled,
+	outcome := feedbackTriageOutcome{Status: feedbackTriageFiled}
+	// The card lives in the Insights workspace; a link built in the reporter's
+	// workspace would be dead. Only expose the identifiers when they share a
+	// workspace.
+	if !fb.WorkspaceID.Valid || fb.WorkspaceID == targetWS {
+		outcome.IssueID = uuidToString(res.Issue.ID)
+		outcome.IssueIdentifier = service.IssueIdentifier(h.getIssuePrefix(r.Context(), res.Issue.WorkspaceID), res.Issue.Number)
 	}
+	return outcome
 }
 
 // attachInsightsFiles copies the report's screenshot and full client-log
@@ -129,16 +138,26 @@ func AttachInsightsFiles(ctx context.Context, storage storage.Storage, queries *
 	if storage == nil {
 		return
 	}
+	// Dedupe per filename: never add a file that is already attached to the
+	// issue, so reruns (backfill pass 2, retries) do not duplicate rows.
+	existing := map[string]bool{}
+	if queries != nil {
+		if atts, err := queries.ListAttachmentsByIssue(ctx, db.ListAttachmentsByIssueParams{IssueID: issueID, WorkspaceID: workspaceID}); err == nil {
+			for _, a := range atts {
+				existing[a.Filename] = true
+			}
+		}
+	}
 	type reportFile struct {
 		name        string
 		contentType string
 		data        []byte
 	}
 	files := make([]reportFile, 0, 2)
-	if len(png) > 0 {
+	if len(png) > 0 && !existing["screenshot.png"] {
 		files = append(files, reportFile{name: "screenshot.png", contentType: "image/png", data: png})
 	}
-	if clientLogs != nil && (len(clientLogs.Errors) > 0 || len(clientLogs.API) > 0) {
+	if clientLogs != nil && (len(clientLogs.Errors) > 0 || len(clientLogs.API) > 0) && !existing["client-logs.json"] {
 		if data, err := json.MarshalIndent(clientLogs, "", "  "); err == nil {
 			files = append(files, reportFile{name: "client-logs.json", contentType: "application/json", data: data})
 		}

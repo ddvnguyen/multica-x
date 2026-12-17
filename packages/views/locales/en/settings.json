@@ -2605,23 +2605,6 @@
     "copy": "Copy version",
     "copied": "Copied"
   },
-  "feedback_triage": {
-    "tab_title": "Feedback Triage",
-    "tab_description": "Configure feedback triage routing.",
-    "enabled": "Enabled",
-    "default_project": "Default project",
-    "route_label": "Route: {{type}}",
-    "triager_type": "Triager type",
-    "type_agent": "agent",
-    "type_user": "user",
-    "triager": "Triager",
-    "triage_status": "Triage status",
-    "target_workspace_id": "Target workspace id",
-    "save": "Save",
-    "saving": "Saving…",
-    "saved": "Saved",
-    "save_failed": "Save failed"
-  },
   "composio": {
     "page_description": "Connect apps your agents can use.",
     "not_enabled_title": "Composio integration not enabled",

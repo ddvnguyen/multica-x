@@ -586,7 +586,6 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
   ],
   settings: [
     "composio",
-    "feedback_triage",
     "issue.opening.tab",
     "mmx",
     "preferences.appearance_title",
