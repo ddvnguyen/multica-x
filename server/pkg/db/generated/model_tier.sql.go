@@ -65,6 +65,73 @@ func (q *Queries) ClearModelTierMemberCooldowns(ctx context.Context, tierID pgty
 	return err
 }
 
+const countQueuedTasksByLegacyTierExcluding = `-- name: CountQueuedTasksByLegacyTierExcluding :one
+SELECT count(*) FROM agent_task_queue
+WHERE tier_id = $1
+  AND tier_member_id IS NULL
+  AND status = 'queued' AND NOT tier_parked
+  AND id <> $2
+`
+
+type CountQueuedTasksByLegacyTierExcludingParams struct {
+	TierID    pgtype.UUID `json:"tier_id"`
+	ExcludeID pgtype.UUID `json:"exclude_id"`
+}
+
+func (q *Queries) CountQueuedTasksByLegacyTierExcluding(ctx context.Context, arg CountQueuedTasksByLegacyTierExcludingParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countQueuedTasksByLegacyTierExcluding, arg.TierID, arg.ExcludeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countQueuedTasksByRuntimeExcluding = `-- name: CountQueuedTasksByRuntimeExcluding :one
+SELECT count(*) FROM agent_task_queue
+WHERE runtime_id = $1
+  AND status = 'queued' AND NOT tier_parked
+  AND id <> $2
+`
+
+type CountQueuedTasksByRuntimeExcludingParams struct {
+	RuntimeID pgtype.UUID `json:"runtime_id"`
+	ExcludeID pgtype.UUID `json:"exclude_id"`
+}
+
+func (q *Queries) CountQueuedTasksByRuntimeExcluding(ctx context.Context, arg CountQueuedTasksByRuntimeExcludingParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countQueuedTasksByRuntimeExcluding, arg.RuntimeID, arg.ExcludeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countQueuedTasksByTierMemberExcluding = `-- name: CountQueuedTasksByTierMemberExcluding :one
+SELECT count(*) FROM agent_task_queue
+WHERE tier_member_id = $1
+  AND status = 'queued' AND NOT tier_parked
+  AND id <> $2
+`
+
+type CountQueuedTasksByTierMemberExcludingParams struct {
+	TierMemberID pgtype.UUID `json:"tier_member_id"`
+	ExcludeID    pgtype.UUID `json:"exclude_id"`
+}
+
+// M-1009: self-excluding queued-count companions for the stale-stamp sweep.
+// MemberFreeSlotsForKind counts a member's committed rows (active + queued),
+// which includes the very queued row being evaluated: on an idle
+// provider_slots=1 member that lone row reads as "full" and the sweep
+// falsely concludes its stamp has no capacity. The *_Excluding variants drop
+// the caller's own row from the queued count (the row being evaluated is
+// queued, so the active count needs no exclusion). Duplicated here rather
+// than added to the runtime.sql counts so every existing caller keeps its
+// exact shape; semantics otherwise mirror CountQueuedTasksBy* there.
+func (q *Queries) CountQueuedTasksByTierMemberExcluding(ctx context.Context, arg CountQueuedTasksByTierMemberExcludingParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countQueuedTasksByTierMemberExcluding, arg.TierMemberID, arg.ExcludeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createModelTier = `-- name: CreateModelTier :one
 
 INSERT INTO model_tier (

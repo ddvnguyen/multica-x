@@ -219,3 +219,31 @@ SELECT EXISTS (
                    ELSE 0
                  END
 ) AS over_capacity;
+
+-- M-1009: self-excluding queued-count companions for the stale-stamp sweep.
+-- MemberFreeSlotsForKind counts a member's committed rows (active + queued),
+-- which includes the very queued row being evaluated: on an idle
+-- provider_slots=1 member that lone row reads as "full" and the sweep
+-- falsely concludes its stamp has no capacity. The *_Excluding variants drop
+-- the caller's own row from the queued count (the row being evaluated is
+-- queued, so the active count needs no exclusion). Duplicated here rather
+-- than added to the runtime.sql counts so every existing caller keeps its
+-- exact shape; semantics otherwise mirror CountQueuedTasksBy* there.
+-- name: CountQueuedTasksByTierMemberExcluding :one
+SELECT count(*) FROM agent_task_queue
+WHERE tier_member_id = sqlc.arg('tier_member_id')
+  AND status = 'queued' AND NOT tier_parked
+  AND id <> sqlc.narg('exclude_id');
+
+-- name: CountQueuedTasksByLegacyTierExcluding :one
+SELECT count(*) FROM agent_task_queue
+WHERE tier_id = sqlc.arg('tier_id')
+  AND tier_member_id IS NULL
+  AND status = 'queued' AND NOT tier_parked
+  AND id <> sqlc.narg('exclude_id');
+
+-- name: CountQueuedTasksByRuntimeExcluding :one
+SELECT count(*) FROM agent_task_queue
+WHERE runtime_id = sqlc.arg('runtime_id')
+  AND status = 'queued' AND NOT tier_parked
+  AND id <> sqlc.narg('exclude_id');
