@@ -26,6 +26,8 @@ import esUi from "./es/ui.json";
 import esSquads from "./es/squads.json";
 import esBilling from "./es/billing.json";
 import esDecisions from "./es/decisions.json";
+import esReports from "./es/reports.json";
+import esMoct from "./es/moct.json";
 
 const resources: LocaleResources = {
   docs: esDocs,
@@ -55,6 +57,8 @@ const resources: LocaleResources = {
   squads: esSquads,
   billing: esBilling,
   decisions: esDecisions,
+  reports: esReports,
+  moct: esMoct,
 };
 
 export default resources;

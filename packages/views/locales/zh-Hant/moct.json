@@ -1,0 +1,470 @@
+{
+  "decisions": {
+    "page": {
+      "title": "待決策",
+      "pending_tab": "待處理",
+      "answered_tab": "已回覆"
+    },
+    "list": {
+      "aria": "待決策",
+      "loading": "正在載入待決策事項…",
+      "error_title": "無法載入待決策事項",
+      "error_hint": "此清單由議題與任務狀態推導而來，讀取失敗不代表沒有事項。",
+      "retry": "重試",
+      "empty_pending_title": "目前沒有待處理事項",
+      "empty_pending_hint": "代理提問後，問題、計畫與交接會立即出現在這裡。",
+      "empty_answered_title": "尚無回覆",
+      "empty_answered_hint": "在此頁面記錄的回覆都會保留在這裡。",
+      "load_more": "載入更多",
+      "unknown_kind": "無法辨識的來源",
+      "none_selected_title": "選擇一項",
+      "none_selected_hint": "在左側選擇一項，即可在此閱讀並回覆。"
+    },
+    "kind": {
+      "question": "問題",
+      "plan": "計畫",
+      "native": "代理提問",
+      "status": "流程交接"
+    },
+    "row": {
+      "by_agent": "{{agent}}",
+      "unknown_agent": "某個代理",
+      "waiting": "已等待 {{age}}"
+    },
+    "detail": {
+      "issue_link": "開啟議題",
+      "requested": "提問於 {{age}}",
+      "answered": "回覆於 {{age}}",
+      "by": "{{actor}}",
+      "by_lead": "{{actor}}（代表 Owner）",
+      "unknown_actor": "某位成員",
+      "loading": "正在載入請求…",
+      "error_title": "無法載入此請求",
+      "error_hint": "它仍在等待，未記錄任何回覆。",
+      "error_hint_answered": "無法讀取此請求，請重試。",
+      "retry": "重試",
+      "answers_title": "回覆",
+      "answers_empty": "未儲存回覆內容。",
+      "no_answer": "無回覆",
+      "review_title": "裁定",
+      "rationale_title": "理由",
+      "review_comments": "留言",
+      "review_no_comments": "無留言",
+      "native_no_form_title": "沒有結構化表單",
+      "native_no_form_hint": "此提問僅以文字進入對話記錄，請在議題頁面回覆。",
+      "status_title": "等待流程決策",
+      "status_hint": "此交接目前需在議題頁面回覆；此清單直接讀取議題狀態。",
+      "unknown_title": "目前版本無法回覆此請求",
+      "unknown_hint": "它仍在等待。請開啟議題查看上下文。",
+      "answered_hint": "已記錄的回覆為唯讀。新請求會以獨立一列出現。",
+      "plan_comments": "已留言的段落",
+      "plan_comment_resolved": "已解決"
+    }
+  },
+  "issues": {
+    "inline_run": {
+      "label": "{{name}} 的執行",
+      "stop": "停止",
+      "stopping": "正在停止...",
+      "queued": "等待可用的 AI 代理。",
+      "selecting_tier": "正在選擇層級",
+      "selecting_tier_attempt": "正在選擇層級 ({{attempt}}/{{max}})",
+      "starting": "正在準備 AI 代理會話。",
+      "waiting_directory": "等待其他執行釋放工作目錄。",
+      "thinking": "思考中",
+      "waiting_response": "等待 AI 代理響應。",
+      "view_activity": "檢視執行過程",
+      "steps_other": "{{count}} 個步驟",
+      "loading": "正在載入執行過程...",
+      "load_failed": "無法載入執行過程。",
+      "try_again": "重試",
+      "empty": "暫無執行記錄。",
+      "full_log": "開啟完整日誌",
+      "message": "AI 代理訊息",
+      "error": "錯誤",
+      "waiting_result": "等待工具返回結果...",
+      "reply_pending_call": "仍在執行：等待 {{step}} 結束",
+      "supplement_failure_turn_ended": "送達前執行已結束",
+      "supplement_failure_turn_not_started": "AI 代理尚未就緒",
+      "supplement_failure_provider_rejected": "AI 代理拒絕了該訊息",
+      "supplement_failure_timeout": "送達超時",
+      "supplement_failure_unknown": "原因未知",
+      "supplement_retry": "重試",
+      "supplement_retry_failed": "無法重試送達。",
+      "steer_badge": "插話給 {{names}}",
+      "steer_waiting": "等待 {{name}} 讀取",
+      "steer_read": "{{name}} 已讀取",
+      "steer_not_received": "{{name}} 未收到 · {{reason}}",
+      "steer_resend": "作為新一輪傳送",
+      "steer_resend_failed": "沒能作為新一輪傳送。",
+      "steer_step": "{{name}} 新增了訊息",
+      "steer_step_read": "已讀取",
+      "show_earlier_other": "顯示前面的 {{count}} 個步驟",
+      "show_earlier": "顯示前面的 {{count}} 個步驟",
+      "queued_agent_busy": "等待可用名額（{{name}} 正在處理其他任務）。",
+      "queued_busy_same_issue": "等待 {{name}} 在目前任務的執行結束。",
+      "queued_offline": "等待 {{name}} 上線。",
+      "queued_runtime_full": "等待 {{name}} 所在執行環境釋出名額。",
+      "reassigned_to_agent": "已切換至 {{name}}",
+      "switch_agent": "切換智能體",
+      "switch_agent_short": "切換",
+      "switch_already_started": "{{name}} 已開始執行，未切換",
+      "switch_coalesced": "已合併至 {{name}} 的排隊執行",
+      "switch_failed": "無法切換智能體。",
+      "switch_footer_run_only": "僅切換本次排隊執行，不修改原留言與負責人。",
+      "switch_footer_updates_assignee": "切換本次執行，並同步將負責人改為所選智能體。",
+      "switch_forbidden": "你沒有權限呼叫此智能體。",
+      "switch_group_available": "空閒可用",
+      "switch_group_busy": "忙碌中（切換後仍需排隊）",
+      "switch_group_offline": "離線",
+      "switch_meta_available": "空閒",
+      "switch_meta_available_slots": "空閒 · {{running}}/{{capacity}}",
+      "switch_meta_busy_on_issue": "正在處理此任務",
+      "switch_meta_busy_slots": "忙碌 {{running}}/{{capacity}}",
+      "switch_meta_offline": "離線",
+      "switch_meta_runtime_full": "執行環境已滿",
+      "switch_no_other_agents": "沒有其他可用的智能體。",
+      "switch_search_placeholder": "搜尋智能體...",
+      "switch_success": "已切換至 {{name}} 執行",
+      "switch_target_pending": "{{name}} 在此討論已有即將啟動的執行",
+      "switching_agent": "正在切換..."
+    }
+  },
+  "settings": {
+    "appearance": {
+      "reset": "恢復預設",
+      "color": {
+        "title": "顏色"
+      },
+      "mode": {
+        "title": "模式",
+        "light": "淺色",
+        "dark": "深色",
+        "system": "跟隨系統"
+      },
+      "theme": {
+        "title": "主題",
+        "description": "全域的顏色、邊框、陰影和圓角。",
+        "default": "預設",
+        "pop": "普普",
+        "built_in": "內建",
+        "installed": "已安裝",
+        "remove": "移除 {{name}}",
+        "safe_mode": "安全模式：關閉這個視窗之前，你的主題暫停生效。",
+        "safe_mode_exit": "恢復我的主題",
+        "folder": "主題資料夾",
+        "folder_problems": "主題資料夾裡有主題沒通過檢查。修改後儲存即可；在此之前繼續使用最後一個通過檢查的版本。"
+      },
+      "import": {
+        "button": "匯入主題",
+        "from_zip": "主題檔案（.zip）",
+        "from_folder": "主題資料夾",
+        "storage_full": "這台裝置的儲存空間不夠儲存這個主題。移除其他主題後再試。",
+        "confirm_title": "安裝「{{name}}」？",
+        "warning": "主題可以改變每個頁面的樣式，包括對話框和警告。只安裝你信任的人做的主題。",
+        "author": "作者",
+        "version": "版本",
+        "replaces": "{{to}}（取代 {{from}}）",
+        "includes": "包含",
+        "cancel": "取消",
+        "confirm": "安裝並使用",
+        "error_title": "無法安裝這個主題",
+        "error_description": "沒有做任何變更。主題檔案有以下問題：",
+        "close": "關閉",
+        "has_options_other": "{{count}} 個選項",
+        "has_assets_other": "{{count}} 個字型和圖片",
+        "beta": "Beta",
+        "beta_note": "自訂主題處於 Beta 階段。主題用到的變數和清單可能會變，主題可能需要更新。"
+      },
+      "store": {
+        "manage": "管理",
+        "title": "主題",
+        "description": "你安裝的主題，以及社群製作的主題。",
+        "description_local": "你安裝的主題。",
+        "search": "搜尋主題",
+        "installed_only": "只看已安裝",
+        "showing_other": "共 {{count}} 個主題",
+        "installed": "已安裝",
+        "loading": "正在載入主題",
+        "error": "無法載入主題商店，請稍後再試。",
+        "retry": "重試",
+        "none_installed": "還沒有安裝任何主題。",
+        "no_results": "沒有符合「{{query}}」的主題。",
+        "by": "作者：{{author}}",
+        "downloads_other": "{{downloads}} 次下載",
+        "source": "在 GitHub 上查看 {{repo}}",
+        "no_preview": "暫無預覽",
+        "screenshot_alt": "{{name}}（{{mode}}模式）",
+        "install": "安裝",
+        "installing": "正在安裝…",
+        "use": "使用",
+        "in_use": "使用中",
+        "update": "更新至 {{version}}",
+        "remove": "移除",
+        "taken": "已安裝相同 ID 的主題",
+        "installed_toast": "已安裝「{{name}}」。",
+        "updated": "已將「{{name}}」更新至 {{version}}。",
+        "install_failed": "無法安裝「{{name}}」",
+        "warning": "主題可以改變每個頁面的樣式，包括對話框與警告。商店主題會經過自動檢查，但皆由社群製作。"
+      },
+      "updates": {
+        "title": "商店主題",
+        "description_other": "你從商店安裝了 {{count}} 個主題。",
+        "check": "檢查更新",
+        "checking": "正在檢查…",
+        "up_to_date": "商店主題都是最新版本。",
+        "update_all": "全部更新（{{count}}）"
+      },
+      "own": {
+        "title": "製作自己的主題",
+        "description": "在對話或任務裡請任意 AI 代理幫你做一個，從 .zip 或資料夾匯入主題，或從目前主題的副本開始。"
+      },
+      "tools": {
+        "duplicate": "複製「{{name}}」為新主題",
+        "open_folder": "開啟主題資料夾",
+        "guide": "如何製作主題",
+        "duplicated_web": "已下載 {{file}}。解壓縮後編輯 theme.css，再匯入這個資料夾。",
+        "duplicated_desktop": "已在主題資料夾中建立「{{name}}」。儲存 theme.css 後變更立即生效。",
+        "duplicate_failed": "無法建立副本：{{error}}"
+      },
+      "theme_options": {
+        "title": "主題選項",
+        "description": "由 {{name}} 提供。",
+        "reset": "恢復主題預設"
+      },
+      "ui_text": {
+        "title": "介面文字",
+        "description": "選單、按鈕、列表、側欄和標題。"
+      },
+      "latin_font": {
+        "title": "西文字體"
+      },
+      "ui_font": {
+        "inter": "預設",
+        "system": "系統",
+        "serif": "襯線",
+        "mono": "等寬"
+      },
+      "cjk_font": {
+        "title": "中文字體",
+        "description": "漢字字形；日文、韓文跟著這裡走。",
+        "sans": "黑體",
+        "serif": "宋體",
+        "kai": "楷體",
+        "built_in": "常用",
+        "local": "本機字體",
+        "load_local": "顯示本機字體…",
+        "loading": "正在尋找字體…",
+        "none": "這台裝置上沒有含漢字的字體。",
+        "load_failed": "無法讀取本機字體。",
+        "sample": "永和九年，歲在癸丑"
+      },
+      "follow_ui": "跟隨介面",
+      "theme_font": "主題字體",
+      "font_size": {
+        "title": "字級",
+        "description": "只放大文字，間距和版面不變。",
+        "value": "{{size}} px",
+        "default": "{{size}} px · 預設"
+      },
+      "content_text": {
+        "title": "內容文字",
+        "description": "任務描述、留言、對話和文件裡的正文。",
+        "sample": "描述和留言需要整段閱讀，可以換成更適合閱讀的字體；列表和按鈕仍然保持緊湊。"
+      },
+      "code_font": {
+        "title": "程式碼字體",
+        "description": "程式碼區塊、行內程式碼和日誌。",
+        "geist": "預設",
+        "jetbrains": "連字",
+        "system": "系統等寬"
+      },
+      "content_size": {
+        "title": "字級",
+        "description": "只改內容文字，預設跟隨介面。",
+        "follow": "跟隨介面字級"
+      },
+      "content_leading": {
+        "title": "行高",
+        "compact": "緊湊",
+        "default": "標準",
+        "relaxed": "寬鬆"
+      },
+      "layout": {
+        "title": "版面與輔助功能"
+      },
+      "density": {
+        "title": "資訊密度",
+        "description": "任務清單、搜尋結果和側邊欄的列高，以及看板的間距。",
+        "compact": "緊湊",
+        "default": "標準",
+        "comfortable": "寬鬆"
+      },
+      "ui_scaling": {
+        "title": "介面縮放",
+        "description": "縮放整個介面，儲存在本裝置。"
+      },
+      "reduce_motion": {
+        "title": "減少動態效果",
+        "description": "關閉動畫和轉場。關閉時仍遵循系統設定。"
+      },
+      "high_contrast": {
+        "title": "提高對比",
+        "description": "次要文字更深，邊框更明顯。"
+      }
+    },
+    "notifications": {
+      "title": "收件箱",
+      "description": "決定哪些動態會進入「工作」側欄的收件箱。關閉後不再產生這類通知，重新開啟也找不回關閉期間的通知。",
+      "categories": {
+        "direct": "與你直接相關",
+        "issues": "你訂閱的任務",
+        "projects": "你訂閱的專案",
+        "agents": "AI 代理"
+      },
+      "others_issues": {
+        "label": "別人的任務",
+        "description": "指派給他人或其 AI 代理、而你因建立、留言或被 @ 提及而追蹤的任務。關鍵更新包括 @ 提及、你參與討論串的回覆，以及（開啟「狀態變更」時）需要關注的狀態（審核中、已阻塞、已完成）。",
+        "key_updates": "僅關鍵更新",
+        "all": "全部動態"
+      },
+      "leaving": {
+        "title": "移出收件箱",
+        "description": "通知不會因為已讀而離開收件箱。",
+        "manual_label": "手動歸檔",
+        "manual_description": "在側欄列上或通知詳情頂部點歸檔",
+        "manual_value": "隨時",
+        "auto_label": "自動歸檔我處理過的任務",
+        "auto_description": "只算你自己的操作。歸檔後有新動態，會重新進收件箱。",
+        "auto_presets": {
+          "never": "從不",
+          "completed": "完成任務時",
+          "handled": "完成或觸發 AI 代理時",
+          "custom": "自訂",
+          "custom_item": "自訂..."
+        },
+        "auto_recommended": "推薦",
+        "auto_groups": {
+          "settle": "處理",
+          "tidy": "整理"
+        },
+        "auto_actions": {
+          "completed": "完成",
+          "agent_trigger": "觸發 AI 代理",
+          "comment": "回覆",
+          "status": "推進狀態",
+          "assignee": "轉交",
+          "priority": "改優先級",
+          "project": "改專案",
+          "dates": "改日期",
+          "labels": "改標籤"
+        },
+        "archived_label": "已歸檔的通知",
+        "archived_description": "可以在這裡找回並取消歸檔",
+        "archived_action": "查看已歸檔"
+      },
+      "toast_failed": "更新通知設定失敗",
+      "groups": {
+        "assignments": {
+          "label": "分配",
+          "description": "你被分配或取消分配某個任務時"
+        },
+        "status_changes": {
+          "label": "狀態變更",
+          "description": "你訂閱的任務狀態變更時（例如待辦、進行中、已完成）"
+        },
+        "comments": {
+          "label": "評論",
+          "description": "你訂閱的任務有新評論時"
+        },
+        "squad_handoffs": {
+          "label": "包含小隊內部交接",
+          "description": "小隊隊長指派工作給成員、成員向隊長回報的評論。@ 提及、AI 代理執行失敗和小隊收尾時的最終回報照常通知。"
+        },
+        "mentions": {
+          "label": "提及",
+          "description": "有人 @ 你時，包括 @all 和 @squad"
+        },
+        "reactions": {
+          "label": "表情回應",
+          "description": "有人對你建立的任務或你寫的評論加上表情時"
+        },
+        "updates": {
+          "label": "優先順序與截止日期",
+          "description": "你訂閱的任務優先順序或截止日期變更時"
+        },
+        "new_issues": {
+          "label": "新任務",
+          "description": "你訂閱的專案中有新任務建立時"
+        },
+        "agent_activity": {
+          "label": "AI 代理活動",
+          "description": "AI 代理執行失敗，或 AI 代理請求的應用操作被攔截、過期時"
+        },
+        "chat_replies": {
+          "label": "包含聊天回覆"
+        }
+      },
+      "system": {
+        "title": "系統通知",
+        "label": "Multica 在背景時顯示系統通知"
+      },
+      "browser": {
+        "label": "瀏覽器通知",
+        "hint": "允許此瀏覽器為收件匣通知和聊天回覆顯示橫幅。",
+        "enable": "啟用",
+        "granted": "當前瀏覽器可以彈出通知橫幅。",
+        "denied": "已被瀏覽器攔截。請在瀏覽器設定中為本站點開啟通知權限。",
+        "enabled_badge": "已啟用"
+      }
+    },
+    "labs": {
+      "toast_failed": "更新設定失敗"
+    },
+    "repositories": {
+      "section_title": "程式碼倉庫",
+      "description": "AI 代理可使用這些倉庫處理程式碼。",
+      "url_placeholder": "https://git.example.com/org/repo.git 或 git@git.example.com:org/repo.git",
+      "description_placeholder": "描述（例如：Go 後端 + Next.js 前端）",
+      "add": "新增倉庫",
+      "connect_github": "連線 GitHub",
+      "choose_from_github": "從 GitHub 選擇",
+      "github_browse_not_configured": "瀏覽倉庫需要配置 GITHUB_APP_ID 和 GITHUB_APP_PRIVATE_KEY。",
+      "github_connect_failed": "無法連線 GitHub，請重試。",
+      "github_picker_title": "選擇 GitHub 倉庫",
+      "github_picker_description": "已有手動配置不受影響。",
+      "github_account": "GitHub 帳號",
+      "github_search_placeholder": "搜尋已載入的倉庫",
+      "github_loading": "正在載入倉庫…",
+      "github_load_failed": "無法從 GitHub 載入倉庫，請檢查安裝權限後重試。",
+      "github_empty": "該安裝下沒有可訪問的倉庫。",
+      "github_no_search_results": "已載入的倉庫中沒有匹配項。",
+      "github_private": "私有",
+      "github_archived": "已歸檔",
+      "github_added": "已新增",
+      "github_load_more": "載入更多",
+      "github_selected_count": "已選擇 {{count}} 個",
+      "github_cancel": "取消",
+      "github_import": "新增 {{count}} 個倉庫",
+      "github_import_other": "新增 {{count}} 個倉庫",
+      "save": "儲存",
+      "saving": "儲存中...",
+      "empty": "暫無倉庫。",
+      "edit_aria": "編輯倉庫",
+      "delete_confirm_title": "刪除程式碼倉庫？",
+      "delete_confirm_description": "此程式碼倉庫將立即從工作區中移除。",
+      "delete_confirm_cancel": "取消",
+      "delete_confirm_action": "刪除倉庫",
+      "manage_hint": "只有管理員和所有者可以管理程式碼倉庫。",
+      "toast_save_failed": "儲存程式碼倉庫失敗",
+      "add_manually": "輸入 URL...",
+      "add_title": "新增倉庫",
+      "edit_title": "編輯倉庫",
+      "edit": "編輯",
+      "url_label": "倉庫 URL",
+      "description_label": "描述",
+      "duplicate": "這個倉庫已經新增過了。",
+      "actions_aria": "{{url}} 的操作"
+    }
+  }
+}

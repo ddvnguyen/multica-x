@@ -53,6 +53,9 @@ const resources: LocaleResources = {
   ui: ruUi,
   squads: ruSquads,
   billing: ruBilling,
+  decisions: ruDecisions,
+  reports: ruReports,
+  moct: ruMoct,
 };
 
 export default resources;

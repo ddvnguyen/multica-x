@@ -1,0 +1,471 @@
+{
+  "decisions": {
+    "page": {
+      "title": "判断待ち",
+      "pending_tab": "未処理",
+      "answered_tab": "回答済み"
+    },
+    "list": {
+      "aria": "判断待ち",
+      "loading": "判断待ちを読み込み中…",
+      "error_title": "判断待ちを読み込めませんでした",
+      "error_hint": "この一覧は課題とタスクの状態から導出されるため、読み込み失敗は「何もない」ことではありません。",
+      "retry": "再試行",
+      "empty_pending_title": "待機中の項目はありません",
+      "empty_pending_hint": "エージェントが質問すると、質問・計画・引き継ぎがここに表示されます。",
+      "empty_answered_title": "回答はまだありません",
+      "empty_answered_hint": "この画面で記録した回答はここに残ります。",
+      "load_more": "さらに読み込む",
+      "unknown_kind": "不明な出典",
+      "none_selected_title": "項目を選択",
+      "none_selected_hint": "左側の項目を選ぶと、ここで内容を確認して回答できます。"
+    },
+    "kind": {
+      "question": "質問",
+      "plan": "計画",
+      "native": "エージェントの質問",
+      "status": "ワークフローの引き継ぎ"
+    },
+    "row": {
+      "by_agent": "{{agent}}",
+      "unknown_agent": "エージェント",
+      "waiting": "{{age}} 待機"
+    },
+    "detail": {
+      "issue_link": "課題を開く",
+      "requested": "{{age}} に質問",
+      "answered": "{{age}} に回答",
+      "by": "{{actor}}",
+      "by_lead": "{{actor}}（オーナー代理）",
+      "by_auto_default": "既定の選択肢を自動承認（人による回答なし）",
+      "unknown_actor": "メンバー",
+      "loading": "リクエストを読み込み中…",
+      "error_title": "このリクエストを読み込めませんでした",
+      "error_hint": "待機したままです。回答は記録されていません。",
+      "error_hint_answered": "このリクエストを読み取れませんでした。もう一度お試しください。",
+      "retry": "再試行",
+      "answers_title": "回答",
+      "answers_empty": "回答本文は保存されていません。",
+      "no_answer": "回答なし",
+      "review_title": "判定",
+      "rationale_title": "根拠",
+      "review_comments": "コメント",
+      "review_no_comments": "コメントなし",
+      "native_no_form_title": "構造化フォームがありません",
+      "native_no_form_hint": "この質問はテキストとしてのみ記録されたため、課題画面で回答してください。",
+      "status_title": "ワークフローの判断待ち",
+      "status_hint": "この引き継ぎは当面課題画面で回答します。この一覧は課題の状態を直接読み取ります。",
+      "unknown_title": "このビルドでは回答できません",
+      "unknown_hint": "待機したままです。課題を開いて内容を確認してください。",
+      "answered_hint": "記録済みの回答は読み取り専用です。新しいリクエストは別の行として表示されます。",
+      "plan_comments": "コメントされた篇章",
+      "plan_comment_resolved": "解決済み"
+    }
+  },
+  "issues": {
+    "inline_run": {
+      "label": "{{name}} の実行",
+      "stop": "停止",
+      "stopping": "停止中...",
+      "queued": "利用可能なエージェントを待っています。",
+      "selecting_tier": "ティアを選択中",
+      "selecting_tier_attempt": "ティアを選択中 ({{attempt}}/{{max}})",
+      "starting": "エージェントのセッションを準備しています。",
+      "waiting_directory": "別の実行が作業ディレクトリを解放するのを待っています。",
+      "thinking": "思考中",
+      "waiting_response": "エージェントの応答を待っています。",
+      "view_activity": "実行過程を表示",
+      "steps_other": "{{count}} ステップ",
+      "loading": "実行過程を読み込み中...",
+      "load_failed": "実行過程を読み込めませんでした。",
+      "try_again": "再試行",
+      "empty": "実行記録はまだありません。",
+      "full_log": "完全なログを開く",
+      "message": "エージェントのメッセージ",
+      "error": "エラー",
+      "waiting_result": "ツールの結果を待っています...",
+      "reply_pending_call": "実行中：{{step}} の終了を待っています",
+      "supplement_failure_turn_ended": "配信前に実行が終了しました",
+      "supplement_failure_turn_not_started": "エージェントの準備ができていませんでした",
+      "supplement_failure_provider_rejected": "エージェントがメッセージを拒否しました",
+      "supplement_failure_timeout": "配信がタイムアウトしました",
+      "supplement_failure_unknown": "原因不明",
+      "supplement_retry": "再試行",
+      "supplement_retry_failed": "配信を再試行できませんでした。",
+      "steer_badge": "{{names}} の実行に追加",
+      "steer_waiting": "{{name}} が読むのを待っています",
+      "steer_read": "{{name}} が読みました",
+      "steer_not_received": "{{name}} は受け取れませんでした · {{reason}}",
+      "steer_resend": "新しい実行として送信",
+      "steer_resend_failed": "新しい実行として送信できませんでした。",
+      "steer_step": "{{name}} がメッセージを追加しました",
+      "steer_step_read": "既読",
+      "show_earlier_other": "前の {{count}} ステップを表示",
+      "show_earlier": "前の {{count}} ステップを表示",
+      "queued_agent_busy": "空きスロットを待っています（{{name}} は他のタスクを実行中）。",
+      "queued_busy_same_issue": "この課題での {{name}} の現在の実行完了を待っています。",
+      "queued_offline": "{{name}} がオンラインになるのを待っています。",
+      "queued_runtime_full": "{{name}} のランタイムの空きスロットを待っています。",
+      "reassigned_to_agent": "{{name}} に切り替え済み",
+      "switch_agent": "エージェントを切り替え",
+      "switch_agent_short": "切り替え",
+      "switch_already_started": "{{name}} はすでに実行を開始しています",
+      "switch_coalesced": "{{name}} の待機中の実行に統合しました",
+      "switch_failed": "エージェントを切り替えられませんでした。",
+      "switch_footer_run_only": "この待機中の実行のみ切り替えます。コメントと担当者は変更されません。",
+      "switch_footer_updates_assignee": "この実行を切り替え、課題の担当者も更新します。",
+      "switch_forbidden": "このエージェントを実行する権限がありません。",
+      "switch_group_available": "すぐ利用可能",
+      "switch_group_busy": "ビジー（切り替え後も待機）",
+      "switch_group_offline": "オフライン",
+      "switch_meta_available": "待機中",
+      "switch_meta_available_slots": "空き · {{running}}/{{capacity}}",
+      "switch_meta_busy_on_issue": "この課題で実行中",
+      "switch_meta_busy_slots": "稼働中 {{running}}/{{capacity}}",
+      "switch_meta_offline": "オフライン",
+      "switch_meta_runtime_full": "ランタイム満員",
+      "switch_no_other_agents": "他に利用可能なエージェントはありません。",
+      "switch_search_placeholder": "エージェントを検索...",
+      "switch_success": "{{name}} に切り替えました",
+      "switch_target_pending": "{{name}} はこのスレッドで実行を開始しようとしています",
+      "switching_agent": "切り替え中..."
+    }
+  },
+  "settings": {
+    "appearance": {
+      "reset": "デフォルトに戻す",
+      "color": {
+        "title": "カラー"
+      },
+      "mode": {
+        "title": "モード",
+        "light": "ライト",
+        "dark": "ダーク",
+        "system": "システム"
+      },
+      "theme": {
+        "title": "テーマ",
+        "description": "アプリ全体の色、枠線、影、角丸。",
+        "default": "デフォルト",
+        "pop": "ポップ",
+        "built_in": "組み込み",
+        "installed": "インストール済み",
+        "remove": "{{name}} を削除",
+        "safe_mode": "セーフモード：このウィンドウを閉じるまでテーマを停止しています。",
+        "safe_mode_exit": "テーマを戻す",
+        "folder": "テーマフォルダ",
+        "folder_problems": "テーマフォルダ内の一部のテーマがチェックを通りません。修正して保存してください。それまでは最後に通ったバージョンを使います。"
+      },
+      "import": {
+        "button": "テーマを読み込む",
+        "from_zip": "テーマファイル（.zip）",
+        "from_folder": "テーマフォルダ",
+        "storage_full": "このデバイスにテーマを保存する空き容量がありません。ほかのテーマを削除してからもう一度お試しください。",
+        "confirm_title": "「{{name}}」をインストールしますか？",
+        "warning": "テーマはダイアログや警告を含むすべての画面の見た目を変えられます。信頼できる作者のテーマだけをインストールしてください。",
+        "author": "作者",
+        "version": "バージョン",
+        "replaces": "{{to}}（{{from}} を置き換え）",
+        "includes": "内容",
+        "cancel": "キャンセル",
+        "confirm": "インストールして使う",
+        "error_title": "このテーマをインストールできません",
+        "error_description": "何も変更していません。テーマファイルに次の問題があります：",
+        "close": "閉じる",
+        "has_options_other": "オプション {{count}} 個",
+        "has_assets_other": "フォント・画像 {{count}} 個",
+        "beta": "ベータ",
+        "beta_note": "カスタムテーマはベータ版です。テーマが使う変数やマニフェストは変わることがあり、テーマの更新が必要になる場合があります。"
+      },
+      "store": {
+        "manage": "管理",
+        "title": "テーマ",
+        "description": "インストールしたテーマと、コミュニティが作ったテーマです。",
+        "description_local": "インストールしたテーマです。",
+        "search": "テーマを検索",
+        "installed_only": "インストール済みのみ表示",
+        "showing_other": "{{count}} 個のテーマを表示中",
+        "installed": "インストール済み",
+        "loading": "テーマを読み込み中",
+        "error": "テーマストアを読み込めませんでした。しばらくしてからもう一度お試しください。",
+        "retry": "再試行",
+        "none_installed": "インストール済みのテーマはまだありません。",
+        "no_results": "「{{query}}」に一致するテーマはありません。",
+        "by": "作者：{{author}}",
+        "downloads_other": "{{downloads}} 回ダウンロード",
+        "source": "GitHub で {{repo}} を見る",
+        "no_preview": "プレビューなし",
+        "screenshot_alt": "{{name}}（{{mode}}モード）",
+        "install": "インストール",
+        "installing": "インストール中…",
+        "use": "使う",
+        "in_use": "使用中",
+        "update": "{{version}} に更新",
+        "remove": "削除",
+        "taken": "同じ ID のテーマがインストール済みです",
+        "installed_toast": "「{{name}}」をインストールしました。",
+        "updated": "「{{name}}」を {{version}} に更新しました。",
+        "install_failed": "「{{name}}」をインストールできませんでした",
+        "warning": "テーマはダイアログや警告を含むすべてのページのスタイルを変更できます。ストアのテーマは自動でチェックされますが、コミュニティが作成したものです。"
+      },
+      "updates": {
+        "title": "ストアのテーマ",
+        "description_other": "ストアのテーマを {{count}} 個インストールしています。",
+        "check": "アップデートを確認",
+        "checking": "確認中…",
+        "up_to_date": "ストアのテーマはすべて最新です。",
+        "update_all": "すべてアップデート ({{count}})"
+      },
+      "own": {
+        "title": "自分で作る",
+        "description": "チャットやタスクで任意のエージェントに作ってもらうか、.zip またはフォルダからテーマを読み込むか、現在のテーマのコピーから始めます。"
+      },
+      "tools": {
+        "duplicate": "「{{name}}」を複製して新しいテーマにする",
+        "open_folder": "テーマフォルダを開く",
+        "guide": "テーマの作り方",
+        "duplicated_web": "{{file}} をダウンロードしました。展開して theme.css を編集し、フォルダを読み込んでください。",
+        "duplicated_desktop": "テーマフォルダに「{{name}}」を作成しました。theme.css を保存するとすぐに反映されます。",
+        "duplicate_failed": "複製を作成できませんでした：{{error}}"
+      },
+      "theme_options": {
+        "title": "テーマのオプション",
+        "description": "{{name}} が提供しています。",
+        "reset": "オプションをリセット"
+      },
+      "ui_text": {
+        "title": "インターフェースの文字",
+        "description": "メニュー、ボタン、リスト、サイドバー、見出し。"
+      },
+      "latin_font": {
+        "title": "欧文フォント"
+      },
+      "ui_font": {
+        "inter": "デフォルト",
+        "system": "システム",
+        "serif": "セリフ",
+        "mono": "等幅"
+      },
+      "cjk_font": {
+        "title": "和文フォント",
+        "description": "漢字の字形。仮名とハングルもこれに従います。",
+        "sans": "ゴシック",
+        "serif": "明朝",
+        "kai": "楷書",
+        "built_in": "標準",
+        "local": "このデバイス",
+        "load_local": "このデバイスのフォントを表示…",
+        "loading": "フォントを探しています…",
+        "none": "このデバイスに漢字を含むフォントはありません。",
+        "load_failed": "このデバイスのフォントを読み込めませんでした。",
+        "sample": "永和九年 いろは"
+      },
+      "follow_ui": "インターフェースと同じ",
+      "theme_font": "テーマのフォント",
+      "font_size": {
+        "title": "文字サイズ",
+        "description": "文字だけを拡大します。余白とレイアウトは変わりません。",
+        "value": "{{size}} px",
+        "default": "{{size}} px · デフォルト"
+      },
+      "content_text": {
+        "title": "本文の文字",
+        "description": "課題の説明、コメント、チャット、ドキュメントの本文。",
+        "sample": "説明やコメントはじっくり読むものなので、読みやすい書体にできます。リストやボタンはコンパクトなままです。"
+      },
+      "code_font": {
+        "title": "コードフォント",
+        "description": "コードブロック、インラインコード、ログ。",
+        "geist": "デフォルト",
+        "jetbrains": "合字",
+        "system": "システム等幅"
+      },
+      "content_size": {
+        "title": "文字サイズ",
+        "description": "本文だけ。初期設定ではインターフェースと同じです。",
+        "follow": "インターフェースの文字サイズに合わせる"
+      },
+      "content_leading": {
+        "title": "行の高さ",
+        "compact": "詰める",
+        "default": "標準",
+        "relaxed": "ゆったり"
+      },
+      "layout": {
+        "title": "レイアウトとアクセシビリティ"
+      },
+      "density": {
+        "title": "表示密度",
+        "description": "課題リスト、検索結果、サイドバーの行の高さと、ボードの余白。",
+        "compact": "コンパクト",
+        "default": "標準",
+        "comfortable": "ゆったり"
+      },
+      "ui_scaling": {
+        "title": "UIスケール",
+        "description": "画面全体を拡大・縮小します。このデバイスに保存されます。"
+      },
+      "reduce_motion": {
+        "title": "視差効果を減らす",
+        "description": "アニメーションとトランジションをオフにします。オフでもシステム設定は適用されます。"
+      },
+      "high_contrast": {
+        "title": "コントラストを上げる",
+        "description": "補助テキストを濃く、枠線をはっきりさせます。"
+      }
+    },
+    "notifications": {
+      "title": "インボックス",
+      "description": "「作業」サイドバーのインボックスに届くイベントを選びます。オフにしたイベントは通知を作らず、オンに戻しても見逃した通知は戻りません。",
+      "categories": {
+        "direct": "あなたに関するもの",
+        "issues": "購読中のタスク",
+        "projects": "購読中のプロジェクト",
+        "agents": "エージェント"
+      },
+      "others_issues": {
+        "label": "他の人のタスク",
+        "description": "他の人やそのエージェントに割り当てられたタスクで、作成・コメント・メンションによりフォローしているものです。重要な更新には、@メンション、参加したスレッドへの返信、および「ステータス変更」がオンの場合に確認が必要なステータス（レビュー中、ブロック中、完了）が含まれます。",
+        "key_updates": "重要な更新のみ",
+        "all": "すべてのアクティビティ"
+      },
+      "leaving": {
+        "title": "インボックスから外れるとき",
+        "description": "既読にしてもインボックスからは消えません。",
+        "manual_label": "手動でアーカイブ",
+        "manual_description": "サイドバーの行、または通知の上部から",
+        "manual_value": "いつでも",
+        "auto_label": "自分が対応したタスクをアーカイブ",
+        "auto_description": "自分の操作だけが対象です。新しい通知が届くとタスクは戻ってきます。",
+        "auto_presets": {
+          "never": "しない",
+          "completed": "完了したとき",
+          "handled": "完了またはエージェントを起動したとき",
+          "custom": "カスタム",
+          "custom_item": "カスタム..."
+        },
+        "auto_recommended": "おすすめ",
+        "auto_groups": {
+          "settle": "対応",
+          "tidy": "整理"
+        },
+        "auto_actions": {
+          "completed": "完了",
+          "agent_trigger": "エージェントを起動",
+          "comment": "返信",
+          "status": "ステータスを進める",
+          "assignee": "担当者変更",
+          "priority": "優先度変更",
+          "project": "プロジェクト変更",
+          "dates": "日付変更",
+          "labels": "ラベル変更"
+        },
+        "archived_label": "アーカイブ済みの通知",
+        "archived_description": "ここから見つけてアーカイブを解除できます",
+        "archived_action": "アーカイブ済みを表示"
+      },
+      "toast_failed": "通知設定を更新できませんでした",
+      "groups": {
+        "assignments": {
+          "label": "担当の割り当て",
+          "description": "タスクの担当者に割り当てられたとき、または解除されたとき"
+        },
+        "status_changes": {
+          "label": "ステータス変更",
+          "description": "フォロー中のタスクのステータスが変わったとき（例: 未着手、進行中、完了）"
+        },
+        "comments": {
+          "label": "コメント",
+          "description": "フォロー中のタスクに新しいコメントが付いたとき"
+        },
+        "squad_handoffs": {
+          "label": "スクワッド内の引き継ぎを含める",
+          "description": "スクワッドのリーダーとエージェントが作業を受け渡すコメントです。@メンション、エージェントの実行失敗、スクワッドが作業を終えたときの最終報告は引き続き通知されます。"
+        },
+        "mentions": {
+          "label": "メンション",
+          "description": "誰かがあなたを @メンションしたとき（@all と @squad を含む）"
+        },
+        "reactions": {
+          "label": "リアクション",
+          "description": "あなたが作成したタスクや書いたコメントに誰かがリアクションしたとき"
+        },
+        "updates": {
+          "label": "優先度と期限",
+          "description": "フォロー中のタスクの優先度や期限が変わったとき"
+        },
+        "new_issues": {
+          "label": "新しいタスク",
+          "description": "購読中のプロジェクトでタスクが作成されたとき"
+        },
+        "agent_activity": {
+          "label": "エージェントのアクティビティ",
+          "description": "エージェントの実行が失敗したとき、またはエージェントが求めたアプリ操作がブロックされたか期限切れになったとき"
+        },
+        "chat_replies": {
+          "label": "チャットの返信を含める"
+        }
+      },
+      "system": {
+        "title": "システム通知",
+        "label": "Multica がバックグラウンドにあるときにシステム通知を表示"
+      },
+      "browser": {
+        "label": "ブラウザ通知",
+        "hint": "受信トレイの通知とチャットの返信のバナー表示を、このブラウザに許可します。",
+        "enable": "有効にする",
+        "granted": "このブラウザは通知バナーを表示できます。",
+        "denied": "ブラウザによってブロックされています。ブラウザの設定でこのサイトの通知を許可してください。",
+        "enabled_badge": "有効"
+      }
+    },
+    "labs": {
+      "toast_failed": "設定を更新できませんでした"
+    },
+    "repositories": {
+      "section_title": "リポジトリ",
+      "description": "エージェントはこれらのリポジトリでコードを扱えます。",
+      "url_placeholder": "https://git.example.com/org/repo.git または git@git.example.com:org/repo.git",
+      "description_placeholder": "説明（例: Go バックエンド + Next.js フロントエンド）",
+      "add": "リポジトリを追加",
+      "connect_github": "GitHub に接続",
+      "choose_from_github": "GitHub から選択",
+      "github_browse_not_configured": "リポジトリの参照には GITHUB_APP_ID と GITHUB_APP_PRIVATE_KEY が必要です。",
+      "github_connect_failed": "GitHub に接続できませんでした。もう一度お試しください。",
+      "github_picker_title": "GitHub リポジトリを選択",
+      "github_picker_description": "既存の手動設定は変更されません。",
+      "github_account": "GitHub アカウント",
+      "github_search_placeholder": "読み込み済みのリポジトリを検索",
+      "github_loading": "リポジトリを読み込み中…",
+      "github_load_failed": "GitHub からリポジトリを読み込めませんでした。インストール権限を確認して再試行してください。",
+      "github_empty": "このインストールでアクセスできるリポジトリはありません。",
+      "github_no_search_results": "読み込み済みのリポジトリに一致するものがありません。",
+      "github_private": "非公開",
+      "github_archived": "アーカイブ済み",
+      "github_added": "追加済み",
+      "github_load_more": "さらに読み込む",
+      "github_selected_count": "{{count}} 件選択",
+      "github_cancel": "キャンセル",
+      "github_import": "{{count}} 件のリポジトリを追加",
+      "github_import_other": "{{count}} 件のリポジトリを追加",
+      "save": "保存",
+      "saving": "保存中...",
+      "empty": "まだリポジトリがありません。",
+      "edit_aria": "リポジトリを編集",
+      "delete_confirm_title": "リポジトリを削除しますか？",
+      "delete_confirm_description": "このリポジトリはワークスペースから直ちに削除されます。",
+      "delete_confirm_cancel": "キャンセル",
+      "delete_confirm_action": "リポジトリを削除",
+      "manage_hint": "リポジトリを管理できるのは admin と owner のみです。",
+      "toast_save_failed": "リポジトリを保存できませんでした",
+      "add_manually": "URL を入力...",
+      "add_title": "リポジトリを追加",
+      "edit_title": "リポジトリを編集",
+      "edit": "編集",
+      "url_label": "リポジトリ URL",
+      "description_label": "説明",
+      "duplicate": "このリポジトリは追加済みです。",
+      "actions_aria": "{{url}} の操作"
+    }
+  }
+}

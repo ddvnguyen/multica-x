@@ -53,6 +53,9 @@ const resources: LocaleResources = {
   ui: ptBRUi,
   squads: ptBRSquads,
   billing: ptBRBilling,
+  decisions: ptBRDecisions,
+  reports: ptBRReports,
+  moct: ptBRMoct,
 };
 
 export default resources;
