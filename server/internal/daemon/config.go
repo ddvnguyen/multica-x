@@ -167,8 +167,11 @@ type Config struct {
 	Agents          map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, museapp (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
 	WorkspacesRoot  string                // base path for execution envs (default: ~/multica_workspaces)
 	// SharedCacheRoot is the writable, shared tool-cache root (go-build, go-mod,
-	// pnpm-store). Derived as a sibling of the workspaces root or overridden by
-	// MULTICA_SHARED_CACHE_ROOT. Never deleted by the daemon (M-991).
+	// pnpm-store). Opt-in via MULTICA_SHARED_CACHE_ROOT; never derived from the
+	// workspaces root and never deleted by the daemon (M-991, M-1012). When set,
+	// GOCACHE=<root>/go-build and GOMODCACHE=<root>/go-mod are enforced on every
+	// task env; confined sandboxes that cannot write these paths keep their own
+	// private caches.
 	SharedCacheRoot string
 	// SharedPnpmStoreDir is the single pnpm content-addressable store exported to
 	// every task so pnpm stops creating a fresh store inside each workdir (M-991).
