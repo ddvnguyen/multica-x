@@ -34,7 +34,7 @@ export interface ThemeInstallDialog {
  * report them, which is what someone writing a theme needs.
  */
 export function useThemeInstallDialog(): ThemeInstallDialog {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const [pending, setPending] = useState<Theme | null>(null);
   const [errors, setErrors] = useState<string[] | null>(null);
   const installed = useInstalledThemesStore((s) => s.themes);
@@ -57,7 +57,7 @@ export function useThemeInstallDialog(): ThemeInstallDialog {
     } catch {
       if (replaced) install(replaced);
       else uninstall(pending.id);
-      setErrors([t(($) => $.appearance.import.storage_full)]);
+      setErrors([t(($) => $.settings.appearance.import.storage_full)]);
     }
     setPending(null);
   };
@@ -78,62 +78,62 @@ export function useThemeInstallDialog(): ThemeInstallDialog {
 }
 
 function ConfirmContent({ theme, previous, onConfirm }: { theme: Theme; previous?: Theme; onConfirm: () => void }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const assetCount = Object.keys(theme.assets ?? {}).length;
   const optionCount = theme.options?.filter((option) => option.type !== "heading").length ?? 0;
   return (
     <>
       <AlertDialogHeader>
         <AlertDialogTitle className="flex items-center gap-2">
-          <span className="min-w-0 truncate">{t(($) => $.appearance.import.confirm_title, { name: theme.name })}</span>
-          <Badge variant="secondary">{t(($) => $.appearance.import.beta)}</Badge>
+          <span className="min-w-0 truncate">{t(($) => $.settings.appearance.import.confirm_title, { name: theme.name })}</span>
+          <Badge variant="secondary">{t(($) => $.settings.appearance.import.beta)}</Badge>
         </AlertDialogTitle>
-        <AlertDialogDescription>{t(($) => $.appearance.import.warning)}</AlertDialogDescription>
+        <AlertDialogDescription>{t(($) => $.settings.appearance.import.warning)}</AlertDialogDescription>
       </AlertDialogHeader>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-md bg-muted px-3 py-2.5 text-caption">
         {theme.author ? (
           <>
-            <dt className="text-muted-foreground">{t(($) => $.appearance.import.author)}</dt>
+            <dt className="text-muted-foreground">{t(($) => $.settings.appearance.import.author)}</dt>
             <dd className="min-w-0 truncate">{theme.author}</dd>
           </>
         ) : null}
         {theme.version ? (
           <>
-            <dt className="text-muted-foreground">{t(($) => $.appearance.import.version)}</dt>
+            <dt className="text-muted-foreground">{t(($) => $.settings.appearance.import.version)}</dt>
             <dd>
               {previous?.version
-                ? t(($) => $.appearance.import.replaces, { from: previous.version, to: theme.version })
+                ? t(($) => $.settings.appearance.import.replaces, { from: previous.version, to: theme.version })
                 : theme.version}
             </dd>
           </>
         ) : null}
-        <dt className="text-muted-foreground">{t(($) => $.appearance.import.includes)}</dt>
+        <dt className="text-muted-foreground">{t(($) => $.settings.appearance.import.includes)}</dt>
         <dd>
           {[
             "theme.css",
-            assetCount > 0 ? t(($) => $.appearance.import.has_assets, { count: assetCount }) : null,
-            optionCount > 0 ? t(($) => $.appearance.import.has_options, { count: optionCount }) : null,
+            assetCount > 0 ? t(($) => $.settings.appearance.import.has_assets, { count: assetCount }) : null,
+            optionCount > 0 ? t(($) => $.settings.appearance.import.has_options, { count: optionCount }) : null,
           ]
             .filter(Boolean)
             .join(" · ")}
         </dd>
       </dl>
-      <p className="text-caption text-muted-foreground">{t(($) => $.appearance.import.beta_note)}</p>
+      <p className="text-caption text-muted-foreground">{t(($) => $.settings.appearance.import.beta_note)}</p>
       <AlertDialogFooter>
-        <AlertDialogCancel>{t(($) => $.appearance.import.cancel)}</AlertDialogCancel>
-        <AlertDialogAction onClick={onConfirm}>{t(($) => $.appearance.import.confirm)}</AlertDialogAction>
+        <AlertDialogCancel>{t(($) => $.settings.appearance.import.cancel)}</AlertDialogCancel>
+        <AlertDialogAction onClick={onConfirm}>{t(($) => $.settings.appearance.import.confirm)}</AlertDialogAction>
       </AlertDialogFooter>
     </>
   );
 }
 
 function ErrorsContent({ errors }: { errors: readonly string[] }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   return (
     <>
       <AlertDialogHeader>
-        <AlertDialogTitle>{t(($) => $.appearance.import.error_title)}</AlertDialogTitle>
-        <AlertDialogDescription>{t(($) => $.appearance.import.error_description)}</AlertDialogDescription>
+        <AlertDialogTitle>{t(($) => $.settings.appearance.import.error_title)}</AlertDialogTitle>
+        <AlertDialogDescription>{t(($) => $.settings.appearance.import.error_description)}</AlertDialogDescription>
       </AlertDialogHeader>
       <ul className="max-h-60 list-disc space-y-1 overflow-y-auto rounded-md bg-muted py-2.5 pr-3 pl-7 font-mono text-caption">
         {errors.map((error, i) => (
@@ -141,7 +141,7 @@ function ErrorsContent({ errors }: { errors: readonly string[] }) {
         ))}
       </ul>
       <AlertDialogFooter>
-        <AlertDialogCancel>{t(($) => $.appearance.import.close)}</AlertDialogCancel>
+        <AlertDialogCancel>{t(($) => $.settings.appearance.import.close)}</AlertDialogCancel>
       </AlertDialogFooter>
     </>
   );

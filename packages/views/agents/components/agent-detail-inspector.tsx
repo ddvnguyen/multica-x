@@ -121,21 +121,21 @@ function TrustedAutomationSection({
   canEdit: boolean;
   onUpdate: (data: Record<string, unknown>) => Promise<void>;
 }) {
-  const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const rows = [
     {
       field: "allow_human_triggered_admin",
-      label: t(($) => $.inspector.trusted_automation.admin_label),
-      description: t(($) => $.inspector.trusted_automation.admin_desc),
+      label: tMoct(($) => $.agents.inspector.trusted_automation.admin_label),
+      description: tMoct(($) => $.agents.inspector.trusted_automation.admin_desc),
     },
     {
       field: "allow_cross_workspace",
-      label: t(($) => $.inspector.trusted_automation.cross_workspace_label),
-      description: t(($) => $.inspector.trusted_automation.cross_workspace_desc),
+      label: tMoct(($) => $.agents.inspector.trusted_automation.cross_workspace_label),
+      description: tMoct(($) => $.agents.inspector.trusted_automation.cross_workspace_desc),
     },
   ] as const;
   return (
-    <SettingsSection title={t(($) => $.inspector.trusted_automation.title)}>
+    <SettingsSection title={tMoct(($) => $.agents.inspector.trusted_automation.title)}>
       <SettingsCard>
         {rows.map((row) => (
           <SettingsRow key={row.field} label={row.label} description={row.description}>
@@ -169,6 +169,7 @@ export function AgentDetailInspector({
 }: InspectorProps) {
   const { t } = useT("agents");
   const { t: ts } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const update = useCallback(
     (data: Record<string, unknown>) => onUpdate(agent.id, data),
     [agent.id, onUpdate],
@@ -425,30 +426,30 @@ export function AgentDetailInspector({
             title={t(($) => $.inspector.section_execution)}
             description={
               showingRole
-                ? t(($) => $.inspector.role_execution_note)
+                ? tMoct(($) => $.agents.inspector.role_execution_note)
                 : qoderRuntime ? t(($) => $.inspector.qoder_execution_note) : undefined
             }
           >
             <SettingsCard>
               {roleTypeEnabled ? (
                 <SettingsRow
-                  label={t(($) => $.inspector.prop_type)}
+                  label={tMoct(($) => $.agents.inspector.prop_type)}
                   description={
-                    showingRole ? t(($) => $.inspector.type_active_note) : undefined
+                    showingRole ? tMoct(($) => $.agents.inspector.type_active_note) : undefined
                   }
                 >
                   <select
-                    aria-label={t(($) => $.inspector.prop_type)}
+                    aria-label={tMoct(($) => $.agents.inspector.prop_type)}
                     value={showingRole ? "role" : "agent"}
                     disabled={!canEdit}
                     onChange={(event) => requestTypeChange(event.target.value)}
                     className="max-w-44 truncate rounded-md border bg-background px-2 py-1 text-body"
                   >
                     <option value="agent">
-                      {t(($) => $.inspector.type_agent)}
+                      {tMoct(($) => $.agents.inspector.type_agent)}
                     </option>
                     <option value="role">
-                      {t(($) => $.inspector.type_agent_role)}
+                      {tMoct(($) => $.agents.inspector.type_agent_role)}
                     </option>
                   </select>
                 </SettingsRow>
@@ -456,11 +457,11 @@ export function AgentDetailInspector({
               {showingRole ? (
               <>
               <SettingsRow
-                label={t(($) => $.inspector.prop_tier_role)}
-                description={t(($) => $.inspector.tier_role_hint)}
+                label={tMoct(($) => $.agents.inspector.prop_tier_role)}
+                description={tMoct(($) => $.agents.inspector.tier_role_hint)}
               >
                 <select
-                  aria-label={t(($) => $.inspector.prop_tier_role)}
+                  aria-label={tMoct(($) => $.agents.inspector.prop_tier_role)}
                   value={agent.tier_role ?? ""}
                   disabled={!canEdit}
                   onChange={(event) => {
@@ -469,7 +470,7 @@ export function AgentDetailInspector({
                   className="max-w-44 truncate rounded-md border bg-background px-2 py-1 text-body"
                 >
                   <option value="">
-                    {t(($) => $.inspector.tier_role_none)}
+                    {tMoct(($) => $.agents.inspector.tier_role_none)}
                   </option>
                   {tierRoles.map((entry) => (
                     <option key={entry.key} value={entry.key}>
@@ -481,12 +482,12 @@ export function AgentDetailInspector({
               {roleTypeEnabled ? (
                 <SettingsRow
                   stacked
-                  label={t(($) => $.inspector.role_inherited_by)}
-                  description={t(($) => $.inspector.role_inherited_by_hint)}
+                  label={tMoct(($) => $.agents.inspector.role_inherited_by)}
+                  description={tMoct(($) => $.agents.inspector.role_inherited_by_hint)}
                 >
                   {implementers.length === 0 ? (
                     <p className="text-caption text-muted-foreground">
-                      {t(($) => $.inspector.role_inherited_none)}
+                      {tMoct(($) => $.agents.inspector.role_inherited_none)}
                     </p>
                   ) : (
                     <ul className="space-y-1">
@@ -650,16 +651,16 @@ export function AgentDetailInspector({
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>
-                {t(($) => $.inspector.type_change_title)}
+                {tMoct(($) => $.agents.inspector.type_change_title)}
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {pendingType === "role"
-                  ? t(($) => $.inspector.type_to_role_confirm)
+                  ? tMoct(($) => $.agents.inspector.type_to_role_confirm)
                   : implementers.length > 0
-                    ? t(($) => $.inspector.type_to_agent_blocked, {
+                    ? tMoct(($) => $.agents.inspector.type_to_agent_blocked, {
                         count: implementers.length,
                       })
-                    : t(($) => $.inspector.type_to_agent_confirm)}
+                    : tMoct(($) => $.agents.inspector.type_to_agent_confirm)}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -709,11 +710,11 @@ function AgentAccountRowBody({
   disabled: boolean;
   onChange: (next: AgentAccountSelection) => void;
 }) {
-  const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const { selectable } = useAgentAccountOptions(runtimeProvider);
   if (selectable.length === 0 && value.mode === "default") return null;
   return (
-    <SettingsRow label={t(($) => $.account_field.label)} size="select-wide">
+    <SettingsRow label={tMoct(($) => $.agents.account_field.label)} size="select-wide">
       <AgentAccountField
         runtimeProvider={runtimeProvider}
         value={value}
@@ -744,7 +745,7 @@ function AgentFreebuffAccountRow({
   disabled: boolean;
   onChange: (next: string) => void;
 }) {
-  const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const query = useQuery({
     ...freebuffAccountsOptions(runtimeId ?? ""),
     enabled: runtimeProvider === "freebuff" && !!runtimeId,
@@ -755,7 +756,7 @@ function AgentFreebuffAccountRow({
   if (connected.length === 0 && !value) return null;
   return (
     <SettingsRow
-      label={t(($) => $.freebuff_account_field.label)}
+      label={tMoct(($) => $.agents.freebuff_account_field.label)}
       size="select-wide"
     >
       <AgentFreebuffAccountField
@@ -846,7 +847,7 @@ function ImplementsRoleRow({
   canEdit: boolean;
   onUpdate: (data: Record<string, unknown>) => Promise<void> | void;
 }) {
-  const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const wsId = useCurrentWorkspace()?.id ?? "";
   const { data: agents = [] } = useQuery({
     ...agentListOptions(wsId),
@@ -857,11 +858,11 @@ function ImplementsRoleRow({
   );
   return (
     <SettingsRow
-      label={t(($) => $.inspector.prop_implements_role)}
-      description={t(($) => $.inspector.implements_role_hint)}
+      label={tMoct(($) => $.agents.inspector.prop_implements_role)}
+      description={tMoct(($) => $.agents.inspector.implements_role_hint)}
     >
       <select
-        aria-label={t(($) => $.inspector.prop_implements_role)}
+        aria-label={tMoct(($) => $.agents.inspector.prop_implements_role)}
         value={agent.implements_role_id ?? ""}
         disabled={!canEdit}
         onChange={(event) => {
@@ -870,7 +871,7 @@ function ImplementsRoleRow({
         }}
         className="max-w-44 truncate rounded-md border bg-background px-2 py-1 text-body"
       >
-        <option value="">{t(($) => $.inspector.implements_role_none)}</option>
+        <option value="">{tMoct(($) => $.agents.inspector.implements_role_none)}</option>
         {roles.map((entry) => (
           <option key={entry.id} value={entry.id}>
             {entry.name}
@@ -926,16 +927,16 @@ function RolePreviewRow({
     isError: boolean;
   };
 }) {
-  const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
   const { data, isLoading, isError } = preview;
   if (isLoading || isError || !data) return null;
   return (
     <SettingsRow
       stacked
-      label={t(($) => $.inspector.role_preview_label)}
+      label={tMoct(($) => $.agents.inspector.role_preview_label)}
       description={
         data.role_name
-          ? t(($) => $.inspector.role_preview_hint, { name: data.role_name })
+          ? tMoct(($) => $.agents.inspector.role_preview_hint, { name: data.role_name })
           : undefined
       }
     >
@@ -957,8 +958,8 @@ function RolePreviewRow({
               >
                 <span className="rounded-md bg-muted px-1.5 py-0.5">
                   {skill.source === "role"
-                    ? t(($) => $.inspector.role_preview_skill_role)
-                    : t(($) => $.inspector.role_preview_skill_agent)}
+                    ? tMoct(($) => $.agents.inspector.role_preview_skill_role)
+                    : tMoct(($) => $.agents.inspector.role_preview_skill_agent)}
                 </span>
                 <span className="truncate">{skill.name}</span>
               </li>

@@ -75,6 +75,7 @@ export function AgentListFilterMenu({
   showTypeFilter?: boolean;
 }) {
   const { t } = useT("agents");
+  const { t: tMoct } = useT("moct");
 
   // Option lists with counts, derived from the scope's unfiltered rows so
   // toggling one dimension doesn't make the others' options vanish.
@@ -155,14 +156,14 @@ export function AgentListFilterMenu({
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>
               <span className="flex-1">
-                {t(($) => $.toolbar.section_type)}
+                {tMoct(($) => $.agents.toolbar.section_type)}
               </span>
               <SubTriggerCount value={filters.types?.length ?? 0} />
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent className="w-auto min-w-44">
               {[
-                { value: "agent", label: t(($) => $.inspector.type_agent) },
-                { value: "role", label: t(($) => $.row.role) },
+                { value: "agent", label: tMoct(($) => $.agents.inspector.type_agent) },
+                { value: "role", label: tMoct(($) => $.agents.row.role) },
               ].map(({ value, label }) => (
                 <DropdownMenuCheckboxItem
                   key={value}

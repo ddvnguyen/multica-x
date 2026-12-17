@@ -7,13 +7,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Agent, AgentRuntime } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
+import enMoct from "../../locales/en/moct.json";
 import enAgents from "../../locales/en/agents.json";
 import {
   NavigationProvider,
   type NavigationAdapter,
 } from "../../navigation";
 
-const TEST_RESOURCES = { en: { common: enCommon, agents: enAgents } };
+const TEST_RESOURCES = { en: { common: enCommon, agents: enAgents, moct: enMoct } };
 
 // The dialog decides which sections exist; what each section does is
 // covered by its own tests, so the editors are stubs.

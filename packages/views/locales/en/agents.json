@@ -12,15 +12,11 @@
       "all": "All agents",
       "archived": "Archived agents"
     },
-    "of_total": "{{visible}} of {{total}}",
-    "learn_more": "Learn more →",
-    "search_placeholder": "Search agents…",
-    "tier_config": "Tier config"
+    "of_total": "{{visible}} of {{total}}"
   },
   "scope": {
     "mine": "Mine",
-    "all": "All",
-    "archived": "Archived"
+    "all": "All"
   },
   "availability": {
     "all": "All",
@@ -51,9 +47,7 @@
       "issue": "Assign it an issue",
       "done": "(done)",
       "connect_runtime": "Connect"
-    },
-    "title": "No agents yet",
-    "description": "Create an agent, then assign it issues."
+    }
   },
   "no_matches": {
     "title": "No matches",
@@ -76,7 +70,6 @@
     "created": "Created",
     "owner": "Owner",
     "access": "Access",
-    "type": "Type",
     "activity_7d": "Activity (7d)"
   },
   "row": {
@@ -88,8 +81,6 @@
     "actions_aria": "Row actions",
     "task_count_one": "{{count}} run",
     "task_count_other": "{{count}} runs",
-    "role": "Role",
-    "role_tier_none": "All roles",
     "fallback_runtime_local": "Local"
   },
   "activity_tooltip": {
@@ -175,9 +166,7 @@
     "copy_link": "Copy link",
     "copy_id": "Copy agent ID",
     "link_copied_toast": "Link copied",
-    "id_copied_toast": "Agent ID copied",
-    "back_to_agents": "Agents",
-    "updated": "Updated {{when}}"
+    "id_copied_toast": "Agent ID copied"
   },
   "inspector": {
     "section_profile": "Profile",
@@ -199,24 +188,6 @@
     "rename_required": "Name is required",
     "description_placeholder": "What does this agent do?",
     "cancel": "Cancel",
-    "trusted_automation": {
-      "title": "Trusted automation",
-      "admin_label": "Administer the workspace",
-      "admin_desc": "Applies only to runs a person started, when everyone behind the run is a workspace owner or admin.",
-      "cross_workspace_label": "Act in other workspaces",
-      "cross_workspace_desc": "Applies only to runs a person started, in workspaces everyone behind the run belongs to."
-    },
-    "prop_type": "Agent Type",
-    "type_agent": "Agent",
-    "type_agent_role": "Agent-Role",
-    "type_change_title": "Change agent type",
-    "type_to_role_confirm": "Convert this Agent into an Agent-Role? Its Implements Role link will be cleared. Runtime, model and thinking stay stored but inactive, so switching back restores them.",
-    "type_to_agent_confirm": "Convert this Agent-Role back into an Agent? It shows \"Needs a runtime\" until a runtime is picked. Its tier role stays stored but inactive.",
-    "type_to_agent_blocked": "{{count}} agents implement this Role; unlink them first",
-    "type_active_note": "Runtime, model and thinking stay stored but inactive while this agent is a Role.",
-    "role_inherited_by": "Inherited by",
-    "role_inherited_by_hint": "Agents implementing this Role",
-    "role_inherited_none": "No agents implement this Role",
     "section_details": "Details",
     "section_details_hint": "Read-only ownership and lifecycle information.",
     "section_integrations": "Integrations",
@@ -228,8 +199,6 @@
     "rename_placeholder": "Agent name",
     "edit_description_title": "Edit description",
     "save": "Save",
-    "section_skills": "Skills",
-    "no_description_placeholder": "No description",
     "presets_title": "Presets",
     "presets_loading": "Loading presets…",
     "presets_empty": "No presets for this agent.",
@@ -241,27 +210,13 @@
     "presets_save": "Save preset",
     "presets_unavailable": "Unavailable",
     "presets_error": "Could not load or save presets.",
-    "tiers_none_hint": "No tiers in this workspace yet. Add them in Settings → Tiers.",
-    "prop_tier_role": "Tier role",
-    "tier_role_hint": "Selects the Role tier table the tier resolver walks.",
-    "tier_role_none": "Select a tier role",
-    "role_execution_note": "Roles are model-free: the tier stamps model and runtime onto each task.",
-    "prop_implements_role": "Implements Role",
-    "implements_role_hint": "Inherit instructions and skills from a Role. Role instructions run first, then this agent's own additions.",
-    "implements_role_none": "No Role",
-    "role_preview_label": "Inherited from Role",
-    "role_preview_hint": "Preview of what a claim of this agent sends when {name} is linked.",
-    "role_preview_skill_role": "Role",
-    "role_preview_skill_agent": "Agent",
     "role_inherited_summary_one": "inherits {{chars}} characters of instructions, {{count}} skill",
     "role_inherited_summary_other": "inherits {{chars}} characters of instructions, {{count}} skills"
   },
   "overview": {
     "attention_queued_one": "{{count}} run is queued while the runtime is unavailable.",
     "attention_queued_other": "{{count}} runs are queued while the runtime is unavailable.",
-    "attention_title": "Runs need attention",
-    "agent_context": "Agent",
-    "access": "Access"
+    "attention_title": "Runs need attention"
   },
   "sections": {
     "runs_count_one": "{{count}} run",
@@ -273,13 +228,7 @@
     "edit": "Edit",
     "add": "Add",
     "manage": "Manage",
-    "instructions_empty": "No instructions yet.",
-    "instructions_inherited_from": "Inherited from {{name}}",
-    "instructions_no_additions": "No additions; inherits the Role.",
-    "instructions_role_title": "Role instructions",
-    "instructions_role_hint": "Every Agent that implements this Role inherits these.",
-    "instructions_role_empty": "No instructions yet. Agents implementing this Role inherit nothing until you add some.",
-    "instructions_role_skills": "Role skills"
+    "instructions_empty": "No instructions yet."
   },
   "panel": {
     "status": "Status",
@@ -363,10 +312,7 @@
     "discard_dialog_title": "Discard unsaved changes?",
     "discard_dialog_description": "You have unsaved changes in this tab. Leaving now will discard them.",
     "discard_keep": "Keep editing",
-    "discard_confirm": "Discard changes",
-    "overview": "Overview",
-    "page_navigation_aria": "Agent page",
-    "session_policy": "Session management"
+    "discard_confirm": "Discard changes"
   },
   "creation_studio": {
     "title": "Create an agent",
@@ -388,8 +334,7 @@
       "behavior": "Behavior & capabilities",
       "execution": "Execution",
       "execution_hint": "Unspecified options use the runtime defaults.",
-      "access": "Access",
-      "type": "Type"
+      "access": "Access"
     },
     "thinking_label": "Thinking",
     "speed_label": "Speed",
@@ -523,16 +468,7 @@
       "footer_selected": "Selected:",
       "cancel": "Cancel",
       "next": "Next"
-    },
-    "back": "Go back",
-    "type_label": "Agent or Role",
-    "type_hint": "A Role is a model-free identity: the tier stamps model and runtime onto each task. Agents keep their own model and runtime.",
-    "type_agent": "Agent",
-    "type_role": "Role",
-    "tier_role_label": "Tier role",
-    "tier_role_hint": "Selects the Role tier table the tier resolver walks. Required for a Role.",
-    "tier_role_none": "Select a tier role",
-    "role_skills_note": "Roles carry no skills of their own: an implementing Agent inherits the preview below at claim time."
+    }
   },
   "create_dialog": {
     "name_label": "Name",
@@ -908,15 +844,8 @@
       "started_prefix": "Started {{when}}",
       "dispatched_prefix": "Dispatched {{when}}",
       "queued_prefix": "Queued {{when}}",
-      "subtitle_no_active": "No active work",
       "subtitle_active_one": "{{count}} active run",
-      "subtitle_active_other": "{{count}} active runs",
-      "subtitle_performance": "Performance",
-      "subtitle_no_recent": "Nothing finished yet",
-      "subtitle_recent_progress": "{{shown}} of {{total}} runs",
-      "subtitle_recent_latest": "{{count}} latest runs",
-      "avg_duration": "avg {{value}}",
-      "failed_count": "{{count}} failed"
+      "subtitle_active_other": "{{count}} active runs"
     },
     "connected_apps": {
       "loading": "Loading apps...",
@@ -941,22 +870,6 @@
     },
     "integrations": {
       "members_note": "Only workspace owners and admins can manage this connection. You can view connected bots in Settings → Integrations."
-    },
-    "composio_mcp": {
-      "subtitle": "Check a toolkit to let this agent mount it as an MCP server — but only when you (its creator) are the one who triggered the run, directly or down a sub-agent chain.",
-      "loading": "Loading your connections…",
-      "load_failed": "Couldn't load your connected apps. Try again shortly.",
-      "empty_title": "No connected apps yet",
-      "empty_link_to_settings": "Connect one in Settings → Integrations",
-      "connected": "Connected",
-      "toggle_aria": "Allow {{toolkit}} for this agent",
-      "saving": "Saving…",
-      "save_failed_toast": "Couldn't save — please try again",
-      "redacted_title": "Configured — hidden from your view",
-      "redacted_hint": "Only the agent's creator can view or change which apps it may use.",
-      "shared_warning": "This agent is shared. People who can run this agent may use the Composio apps you enable here. Use Private or narrow the access list if these apps expose sensitive data.",
-      "workspace_warning": "Public to workspace: any workspace member may use these Composio apps through this agent.",
-      "open_settings": "Open settings"
     }
   },
   "char_counter": {
@@ -1273,17 +1186,8 @@
     "section_runtime": "Runtime",
     "section_owner": "Owner",
     "section_model": "Model",
-    "section_type": "Type",
-    "result_count_title": "Matching agents / agents in scope",
-    "filter_label": "Filter",
     "filter_active_count_one": "{{count}} filter",
-    "filter_active_count_other": "{{count}} filters",
-    "clear_filters": "Clear filters",
-    "display": "Display",
-    "sort_by": "Sort by",
-    "direction_asc": "Ascending",
-    "direction_desc": "Descending",
-    "section_columns": "Columns"
+    "filter_active_count_other": "{{count}} filters"
   },
   "intro": {
     "title": "Hire your first AI teammate",
@@ -1404,21 +1308,5 @@
   "skill_attach": {
     "trigger_aria": "Attach a workspace skill",
     "trigger_label": "Attach"
-  },
-  "actions": {
-    "selected_one": "{{count}} selected",
-    "selected_other": "{{count}} selected",
-    "clear_selection": "Clear selection"
-  },
-  "account_field": {
-    "label": "Account",
-    "runtime_default": "Runtime default",
-    "any": "Any account",
-    "hint": "Which Freebuff account runs this agent. “Any account” picks the least busy one for each run."
-  },
-  "freebuff_account_field": {
-    "label": "Account",
-    "runtime_default": "Runtime default",
-    "hint": "Which Freebuff-CLI account runs this agent."
   }
 }

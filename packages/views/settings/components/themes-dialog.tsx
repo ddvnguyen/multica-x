@@ -40,7 +40,7 @@ import { ThemePreview, useAppliedMode, useThemeLabel } from "./theme-swatch";
  * there is nothing to manage.
  */
 export function ThemesButton() {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const [open, setOpen] = useState(false);
   const storeEnabled = useConfigStore((s) => s.themeStoreEnabled);
   const hasInstalled = useInstalledThemesStore((s) => s.themes.length > 0);
@@ -48,7 +48,7 @@ export function ThemesButton() {
   return (
     <>
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-        {t(($) => $.appearance.store.manage)}
+        {t(($) => $.settings.appearance.store.manage)}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex max-h-[min(44rem,calc(100%-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
@@ -64,7 +64,7 @@ export function ThemesButton() {
  * install is applied at once; an update leaves the theme in use as it is.
  */
 export function useStoreThemeInstall() {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const queryClient = useQueryClient();
   return useCallback(
     async (theme: StoreTheme) => {
@@ -74,7 +74,7 @@ export function useStoreThemeInstall() {
         const result = await readStoreTheme(theme);
         void queryClient.invalidateQueries({ queryKey: themeStoreKeys.themes() });
         if (!result.ok) {
-          toast.error(t(($) => $.appearance.store.install_failed, { name: theme.name }), {
+          toast.error(t(($) => $.settings.appearance.store.install_failed, { name: theme.name }), {
             description: result.errors.join("\n"),
           });
           return;
@@ -87,17 +87,17 @@ export function useStoreThemeInstall() {
           if (previous && previousVersion !== undefined) themes.installFromStore(previous, previousVersion);
           else if (previous) themes.install(previous);
           else themes.uninstall(theme.id);
-          toast.error(t(($) => $.appearance.import.storage_full));
+          toast.error(t(($) => $.settings.appearance.import.storage_full));
           return;
         }
         if (update) {
-          toast.success(t(($) => $.appearance.store.updated, { name: theme.name, version: theme.version }));
+          toast.success(t(($) => $.settings.appearance.store.updated, { name: theme.name, version: theme.version }));
         } else {
           useAppearanceStore.getState().set({ theme: theme.id });
-          toast.success(t(($) => $.appearance.store.installed_toast, { name: theme.name }));
+          toast.success(t(($) => $.settings.appearance.store.installed_toast, { name: theme.name }));
         }
       } catch (error) {
-        toast.error(t(($) => $.appearance.store.install_failed, { name: theme.name }), {
+        toast.error(t(($) => $.settings.appearance.store.install_failed, { name: theme.name }), {
           description: error instanceof Error ? error.message : undefined,
         });
       }
@@ -111,7 +111,7 @@ type Entry =
   | { kind: "store"; key: string; name: string; author: string; installed: boolean; theme: StoreTheme };
 
 function Themes() {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const storeEnabled = useConfigStore((s) => s.themeStoreEnabled);
   const listing = useQuery(storeThemesOptions(storeEnabled));
   const installed = useInstalledThemesStore((s) => s.themes);
@@ -163,11 +163,11 @@ function Themes() {
     <>
       <DialogHeader className="gap-1.5 border-b border-surface-border px-5 pt-5 pb-4">
         <DialogTitle className="flex items-center gap-2">
-          {t(($) => $.appearance.store.title)}
-          <Badge variant="secondary">{t(($) => $.appearance.import.beta)}</Badge>
+          {t(($) => $.settings.appearance.store.title)}
+          <Badge variant="secondary">{t(($) => $.settings.appearance.import.beta)}</Badge>
         </DialogTitle>
         <DialogDescription className="text-caption">
-          {storeEnabled ? t(($) => $.appearance.store.description) : t(($) => $.appearance.store.description_local)}
+          {storeEnabled ? t(($) => $.settings.appearance.store.description) : t(($) => $.settings.appearance.store.description_local)}
         </DialogDescription>
         <div className="mt-2 flex items-center gap-3">
           <div className="relative min-w-0 flex-1">
@@ -178,8 +178,8 @@ function Themes() {
             <Input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={t(($) => $.appearance.store.search)}
-              aria-label={t(($) => $.appearance.store.search)}
+              placeholder={t(($) => $.settings.appearance.store.search)}
+              aria-label={t(($) => $.settings.appearance.store.search)}
               className="pl-8"
             />
           </div>
@@ -188,9 +188,9 @@ function Themes() {
               <Switch
                 checked={installedOnly}
                 onCheckedChange={setInstalledOnly}
-                aria-label={t(($) => $.appearance.store.installed_only)}
+                aria-label={t(($) => $.settings.appearance.store.installed_only)}
               />
-              <span aria-hidden="true">{t(($) => $.appearance.store.installed_only)}</span>
+              <span aria-hidden="true">{t(($) => $.settings.appearance.store.installed_only)}</span>
             </label>
           ) : null}
         </div>
@@ -199,13 +199,13 @@ function Themes() {
         {shown.length === 0 && !loadingStore ? (
           <p className="py-12 text-center text-caption text-muted-foreground">
             {needle
-              ? t(($) => $.appearance.store.no_results, { query: query.trim() })
-              : t(($) => $.appearance.store.none_installed)}
+              ? t(($) => $.settings.appearance.store.no_results, { query: query.trim() })
+              : t(($) => $.settings.appearance.store.none_installed)}
           </p>
         ) : (
           <>
             <p className="mb-2.5 text-caption text-muted-foreground">
-              {t(($) => $.appearance.store.showing, { count: shown.length })}
+              {t(($) => $.settings.appearance.store.showing, { count: shown.length })}
             </p>
             <ul className="grid gap-3 sm:grid-cols-3">
               {shown.map((entry) => (
@@ -219,7 +219,7 @@ function Themes() {
               ))}
               {loadingStore
                 ? [0, 1, 2].map((i) => (
-                    <li key={`loading:${i}`} aria-label={i === 0 ? t(($) => $.appearance.store.loading) : undefined}>
+                    <li key={`loading:${i}`} aria-label={i === 0 ? t(($) => $.settings.appearance.store.loading) : undefined}>
                       <Skeleton className="aspect-[16/14] rounded-lg" />
                     </li>
                   ))
@@ -229,16 +229,16 @@ function Themes() {
         )}
         {storeEnabled && listing.isError && !installedOnly ? (
           <div role="alert" className="flex flex-col items-center gap-3 py-8 text-center text-caption text-muted-foreground">
-            {t(($) => $.appearance.store.error)}
+            {t(($) => $.settings.appearance.store.error)}
             <Button variant="outline" size="sm" onClick={() => void listing.refetch()}>
-              {t(($) => $.appearance.store.retry)}
+              {t(($) => $.settings.appearance.store.retry)}
             </Button>
           </div>
         ) : null}
       </div>
       {storeEnabled ? (
         <p className="border-t border-surface-border px-5 py-3 text-caption text-muted-foreground">
-          {t(($) => $.appearance.store.warning)}
+          {t(($) => $.settings.appearance.store.warning)}
         </p>
       ) : null}
     </>
@@ -284,28 +284,28 @@ function ThemeCard({
 }
 
 function StateBadge({ inUse, installed }: { inUse: boolean; installed: boolean }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   if (inUse) {
     return (
       <Badge variant="secondary" className="shrink-0 bg-brand/15 text-brand">
-        {t(($) => $.appearance.store.in_use)}
+        {t(($) => $.settings.appearance.store.in_use)}
       </Badge>
     );
   }
   if (!installed) return null;
   return (
     <Badge variant="secondary" className="shrink-0">
-      {t(($) => $.appearance.theme.installed)}
+      {t(($) => $.settings.appearance.theme.installed)}
     </Badge>
   );
 }
 
 function UseButton({ id, inUse }: { id: string; inUse: boolean }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const set = useAppearanceStore((s) => s.set);
   return (
     <Button variant="outline" size="xs" disabled={inUse} onClick={() => set({ theme: id })}>
-      {inUse ? t(($) => $.appearance.store.in_use) : t(($) => $.appearance.store.use)}
+      {inUse ? t(($) => $.settings.appearance.store.in_use) : t(($) => $.settings.appearance.store.use)}
     </Button>
   );
 }
@@ -326,7 +326,7 @@ function useRemoveTheme(id: string) {
  * the themes folder is removed by deleting its folder.
  */
 function LocalThemeCard({ theme, name }: { theme: Theme; name: string }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const mode = useAppliedMode();
   const inFolder = useInstalledThemesStore((s) => theme.id in s.folders);
   const inUse = useAppearanceStore((s) => s.theme === theme.id);
@@ -343,10 +343,10 @@ function LocalThemeCard({ theme, name }: { theme: Theme; name: string }) {
       badge={<StateBadge inUse={inUse} installed />}
       subtitle={
         inFolder
-          ? t(($) => $.appearance.theme.folder)
+          ? t(($) => $.settings.appearance.theme.folder)
           : theme.author
-            ? t(($) => $.appearance.store.by, { author: theme.author })
-            : t(($) => $.appearance.theme.installed)
+            ? t(($) => $.settings.appearance.store.by, { author: theme.author })
+            : t(($) => $.settings.appearance.theme.installed)
       }
     >
       {!inFolder ? (
@@ -354,9 +354,9 @@ function LocalThemeCard({ theme, name }: { theme: Theme; name: string }) {
           variant="ghost"
           size="xs"
           onClick={remove}
-          aria-label={t(($) => $.appearance.theme.remove, { name })}
+          aria-label={t(($) => $.settings.appearance.theme.remove, { name })}
         >
-          {t(($) => $.appearance.store.remove)}
+          {t(($) => $.settings.appearance.store.remove)}
         </Button>
       ) : null}
       <UseButton id={theme.id} inUse={inUse} />
@@ -365,7 +365,7 @@ function LocalThemeCard({ theme, name }: { theme: Theme; name: string }) {
 }
 
 function StoreThemeCard({ theme }: { theme: StoreTheme }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const locale = useLocale();
   const appMode = useAppliedMode();
   const supported = theme.screenshots.length > 0 ? theme.screenshots : theme.modes;
@@ -401,7 +401,7 @@ function StoreThemeCard({ theme }: { theme: StoreTheme }) {
                 onChange={setMode}
                 buttonClassName="px-1.5 py-0 text-caption"
                 options={supported.map(
-                  (m) => [m, m === "light" ? t(($) => $.appearance.mode.light) : t(($) => $.appearance.mode.dark)] as const,
+                  (m) => [m, m === "light" ? t(($) => $.settings.appearance.mode.light) : t(($) => $.settings.appearance.mode.dark)] as const,
                 )}
               />
             </div>
@@ -418,14 +418,14 @@ function StoreThemeCard({ theme }: { theme: StoreTheme }) {
           className="-mr-1.5 ml-auto text-muted-foreground"
           onClick={() => openExternal(`https://github.com/${theme.repo}`)}
           title={theme.repo}
-          aria-label={t(($) => $.appearance.store.source, { repo: theme.repo })}
+          aria-label={t(($) => $.settings.appearance.store.source, { repo: theme.repo })}
         >
           <ExternalLink />
         </Button>
       }
       subtitle={[
-        t(($) => $.appearance.store.by, { author: theme.author }),
-        t(($) => $.appearance.store.downloads, {
+        t(($) => $.settings.appearance.store.by, { author: theme.author }),
+        t(($) => $.settings.appearance.store.downloads, {
           count: theme.downloads,
           downloads: new Intl.NumberFormat(locale, { notation: "compact" }).format(theme.downloads),
         }),
@@ -438,31 +438,31 @@ function StoreThemeCard({ theme }: { theme: StoreTheme }) {
           size="xs"
           disabled={busy}
           onClick={remove}
-          aria-label={t(($) => $.appearance.theme.remove, { name: theme.name })}
+          aria-label={t(($) => $.settings.appearance.theme.remove, { name: theme.name })}
         >
-          {t(($) => $.appearance.store.remove)}
+          {t(($) => $.settings.appearance.store.remove)}
         </Button>
       ) : null}
       {state === "update" ? (
         <Button size="xs" disabled={busy} onClick={() => void get()}>
-          {busy ? t(($) => $.appearance.store.installing) : t(($) => $.appearance.store.update, { version: theme.version })}
+          {busy ? t(($) => $.settings.appearance.store.installing) : t(($) => $.settings.appearance.store.update, { version: theme.version })}
         </Button>
       ) : null}
       {state === "available" ? (
         <Button size="xs" disabled={busy} onClick={() => void get()}>
-          {busy ? t(($) => $.appearance.store.installing) : t(($) => $.appearance.store.install)}
+          {busy ? t(($) => $.settings.appearance.store.installing) : t(($) => $.settings.appearance.store.install)}
         </Button>
       ) : onDevice ? (
         <UseButton id={theme.id} inUse={inUse} />
       ) : (
-        <span className="text-caption text-muted-foreground">{t(($) => $.appearance.store.taken)}</span>
+        <span className="text-caption text-muted-foreground">{t(($) => $.settings.appearance.store.taken)}</span>
       )}
     </ThemeCard>
   );
 }
 
 function Screenshot({ theme, mode }: { theme: StoreTheme; mode: StoreThemeMode }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const shot = useQuery(storeThemeScreenshotOptions(theme, mode));
   const url = useObjectUrl(shot.data);
   return (
@@ -470,9 +470,9 @@ function Screenshot({ theme, mode }: { theme: StoreTheme; mode: StoreThemeMode }
       {url ? (
         <img
           src={url}
-          alt={t(($) => $.appearance.store.screenshot_alt, {
+          alt={t(($) => $.settings.appearance.store.screenshot_alt, {
             name: theme.name,
-            mode: mode === "light" ? t(($) => $.appearance.mode.light) : t(($) => $.appearance.mode.dark),
+            mode: mode === "light" ? t(($) => $.settings.appearance.mode.light) : t(($) => $.settings.appearance.mode.dark),
           })}
           className="size-full object-cover object-top"
           draggable={false}
@@ -481,7 +481,7 @@ function Screenshot({ theme, mode }: { theme: StoreTheme; mode: StoreThemeMode }
         <Skeleton className="size-full rounded-none" />
       ) : (
         <div className="flex size-full items-center justify-center text-caption text-muted-foreground">
-          {t(($) => $.appearance.store.no_preview)}
+          {t(($) => $.settings.appearance.store.no_preview)}
         </div>
       )}
     </div>
