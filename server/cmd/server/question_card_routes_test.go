@@ -23,8 +23,8 @@ func TestQuestionCardRoutes_WorkspaceScoped(t *testing.T) {
 	// Create a test issue.
 	issueID := uuid.NewString()
 	if _, err := testPool.Exec(ctx, `
-		INSERT INTO issue (id, workspace_id, title, status, created_by)
-		VALUES ($1, $2, 'Route test issue', 'todo', $3)
+		INSERT INTO issue (id, workspace_id, title, status, creator_type, creator_id)
+		VALUES ($1, $2, 'Route test issue', 'todo', 'member', $3)
 	`, issueID, testWorkspaceID, testUserID); err != nil {
 		t.Fatalf("insert issue: %v", err)
 	}
