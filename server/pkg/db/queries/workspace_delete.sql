@@ -518,6 +518,12 @@ deleted_agent_tiers AS (
     DELETE FROM agent_tier
     WHERE agent_id IN (SELECT id FROM ws_agents)
 ),
+deleted_tier_session_leases AS (
+    -- M-959: hour-quota (1-hour paid lease) ledger. Workspace-owned via
+    -- workspace_id with no FKs per repo rule, so teardown deletes it
+    -- directly, before the tiers/members it references.
+    DELETE FROM tier_session_lease WHERE workspace_id = $1
+),
 deleted_model_tier_members AS (
     -- M-481: tier members belong to model_tier (no FKs). Delete before tiers.
     DELETE FROM model_tier_member
