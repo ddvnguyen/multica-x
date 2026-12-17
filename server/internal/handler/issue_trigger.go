@@ -688,7 +688,7 @@ func (h *Handler) foldMentionCommentsIntoTask(ctx context.Context, taskID pgtype
 	}
 
 	// Use transaction to ensure atomicity: if UPDATE fails, don't DELETE (Architect fix #3)
-	tx, err := h.DB.Begin(ctx)
+	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		slog.Error("M-994 foldMentionCommentsIntoTask: failed to begin transaction", "error", err)
 		return
