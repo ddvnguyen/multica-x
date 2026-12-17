@@ -58,7 +58,6 @@ import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { StatusIcon, StatusPicker, PriorityIcon, PriorityPicker, StagePicker, AssigneePicker, StartDatePicker, DueDatePicker, LabelPicker } from "../issues/components";
 import { useRecordAssigneePick } from "../issues/components/pickers/assignee-picker";
-import { TierPickRow } from "../issues/components/pickers/tier-pick-row";
 import { isRoleAgent, useAgentRoleTypeEnabled } from "@multica/core/agents";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import { maxSiblingStage } from "../issues/components/pickers/stage-picker";
@@ -380,14 +379,17 @@ export function ManualCreatePanel({
   };
   const updateStatus = (v: IssueStatus) => { setStatus(v); setManual({ status: v }); };
   const updatePriority = (v: IssuePriority) => { setPriority(v); setShared({ priority: v }); };
-  const updateAssignee = (type?: IssueAssigneeType, id?: string) => {
+  const updateAssignee = (type?: IssueAssigneeType, id?: string, nextTierId?: string | null) => {
     // Re-picking the current assignee is not a new pick; clearing drops it.
     const changed = type !== assigneeType || id !== assigneeId;
     setAssigneeType(type); setAssigneeId(id);
     setAssigneeCleared(!id);
     // A pinned tier belongs to the Role it was picked for: a new assignee (or
     // a cleared one) drops it rather than carrying it to an unrelated run.
+    // M-957: the pick itself can carry the Role's tier choice (a tier id, or
+    // null for Auto when the tier step omitted it).
     if (changed) setTierId(null);
+    if (nextTierId !== undefined) setTierId(nextTierId);
     setManual({
       assigneeType: type,
       assigneeId: id,
@@ -1147,7 +1149,12 @@ export function ManualCreatePanel({
                   onUpdate={(u) => updateAssignee(
                     u.assignee_type ?? undefined,
                     u.assignee_id ?? undefined,
+                    // M-957: picking a Role opens the tier step and commits
+                    // {assignee, tier_id?} in one update; Auto carries none.
+                    u.tier_id ?? null,
                   )}
+                  tierPick
+                  tierId={isRoleSelected ? tierId : undefined}
                   recordPicks={false}
                   triggerRender={<PillButton />}
                   tooltip={tIssues(($) => $.detail.prop_assignee)}
@@ -1489,15 +1496,6 @@ export function ManualCreatePanel({
               </DropdownMenu>
             </div>
 
-            {/* M-852: Role-only tier for this issue's first run (M-359/M-633
-                semantics), shared with quick create. */}
-            {isRoleSelected && (
-              <TierPickRow
-                tierId={tierId}
-                tierRole={selectedAgent?.tier_role || undefined}
-                onPick={setTierId}
-              />
-            )}
 
             {unavailablePropertyRemoved && (
               <p role="alert" className="px-5 pb-3 text-caption text-destructive">

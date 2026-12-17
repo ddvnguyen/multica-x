@@ -10,6 +10,7 @@ import {
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockQuickCreateIssue = vi.hoisted(() => vi.fn());
 type VoiceOptions = { insert: (text: string) => boolean; submit?: () => void };
@@ -141,8 +142,15 @@ const mockSquadsData = vi.hoisted(
 );
 
 const mockAgentsData = vi.hoisted(
-  () => ({ list: [] as Array<{ id: string; name: string; archived_at: string | null; runtime_id: string }> }),
+  () => ({ list: [] as Array<{ id: string; name: string; archived_at: string | null; runtime_id: string; subtype?: string; tier_role?: string }> }),
 );
+
+// M-957: mutable Role-flag + tier fixtures so a test can opt into the Role
+// tier flow without re-mocking the whole module.
+const mockRoleState = vi.hoisted(() => ({
+  enabled: false,
+  tiers: [] as Array<{ id: string; name: string; enabled: boolean; idx: number; provider?: string; model?: string }>,
+}));
 
 // Per-test override for the runtimes list. Non-admin members receive a
 // filtered list (ListVisibleAgentRuntimes) that omits other members' private
@@ -169,6 +177,9 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
     if (queryKey[0] === "workspaces" && queryKey[2] === "squads") {
       return { data: mockSquadsData.list };
     }
+    if (queryKey[0] === "workspaces" && queryKey[2] === "tiers") {
+      return { data: mockRoleState.tiers };
+    }
     switch (queryKey[0]) {
       case "members":
         return { data: [{ user_id: "user-1", role: "admin" }] };
@@ -182,6 +193,9 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
         return { data: [] };
     }
   },
+  // M-957: TierPickFlow fetches one member list per tier; the fixtures use the
+  // tier's legacy provider/model columns.
+  useQueries: ({ queries }: { queries: unknown[] }) => queries.map(() => ({ data: [] })),
   };
 });
 
@@ -217,8 +231,8 @@ vi.mock("@multica/core/hooks", () => ({
 vi.mock("@multica/core/agents", () => ({
   isAgentRuntimeBound: () => true,
   isAgentRunnable: () => true,
-  isRoleAgent: () => false,
-  useAgentRoleTypeEnabled: () => false,
+  isRoleAgent: (a?: { subtype?: string }) => a?.subtype === "role",
+  useAgentRoleTypeEnabled: () => mockRoleState.enabled,
 }));
 
 vi.mock("@multica/core/paths", () => ({
@@ -243,6 +257,9 @@ vi.mock("@multica/core/workspace/queries", () => ({
   }),
   modelTiersOptions: (wsId: string) => ({
     queryKey: ["workspaces", wsId, "tiers"],
+  }),
+  modelTierMembersOptions: (wsId: string, tierId: string) => ({
+    queryKey: ["workspaces", wsId, "tiers", tierId, "members"],
   }),
 }));
 
@@ -287,6 +304,7 @@ vi.mock("@multica/core/auth", () => ({
 vi.mock("@multica/core/runtimes", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/runtimes")>()),
   runtimeListOptions: () => ({ queryKey: ["runtimes"] }),
+  runtimeModelsOptions: (runtimeId: string) => ({ queryKey: ["models", runtimeId] }),
 }));
 
 
@@ -536,10 +554,15 @@ function pickerRow(name: RegExp) {
 }
 
 function renderPanel(props: React.ComponentProps<typeof AgentCreatePanel>) {
+  // TierPickFlow uses useQueries (real in this suite), so give the tree a
+  // Query client when the Role tier step mounts.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <I18nProvider locale="en" resources={TEST_RESOURCES}>
-      <AgentCreatePanel {...props} />
-    </I18nProvider>,
+    <QueryClientProvider client={client}>
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <AgentCreatePanel {...props} />
+      </I18nProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -1468,5 +1491,50 @@ describe("AgentCreatePanel", () => {
 
       expect(chipNames()).toEqual(["Cyd", "Dex", "Bohan"]);
     });
+  });
+});
+
+// M-957: Role tier selection lives inside the ActorPicker popover and the
+// selected tier renders inline in the actor chip — no detached tier row.
+describe("Role tier inside the actor control (M-957)", () => {
+  it("shows #auto in the chip, opens the flat tier step, and submits the pick", async () => {
+    const user = userEvent.setup();
+    mockRoleState.enabled = true;
+    mockRoleState.tiers = [
+      { id: "tier-a", name: "gemini-neon", enabled: true, idx: 0, provider: "freebuff", model: "gemini-neon" },
+    ];
+    mockAgentsData.list = [
+      { id: "role-1", name: "Picky", subtype: "role", tier_role: "engineer", archived_at: null, runtime_id: "runtime-1" },
+    ];
+    mockQuickCreateStore.actorCreateCounts = { "agent:role-1": 3 };
+    try {
+      renderPanel({ onClose: vi.fn(), isExpanded: false, setIsExpanded: vi.fn() });
+
+      // The chip for the selected Role carries the Auto tag inline.
+      expect(screen.getByTestId("actor-tier-tag")).toHaveTextContent("#auto");
+      expect(screen.queryByText("Auto tier")).not.toBeInTheDocument();
+
+      // Re-pick the Role from the list: the flat tier step opens.
+      await user.click(pickerRow(/Picky/));
+      expect(await screen.findByText("#gemini-neon")).toBeInTheDocument();
+      expect(screen.getAllByText("gemini-neon").length).toBeGreaterThan(0);
+
+      await user.click(screen.getByText("#gemini-neon"));
+      expect(screen.getByTestId("actor-tier-tag")).toHaveTextContent("#gemini-neon");
+
+      await user.type(
+        screen.getByPlaceholderText(/Tell the agent what to do/),
+        "pin the tier",
+      );
+      await user.click(screen.getByRole("button", { name: /^Create$/i }));
+      await waitFor(() => {
+        expect(mockQuickCreateIssue).toHaveBeenCalledWith(
+          expect.objectContaining({ agent_id: "role-1", tier_id: "tier-a" }),
+        );
+      });
+    } finally {
+      mockRoleState.enabled = false;
+      mockRoleState.tiers = [];
+    }
   });
 });
