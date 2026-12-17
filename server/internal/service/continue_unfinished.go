@@ -143,6 +143,13 @@ func (s *TaskService) continueUnfinishedInTx(ctx context.Context, qtx *db.Querie
 	if mode == "off" {
 		return "suppressed:mode_off", "", nil
 	}
+	// A card parked via M-705 metadata `wait` is owned by the Orchestrator
+	// (it owns waits and their timeouts); the turn-end router must not queue
+	// continuation / Orchestrator / Leader / Architect runs for it. Applies on
+	// every route, including green-PR and failed-run (M-973 U3).
+	if hasMetadataWait(issue.Metadata) {
+		return "suppressed:metadata_wait", "", nil
+	}
 	_, sourceDestination := turnEndRouterTaskRouting(task)
 	// A run by a consulted agent (a comment/mention trigger) can carry no
 	// workflow_step. decideTurnEndRouter already binds such a run to the
@@ -324,6 +331,42 @@ func issueReviewHeadSHA(ctx context.Context, q *db.Queries, issueID pgtype.UUID)
 	return headSHA, true
 }
 
+// hasMetadataWait reports whether an issue carries a non-empty M-705 `wait`
+// metadata entry. Such a card is parked on a fact the Orchestrator owns (with
+// its own timeout); the turn-end router must not derive continuation or
+// reroute runs for it.
+func hasMetadataWait(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var values map[string]json.RawMessage
+	if json.Unmarshal(raw, &values) != nil {
+		return false
+	}
+	v, ok := values["wait"]
+	if !ok || len(v) == 0 {
+		return false
+	}
+	// null
+	if string(v) == "null" {
+		return false
+	}
+	var s string
+	if json.Unmarshal(v, &s) == nil {
+		return strings.TrimSpace(s) != ""
+	}
+	var b bool
+	if json.Unmarshal(v, &b) == nil {
+		return b
+	}
+	var n float64
+	if json.Unmarshal(v, &n) == nil {
+		return n != 0
+	}
+	// Any other non-empty primitive (shouldn't happen for flat KV) counts.
+	return true
+}
+
 func turnEndRouterModeFromSettings(settings []byte) string {
 	var values map[string]json.RawMessage
 	if json.Unmarshal(settings, &values) != nil {
@@ -466,7 +509,7 @@ func progressSince(ctx context.Context, qtx *db.Queries, issue db.Issue, prev db
 	})
 	if err == nil {
 		for _, a := range acts {
-			if a.CreatedAt.Time.After(after) && a.Action == "status_changed" {
+			if a.CreatedAt.Time.After(after) && (a.Action == "status_changed" || a.Action == "assignee_changed") {
 				return true
 			}
 		}
@@ -562,6 +605,8 @@ func ContinuationReminderForOutcome(outcome string) string {
 		return "No follow-up was queued because the quota ledger could not be read."
 	case "suppressed:switch_off":
 		return "No follow-up was queued because the workflow has continuation disabled."
+	case "suppressed:metadata_wait":
+		return "No follow-up was queued because the issue is parked on an Orchestrator-owned wait."
 	case "suppressed:status_moved", "suppressed:reassigned":
 		return "No follow-up was queued because the issue moved to another step or assignee."
 	case "error":
