@@ -400,6 +400,7 @@
     "runs_timeline": {
       "detail_session": "세션",
       "detail_session_start": "세션 시작",
+      "detail_session_start_reason": "Session start reason",
       "detail_work_dir": "작업 디렉터리",
       "session_start_fresh": "새 세션",
       "session_start_resumed": "재개(웜)",
@@ -865,6 +866,11 @@
       "description_label": "설명",
       "duplicate": "이미 추가된 저장소입니다.",
       "actions_aria": "{{url}} 작업"
+    },
+    "issue_statuses": {
+      "closes_barrier": "스테이지 장벽 닫기",
+      "closes_barrier_hint": "이슈가 이 상태에 도달하면 이후 스테이지의 하위 이슈가 대기를 멈춥니다. 수동 차단은 Done 또는 Cancelled에서만 닫힙니다. 이 설정을 변경해도 기존 이슈는 업데이트되지 않으며, 대기 중인 차단 알림은 다음 주기에 평가됩니다.",
+      "closes_barrier_failed": "장벽 설정을 저장하지 못했습니다."
     }
   },
   "inbox": {

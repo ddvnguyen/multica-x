@@ -404,6 +404,7 @@
     "runs_timeline": {
       "detail_session": "セッション",
       "detail_session_start": "セッション開始",
+      "detail_session_start_reason": "Session start reason",
       "detail_work_dir": "作業ディレクトリ",
       "session_start_fresh": "新規",
       "session_start_resumed": "再開（ウォーム）",
@@ -869,6 +870,11 @@
       "description_label": "説明",
       "duplicate": "このリポジトリは追加済みです。",
       "actions_aria": "{{url}} の操作"
+    },
+    "issue_statuses": {
+      "closes_barrier": "ステージバリアを閉じる",
+      "closes_barrier_hint": "課題がこのステータスに達すると、後続ステージのサブ課題は待機をやめます。手動ブロッカーは Done または Cancelled でのみ閉じます。この変更は既存の課題を更新せず、待機中のブロッカー通知は次のティックで評価されます。",
+      "closes_barrier_failed": "バリア設定を保存できませんでした。"
     }
   },
   "inbox": {

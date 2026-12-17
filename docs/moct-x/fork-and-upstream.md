@@ -57,9 +57,22 @@ identity plumbing from upstream `health.go` is not adopted (the fork
 endpoint is unused by the fork daemon). The Inbox bar moved upstream from
 the composer dock to the issue header (new `inbox.bar({openMoreMenu,
 guest})` host API); the fork dock slot was not restored, only
-`COMPOSER_DOCK_GAP` was kept for the timeline scroll offset. Fork locale
-strings stay in the `moct` namespace; upstream locale JSON carries no
-fork-only keys.
+`COMPOSER_DOCK_GAP` was kept for the timeline scroll offset. The
+upstream Activity tab rework (MUL-11089) replaces fork M-944's
+newest-first folded stream (fork test updated to the adopted behavior;
+restoring the fork stream would be a separate flag). Claude async-launch
+fork semantics (M-971) and the droid MCP strip-and-warn policy (M-673)
+also stay over the upstream variants. Fork locale strings for the
+`inbox` and `issues` namespaces live in the `moct` namespace (including
+the M-1008 runs-timeline session keys and the M-1007 barrier-status
+settings keys); the 14 older namespaces still carry fork keys under 312
+legacy `FORK_OWNED_PREFIXES` entries in
+`packages/views/locales/fork-owned-keys.ts` — draining those into `moct`
+is a deferred mechanical follow-up, not part of this sync. The M-1007
+barrier migration landed on the lane as `814_barrier_closing_statuses`
+(PR #601); it moved to the fork series as
+`959_barrier_closing_statuses` with a renumber-ledger entry, since
+upstream `v0.16.1` spends 814 on `lark_app_connection`.
 
 When the rendering base moves, update `packages/dsh-plugin/FORK.md` in the
 same change as the island adaptation. Its policy calls for plugin tests,

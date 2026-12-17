@@ -400,6 +400,7 @@
     "runs_timeline": {
       "detail_session": "工作階段",
       "detail_session_start": "工作階段開始",
+      "detail_session_start_reason": "Session start reason",
       "detail_work_dir": "工作目錄",
       "session_start_fresh": "全新",
       "session_start_resumed": "續接（快取熱）",
@@ -865,6 +866,11 @@
       "description_label": "描述",
       "duplicate": "這個倉庫已經新增過了。",
       "actions_aria": "{{url}} 的操作"
+    },
+    "issue_statuses": {
+      "closes_barrier": "關閉階段屏障",
+      "closes_barrier_hint": "當任務進入此狀態時，後續階段的子任務將不再等待。手動阻塞仍僅在 Done 或 Cancelled 時關閉。變更此設定不會更新現有任務；已設定的阻塞喚醒會在下一週期評估。",
+      "closes_barrier_failed": "無法儲存屏障設定。"
     }
   },
   "inbox": {

@@ -1241,7 +1241,7 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
         )}
         {startReason && (
           <>
-            <dt className="text-muted-foreground">{t(($) => $.runs_timeline.detail_session_start_reason)}</dt>
+            <dt className="text-muted-foreground">{tMoct2(($) => $.issues.runs_timeline.detail_session_start_reason)}</dt>
             <dd className="min-w-0 break-words font-mono text-micro">{startReason}</dd>
           </>
         )}

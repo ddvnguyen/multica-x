@@ -400,6 +400,7 @@
     "runs_timeline": {
       "detail_session": "会话",
       "detail_session_start": "会话开始",
+      "detail_session_start_reason": "Session start reason",
       "detail_work_dir": "工作目录",
       "session_start_fresh": "全新",
       "session_start_resumed": "续接（缓存热）",
@@ -865,6 +866,11 @@
       "description_label": "描述",
       "duplicate": "这个仓库已经添加过了。",
       "actions_aria": "{{url}} 的操作"
+    },
+    "issue_statuses": {
+      "closes_barrier": "关闭阶段屏障",
+      "closes_barrier_hint": "当任务进入此状态时，后续阶段的子任务将不再等待。手动阻塞仍仅在 Done 或 Cancelled 时关闭。更改此设置不会更新现有任务；已设置的阻塞唤醒会在下一个周期评估。",
+      "closes_barrier_failed": "无法保存屏障设置。"
     }
   },
   "inbox": {

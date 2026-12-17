@@ -1089,15 +1089,7 @@
     "detail_cache": "キャッシュヒット",
     "cache_hit_value": "{{percent}} · {{amount}} 節約",
     "detail_time": "時刻",
-    "detail_branch": "ブランチ",
-    "stat_elapsed": "Elapsed",
-    "detail_session": "Session",
-    "detail_session_start": "Session start",
-    "detail_session_start_reason": "Session start reason",
-    "detail_work_dir": "Work dir",
-    "session_start_fresh": "Fresh",
-    "session_start_resumed": "Resumed (warm)",
-    "session_start_seeded": "Seeded from {{session}}"
+    "detail_branch": "ブランチ"
   },
   "terminate_dialog": {
     "title": "この実行を停止しますか？",

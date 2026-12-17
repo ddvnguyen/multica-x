@@ -409,6 +409,7 @@
     "runs_timeline": {
       "detail_session": "Session",
       "detail_session_start": "Démarrage de session",
+      "detail_session_start_reason": "Session start reason",
       "detail_work_dir": "Répertoire de travail",
       "session_start_fresh": "Nouvelle",
       "session_start_resumed": "Reprise (cache chaud)",
@@ -881,6 +882,11 @@
       "description_label": "Description",
       "duplicate": "Ce dépôt est déjà ajouté.",
       "actions_aria": "Actions pour {{url}}"
+    },
+    "issue_statuses": {
+      "closes_barrier": "Ferme les barrières d'étape",
+      "closes_barrier_hint": "Lorsqu'une tâche atteint ce statut, les sous-tâches des étapes suivantes cessent d'attendre. Les blocages manuels ne se ferment qu'en Done ou Cancelled. Modifier ce réglage ne met pas à jour les tâches existantes ; les alertes de blocage déjà armées sont évaluées au cycle suivant.",
+      "closes_barrier_failed": "Impossible d'enregistrer le réglage des barrières."
     }
   },
   "inbox": {

@@ -559,6 +559,7 @@
     "runs_timeline": {
       "detail_session": "Session",
       "detail_session_start": "Session start",
+      "detail_session_start_reason": "Session start reason",
       "detail_work_dir": "Work dir",
       "session_start_fresh": "Fresh",
       "session_start_resumed": "Resumed (warm)",
@@ -1064,6 +1065,11 @@
       "description_label": "Description",
       "duplicate": "This repository is already added.",
       "actions_aria": "Actions for {{url}}"
+    },
+    "issue_statuses": {
+      "closes_barrier": "Closes stage barriers",
+      "closes_barrier_hint": "When an issue reaches this status, staged sub-issues in later stages stop waiting. Manual blockers still close only on Done or Cancelled. Changing this does not update existing issues; armed blocker wakeups are evaluated on the next tick.",
+      "closes_barrier_failed": "Could not save the barrier setting."
     }
   },
   "inbox": {

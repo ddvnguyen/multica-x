@@ -409,6 +409,7 @@
     "runs_timeline": {
       "detail_session": "Session",
       "detail_session_start": "Session start",
+      "detail_session_start_reason": "Session start reason",
       "detail_work_dir": "Work dir",
       "session_start_fresh": "Fresh",
       "session_start_resumed": "Resumed (warm)",
@@ -881,6 +882,11 @@
       "edit": "Editar",
       "edit_title": "Editar repositorio",
       "url_label": "URL del repositorio"
+    },
+    "issue_statuses": {
+      "closes_barrier": "Cierra barreras de etapa",
+      "closes_barrier_hint": "Cuando una tarea alcanza este estado, las subtareas por etapas posteriores dejan de esperar. Los bloqueos manuales solo se cierran en Done o Cancelled. Cambiar esto no actualiza las tareas existentes; los avisos de bloqueo ya armados se evalúan en el siguiente ciclo.",
+      "closes_barrier_failed": "No se pudo guardar la configuración de barreras."
     }
   },
   "inbox": {
