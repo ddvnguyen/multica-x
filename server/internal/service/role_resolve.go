@@ -309,7 +309,7 @@ func (s *TaskService) resolveRoleTierWithOverride(ctx context.Context, role db.A
 	}
 	// M-935: warm-session affinity before the cost ladder (same contract as
 	// the Agent auto path).
-	if res, ok := s.warmAffinityResolution(ctx, role, issueID, override.ThreadCommentID, override.SkipWarmAffinity, eligible, membersByTier, runtimes, required); ok {
+	if res, ok := s.warmAffinityResolution(ctx, role, issueID, override.ThreadCommentID, override.SkipWarmAffinity, false, eligible, membersByTier, runtimes, required); ok {
 		return res, nil
 	}
 	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
@@ -456,7 +456,7 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 	if minDiff := s.roleMinDifficulty(ctx, role.WorkspaceID, roleKey, tier.ID); taskDifficulty(important, complex) < minDiff {
 		return none, false
 	}
-	res, err := s.stampExplicitTier(ctx, tier)
+	res, err := s.stampExplicitTierWarm(ctx, role, tier, issueID, override.ThreadCommentID, override.SkipWarmAffinity)
 	if err != nil {
 		return none, false
 	}
@@ -503,7 +503,7 @@ func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent
 	if override.TierID.Valid {
 		tier, terr := s.roleExplicitTier(ctx, role, roleKey, override.TierID, override.Requester)
 		if terr == nil {
-			stamp, serr := s.stampExplicitTier(ctx, tier)
+			stamp, serr := s.stampExplicitTierWarm(ctx, role, tier, issueID, override.ThreadCommentID, override.SkipWarmAffinity)
 			if serr == nil {
 				return stamp, pgtype.Bool{}, false, nil
 			}
@@ -531,18 +531,9 @@ func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent
 	// resolver; it never parks or fails the enqueue on its own.
 	if override.ThreadCommentID.Valid {
 		if res, ok := s.roleThreadTierResolution(ctx, role, roleKey, issueID, properties, override); ok {
-			// M-935: the thread keeps its tier choice; affinity only picks
-			// the member inside it (warm session member when healthy).
-			if !override.SkipWarmAffinity && res.tierID.Valid {
-				if tier, terr := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
-					ID: res.tierID, WorkspaceID: role.WorkspaceID,
-				}); terr == nil {
-					membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, []db.ModelTier{tier})
-					if warm, wok := s.warmMemberInTier(ctx, role, tier, membersByTier, runtimes, issueID, override.ThreadCommentID); wok {
-						return warm, pgtype.Bool{}, false, nil
-					}
-				}
-			}
+			// M-935/M-1009: the thread keeps its tier choice; member
+			// affinity (warm session member when healthy) already ran
+			// inside roleThreadTierResolution's warm-aware stamp.
 			return res, pgtype.Bool{}, false, nil
 		}
 	}

@@ -144,6 +144,10 @@ deleted_moct_pending AS (
     DELETE FROM moct_pending_notified
     WHERE moct_pending_notified.workspace_id = $1
 ),
+deleted_owner_presence_state AS (
+    DELETE FROM owner_presence_state
+    WHERE owner_presence_state.workspace_id = $1
+),
 deleted_workspace_mcp_servers AS (
     DELETE FROM workspace_mcp_server
     WHERE workspace_mcp_server.workspace_id = $1
@@ -154,6 +158,10 @@ WHERE workspace_invitation.workspace_id = $1
 
 // M-570: the pending-announcement gate is workspace-scoped and carries no
 // history worth keeping past the workspace itself.
+// M-833: owner presence state lives one row per workspace and must be purged
+// by the workspace teardown so the return-digest manifest stays honest.
+// Moved to 952 (owner_presence_state was 951) to keep the numeric sequence
+// monotonic with the new table; the delete still runs in leaf-data teardown.
 // M-567 agent-role rows name agents outside the workspace; the manifest owns
 // the decision, the workspace library rows delete with their workspace.
 func (q *Queries) DeleteWorkspaceAdministration(ctx context.Context, workspaceID pgtype.UUID) error {

@@ -955,7 +955,7 @@ function CommentRow({
           {authorName}
         </span>
         {entry.actor_type === "agent" && (runStamp.tierId || runStamp.modelOverride) && (
-          <TierBadge {...runStamp} showModel />
+          <TierBadge {...runStamp} />
         )}
         <Tooltip>
           <TooltipTrigger
@@ -1617,7 +1617,7 @@ function CommentCardImpl({
                     {rootAuthorName}
                   </span>
                   {entry.actor_type === "agent" && (rootRunStamp.tierId || rootRunStamp.modelOverride) && (
-                    <TierBadge {...rootRunStamp} showModel />
+                    <TierBadge {...rootRunStamp} />
                   )}
                   <Tooltip>
                     <TooltipTrigger

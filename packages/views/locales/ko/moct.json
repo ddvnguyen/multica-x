@@ -895,6 +895,7 @@
     "types": {
       "agent_question": "답변 대기",
       "memory_pending": "승인 대기 중인 메모리",
+      "owner_return_digest": "Owner returned",
       "plan_review": "계획 승인 대기"
     }
   }

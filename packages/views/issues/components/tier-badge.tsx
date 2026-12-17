@@ -26,17 +26,17 @@ import { useT } from "../../i18n";
  * for older payloads that only carry the id, and an opaque model id is
  * resolved through the runtime's catalog label when `runtimeId` is known.
  *
- * `showModel` puts the concrete model on the badge itself (used where the
- * surrounding surface has no model column); otherwise the model is named in
- * the tooltip. Renders nothing only when the run carries neither a tier nor a
- * model stamp (legacy single-runtime run).
+ * M-999: the badge is the minimal compact tier label only — a single name with
+ * the layers icon. Everything else (model, explicit/auto, parked, quality
+ * flags, failover lineage) lives in the tooltip so rows stay quiet. Renders
+ * nothing only when the run carries neither a tier nor a model stamp (legacy
+ * single-runtime run).
  */
 export function TierBadge({
   tierId,
   tierName,
   modelOverride,
   runtimeId,
-  showModel = false,
   explicit,
   parked,
   fallback,
@@ -50,8 +50,6 @@ export function TierBadge({
   modelOverride?: string | null;
   /** Runtime that served the run; resolves an opaque model id to its label. */
   runtimeId?: string | null;
-  /** Render the model next to the tier name on the badge itself. */
-  showModel?: boolean;
   explicit?: boolean;
   parked?: boolean;
   /** M-423: stamped tier missed the required quality floor. */
@@ -101,12 +99,7 @@ export function TierBadge({
     : explicit
       ? tMoct(($) => $.issues.execution_log.tier_explicit_detail, { name: label })
       : tMoct(($) => $.issues.execution_log.tier_auto_detail, { name: label });
-  const short = parked
-    ? tMoct(($) => $.issues.execution_log.tier_parked_short, { name: label })
-    : explicit
-      ? tMoct(($) => $.issues.execution_log.tier_explicit_short, { name: label })
-      : label;
-  const text = showModel && model ? `${short} · ${model}` : short;
+  const text = label;
   const failoverName = failoverFrom?.tierName?.trim() || failoverFrom?.tierId?.slice(0, 8) || "";
   const failoverReason = failoverFrom?.reason?.trim() || "";
   const failoverLine =

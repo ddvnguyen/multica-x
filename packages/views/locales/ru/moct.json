@@ -667,7 +667,8 @@
       "col_updates": "За время отсрочки"
     },
     "types": {
-      "memory_pending": "Память ожидает подтверждения"
+      "memory_pending": "Память ожидает подтверждения",
+      "owner_return_digest": "Owner returned"
     }
   }
 }

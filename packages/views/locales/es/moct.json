@@ -911,6 +911,7 @@
     "types": {
       "agent_question": "Needs your answer",
       "memory_pending": "Memoria pendiente de aprobación",
+      "owner_return_digest": "Owner returned",
       "plan_review": "Plan ready for review"
     }
   }

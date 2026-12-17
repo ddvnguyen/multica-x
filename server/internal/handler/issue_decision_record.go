@@ -102,7 +102,7 @@ func (h *Handler) CreateIssueDecisionRecord(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if !card.AnsweredBy.Valid {
-			writeError(w, http.StatusInternalServerError, "failed to validate decision comment")
+			writeError(w, http.StatusBadRequest, "failed to validate decision comment")
 			return
 		}
 		actorID = card.AnsweredBy

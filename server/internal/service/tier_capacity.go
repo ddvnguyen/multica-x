@@ -92,6 +92,51 @@ func MemberFreeSlotsForKind(ctx context.Context, q *db.Queries, member db.ModelT
 	return TierMemberFreeSlots(member.ProviderSlots, burst, memberCommitted, runtimeCommitted, rt.MaxConcurrentTasks), nil
 }
 
+// MemberFreeSlotsForKindExcluding is MemberFreeSlotsForKind with one queued
+// row dropped from the committed counts. The stale-stamp sweep evaluates a
+// queued row against its own stamp's capacity; without the exclusion the
+// row counts against itself and an idle provider_slots=1 member falsely
+// reads as full (M-1009). The excluded row is queued by construction, so
+// only the queued counts change. An invalid excludeID is exactly
+// MemberFreeSlotsForKind.
+func MemberFreeSlotsForKindExcluding(ctx context.Context, q *db.Queries, member db.ModelTierMember, rt db.AgentRuntime, isWarmResume bool, excludeID pgtype.UUID) (int64, error) {
+	if !excludeID.Valid {
+		return MemberFreeSlotsForKind(ctx, q, member, rt, isWarmResume)
+	}
+	memberCommitted, err := committedMemberCountExcluding(ctx, q, member.ID, excludeID)
+	if err != nil {
+		return 0, err
+	}
+	runtimeCommitted, err := committedRuntimeCountExcluding(ctx, q, rt, excludeID)
+	if err != nil {
+		return 0, err
+	}
+	var burst int32
+	if isWarmResume {
+		burst = member.ResumeConcurrency
+	}
+	return TierMemberFreeSlots(member.ProviderSlots, burst, memberCommitted, runtimeCommitted, rt.MaxConcurrentTasks), nil
+}
+
+// LegacyTierFreeSlotsExcluding is LegacyTierFreeSlots with one queued row
+// dropped from the committed counts, for the same stale-sweep self-count
+// reason as MemberFreeSlotsForKindExcluding. An invalid excludeID is
+// exactly LegacyTierFreeSlots.
+func LegacyTierFreeSlotsExcluding(ctx context.Context, q *db.Queries, tier db.ModelTier, rt db.AgentRuntime, excludeID pgtype.UUID) (int64, error) {
+	if !excludeID.Valid {
+		return LegacyTierFreeSlots(ctx, q, tier, rt)
+	}
+	committed, err := committedLegacyTierCountExcluding(ctx, q, tier.ID, excludeID)
+	if err != nil {
+		return 0, err
+	}
+	runtimeCommitted, err := committedRuntimeCountExcluding(ctx, q, rt, excludeID)
+	if err != nil {
+		return 0, err
+	}
+	return TierMemberFreeSlots(tier.ProviderSlots, 0, committed, runtimeCommitted, rt.MaxConcurrentTasks), nil
+}
+
 // LegacyTierFreeSlots is MemberFreeSlots for a pre-M481 tier with no member
 // rows: those tasks carry only tier_id, so capacity counts on the tier stamp.
 func LegacyTierFreeSlots(ctx context.Context, q *db.Queries, tier db.ModelTier, rt db.AgentRuntime) (int64, error) {
@@ -146,6 +191,61 @@ func committedRuntimeCount(ctx context.Context, q *db.Queries, rt db.AgentRuntim
 		return 0, err
 	}
 	queued, err := q.CountQueuedTasksByRuntime(ctx, rt.ID)
+	if err != nil {
+		return 0, err
+	}
+	return active + queued, nil
+}
+
+// committedMemberCountExcluding is committedMemberCount with one queued row
+// dropped from the queued count. The excluded row is queued, so the active
+// count is read unchanged.
+func committedMemberCountExcluding(ctx context.Context, q *db.Queries, memberID, excludeID pgtype.UUID) (int64, error) {
+	active, err := q.CountActiveTasksByTierMember(ctx, memberID)
+	if err != nil {
+		return 0, err
+	}
+	queued, err := q.CountQueuedTasksByTierMemberExcluding(ctx, db.CountQueuedTasksByTierMemberExcludingParams{
+		TierMemberID: memberID,
+		ExcludeID:    excludeID,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return active + queued, nil
+}
+
+// committedLegacyTierCountExcluding is committedLegacyTierCount with one
+// queued row dropped from the queued count.
+func committedLegacyTierCountExcluding(ctx context.Context, q *db.Queries, tierID, excludeID pgtype.UUID) (int64, error) {
+	active, err := q.CountActiveTasksByLegacyTier(ctx, tierID)
+	if err != nil {
+		return 0, err
+	}
+	queued, err := q.CountQueuedTasksByLegacyTierExcluding(ctx, db.CountQueuedTasksByLegacyTierExcludingParams{
+		TierID:    tierID,
+		ExcludeID: excludeID,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return active + queued, nil
+}
+
+// committedRuntimeCountExcluding is committedRuntimeCount with one queued
+// row dropped from the queued count.
+func committedRuntimeCountExcluding(ctx context.Context, q *db.Queries, rt db.AgentRuntime, excludeID pgtype.UUID) (int64, error) {
+	if !rt.MaxConcurrentTasks.Valid {
+		return 0, nil
+	}
+	active, err := q.CountActiveTasksByRuntime(ctx, rt.ID)
+	if err != nil {
+		return 0, err
+	}
+	queued, err := q.CountQueuedTasksByRuntimeExcluding(ctx, db.CountQueuedTasksByRuntimeExcludingParams{
+		RuntimeID: rt.ID,
+		ExcludeID: excludeID,
+	})
 	if err != nil {
 		return 0, err
 	}

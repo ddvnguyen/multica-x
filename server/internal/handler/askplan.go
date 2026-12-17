@@ -31,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -336,12 +337,12 @@ func cardToResponse(c db.AgentQuestionCard) cardResponse {
 		s := c.AnsweredAt.Time.UTC().Format(time.RFC3339Nano)
 		resp.AnsweredAt = &s
 	}
-	if c.Status == "open" && resp.TimeoutAction == "auto_approve" && c.CreatedAt.Valid {
-		seconds := int32(interactionsDefaultTimeoutSeconds)
-		if c.TimeoutSeconds.Valid {
-			seconds = c.TimeoutSeconds.Int32
-		}
-		s := c.CreatedAt.Time.Add(time.Duration(seconds) * time.Second).UTC().Format(time.RFC3339Nano)
+	// Only a card-level timeout is a fixed deadline we can display. Without
+	// one, the sweeper resolves the deadline every round from project settings
+	// and live Owner presence (online 900s/project override, offline floor),
+	// so there is no truthful timestamp to render — leave it unset.
+	if c.Status == "open" && resp.TimeoutAction == "auto_approve" && c.CreatedAt.Valid && c.TimeoutSeconds.Valid {
+		s := c.CreatedAt.Time.Add(time.Duration(c.TimeoutSeconds.Int32) * time.Second).UTC().Format(time.RFC3339Nano)
 		resp.AutoApproveAt = &s
 	}
 	return resp
@@ -421,12 +422,11 @@ func (h *Handler) SubmitAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	var timeoutSeconds *int32
 	if req.TimeoutSeconds != nil {
+		// An explicit caller deadline stays a card override. Otherwise leave
+		// timeout_seconds NULL: the sweeper resolves the deadline each round
+		// from the project settings and live Owner presence, so a frozen value
+		// here would disable the presence-aware ladder for every real card.
 		timeoutSeconds = req.TimeoutSeconds
-	} else if timeoutAction == "auto_approve" {
-		// Persist the resolved deadline so the sweeper and the UI read the
-		// same number the project's settings page shows.
-		resolved := int32(h.effectiveAskPlanTimeoutForIssue(r, task.IssueID))
-		timeoutSeconds = &resolved
 	}
 
 	card, err := h.TaskService.CreateQuestionCard(r.Context(), task, workspaceID, req.Context, questionsJSON, timeoutAction, timeoutSeconds)
@@ -1729,30 +1729,6 @@ func validateAskRequest(req askRequest) error {
 	return nil
 }
 
-// effectiveAskPlanTimeoutForIssue resolves the same per-project timeout the
-// settings surfaces and the sweeper use, so an auto_approve card created
-// without an explicit deadline stores exactly the number that will govern it.
-func (h *Handler) effectiveAskPlanTimeoutForIssue(r *http.Request, issueID pgtype.UUID) int {
-	issue, err := h.Queries.GetIssue(r.Context(), issueID)
-	if err != nil {
-		return interactionsDefaultTimeoutSeconds
-	}
-	var projectSettings, workspaceSettings []byte
-	if issue.ProjectID.Valid {
-		if project, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
-			ID:          issue.ProjectID,
-			WorkspaceID: issue.WorkspaceID,
-		}); err == nil {
-			projectSettings = project.Settings
-		}
-	}
-	if ws, err := h.Queries.GetWorkspace(r.Context(), issue.WorkspaceID); err == nil {
-		workspaceSettings = ws.Settings
-	}
-	seconds, _ := EffectiveAskPlanTimeoutSeconds(projectSettings, workspaceSettings)
-	return seconds
-}
-
 // validateCardAnswers enforces one answer per question in order, with the
 // selected indexes inside the option range (team-room normalizeDecisionAnswers).
 func validateCardAnswers(questionsJSON []byte, answers []planAnswerItem) error {
@@ -1880,4 +1856,290 @@ func (h *Handler) deliverAskPlanInbox(r *http.Request, workspaceID, issueID pgty
 		}
 	}
 	return nil
+}
+
+// GetOwnerReturnDigest handles GET /api/workspaces/{id}/owner-return-digest.
+// Returns the pending wait cards, open plans, and recent auto-default-answered
+// cards that back an owner_return_digest inbox item, so the UI can render
+// confirm/reopen actions.
+func (h *Handler) GetOwnerReturnDigest(w http.ResponseWriter, r *http.Request) {
+	workspaceID, ok := h.workspaceIDFromURL(w, r)
+	if !ok {
+		return
+	}
+	member, ok := h.requireWorkspaceMember(w, r, util.UUIDToString(workspaceID), "workspace not found")
+	if !ok {
+		return
+	}
+	if member.Role != "owner" {
+		writeError(w, http.StatusForbidden, "only workspace owners can view the return digest")
+		return
+	}
+	waitCards, err := h.Queries.ListPendingWaitQuestionCardsByWorkspace(r.Context(), workspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list wait cards")
+		return
+	}
+	openPlans, err := h.Queries.ListOpenPlansByWorkspace(r.Context(), workspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list open plans")
+		return
+	}
+	since := time.Now().Add(-7 * 24 * time.Hour)
+	autoCards, err := h.Queries.ListAutoDefaultAnsweredCardsSince(r.Context(), db.ListAutoDefaultAnsweredCardsSinceParams{
+		WorkspaceID: workspaceID,
+		AnsweredAt:  pgtype.Timestamptz{Time: since, Valid: true},
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list auto-default cards")
+		return
+	}
+	// Use the same response converters as the ask-plan panel: raw db rows
+	// carry []byte questions/answers/sections, which encoding/json would emit
+	// as base64 strings instead of the JSON arrays the digest UI reads.
+	waitResponses := make([]cardResponse, 0, len(waitCards))
+	for _, c := range waitCards {
+		waitResponses = append(waitResponses, cardToResponse(c))
+	}
+	planResponses := make([]planResponse, 0, len(openPlans))
+	for _, p := range openPlans {
+		planResponses = append(planResponses, planToResponse(p))
+	}
+	autoResponses := make([]cardResponse, 0, len(autoCards))
+	for _, c := range autoCards {
+		autoResponses = append(autoResponses, cardToResponse(c))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"wait_cards":         waitResponses,
+		"open_plans":         planResponses,
+		"auto_default_cards": autoResponses,
+	})
+}
+
+// confirmedAskDecision renders the questions and the auto-approved answers
+// into the human decision record. A bare card UUID is not a decision a later
+// reader can act on.
+func confirmedAskDecision(card db.AgentQuestionCard) (string, string) {
+	var questions []cardQuestion
+	var answers []planAnswerItem
+	_ = json.Unmarshal(card.Questions, &questions)
+	_ = json.Unmarshal(card.Answers, &answers)
+	problems := make([]string, 0, len(questions))
+	decisions := make([]string, 0, len(questions))
+	for i, q := range questions {
+		problems = append(problems, "Q"+strconv.Itoa(i+1)+": "+q.Prompt)
+		chosen := []string{}
+		if i < len(answers) {
+			for _, idx := range answers[i].Selected {
+				if idx >= 0 && idx < len(q.Options) {
+					chosen = append(chosen, q.Options[idx].Label)
+				}
+			}
+			if len(chosen) == 0 && strings.TrimSpace(answers[i].Text) != "" {
+				chosen = append(chosen, answers[i].Text)
+			}
+		}
+		if len(chosen) == 0 {
+			chosen = []string{"(no option selected)"}
+		}
+		decisions = append(decisions, "A"+strconv.Itoa(i+1)+": "+strings.Join(chosen, ", "))
+	}
+	if len(problems) == 0 {
+		problems = append(problems, "question card "+util.UUIDToString(card.ID))
+	}
+	if len(decisions) == 0 {
+		decisions = append(decisions, "auto-approved defaults")
+	}
+	return strings.Join(problems, " | "), strings.Join(decisions, " | ")
+}
+
+// ConfirmAutoDefaultQuestionCard handles
+// POST /api/workspaces/{id}/question-cards/{cardId}/confirm-auto-default.
+func (h *Handler) ConfirmAutoDefaultQuestionCard(w http.ResponseWriter, r *http.Request) {
+	workspaceID, ok := h.workspaceIDFromURL(w, r)
+	if !ok {
+		return
+	}
+	// Route middleware (router.go) enforces workspace membership and
+	// RequireHumanActor; the role gate below is the handler's own because
+	// the member-level route group does not check owner/admin. A machine
+	// credential (task token) must never confirm its own card either.
+	member, ok := h.requireWorkspaceMember(w, r, util.UUIDToString(workspaceID), "workspace not found")
+	if !ok {
+		return
+	}
+	if member.Role != "owner" {
+		writeError(w, http.StatusForbidden, "only workspace owners can confirm auto-default answers")
+		return
+	}
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return
+	}
+	cardID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "cardId"), "card_id")
+	if !ok {
+		return
+	}
+	// Scoped lookup: a card outside this workspace is 404, so no other
+	// workspace's card state is observable through this route.
+	card, err := h.Queries.GetAgentQuestionCardInWorkspace(r.Context(), db.GetAgentQuestionCardInWorkspaceParams{
+		ID:          cardID,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		writeError(w, http.StatusNotFound, "question card not found")
+		return
+	}
+	if card.Status != "answered" || card.AnsweredByType != "auto_default" {
+		// A non-CAS state means the card was confirmed or reopened through
+		// another route since the digest rendered it — report that, not 404.
+		writeError(w, http.StatusConflict, "card is not an auto-default answer")
+		return
+	}
+	issue, err := h.Queries.GetIssue(r.Context(), card.IssueID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load issue")
+		return
+	}
+	userID := parseUUID(requestUserID(r))
+	problem, decided := confirmedAskDecision(card)
+	commentID := dbid.NewV7()
+	content := "Confirmed the auto-approved default answer: " + decided + "."
+	// CAS, comment and decision record commit together. A partial write would
+	// leave an answered card with no human decision on record and no way to
+	// retry, because the CAS refuses every later confirmation.
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start confirmation")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+	updated, err := qtx.ConfirmAutoDefaultQuestionCard(r.Context(), db.ConfirmAutoDefaultQuestionCardParams{
+		ID:         cardID,
+		AnsweredBy: userID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusConflict, "card is not an auto-default answer")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to confirm card")
+		return
+	}
+	if _, err := qtx.CreateComment(r.Context(), db.CreateCommentParams{
+		ID:          commentID,
+		IssueID:     card.IssueID,
+		WorkspaceID: card.WorkspaceID,
+		AuthorType:  "system",
+		AuthorID:    pgtype.UUID{Valid: true},
+		Content:     content,
+		Type:        "system",
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to record confirmation comment")
+		return
+	}
+	if err := qtx.CreateIssueDecisionRecord(r.Context(), db.CreateIssueDecisionRecordParams{
+		ID:          dbid.NewV7(),
+		WorkspaceID: card.WorkspaceID,
+		IssueID:     card.IssueID,
+		CommentID:   commentID,
+		Problem:     problem,
+		Decided:     decided,
+		SourceKind:  "ask_answer",
+		ActorID:     userID,
+		Scope:       "issue",
+		ProjectID:   issue.ProjectID,
+		OwnerQuote:  content,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to record decision")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit confirmation")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"card": cardToResponse(updated)})
+}
+
+// ReopenAutoDefaultQuestionCard handles
+// POST /api/workspaces/{id}/question-cards/{cardId}/reopen.
+func (h *Handler) ReopenAutoDefaultQuestionCard(w http.ResponseWriter, r *http.Request) {
+	workspaceID, ok := h.workspaceIDFromURL(w, r)
+	if !ok {
+		return
+	}
+	// Route middleware (router.go) enforces workspace membership and
+	// RequireHumanActor; the owner-only gate below is the handler's own
+	// because the member-level route group does not check roles.
+	member, ok := h.requireWorkspaceMember(w, r, util.UUIDToString(workspaceID), "workspace not found")
+	if !ok {
+		return
+	}
+	if member.Role != "owner" {
+		writeError(w, http.StatusForbidden, "only workspace owners can reopen auto-default answers")
+		return
+	}
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return
+	}
+	cardID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "cardId"), "card_id")
+	if !ok {
+		return
+	}
+	card, err := h.Queries.GetAgentQuestionCardInWorkspace(r.Context(), db.GetAgentQuestionCardInWorkspaceParams{
+		ID:          cardID,
+		WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		writeError(w, http.StatusNotFound, "question card not found")
+		return
+	}
+	if card.Status != "answered" || card.AnsweredByType != "auto_default" {
+		// A non-CAS state means the card was confirmed or reopened through
+		// another route since the digest rendered it — report that, not 404.
+		writeError(w, http.StatusConflict, "card is not an auto-default answer")
+		return
+	}
+	// CAS, comment commit together: a reopened card always carries the
+	// system note that the decision is no longer binding, and a failed
+	// reopen leaves no orphan comment behind.
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to start reopen")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+	updated, err := qtx.ReopenAutoDefaultQuestionCard(r.Context(), cardID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusConflict, "card is not an auto-default answer")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to reopen card")
+		return
+	}
+	// The system comment names the action, not the actor: the card row keeps
+	// no person reference, and the comment stays valid for whoever reads it.
+	content := "The auto-default answer on question card " + util.UUIDToString(card.ID) +
+		" was reopened; the decision is no longer binding."
+	if _, err := qtx.CreateComment(r.Context(), db.CreateCommentParams{
+		ID:          dbid.NewV7(),
+		IssueID:     card.IssueID,
+		WorkspaceID: card.WorkspaceID,
+		AuthorType:  "system",
+		AuthorID:    pgtype.UUID{Valid: true},
+		Content:     content,
+		Type:        "system",
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to record reopen comment")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to commit reopen")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"card": cardToResponse(updated)})
 }

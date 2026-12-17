@@ -428,7 +428,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     expect(screen.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
   });
 
-  it("names the tier and model on the live turn", async () => {
+  it("names the tier on the live turn (model stays in the tooltip)", async () => {
     render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <QueryClientProvider client={new QueryClient()}>
@@ -448,12 +448,12 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
       </I18nProvider>,
     );
 
-    // The status pill carries the run's tier/model while the turn streams
-    // (M-683), not only once the reply is persisted.
-    expect(await screen.findByText("fast · m-8db1ccbba6")).toBeInTheDocument();
+    // The status pill carries the run's compact tier label while the turn
+    // streams (M-683, M-999), not only once the reply is persisted.
+    expect(await screen.findByText("fast")).toBeInTheDocument();
   });
 
-  it("stamps a settled assistant reply with its tier and model", async () => {
+  it("stamps a settled assistant reply with its tier label", async () => {
     // The chat bubble names the run behind the answer, from the read-time
     // stamp — no task cache entry is seeded here (M-683).
     render(
@@ -480,7 +480,7 @@ describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
     );
 
     expect(await screen.findByText("Stamped answer")).toBeInTheDocument();
-    expect(screen.getByText("fast · m-8db1ccbba6")).toBeInTheDocument();
+    expect(screen.getByText("fast")).toBeInTheDocument();
   });
 
   it("renders the canonical settled answer while retaining process narration", async () => {

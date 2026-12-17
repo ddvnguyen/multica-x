@@ -59,6 +59,8 @@ export type InboxItemType =
   // A memory record landed pending and waits for a human decision (M-570).
   // Issue-less: details carry memory_id, status and the settings tab.
   | "memory_pending"
+  // Owner returned online: pending waits and recent auto-defaults (M-833).
+  | "owner_return_digest"
   // Connected Apps (MUL-8516): an agent waits on the recipient to confirm an
   // app call, or to connect their account.
   | "app_action_requested"

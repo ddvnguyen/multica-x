@@ -445,5 +445,10 @@
       "duplicate": "Este repositório já foi adicionado.",
       "actions_aria": "Ações para {{url}}"
     }
+  },
+  "inbox": {
+    "types": {
+      "owner_return_digest": "Proprietário retornou"
+    }
   }
 }

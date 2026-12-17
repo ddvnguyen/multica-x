@@ -97,5 +97,6 @@
     "project_owner_joined": "{{name}} is a workspace owner and added themselves to this private project. They can now see its issues, comments, and attachments."
   },
   "type.agent_question": "Needs your answer",
-  "type.plan_review": "Plan ready for review"
+  "type.plan_review": "Plan ready for review",
+  "type.owner_return_digest": "Owner returned"
 }

@@ -2440,6 +2440,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		logFields = append(logFields, "profile", d.cfg.Profile)
 	}
 	d.logger.Info("starting daemon", logFields...)
+	ensureSharedGoCacheDirs(d.cfg.SharedCacheRoot, d.logger)
 	// Sweep orphaned ZCode provider credential snapshots left by a prior
 	// crash/SIGKILL (prepareZcodeRuntimeEnv writes 0600 files under
 	// $TMPDIR/multica-zcode-providers-*; normal exits remove them in defer).
@@ -10414,13 +10415,34 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if override, ok := sessionGatePolicyFromEnv(sessionGatePolicyEnv()); ok {
 		sessionGateCfg.Policy = override
 	}
+	// M-1009: qualify the model the same way resolveTaskModelSelection does
+	// before the session gate judges it, because that later resolution may
+	// promote the raw persisted id (opencode-go/<id> to dsh-opencode-go/<id>)
+	// and the gate would otherwise read the promotion as a model switch.
+	// The catalog read is qualifyTaskModel's own: it loads only when the
+	// runtime must be provider-qualified or a capability check is pending.
+	// Execution still resolves the full selection later; this feeds only
+	// the gate. The Freebuff account env overlay resolveTaskModelSelection
+	// applies is unavailable here (the task env is built later), so the
+	// gate read uses the custom-env overlay only.
+	gateModel := model
+	{
+		discoveryCmd := agent.NewCommand(entry.Path, profileFixedArgs)
+		if isFreebuffDesktopRuntime(entry.Path, task) {
+			discoveryCmd = freebuffDesktopDiscoveryEnv(agentEnvOverrides, discoveryCmd)
+		}
+		capabilityChecksPending := task.Agent != nil && (task.Agent.ThinkingLevel != "" || task.Agent.ServiceTier != "")
+		gateModel = qualifyTaskModel(provider, model, capabilityChecksPending, func() (agent.Catalog, error) {
+			return listModels(ctx, provider, discoveryCmd)
+		}, taskLog)
+	}
 	sessionStart := dshSessionStartPlan{ResumeSessionID: task.PriorSessionID}
 	if provider == "dsh" {
 		sessionStart = decideSessionStart(sessionStartInput{
 			Now:                time.Now(),
 			Cfg:                sessionGateCfg,
 			Provider:           provider,
-			Model:              model,
+			Model:              gateModel,
 			PriorSessionID:     task.PriorSessionID,
 			PriorEndedAt:       task.PriorSessionEndedAt,
 			PriorWorkDir:       task.PriorWorkDir,
@@ -10430,7 +10452,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			DshSeed: &dshSessionStartInput{
 				Now:             time.Now(),
 				Cfg:             d.cfg.DshSummary,
-				Model:           model,
+				Model:           gateModel,
 				StoreRoot:       dshStoreRoot,
 				LinkedSessionID: task.LinkedPriorSessionID,
 				LinkedIssueID:   task.LinkedPriorSessionIssueID,
@@ -10526,7 +10548,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Now:                     time.Now(),
 			Cfg:                     sessionGateCfg,
 			Provider:                provider,
-			Model:                   model,
+			Model:                   gateModel,
 			PriorSessionID:          task.PriorSessionID,
 			PriorEndedAt:            task.PriorSessionEndedAt,
 			PriorWorkDir:            task.PriorWorkDir,
@@ -10940,6 +10962,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// M-991 item 2: enforce one shared pnpm store. After custom-env layering so
 	// an agent cannot silently start a new per-workdir store.
 	applySharedPnpmStoreEnv(agentEnv, d.cfg.SharedPnpmStoreDir)
+	// M-1012: enforce the shared Go build/module caches and keep Go build temp
+	// inside the task's own temp dir. After custom-env layering so an agent
+	// cannot silently point Go at a per-workdir cache.
+	applySharedGoCacheEnv(agentEnv, d.cfg.SharedCacheRoot, taskTempDir)
 	// In the user's repository, keep the runtime brief's rule files and the
 	// steering hooks file out of the agent's own `git add -A`. After custom
 	// env, which may carry its own GIT_CONFIG_* entries.

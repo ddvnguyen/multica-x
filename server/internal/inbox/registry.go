@@ -74,7 +74,8 @@ var typeGroups = map[string]string{
 	"plan_review":    "",
 	// M-570: a pending memory record waits for a human decision the same way
 	// a parked run does — muting must not hide it.
-	"memory_pending": "",
+	"memory_pending":      "",
+	"owner_return_digest": "",
 }
 
 // legacyTypes are types earlier releases wrote and this server no longer

@@ -19,8 +19,11 @@ type TaskFailoverFrom struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
-// IssueRunStamp is the latest-run tier stamp (M-907) carried on issue list /
-// board / inbox rows so TierBadge can render without a per-row run fetch.
+// IssueRunStamp is the deterministic bound-identity tier stamp (M-907, M-999)
+// carried on issue list / board / inbox / detail responses so TierBadge can
+// render without a per-row run fetch. The tier comes from the sticky (issue,
+// assignee Role) binding when present, else from the assigned Role's latest
+// visible run; it never follows another agent's run on the same issue.
 // TierName is the tier's name at READ TIME, batch-hydrated from the workspace
 // tier catalog like AgentTaskResponse.TierName (M-660): it is not stored on
 // the row, so a rename shows immediately and a deleted tier leaves it empty

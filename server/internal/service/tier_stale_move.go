@@ -212,8 +212,11 @@ func (s *TaskService) staleStampHasCapacity(ctx context.Context, agent db.Agent,
 			return false
 		}
 		// M-958: a warm row may use the member's resume_concurrency burst,
-		// exactly as the claim fence does.
-		free, ferr := MemberFreeSlotsForKind(ctx, s.Queries, member, rt, warmBurstActive(task, now))
+		// exactly as the claim fence does. M-1009: exclude the row itself
+		// from the committed counts — it is queued, so without the
+		// exclusion it counts against its own stamp and an idle
+		// provider_slots=1 member falsely reads as having no capacity.
+		free, ferr := MemberFreeSlotsForKindExcluding(ctx, s.Queries, member, rt, warmBurstActive(task, now), task.ID)
 		return ferr == nil && free > 0
 	}
 	tier, err := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
@@ -230,7 +233,8 @@ func (s *TaskService) staleStampHasCapacity(ctx context.Context, agent db.Agent,
 	if rerr != nil || !isRuntimeClaimable(rt) {
 		return false
 	}
-	free, ferr := LegacyTierFreeSlots(ctx, s.Queries, tier, rt)
+	// M-1009: same self-exclusion as the member path above.
+	free, ferr := LegacyTierFreeSlotsExcluding(ctx, s.Queries, tier, rt, task.ID)
 	return ferr == nil && free > 0
 }
 

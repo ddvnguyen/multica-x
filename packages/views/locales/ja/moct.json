@@ -899,6 +899,7 @@
     "types": {
       "agent_question": "回答待ち",
       "memory_pending": "承認待ちのメモリ",
+      "owner_return_digest": "Owner returned",
       "plan_review": "プランの承認待ち"
     }
   }

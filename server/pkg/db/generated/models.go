@@ -2075,6 +2075,13 @@ type NotificationPreference struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
+type OwnerPresenceState struct {
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	LastState      string             `json:"last_state"`
+	LastStateSince pgtype.Timestamptz `json:"last_state_since"`
+	LastDigestAt   pgtype.Timestamptz `json:"last_digest_at"`
+}
+
 type PersonalAccessToken struct {
 	ID          pgtype.UUID        `json:"id"`
 	UserID      pgtype.UUID        `json:"user_id"`

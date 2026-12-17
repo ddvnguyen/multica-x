@@ -911,6 +911,7 @@
     "types": {
       "agent_question": "Votre réponse attendue",
       "memory_pending": "Mémoire en attente d’approbation",
+      "owner_return_digest": "Owner returned",
       "plan_review": "Plan à valider"
     }
   }

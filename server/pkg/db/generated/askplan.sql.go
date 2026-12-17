@@ -293,6 +293,51 @@ func (q *Queries) CancelPlansByTask(ctx context.Context, taskIds []pgtype.UUID) 
 	return err
 }
 
+const confirmAutoDefaultQuestionCard = `-- name: ConfirmAutoDefaultQuestionCard :one
+UPDATE agent_question_card
+SET answered_by = $2,
+    answered_by_type = 'member',
+    answered_at = now(),
+    updated_at = now()
+WHERE id = $1
+  AND status = 'answered'
+  AND answered_by_type = 'auto_default'
+RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds
+`
+
+type ConfirmAutoDefaultQuestionCardParams struct {
+	ID         pgtype.UUID `json:"id"`
+	AnsweredBy pgtype.UUID `json:"answered_by"`
+}
+
+func (q *Queries) ConfirmAutoDefaultQuestionCard(ctx context.Context, arg ConfirmAutoDefaultQuestionCardParams) (AgentQuestionCard, error) {
+	row := q.db.QueryRow(ctx, confirmAutoDefaultQuestionCard, arg.ID, arg.AnsweredBy)
+	var i AgentQuestionCard
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.TaskID,
+		&i.AgentID,
+		&i.Status,
+		&i.Context,
+		&i.Questions,
+		&i.Answers,
+		&i.AnsweredBy,
+		&i.AnsweredAt,
+		&i.WithdrawnAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TriggerCommentID,
+		&i.EscalatedAt,
+		&i.AnsweredByType,
+		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
+	)
+	return i, err
+}
+
 const countActiveTasksForIssueExcluding = `-- name: CountActiveTasksForIssueExcluding :one
 SELECT count(*) AS active
 FROM agent_task_queue
@@ -315,6 +360,53 @@ func (q *Queries) CountActiveTasksForIssueExcluding(ctx context.Context, arg Cou
 	var active int64
 	err := row.Scan(&active)
 	return active, err
+}
+
+const countAutoDefaultAnsweredCardsSince = `-- name: CountAutoDefaultAnsweredCardsSince :one
+SELECT count(*)::bigint AS count
+FROM agent_question_card
+WHERE workspace_id = $1
+  AND status = 'answered'
+  AND answered_by_type = 'auto_default'
+  AND answered_at >= $2
+`
+
+type CountAutoDefaultAnsweredCardsSinceParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	AnsweredAt  pgtype.Timestamptz `json:"answered_at"`
+}
+
+func (q *Queries) CountAutoDefaultAnsweredCardsSince(ctx context.Context, arg CountAutoDefaultAnsweredCardsSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAutoDefaultAnsweredCardsSince, arg.WorkspaceID, arg.AnsweredAt)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countOpenPlansByWorkspace = `-- name: CountOpenPlansByWorkspace :one
+SELECT count(*)::bigint AS count
+FROM agent_plan
+WHERE workspace_id = $1 AND status = 'in_review'
+`
+
+func (q *Queries) CountOpenPlansByWorkspace(ctx context.Context, workspaceID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenPlansByWorkspace, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPendingWaitQuestionCardsByWorkspace = `-- name: CountPendingWaitQuestionCardsByWorkspace :one
+SELECT count(*)::bigint AS count
+FROM agent_question_card
+WHERE workspace_id = $1 AND status = 'open' AND timeout_action = 'wait'
+`
+
+func (q *Queries) CountPendingWaitQuestionCardsByWorkspace(ctx context.Context, workspaceID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingWaitQuestionCardsByWorkspace, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const createAgentPlan = `-- name: CreateAgentPlan :one
@@ -799,6 +891,47 @@ func (q *Queries) GetAgentQuestionCardForUpdate(ctx context.Context, id pgtype.U
 	return i, err
 }
 
+const getAgentQuestionCardInWorkspace = `-- name: GetAgentQuestionCardInWorkspace :one
+SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds FROM agent_question_card
+WHERE id = $1 AND workspace_id = $2
+`
+
+type GetAgentQuestionCardInWorkspaceParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Workspace-scoped lookup for the Owner return digest actions: a card id from
+// another workspace matches no row, so confirm/reopen can 404 without ever
+// reading another workspace's card state.
+func (q *Queries) GetAgentQuestionCardInWorkspace(ctx context.Context, arg GetAgentQuestionCardInWorkspaceParams) (AgentQuestionCard, error) {
+	row := q.db.QueryRow(ctx, getAgentQuestionCardInWorkspace, arg.ID, arg.WorkspaceID)
+	var i AgentQuestionCard
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.TaskID,
+		&i.AgentID,
+		&i.Status,
+		&i.Context,
+		&i.Questions,
+		&i.Answers,
+		&i.AnsweredBy,
+		&i.AnsweredAt,
+		&i.WithdrawnAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TriggerCommentID,
+		&i.EscalatedAt,
+		&i.AnsweredByType,
+		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
+	)
+	return i, err
+}
+
 const getOpenAgentPlanByIssue = `-- name: GetOpenAgentPlanByIssue :one
 SELECT id, workspace_id, issue_id, task_id, agent_id, title, status, revision, submitted_revision, sections, approved_by, approved_at, cancelled_at, created_at, updated_at, escalated_at, reminded_at FROM agent_plan
 WHERE issue_id = $1 AND status IN ('draft', 'in_review', 'changes_requested')
@@ -963,6 +1096,105 @@ func (q *Queries) ListAgentPlanSectionVersionsUpto(ctx context.Context, arg List
 	return items, nil
 }
 
+const listAutoDefaultAnsweredCardsSince = `-- name: ListAutoDefaultAnsweredCardsSince :many
+SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds FROM agent_question_card
+WHERE workspace_id = $1
+  AND status = 'answered'
+  AND answered_by_type = 'auto_default'
+  AND answered_at >= $2
+ORDER BY answered_at DESC
+`
+
+type ListAutoDefaultAnsweredCardsSinceParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	AnsweredAt  pgtype.Timestamptz `json:"answered_at"`
+}
+
+func (q *Queries) ListAutoDefaultAnsweredCardsSince(ctx context.Context, arg ListAutoDefaultAnsweredCardsSinceParams) ([]AgentQuestionCard, error) {
+	rows, err := q.db.Query(ctx, listAutoDefaultAnsweredCardsSince, arg.WorkspaceID, arg.AnsweredAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentQuestionCard{}
+	for rows.Next() {
+		var i AgentQuestionCard
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.TaskID,
+			&i.AgentID,
+			&i.Status,
+			&i.Context,
+			&i.Questions,
+			&i.Answers,
+			&i.AnsweredBy,
+			&i.AnsweredAt,
+			&i.WithdrawnAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TriggerCommentID,
+			&i.EscalatedAt,
+			&i.AnsweredByType,
+			&i.RemindedAt,
+			&i.TimeoutAction,
+			&i.TimeoutSeconds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenPlansByWorkspace = `-- name: ListOpenPlansByWorkspace :many
+SELECT id, workspace_id, issue_id, task_id, agent_id, title, status, revision, submitted_revision, sections, approved_by, approved_at, cancelled_at, created_at, updated_at, escalated_at, reminded_at FROM agent_plan
+WHERE workspace_id = $1 AND status = 'in_review'
+ORDER BY updated_at DESC
+`
+
+func (q *Queries) ListOpenPlansByWorkspace(ctx context.Context, workspaceID pgtype.UUID) ([]AgentPlan, error) {
+	rows, err := q.db.Query(ctx, listOpenPlansByWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentPlan{}
+	for rows.Next() {
+		var i AgentPlan
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.TaskID,
+			&i.AgentID,
+			&i.Title,
+			&i.Status,
+			&i.Revision,
+			&i.SubmittedRevision,
+			&i.Sections,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.CancelledAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.EscalatedAt,
+			&i.RemindedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenQuestionCardsByIssue = `-- name: ListOpenQuestionCardsByIssue :many
 SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds FROM agent_question_card
 WHERE issue_id = $1 AND status = 'open'
@@ -1095,6 +1327,53 @@ func (q *Queries) ListParkedAskPlanSweepCandidates(ctx context.Context, limit in
 			&i.TimeoutSeconds,
 			&i.RemindedAt,
 			&i.ParkedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingWaitQuestionCardsByWorkspace = `-- name: ListPendingWaitQuestionCardsByWorkspace :many
+SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds FROM agent_question_card
+WHERE workspace_id = $1 AND status = 'open' AND timeout_action = 'wait'
+ORDER BY created_at DESC
+`
+
+func (q *Queries) ListPendingWaitQuestionCardsByWorkspace(ctx context.Context, workspaceID pgtype.UUID) ([]AgentQuestionCard, error) {
+	rows, err := q.db.Query(ctx, listPendingWaitQuestionCardsByWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentQuestionCard{}
+	for rows.Next() {
+		var i AgentQuestionCard
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.TaskID,
+			&i.AgentID,
+			&i.Status,
+			&i.Context,
+			&i.Questions,
+			&i.Answers,
+			&i.AnsweredBy,
+			&i.AnsweredAt,
+			&i.WithdrawnAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TriggerCommentID,
+			&i.EscalatedAt,
+			&i.AnsweredByType,
+			&i.RemindedAt,
+			&i.TimeoutAction,
+			&i.TimeoutSeconds,
 		); err != nil {
 			return nil, err
 		}
@@ -1242,6 +1521,53 @@ RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questi
 // stays open for the Owner.
 func (q *Queries) RemindAgentQuestionCard(ctx context.Context, id pgtype.UUID) (AgentQuestionCard, error) {
 	row := q.db.QueryRow(ctx, remindAgentQuestionCard, id)
+	var i AgentQuestionCard
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.TaskID,
+		&i.AgentID,
+		&i.Status,
+		&i.Context,
+		&i.Questions,
+		&i.Answers,
+		&i.AnsweredBy,
+		&i.AnsweredAt,
+		&i.WithdrawnAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TriggerCommentID,
+		&i.EscalatedAt,
+		&i.AnsweredByType,
+		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
+	)
+	return i, err
+}
+
+const reopenAutoDefaultQuestionCard = `-- name: ReopenAutoDefaultQuestionCard :one
+UPDATE agent_question_card
+SET status = 'open',
+    answers = NULL,
+    answered_by = NULL,
+    answered_by_type = 'member',
+    answered_at = NULL,
+    timeout_action = 'wait',
+    updated_at = now()
+WHERE id = $1
+  AND status = 'answered'
+  AND answered_by_type = 'auto_default'
+RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds
+`
+
+// M-833: a reopened auto-default becomes a normal wait card. It is then
+// listed in the Owner return digest (which selects open 'wait' cards) and
+// answerable through the standard answer route, instead of being stranded
+// open with an auto_approve policy nothing is waiting on.
+func (q *Queries) ReopenAutoDefaultQuestionCard(ctx context.Context, id pgtype.UUID) (AgentQuestionCard, error) {
+	row := q.db.QueryRow(ctx, reopenAutoDefaultQuestionCard, id)
 	var i AgentQuestionCard
 	err := row.Scan(
 		&i.ID,

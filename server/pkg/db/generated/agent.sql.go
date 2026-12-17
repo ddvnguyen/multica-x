@@ -2185,6 +2185,48 @@ WHERE id = (
               )
             )
       )
+      -- M-1009: head-of-line capacity fence. The predicates below replicate
+      -- TierMemberTaskOverCapacity / TierTaskOverCapacity (model_tier.sql)
+      -- per candidate, correlated on the candidate's own tier_member_id /
+      -- tier_id, so an over-capacity oldest queued row is skipped in this
+      -- same selection instead of being claimed, requeued by the Go fence
+      -- in ClaimTask, and starving every claimable row behind it. Counting
+      -- semantics are intentionally identical to those queries (active set,
+      -- candidate excluded, GREATEST(slots, 1) floor, member enabled gate,
+      -- warm burst only while the candidate's cache window is open) — keep
+      -- the three in sync by hand. The Go fence stays as the backstop for
+      -- dispatches that commit between this snapshot and the claim.
+      AND NOT EXISTS (
+          SELECT 1 FROM model_tier_member m
+          WHERE m.id = atq.tier_member_id
+            AND m.enabled
+            AND (
+                  SELECT count(*) FROM agent_task_queue active
+                  WHERE active.tier_member_id = m.id
+                    AND active.tier_member_id IS NOT NULL
+                    AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
+                    AND active.id <> atq.id
+                ) >= GREATEST(m.provider_slots, 1)
+                     + CASE
+                         WHEN atq.is_warm_resume
+                           AND (atq.warm_wait_until IS NULL OR atq.warm_wait_until > now())
+                         THEN GREATEST(m.resume_concurrency, 0)
+                         ELSE 0
+                       END
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM model_tier t
+          WHERE t.id = atq.tier_id
+            AND t.enabled
+            AND atq.tier_member_id IS NULL
+            AND (
+                  SELECT count(*) FROM agent_task_queue active
+                  WHERE active.tier_id = t.id
+                    AND active.tier_member_id IS NULL
+                    AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
+                    AND active.id <> atq.id
+                ) >= GREATEST(t.provider_slots, 1)
+      )
     ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
     LIMIT 1
     FOR UPDATE SKIP LOCKED
@@ -6331,16 +6373,24 @@ WITH retired_sessions AS (
 )
 SELECT session_id, work_dir, runtime_id, status, started_at, issue_snapshot, terminal_at, last_context_tokens, prior_model FROM latest_per_session
 WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
+  -- M-1009: hard runtime key. Judged on the per-session row (after
+  -- latest_per_session), like the retired set above: a session whose newest
+  -- run happened elsewhere is not resumable on this claim's runtime even if
+  -- an older run of it once ran here.
+  AND (
+    $3::uuid IS NULL
+    OR runtime_id = $3::uuid
+  )
   -- S3 (M-669): thread membership is judged here, after latest_per_session, so
   -- a newer run of the same session from outside the thread (no comment, or
   -- another thread) still decides whether that session is safe to resume.
   AND (
-    $3::uuid IS NULL
+    $4::uuid IS NULL
     OR EXISTS (
       SELECT 1 FROM agent_task_queue m
       WHERE m.agent_id = $1 AND m.issue_id = $2
         AND m.session_id = latest_per_session.session_id
-        AND m.comment_thread_id = $3::uuid
+        AND m.comment_thread_id = $4::uuid
         AND COALESCE(m.context->>'type', '') <> 'triage'
     )
   )
@@ -6388,14 +6438,22 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
     (SELECT at FROM resume_overflow_at) IS NULL
     OR terminal_at > (SELECT at FROM resume_overflow_at)
   )
-ORDER BY terminal_at DESC
+ORDER BY
+  CASE
+    WHEN $5::text IS NOT NULL
+     AND lower(prior_model) = lower($5::text)
+    THEN 0 ELSE 1
+  END,
+  terminal_at DESC
 LIMIT 1
 `
 
 type GetLastTaskSessionParams struct {
 	AgentID         pgtype.UUID `json:"agent_id"`
 	IssueID         pgtype.UUID `json:"issue_id"`
+	RuntimeID       pgtype.UUID `json:"runtime_id"`
 	CommentThreadID pgtype.UUID `json:"comment_thread_id"`
+	Model           pgtype.Text `json:"model"`
 }
 
 type GetLastTaskSessionRow struct {
@@ -6424,6 +6482,17 @@ type GetLastTaskSessionRow struct {
 // fallback must never resurrect a parked session behind the answer's back; a
 // parked task resumes ONLY through its named rerun source (rerun_of_task_id).
 //
+// M-1009: the optional runtime_id is a HARD filter — when the claim names the
+// runtime it is about to run on, a session recorded on another runtime can
+// never resume there (its workdir and provider state live on that other
+// host). The optional model is a PREFERENCE only, never a filter: sessions
+// whose prior_model matches sort first, then newest wins as before. The
+// match is lower() exact equality against prior_model (daemon stamp, else
+// task override, else the agent's current model), which is fragile by
+// design: provider model strings drift in case, whitespace and version
+// suffixes, so a miss merely costs the preference and still returns the
+// newest eligible session. Omitted (NULL) keeps the pre-M-1009 lookup.
+//
 // Reduce to the newest terminal row per session before applying safety filters;
 // otherwise an older healthy row could revive the same poisoned session.
 // Exclude explicitly retired sessions even when clean older rows still name them.
@@ -6447,8 +6516,17 @@ type GetLastTaskSessionRow struct {
 // terminal_at rides along for S3-B2 (M-138): the seeded-session decision needs
 // to know how long the session has been idle (cache warm vs cold) and whether
 // a summary beside the session is younger than the run that ended it.
+// M-1009: model-match preference first (see header comment), then the
+// newest eligible session exactly as before. A NULL or unmatched model
+// therefore changes nothing for callers that pass neither key.
 func (q *Queries) GetLastTaskSession(ctx context.Context, arg GetLastTaskSessionParams) (GetLastTaskSessionRow, error) {
-	row := q.db.QueryRow(ctx, getLastTaskSession, arg.AgentID, arg.IssueID, arg.CommentThreadID)
+	row := q.db.QueryRow(ctx, getLastTaskSession,
+		arg.AgentID,
+		arg.IssueID,
+		arg.RuntimeID,
+		arg.CommentThreadID,
+		arg.Model,
+	)
 	var i GetLastTaskSessionRow
 	err := row.Scan(
 		&i.SessionID,
@@ -8095,19 +8173,33 @@ func (q *Queries) ListChatFinalizeDeferredExpired(ctx context.Context, arg ListC
 }
 
 const listLatestRunStampsForIssues = `-- name: ListLatestRunStampsForIssues :many
-SELECT DISTINCT ON (task.issue_id)
-    task.issue_id,
-    task.tier_id,
-    task.tier_explicit,
-    task.tier_parked,
+SELECT DISTINCT ON (i.id)
+    i.id AS issue_id,
+    COALESCE(b.tier_id, task.tier_id)::uuid AS tier_id,
+    CASE WHEN b.tier_id IS NOT NULL THEN b.bound_by = 'explicit' ELSE COALESCE(task.tier_explicit, false) END::boolean AS tier_explicit,
+    COALESCE(task.tier_parked, false)::boolean AS tier_parked,
     task.model_override,
     task.runtime_id,
     task.context
-FROM agent_task_queue task
-WHERE task.issue_id = ANY($1::uuid[])
-  AND NOT (task.escalation_for_task_id IS NOT NULL AND task.started_at IS NULL
-           AND task.status IN ('deferred', 'cancelled'))
-ORDER BY task.issue_id, task.created_at DESC, task.id DESC
+FROM issue i
+LEFT JOIN issue_role_tier_binding b
+  ON b.issue_id = i.id
+ AND i.assignee_type = 'agent'
+ AND i.assignee_id IS NOT NULL
+ AND b.agent_id = i.assignee_id
+LEFT JOIN agent_task_queue task
+  ON task.issue_id = i.id
+ AND NOT (task.escalation_for_task_id IS NOT NULL AND task.started_at IS NULL
+          AND task.status IN ('deferred', 'cancelled'))
+ AND (
+      i.assignee_type IS DISTINCT FROM 'agent'
+      OR i.assignee_id IS NULL
+      OR (task.agent_id = i.assignee_id AND (b.tier_id IS NULL OR task.tier_id = b.tier_id))
+     )
+WHERE i.id = ANY($1::uuid[])
+ORDER BY i.id,
+         (task.agent_id IS NOT DISTINCT FROM i.assignee_id) DESC,
+         task.created_at DESC, task.id DESC
 `
 
 type ListLatestRunStampsForIssuesRow struct {
@@ -8120,12 +8212,15 @@ type ListLatestRunStampsForIssuesRow struct {
 	Context       []byte      `json:"context"`
 }
 
-// Latest run stamp per issue for the issue list / board / inbox rows (M-907):
-// which tier stamped the latest visible run, the stamped model, whether the
-// row is parked, and the failover lineage (S3, M-853) so the badge can explain
-// the switch. One row per issue; issues with no visible run are absent.
-// Visibility mirrors handler.visibleTaskHistory: an unused fallback created
-// for a run that never started must not stamp the issue.
+// Deterministic bound-identity stamp per issue for the issue list / board /
+// inbox / detail surfaces (M-907, M-999): the tier comes from the sticky
+// (issue, assignee Role) binding when one exists, else from the assigned
+// Role's own latest visible run — never from another agent's run on the same
+// issue. Issues without an agent assignee fall back to their latest visible
+// run. One row per issue; issues with neither a binding nor a visible run are
+// absent (no tier, no model). Visibility mirrors handler.visibleTaskHistory:
+// an unused fallback created for a run that never started must not stamp the
+// issue.
 func (q *Queries) ListLatestRunStampsForIssues(ctx context.Context, issueIds []pgtype.UUID) ([]ListLatestRunStampsForIssuesRow, error) {
 	rows, err := q.db.Query(ctx, listLatestRunStampsForIssues, issueIds)
 	if err != nil {
@@ -9209,7 +9304,14 @@ WHERE atq.status = 'queued'
   AND atq.context->>'requested_preset_id' IS NULL
   AND atq.context->>'requested_tier_id' IS NULL
   AND (a.use_tiers OR a.subtype = 'role')
-  AND atq.created_at < $1
+  AND (
+    atq.created_at < $1
+    -- M-1009: a warm-resume row whose cache window has expired is stale
+    -- immediately, however young the row is: past warm_wait_until the pin
+    -- no longer protects anything, so the move sweep may re-resolve it
+    -- without waiting out the full park window.
+    OR (atq.is_warm_resume AND atq.warm_wait_until IS NOT NULL AND atq.warm_wait_until <= now())
+  )
 ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
 LIMIT $2::int
 `
@@ -9223,7 +9325,8 @@ type ListStaleStampedTierTasksParams struct {
 // enqueue. A task stamped on local-qwen4 at enqueue keeps that runtime stamp
 // while other tiers free up, so it waits behind a full runtime instead of
 // moving. The sweep re-resolves rows that waited past the bounded park window
-// (created_at older than @older_than) and moves the ones whose stamped slot is
+// (created_at older than @older_than, or a warm cache window that already
+// expired) and moves the ones whose stamped slot is
 // full but another tier has capacity. Explicit picks (tier_explicit, preset)
 // named their tier and are exempt — same rule as the runtimeless restamp.
 // Bounded LIMIT ordered priority-first: the caller skips an agent's remaining
@@ -9343,7 +9446,14 @@ WHERE atq.status = 'queued'
   AND atq.context->>'requested_tier_id' IS NULL
   AND (a.use_tiers OR a.subtype = 'role')
   AND a.workspace_id = $1
-  AND atq.created_at < $2
+  AND (
+    atq.created_at < $2
+    -- M-1009: a warm-resume row whose cache window has expired is stale
+    -- immediately, however young the row is: past warm_wait_until the pin
+    -- no longer protects anything, so the move sweep may re-resolve it
+    -- without waiting out the full park window.
+    OR (atq.is_warm_resume AND atq.warm_wait_until IS NOT NULL AND atq.warm_wait_until <= now())
+  )
 ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
 LIMIT $3::int
 `

@@ -895,6 +895,7 @@
     "types": {
       "agent_question": "等待你的回答",
       "memory_pending": "等待審批的記憶",
+      "owner_return_digest": "Owner returned",
       "plan_review": "計畫等待審批"
     }
   }
