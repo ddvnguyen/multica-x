@@ -504,6 +504,18 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	if err = s.authorize(ctx, q, issue.WorkspaceID, member, agent); err != nil {
 		return out, err
 	}
+	// M-989: an at/after wakeup created for a quota-cooling target must not
+	// land inside the provider's reset window. Rewrite its fire time just past
+	// the reset; the firing is also re-checked at dispatch in case the wall is
+	// detected later.
+	if in.Kind == "at" && next.Valid {
+		if wall, blocked := agentLatestQuotaWall(ctx, tx, agent.ID, issue.WorkspaceID, now); blocked {
+			resume := wall.Add(providerQuotaDeferMargin)
+			if resume.After(next.Time) {
+				next = pgtype.Timestamptz{Time: resume, Valid: true}
+			}
+		}
+	}
 	filterAgent, err := wakeupUUID(in.FilterAgentID)
 	if err != nil {
 		return out, err
@@ -1281,6 +1293,27 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		}
 		return note(wakeupActivityTimedOut, map[string]any{"woke": w.Kind == "event" && w.OnTimeout.String == "wake"})
 	}
+	// M-989: do not start a wakeup run into a provider quota wall. When the
+	// target's latest run died on a quota/rate limit whose reset is still in
+	// the future, keep pending receipts and push the rule past the reset; the
+	// wall is re-derived on each tick so no extra quota state is stored.
+	if agent.ID.Valid {
+		if wall, blocked := agentLatestQuotaWall(ctx, tx, agent.ID, w.WorkspaceID, now); blocked {
+			var hasPendingInput bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM issue_wakeup_receipt WHERE wakeup_id=$1 AND revision=$2 AND processed_at IS NULL)", w.ID, w.Revision).Scan(&hasPendingInput); err != nil {
+				return err
+			}
+			timeDue := (w.Kind != "event" || len(w.Condition) > 0) && w.NextFireAt.Valid && !w.NextFireAt.Time.After(now)
+			if hasPendingInput || timeDue {
+				resume := wall.Add(providerQuotaDeferMargin)
+				msg := pgtype.Text{String: "Wakeup deferred: target quota resets at " + wall.UTC().Format(time.RFC3339), Valid: true}
+				if err := q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: w.Enabled, NextFireAt: pgtype.Timestamptz{Time: resume, Valid: true}, LastError: msg}); err != nil {
+					return err
+				}
+				return commit()
+			}
+		}
+	}
 	// Reaching the deadline ends the rule. Inputs captured before it still
 	// dispatch; an event rule may also wake the target once to handle the
 	// missed deadline.
@@ -1463,6 +1496,31 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	if w.Mode == "once" {
 		enabled = false
 		next = pgtype.Timestamptz{}
+	}
+	// M-989 rapid-duplicate coalescing: a failure-evidence wakeup must not
+	// start a second run beside a non-wakeup run for the same (issue, agent)
+	// created inside the 120s window. A person's "wake now" is never dropped.
+	if !taskExists && !manual {
+		if activeID, _, nonWakeup, ok := recentActiveIssueTask(ctx, tx, issue.ID, w.AgentID, now); ok && nonWakeup {
+			if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
+				return err
+			}
+			if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next}); err != nil {
+				return err
+			}
+			if timedOut {
+				if err = markTimedOut(); err != nil {
+					return err
+				}
+			}
+			details := wakeupTriggerDetails(db.AgentTaskQueue{}, receipts)
+			details["outcome"] = wakeupOutcomeMerged
+			details["task_id"] = util.UUIDToString(activeID)
+			if err = note(wakeupActivityTriggered, details); err != nil {
+				return err
+			}
+			return commit()
+		}
 	}
 	// A firing the agent already knows about starts no run. One that a run of
 	// the agent waiting to start can take along keeps its inputs for that run

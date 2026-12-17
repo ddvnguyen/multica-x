@@ -14006,3 +14006,32 @@ func (q *Queries) UpdateAgentTaskSession(ctx context.Context, arg UpdateAgentTas
 	_, err := q.db.Exec(ctx, updateAgentTaskSession, arg.ID, arg.SessionID, arg.WorkDir)
 	return err
 }
+
+const findRecentActiveTaskForIssueAndAgent = `-- name: FindRecentActiveTaskForIssueAndAgent :one
+SELECT id, status, (context->>'wakeup_id') IS NULL AS non_wakeup
+FROM agent_task_queue
+WHERE issue_id = $1 AND agent_id = $2
+  AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+  AND created_at > $3
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type FindRecentActiveTaskForIssueAndAgentParams struct {
+	IssueID pgtype.UUID        `json:"issue_id"`
+	AgentID pgtype.UUID        `json:"agent_id"`
+	Since   pgtype.Timestamptz `json:"since"`
+}
+
+type FindRecentActiveTaskForIssueAndAgentRow struct {
+	ID        pgtype.UUID `json:"id"`
+	Status    string      `json:"status"`
+	NonWakeup bool        `json:"non_wakeup"`
+}
+
+func (q *Queries) FindRecentActiveTaskForIssueAndAgent(ctx context.Context, arg FindRecentActiveTaskForIssueAndAgentParams) (FindRecentActiveTaskForIssueAndAgentRow, error) {
+	row := q.db.QueryRow(ctx, findRecentActiveTaskForIssueAndAgent, arg.IssueID, arg.AgentID, arg.Since)
+	var i FindRecentActiveTaskForIssueAndAgentRow
+	err := row.Scan(&i.ID, &i.Status, &i.NonWakeup)
+	return i, err
+}
