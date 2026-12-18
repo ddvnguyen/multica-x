@@ -444,6 +444,10 @@ func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, 
 	eligible := gateTiersByMinDifficulty(enabled, difficulty, minDiffOf)
 	sortTiersByCostThenIdx(eligible, idxOf)
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
+	// M-959: re-rank by effective routing cost now that members (and their
+	// open hour leases) are known; the pre-load sort above remains the
+	// order members were batched in and the tie-break baseline.
+	sortTiersByEffectiveCost(eligible, idxOf, s.effectiveCostOf(ctx, membersByTier))
 	now := time.Now()
 	// M-958: the sticky (issue, role/agent) identity wins over the cost
 	// ladder while its bound tier stays healthy. An explicit pick never
@@ -556,6 +560,83 @@ func tierCostValue(t db.ModelTier) float64 {
 		return math.Inf(1)
 	}
 	return f.Float64
+}
+
+// sortTiersByEffectiveCost orders candidates by their M-959 effective
+// routing cost (see EffectiveRoutingCost) instead of the bare stored cost:
+// an hour_quota tier inside its paid hour routes at 0 and therefore beats a
+// cold tier of equal quality, while a cold hour_quota tier routes at its
+// credit cost so a cheaper tier wins before a new paid hour is opened.
+// Ties keep the M-888 order (role idx, then creation).
+func sortTiersByEffectiveCost(tiers []db.ModelTier, idxOf func(db.ModelTier) int32, costOf func(db.ModelTier) float64) {
+	sort.SliceStable(tiers, func(i, j int) bool {
+		ci, cj := costOf(tiers[i]), costOf(tiers[j])
+		if ci != cj {
+			return ci < cj
+		}
+		ii, jj := idxOf(tiers[i]), idxOf(tiers[j])
+		if ii != jj {
+			return ii < jj
+		}
+		return tiers[i].CreatedAt.Time.Before(tiers[j].CreatedAt.Time)
+	})
+}
+
+// effectiveCostOf builds the costOf for sortTiersByEffectiveCost: each
+// tier's stored cost (or +Inf when unknown) adjusted by its cost regime.
+// Hour-quota leases are looked up once per tier (first enabled member —
+// the member the resolver would try first); any lookup failure reads as
+// "no open lease" (cold), which is the safe direction: it never invents a
+// sunk window.
+func (s *TaskService) effectiveCostOf(ctx context.Context, membersByTier map[string][]db.ModelTierMember) func(db.ModelTier) float64 {
+	leaseCache := map[string]*LeaseStats{}
+	return func(t db.ModelTier) float64 {
+		known := t.Cost.Valid
+		var stored float64
+		if known {
+			stored = tierCostValue(t)
+			known = !math.IsInf(stored, 1)
+		}
+		var lease *LeaseStats
+		if CostModelFromTier(t.CostModel) == CostModelHourQuota && s != nil && s.Queries != nil {
+			key := util.UUIDToString(t.ID)
+			if cached, ok := leaseCache[key]; ok {
+				lease = cached
+			} else {
+				lease = s.openHourQuotaLease(ctx, t, membersByTier[key])
+				leaseCache[key] = lease
+			}
+		}
+		return EffectiveRoutingCost(stored, known, t.CostModel, t.CostConfig, lease)
+	}
+}
+
+// openHourQuotaLease returns the open lease stats for a tier's first enabled
+// member/model, or nil when there is none (or the tier is legacy/memberless).
+func (s *TaskService) openHourQuotaLease(ctx context.Context, t db.ModelTier, members []db.ModelTierMember) *LeaseStats {
+	if len(members) == 0 || s == nil || s.Queries == nil {
+		return nil
+	}
+	m := members[0]
+	model := m.Model
+	if model == "" {
+		model = t.Model
+	}
+	row, err := s.Queries.OpenTierSessionLease(ctx, db.OpenTierSessionLeaseParams{
+		TierMemberID: m.ID,
+		Model:        model,
+	})
+	if err != nil || !row.ExpiresAt.Valid {
+		return nil
+	}
+	credit := 0.0
+	if row.CreditCostUsd.Valid {
+		if f, ferr := row.CreditCostUsd.Float64Value(); ferr == nil && f.Valid {
+			credit = f.Float64
+		}
+	}
+	window := int64(row.ExpiresAt.Time.Sub(row.StartedAt.Time).Minutes())
+	return LeaseFromRow(row.StartedAt.Time, row.ExpiresAt.Time, int64(row.TaskCount), int64(row.ActiveSeconds), credit, window)
 }
 
 // tierMemberAvailability is one role-matched candidate tier+member with its

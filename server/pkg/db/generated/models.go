@@ -2025,6 +2025,8 @@ type ModelTier struct {
 	CustomArgs           []byte             `json:"custom_args"`
 	AllowFallback        bool               `json:"allow_fallback"`
 	ContextCeilingTokens pgtype.Int4        `json:"context_ceiling_tokens"`
+	CostModel            string             `json:"cost_model"`
+	CostConfig           []byte             `json:"cost_config"`
 }
 
 type ModelTierMember struct {
@@ -2678,6 +2680,22 @@ type TierRole struct {
 	Key         string             `json:"key"`
 	Position    int32              `json:"position"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type TierSessionLease struct {
+	ID                pgtype.UUID        `json:"id"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	TierID            pgtype.UUID        `json:"tier_id"`
+	TierMemberID      pgtype.UUID        `json:"tier_member_id"`
+	RuntimeID         pgtype.UUID        `json:"runtime_id"`
+	Model             string             `json:"model"`
+	ExternalSessionID pgtype.Text        `json:"external_session_id"`
+	StartedAt         pgtype.Timestamptz `json:"started_at"`
+	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
+	CreditCostUsd     pgtype.Numeric     `json:"credit_cost_usd"`
+	TaskCount         int32              `json:"task_count"`
+	ActiveSeconds     int32              `json:"active_seconds"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 }
 
 type User struct {

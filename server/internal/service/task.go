@@ -1254,6 +1254,11 @@ type TierTriggerOverride struct {
 	ThreadCommentID pgtype.UUID
 	ThreadAuthorID  pgtype.UUID
 
+	// SkipEnqueueDedup opts a replacement out of the M-989 120s rapid
+	// duplicate coalescing gate. Failover replacements set it so a replacement
+	// is never coalesced back into the run it is replacing.
+	SkipEnqueueDedup bool
+
 	// M-935 warm-session affinity opt-out. Failover replacements set it so
 	// the replacement goes through the cost ladder instead of sticking to
 	// the just-failed member. Like the thread fields, it never counts for
@@ -1674,6 +1679,55 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, originatorUserID, agent)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
+	}
+	// M-989 rapid-duplicate coalescing at task enqueue: a trigger for the same
+	// (issue, agent) arriving while a run created inside the 120s window is
+	// still queued/dispatched/running must not start a second concurrent run.
+	// A human comment trigger is folded into the active run as a planned
+	// follow-up instead of being dropped; other duplicate triggers coalesce.
+	// Reruns, failovers, deferred tasks, answer/verdict resumes and
+	// corrections keep their own lifecycle and are excluded.
+	evidenceKind := string(attr.EvidenceKind)
+	dedupExempt := override.SkipEnqueueDedup ||
+		evidenceKind == EvidencePlanVerdict || evidenceKind == EvidenceQuestionAnswer
+	if !rerunOfTaskID.Valid && !freshRerun && !fireAt.Valid && !dedupExempt && evidenceKind != "" {
+		recent, recentErr := s.Queries.FindRecentActiveTaskForIssueAndAgent(ctx, db.FindRecentActiveTaskForIssueAndAgentParams{
+			IssueID: issue.ID,
+			AgentID: agent.ID,
+			Since:   pgtype.Timestamptz{Time: time.Now().Add(-wakeupDuplicateWindow), Valid: true},
+		})
+		// Only a duplicate of the same trigger kind coalesces (M-989): a
+		// human comment, workflow handoff or next-step run beside a different
+		// active run keeps its own queued successor.
+		if recentErr == nil && recent.TriggerEvidenceKind.Valid && recent.TriggerEvidenceKind.String == evidenceKind {
+			if triggerCommentID.Valid {
+				if _, mergeErr := s.Queries.RegisterPlannedCommentForActiveTask(ctx, db.RegisterPlannedCommentForActiveTaskParams{
+					CommentID: triggerCommentID,
+					IssueID:   issue.ID,
+					AgentID:   agent.ID,
+					TierID:    tierSlotID(override.TierID, pgtype.Bool{Bool: override.TierID.Valid, Valid: true}),
+					HeadSha:   headShaText(s.ResolveIssueReviewSHA(ctx, issue.ID)),
+				}); mergeErr == nil {
+					slog.Info("task enqueue coalesced into active run with planned comment",
+						"issue_id", util.UUIDToString(issue.ID),
+						"agent_id", util.UUIDToString(agent.ID),
+						"active_task_id", util.UUIDToString(recent.ID),
+						"task_status", recent.Status,
+					)
+					return db.AgentTaskQueue{}, ErrDuplicatePendingTask
+				}
+				// No compatible active task absorbed the comment: never drop a
+				// human comment, fall through to the ordinary enqueue.
+			} else {
+				slog.Info("task enqueue coalesced into recent active run",
+					"issue_id", util.UUIDToString(issue.ID),
+					"agent_id", util.UUIDToString(agent.ID),
+					"active_task_id", util.UUIDToString(recent.ID),
+					"task_status", recent.Status,
+				)
+				return db.AgentTaskQueue{}, ErrDuplicatePendingTask
+			}
+		}
 	}
 	// M-351: a use_tiers agent resolves its runtime + model stamp from the
 	// first selected tier with a free provider slot. Full tiers are
@@ -6146,6 +6200,10 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 				return fmt.Errorf("reset member quota strikes: %w", err)
 			}
 		}
+		// M-959: record this run in the hour_quota lease ledger (open or
+		// touch the paid window). Best-effort: a ledger failure must never
+		// roll back completion.
+		_ = touchHourQuotaLease(ctx, qtx, t, sessionID)
 		change, err = syncQoderIssue(ctx, qtx, t, true)
 		if err != nil {
 			return err
@@ -6727,6 +6785,11 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			return err
 		}
 		task = t
+
+		// M-959: a failed run still spent the provider session, so record
+		// it in the hour_quota lease ledger too (best-effort, as on the
+		// completion path).
+		_ = touchHourQuotaLease(ctx, qtx, t, sessionID)
 
 		// M-481: cooldown is per member. A 429 on one provider must not block
 		// another member of the same tier. Legacy tasks (no member_id) keep the
@@ -8018,7 +8081,8 @@ func (s *TaskService) promoteNewestSurvivingComment(ctx context.Context, ids []p
 func (s *TaskService) enqueueRerunTask(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, isLeader bool, squadID pgtype.UUID, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, origin RunOrigin, fresh bool) (db.AgentTaskQueue, error) {
 	if issue.AssigneeType.String == "agent" && issue.AssigneeID.Valid &&
 		util.UUIDToString(issue.AssigneeID) == util.UUIDToString(agentID) {
-		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, coalescedCommentIDs, true, "", actorUserID, rerunOfTaskID, pgtype.Timestamptz{}, origin, fresh, false)
+		// A rerun is a deliberate replacement, never a rapid duplicate.
+		return s.enqueueIssueTaskWithCommentPlanAndOverride(ctx, issue, triggerCommentID, coalescedCommentIDs, true, "", actorUserID, rerunOfTaskID, pgtype.Timestamptz{}, origin, fresh, false, TierTriggerOverride{SkipEnqueueDedup: true}, nil, false)
 	}
 	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, coalescedCommentIDs, isLeader, squadID, true, "", actorUserID, rerunOfTaskID, origin, fresh, false, false)
 }
@@ -8421,6 +8485,11 @@ const (
 	delegatedFailureRecoveryCovered delegatedFailureRecoveryDispatchOutcome = iota
 	delegatedFailureRecoveryReplayed
 	delegatedFailureRecoveryExhausted
+	// delegatedFailureRecoveryDeferred means the failed run ended on a
+	// provider quota wall. The durable recovery comment stays pending and is
+	// replayed by the sweeper after the parsed reset instead of arming an
+	// immediate coordinator run into the same wall (M-989).
+	delegatedFailureRecoveryDeferred
 )
 
 // DelegatedFailureRecoverySweepResult separates successful coordinator
@@ -8795,6 +8864,24 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 	if err != nil || !allowed {
 		return delegatedFailureRecoveryCovered, err
 	}
+	// M-989: never re-arm the coordinator while the failed run is inside a
+	// provider quota backoff. The reset is re-derived from the failed row's
+	// persisted failure_reason/error anchored to its completion time (the same
+	// parser that armed the tier cooldown), so the invariant survives restarts
+	// without new state and an old failure clears once its reset passes. The
+	// recovery comment stays pending and the sweeper replays it after reset.
+	failedReason, failedErr := failedTaskFailure(target.failed)
+	failedAt := time.Now()
+	if target.failed.CompletedAt.Valid {
+		failedAt = target.failed.CompletedAt.Time
+	}
+	if _, blocked := providerQuotaBlockedUntil(failedReason, failedErr, failedAt, time.Now()); blocked {
+		slog.Info("delegated failure recovery deferred for provider quota backoff",
+			"failed_task_id", util.UUIDToString(target.failed.ID),
+			"coordinator_agent_id", util.UUIDToString(target.agent.ID),
+		)
+		return delegatedFailureRecoveryDeferred, nil
+	}
 	target.issue = issue
 	const maxAttempts = 3
 	for attempt := 0; attempt < maxAttempts; attempt++ {
@@ -8957,6 +9044,18 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 		}
 	}
 	return delegatedFailureRecoveryCovered, fmt.Errorf("delegate failure recovery could not acquire coordinator task slot")
+}
+
+// failedTaskFailure extracts the persisted failure_reason/error pair used by
+// the quota backoff gates (M-989).
+func failedTaskFailure(failed db.AgentTaskQueue) (reason, errMsg string) {
+	if failed.FailureReason.Valid {
+		reason = failed.FailureReason.String
+	}
+	if failed.Error.Valid {
+		errMsg = failed.Error.String
+	}
+	return reason, errMsg
 }
 
 // recoverDelegatedTaskFailure is the shared post-terminal hook for FailTask and

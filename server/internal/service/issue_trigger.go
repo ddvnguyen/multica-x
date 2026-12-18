@@ -251,6 +251,9 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 			AgentID:      issue.AssigneeID,
 			AssigneeType: "agent",
 			Source:       source,
+			// A handoff into a workflow step is still new work for the same
+			// agent: carry it through so enqueue never coalesces it (M-989).
+			WorkflowHandoff: in.EnteredHandoffStep,
 			// M-604: true when this write moved the card backwards (the
 			// predicate self-gates: creates and forward moves return false).
 			WasCorrection:   s.TaskService.isBackStepCorrection(ctx, in.PrevStatus, issue),

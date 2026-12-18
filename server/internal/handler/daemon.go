@@ -8341,6 +8341,7 @@ func (h *Handler) hydrateTaskUsage(ctx context.Context, issueID pgtype.UUID, res
 			row.CacheWriteTokens, row.CostUsdTicks, row.CreditsMicros)
 	}
 	attachTaskUsage(resp, byTask)
+	h.attachTaskSessionCosts(ctx, resp)
 }
 
 // hydrateAgentTaskUsage attaches the same per-run accounting shape used by the
@@ -8377,6 +8378,7 @@ func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, taskIDs []pgtype.UU
 			row.CacheWriteTokens, row.CostUsdTicks, row.CreditsMicros)
 	}
 	attachTaskUsage(resp, byTask)
+	h.attachTaskSessionCosts(ctx, resp)
 	return nil
 }
 
@@ -8420,6 +8422,75 @@ func attachTaskUsage(resp []AgentTaskResponse, byTask map[string][]TaskUsageData
 		if usage, ok := byTask[resp[i].ID]; ok {
 			resp[i].Usage = usage
 		}
+	}
+}
+
+// attachTaskSessionCosts prices each hydrated run under its tier's M-959
+// cost regime (service.ComputeSessionCost): token usage summed across the
+// run's slices, wall-clock duration from started/completed, host watts from
+// runtime telemetry when the tier is local_power. Best-effort display
+// metadata like Usage: failures leave SessionCost nil (the UI renders
+// nothing) rather than failing the list. Tier and runtime rows are cached
+// per call, so a list costs one query per distinct tier/runtime, not per run.
+func (h *Handler) attachTaskSessionCosts(ctx context.Context, resp []AgentTaskResponse) {
+	if h.Queries == nil {
+		return
+	}
+	tiers := map[string]db.ModelTier{}
+	runtimes := map[string]service.HostWatts{}
+	for i := range resp {
+		if resp[i].TierID == "" || len(resp[i].Usage) == 0 {
+			continue
+		}
+		tier, ok := tiers[resp[i].TierID]
+		if !ok {
+			id, err := util.ParseUUID(resp[i].TierID)
+			if err != nil {
+				continue
+			}
+			row, err := h.Queries.GetModelTierByID(ctx, id)
+			if err != nil {
+				continue
+			}
+			tier = row
+			tiers[resp[i].TierID] = tier
+		}
+		var usage service.Usage
+		for _, u := range resp[i].Usage {
+			usage.InputTokens += u.InputTokens
+			usage.OutputTokens += u.OutputTokens
+			usage.CacheReadTokens += u.CacheReadTokens
+			usage.CacheWriteTokens += u.CacheWriteTokens
+		}
+		var durationSec int64
+		if resp[i].StartedAt != nil && resp[i].CompletedAt != nil {
+			started, serr := time.Parse(time.RFC3339, *resp[i].StartedAt)
+			completed, cerr := time.Parse(time.RFC3339, *resp[i].CompletedAt)
+			if serr == nil && cerr == nil {
+				if d := int64(completed.Sub(started).Seconds()); d > 0 {
+					durationSec = d
+				}
+			}
+		}
+		var hostWatts *service.HostWatts
+		if service.CostModelFromTier(tier.CostModel) == service.CostModelLocalPower && resp[i].RuntimeID != "" {
+			watts, cached := runtimes[resp[i].RuntimeID]
+			if !cached {
+				watts = service.HostWatts{}
+				if rid, err := util.ParseUUID(resp[i].RuntimeID); err == nil {
+					if rt, rerr := h.Queries.GetAgentRuntime(ctx, rid); rerr == nil {
+						watts = service.HostWattsFromTelemetry(rt.HostTelemetry)
+					}
+				}
+				runtimes[resp[i].RuntimeID] = watts
+			}
+			if watts.Available {
+				w := watts
+				hostWatts = &w
+			}
+		}
+		breakdown := service.ComputeSessionCost(tier.CostModel, tier.CostConfig, usage, durationSec, nil, hostWatts)
+		resp[i].SessionCost = &breakdown
 	}
 }
 

@@ -909,6 +909,11 @@ type AgentTaskResponse struct {
 	// model call, genuinely has no number, and showing 0 would assert it was
 	// free. omitempty keeps both off the wire.
 	Usage []TaskUsageData `json:"usage,omitempty"`
+	// SessionCost is the M-959 per-regime cost breakdown for this run
+	// (token_quota cache economics, hour_quota lease amortization, or
+	// local_power Wh/USD), hydrated alongside Usage on the same surfaces.
+	// Nil when the run has no tier or no usage to price.
+	SessionCost *service.SessionCostBreakdown `json:"session_cost,omitempty"`
 	// AuthToken is the task-scoped `mat_` token the daemon must inject as
 	// MULTICA_TOKEN in the agent process environment. The server binds it to
 	// this (agent_id, task_id) pair at claim time and treats any request

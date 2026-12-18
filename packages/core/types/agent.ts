@@ -628,6 +628,25 @@ export interface AgentTask {
    * reporting was not free, we just don't know what it cost.
    */
   usage?: TaskUsage[];
+  /**
+   * M-959 per-regime session cost breakdown for this run, hydrated with
+   * usage on execution-log surfaces. Absent on tier-less runs and older
+   * backends — render conditionally, never as a free run.
+   */
+  session_cost?: SessionCostBreakdown;
+}
+
+/** Wire shape of service.SessionCostBreakdown (M-959). */
+export interface SessionCostBreakdown {
+  cost_model: string;
+  estimated_usd: number;
+  cache_hit_ratio?: number;
+  warm_tokens_usd?: number;
+  lease_utilization_pct?: number;
+  lease_remaining_sec?: number;
+  lease_credit_usd?: number;
+  energy_wh?: number;
+  watts_used?: number;
 }
 
 /**
