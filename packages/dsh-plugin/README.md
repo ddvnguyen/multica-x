@@ -198,10 +198,11 @@ entering, and only that collapse is undone on leaving.
 ## How it renders
 
 `dsh.client` declares the client bundle, and dsh fetches it as one classic script.
-That bundle contains its own React 19 and React DOM — the shell's React 18 never
-renders island components, and the island never calls a shell hook. The two trees
-meet at exactly one element per component: the shell creates it with its own
-`createElement`, and the island takes over everything inside it.
+That bundle externalizes React 19, React DOM and the JSX runtime onto the DSH
+0.3.0 shell's module table, so the shell and the island share a single React 19
+instance. The two trees meet at exactly one element per component: the shell
+creates it with its own `createElement`, and the island takes over everything
+inside it.
 
 Inside is a shadow root. The fork's stylesheet is compiled to one string, `:root`
 is rewritten to `:host`, and the result is attached to the shadow root — so

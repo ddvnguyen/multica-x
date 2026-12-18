@@ -137,6 +137,9 @@ describe("client apply", () => {
     const badges = byName(registrations, "sidebar.toggle.badge");
     expect(badges).toHaveLength(1);
     expect(badges[0]?.options.id).toBe("owner-presence-indicator");
+    // sidebar.toggle.badge is a single slot on DSH 0.3.0 and the shell holds
+    // priority 0; -1 shadows it instead of throwing at activation.
+    expect(badges[0]?.options.priority).toBe(-1);
     // The rail rows stay untouched: this is an additive badge, not a panel.
     expect(byName(registrations, "sidebar.panellist")).toHaveLength(MULTICA_ENTRIES.length);
   });
