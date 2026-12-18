@@ -169,6 +169,16 @@ func (q *Queries) DeleteWorkspaceAdministration(ctx context.Context, workspaceID
 	return err
 }
 
+const deleteWorkspaceAgentTokens = `-- name: DeleteWorkspaceAgentTokens :exec
+DELETE FROM agent_token
+WHERE workspace_id = $1
+`
+
+func (q *Queries) DeleteWorkspaceAgentTokens(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceAgentTokens, workspaceID)
+	return err
+}
+
 const deleteWorkspaceAgents = `-- name: DeleteWorkspaceAgents :exec
 WITH deleted_presets AS (
     DELETE FROM agent_preset WHERE workspace_id = $1
@@ -471,6 +481,9 @@ deleted_issue_decision_responses AS (
 ),
 deleted_agent_github_token_audits AS (
     DELETE FROM agent_github_token_audit WHERE workspace_id = $1
+),
+deleted_agent_tokens AS (
+    DELETE FROM agent_token WHERE workspace_id = $1
 ),
 deleted_orphan_task_supplement_capabilities AS (
     DELETE FROM task_supplement_capability WHERE workspace_id = $1
@@ -802,6 +815,10 @@ WHERE channel_media_pending_object.workspace_id = $1
 // task_token (MUL-5999); split, each path is an index scan.
 // M-940 S1: broker audit rows are workspace-scoped and carry no FK; the
 // workspace teardown removes them with the workspace.
+// M-940 S3: agent tokens are workspace-scoped and carry no FK, like the
+// broker audit rows. A workspace deleted while an agent still holds a live
+// token must remove the token too, or it stays revocable-by-hash after its
+// workspace is gone. Without this row the row lingers until its own expiry.
 // M-830: context cursor rows carry workspace_id and an ON DELETE CASCADE FK,
 // but the teardown graph deletes them explicitly so the statement is
 // index-driven and the manifest contract stays honest.

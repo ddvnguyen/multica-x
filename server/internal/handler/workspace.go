@@ -1816,6 +1816,16 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 			},
 		},
 		{
+			// M-940 S3: agent tokens are workspace-scoped and carry no FK, so
+			// the delete in the teardown is what removes them with the
+			// workspace. It sits in leaf data (after tasks and chat, before
+			// agent rows) so a token cannot outlive the workspace it belongs
+			// to, and it runs after delete tasks: a token outlives its
+			// runtime, and the agent rows come later.
+			name: "delete workspace agent tokens",
+			run:  func() error { return qtx.DeleteWorkspaceAgentTokens(ctx, wsID) },
+		},
+		{
 			name: "delete leaf data",
 			run:  func() error { return qtx.DeleteWorkspaceLeafData(ctx, wsID) },
 		},

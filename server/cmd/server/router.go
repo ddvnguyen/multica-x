@@ -2978,7 +2978,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// the system instruction layer. Idempotent per workspace.
 				r.Post("/mika", h.CreateMikaAgent)
 				r.Post("/env/batch", h.BatchUpdateAgentEnv)
-				r.Route("/{id}", func(r chi.Router) {
+				// {agentId}, not {id}: the token routes below read it with
+				// chi.URLParam(r, "agentId"), and a {id} placeholder would
+				// leave every mint/list/revoke with an empty agent id.
+				r.Route("/{agentId}", func(r chi.Router) {
 					r.Get("/", h.GetAgent)
 					r.Put("/", h.UpdateAgent)
 					// Read-only route probe for the M-588 role pilot

@@ -120,10 +120,11 @@ func (q *Queries) ListAgentTokensByAgent(ctx context.Context, agentID pgtype.UUI
 	return items, nil
 }
 
-const revokeAgentToken = `-- name: RevokeAgentToken :exec
+const revokeAgentToken = `-- name: RevokeAgentToken :one
 UPDATE agent_token
 SET revoked = TRUE
 WHERE id = $1 AND agent_id = $2
+RETURNING id
 `
 
 type RevokeAgentTokenParams struct {
@@ -131,9 +132,14 @@ type RevokeAgentTokenParams struct {
 	AgentID pgtype.UUID `json:"agent_id"`
 }
 
-func (q *Queries) RevokeAgentToken(ctx context.Context, arg RevokeAgentTokenParams) error {
-	_, err := q.db.Exec(ctx, revokeAgentToken, arg.ID, arg.AgentID)
-	return err
+// Revoking a token that does not exist for the agent returns no rows, so the
+// handler can answer 404 instead of a silent success. The agent_id predicate
+// also keeps one workspace's member from revoking another agent's token id.
+func (q *Queries) RevokeAgentToken(ctx context.Context, arg RevokeAgentTokenParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, revokeAgentToken, arg.ID, arg.AgentID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const updateAgentTokenLastUsed = `-- name: UpdateAgentTokenLastUsed :exec

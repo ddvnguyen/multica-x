@@ -19,3 +19,6 @@ CREATE TABLE IF NOT EXISTS agent_token (
     last_used_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Indexes are built in their own single-statement CONCURRENTLY migrations
+-- (967-969), so this file stays table DDL only.

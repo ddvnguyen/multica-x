@@ -168,7 +168,7 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 // ListAgentTokens returns every agent token for the agent in the URL,
 // revoked rows included, newest first.
 func (h *Handler) ListAgentTokens(w http.ResponseWriter, r *http.Request) {
-	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "agent id")
+	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "agentId"), "agent id")
 	if !ok {
 		return
 	}
@@ -194,6 +194,10 @@ func (h *Handler) ListAgentTokens(w http.ResponseWriter, r *http.Request) {
 // RevokeAgentToken revokes one token of the agent in the URL. Immediate and
 // irreversible: the row is marked revoked and the hash lookup in the auth
 // middleware stops resolving on the very next request.
+//
+// A token id that does not exist for the agent answers 404: the id alone is
+// not enough to revoke it, and a caller that guessed or reused a stale id
+// should not see a success it did not earn.
 func (h *Handler) RevokeAgentToken(w http.ResponseWriter, r *http.Request) {
 	if isMachineCredentialActor(r) {
 		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
@@ -203,7 +207,7 @@ func (h *Handler) RevokeAgentToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "agent id")
+	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "agentId"), "agent id")
 	if !ok {
 		return
 	}
@@ -218,12 +222,11 @@ func (h *Handler) RevokeAgentToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	workspaceID := ctxWorkspaceID(r.Context())
-	if workspaceID == "" {
-		writeError(w, http.StatusBadRequest, "workspace_id or workspace_slug is required")
-		return
-	}
-	if err := h.Queries.RevokeAgentToken(r.Context(), db.RevokeAgentTokenParams{
+	// The revoke route takes the agent id, so no workspace id is needed: the
+	// agent lookup already bounds the call to the caller's workspace. A token
+	// id that is not a token of this agent returns no rows -> 404; a revoked
+	// row still returns rows, so revoking twice stays 204.
+	if _, err := h.Queries.RevokeAgentToken(r.Context(), db.RevokeAgentTokenParams{
 		ID:      tokenUUID,
 		AgentID: agentUUID,
 	}); err != nil {
