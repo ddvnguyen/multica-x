@@ -894,6 +894,10 @@ func (s *TaskService) enqueueAskPlanResumeTask(ctx context.Context, issue db.Iss
 		return db.AgentTaskQueue{}, err
 	}
 	attrSource, attrDelegatedFrom, _, _ := attributionCreateParams(ctx, attr)
+	// M-1014: the resume replays the parked run's own session, so when that
+	// session is still inside its resume window on the parked route it is a
+	// warm resume (resume_concurrency burst + cache-preserving wait).
+	warmResume, warmWait := s.parkedResumeWarmFlags(ctx, agent, issue, parked, runtimeID, tierID, tierMemberID, modelOverride.String)
 	task, err := s.Queries.CreateAgentTask(ctx, db.CreateAgentTaskParams{
 		ID:        dbid.NewV7(),
 		AgentID:   parked.AgentID,
@@ -919,6 +923,8 @@ func (s *TaskService) enqueueAskPlanResumeTask(ctx context.Context, issue db.Iss
 		// M-604: a changes_requested verdict sends the plan back for rework —
 		// the resume run is a correction. Approve/cancel/answer resumes are not.
 		WasCorrected:         pgtype.Bool{Bool: wasCorrected, Valid: wasCorrected},
+		IsWarmResume:         pgtype.Bool{Bool: warmResume, Valid: warmResume},
+		WarmWaitUntil:        warmWait,
 		TriggerCommentID:     parked.TriggerCommentID,
 		RuntimeMcpOverlay:    overlay.Overlay,
 		RuntimeConnectedApps: overlay.ConnectedApps,
@@ -933,6 +939,9 @@ func (s *TaskService) enqueueAskPlanResumeTask(ctx context.Context, issue db.Iss
 			return db.AgentTaskQueue{}, ErrDuplicatePendingTask
 		}
 		return db.AgentTaskQueue{}, fmt.Errorf("create resume task: %w", err)
+	}
+	if task.TierID.Valid {
+		s.stampTierBinding(ctx, task, TierTriggerOverride{})
 	}
 	slog.Info("ask/plan resume task enqueued",
 		"task_id", util.UUIDToString(task.ID),

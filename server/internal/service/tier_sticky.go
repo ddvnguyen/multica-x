@@ -129,7 +129,8 @@ func (s *TaskService) boundTierResolution(
 	warm := false
 	var warmSrc warmAffinitySource
 	var warmRoot string
-	if sourceList, root := s.collectWarmSources(ctx, agent, issueID, override.ThreadCommentID); len(sourceList) > 0 {
+	keys := []warmLookupKey{{runtimeID: runtime.ID, model: member.Model}}
+	if sourceList, root := s.collectWarmSources(ctx, agent, issueID, override.ThreadCommentID, keys); len(sourceList) > 0 {
 		for _, src := range sourceList {
 			if util.UUIDToString(src.tierID) != util.UUIDToString(tier.ID) {
 				continue
@@ -186,7 +187,8 @@ func (s *TaskService) boundLegacyResolution(
 	warm := false
 	var warmSrc warmAffinitySource
 	var warmRoot string
-	if sources, root := s.collectWarmSources(ctx, agent, issueID, triggerCommentID); len(sources) > 0 {
+	keys := []warmLookupKey{{runtimeID: rt.ID, model: tier.Model}}
+	if sources, root := s.collectWarmSources(ctx, agent, issueID, triggerCommentID, keys); len(sources) > 0 {
 		for _, src := range sources {
 			if util.UUIDToString(src.tierID) != util.UUIDToString(tier.ID) {
 				continue

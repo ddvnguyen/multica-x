@@ -214,6 +214,7 @@ INSERT INTO agent_task_queue (
     model_override, thinking_level_override, service_tier_override, tier_id, tier_member_id,
     tier_parked, tier_explicit,
     tier_quality_fallback, tier_quality_unverified,
+    is_warm_resume, warm_wait_until,
     workflow_step, id
 )
 SELECT
@@ -249,6 +250,11 @@ SELECT
     COALESCE(sqlc.narg('tier_explicit')::boolean, FALSE),
     COALESCE(sqlc.narg('tier_quality_fallback')::boolean, FALSE),
     COALESCE(sqlc.narg('tier_quality_unverified')::boolean, FALSE),
+    -- M-1014: a wakeup continues the previous turn of this issue on the same
+    -- Role tier, so it carries the warm-resume stamp the mention/assign path
+    -- writes (resume_concurrency burst + cache-preserving wait).
+    COALESCE(sqlc.narg('is_warm_resume')::boolean, FALSE),
+    sqlc.narg('warm_wait_until'),
     -- The workflow step this run works on (MUL-7420). A wakeup continues the
     -- run that registered it, so it keeps that run's step: a status change it
     -- makes after someone else moved the issue is refused like the run's own

@@ -415,8 +415,8 @@ WITH enqueue_agent AS MATERIALIZED (
           OR $24::text IS NOT NULL
           OR $25::text IS NOT NULL
           OR $26::text IS NOT NULL
-        THEN $34::uuid
-        ELSE COALESCE(a.runtime_id, $34::uuid)
+        THEN $36::uuid
+        ELSE COALESCE(a.runtime_id, $36::uuid)
     END AS runtime_id
     FROM agent a
     WHERE a.id = $1
@@ -426,8 +426,8 @@ WITH enqueue_agent AS MATERIALIZED (
           OR $24::text IS NOT NULL
           OR $25::text IS NOT NULL
           OR $26::text IS NOT NULL
-        THEN $34::uuid
-        ELSE COALESCE(a.runtime_id, $34::uuid)
+        THEN $36::uuid
+        ELSE COALESCE(a.runtime_id, $36::uuid)
       END)
     FOR KEY SHARE OF a
 )
@@ -439,6 +439,7 @@ INSERT INTO agent_task_queue (
     model_override, thinking_level_override, service_tier_override, tier_id, tier_member_id,
     tier_parked, tier_explicit,
     tier_quality_fallback, tier_quality_unverified,
+    is_warm_resume, warm_wait_until,
     workflow_step, id
 )
 SELECT
@@ -474,6 +475,11 @@ SELECT
     COALESCE($30::boolean, FALSE),
     COALESCE($31::boolean, FALSE),
     COALESCE($32::boolean, FALSE),
+    -- M-1014: a wakeup continues the previous turn of this issue on the same
+    -- Role tier, so it carries the warm-resume stamp the mention/assign path
+    -- writes (resume_concurrency burst + cache-preserving wait).
+    COALESCE($33::boolean, FALSE),
+    $34,
     -- The workflow step this run works on (MUL-7420). A wakeup continues the
     -- run that registered it, so it keeps that run's step: a status change it
     -- makes after someone else moved the issue is refused like the run's own
@@ -482,46 +488,48 @@ SELECT
         (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = $19 AND s.issue_id = $2),
         (SELECT i.status FROM issue i WHERE i.id = $2)
     ),
-    COALESCE($33::uuid, gen_random_uuid())
+    COALESCE($35::uuid, gen_random_uuid())
 FROM enqueue_agent
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id, is_warm_resume, warm_wait_until
 `
 
 type CreateWakeupTaskParams struct {
-	AgentID               pgtype.UUID   `json:"agent_id"`
-	IssueID               pgtype.UUID   `json:"issue_id"`
-	Priority              int32         `json:"priority"`
-	TriggerCommentID      pgtype.UUID   `json:"trigger_comment_id"`
-	CoalescedCommentIds   []pgtype.UUID `json:"coalesced_comment_ids"`
-	TriggerSummary        pgtype.Text   `json:"trigger_summary"`
-	ForceFreshSession     pgtype.Bool   `json:"force_fresh_session"`
-	IsLeaderTask          pgtype.Bool   `json:"is_leader_task"`
-	HandoffNote           pgtype.Text   `json:"handoff_note"`
-	SquadID               pgtype.UUID   `json:"squad_id"`
-	UsageSquadID          pgtype.UUID   `json:"usage_squad_id"`
-	HeadSha               pgtype.Text   `json:"head_sha"`
-	WakeupContext         []byte        `json:"wakeup_context"`
-	OriginatorUserID      pgtype.UUID   `json:"originator_user_id"`
-	AccountableUserID     pgtype.UUID   `json:"accountable_user_id"`
-	RuntimeMcpOverlay     []byte        `json:"runtime_mcp_overlay"`
-	RuntimeConnectedApps  []byte        `json:"runtime_connected_apps"`
-	OriginatorSource      pgtype.Text   `json:"originator_source"`
-	DelegatedFromTaskID   pgtype.UUID   `json:"delegated_from_task_id"`
-	RuleVersionID         pgtype.UUID   `json:"rule_version_id"`
-	RerunOfTaskID         pgtype.UUID   `json:"rerun_of_task_id"`
-	TriggerEvidenceKind   pgtype.Text   `json:"trigger_evidence_kind"`
-	TriggerEvidenceRefID  pgtype.UUID   `json:"trigger_evidence_ref_id"`
-	ModelOverride         pgtype.Text   `json:"model_override"`
-	ThinkingLevelOverride pgtype.Text   `json:"thinking_level_override"`
-	ServiceTierOverride   pgtype.Text   `json:"service_tier_override"`
-	TierID                pgtype.UUID   `json:"tier_id"`
-	TierMemberID          pgtype.UUID   `json:"tier_member_id"`
-	TierParked            pgtype.Bool   `json:"tier_parked"`
-	TierExplicit          pgtype.Bool   `json:"tier_explicit"`
-	TierQualityFallback   pgtype.Bool   `json:"tier_quality_fallback"`
-	TierQualityUnverified pgtype.Bool   `json:"tier_quality_unverified"`
-	ID                    pgtype.UUID   `json:"id"`
-	RuntimeID             pgtype.UUID   `json:"runtime_id"`
+	AgentID               pgtype.UUID        `json:"agent_id"`
+	IssueID               pgtype.UUID        `json:"issue_id"`
+	Priority              int32              `json:"priority"`
+	TriggerCommentID      pgtype.UUID        `json:"trigger_comment_id"`
+	CoalescedCommentIds   []pgtype.UUID      `json:"coalesced_comment_ids"`
+	TriggerSummary        pgtype.Text        `json:"trigger_summary"`
+	ForceFreshSession     pgtype.Bool        `json:"force_fresh_session"`
+	IsLeaderTask          pgtype.Bool        `json:"is_leader_task"`
+	HandoffNote           pgtype.Text        `json:"handoff_note"`
+	SquadID               pgtype.UUID        `json:"squad_id"`
+	UsageSquadID          pgtype.UUID        `json:"usage_squad_id"`
+	HeadSha               pgtype.Text        `json:"head_sha"`
+	WakeupContext         []byte             `json:"wakeup_context"`
+	OriginatorUserID      pgtype.UUID        `json:"originator_user_id"`
+	AccountableUserID     pgtype.UUID        `json:"accountable_user_id"`
+	RuntimeMcpOverlay     []byte             `json:"runtime_mcp_overlay"`
+	RuntimeConnectedApps  []byte             `json:"runtime_connected_apps"`
+	OriginatorSource      pgtype.Text        `json:"originator_source"`
+	DelegatedFromTaskID   pgtype.UUID        `json:"delegated_from_task_id"`
+	RuleVersionID         pgtype.UUID        `json:"rule_version_id"`
+	RerunOfTaskID         pgtype.UUID        `json:"rerun_of_task_id"`
+	TriggerEvidenceKind   pgtype.Text        `json:"trigger_evidence_kind"`
+	TriggerEvidenceRefID  pgtype.UUID        `json:"trigger_evidence_ref_id"`
+	ModelOverride         pgtype.Text        `json:"model_override"`
+	ThinkingLevelOverride pgtype.Text        `json:"thinking_level_override"`
+	ServiceTierOverride   pgtype.Text        `json:"service_tier_override"`
+	TierID                pgtype.UUID        `json:"tier_id"`
+	TierMemberID          pgtype.UUID        `json:"tier_member_id"`
+	TierParked            pgtype.Bool        `json:"tier_parked"`
+	TierExplicit          pgtype.Bool        `json:"tier_explicit"`
+	TierQualityFallback   pgtype.Bool        `json:"tier_quality_fallback"`
+	TierQualityUnverified pgtype.Bool        `json:"tier_quality_unverified"`
+	IsWarmResume          pgtype.Bool        `json:"is_warm_resume"`
+	WarmWaitUntil         pgtype.Timestamptz `json:"warm_wait_until"`
+	ID                    pgtype.UUID        `json:"id"`
+	RuntimeID             pgtype.UUID        `json:"runtime_id"`
 }
 
 // Fenced against workspace teardown: lock_task_owner_rows (migration 284)
@@ -579,6 +587,8 @@ func (q *Queries) CreateWakeupTask(ctx context.Context, arg CreateWakeupTaskPara
 		arg.TierExplicit,
 		arg.TierQualityFallback,
 		arg.TierQualityUnverified,
+		arg.IsWarmResume,
+		arg.WarmWaitUntil,
 		arg.ID,
 		arg.RuntimeID,
 	)

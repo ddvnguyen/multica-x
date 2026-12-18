@@ -37,6 +37,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -92,6 +93,7 @@ type warmAffinitySource struct {
 	tierID        pgtype.UUID
 	memberID      pgtype.UUID
 	runtimeID     pgtype.UUID
+	sessionID     string
 	terminalAt    time.Time
 	terminalOK    bool
 	contextTokens int64
@@ -137,7 +139,7 @@ func (s *TaskService) warmAffinityResolution(
 		return none, false
 	}
 
-	sources, threadRootStr := s.collectWarmSources(ctx, agent, issueID, triggerCommentID)
+	sources, threadRootStr := s.collectWarmSources(ctx, agent, issueID, triggerCommentID, warmLookupKeysFor(eligible, membersByTier))
 
 	eligibleByID := make(map[string]db.ModelTier, len(eligible))
 	for _, t := range eligible {
@@ -153,12 +155,53 @@ func (s *TaskService) warmAffinityResolution(
 	return none, false
 }
 
+// warmLookupKey is one candidate route's claim key: the runtime a member runs
+// on and the model it would use. M-1014: the enqueue-time lookup is keyed the
+// same way a claim is (runtime_id hard filter, model preference), so a newer
+// run on another tier cannot hide the session this candidate would resume.
+type warmLookupKey struct {
+	runtimeID pgtype.UUID
+	model     string
+}
+
+// warmLookupKeysFor collects the distinct claim keys of every candidate tier
+// and member, so collectWarmSources queries each route instead of reading only
+// the issue-wide newest session.
+func warmLookupKeysFor(tiers []db.ModelTier, membersByTier map[string][]db.ModelTierMember) []warmLookupKey {
+	var keys []warmLookupKey
+	seen := map[string]bool{}
+	add := func(runtimeID pgtype.UUID, model string) {
+		if !runtimeID.Valid {
+			return
+		}
+		k := util.UUIDToString(runtimeID) + "|" + sessionpolicy.CanonicalModelID(model)
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		keys = append(keys, warmLookupKey{runtimeID: runtimeID, model: model})
+	}
+	for _, tier := range tiers {
+		members := membersByTier[util.UUIDToString(tier.ID)]
+		if len(members) == 0 {
+			add(tier.RuntimeID, tier.Model)
+			continue
+		}
+		for _, m := range members {
+			add(m.RuntimeID, m.Model)
+		}
+	}
+	return keys
+}
+
 // collectWarmSources is the shared warm-session lookup for M-935 affinity and
 // M-958 sticky binding. Both must judge the same in-flight/terminal sessions
 // under the same thread root, otherwise the two paths could disagree about
-// whether a cache exists to preserve.
+// whether a cache exists to preserve. M-1014: the session lookup runs once
+// per candidate route key (runtime_id + model) just like the claim's, instead
+// of an unkeyed newest-first read.
 func (s *TaskService) collectWarmSources(
-	ctx context.Context, agent db.Agent, issueID pgtype.UUID, triggerCommentID pgtype.UUID,
+	ctx context.Context, agent db.Agent, issueID pgtype.UUID, triggerCommentID pgtype.UUID, keys []warmLookupKey,
 ) ([]warmAffinitySource, string) {
 	tasks, err := s.Queries.ListTasksByIssue(ctx, issueID)
 	if err != nil {
@@ -213,17 +256,38 @@ func (s *TaskService) collectWarmSources(
 		fromThread bool
 	}
 	var looks []sessionLook
-	if threadRoot.Valid {
-		if prior, perr := s.Queries.GetLastTaskSession(ctx, db.GetLastTaskSessionParams{
-			AgentID: agent.ID, IssueID: issueID, CommentThreadID: threadRoot,
-		}); perr == nil && prior.SessionID.Valid {
-			looks = append(looks, sessionLook{row: prior, fromThread: true})
+	seenSessions := map[string]bool{}
+	appendLook := func(row db.GetLastTaskSessionRow, fromThread bool) {
+		if !row.SessionID.Valid {
+			return
 		}
+		k := row.SessionID.String + "|" + util.UUIDToString(row.RuntimeID)
+		if fromThread {
+			k += "|thread"
+		}
+		if seenSessions[k] {
+			return
+		}
+		seenSessions[k] = true
+		looks = append(looks, sessionLook{row: row, fromThread: fromThread})
 	}
-	if prior, perr := s.Queries.GetLastTaskSession(ctx, db.GetLastTaskSessionParams{
-		AgentID: agent.ID, IssueID: issueID,
-	}); perr == nil && prior.SessionID.Valid {
-		looks = append(looks, sessionLook{row: prior})
+	for _, key := range keys {
+		params := db.GetLastTaskSessionParams{
+			AgentID: agent.ID, IssueID: issueID, RuntimeID: key.runtimeID,
+		}
+		if key.model != "" {
+			params.Model = pgtype.Text{String: key.model, Valid: true}
+		}
+		if threadRoot.Valid {
+			threadParams := params
+			threadParams.CommentThreadID = threadRoot
+			if prior, perr := s.Queries.GetLastTaskSession(ctx, threadParams); perr == nil {
+				appendLook(prior, true)
+			}
+		}
+		if prior, perr := s.Queries.GetLastTaskSession(ctx, params); perr == nil {
+			appendLook(prior, false)
+		}
 	}
 
 	var sources []warmAffinitySource
@@ -240,6 +304,9 @@ func (s *TaskService) collectWarmSources(
 		}
 		if inflight.ModelOverride.Valid {
 			src.priorModel = inflight.ModelOverride.String
+		}
+		if inflight.SessionID.Valid {
+			src.sessionID = inflight.SessionID.String
 		}
 		sources = append(sources, src)
 	}
@@ -262,11 +329,121 @@ func (s *TaskService) collectWarmSources(
 			terminalOK:    terminalOK,
 			contextTokens: l.row.LastContextTokens,
 			priorModel:    l.row.PriorModel,
+			sessionID:     l.row.SessionID.String,
 			failureReason: failure,
 			fromThread:    l.fromThread,
 		})
 	}
 	return sources, threadRootStr
+}
+
+// parkedResumeWarmFlags reports whether the ask/plan resume will continue a
+// still-warm session on the parked route, and how long that cache lasts.
+// M-1014: the resume is pinned to the parked task's own session (rerun source),
+// so it qualifies for the resume_concurrency burst only while that exact
+// session is inside its resume window on the parked member's runtime/model —
+// judged by the same shared warmth contract the claim applies. Best-effort:
+// a lookup failure leaves the resume unstamped rather than failing the answer.
+func (s *TaskService) parkedResumeWarmFlags(
+	ctx context.Context,
+	agent db.Agent,
+	issue db.Issue,
+	parked db.AgentTaskQueue,
+	runtimeID, tierID, memberID pgtype.UUID,
+	model string,
+) (bool, pgtype.Timestamptz) {
+	var none pgtype.Timestamptz
+	if !parked.SessionID.Valid || !runtimeID.Valid || !tierID.Valid {
+		return false, none
+	}
+	if !parked.RuntimeID.Valid || util.UUIDToString(parked.RuntimeID) != util.UUIDToString(runtimeID) {
+		return false, none
+	}
+	// A poisoned (resume-unsafe) or tier-failed parked run is not warm.
+	if ResumeUnsafeFailure(parked.FailureReason.String, parked.Error.String) {
+		return false, none
+	}
+	if warmAffinityTierFailure(parked.FailureReason.String) {
+		return false, none
+	}
+	rt, err := s.Queries.GetAgentRuntime(ctx, runtimeID)
+	if err != nil {
+		return false, none
+	}
+	tier, err := s.Queries.GetModelTierByID(ctx, tierID)
+	if err != nil || !tier.Enabled {
+		return false, none
+	}
+	if model == "" && memberID.Valid {
+		if member, merr := s.Queries.GetModelTierMember(ctx, memberID); merr == nil {
+			model = member.Model
+		}
+	}
+	// Thread root for the parked trigger (claim parity).
+	var threadRoot pgtype.UUID
+	var threadRootStr string
+	if parked.TriggerCommentID.Valid {
+		if root, rerr := s.Queries.GetCommentThreadRootID(ctx, parked.TriggerCommentID); rerr == nil && root.Valid {
+			threadRoot = root
+			threadRootStr = util.UUIDToString(root)
+		} else {
+			threadRoot = parked.TriggerCommentID
+			threadRootStr = util.UUIDToString(parked.TriggerCommentID)
+		}
+	}
+	// prior model / context tokens from the parked row's result.
+	ctxTokens, priorModel := priorRunTelemetryFromParked(parked)
+	if priorModel == "" {
+		priorModel = model
+	}
+	terminalAt := parked.CreatedAt.Time
+	terminalOK := false
+	if parked.CompletedAt.Valid {
+		terminalAt = parked.CompletedAt.Time
+		terminalOK = true
+	} else if parked.StartedAt.Valid {
+		terminalAt = parked.StartedAt.Time
+	}
+	// Only a thread-scoped runtime treats the parked row as a thread source.
+	// agent_task_queue's trigger stamps comment_thread_id on every
+	// comment-triggered task, so an issue-scoped runtime would otherwise be
+	// rejected by warmSessionGate's `fromThread && !threadScoped` check even
+	// though the claim resumes its issue-newest session. Mirrors the
+	// in-flight source in collectWarmSources, which never sets fromThread.
+	threadScoped := resolveWarmEffectivePolicy(agent, rt, &tier, model).ThreadScope()
+	fromThread := false
+	threadID := ""
+	if parked.CommentThreadID.Valid {
+		threadID = util.UUIDToString(parked.CommentThreadID)
+		if threadScoped && threadRoot.Valid && threadID == threadRootStr {
+			fromThread = true
+		}
+	}
+	src := warmAffinitySource{
+		tierID:        tierID,
+		memberID:      memberID,
+		runtimeID:     parked.RuntimeID,
+		sessionID:     parked.SessionID.String,
+		terminalAt:    terminalAt,
+		terminalOK:    terminalOK,
+		contextTokens: ctxTokens,
+		priorModel:    priorModel,
+		failureReason: parked.FailureReason.String,
+		threadID:      threadID,
+		fromThread:    fromThread,
+	}
+	now := time.Now()
+	if src.memberID.Valid && memberID.Valid && util.UUIDToString(src.memberID) != util.UUIDToString(memberID) {
+		return false, none
+	}
+	if !s.warmSessionGate(agent, rt, model, &tier, src, threadRootStr) {
+		return false, none
+	}
+	wait := s.warmWaitUntilFor(agent, rt, src, threadRootStr, now)
+	if !wait.Valid {
+		return false, none
+	}
+	return true, wait
 }
 
 // warmCacheWindow is the remaining time the daemon would still resume this
@@ -452,6 +629,33 @@ func (s *TaskService) checkWarmMember(
 	return res, true
 }
 
+// resolveWarmEffectivePolicy resolves the shared warmth policy through the
+// same precedence the claim uses (Agent > tier explicit > Runtime > model
+// default; M-1008), so the warm gate, warmCacheWindow callers and the
+// daemon's session gate agree on scope and ceiling to the token.
+func resolveWarmEffectivePolicy(agent db.Agent, rt db.AgentRuntime, tier *db.ModelTier, candidateModel string) sessionpolicy.Policy {
+	var agentPolicy *sessionpolicy.Policy
+	if ap, err := sessionpolicy.FromAgentConfig(agent.RuntimeConfig); err == nil {
+		agentPolicy = ap
+	}
+	var runtimePolicy *sessionpolicy.Policy
+	if rp, err := sessionpolicy.Decode(rt.SessionPolicy); err == nil {
+		runtimePolicy = rp
+	}
+	var tierCeiling *int64
+	provider := rt.Provider
+	if tier != nil {
+		if tier.ContextCeilingTokens.Valid {
+			ceiling := int64(tier.ContextCeilingTokens.Int32)
+			tierCeiling = &ceiling
+		}
+		if tier.Provider != "" {
+			provider = tier.Provider
+		}
+	}
+	return sessionpolicy.ResolveEffective(agentPolicy, runtimePolicy, tierCeiling, provider, candidateModel, 0)
+}
+
 // warmSessionGate judges one candidate: server-only pre-checks (runtime
 // match, thread membership, fork-parent window) stay here; the shared
 // sessionpolicy warmth contract owns policy, idle window, context ceiling
@@ -464,29 +668,7 @@ func (s *TaskService) warmSessionGate(
 	src warmAffinitySource,
 	threadRootStr string,
 ) bool {
-	var agentPolicy *sessionpolicy.Policy
-	if ap, err := sessionpolicy.FromAgentConfig(agent.RuntimeConfig); err == nil {
-		agentPolicy = ap
-	}
-	var runtimePolicy *sessionpolicy.Policy
-	if rp, err := sessionpolicy.Decode(rt.SessionPolicy); err == nil {
-		runtimePolicy = rp
-	}
-	// M-1008: resolve through the same shared precedence the claim uses
-	// (Agent > tier explicit > Runtime > model default) so the warm gate and
-	// the daemon's session gate agree on the ceiling to the token.
-	var tierCeiling *int64
-	provider := rt.Provider
-	if tier != nil {
-		if tier.ContextCeilingTokens.Valid {
-			ceiling := int64(tier.ContextCeilingTokens.Int32)
-			tierCeiling = &ceiling
-		}
-		if tier.Provider != "" {
-			provider = tier.Provider
-		}
-	}
-	effective := sessionpolicy.ResolveEffective(agentPolicy, runtimePolicy, tierCeiling, provider, candidateModel, 0)
+	effective := resolveWarmEffectivePolicy(agent, rt, tier, candidateModel)
 	// Same runtime: the claim resumes only when prior.RuntimeID ==
 	// task.RuntimeID. A member repointed to another runtime (or a session
 	// from a retired runtime) is a cold cache.
@@ -582,4 +764,22 @@ func (s *TaskService) warmMemberInTier(
 		return none, false
 	}
 	return res, true
+}
+
+// priorRunTelemetryFromParked mirrors handler.priorRunTelemetry for a parked
+// task row: last request context size and resolved model from the result
+// JSONB, falling back to the task's model override.
+func priorRunTelemetryFromParked(parked db.AgentTaskQueue) (int64, string) {
+	var stamped struct {
+		LastContextTokens int64  `json:"last_context_tokens"`
+		Model             string `json:"model"`
+	}
+	if len(parked.Result) > 0 {
+		_ = json.Unmarshal(parked.Result, &stamped)
+	}
+	model := strings.TrimSpace(stamped.Model)
+	if model == "" && parked.ModelOverride.Valid {
+		model = strings.TrimSpace(parked.ModelOverride.String)
+	}
+	return stamped.LastContextTokens, model
 }

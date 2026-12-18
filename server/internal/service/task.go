@@ -8953,7 +8953,7 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 		// tier set resolves to queuedOnly: the row is still inserted (queued,
 		// runtime-less) and the capacity-freed sweep restamps it when a slot
 		// frees — the recovery is not lost, only parked.
-		recRes, recParked, _, recErr := s.applyTierResolution(ctx, target.agent)
+		recRes, recParked, _, recErr := s.applyTierResolutionWithOverride(ctx, target.agent, target.issue.ID, target.issue.Properties, TierTriggerOverride{ThreadCommentID: target.comment.ID}, originator)
 		recExplicit := tierExplicitFlag(recRes.tierID, TierTriggerOverride{})
 		if recErr != nil {
 			return delegatedFailureRecoveryCovered, recErr
@@ -8985,27 +8985,32 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			TierExplicit:          recExplicit,
 			TierQualityFallback:   pgtype.Bool{Bool: recRes.qualityFallback, Valid: recRes.qualityFallback},
 			TierQualityUnverified: pgtype.Bool{Bool: recRes.qualityUnverified, Valid: recRes.qualityUnverified},
-			IssueID:               target.issue.ID,
-			Priority:              priorityToInt(target.issue.Priority),
-			TriggerCommentID:      target.comment.ID,
-			TriggerSummary:        s.buildCommentTriggerSummary(ctx, target.issue.WorkspaceID, target.comment.ID),
-			IsLeaderTask:          pgtype.Bool{Bool: isLeader, Valid: isLeader},
-			SquadID:               squadID,
-			UsageSquadID:          usageSquadID,
-			OriginatorUserID:      originator,
-			AccountableUserID:     accountable,
-			RuntimeMcpOverlay:     overlay.Overlay,
-			RuntimeConnectedApps:  overlay.ConnectedApps,
-			OriginatorSource:      pgtype.Text{String: string(source), Valid: true},
-			DelegatedFromTaskID:   target.failed.ID,
-			RuleVersionID:         ruleVersionID,
-			TriggerEvidenceKind:   pgtype.Text{String: string(attribution.EvidenceDelegatedFailure), Valid: true},
-			TriggerEvidenceRefID:  target.failed.ID,
-			HeadSha:               headShaText(s.ResolveIssueReviewSHA(ctx, target.issue.ID)),
+			// M-1014: a recovery continues the coordinator's conversation on the
+			// resolved tier, so it carries the warm-resume stamp and binding.
+			IsWarmResume:         pgtype.Bool{Bool: recRes.isWarmResume, Valid: recRes.isWarmResume},
+			WarmWaitUntil:        recRes.warmWaitUntil,
+			IssueID:              target.issue.ID,
+			Priority:             priorityToInt(target.issue.Priority),
+			TriggerCommentID:     target.comment.ID,
+			TriggerSummary:       s.buildCommentTriggerSummary(ctx, target.issue.WorkspaceID, target.comment.ID),
+			IsLeaderTask:         pgtype.Bool{Bool: isLeader, Valid: isLeader},
+			SquadID:              squadID,
+			UsageSquadID:         usageSquadID,
+			OriginatorUserID:     originator,
+			AccountableUserID:    accountable,
+			RuntimeMcpOverlay:    overlay.Overlay,
+			RuntimeConnectedApps: overlay.ConnectedApps,
+			OriginatorSource:     pgtype.Text{String: string(source), Valid: true},
+			DelegatedFromTaskID:  target.failed.ID,
+			RuleVersionID:        ruleVersionID,
+			TriggerEvidenceKind:  pgtype.Text{String: string(attribution.EvidenceDelegatedFailure), Valid: true},
+			TriggerEvidenceRefID: target.failed.ID,
+			HeadSha:              headShaText(s.ResolveIssueReviewSHA(ctx, target.issue.ID)),
 		}
 		quotaDefer.apply(&recParams, nil)
 		task, err := s.Queries.CreateAgentTask(ctx, recParams)
 		if err == nil {
+			s.stampTierBinding(ctx, task, TierTriggerOverride{})
 			slog.Info("delegated failure recovery task enqueued",
 				"failed_task_id", util.UUIDToString(target.failed.ID),
 				"source_task_id", util.UUIDToString(target.source.ID),

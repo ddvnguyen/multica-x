@@ -708,14 +708,18 @@ type wakeupTierStamp struct {
 	tierExplicit      pgtype.Bool
 	qualityFallback   pgtype.Bool
 	qualityUnverified pgtype.Bool
+	// M-1014: the wakeup continues the previous turn on this Role tier, so
+	// it carries the same warm-resume stamp the mention/assign path writes.
+	isWarmResume  bool
+	warmWaitUntil pgtype.Timestamptz
 }
 
-func (s *IssueWakeupService) wakeupTierStampForAgent(ctx context.Context, agent db.Agent, issue db.Issue, requester pgtype.UUID) (wakeupTierStamp, bool, error) {
+func (s *IssueWakeupService) wakeupTierStampForAgent(ctx context.Context, agent db.Agent, issue db.Issue, requester pgtype.UUID, threadCommentID pgtype.UUID) (wakeupTierStamp, bool, error) {
 	var none wakeupTierStamp
 	if !roleRunEnabled(ctx, s.Tasks, agent) {
 		return none, false, nil
 	}
-	res, parked, queuedOnly, err := s.Tasks.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, issue.ID, issue.Properties, TierTriggerOverride{Requester: requester})
+	res, parked, queuedOnly, err := s.Tasks.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, issue.ID, issue.Properties, TierTriggerOverride{Requester: requester, ThreadCommentID: threadCommentID})
 	if err != nil {
 		return none, false, err
 	}
@@ -731,6 +735,8 @@ func (s *IssueWakeupService) wakeupTierStampForAgent(ctx context.Context, agent 
 		memberID:          res.memberID,
 		qualityFallback:   pgtype.Bool{Bool: res.qualityFallback, Valid: res.qualityFallback},
 		qualityUnverified: pgtype.Bool{Bool: res.qualityUnverified, Valid: res.qualityUnverified},
+		isWarmResume:      res.isWarmResume,
+		warmWaitUntil:     res.warmWaitUntil,
 	}, false, nil
 }
 
@@ -1664,7 +1670,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		// post-commit notify skips the daemon wake so the restamp sweep can
 		// stamp it later. Resolution failures are open errors: receipts stay
 		// pending for the next pass.
-		stamp, _, stampErr := s.wakeupTierStampForAgent(ctx, agent, issue, w.CreatedBy)
+		stamp, _, stampErr := s.wakeupTierStampForAgent(ctx, agent, issue, w.CreatedBy, w.ParentCommentID)
 		if stampErr != nil {
 			return stampErr
 		}
@@ -1673,7 +1679,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			runtimeID = stamp.runtimeID
 		}
 		contextJSON, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_chain": chain})
-		task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{ID: dbid.NewV7(), AgentID: w.AgentID, RuntimeID: runtimeID, IssueID: w.IssueID, Priority: priorityToInt(issue.Priority), TriggerCommentID: w.ParentCommentID, TriggerSummary: pgtype.Text{String: "Wakeup: " + truncateForSummary(w.Instruction, 160), Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true}, IsLeaderTask: pgtype.Bool{Bool: squadID.Valid, Valid: true}, SquadID: squadID, OriginatorUserID: w.CreatedBy, AccountableUserID: w.CreatedBy, OriginatorSource: pgtype.Text{String: "trigger_owner", Valid: true}, TriggerEvidenceKind: pgtype.Text{String: "issue_wakeup", Valid: true}, TriggerEvidenceRefID: w.ID, DelegatedFromTaskID: w.SourceTaskID, WakeupContext: contextJSON, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps, ModelOverride: stamp.modelOverride, ThinkingLevelOverride: stamp.thinkingLevel, ServiceTierOverride: stamp.serviceTier, TierID: stamp.tierID, TierMemberID: stamp.memberID, TierParked: stamp.parked, TierExplicit: stamp.tierExplicit, TierQualityFallback: stamp.qualityFallback, TierQualityUnverified: stamp.qualityUnverified})
+		task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{ID: dbid.NewV7(), AgentID: w.AgentID, RuntimeID: runtimeID, IssueID: w.IssueID, Priority: priorityToInt(issue.Priority), TriggerCommentID: w.ParentCommentID, TriggerSummary: pgtype.Text{String: "Wakeup: " + truncateForSummary(w.Instruction, 160), Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true}, IsLeaderTask: pgtype.Bool{Bool: squadID.Valid, Valid: true}, SquadID: squadID, OriginatorUserID: w.CreatedBy, AccountableUserID: w.CreatedBy, OriginatorSource: pgtype.Text{String: "trigger_owner", Valid: true}, TriggerEvidenceKind: pgtype.Text{String: "issue_wakeup", Valid: true}, TriggerEvidenceRefID: w.ID, DelegatedFromTaskID: w.SourceTaskID, WakeupContext: contextJSON, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps, ModelOverride: stamp.modelOverride, ThinkingLevelOverride: stamp.thinkingLevel, ServiceTierOverride: stamp.serviceTier, TierID: stamp.tierID, TierMemberID: stamp.memberID, TierParked: stamp.parked, TierExplicit: stamp.tierExplicit, TierQualityFallback: stamp.qualityFallback, TierQualityUnverified: stamp.qualityUnverified, IsWarmResume: pgtype.Bool{Bool: stamp.isWarmResume, Valid: stamp.isWarmResume}, WarmWaitUntil: stamp.warmWaitUntil})
 		if err == nil {
 			markWakeupRunEnqueued(ctx)
 		}
@@ -1715,6 +1721,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	}
 	if err = commit(); err != nil {
 		return err
+	}
+	if !taskExists {
+		// M-1014: bind the identity after the row exists, like every other
+		// enqueue path (a coalesced update never leaves a binding alone).
+		s.Tasks.stampTierBinding(ctx, task, TierTriggerOverride{})
 	}
 	s.Tasks.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
 	// M-681: a parked Role row has no runtime yet — broadcast it queued, but

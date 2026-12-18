@@ -1850,11 +1850,12 @@ LIMIT 1;
 -- never resume there (its workdir and provider state live on that other
 -- host). The optional model is a PREFERENCE only, never a filter: sessions
 -- whose prior_model matches sort first, then newest wins as before. The
--- match is lower() exact equality against prior_model (daemon stamp, else
--- task override, else the agent's current model), which is fragile by
--- design: provider model strings drift in case, whitespace and version
--- suffixes, so a miss merely costs the preference and still returns the
--- newest eligible session. Omitted (NULL) keeps the pre-M-1009 lookup.
+-- match is the same provider-free canonical comparison the session gate uses
+-- (sessionpolicy.CanonicalModelID: trimmed, lowercased, provider prefix up to
+-- the last slash stripped — M-1014 replaced the literal lower() equality), so
+-- "provider/model" and "model" are the same identity. It only orders the
+-- preference: version suffixes still drift, so a miss returns the newest
+-- eligible session. Omitted (NULL) keeps the pre-M-1009 lookup.
 --
 -- Reduce to the newest terminal row per session before applying safety filters;
 -- otherwise an older healthy row could revive the same poisoned session.
@@ -1998,7 +1999,8 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
 ORDER BY
   CASE
     WHEN sqlc.narg('model')::text IS NOT NULL
-     AND lower(prior_model) = lower(sqlc.narg('model')::text)
+     AND btrim(regexp_replace(lower(btrim(prior_model)), '^.*/', '')) =
+         btrim(regexp_replace(lower(btrim(sqlc.narg('model')::text)), '^.*/', ''))
     THEN 0 ELSE 1
   END,
   terminal_at DESC
