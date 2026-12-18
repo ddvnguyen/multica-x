@@ -872,7 +872,10 @@ type AgentTaskResponse struct {
 	// handlers from the workspace tier catalog (M-660). It is not stored on
 	// the row, so a rename is reflected immediately; a deleted tier leaves it
 	// empty and the UI falls back to the model override or the id prefix.
-	TierID       string `json:"tier_id,omitempty"`
+	TierID string `json:"tier_id,omitempty"`
+	// TierMemberID is the stamped tier member (the hour_quota lease ledger
+	// keys on (member, model)); read by attachTaskSessionCosts (M-1015).
+	TierMemberID string `json:"tier_member_id,omitempty"`
 	TierExplicit bool   `json:"tier_explicit,omitempty"`
 	TierParked   bool   `json:"tier_parked,omitempty"`
 	TierName     string `json:"tier_name,omitempty"`
@@ -1371,6 +1374,7 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		// the list handlers in one batch query (M-660); the single-row claim
 		// paths leave it empty because they do not render a name.
 		TierID:       uuidToString(t.TierID),
+		TierMemberID: uuidToString(t.TierMemberID),
 		TierExplicit: t.TierExplicit,
 		TierParked:   t.TierParked,
 		// The run's stamped model. UI surfaces use it as the suffix when a

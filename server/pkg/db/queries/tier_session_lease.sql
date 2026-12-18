@@ -47,3 +47,14 @@ WHERE id = sqlc.arg('id')
 -- completed task never pays for cleanup on its critical path.
 DELETE FROM tier_session_lease
 WHERE expires_at <= now();
+-- name: DeleteEmptyTierSessionLease :execrows
+-- M-1015: drop a window opened at task start when that task failed before any
+-- provider session began (429/offline/ghost). Only a window no task has
+-- completed into (task_count = 0) that started no earlier than the failed
+-- task's own start is removed, so a real session or another task's lease is
+-- never touched.
+DELETE FROM tier_session_lease
+WHERE tier_member_id = sqlc.arg('tier_member_id')
+  AND model = sqlc.arg('model')
+  AND task_count = 0
+  AND started_at >= sqlc.arg('started_at');

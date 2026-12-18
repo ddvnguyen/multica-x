@@ -7,6 +7,8 @@ import (
 	"math"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func closeTo(t *testing.T, got, want, tol float64, what string) {
@@ -26,8 +28,9 @@ func tokenConfig(input, output, cacheRead, cacheWrite, discount string) []byte {
 }
 
 func TestM959TokenQuotaCacheHitSavings(t *testing.T) {
-	// 1M input, 0.5M cache read (at 0.1x price), no output. A warm run prices
-	// the cache-read part at the discounted warm rate, not the full input price.
+	// M-1015: an explicit cache_read_per_1m_usd is the provider's own cache
+	// price and is charged as-is — warm_cache_discount must not discount it
+	// a second time.
 	cfg := tokenConfig("3", "15", "1", "3", "0.75")
 	got := ComputeSessionCost(CostModelTokenQuota, cfg,
 		Usage{InputTokens: 500_000, CacheReadTokens: 500_000},
@@ -38,7 +41,7 @@ func TestM959TokenQuotaCacheHitSavings(t *testing.T) {
 		t.Fatalf("cost model = %q, want token_quota", got.CostModel)
 	}
 	wantInput := float64(500_000) / 1_000_000 * 3
-	wantCacheRead := float64(500_000) / 1_000_000 * 1 * (1 - 0.75)
+	wantCacheRead := float64(500_000) / 1_000_000 * 1
 	closeTo(t, got.EstimatedUSD, wantInput+wantCacheRead, 1e-9, "estimated_usd")
 	closeTo(t, got.WarmTokensUSD, wantCacheRead, 1e-9, "warm_tokens_usd")
 
@@ -51,6 +54,53 @@ func TestM959TokenQuotaCacheHitSavings(t *testing.T) {
 	if cold.EstimatedUSD <= got.EstimatedUSD {
 		t.Fatalf("cold run %v should cost more than warm run %v (no cache saving)",
 			cold.EstimatedUSD, got.EstimatedUSD)
+	}
+}
+
+func TestM1015TokenQuotaUnsetCacheReadDerivesDiscountedPrice(t *testing.T) {
+	// cache_read_per_1m_usd unset (0): derive the warm cache-read price from
+	// input_per_1m_usd with warm_cache_discount applied once.
+	cfg := tokenConfig("4", "15", "0", "0", "0.75")
+	got := ComputeSessionCost(CostModelTokenQuota, cfg,
+		Usage{CacheReadTokens: 500_000}, 0, nil, nil)
+	// 0.5M * $4 * (1 - 0.75) = $0.5
+	closeTo(t, got.EstimatedUSD, 0.5, 1e-9, "derived warm cache price")
+	closeTo(t, got.WarmTokensUSD, 0.5, 1e-9, "warm_tokens_usd")
+
+	// An explicit cache-read price must never be discounted again, even when
+	// warm_cache_discount is at its maximum.
+	explicit := tokenConfig("4", "15", "2", "0", "1.0")
+	got = ComputeSessionCost(CostModelTokenQuota, explicit,
+		Usage{CacheReadTokens: 1_000_000}, 0, nil, nil)
+	closeTo(t, got.EstimatedUSD, 2, 1e-9, "explicit cache price not double-discounted")
+}
+
+func TestM1015PreSessionLeaseFailure(t *testing.T) {
+	// Pre-session failures must never open/keep a paid hour_quota window.
+	for _, tc := range []struct {
+		reason string
+		tools  bool
+		bytes  int64
+		want   bool
+	}{
+		{taskfailure.ReasonAgentProviderCapacityOrRateLimit.String(), false, 0, true},
+		{taskfailure.ReasonAgentProviderQuotaLimit.String(), false, 0, true},
+		{taskfailure.ReasonRuntimeOffline.String(), false, 0, true},
+		{taskfailure.ReasonRuntimeRecovery.String(), false, 0, true},
+		{taskfailure.ReasonAgentModelNotFoundOrUnavailable.String(), false, 0, true},
+		{taskfailure.ReasonIdleWatchdog.String(), true, 0, true},
+		{taskfailure.ReasonAgentProviderServerError.String(), true, 0, true},
+		{taskfailure.ReasonAgentProviderAuthOrAccess.String(), true, 0, true},
+		// A run that actually produced output/tools is a real session failure.
+		{taskfailure.ReasonIdleWatchdog.String(), true, 120, false},
+		{taskfailure.ReasonAgentProviderServerError.String(), false, 120, false},
+		{taskfailure.ReasonAgentProviderServerError.String(), true, 120, false},
+		{taskfailure.ReasonAgentProviderNetwork.String(), true, 0, false},
+		{taskfailure.ReasonTimeout.String(), true, 0, false},
+	} {
+		if got := preSessionLeaseFailure(tc.reason, tc.tools, tc.bytes); got != tc.want {
+			t.Errorf("preSessionLeaseFailure(%q, tools=%v, bytes=%d) = %v, want %v", tc.reason, tc.tools, tc.bytes, got, tc.want)
+		}
 	}
 }
 

@@ -5946,6 +5946,9 @@ func (s *TaskService) StartTask(ctx context.Context, taskID pgtype.UUID, capabil
 		if err != nil {
 			return err
 		}
+		// M-1015: open the hour_quota paid window at task start so it is
+		// visible in flight and the terminal path joins it.
+		_ = openTierSessionLeaseForTask(ctx, q, task)
 		change, err = syncQoderIssue(ctx, q, task, false)
 		return err
 	})
@@ -5989,6 +5992,8 @@ func (s *TaskService) StartTaskForClaim(ctx context.Context, claim db.LockAgentT
 		if err != nil {
 			return nil, fmt.Errorf("start claimed task: %w", err)
 		}
+		// M-1015: open the hour_quota paid window at task start.
+		_ = openTierSessionLeaseForTask(ctx, qtx, task)
 	}
 	if !replay {
 		change, err = syncQoderIssue(ctx, qtx, task, false)
@@ -6691,6 +6696,10 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// not a hang: the provider went silent before doing anything. Only that
 	// shape cools the member and fails over.
 	idleWatchdogWasted := tierIdleWatchdogWastedRun(failureReason, noToolCallsStarted, report.OutputBytes)
+	// M-1015: failures that happen before any provider session began
+	// (429/quota, runtime offline, zero-output ghost) must not open or keep a
+	// paid hour_quota window; a real session failure still touches the lease.
+	preSessionFailure := preSessionLeaseFailure(failureReason, noToolCallsStarted, report.OutputBytes)
 
 	// Pre-compute the auto-retry so the retry child can be created inside the
 	// SAME transaction as the fail (MUL-4351). Doing it atomically closes the
@@ -6786,10 +6795,14 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		}
 		task = t
 
-		// M-959: a failed run still spent the provider session, so record
-		// it in the hour_quota lease ledger too (best-effort, as on the
-		// completion path).
-		_ = touchHourQuotaLease(ctx, qtx, t, sessionID)
+		// M-959/M-1015: a failed run that reached a provider session still
+		// records in the hour_quota lease ledger; a pre-session failure rolls
+		// back the window opened at task start instead of burning 60m.
+		if preSessionFailure {
+			_ = rollbackHourQuotaLeaseForTask(ctx, qtx, t)
+		} else {
+			_ = touchHourQuotaLease(ctx, qtx, t, sessionID)
+		}
 
 		// M-481: cooldown is per member. A 429 on one provider must not block
 		// another member of the same tier. Legacy tasks (no member_id) keep the
