@@ -5202,6 +5202,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// quick-create) so every agent running in the workspace sees the same
 	// shared context. Empty string when the owner hasn't set one; the daemon
 	// skips rendering the heading in that case.
+	// M-940 S1: default to fail-closed (identity on) when the App is enabled,
+	// so a failed workspace read at claim does not fall back to host identity.
+	resp.AgentGitHubIdentity = h.MMXAgent.Enabled()
 	if ws, err := h.Queries.GetWorkspace(r.Context(), parseUUID(resp.WorkspaceID)); err == nil {
 		resp.WorkspaceSlug = ws.Slug
 		if issueNumber > 0 {
