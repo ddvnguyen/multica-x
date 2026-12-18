@@ -10784,14 +10784,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if task.AgentGitHubIdentity {
 		githubIdentity, githubEnv, err := d.prepareAgentGitHubIdentity(ctx, task, agentToken, agentName, taskTempDir)
 		if err != nil {
-			taskLog.Warn("agent github identity setup failed; continuing without GitHub credentials", "error", err)
-		} else {
-			defer githubIdentity.Close()
-			for k, v := range githubEnv {
-				agentEnv[k] = v
-			}
+			return TaskResult{}, fmt.Errorf("agent github identity: %w", err)
 		}
-		scrubAgentGitHubTokenEnv(agentEnv)
+		defer githubIdentity.Close()
+		for k, v := range githubEnv {
+			agentEnv[k] = v
+		}
 	}
 	// A resolved setting this harness has no knob for must be visible: silence
 	// reads as "applied" to whoever set it (M-684 S2).
@@ -10952,6 +10950,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	// M-940 S1: scrub GitHub credential env vars AFTER custom_env layering so an
+	// agent's custom_env GH_TOKEN/GITHUB_TOKEN cannot survive into a gated run.
+	if task.AgentGitHubIdentity {
+		scrubAgentGitHubTokenEnv(agentEnv)
+	}
 	// Daemon-injected secret keys Codex's shell policy must authorized-pass
 	// (upstream daemonManagedEnvKeys mechanism, scoped to fork injections).
 	var daemonManagedEnvKeys []string
