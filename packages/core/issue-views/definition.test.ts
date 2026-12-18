@@ -45,6 +45,23 @@ describe("isIssueViewModified", () => {
     expect(isIssueViewModified(view, store.getState()).filters).toBe(true);
   });
 
+  it("saves the select-box toggle as display and restores it on seed (M-1000)", () => {
+    const store = createStore<IssueViewState>()(viewStoreSlice);
+    store.getState().toggleListShowSelectBox();
+    expect(issueViewDefinitionFromState(store.getState()).display).toMatchObject({
+      listShowSelectBox: false,
+    });
+    const seeded = issueViewSeedDefinition({
+      query: {},
+      display: { listShowSelectBox: false },
+    });
+    expect(seeded.display).toMatchObject({ listShowSelectBox: false });
+    // A saved view from before M-1000 has no field: the column stays shown.
+    expect(
+      issueViewSeedDefinition({ query: {}, display: {} }).display,
+    ).toMatchObject({ listShowSelectBox: true });
+  });
+
   it("round-trips a negated view without reporting it modified", () => {
     const negatedView = {
       query: { statusFilters: ["done"], negatedFilters: ["status"], relationFilters: ["assigned"] },

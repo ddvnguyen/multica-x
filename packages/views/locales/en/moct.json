@@ -440,7 +440,8 @@
     },
     "display": {
       "group_none": "No grouping",
-      "show_related_tasks": "Show related tasks"
+      "show_related_tasks": "Show related tasks",
+      "show_select_box": "Show select box"
     },
     "execution_log": {
       "attribution": {

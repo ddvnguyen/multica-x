@@ -142,7 +142,8 @@
     },
     "display": {
       "group_none": "Без группировки",
-      "show_related_tasks": "Показывать связанные задачи"
+      "show_related_tasks": "Показывать связанные задачи",
+      "show_select_box": "Показывать флажок выбора"
     },
     "execution_log": {
       "attribution": {

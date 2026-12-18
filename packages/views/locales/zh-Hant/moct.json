@@ -287,7 +287,8 @@
     },
     "display": {
       "group_none": "不分組",
-      "show_related_tasks": "顯示相關任務"
+      "show_related_tasks": "顯示相關任務",
+      "show_select_box": "顯示選擇框"
     },
     "execution_log": {
       "attribution": {

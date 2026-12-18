@@ -296,7 +296,8 @@
     },
     "display": {
       "group_none": "Aucun regroupement",
-      "show_related_tasks": "Afficher les tâches liées"
+      "show_related_tasks": "Afficher les tâches liées",
+      "show_select_box": "Afficher la case à cocher de sélection"
     },
     "execution_log": {
       "attribution": {

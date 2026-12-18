@@ -287,7 +287,8 @@
     },
     "display": {
       "group_none": "그룹화 안 함",
-      "show_related_tasks": "관련 태스크 표시"
+      "show_related_tasks": "관련 태스크 표시",
+      "show_select_box": "선택 상자 표시"
     },
     "execution_log": {
       "attribution": {

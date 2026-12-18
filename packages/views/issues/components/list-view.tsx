@@ -585,6 +585,8 @@ function StatusAccordionItem({
   unregisterSectionOrder: (key: string) => void;
 }) {
   const { t } = useT("issues");
+  // M-1000: the group select-all box follows the same toggle as the row boxes.
+  const showSelectBox = useViewStore((s) => s.listShowSelectBox) ?? true;
   const selection = useIssueSurfaceSelection();
   const selectedIds = selection.selectedIds;
   const select = selection.select;
@@ -736,21 +738,23 @@ function StatusAccordionItem({
               : ""
           }`}
         >
-          <div className="flex items-center pl-[var(--issue-row-padding-x,1rem)]">
-            <Checkbox
-              checked={allSelected}
-              indeterminate={someSelected && !allSelected}
-              aria-label={t(($) => $.table.select_all)}
-              onCheckedChange={() => {
-                if (allSelected) {
-                  deselect(issueIds);
-                } else {
-                  select(issueIds);
-                }
-              }}
-              className="cursor-pointer border-foreground/20 bg-background after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30"
-            />
-          </div>
+          {showSelectBox && (
+            <div className="flex items-center pl-[var(--issue-row-padding-x,1rem)]">
+              <Checkbox
+                checked={allSelected}
+                indeterminate={someSelected && !allSelected}
+                aria-label={t(($) => $.table.select_all)}
+                onCheckedChange={() => {
+                  if (allSelected) {
+                    deselect(issueIds);
+                  } else {
+                    select(issueIds);
+                  }
+                }}
+                className="cursor-pointer border-foreground/20 bg-background after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30"
+              />
+            </div>
+          )}
           <AccordionTrigger className="group/trigger flex flex-1 items-center gap-2 px-2 h-full text-left outline-none cursor-pointer">
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none group-aria-expanded/trigger:rotate-90" />
             <StatusHeading status={status} count={page.total} />

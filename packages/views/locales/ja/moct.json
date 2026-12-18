@@ -291,7 +291,8 @@
     },
     "display": {
       "group_none": "グループ化なし",
-      "show_related_tasks": "関連タスクを表示"
+      "show_related_tasks": "関連タスクを表示",
+      "show_select_box": "選択ボックスを表示"
     },
     "execution_log": {
       "attribution": {
