@@ -10777,6 +10777,22 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
+	// M-940 S1: per-run GitHub identity, gated on the server's
+	// agent_github_identity flag (mmx-agent App configured and workspace Git
+	// identity mode not "bot"). When the flag is absent/false the run keeps
+	// the legacy host Git identity and no scrubbing occurs.
+	if task.AgentGitHubIdentity {
+		githubIdentity, githubEnv, err := d.prepareAgentGitHubIdentity(ctx, task, agentToken, agentName, taskTempDir)
+		if err != nil {
+			taskLog.Warn("agent github identity setup failed; continuing without GitHub credentials", "error", err)
+		} else {
+			defer githubIdentity.Close()
+			for k, v := range githubEnv {
+				agentEnv[k] = v
+			}
+		}
+		scrubAgentGitHubTokenEnv(agentEnv)
+	}
 	// A resolved setting this harness has no knob for must be visible: silence
 	// reads as "applied" to whoever set it (M-684 S2).
 	for _, noop := range sessionPolicyNoOps(provider, task.EffectiveSessionPolicy) {
@@ -10814,8 +10830,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["CODEX_HOME"] = env.CodexHome
 	}
 	// HOME and the XDG base dirs are deliberately not touched here: provider
-	// tools such as gh, aws, kubectl, and npm continue resolving the daemon
-	// user's existing state (MUL-5578). The Multica CLI is the exception:
+	// tools such as aws, kubectl, and npm continue resolving the daemon
+	// user's existing state (MUL-5578). gh and git are the M-940 S1 exception:
+	// GH_CONFIG_DIR and GIT_CONFIG_GLOBAL point at the per-run identity above.
+	// The Multica CLI is the other exception:
 	// MULTICA_TASK_CONFIG_ROOT above redirects its implicit profile lookup to
 	// private task-local state and prevents Owner-profile fallback.
 	// (Hermes HERMES_HOME is applied after custom_env below so the per-task
@@ -13775,7 +13793,7 @@ func isBlockedEnvKey(key string) bool {
 		return true
 	}
 	switch upper {
-	case "HOME", "PATH", "USER", "SHELL", "TERM", "TMPDIR", "TMP", "TEMP", "CODEX_HOME", "REASONIX_STATE_HOME", "CURSOR_DATA_DIR", execenv.CursorMcpAuthSourceEnv, "OPENCLAW_CONFIG_PATH", "OPENCLAW_INCLUDE_ROOTS", freebuffDesktopLaunchIDEnv:
+	case "HOME", "PATH", "USER", "SHELL", "TERM", "TMPDIR", "TMP", "TEMP", "CODEX_HOME", "REASONIX_STATE_HOME", "CURSOR_DATA_DIR", execenv.CursorMcpAuthSourceEnv, "OPENCLAW_CONFIG_PATH", "OPENCLAW_INCLUDE_ROOTS", freebuffDesktopLaunchIDEnv, "GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL":
 		return true
 	}
 	return false

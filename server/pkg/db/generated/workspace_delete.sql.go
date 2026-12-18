@@ -469,6 +469,9 @@ deleted_orphan_task_supplements AS (
 deleted_issue_decision_responses AS (
     DELETE FROM issue_decision_response WHERE workspace_id = $1
 ),
+deleted_agent_github_token_audits AS (
+    DELETE FROM agent_github_token_audit WHERE workspace_id = $1
+),
 deleted_orphan_task_supplement_capabilities AS (
     DELETE FROM task_supplement_capability WHERE workspace_id = $1
 ),
@@ -797,6 +800,8 @@ WHERE channel_media_pending_object.workspace_id = $1
 // here is still removed by this teardown rather than by the FK cascade. The
 // former single statement combined all three with OR, which cost a full scan of
 // task_token (MUL-5999); split, each path is an index scan.
+// M-940 S1: broker audit rows are workspace-scoped and carry no FK; the
+// workspace teardown removes them with the workspace.
 // M-830: context cursor rows carry workspace_id and an ON DELETE CASCADE FK,
 // but the teardown graph deletes them explicitly so the statement is
 // index-driven and the manifest contract stays honest.

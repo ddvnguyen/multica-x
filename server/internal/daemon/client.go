@@ -2018,3 +2018,38 @@ func (c *Client) InvokeAgentPluginHook(ctx context.Context, daemonToken, taskID,
 	}
 	return response.Output, nil
 }
+
+// AgentGitHubToken is one minted mmx-agent GitHub App installation token.
+type AgentGitHubToken struct {
+	Owner     string   `json:"owner"`
+	Repos     []string `json:"repos"`
+	Token     string   `json:"token"`
+	ExpiresAt string   `json:"expires_at"`
+}
+
+// AgentGitHubTokenResponse mirrors POST /api/agent/github/token.
+type AgentGitHubTokenResponse struct {
+	Login  string             `json:"login"`
+	Email  string             `json:"email"`
+	Tokens []AgentGitHubToken `json:"tokens"`
+}
+
+// IssueAgentGitHubToken asks the server's credential broker for a short-lived
+// mmx-agent GitHub App installation token scoped to the run's project
+// repositories (M-940 S1). It authenticates with the task-scoped mat_ token,
+// never the daemon's own credential: the broker refuses anything else.
+func (c *Client) IssueAgentGitHubToken(ctx context.Context, taskToken string, repoURLs []string) (*AgentGitHubTokenResponse, error) {
+	body := map[string]any{}
+	switch len(repoURLs) {
+	case 0:
+	case 1:
+		body["repo_url"] = repoURLs[0]
+	default:
+		body["repo_urls"] = repoURLs
+	}
+	var resp AgentGitHubTokenResponse
+	if err := c.postJSONWithToken(ctx, "/api/agent/github/token", taskToken, body, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}

@@ -31,7 +31,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
+	"github.com/multica-ai/multica/server/internal/integrations/githubapp"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -91,7 +91,7 @@ func NewClientFromEnv() (*Client, error) {
 	if appID == "" || pemKey == "" {
 		return nil, nil
 	}
-	key, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(pemKey))
+	key, err := githubapp.ParsePrivateKey(pemKey)
 	if err != nil {
 		// Deliberately do not include the key material in the error.
 		return nil, fmt.Errorf("parse GITHUB_APP_PRIVATE_KEY: %w", err)
@@ -113,17 +113,7 @@ func (c *Client) Enabled() bool { return c != nil && c.privateKey != nil }
 // App-authenticated calls. iat is back-dated 60s to absorb clock skew and exp
 // is capped at 9 minutes (GitHub's ceiling is 10).
 func (c *Client) signAppJWT(now time.Time) (string, error) {
-	claims := jwt.MapClaims{
-		"iat": now.Add(-60 * time.Second).Unix(),
-		"exp": now.Add(9 * time.Minute).Unix(),
-		"iss": c.appID,
-	}
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
-	signed, err := tok.SignedString(c.privateKey)
-	if err != nil {
-		return "", errors.New("sign App JWT failed")
-	}
-	return signed, nil
+	return githubapp.SignAppJWT(c.appID, c.privateKey, now)
 }
 
 // installationToken returns a cached installation access token, minting a new
@@ -166,49 +156,22 @@ func (c *Client) mintInstallationToken(ctx context.Context, installationID int64
 	if err != nil {
 		return "", err
 	}
-	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(c.apiBase, "/"), installationID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	minted, err := githubapp.MintInstallationToken(ctx, c.httpClient, c.apiBase, appJWT, installationID, nil, nil)
 	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Authorization", "Bearer "+appJWT)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if isRateLimited(resp, body) {
-		return "", rateLimitFromResponse(resp, c.now())
-	}
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		// Never echo the body — a token-mint failure body can contain sensitive
-		// hints; the status code is enough to diagnose.
-		return "", fmt.Errorf("github installation token: unexpected status %d", resp.StatusCode)
-	}
-	var parsed struct {
-		Token       string            `json:"token"`
-		ExpiresAt   string            `json:"expires_at"`
-		Permissions map[string]string `json:"permissions"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return "", errors.New("github installation token: malformed response")
-	}
-	if parsed.Token == "" {
-		return "", errors.New("github installation token: empty token")
-	}
-	expiry := now.Add(time.Hour)
-	if parsed.ExpiresAt != "" {
-		if t, err := time.Parse(time.RFC3339, parsed.ExpiresAt); err == nil {
-			expiry = t
+		var limited *githubapp.RateLimitError
+		if errors.As(err, &limited) {
+			return "", &RateLimitError{RetryAfter: limited.RetryAfter}
 		}
+		return "", err
+	}
+	expiry := minted.ExpiresAt
+	if expiry.IsZero() {
+		expiry = now.Add(time.Hour)
 	}
 	c.mu.Lock()
-	c.tokens[installationID] = cachedToken{token: parsed.Token, expiry: expiry, permissions: parsed.Permissions}
+	c.tokens[installationID] = cachedToken{token: minted.Token, expiry: expiry, permissions: minted.Permissions}
 	c.mu.Unlock()
-	return parsed.Token, nil
+	return minted.Token, nil
 }
 
 // tokenCanRead reports whether the installation's cached token was granted at

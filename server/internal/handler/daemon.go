@@ -5235,6 +5235,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
 			resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentity(r.Context())
 		}
+		// M-940 S1: gate the per-run mmx-agent GitHub identity on the App being
+		// configured and the workspace not using the managed bot identity.
+		resp.AgentGitHubIdentity = h.MMXAgent.Enabled() && resp.AgentGitIdentityMode != AgentGitIdentityModeBot
 		// M-832: scoped machine status assembly (best-effort).
 		resp.MachineStatus = h.assembleTaskMachineStatus(r.Context(), runtime, ws, h.cfg.ServerVersion, h.cfg.ServerCommit)
 	} else {

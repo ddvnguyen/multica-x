@@ -379,6 +379,11 @@ deleted_orphan_task_supplements AS (
 deleted_issue_decision_responses AS (
     DELETE FROM issue_decision_response WHERE workspace_id = $1
 ),
+-- M-940 S1: broker audit rows are workspace-scoped and carry no FK; the
+-- workspace teardown removes them with the workspace.
+deleted_agent_github_token_audits AS (
+    DELETE FROM agent_github_token_audit WHERE workspace_id = $1
+),
 deleted_orphan_task_supplement_capabilities AS (
     DELETE FROM task_supplement_capability WHERE workspace_id = $1
 ),

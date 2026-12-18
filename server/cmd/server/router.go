@@ -2565,6 +2565,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.RequireWorkspaceMember(queries))
 
+			// M-940 S1: agent GitHub credential broker. Task-token only — the
+			// handler refuses member sessions and PATs and mints a repo-scoped
+			// mmx-agent App installation token for the run's project repos.
+			r.Post("/api/agent/github/token", h.IssueAgentGitHubToken)
+
 			// Assignee frequency
 			r.Get("/api/assignee-frequency", h.GetAssigneeFrequency)
 
