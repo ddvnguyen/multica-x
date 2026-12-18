@@ -127,7 +127,7 @@ export function AskPlanQuestionForm({
   }) => Promise<unknown>;
 }) {
   const questions = cardQuestionsToAgentQuestions(card);
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const autoApproveAt =
     card.timeout_action === "auto_approve" && card.auto_approve_at
       ? new Date(card.auto_approve_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
@@ -149,11 +149,11 @@ export function AskPlanQuestionForm({
       />
       {autoApproveAt !== null ? (
         <p className="mt-1 text-micro text-muted-foreground">
-          {t(($) => $.agent_question.auto_approve_hint, { time: autoApproveAt })}
+          {tMoct(($) => $.issues.agent_question.auto_approve_hint, { time: autoApproveAt })}
         </p>
       ) : (
         <p className="mt-1 text-micro text-muted-foreground">
-          {t(($) => $.agent_question.wait_hint)}
+          {tMoct(($) => $.issues.agent_question.wait_hint)}
         </p>
       )}
     </div>

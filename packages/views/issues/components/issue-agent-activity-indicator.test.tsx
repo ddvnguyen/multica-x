@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../locales/en/issues.json";
+import enMoct from "../../locales/en/moct.json";
 import type { AgentTask } from "@multica/core/types";
 
 const mockState = vi.hoisted(() => ({
@@ -54,13 +55,14 @@ vi.mock("../../i18n", () => {
       },
     });
   const proxiedEn = pluralProxy(en as unknown as Record<string, unknown>) as typeof en;
+  const proxiedMoct = pluralProxy(enMoct as unknown as Record<string, unknown>) as typeof en;
   return {
-    useT: () => ({
+    useT: (namespace: string) => ({
       t: (
         selector: (strings: typeof en) => string | ((count: number) => string),
         params: Record<string, unknown> = {},
       ) => {
-        const raw = selector(proxiedEn);
+        const raw = selector(namespace === "moct" ? proxiedMoct : proxiedEn);
         const template = typeof raw === "function" ? raw(Number(params.count ?? 0)) : raw;
         return template.replace(/{{(\w+)}}/g, (_, key: string) =>
           String(params[key] ?? ""),

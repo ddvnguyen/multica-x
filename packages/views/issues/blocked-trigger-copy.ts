@@ -8,9 +8,10 @@ import type { useT } from "../i18n";
 // Keep remedies distinct for an unbound agent, an offline runtime, an unusable CLI,
 // denied runtime access, and a missing runtime profile.
 type IssuesT = ReturnType<typeof useT<"issues">>["t"];
+type MoctT = ReturnType<typeof useT<"moct">>["t"];
 
 // Full sentence — for tooltips and other surfaces with room to explain.
-export function blockedReasonLabel(reasonCode: string, t: IssuesT): string {
+export function blockedReasonLabel(reasonCode: string, t: IssuesT, tMoct: MoctT): string {
   switch (reasonCode) {
     case "invocation_not_allowed":
       return t(($) => $.comment.trigger_blocked_invocation_not_allowed);
@@ -27,9 +28,9 @@ export function blockedReasonLabel(reasonCode: string, t: IssuesT): string {
     case "runtime_access_denied":
       return t(($) => $.comment.trigger_blocked_runtime_access_denied);
     case "tier_unavailable":
-      return t(($) => $.comment.trigger_blocked_tier_unavailable);
+      return tMoct(($) => $.issues.comment.trigger_blocked_tier_unavailable);
     case "tier_waiting_capacity":
-      return t(($) => $.comment.trigger_blocked_tier_waiting_capacity);
+      return tMoct(($) => $.issues.comment.trigger_blocked_tier_waiting_capacity);
     default:
       return t(($) => $.comment.trigger_blocked_generic);
   }
@@ -37,7 +38,7 @@ export function blockedReasonLabel(reasonCode: string, t: IssuesT): string {
 
 // Short badge — for the inline chip and toast where the target name carries the
 // "who" and the reason only needs to say why in a couple of words.
-export function blockedShortReasonLabel(reasonCode: string, t: IssuesT): string {
+export function blockedShortReasonLabel(reasonCode: string, t: IssuesT, tMoct: MoctT): string {
   switch (reasonCode) {
     case "invocation_not_allowed":
       return t(($) => $.comment.trigger_blocked_short_invocation_not_allowed);
@@ -54,9 +55,9 @@ export function blockedShortReasonLabel(reasonCode: string, t: IssuesT): string 
     case "runtime_access_denied":
       return t(($) => $.comment.trigger_blocked_short_runtime_access_denied);
     case "tier_unavailable":
-      return t(($) => $.comment.trigger_blocked_short_tier_unavailable);
+      return tMoct(($) => $.issues.comment.trigger_blocked_short_tier_unavailable);
     case "tier_waiting_capacity":
-      return t(($) => $.comment.trigger_blocked_short_tier_waiting_capacity);
+      return tMoct(($) => $.issues.comment.trigger_blocked_short_tier_waiting_capacity);
     default:
       return t(($) => $.comment.trigger_blocked_short_generic);
   }

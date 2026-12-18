@@ -50,12 +50,16 @@ func (h *Handler) maybeCreateInsightsIssue(r *http.Request, fb db.Feedback, user
 	}
 	wsUUID, err := util.ParseUUID(wsStr)
 	if err != nil {
-		if h.Metrics != nil { h.Metrics.RecordFeedbackTriageFailed("create_failed") }
+		if h.Metrics != nil {
+			h.Metrics.RecordFeedbackTriageFailed("create_failed")
+		}
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	projUUID, err := util.ParseUUID(projStr)
 	if err != nil {
-		if h.Metrics != nil { h.Metrics.RecordFeedbackTriageFailed("create_failed") }
+		if h.Metrics != nil {
+			h.Metrics.RecordFeedbackTriageFailed("create_failed")
+		}
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	targetWS := wsUUID
@@ -65,7 +69,9 @@ func (h *Handler) maybeCreateInsightsIssue(r *http.Request, fb db.Feedback, user
 	proj, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{ID: projectUUID, WorkspaceID: targetWS})
 	if err != nil {
 		slog.Warn("insights project lookup failed", "error", err)
-		if h.Metrics != nil { h.Metrics.RecordFeedbackTriageFailed("create_failed") }
+		if h.Metrics != nil {
+			h.Metrics.RecordFeedbackTriageFailed("create_failed")
+		}
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 
@@ -105,7 +111,9 @@ func (h *Handler) maybeCreateInsightsIssue(r *http.Request, fb db.Feedback, user
 	res, err := h.IssueService.Create(r.Context(), params, service.IssueCreateOpts{})
 	if err != nil {
 		slog.Warn("create insights issue failed", "error", err)
-		if h.Metrics != nil { h.Metrics.RecordFeedbackTriageFailed("create_failed") }
+		if h.Metrics != nil {
+			h.Metrics.RecordFeedbackTriageFailed("create_failed")
+		}
 		return feedbackTriageOutcome{Status: feedbackTriageFailed}
 	}
 	if _, err := h.Queries.LinkFeedbackIssue(r.Context(), db.LinkFeedbackIssueParams{
@@ -113,7 +121,9 @@ func (h *Handler) maybeCreateInsightsIssue(r *http.Request, fb db.Feedback, user
 		IssueID: res.Issue.ID,
 	}); err != nil {
 		slog.Warn("link feedback to insights issue failed", "error", err)
-		if h.Metrics != nil { h.Metrics.RecordFeedbackTriageFailed("create_failed") }
+		if h.Metrics != nil {
+			h.Metrics.RecordFeedbackTriageFailed("create_failed")
+		}
 	}
 
 	// Screenshot and full client logs are durable issue attachments, not

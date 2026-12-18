@@ -47,7 +47,11 @@ const issue = (key: string) => ({
 const requests: { path: string; workspace: string }[] = [];
 const inboxListeners = new Set<(payload: { slug: string; issueKey: string }) => void>();
 const held: { resolve: (response: Response) => void; payload: unknown }[] = [];
-let holdA = false;
+// Searches in synthetic-a for this exact query are held. Keyed by query, not
+// just by workspace: a search an earlier test aborted (its palette remounted on
+// a workspace switch) can still reach this in-process server seconds later,
+// once the shared event loop gets to its socket, and must not be counted here.
+let holdQuery: string | null = null;
 const baseUrl = "http://fixture.local";
 let queryClient: QueryClient;
 const originalDesktopAPI = window.desktopAPI;
@@ -106,11 +110,8 @@ function fetchFixture(input: RequestInfo | URL, init?: RequestInit): Promise<Res
   const workspace = new Headers(init?.headers).get("x-workspace-slug") ?? "";
   requests.push({ path, workspace });
   const payload = payloadFor(path, workspace);
-  if (
-    holdA &&
-    workspace === "synthetic-a" &&
-    (path === "/api/issues/search" || path === "/api/projects/search" || path === "/api/docs/search")
-  ) {
+  if (holdQuery !== null && workspace === "synthetic-a" && path.endsWith("/search")
+    && new URL(url, baseUrl).searchParams.get("q") === holdQuery) {
     return new Promise((resolve) => held.push({ resolve, payload }));
   }
   return Promise.resolve(jsonResponse(payload));
@@ -187,7 +188,7 @@ afterEach(() => {
   cleanup();
   useSearchStore.getState().setOpen(false);
   queryClient?.clear();
-  holdA = false;
+  holdQuery = null;
   for (const { resolve, payload } of held.splice(0)) resolve(jsonResponse(payload));
 });
 
@@ -218,8 +219,8 @@ it("resets completed search rows through a native notification workspace switch"
 it("cancels an in-flight search when the production router switches workspace", async () => {
   await mountShell();
   await openSearch();
-  holdA = true;
-  fireEvent.change(input(), { target: { value: "alpha" } });
+  holdQuery = "alpha held";
+  fireEvent.change(input(), { target: { value: holdQuery } });
   // Issues, projects and docs: one held search request each. Docs search runs
   // on its own debounce, so waiting for only the first two raced its arrival.
   await waitFor(() => expect(held.length).toBe(3), NETWORK_WAIT);

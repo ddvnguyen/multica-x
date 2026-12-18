@@ -122,6 +122,7 @@ function ListRowContent({
 }) {
   const locale = useLocale();
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const selection = useIssueSurfaceSelection();
   const peeked = useIsIssuePeeked(issue.id);
   const cursor = useIsIssueCursor(issue.id);
@@ -258,8 +259,8 @@ function ListRowContent({
             type="button"
             aria-label={
               treeToggle.expanded
-                ? t(($) => $.list.collapse_sub_issues)
-                : t(($) => $.list.expand_sub_issues)
+                ? tMoct(($) => $.issues.list.collapse_sub_issues)
+                : tMoct(($) => $.issues.list.expand_sub_issues)
             }
             aria-expanded={treeToggle.expanded}
             className="relative z-10 flex size-4 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"

@@ -88,7 +88,7 @@ function IssueDialog({
   onNavigate: (issueId: string) => void;
   onClose: () => void;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const reduceMotion = useReducedMotion();
   const dialogSize = useIssueOpeningStore((s) => s.dialogSize);
   const wide = dialogSize === "wide";
@@ -209,7 +209,7 @@ function IssueDialog({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label={t(($) => $.dialog.title)}
+        aria-label={tMoct(($) => $.issues.dialog.title)}
         data-issue-dialog=""
         data-size={dialogSize}
         className={cn(
@@ -321,6 +321,7 @@ function IssueDialogTrailingActions({
   onClose: () => void;
 }) {
   const { t } = useT("issues");
+  const { t: tMoct2 } = useT("moct");
   const dialogSize = useIssueOpeningStore((s) => s.dialogSize);
   const setDialogSize = useIssueOpeningStore((s) => s.setDialogSize);
   const wide = dialogSize === "wide";
@@ -329,9 +330,9 @@ function IssueDialogTrailingActions({
   const issueRef = useIssueRouteRef(wsId, issueId);
 
   const sizeLabel = wide
-    ? t(($) => $.dialog.size_default)
-    : t(($) => $.dialog.size_wide);
-  const closeLabel = t(($) => $.dialog.close);
+    ? tMoct2(($) => $.issues.dialog.size_default)
+    : tMoct2(($) => $.issues.dialog.size_wide);
+  const closeLabel = tMoct2(($) => $.issues.dialog.close);
 
   return (
     <>

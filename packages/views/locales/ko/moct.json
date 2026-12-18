@@ -128,6 +128,407 @@
       "switch_success": "{{name}}(으)로 전환했습니다",
       "switch_target_pending": "{{name}}은(는) 이 스레드에서 이미 시작 중인 실행이 있습니다",
       "switching_agent": "전환 중..."
+    },
+    "activity": {
+      "wakeup_paused_project_closed": "깨우기가 꺼짐: 태스크의 프로젝트가 취소되었거나 보관되었습니다",
+      "wakeup_paused_stale": "깨우기가 꺼짐: 이 태스크에 72시간 동안 실제 활동이 없습니다",
+      "wakeup_updated": "{{agent}} 깨우기를 수정했습니다: {{condition}}"
+    },
+    "agent_activity": {
+      "filter_active_label": "에이전트가 작업 중인 태스크만 보는 중"
+    },
+    "agent_live": {
+      "is_waiting_local_directory": "{{name}} 로컬 디렉터리 대기 중",
+      "queued_elapsed_prefix": "{{elapsed}} 동안 대기 중",
+      "stop_button": "중지",
+      "tool_count_other": "도구 {{count}}개",
+      "transcript_button": "트랜스크립트 보기"
+    },
+    "agent_question": {
+      "answer_label": "다음 질문에 대한 답변: {{question}}",
+      "answer_placeholder": "답변",
+      "approve": "계획 승인",
+      "ask_title": "에이전트가 답변을 기다립니다",
+      "failed": "답변을 보내지 못했습니다. 다시 시도하세요.",
+      "multiline_hint": "줄 바꿈은 Enter. ⌘/Ctrl+Enter로 전송.",
+      "multiple_choices": "여러 개 선택 가능",
+      "other_placeholder": "또는 직접 답변을 입력하세요",
+      "plan_hint": "승인하거나 변경할 내용을 알려주세요.",
+      "plan_title": "계획 승인 대기",
+      "request_changes": "수정 요청",
+      "send": "답변",
+      "sending": "전송 중…",
+      "sent": "답변을 보냈습니다",
+      "single_choice": "하나 선택",
+      "submit_shortcut": "⌘/Ctrl+Enter로 전송"
+    },
+    "ask_plan": {
+      "add_comment": "댓글 추가",
+      "add_passage_comment": "댓글",
+      "cancel": "계획 취소",
+      "cancel_confirm": "다시 클릭하면 취소됩니다",
+      "cancel_edit": "편집 중지",
+      "clear_selection": "선택한 발추 지우기",
+      "comment_on_passage": "여기서 무엇을 바꿔야 하나요?",
+      "comment_on_selection": "댓글",
+      "comment_placeholder": "무엇을 바꿔야 하나요?",
+      "comment_revision": "R{{revision}}",
+      "comment_shortcut": "⌘/Ctrl+Enter 댓글 추가",
+      "comments_empty": "아직 댓글이 없습니다.",
+      "comments_heading": "내 댓글",
+      "comments_hide": "댓글 숨기기",
+      "comments_show": "댓글 표시 ({{n}})",
+      "comments_threads": "댓글",
+      "comments_threads_empty": "발추를 선택해 댓글을 남기거나, 아래 계획에 댓글을 남기세요.",
+      "delivered_badge": "전송됨",
+      "edit_body": "섹션 본문",
+      "edit_heading": "섹션 제목",
+      "edit_section": "편집",
+      "edit_section_named": "{{heading}} 섹션 편집",
+      "edit_shortcut": "⌘/Ctrl+Enter 저장 · Esc 취소",
+      "edit_stale": "편집을 시작한 뒤 에이전트가 이 섹션을 다시 썼습니다. 최신 본문이 초안 위에 표시됩니다.",
+      "failed": "검토를 기록하지 못했습니다. 다시 시도하세요.",
+      "hide_resolved": "해결된 항목 숨기기",
+      "history": "기록",
+      "history_close": "기록 닫기",
+      "history_current": "현재",
+      "history_empty": "이 섹션에는 아직 기록된 쓰기가 없습니다.",
+      "history_failed": "기록을 불러올 수 없습니다.",
+      "history_loading": "기록을 불러오는 중…",
+      "history_named": "{{heading}} 기록 보기",
+      "history_restore": "이 버전 복원",
+      "history_retry": "다시 시도",
+      "history_revision": "리변 {{revision}}",
+      "history_title": "{{heading}} 기록",
+      "history_writer_agent": "에이전트",
+      "history_writer_member": "나",
+      "pending_badge": "대기 중",
+      "pending_hint": "발추 댓글 {{n}}개가 판정과 함께 에이전트에 전송됩니다.",
+      "plan_changes_requested": "변경을 요청했습니다. 에이전트의 수정과 재제출을 기다리는 중입니다.",
+      "plan_draft": "에이전트가 이 계획을 준비 중입니다. 아직 검토할 내용이 없습니다.",
+      "remove_comment": "댓글 삭제",
+      "reply": "답장",
+      "reply_placeholder": "이 댓글에 답장",
+      "reply_send": "답장",
+      "resolve": "해결",
+      "resolved_badge": "해결됨",
+      "revision": "리변 {{revision}}",
+      "revision_back": "현재로 돌아가기",
+      "revision_switcher": "다른 리비전 표시",
+      "revision_unavailable": "리비전 {{revision}} 시점의 {{heading}}은(는) 기록된 히스토리보다 이전입니다.",
+      "revision_viewing": "{{current}} 중 리비전 {{revision}} 보기 — 읽기 전용.",
+      "save_section": "섹션 저장",
+      "saving_section": "저장 중…",
+      "section_empty": "이 섹션에는 아직 내용이 없습니다.",
+      "sections_empty": "이 계획에는 아직 섹션이 없습니다.",
+      "selection_hint": "섹션에서 발추를 선택하면 댓글을 남길 수 있습니다.",
+      "selection_quote": "“{{quote}}”",
+      "show_resolved": "해결된 {{n}}개 보기",
+      "stale_notice": "열어 둔 사이에 계획이 변경되었습니다. 위에 현재 리변을 표시합니다. 다시 시도해 주세요.",
+      "unknown_author": "멤버"
+    },
+    "backlog_hint": {
+      "row_backlog_hint": "에이전트를 대기 상태로 유지",
+      "row_backlog_label": "백로그",
+      "row_todo_hint": "에이전트 시작",
+      "row_todo_label": "할 일"
+    },
+    "batch": {
+      "delete_dialog_warning": "워크스페이스 멤버라면 누구나 태스크를 삭제할 수 있습니다."
+    },
+    "board": {
+      "add_list": "리스트 추가",
+      "collapse_list": "리스트 접기",
+      "column_actions": "열 작업",
+      "expand_list": "{{name}} 펼치기",
+      "filter_to_status": "이 상태로 필터",
+      "outside_workflow": "이 보드의 워크플로에 없음",
+      "rename_list": "리스트 이름 변경",
+      "rename_list_locked": "기본 리스트는 이름을 변경할 수 없습니다.",
+      "workflow_columns_note": "보드의 열은 워크플로가 정합니다. 프로젝트 밖의 보기는 Default를 사용합니다."
+    },
+    "comment": {
+      "steer_attachment_notice": "진행 중인 실행에는 텍스트만 추가할 수 있으며, 파일이 포함된 메시지는 실행이 끝난 후 처리됩니다.",
+      "trigger_blocked_short_tier_unavailable": "잘못된 티어",
+      "trigger_blocked_short_tier_waiting_capacity": "티어 가득 참 — 대기 중",
+      "trigger_blocked_tier_unavailable": "선택한 티어가 없거나, 비활성화되었거나, 이 에이전트에서 사용할 수 없습니다 — 이름을 고치세요",
+      "trigger_blocked_tier_waiting_capacity": "선택한 티어가 가득 찼거나 오프라인입니다 — 자리가 나면 실행이 시작됩니다",
+      "trigger_click_to_restore": "이번에는 시작하지 않습니다. 클릭하면 복원됩니다.",
+      "trigger_click_to_skip": "클릭하면 이번에는 건너뜁니다.",
+      "trigger_reason_mention_squad_leader": "멘션된 Squad의 리더입니다.",
+      "trigger_reason_unknown": "이 댓글로 시작합니다.",
+      "trigger_skipped_label": "건너뜀",
+      "trigger_will_start_count_other": "전송 후 에이전트 {{count}}개가 작업을 시작합니다"
+    },
+    "detail": {
+      "mark_done_tooltip": "완료로 표시",
+      "owner_decisions": "소유자 결정",
+      "owner_decisions_empty": "기록된 결정이 없습니다",
+      "owner_decisions_failed": "결정을 불러오지 못했습니다.",
+      "owner_decisions_loading": "결정을 불러오는 중…",
+      "owner_decisions_project": "프로젝트",
+      "owner_decisions_retry": "다시 시도",
+      "owner_decisions_superseded": "“{{decision}}”으로 대체됨",
+      "pin_tooltip": "사이드바에 고정",
+      "prop_created": "생성일",
+      "prop_created_by": "생성자",
+      "prop_updated": "수정일",
+      "restore_to_inbox_tooltip": "인박스로 복원",
+      "section_details": "세부 정보",
+      "sub_issues_show_less": "접기",
+      "sub_issues_show_more_other": "{{count}}개 더 보기",
+      "unpin_tooltip": "사이드바 고정 해제"
+    },
+    "dialog": {
+      "close": "닫기",
+      "size_default": "기본 너비",
+      "size_wide": "넓게",
+      "title": "이슈"
+    },
+    "display": {
+      "group_none": "그룹화 안 함",
+      "show_related_tasks": "관련 태스크 표시"
+    },
+    "execution_log": {
+      "attribution": {
+        "source_agent_run": "에이전트 실행으로 시작됨",
+        "source_creator_fallback": "이슈 작성자에서 파생됨"
+      },
+      "compare_aggregate": "워크스페이스 비교",
+      "compare_aggregate_empty": "아직 평가된 실행이 없습니다.",
+      "compare_aggregate_loading": "워크스페이스 비교를 불러오는 중…",
+      "compare_aggregate_votes": "{{marked}}개 평가 · MOCT {{moct}}% · PowerContext {{powercontext}}% · 둘 다 아님 {{neither}}%",
+      "compare_by_agent": "에이전트",
+      "compare_by_member": "멤버",
+      "compare_choice_neither": "둘 다 아님",
+      "compare_choice_powercontext": "PowerContext",
+      "compare_error": "읽기 실패: {{error}}",
+      "compare_injected": "주입됨 ({{backend}})",
+      "compare_mark_title": "더 유용함:",
+      "compare_marked_by": "저장됨: {{choice}} — {{who}}",
+      "compare_median": "중앙값 {{bytes}} B · {{latency}} ms",
+      "compare_metrics": "{{bytes}} B · {{tokens}} tok · {{latency}} ms",
+      "compare_no_block": "반환된 블록이 없습니다.",
+      "compare_shadow": "섀도 ({{backend}})",
+      "compare_vote_failed": "평가를 저장하지 못했습니다.",
+      "memory_compare": "메모리 비교",
+      "memory_empty": "주입된 메모리가 없습니다.",
+      "memory_load_failed": "메모리 보고서를 불러오지 못했습니다.",
+      "memory_loading": "메모리 보고서 불러오는 중...",
+      "memory_report": "주입된 메모리",
+      "memory_retry": "다시 시도",
+      "memory_tools_empty": "이 실행에는 메모리 도구 호출이 없습니다.",
+      "memory_tools_error": "실행 오류: {{error}}",
+      "memory_tools_no_result": "이 호출의 결과가 기록되지 않았습니다.",
+      "memory_tools_title": "이 실행에서 사용된 메모리 도구",
+      "memory_tools_truncated": "결과가 잘렸습니다.",
+      "memory_tools_unavailable": "실행 트랜스크립트를 사용할 수 없어 메모리 도구 호출을 표시할 수 없습니다.",
+      "open_session_tooltip": "Open session",
+      "sparkline_now": "지금",
+      "steer_aria": "이 실행에 메시지 보내기",
+      "steer_failed": "메시지를 보내지 못했습니다",
+      "steer_hint_queue": "대기열 — 다음 턴",
+      "steer_hint_steer": "조종 — 지금",
+      "steer_now": "조종",
+      "steer_placeholder": "이 실행에 메시지…",
+      "steer_promote": "지금 조종",
+      "steer_promote_failed": "이 메시지를 조종하지 못했습니다",
+      "steer_promoted": "실행 중인 턴으로 조종했습니다",
+      "steer_queue": "대기열",
+      "steer_queued": "다음 턴에 대기열에 넣었습니다",
+      "steer_sent": "실행 중인 턴으로 보냈습니다",
+      "steer_target": "실행 {{id}}",
+      "steer_tooltip": "메시지를 조종 또는 대기열에 넣기",
+      "strip_aria": "실행별 비용 — 실행 타임라인 열기",
+      "strip_no_usage": "사용량 기록 없음",
+      "tier_auto_detail": "리졸버가 선택한 티어 {{name}}.",
+      "tier_explicit_detail": "발신자가 티어 {{name}}에 고정했습니다.",
+      "tier_explicit_short": "{{name}} · 명시적",
+      "tier_failover_detail": "{{name}}에서 전환됨: {{reason}}.",
+      "tier_parked_detail": "티어 {{name}}에 고정 — 빈 슬롯 대기 중. 다른 티어가 아닌 이 티어에서 실행됩니다.",
+      "tier_parked_short": "{{name}} · 대기 중"
+    },
+    "labels_panel": {
+      "cancel_aria": "취소",
+      "delete_dialog_cancel": "취소",
+      "delete_dialog_confirm": "삭제",
+      "delete_dialog_desc_prefix": "라벨 ",
+      "delete_dialog_desc_suffix": "이(가) 모든 태스크에서 제거됩니다. 이 작업은 되돌릴 수 없습니다.",
+      "new_aria": "새 라벨 이름",
+      "pick_color_aria": "색상 선택",
+      "save_aria": "저장"
+    },
+    "list": {
+      "collapse_sub_issues": "하위 작업 접기",
+      "expand_sub_issues": "하위 작업 펼치기"
+    },
+    "page": {
+      "breadcrumb_title": "태스크",
+      "breadcrumb_workspace_fallback": "워크스페이스"
+    },
+    "pickers": {
+      "assignee": {
+        "agent_runtime_required": "작업을 할당하기 전에 이 에이전트에 런타임을 연결하세요",
+        "squad_runtime_required": "작업을 할당하기 전에 이 스쿼드의 리더에 런타임을 연결하세요"
+      },
+      "label": {
+        "manage_dialog_title": "라벨 관리"
+      },
+      "tier": {
+        "back_to_models": "← 모델",
+        "pick_model": "모델",
+        "pick_model_count": "매핑 {{count}}개",
+        "pick_runtime": "런타임",
+        "tier_auto": "자동 (리졸버 선택)",
+        "tier_group": "이 실행의 티어",
+        "tier_none_hint": "사용 가능한 티어가 없습니다"
+      }
+    },
+    "plugins": {
+      "hook_activity": "최근 호출",
+      "hook_never_run": "이 훅은 아직 실행되지 않았습니다."
+    },
+    "questions": {
+      "answer_failed": "답변을 보내지 못했습니다",
+      "answered_toast": "답변을 보냈습니다",
+      "expires_at": "{{time}}에 만료",
+      "multi_select_hint": "해당하는 항목을 모두 선택하세요",
+      "other_placeholder": "또는 답변을 입력하세요",
+      "section_title": "답변 대기 중",
+      "submit": "답변"
+    },
+    "runs_timeline": {
+      "detail_session": "세션",
+      "detail_session_start": "세션 시작",
+      "detail_session_start_reason": "Session start reason",
+      "detail_work_dir": "작업 디렉터리",
+      "session_start_fresh": "새 세션",
+      "session_start_resumed": "재개(웜)",
+      "session_start_seeded": "{{session}}에서 이어받음",
+      "stat_elapsed": "경과 시간"
+    },
+    "save_view": {
+      "add_filter": "필터 추가",
+      "cancel": "취소",
+      "create": "뷰 만들기",
+      "custom_property": "사용자 지정 속성",
+      "default_hint": "구성원이 이 뷰를 처음 열 때의 표시 방식이며, 이후 각자 조정할 수 있습니다",
+      "display_defaults": "기본 표시",
+      "edit_title": "뷰 편집",
+      "filters_label": "필터",
+      "hint_my_any": "「내 태스크 · 전체」 기준으로 생성",
+      "hint_my_assigned": "「내 태스크 · 나에게 할당됨」 기준으로 생성",
+      "hint_my_created": "「내 태스크 · 내가 생성함」 기준으로 생성",
+      "hint_my_involved": "「내 태스크 · 참여 중」 기준으로 생성",
+      "hint_project": "프로젝트 「{{title}}」 기준으로 생성, 해당 프로젝트 페이지에서만 사용 가능",
+      "hint_project_agents": "프로젝트 「{{title}}」에서 에이전트가 담당하는 태스크 기준으로 생성, 해당 프로젝트 페이지에서만 사용 가능",
+      "hint_project_members": "프로젝트 「{{title}}」에서 구성원이 담당하는 태스크 기준으로 생성, 해당 프로젝트 페이지에서만 사용 가능",
+      "hint_workspace": "워크스페이스 전체 태스크 기준으로 생성",
+      "hint_workspace_agents": "에이전트가 담당하는 워크스페이스 태스크 기준으로 생성",
+      "hint_workspace_members": "구성원이 담당하는 워크스페이스 태스크 기준으로 생성",
+      "layout_label": "레이아웃",
+      "my_private_note": "내 태스크 뷰는 본인에게만 표시됩니다",
+      "name_label": "이름",
+      "name_placeholder": "예: 리뷰 필요",
+      "name_required": "뷰 이름을 입력하세요",
+      "title": "뷰로 저장",
+      "toast_conflict": "다른 사용자가 이 뷰를 편집했습니다. 다시 연 후 시도하세요",
+      "toast_created": "뷰가 생성되었습니다",
+      "toast_failed": "뷰 생성에 실패했습니다",
+      "toast_updated": "뷰가 업데이트되었습니다",
+      "update": "변경 사항 저장",
+      "visibility_label": "공개 범위",
+      "visibility_private": "나만 보기",
+      "visibility_workspace": "워크스페이스 구성원에게 표시"
+    },
+    "scope": {
+      "agents_label": "에이전트",
+      "all_description": "이 워크스페이스의 모든 태스크"
+    },
+    "table": {
+      "export_success": "태스크 {{count}}개를 내보냈습니다",
+      "group_active": "그룹: {{group}}",
+      "quick_create_placeholder": "태스크 추가…",
+      "quick_create_submit": "추가"
+    },
+    "timeline": {
+      "order_newest_first": "최신 순",
+      "order_oldest_first": "오래된 순",
+      "order_toggle_hint": "타임라인 순서 바꾸기"
+    },
+    "view_bar": {
+      "builtin_tag": "기본 제공",
+      "context_edit": "뷰 편집",
+      "context_pin": "사이드바에 고정",
+      "context_unpin": "사이드바 고정 해제",
+      "delete": "삭제",
+      "delete_description": "「{{name}}」이(가) 볼 수 있는 모든 구성원에게서 삭제됩니다",
+      "delete_title": "뷰를 삭제할까요?",
+      "drag_handle": "드래그로 순서 변경",
+      "manage_hint": "순서와 표시 설정은 본인에게만 적용됩니다",
+      "manage_title": "뷰 관리",
+      "menu_label": "뷰",
+      "menu_manage": "뷰 관리",
+      "menu_new": "새 뷰",
+      "more_label": "더 많은 뷰",
+      "row_hide": "바에서 숨기기",
+      "row_menu": "추가 작업",
+      "row_show": "바에 표시",
+      "toast_deleted": "뷰가 삭제되었습니다",
+      "visible_toggle": "뷰 바에 표시"
+    },
+    "view_selector": {
+      "edit": "뷰 편집",
+      "empty": "저장된 뷰가 아직 없습니다",
+      "exit": "뷰 나가기",
+      "private_group": "비공개",
+      "shared_group": "워크스페이스 공유",
+      "trigger": "뷰",
+      "unavailable": "이 뷰는 더 이상 사용할 수 없습니다"
+    },
+    "views": {
+      "builtin": {
+        "snoozed": "미뤄둔 항목",
+        "unread": "읽지 않음"
+      }
+    },
+    "wakeups": {
+      "create": {
+        "events_selected": "이벤트 {{count}}개"
+      },
+      "disabled_state": "꺼짐",
+      "system": {
+        "blocked_member": "담당자가 멤버라 받은편지함으로 알립니다",
+        "notify_member": "받은편지함으로 {{name}}에게 알림",
+        "remaining_other": "{{count}}개 남음",
+        "turned_off": "이 태스크에서 꺼짐",
+        "wake_assignee": "담당자 {{name}} 깨우기"
+      },
+      "turn_off": "끄기",
+      "upcoming": "활성 깨우기 규칙 {{count}}개"
+    },
+    "workflows": {
+      "detail": {
+        "follows_project": "(프로젝트 기준)"
+      },
+      "editor": {
+        "next_hint": "상태는 처리자가 직접 바꿉니다. 반려는 다시 해야 할 때만 쓰고, 막힌 경우에는 쓰지 않습니다. 실행이 끝나도 상태는 자동으로 바뀌지 않습니다."
+      },
+      "mapping": {
+        "confirm_save": "이동 후 저장"
+      },
+      "menu": {
+        "switch": "워크플로 전환",
+        "view_flow": "전체 흐름 보기"
+      },
+      "picker": {
+        "header": "{{workflow}} · 프로젝트 “{{project}}” 기준",
+        "header_no_project": "{{workflow}} 상태 · 프로젝트 없음"
+      },
+      "settings": {
+        "default_projects": "워크플로가 없는 프로젝트",
+        "no_handoffs": "자동 인계 없음"
+      }
     }
   },
   "settings": {
@@ -465,6 +866,43 @@
       "description_label": "설명",
       "duplicate": "이미 추가된 저장소입니다.",
       "actions_aria": "{{url}} 작업"
+    },
+    "issue_statuses": {
+      "closes_barrier": "스테이지 장벽 닫기",
+      "closes_barrier_hint": "이슈가 이 상태에 도달하면 이후 스테이지의 하위 이슈가 대기를 멈춥니다. 수동 차단은 Done 또는 Cancelled에서만 닫힙니다. 이 설정을 변경해도 기존 이슈는 업데이트되지 않으며, 대기 중인 차단 알림은 다음 주기에 평가됩니다.",
+      "closes_barrier_failed": "장벽 설정을 저장하지 못했습니다."
+    }
+  },
+  "inbox": {
+    "detail": {
+      "empty": "인박스가 비어 있습니다",
+      "open_memory": "메모리 열기"
+    },
+    "errors": {
+      "mark_done_failed": "완료 표시를 하지 못했습니다"
+    },
+    "filters": {
+      "no_agents_working": "작업 중인 에이전트 없음",
+      "unread_only": "읽지 않음만"
+    },
+    "kept": {
+      "notification_archived": "알림이 보관됨"
+    },
+    "list": {
+      "mark_done_tooltip": "완료로 표시"
+    },
+    "page": {
+      "back": "인박스"
+    },
+    "snooze": {
+      "col_back": "돌아오는 시간",
+      "col_updates": "미뤄둔 동안"
+    },
+    "types": {
+      "agent_question": "답변 대기",
+      "memory_pending": "승인 대기 중인 메모리",
+      "owner_return_digest": "Owner returned",
+      "plan_review": "계획 승인 대기"
     }
   }
 }

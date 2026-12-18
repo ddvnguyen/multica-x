@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event";
 import type { IssueStatusEntry } from "@multica/core/types";
 import { ISSUE_STATUS_ICONS } from "@multica/core/types/issue-status";
 import en from "../../locales/en/settings.json";
+import enMoct from "../../locales/en/moct.json";
 import { IssueStatusesTab } from "./issue-statuses-tab";
 import { ApiError } from "@multica/core/api/client";
 
@@ -73,9 +74,9 @@ vi.mock("../../issues/utils/status-label", () => ({
   useStatusLabel: () => (key: string) => key,
 }));
 vi.mock("../../i18n", () => ({
-  useT: () => ({
+  useT: (namespace: string) => ({
     t: (accessor: (dict: unknown) => string, params?: Record<string, unknown>) => {
-      const template = accessor(en);
+      const template = accessor(namespace === "moct" ? enMoct : en);
       if (!params) return template;
       return template.replace(/\{\{(\w+)\}\}/g, (_, k: string) => String(params[k] ?? ""));
     },
@@ -470,7 +471,7 @@ describe("IssueStatusesTab", () => {
     const BUILT_IN_DONE = entry({ id: "done", key: "done", name: "Done", category: "done", is_system: true, position: 0 });
     const closerSwitch = () =>
       screen.queryAllByRole("switch").find(
-        (el) => el.getAttribute("aria-label") === `${en.issue_statuses.closes_barrier}: in_review`,
+        (el) => el.getAttribute("aria-label") === `${enMoct.settings.issue_statuses.closes_barrier}: in_review`,
       ) ?? null;
 
     it("offers the toggle on non-terminal statuses and hides it on Done", () => {
@@ -480,7 +481,7 @@ describe("IssueStatusesTab", () => {
       expect(closerSwitch()).not.toBeChecked();
       expect(
         screen.queryAllByRole("switch").find(
-          (el) => el.getAttribute("aria-label") === `${en.issue_statuses.closes_barrier}: done`,
+          (el) => el.getAttribute("aria-label") === `${enMoct.settings.issue_statuses.closes_barrier}: done`,
         ),
       ).toBeUndefined();
     });

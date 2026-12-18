@@ -36,7 +36,7 @@ import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 import { TaskStatusIcon } from "./task-status-icon";
 import { TierBadge } from "./tier-badge";
 import { useStatusLabel } from "./task-run-labels";
-import { commentRunOutput, isActiveCommentRun, showCommentRunInHeader, type CommentRun } from "./comment-runs";
+import { commentRunOutput, isActiveCommentRun, showCommentRunInHeader, type CommentRun, type CommentRunLog } from "./comment-runs";
 import { AgentQuestionCard } from "./agent-question-card";
 
 import { useRunAnimationVisibility, useRunDisclosureMotion } from "./use-run-comment-motion";
@@ -454,6 +454,50 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
 
 const PRE_RUN_STATUSES: AgentTask["status"][] = ["queued", "dispatched", "waiting_local_directory"];
 
+
+/**
+ * A replied run's log button in the comment header. The transcript, its
+ * queries and the step builders mount only once the reader opens the log.
+ * Adapted to the fork's single-component InlineCommentRun (which owns the
+ * same header button and AgentTranscriptDialog inline) instead of
+ * upstream's separate HeaderTranscriptDialog.
+ */
+export function CommentRunLogButton({ run, viewState, earlierOutput = false }: {
+  run: CommentRunLog;
+  viewState?: InlineCommentRunState;
+  /** An earlier comment from the run; only the run's own entry is a jump target. */
+  earlierOutput?: boolean;
+}) {
+  const { task } = run;
+  const { t: tMoct } = useT("moct");
+  const { getActorName } = useActorName();
+  const localViewState = useInlineCommentRunState();
+  const state = viewState ?? localViewState;
+  const { fullLogOpen, setFullLogOpen, openFullLog, logFromKeyboard } = state;
+  const active = isActiveCommentRun(task);
+  const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, fullLogOpen);
+  const items = useMemo(() => buildTimeline(data ?? []), [data]);
+  const name = getActorName("agent", task.agent_id);
+  return (
+    <span className="inline-flex shrink-0" data-comment-actions data-run-id={earlierOutput ? undefined : task.id}>
+      <Tooltip>
+        <TooltipTrigger render={<Button type="button" size="icon-sm" variant="ghost"
+          className="text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50"
+          aria-label={tMoct(($) => $.issues.inline_run.full_log)} aria-haspopup="dialog" aria-expanded={fullLogOpen}
+          onClick={openFullLog}>
+          <ScrollText aria-hidden className="size-3.5" />
+        </Button>} />
+        <TooltipContent>{tMoct(($) => $.issues.inline_run.full_log)}</TooltipContent>
+      </Tooltip>
+      {fullLogOpen && <AgentTranscriptDialog open onOpenChange={setFullLogOpen}
+        task={task} items={items} agentName={name} isLive={active} finalFocus={logFromKeyboard}
+        contentState={isPending ? <p role="status" className="text-body text-muted-foreground">{tMoct(($) => $.issues.inline_run.loading)}</p>
+          : isError ? <div role="alert" className="text-body text-destructive">{tMoct(($) => $.issues.inline_run.load_failed)}
+            <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{tMoct(($) => $.issues.inline_run.try_again)}</button>
+          </div> : undefined} />}
+    </span>
+  );
+}
 interface DeliveredSteer {
   id: string;
   actorType: string;

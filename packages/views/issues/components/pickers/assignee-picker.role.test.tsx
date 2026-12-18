@@ -5,6 +5,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enIssues from "../../../locales/en/issues.json";
+import enMoct from "../../../locales/en/moct.json";
 import { AssigneePicker } from "./assignee-picker";
 
 afterEach(() => {
@@ -79,7 +80,7 @@ vi.mock("../../../common/actor-avatar", () => ({
 describe("AssigneePicker roles section", () => {
   function renderPicker(onUpdate: (u: unknown) => void) {
     return render(
-      <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+      <I18nProvider locale="en" resources={{ en: { issues: enIssues, moct: enMoct } }}>
         <AssigneePicker
           assigneeType={null}
           assigneeId={null}

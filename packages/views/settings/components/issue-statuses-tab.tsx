@@ -133,6 +133,7 @@ export function IssueStatusesTab({
   workflowUsage?: (statusKey: string) => number;
 } = {}) {
   const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const wsId = useWorkspaceId();
   const navigation = useNavigation();
   const qc = useQueryClient();
@@ -159,7 +160,7 @@ export function IssueStatusesTab({
         old?.map((ws) => (ws.id === updated.id ? updated : ws)),
       );
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : t(($) => $.issue_statuses.closes_barrier_failed));
+      toast.error(e instanceof Error ? e.message : tMoct(($) => $.settings.issue_statuses.closes_barrier_failed));
     } finally {
       setSavingBarrier(false);
     }
@@ -500,6 +501,7 @@ function StatusRow({
   onMoveDown?: () => void;
 }) {
   const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: entry.id,
     disabled: !canReorder || isReordering,
@@ -590,14 +592,14 @@ function StatusRow({
         </span>
       )}
       {!archived && !baselineClosesBarrier && (
-        <TooltipHint label={t(($) => $.issue_statuses.closes_barrier_hint)}>
+        <TooltipHint label={tMoct(($) => $.settings.issue_statuses.closes_barrier_hint)}>
           <label className="flex shrink-0 items-center gap-2 text-caption text-muted-foreground">
-            <span className="hidden sm:inline">{t(($) => $.issue_statuses.closes_barrier)}</span>
+            <span className="hidden sm:inline">{tMoct(($) => $.settings.issue_statuses.closes_barrier)}</span>
             <Switch
               checked={closesBarrier}
               disabled={!canManage || barrierSaving}
               onCheckedChange={() => onToggleBarrier()}
-              aria-label={`${t(($) => $.issue_statuses.closes_barrier)}: ${label}`}
+              aria-label={`${tMoct(($) => $.settings.issue_statuses.closes_barrier)}: ${label}`}
             />
           </label>
         </TooltipHint>

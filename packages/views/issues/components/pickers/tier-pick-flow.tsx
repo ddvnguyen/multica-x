@@ -86,7 +86,7 @@ export function TierPickFlow({
   onAuto?: () => void;
   autoLabel?: string;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const autoData = useTierPickData(tiers);
   const effectiveMembers = membersByTier ?? autoData.membersByTier;
   const rows = useMemo(
@@ -123,7 +123,7 @@ export function TierPickFlow({
   if (rows.length === 0) {
     return (
       <div className="px-3 py-4 text-center text-caption text-muted-foreground">
-        {t(($) => $.pickers.tier.tier_none_hint)}
+        {tMoct(($) => $.issues.pickers.tier.tier_none_hint)}
       </div>
     );
   }
@@ -132,10 +132,10 @@ export function TierPickFlow({
     <>
       {onAuto && (
         <PickerItem selected={!selectedTierId} onClick={onAuto}>
-          <span className="truncate">{autoLabel ?? t(($) => $.pickers.tier.tier_auto)}</span>
+          <span className="truncate">{autoLabel ?? tMoct(($) => $.issues.pickers.tier.tier_auto)}</span>
         </PickerItem>
       )}
-      <PickerSection label={t(($) => $.pickers.tier.tier_group)}>
+      <PickerSection label={tMoct(($) => $.issues.pickers.tier.tier_group)}>
         {rows.map((row) => {
           const runtime = row.runtimeId ? autoData.runtimeById.get(row.runtimeId) : undefined;
           const runtimeText = row.runtimeId

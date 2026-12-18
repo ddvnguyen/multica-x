@@ -81,6 +81,29 @@
       "switch_forbidden": "Você não tem permissão para executar este agente.",
       "switch_failed": "Não foi possível trocar o agente.",
       "reassigned_to_agent": "Trocado para {{name}}"
+    },
+    "dialog": {
+      "close": "Fechar",
+      "size_default": "Largura padrão",
+      "size_wide": "Largo",
+      "title": "Issue"
+    },
+    "display": {
+      "group_none": "Sem agrupamento",
+      "show_related_tasks": "Mostrar tarefas relacionadas"
+    },
+    "execution_log": {
+      "attribution": {
+        "source_agent_run": "Iniciado por uma execução de agente",
+        "source_creator_fallback": "Derivado do criador da issue"
+      }
+    },
+    "list": {
+      "collapse_sub_issues": "Recolher subtarefas",
+      "expand_sub_issues": "Expandir subtarefas"
+    },
+    "runs_timeline": {
+      "detail_session_start_reason": "Session start reason"
     }
   },
   "settings": {
@@ -424,6 +447,16 @@
       "description_label": "Descrição",
       "duplicate": "Este repositório já foi adicionado.",
       "actions_aria": "Ações para {{url}}"
+    },
+    "issue_statuses": {
+      "closes_barrier": "Fecha barreiras de estágio",
+      "closes_barrier_hint": "Quando uma tarefa atinge este status, as subtarefas de estágios posteriores param de esperar. Bloqueios manuais só fecham em Done ou Cancelled. Alterar isso não atualiza tarefas existentes; os avisos de bloqueio já armados são avaliados no próximo ciclo.",
+      "closes_barrier_failed": "Não foi possível salvar a configuração de barreiras."
+    }
+  },
+  "inbox": {
+    "types": {
+      "owner_return_digest": "Proprietário retornou"
     }
   }
 }

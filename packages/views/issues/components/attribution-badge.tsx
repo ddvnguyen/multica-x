@@ -61,6 +61,7 @@ export function AttributionBadge({
   hideAvatar?: boolean;
 }) {
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   if (!attribution) return null;
 
   // Human-readable resolution source, defaulting to the raw label so a
@@ -71,10 +72,10 @@ export function AttributionBadge({
       sourceLabel = t(($) => $.execution_log.attribution.source_direct_human);
       break;
     case "agent_run":
-      sourceLabel = t(($) => $.execution_log.attribution.source_agent_run);
+      sourceLabel = tMoct(($) => $.issues.execution_log.attribution.source_agent_run);
       break;
     case "creator_fallback":
-      sourceLabel = t(($) => $.execution_log.attribution.source_creator_fallback);
+      sourceLabel = tMoct(($) => $.issues.execution_log.attribution.source_creator_fallback);
       break;
     case "delegation":
       sourceLabel = t(($) => $.execution_log.attribution.source_delegation);

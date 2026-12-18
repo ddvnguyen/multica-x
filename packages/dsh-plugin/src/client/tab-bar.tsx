@@ -29,6 +29,18 @@ import { useTabPresentation, ResourceLeadingVisual } from "../fork";
 import type { NavigationAdapter } from "../fork";
 export const headerTrailing = <div data-header-trailing="" />;
 
+// Local IME guard (mirror of @multica/core/utils isImeComposing; this
+// package cannot import core): an Enter/Escape pressed to pick or dismiss
+// an IME candidate must not commit or drop the search draft.
+function isImeComposing(event: {
+  isComposing?: boolean;
+  keyCode?: number;
+  nativeEvent?: { isComposing?: boolean; keyCode?: number };
+}): boolean {
+  const e = event.nativeEvent ?? event;
+  return Boolean(e.isComposing) || e.keyCode === 229;
+}
+
 export function HeaderTrailing() {
   return <div data-header-trailing="" />;
 }
@@ -452,6 +464,7 @@ function SearchButton() {
       className="h-7 w-40 shrink-0 rounded-md border border-border bg-transparent px-2 text-sm outline-none"
       onFocus={() => useSearchStore.getState().setOpen(true)}
       onKeyDown={(e) => {
+        if (isImeComposing(e)) return;
         if (e.key === "Escape") {
           e.preventDefault();
           setExpanded(false);

@@ -174,6 +174,7 @@ export function PlanReviewPanel({
   onRejected?: () => void;
 }) {
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const timeAgo = useTimeAgo();
   const wsId = useWorkspaceId();
   const queryClient = useQueryClient();
@@ -254,7 +255,7 @@ export function PlanReviewPanel({
     (userId: string): string =>
       userId !== "" && hasActor("member", userId) === true
         ? getActorName("member", userId)
-        : t(($) => $.ask_plan.unknown_author),
+        : tMoct(($) => $.issues.ask_plan.unknown_author),
     [getActorName, hasActor, t],
   );
 
@@ -456,7 +457,7 @@ export function PlanReviewPanel({
         // A 409 is the plan moving under us — closed, or on another revision.
         // Re-read as well as reporting, which puts the current state back in
         // front of the member.
-        setNotice(t(($) => $.ask_plan.stale_notice));
+        setNotice(tMoct(($) => $.issues.ask_plan.stale_notice));
         void queryClient.invalidateQueries({ queryKey: issueKeys.askPlan(wsId, issueId) });
         onRejected?.();
         return;
@@ -464,7 +465,7 @@ export function PlanReviewPanel({
       setError(
         cause instanceof Error && cause.message !== ""
           ? cause.message
-          : t(($) => $.ask_plan.failed),
+          : tMoct(($) => $.issues.ask_plan.failed),
       );
     },
     [issueId, onRejected, queryClient, t, wsId],
@@ -629,7 +630,7 @@ export function PlanReviewPanel({
           setError(
             cause instanceof Error && cause.message !== ""
               ? cause.message
-              : t(($) => $.ask_plan.failed),
+              : tMoct(($) => $.issues.ask_plan.failed),
           );
         },
       },
@@ -683,20 +684,20 @@ export function PlanReviewPanel({
               predate the label and show no badge. */}
           {!reply && comment.revision != null && (
             <span className="rounded-full border border-border px-1.5 text-caption text-muted-foreground">
-              {t(($) => $.ask_plan.comment_revision, { revision: comment.revision })}
+              {tMoct(($) => $.issues.ask_plan.comment_revision, { revision: comment.revision })}
             </span>
           )}
           {!reply && resolved ? (
             <span className="ml-auto rounded-full px-1.5 text-caption text-muted-foreground">
-              {t(($) => $.ask_plan.resolved_badge)}
+              {tMoct(($) => $.issues.ask_plan.resolved_badge)}
             </span>
           ) : !reply && isPlanCommentPending(comment) ? (
             <span className="ml-auto rounded-full border border-border px-1.5 text-caption text-foreground">
-              {t(($) => $.ask_plan.pending_badge)}
+              {tMoct(($) => $.issues.ask_plan.pending_badge)}
             </span>
           ) : !reply ? (
             <span className="ml-auto rounded-full px-1.5 text-caption text-muted-foreground">
-              {t(($) => $.ask_plan.delivered_badge)}
+              {tMoct(($) => $.issues.ask_plan.delivered_badge)}
             </span>
           ) : null}
         </div>
@@ -717,7 +718,7 @@ export function PlanReviewPanel({
                 disabled={busy}
                 onClick={() => resolveThread(comment)}
               >
-                {t(($) => $.ask_plan.resolve)}
+                {tMoct(($) => $.issues.ask_plan.resolve)}
               </Button>
             )}
             {!readOnly && (
@@ -730,7 +731,7 @@ export function PlanReviewPanel({
                   setReplyTo((current) => (current?.id === comment.id ? null : comment))
                 }
               >
-                {t(($) => $.ask_plan.reply)}
+                {tMoct(($) => $.issues.ask_plan.reply)}
               </Button>
             )}
             {comment.created_at !== "" && (
@@ -755,8 +756,8 @@ export function PlanReviewPanel({
                 value={replyText}
                 max={4000}
                 showCount
-                aria-label={t(($) => $.ask_plan.reply_placeholder)}
-                placeholder={t(($) => $.ask_plan.reply_placeholder)}
+                aria-label={tMoct(($) => $.issues.ask_plan.reply_placeholder)}
+                placeholder={tMoct(($) => $.issues.ask_plan.reply_placeholder)}
                 disabled={busy}
                 onChange={(event) => setReplyText(event.currentTarget.value)}
                 onSubmit={submitReply}
@@ -773,7 +774,7 @@ export function PlanReviewPanel({
               />
             </div>
             <Button size="xs" variant="outline" type="submit" disabled={replyText.trim() === ""}>
-              {t(($) => $.ask_plan.reply_send)}
+              {tMoct(($) => $.issues.ask_plan.reply_send)}
             </Button>
           </form>
         )}
@@ -801,12 +802,12 @@ export function PlanReviewPanel({
             so the label stays plain text; more earns a dropdown. */}
         <span className="ml-auto shrink-0 text-caption text-muted-foreground">
           {plan.revision <= 1 ? (
-            t(($) => $.ask_plan.revision, { revision: plan.revision })
+            tMoct(($) => $.issues.ask_plan.revision, { revision: plan.revision })
           ) : (
             <label className="inline-flex items-center gap-1">
-              <span className="sr-only">{t(($) => $.ask_plan.revision_switcher)}</span>
+              <span className="sr-only">{tMoct(($) => $.issues.ask_plan.revision_switcher)}</span>
               <select
-                aria-label={t(($) => $.ask_plan.revision_switcher)}
+                aria-label={tMoct(($) => $.issues.ask_plan.revision_switcher)}
                 value={viewingOld === true ? viewedRevision : plan.revision}
                 disabled={busy}
                 onChange={(event) => {
@@ -822,9 +823,9 @@ export function PlanReviewPanel({
                 {Array.from({ length: plan.revision }, (_, index) => index + 1).map(
                   (revision) => (
                     <option key={revision} value={revision}>
-                      {t(($) => $.ask_plan.revision, { revision })}
+                      {tMoct(($) => $.issues.ask_plan.revision, { revision })}
                       {revision === plan.revision
-                        ? ` ${t(($) => $.ask_plan.history_current)}`
+                        ? ` ${tMoct(($) => $.issues.ask_plan.history_current)}`
                         : ""}
                     </option>
                   ),
@@ -846,7 +847,7 @@ export function PlanReviewPanel({
       {viewingOld === true && (
         <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border bg-background px-2.5 py-2">
           <p role="status" className="min-w-0 flex-1 text-caption text-muted-foreground">
-            {t(($) => $.ask_plan.revision_viewing, {
+            {tMoct(($) => $.issues.ask_plan.revision_viewing, {
               revision: viewedRevision,
               current: plan.revision,
             })}
@@ -860,19 +861,19 @@ export function PlanReviewPanel({
               setComposer(undefined);
             }}
           >
-            {t(($) => $.ask_plan.revision_back)}
+            {tMoct(($) => $.issues.ask_plan.revision_back)}
           </Button>
         </div>
       )}
 
       {viewingOld === true && revisionRead.isPending && (
         <p role="status" className="mt-2 text-caption text-muted-foreground">
-          {t(($) => $.ask_plan.history_loading)}
+          {tMoct(($) => $.issues.ask_plan.history_loading)}
         </p>
       )}
       {viewingOld === true && revisionRead.isError && (
         <p role="alert" className="mt-2 text-caption text-destructive">
-          {t(($) => $.ask_plan.history_failed)}
+          {tMoct(($) => $.issues.ask_plan.history_failed)}
         </p>
       )}
 
@@ -902,7 +903,7 @@ export function PlanReviewPanel({
             read={oldRevision}
             revision={viewedRevision ?? plan.revision}
             tRevisionUnavailable={(heading) =>
-              t(($) => $.ask_plan.revision_unavailable, {
+              tMoct(($) => $.issues.ask_plan.revision_unavailable, {
                 revision: viewedRevision,
                 heading,
               })
@@ -912,7 +913,7 @@ export function PlanReviewPanel({
           <>
             {plan.sections.length === 0 && (
               <p className="text-caption text-muted-foreground">
-                {t(($) => $.ask_plan.sections_empty)}
+                {tMoct(($) => $.issues.ask_plan.sections_empty)}
               </p>
             )}
             {plan.sections.map((section) => (
@@ -970,7 +971,7 @@ export function PlanReviewPanel({
       {tooltip !== undefined && composer === undefined && viewingOld !== true && (
         <div
           role="dialog"
-          aria-label={t(($) => $.ask_plan.comment_on_passage)}
+          aria-label={tMoct(($) => $.issues.ask_plan.comment_on_passage)}
           className="fixed z-50 w-max max-w-[calc(100vw-16px)] rounded-md border border-border bg-background px-2 py-1.5 shadow-surface"
           style={{ left: tooltip.x, top: tooltip.y }}
         >
@@ -989,12 +990,12 @@ export function PlanReviewPanel({
                 setTooltip(undefined);
               }}
             >
-              {t(($) => $.ask_plan.comment_on_selection)}
+              {tMoct(($) => $.issues.ask_plan.comment_on_selection)}
             </Button>
             <button
               type="button"
-              aria-label={t(($) => $.ask_plan.clear_selection)}
-              title={t(($) => $.ask_plan.clear_selection)}
+              aria-label={tMoct(($) => $.issues.ask_plan.clear_selection)}
+              title={tMoct(($) => $.issues.ask_plan.clear_selection)}
               onClick={clearComposer}
               className="shrink-0 rounded-xs p-0.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
             >
@@ -1006,7 +1007,7 @@ export function PlanReviewPanel({
       {composer !== undefined && viewingOld !== true && (
         <div
           role="dialog"
-          aria-label={t(($) => $.ask_plan.comment_on_passage)}
+          aria-label={tMoct(($) => $.issues.ask_plan.comment_on_passage)}
           className="fixed z-50 w-72 max-w-[calc(100vw-16px)] rounded-md border border-border bg-background px-2.5 py-2 shadow-surface"
           style={{ left: composer.x, top: composer.y }}
         >
@@ -1019,12 +1020,12 @@ export function PlanReviewPanel({
           >
             <div className="flex items-start gap-1.5">
               <blockquote className="min-w-0 flex-1 border-l-2 border-border pl-2 text-caption text-muted-foreground">
-                {t(($) => $.ask_plan.selection_quote, { quote: composer.quote })}
+                {tMoct(($) => $.issues.ask_plan.selection_quote, { quote: composer.quote })}
               </blockquote>
               <button
                 type="button"
-                aria-label={t(($) => $.ask_plan.clear_selection)}
-                title={t(($) => $.ask_plan.clear_selection)}
+                aria-label={tMoct(($) => $.issues.ask_plan.clear_selection)}
+                title={tMoct(($) => $.issues.ask_plan.clear_selection)}
                 disabled={busy}
                 onClick={clearComposer}
                 className="shrink-0 rounded-xs p-0.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
@@ -1038,12 +1039,12 @@ export function PlanReviewPanel({
             <AskFreeText
               id={`${planDraftKey}-passage:${composer.sectionId}`}
               autoFocus
-              aria-label={t(($) => $.ask_plan.comment_on_passage)}
-              placeholder={t(($) => $.ask_plan.comment_on_passage)}
+              aria-label={tMoct(($) => $.issues.ask_plan.comment_on_passage)}
+              placeholder={tMoct(($) => $.issues.ask_plan.comment_on_passage)}
               value={commentText}
               max={4000}
               showCount
-              hint={t(($) => $.ask_plan.comment_shortcut)}
+              hint={tMoct(($) => $.issues.ask_plan.comment_shortcut)}
               disabled={busy}
               onChange={(event) => setCommentText(event.currentTarget.value)}
               onSubmit={submitComment}
@@ -1058,7 +1059,7 @@ export function PlanReviewPanel({
                 type="submit"
                 disabled={busy || commentText.trim() === ""}
               >
-                {t(($) => $.ask_plan.add_passage_comment)}
+                {tMoct(($) => $.issues.ask_plan.add_passage_comment)}
               </Button>
             </div>
           </form>
@@ -1074,14 +1075,14 @@ export function PlanReviewPanel({
           className="flex w-full items-center gap-1.5 rounded-xs text-caption font-medium text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
           {commentsOpen
-            ? t(($) => $.ask_plan.comments_hide)
-            : t(($) => $.ask_plan.comments_show, { n: planComments.length })}
+            ? tMoct(($) => $.issues.ask_plan.comments_hide)
+            : tMoct(($) => $.issues.ask_plan.comments_show, { n: planComments.length })}
         </button>
         {commentsOpen && (
           <div className="mt-1">
             {planComments.length === 0 ? (
               <p className="mt-0.5 text-caption text-muted-foreground">
-                {t(($) => $.ask_plan.comments_threads_empty)}
+                {tMoct(($) => $.issues.ask_plan.comments_threads_empty)}
               </p>
             ) : (
               <ul className="mt-1 space-y-2">
@@ -1110,8 +1111,8 @@ export function PlanReviewPanel({
                 className="mt-2 rounded-xs text-caption text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
               >
                 {showResolved
-                  ? t(($) => $.ask_plan.hide_resolved)
-                  : t(($) => $.ask_plan.show_resolved, { n: resolvedCount })}
+                  ? tMoct(($) => $.issues.ask_plan.hide_resolved)
+                  : tMoct(($) => $.issues.ask_plan.show_resolved, { n: resolvedCount })}
               </button>
             )}
           </div>
@@ -1124,18 +1125,18 @@ export function PlanReviewPanel({
         viewingOld !== true && (
           <p className="mt-2.5 text-caption text-muted-foreground">
             {plan.status === "changes_requested"
-              ? t(($) => $.ask_plan.plan_changes_requested)
-              : t(($) => $.ask_plan.plan_draft)}
+              ? tMoct(($) => $.issues.ask_plan.plan_changes_requested)
+              : tMoct(($) => $.issues.ask_plan.plan_draft)}
           </p>
         )
       ) : (
         <>
           <p className="mt-3 text-caption font-medium text-foreground">
-            {t(($) => $.ask_plan.comments_heading)}
+            {tMoct(($) => $.issues.ask_plan.comments_heading)}
           </p>
           {comments.length === 0 ? (
             <p className="mt-0.5 text-caption text-muted-foreground">
-              {t(($) => $.ask_plan.comments_empty)}
+              {tMoct(($) => $.issues.ask_plan.comments_empty)}
             </p>
           ) : (
             <ul className="mt-1 space-y-1">
@@ -1149,7 +1150,7 @@ export function PlanReviewPanel({
                   </span>
                   <button
                     type="button"
-                    aria-label={t(($) => $.ask_plan.remove_comment)}
+                    aria-label={tMoct(($) => $.issues.ask_plan.remove_comment)}
                     onClick={() =>
                       setComments((current) =>
                         current.filter((_, at) => at !== index),
@@ -1171,9 +1172,9 @@ export function PlanReviewPanel({
                 value={draft}
                 max={4000}
                 showCount
-                hint={t(($) => $.agent_question.multiline_hint)}
-                placeholder={t(($) => $.ask_plan.comment_placeholder)}
-                aria-label={t(($) => $.ask_plan.comment_placeholder)}
+                hint={tMoct(($) => $.issues.agent_question.multiline_hint)}
+                placeholder={tMoct(($) => $.issues.ask_plan.comment_placeholder)}
+                aria-label={tMoct(($) => $.issues.ask_plan.comment_placeholder)}
                 disabled={busy}
                 onChange={(event) => setDraft(event.currentTarget.value)}
                 onSubmit={addFlatComment}
@@ -1186,13 +1187,13 @@ export function PlanReviewPanel({
               onClick={addFlatComment}
             >
               <Plus aria-hidden className="size-3.5" />
-              {t(($) => $.ask_plan.add_comment)}
+              {tMoct(($) => $.issues.ask_plan.add_comment)}
             </Button>
           </div>
 
           {pendingCount > 0 && (
             <p className="mt-1.5 text-caption text-muted-foreground">
-              {t(($) => $.ask_plan.pending_hint, { n: pendingCount })}
+              {tMoct(($) => $.issues.ask_plan.pending_hint, { n: pendingCount })}
             </p>
           )}
 
@@ -1220,8 +1221,8 @@ export function PlanReviewPanel({
                 <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />
               )}
               {cancelArmed
-                ? t(($) => $.ask_plan.cancel_confirm)
-                : t(($) => $.ask_plan.cancel)}
+                ? tMoct(($) => $.issues.ask_plan.cancel_confirm)
+                : tMoct(($) => $.issues.ask_plan.cancel)}
             </Button>
             <Button
               size="xs"
@@ -1232,7 +1233,7 @@ export function PlanReviewPanel({
               {busy && review.variables?.verdict.verdict === "changes_requested" && (
                 <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />
               )}
-              {t(($) => $.agent_question.request_changes)}
+              {tMoct(($) => $.issues.agent_question.request_changes)}
             </Button>
             <Button
               size="xs"
@@ -1243,7 +1244,7 @@ export function PlanReviewPanel({
               {busy && review.variables?.verdict.verdict === "approve" && (
                 <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />
               )}
-              {t(($) => $.agent_question.approve)}
+              {tMoct(($) => $.issues.agent_question.approve)}
             </Button>
           </div>
         </>
@@ -1266,12 +1267,12 @@ function OldRevisionSections({
   revision: number;
   tRevisionUnavailable: (heading: string) => string;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct2 } = useT("moct");
   if (read === undefined) return null;
   if (read.sections.length === 0) {
     return (
       <p className="text-caption text-muted-foreground">
-        {t(($) => $.ask_plan.sections_empty)}
+        {tMoct2(($) => $.issues.ask_plan.sections_empty)}
       </p>
     );
   }
@@ -1296,7 +1297,7 @@ function OldRevisionSections({
                 data-plan-section-body
                 className="mt-0.5 text-caption text-muted-foreground"
               >
-                {t(($) => $.ask_plan.section_empty)}
+                {tMoct2(($) => $.issues.ask_plan.section_empty)}
               </p>
             ) : (
               <div data-plan-section-body className="mt-0.5 text-body">
@@ -1343,7 +1344,7 @@ function PlanSection({
   onCancelEdit: () => void;
   onToggleHistory: () => void;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct3 } = useT("moct");
   return (
     <section
       className="mb-3 last:mb-0"
@@ -1363,22 +1364,22 @@ function PlanSection({
               size="xs"
               variant="ghost"
               disabled={busy}
-              aria-label={t(($) => $.ask_plan.edit_section_named, {
+              aria-label={tMoct3(($) => $.issues.ask_plan.edit_section_named, {
                 heading: section.heading,
               })}
               onClick={onEdit}
             >
-              {t(($) => $.ask_plan.edit_section)}
+              {tMoct3(($) => $.issues.ask_plan.edit_section)}
             </Button>
           )}
           <Button
             size="xs"
             variant="ghost"
-            aria-label={t(($) => $.ask_plan.history_named, { heading: section.heading })}
+            aria-label={tMoct3(($) => $.issues.ask_plan.history_named, { heading: section.heading })}
             aria-pressed={historyOpen}
             onClick={onToggleHistory}
           >
-            {t(($) => $.ask_plan.history)}
+            {tMoct3(($) => $.issues.ask_plan.history)}
           </Button>
         </span>
       </div>
@@ -1397,7 +1398,7 @@ function PlanSection({
           data-plan-section-body
           className="mt-0.5 text-caption text-muted-foreground"
         >
-          {t(($) => $.ask_plan.section_empty)}
+          {tMoct3(($) => $.issues.ask_plan.section_empty)}
         </p>
       ) : (
         <div data-plan-section-body className="mt-0.5 text-body">

@@ -16,9 +16,11 @@ import { priorityLabel } from "../../issues/utils/priority-label";
 // i18next. Call sites keep the same `typeLabels[type]` access pattern.
 export function useTypeLabels(): Record<InboxItemType, string> {
   const { t } = useT("inbox");
+  const { t: tMoct } = useT("moct");
   return {
     issue_assigned: t(($) => $.types.issue_assigned),
     issue_subscribed: t(($) => $.types.issue_subscribed),
+    issue_snoozed: t(($) => $.types.issue_snoozed),
     issue_created: t(($) => $.types.issue_created),
     unassigned: t(($) => $.types.unassigned),
     assignee_changed: t(($) => $.types.assignee_changed),
@@ -33,8 +35,8 @@ export function useTypeLabels(): Record<InboxItemType, string> {
     review_requested: t(($) => $.types.review_requested),
     task_completed: t(($) => $.types.task_completed),
     task_failed: t(($) => $.types.task_failed),
-    agent_question: t(($) => $.types.agent_question),
-    plan_review: t(($) => $.types.plan_review),
+    agent_question: tMoct(($) => $.inbox.types.agent_question),
+    plan_review: tMoct(($) => $.inbox.types.plan_review),
     agent_blocked: t(($) => $.types.agent_blocked),
     agent_completed: t(($) => $.types.agent_completed),
     reaction_added: t(($) => $.types.reaction_added),
@@ -47,8 +49,8 @@ export function useTypeLabels(): Record<InboxItemType, string> {
     children_done: t(($) => $.types.children_done),
     blockers_done: t(($) => $.types.blockers_done),
     project_owner_joined: t(($) => $.types.project_owner_joined),
-    memory_pending: t(($) => $.types.memory_pending),
-    owner_return_digest: t(($) => $.types.owner_return_digest),
+    memory_pending: tMoct(($) => $.inbox.types.memory_pending),
+    owner_return_digest: tMoct(($) => $.inbox.types.owner_return_digest),
     app_action_requested: t(($) => $.types.app_action_requested),
     app_action_reminder: t(($) => $.types.app_action_reminder),
     app_connect_requested: t(($) => $.types.app_connect_requested),

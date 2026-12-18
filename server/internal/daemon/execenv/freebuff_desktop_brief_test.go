@@ -81,8 +81,8 @@ func TestDesktopCommentFormattingKeepsFileFirstRule(t *testing.T) {
 
 func TestDesktopMentionGuidancePreservesRequiredSyntax(t *testing.T) {
 	var desktop, ordinary strings.Builder
-	writeMentions(&desktop, true, false)
-	writeMentions(&ordinary, false, false)
+	writeMentions(&desktop, true, false, kindIssue)
+	writeMentions(&ordinary, false, false, kindIssue)
 	if !strings.Contains(desktop.String(), "mention://agent/<agent-id>") {
 		t.Fatal("required mention syntax was changed")
 	}
@@ -90,7 +90,7 @@ func TestDesktopMentionGuidancePreservesRequiredSyntax(t *testing.T) {
 	if regexp.MustCompile(`(?i)\b(agent|worker)s?\b`).MatchString(prose) {
 		t.Fatalf("unexpected wording in Desktop mention guidance: %s", prose)
 	}
-	if !strings.Contains(ordinary.String(), "another agent a concrete new sub-task") {
+	if !strings.Contains(ordinary.String(), "another agent a concrete next step") {
 		t.Fatal("ordinary runtime guidance changed")
 	}
 }

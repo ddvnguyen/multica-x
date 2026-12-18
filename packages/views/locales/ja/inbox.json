@@ -1,7 +1,6 @@
 {
   "page": {
-    "title": "インボックス",
-    "back": "インボックス"
+    "title": "インボックス"
   },
   "menu": {
     "mark_all_read": "すべて既読にする",
@@ -32,9 +31,7 @@
     "received_today": "今日",
     "received_last_7_days": "過去 7 日間",
     "received_last_30_days": "過去 30 日間",
-    "agent_idle": "待機中",
-    "unread_only": "未読のみ",
-    "no_agents_working": "作業中のエージェントなし"
+    "agent_idle": "待機中"
   },
   "context_menu": {
     "mark_read": "既読にする",
@@ -62,8 +59,7 @@
     "actions_aria": "通知の操作",
     "load_more": "さらに読み込む",
     "loading_more": "読み込み中…",
-    "retry": "再試行",
-    "mark_done_tooltip": "完了にする"
+    "retry": "再試行"
   },
   "detail": {
     "select_prompt": "詳細を表示する通知を選択してください",
@@ -91,9 +87,7 @@
     "autopilot_quota_portal_action": "請求を管理",
     "autopilot_quota_contact_upgrade": "ワークスペースの所有者または管理者にプランのアップグレードを依頼してください。",
     "autopilot_quota_contact_addon": "ワークスペースの所有者または管理者に実行回数の追加購入を依頼してください。",
-    "autopilot_quota_contact_addon_or_upgrade": "ワークスペースの所有者または管理者に実行回数の追加購入かプランのアップグレードを依頼してください。",
-    "empty": "インボックスは空です",
-    "open_memory": "メモリを開く"
+    "autopilot_quota_contact_addon_or_upgrade": "ワークスペースの所有者または管理者に実行回数の追加購入かプランのアップグレードを依頼してください。"
   },
   "types": {
     "issue_assigned": "割り当て済み",
@@ -128,10 +122,7 @@
     "doc_comment": "ドキュメントへの新しいコメント",
     "doc_mentioned": "ドキュメントでメンションされました",
     "blockers_done": "待機中のタスクが終了しました",
-    "agent_question": "回答待ち",
-    "plan_review": "プランの承認待ち",
-    "memory_pending": "承認待ちのメモリ",
-    "owner_return_digest": "Owner returned"
+    "issue_snoozed": "スヌーズリマインダー"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",
@@ -173,8 +164,7 @@
     "agent_triggered": "エージェントを起動しました",
     "returns_on_activity": "新しい動きがあるとインボックスに戻ります",
     "next": "次へ",
-    "next_tooltip": "次を開く：{{title}}",
-    "notification_archived": "通知をアーカイブしました"
+    "next_tooltip": "次を開く：{{title}}"
   },
   "errors": {
     "archived_lookup_failed": "リンク先の通知を読み込めませんでした",
@@ -194,7 +184,7 @@
     "delete_failed": "通知を削除できませんでした。もう一度お試しください。",
     "unsubscribe_archive_failed": "購読解除に失敗しました",
     "undo_unsubscribe_failed": "元に戻せませんでした",
-    "mark_done_failed": "完了にできませんでした"
+    "quick_create_recovery_failed": "元の添付ファイルを復元できませんでした。もう一度お試しください。"
   },
   "delete_dialog": {
     "title": "通知を削除しますか？",
@@ -245,8 +235,8 @@
     "unsnooze_failed": "戻せませんでした",
     "view_empty": "スヌーズ中の項目はありません",
     "view_empty_description": "インボックスでタスクをスヌーズすると、戻る時間までここで待機します。",
-    "col_updates": "スヌーズ中",
-    "col_back": "戻る時間"
+    "cancel": "スヌーズをキャンセル",
+    "toast_cancelled": "スヌーズをキャンセルしました"
   },
   "auto_archive_prompt": {
     "title": "対応済みの通知を自動でアーカイブ",

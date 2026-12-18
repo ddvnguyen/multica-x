@@ -1266,7 +1266,7 @@ export function AgentTranscriptDialog({
               {/* Open this run's own session in dsh (bare-minimum, M-132 Tail 4). */}
               <DshSessionButton
                 task={task}
-                title={tIssues(($) => $.execution_log.open_session_tooltip)}
+                title={tMoct(($) => $.issues.execution_log.open_session_tooltip)}
               />
               {/* What the agent was handed (MUL-9013). Renders nothing for
                   runs whose daemon predates the receipt. */}

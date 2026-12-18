@@ -1,7 +1,6 @@
 {
   "page": {
-    "title": "收件箱",
-    "back": "收件箱"
+    "title": "收件箱"
   },
   "menu": {
     "mark_all_read": "全部标为已读",
@@ -32,9 +31,7 @@
     "received_today": "今天",
     "received_last_7_days": "最近 7 天",
     "received_last_30_days": "最近 30 天",
-    "agent_idle": "空闲",
-    "unread_only": "只看未读",
-    "no_agents_working": "没有智能体在工作"
+    "agent_idle": "空闲"
   },
   "context_menu": {
     "mark_read": "标为已读",
@@ -62,8 +59,7 @@
     "actions_aria": "通知操作",
     "load_more": "加载更多",
     "loading_more": "加载中...",
-    "retry": "重试",
-    "mark_done_tooltip": "标为已完成"
+    "retry": "重试"
   },
   "detail": {
     "select_prompt": "选择一条通知查看详情",
@@ -91,9 +87,7 @@
     "autopilot_quota_portal_action": "管理账单",
     "autopilot_quota_contact_upgrade": "请联系工作区所有者或管理员升级套餐。",
     "autopilot_quota_contact_addon": "请联系工作区所有者或管理员加购执行次数。",
-    "autopilot_quota_contact_addon_or_upgrade": "请联系工作区所有者或管理员加购执行次数或升级套餐。",
-    "empty": "收件箱为空",
-    "open_memory": "打开记忆"
+    "autopilot_quota_contact_addon_or_upgrade": "请联系工作区所有者或管理员加购执行次数或升级套餐。"
   },
   "types": {
     "issue_assigned": "已分配",
@@ -128,10 +122,7 @@
     "doc_comment": "文档有新评论",
     "doc_mentioned": "在文档中提到了你",
     "blockers_done": "等待的任务已结束",
-    "agent_question": "等待你的回答",
-    "plan_review": "计划等待审批",
-    "memory_pending": "等待审批的记忆",
-    "owner_return_digest": "Owner returned"
+    "issue_snoozed": "延后提醒"
   },
   "labels": {
     "set_status_to": "状态设为",
@@ -173,8 +164,7 @@
     "agent_triggered": "已触发智能体",
     "returns_on_activity": "有新动态时会回到收件箱",
     "next": "下一条",
-    "next_tooltip": "打开下一条：{{title}}",
-    "notification_archived": "通知已归档"
+    "next_tooltip": "打开下一条：{{title}}"
   },
   "errors": {
     "archived_lookup_failed": "无法加载链接指向的通知",
@@ -194,7 +184,7 @@
     "delete_failed": "无法删除通知，请重试。",
     "unsubscribe_archive_failed": "取消订阅失败",
     "undo_unsubscribe_failed": "撤销失败",
-    "mark_done_failed": "标为已完成失败"
+    "quick_create_recovery_failed": "无法恢复原始附件，请重试。"
   },
   "delete_dialog": {
     "title": "删除通知？",
@@ -245,8 +235,8 @@
     "unsnooze_failed": "恢复失败",
     "view_empty": "没有延后的事项",
     "view_empty_description": "在收件箱里延后一个任务，它会在这里等到时间再回来。",
-    "col_updates": "延后期间",
-    "col_back": "回来时间"
+    "cancel": "取消延后",
+    "toast_cancelled": "已取消延后"
   },
   "auto_archive_prompt": {
     "title": "处理完的通知，可以自动归档",

@@ -1,6 +1,7 @@
 # Fork and upstream
 
-Verified against `multica-moct` at `ac8a04078`.
+Verified against `multica-moct` at `ac8a04078`; upstream sync to `v0.16.1`
+(`c0409c266`) landed 2026-12-17 (M-963, PR2).
 
 `packages/dsh-plugin/FORK.md:8-19` records upstream `v0.6.5`, fork base
 `cbd75011` and `multica-moct` as the target branch. The current fork has
@@ -34,6 +35,45 @@ conflict handling, tests and the PR target. Its script supports a read-only
 check and a merge branch (`scripts/fork-sync/sync-upstream.sh:5-6,22-32`).
 Review the runbook's operational constraints before running it; the check
 may fetch unless configured otherwise.
+
+### v0.16.1 sync record (M-963)
+
+Adopted from upstream `v0.16.1`: runtime-instance retire for drained offline
+custom runtimes (`f5f746b4e`), single per-daemon HTTP heartbeat at
+server-set interval (`10f447531`, metrics in `a972c85fe`), watcher-gated
+transcripts with server-set report interval (`66dd112f5`, `0722a6d7f`,
+`d2c25eb1e`), and upstream migrations `814`–`832` (fork migrations remain
+`952_*` and up under `server/migrations/fork/`). The schema upgrade-path
+test (`server/cmd/migrate/fork_upgrade_path_test.go`) migrates at the
+pre-sync state, inserts a `freebuff` runtime profile, upgrades to HEAD,
+and asserts fork families in `runtime_profile_protocol_family_check`
+survive; its static guard fails if a future upstream migration restates
+that constraint after the fork union (`895_*`).
+
+Deliberate fork divergences kept through this sync: Managed Bot checkout
+identity plumbing from upstream `health.go` is not adopted (the fork
+`health.go` from the v0.15.0 sync stands; there is no
+`managed_repo_token.go` in the daemon, and the upstream handler token
+endpoint is unused by the fork daemon). The Inbox bar moved upstream from
+the composer dock to the issue header (new `inbox.bar({openMoreMenu,
+guest})` host API); the fork dock slot was not restored, only
+`COMPOSER_DOCK_GAP` was kept for the timeline scroll offset. The
+upstream Activity tab rework (MUL-11089) replaces fork M-944's
+newest-first folded stream (fork test updated to the adopted behavior;
+restoring the fork stream would be a separate flag). Claude async-launch
+fork semantics (M-971) and the droid MCP strip-and-warn policy (M-673)
+also stay over the upstream variants. Fork locale strings for the
+`inbox` and `issues` namespaces live in the `moct` namespace (including
+the M-1008 runs-timeline session keys and the M-1007 barrier-status
+settings keys); the 14 older namespaces still carry fork keys under 312
+legacy `FORK_OWNED_PREFIXES` entries in
+`packages/views/locales/fork-owned-keys.ts` — draining those into `moct`
+is a deferred mechanical follow-up, not part of this sync. The M-1007
+barrier migration landed on the lane as `814_barrier_closing_statuses`
+(PR #601); it moved to the fork series as
+`962_barrier_closing_statuses` with a renumber-ledger entry, since
+upstream `v0.16.1` spends 814 on `lark_app_connection` (and #603 took
+the first free fork number, 959, for `tier_cost_models`).
 
 When the rendering base moves, update `packages/dsh-plugin/FORK.md` in the
 same change as the island adaptation. Its policy calls for plugin tests,

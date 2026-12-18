@@ -60,11 +60,11 @@ function QuestionList({
   /** When set, each prompt links to the issue it was asked on. */
   issueId?: string;
 }) {
-  const { t } = useT("inbox");
+  const { t: tMoct } = useT("moct");
   if (questions.length === 0) {
     return (
       <p className="mt-1 text-body text-muted-foreground">
-        {t(($) => $.digest.untitled_question)}
+        {tMoct(($) => $.inbox.digest.untitled_question)}
       </p>
     );
   }
@@ -79,14 +79,14 @@ function QuestionList({
             )}
             {issueId ? (
               <IssueLink issueId={issueId} className="text-foreground">
-                {question.prompt?.trim() || t(($) => $.digest.untitled_question)}
+                {question.prompt?.trim() || tMoct(($) => $.inbox.digest.untitled_question)}
               </IssueLink>
             ) : (
-              question.prompt?.trim() || t(($) => $.digest.untitled_question)
+              question.prompt?.trim() || tMoct(($) => $.inbox.digest.untitled_question)
             )}
             {showAnswer && (
               <span className="mt-0.5 block text-caption text-muted-foreground">
-                {t(($) => $.digest.chosen_answer)}: {answer || t(($) => $.digest.answer_none)}
+                {tMoct(($) => $.inbox.digest.chosen_answer)}: {answer || tMoct(($) => $.inbox.digest.answer_none)}
               </span>
             )}
           </li>
@@ -118,7 +118,7 @@ function WaitCard({ card }: { card: DigestCard }) {
 }
 
 function OpenPlan({ plan }: { plan: AgentPlan }) {
-  const { t } = useT("inbox");
+  const { t: tMoct } = useT("moct");
   return (
     <li
       data-testid="digest-open-plan"
@@ -128,7 +128,7 @@ function OpenPlan({ plan }: { plan: AgentPlan }) {
         issueId={plan.issue_id}
         className="text-body font-medium text-foreground"
       >
-        {plan.title || t(($) => $.digest.untitled_plan)}
+        {plan.title || tMoct(($) => $.inbox.digest.untitled_plan)}
       </IssueLink>
       {plan.sections.length > 0 && (
         <p className="mt-1 text-caption text-muted-foreground">
@@ -148,7 +148,7 @@ function AutoDefaultCard({
   card: DigestCard;
   workspaceId: string;
 }) {
-  const { t } = useT("inbox");
+  const { t: tMoct } = useT("moct");
   const timeAgo = useTimeAgo();
   const mutation = useOwnerReturnDigestAction(workspaceId);
   const [settled, setSettled] = useState<Settled>(null);
@@ -163,17 +163,17 @@ function AutoDefaultCard({
         setSettled(action === "confirm-auto-default" ? "confirmed" : "reopened");
         toast.success(
           action === "confirm-auto-default"
-            ? t(($) => $.digest.confirmed)
-            : t(($) => $.digest.reopened),
+            ? tMoct(($) => $.inbox.digest.confirmed)
+            : tMoct(($) => $.inbox.digest.reopened),
         );
       })
       .catch((cause: unknown) => {
         const message =
           cause instanceof ApiError && cause.status === 409
-            ? t(($) => $.digest.stale_card)
+            ? tMoct(($) => $.inbox.digest.stale_card)
             : cause instanceof Error && cause.message
               ? cause.message
-              : t(($) => $.digest.action_failed);
+              : tMoct(($) => $.inbox.digest.action_failed);
         setError(message);
         toast.error(message);
       });
@@ -189,11 +189,11 @@ function AutoDefaultCard({
           issueId={card.issue_id}
           className="text-body font-medium text-foreground"
         >
-          {prompts(card)[0] ?? t(($) => $.digest.untitled_question)}
+          {prompts(card)[0] ?? tMoct(($) => $.inbox.digest.untitled_question)}
         </IssueLink>
         {card.answered_at && (
           <span className="text-caption text-muted-foreground">
-            {t(($) => $.digest.auto_answered)} {timeAgo(card.answered_at)}
+            {tMoct(($) => $.inbox.digest.auto_answered)} {timeAgo(card.answered_at)}
           </span>
         )}
       </div>
@@ -201,7 +201,7 @@ function AutoDefaultCard({
       {settled ? (
         <p className="mt-2 flex items-center gap-1.5 text-caption text-success" role="status">
           <Check aria-hidden className="size-3.5" />
-          {settled === "confirmed" ? t(($) => $.digest.confirmed) : t(($) => $.digest.reopened)}
+          {settled === "confirmed" ? tMoct(($) => $.inbox.digest.confirmed) : tMoct(($) => $.inbox.digest.reopened)}
         </p>
       ) : (
         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -219,7 +219,7 @@ function AutoDefaultCard({
           >
             {mutation.isPending && <Loader2 className="animate-spin motion-reduce:animate-none" />}
             <Check aria-hidden className="size-3.5" />
-            {t(($) => $.digest.confirm)}
+            {tMoct(($) => $.inbox.digest.confirm)}
           </Button>
           <Button
             size="xs"
@@ -229,7 +229,7 @@ function AutoDefaultCard({
             onClick={() => run("reopen")}
           >
             <RotateCcw aria-hidden className="size-3.5" />
-            {t(($) => $.digest.reopen)}
+            {tMoct(($) => $.inbox.digest.reopen)}
           </Button>
         </div>
       )}
@@ -269,7 +269,7 @@ function DigestSection({
  * to the pending-waits list.
  */
 export function OwnerReturnDigest({ workspaceId }: { workspaceId: string }) {
-  const { t } = useT("inbox");
+  const { t: tMoct } = useT("moct");
   const query = useQuery(ownerReturnDigestOptions(workspaceId));
   const digest = query.data ?? EMPTY_OWNER_RETURN_DIGEST;
 
@@ -286,7 +286,7 @@ export function OwnerReturnDigest({ workspaceId }: { workspaceId: string }) {
       <div data-testid="digest-error" role="alert" className="mt-4 min-w-0 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2.5">
         <p className="flex items-center gap-1.5 text-body text-destructive">
           <AlertCircle aria-hidden className="size-4" />
-          {t(($) => $.digest.load_failed)}
+          {tMoct(($) => $.inbox.digest.load_failed)}
         </p>
         <Button
           size="xs"
@@ -295,7 +295,7 @@ export function OwnerReturnDigest({ workspaceId }: { workspaceId: string }) {
           disabled={query.isFetching}
           onClick={() => void query.refetch()}
         >
-          {t(($) => $.digest.retry)}
+          {tMoct(($) => $.inbox.digest.retry)}
         </Button>
       </div>
     );
@@ -308,24 +308,24 @@ export function OwnerReturnDigest({ workspaceId }: { workspaceId: string }) {
 
   return (
     <div data-testid="owner-return-digest" className="mt-4 space-y-6">
-      {empty && <p className="text-body text-muted-foreground">{t(($) => $.digest.empty)}</p>}
+      {empty && <p className="text-body text-muted-foreground">{tMoct(($) => $.inbox.digest.empty)}</p>}
       <DigestSection
-        title={t(($) => $.digest.pending_waits)}
-        empty={t(($) => $.digest.pending_waits_empty)}
+        title={tMoct(($) => $.inbox.digest.pending_waits)}
+        empty={tMoct(($) => $.inbox.digest.pending_waits_empty)}
         testId="digest-pending-waits"
       >
         {digest.wait_cards.map((card) => <WaitCard key={card.id} card={card} />)}
       </DigestSection>
       <DigestSection
-        title={t(($) => $.digest.open_plans)}
-        empty={t(($) => $.digest.open_plans_empty)}
+        title={tMoct(($) => $.inbox.digest.open_plans)}
+        empty={tMoct(($) => $.inbox.digest.open_plans_empty)}
         testId="digest-open-plans"
       >
         {digest.open_plans.map((plan) => <OpenPlan key={plan.id} plan={plan} />)}
       </DigestSection>
       <DigestSection
-        title={t(($) => $.digest.auto_defaulted)}
-        empty={t(($) => $.digest.auto_defaulted_empty)}
+        title={tMoct(($) => $.inbox.digest.auto_defaulted)}
+        empty={tMoct(($) => $.inbox.digest.auto_defaulted_empty)}
         testId="digest-auto-defaults"
       >
         {digest.auto_default_cards.map((card) => (

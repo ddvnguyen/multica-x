@@ -37,12 +37,12 @@ function CompareBlock({
   title: string;
   record: MemoryBlockRecord;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   return (
     <div data-testid="memory-compare-block" className="min-w-0 rounded-md bg-muted/40 px-3 py-2">
       <p className="font-medium text-foreground">{title}</p>
       <p className="mt-0.5 text-caption text-muted-foreground">
-        {t(($) => $.execution_log.compare_metrics, {
+        {tMoct(($) => $.issues.execution_log.compare_metrics, {
           bytes: record.bytes,
           tokens: record.tokens,
           latency: record.latency_ms,
@@ -50,14 +50,14 @@ function CompareBlock({
       </p>
       {record.error ? (
         <p className="mt-1 break-words text-destructive">
-          {t(($) => $.execution_log.compare_error, { error: record.error })}
+          {tMoct(($) => $.issues.execution_log.compare_error, { error: record.error })}
         </p>
       ) : record.block ? (
         <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words text-caption">
           {record.block}
         </pre>
       ) : (
-        <p className="mt-1 text-muted-foreground">{t(($) => $.execution_log.compare_no_block)}</p>
+        <p className="mt-1 text-muted-foreground">{tMoct(($) => $.issues.execution_log.compare_no_block)}</p>
       )}
       {record.note && <p className="mt-1 break-words text-caption">{record.note}</p>}
     </div>
@@ -70,27 +70,27 @@ function CompareBlock({
  * about a percentage; the panel only formats them.
  */
 function CompareAggregate({ workspaceId }: { workspaceId: string }) {
-  const { t } = useT("issues");
+  const { t: tMoct2 } = useT("moct");
   const comparison = useQuery(workspaceMemoryComparisonOptions(workspaceId));
   const data = comparison.data;
   if (!workspaceId) return null;
   return (
     <div data-testid="memory-compare-aggregate" className="mt-3 border-t border-border/60 pt-2">
       <h5 className="font-medium text-foreground">
-        {t(($) => $.execution_log.compare_aggregate)}
+        {tMoct2(($) => $.issues.execution_log.compare_aggregate)}
       </h5>
       {comparison.isPending ? (
         <p role="status" className="mt-1 text-muted-foreground">
-          {t(($) => $.execution_log.compare_aggregate_loading)}
+          {tMoct2(($) => $.issues.execution_log.compare_aggregate_loading)}
         </p>
       ) : !data || data.marked === 0 ? (
         <p className="mt-1 text-muted-foreground">
-          {t(($) => $.execution_log.compare_aggregate_empty)}
+          {tMoct2(($) => $.issues.execution_log.compare_aggregate_empty)}
         </p>
       ) : (
         <div className="mt-1 space-y-1">
           <p>
-            {t(($) => $.execution_log.compare_aggregate_votes, {
+            {tMoct2(($) => $.issues.execution_log.compare_aggregate_votes, {
               marked: data.marked,
               moct: data.preference_pct.moct,
               powercontext: data.preference_pct.powercontext,
@@ -101,7 +101,7 @@ function CompareAggregate({ workspaceId }: { workspaceId: string }) {
             {data.backends.map((backend) => (
               <li key={backend.backend}>
                 <span className="text-foreground">{backend.backend}</span>{" "}
-                {t(($) => $.execution_log.compare_median, {
+                {tMoct2(($) => $.issues.execution_log.compare_median, {
                   bytes: backend.bytes,
                   latency: backend.latency_ms,
                 })}
@@ -138,7 +138,7 @@ export function MemoryCompare({
   memory: MemoryPart;
   mark: MemoryCompareMark | null;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct3 } = useT("moct");
   const qc = useQueryClient();
   const shadow = memory.shadow;
   const injected = injectedRecord(memory);
@@ -151,7 +151,7 @@ export function MemoryCompare({
       void qc.invalidateQueries({ queryKey: workspaceKeys.memoryComparison(workspaceId) });
     },
     onError: (error) => {
-      toast.error(error instanceof Error && error.message ? error.message : t(($) => $.execution_log.compare_vote_failed));
+      toast.error(error instanceof Error && error.message ? error.message : tMoct3(($) => $.issues.execution_log.compare_vote_failed));
     },
   });
 
@@ -160,8 +160,8 @@ export function MemoryCompare({
   // two are words the reader has to understand.
   const labels: Record<MemoryCompareChoice, string> = {
     moct: "MOCT",
-    powercontext: t(($) => $.execution_log.compare_choice_powercontext),
-    neither: t(($) => $.execution_log.compare_choice_neither),
+    powercontext: tMoct3(($) => $.issues.execution_log.compare_choice_powercontext),
+    neither: tMoct3(($) => $.issues.execution_log.compare_choice_neither),
   };
   const labelOf = (choice: string) =>
     labels[choice as MemoryCompareChoice] ?? choice;
@@ -171,22 +171,22 @@ export function MemoryCompare({
   return (
     <section
       data-testid="memory-compare"
-      aria-label={t(($) => $.execution_log.memory_compare)}
+      aria-label={tMoct3(($) => $.issues.execution_log.memory_compare)}
       className="mt-4 min-w-0 border-t border-border/60 pt-3"
     >
-      <h4 className="mb-2 font-medium">{t(($) => $.execution_log.memory_compare)}</h4>
+      <h4 className="mb-2 font-medium">{tMoct3(($) => $.issues.execution_log.memory_compare)}</h4>
       <div className="grid gap-2 sm:grid-cols-2">
         <CompareBlock
-          title={t(($) => $.execution_log.compare_injected, { backend: injected.backend })}
+          title={tMoct3(($) => $.issues.execution_log.compare_injected, { backend: injected.backend })}
           record={injected}
         />
         <CompareBlock
-          title={t(($) => $.execution_log.compare_shadow, { backend: shadow.backend })}
+          title={tMoct3(($) => $.issues.execution_log.compare_shadow, { backend: shadow.backend })}
           record={shadow}
         />
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <span className="text-muted-foreground">{t(($) => $.execution_log.compare_mark_title)}</span>
+        <span className="text-muted-foreground">{tMoct3(($) => $.issues.execution_log.compare_mark_title)}</span>
         {CHOICES.map((choice) => {
           const active = chosen === choice;
           return (
@@ -209,12 +209,12 @@ export function MemoryCompare({
       </div>
       {chosen && markedBy && (
         <p data-testid="memory-compare-mark" className="mt-1 text-caption text-muted-foreground">
-          {t(($) => $.execution_log.compare_marked_by, {
+          {tMoct3(($) => $.issues.execution_log.compare_marked_by, {
             choice: labelOf(chosen),
             who:
               markedBy === "agent"
-                ? t(($) => $.execution_log.compare_by_agent)
-                : t(($) => $.execution_log.compare_by_member),
+                ? tMoct3(($) => $.issues.execution_log.compare_by_agent)
+                : tMoct3(($) => $.issues.execution_log.compare_by_member),
           })}
         </p>
       )}

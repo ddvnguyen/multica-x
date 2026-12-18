@@ -7,6 +7,7 @@ import type { useWakeupText } from "./wakeup-presentation";
 import { conditionIcon } from "./wakeups-section";
 
 type IssuesT = ReturnType<typeof useT<"issues">>["t"];
+type MoctT = ReturnType<typeof useT<"moct">>["t"];
 type WakeupText = ReturnType<typeof useWakeupText>;
 type ActorName = (type: string, id: string) => string;
 
@@ -94,6 +95,7 @@ function previewOf(stored: StoredPreview, getActorName: ActorName): WakeupPrevie
 export function formatWakeupActivity(
   entry: TimelineEntry,
   t: IssuesT,
+  tMoct: MoctT,
   text: WakeupText,
   getActorName: ActorName,
 ): string {
@@ -121,7 +123,7 @@ export function formatWakeupActivity(
         ? t(($) => $.activity.wakeup_deleted_scheduled, { condition, agent })
         : t(($) => $.activity.wakeup_deleted, { condition, agent });
     case "wakeup_updated":
-      return t(($) => $.activity.wakeup_updated, { condition, agent });
+      return tMoct(($) => $.issues.activity.wakeup_updated, { condition, agent });
     case "wakeup_triggered": {
       if (details.rule === "child_done" || details.rule === "blockers_done") {
         const count = details.total ?? 1;
@@ -166,8 +168,8 @@ export function formatWakeupActivity(
         ? t(($) => $.activity.wakeup_timed_out_wake, { condition, agent })
         : t(($) => $.activity.wakeup_timed_out_end, { condition });
     case "wakeup_paused":
-      if (details.reason === "stale") return t(($) => $.activity.wakeup_paused_stale);
-      if (details.reason === "project_closed") return t(($) => $.activity.wakeup_paused_project_closed);
+      if (details.reason === "stale") return tMoct(($) => $.issues.activity.wakeup_paused_stale);
+      if (details.reason === "project_closed") return tMoct(($) => $.issues.activity.wakeup_paused_project_closed);
       return text.paused({ paused_reason: details.reason ?? "rate", max_fires: details.limit ?? null, fire_count: details.limit ?? 0 }) ?? "";
     case "wakeup_checkin": {
       const count = entry.coalesced_count ?? 1;

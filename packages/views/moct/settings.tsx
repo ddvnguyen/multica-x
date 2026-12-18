@@ -1,6 +1,7 @@
 // These screens are an existing English-only MOCT surface moved into views;
 // preserve its copy and behavior during the shared-package migration.
 /* eslint-disable i18next/no-literal-string, no-restricted-syntax */
+import { isImeComposing } from "@multica/core/utils";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Input } from "@multica/ui/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@multica/ui/components/ui/select";
@@ -433,6 +434,7 @@ function TimeoutEditor({
         disabled={saving}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
+          if (isImeComposing(event)) return;
           if (event.key === "Enter") {
             event.preventDefault();
             submit();

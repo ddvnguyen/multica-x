@@ -830,7 +830,6 @@ func main() {
 	if telemetryWorker != nil {
 		go telemetryWorker.Run(sweepCtx)
 	}
-	go runDelegatedFailureRecoverySweeper(sweepCtx, taskSvc)
 	// M-131: parked ask/plan tasks past their effective timeout are reaped and
 	// escalated to the project lead — its own 30s tick, since each candidate is
 	// judged against its project's override rather than a shared wall clock.
@@ -851,6 +850,7 @@ func main() {
 	go inboxTrimmer.Run(sweepCtx)
 	go runEnvironmentLogSweeper(sweepCtx, queries)
 	go runCommentIdempotencySweeper(sweepCtx, queries)
+	go runTaskTranscriptWatchRefresher(sweepCtx, hub, h, handler.TaskTranscriptWatchRefreshInterval)
 	if h.ConnectedApps != nil {
 		go h.ConnectedApps.RunSweeper(sweepCtx)
 	}
@@ -980,6 +980,13 @@ func main() {
 		return sweepPendingIssueNotifications(ctx, pool, queries, h.ReadSelector, bus, time.Now())
 	})); err != nil {
 		slog.Error("scheduler: register issue notify sweep", "error", err)
+	}
+	// MUL-11202: replays delegated-failure recovery signals; the candidate scan
+	// reads every unsettled signal, so one replica runs each bucket.
+	if err := schedulerMgr.Register(scheduler.DelegatedFailureRecoveryJob(func(ctx context.Context) (int, error) {
+		return sweepPendingDelegatedFailureRecoveries(ctx, taskSvc)
+	})); err != nil {
+		slog.Error("scheduler: register delegated failure recovery", "error", err)
 	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)

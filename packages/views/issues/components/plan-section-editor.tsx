@@ -1,5 +1,6 @@
 "use client";
 
+import { isImeComposing } from "@multica/core/utils";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { AskPlanSection } from "@multica/core/issues/ask-plan";
 import { Button } from "@multica/ui/components/ui/button";
@@ -29,7 +30,7 @@ export function PlanSectionEditor({
   save: (heading: string, markdown: string) => void;
   cancel: () => void;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const [heading, setHeading] = useState(section.heading);
   const [markdown, setMarkdown] = useState(baseMarkdown);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
@@ -49,6 +50,7 @@ export function PlanSectionEditor({
   const canSave = !saving && heading.trim() !== "";
 
   const onKey = (event: KeyboardEvent<HTMLFormElement>): void => {
+    if (isImeComposing(event)) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       if (canSave) save(heading, markdown);
@@ -72,17 +74,17 @@ export function PlanSectionEditor({
       {moved && (
         <div role="status" className="mb-2 border-l-2 border-warning pl-2.5">
           <p className="text-caption text-warning">
-            {t(($) => $.ask_plan.edit_stale)}
+            {tMoct(($) => $.issues.ask_plan.edit_stale)}
           </p>
           <p className="mt-0.5 whitespace-pre-wrap text-caption text-muted-foreground">
             {section.markdown.trim() === ""
-              ? t(($) => $.ask_plan.section_empty)
+              ? tMoct(($) => $.issues.ask_plan.section_empty)
               : section.markdown}
           </p>
         </div>
       )}
       <input
-        aria-label={t(($) => $.ask_plan.edit_heading)}
+        aria-label={tMoct(($) => $.issues.ask_plan.edit_heading)}
         value={heading}
         disabled={saving}
         onChange={(event) => setHeading(event.currentTarget.value)}
@@ -90,7 +92,7 @@ export function PlanSectionEditor({
       />
       <textarea
         ref={bodyRef}
-        aria-label={t(($) => $.ask_plan.edit_body)}
+        aria-label={tMoct(($) => $.issues.ask_plan.edit_body)}
         value={markdown}
         disabled={saving}
         rows={4}
@@ -99,15 +101,15 @@ export function PlanSectionEditor({
       />
       <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2">
         <span className="mr-auto text-caption text-muted-foreground">
-          {t(($) => $.ask_plan.edit_shortcut)}
+          {tMoct(($) => $.issues.ask_plan.edit_shortcut)}
         </span>
         <Button size="xs" variant="ghost" type="button" disabled={saving} onClick={cancel}>
-          {t(($) => $.ask_plan.cancel_edit)}
+          {tMoct(($) => $.issues.ask_plan.cancel_edit)}
         </Button>
         <Button size="xs" variant="default" type="submit" disabled={!canSave}>
           {saving
-            ? t(($) => $.ask_plan.saving_section)
-            : t(($) => $.ask_plan.save_section)}
+            ? tMoct(($) => $.issues.ask_plan.saving_section)
+            : tMoct(($) => $.issues.ask_plan.save_section)}
         </Button>
       </div>
     </form>

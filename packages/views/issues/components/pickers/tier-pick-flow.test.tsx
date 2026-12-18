@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { ModelTier, ModelTierMember } from "@multica/core/types";
 import enIssues from "../../../locales/en/issues.json";
+import enMoct from "../../../locales/en/moct.json";
 import { TierPickFlow } from "./tier-pick-flow";
 
 const TIER: ModelTier = {
@@ -133,7 +134,7 @@ vi.mock("@multica/core/runtimes/queries", () => ({
 
 function renderFlow(onPick: (tierId: string) => void, onAuto?: () => void) {
   return render(
-    <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+    <I18nProvider locale="en" resources={{ en: { issues: enIssues, moct: enMoct } }}>
       <TierPickFlow
         tiers={[TIER]}
         membersByTier={new Map([[TIER.id, MEMBERS]])}
@@ -146,7 +147,7 @@ function renderFlow(onPick: (tierId: string) => void, onAuto?: () => void) {
 
 function renderSoloFlow(onPick: (tierId: string) => void) {
   return render(
-    <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+    <I18nProvider locale="en" resources={{ en: { issues: enIssues, moct: enMoct } }}>
       <TierPickFlow
         tiers={[SOLO_TIER]}
         membersByTier={new Map([[SOLO_TIER.id, SOLO_MEMBERS]])}
@@ -183,7 +184,7 @@ describe("TierPickFlow flat Role tier list (M-957)", () => {
 
   it("orders rows by the role tier idx", async () => {
     render(
-      <I18nProvider locale="en" resources={{ en: { issues: enIssues } }}>
+      <I18nProvider locale="en" resources={{ en: { issues: enIssues, moct: enMoct } }}>
         <TierPickFlow
           tiers={[SOLO_TIER, TIER]}
           membersByTier={

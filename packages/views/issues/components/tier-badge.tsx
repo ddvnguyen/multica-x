@@ -67,7 +67,7 @@ export function TierBadge({
     reason?: string | null;
   } | null;
 }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const tiersQuery = useQuery(modelTiersOptions(wsId));
@@ -90,21 +90,21 @@ export function TierBadge({
 
   const label = name || model;
   const qualityNote = fallback
-    ? ` · ${t(($) => $.execution_log.tier_fallback_badge)}`
+    ? ` · ${tMoct(($) => $.issues.execution_log.tier_fallback_badge)}`
     : unverified
-      ? ` · ${t(($) => $.execution_log.tier_unverified_badge)}`
+      ? ` · ${tMoct(($) => $.issues.execution_log.tier_unverified_badge)}`
       : "";
   const detail = parked
-    ? t(($) => $.execution_log.tier_parked_detail, { name: label })
+    ? tMoct(($) => $.issues.execution_log.tier_parked_detail, { name: label })
     : explicit
-      ? t(($) => $.execution_log.tier_explicit_detail, { name: label })
-      : t(($) => $.execution_log.tier_auto_detail, { name: label });
+      ? tMoct(($) => $.issues.execution_log.tier_explicit_detail, { name: label })
+      : tMoct(($) => $.issues.execution_log.tier_auto_detail, { name: label });
   const text = label;
   const failoverName = failoverFrom?.tierName?.trim() || failoverFrom?.tierId?.slice(0, 8) || "";
   const failoverReason = failoverFrom?.reason?.trim() || "";
   const failoverLine =
     failoverName || failoverReason
-      ? t(($) => $.execution_log.tier_failover_detail, {
+      ? tMoct(($) => $.issues.execution_log.tier_failover_detail, {
           name: failoverName,
           reason: failoverReason,
         })

@@ -56,7 +56,9 @@ func TestM209ReceiptInsertFailureRollsBackEverything(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), `DROP FUNCTION IF EXISTS m209_fail_receipt() CASCADE`)
 	})
-	dbfx.Exec(t, `CREATE TRIGGER m209_fail_receipt BEFORE INSERT ON issue_decision_response FOR EACH ROW EXECUTE FUNCTION m209_fail_receipt()`)
+	if err := testutil.ExecDDL(context.Background(), testPool, `CREATE TRIGGER m209_fail_receipt BEFORE INSERT ON issue_decision_response FOR EACH ROW EXECUTE FUNCTION m209_fail_receipt()`); err != nil {
+		t.Fatalf("install receipt failure trigger: %v", err)
+	}
 	h, eventCount, hintCount := m209ObservedHandler(t, issue)
 	w := m209ReviewCall(h, issue, body)
 	if w.Code != 500 {

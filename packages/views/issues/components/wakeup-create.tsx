@@ -471,6 +471,7 @@ function ConditionParams({
   onBusy?: (busy: boolean) => void;
 }) {
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const text = useWakeupText();
   switch (draft.condition) {
     case "field":
@@ -551,7 +552,7 @@ function ConditionParams({
         <DropdownMenu>
           <DropdownMenuTrigger render={<button type="button" className={pillClass} />}>
             <span className={cn(draft.events.length === 0 && "text-muted-foreground")}>
-              {t(($) => $.wakeups.create.events_selected, { count: draft.events.length })}
+              {tMoct(($) => $.issues.wakeups.create.events_selected, { count: draft.events.length })}
             </span>
             <ChevronDown className="size-3 text-muted-foreground" aria-hidden="true" />
           </DropdownMenuTrigger>

@@ -121,9 +121,11 @@ export async function gotoWithRetry(
       return;
     } catch (error) {
       lastError = error;
-      const aborted =
-        error instanceof Error && /ERR_ABORTED/.test(error.message);
-      if (!aborted || attempt === attempts - 1) throw error;
+      const interrupted =
+        error instanceof Error &&
+        (/ERR_ABORTED/.test(error.message) ||
+          /interrupted by (another )?navigation/i.test(error.message));
+      if (!interrupted || attempt === attempts - 1) throw error;
     }
   }
   throw lastError;

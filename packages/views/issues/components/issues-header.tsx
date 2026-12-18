@@ -72,7 +72,8 @@ import { Toggle } from "@multica/ui/components/ui/toggle";
 import {
   PRIORITY_DISPLAY_ORDER,
 } from "@multica/core/issues/config";
-import { StatusIcon, PriorityIcon } from ".";
+import { StatusIcon } from "./status-icon";
+import { PriorityIcon } from "./priority-icon";
 import {
   DATE_PRESET_LABEL_KEY,
   FilterOperator,
@@ -1956,6 +1957,7 @@ export function IssueDisplayControls({
   onTableFacetChange?: (facet: IssueTableFacetSpec | null) => void;
 }) {
   const { t } = useT("issues");
+  const { t: tMoct2 } = useT("moct");
   const viewMode = useViewStore((s) => s.viewMode);
   const statusFilters = useViewStore((s) => s.statusFilters);
   const priorityFilters = useViewStore((s) => s.priorityFilters);
@@ -2069,6 +2071,13 @@ export function IssueDisplayControls({
     project: "group_project",
     none: "group_none",
   };
+  // group_none is fork-owned (moct issues.display); the rest are upstream.
+  const groupingLabels: Record<(typeof GROUPING_LABEL_KEY)[keyof typeof GROUPING_LABEL_KEY], string> = {
+    group_status: t(($) => $.display.group_status),
+    group_assignee: t(($) => $.display.group_assignee),
+    group_project: t(($) => $.display.group_project),
+    group_none: tMoct2(($) => $.issues.display.group_none),
+  };
   const SWIMLANE_GROUPING_LABEL_KEY: Record<SwimlaneGrouping, "group_parent" | "group_project" | "group_assignee"> = {
     parent: "group_parent",
     project: "group_project",
@@ -2101,7 +2110,7 @@ export function IssueDisplayControls({
   );
   const groupingLabel = groupingPropertyId
     ? propertyById.get(groupingPropertyId)?.name ?? t(($) => $.display.group_status)
-    : t(($) => $.display[GROUPING_LABEL_KEY[grouping as keyof typeof GROUPING_LABEL_KEY]]);
+    : groupingLabels[GROUPING_LABEL_KEY[grouping as keyof typeof GROUPING_LABEL_KEY]];
   const swimlaneGroupingLabel = t(($) => $.display[SWIMLANE_GROUPING_LABEL_KEY[swimlaneGrouping]]);
   const effectiveTableGrouping =
     tableGroupingPropertyId && !propertyById.has(tableGroupingPropertyId)
@@ -2247,7 +2256,7 @@ export function IssueDisplayControls({
                         viewMode === "board" || opt.value === "status" || opt.value === "none",
                       ).map((opt) => ({
                         value: opt.value as string,
-                        label: t(($) => $.display[GROUPING_LABEL_KEY[opt.value]]),
+                        label: groupingLabels[GROUPING_LABEL_KEY[opt.value]],
                       })),
                       ...groupableProperties.map((p) => ({
                         value: `property:${p.id}`,
@@ -2268,7 +2277,7 @@ export function IssueDisplayControls({
                         viewMode === "board" || opt.value === "status" || opt.value === "none",
                       ).map((opt) => (
                         <SelectItem key={opt.value} value={opt.value}>
-                          {t(($) => $.display[GROUPING_LABEL_KEY[opt.value]])}
+                          {groupingLabels[GROUPING_LABEL_KEY[opt.value]]}
                         </SelectItem>
                       ))}
                       {groupableProperties.map((property) => (
@@ -2412,7 +2421,7 @@ export function IssueDisplayControls({
               {viewMode === "list" && (
                 <label className="flex cursor-pointer items-center justify-between gap-3">
                   <span className="text-caption font-medium text-muted-foreground">
-                    {t(($) => $.display.show_related_tasks)}
+                    {tMoct2(($) => $.issues.display.show_related_tasks)}
                   </span>
                   <Switch
                     size="sm"

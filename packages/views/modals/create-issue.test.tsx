@@ -56,6 +56,7 @@ vi.mock("../voice", () => ({
 const mockCreateCommentSubIssue = vi.hoisted(() => vi.fn());
 const mockAttachLabel = vi.hoisted(() => vi.fn());
 const mockListProperties = vi.hoisted(() => vi.fn());
+const mockListProjects = vi.hoisted(() => vi.fn());
 const mockWorkspaceSettings = vi.hoisted(() => ({ settings: {} as Record<string, unknown> }));
 const mockSetIssueProperty = vi.hoisted(() => vi.fn());
 const mockSetShared = vi.hoisted(() => vi.fn());
@@ -383,6 +384,7 @@ vi.mock("@multica/core/api", async () => {
     api: {
       createCommentSubIssue: mockCreateCommentSubIssue,
       listProperties: mockListProperties,
+      listProjects: mockListProjects,
       setIssueProperty: mockSetIssueProperty,
       uploadFile: mockApiUploadFile,
     },
@@ -718,6 +720,7 @@ function renderModal(element: React.ReactElement) {
 describe("CreateIssueModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockListProjects.mockReset();
     mockParentIssue.value = null;
     mockWorkspaceSettings.settings = {};
     mockQuickCreateStore.keepOpen = false;
@@ -1878,6 +1881,43 @@ describe("CreateIssueModal", () => {
       expect.objectContaining({ projectId: "proj-1" }),
     );
     expect(mockSetAgent).toHaveBeenCalledWith({ prompt: "Refactor auth" });
+  });
+
+  // A project deleted or archived since it was picked (e.g. a failed Quick
+  // Create recovered from the inbox, #12639) takes no new issues. Once the
+  // project list loads it is cleared, from the draft too, so the picker and
+  // the create agree instead of the server rejecting the create.
+  it("clears a drafted project that no longer exists once the projects list loads", async () => {
+    mockDraftStore.draft.shared.projectId = "proj-gone";
+    mockListProjects.mockResolvedValue({ projects: [] });
+
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none"),
+    );
+    expect(mockSetShared).toHaveBeenCalledWith({ projectId: undefined });
+  });
+
+  it("clears an archived project passed in by the opener, and keeps a live one", async () => {
+    mockListProjects.mockResolvedValue({
+      projects: [
+        { id: "proj-archived", title: "Old", archived_at: "2026-12-01T00:00:00Z" },
+        { id: "proj-live", title: "Web", archived_at: null },
+      ],
+    });
+
+    const archived = renderModal(<CreateIssueModal onClose={vi.fn()} data={{ project_id: "proj-archived" }} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none"),
+    );
+    archived.unmount();
+
+    renderModal(<CreateIssueModal onClose={vi.fn()} data={{ project_id: "proj-live" }} />);
+    await waitFor(() => expect(mockListProjects).toHaveBeenCalledTimes(2));
+    // Let the list settle and the sweep run before checking it kept the project.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-live");
   });
 
   it("opens without a project when asked for none, over an unfinished draft's project", async () => {

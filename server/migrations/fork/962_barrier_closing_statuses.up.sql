@@ -9,7 +9,7 @@
 --
 -- Changing the setting never touches issue rows, so no trigger runs and no
 -- blockers_done wake fires retroactively for issues already in that status.
-CREATE FUNCTION issue_status_closes_barrier(ws uuid, status text, via text) RETURNS boolean
+CREATE OR REPLACE FUNCTION issue_status_closes_barrier(ws uuid, status text, via text) RETURNS boolean
 LANGUAGE sql STABLE AS $$
  SELECT status IN ('done','cancelled')
   OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=ws AND s.key=status AND s.category IN ('done','closed'))

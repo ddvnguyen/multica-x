@@ -47,19 +47,24 @@ vi.mock("./issue-detail", () => ({
 
 vi.mock("../../i18n", async () => {
   const actual = await vi.importActual<typeof import("../../i18n")>("../../i18n");
-  return {
-    ...actual,
-    useT: () => ({ t: (fn: (bundle: Record<string, unknown>) => unknown) => fn({
-      dialog: {
-        title: "Issue", close: "Close", size_wide: "Wide", size_default: "Default width",
-      },
+  const moct = (await import("../../locales/en/moct.json")).default;
+  const emptyBundle: Record<string, unknown> = {};
+  const bundles: Record<string, unknown> = {
+    moct,
+    issues: {
       peek: {
         previous: "Previous issue",
         next: "Next issue",
         open_full_page: "Open full page",
         close: "Close preview",
       },
-    }) }),
+    },
+  };
+  return {
+    ...actual,
+    useT: (namespace: string) => ({
+      t: (fn: (bundle: Record<string, unknown>) => unknown) => fn((bundles[namespace] ?? emptyBundle) as Record<string, unknown>),
+    }),
   };
 });
 

@@ -19,7 +19,7 @@ const entry = (action: string, details: Record<string, unknown>, patch: Partial<
 const reply = { id: "w", kind: "event", mode: "once", event_types: ["comment.created"], agent_id: "a", filter_actor_type: "member", filter_actor_id: "u", created_by: "u" };
 
 function helpers() {
-  const { result } = renderHook(() => ({ t: useT("issues").t, text: useWakeupText() }), {
+  const { result } = renderHook(() => ({ t: useT("issues").t, tMoct: useT("moct").t, text: useWakeupText() }), {
     wrapper: ({ children }) => (
       <I18nProvider locale="zh-Hans" resources={getTestResources("zh-Hans")}>
         {children}
@@ -31,13 +31,13 @@ function helpers() {
 
 describe("wakeup timeline entries", () => {
   it("reads each entry as one sentence", () => {
-    const { t, text } = helpers();
-    const read = (e: TimelineEntry) => formatWakeupActivity(e, t, text, getActorName);
+    const { t, tMoct, text } = helpers();
+    const read = (e: TimelineEntry) => formatWakeupActivity(e, t, tMoct, text, getActorName);
     expect(read(entry("wakeup_created", { wakeup: reply }, { actor_type: "agent", actor_id: "a" }))).toBe(
       "添加了唤醒：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
     );
     expect(read(entry("wakeup_enabled", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
-      "为 Emacs 开启了唤醒：当此任务有新评论时（由 Jiayuan 触发）",
+      "启用了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
     );
     expect(read(entry("wakeup_updated", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
       "编辑了 Emacs 的唤醒：当此任务有新评论时（由 Jiayuan 触发）",
@@ -86,7 +86,7 @@ describe("wakeup timeline entries", () => {
       "停用了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
     );
     expect(read(entry("wakeup_enabled", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
-      "为 Emacs 开启了唤醒：当此任务有新评论时（由 Jiayuan 触发）",
+      "启用了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
     );
     expect(read(entry("wakeup_deleted", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
       "删除了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
@@ -94,8 +94,8 @@ describe("wakeup timeline entries", () => {
   });
 
   it("does not repeat \"wake\" when a time rule is added", () => {
-    const { t, text } = helpers();
-    const read = (e: TimelineEntry) => formatWakeupActivity(e, t, text, getActorName);
+    const { t, tMoct, text } = helpers();
+    const read = (e: TimelineEntry) => formatWakeupActivity(e, t, tMoct, text, getActorName);
     const at = { ...reply, kind: "at", event_types: [], next_fire_at: "2026-10-21T09:00:00Z" };
     const hourly = { ...reply, kind: "every", mode: "continuous", event_types: [], interval_seconds: 3600 };
     expect(read(entry("wakeup_created", { wakeup: at }))).toMatch(/^为 Emacs 添加了唤醒：.*09:00 唤醒$/);

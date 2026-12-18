@@ -93,7 +93,5 @@ func runFeedback(cmd *cobra.Command, _ []string) error {
 	return cli.PrintJSON(os.Stdout, result)
 }
 
-
 func init() {
 }
-

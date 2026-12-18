@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "@multica/core/api/client";
 import { setApiInstance } from "@multica/core/api";
 import en from "../../locales/en/inbox.json";
+import moctEn from "../../locales/en/moct.json";
 import common from "../../locales/en/common.json";
 
 const request = vi.fn();
@@ -11,7 +12,7 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
 vi.mock("../../i18n", () => ({
   useT: (namespace: string) => {
-    const dict = namespace === "inbox" ? en : common;
+    const dict = namespace === "inbox" ? en : namespace === "moct" ? moctEn : common;
     return {
       t: (accessor: ((d: unknown) => string) | string, options?: Record<string, unknown>) => {
         if (typeof accessor !== "function") return accessor;
@@ -143,7 +144,7 @@ describe("OwnerReturnDigest", () => {
       "digest-auto-default-card",
     );
     expect(autoCard.textContent).toContain("Ship it?");
-    expect(autoCard.textContent).toContain(en.digest.chosen_answer);
+    expect(autoCard.textContent).toContain(moctEn.inbox.digest.chosen_answer);
     expect(autoCard.textContent).toContain("Yes");
   });
 
@@ -174,7 +175,7 @@ describe("OwnerReturnDigest", () => {
         { method: "POST" },
       ),
     );
-    await waitFor(() => expect(within(card).getByText(en.digest.confirmed)).toBeTruthy());
+    await waitFor(() => expect(within(card).getByText(moctEn.inbox.digest.confirmed)).toBeTruthy());
     expect(within(card).queryByTestId("digest-confirm")).toBeNull();
     expect(within(card).queryByTestId("digest-reopen")).toBeNull();
     await waitFor(() => expect(getCalls("owner-return-digest")).toBeGreaterThanOrEqual(2));
@@ -195,7 +196,7 @@ describe("OwnerReturnDigest", () => {
         { method: "POST" },
       ),
     );
-    await waitFor(() => expect(within(card).getByText(en.digest.reopened)).toBeTruthy());
+    await waitFor(() => expect(within(card).getByText(moctEn.inbox.digest.reopened)).toBeTruthy());
     expect(getCalls("owner-return-digest")).toBeGreaterThanOrEqual(2);
   });
 
@@ -217,14 +218,14 @@ describe("OwnerReturnDigest", () => {
     renderDigest();
 
     expect(await screen.findByTestId("digest-error")).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toContain(en.digest.load_failed);
-    expect(screen.getByRole("button", { name: en.digest.retry })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain(moctEn.inbox.digest.load_failed);
+    expect(screen.getByRole("button", { name: moctEn.inbox.digest.retry })).toBeTruthy();
   });
 
   it("says so when nothing is waiting on the Owner", async () => {
     request.mockResolvedValue({ wait_cards: [], open_plans: [], auto_default_cards: [] });
     renderDigest();
 
-    expect(await screen.findByText(en.digest.empty)).toBeTruthy();
+    expect(await screen.findByText(moctEn.inbox.digest.empty)).toBeTruthy();
   });
 });
