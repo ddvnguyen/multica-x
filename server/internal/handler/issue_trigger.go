@@ -246,6 +246,11 @@ func (h *Handler) callerCanInvokeIssueAssignee(r *http.Request, issue db.Issue, 
 // starts. The squad path still flows through enqueueSquadLeaderTask so the
 // leader access gate and pending dedup stay in one place.
 func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger service.IssueRunTrigger, actorType, actorID, handoffNote string, override service.TierTriggerOverride) (DispatchStatus, DispatchReasonCode) {
+	// A workflow step handoff is new work for the same agent even while its
+	// previous run is active: never coalesce it into that run (M-989).
+	if trigger.WorkflowHandoff {
+		override.SkipEnqueueDedup = true
+	}
 	switch trigger.AssigneeType {
 	case "agent":
 		// The member who performed this assign/promote is the accountable human
@@ -254,7 +259,7 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 		if !override.IsZero() {
 			return h.dispatchIssueRunWithTier(ctx, issue, trigger, actorType, actorID, handoffNote, override)
 		}
-		_, err := h.TaskService.EnqueueTaskForIssueWithHandoffAndCorrection(ctx, issue, handoffNote, memberActorUserID(actorType, actorID), trigger.WasCorrection)
+		_, err := h.TaskService.EnqueueTaskForIssueWithTierHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID), trigger.WasCorrection, override)
 		if err == nil {
 			return DispatchQueued, ReasonQueued
 		}
