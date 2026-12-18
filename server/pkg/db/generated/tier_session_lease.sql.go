@@ -91,6 +91,33 @@ func (q *Queries) CreateTierSessionLease(ctx context.Context, arg CreateTierSess
 	return i, err
 }
 
+const deleteEmptyTierSessionLease = `-- name: DeleteEmptyTierSessionLease :execrows
+DELETE FROM tier_session_lease
+WHERE tier_member_id = $1
+  AND model = $2
+  AND task_count = 0
+  AND started_at >= $3
+`
+
+type DeleteEmptyTierSessionLeaseParams struct {
+	TierMemberID pgtype.UUID        `json:"tier_member_id"`
+	Model        string             `json:"model"`
+	StartedAt    pgtype.Timestamptz `json:"started_at"`
+}
+
+// M-1015: drop a window opened at task start when that task failed before any
+// provider session began (429/offline/ghost). Only a window no task has
+// completed into (task_count = 0) that started no earlier than the failed
+// task's own start is removed, so a real session or another task's lease is
+// never touched.
+func (q *Queries) DeleteEmptyTierSessionLease(ctx context.Context, arg DeleteEmptyTierSessionLeaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteEmptyTierSessionLease, arg.TierMemberID, arg.Model, arg.StartedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const openTierSessionLease = `-- name: OpenTierSessionLease :one
 SELECT id, workspace_id, tier_id, tier_member_id, runtime_id, model, external_session_id, started_at, expires_at, credit_cost_usd, task_count, active_seconds, updated_at
 FROM tier_session_lease

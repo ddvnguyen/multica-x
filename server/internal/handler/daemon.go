@@ -8336,17 +8336,22 @@ func (h *Handler) hydrateTaskUsage(ctx context.Context, issueID pgtype.UUID, res
 	}
 
 	rows, err := h.Queries.ListIssueTaskUsage(ctx, issueID)
-	if err != nil || len(rows) == 0 {
+	if err != nil {
 		return
 	}
 
-	byTask := make(map[string][]TaskUsageData, len(resp))
-	for _, row := range rows {
-		appendTaskUsage(byTask, row.TaskID, row.Provider, row.Model,
-			row.InputTokens, row.OutputTokens, row.CacheReadTokens,
-			row.CacheWriteTokens, row.CostUsdTicks, row.CreditsMicros)
+	if len(rows) > 0 {
+		byTask := make(map[string][]TaskUsageData, len(resp))
+		for _, row := range rows {
+			appendTaskUsage(byTask, row.TaskID, row.Provider, row.Model,
+				row.InputTokens, row.OutputTokens, row.CacheReadTokens,
+				row.CacheWriteTokens, row.CostUsdTicks, row.CreditsMicros)
+		}
+		attachTaskUsage(resp, byTask)
 	}
-	attachTaskUsage(resp, byTask)
+	// M-1015: session_cost is still computed for usage-less hour_quota and
+	// local_power runs (Freebuff emits no task_usage rows), so this must run
+	// even when the usage query returned nothing.
 	h.attachTaskSessionCosts(ctx, resp)
 }
 
@@ -8373,17 +8378,16 @@ func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, taskIDs []pgtype.UU
 	if err != nil {
 		return err
 	}
-	if len(rows) == 0 {
-		return nil
+	if len(rows) > 0 {
+		byTask := make(map[string][]TaskUsageData, len(resp))
+		for _, row := range rows {
+			appendTaskUsage(byTask, row.TaskID, row.Provider, row.Model,
+				row.InputTokens, row.OutputTokens, row.CacheReadTokens,
+				row.CacheWriteTokens, row.CostUsdTicks, row.CreditsMicros)
+		}
+		attachTaskUsage(resp, byTask)
 	}
-
-	byTask := make(map[string][]TaskUsageData, len(resp))
-	for _, row := range rows {
-		appendTaskUsage(byTask, row.TaskID, row.Provider, row.Model,
-			row.InputTokens, row.OutputTokens, row.CacheReadTokens,
-			row.CacheWriteTokens, row.CostUsdTicks, row.CreditsMicros)
-	}
-	attachTaskUsage(resp, byTask)
+	// M-1015: also price usage-less hour_quota/local_power runs.
 	h.attachTaskSessionCosts(ctx, resp)
 	return nil
 }
@@ -8434,18 +8438,25 @@ func attachTaskUsage(resp []AgentTaskResponse, byTask map[string][]TaskUsageData
 // attachTaskSessionCosts prices each hydrated run under its tier's M-959
 // cost regime (service.ComputeSessionCost): token usage summed across the
 // run's slices, wall-clock duration from started/completed, host watts from
-// runtime telemetry when the tier is local_power. Best-effort display
+// runtime telemetry when the tier is local_power, and the active
+// tier_session_lease when the tier is hour_quota (M-1015). Best-effort display
 // metadata like Usage: failures leave SessionCost nil (the UI renders
-// nothing) rather than failing the list. Tier and runtime rows are cached
-// per call, so a list costs one query per distinct tier/runtime, not per run.
+// nothing) rather than failing the list. Tier, runtime and lease rows are
+// cached per call, so a list costs one query per distinct tier/runtime/lease
+// key, not per run.
+//
+// M-1015: usage-less runs are only skipped for token_quota (where zero tokens
+// legitimately prices to zero); hour_quota and local_power still produce a
+// breakdown (Freebuff runs emit no task_usage rows).
 func (h *Handler) attachTaskSessionCosts(ctx context.Context, resp []AgentTaskResponse) {
 	if h.Queries == nil {
 		return
 	}
 	tiers := map[string]db.ModelTier{}
 	runtimes := map[string]service.HostWatts{}
+	leases := map[string]*service.LeaseStats{}
 	for i := range resp {
-		if resp[i].TierID == "" || len(resp[i].Usage) == 0 {
+		if resp[i].TierID == "" {
 			continue
 		}
 		tier, ok := tiers[resp[i].TierID]
@@ -8460,6 +8471,10 @@ func (h *Handler) attachTaskSessionCosts(ctx context.Context, resp []AgentTaskRe
 			}
 			tier = row
 			tiers[resp[i].TierID] = tier
+		}
+		model := service.CostModelFromTier(tier.CostModel)
+		if len(resp[i].Usage) == 0 && model == service.CostModelTokenQuota {
+			continue
 		}
 		var usage service.Usage
 		for _, u := range resp[i].Usage {
@@ -8479,7 +8494,7 @@ func (h *Handler) attachTaskSessionCosts(ctx context.Context, resp []AgentTaskRe
 			}
 		}
 		var hostWatts *service.HostWatts
-		if service.CostModelFromTier(tier.CostModel) == service.CostModelLocalPower && resp[i].RuntimeID != "" {
+		if model == service.CostModelLocalPower && resp[i].RuntimeID != "" {
 			watts, cached := runtimes[resp[i].RuntimeID]
 			if !cached {
 				watts = service.HostWatts{}
@@ -8495,9 +8510,49 @@ func (h *Handler) attachTaskSessionCosts(ctx context.Context, resp []AgentTaskRe
 				hostWatts = &w
 			}
 		}
-		breakdown := service.ComputeSessionCost(tier.CostModel, tier.CostConfig, usage, durationSec, nil, hostWatts)
+		var lease *service.LeaseStats
+		if model == service.CostModelHourQuota && resp[i].TierMemberID != "" {
+			leaseModel := resp[i].ModelOverride
+			if leaseModel == "" {
+				leaseModel = tier.Model
+			}
+			key := resp[i].TierMemberID + "|" + leaseModel
+			if cached, ok := leases[key]; ok {
+				lease = cached
+			} else {
+				lease = h.activeLeaseForTask(ctx, resp[i].TierMemberID, leaseModel)
+				leases[key] = lease
+			}
+		}
+		breakdown := service.ComputeSessionCost(tier.CostModel, tier.CostConfig, usage, durationSec, lease, hostWatts)
 		resp[i].SessionCost = &breakdown
 	}
+}
+
+// activeLeaseForTask loads the unexpired tier_session_lease for a run's
+// (tier member, model) and converts it to the router/breakdown LeaseStats.
+// A lookup failure or missing row reads as nil (cold) — never invents a sunk
+// window.
+func (h *Handler) activeLeaseForTask(ctx context.Context, tierMemberID, model string) *service.LeaseStats {
+	memberUUID, err := util.ParseUUID(tierMemberID)
+	if err != nil {
+		return nil
+	}
+	row, err := h.Queries.OpenTierSessionLease(ctx, db.OpenTierSessionLeaseParams{
+		TierMemberID: memberUUID,
+		Model:        model,
+	})
+	if err != nil || !row.ExpiresAt.Valid {
+		return nil
+	}
+	credit := 0.0
+	if row.CreditCostUsd.Valid {
+		if f, ferr := row.CreditCostUsd.Float64Value(); ferr == nil && f.Valid {
+			credit = f.Float64
+		}
+	}
+	window := int64(row.ExpiresAt.Time.Sub(row.StartedAt.Time).Minutes())
+	return service.LeaseFromRow(row.StartedAt.Time, row.ExpiresAt.Time, int64(row.TaskCount), int64(row.ActiveSeconds), credit, window)
 }
 
 // loadTaskForUser resolves {taskId} for a member request and enforces every

@@ -611,32 +611,45 @@ func (s *TaskService) effectiveCostOf(ctx context.Context, membersByTier map[str
 	}
 }
 
-// openHourQuotaLease returns the open lease stats for a tier's first enabled
-// member/model, or nil when there is none (or the tier is legacy/memberless).
+// openHourQuotaLease returns the open lease stats for the tier's enabled
+// member/model that has an active paid window (the one with the most time
+// remaining when several do), or nil when none is open (or the tier is
+// legacy/memberless). M-1015: every enabled member is checked, not only
+// members[0], so a lease opened on a non-first member still counts as sunk
+// for the tier.
 func (s *TaskService) openHourQuotaLease(ctx context.Context, t db.ModelTier, members []db.ModelTierMember) *LeaseStats {
 	if len(members) == 0 || s == nil || s.Queries == nil {
 		return nil
 	}
-	m := members[0]
-	model := m.Model
-	if model == "" {
-		model = t.Model
-	}
-	row, err := s.Queries.OpenTierSessionLease(ctx, db.OpenTierSessionLeaseParams{
-		TierMemberID: m.ID,
-		Model:        model,
-	})
-	if err != nil || !row.ExpiresAt.Valid {
-		return nil
-	}
-	credit := 0.0
-	if row.CreditCostUsd.Valid {
-		if f, ferr := row.CreditCostUsd.Float64Value(); ferr == nil && f.Valid {
-			credit = f.Float64
+	var best *LeaseStats
+	for _, m := range members {
+		if !m.Enabled {
+			continue
+		}
+		model := m.Model
+		if model == "" {
+			model = t.Model
+		}
+		row, err := s.Queries.OpenTierSessionLease(ctx, db.OpenTierSessionLeaseParams{
+			TierMemberID: m.ID,
+			Model:        model,
+		})
+		if err != nil || !row.ExpiresAt.Valid {
+			continue
+		}
+		credit := 0.0
+		if row.CreditCostUsd.Valid {
+			if f, ferr := row.CreditCostUsd.Float64Value(); ferr == nil && f.Valid {
+				credit = f.Float64
+			}
+		}
+		window := int64(row.ExpiresAt.Time.Sub(row.StartedAt.Time).Minutes())
+		lease := LeaseFromRow(row.StartedAt.Time, row.ExpiresAt.Time, int64(row.TaskCount), int64(row.ActiveSeconds), credit, window)
+		if lease.Active && (best == nil || lease.RemainingSec > best.RemainingSec) {
+			best = lease
 		}
 	}
-	window := int64(row.ExpiresAt.Time.Sub(row.StartedAt.Time).Minutes())
-	return LeaseFromRow(row.StartedAt.Time, row.ExpiresAt.Time, int64(row.TaskCount), int64(row.ActiveSeconds), credit, window)
+	return best
 }
 
 // tierMemberAvailability is one role-matched candidate tier+member with its

@@ -289,20 +289,22 @@ func computeTokenQuotaCost(p TokenPricing, usage Usage, b SessionCostBreakdown) 
 		}
 		return float64(tokens) / 1_000_000 * per1MUSD
 	}
-	// Warm cache discount: the provider serves cache-read tokens at its own
-	// (typically much lower) price; the tier's warm_cache_discount is the
-	// extra saving the server records when it knows a warm session served the
-	// context. It applies to cache-read tokens only, never to fresh input or
-	// output, because a fresh call has no warm cache to discount.
+	// M-1015: an explicit cache_read_per_1m_usd is already the provider's
+	// discounted cache price, so it is charged as-is — the warm-cache
+	// discount must never discount it a second time. Only when the tier left
+	// the cache-read price unset do we derive it from input_per_1m_usd with
+	// the warm-cache discount (the warm session's cache hit price).
 	inputUSD := price(usage.InputTokens, p.InputPer1MUso)
 	outputUSD := price(usage.OutputTokens, p.OutputPer1MUso)
 	cacheReadUSD := price(usage.CacheReadTokens, p.CacheReadPer1MUso)
+	if p.CacheReadPer1MUso <= 0 {
+		cacheReadUSD = price(usage.CacheReadTokens, p.InputPer1MUso*(1-clamp01(p.WarmCacheDiscount)))
+	}
 	cacheWriteUSD := price(usage.CacheWriteTokens, p.CacheWritePer1MUso)
 
-	warmReadUSD := cacheReadUSD * (1 - clamp01(p.WarmCacheDiscount))
 	b.CacheHitRatio = cacheHitRatio(usage)
-	b.WarmTokensUSD = warmReadUSD
-	b.EstimatedUSD = inputUSD + outputUSD + warmReadUSD + cacheWriteUSD
+	b.WarmTokensUSD = cacheReadUSD
+	b.EstimatedUSD = inputUSD + outputUSD + cacheReadUSD + cacheWriteUSD
 	return b
 }
 
@@ -518,7 +520,11 @@ func EffectiveRoutingCost(tierCost float64, known bool, costModel string, costCo
 		if p.CreditCostUSD > 0 {
 			return p.CreditCostUSD
 		}
-		if known {
+		// M-1015: an unconfigured cold hour_quota tier must never route at
+		// cost 0 — 0 is reserved for a sunk open lease, and a free-looking
+		// cold tier would make the router open a paid hour for tiny work.
+		// Only a positive stored cost stands in for the missing credit.
+		if known && tierCost > 0 {
 			return tierCost
 		}
 		return math.Inf(1)
@@ -552,6 +558,121 @@ func HostWattsFromTelemetry(raw []byte) HostWatts {
 	return HostWatts{}
 }
 
+// hourQuotaLeaseModel returns the (member, model) key the hour_quota lease
+// ledger uses for a task: the run's stamped model override, else the tier's
+// default model.
+func hourQuotaLeaseModel(t db.AgentTaskQueue, tier db.ModelTier) string {
+	if t.ModelOverride.Valid && t.ModelOverride.String != "" {
+		return t.ModelOverride.String
+	}
+	return tier.Model
+}
+
+// createHourQuotaLeaseRow opens one paid window for (member, model), starting
+// at the task's start (or created_at) and expiring one configured window later.
+func createHourQuotaLeaseRow(ctx context.Context, qtx *db.Queries, tier db.ModelTier, t db.AgentTaskQueue, model string, pricing HourPricing, sessionID string) (db.TierSessionLease, error) {
+	started := time.Now()
+	if t.StartedAt.Valid {
+		started = t.StartedAt.Time
+	} else if t.CreatedAt.Valid {
+		started = t.CreatedAt.Time
+	}
+	var credit pgtype.Numeric
+	if pricing.CreditCostUSD > 0 {
+		if serr := credit.Scan(strconv.FormatFloat(pricing.CreditCostUSD, 'f', -1, 64)); serr != nil {
+			return db.TierSessionLease{}, serr
+		}
+	}
+	var extSession pgtype.Text
+	if sessionID != "" {
+		extSession = pgtype.Text{String: sessionID, Valid: true}
+	}
+	return qtx.CreateTierSessionLease(ctx, db.CreateTierSessionLeaseParams{
+		WorkspaceID:       tier.WorkspaceID,
+		TierID:            tier.ID,
+		TierMemberID:      t.TierMemberID,
+		RuntimeID:         t.RuntimeID,
+		Model:             model,
+		ExternalSessionID: extSession,
+		StartedAt:         pgtype.Timestamptz{Time: started, Valid: true},
+		ExpiresAt:         pgtype.Timestamptz{Time: started.Add(time.Duration(pricing.SessionWindowMinutes) * time.Minute), Valid: true},
+		CreditCostUsd:     credit,
+	})
+}
+
+// openTierSessionLeaseForTask opens the hour_quota paid window when a task
+// starts (claim -> running), instead of waiting for the terminal report: the
+// lease is visible while the run is in flight (so the router can pack work
+// into the paid hour and the read path can show utilization) and a terminal
+// touch then just joins it. Best-effort: a ledger failure never blocks the
+// task start.
+func openTierSessionLeaseForTask(ctx context.Context, qtx *db.Queries, t db.AgentTaskQueue) error {
+	if qtx == nil || !t.TierID.Valid || !t.TierMemberID.Valid || !t.RuntimeID.Valid {
+		return nil
+	}
+	tier, err := qtx.GetModelTierByID(ctx, t.TierID)
+	if err != nil {
+		return err
+	}
+	if CostModelFromTier(tier.CostModel) != CostModelHourQuota {
+		return nil
+	}
+	model := hourQuotaLeaseModel(t, tier)
+	if _, err := qtx.OpenTierSessionLease(ctx, db.OpenTierSessionLeaseParams{
+		TierMemberID: t.TierMemberID,
+		Model:        model,
+	}); err == nil {
+		return nil
+	}
+	pricing := HourPricingFromConfig(ParseCostConfig(tier.CostConfig))
+	_, err = createHourQuotaLeaseRow(ctx, qtx, tier, t, model, pricing, "")
+	return err
+}
+
+// rollbackHourQuotaLeaseForTask drops the paid window opened at task start
+// when the run failed before any provider session began (429 / runtime
+// offline / ghost completion): such a failure must not burn a 60m lease. It
+// only deletes a window that no task has completed into (task_count = 0) and
+// that this task's start opened.
+func rollbackHourQuotaLeaseForTask(ctx context.Context, qtx *db.Queries, t db.AgentTaskQueue) error {
+	if qtx == nil || !t.TierID.Valid || !t.TierMemberID.Valid {
+		return nil
+	}
+	tier, err := qtx.GetModelTierByID(ctx, t.TierID)
+	if err != nil {
+		return err
+	}
+	if CostModelFromTier(tier.CostModel) != CostModelHourQuota {
+		return nil
+	}
+	model := hourQuotaLeaseModel(t, tier)
+	started := time.Now()
+	if t.StartedAt.Valid {
+		started = t.StartedAt.Time
+	} else if t.CreatedAt.Valid {
+		started = t.CreatedAt.Time
+	}
+	_, err = qtx.DeleteEmptyTierSessionLease(ctx, db.DeleteEmptyTierSessionLeaseParams{
+		TierMemberID: t.TierMemberID,
+		Model:        model,
+		StartedAt:    pgtype.Timestamptz{Time: started, Valid: true},
+	})
+	return err
+}
+
+// preSessionLeaseFailure reports whether a failed run ended before any
+// provider session began — a rate-limit/quota refusal (429), a runtime that
+// went offline, an idle watchdog stop with no tool call or output, or a
+// zero-output ghost completion. Such a failure must never leave a paid
+// hour_quota window behind; a failure after the session started still touches
+// the lease (the provider was actually used).
+func preSessionLeaseFailure(failureReason string, noToolCallsStarted bool, outputBytes int64) bool {
+	return tierCooldownReasons[failureReason] ||
+		tierRuntimeDownReasons[failureReason] ||
+		tierIdleWatchdogWastedRun(failureReason, noToolCallsStarted, outputBytes) ||
+		selectionRefusalCooldown(failureReason, noToolCallsStarted && outputBytes <= 0)
+}
+
 // touchHourQuotaLease is the M-959 lease ledger write on a terminal task
 // (complete or fail): a run on an hour_quota tier/member either joins the
 // member's open paid window (touch: +1 task, +active seconds, window never
@@ -574,10 +695,7 @@ func touchHourQuotaLease(ctx context.Context, qtx *db.Queries, t db.AgentTaskQue
 		return nil
 	}
 	pricing := HourPricingFromConfig(ParseCostConfig(tier.CostConfig))
-	model := tier.Model
-	if t.ModelOverride.Valid && t.ModelOverride.String != "" {
-		model = t.ModelOverride.String
-	}
+	model := hourQuotaLeaseModel(t, tier)
 	var activeSeconds int64
 	if t.StartedAt.Valid && t.CompletedAt.Valid {
 		if d := int64(t.CompletedAt.Time.Sub(t.StartedAt.Time).Seconds()); d > 0 {
@@ -590,33 +708,7 @@ func touchHourQuotaLease(ctx context.Context, qtx *db.Queries, t db.AgentTaskQue
 	})
 	if err != nil {
 		// No open window: open one for this run.
-		started := time.Now()
-		if t.StartedAt.Valid {
-			started = t.StartedAt.Time
-		} else if t.CreatedAt.Valid {
-			started = t.CreatedAt.Time
-		}
-		var credit pgtype.Numeric
-		if pricing.CreditCostUSD > 0 {
-			if serr := credit.Scan(strconv.FormatFloat(pricing.CreditCostUSD, 'f', -1, 64)); serr != nil {
-				return serr
-			}
-		}
-		var extSession pgtype.Text
-		if sessionID != "" {
-			extSession = pgtype.Text{String: sessionID, Valid: true}
-		}
-		created, cerr := qtx.CreateTierSessionLease(ctx, db.CreateTierSessionLeaseParams{
-			WorkspaceID:       tier.WorkspaceID,
-			TierID:            tier.ID,
-			TierMemberID:      t.TierMemberID,
-			RuntimeID:         t.RuntimeID,
-			Model:             model,
-			ExternalSessionID: extSession,
-			StartedAt:         pgtype.Timestamptz{Time: started, Valid: true},
-			ExpiresAt:         pgtype.Timestamptz{Time: started.Add(time.Duration(pricing.SessionWindowMinutes) * time.Minute), Valid: true},
-			CreditCostUsd:     credit,
-		})
+		created, cerr := createHourQuotaLeaseRow(ctx, qtx, tier, t, model, pricing, sessionID)
 		if cerr != nil {
 			return cerr
 		}

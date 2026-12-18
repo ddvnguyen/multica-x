@@ -34,6 +34,14 @@ func TestM959EffectiveRoutingCostHourQuotaSunkBeatsCold(t *testing.T) {
 	if got := EffectiveRoutingCost(0, false, CostModelHourQuota, []byte("{}"), nil); !math.IsInf(got, 1) {
 		t.Fatalf("unknown cold hour cost = %v, want +Inf", got)
 	}
+	// M-1015: an unconfigured cold hour_quota tier (credit 0, stored cost 0)
+	// must not route at 0 — 0 is reserved for a sunk open lease.
+	if got := EffectiveRoutingCost(0, true, CostModelHourQuota, []byte("{}"), nil); got <= 0 {
+		t.Fatalf("unconfigured cold hour cost = %v, want non-zero", got)
+	}
+	// Even inside a stale config with no credit, a positive stored cost stays
+	// the cold proxy.
+	closeTo(t, EffectiveRoutingCost(0.75, true, CostModelHourQuota, []byte("{\"credit_cost_usd\":0}"), nil), 0.75, 1e-12, "positive stored cost proxy")
 }
 
 func TestM959EffectiveRoutingCostTokenAndLocal(t *testing.T) {
