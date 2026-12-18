@@ -159,6 +159,7 @@ func selectAgentGitHubToken(tokens []agentGitHubBrokerToken, path string) string
 				}
 			}
 		}
+		return ""
 	}
 	return tokens[0].Token
 }

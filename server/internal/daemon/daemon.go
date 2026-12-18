@@ -10982,6 +10982,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// inside the task's own temp dir. After custom-env layering so an agent
 	// cannot silently point Go at a per-workdir cache.
 	applySharedGoCacheEnv(agentEnv, d.cfg.SharedCacheRoot, taskTempDir)
+	// M-940 S1: never let an Owner/daemon GitHub token reach the run env. The
+	// run's GitHub auth comes only from the broker-minted per-run identity
+	// (GH_CONFIG_DIR + git credential helper).
+	for k := range agentEnv {
+		up := strings.ToUpper(k)
+		if up == "GH_TOKEN" || up == "GITHUB_TOKEN" || strings.HasSuffix(up, "_ENTERPRISE_TOKEN") {
+			delete(agentEnv, k)
+		}
+	}
 	// In the user's repository, keep the runtime brief's rule files and the
 	// steering hooks file out of the agent's own `git add -A`. After custom
 	// env, which may carry its own GIT_CONFIG_* entries.
