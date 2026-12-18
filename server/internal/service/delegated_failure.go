@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -33,7 +34,30 @@ func DelegatedFailureRecoveryPromptContent(failed, source db.AgentTaskQueue) str
 	if source.ID.Valid {
 		content += fmt.Sprintf(" Source coordinator task: `%s`.", util.UUIDToString(source.ID))
 	}
+	content += delegatedFailureQuotaResumeNote(failed, time.Now())
 	return content
+}
+
+// delegatedFailureQuotaResumeNote names the provider reset a quota-failed task
+// is waiting out (M-989). Empty for every other failure.
+func delegatedFailureQuotaResumeNote(failed db.AgentTaskQueue, now time.Time) string {
+	reason := ""
+	if failed.FailureReason.Valid {
+		reason = failed.FailureReason.String
+	}
+	errMsg := ""
+	if failed.Error.Valid {
+		errMsg = failed.Error.String
+	}
+	failedAt := now
+	if failed.CompletedAt.Valid {
+		failedAt = failed.CompletedAt.Time
+	}
+	at, blocked := providerQuotaBlockedUntil(reason, errMsg, failedAt, now)
+	if !blocked {
+		return ""
+	}
+	return fmt.Sprintf(" The failed run hit a provider quota limit; resumes at %s.", at.UTC().Format(time.RFC3339))
 }
 
 func delegatedFailureRecoveryParentID(ctx context.Context, q *db.Queries, target *delegatedFailureRecoveryTarget) pgtype.UUID {
@@ -89,7 +113,8 @@ func resolveDelegatedFailureFallbackNames(ctx context.Context, q *db.Queries, ta
 
 func delegatedFailureRecoveryContent(ctx context.Context, q *db.Queries, target *delegatedFailureRecoveryTarget) string {
 	failedName, crossIssueIdent, coordName := resolveDelegatedFailureFallbackNames(ctx, q, target)
-	return formatDelegatedFailureRecoveryFallback(failedName, crossIssueIdent, coordName)
+	return formatDelegatedFailureRecoveryFallback(failedName, crossIssueIdent, coordName) +
+		delegatedFailureQuotaResumeNote(target.failed, time.Now())
 }
 
 func formatDelegatedFailureRecoveryFallback(failedName, issueIdent, coordName string) string {

@@ -4034,3 +4034,16 @@ SET status = 'cancelled',
 WHERE id = sqlc.arg('id')::uuid
   AND status = 'queued'
 RETURNING *;
+
+-- name: FindRecentActiveTaskForIssueAndAgent :one
+-- M-989 rapid-duplicate coalescing: the newest non-terminal task for
+-- (issue, agent) created inside the supplied window. Callers merge a human
+-- comment into it (planned follow-up) or coalesce a duplicate trigger into it
+-- instead of starting a second concurrent run.
+SELECT id, status, trigger_evidence_kind, ((context->>'wakeup_id') IS NULL)::boolean AS non_wakeup
+FROM agent_task_queue
+WHERE issue_id = @issue_id AND agent_id = @agent_id
+  AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+  AND created_at > @since
+ORDER BY created_at DESC
+LIMIT 1;
