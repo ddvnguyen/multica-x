@@ -359,6 +359,11 @@ type Task struct {
 	InitiatorGitName     string `json:"initiator_git_name,omitempty"`
 	InitiatorGitEmail    string `json:"initiator_git_email,omitempty"`
 	AgentGitIdentityMode string `json:"agent_git_identity_mode,omitempty"`
+	// AgentGitHubIdentity gates the per-run mmx-agent GitHub identity (M-940 S1).
+	// True only when the mmx-agent App is configured and the workspace Git
+	// identity mode is not "bot". Absent/false leaves the run on the legacy
+	// host Git identity. Mirror field: internal/handler/agent.go.
+	AgentGitHubIdentity bool `json:"agent_github_identity,omitempty"`
 	GitHubBotName        string `json:"github_bot_name,omitempty"`
 	GitHubBotEmail       string `json:"github_bot_email,omitempty"`
 	// AuthToken is the task-scoped credential the server mints at claim time.

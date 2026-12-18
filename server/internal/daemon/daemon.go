@@ -10777,19 +10777,21 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
-	// M-940 S1: per-run GitHub identity. The run gets its own GH_CONFIG_DIR
-	// and GIT_CONFIG_GLOBAL (never the daemon user's gh login or gitconfig),
-	// a broker-minted mmx-agent installation token scoped to the project repos,
-	// and a credential helper that refreshes it. Fail closed: with no broker
-	// token the run simply has no GitHub credentials.
-	githubIdentity, githubEnv, err := d.prepareAgentGitHubIdentity(ctx, task, agentToken, agentName, taskTempDir)
-	if err != nil {
-		taskLog.Warn("agent github identity setup failed; continuing without GitHub credentials", "error", err)
-	} else {
-		defer githubIdentity.Close()
-		for k, v := range githubEnv {
-			agentEnv[k] = v
+	// M-940 S1: per-run GitHub identity, gated on the server's
+	// agent_github_identity flag (mmx-agent App configured and workspace Git
+	// identity mode not "bot"). When the flag is absent/false the run keeps
+	// the legacy host Git identity and no scrubbing occurs.
+	if task.AgentGitHubIdentity {
+		githubIdentity, githubEnv, err := d.prepareAgentGitHubIdentity(ctx, task, agentToken, agentName, taskTempDir)
+		if err != nil {
+			taskLog.Warn("agent github identity setup failed; continuing without GitHub credentials", "error", err)
+		} else {
+			defer githubIdentity.Close()
+			for k, v := range githubEnv {
+				agentEnv[k] = v
+			}
 		}
+		scrubAgentGitHubTokenEnv(agentEnv)
 	}
 	// A resolved setting this harness has no knob for must be visible: silence
 	// reads as "applied" to whoever set it (M-684 S2).
@@ -10982,13 +10984,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// inside the task's own temp dir. After custom-env layering so an agent
 	// cannot silently point Go at a per-workdir cache.
 	applySharedGoCacheEnv(agentEnv, d.cfg.SharedCacheRoot, taskTempDir)
-	// M-940 S1: never let an Owner/daemon GitHub token reach the run env. The
-	// run's GitHub auth comes only from the broker-minted per-run identity
-	// (GH_CONFIG_DIR + git credential helper). Set matching keys to "" rather
-	// than deleting them: other providers launch with append(os.Environ(),
-	// c.Env...), where later duplicates win in exec, and gh/git treat an
-	// empty value as unset.
-	scrubAgentGitHubTokenEnv(agentEnv)
 	// In the user's repository, keep the runtime brief's rule files and the
 	// steering hooks file out of the agent's own `git add -A`. After custom
 	// env, which may carry its own GIT_CONFIG_* entries.

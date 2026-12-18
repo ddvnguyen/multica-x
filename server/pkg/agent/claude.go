@@ -2196,14 +2196,7 @@ func isFilteredChildEnvKey(key string) bool {
 		"CLAUDE_CODE_ENTRYPOINT", // entrypoint marker (cli/sdk-cli/...)
 		"CLAUDE_CODE_EXECPATH",   // path to the running CLI binary
 		"CLAUDE_CODE_SESSION_ID", // per-session identifier
-		"CLAUDE_CODE_SSE_PORT",   // IDE-extension transport port
-		// M-940 S1: GitHub tokens inherited from the daemon user's shell must
-		// never reach a run. The run's GitHub auth comes only from the
-		// broker-minted per-run identity (GH_CONFIG_DIR + git credential helper).
-		"GH_TOKEN",
-		"GITHUB_TOKEN",
-		"GH_ENTERPRISE_TOKEN",
-		"GITHUB_ENTERPRISE_TOKEN":
+		"CLAUDE_CODE_SSE_PORT":   // IDE-extension transport port
 		return true
 	}
 	// CLAUDECODE_* (no underscore between CLAUDE and CODE) is wholly internal;
