@@ -940,6 +940,9 @@ func (s *TaskService) enqueueAskPlanResumeTask(ctx context.Context, issue db.Iss
 		}
 		return db.AgentTaskQueue{}, fmt.Errorf("create resume task: %w", err)
 	}
+	if task.TierID.Valid {
+		s.stampTierBinding(ctx, task, TierTriggerOverride{})
+	}
 	slog.Info("ask/plan resume task enqueued",
 		"task_id", util.UUIDToString(task.ID),
 		"parked_task_id", util.UUIDToString(parked.ID),

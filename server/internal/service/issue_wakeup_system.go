@@ -779,7 +779,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	// post-commit notify skips the daemon wake so the restamp sweep can
 	// stamp it later. Resolution failures are open errors: receipts stay
 	// pending for the next pass.
-	stamp, _, stampErr := s.wakeupTierStampForAgent(ctx, agent, issue, attr.UserID)
+	stamp, _, stampErr := s.wakeupTierStampForAgent(ctx, agent, issue, attr.UserID, w.ParentCommentID)
 	if stampErr != nil {
 		return stampErr
 	}

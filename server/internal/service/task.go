@@ -8953,7 +8953,7 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 		// tier set resolves to queuedOnly: the row is still inserted (queued,
 		// runtime-less) and the capacity-freed sweep restamps it when a slot
 		// frees — the recovery is not lost, only parked.
-		recRes, recParked, _, recErr := s.applyTierResolution(ctx, target.agent)
+		recRes, recParked, _, recErr := s.applyTierResolutionWithOverride(ctx, target.agent, target.issue.ID, target.issue.Properties, TierTriggerOverride{ThreadCommentID: target.comment.ID}, originator)
 		recExplicit := tierExplicitFlag(recRes.tierID, TierTriggerOverride{})
 		if recErr != nil {
 			return delegatedFailureRecoveryCovered, recErr

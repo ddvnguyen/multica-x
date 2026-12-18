@@ -299,6 +299,14 @@ download_plugin_artifact() { # $1 = target sha, $2 = run id
     PLUGIN_PRESENT=1
     return 0
   fi
+  # Confirm the artifact is genuinely absent from this run before falling
+  # back to an ancestor; a present-but-undownloadable artifact is a hard
+  # failure so the caller keeps the pending marker and retries next tick.
+  if gh api "repos/$AUTODEPLOY_REPO/actions/runs/$rid/artifacts" --jq \
+       '.artifacts[] | select(.name == "dsh-plugin-'"$sha"'") | .name' 2>/dev/null | grep -q .; then
+    log "dsh-plugin-$sha present in run $rid but download failed"
+    return 1
+  fi
   anc="$(find_plugin_artifact_ancestor "$sha" || true)"
   if [ -z "$anc" ]; then
     log "no dsh-plugin-$sha artifact in run $rid and none in an ancestor; keeping the installed bundle"

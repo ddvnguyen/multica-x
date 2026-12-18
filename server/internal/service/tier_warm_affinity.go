@@ -37,6 +37,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -355,6 +356,16 @@ func (s *TaskService) parkedResumeWarmFlags(
 	if !parked.SessionID.Valid || !runtimeID.Valid || !tierID.Valid {
 		return false, none
 	}
+	if !parked.RuntimeID.Valid || util.UUIDToString(parked.RuntimeID) != util.UUIDToString(runtimeID) {
+		return false, none
+	}
+	// A poisoned (resume-unsafe) or tier-failed parked run is not warm.
+	if ResumeUnsafeFailure(parked.FailureReason.String, parked.Error.String) {
+		return false, none
+	}
+	if warmAffinityTierFailure(parked.FailureReason.String) {
+		return false, none
+	}
 	rt, err := s.Queries.GetAgentRuntime(ctx, runtimeID)
 	if err != nil {
 		return false, none
@@ -368,32 +379,64 @@ func (s *TaskService) parkedResumeWarmFlags(
 			model = member.Model
 		}
 	}
-	keys := []warmLookupKey{{runtimeID: runtimeID, model: model}}
-	sources, root := s.collectWarmSources(ctx, agent, issue.ID, parked.TriggerCommentID, keys)
-	now := time.Now()
-	for _, src := range sources {
-		if src.sessionID != parked.SessionID.String {
-			continue
+	// Thread root for the parked trigger (claim parity).
+	var threadRoot pgtype.UUID
+	var threadRootStr string
+	if parked.TriggerCommentID.Valid {
+		if root, rerr := s.Queries.GetCommentThreadRootID(ctx, parked.TriggerCommentID); rerr == nil && root.Valid {
+			threadRoot = root
+			threadRootStr = util.UUIDToString(root)
+		} else {
+			threadRoot = parked.TriggerCommentID
+			threadRootStr = util.UUIDToString(parked.TriggerCommentID)
 		}
-		if util.UUIDToString(src.tierID) != util.UUIDToString(tierID) {
-			continue
-		}
-		if src.memberID.Valid && memberID.Valid && util.UUIDToString(src.memberID) != util.UUIDToString(memberID) {
-			continue
-		}
-		if warmAffinityTierFailure(src.failureReason) {
-			continue
-		}
-		if !s.warmSessionGate(agent, rt, model, &tier, src, root) {
-			continue
-		}
-		wait := s.warmWaitUntilFor(agent, rt, src, root, now)
-		if !wait.Valid {
-			continue
-		}
-		return true, wait
 	}
-	return false, none
+	// prior model / context tokens from the parked row's result.
+	ctxTokens, priorModel := priorRunTelemetryFromParked(parked)
+	if priorModel == "" {
+		priorModel = model
+	}
+	terminalAt := parked.CreatedAt.Time
+	terminalOK := false
+	if parked.CompletedAt.Valid {
+		terminalAt = parked.CompletedAt.Time
+		terminalOK = true
+	} else if parked.StartedAt.Valid {
+		terminalAt = parked.StartedAt.Time
+	}
+	fromThread := false
+	threadID := ""
+	if parked.CommentThreadID.Valid {
+		threadID = util.UUIDToString(parked.CommentThreadID)
+		if threadRoot.Valid && threadID == threadRootStr {
+			fromThread = true
+		}
+	}
+	src := warmAffinitySource{
+		tierID:        tierID,
+		memberID:      memberID,
+		runtimeID:     parked.RuntimeID,
+		sessionID:     parked.SessionID.String,
+		terminalAt:    terminalAt,
+		terminalOK:    terminalOK,
+		contextTokens: ctxTokens,
+		priorModel:    priorModel,
+		failureReason: parked.FailureReason.String,
+		threadID:      threadID,
+		fromThread:    fromThread,
+	}
+	now := time.Now()
+	if src.memberID.Valid && memberID.Valid && util.UUIDToString(src.memberID) != util.UUIDToString(memberID) {
+		return false, none
+	}
+	if !s.warmSessionGate(agent, rt, model, &tier, src, threadRootStr) {
+		return false, none
+	}
+	wait := s.warmWaitUntilFor(agent, rt, src, threadRootStr, now)
+	if !wait.Valid {
+		return false, none
+	}
+	return true, wait
 }
 
 // warmCacheWindow is the remaining time the daemon would still resume this
@@ -709,4 +752,22 @@ func (s *TaskService) warmMemberInTier(
 		return none, false
 	}
 	return res, true
+}
+
+// priorRunTelemetryFromParked mirrors handler.priorRunTelemetry for a parked
+// task row: last request context size and resolved model from the result
+// JSONB, falling back to the task's model override.
+func priorRunTelemetryFromParked(parked db.AgentTaskQueue) (int64, string) {
+	var stamped struct {
+		LastContextTokens int64  `json:"last_context_tokens"`
+		Model             string `json:"model"`
+	}
+	if len(parked.Result) > 0 {
+		_ = json.Unmarshal(parked.Result, &stamped)
+	}
+	model := strings.TrimSpace(stamped.Model)
+	if model == "" && parked.ModelOverride.Valid {
+		model = strings.TrimSpace(parked.ModelOverride.String)
+	}
+	return stamped.LastContextTokens, model
 }

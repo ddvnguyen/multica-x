@@ -714,12 +714,12 @@ type wakeupTierStamp struct {
 	warmWaitUntil pgtype.Timestamptz
 }
 
-func (s *IssueWakeupService) wakeupTierStampForAgent(ctx context.Context, agent db.Agent, issue db.Issue, requester pgtype.UUID) (wakeupTierStamp, bool, error) {
+func (s *IssueWakeupService) wakeupTierStampForAgent(ctx context.Context, agent db.Agent, issue db.Issue, requester pgtype.UUID, threadCommentID pgtype.UUID) (wakeupTierStamp, bool, error) {
 	var none wakeupTierStamp
 	if !roleRunEnabled(ctx, s.Tasks, agent) {
 		return none, false, nil
 	}
-	res, parked, queuedOnly, err := s.Tasks.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, issue.ID, issue.Properties, TierTriggerOverride{Requester: requester})
+	res, parked, queuedOnly, err := s.Tasks.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, issue.ID, issue.Properties, TierTriggerOverride{Requester: requester, ThreadCommentID: threadCommentID})
 	if err != nil {
 		return none, false, err
 	}
@@ -1670,7 +1670,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		// post-commit notify skips the daemon wake so the restamp sweep can
 		// stamp it later. Resolution failures are open errors: receipts stay
 		// pending for the next pass.
-		stamp, _, stampErr := s.wakeupTierStampForAgent(ctx, agent, issue, w.CreatedBy)
+		stamp, _, stampErr := s.wakeupTierStampForAgent(ctx, agent, issue, w.CreatedBy, w.ParentCommentID)
 		if stampErr != nil {
 			return stampErr
 		}
