@@ -10784,23 +10784,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if task.AgentGitHubIdentity {
 		githubIdentity, githubEnv, err := d.prepareAgentGitHubIdentity(ctx, task, agentToken, agentName, taskTempDir)
 		if err != nil {
-			taskLog.Warn("agent github identity setup failed; failing closed (no host GitHub credentials)", "error", err)
-			// Fail closed: isolate the run from the host's gh login/git config
-			// so it has no GitHub credentials rather than the daemon user's.
-			emptyDir := filepath.Join(taskTempDir, "agent-github", "empty")
-			if mkErr := os.MkdirAll(emptyDir, 0o700); mkErr == nil {
-				agentEnv["GH_CONFIG_DIR"] = emptyDir
-				emptyCfg := filepath.Join(emptyDir, "gitconfig")
-				if f, cErr := os.Create(emptyCfg); cErr == nil {
-					f.Close()
-					agentEnv["GIT_CONFIG_GLOBAL"] = emptyCfg
-				}
-			}
-		} else {
-			defer githubIdentity.Close()
-			for k, v := range githubEnv {
-				agentEnv[k] = v
-			}
+			return TaskResult{}, fmt.Errorf("agent github identity: %w", err)
+		}
+		defer githubIdentity.Close()
+		for k, v := range githubEnv {
+			agentEnv[k] = v
 		}
 	}
 	// A resolved setting this harness has no knob for must be visible: silence

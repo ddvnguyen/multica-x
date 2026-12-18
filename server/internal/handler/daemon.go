@@ -5204,7 +5204,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// skips rendering the heading in that case.
 	// M-940 S1: default to fail-closed (identity on) when the App is enabled,
 	// so a failed workspace read at claim does not fall back to host identity.
-	resp.AgentGitHubIdentity = h.MMXAgent.Enabled()
+	resp.AgentGitHubIdentity = agentGitHubIdentityEnabled(h.MMXAgent.Enabled(), "")
 	if ws, err := h.Queries.GetWorkspace(r.Context(), parseUUID(resp.WorkspaceID)); err == nil {
 		resp.WorkspaceSlug = ws.Slug
 		if issueNumber > 0 {
@@ -5240,7 +5240,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		// M-940 S1: gate the per-run mmx-agent GitHub identity on the App being
 		// configured and the workspace not using the managed bot identity.
-		resp.AgentGitHubIdentity = h.MMXAgent.Enabled() && resp.AgentGitIdentityMode != AgentGitIdentityModeBot
+		resp.AgentGitHubIdentity = agentGitHubIdentityEnabled(h.MMXAgent.Enabled(), resp.AgentGitIdentityMode)
 		// M-832: scoped machine status assembly (best-effort).
 		resp.MachineStatus = h.assembleTaskMachineStatus(r.Context(), runtime, ws, h.cfg.ServerVersion, h.cfg.ServerCommit)
 	} else {

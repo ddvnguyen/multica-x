@@ -175,6 +175,20 @@ func (h *Handler) IssueAgentGitHubToken(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// agentGitHubIdentityEnabled reports whether the per-run mmx-agent GitHub
+// identity should be enabled for a claim. It is on only when the mmx-agent
+// App is configured and the workspace Git identity mode is not "bot" (the
+// managed bot writes its own worktree identity). An empty/unknown mode
+// (including a failed workspace read) is treated as non-bot so that, when the
+// App is enabled, the run fails closed rather than falling back to the host
+// identity.
+func agentGitHubIdentityEnabled(mmxEnabled bool, mode string) bool {
+	if !mmxEnabled {
+		return false
+	}
+	return mode != AgentGitIdentityModeBot
+}
+
 func (h *Handler) mmxAgentSlug() string {
 	if slug := h.MMXAgent.Slug(); slug != "" {
 		return slug
