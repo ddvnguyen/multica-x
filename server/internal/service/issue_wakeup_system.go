@@ -806,7 +806,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		OriginatorUserID: attr.UserID, AccountableUserID: attr.AccountableUserID, OriginatorSource: source, DelegatedFromTaskID: delegatedFrom,
 		RuleVersionID: attr.RuleVersionID, TriggerEvidenceKind: pgtype.Text{String: "issue_wakeup", Valid: true}, TriggerEvidenceRefID: w.ID,
 		HeadSha: headSHA, WakeupContext: contextJSON, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps,
-		ModelOverride: stamp.modelOverride, ThinkingLevelOverride: stamp.thinkingLevel, ServiceTierOverride: stamp.serviceTier, TierID: stamp.tierID, TierMemberID: stamp.memberID, TierParked: stamp.parked, TierExplicit: stamp.tierExplicit, TierQualityFallback: stamp.qualityFallback, TierQualityUnverified: stamp.qualityUnverified,
+		ModelOverride: stamp.modelOverride, ThinkingLevelOverride: stamp.thinkingLevel, ServiceTierOverride: stamp.serviceTier, TierID: stamp.tierID, TierMemberID: stamp.memberID, TierParked: stamp.parked, TierExplicit: stamp.tierExplicit, TierQualityFallback: stamp.qualityFallback, TierQualityUnverified: stamp.qualityUnverified, IsWarmResume: pgtype.Bool{Bool: stamp.isWarmResume, Valid: stamp.isWarmResume}, WarmWaitUntil: stamp.warmWaitUntil,
 	})
 	if err != nil {
 		return err
@@ -828,6 +828,9 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err = commit(); err != nil {
 		return err
 	}
+	// M-1014: bind the Role×Tier identity after the row commits, matching the
+	// ordinary enqueue paths.
+	s.Tasks.stampTierBinding(ctx, task, TierTriggerOverride{})
 	s.Tasks.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
 	// M-681: a parked Role row has no runtime yet — broadcast it queued, but
 	// wake no daemon. The tier restamp sweep re-resolves and stamps it when a

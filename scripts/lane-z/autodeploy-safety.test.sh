@@ -38,7 +38,11 @@ cat > "$SANDBOX/mock-bin/gh" <<'EOF'
 set -euo pipefail
 case "$1 $2" in
   "run list")
-    printf '[{"headSha":"%s","databaseId":123,"createdAt":"2026-11-15T00:00:00Z","updatedAt":"2026-11-15T00:01:00Z","url":"https://example.invalid/run/123"}]\n' "$TEST_TARGET_SHA"
+    if [ -n "${TEST_PLUGIN_ANCESTOR:-}" ]; then
+      printf '[{"headSha":"%s","databaseId":123},{"headSha":"%s","databaseId":124}]\n' "$TEST_TARGET_SHA" "$TEST_PLUGIN_ANCESTOR"
+    else
+      printf '[{"headSha":"%s","databaseId":123,"createdAt":"2026-11-15T00:00:00Z","updatedAt":"2026-11-15T00:01:00Z","url":"https://example.invalid/run/123"}]\n' "$TEST_TARGET_SHA"
+    fi
     ;;
   "api "*)
     case "${2:-}" in
@@ -50,7 +54,13 @@ case "$1 $2" in
         [ "${TEST_COMPARE_ERROR:-0}" = 0 ] || exit 1
         printf '{"status":"%s"}\n' "$TEST_COMPARE_STATUS"
         ;;
-      repos/*/actions/runs/*/artifacts) printf '{"artifacts":[]}\n' ;;
+      repos/*/actions/runs/*/artifacts)
+        if [ -n "${TEST_PLUGIN_ANCESTOR:-}" ]; then
+          printf 'dsh-plugin-%s\n' "$TEST_PLUGIN_ANCESTOR"
+        else
+          printf '{"artifacts":[]}\n'
+        fi
+        ;;
       repos/*/commits/*/pulls) printf '[]\n' ;;
       *) printf '{}\n' ;;
     esac
@@ -76,6 +86,15 @@ case "$1 $2" in
         printf '#!/usr/bin/env bash\nprintf \x27{"status":"running","cli_commit":"%s","active_task_count":0}\x27\n' "$sha" > "$dest/bin/multica"
         chmod +x "$dest/bin/multica"
         printf '{"sha":"%s","version":"test","builtAt":"test"}\n' "$sha" > "$dest/release.json"
+        ;;
+      dsh-plugin-*)
+        # M-1014: the target SHA may be backend-only (no dsh-plugin-$SHA
+        # artifact); a test can force that so the ancestor fallback runs.
+        if [ "${TEST_PLUGIN_MISSING:-0}" = 1 ] && [ "$sha" = "$TEST_TARGET_SHA" ]; then
+          exit 1
+        fi
+        mkdir -p "$dest/lib"
+        printf 'cost_model hour_quota local_power\n' > "$dest/lib/client.js"
         ;;
     esac
     ;;
@@ -221,6 +240,45 @@ grep -q "lane z is on \`${TARGET_SHA:0:9}\`" "$TEST_LANE_ROOT/reports/latest.md"
 # The evidence must not claim a /moct/status that was never probed.
 ! grep -q 'moct/status' "$TEST_LANE_ROOT/reports/latest.md"
 
+
+# M-1014: the full deploy now installs the dsh-plugin artifact (mock writes
+# lib/client.js), clears the pending plugin marker, and records the note.
+grep -q 'plugin bundle changed' "$SANDBOX/full.log"
+grep -q 'cost_model hour_quota local_power' "$TEST_LANE_ROOT/bundles/plugin/lib/client.js"
+test ! -e "$TEST_LANE_ROOT/data/autodeploy-plugin.pending"
+grep -q 'plugin: updated' "$TEST_LANE_ROOT/reports/latest.md"
+
+# M-1014: a backend-only production pin (no dsh-plugin-$SHA artifact) falls
+# back to the newest ancestor commit whose run still has one, so dsh-z does
+# not stay on a stale bundle.
+new_lane plugin-fallback
+export TEST_COMPARE_STATUS=ahead TEST_FAIL_DOWNLOAD=0
+export TEST_PLUGIN_MISSING=1 TEST_PLUGIN_ANCESTOR=cccccccccccccccccccccccccccccccccccccccc
+"$SANDBOX/bin/autodeploy.sh" > "$SANDBOX/plugin-fallback.log" 2>&1
+grep -q "using ancestor $TEST_PLUGIN_ANCESTOR" "$SANDBOX/plugin-fallback.log"
+grep -q 'cost_model hour_quota local_power' "$TEST_LANE_ROOT/bundles/plugin/lib/client.js"
+test ! -e "$TEST_LANE_ROOT/data/autodeploy-plugin.pending"
+grep -q "lane z is on \`${TARGET_SHA:0:9}\`" "$TEST_LANE_ROOT/reports/latest.md"
+unset TEST_PLUGIN_MISSING TEST_PLUGIN_ANCESTOR
+
+# M-1014: a deploy whose backend already switched to the pin but never ran the
+# plugin step (pending marker set) is finished on the next tick: the plugin
+# sync runs, the marker clears, and no backup/migrate/switch happens.
+new_lane plugin-retry
+mkdir -p "$TEST_LANE_ROOT/multica-be/releases/$TARGET_SHA/bin"
+printf '{"sha":"%s","version":"test","builtAt":"test"}\n' "$TARGET_SHA" > "$TEST_LANE_ROOT/multica-be/releases/$TARGET_SHA/release.json"
+printf '#!/usr/bin/env bash\nprintf \x27{"status":"running","cli_commit":"%s","active_task_count":0}\x27\n' "$TARGET_SHA" > "$TEST_LANE_ROOT/multica-be/releases/$TARGET_SHA/bin/multica"
+chmod +x "$TEST_LANE_ROOT/multica-be/releases/$TARGET_SHA/bin/multica"
+rm -f "$TEST_LANE_ROOT/multica-be/current"
+ln -s "$TEST_LANE_ROOT/multica-be/releases/$TARGET_SHA" "$TEST_LANE_ROOT/multica-be/current"
+printf '%s\n' "$TARGET_SHA" > "$TEST_LANE_ROOT/data/autodeploy-plugin.pending"
+mkdir -p "$TEST_LANE_ROOT/bundles/plugin/lib"
+printf 'stale bundle\n' > "$TEST_LANE_ROOT/bundles/plugin/lib/client.js"
+"$SANDBOX/bin/autodeploy.sh" > "$SANDBOX/plugin-retry.log" 2>&1
+grep -q "pending plugin sync for ${TARGET_SHA:0:9} complete" "$SANDBOX/plugin-retry.log"
+grep -q 'cost_model hour_quota local_power' "$TEST_LANE_ROOT/bundles/plugin/lib/client.js"
+test ! -e "$TEST_LANE_ROOT/data/autodeploy-plugin.pending"
+test -z "$(find "$TEST_LANE_ROOT/backups" -type f -print -quit)"
 
 # M-458 regression: the post-switch gate passes with the lane web answering
 # only /healthz, /multica/healthz and /multica/health. /moct/status is not a

@@ -11,6 +11,12 @@ ExecStart=/home/ddv/.nvm/versions/node/v24.15.0/bin/node __RELEASE_DIR__/apps/we
 EnvironmentFile=__WEB_ENV__
 Restart=on-failure
 RestartSec=5
+# M-1014: the Next.js standalone server can ignore SIGTERM. systemd's 90s
+# default TimeoutStopSec then stalled the whole autodeploy at step lane-web
+# (and skipped every later step, including the dsh-z plugin sync). Cap the
+# stop wait so a restart costs seconds, not a minute and a half.
+KillSignal=SIGTERM
+TimeoutStopSec=10
 NoNewPrivileges=yes
 
 [Install]

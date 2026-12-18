@@ -318,3 +318,39 @@ func TestM1009_ExplicitStampWarmFullFallsBack(t *testing.T) {
 		t.Fatalf("all-full explicit stamp err = %v, want errNoExplicitTierCapacity", err)
 	}
 }
+
+// M-1014: the enqueue-time warm lookup is keyed like the claim (runtime_id
+// hard filter + provider-free canonical model preference). A bound member's
+// older session must not be hidden by a newer session on another runtime or
+// another model — and a provider-qualified prior model is the same identity
+// as the bare model id.
+func TestM1014_BoundWarmLookupKeyedAndCanonical(t *testing.T) {
+	w := newWarm935Setup(t)
+	m958Bind(t, w, "auto", w.warmTier, w.warmMember)
+
+	// Turn 1 on the bound warm member: prior model carries a provider prefix.
+	w.seedWarmSession(t, "sess-bound-t1", testutil.Cols{
+		"model_override": "provider/m-warm935",
+		"completed_at":   testutil.Raw("now() - interval '10 minutes'"),
+	})
+	// A newer session on the same runtime with another model must lose the
+	// model preference to the canonical match.
+	w.seedWarmSession(t, "sess-other-model", testutil.Cols{
+		"model_override": "someothermodel",
+		"completed_at":   testutil.Raw("now() - interval '2 minutes'"),
+	})
+	// A newer turn on the cheap tier (different runtime) must not hide the
+	// bound runtime's session either.
+	w.s.fx.Task(t, util.UUIDToString(w.eng.ID), testutil.Cols{
+		"issue_id": w.issue, "runtime_id": util.UUIDToString(w.rtCheap),
+		"tier_id": util.UUIDToString(w.cheapTier.ID), "tier_member_id": util.UUIDToString(w.cheapMember.ID),
+		"session_id": "sess-cheap-t2", "status": "completed", "model_override": "m-warm935",
+		"completed_at": testutil.Raw("now() - interval '1 minute'"), "tier_explicit": false,
+	})
+
+	res := w.resolve(t, TierTriggerOverride{})
+	m958WantTier(t, res, w.warmTier, "bound tier")
+	if !res.isWarmResume || !res.warmWaitUntil.Valid {
+		t.Fatalf("keyed bound lookup missed the warm session: isWarmResume=%v warmWaitUntil=%v", res.isWarmResume, res.warmWaitUntil)
+	}
+}

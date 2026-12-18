@@ -237,6 +237,116 @@ bundle_hash() { # content hash of a plugin bundle, node_modules included
   ( cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1 )
 }
 
+# --- dsh-plugin sync state (M-1014) ----------------------------------------
+# A deploy is not finished until the dsh-z plugin bundle carried by this
+# release has been installed. The marker records which SHA still owes a
+# plugin step so a later tick retries it even when release_sha already equals
+# the production pin (the M-1014 drift: lane-web failed, release_sha was
+# already the pin, and every later tick no-opped with the plugin stale).
+plugin_pending_file() {
+  printf '%s/data/autodeploy-plugin.pending\n' "$LANE_ROOT"
+}
+
+mark_plugin_pending() { # $1 = target sha
+  local f tmp
+  f="$(plugin_pending_file)"
+  tmp="$f.tmp.$$"
+  printf '%s\n' "$1" > "$tmp"
+  mv -f "$tmp" "$f"
+}
+
+clear_plugin_pending() {
+  rm -f "$(plugin_pending_file)"
+}
+
+# find_plugin_artifact_ancestor prints "<sha> <run-id>" for the newest ancestor
+# of the target SHA whose successful push run still carries a dsh-plugin
+# artifact. A production pin can land on a backend-only commit (its CI run
+# skipped the frontend job), so the bundle must come from the newest release
+# that built one instead of being left stale.
+find_plugin_artifact_ancestor() { # $1 = target sha
+  local target="$1" sha rid status
+  gh run list --repo "$AUTODEPLOY_REPO" --workflow "$AUTODEPLOY_WORKFLOW" \
+    --branch "$AUTODEPLOY_BRANCH" --event push --status success --limit 50 \
+    --json headSha,databaseId \
+    | jq -r --arg target "$target" '.[] | select(.headSha != $target) | "\(.headSha) \(.databaseId)"' \
+    | while read -r sha rid; do
+        [ -n "$sha" ] || continue
+        status="$(gh api "repos/$AUTODEPLOY_REPO/compare/$sha...$target" 2>/dev/null | jq -r '.status // empty' 2>/dev/null || true)"
+        case "$status" in
+          ahead|identical) ;;
+          *) continue ;;
+        esac
+        if gh api "repos/$AUTODEPLOY_REPO/actions/runs/$rid/artifacts" --jq \
+             '.artifacts[] | select(.name == "dsh-plugin-'"$sha"'") | .name' 2>/dev/null | grep -q .; then
+          printf '%s %s\n' "$sha" "$rid"
+          break
+        fi
+      done
+}
+
+# download_plugin_artifact fetches the dsh-plugin bundle for the target SHA,
+# falling back to the newest ancestor with one. Sets PLUGIN_PRESENT and
+# PLUGIN_SOURCE_SHA. A missing artifact everywhere is not an error (the
+# installed bundle is kept); a download failure for an artifact that exists is
+# an error so the caller keeps the pending marker and retries next tick.
+download_plugin_artifact() { # $1 = target sha, $2 = run id
+  local sha="$1" rid="$2" art="$ART/dsh-plugin" anc anc_sha anc_rid
+  PLUGIN_PRESENT=0
+  PLUGIN_SOURCE_SHA="$sha"
+  rm -rf "$art"
+  if gh run download "$rid" --repo "$AUTODEPLOY_REPO" -n "dsh-plugin-$sha" -D "$art" 2>/dev/null; then
+    PLUGIN_PRESENT=1
+    return 0
+  fi
+  anc="$(find_plugin_artifact_ancestor "$sha" || true)"
+  if [ -z "$anc" ]; then
+    log "no dsh-plugin-$sha artifact in run $rid and none in an ancestor; keeping the installed bundle"
+    return 0
+  fi
+  anc_sha="${anc%% *}"
+  anc_rid="${anc##* }"
+  log "no dsh-plugin-$sha artifact in run $rid; using ancestor $anc_sha (run $anc_rid)"
+  if gh run download "$anc_rid" --repo "$AUTODEPLOY_REPO" -n "dsh-plugin-$anc_sha" -D "$art" 2>/dev/null; then
+    PLUGIN_PRESENT=1
+    PLUGIN_SOURCE_SHA="$anc_sha"
+    return 0
+  fi
+  log "download of dsh-plugin-$anc_sha (run $anc_rid) failed"
+  return 1
+}
+
+# apply_plugin_bundle installs the downloaded bundle (when present) and
+# restarts dsh-z only when its content changed. Returns non-zero on failure so
+# the caller keeps the pending marker and retries on a later tick.
+apply_plugin_bundle() { # $1 = target sha the health check must report
+  local sha="$1" new_hash old_hash
+  if [ "$PLUGIN_PRESENT" = 1 ]; then
+    new_hash="$(bundle_hash "$ART/dsh-plugin")"
+    old_hash="$(bundle_hash "$DSH_Z_PLUGIN_BUNDLE")"
+    if [ "$new_hash" = "$old_hash" ]; then
+      printf 'unchanged (artifact matches the installed bundle)\n' > "$LANE_ROOT/data/autodeploy-plugin.note"
+      log "plugin bundle unchanged; $DSH_Z_WEB_UNIT not restarted"
+    elif ! web_unit_enabled "$DSH_Z_WEB_UNIT"; then
+      log "plugin bundle changed ($old_hash -> $new_hash); installing, skipping restart of disabled $DSH_Z_WEB_UNIT"
+      mkdir -p "$DSH_Z_PLUGIN_BUNDLE"
+      rsync -a --delete "$ART/dsh-plugin/" "$DSH_Z_PLUGIN_BUNDLE/" || { log "could not install the plugin bundle into $DSH_Z_PLUGIN_BUNDLE"; return 1; }
+      printf 'updated (dsh-z restart skipped: unit disabled)\n' > "$LANE_ROOT/data/autodeploy-plugin.note"
+    else
+      log "plugin bundle changed ($old_hash -> $new_hash); installing and restarting $DSH_Z_WEB_UNIT"
+      mkdir -p "$DSH_Z_PLUGIN_BUNDLE"
+      rsync -a --delete "$ART/dsh-plugin/" "$DSH_Z_PLUGIN_BUNDLE/" || { log "could not install the plugin bundle into $DSH_Z_PLUGIN_BUNDLE"; return 1; }
+      printf 'updated from %s (dsh-z restarted)\n' "${PLUGIN_SOURCE_SHA:-$sha}" > "$LANE_ROOT/data/autodeploy-plugin.note"
+      restart_web_unit "$DSH_Z_WEB_UNIT" "plugin update" || { log "lane web did not stabilize after the plugin update"; return 1; }
+      assert_health "$sha" || { log "health check failed after the plugin update"; return 1; }
+    fi
+  else
+    printf 'unchanged (no dsh-plugin artifact in this run)\n' > "$LANE_ROOT/data/autodeploy-plugin.note"
+    log "no dsh-plugin artifact for $sha; keeping the installed bundle"
+  fi
+  return 0
+}
+
 resolve_card() { # $1 = sha; prints the issue identifier of the merged PR's card
   local sha="$1" pr ident
   pr="$(gh api "repos/$AUTODEPLOY_REPO/commits/$sha/pulls" 2>/dev/null || printf '[]')"
@@ -438,6 +548,22 @@ fi
 
 if [ "$(release_sha)" = "$SHA" ]; then
   log "lane z already runs $SHA; backend is current"
+  # M-1014: the backend being on the pin is not the whole release. When a
+  # previous tick switched the backend but never completed the dsh-plugin
+  # step, the marker is still set: finish that step now instead of no-oping.
+  if [ -f "$(plugin_pending_file)" ] && [ "$(cat "$(plugin_pending_file)" 2>/dev/null || true)" = "$SHA" ]; then
+    step "plugin"
+    ART="$LANE_ROOT/artifacts/$SHA"
+    mkdir -p "$ART"
+    if download_plugin_artifact "$SHA" "$RUN_ID" && apply_plugin_bundle "$SHA"; then
+      clear_plugin_pending
+      rm -rf "$ART"
+      log "pending plugin sync for ${SHA:0:9} complete"
+    else
+      log "pending plugin sync for ${SHA:0:9} failed; keeping the marker to retry next tick"
+      exit 1
+    fi
+  fi
   # M-301: a previous deploy may have deferred the daemon refresh because a
   # task was running. Complete it now (no interruption) so the daemon advances
   # to the deployed release without a manual restart.
@@ -515,12 +641,9 @@ PREV_REL="$(readlink -f "$LANE_ROOT/multica-be/current" 2>/dev/null || true)"
 rm -rf "$ART"; mkdir -p "$ART/multica-be"
 log "downloading multica-be-$SHA"
 gh run download "$RUN_ID" --repo "$AUTODEPLOY_REPO" -n "multica-be-$SHA" -D "$ART/multica-be"
-# The plugin bundle is optional: a push that touches nothing under packages/
-# never runs the frontend job, and then the lane's current bundle is correct.
-PLUGIN_PRESENT=0
-if gh run download "$RUN_ID" --repo "$AUTODEPLOY_REPO" -n "dsh-plugin-$SHA" -D "$ART/dsh-plugin" 2>/dev/null; then
-  PLUGIN_PRESENT=1
-fi
+# The dsh-plugin bundle is resolved at the plugin step (M-1014): a push that
+# touches nothing under packages/ has no artifact, so it falls back to the
+# newest ancestor that built one.
 # The lane board web (M-132 A) is the default-brand apps/web build. Like the
 # plugin it is optional: a push that never runs the frontend job keeps the
 # installed board.
@@ -605,6 +728,11 @@ promote_staged "$REL" "$REL.tmp.$$" || fail "could not promote backend release $
 # The flip is what makes this a switch, so the rollback marker goes on first.
 SWITCHED=1
 printf '%s\n' "$PREV_REL" > "$LANE_ROOT/multica-be/previous-release"
+# M-1014: this release still owes the dsh-plugin step. The marker is cleared
+# only once the plugin bundle installs (or is proven unchanged), so a failure
+# later in the tick is retried on the next one even though current already
+# names this SHA.
+mark_plugin_pending "$SHA"
 
 render_backend_unit "$REL" || fail "could not point $MULTICA_BE_Z_UNIT at releases/${SHA:0:9}"
 [ "$(readlink -f "$LANE_ROOT/multica-be/current")" = "$REL" ] || fail "current does not resolve to $REL"
@@ -616,6 +744,16 @@ systemctl --user restart "$MULTICA_BE_Z_UNIT"
 
 step "health"
 assert_health "$SHA" || fail "health check failed after the switch"
+
+# M-1014: the plugin sync runs before the lane-web step so a slow or failing
+# board web can no longer skip the dsh-z plugin (the drift that left dsh-z on
+# d8b32f4c0 while the backend and web were on 732dfd6d4).
+step "plugin"
+if download_plugin_artifact "$SHA" "$RUN_ID" && apply_plugin_bundle "$SHA"; then
+  clear_plugin_pending
+else
+  fail "could not sync the dsh-plugin bundle for $SHA"
+fi
 
 step "lane-web"
 # M-132 A: the :3190 board follows the backend. Install the same SHA's
@@ -642,29 +780,6 @@ if ! refresh_lane_daemon_after_deploy "$SHA"; then
     fail "daemon refresh did not reach ${SHA:0:9} after restart"
   fi
   log "daemon refresh deferred (busy); deploy remains healthy, will retry next tick"
-fi
-
-step "plugin"
-if [ "$PLUGIN_PRESENT" = 1 ]; then
-  NEW_HASH="$(bundle_hash "$ART/dsh-plugin")"
-  OLD_HASH="$(bundle_hash "$DSH_Z_PLUGIN_BUNDLE")"
-  if [ "$NEW_HASH" = "$OLD_HASH" ]; then
-    printf 'unchanged (artifact matches the installed bundle)\n' > "$LANE_ROOT/data/autodeploy-plugin.note"
-    log "plugin bundle unchanged; $DSH_Z_WEB_UNIT not restarted"
-  elif ! web_unit_enabled "$DSH_Z_WEB_UNIT"; then
-    log "plugin bundle changed ($OLD_HASH -> $NEW_HASH); installing, skipping restart of disabled $DSH_Z_WEB_UNIT"
-    rsync -a --delete "$ART/dsh-plugin/" "$DSH_Z_PLUGIN_BUNDLE/"
-    printf 'updated (dsh-z restart skipped: unit disabled)\n' > "$LANE_ROOT/data/autodeploy-plugin.note"
-  else
-    log "plugin bundle changed ($OLD_HASH -> $NEW_HASH); installing and restarting $DSH_Z_WEB_UNIT"
-    rsync -a --delete "$ART/dsh-plugin/" "$DSH_Z_PLUGIN_BUNDLE/"
-    printf 'updated (dsh-z restarted)\n' > "$LANE_ROOT/data/autodeploy-plugin.note"
-    restart_web_unit "$DSH_Z_WEB_UNIT" "plugin update" || fail "lane web did not stabilize after the plugin update"
-    assert_health "$SHA" || fail "health check failed after the plugin update"
-  fi
-else
-  printf 'unchanged (no dsh-plugin artifact in this run)\n' > "$LANE_ROOT/data/autodeploy-plugin.note"
-  log "no dsh-plugin artifact in run $RUN_ID; keeping the installed bundle"
 fi
 
 # pnpm can replace the published sidebar-right package during profile repair.

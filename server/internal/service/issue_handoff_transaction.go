@@ -27,8 +27,13 @@ type PreparedIssueHandoff struct {
 	tierThinking   pgtype.Text
 	tierService    pgtype.Text
 	tierID         pgtype.UUID
+	tierMemberID   pgtype.UUID
 	tierQueuedOnly bool
 	tierExplicit   pgtype.Bool
+	// M-1014: the handoff continues the issue on the same Role tier, so the
+	// warm-resume stamp (burst slot + cache-preserving wait) rides the row.
+	tierWarmResume    bool
+	tierWarmWaitUntil pgtype.Timestamptz
 	// M-423: quality signal from the tier stamp (fallback = floor missed,
 	// unverified = NULL quality).
 	tierFallback   bool
@@ -66,9 +71,10 @@ func (s *TaskService) PrepareIssueHandoff(ctx context.Context, issue db.Issue, a
 		overlay:       overlay,
 		head:          headShaText(s.ResolveIssueReviewSHA(ctx, issue.ID)),
 		tierRuntimeID: tierRes.runtimeID, tierModel: tierRes.modelOverride, tierThinking: tierRes.thinkingLevel,
-		tierService: tierRes.serviceTier, tierID: tierRes.tierID, tierQueuedOnly: tierQueuedOnly,
+		tierService: tierRes.serviceTier, tierID: tierRes.tierID, tierMemberID: tierRes.memberID, tierQueuedOnly: tierQueuedOnly,
 		tierParked: tierParked, tierExplicit: tierExplicitFlag(tierRes.tierID, TierTriggerOverride{}),
 		tierFallback: tierRes.qualityFallback, tierUnverified: tierRes.qualityUnverified,
+		tierWarmResume: tierRes.isWarmResume, tierWarmWaitUntil: tierRes.warmWaitUntil,
 	}, nil
 }
 
@@ -97,10 +103,12 @@ func (s *TaskService) EnqueuePreparedIssueHandoffInTx(ctx context.Context, q *db
 	task, err := q.CreateAgentTask(ctx, db.CreateAgentTaskParams{
 		ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: prepared.tierRuntimeID, IssueID: issue.ID,
 		ModelOverride: prepared.tierModel, ThinkingLevelOverride: prepared.tierThinking,
-		ServiceTierOverride: prepared.tierService, TierID: prepared.tierID,
+		ServiceTierOverride: prepared.tierService, TierID: prepared.tierID, TierMemberID: prepared.tierMemberID,
 		TierParked: prepared.tierParked, TierExplicit: prepared.tierExplicit,
 		TierQualityFallback:   pgtype.Bool{Bool: prepared.tierFallback, Valid: prepared.tierFallback},
 		TierQualityUnverified: pgtype.Bool{Bool: prepared.tierUnverified, Valid: prepared.tierUnverified},
+		IsWarmResume:          pgtype.Bool{Bool: prepared.tierWarmResume, Valid: prepared.tierWarmResume},
+		WarmWaitUntil:         prepared.tierWarmWaitUntil,
 		Priority:              priorityToInt(issue.Priority), IsLeaderTask: pgtype.Bool{Bool: squadID.Valid, Valid: squadID.Valid},
 		SquadID: squadID, OriginatorUserID: prepared.attr.UserID, AccountableUserID: prepared.attr.AccountableUserID,
 		RuleVersionID: prepared.attr.RuleVersionID, RuntimeMcpOverlay: prepared.overlay.Overlay,
@@ -123,6 +131,8 @@ func (p PreparedIssueHandoff) HandoffAgent() db.Agent { return p.agent }
 
 // FinalizeIssueHandoff publishes only after the caller has committed.
 func (s *TaskService) FinalizeIssueHandoff(ctx context.Context, task db.AgentTaskQueue, prepared PreparedIssueHandoff) {
+	// M-1014: bind the Role×Tier identity after the handoff row is committed.
+	s.stampTierBinding(ctx, task, TierTriggerOverride{})
 	s.RecordHumanDelegation(ctx, prepared.attr)
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
 	s.NotifyTaskEnqueued(ctx, task)
