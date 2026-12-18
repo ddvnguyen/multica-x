@@ -27,7 +27,7 @@ import {
 // `externalWriters` is optional and only offered by M-913 hosts, so it is read
 // through the Cordis registry (`ctx.reflect.get`) in `apply` instead of being
 // declared here.
-export const inject = ["webServer", "connection"] as const;
+export const inject = ["webServer", "connection", "connection.authentication"] as const;
 
 /** Same path the island reads; kept here so the two faces cannot drift. */
 export const CONFIG_PATH = `${PROXY_PREFIX}/config`;

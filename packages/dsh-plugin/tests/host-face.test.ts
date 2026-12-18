@@ -30,7 +30,7 @@ function host(overrides: Partial<DshHostContext> = {}): DshHostContext {
 describe("host face registration", () => {
   it("declares only services every dsh release provides", () => {
     expect(Array.isArray(inject)).toBe(true);
-    expect([...inject]).toEqual(["webServer", "connection"]);
+    expect([...inject]).toEqual(["webServer", "connection", "connection.authentication"]);
   });
 
   it("activates and serves routes when the host has no externalWriters service", () => {
