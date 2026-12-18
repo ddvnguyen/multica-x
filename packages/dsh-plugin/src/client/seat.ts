@@ -6,11 +6,11 @@ import { attachUnreadBadge } from "./unread-store";
 /**
  * The components the dsh shell renders for this plugin.
  *
- * All are hook-free on purpose. The shell's React 18 calls them, while every
- * hook in this package belongs to the bundled React 19, and a React 18 render
- * that reached a React 19 hook would find no dispatcher. Element creation is
- * therefore delegated to the shell's own `createElement`, which keeps the
- * elements the shell receives branded for the React that renders them.
+ * All are hook-free on purpose. The shell calls them through its own
+ * `createElement` (the wrapper's host-runtime seam), so they brand elements
+ * for the React that renders them and never reach for island hooks across the
+ * seat boundary. Element creation is therefore delegated to the shell's own
+ * `createElement`.
  */
 
 /** `createElement` from whichever React owns the host tree. */

@@ -10,7 +10,7 @@ consume, and how it is expected to diverge.
 | | |
 | --- | --- |
 | Upstream | `multica-ai/multica` at `v0.15.0` |
-| Fork base | `419062164` |
+| Fork base | `996ac633a` |
 | Fork of record | this repository, target branch `multica-moct` |
 | Island UI baseline | upstream `v0.15.0` rail/panel/theme/header surface (M-846 Slice A) |
 
@@ -59,9 +59,14 @@ is not. Rules, in order:
    origin and nothing else. No Multica URL or token ever reaches the browser, and
    no request is CORS-shaped. A future fork change that requires the browser to
    know a Multica origin is an architectural change, not a plugin tweak.
-4. **React 19 is not negotiable.** The island ships its own React 19 in a shadow
-   root because dsh's shell is React 18. The fork must never be downgraded to
-   match the shell; the boundary is one hook-free component per side.
+4. **React 19 is shared; the shadow root stays.** Since DSH 0.3.0 the shell
+   ships React 19, so the island externalizes `react`/`react-dom` onto the
+   shell's module table (`vite.config.ts`) and one React instance serves both.
+   The shadow root is kept for style isolation, not React isolation — dropping
+   it needs build-time scoping of the whole sheet plus a computed-style test.
+   The fork must never be downgraded to match an older shell: on a pre-0.3.0
+   (React 18) shell this plugin does not activate. The shell-rendered seam
+   components (`seat.ts`, the rail badges) stay hook-free regardless.
 5. **Record the base.** When the fork's rendering surface moves, update the fork
    base above in the same change that adapts the island.
 

@@ -18,9 +18,10 @@ import { swallowShellShortcuts } from "./shell-keys";
 /**
  * The React 19 island.
  *
- * dsh's shell is React 18 and this package ships its own React 19, so the two
- * trees must not meet: the shell renders exactly one element here — a host
- * `div` — and this module owns everything below it. That includes the slider
+ * On DSH 0.3.0+ the shell and the island share one externalized React 19
+ * tree (see `vite.config.ts`); the trees still meet at exactly one element — a
+ * host `div` rendered by the shell — and this module owns everything below
+ * it. That includes the slider
  * between them, a shadow root, which is what keeps Tailwind's preflight and
  * utility classes out of the shell's document.
  *

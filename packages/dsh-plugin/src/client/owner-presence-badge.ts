@@ -10,14 +10,22 @@ import {
  * Compact Owner-presence dot in the dsh rail's badge seat
  * (`sidebar.toggle.badge`).
  *
- * Hook-free on purpose: the shell owns that slot with React 18, where this
- * package's bundled React 19 hooks cannot run. The island reporter writes the
- * store; this component only paints and repaints one span.
+ * Hook-free on purpose: the shell owns that slot and renders this component
+ * through the host `createElement` seam, so it paints from the store without
+ * island hooks. The island reporter writes the store; this component only
+ * paints and repaints one span.
  */
 export const OWNER_PRESENCE_BADGE_ENTRY = {
   name: "sidebar.toggle.badge",
   id: "owner-presence-indicator",
   order: 10,
+  // DSH 0.3.0 made `sidebar.toggle.badge` a single slot: it renders only its
+  // lowest-priority live entry and throws on a duplicate priority. The shell
+  // registers its desktop-update badge at the default priority 0, so this
+  // entry takes priority -1 to shadow it instead of failing activation; the
+  // stock update badge is the known cost on 0.3.0 hosts until the shell
+  // composes both or this seat stops being single.
+  priority: -1,
   label: "Owner presence",
 } as const;
 
