@@ -41,22 +41,45 @@ func TestPeriodicSweepStopsWithItsContext(t *testing.T) {
 
 // setupSweeperTestFixture creates an issue and a task in the given status with
 // timestamps old enough to trigger the sweeper. Returns (issueID, agentID, taskID).
+// The agent is created per test instead of reusing the shared integration
+// agent: agent.status is derived from every active task on that agent, and
+// other packages share DATABASE_URL, so a stray dispatched/running task left
+// on the shared agent keeps these status assertions stuck at "working".
 func setupSweeperTestFixture(t *testing.T, taskStatus string) (string, string, string) {
 	t.Helper()
 	ctx := context.Background()
 
-	// Find the integration test agent
-	var agentID, runtimeID string
+	// Find the integration test workspace/runtime/owner behind the shared agent.
+	var runtimeID, workspaceID, ownerID string
 	err := testPool.QueryRow(ctx, `
-		SELECT a.id, a.runtime_id FROM agent a
+		SELECT a.runtime_id, a.workspace_id, a.owner_id FROM agent a
 		JOIN member m ON m.workspace_id = a.workspace_id
 		JOIN "user" u ON u.id = m.user_id
 		WHERE u.email = $1
 		LIMIT 1
-	`, integrationTestEmail).Scan(&agentID, &runtimeID)
+	`, integrationTestEmail).Scan(&runtimeID, &workspaceID, &ownerID)
 	if err != nil {
-		t.Fatalf("failed to find test agent: %v", err)
+		t.Fatalf("failed to find test workspace: %v", err)
 	}
+
+	// A dedicated agent isolates this test's status assertions from every
+	// other test's active tasks. The name is unique per test (and per -count
+	// iteration since the previous agent is removed at cleanup).
+	var agentID string
+	err = testPool.QueryRow(ctx, `
+		INSERT INTO agent (
+			workspace_id, name, runtime_mode, runtime_config, runtime_id,
+			visibility, max_concurrent_tasks, owner_id, instructions, custom_env, custom_args
+		)
+		VALUES ($1, $2, 'cloud', '{}'::jsonb, $3, 'workspace', 1, $4, '', '{}'::jsonb, '[]'::jsonb)
+		RETURNING id
+	`, workspaceID, "sweeper-"+strings.ReplaceAll(t.Name(), "/", "-"), runtimeID, ownerID).Scan(&agentID)
+	if err != nil {
+		t.Fatalf("failed to create per-test agent: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+	})
 
 	// Create an issue assigned to the agent
 	var issueID string
