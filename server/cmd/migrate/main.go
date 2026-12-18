@@ -176,6 +176,8 @@ var concurrentIndexCleanups = map[string]string{
 	"780_comment_issue_pinned_idx":                              "comment_issue_pinned_idx",
 	"961_tier_session_lease_runtime_model_idx":                  "idx_tier_session_lease_runtime_model",
 	"960_tier_session_lease_active_idx":                         "idx_tier_session_lease_member_expiry",
+	"954_agent_github_token_audit_workspace_created_index":      "idx_agent_github_token_audit_workspace_created",
+	"953_agent_github_token_audit_task_created_index":           "idx_agent_github_token_audit_task_created",
 	"947_agent_task_queue_runtime_queued_index":                 "idx_agent_task_queue_runtime_queued",
 	"946_agent_task_queue_legacy_tier_queued_index":             "idx_agent_task_queue_legacy_tier_queued",
 	"945_agent_task_queue_tier_member_queued_index":             "idx_agent_task_queue_tier_member_queued",
