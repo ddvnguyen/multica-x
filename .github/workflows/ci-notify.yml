@@ -19,6 +19,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 
 jobs:
   notify:
@@ -53,13 +54,14 @@ jobs:
           PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
           MMX_MULTICA_URL: ${{ vars.MMX_MULTICA_URL }}
           MMX_MULTICA_TOKEN: ${{ secrets.MMX_MULTICA_TOKEN }}
+          MMX_MULTICA_WORKSPACE_ID: ${{ vars.MMX_MULTICA_WORKSPACE_ID }}
         run: |
           set -euo pipefail
-          if [ -z "${MMX_MULTICA_URL:-}" ] || [ -z "${MMX_MULTICA_TOKEN:-}" ]; then
-            echo "MMX_MULTICA_URL / MMX_MULTICA_TOKEN not configured; skipping CI notify."
+          if [ -z "${MMX_MULTICA_URL:-}" ] || [ -z "${MMX_MULTICA_TOKEN:-}" ] || [ -z "${MMX_MULTICA_WORKSPACE_ID:-}" ]; then
+            echo "MMX_MULTICA_URL / MMX_MULTICA_TOKEN / MMX_MULTICA_WORKSPACE_ID not configured; skipping CI notify."
             exit 0
           fi
-          export MULTICA_SERVER_URL="$MMX_MULTICA_URL" MULTICA_TOKEN="$MMX_MULTICA_TOKEN"
+          export MULTICA_SERVER_URL="$MMX_MULTICA_URL" MULTICA_TOKEN="$MMX_MULTICA_TOKEN" MULTICA_WORKSPACE_ID="$MMX_MULTICA_WORKSPACE_ID"
           CLI="$RUNNER_TEMP/multica"
 
           if [ -z "${PR_NUMBER:-}" ]; then
