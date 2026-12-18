@@ -28,6 +28,25 @@ func TestAgentGitHubAuthorName(t *testing.T) {
 	}
 }
 
+func TestScrubAgentGitHubTokenEnv(t *testing.T) {
+	t.Setenv("GH_TOKEN", "secret")
+	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "secret2")
+	env := map[string]string{"GITHUB_TOKEN": "existing", "OTHER": "x"}
+	scrubAgentGitHubTokenEnv(env)
+	if env["GH_TOKEN"] != "" {
+		t.Fatalf("GH_TOKEN not scrubbed: %q", env["GH_TOKEN"])
+	}
+	if env["GITHUB_TOKEN"] != "" {
+		t.Fatalf("GITHUB_TOKEN not scrubbed: %q", env["GITHUB_TOKEN"])
+	}
+	if env["GITHUB_ENTERPRISE_TOKEN"] != "" {
+		t.Fatalf("ENTERPRISE not scrubbed: %q", env["GITHUB_ENTERPRISE_TOKEN"])
+	}
+	if env["OTHER"] != "x" {
+		t.Fatalf("OTHER changed: %q", env["OTHER"])
+	}
+}
+
 func TestParseAgentGitHubExpiry(t *testing.T) {
 	if _, ok := parseAgentGitHubExpiry("2099-01-01T00:00:00Z"); !ok {
 		t.Fatal("expected ok")

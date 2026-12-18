@@ -203,6 +203,31 @@ func parseAgentGitHubExpiry(raw string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// isGitHubTokenEnvKey reports whether key is one of the GitHub credential env
+// vars that must never be inherited from the daemon user's environment.
+func isGitHubTokenEnvKey(key string) bool {
+	up := strings.ToUpper(strings.TrimSpace(key))
+	return up == "GH_TOKEN" || up == "GITHUB_TOKEN" || strings.HasSuffix(up, "_ENTERPRISE_TOKEN")
+}
+
+// scrubAgentGitHubTokenEnv blanks every GitHub credential env var in env, both
+// those already present in the assembled run env and those inherited from
+// os.Environ() (which other providers forward via append(os.Environ(), ...)).
+// Empty values win over inherited ones in exec's environment handling.
+func scrubAgentGitHubTokenEnv(env map[string]string) {
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if isGitHubTokenEnvKey(key) {
+			env[key] = ""
+		}
+	}
+	for k := range env {
+		if isGitHubTokenEnvKey(k) {
+			env[k] = ""
+		}
+	}
+}
+
 func agentGitHubAuthorName(agentName string) string {
 	name := strings.TrimSpace(agentName)
 	if name == "" {
