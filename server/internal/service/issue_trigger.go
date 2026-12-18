@@ -257,7 +257,6 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 			// M-604: true when this write moved the card backwards (the
 			// predicate self-gates: creates and forward moves return false).
 			WasCorrection:   s.TaskService.isBackStepCorrection(ctx, in.PrevStatus, issue),
-			WorkflowHandoff: in.EnteredHandoffStep,
 		}, true
 
 	case "squad":
