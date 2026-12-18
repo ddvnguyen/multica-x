@@ -6,6 +6,17 @@ every change touching a hooked upstream path as `adopt / ignore / later`
 in the PR body. A change that grows the modified-upstream-file or
 changed-line count above the recorded baseline fails the CI ratchet.
 
+## CI diff ratchet
+
+`scripts/check-mmx-diff-ratchet.mjs` runs in the `changes` job of
+`.github/workflows/ci.yml` on every PR/push. It fetches upstream `v0.16.1`
+(`c0409c266`), counts upstream files that differ from it and the added +
+deleted lines in those files, and fails when either count exceeds the
+recorded baseline in `docs/moct-x/fork-diff-baseline.json`. Fork-only new
+files are ignored. After an upstream sync or a seam extraction that shrinks
+the diff, lower the baseline with `node
+scripts/check-mmx-diff-ratchet.mjs --write-baseline`; never raise it.
+
 ## Feature switches (default on)
 
 All four MMX module switches default **on**. An operator turns a module off
@@ -43,11 +54,12 @@ Helpers: `featureflags.MmxTiersEnabled`, `MmxSessionPolicyEnabled`,
 - Frontend: the published flag map carries the default-on verdict
   (`EvaluateFrontendPublicFlags` overrides), and the `MMX_*_FLAG`
   constants are exported from `@multica/core/feature-flags`.
+- CI diff ratchet: active in the `changes` job (see below).
 - Not yet in this slice: tier-aware dispatch fallback in
   `server/internal/service/task.go` (routes 404 but claim-time tier
   resolution still runs), UI hiding in the hot files
-  (`issue-detail.tsx`, `comment-card.tsx`, tier pick), the hot-file seam
-  extraction, and the CI diff ratchet. Those remain S3 work items.
+  (`issue-detail.tsx`, `comment-card.tsx`, tier pick), and the hot-file
+  seam extraction. Those remain S3 work items.
 
 ## Module -> files / hooked upstream paths
 
