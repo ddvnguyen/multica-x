@@ -181,6 +181,14 @@ func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service
 		out[key] = flags.IsEnabled(ctx, key, false)
 	}
 	out[DashboardHistory365d] = DashboardHistory365dEnabled(ctx, flags)
+	// MMX module switches default on (M-965, S3): publish the helper
+	// verdict, not the loop's fail-closed default, so an unset flag
+	// reads as enabled in the frontend instead of hiding every MMX
+	// surface on a stock deployment.
+	out[MmxTiers] = MmxTiersEnabled(ctx, flags)
+	out[MmxSessionPolicy] = MmxSessionPolicyEnabled(ctx, flags)
+	out[MmxAskPlan] = MmxAskPlanEnabled(ctx, flags)
+	out[MmxDecisions] = MmxDecisionsEnabled(ctx, flags)
 	out[agentBuilderCompat] = true
 	out[agentSkillTogglesCompat] = true
 	out[resourceLabelsCompat] = true

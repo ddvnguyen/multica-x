@@ -24,6 +24,31 @@ back to upstream behavior. Data and schema are untouched either way.
 Helpers: `featureflags.MmxTiersEnabled`, `MmxSessionPolicyEnabled`,
 `MmxAskPlanEnabled`, `MmxDecisionsEnabled`, `AgentRoleTypeEnabledForWorkspace`.
 
+### Off-state enforcement (S3 part 2)
+
+- Route gates: `Handler.RequireMmxTiers` / `RequireMmxAskPlan` /
+  `RequireMmxDecisions` / `RequireMmxSessionPolicy`
+  (`server/internal/handler/mmx_module_gate.go`) answer 404 when the flag
+  is off; wired in `server/cmd/server/router.go` over the tiers CRUD +
+  roles + members + clear-cooldown routes, the ask/plan task/plan/
+  question-card routes (including the lead question-card routes and the
+  issue `/questions` read), and the decisions queue/detail +
+  decision-records/response routes. Presets (`/presets*`) and
+  `/interactions` (ask/plan timeout + memory switch, mixed surface) are
+  deliberately not gated in this slice.
+- Session policy has no dedicated route: off state ignores the
+  `session_policy` field on agent/runtime updates and resolves no
+  effective policy at claim time (`mmxSessionPolicyEnabled` in
+  `agent.go`, `runtime.go`, `daemon.go`); stored values are untouched.
+- Frontend: the published flag map carries the default-on verdict
+  (`EvaluateFrontendPublicFlags` overrides), and the `MMX_*_FLAG`
+  constants are exported from `@multica/core/feature-flags`.
+- Not yet in this slice: tier-aware dispatch fallback in
+  `server/internal/service/task.go` (routes 404 but claim-time tier
+  resolution still runs), UI hiding in the hot files
+  (`issue-detail.tsx`, `comment-card.tsx`, tier pick), the hot-file seam
+  extraction, and the CI diff ratchet. Those remain S3 work items.
+
 ## Module -> files / hooked upstream paths
 
 ### mmx_tiers (model tiers + auto-tier + tier pick)

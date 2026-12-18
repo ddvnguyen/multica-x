@@ -71,6 +71,19 @@ func TestMmxModuleSwitchesDefaultOnAndCanBeDisabled(t *testing.T) {
 			if !c.enabled(context.Background(), flags) {
 				t.Fatalf("%s: explicitly on must report enabled", c.name)
 			}
+
+			// The frontend-published map must carry the same verdict:
+			// unset publishes true (default on), explicit off publishes
+			// false. Regression guard for the fail-closed loop default.
+			pubProvider := featureflag.NewStaticProvider()
+			pubFlags := featureflag.NewService(pubProvider)
+			if got := EvaluateFrontendPublicFlags(context.Background(), pubFlags)[c.key]; !got {
+				t.Fatalf("%s: unset key must publish true to frontend", c.name)
+			}
+			pubProvider.Set(c.key, featureflag.Rule{Default: false})
+			if got := EvaluateFrontendPublicFlags(context.Background(), pubFlags)[c.key]; got {
+				t.Fatalf("%s: explicitly off must publish false to frontend", c.name)
+			}
 		})
 	}
 }

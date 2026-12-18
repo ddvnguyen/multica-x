@@ -2149,9 +2149,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// Model tiers (M-350) — member-visible so agent owners can
 					// see what is available to pick in M-351. Writes stay
 					// admin-only below.
-					r.Get("/tiers", h.ListModelTiers)
-					r.Get("/tiers/roles", h.ListTierRoles)
-					r.Get("/tiers/{tierId}/members", h.ListModelTierMembers)
+					// M-965 (S3): MMX module gates — off state answers 404.
+					r.With(h.RequireMmxTiers).Get("/tiers", h.ListModelTiers)
+					r.With(h.RequireMmxTiers).Get("/tiers/roles", h.ListTierRoles)
+					r.With(h.RequireMmxTiers).Get("/tiers/{tierId}/members", h.ListModelTierMembers)
 					r.Get("/presets", h.ListAgentPresets)
 					// Installed Plugins are member-visible so a member can
 					// see what is mounted in their workspace and which scopes
@@ -2167,28 +2168,28 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// issue task). Human side is gated by RequireHumanActor,
 					// same as the supplement route: a task token must never
 					// answer its own card or verdict its own plan.
-					r.Post("/tasks/{taskId}/ask", h.SubmitAsk)
-					r.Post("/tasks/{taskId}/plans", h.CreatePlan)
-					r.Put("/plans/{planId}/sections", h.WritePlanSection)
-					r.Post("/plans/{planId}/submit", h.SubmitPlan)
-					r.With(handler.RequireHumanActor).Post("/question-cards/{cardId}/answer", h.AnswerQuestionCard)
-					r.With(handler.RequireHumanActor).Post("/question-cards/{cardId}/confirm-auto-default", h.ConfirmAutoDefaultQuestionCard)
-					r.With(handler.RequireHumanActor).Post("/question-cards/{cardId}/reopen", h.ReopenAutoDefaultQuestionCard)
-					r.With(handler.RequireHumanActor).Post("/plans/{planId}/verdict", h.ReviewPlan)
+					r.With(h.RequireMmxAskPlan).Post("/tasks/{taskId}/ask", h.SubmitAsk)
+					r.With(h.RequireMmxAskPlan).Post("/tasks/{taskId}/plans", h.CreatePlan)
+					r.With(h.RequireMmxAskPlan).Put("/plans/{planId}/sections", h.WritePlanSection)
+					r.With(h.RequireMmxAskPlan).Post("/plans/{planId}/submit", h.SubmitPlan)
+					r.With(h.RequireMmxAskPlan, handler.RequireHumanActor).Post("/question-cards/{cardId}/answer", h.AnswerQuestionCard)
+					r.With(h.RequireMmxAskPlan, handler.RequireHumanActor).Post("/question-cards/{cardId}/confirm-auto-default", h.ConfirmAutoDefaultQuestionCard)
+					r.With(h.RequireMmxAskPlan, handler.RequireHumanActor).Post("/question-cards/{cardId}/reopen", h.ReopenAutoDefaultQuestionCard)
+					r.With(h.RequireMmxAskPlan, handler.RequireHumanActor).Post("/plans/{planId}/verdict", h.ReviewPlan)
 					// M-275: the plan page's review threads and section history.
 					// Commenting, resolving and editing a section are the human's
 					// alone (RequireHumanActor); reading a section's history is
 					// member-visible like the rest of the plan read.
-					r.With(handler.RequireHumanActor).Post("/plans/{planId}/comments", h.CreatePlanComment)
-					r.With(handler.RequireHumanActor).Post("/plans/{planId}/comments/{commentId}/resolve", h.ResolvePlanComment)
-					r.With(handler.RequireHumanActor).Put("/plans/{planId}/sections/{sectionId}", h.UpdatePlanSection)
-					r.Get("/plans/{planId}/sections/{sectionId}/history", h.ListPlanSectionHistory)
+					r.With(h.RequireMmxAskPlan, handler.RequireHumanActor).Post("/plans/{planId}/comments", h.CreatePlanComment)
+					r.With(h.RequireMmxAskPlan, handler.RequireHumanActor).Post("/plans/{planId}/comments/{commentId}/resolve", h.ResolvePlanComment)
+					r.With(h.RequireMmxAskPlan, handler.RequireHumanActor).Put("/plans/{planId}/sections/{sectionId}", h.UpdatePlanSection)
+					r.With(h.RequireMmxAskPlan).Get("/plans/{planId}/sections/{sectionId}/history", h.ListPlanSectionHistory)
 					// M-348: read-old-revision. Member-visible like the rest of the
 					// plan read: the old text is already the member's to see.
-					r.Get("/plans/{planId}/revisions/{revision}", h.GetPlanRevision)
-					r.Get("/issues/{issueId}/ask-plan", h.GetIssueAskPlan)
-					r.Get("/decisions", h.ListDecisions)
-					r.Get("/decisions/{kind}/{sourceId}", h.GetDecisionDetail)
+					r.With(h.RequireMmxAskPlan).Get("/plans/{planId}/revisions/{revision}", h.GetPlanRevision)
+					r.With(h.RequireMmxAskPlan).Get("/issues/{issueId}/ask-plan", h.GetIssueAskPlan)
+					r.With(h.RequireMmxDecisions).Get("/decisions", h.ListDecisions)
+					r.With(h.RequireMmxDecisions).Get("/decisions/{kind}/{sourceId}", h.GetDecisionDetail)
 					// S2-C (M-123) settings the dsh panel's MOCT group reads: the
 					// ask/plan interaction timeout (with its per-project overrides)
 					// and the pre-run memory switch. Reads are member-visible —
@@ -2232,25 +2233,25 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// adds it to their own agent through the agent routes.
 					// Model tiers (M-350). Curating the tier list is an admin
 					// action; agents pick from it in M-351.
-					r.Post("/tiers", h.CreateModelTier)
+					r.With(h.RequireMmxTiers).Post("/tiers", h.CreateModelTier)
 					r.Post("/presets", h.CreateAgentPreset)
 					r.Put("/presets/{presetId}", h.UpdateAgentPreset)
 					r.Delete("/presets/{presetId}", h.DeleteAgentPreset)
-					r.Put("/tiers/reorder", h.ReorderModelTiers)
+					r.With(h.RequireMmxTiers).Put("/tiers/reorder", h.ReorderModelTiers)
 					// Role registry (M-498): the role tabs are built from this list,
 					// so curating it is an admin action like curating tiers.
-					r.Post("/tiers/roles", h.CreateTierRole)
-					r.Put("/tiers/roles/{roleKey}", h.RenameTierRole)
-					r.Delete("/tiers/roles/{roleKey}", h.DeleteTierRole)
-					r.Post("/tiers/{tierId}/members", h.CreateModelTierMember)
-					r.Put("/tiers/{tierId}/members/reorder", h.ReorderModelTierMembers)
-					r.Put("/tiers/{tierId}/members/{memberId}", h.UpdateModelTierMember)
-					r.Delete("/tiers/{tierId}/members/{memberId}", h.DeleteModelTierMember)
-					r.Put("/tiers/{tierId}", h.UpdateModelTier)
-					r.Delete("/tiers/{tierId}", h.DeleteModelTier)
+					r.With(h.RequireMmxTiers).Post("/tiers/roles", h.CreateTierRole)
+					r.With(h.RequireMmxTiers).Put("/tiers/roles/{roleKey}", h.RenameTierRole)
+					r.With(h.RequireMmxTiers).Delete("/tiers/roles/{roleKey}", h.DeleteTierRole)
+					r.With(h.RequireMmxTiers).Post("/tiers/{tierId}/members", h.CreateModelTierMember)
+					r.With(h.RequireMmxTiers).Put("/tiers/{tierId}/members/reorder", h.ReorderModelTierMembers)
+					r.With(h.RequireMmxTiers).Put("/tiers/{tierId}/members/{memberId}", h.UpdateModelTierMember)
+					r.With(h.RequireMmxTiers).Delete("/tiers/{tierId}/members/{memberId}", h.DeleteModelTierMember)
+					r.With(h.RequireMmxTiers).Put("/tiers/{tierId}", h.UpdateModelTier)
+					r.With(h.RequireMmxTiers).Delete("/tiers/{tierId}", h.DeleteModelTier)
 					// M-772: explicit re-check — clears an armed provider cooldown
 					// on the tier and all its members without DB access.
-					r.Post("/tiers/{tierId}/clear-cooldown", h.ClearModelTierCooldown)
+					r.With(h.RequireMmxTiers).Post("/tiers/{tierId}/clear-cooldown", h.ClearModelTierCooldown)
 					// Custom runtime profile mutations (admin-only).
 					// Per-workspace accounts (freebuff-desktop).
 					r.Post("/accounts", h.CreateWorkspaceAccount)
@@ -2683,13 +2684,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/pull-requests/{prId}", h.UnlinkIssuePullRequest)
 					r.Put("/pr-auto-complete", h.SetIssuePRAutoComplete)
 					// Structured agent questions raised by a run on this issue.
-					r.Get("/questions", h.ListIssueQuestions)
+					r.With(h.RequireMmxAskPlan).Get("/questions", h.ListIssueQuestions)
 					// The owner decisions panel reads and records decisions about
 					// ONE issue, so these live here with every other issue
 					// sub-resource; the web client calls them at this shape.
-					r.Get("/decision-records", h.ListIssueDecisionRecords)
-					r.Post("/decision-records", h.CreateIssueDecisionRecord)
-					r.With(handler.RequireHumanActor).Post("/decision-response", h.DecisionResponse)
+					r.With(h.RequireMmxDecisions).Get("/decision-records", h.ListIssueDecisionRecords)
+					r.With(h.RequireMmxDecisions).Post("/decision-records", h.CreateIssueDecisionRecord)
+					r.With(h.RequireMmxDecisions, handler.RequireHumanActor).Post("/decision-response", h.DecisionResponse)
 				})
 			})
 
@@ -2727,8 +2728,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// reason as the questions route: the lead's run is handed the card id
 			// by the escalation comment.
 			r.Route("/api/question-cards/{cardId}", func(r chi.Router) {
-				r.Get("/", h.GetQuestionCardForLead)
-				r.Post("/lead-answer", h.LeadAnswerQuestionCard)
+				r.With(h.RequireMmxAskPlan).Get("/", h.GetQuestionCardForLead)
+				r.With(h.RequireMmxAskPlan).Post("/lead-answer", h.LeadAnswerQuestionCard)
 			})
 
 			// Custom issue properties (definitions; values live under /api/issues/{id}/properties)
