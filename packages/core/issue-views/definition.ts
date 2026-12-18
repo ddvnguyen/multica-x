@@ -48,6 +48,8 @@ export function issueViewDefinitionFromState(state: IssueViewState): IssueViewDe
     },
     display: {
       showSubIssues: state.showSubIssues,
+      // M-1000: the list row select-box toggle is part of the saved display.
+      listShowSelectBox: state.listShowSelectBox,
       viewMode: state.viewMode,
       grouping: state.grouping,
       sortBy: state.sortBy,

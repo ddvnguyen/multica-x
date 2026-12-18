@@ -132,6 +132,8 @@ function ListRowContent({
   const p = useWorkspacePaths();
   const storeProperties = useViewStore((s) => s.cardProperties);
   const cardPropertyIds = useViewStore((s) => s.cardPropertyIds);
+  // M-1000: partial test stores may not carry the toggle yet — shown by default.
+  const showSelectBox = useViewStore((s) => s.listShowSelectBox) ?? true;
   const rowWsId = useWorkspaceId();
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(rowWsId));
   const surfaceActions = useIssueSurfaceActionsOptional();
@@ -282,21 +284,23 @@ function ListRowContent({
           <span aria-hidden="true" className="size-4 shrink-0" />
         ) : null}
         {/* Dedicated selection checkbox slot — aligned with the status group header checkbox so Priority stays clickable on hover. */}
-        <div
-          className="relative z-10 flex h-4 w-4 shrink-0 items-center justify-center"
-          {...checkboxProps}
-        >
-          <Checkbox
-            checked={selected}
-            onCheckedChange={() => toggle(issue.id)}
-            aria-label={t(($) => $.table.select_issue, { identifier: issue.identifier })}
-            className={`cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30 ${
-              selected
-                ? "opacity-100"
-                : "opacity-0 group-hover/row:opacity-100 group-data-[cursor]/row:opacity-100 focus-visible:opacity-100"
-            }`}
-          />
-        </div>
+        {showSelectBox && (
+          <div
+            className="relative z-10 flex h-4 w-4 shrink-0 items-center justify-center"
+            {...checkboxProps}
+          >
+            <Checkbox
+              checked={selected}
+              onCheckedChange={() => toggle(issue.id)}
+              aria-label={t(($) => $.table.select_issue, { identifier: issue.identifier })}
+              className={`cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30 ${
+                selected
+                  ? "opacity-100"
+                  : "opacity-0 group-hover/row:opacity-100 group-data-[cursor]/row:opacity-100 focus-visible:opacity-100"
+              }`}
+            />
+          </div>
+        )}
 
         {/* Fixed Priority slot */}
         {showPrioritySlot && (

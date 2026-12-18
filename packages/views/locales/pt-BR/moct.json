@@ -90,7 +90,8 @@
     },
     "display": {
       "group_none": "Sem agrupamento",
-      "show_related_tasks": "Mostrar tarefas relacionadas"
+      "show_related_tasks": "Mostrar tarefas relacionadas",
+      "show_select_box": "Mostrar caixa de seleção"
     },
     "execution_log": {
       "attribution": {

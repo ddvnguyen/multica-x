@@ -35,6 +35,27 @@ describe("list view preferences (M-920)", () => {
     expect(store.getState().listCollapsedParents).toEqual([]);
   });
 
+  it("defaults the row select box to shown and toggles it (M-1000)", () => {
+    expect(store.getState().listShowSelectBox).toBe(true);
+    store.getState().toggleListShowSelectBox();
+    expect(store.getState().listShowSelectBox).toBe(false);
+    store.getState().toggleListShowSelectBox();
+    expect(store.getState().listShowSelectBox).toBe(true);
+  });
+
+  it("restores the select-box preference and keeps the column on old snapshots (M-1000)", () => {
+    expect(
+      mergeViewStatePersisted({ listShowSelectBox: false }, store.getState()).listShowSelectBox,
+    ).toBe(false);
+    // A snapshot saved before M-1000 has no field: the column stays shown.
+    expect(mergeViewStatePersisted({}, store.getState()).listShowSelectBox).toBe(true);
+    // A non-boolean persisted value is not "true", so it reads as hidden only
+    // when explicitly false; anything else coerces through the === true check.
+    expect(
+      mergeViewStatePersisted({ listShowSelectBox: "yes" }, store.getState()).listShowSelectBox,
+    ).toBe(false);
+  });
+
   it("restores the tree preferences from a persisted snapshot", () => {
     const merged = mergeViewStatePersisted(
       { listRelatedTasks: true, listCollapsedParents: ["p1", 3] },

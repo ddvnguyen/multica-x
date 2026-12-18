@@ -1987,6 +1987,7 @@ export function IssueDisplayControls({
   const tableColumnCount = useViewStore((s) => s.tableColumns.length);
   const showSubIssues = useViewStore((s) => s.showSubIssues);
   const listRelatedTasks = useViewStore((s) => s.listRelatedTasks);
+  const listShowSelectBox = useViewStore((s) => s.listShowSelectBox) ?? true;
   const hiddenStatuses = useViewStore((s) => s.hiddenStatuses);
   const act = useViewStoreApi().getState();
   const headerWsId = useWorkspaceId();
@@ -2427,6 +2428,18 @@ export function IssueDisplayControls({
                     size="sm"
                     checked={listRelatedTasks}
                     onCheckedChange={() => act.toggleListRelatedTasks()}
+                  />
+                </label>
+              )}
+              {viewMode === "list" && (
+                <label className="flex cursor-pointer items-center justify-between gap-3">
+                  <span className="text-caption font-medium text-muted-foreground">
+                    {tMoct2(($) => $.issues.display.show_select_box)}
+                  </span>
+                  <Switch
+                    size="sm"
+                    checked={listShowSelectBox}
+                    onCheckedChange={() => act.toggleListShowSelectBox()}
                   />
                 </label>
               )}

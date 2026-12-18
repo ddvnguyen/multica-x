@@ -381,6 +381,9 @@ export interface IssueViewState {
   listCollapsedStatuses: IssueStatus[];
   /** M-920: nest sub-issues under their parent in the list view. */
   listRelatedTasks: boolean;
+  /** M-1000: show the per-row select checkbox (and group select-all) in the
+   *  list view. Defaults to true so existing snapshots keep the column. */
+  listShowSelectBox: boolean;
   /** Parent issue ids whose nested rows are collapsed in the list view. */
   listCollapsedParents: string[];
   /**
@@ -472,6 +475,7 @@ export interface IssueViewState {
   toggleShowSubIssues: () => void;
   toggleListCollapsed: (status: IssueStatus) => void;
   toggleListRelatedTasks: () => void;
+  toggleListShowSelectBox: () => void;
   toggleListParentCollapsed: (issueId: string) => void;
   /** Collapse or expand one board column, addressed by its column group id. */
   toggleBoardColumnCollapsed: (columnId: string) => void;
@@ -520,6 +524,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   showSubIssues: true,
   listCollapsedStatuses: [],
   listRelatedTasks: false,
+  listShowSelectBox: true,
   listCollapsedParents: [],
   boardCollapsedColumns: [],
   hiddenStatuses: [...DEFAULT_HIDDEN_STATUSES],
@@ -786,6 +791,8 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
     })),
   toggleListRelatedTasks: () =>
     set((state) => ({ listRelatedTasks: !state.listRelatedTasks })),
+  toggleListShowSelectBox: () =>
+    set((state) => ({ listShowSelectBox: state.listShowSelectBox !== false ? false : true })),
   toggleListParentCollapsed: (issueId) =>
     set((state) => ({
       listCollapsedParents: state.listCollapsedParents.includes(issueId)
@@ -895,6 +902,7 @@ export const viewStorePersistOptions = (name: string) => ({
     showSubIssues: state.showSubIssues,
     listCollapsedStatuses: state.listCollapsedStatuses,
     listRelatedTasks: state.listRelatedTasks,
+    listShowSelectBox: state.listShowSelectBox,
     listCollapsedParents: state.listCollapsedParents,
     boardCollapsedColumns: state.boardCollapsedColumns,
     hiddenStatuses: state.hiddenStatuses,
@@ -984,6 +992,9 @@ export function mergeViewStatePersisted<T extends IssueViewState>(
         : current.assigneeTypeFilter,
     listCollapsedStatuses: statusesFromStorage(p.listCollapsedStatuses, current.listCollapsedStatuses, p.hiddenStatuses === undefined),
     listRelatedTasks: p.listRelatedTasks === undefined ? current.listRelatedTasks : p.listRelatedTasks === true,
+    // M-1000: snapshots from before this toggle existed have no field — keep
+    // the checkbox column (the current default) instead of hiding it.
+    listShowSelectBox: p.listShowSelectBox === undefined ? current.listShowSelectBox : p.listShowSelectBox === true,
     listCollapsedParents: Array.isArray(p.listCollapsedParents)
       ? p.listCollapsedParents.filter((id): id is string => typeof id === "string")
       : current.listCollapsedParents,
