@@ -2993,6 +2993,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Get("/role-preview", h.PreviewRoleComposition)
 					r.Get("/apps", h.ListAgentApps)
 					r.With(handler.RequireHumanActor).Put("/apps", h.UpdateAgentApps)
+					// Agent API tokens (M-983): a human member mints,
+					// lists or revokes the `mag_` credentials of this
+					// agent for headless automation. Human-only — a
+					// machine credential may not mint another durable
+					// credential (RequireHumanActor; the handler keeps a
+					// fail-closed backstop too).
+					r.With(handler.RequireHumanActor).Post("/tokens", h.CreateAgentToken)
+					r.With(handler.RequireHumanActor).Get("/tokens", h.ListAgentTokens)
+					r.With(handler.RequireHumanActor).Delete("/tokens/{tokenId}", h.RevokeAgentToken)
 					r.Post("/archive", h.ArchiveAgent)
 					r.Post("/restore", h.RestoreAgent)
 					r.Post("/cancel-tasks", h.CancelAgentTasks)

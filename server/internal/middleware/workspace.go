@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sync"
-	"time"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -58,8 +58,9 @@ var errWorkspaceNotFound = errors.New("workspace not found")
 // themselves.
 //
 // Priority:
-//  1. task-token binding (X-Actor-Source == "task_token") — authoritative,
-//     server-set, cannot be re-negotiated by the client (MUL-2600)
+//  1. task-token binding (X-Actor-Source == "task_token") or agent-token
+//     binding (X-Actor-Source == "agent_token") — authoritative,
+//     server-set, cannot be re-negotiated by the client (MUL-2600, M-983)
 //  2. middleware-injected context (fast path for middleware-protected routes)
 //  3. X-Workspace-Slug header → GetWorkspaceBySlug → UUID (post-refactor frontend)
 //  4. ?workspace_slug query → GetWorkspaceBySlug → UUID
@@ -80,7 +81,8 @@ func ResolveWorkspaceIDFromRequest(r *http.Request, queries *db.Queries) string 
 	// radius — ignore it. Explicit selectors that conflict with the
 	// binding were already rejected by Auth (checkTaskTokenWorkspaceTarget,
 	// GitHub #9403); this branch is the backstop.
-	if r.Header.Get("X-Actor-Source") == "task_token" {
+	switch r.Header.Get("X-Actor-Source") {
+	case "task_token", "agent_token":
 		return r.Header.Get("X-Workspace-ID")
 	}
 	if id := WorkspaceIDFromContext(r.Context()); id != "" {
@@ -111,20 +113,22 @@ type workspaceResolver func(r *http.Request) (string, error)
 // resolveWorkspaceUUID builds a resolver that accepts slug-first identification.
 //
 // Priority:
-//  1. task-token binding (X-Actor-Source == "task_token") — authoritative,
+//  1. task-token binding (X-Actor-Source == "task_token") or agent-token
+//     binding (X-Actor-Source == "agent_token") — authoritative,
 //     server-set; the agent cannot widen its workspace scope by passing a
-//     different slug/id (MUL-2600)
+//     different slug/id (MUL-2600, M-983)
 //  2. X-Workspace-Slug header / ?workspace_slug query → GetWorkspaceBySlug → UUID
 //  3. X-Workspace-ID header / ?workspace_id query → UUID directly (CLI/daemon compat)
 //
 // TODO: cache slug→UUID lookup (slug is immutable, safe to cache with short TTL)
 func resolveWorkspaceUUID(queries *db.Queries) workspaceResolver {
 	return func(r *http.Request) (string, error) {
-		// Task-token-authenticated requests must operate on the
-		// token's bound workspace. The auth middleware wrote that ID
-		// into X-Workspace-ID; nothing the agent can put on the wire
+		// Task- and agent-token-authenticated requests must operate on
+		// the token's bound workspace. The auth middleware wrote that
+		// ID into X-Workspace-ID; nothing the agent can put on the wire
 		// (slug header/query, id query, URL param) can override it.
-		if r.Header.Get("X-Actor-Source") == "task_token" {
+		switch r.Header.Get("X-Actor-Source") {
+		case "task_token", "agent_token":
 			id := r.Header.Get("X-Workspace-ID")
 			if id == "" {
 				return "", errWorkspaceNotFound
@@ -228,6 +232,15 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []str
 						return
 					}
 					workspaceID = selected
+				}
+			}
+			if r.Header.Get("X-Actor-Source") == "agent_token" {
+				// An agent token is bound to exactly one workspace; unlike
+				// task tokens it has no retarget flow — refuse outright.
+				target := r.Header.Get("X-Workspace-ID")
+				if target == "" || workspaceID != target {
+					writeError(w, http.StatusForbidden, "token is bound to a different workspace")
+					return
 				}
 			}
 			if pat, ok := PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" && workspaceID != pat.WorkspaceID {
