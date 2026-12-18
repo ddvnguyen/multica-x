@@ -404,11 +404,18 @@ func (s *TaskService) parkedResumeWarmFlags(
 	} else if parked.StartedAt.Valid {
 		terminalAt = parked.StartedAt.Time
 	}
+	// Only a thread-scoped runtime treats the parked row as a thread source.
+	// agent_task_queue's trigger stamps comment_thread_id on every
+	// comment-triggered task, so an issue-scoped runtime would otherwise be
+	// rejected by warmSessionGate's `fromThread && !threadScoped` check even
+	// though the claim resumes its issue-newest session. Mirrors the
+	// in-flight source in collectWarmSources, which never sets fromThread.
+	threadScoped := resolveWarmEffectivePolicy(agent, rt, &tier, model).ThreadScope()
 	fromThread := false
 	threadID := ""
 	if parked.CommentThreadID.Valid {
 		threadID = util.UUIDToString(parked.CommentThreadID)
-		if threadRoot.Valid && threadID == threadRootStr {
+		if threadScoped && threadRoot.Valid && threadID == threadRootStr {
 			fromThread = true
 		}
 	}
@@ -622,6 +629,33 @@ func (s *TaskService) checkWarmMember(
 	return res, true
 }
 
+// resolveWarmEffectivePolicy resolves the shared warmth policy through the
+// same precedence the claim uses (Agent > tier explicit > Runtime > model
+// default; M-1008), so the warm gate, warmCacheWindow callers and the
+// daemon's session gate agree on scope and ceiling to the token.
+func resolveWarmEffectivePolicy(agent db.Agent, rt db.AgentRuntime, tier *db.ModelTier, candidateModel string) sessionpolicy.Policy {
+	var agentPolicy *sessionpolicy.Policy
+	if ap, err := sessionpolicy.FromAgentConfig(agent.RuntimeConfig); err == nil {
+		agentPolicy = ap
+	}
+	var runtimePolicy *sessionpolicy.Policy
+	if rp, err := sessionpolicy.Decode(rt.SessionPolicy); err == nil {
+		runtimePolicy = rp
+	}
+	var tierCeiling *int64
+	provider := rt.Provider
+	if tier != nil {
+		if tier.ContextCeilingTokens.Valid {
+			ceiling := int64(tier.ContextCeilingTokens.Int32)
+			tierCeiling = &ceiling
+		}
+		if tier.Provider != "" {
+			provider = tier.Provider
+		}
+	}
+	return sessionpolicy.ResolveEffective(agentPolicy, runtimePolicy, tierCeiling, provider, candidateModel, 0)
+}
+
 // warmSessionGate judges one candidate: server-only pre-checks (runtime
 // match, thread membership, fork-parent window) stay here; the shared
 // sessionpolicy warmth contract owns policy, idle window, context ceiling
@@ -634,29 +668,7 @@ func (s *TaskService) warmSessionGate(
 	src warmAffinitySource,
 	threadRootStr string,
 ) bool {
-	var agentPolicy *sessionpolicy.Policy
-	if ap, err := sessionpolicy.FromAgentConfig(agent.RuntimeConfig); err == nil {
-		agentPolicy = ap
-	}
-	var runtimePolicy *sessionpolicy.Policy
-	if rp, err := sessionpolicy.Decode(rt.SessionPolicy); err == nil {
-		runtimePolicy = rp
-	}
-	// M-1008: resolve through the same shared precedence the claim uses
-	// (Agent > tier explicit > Runtime > model default) so the warm gate and
-	// the daemon's session gate agree on the ceiling to the token.
-	var tierCeiling *int64
-	provider := rt.Provider
-	if tier != nil {
-		if tier.ContextCeilingTokens.Valid {
-			ceiling := int64(tier.ContextCeilingTokens.Int32)
-			tierCeiling = &ceiling
-		}
-		if tier.Provider != "" {
-			provider = tier.Provider
-		}
-	}
-	effective := sessionpolicy.ResolveEffective(agentPolicy, runtimePolicy, tierCeiling, provider, candidateModel, 0)
+	effective := resolveWarmEffectivePolicy(agent, rt, tier, candidateModel)
 	// Same runtime: the claim resumes only when prior.RuntimeID ==
 	// task.RuntimeID. A member repointed to another runtime (or a session
 	// from a retired runtime) is a cold cache.

@@ -120,13 +120,13 @@ func TestM1014IssueHandoffEnqueueStampsWarmResume(t *testing.T) {
 	assertM1014Warm(t, `handoff`, task, w.warmTier.ID, w.warmMember.ID, w.rtWarm)
 }
 
-// Answering a parked ask/plan card resumes the run pinned to the parked
-// session; that continuation is warm while the parked session's cache window
-// is still open (M-1014).
-func TestM1014AskPlanAnswerResumeStampsWarmResume(t *testing.T) {
+// answerParkedAskPlan seeds a running parked task on the warm member
+// (extra cols tweak the row, e.g. its trigger/thread stamps), parks it on a
+// question card and answers the card, returning the resume task.
+func answerParkedAskPlan(t *testing.T, w *warm935Setup, extra testutil.Cols) *db.AgentTaskQueue {
+	t.Helper()
 	ctx := context.Background()
-	w := newWarm935Setup(t)
-	parkedID := util.MustParseUUID(w.s.fx.Task(t, util.UUIDToString(w.eng.ID), testutil.Cols{
+	cols := testutil.Cols{
 		`issue_id`:       w.issue,
 		`runtime_id`:     util.UUIDToString(w.rtWarm),
 		`tier_id`:        util.UUIDToString(w.warmTier.ID),
@@ -135,7 +135,11 @@ func TestM1014AskPlanAnswerResumeStampsWarmResume(t *testing.T) {
 		`status`:         `running`,
 		`started_at`:     testutil.Raw(`now()`),
 		`model_override`: `m-warm935`,
-	}))
+	}
+	for k, v := range extra {
+		cols[k] = v
+	}
+	parkedID := util.MustParseUUID(w.s.fx.Task(t, util.UUIDToString(w.eng.ID), cols))
 	parked, err := w.s.qq.GetAgentTask(ctx, parkedID)
 	if err != nil {
 		t.Fatalf(`load parked task: %v`, err)
@@ -161,7 +165,32 @@ func TestM1014AskPlanAnswerResumeStampsWarmResume(t *testing.T) {
 		t.Fatalf(`resume rerun_of = %s, want parked %s`, util.UUIDToString(resume.RerunOfTaskID), util.UUIDToString(parked.ID))
 	}
 	w.s.fx.Cleanup(t, `DELETE FROM agent_task_queue WHERE id=$1`, util.UUIDToString(resume.ID))
+	return resume
+}
+
+// Answering a parked ask/plan card resumes the run pinned to the parked
+// session; that continuation is warm while the parked session's cache window
+// is still open (M-1014).
+func TestM1014AskPlanAnswerResumeStampsWarmResume(t *testing.T) {
+	w := newWarm935Setup(t)
+	resume := answerParkedAskPlan(t, w, nil)
 	assertM1014Warm(t, `ask plan resume`, *resume, w.warmTier.ID, w.warmMember.ID, w.rtWarm)
+}
+
+// The common live shape: the parked run was itself comment-triggered, so
+// agent_task_queue's trigger stamped trigger_comment_id and
+// comment_thread_id on it. The fixture runtime carries no session_policy,
+// i.e. issue scope — the parked row must not be judged as a thread source,
+// or warmSessionGate rejects it (`fromThread && !threadScoped`) and the
+// resume loses its warm stamp (Architect re-review on PR #605).
+func TestM1014AskPlanAnswerResumeCommentTriggeredStampsWarmResume(t *testing.T) {
+	w := newWarm935Setup(t)
+	commentID := w.s.fx.Comment(t, w.issue, `parked trigger`)
+	resume := answerParkedAskPlan(t, w, testutil.Cols{
+		`trigger_comment_id`: commentID,
+		`comment_thread_id`:  commentID,
+	})
+	assertM1014Warm(t, `ask plan comment-triggered resume`, *resume, w.warmTier.ID, w.warmMember.ID, w.rtWarm)
 }
 
 // A worker run failing with a non-retryable agent error wakes the coordinator
