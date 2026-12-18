@@ -90,7 +90,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"share-links/{code}":             {why: "a workspace join link"},
 	"share-links/{linkId}":           {why: "a workspace join link"},
 	"tokens/{id}":                    {why: "the caller's own access token"},
-	"tokens/{tokenId}":                  {why: "the caller's own agent token, of a workspace agent its runs are bound to"},
+	"tokens/{tokenId}":               {why: "the caller's own agent token, of a workspace agent its runs are bound to"},
 	"grants/{id}":                    {why: "the caller's own MCP OAuth grant"},
 	"checkout-sessions/{sessionId}":  {why: "a billing checkout"},
 	"themes/{themeId}":               {why: "a theme store entry"},
@@ -105,7 +105,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"import/{requestId}":             {why: "a runtime local-skill import request"},
 	"cli-tools/{tool}":               {why: "a fixed runtime-supported CLI tool name, not an object inside a project"},
 	"runtime-profiles/{profileId}":   {why: "a workspace runtime profile"},
-	"agents/{agentId}":               {why: "a workspace agent; its runs are listed, not fetched through it"},
+	"agents/{id}":                    {why: "a workspace agent; its runs are listed, not fetched through it"},
 	"pinned-agents/{agentId}":        {why: "the caller's pinned agent"},
 	"skills/{id}":                    {why: "a workspace skill"},
 	"skills/{skillId}":               {why: "a workspace skill"},
@@ -428,10 +428,10 @@ type routeParamRef struct{ segment, name string }
 
 // key names the parameter by the literal segment it sits under, so the last
 // parameter of a nested route keeps its own path prefix: under
-// /agents/{agentId}/tokens/{tokenId} it is "tokens/{tokenId}", and the
+// /agents/{id}/tokens/{tokenId} it is "tokens/{tokenId}", and the
 // /api/tokens/{tokenId} route (the caller's own PAT) uses that same key with
 // its own reason. The map must therefore carry every key the router declares,
-// including "agents/{agentId}/tokens" for the list route.
+// including "agents/{id}" for the agent and list routes.
 func (p routeParamRef) key() string { return p.segment + "/{" + p.name + "}" }
 
 // routeParams returns the parameters a chi pattern declares, in order, each

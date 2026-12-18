@@ -24,9 +24,6 @@ UPDATE agent_token
 SET revoked = TRUE
 WHERE id = $1 AND agent_id = $2
 RETURNING id;
-UPDATE agent_token
-SET revoked = TRUE
-WHERE id = $1 AND agent_id = $2;
 
 -- name: UpdateAgentTokenLastUsed :exec
 UPDATE agent_token

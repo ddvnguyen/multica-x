@@ -81,7 +81,7 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "agentId"), "agent id")
+	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "agent id")
 	if !ok {
 		return
 	}
@@ -92,7 +92,7 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 	if !h.canManageAgent(w, r, agent) {
 		return
 	}
-	workspaceID := ctxWorkspaceID(r.Context())
+	workspaceID := h.resolveWorkspaceID(r)
 	if workspaceID == "" {
 		writeError(w, http.StatusBadRequest, "workspace_id or workspace_slug is required")
 		return
@@ -168,7 +168,7 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 // ListAgentTokens returns every agent token for the agent in the URL,
 // revoked rows included, newest first.
 func (h *Handler) ListAgentTokens(w http.ResponseWriter, r *http.Request) {
-	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "agentId"), "agent id")
+	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "agent id")
 	if !ok {
 		return
 	}
@@ -207,7 +207,7 @@ func (h *Handler) RevokeAgentToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "agentId"), "agent id")
+	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "agent id")
 	if !ok {
 		return
 	}
