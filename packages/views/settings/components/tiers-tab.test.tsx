@@ -51,6 +51,7 @@ const member = (over: Record<string, unknown>) => ({
   provider: "freebuff",
   model: "deepseek-v4.1-flash",
   provider_slots: 1,
+  resume_concurrency: 0,
   enabled: true,
   created_at: "2026-08-14T00:00:00Z",
   updated_at: "2026-08-14T00:00:00Z",
@@ -631,16 +632,14 @@ describe("TiersTab", () => {
     expect(screen.getByTestId("tier-quota-none")).toHaveTextContent("None");
   });
 
-  it("marks context and compaction advisory and shows the derived token count", async () => {
+  it("shows the derived compaction tokens and the resume ceiling field", async () => {
     render(<TiersTab />, { wrapper: Wrapper });
     fireEvent.click(screen.getByRole("button", { name: /add tier/i }));
     await screen.findByTestId("tier-editor");
-    expect(screen.getByTestId("tier-context-advisory")).toHaveTextContent(
-      "advisory",
-    );
-    // M-543: the badge is the only "advisory" on the field; the duplicate
-    // label above it came from a second copy of the same string.
-    expect(screen.getAllByText("advisory")).toHaveLength(1);
+    // M-1008: the advisory badge is gone; the explicit resume ceiling field
+    // (empty = model default) drives the session gate instead.
+    expect(screen.queryByTestId("tier-context-advisory")).toBeNull();
+    expect(screen.getByLabelText(/resume ceiling/i)).toBeInTheDocument();
     expect(screen.getByText(/about 210,000 tokens/i)).toBeInTheDocument();
   });
 
@@ -694,6 +693,57 @@ describe("TiersTab", () => {
       compact_at_pct: 75,
     });
     expect(mockCreate.mock.calls[0]![0]).not.toHaveProperty("is_free");
+  });
+
+  it("switches cost models, renders regime fields, and persists cost_model + cost_config (M-959)", async () => {
+    mockCreate.mockResolvedValue({ id: "tier-new" });
+    data.runtimes = [makeRuntime("rt-freebuff", "freebuff", "Freebuff")];
+    data.models = [{ id: "deepseek-v4.1-flash", label: "DeepSeek flash" }];
+    render(<TiersTab />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByRole("button", { name: /add tier/i }));
+    const editor = await screen.findByTestId("tier-editor");
+    fireEvent.change(editor.querySelector("#tier-name") as HTMLInputElement, {
+      target: { value: "flash" },
+    });
+    await chooseRuntimeAndModel(screen.getByTestId("tier-member-row-0"), "Freebuff", "DeepSeek flash");
+
+    // Token regime fields first.
+    expect(screen.getByTestId("tier-cost-input")).toBeInTheDocument();
+    expect(screen.queryByTestId("tier-cost-credit")).toBeNull();
+
+    // Hour regime swaps the fields.
+    fireEvent.change(screen.getByTestId("tier-cost-model-select"), {
+      target: { value: "hour_quota" },
+    });
+    expect(screen.getByTestId("tier-cost-credit")).toBeInTheDocument();
+    expect(screen.getByTestId("tier-cost-window")).toBeInTheDocument();
+    expect(screen.queryByTestId("tier-cost-input")).toBeNull();
+    fireEvent.change(screen.getByTestId("tier-cost-credit"), {
+      target: { value: "1.5" },
+    });
+
+    // Local regime swaps again.
+    fireEvent.change(screen.getByTestId("tier-cost-model-select"), {
+      target: { value: "local_power" },
+    });
+    expect(screen.getByTestId("tier-cost-watts")).toBeInTheDocument();
+    expect(screen.queryByTestId("tier-cost-credit")).toBeNull();
+
+    // Back to hour and save: the payload carries the regime + parameters.
+    fireEvent.change(screen.getByTestId("tier-cost-model-select"), {
+      target: { value: "hour_quota" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(mockCreate.mock.calls[0]![0]).toMatchObject({
+      cost_model: "hour_quota",
+      cost_config: {
+        session_window_minutes: 60,
+        credit_cost_usd: 1.5,
+        min_remaining_minutes: 5,
+      },
+      provider_slots: 1,
+    });
   });
 
   it("adds remaining members with provider derived from each selected runtime", async () => {
@@ -891,7 +941,7 @@ describe("TiersTab", () => {
     );
   });
 
-  it("shows Runtime, Model, Thinking and Slots without free-text selectors", async () => {
+  it("shows Runtime, Model, Thinking, Slots and Resume without free-text selectors", async () => {
     data.members = {
       "tier-1": [
         member({
@@ -911,6 +961,7 @@ describe("TiersTab", () => {
     expect(within(row).getByText("Model")).toBeInTheDocument();
     expect(within(row).getByText("Thinking")).toBeInTheDocument();
     expect(within(row).getByLabelText("Slots")).toHaveValue("1");
+    expect(within(row).getByLabelText("Resume")).toHaveValue("0");
     expect(within(row).getAllByRole("button")).toHaveLength(6);
     expect(within(row).getByText("legacy-model")).toBeInTheDocument();
     expect(within(row).getByText("legacy-thinking")).toBeInTheDocument();
@@ -994,7 +1045,37 @@ describe("TiersTab", () => {
       thinking_level: "custom-thinking",
       runtime_id: "",
       provider_slots: 1,
+      resume_concurrency: 0,
     });
+  });
+
+  it("persists resume_concurrency and rejects a negative value", async () => {
+    data.members = {
+      "tier-1": [member({ id: "member-1", resume_concurrency: 2 })],
+    };
+    data.tiers = [tier({ id: "tier-1", name: "fast", idx: 0 })];
+    render(<TiersTab />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByRole("button", { name: /edit/i }));
+    const row = await screen.findByTestId("tier-member-row-0");
+    expect(within(row).getByLabelText("Resume")).toHaveValue("2");
+    fireEvent.change(within(row).getByLabelText("Resume"), {
+      target: { value: "3" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(mockUpdateMember).toHaveBeenCalled());
+    expect(mockUpdateMember.mock.calls[0]![0]).toMatchObject({
+      resume_concurrency: 3,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /edit/i }));
+    const reopened = await screen.findByTestId("tier-member-row-0");
+    fireEvent.change(within(reopened).getByLabelText("Resume"), {
+      target: { value: "-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    expect(
+      await screen.findByText(/Resume concurrency must be a whole number/i),
+    ).toBeInTheDocument();
   });
 
   it("rejects a new member line without a runtime or model", async () => {

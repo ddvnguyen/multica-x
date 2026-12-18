@@ -297,9 +297,12 @@ func TestModelTierFreeDerived(t *testing.T) {
 	}
 }
 
-// TestModelTierRoleBackfill runs the 741 backfill statement against a
-// handler-bypassed row: one row per canonical role carrying the tier's idx,
-// idempotent on rerun, and no rows for empty roles.
+// TestModelTierRoleBackfill runs the 741 backfill statement (scoped to
+// this fixture's own tiers — DB-backed packages share one database, so
+// the verbatim global statement races other packages' tier_role inserts
+// and fails on the unique index) against a handler-bypassed row: one row
+// per canonical role carrying the tier's idx, idempotent on rerun, and
+// no rows for empty roles.
 func TestModelTierRoleBackfill(t *testing.T) {
 	if testPool == nil {
 		t.Skip("database not available")
@@ -320,20 +323,25 @@ func TestModelTierRoleBackfill(t *testing.T) {
 		testWorkspaceID, "rbackfill-legacy-"+suffix).Scan(&legacyID); err != nil {
 		t.Fatalf("insert legacy tier: %v", err)
 	}
+	// Scoped to this fixture's tiers: DB-backed packages share one
+	// database and run in parallel, so the unscoped 741 statement races
+	// other packages' tier_role inserts (duplicate key on idx).
 	backfill := `
 		INSERT INTO model_tier_role (workspace_id, tier_id, role, idx)
 		SELECT t.workspace_id, t.id, r.role, t.idx
 		FROM model_tier t
 		CROSS JOIN LATERAL unnest(t.roles) AS r(role)
-		WHERE r.role IN ('architect', 'management', 'engineer')
+		WHERE t.id IN ($1, $2)
+		  AND r.role IN ('architect', 'management', 'engineer')
 		  AND NOT EXISTS (
 		      SELECT 1 FROM model_tier_role m
 		      WHERE m.tier_id = t.id AND m.role = r.role
-		  )`
-	if _, err := testPool.Exec(ctx, backfill); err != nil {
+		  )
+		ON CONFLICT (tier_id, role) DO NOTHING`
+	if _, err := testPool.Exec(ctx, backfill, tierID, legacyID); err != nil {
 		t.Fatalf("backfill: %v", err)
 	}
-	if _, err := testPool.Exec(ctx, backfill); err != nil {
+	if _, err := testPool.Exec(ctx, backfill, tierID, legacyID); err != nil {
 		t.Fatalf("backfill rerun: %v", err)
 	}
 	var n int

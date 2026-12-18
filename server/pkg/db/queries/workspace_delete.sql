@@ -481,6 +481,13 @@ deleted_issue_vcs_links AS (
     WHERE issue_id IN (SELECT id FROM ws_issues)
        OR pull_request_id IN (SELECT id FROM ws_vcs_prs)
 ),
+deleted_issue_role_tier_bindings AS (
+    -- M-958: sticky (issue, agent, role/tier) binding. No workspace_id and no
+    -- FKs per repo rule, so teardown owns it via the workspace's issue/agent sets.
+    DELETE FROM issue_role_tier_binding
+    WHERE issue_id IN (SELECT id FROM ws_issues)
+       OR agent_id IN (SELECT id FROM ws_agents)
+),
 deleted_issue_pr_automation AS (
     DELETE FROM issue_pr_automation WHERE workspace_id = $1
 ),
@@ -510,6 +517,12 @@ deleted_agent_tiers AS (
     -- first (tier_id rides the task row, cleared with it).
     DELETE FROM agent_tier
     WHERE agent_id IN (SELECT id FROM ws_agents)
+),
+deleted_tier_session_leases AS (
+    -- M-959: hour-quota (1-hour paid lease) ledger. Workspace-owned via
+    -- workspace_id with no FKs per repo rule, so teardown deletes it
+    -- directly, before the tiers/members it references.
+    DELETE FROM tier_session_lease WHERE workspace_id = $1
 ),
 deleted_model_tier_members AS (
     -- M-481: tier members belong to model_tier (no FKs). Delete before tiers.
@@ -949,6 +962,14 @@ deleted_share_links AS (
 deleted_moct_pending AS (
     DELETE FROM moct_pending_notified
     WHERE moct_pending_notified.workspace_id = $1
+),
+-- M-833: owner presence state lives one row per workspace and must be purged
+-- by the workspace teardown so the return-digest manifest stays honest.
+-- Moved to 952 (owner_presence_state was 951) to keep the numeric sequence
+-- monotonic with the new table; the delete still runs in leaf-data teardown.
+deleted_owner_presence_state AS (
+    DELETE FROM owner_presence_state
+    WHERE owner_presence_state.workspace_id = $1
 ),
 -- M-567 agent-role rows name agents outside the workspace; the manifest owns
 -- the decision, the workspace library rows delete with their workspace.

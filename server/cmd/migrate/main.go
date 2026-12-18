@@ -162,6 +162,8 @@ var concurrentIndexCleanups = map[string]string{
 	"787_issue_notify_cursor_pending_idx":                       "idx_issue_notify_cursor_pending_since",
 	"784_project_folder_parent_name_idx":                        "uq_project_folder_parent_name",
 	"780_comment_issue_pinned_idx":                              "comment_issue_pinned_idx",
+	"961_tier_session_lease_runtime_model_idx":                  "idx_tier_session_lease_runtime_model",
+	"960_tier_session_lease_active_idx":                         "idx_tier_session_lease_member_expiry",
 	"947_agent_task_queue_runtime_queued_index":                 "idx_agent_task_queue_runtime_queued",
 	"946_agent_task_queue_legacy_tier_queued_index":             "idx_agent_task_queue_legacy_tier_queued",
 	"945_agent_task_queue_tier_member_queued_index":             "idx_agent_task_queue_tier_member_queued",

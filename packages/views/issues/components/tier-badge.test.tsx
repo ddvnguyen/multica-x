@@ -56,7 +56,6 @@ function renderBadge(props: {
   tierName?: string;
   modelOverride?: string;
   runtimeId?: string;
-  showModel?: boolean;
   explicit?: boolean;
   parked?: boolean;
   failoverFrom?: {
@@ -96,14 +95,26 @@ describe("TierBadge", () => {
     expect(await screen.findByText("fast", {}, { timeout: 2000 })).toBeTruthy();
   });
 
-  it("marks an explicit pick", async () => {
+  // M-999: the chip is the minimal tier label only; explicit/auto, parked and
+  // model detail live in the tooltip.
+  it("keeps the chip minimal for an explicit pick, with the pin note in the tooltip", async () => {
     renderBadge({ tierId: "tier-a", explicit: true });
-    expect(await screen.findByText("fast · explicit", {}, { timeout: 2000 })).toBeTruthy();
+    const badge = await screen.findByText("fast", {}, { timeout: 2000 });
+    expect(screen.queryByText(/explicit/)).toBeNull();
+    await userEvent.hover(badge);
+    expect(
+      await screen.findByText("Pinned to tier fast by the sender.", {}, { timeout: 2000 }),
+    ).toBeTruthy();
   });
 
-  it("marks a parked row", async () => {
+  it("keeps the chip minimal for a parked row, with the waiting note in the tooltip", async () => {
     renderBadge({ tierId: "tier-a", parked: true });
-    expect(await screen.findByText("fast · waiting", {}, { timeout: 2000 })).toBeTruthy();
+    const badge = await screen.findByText("fast", {}, { timeout: 2000 });
+    expect(screen.queryByText(/waiting/)).toBeNull();
+    await userEvent.hover(badge);
+    expect(
+      await screen.findByText(/Pinned to tier fast — waiting for a free slot\./, {}, { timeout: 2000 }),
+    ).toBeTruthy();
   });
 
   // M-683: the read-time stamp names the run even when the tier catalog has
@@ -113,16 +124,20 @@ describe("TierBadge", () => {
     expect(await screen.findByText("fast-live", {}, { timeout: 2000 })).toBeTruthy();
   });
 
-  it("shows the runtime catalog label for an opaque model id", async () => {
+  it("keeps the model off the chip and names its runtime catalog label in the tooltip", async () => {
     renderBadge({
       tierId: "tier-a",
       tierName: "fast",
       modelOverride: "m-8db1ccbba6",
       runtimeId: "rt-a",
-      showModel: true,
     });
-    expect(await screen.findByText("fast · DeepSeek V4.1 Flash", {}, { timeout: 2000 })).toBeTruthy();
+    const badge = await screen.findByText("fast", {}, { timeout: 2000 });
+    expect(screen.queryByText(/DeepSeek V4\.1 Flash/)).toBeNull();
     expect(screen.queryByText(/m-8db1ccbba6/)).toBeNull();
+    await userEvent.hover(badge);
+    expect(
+      await screen.findByText(/DeepSeek V4\.1 Flash/, {}, { timeout: 2000 }),
+    ).toBeTruthy();
   });
 
   it("renders the model alone when the run carries no tier", async () => {

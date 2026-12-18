@@ -34,7 +34,7 @@ const PROMPT_ORDER: readonly AutoArchivePreset[] = ["handled", "completed", "nev
  */
 export function AutoArchivePromptDialog({ wsId, active }: { wsId: string; active: boolean }) {
   const { t } = useT("inbox");
-  const { t: tSettings } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const { data } = useQuery(notificationPreferenceOptions(wsId));
   const resolve = useResolveAutoArchivePrompt();
   const [choice, setChoice] = useState<AutoArchivePreset>("handled");
@@ -47,7 +47,7 @@ export function AutoArchivePromptDialog({ wsId, active }: { wsId: string; active
         toast.error(
           err instanceof Error && err.message
             ? err.message
-            : tSettings(($) => $.notifications.toast_failed),
+            : tMoct(($) => $.settings.notifications.toast_failed),
         ),
     });
   };
@@ -93,10 +93,10 @@ export function AutoArchivePromptDialog({ wsId, active }: { wsId: string; active
                   >
                     {selected && <span className="size-2 rounded-full bg-primary" />}
                   </span>
-                  {tSettings(($) => $.notifications.leaving.auto_presets[preset])}
+                  {tMoct(($) => $.settings.notifications.leaving.auto_presets[preset])}
                   {preset === "handled" && (
                     <Badge variant="secondary">
-                      {tSettings(($) => $.notifications.leaving.auto_recommended)}
+                      {tMoct(($) => $.settings.notifications.leaving.auto_recommended)}
                     </Badge>
                   )}
                 </span>

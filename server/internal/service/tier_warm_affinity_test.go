@@ -3,8 +3,10 @@ package service
 // M-935 warm-session affinity: a warm member holding the conversation's
 // session beats the cheaper cost ladder when the daemon would resume it;
 // cold/cooling/full/offline/floor/policy/ceiling/failure sources fall back
-// to the ladder. Failover replacements, explicit picks and manual-only tiers
-// never use affinity.
+// to the ladder. Failover replacements never use affinity, and the auto
+// ladder never auto-resolves a manual-only tier; an already-authorized
+// tier (explicit pick, owner-gated thread preference) may still refine to
+// its warm member inside the tier (M-1009, see tier_m958_test.go).
 
 import (
 	"context"

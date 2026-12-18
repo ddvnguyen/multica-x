@@ -884,6 +884,7 @@ interface DraftMember {
   runtimeId: string;
   requiresRuntime: boolean;
   providerSlots: string;
+  resumeConcurrency: string;
   enabled: boolean;
 }
 
@@ -903,6 +904,7 @@ function draftFromMember(member: ModelTierMember): DraftMember {
     runtimeId: member.runtime_id ?? "",
     requiresRuntime: false,
     providerSlots: String(member.provider_slots),
+    resumeConcurrency: String(member.resume_concurrency ?? 0),
     enabled: member.enabled,
   };
 }
@@ -918,6 +920,7 @@ function blankDraftMember(): DraftMember {
     // A free provider usually runs one session at a time; the admin can raise
     // it per member (M-481 keeps slots on the member).
     providerSlots: "1",
+    resumeConcurrency: "0",
     enabled: true,
   };
 }
@@ -1011,12 +1014,35 @@ function TierEditorDialog({
   const [compactPct, setCompactPct] = useState(
     String(tier?.compact_at_pct ?? 75),
   );
+  // M-1008: explicit session resume ceiling; empty = unset (clears on save).
+  const [ceiling, setCeiling] = useState(
+    tier?.context_ceiling_tokens != null ? String(tier.context_ceiling_tokens) : "",
+  );
   // M-800: raw text for the tier custom_args editor. Space-separated; the
   // agreed codemode args are `--agent codemode-dev`. Always sent on save so
   // clearing the field rolls back to the default launch (custom_args = []).
   const [customArgsText, setCustomArgsText] = useState(
     (tier?.custom_args ?? []).join(" "),
   );
+  // M-959: session cost regime + per-regime parameters, seeded from the
+  // tier's cost_config. Blank fields omit the key (server defaults apply).
+  const cfgText = (key: string, fallback = "") => {
+    const v = tier?.cost_config?.[key];
+    return v === undefined ? fallback : String(v);
+  };
+  const [costModel, setCostModel] = useState(
+    tier?.cost_model ?? "token_quota",
+  );
+  const [costInputPer1m, setCostInputPer1m] = useState(() => cfgText("input_per_1m_usd"));
+  const [costOutputPer1m, setCostOutputPer1m] = useState(() => cfgText("output_per_1m_usd"));
+  const [costCacheReadPer1m, setCostCacheReadPer1m] = useState(() => cfgText("cache_read_per_1m_usd"));
+  const [costCacheWritePer1m, setCostCacheWritePer1m] = useState(() => cfgText("cache_write_per_1m_usd"));
+  const [costWarmDiscount, setCostWarmDiscount] = useState(() => cfgText("warm_cache_discount", "0.75"));
+  const [costWindowMinutes, setCostWindowMinutes] = useState(() => cfgText("session_window_minutes", "60"));
+  const [costCreditUsd, setCostCreditUsd] = useState(() => cfgText("credit_cost_usd"));
+  const [costMinRemaining, setCostMinRemaining] = useState(() => cfgText("min_remaining_minutes", "5"));
+  const [costPowerWatts, setCostPowerWatts] = useState(() => cfgText("power_watts", "300"));
+  const [costKwhRate, setCostKwhRate] = useState(() => cfgText("kwh_rate_usd", "0.15"));
   const [rows, setRows] = useState<DraftMember[] | null>(
     tier ? null : [blankDraftMember()],
   );
@@ -1110,7 +1136,9 @@ function TierEditorDialog({
         model: row.model.trim(),
         thinking_level: row.thinkingLevel.trim(),
         runtime_id: row.runtimeId,
-        provider_slots: Number(row.providerSlots),
+        // M-959: hour_quota clamps to the single paid session.
+        provider_slots: costModel === "hour_quota" ? 1 : Number(row.providerSlots),
+        resume_concurrency: costModel === "hour_quota" ? 0 : Number(row.resumeConcurrency),
       };
       if (row.id) {
         await updateMember.mutateAsync({
@@ -1171,12 +1199,32 @@ function TierEditorDialog({
     }
     if (cost.trim() !== "" && !Number.isFinite(Number(cost)))
       nextErrors.cost = t(($) => $.tiers.cost_invalid);
+    // M-959: every filled cost-parameter must be a non-negative number;
+    // the warm discount is a fraction.
+    const costParams: Array<[string, string]> =
+      costModel === "hour_quota"
+        ? [["credit", costCreditUsd], ["window", costWindowMinutes], ["remaining", costMinRemaining]]
+        : costModel === "local_power"
+          ? [["watts", costPowerWatts], ["rate", costKwhRate]]
+          : [["input", costInputPer1m], ["output", costOutputPer1m], ["cache-read", costCacheReadPer1m], ["cache-write", costCacheWritePer1m], ["warm", costWarmDiscount]];
+    for (const [key, value] of costParams) {
+      if (value.trim() === "") continue;
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < 0 || (key === "warm" && n > 1))
+        nextErrors["cost-" + key] = t(($) => $.tiers.cost_invalid);
+    }
     const ctx = Number(ctxMax);
     if (!Number.isInteger(ctx) || ctx < 1024 || ctx > 2000000)
       nextErrors.ctx = t(($) => $.tiers.ctx_invalid);
     const pct = Number(compactPct);
     if (!Number.isInteger(pct) || pct < 1 || pct > 100)
       nextErrors.compact = t(($) => $.tiers.compact_invalid);
+    const ceilingValue = ceiling.trim() === "" ? null : Number(ceiling);
+    if (
+      ceilingValue !== null &&
+      (!Number.isInteger(ceilingValue) || ceilingValue < 1024 || ceilingValue > 10000000)
+    )
+      nextErrors.ceiling = t(($) => $.tiers.ceiling_invalid);
     if (rows.length === 0) nextErrors.members = t(($) => $.tiers.members_empty);
     rows.forEach((row, index) => {
       const selectedProvider = runtimes.find(
@@ -1192,6 +1240,11 @@ function TierEditorDialog({
       if (!Number.isInteger(rowSlots) || rowSlots < 1)
         nextErrors[`member-slots-${row.key}`] = t(
           ($) => $.tiers.member_invalid_slots,
+        );
+      const rowResume = Number(row.resumeConcurrency);
+      if (!Number.isInteger(rowResume) || rowResume < 0)
+        nextErrors[`member-resume-${row.key}`] = t(
+          ($) => $.tiers.member_invalid_resume,
         );
       void index;
     });
@@ -1245,8 +1298,35 @@ function TierEditorDialog({
       // M-497: is_free is no longer an input — the server derives it from
       // quota_kinds, so the dialog has no Free tier switch.
       quota_kinds: quotaKinds,
+      // M-959: persist the chosen regime with only its own parameters.
+      cost_model: costModel,
+      cost_config: (() => {
+        const num = (s: string) =>
+          s.trim() === "" ? undefined : Number(s);
+        const put = (obj: Record<string, number>, key: string, value: string) => {
+          const n = num(value);
+          if (n !== undefined) obj[key] = n;
+        };
+        const cfg: Record<string, number> = {};
+        if (costModel === "hour_quota") {
+          put(cfg, "session_window_minutes", costWindowMinutes);
+          put(cfg, "credit_cost_usd", costCreditUsd);
+          put(cfg, "min_remaining_minutes", costMinRemaining);
+        } else if (costModel === "local_power") {
+          put(cfg, "power_watts", costPowerWatts);
+          put(cfg, "kwh_rate_usd", costKwhRate);
+        } else {
+          put(cfg, "input_per_1m_usd", costInputPer1m);
+          put(cfg, "output_per_1m_usd", costOutputPer1m);
+          put(cfg, "cache_read_per_1m_usd", costCacheReadPer1m);
+          put(cfg, "cache_write_per_1m_usd", costCacheWritePer1m);
+          put(cfg, "warm_cache_discount", costWarmDiscount);
+        }
+        return cfg;
+      })(),
       ctx_max_tokens: ctx,
       compact_at_pct: pct,
+      context_ceiling_tokens: ceilingValue,
       ...(sendCustomArgs ? { custom_args: customArgs } : {}),
     };
 
@@ -1271,7 +1351,7 @@ function TierEditorDialog({
           ...(first.thinkingLevel.trim()
             ? { thinking_level: first.thinkingLevel.trim() }
             : {}),
-          provider_slots: Number(first.providerSlots),
+          provider_slots: costModel === "hour_quota" ? 1 : Number(first.providerSlots),
         });
         await reconcileMembers(created.id, rows.slice(1), [], 1);
         toast.success(t(($) => $.tiers.added_toast));
@@ -1309,6 +1389,27 @@ function TierEditorDialog({
         ? [...prev.filter((k) => k !== kind), kind]
         : prev.filter((k) => k !== kind),
     );
+
+  // M-959: one labelled numeric field for the cost-model section.
+  const costField = (
+    id: string,
+    label: string,
+    value: string,
+    setter: (v: string) => void,
+    placeholder: string,
+  ) => (
+    <div className="space-y-1.5" key={id}>
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        data-testid={id}
+        inputMode="decimal"
+        value={value}
+        onChange={(e) => setter(e.target.value)}
+        placeholder={placeholder}
+      />
+    </div>
+  );
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -1432,6 +1533,53 @@ function TierEditorDialog({
                 placeholder={t(($) => $.tiers.optional_placeholder)}
               />
             </div>
+          </div>
+
+          {/* M-959: session cost model — token, 1h-lease, or local power. */}
+          <div className="space-y-3" data-testid="tier-cost-model">
+            <div className="space-y-1.5">
+              <Label htmlFor="tier-cost-model-select">
+                {t(($) => $.tiers.cost_model_label)}
+              </Label>
+              <select
+                id="tier-cost-model-select"
+                data-testid="tier-cost-model-select"
+                className="h-8 rounded-md border bg-background px-2 text-body"
+                value={costModel}
+                onChange={(event) => setCostModel(event.target.value)}
+              >
+                <option value="token_quota">{t(($) => $.tiers.cost_model_token)}</option>
+                <option value="hour_quota">{t(($) => $.tiers.cost_model_hour)}</option>
+                <option value="local_power">{t(($) => $.tiers.cost_model_local)}</option>
+              </select>
+            </div>
+            {costModel === "token_quota" && (
+              <div className="grid gap-4 md:grid-cols-3">
+                {costField("tier-cost-input", t(($) => $.tiers.cost_input_per_1m), costInputPer1m, setCostInputPer1m, "3")}
+                {costField("tier-cost-output", t(($) => $.tiers.cost_output_per_1m), costOutputPer1m, setCostOutputPer1m, "15")}
+                {costField("tier-cost-cache-read", t(($) => $.tiers.cost_cache_read_per_1m), costCacheReadPer1m, setCostCacheReadPer1m, "0.30")}
+                {costField("tier-cost-cache-write", t(($) => $.tiers.cost_cache_write_per_1m), costCacheWritePer1m, setCostCacheWritePer1m, "3.75")}
+                {costField("tier-cost-warm-discount", t(($) => $.tiers.cost_warm_discount), costWarmDiscount, setCostWarmDiscount, "0.75")}
+              </div>
+            )}
+            {costModel === "hour_quota" && (
+              <div className="space-y-3">
+                <div className="grid gap-4 md:grid-cols-3">
+                  {costField("tier-cost-window", t(($) => $.tiers.cost_window_minutes), costWindowMinutes, setCostWindowMinutes, "60")}
+                  {costField("tier-cost-credit", t(($) => $.tiers.cost_credit_usd), costCreditUsd, setCostCreditUsd, "1.50")}
+                  {costField("tier-cost-min-remaining", t(($) => $.tiers.cost_min_remaining), costMinRemaining, setCostMinRemaining, "5")}
+                </div>
+                <p className="text-caption text-muted-foreground">
+                  {t(($) => $.tiers.cost_model_hour_hint)}
+                </p>
+              </div>
+            )}
+            {costModel === "local_power" && (
+              <div className="grid gap-4 md:grid-cols-2">
+                {costField("tier-cost-watts", t(($) => $.tiers.cost_power_watts), costPowerWatts, setCostPowerWatts, "300")}
+                {costField("tier-cost-kwh", t(($) => $.tiers.cost_kwh_rate), costKwhRate, setCostKwhRate, "0.15")}
+              </div>
+            )}
           </div>
 
           <div className="space-y-4">
@@ -1720,17 +1868,23 @@ function TierEditorDialog({
               )}
             </div>
             <div className="space-y-1.5">
-              {/* M-543: the badge already says "advisory"; a second label with
-                  the same word above it read as a duplicate (M-498). */}
-              <Badge
-                variant="outline"
-                data-testid="tier-context-advisory"
-                title={t(($) => $.tiers.advisory_hint)}
-              >
-                {t(($) => $.tiers.advisory_badge)}
-              </Badge>
+              <Label htmlFor="tier-ceiling">
+                {t(($) => $.tiers.ceiling_label)}
+              </Label>
+              <Input
+                id="tier-ceiling"
+                inputMode="numeric"
+                value={ceiling}
+                onChange={(e) => setCeiling(e.target.value)}
+                placeholder={t(($) => $.tiers.ceiling_placeholder)}
+              />
+              {fieldErrors.ceiling && (
+                <p className="text-caption text-destructive">
+                  {fieldErrors.ceiling}
+                </p>
+              )}
               <p className="text-caption text-muted-foreground">
-                {t(($) => $.tiers.advisory_hint)}
+                {t(($) => $.tiers.ceiling_hint)}
               </p>
             </div>
           </div>
@@ -1795,6 +1949,7 @@ function TierEditorDialog({
                     pending={pending}
                     error={fieldErrors[`member-${row.key}`]}
                     slotsError={fieldErrors[`member-slots-${row.key}`]}
+                    resumeError={fieldErrors[`member-resume-${row.key}`]}
                     onChange={(patch) => updateRow(row.key, patch)}
                     onMove={(direction) => moveRow(index, direction)}
                     onRemove={() =>
@@ -1846,6 +2001,7 @@ function MemberRowEditor({
   pending,
   error,
   slotsError,
+  resumeError,
   onChange,
   onMove,
   onRemove,
@@ -1859,6 +2015,7 @@ function MemberRowEditor({
   pending: boolean;
   error?: string;
   slotsError?: string;
+  resumeError?: string;
   onChange: (patch: Partial<DraftMember>) => void;
   onMove: (direction: -1 | 1) => void;
   onRemove: () => void;
@@ -1934,7 +2091,7 @@ function MemberRowEditor({
       data-testid={`tier-member-row-${index}`}
       className="@container space-y-1 rounded-md border bg-surface-raised/40 px-2 py-2"
     >
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-2 @[46rem]:grid-cols-[1.25rem_minmax(0,1.15fr)_minmax(0,1.15fr)_minmax(0,1fr)_4.5rem_auto]">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-2 @[46rem]:grid-cols-[1.25rem_minmax(0,1.15fr)_minmax(0,1.15fr)_minmax(0,1fr)_4.5rem_4.5rem_auto]">
         <span
           aria-hidden
           className="col-start-1 row-start-1 flex h-8 w-5 items-center text-caption text-muted-foreground"
@@ -1988,7 +2145,26 @@ function MemberRowEditor({
             onChange={(e) => onChange({ providerSlots: e.target.value })}
           />
         </div>
-        <div className="col-start-2 row-start-1 flex items-start justify-end gap-1 @[46rem]:col-start-6 @[46rem]:justify-start @[46rem]:pt-5">
+        <div className="col-start-2 row-start-4 min-w-0 space-y-1 @[46rem]:col-start-6 @[46rem]:row-start-1">
+          <Label
+            htmlFor={`member-resume-${row.key}`}
+            className="text-caption"
+            title={t(($) => $.tiers.member_resume_hint)}
+          >
+            {t(($) => $.tiers.member_resume_label)}
+          </Label>
+          <Input
+            id={`member-resume-${row.key}`}
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={3}
+            className="max-w-24 text-center tabular-nums"
+            value={row.resumeConcurrency}
+            onChange={(e) => onChange({ resumeConcurrency: e.target.value })}
+          />
+        </div>
+        <div className="col-start-2 row-start-1 flex items-start justify-end gap-1 @[46rem]:col-start-7 @[46rem]:justify-start @[46rem]:pt-5">
           <Button
             variant="ghost"
             size="sm"
@@ -2036,6 +2212,9 @@ function MemberRowEditor({
       {error && <p className="text-caption text-destructive">{error}</p>}
       {slotsError && (
         <p className="text-caption text-destructive">{slotsError}</p>
+      )}
+      {resumeError && (
+        <p className="text-caption text-destructive">{resumeError}</p>
       )}
     </li>
   );

@@ -132,7 +132,8 @@
     "blockers_done": "Las tareas en espera terminaron",
     "agent_question": "Needs your answer",
     "plan_review": "Plan ready for review",
-    "memory_pending": "Memoria pendiente de aprobación"
+    "memory_pending": "Memoria pendiente de aprobación",
+    "owner_return_digest": "Owner returned"
   },
   "labels": {
     "set_status_to": "Establecer estado en",

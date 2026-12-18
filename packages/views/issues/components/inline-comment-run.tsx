@@ -87,7 +87,7 @@ export const REPLY_PENDING_CALL_NOTICE_MS = 60_000;
  * finished while the run stays Running with no visible reason.
  */
 function ReplyRunPendingCall({ task }: { task: AgentTask }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const [now, setNow] = useState(Date.now);
   const { data } = useTaskMessages(task.id, true);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
@@ -104,7 +104,7 @@ function ReplyRunPendingCall({ task }: { task: AgentTask }) {
   const startedAt = pending?.startedAt ? Date.parse(pending.startedAt) : Number.NaN;
   if (!pending || !Number.isFinite(startedAt) || now - startedAt < REPLY_PENDING_CALL_NOTICE_MS) return null;
   const step = redactSecrets(traceToolArgSummary(pending.call?.input, { formatText }) || pending.tool);
-  const text = t(($) => $.inline_run.reply_pending_call, { step });
+  const text = tMoct(($) => $.issues.inline_run.reply_pending_call, { step });
   return <div className="flex min-h-7 min-w-0 items-center gap-2 py-1 text-label text-muted-foreground" data-reply-pending-call={task.id}>
     <Loader2 aria-hidden className="size-3.5 shrink-0 text-info motion-safe:animate-spin motion-reduce:animate-none motion-safe:[animation-duration:900ms]" />
     <span role="status" className="min-w-0 flex-1 truncate" title={text}>{text}</span>
@@ -121,12 +121,13 @@ function lastPendingCall(steps: TraceStep[]): TraceCallStep | undefined {
 /** Stop button and its confirmation, shared by the live run row and the reply's pending-call line. */
 function RunStopControl({ task }: { task: AgentTask }) {
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const [confirmStop, setConfirmStop] = useState(false);
   const cancel = useCancelIssueRun(task.issue_id);
   const stopping = cancel.isPending || cancel.isSuccess;
   return <>
     <IconButton size="icon-sm" variant="ghost" className="text-muted-foreground"
-      label={stopping ? t(($) => $.inline_run.stopping) : t(($) => $.inline_run.stop)} disabled={stopping}
+      label={stopping ? tMoct(($) => $.issues.inline_run.stopping) : tMoct(($) => $.issues.inline_run.stop)} disabled={stopping}
       onClick={() => setConfirmStop(true)}>
       {stopping ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Square className="size-3.5" />}
     </IconButton>
@@ -162,6 +163,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
 }) {
   const { task, hasReply } = run;
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const { t: tAgents } = useT("agents");
   const { getActorName } = useActorName();
   const locale = useLocale();
@@ -235,21 +237,21 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
   const activitySummary = current && isCallStep(current)
     ? redactSecrets(traceToolArgSummary(current.call?.input, { formatText }) || current.tool)
     : current?.kind === "text" ? redactSecrets(formatText(current.item.content ?? ""))
-    : current?.kind === "thinking" ? thinkingPreview(current.item.content, formatText) || t(($) => $.inline_run.thinking)
-    : current?.kind === "error" ? t(($) => $.inline_run.error)
-    : t(($) => $.inline_run.waiting_response);
+    : current?.kind === "thinking" ? thinkingPreview(current.item.content, formatText) || tMoct(($) => $.issues.inline_run.thinking)
+    : current?.kind === "error" ? tMoct(($) => $.issues.inline_run.error)
+    : tMoct(($) => $.issues.inline_run.waiting_response);
   const selectingTier = isSelectingTier(task, steps, hasReply);
   const attempt = task.failover_attempt ?? 1;
   const maxAttempts = task.failover_max_attempts ?? 5;
   const selectionLabel = selectingTier && attempt > 1
-    ? t(($) => $.inline_run.selecting_tier_attempt, { attempt, max: maxAttempts })
-    : t(($) => $.inline_run.selecting_tier);
+    ? tMoct(($) => $.issues.inline_run.selecting_tier_attempt, { attempt, max: maxAttempts })
+    : tMoct(($) => $.issues.inline_run.selecting_tier);
   const selectionHistory = selectingTier
     ? (task.failover_history ?? []).map((hop) => `${hop.tier_name || hop.tier_id || "?"}: ${hop.reason || ""}`).join("\n")
     : "";
-  const summary = task.status === "queued" ? t(($) => $.inline_run.queued)
-    : task.status === "dispatched" ? t(($) => $.inline_run.starting)
-    : task.status === "waiting_local_directory" ? t(($) => $.inline_run.waiting_directory)
+  const summary = task.status === "queued" ? tMoct(($) => $.issues.inline_run.queued)
+    : task.status === "dispatched" ? tMoct(($) => $.issues.inline_run.starting)
+    : task.status === "waiting_local_directory" ? tMoct(($) => $.issues.inline_run.waiting_directory)
     : activitySummary;
   const showProgress = active && !hasReply;
   // While the run is active and un-answered, the agent's most recent prose is
@@ -270,23 +272,23 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
         return content.length > 0 ? content : null;
       })()
     : null;
-  const activityLabel = t(($) => $.inline_run.view_activity);
-  const stepLabel = steps.length > 0 ? t(($) => $.inline_run.steps, { count: steps.length }) : "";
+  const activityLabel = tMoct(($) => $.issues.inline_run.view_activity);
+  const stepLabel = steps.length > 0 ? tMoct(($) => $.issues.inline_run.steps, { count: steps.length }) : "";
   const transcript = fullLogOpen && <AgentTranscriptDialog open onOpenChange={setFullLogOpen}
     task={task} items={items} agentName={name} isLive={active} finalFocus={logFromKeyboard}
-    contentState={isPending ? <p role="status" className="text-body text-muted-foreground">{t(($) => $.inline_run.loading)}</p>
-      : isError ? <div role="alert" className="text-body text-destructive">{t(($) => $.inline_run.load_failed)}
-        <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button>
+    contentState={isPending ? <p role="status" className="text-body text-muted-foreground">{tMoct(($) => $.issues.inline_run.loading)}</p>
+      : isError ? <div role="alert" className="text-body text-destructive">{tMoct(($) => $.issues.inline_run.load_failed)}
+        <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{tMoct(($) => $.issues.inline_run.try_again)}</button>
       </div> : undefined} />;
   const stopButton = active && <RunStopControl task={task} />;
   const fullLogButton = <Tooltip>
     <TooltipTrigger render={<Button type="button" size="icon-sm" variant="ghost"
       className="text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50"
-      aria-label={t(($) => $.inline_run.full_log)} aria-haspopup="dialog" aria-expanded={fullLogOpen}
+      aria-label={tMoct(($) => $.issues.inline_run.full_log)} aria-haspopup="dialog" aria-expanded={fullLogOpen}
       onClick={openFullLog}>
       <ScrollText aria-hidden className="size-3.5" />
     </Button>} />
-    <TooltipContent>{t(($) => $.inline_run.full_log)}</TooltipContent>
+    <TooltipContent>{tMoct(($) => $.issues.inline_run.full_log)}</TooltipContent>
   </Tooltip>;
   // Before the agent session starts there is no transcript to open.
   const hasTranscript = !PRE_RUN_STATUSES.includes(task.status);
@@ -339,12 +341,12 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
           </div>
         </div>
         {expanded && <div ref={state.disclosure.contentRef} id={regionId} className="mt-1.5 ml-6 min-w-0 space-y-1">
-          {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
-          {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
-            <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}
-          {!isPending && !isError && rows.length === 0 && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.empty)}</p>}
+          {isPending && <p className="text-caption text-muted-foreground">{tMoct(($) => $.issues.inline_run.loading)}</p>}
+          {isError && <div role="alert" className="text-caption text-destructive">{tMoct(($) => $.issues.inline_run.load_failed)}
+            <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{tMoct(($) => $.issues.inline_run.try_again)}</button></div>}
+          {!isPending && !isError && rows.length === 0 && <p className="text-caption text-muted-foreground">{tMoct(($) => $.issues.inline_run.empty)}</p>}
           {rows.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground hover:text-foreground"
-            onClick={() => setVisibleCount((count) => count + 12)}>{t(($) => $.inline_run.show_earlier, { count: rows.length - visibleCount })}</button>}
+            onClick={() => setVisibleCount((count) => count + 12)}>{tMoct(($) => $.issues.inline_run.show_earlier, { count: rows.length - visibleCount })}</button>}
           {interleaveSteers(rows.slice(-visibleCount), steers, rows.length > visibleCount).map((item) => "steer" in item
             ? <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />
             : <InlineStep key={item.row.seq} row={item.row} live={active} formatText={formatText} />)}
@@ -354,7 +356,7 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
     );
   }
   return (
-    <section aria-label={t(($) => $.inline_run.label, { name })}
+    <section aria-label={tMoct(($) => $.issues.inline_run.label, { name })}
       className={cn("@container/run min-w-0 py-2", className)} data-run-id={task.id}>
       <div ref={animationVisibility.ref} className="flex min-h-7 min-w-0 items-center gap-2" data-run-summary-row>
         {showIdentity && <>
@@ -434,12 +436,12 @@ export function InlineCommentRun({ run, className, viewState, showIdentity = fal
           </p>
         </TruncatedTooltip>}
         {expanded && <div ref={state.disclosure.contentRef} id={regionId} className="mt-2 min-w-0 space-y-1">
-          {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
-          {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
-            <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}
-          {!isPending && !isError && rows.length === 0 && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.empty)}</p>}
+          {isPending && <p className="text-caption text-muted-foreground">{tMoct(($) => $.issues.inline_run.loading)}</p>}
+          {isError && <div role="alert" className="text-caption text-destructive">{tMoct(($) => $.issues.inline_run.load_failed)}
+            <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{tMoct(($) => $.issues.inline_run.try_again)}</button></div>}
+          {!isPending && !isError && rows.length === 0 && <p className="text-caption text-muted-foreground">{tMoct(($) => $.issues.inline_run.empty)}</p>}
           {rows.length > visibleCount && <button type="button" className="py-1 text-caption text-muted-foreground hover:text-foreground"
-            onClick={() => setVisibleCount((count) => count + 12)}>{t(($) => $.inline_run.show_earlier, { count: rows.length - visibleCount })}</button>}
+            onClick={() => setVisibleCount((count) => count + 12)}>{tMoct(($) => $.issues.inline_run.show_earlier, { count: rows.length - visibleCount })}</button>}
           {interleaveSteers(rows.slice(-visibleCount), steers, rows.length > visibleCount).map((item) => "steer" in item
             ? <InlineSteer key={`steer:${item.steer.id}`} steer={item.steer} />
             : <InlineStep key={item.row.seq} row={item.row} live={active} formatText={formatText} />)}
@@ -503,24 +505,24 @@ function interleaveSteers(rows: TraceRow[], steers: DeliveredSteer[], hasEarlier
 }
 
 function InlineSteer({ steer }: { steer: DeliveredSteer }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const { getActorName } = useActorName();
   const name = getActorName(steer.actorType, steer.actorId);
   const summary = traceEventSummary({ type: "text", content: steer.content });
   return <div className="flex min-w-0 items-center gap-2 rounded-xs bg-brand/7 px-1 py-1.5 text-caption dark:bg-brand/12" data-steer-comment={steer.id}>
     <CornerDownRight aria-hidden className="size-3.5 shrink-0 text-brand" />
     <span className="min-w-0 flex-1 truncate" title={steer.content}>
-      <span className="font-medium">{t(($) => $.inline_run.steer_step, { name })}</span>
+      <span className="font-medium">{tMoct(($) => $.issues.inline_run.steer_step, { name })}</span>
       <span className="text-muted-foreground"> · {summary}</span>
     </span>
     <span className="inline-flex shrink-0 items-center gap-0.5 text-micro text-success">
-      <Check aria-hidden className="size-3" />{t(($) => $.inline_run.steer_step_read)}
+      <Check aria-hidden className="size-3" />{tMoct(($) => $.issues.inline_run.steer_step_read)}
     </span>
   </div>;
 }
 
 function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; formatText: (text: string) => string }) {
-  const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const [open, setOpen] = useState(false);
   const disclosure = useRunDisclosureMotion(open);
   const [limit, setLimit] = useState(12);
@@ -538,9 +540,9 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
   const summary = call
     ? toolSummary || row.tool
     : grouped ? toolSummary ? `${row.tool} · ${toolSummary}` : row.tool
-    : row.kind === "text" ? traceEventSummary({ ...row.item, content: redactSecrets(formatText(row.item.content ?? "")) }) || t(($) => $.inline_run.message)
-    : row.kind === "thinking" ? thinkingPreview(row.item.content, formatText) || t(($) => $.inline_run.thinking)
-    : t(($) => $.inline_run.error);
+    : row.kind === "text" ? traceEventSummary({ ...row.item, content: redactSecrets(formatText(row.item.content ?? "")) }) || tMoct(($) => $.issues.inline_run.message)
+    : row.kind === "thinking" ? thinkingPreview(row.item.content, formatText) || tMoct(($) => $.issues.inline_run.thinking)
+    : tMoct(($) => $.issues.inline_run.error);
   const tooltip = call && toolSummary ? `${row.tool} · ${toolSummary}` : summary;
   return <details className="min-w-0 text-caption" onToggle={onToggle}>
     <TruncatedTooltip content={tooltip}>
@@ -549,7 +551,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
           : <Icon aria-hidden className={cn("size-3.5 shrink-0", error ? "text-destructive" : "text-muted-foreground")} />}
         <span className={cn("min-w-0 flex-1 truncate", error && "text-destructive")}>{summary}</span>
         {(grouped || call) && <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
-          {grouped ? t(($) => $.inline_run.steps, { count: row.steps.length }) : detailsHidden ? <HiddenDetails /> : row.tool}
+          {grouped ? tMoct(($) => $.issues.inline_run.steps, { count: row.steps.length }) : detailsHidden ? <HiddenDetails /> : row.tool}
         </span>}
         <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0 text-muted-foreground", open && "rotate-90")} />
       </summary>
@@ -557,14 +559,14 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
     {open && <div ref={disclosure.contentRef} className="min-w-0 space-y-2 overflow-hidden pl-5.5">
       {grouped ? <>
         {row.steps.length > limit && <button type="button" className="py-1 text-muted-foreground" onClick={() => setLimit((value) => value + 12)}>
-          {t(($) => $.inline_run.show_earlier, { count: row.steps.length - limit })}</button>}
+          {tMoct(($) => $.issues.inline_run.show_earlier, { count: row.steps.length - limit })}</button>}
         {row.steps.slice(-limit).map((step) => <InlineStep key={step.seq} row={step} live={live} formatText={formatText} />)}
       </> : call ? <>
         {detailsHidden ? <HiddenDetailsNotice className="space-y-0.5 py-1" /> : <>
           {row.call && <StepBody item={row.call} />}
           {row.result && <StepBody item={row.result} />}
         </>}
-        {pending && <p className="text-muted-foreground">{t(($) => $.inline_run.waiting_result)}</p>}
+        {pending && <p className="text-muted-foreground">{tMoct(($) => $.issues.inline_run.waiting_result)}</p>}
       </> : <StepBody item={row.item} />}
     </div>}
   </details>;

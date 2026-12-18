@@ -2775,6 +2775,11 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 
 	resp.AutopilotOrigin = h.issueAutopilotOriginDetail(r.Context(), issue, hidden)
 
+	// M-999: the detail surface renders the same bound-identity tier stamp as
+	// list / board / inbox, so a reload or view switch never shows a different
+	// tier (or none).
+	h.hydrateIssueRunStampPtrs(r.Context(), issue.WorkspaceID, []*IssueResponse{&resp})
+
 	if writeQueryCancellation(w, r, r.Context().Err()) {
 		return
 	}
@@ -2820,6 +2825,8 @@ func (h *Handler) ListChildIssues(w http.ResponseWriter, r *http.Request) {
 		}
 		resp[i].Labels = &labels
 	}
+	// M-999: child rows carry the same bound-identity tier stamp as the list.
+	h.hydrateIssueRunStamps(r.Context(), issue.WorkspaceID, resp)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issues": resp,
 	})
@@ -2912,6 +2919,8 @@ func (h *Handler) ListChildrenByParents(w http.ResponseWriter, r *http.Request) 
 		}
 		resp[i].Labels = &labels
 	}
+	// M-999: batched child rows carry the same bound-identity tier stamp as the list.
+	h.hydrateIssueRunStamps(r.Context(), wsUUID, resp)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issues": resp,
 	})
@@ -4691,28 +4700,6 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	assigneeChanged := (req.AssigneeType != nil || req.AssigneeID != nil || handoff != nil) &&
 		(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 	statusChanged := (req.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
-	// M-788 S1 / M-843: a feedback-linked card changing status syncs the
-	// report: entering cancelled -> dismissed (from any prior status); leaving
-	// an initial unstarted status (triage/todo/backlog) for a working status
-	// -> triaged. Best-effort and silent; the guards keep a later move from
-	// double-firing (the row is already triaged/dismissed by then).
-	if statusChanged && issue.Status != prevIssue.Status {
-		// Dismissed on entering cancelled (any prior status).
-		if issue.Status == "cancelled" {
-			if _, err := h.Queries.MarkFeedbackDismissed(r.Context(), issue.ID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				slog.Warn("mark feedback dismissed failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
-			}
-		} else {
-			// Triaged when leaving an initial unstarted status.
-			initial := prevIssue.Status == feedbackTriageStatus || prevIssue.Status == "todo" || prevIssue.Status == "backlog"
-			stillInitial := issue.Status == feedbackTriageStatus || issue.Status == "todo" || issue.Status == "backlog"
-			if initial && !stillInitial {
-				if _, err := h.Queries.MarkFeedbackTriaged(r.Context(), issue.ID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					slog.Warn("mark feedback triaged failed", append(logger.RequestAttrs(r), "error", err, "issue_id", id)...)
-				}
-			}
-		}
-	}
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority
 	// project_changed gates the client's per-project issue-list refetch the way
 	// status/assignee flags gate theirs. Without it the client must diff
@@ -4866,6 +4853,10 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if statusChanged || prevIssue.ParentIssueID != issue.ParentIssueID || prevIssue.Stage != issue.Stage {
 		h.processChildEvents(r.Context(), issue.ParentIssueID, prevIssue.ParentIssueID)
 	}
+
+	// M-999: the update response carries the same bound-identity tier stamp as
+	// the list / detail responses, so an optimistic row update never drops it.
+	h.hydrateIssueRunStampPtrs(r.Context(), issue.WorkspaceID, []*IssueResponse{&resp})
 
 	// The broadcast reaches every member; the caller's own copy names the
 	// original only when the caller can see it.

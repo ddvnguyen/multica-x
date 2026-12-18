@@ -4,6 +4,9 @@
     "loading": "正在加载状态...",
     "add": "添加状态",
     "show_archived": "显示已归档（{{count}}）",
+    "closes_barrier": "关闭阶段屏障",
+    "closes_barrier_hint": "当任务进入此状态时，后续阶段的子任务将不再等待。手动阻塞仍仅在 Done 或 Cancelled 时关闭。更改此设置不会更新现有任务；已设置的阻塞唤醒会在下一个周期评估。",
+    "closes_barrier_failed": "无法保存屏障设置。",
     "archived_badge": "已归档",
     "archived_hint": "已从看板和状态选择器中移除。",
     "reorder_failed": "排序保存失败。",
@@ -192,188 +195,6 @@
       "quick": "智能体创建",
       "manual": "手动创建",
       "unsupported": "智能体创建时不支持此字段"
-    }
-  },
-  "appearance": {
-    "reset": "恢复默认",
-    "color": {
-      "title": "颜色"
-    },
-    "mode": {
-      "title": "模式",
-      "light": "浅色",
-      "dark": "深色",
-      "system": "跟随系统"
-    },
-    "theme": {
-      "title": "主题",
-      "description": "全局的颜色、边框、阴影和圆角。",
-      "default": "默认",
-      "pop": "波普",
-      "built_in": "内置",
-      "installed": "已安装",
-      "remove": "移除 {{name}}",
-      "safe_mode": "安全模式：关闭这个窗口之前，你的主题暂停生效。",
-      "safe_mode_exit": "恢复我的主题",
-      "folder": "主题文件夹",
-      "folder_problems": "主题文件夹里有主题没通过检查。修改后保存即可；在此之前继续使用最后一个通过检查的版本。"
-    },
-    "import": {
-      "button": "导入主题",
-      "from_zip": "主题文件（.zip）",
-      "from_folder": "主题文件夹",
-      "storage_full": "这台设备的存储空间不够保存这个主题。移除别的主题后再试。",
-      "confirm_title": "安装\"{{name}}\"？",
-      "warning": "主题可以改变每个页面的样式，包括弹窗和警告。只安装你信任的人做的主题。",
-      "author": "作者",
-      "version": "版本",
-      "replaces": "{{to}}（替换 {{from}}）",
-      "includes": "包含",
-      "cancel": "取消",
-      "confirm": "安装并使用",
-      "error_title": "无法安装这个主题",
-      "error_description": "没有做任何改动。主题文件有以下问题：",
-      "close": "关闭",
-      "has_options_other": "{{count}} 个选项",
-      "has_assets_other": "{{count}} 个字体和图片",
-      "beta": "Beta",
-      "beta_note": "自定义主题处于 Beta 阶段。主题用到的变量和清单可能会变，主题可能需要更新。"
-    },
-    "store": {
-      "manage": "管理",
-      "title": "主题",
-      "description": "你安装的主题，以及社区制作的主题。",
-      "description_local": "你安装的主题。",
-      "search": "搜索主题",
-      "installed_only": "只看已安装",
-      "showing_other": "共 {{count}} 个主题",
-      "installed": "已安装",
-      "loading": "正在加载主题",
-      "error": "无法加载主题商店，请稍后重试。",
-      "retry": "重试",
-      "none_installed": "还没有安装任何主题。",
-      "no_results": "没有与\"{{query}}\"匹配的主题。",
-      "by": "作者：{{author}}",
-      "downloads_other": "{{downloads}} 次下载",
-      "source": "在 GitHub 上查看 {{repo}}",
-      "no_preview": "暂无预览",
-      "screenshot_alt": "{{name}}（{{mode}}模式）",
-      "install": "安装",
-      "installing": "正在安装...",
-      "use": "使用",
-      "in_use": "使用中",
-      "update": "更新到 {{version}}",
-      "remove": "移除",
-      "taken": "已安装同 ID 的主题",
-      "installed_toast": "已安装\"{{name}}\"。",
-      "updated": "已将\"{{name}}\"更新到 {{version}}。",
-      "install_failed": "无法安装\"{{name}}\"",
-      "warning": "主题可以改变每个页面的样式，包括对话框和警告。商店主题会经过自动检查，但均由社区制作。"
-    },
-    "updates": {
-      "title": "商店主题",
-      "description_other": "你从商店安装了 {{count}} 个主题。",
-      "check": "检查更新",
-      "checking": "正在检查...",
-      "up_to_date": "商店主题都是最新版本。",
-      "update_all": "全部更新（{{count}}）"
-    },
-    "own": {
-      "title": "制作自己的主题",
-      "description": "在对话或任务里让任意智能体帮你做一个，从 .zip 或文件夹导入主题，或从当前主题的副本开始。"
-    },
-    "tools": {
-      "duplicate": "复制\"{{name}}\"为新主题",
-      "open_folder": "打开主题文件夹",
-      "guide": "如何制作主题",
-      "duplicated_web": "已下载 {{file}}。解压后编辑 theme.css，再导入这个文件夹。",
-      "duplicated_desktop": "已在主题文件夹中创建\"{{name}}\"。保存 theme.css 后改动立即生效。",
-      "duplicate_failed": "无法创建副本：{{error}}"
-    },
-    "theme_options": {
-      "title": "主题选项",
-      "description": "由 {{name}} 提供。",
-      "reset": "恢复主题默认"
-    },
-    "ui_text": {
-      "title": "界面文字",
-      "description": "菜单、按钮、列表、侧边栏和标题。"
-    },
-    "latin_font": {
-      "title": "西文字体"
-    },
-    "ui_font": {
-      "inter": "默认",
-      "system": "系统",
-      "serif": "衬线",
-      "mono": "等宽"
-    },
-    "cjk_font": {
-      "title": "中文字体",
-      "description": "汉字字形；日文、韩文跟着这里走。",
-      "sans": "黑体",
-      "serif": "宋体",
-      "kai": "楷体",
-      "built_in": "内置",
-      "local": "本机字体",
-      "load_local": "显示本机字体...",
-      "loading": "正在查找字体...",
-      "none": "这台设备上没有含汉字的字体。",
-      "load_failed": "无法读取本机字体。",
-      "sample": "永和九年，岁在癸丑"
-    },
-    "follow_ui": "跟随界面",
-    "theme_font": "主题字体",
-    "font_size": {
-      "title": "字号",
-      "description": "只调整文字大小，间距和布局不变。",
-      "value": "{{size}} px",
-      "default": "{{size}} px · 默认"
-    },
-    "content_text": {
-      "title": "内容文字",
-      "description": "任务描述、评论、对话和文档里的正文。",
-      "sample": "描述和评论需要整段阅读，可以换成更适合阅读的字体；列表和按钮仍然保持紧凑。"
-    },
-    "code_font": {
-      "title": "代码字体",
-      "description": "代码块、行内代码和日志。",
-      "geist": "默认",
-      "jetbrains": "连字",
-      "system": "系统等宽"
-    },
-    "content_size": {
-      "title": "字号",
-      "description": "只改内容文字，默认跟随界面。",
-      "follow": "跟随界面字号"
-    },
-    "content_leading": {
-      "title": "行高",
-      "compact": "紧凑",
-      "default": "标准",
-      "relaxed": "宽松"
-    },
-    "layout": {
-      "title": "布局与辅助功能"
-    },
-    "density": {
-      "title": "信息密度",
-      "description": "任务列表、搜索结果和侧边栏的行高，以及看板的间距。",
-      "compact": "紧凑",
-      "default": "标准",
-      "comfortable": "宽松"
-    },
-    "ui_scaling": {
-      "title": "界面缩放",
-      "description": "缩放整个界面，保存在本设备。"
-    },
-    "reduce_motion": {
-      "title": "减少动态效果",
-      "description": "关闭动画和过渡效果。未开启此选项时，仍遵循系统设置。"
-    },
-    "high_contrast": {
-      "title": "提高对比度",
-      "description": "次要文字更深，边框更明显。"
     }
   },
   "shortcuts": {
@@ -814,6 +635,19 @@
   "properties": {
     "title": "属性",
     "description": "为任务添加自定义字段。",
+    "create_form": {
+      "title": "新建任务表单",
+      "description": "选择手动新建任务表单中显示哪些自定义属性、显示顺序以及哪些为必填项。",
+      "empty": "创建属性以配置新建任务表单。",
+      "show": "显示",
+      "required": "必填",
+      "show_aria": "在新建任务表单中显示 {{name}}",
+      "required_aria": "在新建任务表单中将 {{name}} 设为必填",
+      "move_up": "上移 {{name}}",
+      "move_down": "下移 {{name}}",
+      "saved": "新建任务表单已保存。",
+      "save_failed": "无法保存新建任务表单。"
+    },
     "search_placeholder": "按名称筛选...",
     "new_property": "新建属性",
     "show_archived": "显示已归档",
@@ -1026,111 +860,6 @@
       "toast_save_failed": "保存 Git 身份失败"
     }
   },
-  "notifications": {
-    "title": "收件箱",
-    "description": "决定哪些动态会进入\"工作\"侧边栏的收件箱。关闭后不再产生这类通知，重新打开也找不回关闭期间的通知。",
-    "categories": {
-      "direct": "与你直接相关",
-      "issues": "你订阅的任务",
-      "projects": "你订阅的项目",
-      "agents": "智能体"
-    },
-    "others_issues": {
-      "label": "别人的任务",
-      "description": "分配给他人或他人智能体、你仅因创建、评论或被 @ 而订阅的任务。关键更新包括 @你、你参与讨论的新回复，以及（开启状态变更时）审核中、已阻塞、已完成等需要人工关注的状态。",
-      "key_updates": "仅关键更新",
-      "all": "全部动态"
-    },
-    "leaving": {
-      "title": "移出收件箱",
-      "description": "通知不会因为已读而离开收件箱。",
-      "manual_label": "手动归档",
-      "manual_description": "在侧边栏行上或通知详情顶部点归档",
-      "manual_value": "随时",
-      "auto_label": "自动归档我处理过的任务",
-      "auto_description": "只算你自己的操作。归档后有新动态，会重新进收件箱。",
-      "auto_presets": {
-        "never": "从不",
-        "completed": "完成任务时",
-        "handled": "完成或触发智能体时",
-        "custom": "自定义",
-        "custom_item": "自定义..."
-      },
-      "auto_recommended": "推荐",
-      "auto_groups": {
-        "settle": "处理",
-        "tidy": "整理"
-      },
-      "auto_actions": {
-        "completed": "完成",
-        "agent_trigger": "触发智能体",
-        "comment": "回复",
-        "status": "推进状态",
-        "assignee": "转交",
-        "priority": "改优先级",
-        "project": "改项目",
-        "dates": "改日期",
-        "labels": "改标签"
-      },
-      "archived_label": "已归档的通知",
-      "archived_description": "可以在这里找回并取消归档",
-      "archived_action": "查看已归档"
-    },
-    "toast_failed": "更新通知设置失败",
-    "groups": {
-      "assignments": {
-        "label": "分配",
-        "description": "你被分配或取消分配某个任务时"
-      },
-      "status_changes": {
-        "label": "状态变更",
-        "description": "你订阅的任务状态变化时（例如待办、进行中、已完成）"
-      },
-      "comments": {
-        "label": "评论",
-        "description": "你订阅的任务有新评论时"
-      },
-      "squad_handoffs": {
-        "label": "包含小队内部交接",
-        "description": "小队队长给成员派活、成员向队长回报的评论。@你、智能体运行失败和小队收尾时的最终回报照常通知。"
-      },
-      "mentions": {
-        "label": "提及",
-        "description": "有人 @ 你时，包括 @all 和 @squad"
-      },
-      "reactions": {
-        "label": "表情回应",
-        "description": "有人对你创建的任务或你写的评论添加表情时"
-      },
-      "updates": {
-        "label": "优先级与截止日期",
-        "description": "你订阅的任务优先级或截止日期变更时"
-      },
-      "new_issues": {
-        "label": "新任务",
-        "description": "你订阅的项目中有新任务创建时"
-      },
-      "agent_activity": {
-        "label": "智能体活动",
-        "description": "智能体运行失败，或智能体请求的应用操作被拦截、过期时"
-      },
-      "chat_replies": {
-        "label": "包含聊天回复"
-      }
-    },
-    "system": {
-      "title": "系统通知",
-      "label": "Multica 在后台时显示系统通知"
-    },
-    "browser": {
-      "label": "浏览器通知",
-      "hint": "允许此浏览器为收件箱通知和聊天回复显示横幅。",
-      "enable": "启用",
-      "granted": "当前浏览器可以弹出通知横幅。",
-      "denied": "已被浏览器拦截。请在浏览器设置中为本站点开启通知权限。",
-      "enabled_badge": "已启用"
-    }
-  },
   "tokens": {
     "title": "API Token",
     "description": "个人访问 token 让 CLI 和外部集成可以代表你的账号进行身份验证。可通过 multica login --token 使用，或在调用 API 时作为 Bearer token 发送。",
@@ -1231,9 +960,6 @@
     "cancel": "取消",
     "confirm": "删除工作区",
     "deleting": "删除中..."
-  },
-  "labs": {
-    "toast_failed": "更新设置失败"
   },
   "github": {
     "master_description_off": "GitHub 功能已暂停，已有数据保留。",
@@ -1501,51 +1227,6 @@
     "toast_disconnected": "已断开 Telegram 机器人",
     "toast_disconnect_failed": "断开失败",
     "bot_token_label": "机器人 token"
-  },
-  "repositories": {
-    "section_title": "代码仓库",
-    "description": "智能体可使用这些仓库处理代码。",
-    "url_placeholder": "https://git.example.com/org/repo.git 或 git@git.example.com:org/repo.git",
-    "description_placeholder": "描述（例如：Go 后端 + Next.js 前端）",
-    "add": "添加仓库",
-    "connect_github": "连接 GitHub",
-    "choose_from_github": "从 GitHub 选择",
-    "github_browse_not_configured": "浏览仓库需要配置 GITHUB_APP_ID 和 GITHUB_APP_PRIVATE_KEY。",
-    "github_connect_failed": "无法连接 GitHub，请重试。",
-    "github_picker_title": "选择 GitHub 仓库",
-    "github_picker_description": "已有手动配置不受影响。",
-    "github_account": "GitHub 账号",
-    "github_search_placeholder": "搜索已加载的仓库",
-    "github_loading": "正在加载仓库...",
-    "github_load_failed": "无法从 GitHub 加载仓库，请检查安装权限后重试。",
-    "github_empty": "该安装下没有可访问的仓库。",
-    "github_no_search_results": "已加载的仓库中没有匹配项。",
-    "github_private": "私有",
-    "github_archived": "已归档",
-    "github_added": "已添加",
-    "github_load_more": "加载更多",
-    "github_selected_count": "已选择 {{count}} 个",
-    "github_cancel": "取消",
-    "github_import": "添加 {{count}} 个仓库",
-    "github_import_other": "添加 {{count}} 个仓库",
-    "save": "保存",
-    "saving": "保存中...",
-    "empty": "暂无仓库。",
-    "edit_aria": "编辑仓库",
-    "delete_confirm_title": "删除代码仓库？",
-    "delete_confirm_description": "此代码仓库将立即从工作区中移除。",
-    "delete_confirm_cancel": "取消",
-    "delete_confirm_action": "删除仓库",
-    "manage_hint": "只有管理员和所有者可以管理代码仓库。",
-    "toast_save_failed": "保存代码仓库失败",
-    "add_manually": "输入 URL...",
-    "add_title": "添加仓库",
-    "edit_title": "编辑仓库",
-    "edit": "编辑",
-    "url_label": "仓库 URL",
-    "description_label": "描述",
-    "duplicate": "这个仓库已经添加过了。",
-    "actions_aria": "{{url}} 的操作"
   },
   "desktop": {
     "tabs": {

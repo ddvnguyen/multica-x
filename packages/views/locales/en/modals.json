@@ -57,8 +57,7 @@
     "report_include_screenshot": "Include screenshot",
     "report_include_screenshot_hint": "Captures this dialog. Popups outside it and embedded videos may appear blank.",
     "report_include_logs": "Include recent errors and API calls",
-    "report_screenshot_attached": "Screenshot attached",
-    "view_reports": "View reports"
+    "report_screenshot_attached": "Screenshot attached"
   },
   "issue_picker": {
     "search_placeholder": "Search issues...",
@@ -177,6 +176,7 @@
     "repos_remove_aria": "Remove {{repo}}"
   },
   "create_issue": {
+    "property_required": "Required",
     "sr_manual": "New Issue",
     "sr_agent": "Create issue with agent",
     "manual_breadcrumb": "Create manually",

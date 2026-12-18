@@ -415,3 +415,35 @@ func AllReasons() []Reason {
 	copy(out, allReasons)
 	return out
 }
+
+// infraFailureReasons are terminal reasons attributable to the runtime,
+// provider, or scheduler rather than to the work a task was doing. Re-running
+// the same task on its original agent cannot repair them, so the automatic
+// hand-back to a delegating coordinator may be suppressed. The set is
+// explicit: adding a reason changes user-visible recovery behavior and must
+// be covered by tests.
+var infraFailureReasons = map[Reason]bool{
+	ReasonQueuedExpired:                    true,
+	ReasonTierExhausted:                    true,
+	ReasonRuntimeOffline:                   true,
+	ReasonRuntimeReconnectTimeout:          true,
+	ReasonRuntimeRecovery:                  true,
+	ReasonIdleWatchdog:                     true,
+	ReasonPromptPolicyRefused:              true,
+	ReasonAgentProviderAuthOrAccess:        true,
+	ReasonAgentProviderQuotaLimit:          true,
+	ReasonAgentProviderCapacityOrRateLimit: true,
+	ReasonAgentProviderServerError:         true,
+	ReasonAgentProviderNetwork:             true,
+	ReasonAgentModelNotFoundOrUnavailable:  true,
+	ReasonAgentRuntimeVersionUnsupported:   true,
+	ReasonAgentRuntimeMissingExecutable:    true,
+}
+
+// IsInfraFailure reports whether reason is an infrastructure or provider
+// failure that a coordinator re-run cannot repair. Empty and unrecognized
+// reasons are deliberately not classified as infra: an unknown failure must
+// keep its existing recovery path until it is classified explicitly.
+func IsInfraFailure(reason string) bool {
+	return reason != "" && infraFailureReasons[Reason(reason)]
+}

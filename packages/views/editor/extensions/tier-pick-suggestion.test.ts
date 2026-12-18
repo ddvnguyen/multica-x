@@ -55,6 +55,7 @@ function member(overrides: Record<string, unknown>) {
     model: "gpt-5",
     runtime_id: "rt-1",
     provider_slots: 1,
+    resume_concurrency: 0,
     enabled: true,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",

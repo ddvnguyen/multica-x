@@ -97,6 +97,30 @@
     "empty": "Your inbox is empty",
     "open_memory": "Open Memory"
   },
+  "digest": {
+    "loading": "Loading your return digest...",
+    "load_failed": "Couldn't load your return digest",
+    "retry": "Retry",
+    "empty": "Nothing is waiting on you right now",
+    "pending_waits": "Pending waits",
+    "pending_waits_empty": "No questions are waiting for a person.",
+    "open_plans": "Open plans",
+    "open_plans_empty": "No plans are awaiting review.",
+    "auto_defaulted": "Recently auto-defaulted",
+    "auto_defaulted_empty": "Nothing was auto-defaulted recently.",
+    "untitled_question": "Question text unavailable",
+    "untitled_plan": "Untitled plan",
+    "chosen_answer": "Chosen default",
+    "answer_none": "No answer recorded",
+    "auto_answered": "Auto-answered",
+    "open_issue": "Open issue",
+    "confirm": "Confirm",
+    "reopen": "Reopen",
+    "confirmed": "Confirmed as the answer",
+    "reopened": "Reopened for a decision",
+    "stale_card": "This card already changed. The digest will refresh.",
+    "action_failed": "Could not update the question card"
+  },
   "types": {
     "issue_assigned": "Assigned",
     "issue_subscribed": "Subscribed",
@@ -132,7 +156,8 @@
     "blockers_done": "Waiting tasks ended",
     "agent_question": "Needs your answer",
     "plan_review": "Plan ready for review",
-    "memory_pending": "Memory waiting for approval"
+    "memory_pending": "Memory waiting for approval",
+    "owner_return_digest": "Owner returned"
   },
   "labels": {
     "set_status_to": "Set status to",

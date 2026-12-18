@@ -118,6 +118,7 @@ import {
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
+import { OwnerReturnDigest } from "./owner-return-digest";
 import { InboxEmptyState } from "./inbox-empty-state";
 import { InboxKeptActions, useKeptInboxRowText } from "./inbox-kept-actions";
 import { InboxSettledMoreMenu } from "./inbox-more-menu";
@@ -1214,6 +1215,8 @@ export function InboxPage() {
         <AppCallQuotaNotice item={detailItem} />
       ) : detailItem.type === "quick_create_failed" ? (
         <QuickCreateFailedNotice item={detailItem} />
+      ) : detailItem.type === "owner_return_digest" ? (
+        <OwnerReturnDigest workspaceId={wsId} />
       ) : detailItem.type === "project_owner_joined" && detailItem.details?.joined_by ? (
         <div className="mt-4 text-body leading-relaxed text-foreground">
           {t(($) => $.detail.project_owner_joined_body, { name: detailItem.details.joined_by })}

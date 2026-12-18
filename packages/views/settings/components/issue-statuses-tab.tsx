@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   ArrowLeft,
@@ -36,6 +36,9 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useAuthStore } from "@multica/core/auth";
 import { derivePRMergeStatus } from "@multica/core/github";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { api } from "@multica/core/api";
+import { workspaceKeys } from "@multica/core/workspace/queries";
+import type { Workspace } from "@multica/core/types";
 import { issueStatusArchiveConflictCount, createIssueStatusListStore } from "@multica/core/issue-statuses";
 import { baselineFromQuery } from "@multica/core/issue-views/baseline";
 import { IssueSurfaceWithStore } from "../../issues/surface/issue-surface";
@@ -132,6 +135,35 @@ export function IssueStatusesTab({
   const { t } = useT("settings");
   const wsId = useWorkspaceId();
   const navigation = useNavigation();
+  const qc = useQueryClient();
+  const workspace = useCurrentWorkspace();
+  const [savingBarrier, setSavingBarrier] = useState(false);
+
+  const barrierClosingStatuses = useMemo(() => {
+    const raw = (workspace?.settings as Record<string, unknown> | undefined)?.barrier_closing_statuses;
+    return Array.isArray(raw) ? raw.filter((value): value is string => typeof value === "string") : [];
+  }, [workspace?.settings]);
+
+  const toggleBarrierClosing = async (statusKey: string) => {
+    if (!workspace || !isAdmin || savingBarrier) return;
+    const next = barrierClosingStatuses.includes(statusKey)
+      ? barrierClosingStatuses.filter((key) => key !== statusKey)
+      : [...barrierClosingStatuses, statusKey];
+    setSavingBarrier(true);
+    try {
+      // Only the key being edited is sent; the server merges workspace.settings.
+      const updated = await api.updateWorkspace(workspace.id, {
+        settings: { barrier_closing_statuses: next },
+      });
+      qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
+        old?.map((ws) => (ws.id === updated.id ? updated : ws)),
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t(($) => $.issue_statuses.closes_barrier_failed));
+    } finally {
+      setSavingBarrier(false);
+    }
+  };
 
   const [showArchived, setShowArchived] = useState(false);
   const [createCategory, setCreateCategory] = useState<IssueStatusCategory | null>(null);
@@ -220,6 +252,9 @@ export function IssueStatusesTab({
                   setPendingArchive(entry); setArchiveOpen(true);
                 }}
                 onViewIssues={viewIssues}
+                barrierClosingStatuses={barrierClosingStatuses}
+                barrierSaving={savingBarrier}
+                onToggleBarrier={toggleBarrierClosing}
               />
             ))}
           </div>
@@ -276,6 +311,9 @@ function CategorySection({
   onEdit,
   onArchive,
   onViewIssues,
+  barrierClosingStatuses,
+  barrierSaving,
+  onToggleBarrier,
 }: {
   category: IssueStatusCategory;
   entries: IssueStatusEntry[];
@@ -288,6 +326,9 @@ function CategorySection({
   onEdit: (status: IssueStatusEntry) => void;
   onArchive: (status: IssueStatusEntry) => void;
   onViewIssues: (status: IssueStatusEntry) => void;
+  barrierClosingStatuses: string[];
+  barrierSaving: boolean;
+  onToggleBarrier: (statusKey: string) => void;
 }) {
   const { t } = useT("settings");
   const wsId = useWorkspaceId();
@@ -400,6 +441,9 @@ function CategorySection({
                   onEdit={() => onEdit(entry)}
                   onArchive={() => onArchive(entry)}
                   onViewIssues={() => onViewIssues(entry)}
+                  closesBarrier={barrierClosingStatuses.includes(entry.key)}
+                  barrierSaving={barrierSaving}
+                  onToggleBarrier={() => onToggleBarrier(entry.key)}
                   onMoveUp={canMove && activeIndex > 0
                     ? () => move(index, order.findIndex((s) => s.id === sortableIds[activeIndex - 1]))
                     : undefined}
@@ -429,6 +473,9 @@ function StatusRow({
   onEdit,
   onArchive,
   onViewIssues,
+  closesBarrier,
+  barrierSaving,
+  onToggleBarrier,
   onMoveUp,
   onMoveDown,
 }: {
@@ -446,6 +493,9 @@ function StatusRow({
   onEdit: () => void;
   onArchive: () => void;
   onViewIssues: () => void;
+  closesBarrier: boolean;
+  barrierSaving: boolean;
+  onToggleBarrier: () => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
 }) {
@@ -456,6 +506,14 @@ function StatusRow({
   });
 
   const archived = Boolean(entry.archived_at);
+  // Done/closed categories always close a barrier; the setting only adds
+  // statuses on top of that baseline.
+  const normalizedCategory = normalizeIssueStatusCategory(entry.category);
+  const baselineClosesBarrier =
+    normalizedCategory === "done" ||
+    normalizedCategory === "closed" ||
+    entry.key === "done" ||
+    entry.key === "cancelled";
 
   return (
     <div
@@ -530,6 +588,19 @@ function StatusRow({
             ? t(($) => $.issue_statuses.workflow_usage, { count: workflowUsage })
             : t(($) => $.issue_statuses.workflow_usage_none)}
         </span>
+      )}
+      {!archived && !baselineClosesBarrier && (
+        <TooltipHint label={t(($) => $.issue_statuses.closes_barrier_hint)}>
+          <label className="flex shrink-0 items-center gap-2 text-caption text-muted-foreground">
+            <span className="hidden sm:inline">{t(($) => $.issue_statuses.closes_barrier)}</span>
+            <Switch
+              checked={closesBarrier}
+              disabled={!canManage || barrierSaving}
+              onCheckedChange={() => onToggleBarrier()}
+              aria-label={`${t(($) => $.issue_statuses.closes_barrier)}: ${label}`}
+            />
+          </label>
+        </TooltipHint>
       )}
       {archived && <StatusIssuesButton variant="outline" onClick={onViewIssues} />}
       {canManage && !archived && (

@@ -11,7 +11,8 @@ INSERT INTO model_tier (
     thinking_level, service_tier, cost, quality, provider_slots, enabled,
     roles, manual_only, quota_kind, is_free,
     auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct,
-    custom_args, allow_fallback
+    custom_args, allow_fallback, context_ceiling_tokens,
+    cost_model, cost_config
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     COALESCE(sqlc.narg('roles')::text[], '{}'::text[]),
@@ -23,12 +24,23 @@ INSERT INTO model_tier (
     COALESCE(sqlc.narg('ctx_max_tokens')::int, 280000),
     COALESCE(sqlc.narg('compact_at_pct')::int, 75),
     COALESCE(sqlc.narg('custom_args')::jsonb, '[]'::jsonb),
-    COALESCE(sqlc.narg('allow_fallback')::boolean, FALSE)
+    COALESCE(sqlc.narg('allow_fallback')::boolean, FALSE),
+    sqlc.narg('context_ceiling_tokens')::int,
+    COALESCE(sqlc.narg('cost_model')::text, 'token_quota'),
+    COALESCE(sqlc.narg('cost_config')::jsonb, '{}'::jsonb)
 ) RETURNING *;
 
 -- name: GetModelTierInWorkspace :one
 SELECT * FROM model_tier
 WHERE id = $1 AND workspace_id = $2;
+
+-- M-959: unconditional by-id read for server-internal callers that already
+-- hold a tier id from a task row (the hour-quota lease touch on task
+-- completion). The workspace comes back on the row; callers must not expose
+-- it across workspaces.
+-- name: GetModelTierByID :one
+SELECT * FROM model_tier
+WHERE id = $1;
 
 -- name: SetModelTierAutoPick :exec
 UPDATE model_tier
@@ -78,8 +90,11 @@ SET name = $2,
     quota_kinds = COALESCE(sqlc.narg('quota_kinds')::text[], quota_kinds),
     ctx_max_tokens = COALESCE(sqlc.narg('ctx_max_tokens')::int, ctx_max_tokens),
     compact_at_pct = COALESCE(sqlc.narg('compact_at_pct')::int, compact_at_pct),
+    context_ceiling_tokens = sqlc.narg('context_ceiling_tokens')::int,
     custom_args = COALESCE(sqlc.narg('custom_args')::jsonb, custom_args),
     allow_fallback = COALESCE(sqlc.narg('allow_fallback')::boolean, allow_fallback),
+    cost_model = COALESCE(sqlc.narg('cost_model')::text, cost_model),
+    cost_config = COALESCE(sqlc.narg('cost_config')::jsonb, cost_config),
     updated_at = now()
 WHERE id = $1
 RETURNING *;
@@ -204,4 +219,44 @@ SELECT EXISTS (
               AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
               AND active.id <> $1
           ) >= GREATEST(m.provider_slots, 1)
+               -- M-958: warm-session resumes may use the member's extra
+               -- resume_concurrency burst slots; fresh tasks may not.
+               + CASE
+                   WHEN EXISTS (
+                       SELECT 1 FROM agent_task_queue atq
+                       WHERE atq.id = $1
+                         AND atq.is_warm_resume
+                         AND (atq.warm_wait_until IS NULL OR atq.warm_wait_until > now())
+                   )
+                   THEN GREATEST(m.resume_concurrency, 0)
+                   ELSE 0
+                 END
 ) AS over_capacity;
+
+-- M-1009: self-excluding queued-count companions for the stale-stamp sweep.
+-- MemberFreeSlotsForKind counts a member's committed rows (active + queued),
+-- which includes the very queued row being evaluated: on an idle
+-- provider_slots=1 member that lone row reads as "full" and the sweep
+-- falsely concludes its stamp has no capacity. The *_Excluding variants drop
+-- the caller's own row from the queued count (the row being evaluated is
+-- queued, so the active count needs no exclusion). Duplicated here rather
+-- than added to the runtime.sql counts so every existing caller keeps its
+-- exact shape; semantics otherwise mirror CountQueuedTasksBy* there.
+-- name: CountQueuedTasksByTierMemberExcluding :one
+SELECT count(*) FROM agent_task_queue
+WHERE tier_member_id = sqlc.arg('tier_member_id')
+  AND status = 'queued' AND NOT tier_parked
+  AND id <> sqlc.narg('exclude_id');
+
+-- name: CountQueuedTasksByLegacyTierExcluding :one
+SELECT count(*) FROM agent_task_queue
+WHERE tier_id = sqlc.arg('tier_id')
+  AND tier_member_id IS NULL
+  AND status = 'queued' AND NOT tier_parked
+  AND id <> sqlc.narg('exclude_id');
+
+-- name: CountQueuedTasksByRuntimeExcluding :one
+SELECT count(*) FROM agent_task_queue
+WHERE runtime_id = sqlc.arg('runtime_id')
+  AND status = 'queued' AND NOT tier_parked
+  AND id <> sqlc.narg('exclude_id');

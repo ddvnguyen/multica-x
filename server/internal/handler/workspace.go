@@ -557,37 +557,30 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			// Only an old client's flip of the retired PR switch needs the
-			// stored value; see reconcilePRMergeSettings.
+			// Settings PATCH merges over the stored object (M-1007): a client
+			// that sends only the key it edits must not clobber the rest.
 			var stored map[string]any
-			if _, sent := incoming[prAutoCompleteLegacyKey]; sent {
-				if existing, err := h.Queries.GetWorkspace(r.Context(), idUUID); err == nil {
-					_ = json.Unmarshal(existing.Settings, &stored)
-				}
+			if existing, err := h.Queries.GetWorkspace(r.Context(), idUUID); err == nil {
+				_ = json.Unmarshal(existing.Settings, &stored)
 			}
-			reconcilePRMergeSettings(stored, incoming)
-			// M-843: the generic settings PATCH is the other writer of
-			// workspace.settings (the Settings UI posts here), so it must run
-			// the same feedback_triage validation as the dedicated endpoint.
-			if v, present := incoming["feedback_triage"]; present && v != nil {
-				encoded, err := json.Marshal(v)
-				if err != nil {
-					writeError(w, http.StatusBadRequest, "invalid feedback_triage settings")
-					return
-				}
-				var triageSettings feedbackTriageSettings
-				if err := json.Unmarshal(encoded, &triageSettings); err != nil {
-					writeError(w, http.StatusBadRequest, "invalid feedback_triage settings")
-					return
-				}
-				if err := h.validateFeedbackTriageSettings(r.Context(), idUUID, triageSettings); err != nil {
-					writeError(w, http.StatusBadRequest, err.Error())
-					return
-				}
+			if _, err := normalizeBarrierClosingStatusesSetting(r.Context(), h.Queries, idUUID, incoming); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
 			}
+			if _, err := normalizeIssueCreateFormSetting(r.Context(), h.Queries, idUUID, incoming); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			// reconcilePRMergeSettings adjusts the merged write so desktop
+			// clients from before MUL-7726 keep working; see its comment.
+			merged := mergeWorkspaceSettings(stored, incoming)
+			reconcilePRMergeSettings(stored, merged)
+			s, _ := json.Marshal(merged)
+			params.Settings = s
+		} else {
+			s, _ := json.Marshal(req.Settings)
+			params.Settings = s
 		}
-		s, _ := json.Marshal(req.Settings)
-		params.Settings = s
 	}
 	if req.Repos != nil {
 		reposJSON, err := validateAndNormalizeWorkspaceRepos(req.Repos)

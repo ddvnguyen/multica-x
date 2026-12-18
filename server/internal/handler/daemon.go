@@ -2062,7 +2062,7 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	}
 
 	// M-832: persist host telemetry (best-effort, throttled by caller cadence).
-	if req.DiskFreeGB != nil || req.Load1 != nil || req.MemAvailGB != nil {
+	if req.DiskFreeGB != nil || req.DiskUsedPct != nil || req.Load1 != nil || req.MemAvailGB != nil {
 		h.persistHostTelemetry(ctx, runtimeID, req)
 	}
 	return ack, m, nil
@@ -3385,7 +3385,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// server-side, so every daemon gets the same Agent > Runtime > built-ins
 	// answer and none of them re-implements the precedence. Sent on every
 	// claim; an older daemon ignores the field.
-	resp.EffectiveSessionPolicy = resolveEffectiveSessionPolicy(runtime, agent)
+	var claimTier *db.ModelTier
+	if task.TierID.Valid {
+		if tier, tierErr := h.Queries.GetModelTierInWorkspace(r.Context(), db.GetModelTierInWorkspaceParams{ID: task.TierID, WorkspaceID: runtime.WorkspaceID}); tierErr == nil {
+			claimTier = &tier
+		} else {
+			slog.Warn("claim: model tier unavailable for session policy resolution",
+				"task_id", uuidToString(task.ID), "tier_id", uuidToString(task.TierID), "error", tierErr)
+		}
+	}
+	resp.EffectiveSessionPolicy = resolveEffectiveSessionPolicy(runtime, agent, claimTier, task.ModelOverride.String)
 	// M-499 slice 3: an Agent that implements a Role inherits the Role's
 	// instructions and enabled skills. Resolve it once here so the instruction
 	// and skill paths below compose from the same, already-authorized Role.
@@ -4161,11 +4170,19 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// context across turns. The "Focus on the comment below" guard in
 			// prompt.go defends against inheriting the prior turn's "Done."
 			// marker, and GetLastTaskSession already excludes poisoned sessions.
+			// M-1009: key the lookup to this claim — a session recorded on
+			// another runtime can never resume here (hard runtime filter),
+			// and a session from the model this run will use wins over a
+			// newer one from a different model (preference only).
+			priorFound := false
 			if prior, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
 				AgentID:         task.AgentID,
 				IssueID:         task.IssueID,
+				RuntimeID:       task.RuntimeID,
 				CommentThreadID: priorSessionThreadFilter(task, resp.EffectiveSessionPolicy),
+				Model:           priorSessionModelFilter(task),
 			}); err == nil && prior.SessionID.Valid {
+				priorFound = true
 				if prior.RuntimeID == task.RuntimeID {
 					resp.PriorSessionID = prior.SessionID.String
 					resumedRunStartedAt = prior.StartedAt
@@ -4193,6 +4210,22 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					resumeAnchor = newResumedRunAnchor(prior.Status, prior.StartedAt, prior.IssueSnapshot)
 				}
 				if prior.WorkDir.Valid {
+					resp.PriorWorkDir = prior.WorkDir.String
+				}
+			}
+			// M-1009 follow-up: the keyed lookup above hides cross-runtime
+			// sessions entirely, but PriorWorkDir has always been offered
+			// best-effort regardless of runtime (the rerun-path contract; an
+			// auto-retry after a runtime move continues in the parent's
+			// workdir). When no same-runtime session exists, fall back to
+			// the newest prior row for the workdir only — PriorSessionID
+			// stays empty, so nothing resumes cross-runtime.
+			if !priorFound && resp.PriorWorkDir == "" {
+				if prior, ferr := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
+					AgentID:         task.AgentID,
+					IssueID:         task.IssueID,
+					CommentThreadID: priorSessionThreadFilter(task, resp.EffectiveSessionPolicy),
+				}); ferr == nil && prior.SessionID.Valid && prior.WorkDir.Valid {
 					resp.PriorWorkDir = prior.WorkDir.String
 				}
 			}
@@ -5729,6 +5762,9 @@ type TaskCompleteRequest struct {
 	// Absent for every other provider and for daemons that predate it, which
 	// reads as "not measured".
 	SessionStart string `json:"session_start,omitempty"`
+	// SessionStartReason is why the gate chose SessionStart (M-1008). Absent
+	// reads as not measured.
+	SessionStartReason string `json:"session_start_reason,omitempty"`
 	// Model is the resolved model this run executed with (S1/M-667), stamped
 	// by the daemon so the next claim's session gate can refuse to resume a
 	// session into a cold cache on a different model (Role tier switch).
@@ -5763,6 +5799,7 @@ func sanitizeTaskCompleteRequest(req *TaskCompleteRequest) {
 	req.BranchName = util.SanitizeTextForPostgres(req.BranchName)
 	req.RetiredSessionID = util.SanitizeTextForPostgres(req.RetiredSessionID)
 	req.SessionStart = util.SanitizeTextForPostgres(req.SessionStart)
+	req.SessionStartReason = util.SanitizeTextForPostgres(req.SessionStartReason)
 	req.Model = util.SanitizeTextForPostgres(req.Model)
 	req.InitContext = sanitizeEmbeddedJSON(req.InitContext)
 }
@@ -5849,6 +5886,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 			BranchName:            req.BranchName,
 			SessionRolloutMissing: req.SessionRolloutMissing,
 			RetiredSessionID:      req.RetiredSessionID,
+			SessionStartReason:    req.SessionStartReason,
 		})
 		return
 	}
@@ -5867,13 +5905,14 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 			"failure_reason", taskfailure.ReasonPromptPolicyRefused,
 		)
 		h.failTask(w, r, taskID, workspaceID, protocol.TaskFailRequest{
-			Error:            req.Output,
-			FailureReason:    string(taskfailure.ReasonPromptPolicyRefused),
-			SessionID:        req.SessionID,
-			WorkDir:          req.WorkDir,
-			DurableWorkDir:   req.DurableWorkDir,
-			BranchName:       req.BranchName,
-			RetiredSessionID: req.RetiredSessionID,
+			Error:              req.Output,
+			FailureReason:      string(taskfailure.ReasonPromptPolicyRefused),
+			SessionID:          req.SessionID,
+			WorkDir:            req.WorkDir,
+			DurableWorkDir:     req.DurableWorkDir,
+			BranchName:         req.BranchName,
+			RetiredSessionID:   req.RetiredSessionID,
+			SessionStartReason: req.SessionStartReason,
 		})
 		return
 	}
@@ -6795,6 +6834,17 @@ func priorSessionThreadFilter(task *db.AgentTaskQueue, policy *sessionpolicy.Pol
 		return pgtype.UUID{}
 	}
 	return task.CommentThreadID
+}
+
+// priorSessionModelFilter returns the model a claim is about to run with, as
+// the resume lookup's model preference (M-1009). Null when the task carries
+// no usable override: GetLastTaskSession then keeps its plain newest-first
+// ordering, and a match against an empty prior_model can never fire.
+func priorSessionModelFilter(task *db.AgentTaskQueue) pgtype.Text {
+	if !task.ModelOverride.Valid || strings.TrimSpace(task.ModelOverride.String) == "" {
+		return pgtype.Text{}
+	}
+	return task.ModelOverride
 }
 
 // linkedPriorSessionCandidate is the newest terminal dsh session on an issue
@@ -7975,6 +8025,7 @@ func (h *Handler) hydrateTaskUsage(ctx context.Context, issueID pgtype.UUID, res
 			row.CacheWriteTokens, row.CostUsdTicks, row.CreditsMicros)
 	}
 	attachTaskUsage(resp, byTask)
+	h.attachTaskSessionCosts(ctx, resp)
 }
 
 // hydrateAgentTaskUsage attaches the same per-run accounting shape used by the
@@ -8009,6 +8060,7 @@ func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, agentID pgtype.UUID
 			row.CacheWriteTokens, row.CostUsdTicks, row.CreditsMicros)
 	}
 	attachTaskUsage(resp, byTask)
+	h.attachTaskSessionCosts(ctx, resp)
 	return nil
 }
 
@@ -8052,6 +8104,75 @@ func attachTaskUsage(resp []AgentTaskResponse, byTask map[string][]TaskUsageData
 		if usage, ok := byTask[resp[i].ID]; ok {
 			resp[i].Usage = usage
 		}
+	}
+}
+
+// attachTaskSessionCosts prices each hydrated run under its tier's M-959
+// cost regime (service.ComputeSessionCost): token usage summed across the
+// run's slices, wall-clock duration from started/completed, host watts from
+// runtime telemetry when the tier is local_power. Best-effort display
+// metadata like Usage: failures leave SessionCost nil (the UI renders
+// nothing) rather than failing the list. Tier and runtime rows are cached
+// per call, so a list costs one query per distinct tier/runtime, not per run.
+func (h *Handler) attachTaskSessionCosts(ctx context.Context, resp []AgentTaskResponse) {
+	if h.Queries == nil {
+		return
+	}
+	tiers := map[string]db.ModelTier{}
+	runtimes := map[string]service.HostWatts{}
+	for i := range resp {
+		if resp[i].TierID == "" || len(resp[i].Usage) == 0 {
+			continue
+		}
+		tier, ok := tiers[resp[i].TierID]
+		if !ok {
+			id, err := util.ParseUUID(resp[i].TierID)
+			if err != nil {
+				continue
+			}
+			row, err := h.Queries.GetModelTierByID(ctx, id)
+			if err != nil {
+				continue
+			}
+			tier = row
+			tiers[resp[i].TierID] = tier
+		}
+		var usage service.Usage
+		for _, u := range resp[i].Usage {
+			usage.InputTokens += u.InputTokens
+			usage.OutputTokens += u.OutputTokens
+			usage.CacheReadTokens += u.CacheReadTokens
+			usage.CacheWriteTokens += u.CacheWriteTokens
+		}
+		var durationSec int64
+		if resp[i].StartedAt != nil && resp[i].CompletedAt != nil {
+			started, serr := time.Parse(time.RFC3339, *resp[i].StartedAt)
+			completed, cerr := time.Parse(time.RFC3339, *resp[i].CompletedAt)
+			if serr == nil && cerr == nil {
+				if d := int64(completed.Sub(started).Seconds()); d > 0 {
+					durationSec = d
+				}
+			}
+		}
+		var hostWatts *service.HostWatts
+		if service.CostModelFromTier(tier.CostModel) == service.CostModelLocalPower && resp[i].RuntimeID != "" {
+			watts, cached := runtimes[resp[i].RuntimeID]
+			if !cached {
+				watts = service.HostWatts{}
+				if rid, err := util.ParseUUID(resp[i].RuntimeID); err == nil {
+					if rt, rerr := h.Queries.GetAgentRuntime(ctx, rid); rerr == nil {
+						watts = service.HostWattsFromTelemetry(rt.HostTelemetry)
+					}
+				}
+				runtimes[resp[i].RuntimeID] = watts
+			}
+			if watts.Available {
+				w := watts
+				hostWatts = &w
+			}
+		}
+		breakdown := service.ComputeSessionCost(tier.CostModel, tier.CostConfig, usage, durationSec, nil, hostWatts)
+		resp[i].SessionCost = &breakdown
 	}
 }
 

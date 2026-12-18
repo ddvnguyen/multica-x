@@ -112,6 +112,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"issue_pull_request":                 workspaceDelete,
 	"issue_pull_request_exclusion":       workspaceDelete,
 	"issue_reaction":                     workspaceDelete,
+	"issue_role_tier_binding":            workspaceDelete, // M-958: sticky tier binding, keyed by issue/agent (no workspace_id, no FKs).
 	"issue_source_context":               workspaceDelete,
 	"issue_source_context_object_intent": workspaceDeleteSettle,
 	"issue_status":                       workspaceDelete,
@@ -135,6 +136,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"model_tier_member":                  workspaceDelete,
 	"model_tier_role":                    workspaceDelete,
 	"tier_role":                          workspaceDelete,
+	"tier_session_lease":                 workspaceDelete, // M-959: hour-quota lease ledger, workspace-owned via workspace_id.
 	"agent_mcp_server":                   workspaceDelete,
 	"moct_pending_notified":              workspaceDelete,
 	"mcp_call_log":                       workspaceDelete,
@@ -142,6 +144,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"mcp_oauth_client":                   workspaceDeleteKeep, // Global OAuth DCR client registrations, not workspace-owned.
 	"mcp_oauth_grant":                    workspaceDelete,
 	"mcp_oauth_token":                    workspaceDelete,
+	"owner_presence_state":               workspaceDelete,
 	"workspace_mcp_server":               workspaceDelete,
 	"workspace_account":                  workspaceDelete,
 	"workspace_object_purge":             workspaceDeleteSettle, // Durable purge intent for the deleted workspace's stored objects.

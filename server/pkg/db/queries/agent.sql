@@ -452,25 +452,42 @@ ORDER BY created_at DESC, id DESC
 LIMIT @page_limit;
 
 -- name: ListLatestRunStampsForIssues :many
--- Latest run stamp per issue for the issue list / board / inbox rows (M-907):
--- which tier stamped the latest visible run, the stamped model, whether the
--- row is parked, and the failover lineage (S3, M-853) so the badge can explain
--- the switch. One row per issue; issues with no visible run are absent.
--- Visibility mirrors handler.visibleTaskHistory: an unused fallback created
--- for a run that never started must not stamp the issue.
-SELECT DISTINCT ON (task.issue_id)
-    task.issue_id,
-    task.tier_id,
-    task.tier_explicit,
-    task.tier_parked,
+-- Deterministic bound-identity stamp per issue for the issue list / board /
+-- inbox / detail surfaces (M-907, M-999): the tier comes from the sticky
+-- (issue, assignee Role) binding when one exists, else from the assigned
+-- Role's own latest visible run — never from another agent's run on the same
+-- issue. Issues without an agent assignee fall back to their latest visible
+-- run. One row per issue; issues with neither a binding nor a visible run are
+-- absent (no tier, no model). Visibility mirrors handler.visibleTaskHistory:
+-- an unused fallback created for a run that never started must not stamp the
+-- issue.
+SELECT DISTINCT ON (i.id)
+    i.id AS issue_id,
+    COALESCE(b.tier_id, task.tier_id)::uuid AS tier_id,
+    CASE WHEN b.tier_id IS NOT NULL THEN b.bound_by = 'explicit' ELSE COALESCE(task.tier_explicit, false) END::boolean AS tier_explicit,
+    COALESCE(task.tier_parked, false)::boolean AS tier_parked,
     task.model_override,
     task.runtime_id,
     task.context
-FROM agent_task_queue task
-WHERE task.issue_id = ANY(sqlc.arg('issue_ids')::uuid[])
-  AND NOT (task.escalation_for_task_id IS NOT NULL AND task.started_at IS NULL
-           AND task.status IN ('deferred', 'cancelled'))
-ORDER BY task.issue_id, task.created_at DESC, task.id DESC;
+FROM issue i
+LEFT JOIN issue_role_tier_binding b
+  ON b.issue_id = i.id
+ AND i.assignee_type = 'agent'
+ AND i.assignee_id IS NOT NULL
+ AND b.agent_id = i.assignee_id
+LEFT JOIN agent_task_queue task
+  ON task.issue_id = i.id
+ AND NOT (task.escalation_for_task_id IS NOT NULL AND task.started_at IS NULL
+          AND task.status IN ('deferred', 'cancelled'))
+ AND (
+      i.assignee_type IS DISTINCT FROM 'agent'
+      OR i.assignee_id IS NULL
+      OR (task.agent_id = i.assignee_id AND (b.tier_id IS NULL OR task.tier_id = b.tier_id))
+     )
+WHERE i.id = ANY(sqlc.arg('issue_ids')::uuid[])
+ORDER BY i.id,
+         (task.agent_id IS NOT DISTINCT FROM i.assignee_id) DESC,
+         task.created_at DESC, task.id DESC;
 
 -- name: CreateAgentTask :one
 -- Fenced against workspace teardown: lock_task_owner_rows (migration 284)
@@ -532,6 +549,7 @@ INSERT INTO agent_task_queue (
     model_override, thinking_level_override, service_tier_override, tier_id, tier_member_id,
     tier_parked, tier_explicit,
     tier_quality_fallback, tier_quality_unverified,
+    is_warm_resume, warm_wait_until,
     workflow_step, fire_at, id
 )
 SELECT
@@ -590,6 +608,11 @@ SELECT
     COALESCE(sqlc.narg('tier_explicit')::boolean, FALSE),
     COALESCE(sqlc.narg('tier_quality_fallback')::boolean, FALSE),
     COALESCE(sqlc.narg('tier_quality_unverified')::boolean, FALSE),
+    -- M-958: a cache-preserving queue stamp keeps the run pinned to its warm
+    -- member until the cache window closes; the claim fence grants the extra
+    -- resume_concurrency slots only to rows carrying is_warm_resume.
+    COALESCE(sqlc.narg('is_warm_resume')::boolean, FALSE),
+    sqlc.narg('warm_wait_until')::timestamptz,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
     COALESCE(sqlc.narg(workflow_step)::text, (SELECT i.status FROM issue i WHERE i.id = sqlc.narg(issue_id))),
     sqlc.narg(fire_at),
@@ -752,6 +775,7 @@ INSERT INTO agent_task_queue (
     model_override, thinking_level_override, service_tier_override, tier_id, tier_member_id,
     tier_parked, tier_explicit,
     tier_quality_fallback, tier_quality_unverified,
+    is_warm_resume, warm_wait_until,
     workflow_step, id
 )
 SELECT
@@ -787,6 +811,8 @@ SELECT
     COALESCE(sqlc.narg('tier_explicit')::boolean, FALSE),
     COALESCE(sqlc.narg('tier_quality_fallback')::boolean, FALSE),
     COALESCE(sqlc.narg('tier_quality_unverified')::boolean, FALSE),
+    COALESCE(sqlc.narg('is_warm_resume')::boolean, FALSE),
+    sqlc.narg('warm_wait_until')::timestamptz,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
     (SELECT i.status FROM issue i WHERE i.id = sqlc.narg(issue_id)),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
@@ -1305,6 +1331,48 @@ WHERE id = (
               )
             )
       )
+      -- M-1009: head-of-line capacity fence. The predicates below replicate
+      -- TierMemberTaskOverCapacity / TierTaskOverCapacity (model_tier.sql)
+      -- per candidate, correlated on the candidate's own tier_member_id /
+      -- tier_id, so an over-capacity oldest queued row is skipped in this
+      -- same selection instead of being claimed, requeued by the Go fence
+      -- in ClaimTask, and starving every claimable row behind it. Counting
+      -- semantics are intentionally identical to those queries (active set,
+      -- candidate excluded, GREATEST(slots, 1) floor, member enabled gate,
+      -- warm burst only while the candidate's cache window is open) — keep
+      -- the three in sync by hand. The Go fence stays as the backstop for
+      -- dispatches that commit between this snapshot and the claim.
+      AND NOT EXISTS (
+          SELECT 1 FROM model_tier_member m
+          WHERE m.id = atq.tier_member_id
+            AND m.enabled
+            AND (
+                  SELECT count(*) FROM agent_task_queue active
+                  WHERE active.tier_member_id = m.id
+                    AND active.tier_member_id IS NOT NULL
+                    AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
+                    AND active.id <> atq.id
+                ) >= GREATEST(m.provider_slots, 1)
+                     + CASE
+                         WHEN atq.is_warm_resume
+                           AND (atq.warm_wait_until IS NULL OR atq.warm_wait_until > now())
+                         THEN GREATEST(m.resume_concurrency, 0)
+                         ELSE 0
+                       END
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM model_tier t
+          WHERE t.id = atq.tier_id
+            AND t.enabled
+            AND atq.tier_member_id IS NULL
+            AND (
+                  SELECT count(*) FROM agent_task_queue active
+                  WHERE active.tier_id = t.id
+                    AND active.tier_member_id IS NULL
+                    AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
+                    AND active.id <> atq.id
+                ) >= GREATEST(t.provider_slots, 1)
+      )
     ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
     LIMIT 1
     FOR UPDATE SKIP LOCKED
@@ -1732,6 +1800,17 @@ LIMIT 1;
 -- fallback must never resurrect a parked session behind the answer's back; a
 -- parked task resumes ONLY through its named rerun source (rerun_of_task_id).
 --
+-- M-1009: the optional runtime_id is a HARD filter — when the claim names the
+-- runtime it is about to run on, a session recorded on another runtime can
+-- never resume there (its workdir and provider state live on that other
+-- host). The optional model is a PREFERENCE only, never a filter: sessions
+-- whose prior_model matches sort first, then newest wins as before. The
+-- match is lower() exact equality against prior_model (daemon stamp, else
+-- task override, else the agent's current model), which is fragile by
+-- design: provider model strings drift in case, whitespace and version
+-- suffixes, so a miss merely costs the preference and still returns the
+-- newest eligible session. Omitted (NULL) keeps the pre-M-1009 lookup.
+--
 -- Reduce to the newest terminal row per session before applying safety filters;
 -- otherwise an older healthy row could revive the same poisoned session.
 -- Exclude explicitly retired sessions even when clean older rows still name them.
@@ -1803,6 +1882,14 @@ WITH retired_sessions AS (
 -- a summary beside the session is younger than the run that ended it.
 SELECT session_id, work_dir, runtime_id, status, started_at, issue_snapshot, terminal_at, last_context_tokens, prior_model FROM latest_per_session
 WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
+  -- M-1009: hard runtime key. Judged on the per-session row (after
+  -- latest_per_session), like the retired set above: a session whose newest
+  -- run happened elsewhere is not resumable on this claim's runtime even if
+  -- an older run of it once ran here.
+  AND (
+    sqlc.narg('runtime_id')::uuid IS NULL
+    OR runtime_id = sqlc.narg('runtime_id')::uuid
+  )
   -- S3 (M-669): thread membership is judged here, after latest_per_session, so
   -- a newer run of the same session from outside the thread (no comment, or
   -- another thread) still decides whether that session is safe to resume.
@@ -1860,7 +1947,16 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
     (SELECT at FROM resume_overflow_at) IS NULL
     OR terminal_at > (SELECT at FROM resume_overflow_at)
   )
-ORDER BY terminal_at DESC
+-- M-1009: model-match preference first (see header comment), then the
+-- newest eligible session exactly as before. A NULL or unmatched model
+-- therefore changes nothing for callers that pass neither key.
+ORDER BY
+  CASE
+    WHEN sqlc.narg('model')::text IS NOT NULL
+     AND lower(prior_model) = lower(sqlc.narg('model')::text)
+    THEN 0 ELSE 1
+  END,
+  terminal_at DESC
 LIMIT 1;
 
 -- name: ListLinkedIssueIDs :many
@@ -1938,6 +2034,7 @@ SET status = 'failed',
     branch_name = COALESCE(sqlc.narg('branch_name'), branch_name),
     session_rollout_missing = sqlc.arg('session_rollout_missing'),
     retired_session_id = COALESCE(sqlc.narg('retired_session_id'), retired_session_id),
+    result = COALESCE(sqlc.narg('result')::jsonb, result),
     prepare_lease_expires_at = NULL
 WHERE id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
 RETURNING *;
@@ -3662,6 +3759,8 @@ SET runtime_id = @runtime_id,
     tier_member_id = @tier_member_id,
     tier_quality_fallback = @tier_quality_fallback,
     tier_quality_unverified = @tier_quality_unverified,
+    is_warm_resume = COALESCE(@is_warm_resume::boolean, FALSE),
+    warm_wait_until = @warm_wait_until::timestamptz,
     context = CASE
         WHEN COALESCE(@preset_fallback_reason::text, '') = ''
         THEN COALESCE(context, '{}'::jsonb) - 'preset_fallback_reason'
@@ -3724,7 +3823,8 @@ ORDER BY atq.agent_id, COALESCE((atq.context->>'requested_tier_id')::uuid, CASE 
 -- enqueue. A task stamped on local-qwen4 at enqueue keeps that runtime stamp
 -- while other tiers free up, so it waits behind a full runtime instead of
 -- moving. The sweep re-resolves rows that waited past the bounded park window
--- (created_at older than @older_than) and moves the ones whose stamped slot is
+-- (created_at older than @older_than, or a warm cache window that already
+-- expired) and moves the ones whose stamped slot is
 -- full but another tier has capacity. Explicit picks (tier_explicit, preset)
 -- named their tier and are exempt — same rule as the runtimeless restamp.
 -- Bounded LIMIT ordered priority-first: the caller skips an agent's remaining
@@ -3743,7 +3843,14 @@ WHERE atq.status = 'queued'
   AND atq.context->>'requested_preset_id' IS NULL
   AND atq.context->>'requested_tier_id' IS NULL
   AND (a.use_tiers OR a.subtype = 'role')
-  AND atq.created_at < @older_than
+  AND (
+    atq.created_at < @older_than
+    -- M-1009: a warm-resume row whose cache window has expired is stale
+    -- immediately, however young the row is: past warm_wait_until the pin
+    -- no longer protects anything, so the move sweep may re-resolve it
+    -- without waiting out the full park window.
+    OR (atq.is_warm_resume AND atq.warm_wait_until IS NOT NULL AND atq.warm_wait_until <= now())
+  )
 ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
 LIMIT @limit_n::int;
 
@@ -3762,7 +3869,14 @@ WHERE atq.status = 'queued'
   AND atq.context->>'requested_tier_id' IS NULL
   AND (a.use_tiers OR a.subtype = 'role')
   AND a.workspace_id = @workspace_id
-  AND atq.created_at < @older_than
+  AND (
+    atq.created_at < @older_than
+    -- M-1009: a warm-resume row whose cache window has expired is stale
+    -- immediately, however young the row is: past warm_wait_until the pin
+    -- no longer protects anything, so the move sweep may re-resolve it
+    -- without waiting out the full park window.
+    OR (atq.is_warm_resume AND atq.warm_wait_until IS NOT NULL AND atq.warm_wait_until <= now())
+  )
 ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
 LIMIT @limit_n::int;
 
@@ -3787,7 +3901,11 @@ SET runtime_id = @runtime_id,
         THEN COALESCE(context, '{}'::jsonb) - 'preset_fallback_reason'
         ELSE COALESCE(context, '{}'::jsonb) || jsonb_build_object('preset_fallback_reason', @preset_fallback_reason::text)
     END,
-    tier_parked = FALSE
+    tier_parked = FALSE,
+    -- M-958: a move off the cached member gives up the warm session, so the
+    -- claim fence must fall back to plain provider_slots on the new stamp.
+    is_warm_resume = FALSE,
+    warm_wait_until = NULL
 WHERE id = @id
   AND status = 'queued'
   AND runtime_id = @old_runtime_id

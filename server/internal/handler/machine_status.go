@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -13,6 +14,11 @@ import (
 )
 
 const defaultDiskWarnGB = 10
+
+// defaultDiskUsedWarnPct is the workspace filesystem capacity threshold that
+// raises a machine-status alert (M-991). Overridable per workspace with
+// machine_disk_used_warn_pct.
+const defaultDiskUsedWarnPct = 85.0
 
 // hostTelemetryFlush records the last flush time per runtime for throttling
 // persistHostTelemetry writes to >= 60s (or on threshold crossing).
@@ -40,6 +46,9 @@ func (h *Handler) assembleTaskMachineStatus(ctx context.Context, runtime db.Agen
 			if v, ok := ht["disk_free_gb"].(float64); ok {
 				ms.DiskFreeGB = &v
 			}
+			if v, ok := ht["disk_used_pct"].(float64); ok {
+				ms.DiskUsedPct = &v
+			}
 			if v, ok := ht["disk_mount"].(string); ok {
 				ms.DiskMount = v
 			}
@@ -57,6 +66,10 @@ func (h *Handler) assembleTaskMachineStatus(ctx context.Context, runtime db.Agen
 	if n, ok := settingNumber(ws.Settings, "machine_disk_warn_gb"); ok && n > 0 {
 		warnGB = n
 	}
+	usedWarnPct := defaultDiskUsedWarnPct
+	if n, ok := settingNumber(ws.Settings, "machine_disk_used_warn_pct"); ok && n > 0 && n <= 100 {
+		usedWarnPct = float64(n)
+	}
 
 	// Issues: disk_low + runtime_offline across workspace runtimes.
 	runtimes, err := h.Queries.ListAgentRuntimes(ctx, runtime.WorkspaceID)
@@ -72,6 +85,7 @@ func (h *Handler) assembleTaskMachineStatus(ctx context.Context, runtime db.Agen
 	}
 
 	seenDisk := map[string]bool{}
+	seenDiskPct := map[string]bool{}
 	offlineCount := 0
 	const maxOfflineIssues = 8
 	for _, rt := range runtimes {
@@ -95,12 +109,16 @@ func (h *Handler) assembleTaskMachineStatus(ctx context.Context, runtime db.Agen
 		}
 		// parse host telemetry
 		var diskFree *float64
+		var diskUsedPct *float64
 		var diskMount string
 		if len(rt.HostTelemetry) > 0 {
 			var ht map[string]any
 			if err := json.Unmarshal(rt.HostTelemetry, &ht); err == nil {
 				if v, ok := ht["disk_free_gb"].(float64); ok {
 					diskFree = &v
+				}
+				if v, ok := ht["disk_used_pct"].(float64); ok {
+					diskUsedPct = &v
 				}
 				if v, ok := ht["disk_mount"].(string); ok {
 					diskMount = v
@@ -118,6 +136,22 @@ func (h *Handler) assembleTaskMachineStatus(ctx context.Context, runtime db.Agen
 					DaemonID:   daemonIDToString(rt.DaemonID),
 					DiskMount:  diskMount,
 					DiskFreeGB: &v,
+				})
+			}
+		}
+		// Capacity alert (M-991): df-style used% crossing, independent of free GB
+		// so it also catches a filesystem whose size changed under a steady free
+		// byte count. Deduped separately from disk_low so both can coexist.
+		if rt.Status == "online" && diskUsedPct != nil && *diskUsedPct >= usedWarnPct {
+			key := daemonIDToString(rt.DaemonID) + "|" + diskMount
+			if !seenDiskPct[key] {
+				seenDiskPct[key] = true
+				ms.Issues = append(ms.Issues, TaskMachineStatusIssue{
+					Kind:      "disk_used_high",
+					RuntimeID: uuidToString(rt.ID),
+					DaemonID:  daemonIDToString(rt.DaemonID),
+					DiskMount: diskMount,
+					Reason:    fmt.Sprintf("used>=%.0f%%", usedWarnPct),
 				})
 			}
 		}
@@ -155,7 +189,8 @@ func (h *Handler) persistHostTelemetry(ctx context.Context, runtimeID string, re
 	now := time.Now()
 	last, _ := hostTelemetryFlush.Load(runtimeID)
 	if t, ok := last.(time.Time); ok {
-		crossing := req.DiskFreeGB != nil && *req.DiskFreeGB < defaultDiskWarnGB
+		crossing := (req.DiskFreeGB != nil && *req.DiskFreeGB < defaultDiskWarnGB) ||
+			(req.DiskUsedPct != nil && *req.DiskUsedPct >= defaultDiskUsedWarnPct)
 		if !crossing && now.Sub(t) < 60*time.Second {
 			return
 		}
@@ -164,6 +199,9 @@ func (h *Handler) persistHostTelemetry(ctx context.Context, runtimeID string, re
 	ht := map[string]any{}
 	if req.DiskFreeGB != nil {
 		ht["disk_free_gb"] = *req.DiskFreeGB
+	}
+	if req.DiskUsedPct != nil {
+		ht["disk_used_pct"] = *req.DiskUsedPct
 	}
 	if req.DiskMount != "" {
 		ht["disk_mount"] = req.DiskMount

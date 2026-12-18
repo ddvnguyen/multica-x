@@ -24,6 +24,12 @@ func sampleHostStats(workspaceRoot string) *hostStats {
 		if err := syscall.Statfs(workspaceRoot, &st); err == nil {
 			free := float64(st.Bavail) * float64(st.Bsize) / (1024 * 1024 * 1024)
 			hs.DiskFreeGB = &free
+			// Mirror df's Use%: used counts blocks unavailable to unprivileged
+			// processes (the root-reserved gap between Bfree and Bavail).
+			if used, avail := float64(st.Blocks-st.Bfree), float64(st.Bavail); used+avail > 0 {
+				pct := used / (used + avail) * 100
+				hs.DiskUsedPct = &pct
+			}
 			hs.DiskMount = workspaceRoot
 		}
 	}

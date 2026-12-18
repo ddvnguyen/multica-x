@@ -13,11 +13,6 @@ vi.mock("@/lib/utils", () => ({ cn: (...parts: (string | undefined)[]) => parts.
 vi.mock("@/lib/theme", () => ({
   THEME: { light: { mutedForeground: "#666" }, dark: { mutedForeground: "#aaa" } },
 }));
-vi.mock("@/lib/i18n", () => ({
-  useT: () => ({
-    t: (key: string, vars?: { name?: string }) => (vars?.name ? `${key}:${vars.name}` : key),
-  }),
-}));
 
 /** Inspect props without pretending to render native UI. */
 function render(task: Partial<AgentTask>) {
@@ -30,19 +25,19 @@ function textOf(node: unknown): string | undefined {
 }
 
 describe("TierStamp", () => {
-  it("renders the tier name and model on one line", () => {
+  it("renders the minimal tier label on one line (M-999)", () => {
     const tree = render({ tier_id: "t1", tier_name: "opus-fast", model_override: "claude-opus-5-5" });
-    expect(textOf(tree?.props.children[1])).toBe("opus-fast · claude-opus-5-5");
+    expect(textOf(tree?.props.children[1])).toBe("opus-fast");
   });
 
   it("labels the stamp for screen readers", () => {
     const tree = render({ tier_name: "go-beam" });
-    expect(tree?.props.accessibilityLabel).toBe("runs.tier.a11y:go-beam");
+    expect(tree?.props.accessibilityLabel).toBe("go-beam");
   });
 
-  it("appends the parked note", () => {
+  it("keeps the parked state out of the label", () => {
     const tree = render({ tier_name: "go-beam", tier_parked: true });
-    expect(textOf(tree?.props.children[1])).toBe("go-beam · runs.tier.parked");
+    expect(textOf(tree?.props.children[1])).toBe("go-beam");
   });
 
   it("renders nothing for a plain-agent run", () => {

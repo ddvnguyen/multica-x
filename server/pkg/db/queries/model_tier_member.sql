@@ -5,9 +5,9 @@
 -- name: CreateModelTierMember :one
 INSERT INTO model_tier_member (
     tier_id, position, provider, model, thinking_level,
-    runtime_id, provider_slots, cooldown_until, enabled
+    runtime_id, provider_slots, resume_concurrency, cooldown_until, enabled
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 ) RETURNING *;
 
 -- name: GetModelTierMember :one
@@ -34,8 +34,9 @@ SET position = $2,
     thinking_level = $5,
     runtime_id = $6,
     provider_slots = $7,
-    cooldown_until = $8,
-    enabled = $9,
+    resume_concurrency = $8,
+    cooldown_until = $9,
+    enabled = $10,
     updated_at = now()
 WHERE id = $1
 RETURNING *;

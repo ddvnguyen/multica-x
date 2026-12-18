@@ -130,7 +130,7 @@ WHERE id = (
     ORDER BY created_at ASC
     LIMIT 1
 )
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id, is_warm_resume, warm_wait_until
 `
 
 type AttachAskPlanAnswerToPendingTaskParams struct {
@@ -236,6 +236,8 @@ func (q *Queries) AttachAskPlanAnswerToPendingTask(ctx context.Context, arg Atta
 		&i.TierQualityFallback,
 		&i.TierQualityUnverified,
 		&i.TierMemberID,
+		&i.IsWarmResume,
+		&i.WarmWaitUntil,
 	)
 	return i, err
 }
@@ -291,6 +293,51 @@ func (q *Queries) CancelPlansByTask(ctx context.Context, taskIds []pgtype.UUID) 
 	return err
 }
 
+const confirmAutoDefaultQuestionCard = `-- name: ConfirmAutoDefaultQuestionCard :one
+UPDATE agent_question_card
+SET answered_by = $2,
+    answered_by_type = 'member',
+    answered_at = now(),
+    updated_at = now()
+WHERE id = $1
+  AND status = 'answered'
+  AND answered_by_type = 'auto_default'
+RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds
+`
+
+type ConfirmAutoDefaultQuestionCardParams struct {
+	ID         pgtype.UUID `json:"id"`
+	AnsweredBy pgtype.UUID `json:"answered_by"`
+}
+
+func (q *Queries) ConfirmAutoDefaultQuestionCard(ctx context.Context, arg ConfirmAutoDefaultQuestionCardParams) (AgentQuestionCard, error) {
+	row := q.db.QueryRow(ctx, confirmAutoDefaultQuestionCard, arg.ID, arg.AnsweredBy)
+	var i AgentQuestionCard
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.TaskID,
+		&i.AgentID,
+		&i.Status,
+		&i.Context,
+		&i.Questions,
+		&i.Answers,
+		&i.AnsweredBy,
+		&i.AnsweredAt,
+		&i.WithdrawnAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TriggerCommentID,
+		&i.EscalatedAt,
+		&i.AnsweredByType,
+		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
+	)
+	return i, err
+}
+
 const countActiveTasksForIssueExcluding = `-- name: CountActiveTasksForIssueExcluding :one
 SELECT count(*) AS active
 FROM agent_task_queue
@@ -313,6 +360,53 @@ func (q *Queries) CountActiveTasksForIssueExcluding(ctx context.Context, arg Cou
 	var active int64
 	err := row.Scan(&active)
 	return active, err
+}
+
+const countAutoDefaultAnsweredCardsSince = `-- name: CountAutoDefaultAnsweredCardsSince :one
+SELECT count(*)::bigint AS count
+FROM agent_question_card
+WHERE workspace_id = $1
+  AND status = 'answered'
+  AND answered_by_type = 'auto_default'
+  AND answered_at >= $2
+`
+
+type CountAutoDefaultAnsweredCardsSinceParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	AnsweredAt  pgtype.Timestamptz `json:"answered_at"`
+}
+
+func (q *Queries) CountAutoDefaultAnsweredCardsSince(ctx context.Context, arg CountAutoDefaultAnsweredCardsSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAutoDefaultAnsweredCardsSince, arg.WorkspaceID, arg.AnsweredAt)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countOpenPlansByWorkspace = `-- name: CountOpenPlansByWorkspace :one
+SELECT count(*)::bigint AS count
+FROM agent_plan
+WHERE workspace_id = $1 AND status = 'in_review'
+`
+
+func (q *Queries) CountOpenPlansByWorkspace(ctx context.Context, workspaceID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenPlansByWorkspace, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countPendingWaitQuestionCardsByWorkspace = `-- name: CountPendingWaitQuestionCardsByWorkspace :one
+SELECT count(*)::bigint AS count
+FROM agent_question_card
+WHERE workspace_id = $1 AND status = 'open' AND timeout_action = 'wait'
+`
+
+func (q *Queries) CountPendingWaitQuestionCardsByWorkspace(ctx context.Context, workspaceID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingWaitQuestionCardsByWorkspace, workspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const createAgentPlan = `-- name: CreateAgentPlan :one
@@ -797,6 +891,47 @@ func (q *Queries) GetAgentQuestionCardForUpdate(ctx context.Context, id pgtype.U
 	return i, err
 }
 
+const getAgentQuestionCardInWorkspace = `-- name: GetAgentQuestionCardInWorkspace :one
+SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds FROM agent_question_card
+WHERE id = $1 AND workspace_id = $2
+`
+
+type GetAgentQuestionCardInWorkspaceParams struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Workspace-scoped lookup for the Owner return digest actions: a card id from
+// another workspace matches no row, so confirm/reopen can 404 without ever
+// reading another workspace's card state.
+func (q *Queries) GetAgentQuestionCardInWorkspace(ctx context.Context, arg GetAgentQuestionCardInWorkspaceParams) (AgentQuestionCard, error) {
+	row := q.db.QueryRow(ctx, getAgentQuestionCardInWorkspace, arg.ID, arg.WorkspaceID)
+	var i AgentQuestionCard
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.TaskID,
+		&i.AgentID,
+		&i.Status,
+		&i.Context,
+		&i.Questions,
+		&i.Answers,
+		&i.AnsweredBy,
+		&i.AnsweredAt,
+		&i.WithdrawnAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TriggerCommentID,
+		&i.EscalatedAt,
+		&i.AnsweredByType,
+		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
+	)
+	return i, err
+}
+
 const getOpenAgentPlanByIssue = `-- name: GetOpenAgentPlanByIssue :one
 SELECT id, workspace_id, issue_id, task_id, agent_id, title, status, revision, submitted_revision, sections, approved_by, approved_at, cancelled_at, created_at, updated_at, escalated_at, reminded_at FROM agent_plan
 WHERE issue_id = $1 AND status IN ('draft', 'in_review', 'changes_requested')
@@ -961,6 +1096,105 @@ func (q *Queries) ListAgentPlanSectionVersionsUpto(ctx context.Context, arg List
 	return items, nil
 }
 
+const listAutoDefaultAnsweredCardsSince = `-- name: ListAutoDefaultAnsweredCardsSince :many
+SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds FROM agent_question_card
+WHERE workspace_id = $1
+  AND status = 'answered'
+  AND answered_by_type = 'auto_default'
+  AND answered_at >= $2
+ORDER BY answered_at DESC
+`
+
+type ListAutoDefaultAnsweredCardsSinceParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	AnsweredAt  pgtype.Timestamptz `json:"answered_at"`
+}
+
+func (q *Queries) ListAutoDefaultAnsweredCardsSince(ctx context.Context, arg ListAutoDefaultAnsweredCardsSinceParams) ([]AgentQuestionCard, error) {
+	rows, err := q.db.Query(ctx, listAutoDefaultAnsweredCardsSince, arg.WorkspaceID, arg.AnsweredAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentQuestionCard{}
+	for rows.Next() {
+		var i AgentQuestionCard
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.TaskID,
+			&i.AgentID,
+			&i.Status,
+			&i.Context,
+			&i.Questions,
+			&i.Answers,
+			&i.AnsweredBy,
+			&i.AnsweredAt,
+			&i.WithdrawnAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TriggerCommentID,
+			&i.EscalatedAt,
+			&i.AnsweredByType,
+			&i.RemindedAt,
+			&i.TimeoutAction,
+			&i.TimeoutSeconds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenPlansByWorkspace = `-- name: ListOpenPlansByWorkspace :many
+SELECT id, workspace_id, issue_id, task_id, agent_id, title, status, revision, submitted_revision, sections, approved_by, approved_at, cancelled_at, created_at, updated_at, escalated_at, reminded_at FROM agent_plan
+WHERE workspace_id = $1 AND status = 'in_review'
+ORDER BY updated_at DESC
+`
+
+func (q *Queries) ListOpenPlansByWorkspace(ctx context.Context, workspaceID pgtype.UUID) ([]AgentPlan, error) {
+	rows, err := q.db.Query(ctx, listOpenPlansByWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentPlan{}
+	for rows.Next() {
+		var i AgentPlan
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.TaskID,
+			&i.AgentID,
+			&i.Title,
+			&i.Status,
+			&i.Revision,
+			&i.SubmittedRevision,
+			&i.Sections,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.CancelledAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.EscalatedAt,
+			&i.RemindedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenQuestionCardsByIssue = `-- name: ListOpenQuestionCardsByIssue :many
 SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds FROM agent_question_card
 WHERE issue_id = $1 AND status = 'open'
@@ -1093,6 +1327,53 @@ func (q *Queries) ListParkedAskPlanSweepCandidates(ctx context.Context, limit in
 			&i.TimeoutSeconds,
 			&i.RemindedAt,
 			&i.ParkedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingWaitQuestionCardsByWorkspace = `-- name: ListPendingWaitQuestionCardsByWorkspace :many
+SELECT id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds FROM agent_question_card
+WHERE workspace_id = $1 AND status = 'open' AND timeout_action = 'wait'
+ORDER BY created_at DESC
+`
+
+func (q *Queries) ListPendingWaitQuestionCardsByWorkspace(ctx context.Context, workspaceID pgtype.UUID) ([]AgentQuestionCard, error) {
+	rows, err := q.db.Query(ctx, listPendingWaitQuestionCardsByWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentQuestionCard{}
+	for rows.Next() {
+		var i AgentQuestionCard
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.TaskID,
+			&i.AgentID,
+			&i.Status,
+			&i.Context,
+			&i.Questions,
+			&i.Answers,
+			&i.AnsweredBy,
+			&i.AnsweredAt,
+			&i.WithdrawnAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TriggerCommentID,
+			&i.EscalatedAt,
+			&i.AnsweredByType,
+			&i.RemindedAt,
+			&i.TimeoutAction,
+			&i.TimeoutSeconds,
 		); err != nil {
 			return nil, err
 		}
@@ -1266,6 +1547,53 @@ func (q *Queries) RemindAgentQuestionCard(ctx context.Context, id pgtype.UUID) (
 	return i, err
 }
 
+const reopenAutoDefaultQuestionCard = `-- name: ReopenAutoDefaultQuestionCard :one
+UPDATE agent_question_card
+SET status = 'open',
+    answers = NULL,
+    answered_by = NULL,
+    answered_by_type = 'member',
+    answered_at = NULL,
+    timeout_action = 'wait',
+    updated_at = now()
+WHERE id = $1
+  AND status = 'answered'
+  AND answered_by_type = 'auto_default'
+RETURNING id, workspace_id, issue_id, task_id, agent_id, status, context, questions, answers, answered_by, answered_at, withdrawn_at, created_at, updated_at, trigger_comment_id, escalated_at, answered_by_type, reminded_at, timeout_action, timeout_seconds
+`
+
+// M-833: a reopened auto-default becomes a normal wait card. It is then
+// listed in the Owner return digest (which selects open 'wait' cards) and
+// answerable through the standard answer route, instead of being stranded
+// open with an auto_approve policy nothing is waiting on.
+func (q *Queries) ReopenAutoDefaultQuestionCard(ctx context.Context, id pgtype.UUID) (AgentQuestionCard, error) {
+	row := q.db.QueryRow(ctx, reopenAutoDefaultQuestionCard, id)
+	var i AgentQuestionCard
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.TaskID,
+		&i.AgentID,
+		&i.Status,
+		&i.Context,
+		&i.Questions,
+		&i.Answers,
+		&i.AnsweredBy,
+		&i.AnsweredAt,
+		&i.WithdrawnAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TriggerCommentID,
+		&i.EscalatedAt,
+		&i.AnsweredByType,
+		&i.RemindedAt,
+		&i.TimeoutAction,
+		&i.TimeoutSeconds,
+	)
+	return i, err
+}
+
 const requestAgentPlanChanges = `-- name: RequestAgentPlanChanges :one
 UPDATE agent_plan
 SET status = 'changes_requested',
@@ -1357,7 +1685,7 @@ WHERE id = $1
   AND status = 'blocked'
   AND wait_reason = 'awaiting human answer'
   AND trigger_evidence_kind = 'plan_verdict'
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id, is_warm_resume, warm_wait_until
 `
 
 // M-708: retire a prior task parked on a plan verdict when a new task
@@ -1444,6 +1772,8 @@ func (q *Queries) RetireOrphanedPlanTask(ctx context.Context, id pgtype.UUID) (A
 		&i.TierQualityFallback,
 		&i.TierQualityUnverified,
 		&i.TierMemberID,
+		&i.IsWarmResume,
+		&i.WarmWaitUntil,
 	)
 	return i, err
 }
@@ -1457,7 +1787,7 @@ SET status = 'completed',
 WHERE id = $1
   AND status = 'blocked'
   AND wait_reason = 'awaiting human answer'
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id, is_warm_resume, warm_wait_until
 `
 
 // M-928: settle a parked ask/plan task whose card was answered or verdict
@@ -1547,6 +1877,8 @@ func (q *Queries) SettleParkedAskPlanTask(ctx context.Context, id pgtype.UUID) (
 		&i.TierQualityFallback,
 		&i.TierQualityUnverified,
 		&i.TierMemberID,
+		&i.IsWarmResume,
+		&i.WarmWaitUntil,
 	)
 	return i, err
 }

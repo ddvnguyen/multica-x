@@ -1154,7 +1154,6 @@ function MessageFooter({
           tierName={message.tier_name}
           modelOverride={message.model_override}
           runtimeId={message.runtime_id}
-          showModel
         />
       )}
       {showCopy && (

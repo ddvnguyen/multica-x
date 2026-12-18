@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -461,4 +462,319 @@ func TestListIssueTableRowsHydratesLatestRunStamp(t *testing.T) {
 	if plain.LatestRun != nil {
 		t.Errorf("plain-Agent table row stamped latest_run = %+v, want absent", plain.LatestRun)
 	}
+}
+
+// insertStampTier creates an enabled model tier for the stamp tests.
+func insertStampTier(t *testing.T, name string) string {
+	t.Helper()
+	id := dbfx.Insert(t, "model_tier", testutil.Cols{
+		"workspace_id": testWorkspaceID,
+		"name":         name,
+		"idx":          0,
+		"enabled":      true,
+	})
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM model_tier WHERE id = $1`, id)
+	})
+	return id
+}
+
+// bindStampTier inserts the sticky issue_role_tier_binding row for an issue.
+func bindStampTier(t *testing.T, issueID, agentID, tierID, boundBy string) {
+	t.Helper()
+	dbfx.InsertNoID(t, "issue_role_tier_binding", testutil.Cols{
+		"issue_id": issueID,
+		"agent_id": agentID,
+		"tier_id":  tierID,
+		"bound_by": boundBy,
+	}, "issue_id = $1 AND agent_id = $2", issueID, agentID)
+}
+
+// listStampIssues reads the latest_run stamps from GET /api/issues for the
+// given issue ids.
+func listStampIssues(t *testing.T, ids ...string) map[string]IssueResponse {
+	t.Helper()
+	path := fmt.Sprintf("/api/issues?workspace_id=%s&ids=%s&limit=100",
+		testWorkspaceID, strings.Join(ids, ","))
+	var resp struct {
+		Issues []IssueResponse `json:"issues"`
+	}
+	testutil.Call(t, testHandler.ListIssues, newRequest(http.MethodGet, path, nil)).
+		Want(http.StatusOK).JSON(&resp)
+	byID := make(map[string]IssueResponse, len(resp.Issues))
+	for _, issue := range resp.Issues {
+		byID[issue.ID] = issue
+	}
+	return byID
+}
+
+// assertStamp pins the stamp fields a test expects.
+func assertStamp(t *testing.T, label string, stamp *IssueRunStamp, tierID, tierName string, explicit, parked bool, model string) {
+	t.Helper()
+	if stamp == nil {
+		t.Fatalf("%s: no latest_run stamp", label)
+	}
+	if stamp.TierID != tierID {
+		t.Errorf("%s: tier_id = %q, want %q", label, stamp.TierID, tierID)
+	}
+	if stamp.TierName != tierName {
+		t.Errorf("%s: tier_name = %q, want %q", label, stamp.TierName, tierName)
+	}
+	if stamp.TierExplicit != explicit {
+		t.Errorf("%s: tier_explicit = %v, want %v", label, stamp.TierExplicit, explicit)
+	}
+	if stamp.TierParked != parked {
+		t.Errorf("%s: tier_parked = %v, want %v", label, stamp.TierParked, parked)
+	}
+	if stamp.ModelOverride != model {
+		t.Errorf("%s: model_override = %q, want %q", label, stamp.ModelOverride, model)
+	}
+}
+
+// TestLatestRunStampBindingPrecedenceAndNoCrossAgentLeak pins the M-999
+// binding contract: the stamp tier comes from the sticky (issue, assignee Role)
+// binding, and another agent's newer run never contributes tier, model,
+// runtime, parked or failover metadata.
+func TestLatestRunStampBindingPrecedenceAndNoCrossAgentLeak(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+
+	agentA := createHandlerTestAgent(t, "StampRoleA", []byte("[]"))
+	agentB := createHandlerTestAgent(t, "StampOtherB", []byte("[]"))
+	runtimeID := handlerTestRuntimeID(t)
+	tierBound := insertStampTier(t, "bound-tier")
+	tierOther := insertStampTier(t, "other-tier")
+	oldTierID := "99999999-9999-9999-9999-999999999999"
+
+	// Bound Role has its own run on the bound tier, but the other agent's run
+	// is newer and carries failover / parked / model metadata that must not leak.
+	boundIssue := dbfx.Issue(t, "stamp bound issue", testutil.Cols{
+		"assignee_type": "agent",
+		"assignee_id":   agentA,
+	})
+	bindStampTier(t, boundIssue, agentA, tierBound, "auto")
+	roleRun := dbfx.Task(t, agentA, testutil.Cols{
+		"issue_id":       boundIssue,
+		"runtime_id":     runtimeID,
+		"status":         "completed",
+		"tier_id":        tierBound,
+		"tier_explicit":  false,
+		"model_override": "bound-model",
+	})
+	if _, err := testPool.Exec(context.Background(),
+		`UPDATE agent_task_queue SET created_at = now() - interval '1 hour' WHERE id = $1`, roleRun); err != nil {
+		t.Fatalf("backdate role run: %v", err)
+	}
+	dbfx.Task(t, agentB, testutil.Cols{
+		"issue_id":       boundIssue,
+		"runtime_id":     runtimeID,
+		"status":         "completed",
+		"tier_id":        tierOther,
+		"tier_explicit":  true,
+		"tier_parked":    true,
+		"model_override": "other-model",
+		"context": testutil.Raw(fmt.Sprintf(
+			`'{"failover_from": {"tier_id": "%s", "tier_name": "old-tier", "reason": "provider_quota_limit"}}'::jsonb`,
+			oldTierID)),
+	})
+
+	// Bound Role has no run yet: the other agent's run must not populate any
+	// metadata; only the binding's tier and explicit flag show.
+	noRunIssue := dbfx.Issue(t, "stamp bound no run", testutil.Cols{
+		"assignee_type": "agent",
+		"assignee_id":   agentA,
+	})
+	bindStampTier(t, noRunIssue, agentA, tierBound, "explicit")
+	dbfx.Task(t, agentB, testutil.Cols{
+		"issue_id":       noRunIssue,
+		"runtime_id":     runtimeID,
+		"status":         "completed",
+		"tier_id":        tierOther,
+		"tier_explicit":  false,
+		"tier_parked":    true,
+		"model_override": "leak-model",
+		"context": testutil.Raw(fmt.Sprintf(
+			`'{"failover_from": {"tier_id": "%s", "tier_name": "leak-tier", "reason": "provider_quota_limit"}}'::jsonb`,
+			oldTierID)),
+	})
+
+	byID := listStampIssues(t, boundIssue, noRunIssue)
+
+	bound := byID[boundIssue].LatestRun
+	assertStamp(t, "bound with role run", bound, tierBound, "bound-tier", false, false, "bound-model")
+	if bound != nil && bound.FailoverFrom != nil {
+		t.Errorf("bound with role run: failover_from = %+v, want nil (other agent's lineage leaked)", bound.FailoverFrom)
+	}
+
+	noRun := byID[noRunIssue].LatestRun
+	assertStamp(t, "bound without role run", noRun, tierBound, "bound-tier", true, false, "")
+	if noRun != nil {
+		if noRun.RuntimeID != "" {
+			t.Errorf("bound without role run: runtime_id = %q, want empty (other agent leaked)", noRun.RuntimeID)
+		}
+		if noRun.FailoverFrom != nil {
+			t.Errorf("bound without role run: failover_from = %+v, want nil (other agent leaked)", noRun.FailoverFrom)
+		}
+	}
+}
+
+// TestLatestRunStampRoleOnlyFallback pins the M-999 fallback without a
+// binding: the stamp follows only the assigned Role's own latest run, never
+// another agent's newer run (and is absent when the Role has not run).
+func TestLatestRunStampRoleOnlyFallback(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+
+	agentA := createHandlerTestAgent(t, "StampFallbackA", []byte("[]"))
+	agentB := createHandlerTestAgent(t, "StampFallbackB", []byte("[]"))
+	runtimeID := handlerTestRuntimeID(t)
+	tierA := insertStampTier(t, "role-tier-a")
+	tierB := insertStampTier(t, "role-tier-b")
+
+	issue := dbfx.Issue(t, "stamp role fallback issue", testutil.Cols{
+		"assignee_type": "agent",
+		"assignee_id":   agentA,
+	})
+	roleRun := dbfx.Task(t, agentA, testutil.Cols{
+		"issue_id":       issue,
+		"runtime_id":     runtimeID,
+		"status":         "completed",
+		"tier_id":        tierA,
+		"tier_explicit":  false,
+		"model_override": "role-model",
+	})
+	if _, err := testPool.Exec(context.Background(),
+		`UPDATE agent_task_queue SET created_at = now() - interval '1 hour' WHERE id = $1`, roleRun); err != nil {
+		t.Fatalf("backdate role run: %v", err)
+	}
+	dbfx.Task(t, agentB, testutil.Cols{
+		"issue_id":       issue,
+		"runtime_id":     runtimeID,
+		"status":         "completed",
+		"tier_id":        tierB,
+		"tier_explicit":  true,
+		"model_override": "other-model",
+	})
+
+	neverRun := dbfx.Issue(t, "stamp role never ran", testutil.Cols{
+		"assignee_type": "agent",
+		"assignee_id":   agentA,
+	})
+	dbfx.Task(t, agentB, testutil.Cols{
+		"issue_id":       neverRun,
+		"runtime_id":     runtimeID,
+		"status":         "completed",
+		"tier_id":        tierB,
+		"model_override": "other-model",
+	})
+
+	byID := listStampIssues(t, issue, neverRun)
+	assertStamp(t, "role fallback", byID[issue].LatestRun, tierA, "role-tier-a", false, false, "role-model")
+	if neverRunStamp := byID[neverRun].LatestRun; neverRunStamp != nil {
+		t.Errorf("assigned Role with no run stamped latest_run = %+v, want absent (other agent's run leaked)", neverRunStamp)
+	}
+}
+
+// TestLatestRunStampParityAcrossSurfaces pins the M-999 consistency contract:
+// GetIssue, ListChildIssues, ListChildrenByParents and UpdateIssue emit the
+// same bound-identity latest_run stamp as ListIssues.
+func TestLatestRunStampParityAcrossSurfaces(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+
+	agentA := createHandlerTestAgent(t, "StampParityA", []byte("[]"))
+	runtimeID := handlerTestRuntimeID(t)
+	tierBound := insertStampTier(t, "parity-tier")
+
+	parent := dbfx.Issue(t, "stamp parity parent")
+	child := dbfx.Issue(t, "stamp parity child", testutil.Cols{
+		"parent_issue_id": parent,
+		"assignee_type": "agent",
+		"assignee_id":   agentA,
+	})
+	bindStampTier(t, child, agentA, tierBound, "auto")
+	dbfx.Task(t, agentA, testutil.Cols{
+		"issue_id":       child,
+		"runtime_id":     runtimeID,
+		"status":         "completed",
+		"tier_id":        tierBound,
+		"tier_explicit":  false,
+		"model_override": "parity-model",
+	})
+
+	// ListIssues is the reference stamp.
+	want := listStampIssues(t, child)[child].LatestRun
+	if want == nil {
+		t.Fatal("ListIssues returned no latest_run stamp for the parity child")
+	}
+
+	// GetIssue
+	var detail IssueResponse
+	testutil.Call(t, testHandler.GetIssue, testutil.WithURLParams(
+		newRequest(http.MethodGet, "/api/issues/"+child, nil), "id", child,
+	)).Want(http.StatusOK).JSON(&detail)
+	if diff := stampDiff(want, detail.LatestRun); diff != "" {
+		t.Errorf("GetIssue stamp diverges from ListIssues: %s", diff)
+	}
+
+	// ListChildIssues
+	var childList struct {
+		Issues []IssueResponse `json:"issues"`
+	}
+	testutil.Call(t, testHandler.ListChildIssues, testutil.WithURLParams(
+		newRequest(http.MethodGet, "/api/issues/"+parent+"/children", nil), "id", parent,
+	)).Want(http.StatusOK).JSON(&childList)
+	if got := findIssueStamp(childList.Issues, child); got == nil {
+		t.Error("ListChildIssues: child missing latest_run stamp")
+	} else if diff := stampDiff(want, got); diff != "" {
+		t.Errorf("ListChildIssues stamp diverges from ListIssues: %s", diff)
+	}
+
+	// ListChildrenByParents
+	var childrenByParents struct {
+		Issues []IssueResponse `json:"issues"`
+	}
+	testutil.Call(t, testHandler.ListChildrenByParents, newRequest(
+		http.MethodGet,
+		"/api/issues/children?workspace_id="+testWorkspaceID+"&parent_ids="+parent, nil,
+	)).Want(http.StatusOK).JSON(&childrenByParents)
+	if got := findIssueStamp(childrenByParents.Issues, child); got == nil {
+		t.Error("ListChildrenByParents: child missing latest_run stamp")
+	} else if diff := stampDiff(want, got); diff != "" {
+		t.Errorf("ListChildrenByParents stamp diverges from ListIssues: %s", diff)
+	}
+
+	// UpdateIssue
+	var updated IssueResponse
+	testutil.Call(t, testHandler.UpdateIssue, testutil.WithURLParams(
+		newRequest(http.MethodPut, "/api/issues/"+child, map[string]any{"title": "stamp parity child updated"}),
+		"id", child,
+	)).Want(http.StatusOK).JSON(&updated)
+	if diff := stampDiff(want, updated.LatestRun); diff != "" {
+		t.Errorf("UpdateIssue stamp diverges from ListIssues: %s", diff)
+	}
+}
+
+func findIssueStamp(issues []IssueResponse, id string) *IssueRunStamp {
+	for i := range issues {
+		if issues[i].ID == id {
+			return issues[i].LatestRun
+		}
+	}
+	return nil
+}
+
+func stampDiff(want, got *IssueRunStamp) string {
+	if want == nil || got == nil {
+		return fmt.Sprintf("want=%+v got=%+v", want, got)
+	}
+	if want.TierID != got.TierID || want.TierName != got.TierName ||
+		want.TierExplicit != got.TierExplicit || want.TierParked != got.TierParked ||
+		want.ModelOverride != got.ModelOverride || want.RuntimeID != got.RuntimeID {
+		return fmt.Sprintf("want=%+v got=%+v", *want, *got)
+	}
+	return ""
 }

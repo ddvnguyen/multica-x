@@ -4,6 +4,9 @@
     "loading": "Carregando status...",
     "add": "Adicionar status",
     "show_archived": "Mostrar arquivados ({{count}})",
+    "closes_barrier": "Fecha barreiras de estágio",
+    "closes_barrier_hint": "Quando uma tarefa atinge este status, as subtarefas de estágios posteriores param de esperar. Bloqueios manuais só fecham em Done ou Cancelled. Alterar isso não atualiza tarefas existentes; os avisos de bloqueio já armados são avaliados no próximo ciclo.",
+    "closes_barrier_failed": "Não foi possível salvar a configuração de barreiras.",
     "archived_badge": "Arquivado",
     "archived_hint": "Removido dos quadros e dos seletores de status.",
     "reorder_failed": "Não foi possível salvar a nova ordem.",
@@ -193,193 +196,6 @@
       "quick": "Criar com agente",
       "manual": "Criação manual",
       "unsupported": "Indisponível ao criar com um agente"
-    }
-  },
-  "appearance": {
-    "reset": "Restaurar padrões",
-    "color": {
-      "title": "Cor"
-    },
-    "mode": {
-      "title": "Modo",
-      "light": "Claro",
-      "dark": "Escuro",
-      "system": "Sistema"
-    },
-    "theme": {
-      "title": "Tema",
-      "description": "Cores, bordas, sombras e cantos em todo o aplicativo.",
-      "default": "Padrão",
-      "pop": "Pop",
-      "built_in": "Integrado",
-      "installed": "Instalado",
-      "remove": "Remover {{name}}",
-      "safe_mode": "Modo de segurança: seu tema está pausado até você fechar esta janela.",
-      "safe_mode_exit": "Usar meu tema",
-      "folder": "Pasta de temas",
-      "folder_problems": "Alguns temas na pasta de temas não passaram nas verificações. Corrija-os e salve; a última versão válida continua em uso."
-    },
-    "import": {
-      "button": "Importar tema",
-      "from_zip": "Arquivo de tema (.zip)",
-      "from_folder": "Pasta de tema",
-      "storage_full": "Não há espaço suficiente neste dispositivo para salvar o tema. Remova outro tema e tente novamente.",
-      "confirm_title": "Instalar “{{name}}”?",
-      "warning": "Um tema pode alterar o estilo de todas as páginas, incluindo caixas de diálogo e avisos. Instale temas apenas de pessoas em quem você confia.",
-      "author": "Autor",
-      "version": "Versão",
-      "replaces": "{{to}} (substitui {{from}})",
-      "includes": "Inclui",
-      "cancel": "Cancelar",
-      "confirm": "Instalar e usar",
-      "error_title": "Não foi possível instalar este tema",
-      "error_description": "Nada foi alterado. O arquivo de tema tem os seguintes problemas:",
-      "close": "Fechar",
-      "has_options_one": "{{count}} opção",
-      "has_options_other": "{{count}} opções",
-      "has_assets_one": "{{count}} fonte ou imagem",
-      "has_assets_other": "{{count}} fontes e imagens",
-      "beta": "Beta",
-      "beta_note": "Temas personalizados estão em beta. As variáveis e o manifesto usados por um tema podem mudar, e o tema pode precisar de atualização."
-    },
-    "store": {
-      "manage": "Gerenciar",
-      "title": "Temas",
-      "description": "Os temas que você instalou e os temas criados pela comunidade.",
-      "description_local": "Os temas que você instalou.",
-      "search": "Buscar temas",
-      "installed_only": "Mostrar apenas instalados",
-      "showing_one": "Exibindo {{count}} tema",
-      "showing_other": "Exibindo {{count}} temas",
-      "installed": "Instalado",
-      "loading": "Carregando temas",
-      "error": "Não foi possível carregar a loja de temas. Tente novamente em instantes.",
-      "retry": "Tentar novamente",
-      "none_installed": "Nenhum tema instalado ainda.",
-      "no_results": "Nenhum tema corresponde a “{{query}}”.",
-      "by": "por {{author}}",
-      "downloads_one": "{{downloads}} download",
-      "downloads_other": "{{downloads}} downloads",
-      "source": "{{repo}} no GitHub",
-      "no_preview": "Sem pré-visualização",
-      "screenshot_alt": "{{name}} no modo {{mode}}",
-      "install": "Instalar",
-      "installing": "Instalando...",
-      "use": "Usar",
-      "in_use": "Em uso",
-      "update": "Atualizar para {{version}}",
-      "remove": "Remover",
-      "taken": "Já existe um tema instalado com este ID",
-      "installed_toast": "“{{name}}” instalado.",
-      "updated": "“{{name}}” atualizado para {{version}}.",
-      "install_failed": "Não foi possível instalar “{{name}}”",
-      "warning": "Temas podem alterar o estilo de todas as páginas, incluindo caixas de diálogo e avisos. Os temas da loja são verificados automaticamente, mas são criados pela comunidade."
-    },
-    "updates": {
-      "title": "Temas da loja",
-      "description_one": "Você tem {{count}} tema da loja.",
-      "description_other": "Você tem {{count}} temas da loja.",
-      "check": "Verificar atualizações",
-      "checking": "Verificando...",
-      "up_to_date": "Seus temas da loja estão atualizados.",
-      "update_all": "Atualizar todos ({{count}})"
-    },
-    "own": {
-      "title": "Crie o seu",
-      "description": "Peça a qualquer agente para criar um em um chat ou tarefa, importe um tema em .zip ou pasta, ou comece a partir de uma cópia do tema atual."
-    },
-    "tools": {
-      "duplicate": "Duplicar “{{name}}” como novo tema",
-      "open_folder": "Abrir pasta de temas",
-      "guide": "Como criar um tema",
-      "duplicated_web": "{{file}} baixado. Descompacte o arquivo, edite theme.css e importe a pasta.",
-      "duplicated_desktop": "“{{name}}” criado na pasta de temas. As edições em theme.css são aplicadas ao salvar.",
-      "duplicate_failed": "Não foi possível criar a cópia: {{error}}"
-    },
-    "theme_options": {
-      "title": "Opções do tema",
-      "description": "Fornecidas por {{name}}.",
-      "reset": "Redefinir opções"
-    },
-    "ui_text": {
-      "title": "Texto da interface",
-      "description": "Menus, botões, listas, barra lateral e títulos."
-    },
-    "latin_font": {
-      "title": "Fonte latina"
-    },
-    "ui_font": {
-      "inter": "Padrão",
-      "system": "Sistema",
-      "serif": "Com serifa",
-      "mono": "Monoespaçada"
-    },
-    "cjk_font": {
-      "title": "Fonte CJK",
-      "description": "Caracteres chineses; japonês e coreano seguem esta escolha.",
-      "sans": "Sem serifa",
-      "serif": "Com serifa",
-      "kai": "Kai",
-      "built_in": "Integrada",
-      "local": "Neste dispositivo",
-      "load_local": "Mostrar fontes deste dispositivo...",
-      "loading": "Procurando fontes...",
-      "none": "Nenhuma fonte com caracteres chineses neste dispositivo.",
-      "load_failed": "Não foi possível ler as fontes deste dispositivo.",
-      "sample": "永和九年 汉字"
-    },
-    "follow_ui": "Igual à interface",
-    "theme_font": "Fonte do tema",
-    "font_size": {
-      "title": "Tamanho da fonte",
-      "description": "Redimensiona apenas o texto. O espaçamento e o layout permanecem iguais.",
-      "value": "{{size}} px",
-      "default": "{{size}} px · Padrão"
-    },
-    "content_text": {
-      "title": "Texto de conteúdo",
-      "description": "Descrições de tarefas, comentários, chat e documentos.",
-      "sample": "Descrições e comentários são lidos na íntegra, por isso podem usar uma fonte voltada para leitura enquanto listas e botões permanecem compactos."
-    },
-    "code_font": {
-      "title": "Fonte de código",
-      "description": "Blocos de código, código em linha e logs.",
-      "geist": "Padrão",
-      "jetbrains": "Ligaduras",
-      "system": "Monoespaçada do sistema"
-    },
-    "content_size": {
-      "title": "Tamanho da fonte",
-      "description": "Apenas texto de conteúdo. Segue o tamanho da interface por padrão.",
-      "follow": "Seguir tamanho da interface"
-    },
-    "content_leading": {
-      "title": "Altura da linha",
-      "compact": "Compacta",
-      "default": "Padrão",
-      "relaxed": "Ampla"
-    },
-    "layout": {
-      "title": "Layout e acessibilidade"
-    },
-    "density": {
-      "title": "Densidade",
-      "description": "Altura das linhas em listas de tarefas, busca e barra lateral, e espaçamento no quadro.",
-      "compact": "Compacta",
-      "default": "Padrão",
-      "comfortable": "Confortável"
-    },
-    "ui_scaling": {
-      "title": "Escala da interface",
-      "description": "Amplia toda a interface. Salvo neste dispositivo."
-    },
-    "reduce_motion": {
-      "title": "Reduzir movimento",
-      "description": "Desativa animações e transições. Quando desativado, a configuração do seu sistema continua valendo."
-    },
-    "high_contrast": {
-      "title": "Aumentar contraste",
-      "description": "Texto secundário mais escuro e bordas mais marcadas."
     }
   },
   "shortcuts": {
@@ -822,6 +638,19 @@
   "properties": {
     "title": "Propriedades",
     "description": "Adicione campos personalizados às tarefas.",
+    "create_form": {
+      "title": "Formulário de nova tarefa",
+      "description": "Escolha quais propriedades personalizadas aparecem no formulário manual de nova tarefa, em que ordem e quais são obrigatórias.",
+      "empty": "Crie uma propriedade para configurar o formulário de nova tarefa.",
+      "show": "Mostrar",
+      "required": "Obrigatória",
+      "show_aria": "Mostrar {{name}} no formulário de nova tarefa",
+      "required_aria": "Tornar {{name}} obrigatória no formulário de nova tarefa",
+      "move_up": "Mover {{name}} para cima",
+      "move_down": "Mover {{name}} para baixo",
+      "saved": "Formulário de nova tarefa salvo.",
+      "save_failed": "Não foi possível salvar o formulário de nova tarefa."
+    },
     "search_placeholder": "Filtrar por nome...",
     "new_property": "Nova propriedade",
     "show_archived": "Mostrar arquivadas",
@@ -1036,111 +865,6 @@
       "toast_save_failed": "Falha ao salvar identidade Git"
     }
   },
-  "notifications": {
-    "title": "Caixa de entrada",
-    "description": "Escolha quais eventos chegam à Caixa de entrada na barra lateral Trabalho. Um evento desativado não cria notificação, e reativá-lo não recupera o que você perdeu.",
-    "categories": {
-      "direct": "Sobre você",
-      "issues": "Tarefas que você acompanha",
-      "projects": "Projetos que você acompanha",
-      "agents": "Agentes"
-    },
-    "others_issues": {
-      "label": "Tarefas de outras pessoas",
-      "description": "Tarefas atribuídas a outra pessoa ou ao agente dela que você acompanha porque criou, comentou ou foi mencionado nelas. Atualizações importantes incluem @menções, respostas em tópicos dos quais você participou e — quando Mudanças de status está ativado — status que exigem atenção (Em revisão, Bloqueada, Concluída).",
-      "key_updates": "Apenas atualizações importantes",
-      "all": "Toda a atividade"
-    },
-    "leaving": {
-      "title": "Saindo da Caixa de entrada",
-      "description": "Ler uma notificação não a remove da Caixa de entrada.",
-      "manual_label": "Arquivar manualmente",
-      "manual_description": "Pela linha na barra lateral ou pelo topo da notificação",
-      "manual_value": "A qualquer momento",
-      "auto_label": "Arquivar tarefas que você trata",
-      "auto_description": "Apenas suas próprias ações contam. Uma notificação posterior traz a tarefa de volta.",
-      "auto_presets": {
-        "never": "Nunca",
-        "completed": "Quando você a concluir",
-        "handled": "Quando você a concluir ou acionar um agente",
-        "custom": "Personalizado",
-        "custom_item": "Personalizado..."
-      },
-      "auto_recommended": "Recomendado",
-      "auto_groups": {
-        "settle": "Tratando a tarefa",
-        "tidy": "Organizando a tarefa"
-      },
-      "auto_actions": {
-        "completed": "Concluir",
-        "agent_trigger": "Acionar um agente",
-        "comment": "Responder",
-        "status": "Avançar status",
-        "assignee": "Reatribuir",
-        "priority": "Alterar prioridade",
-        "project": "Alterar projeto",
-        "dates": "Alterar datas",
-        "labels": "Alterar etiquetas"
-      },
-      "archived_label": "Notificações arquivadas",
-      "archived_description": "Encontre-as novamente e desarquive quando quiser",
-      "archived_action": "Ver arquivadas"
-    },
-    "toast_failed": "Falha ao atualizar as configurações de notificação",
-    "groups": {
-      "assignments": {
-        "label": "Atribuições",
-        "description": "Quando você é atribuído ou removido de uma tarefa"
-      },
-      "status_changes": {
-        "label": "Mudanças de status",
-        "description": "Quando uma tarefa que você acompanha muda de status (ex.: a fazer, em andamento, concluída)"
-      },
-      "comments": {
-        "label": "Comentários",
-        "description": "Novos comentários em tarefas que você acompanha"
-      },
-      "squad_handoffs": {
-        "label": "Incluir repasses de squad",
-        "description": "Comentários em que o líder e os agentes de um squad repassam trabalho entre si. @menções a você, execuções de agentes com falha e o relatório final do squad continuam chegando."
-      },
-      "mentions": {
-        "label": "Menções",
-        "description": "Quando alguém menciona você com @, incluindo @all e @squad"
-      },
-      "reactions": {
-        "label": "Reações",
-        "description": "Quando alguém reage a uma tarefa que você criou ou a um comentário que você escreveu"
-      },
-      "updates": {
-        "label": "Prioridade e data de vencimento",
-        "description": "Quando a prioridade ou a data de vencimento muda em tarefas que você acompanha"
-      },
-      "new_issues": {
-        "label": "Novas tarefas",
-        "description": "Quando uma tarefa é criada em um projeto que você acompanha"
-      },
-      "agent_activity": {
-        "label": "Atividade de agentes",
-        "description": "Quando uma execução de agente falha, ou uma ação de aplicativo solicitada por um agente é bloqueada ou expira"
-      },
-      "chat_replies": {
-        "label": "Incluir respostas de chat"
-      }
-    },
-    "system": {
-      "title": "Notificações do sistema",
-      "label": "Mostrar notificações do sistema quando o Multica estiver em segundo plano"
-    },
-    "browser": {
-      "label": "Notificações do navegador",
-      "hint": "Permita que este navegador exiba banners para notificações da Caixa de entrada e respostas de chat.",
-      "enable": "Ativar",
-      "granted": "Este navegador pode exibir banners de notificação.",
-      "denied": "Bloqueado pelo seu navegador. Ative as notificações para este site nas configurações do navegador.",
-      "enabled_badge": "Ativado"
-    }
-  },
   "tokens": {
     "title": "Tokens de API",
     "description": "Os tokens de acesso pessoal permitem que a CLI e integrações externas se autentiquem na sua conta. Use um via multica login --token ou como token Bearer ao chamar a API.",
@@ -1241,9 +965,6 @@
     "cancel": "Cancelar",
     "confirm": "Excluir espaço de trabalho",
     "deleting": "Excluindo..."
-  },
-  "labs": {
-    "toast_failed": "Falha ao atualizar a configuração"
   },
   "github": {
     "master_description_off": "Os recursos do GitHub estão pausados. Os dados existentes são mantidos.",
@@ -1512,52 +1233,6 @@
     "toast_disconnected": "Bot do Telegram desconectado",
     "toast_disconnect_failed": "Falha ao desconectar",
     "bot_token_label": "Token do bot"
-  },
-  "repositories": {
-    "section_title": "Repositórios",
-    "description": "Os agentes podem usar estes repositórios para trabalhar no código.",
-    "url_placeholder": "https://git.example.com/org/repo.git ou git@git.example.com:org/repo.git",
-    "description_placeholder": "Descrição (ex.: backend em Go + frontend em Next.js)",
-    "add": "Adicionar repositório",
-    "connect_github": "Conectar GitHub",
-    "choose_from_github": "Escolher do GitHub",
-    "github_browse_not_configured": "A navegação por repositórios requer GITHUB_APP_ID e GITHUB_APP_PRIVATE_KEY.",
-    "github_connect_failed": "Não foi possível conectar o GitHub. Tente novamente.",
-    "github_picker_title": "Escolher repositórios do GitHub",
-    "github_picker_description": "As entradas manuais existentes permanecem inalteradas.",
-    "github_account": "Conta do GitHub",
-    "github_search_placeholder": "Buscar repositórios carregados",
-    "github_loading": "Carregando repositórios...",
-    "github_load_failed": "Não foi possível carregar os repositórios do GitHub. Verifique o acesso da instalação e tente novamente.",
-    "github_empty": "Esta instalação não tem repositórios acessíveis.",
-    "github_no_search_results": "Nenhum repositório carregado corresponde a esta busca.",
-    "github_private": "Privado",
-    "github_archived": "Arquivado",
-    "github_added": "Adicionado",
-    "github_load_more": "Carregar mais",
-    "github_selected_count": "{{count}} selecionado(s)",
-    "github_cancel": "Cancelar",
-    "github_import": "Adicionar {{count}} repositórios",
-    "github_import_one": "Adicionar {{count}} repositório",
-    "github_import_other": "Adicionar {{count}} repositórios",
-    "save": "Salvar",
-    "saving": "Salvando...",
-    "empty": "Nenhum repositório ainda.",
-    "edit_aria": "Editar repositório",
-    "delete_confirm_title": "Excluir repositório?",
-    "delete_confirm_description": "Este repositório será removido do espaço de trabalho imediatamente.",
-    "delete_confirm_cancel": "Cancelar",
-    "delete_confirm_action": "Excluir repositório",
-    "manage_hint": "Somente administradores e proprietários podem gerenciar repositórios.",
-    "toast_save_failed": "Falha ao salvar os repositórios",
-    "add_manually": "Inserir uma URL...",
-    "add_title": "Adicionar repositório",
-    "edit_title": "Editar repositório",
-    "edit": "Editar",
-    "url_label": "URL do repositório",
-    "description_label": "Descrição",
-    "duplicate": "Este repositório já foi adicionado.",
-    "actions_aria": "Ações para {{url}}"
   },
   "desktop": {
     "tabs": {

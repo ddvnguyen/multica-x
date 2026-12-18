@@ -48,6 +48,7 @@ export function useTypeLabels(): Record<InboxItemType, string> {
     blockers_done: t(($) => $.types.blockers_done),
     project_owner_joined: t(($) => $.types.project_owner_joined),
     memory_pending: t(($) => $.types.memory_pending),
+    owner_return_digest: t(($) => $.types.owner_return_digest),
     app_action_requested: t(($) => $.types.app_action_requested),
     app_action_reminder: t(($) => $.types.app_action_reminder),
     app_connect_requested: t(($) => $.types.app_connect_requested),

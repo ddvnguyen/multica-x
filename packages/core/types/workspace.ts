@@ -97,6 +97,12 @@ export interface ModelTier {
   ctx_max_tokens: number;
   /** Compaction trigger as a percentage of `ctx_max_tokens` (default 75). */
   compact_at_pct: number;
+  /** Explicit session resume ceiling (M-1008); absent/null = unset (runtime/model default). */
+  context_ceiling_tokens?: number | null;
+  /** M-959 session cost regime: token_quota | hour_quota | local_power. Older backends omit it. */
+  cost_model?: string;
+  /** M-959 typed per-regime cost parameters ({} when unconfigured). */
+  cost_config?: Record<string, number>;
   /** M-800: per-tier CLI args merged after the agent's own custom_args. Optional for older APIs. */
   custom_args?: string[];
   /**
@@ -146,6 +152,12 @@ export interface ModelTierInput {
   is_free?: boolean;
   ctx_max_tokens?: number;
   compact_at_pct?: number;
+  /** Explicit session resume ceiling (M-1008); null clears on update, omitted keeps. */
+  context_ceiling_tokens?: number | null;
+  /** M-959 session cost regime; omitted keeps on update. */
+  cost_model?: string;
+  /** M-959 per-regime cost parameters; omitted keeps, {} clears. */
+  cost_config?: Record<string, number>;
   // M-800: per-tier CLI args merged after the agent's own custom_args at
   // claim time (antigravity only, e.g. --agent codemode-dev). Omitted on
   // update keeps the stored value; explicit [] clears it.
@@ -166,6 +178,8 @@ export interface ModelTierMember {
   thinking_level?: string;
   runtime_id?: string;
   provider_slots: number;
+  /** Extra slots for warm-session resumes when provider_slots are full. */
+  resume_concurrency: number;
   cooldown_until?: string;
   enabled: boolean;
   created_at: string;
@@ -180,6 +194,7 @@ export interface ModelTierMemberInput {
   /** Empty string unbinds the runtime. */
   runtime_id?: string;
   provider_slots?: number;
+  resume_concurrency?: number;
   enabled?: boolean;
 }
 

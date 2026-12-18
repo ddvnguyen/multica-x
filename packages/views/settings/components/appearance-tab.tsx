@@ -144,6 +144,7 @@ const LOAD_LOCAL_FONTS = "__load_local_fonts";
  */
 export function AppearanceTab() {
   const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const prefs = useAppearanceStore(useShallow(selectAppearance));
   const reset = useAppearanceStore((s) => s.reset);
   return (
@@ -158,7 +159,7 @@ export function AppearanceTab() {
           onClick={reset}
         >
           <RotateCcw />
-          {t(($) => $.appearance.reset)}
+          {tMoct(($) => $.settings.appearance.reset)}
         </Button>
       }
     >
@@ -174,7 +175,7 @@ export function AppearanceTab() {
 }
 
 function ColorSection() {
-  const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const { theme: mode, setTheme: setMode } = useTheme();
   const appliedMode = useAppliedMode();
   const theme = useAppearanceStore((s) => s.theme);
@@ -185,8 +186,8 @@ function ColorSection() {
   const safeMode = useThemeSafeMode();
   const themeLabelFor = useThemeLabel();
   const modeValue: ModeChoice = mode === "light" || mode === "dark" ? mode : "system";
-  const modeLabel = t(($) => $.appearance.mode.title);
-  const themeLabel = t(($) => $.appearance.theme.title);
+  const modeLabel = tMoct(($) => $.settings.appearance.mode.title);
+  const themeLabel = tMoct(($) => $.settings.appearance.theme.title);
   const imported = installed.filter((manifest) => !(manifest.id in folders));
   const fromFolder = installed.filter((manifest) => manifest.id in folders);
   const { themes, selected } = useColorThemes();
@@ -208,7 +209,7 @@ function ColorSection() {
   );
 
   return (
-    <SettingsSection title={t(($) => $.appearance.color.title)} anchor="color">
+    <SettingsSection title={tMoct(($) => $.settings.appearance.color.title)} anchor="color">
       <SettingsCard>
         <SettingsRow label={modeLabel} anchor="mode">
           <div role="group" aria-label={modeLabel}>
@@ -217,14 +218,14 @@ function ColorSection() {
               onChange={setMode}
               buttonClassName="flex items-center gap-1.5 px-2.5 py-1 text-label"
               options={[
-                ["light", <><Sun aria-hidden="true" className="size-3.5" />{t(($) => $.appearance.mode.light)}</>],
-                ["dark", <><Moon aria-hidden="true" className="size-3.5" />{t(($) => $.appearance.mode.dark)}</>],
-                ["system", <><Monitor aria-hidden="true" className="size-3.5" />{t(($) => $.appearance.mode.system)}</>],
+                ["light", <><Sun aria-hidden="true" className="size-3.5" />{tMoct(($) => $.settings.appearance.mode.light)}</>],
+                ["dark", <><Moon aria-hidden="true" className="size-3.5" />{tMoct(($) => $.settings.appearance.mode.dark)}</>],
+                ["system", <><Monitor aria-hidden="true" className="size-3.5" />{tMoct(($) => $.settings.appearance.mode.system)}</>],
               ]}
             />
           </div>
         </SettingsRow>
-        <SettingsRow label={themeLabel} description={t(($) => $.appearance.theme.description)} anchor="theme">
+        <SettingsRow label={themeLabel} description={tMoct(($) => $.settings.appearance.theme.description)} anchor="theme">
           <div className="flex items-center gap-2">
             <Select
               items={items}
@@ -243,14 +244,14 @@ function ColorSection() {
               </SelectTrigger>
               <SelectContent align="end" className="min-w-64">
                 <SelectGroup>
-                  <SelectLabel>{t(($) => $.appearance.theme.built_in)}</SelectLabel>
+                  <SelectLabel>{tMoct(($) => $.settings.appearance.theme.built_in)}</SelectLabel>
                   {BUILT_IN_THEMES.map((manifest) => option(manifest))}
                 </SelectGroup>
                 {imported.length > 0 ? (
                   <>
                     <SelectSeparator />
                     <SelectGroup>
-                      <SelectLabel>{t(($) => $.appearance.theme.installed)}</SelectLabel>
+                      <SelectLabel>{tMoct(($) => $.settings.appearance.theme.installed)}</SelectLabel>
                       {imported.map((manifest) => option(manifest, manifest.author))}
                     </SelectGroup>
                   </>
@@ -259,7 +260,7 @@ function ColorSection() {
                   <>
                     <SelectSeparator />
                     <SelectGroup>
-                      <SelectLabel>{t(($) => $.appearance.theme.folder)}</SelectLabel>
+                      <SelectLabel>{tMoct(($) => $.settings.appearance.theme.folder)}</SelectLabel>
                       {fromFolder.map((manifest) => option(manifest, folders[manifest.id]))}
                     </SelectGroup>
                   </>
@@ -275,7 +276,7 @@ function ColorSection() {
           <div role="status" className="space-y-1.5 px-4 py-3 text-caption">
             <div className="flex items-center gap-2">
               <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-              <span>{t(($) => $.appearance.theme.folder_problems)}</span>
+              <span>{tMoct(($) => $.settings.appearance.theme.folder_problems)}</span>
             </div>
             <ul className="space-y-1 pl-5.5 font-mono text-muted-foreground">
               {folderProblems.flatMap(({ folder, errors }) =>
@@ -291,9 +292,9 @@ function ColorSection() {
         {safeMode.active ? (
           <div role="status" className="flex items-center gap-3 px-4 py-3 text-caption">
             <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-            <span className="min-w-0 flex-1">{t(($) => $.appearance.theme.safe_mode)}</span>
+            <span className="min-w-0 flex-1">{tMoct(($) => $.settings.appearance.theme.safe_mode)}</span>
             <Button variant="outline" size="xs" onClick={safeMode.exit}>
-              {t(($) => $.appearance.theme.safe_mode_exit)}
+              {tMoct(($) => $.settings.appearance.theme.safe_mode_exit)}
             </Button>
           </div>
         ) : null}
@@ -311,7 +312,7 @@ interface ThemeImport {
 
 /** Reads a theme from a .zip or a folder and offers it to install. */
 function useThemeImport(): ThemeImport {
-  const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const zipRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
   const dialog = useThemeInstallDialog();
@@ -342,8 +343,8 @@ function useThemeImport(): ThemeImport {
 
   const element = (
     <>
-      {picker(zipRef, { accept: ".zip,application/zip", "aria-label": t(($) => $.appearance.import.from_zip) })}
-      {picker(folderRef, { multiple: true, "aria-label": t(($) => $.appearance.import.from_folder) })}
+      {picker(zipRef, { accept: ".zip,application/zip", "aria-label": tMoct(($) => $.settings.appearance.import.from_zip) })}
+      {picker(folderRef, { multiple: true, "aria-label": tMoct(($) => $.settings.appearance.import.from_folder) })}
       {dialog.element}
     </>
   );
@@ -369,7 +370,7 @@ function downloadFile(data: Uint8Array<ArrayBuffer>, name: string, type: string)
  * at all when the server does not serve it.
  */
 function StoreThemesRow() {
-  const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const enabled = useConfigStore((s) => s.themeStoreEnabled);
   const themes = useInstalledThemesStore((s) => s.themes);
   const fromStore = useInstalledThemesStore((s) => s.fromStore);
@@ -383,12 +384,12 @@ function StoreThemesRow() {
   const check = async () => {
     const result = await listing.refetch();
     if (result.isError || !result.data) {
-      toast.error(t(($) => $.appearance.store.error));
+      toast.error(tMoct(($) => $.settings.appearance.store.error));
       return;
     }
     const current = useInstalledThemesStore.getState();
     if (!result.data.some((theme) => storeThemeState(theme, current) === "update")) {
-      toast.success(t(($) => $.appearance.updates.up_to_date));
+      toast.success(tMoct(($) => $.settings.appearance.updates.up_to_date));
     }
   };
   const updateAll = async () => {
@@ -402,19 +403,19 @@ function StoreThemesRow() {
 
   return (
     <SettingsRow
-      label={t(($) => $.appearance.updates.title)}
-      description={t(($) => $.appearance.updates.description, { count })}
+      label={tMoct(($) => $.settings.appearance.updates.title)}
+      description={tMoct(($) => $.settings.appearance.updates.description, { count })}
       anchor="theme-updates"
     >
       {updates.length > 0 ? (
         <Button size="sm" disabled={updating} onClick={() => void updateAll()}>
           {updating
-            ? t(($) => $.appearance.store.installing)
-            : t(($) => $.appearance.updates.update_all, { count: updates.length })}
+            ? tMoct(($) => $.settings.appearance.store.installing)
+            : tMoct(($) => $.settings.appearance.updates.update_all, { count: updates.length })}
         </Button>
       ) : (
         <Button variant="outline" size="sm" disabled={listing.isFetching} onClick={() => void check()}>
-          {listing.isFetching ? t(($) => $.appearance.updates.checking) : t(($) => $.appearance.updates.check)}
+          {listing.isFetching ? tMoct(($) => $.settings.appearance.updates.checking) : tMoct(($) => $.settings.appearance.updates.check)}
         </Button>
       )}
     </SettingsRow>
@@ -428,7 +429,7 @@ function StoreThemesRow() {
  * and import.
  */
 function OwnThemeRow({ theme }: { theme: Theme }) {
-  const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const locale = useLocale();
   const themeLabelFor = useThemeLabel();
   const importer = useThemeImport();
@@ -442,7 +443,7 @@ function OwnThemeRow({ theme }: { theme: Theme }) {
       const target = themeCopyTarget(theme, taken);
       const file = `${target.id}.zip`;
       downloadFile(writeZip(exportTheme(theme, target)), file, "application/zip");
-      toast.success(t(($) => $.appearance.tools.duplicated_web, { file }));
+      toast.success(tMoct(($) => $.settings.appearance.tools.duplicated_web, { file }));
       return;
     }
     for (let attempt = 0; attempt < 10; attempt += 1) {
@@ -454,27 +455,27 @@ function OwnThemeRow({ theme }: { theme: Theme }) {
         if (copy.ok) install(copy.theme);
         set({ theme: target.id });
         void folder.openThemeFolder(target.id);
-        toast.success(t(($) => $.appearance.tools.duplicated_desktop, { name: target.name }));
+        toast.success(tMoct(($) => $.settings.appearance.tools.duplicated_desktop, { name: target.name }));
         return;
       }
       if (result.reason !== "exists") {
-        toast.error(t(($) => $.appearance.tools.duplicate_failed, { error: result.error ?? result.reason }));
+        toast.error(tMoct(($) => $.settings.appearance.tools.duplicate_failed, { error: result.error ?? result.reason }));
         return;
       }
       taken.push(target.id);
     }
-    toast.error(t(($) => $.appearance.tools.duplicate_failed, { error: "exists" }));
+    toast.error(tMoct(($) => $.settings.appearance.tools.duplicate_failed, { error: "exists" }));
   };
 
   return (
     <SettingsRow
       label={
         <span className="flex items-center gap-2">
-          {t(($) => $.appearance.own.title)}
-          <Badge variant="secondary">{t(($) => $.appearance.import.beta)}</Badge>
+          {tMoct(($) => $.settings.appearance.own.title)}
+          <Badge variant="secondary">{tMoct(($) => $.settings.appearance.import.beta)}</Badge>
         </span>
       }
-      description={t(($) => $.appearance.own.description)}
+      description={tMoct(($) => $.settings.appearance.own.description)}
       anchor="theme-import"
     >
       <div className="flex items-center gap-2">
@@ -483,8 +484,8 @@ function OwnThemeRow({ theme }: { theme: Theme }) {
           size="icon-sm"
           className="text-muted-foreground"
           onClick={() => openExternal(themeGuideUrl(locale))}
-          aria-label={t(($) => $.appearance.tools.guide)}
-          title={t(($) => $.appearance.tools.guide)}
+          aria-label={tMoct(($) => $.settings.appearance.tools.guide)}
+          title={tMoct(($) => $.settings.appearance.tools.guide)}
         >
           <BookOpen />
         </Button>
@@ -494,30 +495,30 @@ function OwnThemeRow({ theme }: { theme: Theme }) {
             size="icon-sm"
             className="text-muted-foreground"
             onClick={() => void folder.openThemeFolder()}
-            aria-label={t(($) => $.appearance.tools.open_folder)}
-            title={t(($) => $.appearance.tools.open_folder)}
+            aria-label={tMoct(($) => $.settings.appearance.tools.open_folder)}
+            title={tMoct(($) => $.settings.appearance.tools.open_folder)}
           >
             <FolderOpen />
           </Button>
         ) : null}
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
-            {t(($) => $.appearance.import.button)}
+            {tMoct(($) => $.settings.appearance.import.button)}
             <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-56">
             <DropdownMenuItem onClick={importer.chooseZip}>
               <FileArchive />
-              {t(($) => $.appearance.import.from_zip)}
+              {tMoct(($) => $.settings.appearance.import.from_zip)}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={importer.chooseFolder}>
               <FolderInput />
-              {t(($) => $.appearance.import.from_folder)}
+              {tMoct(($) => $.settings.appearance.import.from_folder)}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => void duplicate()}>
               <Copy />
-              {t(($) => $.appearance.tools.duplicate, { name: themeLabelFor(theme) })}
+              {tMoct(($) => $.settings.appearance.tools.duplicate, { name: themeLabelFor(theme) })}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -529,7 +530,7 @@ function OwnThemeRow({ theme }: { theme: Theme }) {
 
 /** The options the active theme declares, rendered from its manifest. */
 function ThemeOptionsSection() {
-  const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const locale = useLocale();
   const prefs = useAppearanceStore(useShallow(selectAppearance));
   const setThemeOption = useAppearanceStore((s) => s.setThemeOption);
@@ -544,8 +545,8 @@ function ThemeOptionsSection() {
 
   return (
     <SettingsSection
-      title={t(($) => $.appearance.theme_options.title)}
-      description={t(($) => $.appearance.theme_options.description, { name: themeLabelFor(theme) })}
+      title={tMoct(($) => $.settings.appearance.theme_options.title)}
+      description={tMoct(($) => $.settings.appearance.theme_options.description, { name: themeLabelFor(theme) })}
       anchor="theme-options"
       action={
         <Button
@@ -557,7 +558,7 @@ function ThemeOptionsSection() {
             set({ themeOptions: rest });
           }}
         >
-          {t(($) => $.appearance.theme_options.reset)}
+          {tMoct(($) => $.settings.appearance.theme_options.reset)}
         </Button>
       }
     >
@@ -618,7 +619,7 @@ function ThemeOptionRow({
   value: ThemeOptionValue;
   onChange: (value: ThemeOptionValue) => void;
 }) {
-  const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const label = localizedText(option.label, locale);
   const description = localizedText(option.description, locale) || undefined;
   switch (option.type) {
@@ -682,7 +683,7 @@ function ThemeOptionRow({
         <SettingsRow label={label} description={description}>
           <div role="group" aria-label={label} className="flex items-center gap-3">
             {(["light", "dark"] as const).map((mode) => {
-              const modeLabel = t(($) => $.appearance.mode[mode]);
+              const modeLabel = tMoct(($) => $.settings.appearance.mode[mode]);
               return (
                 <label key={mode} className="flex items-center gap-1.5 text-caption text-muted-foreground">
                   <input
@@ -809,26 +810,26 @@ function ColorSwatch({
 }
 
 function InterfaceTextSection() {
-  const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const { uiFont, uiCjkFont, fontSize, set } = useAppearanceStore(
     useShallow((s) => ({ uiFont: s.uiFont, uiCjkFont: s.uiCjkFont, fontSize: s.fontSize, set: s.set })),
   );
   const themeUiFont = useThemeSetsFont("font-ui");
-  const sizeLabel = t(($) => $.appearance.font_size.title);
+  const sizeLabel = tMoct(($) => $.settings.appearance.font_size.title);
 
   return (
     <SettingsSection
-      title={t(($) => $.appearance.ui_text.title)}
-      description={t(($) => $.appearance.ui_text.description)}
+      title={tMoct(($) => $.settings.appearance.ui_text.title)}
+      description={tMoct(($) => $.settings.appearance.ui_text.description)}
       anchor="ui-text"
     >
       <SettingsCard>
-        <SettingsRow label={t(($) => $.appearance.latin_font.title)} anchor="ui-latin-font" size="select">
+        <SettingsRow label={tMoct(($) => $.settings.appearance.latin_font.title)} anchor="ui-latin-font" size="select">
           <LatinFontSelect value={uiFont} themeFont={themeUiFont} onChange={(next) => set({ uiFont: next as UiFont })} />
         </SettingsRow>
         <SettingsRow
-          label={t(($) => $.appearance.cjk_font.title)}
-          description={t(($) => $.appearance.cjk_font.description)}
+          label={tMoct(($) => $.settings.appearance.cjk_font.title)}
+          description={tMoct(($) => $.settings.appearance.cjk_font.description)}
           anchor="ui-cjk-font"
           size="select"
         >
@@ -836,7 +837,7 @@ function InterfaceTextSection() {
         </SettingsRow>
         <SettingsRow
           label={sizeLabel}
-          description={t(($) => $.appearance.font_size.description)}
+          description={tMoct(($) => $.settings.appearance.font_size.description)}
           anchor="font-size"
         >
           <FontSizeSlider
@@ -866,7 +867,7 @@ function FontSizeSlider({
   isDefault: boolean;
   onChange: (size: number) => void;
 }) {
-  const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   return (
     <div className="flex w-56 items-center gap-3">
       <span aria-hidden="true" className="text-caption text-muted-foreground">
@@ -889,15 +890,15 @@ function FontSizeSlider({
       </span>
       <span className="min-w-24 shrink-0 whitespace-nowrap text-right text-caption tabular-nums text-muted-foreground">
         {isDefault
-          ? t(($) => $.appearance.font_size.default, { size: value })
-          : t(($) => $.appearance.font_size.value, { size: value })}
+          ? tMoct(($) => $.settings.appearance.font_size.default, { size: value })
+          : tMoct(($) => $.settings.appearance.font_size.value, { size: value })}
       </span>
     </div>
   );
 }
 
 function ContentTextSection() {
-  const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const { contentFont, contentCjkFont, contentSize, contentLeading, codeFont, fontSize, set } =
     useAppearanceStore(
       useShallow((s) => ({
@@ -910,12 +911,12 @@ function ContentTextSection() {
         set: s.set,
       })),
     );
-  const codeLabel = t(($) => $.appearance.code_font.title);
-  const sizeLabel = t(($) => $.appearance.content_size.title);
-  const followSizeLabel = t(($) => $.appearance.content_size.follow);
-  const leadingLabel = t(($) => $.appearance.content_leading.title);
+  const codeLabel = tMoct(($) => $.settings.appearance.code_font.title);
+  const sizeLabel = tMoct(($) => $.settings.appearance.content_size.title);
+  const followSizeLabel = tMoct(($) => $.settings.appearance.content_size.follow);
+  const leadingLabel = tMoct(($) => $.settings.appearance.content_leading.title);
   const themeCodeFont = useThemeSetsFont("font-mono");
-  const themeFontLabel = t(($) => $.appearance.theme_font);
+  const themeFontLabel = tMoct(($) => $.settings.appearance.theme_font);
   const fromTheme = (id: CodeFont) => themeCodeFont && id === DEFAULT_APPEARANCE.codeFont;
   const codeName = (id: CodeFont) => (fromTheme(id) ? themeFontLabel : CODE_FONT_NAME[id]);
   const codeSample = (id: CodeFont) => (fromTheme(id) ? "var(--font-mono)" : CODE_FONT_SAMPLE[id]);
@@ -923,20 +924,20 @@ function ContentTextSection() {
 
   return (
     <SettingsSection
-      title={t(($) => $.appearance.content_text.title)}
-      description={t(($) => $.appearance.content_text.description)}
+      title={tMoct(($) => $.settings.appearance.content_text.title)}
+      description={tMoct(($) => $.settings.appearance.content_text.description)}
       anchor="content-text"
     >
       <SettingsCard>
         <div className="rich-text-editor bg-page-canvas px-4 py-3.5 text-body" data-appearance-content-sample="">
-          <p>{t(($) => $.appearance.content_text.sample)}</p>
+          <p>{tMoct(($) => $.settings.appearance.content_text.sample)}</p>
         </div>
-        <SettingsRow label={t(($) => $.appearance.latin_font.title)} anchor="content-latin-font" size="select">
+        <SettingsRow label={tMoct(($) => $.settings.appearance.latin_font.title)} anchor="content-latin-font" size="select">
           <LatinFontSelect value={contentFont} follow onChange={(next) => set({ contentFont: next as UiFont })} />
         </SettingsRow>
         <SettingsRow
-          label={t(($) => $.appearance.cjk_font.title)}
-          description={t(($) => $.appearance.cjk_font.description)}
+          label={tMoct(($) => $.settings.appearance.cjk_font.title)}
+          description={tMoct(($) => $.settings.appearance.cjk_font.description)}
           anchor="content-cjk-font"
           size="select"
         >
@@ -948,7 +949,7 @@ function ContentTextSection() {
         </SettingsRow>
         <SettingsRow
           label={codeLabel}
-          description={t(($) => $.appearance.code_font.description)}
+          description={tMoct(($) => $.settings.appearance.code_font.description)}
           anchor="code-font"
           size="select"
         >
@@ -970,7 +971,7 @@ function ContentTextSection() {
                   <span className="flex min-w-0 flex-1 items-baseline justify-between gap-3">
                     <span style={{ fontFamily: codeSample(id) }}>{codeName(id)}</span>
                     <span className="text-caption text-muted-foreground">
-                      {t(($) => $.appearance.code_font[id])}
+                      {tMoct(($) => $.settings.appearance.code_font[id])}
                     </span>
                   </span>
                 </SelectItem>
@@ -980,7 +981,7 @@ function ContentTextSection() {
         </SettingsRow>
         <SettingsRow
           label={sizeLabel}
-          description={t(($) => $.appearance.content_size.description)}
+          description={tMoct(($) => $.settings.appearance.content_size.description)}
           anchor="content-size"
         >
           <FontSizeSlider
@@ -1004,7 +1005,7 @@ function ContentTextSection() {
               value={contentLeading}
               onChange={(next) => set({ contentLeading: next })}
               buttonClassName="px-3 py-1 text-label"
-              options={CONTENT_LEADINGS.map((id) => [id, t(($) => $.appearance.content_leading[id])] as const)}
+              options={CONTENT_LEADINGS.map((id) => [id, tMoct(($) => $.settings.appearance.content_leading[id])] as const)}
             />
           </div>
         </SettingsRow>
@@ -1026,10 +1027,10 @@ function LatinFontSelect({
   themeFont?: boolean;
   onChange: (value: string) => void;
 }) {
-  const { t } = useT("settings");
-  const label = t(($) => $.appearance.latin_font.title);
-  const followLabel = t(($) => $.appearance.follow_ui);
-  const themeFontLabel = t(($) => $.appearance.theme_font);
+  const { t: tMoct } = useT("moct");
+  const label = tMoct(($) => $.settings.appearance.latin_font.title);
+  const followLabel = tMoct(($) => $.settings.appearance.follow_ui);
+  const themeFontLabel = tMoct(($) => $.settings.appearance.theme_font);
   const fromTheme = (id: string) => themeFont && id === DEFAULT_APPEARANCE.uiFont;
   const name = (id: string) =>
     id === FOLLOW_UI ? followLabel : fromTheme(id) ? themeFontLabel : UI_FONT_NAME[id as UiFont];
@@ -1056,7 +1057,7 @@ function LatinFontSelect({
               <span style={{ fontFamily: family(id) }}>{name(id)}</span>
               {id === FOLLOW_UI ? null : (
                 <span className="text-caption text-muted-foreground">
-                  {t(($) => $.appearance.ui_font[id as UiFont])}
+                  {tMoct(($) => $.settings.appearance.ui_font[id as UiFont])}
                 </span>
               )}
             </span>
@@ -1081,11 +1082,11 @@ function CjkFontSelect({
   follow?: boolean;
   onChange: (value: string) => void;
 }) {
-  const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const local = useLocalCjkFonts();
-  const label = t(($) => $.appearance.cjk_font.title);
-  const sample = t(($) => $.appearance.cjk_font.sample);
-  const followLabel = t(($) => $.appearance.follow_ui);
+  const label = tMoct(($) => $.settings.appearance.cjk_font.title);
+  const sample = tMoct(($) => $.settings.appearance.cjk_font.sample);
+  const followLabel = tMoct(($) => $.settings.appearance.follow_ui);
   const localValues = local.families.map((family) => `local:${family}`);
   if (isLocalFont(value) && !localValues.includes(value)) localValues.unshift(value);
 
@@ -1094,7 +1095,7 @@ function CjkFontSelect({
       ? followLabel
       : isLocalFont(id)
         ? localFontFamily(id)
-        : t(($) => $.appearance.cjk_font[id as (typeof CJK_FONTS)[number]]);
+        : tMoct(($) => $.settings.appearance.cjk_font[id as (typeof CJK_FONTS)[number]]);
   const family = (id: string) => (id === FOLLOW_UI ? undefined : cjkFontStack(id as CjkFontChoice));
   const builtIn: string[] = [...(follow ? [FOLLOW_UI] : []), ...CJK_FONTS];
   const items = [...builtIn, ...localValues].map((id) => ({ value: id, label: name(id) }));
@@ -1116,11 +1117,11 @@ function CjkFontSelect({
 
   const localStatus =
     local.status === "loading"
-      ? t(($) => $.appearance.cjk_font.loading)
+      ? tMoct(($) => $.settings.appearance.cjk_font.loading)
       : local.status === "ready" && local.families.length === 0
-        ? t(($) => $.appearance.cjk_font.none)
+        ? tMoct(($) => $.settings.appearance.cjk_font.none)
         : local.status === "error"
-          ? t(($) => $.appearance.cjk_font.load_failed)
+          ? tMoct(($) => $.settings.appearance.cjk_font.load_failed)
           : null;
 
   return (
@@ -1140,18 +1141,18 @@ function CjkFontSelect({
       </SelectTrigger>
       <SelectContent align="end" className="min-w-80">
         <SelectGroup>
-          <SelectLabel>{t(($) => $.appearance.cjk_font.built_in)}</SelectLabel>
+          <SelectLabel>{tMoct(($) => $.settings.appearance.cjk_font.built_in)}</SelectLabel>
           {builtIn.map(row)}
         </SelectGroup>
         {local.status !== "unavailable" || localValues.length > 0 ? (
           <>
             <SelectSeparator />
             <SelectGroup>
-              <SelectLabel>{t(($) => $.appearance.cjk_font.local)}</SelectLabel>
+              <SelectLabel>{tMoct(($) => $.settings.appearance.cjk_font.local)}</SelectLabel>
               {localValues.map(row)}
               {local.status === "idle" || local.status === "error" ? (
                 <SelectItem value={LOAD_LOCAL_FONTS}>
-                  <span className="text-muted-foreground">{t(($) => $.appearance.cjk_font.load_local)}</span>
+                  <span className="text-muted-foreground">{tMoct(($) => $.settings.appearance.cjk_font.load_local)}</span>
                 </SelectItem>
               ) : null}
               {localStatus ? (
@@ -1166,7 +1167,7 @@ function CjkFontSelect({
 }
 
 function LayoutSection() {
-  const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const { density, uiScale, reduceMotion, highContrast, set } = useAppearanceStore(
     useShallow((s) => ({
       density: s.density,
@@ -1176,18 +1177,18 @@ function LayoutSection() {
       set: s.set,
     })),
   );
-  const densityLabel = t(($) => $.appearance.density.title);
-  const uiScaleLabel = t(($) => $.appearance.ui_scaling.title);
+  const densityLabel = tMoct(($) => $.settings.appearance.density.title);
+  const uiScaleLabel = tMoct(($) => $.settings.appearance.ui_scaling.title);
   const uiScaleItems = UI_SCALES.map((level) => ({
     value: String(level),
     label: `${level}%`,
   }));
   return (
-    <SettingsSection title={t(($) => $.appearance.layout.title)} anchor="layout">
+    <SettingsSection title={tMoct(($) => $.settings.appearance.layout.title)} anchor="layout">
       <SettingsCard>
         <SettingsRow
           label={uiScaleLabel}
-          description={t(($) => $.appearance.ui_scaling.description)}
+          description={tMoct(($) => $.settings.appearance.ui_scaling.description)}
           anchor="ui-scale"
         >
           <Select
@@ -1211,7 +1212,7 @@ function LayoutSection() {
         </SettingsRow>
         <SettingsRow
           label={densityLabel}
-          description={t(($) => $.appearance.density.description)}
+          description={tMoct(($) => $.settings.appearance.density.description)}
           anchor="density"
         >
           <div role="group" aria-label={densityLabel}>
@@ -1219,30 +1220,30 @@ function LayoutSection() {
               value={density}
               onChange={(next) => set({ density: next })}
               buttonClassName="px-3 py-1 text-label"
-              options={DENSITIES.map((id) => [id, t(($) => $.appearance.density[id])] as const)}
+              options={DENSITIES.map((id) => [id, tMoct(($) => $.settings.appearance.density[id])] as const)}
             />
           </div>
         </SettingsRow>
         <SettingsRow
-          label={t(($) => $.appearance.reduce_motion.title)}
-          description={t(($) => $.appearance.reduce_motion.description)}
+          label={tMoct(($) => $.settings.appearance.reduce_motion.title)}
+          description={tMoct(($) => $.settings.appearance.reduce_motion.description)}
           anchor="reduce-motion"
         >
           <Switch
             checked={reduceMotion}
             onCheckedChange={(checked) => set({ reduceMotion: checked })}
-            aria-label={t(($) => $.appearance.reduce_motion.title)}
+            aria-label={tMoct(($) => $.settings.appearance.reduce_motion.title)}
           />
         </SettingsRow>
         <SettingsRow
-          label={t(($) => $.appearance.high_contrast.title)}
-          description={t(($) => $.appearance.high_contrast.description)}
+          label={tMoct(($) => $.settings.appearance.high_contrast.title)}
+          description={tMoct(($) => $.settings.appearance.high_contrast.description)}
           anchor="high-contrast"
         >
           <Switch
             checked={highContrast}
             onCheckedChange={(checked) => set({ highContrast: checked })}
-            aria-label={t(($) => $.appearance.high_contrast.title)}
+            aria-label={tMoct(($) => $.settings.appearance.high_contrast.title)}
           />
         </SettingsRow>
       </SettingsCard>

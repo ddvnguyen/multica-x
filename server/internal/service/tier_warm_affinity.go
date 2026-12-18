@@ -20,11 +20,15 @@ package service
 // unchanged. A busy warm member never parks the task: the ladder (or the
 // park path) decides.
 //
-// Never used: explicit #tier / preset / runtime overrides (they return
-// before the auto path), manual-only tiers, failover replacements
-// (SkipWarmAffinity, plus any task whose context carries a failover chain),
-// or a warm source whose last failure was a tier reason (quota, capacity,
-// runtime down — the ladder must move on).
+// The auto ladder never uses affinity on manual-only tiers or failover
+// replacements (SkipWarmAffinity, plus any task whose context carries a
+// failover chain), nor on a warm source whose last failure was a tier
+// reason (quota, capacity, runtime down — the ladder must move on).
+// Explicit #tier / preset / runtime overrides return before the auto
+// path; a caller that has already authorized a tier (an explicit pick, an
+// owner-gated thread preference) may still refine that tier to its warm
+// member by passing allowManualOnly=true — affinity inside an already
+// chosen tier, never a tier selection of its own.
 //
 // Restamp (parked-row promotion) and the stale-move sweep share the resolve
 // functions, so they inherit affinity automatically — except parked
@@ -107,6 +111,9 @@ type warmAffinitySource struct {
 // manual-only/auto-pick already filtered); required is the quality floor.
 // triggerCommentID narrows the session lookup to the waking thread when the
 // effective policy is thread-scoped. skip disables affinity (failover).
+// allowManualOnly admits a manual-only tier that the caller already
+// authorized (explicit pick or owner-gated thread preference); the auto
+// ladder always passes false so a manual-only tier can never auto-resolve.
 // ok=false means "no warm member": run the ladder unchanged.
 func (s *TaskService) warmAffinityResolution(
 	ctx context.Context,
@@ -114,6 +121,7 @@ func (s *TaskService) warmAffinityResolution(
 	issueID pgtype.UUID,
 	triggerCommentID pgtype.UUID,
 	skip bool,
+	allowManualOnly bool,
 	eligible []db.ModelTier,
 	membersByTier map[string][]db.ModelTierMember,
 	runtimes map[string]db.AgentRuntime,
@@ -129,9 +137,32 @@ func (s *TaskService) warmAffinityResolution(
 		return none, false
 	}
 
+	sources, threadRootStr := s.collectWarmSources(ctx, agent, issueID, triggerCommentID)
+
+	eligibleByID := make(map[string]db.ModelTier, len(eligible))
+	for _, t := range eligible {
+		eligibleByID[util.UUIDToString(t.ID)] = t
+	}
+
+	now := time.Now()
+	for _, src := range sources {
+		if res, ok := s.checkWarmSource(ctx, agent, src, threadRootStr, eligibleByID, membersByTier, runtimes, required, allowManualOnly, now); ok {
+			return res, true
+		}
+	}
+	return none, false
+}
+
+// collectWarmSources is the shared warm-session lookup for M-935 affinity and
+// M-958 sticky binding. Both must judge the same in-flight/terminal sessions
+// under the same thread root, otherwise the two paths could disagree about
+// whether a cache exists to preserve.
+func (s *TaskService) collectWarmSources(
+	ctx context.Context, agent db.Agent, issueID pgtype.UUID, triggerCommentID pgtype.UUID,
+) ([]warmAffinitySource, string) {
 	tasks, err := s.Queries.ListTasksByIssue(ctx, issueID)
 	if err != nil {
-		return none, false
+		return nil, ""
 	}
 	agentKey := util.UUIDToString(agent.ID)
 	var mine []db.AgentTaskQueue
@@ -141,7 +172,7 @@ func (s *TaskService) warmAffinityResolution(
 		}
 	}
 	if len(mine) == 0 {
-		return none, false
+		return nil, ""
 	}
 
 	// Thread root for the waking comment (claim parity: GetLastTaskSession
@@ -159,9 +190,6 @@ func (s *TaskService) warmAffinityResolution(
 	}
 
 	// 1. The member of the run in flight (newest active row with a stamp).
-	// Active statuses mirror the pending-slot shape: queued, dispatched,
-	// running, waiting_local_directory. Blocked (parked ask/plan) rows resume
-	// only through their named rerun source, never the fallback.
 	var inflight *db.AgentTaskQueue
 	for i := range mine {
 		t := &mine[i]
@@ -180,7 +208,6 @@ func (s *TaskService) warmAffinityResolution(
 	}
 
 	// 2. Newest resumable sessions, thread-filtered and issue-level.
-	// GetLastTaskSession already excludes poisoned/retired/triage sessions.
 	type sessionLook struct {
 		row        db.GetLastTaskSessionRow
 		fromThread bool
@@ -196,15 +223,9 @@ func (s *TaskService) warmAffinityResolution(
 	if prior, perr := s.Queries.GetLastTaskSession(ctx, db.GetLastTaskSessionParams{
 		AgentID: agent.ID, IssueID: issueID,
 	}); perr == nil && prior.SessionID.Valid {
-		// No dedupe against the thread lookup: the same session must be
-		// judged under both filters. An issue-scoped runtime rejects the
-		// thread-filtered source in the gate and resumes the issue-level
-		// one (and vice versa for the fork parent under a thread scope).
 		looks = append(looks, sessionLook{row: prior})
 	}
 
-	// Build ordered warm sources: in-flight first, then thread session,
-	// then issue session (the fork parent under a thread scope).
 	var sources []warmAffinitySource
 	if inflight != nil {
 		src := warmAffinitySource{
@@ -245,19 +266,57 @@ func (s *TaskService) warmAffinityResolution(
 			fromThread:    l.fromThread,
 		})
 	}
+	return sources, threadRootStr
+}
 
-	eligibleByID := make(map[string]db.ModelTier, len(eligible))
-	for _, t := range eligible {
-		eligibleByID[util.UUIDToString(t.ID)] = t
+// warmCacheWindow is the remaining time the daemon would still resume this
+// session: the same policy window warmSessionGate used to accept it, capped
+// by the fork window for an issue-level fork parent under a thread scope.
+func warmCacheWindow(agent db.Agent, rt db.AgentRuntime, src warmAffinitySource, threadRootStr string) time.Duration {
+	var agentPolicy *sessionpolicy.Policy
+	if ap, err := sessionpolicy.FromAgentConfig(agent.RuntimeConfig); err == nil {
+		agentPolicy = ap
 	}
-
-	now := time.Now()
-	for _, src := range sources {
-		if res, ok := s.checkWarmSource(ctx, agent, src, threadRootStr, eligibleByID, membersByTier, runtimes, required, now); ok {
-			return res, true
+	var runtimePolicy *sessionpolicy.Policy
+	if rp, err := sessionpolicy.Decode(rt.SessionPolicy); err == nil {
+		runtimePolicy = rp
+	}
+	effective := sessionpolicy.Merge(agentPolicy, runtimePolicy)
+	if effective.Policy != nil && *effective.Policy == sessionpolicy.PolicyAlwaysNew {
+		return 0
+	}
+	resume := effective.ResumeMaxIdle()
+	if effective.ThreadScope() && threadRootStr != "" && !src.fromThread && src.terminalOK {
+		// A fork parent must pass both gates, so its cache window is the
+		// tighter of the two — not the fork window alone.
+		fork := effective.ForkMaxIdle()
+		if fork > 0 && (resume <= 0 || fork < resume) {
+			resume = fork
 		}
 	}
-	return none, false
+	return resume
+}
+
+// warmWaitUntilFor bounds a cache-preserving wait by both the session's own
+// cache window and tierParkTimeout. Every warm stamp gets a deadline so the
+// claim fence cannot grant burst slots after the cache has gone cold; a wait
+// too short to be useful is rejected by the caller, not here.
+func (s *TaskService) warmWaitUntilFor(
+	agent db.Agent, rt db.AgentRuntime, src warmAffinitySource, threadRootStr string, now time.Time,
+) pgtype.Timestamptz {
+	window := warmCacheWindow(agent, rt, src, threadRootStr)
+	if window <= 0 {
+		return pgtype.Timestamptz{}
+	}
+	deadline := now.Add(window)
+	if src.terminalOK {
+		deadline = src.terminalAt.Add(window)
+	}
+	limit := now.Add(s.tierParkTimeout())
+	if !deadline.Before(limit) {
+		deadline = limit
+	}
+	return pgtype.Timestamptz{Time: deadline, Valid: true}
 }
 
 // warmSessionTier finds the tier/member behind a session id: the newest of
@@ -302,6 +361,7 @@ func (s *TaskService) checkWarmSource(
 	membersByTier map[string][]db.ModelTierMember,
 	runtimes map[string]db.AgentRuntime,
 	required int,
+	allowManualOnly bool,
 	now time.Time,
 ) (tierResolution, bool) {
 	var none tierResolution
@@ -309,7 +369,7 @@ func (s *TaskService) checkWarmSource(
 	if !ok {
 		return none, false // not auto-eligible or below the difficulty gate
 	}
-	if !tier.Enabled || tier.ManualOnly {
+	if !tier.Enabled || (tier.ManualOnly && !allowManualOnly) {
 		return none, false
 	}
 	if required > 0 && tierEffectiveQuality(tier) < required {
@@ -349,10 +409,13 @@ func (s *TaskService) checkWarmSource(
 	if free, err := LegacyTierFreeSlots(ctx, s.Queries, tier, rt); err != nil || free <= 0 {
 		return none, false // never wait for a busy member
 	}
-	if !s.warmSessionGate(agent, rt, tier.Model, src, threadRootStr) {
+	if !s.warmSessionGate(agent, rt, tier.Model, &tier, src, threadRootStr) {
 		return none, false
 	}
-	return tierResolutionFor(tierAvailability{tier: tier, runtime: rt}, false, !tier.Quality.Valid), true
+	res := tierResolutionFor(tierAvailability{tier: tier, runtime: rt}, false, !tier.Quality.Valid)
+	res.isWarmResume = true
+	res.warmWaitUntil = s.warmWaitUntilFor(agent, rt, src, threadRootStr, now)
+	return res, true
 }
 
 // checkWarmMember validates a warm tier member: health gates first (cheap),
@@ -375,23 +438,29 @@ func (s *TaskService) checkWarmMember(
 	if !ok || !isRuntimeClaimable(rt) {
 		return none, false
 	}
-	if free, err := MemberFreeSlots(ctx, s.Queries, member, rt); err != nil || free <= 0 {
+	// M-958: a task resuming this member's warm session may use its
+	// resume_concurrency burst; fresh tasks in the ladder may not.
+	if free, err := MemberFreeSlotsForKind(ctx, s.Queries, member, rt, true); err != nil || free <= 0 {
 		return none, false // never wait for a busy member
 	}
-	if !s.warmSessionGate(agent, rt, member.Model, src, threadRootStr) {
+	if !s.warmSessionGate(agent, rt, member.Model, &tier, src, threadRootStr) {
 		return none, false
 	}
-	return tierResolutionForMember(tierMemberAvailability{tier: tier, member: member, runtime: rt}, false, !tier.Quality.Valid), true
+	res := tierResolutionForMember(tierMemberAvailability{tier: tier, member: member, runtime: rt}, false, !tier.Quality.Valid)
+	res.isWarmResume = true
+	res.warmWaitUntil = s.warmWaitUntilFor(agent, rt, src, threadRootStr, now)
+	return res, true
 }
 
-// warmSessionGate mirrors the daemon session gate's resume table for one
-// candidate: policy, thread scope, idle window, context ceiling, model.
-// forkParent marks the issue-level source under a thread scope (judged by
-// the fork window, not the resume window).
+// warmSessionGate judges one candidate: server-only pre-checks (runtime
+// match, thread membership, fork-parent window) stay here; the shared
+// sessionpolicy warmth contract owns policy, idle window, context ceiling
+// and model, exactly as the daemon's session gate judges them.
 func (s *TaskService) warmSessionGate(
 	agent db.Agent,
 	rt db.AgentRuntime,
 	candidateModel string,
+	tier *db.ModelTier,
 	src warmAffinitySource,
 	threadRootStr string,
 ) bool {
@@ -403,10 +472,21 @@ func (s *TaskService) warmSessionGate(
 	if rp, err := sessionpolicy.Decode(rt.SessionPolicy); err == nil {
 		runtimePolicy = rp
 	}
-	effective := sessionpolicy.Merge(agentPolicy, runtimePolicy)
-	if effective.Policy != nil && *effective.Policy == sessionpolicy.PolicyAlwaysNew {
-		return false
+	// M-1008: resolve through the same shared precedence the claim uses
+	// (Agent > tier explicit > Runtime > model default) so the warm gate and
+	// the daemon's session gate agree on the ceiling to the token.
+	var tierCeiling *int64
+	provider := rt.Provider
+	if tier != nil {
+		if tier.ContextCeilingTokens.Valid {
+			ceiling := int64(tier.ContextCeilingTokens.Int32)
+			tierCeiling = &ceiling
+		}
+		if tier.Provider != "" {
+			provider = tier.Provider
+		}
 	}
+	effective := sessionpolicy.ResolveEffective(agentPolicy, runtimePolicy, tierCeiling, provider, candidateModel, 0)
 	// Same runtime: the claim resumes only when prior.RuntimeID ==
 	// task.RuntimeID. A member repointed to another runtime (or a session
 	// from a retired runtime) is a cold cache.
@@ -444,40 +524,41 @@ func (s *TaskService) warmSessionGate(
 		}
 	}
 
-	// Idle window (resume path; fork parents already passed theirs above
-	// but must also fit here when the policy would resume rather than fork
-	// — the tighter of the two wins, so re-check unconditionally for
-	// non-thread sources).
+	// Shared warmth contract (M-1009): policy, resume window, ceiling and
+	// model are judged by sessionpolicy.EvaluateWarmth, the same table the
+	// daemon applies, so stamp and claim cannot disagree. Fork parents
+	// passed the fork window above and must still fit the resume window
+	// here — the tighter of the two wins. An in-flight source has no end
+	// time yet: EndUnknownResumable keeps it judgeable on policy/model
+	// (a reconfigured member is a cold cache) without demanding a
+	// terminal time. Pinned/parked sources never reach here (blocked rows
+	// are invisible to GetLastTaskSession and in-flight excludes blocked).
+	var endedAt time.Time
+	endUnknownResumable := false
 	if src.terminalOK {
-		window := effective.ResumeMaxIdle()
-		if window <= 0 {
-			return false
-		}
-		if age := time.Since(src.terminalAt); age > window {
-			return false
-		}
+		endedAt = src.terminalAt
+	} else {
+		endUnknownResumable = true
 	}
-	// Unknown end time (in-flight): warmth unknown but active — keep it.
-	// Pinned/parked sources never reach here (blocked rows are invisible to
-	// GetLastTaskSession and in-flight excludes blocked).
-
-	// Context ceiling: unknown (0) skips, like the gate.
-	if ceiling := effective.ContextCeiling(); src.contextTokens > 0 && ceiling > 0 && src.contextTokens >= ceiling {
-		return false
-	}
-	// Same model: either side unknown keeps pre-S1 behaviour. In-flight
-	// sources carry the stamped override as the prior model; a reconfigured
-	// member (model changed since the stamp) is a cold cache.
-	if prior, current := src.priorModel, candidateModel; prior != "" && current != "" && prior != current {
-		return false
-	}
-	return true
+	verdict := sessionpolicy.EvaluateWarmth(sessionpolicy.WarmthInput{
+		Policy:              effective,
+		Now:                 time.Now(),
+		EndedAt:             endedAt,
+		ContextTokens:       src.contextTokens,
+		PriorModel:          src.priorModel,
+		Model:               candidateModel,
+		EndUnknownResumable: endUnknownResumable,
+	})
+	return verdict.Warm
 }
 
-// warmMemberInTier refines an already-chosen tier (Role thread preference)
-// to its warm member. The tier choice stands; only the member inside it may
-// change to the run-in-flight / resumable-session member when that member
-// is healthy and the daemon would resume it.
+// warmMemberInTier refines an already-chosen tier (Role thread preference,
+// explicit pick) to its warm member. The tier choice stands; only the
+// member inside it may change to the run-in-flight / resumable-session
+// member when that member is healthy and the daemon would resume it. The
+// caller has already authorized the tier — including a manual-only tier
+// (owner-gated explicit pick or thread preference) — so manual-only is
+// admitted here; the auto ladder never reaches this helper.
 func (s *TaskService) warmMemberInTier(
 	ctx context.Context,
 	agent db.Agent,
@@ -488,11 +569,12 @@ func (s *TaskService) warmMemberInTier(
 	triggerCommentID pgtype.UUID,
 ) (tierResolution, bool) {
 	var none tierResolution
-	if !tier.Enabled || tier.ManualOnly {
+	if !tier.Enabled {
 		return none, false
 	}
 	// required=0: the caller already applied the quality floor to the tier.
-	res, ok := s.warmAffinityResolution(ctx, agent, issueID, triggerCommentID, false, []db.ModelTier{tier}, membersByTier, runtimes, 0)
+	// allowManualOnly=true: the caller already authorized this tier.
+	res, ok := s.warmAffinityResolution(ctx, agent, issueID, triggerCommentID, false, true, []db.ModelTier{tier}, membersByTier, runtimes, 0)
 	if !ok {
 		return none, false
 	}

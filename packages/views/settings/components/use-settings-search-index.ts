@@ -40,6 +40,7 @@ export function useSettingsSearchIndex(
   pages: readonly SettingsSearchPage[],
 ): SettingsSearchIndexEntry[] {
   const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const issueOpeningCapability = useIssueOpeningCapability();
   const workspace = useCurrentWorkspace();
   // Reads what the Notifications tab loaded; never fetches on its own.
@@ -80,83 +81,83 @@ export function useSettingsSearchIndex(
         title: t(($) => $.preferences.timezone.title),
         description: t(($) => $.preferences.timezone.hint),
       },
-      { tab: "appearance", anchor: "mode", title: t(($) => $.appearance.mode.title) },
+      { tab: "appearance", anchor: "mode", title: tMoct(($) => $.settings.appearance.mode.title) },
       {
         tab: "appearance",
         anchor: "theme",
-        title: t(($) => $.appearance.theme.title),
-        description: t(($) => $.appearance.theme.description),
+        title: tMoct(($) => $.settings.appearance.theme.title),
+        description: tMoct(($) => $.settings.appearance.theme.description),
       },
       {
         tab: "appearance",
         anchor: "theme-import",
-        title: t(($) => $.appearance.own.title),
-        description: t(($) => $.appearance.own.description),
+        title: tMoct(($) => $.settings.appearance.own.title),
+        description: tMoct(($) => $.settings.appearance.own.description),
       },
       {
         tab: "appearance",
         anchor: "ui-text",
-        title: t(($) => $.appearance.ui_text.title),
-        description: t(($) => $.appearance.ui_text.description),
+        title: tMoct(($) => $.settings.appearance.ui_text.title),
+        description: tMoct(($) => $.settings.appearance.ui_text.description),
       },
       {
         tab: "appearance",
         anchor: "ui-cjk-font",
-        title: `${t(($) => $.appearance.ui_text.title)} · ${t(($) => $.appearance.cjk_font.title)}`,
-        description: t(($) => $.appearance.cjk_font.description),
+        title: `${tMoct(($) => $.settings.appearance.ui_text.title)} · ${tMoct(($) => $.settings.appearance.cjk_font.title)}`,
+        description: tMoct(($) => $.settings.appearance.cjk_font.description),
       },
       {
         tab: "appearance",
         anchor: "font-size",
-        title: t(($) => $.appearance.font_size.title),
-        description: t(($) => $.appearance.font_size.description),
+        title: tMoct(($) => $.settings.appearance.font_size.title),
+        description: tMoct(($) => $.settings.appearance.font_size.description),
       },
       {
         tab: "appearance",
         anchor: "content-text",
-        title: t(($) => $.appearance.content_text.title),
-        description: t(($) => $.appearance.content_text.description),
+        title: tMoct(($) => $.settings.appearance.content_text.title),
+        description: tMoct(($) => $.settings.appearance.content_text.description),
       },
       {
         tab: "appearance",
         anchor: "content-cjk-font",
-        title: `${t(($) => $.appearance.content_text.title)} · ${t(($) => $.appearance.cjk_font.title)}`,
-        description: t(($) => $.appearance.cjk_font.description),
+        title: `${tMoct(($) => $.settings.appearance.content_text.title)} · ${tMoct(($) => $.settings.appearance.cjk_font.title)}`,
+        description: tMoct(($) => $.settings.appearance.cjk_font.description),
       },
       {
         tab: "appearance",
         anchor: "code-font",
-        title: t(($) => $.appearance.code_font.title),
-        description: t(($) => $.appearance.code_font.description),
+        title: tMoct(($) => $.settings.appearance.code_font.title),
+        description: tMoct(($) => $.settings.appearance.code_font.description),
       },
       {
         tab: "appearance",
         anchor: "content-size",
-        title: `${t(($) => $.appearance.content_text.title)} · ${t(($) => $.appearance.content_size.title)}`,
-        description: t(($) => $.appearance.content_size.description),
+        title: `${tMoct(($) => $.settings.appearance.content_text.title)} · ${tMoct(($) => $.settings.appearance.content_size.title)}`,
+        description: tMoct(($) => $.settings.appearance.content_size.description),
       },
       {
         tab: "appearance",
         anchor: "content-leading",
-        title: t(($) => $.appearance.content_leading.title),
+        title: tMoct(($) => $.settings.appearance.content_leading.title),
       },
       {
         tab: "appearance",
         anchor: "density",
-        title: t(($) => $.appearance.density.title),
-        description: t(($) => $.appearance.density.description),
+        title: tMoct(($) => $.settings.appearance.density.title),
+        description: tMoct(($) => $.settings.appearance.density.description),
       },
       {
         tab: "appearance",
         anchor: "reduce-motion",
-        title: t(($) => $.appearance.reduce_motion.title),
-        description: t(($) => $.appearance.reduce_motion.description),
+        title: tMoct(($) => $.settings.appearance.reduce_motion.title),
+        description: tMoct(($) => $.settings.appearance.reduce_motion.description),
       },
       {
         tab: "appearance",
         anchor: "high-contrast",
-        title: t(($) => $.appearance.high_contrast.title),
-        description: t(($) => $.appearance.high_contrast.description),
+        title: tMoct(($) => $.settings.appearance.high_contrast.title),
+        description: tMoct(($) => $.settings.appearance.high_contrast.description),
       },
       {
         tab: "preferences",
@@ -220,43 +221,43 @@ export function useSettingsSearchIndex(
       ...NOTIFICATION_GROUPS.map((group) => ({
         tab: "notifications",
         anchor: group,
-        title: t(($) => $.notifications.groups[group].label),
-        description: t(($) => $.notifications.groups[group].description),
+        title: tMoct(($) => $.settings.notifications.groups[group].label),
+        description: tMoct(($) => $.settings.notifications.groups[group].description),
       })),
       // The row is hidden while comments are off; Comments is the closest spot.
       {
         tab: "notifications",
         anchor: commentsOn ? "squad_handoffs" : "comments",
-        title: t(($) => $.notifications.groups.squad_handoffs.label),
-        description: t(($) => $.notifications.groups.squad_handoffs.description),
+        title: tMoct(($) => $.settings.notifications.groups.squad_handoffs.label),
+        description: tMoct(($) => $.settings.notifications.groups.squad_handoffs.description),
       },
       {
         tab: "notifications",
         anchor: "others_issues",
-        title: t(($) => $.notifications.others_issues.label),
-        description: t(($) => $.notifications.others_issues.description),
+        title: tMoct(($) => $.settings.notifications.others_issues.label),
+        description: tMoct(($) => $.settings.notifications.others_issues.description),
       },
       {
         tab: "notifications",
         anchor: "auto_archive_completed",
-        title: t(($) => $.notifications.leaving.auto_label),
-        description: t(($) => $.notifications.leaving.auto_description),
+        title: tMoct(($) => $.settings.notifications.leaving.auto_label),
+        description: tMoct(($) => $.settings.notifications.leaving.auto_description),
       },
       {
         tab: "notifications",
         anchor: "archived",
-        title: t(($) => $.notifications.leaving.archived_label),
-        description: t(($) => $.notifications.leaving.archived_description),
+        title: tMoct(($) => $.settings.notifications.leaving.archived_label),
+        description: tMoct(($) => $.settings.notifications.leaving.archived_description),
       },
       {
         tab: "notifications",
         anchor: "chat_replies",
-        title: t(($) => $.notifications.groups.chat_replies.label),
+        title: tMoct(($) => $.settings.notifications.groups.chat_replies.label),
       },
       {
         tab: "notifications",
         anchor: "system",
-        title: t(($) => $.notifications.system.label),
+        title: tMoct(($) => $.settings.notifications.system.label),
       },
       // Web-only row: absent on desktop and without the Notification API.
       ...(browserNotificationSettingAvailable()
@@ -264,7 +265,7 @@ export function useSettingsSearchIndex(
             {
               tab: "notifications",
               anchor: "browser",
-              title: t(($) => $.notifications.browser.label),
+              title: tMoct(($) => $.settings.notifications.browser.label),
             },
           ]
         : []),
@@ -390,8 +391,8 @@ export function useSettingsSearchIndex(
       {
         tab: "code",
         anchor: "repositories",
-        title: t(($) => $.repositories.section_title),
-        description: t(($) => $.repositories.description),
+        title: tMoct(($) => $.settings.repositories.section_title),
+        description: tMoct(($) => $.settings.repositories.description),
       },
       { tab: "code", anchor: "pr-linking", title: t(($) => $.code.pr_linking_title) },
       {

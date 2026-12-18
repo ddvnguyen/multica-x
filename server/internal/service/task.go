@@ -1341,7 +1341,7 @@ func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent
 		if override.PresetID.Valid && (!override.PresetAgentID.Valid || util.UUIDToString(override.PresetAgentID) != util.UUIDToString(agent.ID)) {
 			return none, pgtype.Bool{}, false, errUnknownTier
 		}
-		r, rerr := s.resolveExplicitTierByIDAs(ctx, agent, override.TierID, override.Requester)
+		r, rerr := s.resolveExplicitTierByIDAs(ctx, agent, override.TierID, override.Requester, issueID, override.ThreadCommentID, override.SkipWarmAffinity)
 		if rerr == nil {
 			return r, pgtype.Bool{}, false, nil
 		}
@@ -1741,6 +1741,13 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 	if tierErr != nil {
 		return db.AgentTaskQueue{}, tierErr
 	}
+	// M-993: the account-level wall is checked after tier resolution so a Role
+	// whose runtime comes from a tier stamp is gated on the same account as a
+	// pinned agent. A member's own action is never deferred.
+	quotaDefer := s.checkQuotaWall(ctx, issue.WorkspaceID, issue.AssigneeID, issue.ID, tierRes.runtimeID, attr.HumanAction)
+	if quotaDefer.existing {
+		return db.AgentTaskQueue{}, ErrDuplicatePendingTask
+	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(ctx, attr)
 	inheritedSquadID := s.resolveInheritedSquadID(ctx, issue, issue.AssigneeID, pgtype.UUID{}, attrDelegatedFrom)
 	// M-604: fold every correction signal known here. A non-fresh manual
@@ -1766,6 +1773,8 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 		TierExplicit:          tierExplicit,
 		TierQualityFallback:   pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
 		TierQualityUnverified: pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
+		IsWarmResume:          pgtype.Bool{Bool: tierRes.isWarmResume, Valid: tierRes.isWarmResume},
+		WarmWaitUntil:         tierRes.warmWaitUntil,
 		RequestedPresetID:     override.PresetID,
 		RequestedTierID:       override.TierID,
 		PresetFallbackReason:  pgtype.Text{String: tierRes.presetFallbackReason, Valid: tierRes.presetFallbackReason != ""},
@@ -1796,6 +1805,11 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 		// inherited wakeup facts must be readable by the first claim, which can
 		// arrive immediately after the enqueue's daemon wakeup.
 		ExtraContext: extraContext,
+	}
+	// A channel-media deferral owns the fire_at on this path; the quota wall
+	// applies to ordinary enqueues only.
+	if !fireAt.Valid {
+		quotaDefer.apply(&createParams, createParams.ExtraContext)
 	}
 	var task db.AgentTaskQueue
 	task, err = s.createIssueTaskWithBlockerRelease(ctx, origin, func(q *db.Queries) (db.AgentTaskQueue, error) {
@@ -1828,8 +1842,11 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 				ThinkingLevelOverride: createParams.ThinkingLevelOverride,
 				ServiceTierOverride:   createParams.ServiceTierOverride,
 				TierID:                createParams.TierID,
+				TierMemberID:          createParams.TierMemberID,
 				TierParked:            createParams.TierParked,
 				TierExplicit:          createParams.TierExplicit,
+				IsWarmResume:          createParams.IsWarmResume,
+				WarmWaitUntil:         createParams.WarmWaitUntil,
 				FireAt:                fireAt,
 			})
 		}
@@ -1849,6 +1866,9 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 		slog.Error("task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "error", err)
 		return db.AgentTaskQueue{}, fmt.Errorf("create task: %w", err)
 	}
+	// M-958: bind the identity only once the row exists. A warm-resume wait
+	// keeps the same (tier, member) on the next turn of this issue.
+	s.stampTierBinding(ctx, task, override)
 
 	slog.Info("task enqueued",
 		"task_id", util.UUIDToString(task.ID),
@@ -2011,6 +2031,13 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 	if tierErr != nil {
 		return db.AgentTaskQueue{}, tierErr
 	}
+	// M-993: an agent-authored mention is the largest single source of runs
+	// fired into a live quota wall. Defer it to the account's resume instant
+	// unless a member authored it; coalesce bursts into one deferred row.
+	quotaDefer := s.checkQuotaWall(ctx, issue.WorkspaceID, agentID, issue.ID, tierRes.runtimeID, attr.HumanAction)
+	if quotaDefer.existing {
+		return db.AgentTaskQueue{}, ErrDuplicatePendingTask
+	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(ctx, attr)
 	resolvedSquadID := s.resolveInheritedSquadID(ctx, issue, agentID, squadID, attrDelegatedFrom)
 	// M-604: same fold as the issue impl — non-fresh rerun, or a member
@@ -2035,6 +2062,8 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 		TierExplicit:          tierExplicit,
 		TierQualityFallback:   pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
 		TierQualityUnverified: pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
+		IsWarmResume:          pgtype.Bool{Bool: tierRes.isWarmResume, Valid: tierRes.isWarmResume},
+		WarmWaitUntil:         tierRes.warmWaitUntil,
 		IssueID:               issue.ID,
 		Priority:              priorityToInt(issue.Priority),
 		TriggerCommentID:      triggerCommentID,
@@ -2061,6 +2090,9 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 		// from a later request against a new HEAD (TEN-356).
 		HeadSha: headShaText(s.ResolveIssueReviewSHA(ctx, issue.ID)),
 	}
+	if !workflowHandoff {
+		quotaDefer.apply(&params, nil)
+	}
 	var task db.AgentTaskQueue
 	if workflowHandoff {
 		task, err = s.createWorkflowSquadHandoffTask(ctx, issue, params)
@@ -2085,6 +2117,8 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 		slog.Error("mention task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID), "error", err)
 		return db.AgentTaskQueue{}, fmt.Errorf("create task: %w", err)
 	}
+	// M-958: record the resolved identity only for a real enqueued row.
+	s.stampTierBinding(ctx, task, override)
 
 	slog.Info("mention task enqueued", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID), "is_leader_task", isLeader)
 	s.RecordHumanDelegation(ctx, attr)
@@ -4643,7 +4677,11 @@ func (s *TaskService) claimTaskWithOutcome(ctx context.Context, agentID, runtime
 		}
 
 		// M-887: enforce per-member (or legacy tier) provider_slots at claim;
-		// runtime-wide max_concurrent_tasks is enforced above.
+		// runtime-wide max_concurrent_tasks is enforced above. M-1009: the
+		// ClaimAgentTask candidate selection now applies the same predicate
+		// per candidate, so an over-capacity head row no longer blocks later
+		// claimable rows; this check stays as the backstop for capacity that
+		// fills between the selection snapshot and dispatch.
 		if task.TierMemberID.Valid {
 			over, overErr := qtx.TierMemberTaskOverCapacity(ctx, task.ID)
 			if overErr != nil {
@@ -5618,12 +5656,15 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 			TierMemberID:          res.memberID,
 			TierQualityFallback:   res.qualityFallback,
 			TierQualityUnverified: res.qualityUnverified,
+			IsWarmResume:          res.isWarmResume,
+			WarmWaitUntil:         res.warmWaitUntil,
 		})
 		if serr != nil {
 			slog.Warn("role tier restamp write failed: task stays queued",
 				"task_id", util.UUIDToString(task.ID), "error", serr)
 			return task, false
 		}
+		s.stampTierBinding(ctx, stamped, TierTriggerOverride{})
 		return stamped, true
 	}
 	// M-359: an explicit-pick row waits on ITS tier only — never the
@@ -5657,7 +5698,7 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 			return task, false
 		}
 	} else if task.TierExplicit && task.TierID.Valid {
-		res, err = s.resolveExplicitTierByIDAs(ctx, agent, task.TierID, task.OriginatorUserID)
+		res, err = s.resolveExplicitTierByIDAs(ctx, agent, task.TierID, task.OriginatorUserID, task.IssueID, task.TriggerCommentID, isFailoverReplacementTask(task))
 	} else {
 		if !agent.UseTiers {
 			return task, false
@@ -5700,12 +5741,15 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 		TierQualityFallback:   res.qualityFallback,
 		TierQualityUnverified: res.qualityUnverified,
 		PresetFallbackReason:  res.presetFallbackReason,
+		IsWarmResume:          res.isWarmResume,
+		WarmWaitUntil:         res.warmWaitUntil,
 	})
 	if serr != nil {
 		slog.Warn("tier restamp write failed: task stays queued",
 			"task_id", util.UUIDToString(task.ID), "error", serr)
 		return task, false
 	}
+	s.stampTierBinding(ctx, stamped, TierTriggerOverride{})
 	return stamped, true
 }
 
@@ -6063,6 +6107,10 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 				return fmt.Errorf("reset member quota strikes: %w", err)
 			}
 		}
+		// M-959: record this run in the hour_quota lease ledger (open or
+		// touch the paid window). Best-effort: a ledger failure must never
+		// roll back completion.
+		_ = touchHourQuotaLease(ctx, qtx, t, sessionID)
 		change, err = syncQoderIssue(ctx, qtx, t, true)
 		if err != nil {
 			return err
@@ -6612,9 +6660,19 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		if err := lockClaimGeneration(ctx, qtx, taskID, fence); err != nil {
 			return err
 		}
+		// M-1008: a fail report carries the session-gate reason in result
+		// JSONB like the completion path does; nil leaves the column as-is.
+		var failResult []byte
+		if report.SessionStartReason != "" {
+			reason := util.SanitizeTextForPostgres(report.SessionStartReason)
+			if raw, merr := json.Marshal(map[string]string{"session_start_reason": reason}); merr == nil {
+				failResult = raw
+			}
+		}
 		t, err := qtx.FailAgentTask(ctx, db.FailAgentTaskParams{
 			ID:             taskID,
 			Error:          pgtype.Text{String: errMsg, Valid: true},
+			Result:         failResult,
 			FailureReason:  pgtype.Text{String: failureReason, Valid: failureReason != ""},
 			SessionID:      pgtype.Text{String: sessionID, Valid: sessionID != ""},
 			WorkDir:        pgtype.Text{String: workDir, Valid: workDir != ""},
@@ -6634,6 +6692,11 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			return err
 		}
 		task = t
+
+		// M-959: a failed run still spent the provider session, so record
+		// it in the hour_quota lease ledger too (best-effort, as on the
+		// completion path).
+		_ = touchHourQuotaLease(ctx, qtx, t, sessionID)
 
 		// M-481: cooldown is per member. A 429 on one provider must not block
 		// another member of the same tier. Legacy tasks (no member_id) keep the
@@ -7185,6 +7248,20 @@ func ResumeUnsafeFailure(failureReason, errorText string) bool {
 	return taskfailure.AuthMethodUnresolved(errorText)
 }
 
+// tierFailureAnchor returns the instant a failed task ended, which is the
+// reference a provider-stated reset window must be parsed against. Falling back
+// through started_at and created_at covers in-flight rows reported by the
+// sweeper; a row that carries no timestamp at all falls back to wall-clock at
+// the call site rather than to a zero time.
+func tierFailureAnchor(task db.AgentTaskQueue) time.Time {
+	for _, ts := range []pgtype.Timestamptz{task.CompletedAt, task.StartedAt, task.CreatedAt} {
+		if ts.Valid && !ts.Time.IsZero() {
+			return ts.Time
+		}
+	}
+	return time.Time{}
+}
+
 // armTierCooldownInTx cools the failed member (or the tier itself for legacy
 // rows with no member) when the failure reason calls for it. Shared by the
 // daemon-reported failure path and the sweeper/startup-recovery batch path
@@ -7196,7 +7273,17 @@ func armTierCooldownInTx(ctx context.Context, qtx *db.Queries, task db.AgentTask
 	if !tierCooldownReasons[failureReason] && !selectionRefusalCooldown(failureReason, zeroOutput) {
 		return nil
 	}
+	// M-993: a provider-stated reset is relative to the attempt that hit it.
+	// Parsing "resets 9:10am" against wall-clock read time rolls a
+	// late-reported failure to the next day, so a live quota wall is re-opened
+	// and every later trigger fires into it again. Anchor quota cooldowns to
+	// the failed row's own completion time; non-quota reasons keep wall-clock.
 	now := time.Now()
+	if tierResettingReasons[failureReason] {
+		if failedAt := tierFailureAnchor(task); !failedAt.IsZero() {
+			now = failedAt
+		}
+	}
 	until := pgtype.Timestamptz{Time: tierCooldownUntil(failureReason, errMsg, now), Valid: true}
 	if task.TierMemberID.Valid {
 		// M-914: an unparsed quota/rate-limit refusal escalates per consecutive
@@ -8352,6 +8439,17 @@ func IsDelegatedFailureRecoveryComment(comment db.Comment) bool {
 // Lifecycle is checked only at dispatch: even an unresolved or paused status
 // must leave a durable signal that can be replayed when it becomes executable.
 func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, failed db.AgentTaskQueue) (*delegatedFailureRecoveryTarget, error) {
+	return loadDelegatedFailureRecoveryTargetFiltered(ctx, q, failed, true)
+}
+
+// loadDelegatedFailureRecoveryTargetFiltered is the same validation with an
+// explicit infra filter. Signal creation uses the filtered form. Replay loads
+// unfiltered and applies the suppression decision itself so the escape hatch's
+// intentional wake stays dispatchable.
+func loadDelegatedFailureRecoveryTargetFiltered(ctx context.Context, q *db.Queries, failed db.AgentTaskQueue, filterInfra bool) (*delegatedFailureRecoveryTarget, error) {
+	if filterInfra && failed.FailureReason.Valid && taskfailure.IsInfraFailure(failed.FailureReason.String) {
+		return nil, nil
+	}
 	if failed.Status != "failed" || !failed.DelegatedFromTaskID.Valid || failed.AutopilotRunID.Valid ||
 		(failed.TriggerEvidenceKind.Valid && failed.TriggerEvidenceKind.String == string(attribution.EvidenceDelegatedFailure)) {
 		return nil, nil
@@ -8420,6 +8518,10 @@ func canDispatchDelegatedFailureRecovery(ctx context.Context, q *db.Queries, iss
 // the comment itself is platform-authored so it does not create subscriber or
 // mention-notification side effects.
 func (s *TaskService) ensureDelegatedFailureRecoveryComment(ctx context.Context, failedID pgtype.UUID) (*delegatedFailureRecoveryTarget, bool, error) {
+	return s.ensureDelegatedFailureRecoveryCommentFiltered(ctx, failedID, true)
+}
+
+func (s *TaskService) ensureDelegatedFailureRecoveryCommentFiltered(ctx context.Context, failedID pgtype.UUID, filterInfra bool) (*delegatedFailureRecoveryTarget, bool, error) {
 	var target *delegatedFailureRecoveryTarget
 	var handoff db.ActivityLog
 	created := false
@@ -8428,7 +8530,7 @@ func (s *TaskService) ensureDelegatedFailureRecoveryComment(ctx context.Context,
 		if err != nil {
 			return fmt.Errorf("lock failed task: %w", err)
 		}
-		target, err = loadDelegatedFailureRecoveryTarget(ctx, qtx, failed)
+		target, err = loadDelegatedFailureRecoveryTargetFiltered(ctx, qtx, failed, filterInfra)
 		if err != nil || target == nil {
 			return err
 		}
@@ -8763,6 +8865,13 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 		if recErr != nil {
 			return delegatedFailureRecoveryCovered, recErr
 		}
+		// M-993: delegated_failure is the fourth large source of runs fired
+		// into a closed account. A recovery is never member-authored, so it
+		// waits with every other machine trigger while the wall is live.
+		quotaDefer := s.checkQuotaWall(ctx, target.issue.WorkspaceID, target.agent.ID, target.issue.ID, recRes.runtimeID, false)
+		if quotaDefer.existing {
+			return delegatedFailureRecoveryCovered, nil
+		}
 		// The recovery run continues the coordinator's run, so it keeps that
 		// run's squad usage attribution.
 		isLeader, squadID := target.source.IsLeaderTask, target.source.SquadID
@@ -8770,7 +8879,7 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			isLeader, squadID = true, target.leaderSquad.ID
 		}
 		usageSquadID := s.resolveInheritedSquadID(ctx, target.issue, target.agent.ID, squadID, target.source.ID)
-		task, err := s.Queries.CreateAgentTask(ctx, db.CreateAgentTaskParams{
+		recParams := db.CreateAgentTaskParams{
 			ID:                    dbid.NewV7(),
 			AgentID:               target.agent.ID,
 			RuntimeID:             recRes.runtimeID,
@@ -8800,7 +8909,9 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			TriggerEvidenceKind:   pgtype.Text{String: string(attribution.EvidenceDelegatedFailure), Valid: true},
 			TriggerEvidenceRefID:  target.failed.ID,
 			HeadSha:               headShaText(s.ResolveIssueReviewSHA(ctx, target.issue.ID)),
-		})
+		}
+		quotaDefer.apply(&recParams, nil)
+		task, err := s.Queries.CreateAgentTask(ctx, recParams)
 		if err == nil {
 			slog.Info("delegated failure recovery task enqueued",
 				"failed_task_id", util.UUIDToString(target.failed.ID),
@@ -8859,7 +8970,26 @@ func failedTaskFailure(failed db.AgentTaskQueue) (reason, errMsg string) {
 // delegated terminal; the production terminal paths deliberately retain their
 // legacy raw-error notice alongside the richer coordinator recovery signal.
 func (s *TaskService) recoverDelegatedTaskFailure(ctx context.Context, failed db.AgentTaskQueue) (handled bool, err error) {
-	target, _, err := s.ensureDelegatedFailureRecoveryComment(ctx, failed.ID)
+	reason := ""
+	if failed.FailureReason.Valid {
+		reason = failed.FailureReason.String
+	}
+	suppressed, checkErr := shouldSuppressDelegatedFailureInfra(ctx, s.Queries, failed)
+	if checkErr != nil {
+		slog.Warn("delegated failure infra classification failed; using normal recovery",
+			"task_id", util.UUIDToString(failed.ID), "error", checkErr)
+	} else if suppressed {
+		if noticeErr := s.recordDelegatedFailureInfraSuppression(ctx, failed.ID, reason); noticeErr != nil {
+			slog.Warn("delegated failure infra suppression notice failed",
+				"task_id", util.UUIDToString(failed.ID), "error", noticeErr)
+		}
+		s.observeDelegatedFailureInfraSuppression(failed, reason)
+		return true, nil
+	}
+	// The escape hatch (or a classification failure) keeps the existing wake
+	// path so a genuinely stuck card still reaches an agent that can reassign.
+	filterInfra := !taskfailure.IsInfraFailure(reason)
+	target, _, err := s.ensureDelegatedFailureRecoveryCommentFiltered(ctx, failed.ID, filterInfra)
 	if err != nil || target == nil {
 		return false, err
 	}
@@ -8945,9 +9075,29 @@ func (s *TaskService) dispatchDelegatedFailureRecoveryComment(ctx context.Contex
 	if err != nil {
 		return delegatedFailureRecoveryCovered, fmt.Errorf("load failed recovery source: %w", err)
 	}
-	target, err := loadDelegatedFailureRecoveryTarget(ctx, s.Queries, failed)
+	target, err := loadDelegatedFailureRecoveryTargetFiltered(ctx, s.Queries, failed, false)
 	if err != nil || target == nil {
 		return delegatedFailureRecoveryCovered, err
+	}
+	// Replay makes the same suppression decision as the first call. A legacy
+	// unsettled infra comment (written before this filter existed) is settled
+	// here; the escape hatch's one intentional wake stays dispatchable.
+	suppressed, checkErr := shouldSuppressDelegatedFailureInfra(ctx, s.Queries, failed)
+	if checkErr != nil {
+		return delegatedFailureRecoveryCovered, fmt.Errorf("classify delegated failure for replay: %w", checkErr)
+	}
+	if suppressed {
+		if !comment.RecoverySettledAt.Valid {
+			if _, settleErr := s.Queries.SettleDelegatedFailureRecoveryComment(ctx, comment.ID); settleErr != nil {
+				return delegatedFailureRecoveryCovered, fmt.Errorf("settle suppressed infra recovery: %w", settleErr)
+			}
+		}
+		reason := ""
+		if failed.FailureReason.Valid {
+			reason = failed.FailureReason.String
+		}
+		s.observeDelegatedFailureInfraSuppression(failed, reason)
+		return delegatedFailureRecoveryCovered, nil
 	}
 	if target.issue.ID != comment.IssueID || target.issue.WorkspaceID != comment.WorkspaceID {
 		return delegatedFailureRecoveryCovered, fmt.Errorf("delegated failure recovery comment scope mismatch")

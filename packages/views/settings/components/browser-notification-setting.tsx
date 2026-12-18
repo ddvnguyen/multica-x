@@ -32,7 +32,7 @@ export function browserNotificationSettingAvailable(): boolean {
  * mismatch).
  */
 export function BrowserNotificationSetting() {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const [mounted, setMounted] = useState(false);
   const [permission, setPermission] =
     useState<WebNotificationPermission>("default");
@@ -51,26 +51,26 @@ export function BrowserNotificationSetting() {
 
   const statusHint =
     permission === "granted"
-      ? t(($) => $.notifications.browser.granted)
+      ? t(($) => $.settings.notifications.browser.granted)
       : permission === "denied"
-        ? t(($) => $.notifications.browser.denied)
-        : t(($) => $.notifications.browser.hint);
+        ? t(($) => $.settings.notifications.browser.denied)
+        : t(($) => $.settings.notifications.browser.hint);
 
   return (
     <SettingsCard>
       <SettingsRow
         anchor="browser"
-        label={t(($) => $.notifications.browser.label)}
+        label={t(($) => $.settings.notifications.browser.label)}
         description={statusHint}
       >
           {permission === "default" && (
             <Button size="sm" variant="outline" onClick={handleEnable}>
-              {t(($) => $.notifications.browser.enable)}
+              {t(($) => $.settings.notifications.browser.enable)}
             </Button>
           )}
           {permission === "granted" && (
             <span className="shrink-0 text-caption font-medium text-muted-foreground">
-              {t(($) => $.notifications.browser.enabled_badge)}
+              {t(($) => $.settings.notifications.browser.enabled_badge)}
             </span>
           )}
       </SettingsRow>

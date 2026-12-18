@@ -6,12 +6,15 @@ package daemon
 // ceiling, the Role model-switch guard, and the dsh cold-seed preservation.
 
 import (
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 )
 
@@ -114,7 +117,7 @@ func TestDecideSessionStart(t *testing.T) {
 				in.PriorEndedAt = ""
 			},
 			wantVerdict: dshSessionStartFresh,
-			wantReason:  "end time unknown",
+			wantReason:  "cache warmth unknown",
 		},
 		{
 			name: "idle past 60m is fresh",
@@ -163,6 +166,15 @@ func TestDecideSessionStart(t *testing.T) {
 			},
 			wantVerdict: dshSessionStartFresh,
 			wantReason:  "model switched",
+		},
+		{
+			name: "provider-prefixed prior model is not a switch",
+			mutate: func(in *sessionStartInput) {
+				in.PriorModel = "dsh-opencode-go/Claude-Opus-5-5"
+			},
+			wantVerdict: dshSessionStartResumed,
+			wantResume:  priorID,
+			wantReason:  "warm:",
 		},
 		{
 			name: "unknown prior model keeps pre-S1 resume",
@@ -322,6 +334,41 @@ func TestSessionGateConfigForPolicy(t *testing.T) {
 	bogus := "some_future_policy"
 	if cfg := sessionGateConfigForPolicy(&sessionpolicy.Policy{Policy: &bogus}); cfg.Policy != sessionGateResumeWithinWindow {
 		t.Fatalf("unknown policy = %q", cfg.Policy)
+	}
+}
+
+// M-1008 backward compat: a claim from an older server carries the built-in
+// 264000 ceiling with no model awareness; the daemon re-derives the family
+// default for gemini/codex models, while any explicit non-built-in ceiling
+// (including a genuine 280000) passes through untouched.
+func TestSessionGateConfigForPolicyModel(t *testing.T) {
+	legacy := sessionpolicy.Merge(nil, nil)
+	if cfg := sessionGateConfigForPolicyModel(&legacy, "antigravity", "gemini-4-hydrogen-high"); cfg.ContextCeiling != 850000 {
+		t.Fatalf("legacy gemini ceiling = %d, want 850000", cfg.ContextCeiling)
+	}
+	if cfg := sessionGateConfigForPolicyModel(&legacy, "codex", "gpt-5-codex"); cfg.ContextCeiling != 340000 {
+		t.Fatalf("legacy codex ceiling = %d, want 340000", cfg.ContextCeiling)
+	}
+	genuine := int64(280000)
+	cfg := sessionGateConfigForPolicyModel(&sessionpolicy.Policy{ContextCeilingTokens: &genuine}, "antigravity", "gemini-4-hydrogen-high")
+	if cfg.ContextCeiling != 280000 {
+		t.Fatalf("genuine 280k ceiling = %d, want 280000 (honored)", cfg.ContextCeiling)
+	}
+	// The M-1004 shape end to end: 454115 tokens on gemini resumes warm under
+	// the family ceiling.
+	now := time.Now()
+	plan := decideSessionStart(sessionStartInput{
+		Now:                now,
+		Cfg:                sessionGateConfigForPolicyModel(&legacy, "antigravity", "gemini-4-hydrogen-high"),
+		Provider:           "antigravity",
+		Model:              "gemini-4-hydrogen-high",
+		PriorSessionID:     "sess-1",
+		PriorEndedAt:       now.Add(-3 * time.Minute).Format(time.RFC3339),
+		PriorContextTokens: 454115,
+		PriorModel:         "gemini-4-hydrogen-high",
+	})
+	if plan.Verdict != dshSessionStartResumed {
+		t.Fatalf("454115 on gemini verdict = %q (%s), want resumed warm", plan.Verdict, plan.Reason)
 	}
 }
 
@@ -694,5 +741,90 @@ func TestForkParentReachable(t *testing.T) {
 				t.Fatalf("forkParentReachable = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// M-1009: the gate must judge the qualified model, not the raw persisted
+// id. resolveTaskModelSelection qualifies later for execution; the gate
+// qualifies first with the same qualifyTaskModel, so a promotion
+// (opencode-go/<id> to dsh-opencode-go/<id>) cannot read as a model switch
+// against the prior session's qualified id.
+func TestSessionStartModelQualificationPreGate(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	taskLog := slog.New(slog.NewTextHandler(io.Discard, nil))
+	loaded := false
+	loadCatalog := func() (agent.Catalog, error) {
+		loaded = true
+		return agent.Catalog{Models: []agent.Model{
+			{ID: "dsh-opencode-go/qwen3-preview", Provider: "DSH OpenCode Go"},
+		}}, nil
+	}
+
+	qualified := qualifyTaskModel("dsh", "opencode-go/qwen3-preview", false, loadCatalog, taskLog)
+	if !loaded {
+		t.Fatal("qualifyTaskModel did not ask for the catalog for a provider-qualified runtime")
+	}
+	if qualified != "dsh-opencode-go/qwen3-preview" {
+		t.Fatalf("qualified = %q, want dsh-opencode-go/qwen3-preview", qualified)
+	}
+
+	// A runtime that executes a bare id with no capability check pending
+	// must not pay a catalog read at the gate either.
+	loadedClaude := false
+	got := qualifyTaskModel("claude", "claude-opus-5-5", false, func() (agent.Catalog, error) {
+		loadedClaude = true
+		return agent.Catalog{}, nil
+	}, taskLog)
+	if loadedClaude || got != "claude-opus-5-5" {
+		t.Fatalf("claude qualification = %q (loaded=%v), want untouched without a catalog read", got, loadedClaude)
+	}
+
+	plan := decideSessionStart(sessionStartInput{
+		Now:                now,
+		Cfg:                defaultSessionGateConfig(),
+		Provider:           "dsh",
+		Model:              qualified,
+		PriorSessionID:     "sess-prior",
+		PriorEndedAt:       now.Add(-10 * time.Minute).Format(time.RFC3339),
+		PriorModel:         "dsh-opencode-go/qwen3-preview",
+		PriorContextTokens: 120000,
+		Reachable:          func(dshSessionCandidate) bool { return true },
+	})
+	if plan.Verdict != dshSessionStartResumed || plan.ResumeSessionID != "sess-prior" {
+		t.Fatalf("verdict = %q resume = %q, want resumed sess-prior (reason %q)", plan.Verdict, plan.ResumeSessionID, plan.Reason)
+	}
+}
+
+// M-1009: decideSessionStart seeds the dsh decision's resume window from
+// the gate config, so a candidate idle 50m (past the 45m TTL-minus-margin
+// summary window, inside the 60m resume window) resumes instead of
+// seeding — the daemon and the server now stamp it the same way.
+func TestDecideSessionStartSeedsDshResumeWindowFromGateConfig(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	ended := now.Add(-50 * time.Minute)
+	in := sessionStartInput{
+		Now:                now,
+		Cfg:                defaultSessionGateConfig(),
+		Provider:           "dsh",
+		Model:              "model-a",
+		PriorSessionID:     "sess-prior",
+		PriorEndedAt:       ended.Format(time.RFC3339),
+		PriorWorkDir:       "/work/one",
+		PriorModel:         "model-a",
+		PriorContextTokens: 120000,
+		DshSeed: &dshSessionStartInput{
+			Cfg: DshSummaryConfig{Enabled: true, TTL: time.Hour, Margin: 15 * time.Minute},
+			ReadSummary: func(c dshSessionCandidate) (dshSessionSummaryRecord, bool) {
+				return dshSessionSummaryRecord{Summary: "Did the parser.", MadeAt: ended.Add(time.Minute), ParentSession: c.SessionID}, true
+			},
+		},
+		Reachable: func(dshSessionCandidate) bool { return true },
+	}
+	plan := decideSessionStart(in)
+	if plan.Verdict != dshSessionStartResumed || plan.ResumeSessionID != "sess-prior" {
+		t.Fatalf("verdict = %q resume = %q, want resumed warm sess-prior (reason %q)", plan.Verdict, plan.ResumeSessionID, plan.Reason)
+	}
+	if plan.Window != time.Hour {
+		t.Fatalf("window = %s, want the 60m resume window", plan.Window)
 	}
 }

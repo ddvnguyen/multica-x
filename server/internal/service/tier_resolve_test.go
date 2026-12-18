@@ -744,8 +744,14 @@ func TestPresetFallbackPreservesRequestedTierAndRechecksOwnerOnRetry(t *testing.
 	if _, err := pool.Exec(ctx, `UPDATE member SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, workspaceID, agent.OwnerID); err != nil {
 		t.Fatalf("revoke owner role: %v", err)
 	}
-	if stamped := svc.RestampRuntimelessTierTasks(ctx); len(stamped) != 0 {
-		t.Fatalf("restamp bypassed lost owner authorization: got %d tasks", len(stamped))
+	// Fixture-scoped: the sweep is global and packages share one database,
+	// so its return may carry other packages' rows (AGENTS.md testing
+	// rule). The contract here is only that THIS task is not stamped
+	// while the owner authorization is revoked.
+	for _, row := range svc.RestampRuntimelessTierTasks(ctx) {
+		if row.ID == task.ID {
+			t.Fatalf("restamp bypassed lost owner authorization: stamped %s", util.UUIDToString(row.ID))
+		}
 	}
 	if _, err := pool.Exec(ctx, `UPDATE member SET role = 'owner' WHERE workspace_id = $1 AND user_id = $2`, workspaceID, agent.OwnerID); err != nil {
 		t.Fatalf("restore owner role: %v", err)
@@ -771,8 +777,17 @@ func TestPresetFallbackPreservesRequestedTierAndRechecksOwnerOnRetry(t *testing.
 	close(start)
 	stamped := <-stampResult
 	claimOutcome := <-claim
-	if len(stamped) != 1 || stamped[0].ID != task.ID {
-		t.Fatalf("restamp = %#v, want queued preset task", stamped)
+	// Fixture-scoped restamp assertion: the sweep is global and
+	// DB-backed packages share one database (AGENTS.md testing rule),
+	// so this call's return legitimately includes other packages' rows,
+	// and a concurrent package's sweep may stamp this task before this
+	// call lists it — neither its length nor this task's presence in it
+	// is a stable contract. Record whether this call stamped the task;
+	// the unconditional DB-state assertions below are the real guard (a
+	// restamp that stamped nothing, by any sweep, fails there).
+	stampedMine := false
+	for _, row := range stamped {
+		stampedMine = stampedMine || row.ID == task.ID
 	}
 	if claimOutcome.err != nil && !errors.Is(claimOutcome.err, pgx.ErrNoRows) {
 		t.Fatalf("concurrent claim error = %v", claimOutcome.err)
@@ -783,6 +798,9 @@ func TestPresetFallbackPreservesRequestedTierAndRechecksOwnerOnRetry(t *testing.
 	var contextJSON []byte
 	if err := pool.QueryRow(ctx, `SELECT tier_id, runtime_id, status, tier_parked, context FROM agent_task_queue WHERE id = $1`, task.ID).Scan(&actualTier, &actualRuntime, &status, &parked, &contextJSON); err != nil {
 		t.Fatalf("read task after restamp/claim race: %v", err)
+	}
+	if !stampedMine && (util.UUIDToString(actualTier) != tierB || util.UUIDToString(actualRuntime) != rtB) {
+		t.Fatalf("restamp sweep neither returned nor stamped the preset task (actual tier/runtime = %s/%s, want %s/%s)", util.UUIDToString(actualTier), util.UUIDToString(actualRuntime), tierB, rtB)
 	}
 	if util.UUIDToString(actualTier) != tierB || util.UUIDToString(actualRuntime) != rtB || parked {
 		t.Fatalf("actual fallback tier/runtime/parked = %s/%s/%v, want %s/%s/false", util.UUIDToString(actualTier), util.UUIDToString(actualRuntime), parked, tierB, rtB)

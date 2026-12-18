@@ -13,7 +13,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestCreateFeedbackHappyPath(t *testing.T) {
@@ -371,7 +370,8 @@ func TestCreateFeedbackTriageCardLinkedWhenConfigured(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1::uuid`, projectID)
 	})
 
-	t.Setenv("FEEDBACK_TRIAGE_PROJECT_ID", projectID)
+	t.Setenv("MMX_INSIGHTS_WORKSPACE_ID", testWorkspaceID)
+	t.Setenv("MMX_INSIGHTS_PROJECT_ID", projectID)
 
 	reportType := "mcp"
 	req := newRequest("POST", "/api/feedback", CreateFeedbackRequest{
@@ -446,7 +446,8 @@ func TestCreateFeedbackTriageCardCarriesEvidence(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1::uuid`, projectID)
 		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1::uuid`, projectID)
 	})
-	t.Setenv("FEEDBACK_TRIAGE_PROJECT_ID", projectID)
+	t.Setenv("MMX_INSIGHTS_WORKSPACE_ID", testWorkspaceID)
+	t.Setenv("MMX_INSIGHTS_PROJECT_ID", projectID)
 
 	report := `{
 		"message": "Issue detail crashed on open",
@@ -491,7 +492,7 @@ func TestCreateFeedbackTriageCardCarriesEvidence(t *testing.T) {
 		"- viewport: `1440x900`",
 		"- theme: `dark`",
 		"- url: https://app.example.com/workspaces/moct/issues/M-1",
-		"![Report screenshot](/api/feedback/" + resp.ID + "/screenshot?sig=",
+		"- screenshot: attached to this issue",
 		"<details><summary>Client logs (1 errors, 1 API calls)</summary>",
 		"TypeError: x is undefined",
 		"/api/issues/M-1",
@@ -500,11 +501,28 @@ func TestCreateFeedbackTriageCardCarriesEvidence(t *testing.T) {
 			t.Fatalf("card description missing %q:\n%s", want, description)
 		}
 	}
-	// The image must carry the capability sig, otherwise a card rendered in
-	// another workspace cannot load it.
-	signedImage := "![Report screenshot](/api/feedback/" + resp.ID + "/screenshot?sig=" + feedbackScreenshotSig(resp.ID) + ")"
-	if !strings.Contains(description, signedImage) {
-		t.Fatalf("card description missing signed screenshot URL %q:\n%s", signedImage, description)
+	// S2: the screenshot and the full client-log buffer are durable issue
+	// attachments, not an auth-gated feedback screenshot route.
+	var filenames []string
+	rows, err := testPool.Query(context.Background(),
+		`SELECT filename FROM attachment WHERE issue_id = $1 ORDER BY filename`, parseUUID(*resp.IssueID))
+	if err != nil {
+		t.Fatalf("list issue attachments: %v", err)
+	}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			t.Fatalf("scan attachment name: %v", err)
+		}
+		filenames = append(filenames, name)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate attachments: %v", err)
+	}
+	if len(filenames) != 2 || filenames[0] != "client-logs.json" || filenames[1] != "screenshot.png" {
+		t.Fatalf("issue attachments = %v, want [client-logs.json screenshot.png]", filenames)
 	}
 }
 
@@ -524,7 +542,8 @@ func TestCreateFeedbackTriageCardWithoutScreenshotOmitsImage(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1::uuid`, projectID)
 		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1::uuid`, projectID)
 	})
-	t.Setenv("FEEDBACK_TRIAGE_PROJECT_ID", projectID)
+	t.Setenv("MMX_INSIGHTS_WORKSPACE_ID", testWorkspaceID)
+	t.Setenv("MMX_INSIGHTS_PROJECT_ID", projectID)
 
 	reportType := "mcp"
 	req := newRequest("POST", "/api/feedback", CreateFeedbackRequest{
@@ -738,7 +757,8 @@ func TestLegacyFeedbackFilesNoTriageCard(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1::uuid`, projectID)
 		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1::uuid`, projectID)
 	})
-	t.Setenv("FEEDBACK_TRIAGE_PROJECT_ID", projectID)
+	t.Setenv("MMX_INSIGHTS_WORKSPACE_ID", testWorkspaceID)
+	t.Setenv("MMX_INSIGHTS_PROJECT_ID", projectID)
 
 	// Legacy Help-menu post: no type. Stored, but no card.
 	req := newRequest("POST", "/api/feedback", CreateFeedbackRequest{Message: "love the product"})
@@ -784,7 +804,8 @@ func TestTriageCardAssignedToProjectLead(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM issue WHERE project_id = $1::uuid`, projectID)
 		testPool.Exec(context.Background(), `DELETE FROM project WHERE id = $1::uuid`, projectID)
 	})
-	t.Setenv("FEEDBACK_TRIAGE_PROJECT_ID", projectID)
+	t.Setenv("MMX_INSIGHTS_WORKSPACE_ID", testWorkspaceID)
+	t.Setenv("MMX_INSIGHTS_PROJECT_ID", projectID)
 
 	reportType := "workflow"
 	req := newRequest("POST", "/api/feedback", CreateFeedbackRequest{
@@ -816,448 +837,4 @@ func TestTriageCardAssignedToProjectLead(t *testing.T) {
 	if !cardAssigneeType.Valid || cardAssigneeType.String != "member" {
 		t.Fatalf("card assignee_type = %q, want member", cardAssigneeType.String)
 	}
-}
-
-func TestGetFeedbackScreenshotRoundTrip(t *testing.T) {
-	clearFeedbackForTestUser(t)
-	store := useFeedbackTestStorage(t)
-
-	reportType := "mcp"
-	req := feedbackMultipartRequest(t, `{"message":"see pic","type":"`+reportType+`","workspace_id":"`+testWorkspaceID+`"}`, testPNG, "shot.png")
-	w := httptest.NewRecorder()
-	testHandler.CreateFeedback(w, req)
-	if w.Code != http.StatusCreated {
-		t.Fatalf("submit: expected 201, got %d: %s", w.Code, w.Body.String())
-	}
-	var resp FeedbackResponse
-	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-
-	get := httptest.NewRequest("GET", "/api/feedback/"+resp.ID+"/screenshot", nil)
-	get.Header.Set("X-User-ID", testUserID)
-	get.Header.Set("X-Workspace-ID", testWorkspaceID)
-	get = withURLParam(get, "id", resp.ID)
-	gw := httptest.NewRecorder()
-	testHandler.GetFeedbackScreenshot(gw, get)
-	if gw.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", gw.Code, gw.Body.String())
-	}
-	if ct := gw.Header().Get("Content-Type"); ct != "image/png" {
-		t.Fatalf("content-type = %q, want image/png", ct)
-	}
-	if !bytes.Equal(gw.Body.Bytes(), testPNG) {
-		t.Fatal("screenshot bytes differ from upload")
-	}
-	_ = store
-}
-
-func TestSweepFeedbackScreenshotsExpiresFiles(t *testing.T) {
-	clearFeedbackForTestUser(t)
-	store := useFeedbackTestStorage(t)
-	ctx := context.Background()
-
-	var feedbackID pgtype.UUID
-	var key string
-	if err := testPool.QueryRow(ctx,
-		`INSERT INTO feedback (user_id, workspace_id, message, screenshot_path, purge_after)
-		 VALUES ($1, $2, 'old pic', 'feedback/2025-01/expired.png', now() - interval '1 hour')
-		 RETURNING id`,
-		parseUUID(testUserID), parseUUID(testWorkspaceID),
-	).Scan(&feedbackID); err != nil {
-		t.Fatalf("insert expired feedback: %v", err)
-	}
-	key = "feedback/2025-01/expired.png"
-	if _, err := store.Upload(ctx, key, testPNG, "image/png", "expired.png"); err != nil {
-		t.Fatalf("seed store: %v", err)
-	}
-	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM feedback WHERE id = $1`, feedbackID)
-	})
-
-	deleted, err := SweepFeedbackScreenshots(ctx, testHandler.Queries, store, 100)
-	if err != nil {
-		t.Fatalf("sweep: %v", err)
-	}
-	if deleted != 1 {
-		t.Fatalf("deleted = %d, want 1", deleted)
-	}
-	if _, ok := store.files[key]; ok {
-		t.Fatal("expected object deleted from store")
-	}
-	var path pgtype.Text
-	if err := testPool.QueryRow(ctx,
-		`SELECT screenshot_path FROM feedback WHERE id = $1`, feedbackID,
-	).Scan(&path); err != nil {
-		t.Fatalf("load feedback row: %v", err)
-	}
-	if path.Valid {
-		t.Fatalf("screenshot_path = %q, want NULL (row kept)", path.String)
-	}
-	var message string
-	if err := testPool.QueryRow(ctx,
-		`SELECT message FROM feedback WHERE id = $1`, feedbackID,
-	).Scan(&message); err != nil {
-		t.Fatalf("text row gone: %v", err)
-	}
-}
-
-func TestMarkFeedbackTriagedShortensRetention(t *testing.T) {
-	clearFeedbackForTestUser(t)
-	ctx := context.Background()
-
-	var feedbackID, issueID string
-	if err := testPool.QueryRow(ctx,
-		`INSERT INTO feedback (user_id, workspace_id, message, type, status, screenshot_path, purge_after)
-		 VALUES ($1, $2, 'triage me', 'mmx', 'new', 'feedback/2026-12/shot.png', now() + interval '60 days') RETURNING id`,
-		parseUUID(testUserID), parseUUID(testWorkspaceID),
-	).Scan(&feedbackID); err != nil {
-		t.Fatalf("insert feedback: %v", err)
-	}
-	if err := testPool.QueryRow(ctx,
-		`INSERT INTO issue (workspace_id, title, status, priority, creator_type, creator_id, position, number)
-		 VALUES ($1, 'triage card', 'triage', 'none', 'member', $2, 0, 999998) RETURNING id`,
-		parseUUID(testWorkspaceID), parseUUID(testUserID),
-	).Scan(&issueID); err != nil {
-		t.Fatalf("insert card: %v", err)
-	}
-	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1::uuid`, issueID)
-		testPool.Exec(ctx, `DELETE FROM feedback WHERE id = $1::uuid`, feedbackID)
-	})
-	if _, err := testPool.Exec(ctx,
-		`UPDATE feedback SET issue_id = $1::uuid WHERE id = $2::uuid`, issueID, feedbackID,
-	); err != nil {
-		t.Fatalf("link feedback: %v", err)
-	}
-	marked, err := testHandler.Queries.MarkFeedbackTriaged(ctx, parseUUID(issueID))
-	if err != nil {
-		t.Fatalf("mark triaged: %v", err)
-	}
-	if !marked.PurgeAfter.Valid {
-		t.Fatal("expected purge_after set")
-	}
-	var days float64
-	if err := testPool.QueryRow(ctx,
-		`SELECT EXTRACT(EPOCH FROM (purge_after - now())) / 86400 FROM feedback WHERE id = $1::uuid`, feedbackID,
-	).Scan(&days); err != nil {
-		t.Fatalf("load purge_after: %v", err)
-	}
-	if days < 2.9 || days > 3.1 {
-		t.Fatalf("purge_after = %.2f days out, want ~3d", days)
-	}
-}
-
-func TestGetFeedbackDetailForeignWorkspace(t *testing.T) {
-	if testPool == nil {
-		t.Skip("test database not available")
-	}
-	ctx := context.Background()
-	var foreignWorkspaceID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO workspace (name, slug, description, issue_prefix)
-		VALUES ('Feedback Foreign', 'feedback-foreign', '', 'FBF')
-		RETURNING id
-	`).Scan(&foreignWorkspaceID); err != nil {
-		t.Fatalf("seed foreign workspace: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, foreignWorkspaceID) })
-
-	var feedbackID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO feedback (user_id, workspace_id, message, status)
-		VALUES ($1, $2, 'foreign report', 'new')
-		RETURNING id
-	`, parseUUID(testUserID), parseUUID(foreignWorkspaceID)).Scan(&feedbackID); err != nil {
-		t.Fatalf("insert feedback: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM feedback WHERE id = $1`, feedbackID) })
-
-	req := newRequest("GET", "/api/feedback/"+feedbackID, nil)
-	req = withURLParam(req, "id", feedbackID)
-	w := httptest.NewRecorder()
-	testHandler.GetFeedbackDetail(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404 for non-member", w.Code)
-	}
-}
-
-func TestPatchFeedbackForeignWorkspace(t *testing.T) {
-	if testPool == nil {
-		t.Skip("test database not available")
-	}
-	ctx := context.Background()
-	var foreignWorkspaceID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO workspace (name, slug, description, issue_prefix)
-		VALUES ('Feedback Foreign2', 'feedback-foreign2', '', 'FBG')
-		RETURNING id
-	`).Scan(&foreignWorkspaceID); err != nil {
-		t.Fatalf("seed foreign workspace: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, foreignWorkspaceID) })
-
-	var feedbackID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO feedback (user_id, workspace_id, message, status)
-		VALUES ($1, $2, 'foreign report', 'new')
-		RETURNING id
-	`, parseUUID(testUserID), parseUUID(foreignWorkspaceID)).Scan(&feedbackID); err != nil {
-		t.Fatalf("insert feedback: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM feedback WHERE id = $1`, feedbackID) })
-
-	req := newRequest("PATCH", "/api/feedback/"+feedbackID, map[string]any{"action": "dismiss"})
-	req = withURLParam(req, "id", feedbackID)
-	w := httptest.NewRecorder()
-	testHandler.PatchFeedback(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404 for non-member", w.Code)
-	}
-}
-
-func TestGetFeedbackScreenshotForeignWorkspace(t *testing.T) {
-	if testPool == nil {
-		t.Skip("test database not available")
-	}
-	ctx := context.Background()
-	var foreignWorkspaceID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO workspace (name, slug, description, issue_prefix)
-		VALUES ('Feedback Foreign3', 'feedback-foreign3', '', 'FBH')
-		RETURNING id
-	`).Scan(&foreignWorkspaceID); err != nil {
-		t.Fatalf("seed foreign workspace: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, foreignWorkspaceID) })
-
-	var feedbackID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO feedback (user_id, workspace_id, message, status, screenshot_path)
-		VALUES ($1, $2, 'foreign shot', 'new', 'feedback/2026-12/foreign.png')
-		RETURNING id
-	`, parseUUID(testUserID), parseUUID(foreignWorkspaceID)).Scan(&feedbackID); err != nil {
-		t.Fatalf("insert feedback: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM feedback WHERE id = $1`, feedbackID) })
-
-	req := newRequest("GET", "/api/feedback/"+feedbackID+"/screenshot", nil)
-	req = withURLParam(req, "id", feedbackID)
-	w := httptest.NewRecorder()
-	testHandler.GetFeedbackScreenshot(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404 for non-member", w.Code)
-	}
-}
-
-func TestPatchFeedbackFileCardBackfill(t *testing.T) {
-	clearFeedbackForTestUser(t)
-	ctx := context.Background()
-
-	var projectID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO project (workspace_id, title) VALUES ($1, 'Feedback Backfill') RETURNING id
-	`, parseUUID(testWorkspaceID)).Scan(&projectID); err != nil {
-		t.Fatalf("create feedback project: %v", err)
-	}
-	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM issue WHERE project_id = $1::uuid`, projectID)
-		testPool.Exec(ctx, `DELETE FROM project WHERE id = $1::uuid`, projectID)
-	})
-
-	t.Setenv("FEEDBACK_TRIAGE_PROJECT_ID", projectID)
-
-	// report stored while triage was unconfigured: no issue link
-	var feedbackID string
-	if err := testPool.QueryRow(ctx, `
-		INSERT INTO feedback (user_id, workspace_id, message, type, severity, status, metadata)
-		VALUES ($1, $2, 'backfill me', 'mcp', 'high', 'new', '{"url":"http://x","host":{"host":"h"}}'::jsonb)
-		RETURNING id
-	`, parseUUID(testUserID), parseUUID(testWorkspaceID)).Scan(&feedbackID); err != nil {
-		t.Fatalf("insert feedback: %v", err)
-	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM feedback WHERE id = $1`, feedbackID) })
-
-	req := newRequest("PATCH", "/api/feedback/"+feedbackID, map[string]any{"action": "file_card"})
-	req = withURLParam(req, "id", feedbackID)
-	w := httptest.NewRecorder()
-	testHandler.PatchFeedback(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
-	}
-	var resp map[string]any
-	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if resp["triage_status"] != feedbackTriageFiled {
-		t.Fatalf("triage_status = %v, want filed", resp["triage_status"])
-	}
-	if resp["issue_id"] == nil || resp["issue_id"] == "" {
-		t.Fatalf("issue_id missing in response: %v", resp)
-	}
-	// verify DB linked
-	var issueID pgtype.UUID
-	if err := testPool.QueryRow(ctx, `SELECT issue_id FROM feedback WHERE id = $1`, parseUUID(feedbackID)).Scan(&issueID); err != nil {
-		t.Fatalf("load feedback: %v", err)
-	}
-	if !issueID.Valid {
-		t.Fatal("expected feedback row linked after file_card")
-	}
-}
-
-func TestGetFeedbackScreenshotSignedURL(t *testing.T) {
-	clearFeedbackForTestUser(t)
-	store := useFeedbackTestStorage(t)
-
-	req := feedbackMultipartRequest(t, `{"message":"signed pic","type":"mcp","workspace_id":"`+testWorkspaceID+`"}`, testPNG, "shot.png")
-	w := httptest.NewRecorder()
-	testHandler.CreateFeedback(w, req)
-	if w.Code != http.StatusCreated {
-		t.Fatalf("submit: expected 201, got %d: %s", w.Code, w.Body.String())
-	}
-	var resp FeedbackResponse
-	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-
-	sig := feedbackScreenshotSig(resp.ID)
-
-	// valid sig, no session/bearer -> 200
-	get := httptest.NewRequest("GET", "/api/feedback/"+resp.ID+"/screenshot?sig="+sig, nil)
-	get = withURLParam(get, "id", resp.ID)
-	gw := httptest.NewRecorder()
-	testHandler.GetFeedbackScreenshot(gw, get)
-	if gw.Code != http.StatusOK {
-		t.Fatalf("valid sig: expected 200, got %d: %s", gw.Code, gw.Body.String())
-	}
-	if cc := gw.Header().Get("Cache-Control"); cc != "no-store" {
-		t.Fatalf("cache-control = %q, want no-store", cc)
-	}
-
-	// bad sig -> 404
-	bad := httptest.NewRequest("GET", "/api/feedback/"+resp.ID+"/screenshot?sig=deadbeef", nil)
-	bad = withURLParam(bad, "id", resp.ID)
-	bw := httptest.NewRecorder()
-	testHandler.GetFeedbackScreenshot(bw, bad)
-	if bw.Code != http.StatusNotFound {
-		t.Fatalf("bad sig: expected 404, got %d", bw.Code)
-	}
-
-	// other report's sig -> 404
-	otherReq := feedbackMultipartRequest(t, `{"message":"other signed pic","type":"mcp","workspace_id":"`+testWorkspaceID+`"}`, testPNG, "other.png")
-	ow := httptest.NewRecorder()
-	testHandler.CreateFeedback(ow, otherReq)
-	if ow.Code != http.StatusCreated {
-		t.Fatalf("second submit: expected 201, got %d: %s", ow.Code, ow.Body.String())
-	}
-	var otherResp FeedbackResponse
-	if err := json.NewDecoder(ow.Body).Decode(&otherResp); err != nil {
-		t.Fatalf("decode second response: %v", err)
-	}
-	otherSig := feedbackScreenshotSig(otherResp.ID)
-	cross := httptest.NewRequest("GET", "/api/feedback/"+resp.ID+"/screenshot?sig="+otherSig, nil)
-	cross = withURLParam(cross, "id", resp.ID)
-	cw := httptest.NewRecorder()
-	testHandler.GetFeedbackScreenshot(cw, cross)
-	if cw.Code != http.StatusNotFound {
-		t.Fatalf("other report's sig: expected 404, got %d", cw.Code)
-	}
-	_ = store
-}
-
-// TestFeedbackTriageSettingsValidationRejectsForeignProjects covers the M-843
-// settings contract on both writers of workspace.settings: the dedicated
-// /feedback-triage endpoint and the generic workspace PATCH the Settings UI
-// also uses. A routing target must resolve inside the destination workspace,
-// or the triage loop would file cards into an unrelated project. Matches the
-// card's acceptance: "project ids must be projects in the target workspace".
-func TestFeedbackTriageSettingsValidationRejectsForeignProjects(t *testing.T) {
-	ctx := context.Background()
-
-	const slug = "handler-tests-feedback-triage-settings"
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
-
-	wsID := dbfx.Insert(t, "workspace", testutil.Cols{
-		"name": "Handler Test Triage Settings",
-		"slug": slug,
-	})
-	dbfx.Exec(t, `
-INSERT INTO member (workspace_id, user_id, role)
-VALUES ($1, $2, 'owner')
-`, wsID, testUserID)
-
-	otherWS := dbfx.Insert(t, "workspace", testutil.Cols{
-		"name": "Handler Test Triage Other",
-		"slug": slug + "-other",
-	})
-	foreignProject := dbfx.Insert(t, "project", testutil.Cols{
-		"workspace_id": otherWS,
-		"title":        "Other workspace project",
-	})
-
-	storedSettings := func() string {
-		var raw string
-		dbfx.QueryRow(t, `SELECT settings::text FROM workspace WHERE id = $1`, wsID).Scan(&raw)
-		return raw
-	}
-
-	t.Run("generic settings patch rejects a foreign project without persisting", func(t *testing.T) {
-		req := newRequest("PATCH", "/api/workspaces/"+wsID, map[string]any{
-			"settings": map[string]any{
-				"feedback_triage": map[string]any{
-					"enabled":            true,
-					"default_project_id": foreignProject,
-				},
-			},
-		})
-		req = withURLParam(req, "id", wsID)
-		testutil.Call(t, testHandler.UpdateWorkspace, req).Want(http.StatusBadRequest)
-
-		if got := storedSettings(); strings.Contains(got, "feedback_triage") {
-			t.Fatalf("rejected settings write must not persist, got %s", got)
-		}
-	})
-
-	t.Run("generic settings patch rejects an invalid target workspace", func(t *testing.T) {
-		req := newRequest("PATCH", "/api/workspaces/"+wsID, map[string]any{
-			"settings": map[string]any{
-				"feedback_triage": map[string]any{
-					"target_workspace_id": "not-a-uuid",
-				},
-			},
-		})
-		req = withURLParam(req, "id", wsID)
-		testutil.Call(t, testHandler.UpdateWorkspace, req).Want(http.StatusBadRequest)
-	})
-
-	t.Run("generic settings patch accepts projects in the destination workspace", func(t *testing.T) {
-		project := dbfx.Insert(t, "project", testutil.Cols{
-			"workspace_id": wsID,
-			"title":        "Triage",
-		})
-		req := newRequest("PATCH", "/api/workspaces/"+wsID, map[string]any{
-			"settings": map[string]any{
-				"feedback_triage": map[string]any{
-					"enabled":            true,
-					"default_project_id": project,
-					"routes_by_type":     map[string]any{"mcp": project},
-				},
-			},
-		})
-		req = withURLParam(req, "id", wsID)
-		testutil.Call(t, testHandler.UpdateWorkspace, req).Want(http.StatusOK)
-
-		if got := storedSettings(); !strings.Contains(got, project) {
-			t.Fatalf("valid settings write should persist, got %s", got)
-		}
-	})
-
-	t.Run("dedicated endpoint rejects a foreign project", func(t *testing.T) {
-		req := newRequest("PUT", "/api/workspaces/"+wsID+"/feedback-triage", map[string]any{
-			"enabled":            true,
-			"default_project_id": foreignProject,
-		})
-		req = withURLParam(req, "id", wsID)
-		testutil.Call(t, testHandler.UpdateFeedbackTriageSettings, req).Want(http.StatusBadRequest)
-	})
 }

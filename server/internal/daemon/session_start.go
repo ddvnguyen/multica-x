@@ -169,6 +169,22 @@ func sessionGateConfigForPolicy(p *sessionpolicy.Policy) sessionGateConfig {
 	return cfg
 }
 
+// sessionGateConfigForPolicyModel is sessionGateConfigForPolicy plus the
+// M-1008 backward-compat fallback: a claim from an older server carries the
+// built-in 264000 ceiling with no model awareness, so a ceiling still equal
+// to that built-in is re-derived from the provider/model family defaults
+// (gemini 850000, codex 340000, ...). Any other ceiling — including a
+// genuine 280000 — is explicit configuration and passes through untouched.
+// A new server resolves the family ceiling itself; this only matters when
+// the server predates ResolveEffective.
+func sessionGateConfigForPolicyModel(p *sessionpolicy.Policy, provider, model string) sessionGateConfig {
+	cfg := sessionGateConfigForPolicy(p)
+	if cfg.ContextCeiling == sessionpolicy.DefaultContextCeilingTokens {
+		cfg.ContextCeiling = sessionpolicy.ModelDefaultContextCeiling(provider, model, 0)
+	}
+	return cfg
+}
+
 // sessionGatePolicyFor maps the wire value onto the gate's policy. An unknown
 // value (a newer server's new policy) keeps the built-in rather than guessing.
 func sessionGatePolicyFor(p sessionpolicy.Policy) sessionGatePolicy {
@@ -257,8 +273,12 @@ func decideSessionStart(in sessionStartInput) dshSessionStartPlan {
 	// dsh keeps its own decision — including the linked-issue candidates and
 	// the cold summary seeder — and the unified gate applies on top as
 	// fresh-forcing overrides. Under the default policy with no model switch
-	// and no oversized session the dsh verdict passes through unchanged, so
-	// the 45m–60m idle band and every seeded fork behave exactly as before.
+	// and no oversized session the dsh verdict passes through unchanged. Its
+	// warm-RESUME gate now judges the same effective resume window as the
+	// unified gate (M-1009), so the daemon and the server cannot disagree
+	// about a candidate idle past the TTL-minus-margin summary window; that
+	// window remains the background summary trigger and the fallback for a
+	// caller that supplies no resume window.
 	// dsh's native seeded fork is its own S3-B2 contract, not this one, so
 	// the thread scope and warm-only fork below never reach it: the claim's
 	// PriorSessionID is whatever the scope resolved, and a seed (not a native
@@ -269,6 +289,7 @@ func decideSessionStart(in sessionStartInput) dshSessionStartPlan {
 		seedIn.PriorEndedAt = in.PriorEndedAt
 		seedIn.PriorWorkDir = in.PriorWorkDir
 		seedIn.PriorPinned = in.PriorPinned
+		seedIn.ResumeMaxIdle = in.Cfg.ResumeMaxIdle
 		seedIn.Reachable = in.Reachable
 		return applyUnifiedOverrides(in, decideDshSessionStart(seedIn))
 	}
@@ -306,7 +327,7 @@ func applyUnifiedOverrides(in sessionStartInput, plan dshSessionStartPlan) dshSe
 	if plan.Verdict != dshSessionStartResumed {
 		return plan
 	}
-	if prior, current := strings.TrimSpace(in.PriorModel), strings.TrimSpace(in.Model); prior != "" && current != "" && prior != current {
+	if prior, current := strings.TrimSpace(in.PriorModel), strings.TrimSpace(in.Model); prior != "" && current != "" && sessionpolicy.CanonicalModelID(prior) != sessionpolicy.CanonicalModelID(current) {
 		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: plan.Candidate,
 			Age: plan.Age, Reason: fmt.Sprintf("fresh: model switched from %s to %s", prior, current)}
 	}
@@ -414,7 +435,7 @@ func decideWarmFork(in sessionStartInput) (dshSessionStartPlan, bool) {
 	// Role tier model-switch guard, the same one the resume table applies:
 	// a fork whose parent cache was armed by another model is a full cold
 	// write, not a cache read.
-	if prior, current := strings.TrimSpace(in.ForkParentModel), strings.TrimSpace(in.Model); prior != "" && current != "" && prior != current {
+	if prior, current := strings.TrimSpace(in.ForkParentModel), strings.TrimSpace(in.Model); prior != "" && current != "" && sessionpolicy.CanonicalModelID(prior) != sessionpolicy.CanonicalModelID(current) {
 		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
 			Reason: fmt.Sprintf("fresh: model switched from %s to %s", prior, current), NewThread: true}, true
 	}
@@ -446,99 +467,52 @@ func decideWarmFork(in sessionStartInput) (dshSessionStartPlan, bool) {
 }
 
 // decideResumeCandidate runs the S1 warmth/ceiling/model table for one
-// candidate. pinned is true only for the parked source a human just
-// answered, which bypasses warmth and ceiling on the human's intent.
+// candidate through the shared sessionpolicy contract (M-1009): the verdict
+// and its reason come from sessionpolicy.EvaluateWarmth, and only the
+// reachability probe — a caller-side property the contract deliberately
+// leaves out — is applied here, after a warm verdict. pinned is true only
+// for the parked source a human just answered, which bypasses warmth and
+// ceiling on the human's intent and is judged only on reachability.
 func decideResumeCandidate(in sessionStartInput, candidate dshSessionCandidate, contextTokens int64, priorModel string, pinned bool) dshSessionStartPlan {
-	// A pinned candidate is the conversation a human just answered (S1-A1):
-	// the run parked on its question and the answer continues it, so the
-	// resume is the human's intent, not an inference from cache warmth. It is
-	// judged only on reachability — the table below would call every parked
-	// run cold or oversized, because a park has no end time and no telemetry.
-	if pinned {
-		if in.Reachable != nil && !in.Reachable(candidate) {
-			return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
-				Reason: "pinned: session store not reachable"}
-		}
-		return dshSessionStartPlan{Verdict: dshSessionStartResumed, Candidate: candidate,
-			ResumeSessionID: candidate.SessionID,
-			Reason:          "pinned: answering the run that parked here"}
-	}
-
-	if in.Cfg.Policy == sessionGateAlwaysNew {
+	resumeMinutes := int(in.Cfg.ResumeMaxIdle / time.Minute)
+	policyName := string(in.Cfg.Policy)
+	ceiling := in.Cfg.ContextCeiling
+	verdict := sessionpolicy.EvaluateWarmth(sessionpolicy.WarmthInput{
+		Policy: sessionpolicy.Policy{
+			Policy:               &policyName,
+			ResumeMaxIdleMinutes: &resumeMinutes,
+			ContextCeilingTokens: &ceiling,
+		},
+		Now:           in.Now,
+		EndedAt:       candidate.EndedAt,
+		ContextTokens: contextTokens,
+		PriorModel:    priorModel,
+		Model:         in.Model,
+		Pinned:        pinned,
+		// Antigravity's conversations live in the CLI's store, not a local
+		// cache the daemon re-reads, so there is no warmth to judge — and a
+		// resume miss fails fast with "conversation not found", which the
+		// backend reports as ResumeRejected so the daemon retries fresh
+		// within the same task (#12282). Attempting the resume keeps
+		// continuity when the conversation is still there; the
+		// reachability check below still applies.
+		EndUnknownResumable: in.Provider == "antigravity",
+	})
+	if !verdict.Warm {
 		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
-			Reason: "policy always_new"}
+			Age: verdict.Age, Reason: verdict.Reason}
 	}
-	if in.Cfg.Policy == sessionGateAlwaysResume {
-		if in.Reachable != nil && !in.Reachable(candidate) {
-			return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
-				Reason: "policy always_resume: session store not reachable"}
-		}
-		return dshSessionStartPlan{Verdict: dshSessionStartResumed, Candidate: candidate,
-			ResumeSessionID: candidate.SessionID,
-			Reason:          "policy always_resume"}
-	}
-
-	// Without an end time the cache cannot be judged warm, so nothing is
-	// resumed. The candidate stays on the plan so the log line names the
-	// skipped session. Antigravity is exempt: its conversations live in the
-	// CLI's store, not in a local cache the daemon re-reads, so there is no
-	// warmth to judge — and a resume miss fails fast with "conversation not
-	// found", which the backend reports as ResumeRejected so the daemon
-	// retries fresh within the same task (#12282). Attempting the resume
-	// keeps continuity when the conversation is still there; the
-	// reachability check below still applies.
-	if candidate.EndedAt.IsZero() && in.Provider != "antigravity" {
-		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
-			Reason: dshSessionStartReasonEndUnknown}
-	}
-
-	// Role tier model-switch guard: resuming a session on a different model
-	// resumes into a cold cache while paying a full-history write. Either
-	// side unknown keeps pre-S1 behaviour — only a positive mismatch forces
-	// fresh.
-	if prior, current := strings.TrimSpace(priorModel), strings.TrimSpace(in.Model); prior != "" && current != "" && prior != current {
-		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
-			Reason: fmt.Sprintf("fresh: model switched from %s to %s", prior, current)}
-	}
-
-	// A zero resume window means "never resume unpinned". Without this branch
-	// the age comparison below cannot express it: a clock that reads slightly
-	// ahead clamps the age to 0, and `0 > 0` is false, so an operator who asked
-	// for no resume would still get one.
-	if in.Cfg.ResumeMaxIdle <= 0 {
-		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
-			Reason: "cold: resume window is 0 (resume_max_idle_minutes 0)"}
-	}
-
-	age := in.Now.Sub(candidate.EndedAt)
-	if age < 0 || (candidate.EndedAt.IsZero() && in.Provider == "antigravity") {
-		// A clock that disagrees with the server's is not evidence of
-		// warmth; treat it as just-ended rather than as a negative age.
-		// An unknown end time is the same: only Antigravity reaches this
-		// line without one (see above), and unjudgeable is not cold — the
-		// reachability check below and ResumeRejected on a miss (#12282)
-		// are the guards for that case.
-		age = 0
-	}
-	if age > in.Cfg.ResumeMaxIdle {
-		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
-			Age: age, Reason: fmt.Sprintf("cold: idle %s > %s", age.Round(time.Second), in.Cfg.ResumeMaxIdle)}
-	}
-
-	// Unknown context (zero) skips the ceiling: it reads as "not measured",
-	// never as a small session. Only a positively oversized session forces
-	// fresh — re-reading 264K+ tokens of history is exactly what the ceiling
-	// forbids.
-	if contextTokens > 0 && in.Cfg.ContextCeiling > 0 && contextTokens >= in.Cfg.ContextCeiling {
-		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
-			Age: age, Reason: fmt.Sprintf("fresh: context %d at/above ceiling %d", contextTokens, in.Cfg.ContextCeiling)}
-	}
-
 	if in.Reachable != nil && !in.Reachable(candidate) {
+		reason := "cold: session store not reachable"
+		switch {
+		case pinned:
+			reason = "pinned: session store not reachable"
+		case in.Cfg.Policy == sessionGateAlwaysResume:
+			reason = "policy always_resume: session store not reachable"
+		}
 		return dshSessionStartPlan{Verdict: dshSessionStartFresh, Candidate: candidate,
-			Age: age, Reason: "cold: session store not reachable"}
+			Age: verdict.Age, Reason: reason}
 	}
 	return dshSessionStartPlan{Verdict: dshSessionStartResumed, Candidate: candidate,
-		ResumeSessionID: candidate.SessionID, Age: age,
-		Reason: fmt.Sprintf("warm: idle %s <= %s", age.Round(time.Second), in.Cfg.ResumeMaxIdle)}
+		ResumeSessionID: candidate.SessionID, Age: verdict.Age, Reason: verdict.Reason}
 }

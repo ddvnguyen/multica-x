@@ -2040,14 +2040,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/api/auth/refresh", h.RefreshSession)
 		r.Post("/api/upload-file", h.UploadFile)
 		r.Post("/api/feedback", h.CreateFeedback)
-		// M-844: feedback queue read/patch API.
-		r.Get("/api/feedback", h.ListFeedback)
-		r.Get("/api/feedback/{id}", h.GetFeedbackDetail)
-		r.Patch("/api/feedback/{id}", h.PatchFeedback)
-		// M-789 S2: auth-gated report screenshot read. Same authed group as
-		// the submit endpoint; workspace membership is enforced inside the
-		// handler against the report's own workspace.
-		r.Get("/api/feedback/{id}/screenshot", h.GetFeedbackScreenshot)
 		r.With(handler.RequireHumanActor).Post("/api/client-usage", h.UpsertClientUsage)
 
 		// Note (MUL-4309): the generic OpenAI-compatible passthrough endpoints
@@ -2152,6 +2144,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Put("/plans/{planId}/sections", h.WritePlanSection)
 					r.Post("/plans/{planId}/submit", h.SubmitPlan)
 					r.With(handler.RequireHumanActor).Post("/question-cards/{cardId}/answer", h.AnswerQuestionCard)
+					r.With(handler.RequireHumanActor).Post("/question-cards/{cardId}/confirm-auto-default", h.ConfirmAutoDefaultQuestionCard)
+					r.With(handler.RequireHumanActor).Post("/question-cards/{cardId}/reopen", h.ReopenAutoDefaultQuestionCard)
 					r.With(handler.RequireHumanActor).Post("/plans/{planId}/verdict", h.ReviewPlan)
 					// M-275: the plan page's review threads and section history.
 					// Commenting, resolving and editing a section are the human's
@@ -2173,12 +2167,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// neither value describes a person — and the writes below are
 					// admin-gated.
 					r.Get("/interactions", h.GetInteractions)
+					r.Get("/owner-return-digest", h.GetOwnerReturnDigest)
 					r.Get("/moct", h.GetMoctSettings)
 					// M-616: the memory compare aggregate (vote split and median
 					// bytes/latency per backend). Counts only, member-visible.
 					r.Get("/memory-comparison", h.GetWorkspaceMemoryComparison)
 					r.Get("/turn-end-router", h.GetTurnEndRouterSettings)
-					r.Get("/feedback-triage", h.GetFeedbackTriageSettings)
 				})
 				// Admin-level access
 				r.Group(func(r chi.Router) {
@@ -2186,7 +2180,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Put("/interactions", h.UpdateInteractions)
 					r.Put("/moct", h.UpdateMoctSettings)
 					r.Put("/turn-end-router", h.UpdateTurnEndRouterSettings)
-					r.Put("/feedback-triage", h.UpdateFeedbackTriageSettings)
 					// Workspace settings, the shared MCP library and runtime
 					// profiles decide what every agent runs, so only a human
 					// changes them: a run of an admin's own agent may be

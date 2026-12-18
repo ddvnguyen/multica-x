@@ -63,7 +63,7 @@ export function AgentFreebuffAccountField({
   disabled?: boolean;
   showLabel?: boolean;
 }) {
-  const { t } = useT("agents");
+  const { t } = useT("moct");
   const supported = runtimeProvider === "freebuff";
   const query = useQuery({ ...freebuffAccountsOptions(runtimeId ?? ""), enabled: supported && !!runtimeId });
 
@@ -75,7 +75,7 @@ export function AgentFreebuffAccountField({
 
   const items = useMemo(() => {
     const out = [
-      { value: "", label: t(($) => $.freebuff_account_field.runtime_default) },
+      { value: "", label: t(($) => $.agents.freebuff_account_field.runtime_default) },
       ...connected.map((a) => ({ value: a.id, label: a.label?.trim() || a.id })),
     ];
     // An agent bound to an account that has since been disconnected or
@@ -95,7 +95,7 @@ export function AgentFreebuffAccountField({
     <div className="flex min-w-0 flex-col gap-1.5">
       {showLabel && (
         <Label className="text-caption text-muted-foreground">
-          {t(($) => $.freebuff_account_field.label)}
+          {t(($) => $.agents.freebuff_account_field.label)}
         </Label>
       )}
       <Select
@@ -108,7 +108,7 @@ export function AgentFreebuffAccountField({
           }
         }}
       >
-        <SelectTrigger aria-label={t(($) => $.freebuff_account_field.label)}>
+        <SelectTrigger aria-label={t(($) => $.agents.freebuff_account_field.label)}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -121,7 +121,7 @@ export function AgentFreebuffAccountField({
       </Select>
       {showLabel && (
         <p className="text-caption text-muted-foreground">
-          {t(($) => $.freebuff_account_field.hint)}
+          {t(($) => $.agents.freebuff_account_field.hint)}
         </p>
       )}
     </div>
