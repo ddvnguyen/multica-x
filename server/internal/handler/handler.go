@@ -1171,7 +1171,7 @@ func (h *Handler) requireWorkspaceMember(w http.ResponseWriter, r *http.Request,
 	// A task token is bound to one workspace (stamped into X-Workspace-ID by
 	// Auth). Membership in another workspace does not authorize the token to
 	// access resources outside its bound workspace.
-	if isTaskTokenRequest(r) {
+	if isTaskTokenRequest(r) || isAgentTokenRequest(r) {
 		boundUUID, boundErr := util.ParseUUID(r.Header.Get("X-Workspace-ID"))
 		wsUUID, wsErr := util.ParseUUID(workspaceID)
 		if boundErr != nil || wsErr != nil || boundUUID != wsUUID {

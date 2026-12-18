@@ -5,6 +5,7 @@
 -- isMachineCredentialActor); expiry and revocation are enforced in
 -- middleware.Auth. No foreign keys: tokens outlive the task/run records
 -- of the run that minted them, exactly like personal_access_token.
+-- Indexes created separately in migrations 967-969 for CONCURRENTLY safety.
 CREATE TABLE IF NOT EXISTS agent_token (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     workspace_id UUID NOT NULL,
@@ -18,7 +19,3 @@ CREATE TABLE IF NOT EXISTS agent_token (
     last_used_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
-CREATE INDEX IF NOT EXISTS idx_agent_token_agent_id ON agent_token (agent_id);
-CREATE INDEX IF NOT EXISTS idx_agent_token_workspace_id ON agent_token (workspace_id);
-CREATE INDEX IF NOT EXISTS idx_agent_token_user_id ON agent_token (user_id);

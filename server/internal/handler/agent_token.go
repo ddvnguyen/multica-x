@@ -3,11 +3,14 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -165,7 +168,7 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 // ListAgentTokens returns every agent token for the agent in the URL,
 // revoked rows included, newest first.
 func (h *Handler) ListAgentTokens(w http.ResponseWriter, r *http.Request) {
-	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "agentId"), "agent id")
+	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "agent id")
 	if !ok {
 		return
 	}
@@ -200,7 +203,7 @@ func (h *Handler) RevokeAgentToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "agentId"), "agent id")
+	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "agent id")
 	if !ok {
 		return
 	}
@@ -224,7 +227,15 @@ func (h *Handler) RevokeAgentToken(w http.ResponseWriter, r *http.Request) {
 		ID:      tokenUUID,
 		AgentID: agentUUID,
 	}); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to revoke token")
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "agent token not found")
+			return
+		}
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		slog.Error("failed to revoke agent token", "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to revoke agent token")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -996,6 +996,10 @@ DELETE FROM personal_access_token
 WHERE workspace_id = $1
 RETURNING token_hash;
 
+-- Delete agent tokens for the deleted workspace.
+DELETE FROM agent_token
+WHERE workspace_id = $1;
+
 -- name: DeleteWorkspaceMCPOAuthData :exec
 -- Delete workspace-bound MCP OAuth auth codes, tokens, and grants.
 WITH
