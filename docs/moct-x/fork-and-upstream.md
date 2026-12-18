@@ -71,8 +71,9 @@ legacy `FORK_OWNED_PREFIXES` entries in
 is a deferred mechanical follow-up, not part of this sync. The M-1007
 barrier migration landed on the lane as `814_barrier_closing_statuses`
 (PR #601); it moved to the fork series as
-`959_barrier_closing_statuses` with a renumber-ledger entry, since
-upstream `v0.16.1` spends 814 on `lark_app_connection`.
+`962_barrier_closing_statuses` with a renumber-ledger entry, since
+upstream `v0.16.1` spends 814 on `lark_app_connection` (and #603 took
+the first free fork number, 959, for `tier_cost_models`).
 
 When the rendering base moves, update `packages/dsh-plugin/FORK.md` in the
 same change as the island adaptation. Its policy calls for plugin tests,

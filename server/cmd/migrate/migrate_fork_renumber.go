@@ -398,9 +398,11 @@ var forkMigrationRenames = [][2]string{
 	{"864_resume_role_autopilots_runtime_required", "950_resume_role_autopilots_runtime_required"},
 	// M-1007 (#601) landed the barrier migration as upstream-style 814; the
 	// v0.16.1 sync spends 814 on lark_app_connection, so the fork migration
-	// moved to the fork series as 959. Lanes that recorded 814_barrier_*
-	// rename in place; the 959 SQL is CREATE OR REPLACE, so a re-run is safe.
-	{"814_barrier_closing_statuses", "959_barrier_closing_statuses"},
+	// moved to the fork series: first as 959, then as 962 after #603 took
+	// 959 for tier_cost_models when this branch merged origin/multica-moct.
+	// Lanes that recorded 814_barrier_* rename in place; the 962 SQL is
+	// CREATE OR REPLACE, so a re-run is safe.
+	{"814_barrier_closing_statuses", "962_barrier_closing_statuses"},
 }
 
 // forkMigrationRenameOrder applies old stems in descending numeric order.
