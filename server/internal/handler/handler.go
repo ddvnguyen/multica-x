@@ -998,6 +998,11 @@ func (h *Handler) resolveActor(r *http.Request, userID, workspaceID string) (act
 		// it directly without re-querying.
 		return "agent", r.Header.Get("X-Agent-ID")
 	}
+	if r.Header.Get("X-Actor-Source") == "agent_token" {
+		// Agent token middleware set X-Agent-ID from the token row.
+		// Trust it directly — the token is bound to the agent.
+		return "agent", r.Header.Get("X-Agent-ID")
+	}
 	agentID := r.Header.Get("X-Agent-ID")
 	if agentID == "" {
 		return "member", userID

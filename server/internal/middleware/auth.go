@@ -236,12 +236,43 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				if rejectDeniedUser(w, r, userID, "", "agent_token") {
 					return
 				}
-				// The token row is the only source of the binding; a
-				// client-supplied X-Workspace-ID / slug cannot widen the
-				// scope (workspace middleware honors the stamped header).
+				// Check for workspace conflicts before overwriting.
+				// If client supplied workspace_id, workspace_slug, or a conflicting header,
+				// reject with 403 to prevent cross-workspace token misuse.
+				clientWorkspaceID := r.Header.Get("X-Workspace-ID")
+				clientWorkspaceSlug := r.Header.Get("X-Workspace-Slug")
+				queryWorkspaceID := r.URL.Query().Get("workspace_id")
+				queryWorkspaceSlug := r.URL.Query().Get("workspace_slug")
+				
+				tokenWorkspaceID := uuidToString(at.WorkspaceID)
+				
+				// Check if any client-supplied workspace selector conflicts with the token binding.
+				if clientWorkspaceID != "" && clientWorkspaceID != tokenWorkspaceID {
+					http.Error(w, `{"error":"workspace selector conflict"}`, http.StatusForbidden)
+					return
+				}
+				if queryWorkspaceID != "" && queryWorkspaceID != tokenWorkspaceID {
+					http.Error(w, `{"error":"workspace selector conflict"}`, http.StatusForbidden)
+					return
+				}
+				if clientWorkspaceSlug != "" {
+					clientWS, err := queries.GetWorkspaceBySlug(r.Context(), clientWorkspaceSlug)
+					if err == nil && clientWS.ID != at.WorkspaceID {
+						http.Error(w, `{"error":"workspace selector conflict"}`, http.StatusForbidden)
+						return
+					}
+				}
+				if queryWorkspaceSlug != "" {
+					queryWS, err := queries.GetWorkspaceBySlug(r.Context(), queryWorkspaceSlug)
+					if err == nil && queryWS.ID != at.WorkspaceID {
+						http.Error(w, `{"error":"workspace selector conflict"}`, http.StatusForbidden)
+						return
+					}
+				}
+				
 				r.Header.Set("X-User-ID", userID)
 				r.Header.Set("X-Agent-ID", uuidToString(at.AgentID))
-				r.Header.Set("X-Workspace-ID", uuidToString(at.WorkspaceID))
+				r.Header.Set("X-Workspace-ID", tokenWorkspaceID)
 				r.Header.Set("X-Actor-Source", "agent_token")
 				go queries.UpdateAgentTokenLastUsed(context.Background(), at.ID)
 				next.ServeHTTP(w, r)

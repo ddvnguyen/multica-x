@@ -78,8 +78,15 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "agent_id")
+	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "agentId"), "agent id")
 	if !ok {
+		return
+	}
+	agent, ok := h.loadAgentForUser(w, r, uuidToString(agentUUID))
+	if !ok {
+		return
+	}
+	if !h.canManageAgent(w, r, agent) {
 		return
 	}
 	workspaceID := ctxWorkspaceID(r.Context())
@@ -90,15 +97,6 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 	wsUUID, err := util.ParseUUID(workspaceID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid workspace_id")
-		return
-	}
-	agent, err := h.Queries.GetAgent(r.Context(), agentUUID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "agent not found")
-		return
-	}
-	if uuidToString(agent.WorkspaceID) != workspaceID {
-		writeError(w, http.StatusNotFound, "agent not found")
 		return
 	}
 	if agent.ArchivedAt.Valid {
@@ -167,8 +165,15 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 // ListAgentTokens returns every agent token for the agent in the URL,
 // revoked rows included, newest first.
 func (h *Handler) ListAgentTokens(w http.ResponseWriter, r *http.Request) {
-	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "agent_id")
+	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "agentId"), "agent id")
 	if !ok {
+		return
+	}
+	agent, ok := h.loadAgentForUser(w, r, uuidToString(agentUUID))
+	if !ok {
+		return
+	}
+	if !h.canManageAgent(w, r, agent) {
 		return
 	}
 	tokens, err := h.Queries.ListAgentTokensByAgent(r.Context(), agentUUID)
@@ -187,44 +192,42 @@ func (h *Handler) ListAgentTokens(w http.ResponseWriter, r *http.Request) {
 // irreversible: the row is marked revoked and the hash lookup in the auth
 // middleware stops resolving on the very next request.
 func (h *Handler) RevokeAgentToken(w http.ResponseWriter, r *http.Request) {
-	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "agent_id")
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return
+	}
+	_, ok := requireUserID(w, r)
 	if !ok {
 		return
 	}
-	tokenUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "tokenId"), "token_id")
+	agentUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "agentId"), "agent id")
 	if !ok {
 		return
 	}
-	// RevokeAgentToken scopes the UPDATE by (id, agent_id), so a token
-	// belonging to a different agent matches zero rows: list the agent's
-	// tokens and confirm ownership in Go before flipping the row.
-	tokens, err := h.Queries.ListAgentTokensByAgent(r.Context(), agentUUID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load tokens")
+	agent, ok := h.loadAgentForUser(w, r, uuidToString(agentUUID))
+	if !ok {
 		return
 	}
-	var found *db.AgentToken
-	for i := range tokens {
-		if uuidToString(tokens[i].ID) == uuidToString(tokenUUID) {
-			found = &tokens[i]
-			break
-		}
-	}
-	if found == nil {
-		writeError(w, http.StatusNotFound, "token not found")
+	if !h.canManageAgent(w, r, agent) {
 		return
 	}
-	if !found.Revoked {
-		if err := h.Queries.RevokeAgentToken(r.Context(), db.RevokeAgentTokenParams{
-			ID:      tokenUUID,
-			AgentID: agentUUID,
-		}); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to revoke token")
-			return
-		}
-		found.Revoked = true
+	tokenUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "tokenId"), "token id")
+	if !ok {
+		return
 	}
-	writeJSON(w, http.StatusOK, agentTokenToResponse(*found, h.issuerNames(r.Context(), uuidToString(found.UserID))))
+	workspaceID := ctxWorkspaceID(r.Context())
+	if workspaceID == "" {
+		writeError(w, http.StatusBadRequest, "workspace_id or workspace_slug is required")
+		return
+	}
+	if err := h.Queries.RevokeAgentToken(r.Context(), db.RevokeAgentTokenParams{
+		ID:      tokenUUID,
+		AgentID: agentUUID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to revoke token")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func agentTokenToResponse(tok db.AgentToken, issuer issuerInfo) AgentTokenResponse {

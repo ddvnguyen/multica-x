@@ -206,11 +206,11 @@ func (h *Handler) ListWorkspaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A task token is bound to one workspace, and Auth stamps that workspace
-	// into X-Workspace-ID. List only that one, so an agent the owner started
-	// in one workspace never sees the owner's other workspaces.
+	// A task token or agent token is bound to one workspace, and Auth stamps
+	// that workspace into X-Workspace-ID. List only that one, so an agent the
+	// owner started in one workspace never sees the owner's other workspaces.
 	boundWorkspaceID := ""
-	if r.Header.Get("X-Actor-Source") == "task_token" {
+	if source := r.Header.Get("X-Actor-Source"); source == "task_token" || source == "agent_token" {
 		boundWorkspaceID = r.Header.Get("X-Workspace-ID")
 	} else if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" {
 		boundWorkspaceID = pat.WorkspaceID

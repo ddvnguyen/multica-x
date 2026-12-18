@@ -68,7 +68,7 @@ func (h *Handler) requestIsUser(r *http.Request, userID pgtype.UUID) bool {
 	if run, ok := h.taskRun(r); ok {
 		return run.RecordsFor(userID)
 	}
-	if isTaskTokenRequest(r) {
+	if isTaskTokenRequest(r) || isMachineCredentialActor(r) {
 		return false
 	}
 	return requestUserID(r) == uuidToString(userID)
