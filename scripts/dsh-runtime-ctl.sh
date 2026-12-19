@@ -37,6 +37,22 @@ run() {
 
 unit_name() { printf 'multica-daemon-dsh@%s.service' "$1"; }
 
+# gen_is_active asks systemd (never the gens/ directory) whether a
+# generation's unit is currently running.
+gen_is_active() {
+  local state
+  state="$("$SYSTEMCTL_BIN" --user is-active "$(unit_name "$1")" 2>/dev/null || true)"
+  [[ "$state" == "active" ]]
+}
+
+# disable_gen marks a generation's unit disabled so it cannot come back at
+# its successor's reboot. Idempotent; a failure only warns (the caller may
+# retry once the generation has exited).
+disable_gen() {
+  run "$SYSTEMCTL_BIN" --user disable "$(unit_name "$1")" \
+    || log "warning: could not disable $(unit_name "$1") (disable it by hand)" >&2
+}
+
 # Extract a flat string/number field from the daemon's drain JSON with no
 # jq dependency (the file is machine-written flat JSON).
 json_field() {
@@ -187,6 +203,10 @@ wait_for_inactive() {
 }
 
 # Retire the predecessor generation. Returns 0 when it is gone.
+# The predecessor is disabled as soon as its retire is accepted — BEFORE
+# waiting for it to exit — so a drain slower than --drain-seconds (which
+# makes this function die) cannot bring the old generation back at boot
+# while its successor is already serving.
 retire_gen() {
   local gen="$1" drain_seconds="$2"
   local drain_file="$ROOT/gens/$gen/daemon-drain.json"
@@ -197,6 +217,7 @@ retire_gen() {
   if [[ -z "$port" || -z "$token" ]]; then
     log "gen $gen: no drain credential; stopping unit gracefully"
     run "$SYSTEMCTL_BIN" --user stop "$unit" || true
+    disable_gen "$gen"
     return 0
   fi
   local body="{\"actor\":\"dsh-runtime-ctl\",\"unit\":\"$unit\"}"
@@ -206,7 +227,8 @@ retire_gen() {
     -d "$body" -w $'\n%{http_code}' "http://127.0.0.1:$port/drain/retire" 2>/dev/null || true)"
   code="$(printf '%s' "$resp" | tail -n 1)"
   if [[ "$code" == "200" ]]; then
-    log "gen $gen: retire accepted; waiting for it to drain and exit 0"
+    log "gen $gen: retire accepted; disabling unit, then waiting for it to drain and exit 0"
+    disable_gen "$gen"
     wait_for_inactive "$unit" "$drain_seconds" && return 0
     die "gen $gen did not exit within ${drain_seconds}s after retire (refusing to kill it; check its log)"
   fi
@@ -217,6 +239,9 @@ retire_gen() {
   # drained, then a graceful stop (systemd TimeoutStopSec applies).
   log "gen $gen: no /drain/retire on this binary; falling back to /drain/begin"
   drain_begin_and_wait "$port" "$token" "$unit" "$drain_seconds"
+  # Drained under the lease: disable now, so even a stop that never
+  # completes cannot resurrect this generation at boot.
+  disable_gen "$gen"
   run "$SYSTEMCTL_BIN" --user stop "$unit" || true
   wait_for_inactive "$unit" "$drain_seconds" && return 0
   die "gen $gen still active after graceful stop (refusing to kill it)"
@@ -289,6 +314,13 @@ cmd_rollout() {
   if [[ "$DRY_RUN" == 1 ]]; then
     prev_gen="$(latest_gen_below "$gen" || true)"
   else
+    # Re-running an already-active generation would repoint its release
+    # symlink and env underneath the live daemon, and a health failure
+    # would stop and delete it. Generations are monotonic: refuse up
+    # front, before anything is staged.
+    if gen_is_active "$gen"; then
+      die "refusing rollout: gen $gen ($(unit_name "$gen")) is already active; pick the next generation number (see: dsh-runtime-ctl status)"
+    fi
     local active_gens active_count=0 a
     active_gens="$(active_gens_below "$gen" || true)"
     for a in $active_gens; do active_count=$(( active_count + 1 )); done
@@ -322,6 +354,12 @@ cmd_rollout() {
   command -v flock >/dev/null 2>&1 || die "flock not found; refusing to rollout without the rollout lock"
   exec 9>"$ROOT/.rollout.lock"
   flock -n 9 || die "another dsh-runtime-ctl rollout holds $ROOT/.rollout.lock; refusing concurrent rollout"
+
+  # Recheck under the lock: the unit may have been started between the
+  # up-front refusal above and lock acquisition.
+  if gen_is_active "$gen"; then
+    die "refusing rollout: gen $gen ($(unit_name "$gen")) is already active; pick the next generation number (see: dsh-runtime-ctl status)"
+  fi
 
   # Immutable release snapshot + per-gen current symlink. The per-gen
   # profile needs the default profile's config.json (auth token) or the
@@ -407,9 +445,10 @@ cmd_rollout() {
 
   if [[ -n "$prev_gen" ]]; then
     retire_gen "$prev_gen" "$drain_seconds"
-    # Reboot survival: the retired generation must not come back at boot.
-    "$SYSTEMCTL_BIN" --user disable "$(unit_name "$prev_gen")" \
-      || log "warning: could not disable $(unit_name "$prev_gen") (disable it by hand)" >&2
+    # Reboot survival belt-and-braces: retire_gen already disabled the
+    # predecessor as soon as its retire was accepted (a timed-out drain
+    # dies inside retire_gen, before reaching here).
+    disable_gen "$prev_gen"
     log "gen $prev_gen retired; gen $gen is now the dsh runtime"
   else
     log "no predecessor generation; gen $gen is now the dsh runtime"
