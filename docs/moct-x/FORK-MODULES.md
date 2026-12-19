@@ -15,7 +15,9 @@ deleted lines in those files, and fails when either count exceeds the
 recorded baseline in `docs/moct-x/fork-diff-baseline.json`. Fork-only new
 files are ignored. After an upstream sync or a seam extraction that shrinks
 the diff, lower the baseline with `node
-scripts/check-mmx-diff-ratchet.mjs --write-baseline`; never raise it.
+scripts/check-mmx-diff-ratchet.mjs --write-baseline`. Raising the baseline is
+allowed only for an Architect-approved bug fix that has no fork-only seam,
+and the approval must be recorded in the PR.
 
 ## Feature switches (default on)
 

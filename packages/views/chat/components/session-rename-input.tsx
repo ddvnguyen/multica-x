@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { isImeComposing } from "@multica/core/utils";
-import { contextMenuOrigin } from "@multica/ui/lib/context-menu-origin";
+import { eventTargetElement } from "@multica/ui/lib/context-menu-origin";
 import { useT } from "../../i18n";
 
 /**
@@ -45,7 +45,7 @@ export function SessionRenameInput({
     const handlePointerDown = (e: PointerEvent) => {
       const input = inputRef.current;
       if (!input) return;
-      if (input.contains(contextMenuOrigin(e.target) as Node)) return;
+      if (input.contains(eventTargetElement(e))) return;
       onSubmitRef.current(valueRef.current);
     };
     // Capture phase — commit before outside-click handling can close the

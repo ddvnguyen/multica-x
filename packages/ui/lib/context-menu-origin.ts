@@ -33,3 +33,40 @@ export function contextMenuOrigin<T extends EventTarget | null>(target: T): T | 
   }
   return target;
 }
+
+/**
+ * The element an event actually started on, resolved for listeners bound
+ * outside the tree it fired in. An event dispatched inside a shadow root
+ * (the dsh island) retargets to the host at document/window listeners, so
+ * `event.target` reads as "outside" for every inside press and the surface
+ * dismisses itself — a bubble menu unmounting on its own button's mousedown
+ * before the click lands. `composedPath()[0]` is the unretargeted element;
+ * it is then resolved through `contextMenuOrigin` so a press inside a
+ * portaled context menu still counts as inside the field it opened on.
+ */
+/** `composedPath()[0]` only (no context-menu-origin resolution), for sites that read the raw `event.target`. */
+export function eventPathElement(event: Event): Element | null {
+  const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+  return (
+    path.find((node): node is Element => node instanceof Element) ??
+    (event.target instanceof Element ? event.target : null)
+  );
+}
+
+export function eventTargetElement(event: Event): Element | null {
+  const first = eventPathElement(event);
+  if (!first) return null;
+  const resolved = contextMenuOrigin(first);
+  return resolved instanceof Element ? resolved : first;
+}
+
+/**
+ * The focused element, descending through shadow roots. `document.activeElement`
+ * stops at the island host, so a focus check against it misses every control
+ * focused inside the shadow tree.
+ */
+export function deepActiveElement(doc: Document): Element | null {
+  let el: Element | null = doc.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  return el;
+}
