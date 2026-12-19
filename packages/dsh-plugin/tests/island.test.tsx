@@ -523,7 +523,7 @@ describe("mountIsland", () => {
     act(() => settingsEntry?.click());
 
     await settle(() => {
-      const persisted = localStorage.getItem("multica.dsh.tabs.v1");
+      const persisted = localStorage.getItem("multica.dsh.tabs.v1.demo");
       expect(persisted).not.toBeNull();
       const state = JSON.parse(persisted ?? "{}").state as {
         tabs: Array<{ id: string; url: string }>;
@@ -754,7 +754,7 @@ describe("mountIsland", () => {
     });
 
     await settle(() => {
-      const persisted = localStorage.getItem("multica.dsh.tabs.v1");
+      const persisted = localStorage.getItem("multica.dsh.tabs.v1.demo");
       expect(persisted).not.toBeNull();
       const state = JSON.parse(persisted ?? "{}").state as {
         tabs: Array<{ id: string; url: string }>;
@@ -905,10 +905,10 @@ describe("mountIsland", () => {
     });
   });
 
-  // M-173: the island is one workspace. A host slug the token cannot read is
-  // an error to show, never an invitation to open the next workspace the token
-  // happens to see — that would render another tenant's data under this header.
-  it("does not fall back to another workspace when the configured slug is unreadable", async () => {
+  // M-1035: the workspace switcher makes a host slug a starting preference.
+  // A configured slug the token cannot read falls back to the first readable
+  // workspace, and the switcher names it in the header.
+  it("falls back to the first readable workspace when the configured slug is unreadable", async () => {
     stubBackend({
       workspaceSlug: "missing",
       workspaces: [
@@ -921,11 +921,49 @@ describe("mountIsland", () => {
 
     await settle(() => {
       const text = host.shadowRoot?.textContent ?? "";
-      expect(text).toContain("No Multica workspace");
-      expect(text).toContain('The configured workspace "missing" is not readable');
-      // No board, no tabs: the fallback workspace is never mounted.
-      expect(text).not.toContain("Issues");
+      expect(text).toContain("Issues");
+      expect(text).toContain("Demo");
+      expect(host.shadowRoot?.querySelector("[data-workspace-switcher]")).not.toBeNull();
     });
+  });
+
+  it("restores a remembered workspace and scopes requests to its slug", async () => {
+    stubBackend({
+      workspaces: [
+        WORKSPACE,
+        { ...WORKSPACE, id: "ws-2", slug: "other", name: "Other" },
+      ],
+    });
+    localStorage.setItem("multica.dsh.workspace.v1", "other");
+    const host = hostElement();
+    try {
+      act(() => mountIsland(host));
+      await settle(() => {
+        const text = host.shadowRoot?.textContent ?? "";
+        expect(text).toContain("Issues");
+        expect(text).toContain("Other");
+      });
+      expect(host.shadowRoot?.querySelector("[data-workspace-switcher]")).toHaveTextContent("Other");
+      const scoped = calls.filter(
+        (call) =>
+          call.url.startsWith("/multica/api/") &&
+          !call.url.startsWith("/multica/api/workspaces") &&
+          !call.url.startsWith("/multica/api/me") &&
+          !call.url.startsWith("/multica/api/config"),
+      );
+      expect(scoped.length).toBeGreaterThan(0);
+      expect(
+        scoped
+          .filter(
+            (call) =>
+              call.headers["x-workspace-slug"] !== "other" &&
+              call.headers["x-workspace-id"] !== "ws-2",
+          )
+          .map((call) => [call.url, call.headers["x-workspace-slug"], call.headers["x-workspace-id"]]),
+      ).toEqual([]);
+    } finally {
+      localStorage.removeItem("multica.dsh.workspace.v1");
+    }
   });
 
   it("detaches the island when the rail moves away, without tearing it down", async () => {

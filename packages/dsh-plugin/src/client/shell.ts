@@ -31,6 +31,11 @@ export function bindShell(next: ShellBinding | null): void {
   multicaPanels = new Set(next === null ? [] : [...next.panelOfFamily.values()]);
 }
 
+/** The panel id dsh currently has selected, or null when no shell is bound. */
+export function activeShellPanelId(): string | null {
+  return binding?.layout.panelInfo.getSnapshot().activePanelId ?? null;
+}
+
 /**
  * Select the rail row that owns `family`, so the sidebar marks what the tab
  * strip shows.

@@ -40,7 +40,7 @@
   },
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('lib', { recursive: true, force: true })\"",
-    "build": "pnpm run clean && tsc -p tsconfig.build.json && tsc -p tsconfig.client-types.json && vite build --logLevel warn && node scripts/wrap-client.mjs",
+    "build": "pnpm run clean && tsc -p tsconfig.build.json && tsc -p tsconfig.client-types.json && vite build --logLevel warn && node scripts/wrap-client.mjs && node scripts/copy-fonts.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && node scripts/check-fork-entry.mjs",
     "test": "vitest run",

@@ -135,9 +135,9 @@ async function attachTwoTabs(): Promise<HTMLElement> {
     expect(frames()).toHaveLength(1);
   });
   await act(async () => {
-    // The rail row's click, then the cell the shell mounts for it (M-552).
-    requestRailEntry({ view: "agents" });
-    attachIsland(seat, { view: "agents" });
+    // An issue opens its own tab beside the main one (M-1035).
+    requestRailEntry({ view: "issue", issueId: "MUL-1" });
+    attachIsland(seat, { view: "issue", issueId: "MUL-1" });
   });
   const host = islandHost();
   if (host) mounted.push(host);

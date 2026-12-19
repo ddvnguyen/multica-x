@@ -2,6 +2,7 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { islandPropertyRules } from "./scripts/island-property-rules.mjs";
+import { islandFontFaceRules } from "./scripts/copy-fonts.mjs";
 import { collect } from "../../scripts/mmx-version.mjs";
 
 // Deterministic build stamp for tests (M-155): the island reads the same
@@ -20,6 +21,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), islandPropertyRules()],
   define: {
     __MMX_BUILD__: JSON.stringify(mmxBuild),
+    __MMX_FONT_FACES__: JSON.stringify(islandFontFaceRules()),
   },
   test: {
     environment: "jsdom",

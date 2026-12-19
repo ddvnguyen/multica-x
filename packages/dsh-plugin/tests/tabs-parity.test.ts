@@ -49,15 +49,15 @@ describe("scroll memento (M-174)", () => {
 
   it("scopes entries by route: the second route never overwrites the first", () => {
     const s = store();
-    const a = s.getState().openTab("/demo/issues");
-    s.getState().commitScrollMemento(a, "/demo/issues", { main: scrollEntry(9) });
-    s.getState().push("/demo/issues/MUL-1");
-    s.getState().commitScrollMemento(a, "/demo/issues/MUL-1", {
+    const a = s.getState().openTab("/demo/issues/MUL-1");
+    s.getState().commitScrollMemento(a, "/demo/issues/MUL-1", { main: scrollEntry(9) });
+    s.getState().push("/demo/issues/MUL-1?tab=comments");
+    s.getState().commitScrollMemento(a, "/demo/issues/MUL-1?tab=comments", {
       main: scrollEntry(3),
     });
     const memento = s.getState().tabs[0]?.memento.scroll;
-    expect(memento?.["/demo/issues::main"]).toMatchObject({ top: 9 });
-    expect(memento?.["/demo/issues/MUL-1::main"]).toMatchObject({ top: 3 });
+    expect(memento?.["/demo/issues/MUL-1::main"]).toMatchObject({ top: 9 });
+    expect(memento?.["/demo/issues/MUL-1?tab=comments::main"]).toMatchObject({ top: 3 });
   });
 
   it("REPLACE per route: a scrolled-back capture clears the stale offset", () => {
@@ -125,18 +125,18 @@ describe("view state (M-174)", () => {
 describe("pinned tabs (M-174)", () => {
   it("pinning moves the tab to the end of the pinned zone", () => {
     const s = store();
-    const a = s.getState().openTab("/demo/issues");
-    const b = s.getState().openTab("/demo/agents");
-    const c = s.getState().openTab("/demo/skills");
+    const a = s.getState().openTab("/demo/issues/MUL-1");
+    const b = s.getState().openTab("/demo/issues/MUL-2");
+    const c = s.getState().openTab("/demo/issues/MUL-3");
     s.getState().togglePin(b);
     expect(s.getState().tabs.map((t) => t.id)).toEqual([b, a, c]);
   });
 
   it("unpinning moves the tab to the start of the unpinned zone", () => {
     const s = store();
-    const a = s.getState().openTab("/demo/issues");
-    const b = s.getState().openTab("/demo/agents");
-    const c = s.getState().openTab("/demo/skills");
+    const a = s.getState().openTab("/demo/issues/MUL-1");
+    const b = s.getState().openTab("/demo/issues/MUL-2");
+    const c = s.getState().openTab("/demo/issues/MUL-3");
     s.getState().togglePin(a);
     s.getState().togglePin(c);
     // pinned: [a, c], unpinned: [b]
@@ -146,16 +146,16 @@ describe("pinned tabs (M-174)", () => {
 
   it("eviction never picks a pinned tab", () => {
     const s = store();
-    const first = s.getState().openTab("/demo/issues");
+    const first = s.getState().openTab("/demo/issues/MUL-1");
     for (let i = 1; i < 20; i++) {
-      s.getState().openTab(`/demo/agents/${i}`, { activate: false });
+      s.getState().openTab(`/demo/issues/MUL-${i + 1}`, { activate: false });
     }
     // The strip is at its cap; pin any other tab and open one more —
     // exactly one unpinned tab is evicted, never the pinned one, never the
     // active one.
     const second = s.getState().tabs[1]!;
     s.getState().togglePin(second.id);
-    s.getState().openTab("/demo/skills");
+    s.getState().openTab("/demo/issues/MUL-99");
     const ids = s.getState().tabs.map((t) => t.id);
     expect(ids).toHaveLength(20);
     expect(ids).toContain(first);
@@ -165,19 +165,19 @@ describe("pinned tabs (M-174)", () => {
 
 describe("moveTab (M-174)", () => {
   function pinnedFirst(s: StoreApi<TabsState>) {
-    s.getState().openTab("/demo/issues");
-    s.getState().openTab("/demo/agents");
-    s.getState().openTab("/demo/skills");
-    s.getState().togglePin(s.getState().tabs.find((t) => t.url === "/demo/issues")!.id);
-    // Strip: issues (pinned), agents, skills.
+    s.getState().openTab("/demo/issues/MUL-1");
+    s.getState().openTab("/demo/issues/MUL-2");
+    s.getState().openTab("/demo/issues/MUL-3");
+    s.getState().togglePin(s.getState().tabs.find((t) => t.url === "/demo/issues/MUL-1")!.id);
+    // Strip: MUL-1 (pinned), MUL-2, MUL-3.
   }
 
   it("reorders within the strip", () => {
     const s = store();
     pinnedFirst(s);
-    // Strip: issues (pinned), agents, skills. Swap the two unpinned tabs.
+    // Strip: MUL-1 (pinned), MUL-2, MUL-3. Swap the two unpinned tabs.
     s.getState().moveTab(2, 1);
-    expect(familyUrls(s)).toEqual(["/demo/issues", "/demo/skills", "/demo/agents"]);
+    expect(familyUrls(s)).toEqual(["/demo/issues/MUL-1", "/demo/issues/MUL-3", "/demo/issues/MUL-2"]);
   });
 
   it("clamps drags at the pinned / unpinned boundary", () => {
@@ -186,11 +186,11 @@ describe("moveTab (M-174)", () => {
     // Boundary: index 1. An unpinned tab dragged into the pinned zone drops
     // AT the boundary instead of crossing it.
     s.getState().moveTab(1, 0);
-    expect(familyUrls(s)).toEqual(["/demo/issues", "/demo/agents", "/demo/skills"]);
+    expect(familyUrls(s)).toEqual(["/demo/issues/MUL-1", "/demo/issues/MUL-2", "/demo/issues/MUL-3"]);
     // A pinned tab dragged into the unpinned zone clamps to its own zone's
     // last slot.
     s.getState().moveTab(0, 3);
-    expect(familyUrls(s)).toEqual(["/demo/issues", "/demo/agents", "/demo/skills"]);
+    expect(familyUrls(s)).toEqual(["/demo/issues/MUL-1", "/demo/issues/MUL-2", "/demo/issues/MUL-3"]);
   });
 
   function familyUrls(s: StoreApi<TabsState>) {
@@ -201,11 +201,11 @@ describe("moveTab (M-174)", () => {
 describe("closeOtherTabs (M-174)", () => {
   it("closes every unpinned tab except the target and keeps pinned tabs", () => {
     const s = store();
-    const a = s.getState().openTab("/demo/issues");
+    const a = s.getState().openTab("/demo/issues/MUL-1");
     s.getState().togglePin(a);
-    s.getState().openTab("/demo/agents");
-    const c = s.getState().openTab("/demo/skills");
-    const d = s.getState().openTab("/demo/inbox");
+    s.getState().openTab("/demo/issues/MUL-2");
+    const c = s.getState().openTab("/demo/issues/MUL-3");
+    const d = s.getState().openTab("/demo/issues/MUL-4");
     s.getState().openOrFocus(c); // active: c
     s.getState().closeOtherTabs(d);
     expect(s.getState().tabs.map((t) => t.id)).toEqual([a, d]);
@@ -215,8 +215,8 @@ describe("closeOtherTabs (M-174)", () => {
 
   it("is a no-op when nothing would close", () => {
     const s = store();
-    const a = s.getState().openTab("/demo/issues");
-    s.getState().openTab("/demo/agents", { activate: false });
+    const a = s.getState().openTab("/demo/issues/MUL-1");
+    s.getState().openTab("/demo/issues/MUL-2", { activate: false });
     s.getState().togglePin(s.getState().tabs[1]!.id);
     s.getState().closeOtherTabs(a);
     expect(s.getState().tabs).toHaveLength(2);
@@ -250,11 +250,11 @@ describe("reloadActiveTab (M-174)", () => {
 describe("goToHistoryIndex (M-174)", () => {
   it("jumps to an earlier live entry", () => {
     const s = store();
-    const a = s.getState().openTab("/demo/issues");
-    s.getState().push("/demo/issues/MUL-1");
-    s.getState().push("/demo/issues/MUL-2");
+    const a = s.getState().openTab("/demo/issues/MUL-1");
+    s.getState().push("/demo/issues/MUL-1?view=a");
+    s.getState().push("/demo/issues/MUL-1?view=b");
     expect(s.getState().goToHistoryIndex(0)).toBe(true);
-    expect(s.getState().tabs.find((t) => t.id === a)?.url).toBe("/demo/issues");
+    expect(s.getState().tabs.find((t) => t.id === a)?.url).toBe("/demo/issues/MUL-1");
   });
 
   it("refuses entries outside the strip's own history", () => {

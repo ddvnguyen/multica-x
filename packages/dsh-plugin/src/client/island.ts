@@ -12,6 +12,7 @@ import {
   type PopupSeat,
 } from "./popup-seat";
 import { installPropertyRules } from "./property-shim";
+import { installIslandFonts } from "./fonts";
 import { mountAppearanceIsland, applyAppearanceTo } from "./appearance-island";
 import { swallowShellShortcuts } from "./shell-keys";
 
@@ -93,6 +94,37 @@ export function requestRailEntry(route: IslandRoute): void {
     nonce: railNonce,
     at: Date.now(),
   };
+}
+
+/**
+ * Apply a rail click to the island already sitting in the current seat.
+ *
+ * dsh mounts a row's cell only when the selected panel changes. When the
+ * clicked row is already the shell's active panel (for example MMX Team after
+ * the header opened Chat, which has no rail row), no seat remount happens and
+ * `attachIsland` would never consume the request — so the row's own listener
+ * hands the entry straight to the mounted island instead (M-1035).
+ *
+ * @returns true when a mounted island took the entry.
+ */
+export function applyRailEntryNow(route: IslandRoute): boolean {
+  const host = keepAlive;
+  const handle = host === null ? undefined : handles.get(host);
+  if (host === null || handle === undefined || !handle.attached) return false;
+  railNonce += 1;
+  const request: RailEntryRequest = { route, nonce: railNonce };
+  const sameEntry = islandRouteKey(handle.route) === islandRouteKey(route);
+  if (!sameEntry) closeDialogs();
+  handle.route = route;
+  handle.root.render(
+    createElement(IslandBoot, {
+      portalHost: handle.portalHost,
+      route,
+      attached: true,
+      railRequest: request,
+    }),
+  );
+  return true;
 }
 
 /** The pending rail request for `family`, if it is still fresh. */
@@ -260,6 +292,9 @@ export function startIsland(
   // shadow root's sheet; see `property-shim.ts`. Once per document, which makes
   // this a no-op for every start after the first.
   installPropertyRules(doc, ISLAND_PROPERTY_RULES);
+  // Chromium ignores @font-face inside a shadow tree, so the bundled faces
+  // are registered on the document beside the @property rules (M-1035).
+  installIslandFonts(doc);
   const host = doc.createElement("div");
   host.dataset.multicaHost = "";
   Object.assign(host.style, SEAT_STYLE);
@@ -402,7 +437,14 @@ export function resetIsland(): void {
   if (keepAlive !== null) unmountIsland(keepAlive);
   keepAlive = null;
   try {
-    window.localStorage.removeItem("multica.dsh.tabs.v1");
+    const storage = window.localStorage;
+    // Every workspace's tab payload (M-1035) plus the legacy one-workspace key.
+    for (let index = storage.length - 1; index >= 0; index -= 1) {
+      const key = storage.key(index);
+      if (key === "multica.dsh.tabs.v1" || key?.startsWith("multica.dsh.tabs.v1.")) {
+        storage.removeItem(key);
+      }
+    }
   } catch {
     // ignore
   }

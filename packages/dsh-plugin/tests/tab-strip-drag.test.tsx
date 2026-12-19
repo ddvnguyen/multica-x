@@ -156,9 +156,9 @@ describe("tab strip drag-to-reorder (M-174)", () => {
       expect(hostRows(islandHost() as HTMLElement)).toHaveLength(1);
     });
     await act(async () => {
-      // The rail row's click, then the cell the shell mounts for it (M-552).
-      requestRailEntry({ view: "agents" });
-      attachIsland(seat, { view: "agents" });
+      // An issue opens its own tab beside the main one (M-1035).
+      requestRailEntry({ view: "issue", issueId: "MUL-1" });
+      attachIsland(seat, { view: "issue", issueId: "MUL-1" });
     });
     await settle(() => {
       expect(hostRows(islandHost() as HTMLElement)).toHaveLength(2);
@@ -166,20 +166,20 @@ describe("tab strip drag-to-reorder (M-174)", () => {
 
     const host = islandHost() as HTMLElement;
     giveRects(host);
-    expect(rowTexts(host)).toEqual(["Issues", "Agents"]);
+    expect(rowTexts(host)).toEqual(["Issues", "MUL-1"]);
 
-    // Drag the Agents tab (row 1) left of the Issues tab. The press starts
+    // Drag the MUL-1 tab (row 1) left of the Issues tab. The press starts
     // on the tab button and MOVES hit the strip: with capture engaged on
     // the strip the browser retargets every pointer event there, so the
     // drag handlers must live on the strip — handlers on the pressed tab
     // would go silent on the first move and the drag would never land.
-    const agents = hostRows(host)[1]!.querySelector("button") as HTMLElement;
-    pointer("pointerdown", agents, { button: 0, pointerId: 9, clientX: 250, clientY: 18 });
-    pointer("pointermove", agents, { button: 0, pointerId: 9, clientX: 80, clientY: 18 });
-    expect(rowTexts(host)).toEqual(["Agents", "Issues"]); // landed mid-drag
-    pointer("pointerup", agents, { button: 0, pointerId: 9, clientX: 80, clientY: 18 });
+    const issue = hostRows(host)[1]!.querySelector("button") as HTMLElement;
+    pointer("pointerdown", issue, { button: 0, pointerId: 9, clientX: 250, clientY: 18 });
+    pointer("pointermove", issue, { button: 0, pointerId: 9, clientX: 80, clientY: 18 });
+    expect(rowTexts(host)).toEqual(["MUL-1", "Issues"]); // landed mid-drag
+    pointer("pointerup", issue, { button: 0, pointerId: 9, clientX: 80, clientY: 18 });
     await settle(() => {
-      expect(rowTexts(host)).toEqual(["Agents", "Issues"]);
+      expect(rowTexts(host)).toEqual(["MUL-1", "Issues"]);
       // the dragging state clears on release
       expect(
         hostRows(host).every((row) => row.querySelector("[data-dragging]") === null),
@@ -193,7 +193,7 @@ describe("tab strip drag-to-reorder (M-174)", () => {
     pointer("pointermove", issues, { button: 0, pointerId: 11, clientX: 333, clientY: 18 });
     pointer("pointerup", issues, { button: 0, pointerId: 11, clientX: 333, clientY: 18 });
     await settle(() => {
-      expect(rowTexts(host)).toEqual(["Agents", "Issues"]);
+      expect(rowTexts(host)).toEqual(["MUL-1", "Issues"]);
     });
   });
 
@@ -206,9 +206,9 @@ describe("tab strip drag-to-reorder (M-174)", () => {
       expect(hostRows(islandHost() as HTMLElement)).toHaveLength(1);
     });
     await act(async () => {
-      // The rail row's click, then the cell the shell mounts for it (M-552).
-      requestRailEntry({ view: "agents" });
-      attachIsland(seat, { view: "agents" });
+      // An issue opens its own tab beside the main one (M-1035).
+      requestRailEntry({ view: "issue", issueId: "MUL-1" });
+      attachIsland(seat, { view: "issue", issueId: "MUL-1" });
     });
     await settle(() => {
       expect(hostRows(islandHost() as HTMLElement)).toHaveLength(2);
@@ -226,7 +226,7 @@ describe("tab strip drag-to-reorder (M-174)", () => {
     pointer("pointermove", issues, { button: 0, pointerId: 7, clientX: 420, clientY: 18 });
     pointer("pointerup", issues, { button: 0, pointerId: 7, clientX: 420, clientY: 18 });
     await settle(() => {
-      expect(rowTexts(host)).toEqual(["Agents", "Issues"]);
+      expect(rowTexts(host)).toEqual(["MUL-1", "Issues"]);
     });
   });
 });

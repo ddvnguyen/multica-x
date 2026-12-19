@@ -15,8 +15,15 @@
 import type { Project } from "../fork";
 import type { IslandStorage } from "./storage";
 
-/** Storage key of the selection; suffix-free because the island is one workspace. */
+/** Legacy storage key; still the default when no workspace slug is given. */
 export const PROJECT_SCOPE_KEY = "project.v1";
+
+/** Per-workspace storage key (M-1035): each workspace keeps its own filter. */
+export function projectScopeKey(slug?: string): string {
+  return slug === undefined || slug === ""
+    ? PROJECT_SCOPE_KEY
+    : `${PROJECT_SCOPE_KEY}.${slug}`;
+}
 
 /** The sentinel for "no project filter". */
 export const ALL_PROJECTS = null;
@@ -33,8 +40,19 @@ export const ALL_PROJECTS = null;
 export function readProjectScope(
   storage: IslandStorage,
   projects: readonly Pick<Project, "id">[] | undefined,
+  slug?: string,
 ): string | null {
-  const stored = storage.getItem(PROJECT_SCOPE_KEY);
+  const key = projectScopeKey(slug);
+  let stored = storage.getItem(key);
+  // Migrate the one-workspace key onto the first workspace that reads it.
+  if (stored === null && key !== PROJECT_SCOPE_KEY) {
+    const legacy = storage.getItem(PROJECT_SCOPE_KEY);
+    if (legacy !== null) {
+      stored = legacy;
+      storage.setItem(key, legacy);
+      storage.removeItem(PROJECT_SCOPE_KEY);
+    }
+  }
   if (stored === null || stored === "") return ALL_PROJECTS;
   if (projects === undefined) return stored;
   return projects.some((project) => project.id === stored) ? stored : ALL_PROJECTS;
@@ -49,10 +67,12 @@ export function readProjectScope(
 export function writeProjectScope(
   storage: IslandStorage,
   projectId: string | null,
+  slug?: string,
 ): void {
+  const key = projectScopeKey(slug);
   if (projectId === ALL_PROJECTS) {
-    storage.removeItem(PROJECT_SCOPE_KEY);
+    storage.removeItem(key);
     return;
   }
-  storage.setItem(PROJECT_SCOPE_KEY, projectId);
+  storage.setItem(key, projectId);
 }

@@ -337,6 +337,65 @@ export function resourceKeyForUrl(url: string): string {
 export const resourceKeyOfUrl = resourceKeyForUrl;
 export const resourceKey = resourceKeyForUrl;
 
+/**
+ * Tab identity of a URL (M-1035): one singleton tab for the whole main UI and
+ * one tab per issue.
+ *
+ * `resourceKeyForUrl` stays the page identity (used for mementos and per-page
+ * caching), while this decides which tab a destination belongs to. Every
+ * non-issue view — board, Team, Skill, Chat, Docs, Settings — shares one
+ * "main" tab that is updated in place, so moving between main views never
+ * grows the strip. An issue carries its own tab, keyed by a normalised issue
+ * id so a UUID in one case and `M-123` in another name the same tab.
+ */
+export const MAIN_TAB_KEY = "main";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Issue-id aliases learned from canonical URL rewrites (UUID -> `M-123`), so
+ * both spellings of one issue resolve to the same tab (M-1035). Each store
+ * owns its map: identifiers are workspace-scoped and must never alias across
+ * workspaces or survive a store teardown.
+ */
+export type IssueAliasMap = Map<string, string>;
+
+function normalizeIssueId(id: string, aliases?: IssueAliasMap): string {
+  const trimmed = id.trim();
+  const normalized = UUID_RE.test(trimmed)
+    ? trimmed.toLowerCase()
+    : trimmed.toUpperCase();
+  const alias = aliases?.get(normalized);
+  return alias === undefined ? normalized : (aliases?.get(alias) ?? alias);
+}
+
+/** Record that `fromId` and `toId` are two spellings of the same issue. */
+function linkIssueAliases(
+  aliases: IssueAliasMap,
+  fromId: string,
+  toId: string,
+): void {
+  if (fromId === toId) return;
+  const fromIsUuid = UUID_RE.test(fromId.trim());
+  const toIsUuid = UUID_RE.test(toId.trim());
+  if (fromIsUuid === toIsUuid) return;
+  const source = fromIsUuid ? fromId.trim().toLowerCase() : fromId.trim().toUpperCase();
+  const target = toIsUuid ? toId.trim().toLowerCase() : toId.trim().toUpperCase();
+  aliases.set(source, target);
+  aliases.set(target, target);
+}
+
+export function tabKeyForUrl(url: string, aliases?: IssueAliasMap): string {
+  const route = parseIslandRoute(url);
+  if (route === null) return resourceKeyForUrl(url);
+  if (route.view === "issue") return `issue:${normalizeIssueId(route.issueId, aliases)}`;
+  return MAIN_TAB_KEY;
+}
+
+export function isMainTabUrl(url: string): boolean {
+  return tabKeyForUrl(url) === MAIN_TAB_KEY;
+}
+
 /** The root the last tab of a family falls back to when the strip empties. */
 function familyRootUrl(slug: string, url: string): string {
   const family = familyOfUrl(url);
@@ -406,9 +465,20 @@ export function createTabsStore(
       ? (storageOrOptions as CreateTabsStoreOptions).slug
       : (slugArg as string);
 
-  // One workspace, one tab set (M-173): the key dropped its per-slug suffix,
-  // so a second history can never be stranded behind a slug change.
-  const persistKey = "tabs.v1";
+  // Tabs are per workspace (M-1035): switching workspace must not carry one
+  // tenant's tab strip and history into another. The legacy one-workspace key
+  // is migrated onto the first slug that opens a store.
+  const issueAliases: IssueAliasMap = new Map();
+  const tabKey = (url: string) => tabKeyForUrl(url, issueAliases);
+  const legacyPersistKey = "tabs.v1";
+  const persistKey = slug === "" ? legacyPersistKey : `${legacyPersistKey}.${slug}`;
+  if (persistKey !== legacyPersistKey && storage.getItem(persistKey) === null) {
+    const legacy = storage.getItem(legacyPersistKey);
+    if (legacy !== null) {
+      storage.setItem(persistKey, legacy);
+      storage.removeItem(legacyPersistKey);
+    }
+  }
 
   const slice = (
     set: (partial: Partial<TabsState> | ((s: TabsState) => Partial<TabsState>)) => void,
@@ -502,11 +572,27 @@ export function createTabsStore(
       const activate = options?.activate !== false;
       const insertAfterActive = options?.insertAfterActive !== false;
       const pinned = options?.pinned === true;
-      // Reuse an existing tab for the same resource (pathname), like upstream.
-      const existing = get().tabs.find(
-        (t) => resourceKeyForUrl(t.url) === resourceKeyForUrl(url),
-      );
+      // Reuse an existing tab for the same tab identity. A main-UI view always
+      // lands on the single main tab and updates its URL in place (M-1035);
+      // an issue keeps its own tab keyed by the normalised issue id.
+      const key = tabKey(url);
+      const existing = get().tabs.find((t) => tabKey(t.url) === key);
       if (existing) {
+        if (key === MAIN_TAB_KEY) {
+          update((s) => {
+            const tabs = s.tabs.map((t) =>
+              t.id === existing.id ? { ...t, url } : t,
+            );
+            return {
+              ...s,
+              tabs,
+              activeId: existing.id,
+              mru: [existing.id, ...s.mru.filter((x) => x !== existing.id)],
+              ...pushEntry(s, { tabId: existing.id, url }),
+            };
+          });
+          return existing.id;
+        }
         if (activate) focusId(existing.id);
         return existing.id;
       }
@@ -568,39 +654,40 @@ export function createTabsStore(
       });
     };
 
-    const openOrFocus = (url: string) => {
-      const existing = get().tabs.find(
-        (t) => resourceKeyForUrl(t.url) === resourceKeyForUrl(url),
-      );
-      if (existing) {
-        focusId(existing.id);
-        return existing.id;
-      }
-      return openTab(url, { activate: true });
-    };
+    const openOrFocus = (url: string) => openTab(url, { activate: true });
 
     const railEntry = (entry: IslandRoute | string) => {
       const route: IslandRoute | null =
         typeof entry === "string" ? parseIslandRoute(entry) : entry;
       if (route === null) return;
-      const family = familyOfRoute(route);
       const entryUrl = typeof entry === "string" ? entry : islandPath(slug, entry);
-      const active = get().tabs.find((t) => t.id === get().activeId);
-      if (active !== undefined && familyOfUrl(active.url) === family) return;
-      // The rail row is a destination, not a new tab: an open tab of that
-      // family is re-focused, which visits it in the window's history.
-      const familyTabIds = get()
-        .tabs.filter((t) => familyOfUrl(t.url) === family)
-        .map((t) => t.id);
-      const mruFamily = get().mru.find((id) => familyTabIds.includes(id));
-      if (mruFamily !== undefined) {
-        focusId(mruFamily);
-        return;
-      }
+      // Rail entries open main-UI destinations: the singleton main tab is
+      // updated in place (or created) and focused, never duplicated (M-1035).
       openTab(entryUrl, { activate: true });
     };
 
     const push = (path: string) => {
+      const key = tabKey(path);
+      const state = get();
+      const active = state.tabs.find((t) => t.id === state.activeId);
+      const nextRoute = parseIslandRoute(path);
+      // A push into a destination that belongs to another tab opens or focuses
+      // that tab (an issue from the board, the main tab from an issue) instead
+      // of turning the current tab into a different resource (M-1035). An
+      // issue-url canonicalisation (UUID -> identifier of the same issue) is
+      // still an in-tab push.
+      if (active === undefined || tabKey(active.url) !== key) {
+        const activeRoute = active === undefined ? null : parseIslandRoute(active.url);
+        const sameIssueRewrite =
+          activeRoute?.view === "issue" && nextRoute?.view === "issue" &&
+          activeRoute.issueId.trim() !== nextRoute.issueId.trim() &&
+          (UUID_RE.test(activeRoute.issueId.trim()) !== UUID_RE.test(nextRoute.issueId.trim()));
+        if (!sameIssueRewrite) {
+          openTab(path, { activate: true });
+          return;
+        }
+        linkIssueAliases(issueAliases, activeRoute.issueId, nextRoute.issueId);
+      }
       update((s) => {
         const active = s.tabs.find((t) => t.id === s.activeId);
         if (!active) return s;
@@ -610,6 +697,24 @@ export function createTabsStore(
     };
 
     const replace = (path: string) => {
+      const key = tabKey(path);
+      const state = get();
+      const activeTabNow = state.tabs.find((t) => t.id === state.activeId);
+      const activeRoute = activeTabNow === undefined ? null : parseIslandRoute(activeTabNow.url);
+      const nextRoute = parseIslandRoute(path);
+      // Only a canonical rewrite of the same issue (UUID <-> identifier) or a
+      // view-state change of that issue may edit the active tab in place; a
+      // different issue opens or focuses its own tab like push does (M-1035).
+      const sameIssueRewrite =
+        activeRoute?.view === "issue" && nextRoute?.view === "issue" &&
+        (activeRoute.issueId.trim() === nextRoute.issueId.trim() ||
+          UUID_RE.test(activeRoute.issueId.trim()) !== UUID_RE.test(nextRoute.issueId.trim()));
+      if (sameIssueRewrite) {
+        linkIssueAliases(issueAliases, activeRoute.issueId, nextRoute.issueId);
+      } else if (activeTabNow === undefined || tabKey(activeTabNow.url) !== key) {
+        openTab(path, { activate: true });
+        return;
+      }
       update((s) => {
         const active = s.tabs.find((t) => t.id === s.activeId);
         if (!active) return s;

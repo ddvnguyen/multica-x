@@ -33,21 +33,21 @@ function current(s: StoreApi<TabsState>): { tabId: string | null; url: string | 
 describe("window history (M-197)", () => {
   it("back from tab B's first entry lands on tab A's last entry", () => {
     const s = store();
-    const a = s.getState().openTab("/demo/issues");
-    s.getState().push("/demo/issues/MUL-1");
-    const b = s.getState().openTab("/demo/agents");
-    expect(current(s)).toEqual({ tabId: b, url: "/demo/agents" });
+    const a = s.getState().openTab("/demo/issues/MUL-1");
+    s.getState().push("/demo/issues/MUL-1?view=detail");
+    const b = s.getState().openTab("/demo/issues/MUL-2");
+    expect(current(s)).toEqual({ tabId: b, url: "/demo/issues/MUL-2" });
 
     expect(s.getState().back()).toBe(true);
-    expect(current(s)).toEqual({ tabId: a, url: "/demo/issues/MUL-1" });
+    expect(current(s)).toEqual({ tabId: a, url: "/demo/issues/MUL-1?view=detail" });
     // The tab was re-focused, so it is the most recent one again.
     expect(s.getState().mru[0]).toBe(a);
   });
 
   it("forward walks the same path back into the other tab", () => {
     const s = store();
-    s.getState().openTab("/demo/issues");
-    const b = s.getState().openTab("/demo/agents");
+    s.getState().openTab("/demo/issues/MUL-1");
+    const b = s.getState().openTab("/demo/issues/MUL-2");
     s.getState().back();
     expect(s.getState().canGoForward()).toBe(true);
     expect(s.getState().forward()).toBe(true);
@@ -57,47 +57,47 @@ describe("window history (M-197)", () => {
 
   it("records a tab switch as a visit, once", () => {
     const s = store();
-    const a = s.getState().openTab("/demo/issues");
-    const b = s.getState().openTab("/demo/agents");
+    const a = s.getState().openTab("/demo/issues/MUL-1");
+    const b = s.getState().openTab("/demo/issues/MUL-2");
     // `openTab` already visited b; focusing it again is not a second visit.
     s.getState().focusTab(b);
     expect(s.getState().entries.map((e) => e.url)).toEqual([
-      "/demo/issues",
-      "/demo/agents",
+      "/demo/issues/MUL-1",
+      "/demo/issues/MUL-2",
     ]);
     s.getState().focusTab(a);
     expect(s.getState().entries.map((e) => e.url)).toEqual([
-      "/demo/issues",
-      "/demo/agents",
-      "/demo/issues",
+      "/demo/issues/MUL-1",
+      "/demo/issues/MUL-2",
+      "/demo/issues/MUL-1",
     ]);
   });
 
   it("skips the entries of a closed tab", () => {
     const s = store();
-    s.getState().openTab("/demo/issues");
-    const b = s.getState().openTab("/demo/agents");
-    s.getState().openTab("/demo/skills");
+    s.getState().openTab("/demo/issues/MUL-1");
+    const b = s.getState().openTab("/demo/issues/MUL-2");
+    s.getState().openTab("/demo/issues/MUL-3");
     s.getState().closeTab(b);
-    // Standing on the skills tab; back crosses the closed agents tab's entries.
+    // Standing on the MUL-3 tab; back crosses the closed MUL-2 tab's entries.
     expect(s.getState().back()).toBe(true);
-    expect(current(s).url).toBe("/demo/issues");
-    // No live entry remains before it, and the board has no parent.
+    expect(current(s).url).toBe("/demo/issues/MUL-1");
+    // No live entry remains before it, and the detail tab has a parent (board).
     expect(s.getState().back()).toBe(false);
   });
 
   it("caps the history and keeps the index on the same visit", () => {
     const s = store();
-    s.getState().openTab("/demo/issues");
+    s.getState().openTab("/demo/issues/MUL-1");
     for (const step of Array.from({ length: HISTORY_CAP + 20 }, (_, i) => i)) {
-      s.getState().push(`/demo/issues/MUL-${step}`);
+      s.getState().push(`/demo/issues/MUL-1?step=${step}`);
     }
     expect(s.getState().entries).toHaveLength(HISTORY_CAP);
-    expect(current(s).url).toBe(`/demo/issues/MUL-${HISTORY_CAP + 19}`);
+    expect(current(s).url).toBe(`/demo/issues/MUL-1?step=${HISTORY_CAP + 19}`);
     expect(s.getState().canGoForward()).toBe(false);
     // The oldest 21 visits fell off the front; one Back moves one visit.
     expect(s.getState().back()).toBe(true);
-    expect(current(s).url).toBe(`/demo/issues/MUL-${HISTORY_CAP + 18}`);
+    expect(current(s).url).toBe(`/demo/issues/MUL-1?step=${HISTORY_CAP + 18}`);
   });
 
   it("a replace rewrites the visit the window is on instead of adding one", () => {
@@ -115,21 +115,21 @@ describe("window history (M-197)", () => {
 
   it("pushes from the active tab only, and follows the tab's URL", () => {
     const s = store();
-    const a = s.getState().openTab("/demo/issues");
-    const b = s.getState().openTab("/demo/agents", { activate: false });
-    s.getState().push("/demo/issues/MUL-2");
-    expect(s.getState().tabs.find((t) => t.id === a)?.url).toBe("/demo/issues/MUL-2");
-    expect(s.getState().tabs.find((t) => t.id === b)?.url).toBe("/demo/agents");
+    const a = s.getState().openTab("/demo/issues/MUL-1");
+    const b = s.getState().openTab("/demo/issues/MUL-2", { activate: false });
+    s.getState().push("/demo/issues/MUL-1?view=comments");
+    expect(s.getState().tabs.find((t) => t.id === a)?.url).toBe("/demo/issues/MUL-1?view=comments");
+    expect(s.getState().tabs.find((t) => t.id === b)?.url).toBe("/demo/issues/MUL-2");
     expect(s.getState().entries.map((e) => e.url)).toEqual([
-      "/demo/issues",
-      "/demo/issues/MUL-2",
+      "/demo/issues/MUL-1",
+      "/demo/issues/MUL-1?view=comments",
     ]);
   });
 
   it("a background tab is not a visit", () => {
     const s = store();
-    s.getState().openTab("/demo/issues");
-    s.getState().openTab("/demo/agents", { activate: false });
+    s.getState().openTab("/demo/issues/MUL-1");
+    s.getState().openTab("/demo/issues/MUL-2", { activate: false });
     expect(s.getState().entries).toHaveLength(1);
     expect(s.getState().activeId).not.toBe(s.getState().tabs[1]?.id);
   });
@@ -138,13 +138,13 @@ describe("window history (M-197)", () => {
     const backing = memoryBacking();
     const storage = createIslandStorage(backing as any);
     const first = createTabsStore(storage, "demo");
-    first.getState().openTab("/demo/issues");
-    first.getState().openTab("/demo/agents");
+    first.getState().openTab("/demo/issues/MUL-1");
+    first.getState().openTab("/demo/issues/MUL-2");
 
     const second = createTabsStore(storage, "demo");
     expect(second.getState().tabs).toHaveLength(2);
     expect(second.getState().entries).toHaveLength(2);
     expect(second.getState().back()).toBe(true);
-    expect(second.getState().activeTab()?.url).toBe("/demo/issues");
+    expect(second.getState().activeTab()?.url).toBe("/demo/issues/MUL-1");
   });
 });

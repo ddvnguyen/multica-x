@@ -26,6 +26,8 @@
 
 /** Documents this module has already served, so a second start is a no-op. */
 const installed = new WeakSet<Document>();
+/** Documents that already carry the island's document-level @font-face rules. */
+const fontInstalled = new WeakSet<Document>();
 
 /**
  * Register the island's `@property` rules on a document, once.
@@ -35,8 +37,29 @@ const installed = new WeakSet<Document>();
  * stack copies of the sheet.
  */
 export function installPropertyRules(doc: Document, rules: string): boolean {
-  if (installed.has(doc) || rules.trim() === "") return false;
-  installed.add(doc);
+  return installDocumentRules(doc, rules, installed, "data-multica-properties");
+}
+
+/**
+ * Register the island's bundled @font-face rules on the shell's document.
+ *
+ * Chromium ignores `@font-face` inside a shadow tree (the same reason the
+ * `@property` rules live here), so the fonts the island's stylesheet names
+ * would never load without a document-level registration. The sheet loads once
+ * per document, like `installPropertyRules`.
+ */
+export function installFontFaceRules(doc: Document, rules: string): boolean {
+  return installDocumentRules(doc, rules, fontInstalled, "data-multica-fonts");
+}
+
+function installDocumentRules(
+  doc: Document,
+  rules: string,
+  seen: WeakSet<Document>,
+  marker: string,
+): boolean {
+  if (seen.has(doc) || rules.trim() === "") return false;
+  seen.add(doc);
 
   const sheet = constructedSheet(doc, rules);
   if (sheet !== null) {
@@ -47,7 +70,7 @@ export function installPropertyRules(doc: Document, rules: string): boolean {
   // No constructable stylesheets, or a rule this browser will not construct: a
   // plain document stylesheet registers the same names for the same trees.
   const style = doc.createElement("style");
-  style.dataset.multicaProperties = "";
+  style.setAttribute(marker, "");
   style.textContent = rules;
   (doc.head ?? doc.documentElement).append(style);
   return true;
