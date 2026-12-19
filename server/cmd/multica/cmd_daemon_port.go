@@ -106,11 +106,6 @@ func bindDaemonHealthPort(preferred int, listen func(string, string) (net.Listen
 	addr := fmt.Sprintf("127.0.0.1:%d", preferred)
 	ln, preferredErr := listen("tcp", addr)
 	if preferredErr == nil {
-		if preferred == 0 {
-			// Ephemeral bind (M-916 S5b generational daemons): report the
-			// actual port, never 0 — callers publish it as the health port.
-			return ln, ln.Addr().(*net.TCPAddr).Port, nil
-		}
 		return ln, preferred, nil
 	}
 	ln, err := listen("tcp", "127.0.0.1:0")

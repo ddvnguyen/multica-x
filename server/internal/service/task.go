@@ -4533,9 +4533,6 @@ func (s *TaskService) claimTaskWithOutcome(ctx context.Context, agentID, runtime
 			AgentID:          agentID,
 			RuntimeID:        claimRuntimeID,
 			PrepareLeaseSecs: prepareLeaseDuration.Seconds(),
-			// M-916 S5a: stamp the claiming daemon instance (zero = NULL for
-			// callers that carry none, e.g. older daemons / internal claims).
-			InstanceID: claimInstanceIDFromContext(ctx),
 		})
 		claimAgentMs = time.Since(t0).Milliseconds()
 		if err != nil {
@@ -4545,6 +4542,10 @@ func (s *TaskService) claimTaskWithOutcome(ctx context.Context, agentID, runtime
 			}
 			outcome = "error_claim"
 			return fmt.Errorf("claim task: %w", err)
+		}
+		if err := s.stampClaimInstanceMMX(ctx, qtx, task); err != nil {
+			outcome = "error_claim"
+			return fmt.Errorf("stamp claim instance: %w", err)
 		}
 
 		// An idle task-owned direct-chat row may already be visible as the
@@ -7960,26 +7961,8 @@ func (s *TaskService) ExpireStaleQueuedTasks(ctx context.Context, arg db.ExpireS
 // Detached-capable runtimes never call it: the handler returns early for them
 // and the sweeper's detached branch bounds those rows (S3-C, M-139).
 func (s *TaskService) RecoverOrphanedTasksForRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]db.AgentTaskQueue, error) {
-	return s.RecoverOrphanedTasksForRuntimeAlive(ctx, runtimeID, nil)
-}
-
-// RecoverOrphanedTasksForRuntimeAlive is RecoverOrphanedTasksForRuntime plus
-// the M-916 S5a generational guard: tasks stamped with one of
-// aliveInstanceIDs belong to a daemon instance the caller reports still
-// running (e.g. <gen> still draining while <gen+1> registers) and are NOT
-// failed. A nil/empty alive list reproduces the legacy behaviour exactly.
-func (s *TaskService) RecoverOrphanedTasksForRuntimeAlive(ctx context.Context, runtimeID pgtype.UUID, aliveInstanceIDs []pgtype.UUID) ([]db.AgentTaskQueue, error) {
-	if aliveInstanceIDs == nil {
-		// NOT (instance_id = ANY(NULL)) is NULL, which would spare every
-		// stamped row; an empty (non-nil) array makes ANY false so the
-		// legacy fail-all semantics hold.
-		aliveInstanceIDs = []pgtype.UUID{}
-	}
 	return s.terminateTasksInTx(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
-		return qtx.RecoverOrphanedTasksForRuntime(ctx, db.RecoverOrphanedTasksForRuntimeParams{
-			RuntimeID:        runtimeID,
-			AliveInstanceIds: aliveInstanceIDs,
-		})
+		return qtx.RecoverOrphanedTasksForRuntime(ctx, runtimeID)
 	})
 }
 

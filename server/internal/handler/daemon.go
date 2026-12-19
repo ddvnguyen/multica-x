@@ -2534,24 +2534,19 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		// the server redelivers the dispatched tasks it does not hold right
 		// away. Absent (older daemon, or nothing lost) → no immediate
 		// recovery; the 90s stale reclaim still applies.
-		HeldTaskIDs *[]string `json:"held_task_ids"`
-		// InstanceID is the claiming daemon's ephemeral per-process id
-		// (M-916 S5a); stamped on claimed rows so a successor generation's
-		// recover-orphans can spare tasks this instance still runs.
-		// Absent (older daemons) stamps NULL.
-		InstanceID string `json:"instance_id"`
+		HeldTaskIDs      *[]string `json:"held_task_ids"`
+		InstanceID       string    `json:"instance_id"`
+		AliveInstanceIDs []string  `json:"alive_instance_ids"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.InstanceID != "" {
-		instanceID, ok := parseUUIDOrBadRequest(w, req.InstanceID, "instance_id")
-		if !ok {
-			return
-		}
-		r = r.WithContext(service.WithClaimInstanceID(r.Context(), instanceID))
+	claimCtx, aliveIDs, ok := claimInstancesContextMMX(w, r.Context(), req.InstanceID, req.AliveInstanceIDs)
+	if !ok {
+		return
 	}
+	r = r.WithContext(claimCtx)
 
 	// Machine-level ownership (MUL-4257 review): the batch claim is scoped to a
 	// single daemon. daemon_id is required so the server can reject any
@@ -2694,6 +2689,9 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	var recovery *service.UndeliveredClaimRecovery
 	if req.HeldTaskIDs != nil {
 		recovery = undeliveredClaimRecovery(req.DaemonID, *req.HeldTaskIDs, authorized, runtimeByID)
+	}
+	if recovery != nil && len(aliveIDs) > 0 {
+		recovery.HeldTaskIDs = h.TaskService.HeldTaskIDsWithAliveMMX(r.Context(), recovery.RuntimeIDs, recovery.HeldTaskIDs, aliveIDs)
 	}
 
 	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(r.Context(), authorized, maxTasks, recovery, forceRecheck...)
@@ -5441,24 +5439,10 @@ func worktreeClaimBlockReason(resources []ProjectResourceData, runtime db.AgentR
 func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
 	start := time.Now()
-
-	// M-916 S5a: optional instance_id stamp (see ClaimTasksByRuntime). The
-	// body is optional and older daemons send none / an empty object.
-	if r.ContentLength != 0 {
-		var req struct {
-			InstanceID string `json:"instance_id"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid request body")
-			return
-		}
-		if req.InstanceID != "" {
-			instanceID, ok := parseUUIDOrBadRequest(w, req.InstanceID, "instance_id")
-			if !ok {
-				return
-			}
-			r = r.WithContext(service.WithClaimInstanceID(r.Context(), instanceID))
-		}
+	if ctx, ok := singleClaimInstanceContextMMX(w, r); !ok {
+		return
+	} else {
+		r = r.WithContext(ctx)
 	}
 
 	var (

@@ -323,9 +323,7 @@ func (d *Daemon) skippedAgentsSnapshot() map[string]string {
 // Returns the providers that were added, for logging and tests.
 func (d *Daemon) refreshAgentAvailability() []string {
 	current := d.agents()
-	// M-916 S5b: a provider-filtered daemon (e.g. dsh-only generational)
-	// must never gain filtered-out providers back via refresh.
-	probed := filterAgentsByProviders(probeAgentCLIs(), d.cfg.Providers)
+	probed := probeAgentCLIs()
 
 	var gained []string
 	for name := range probed {

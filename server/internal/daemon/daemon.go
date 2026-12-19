@@ -913,23 +913,12 @@ type Daemon struct {
 	heldTasks            map[string]struct{}
 	claimRecoveryPending bool
 
-	cancelFunc context.CancelFunc // set by Run(); called by triggerRestart
-	rootCtx    context.Context    // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
-	// instanceID is this process's ephemeral identity (M-916 S5a), minted in
-	// New and stamped on every claim. peerInstanceID is the previous
-	// generation's id, captured from its drain control file at startup
-	// before publishDrainControl overwrites it, and passed as "alive" to
-	// recover-orphans so this generation never fails its still-running tasks.
-	instanceID     string
-	peerInstanceID string
-	// skipDeregister tells the deferred deregisterRuntimes() to leave the
-	// runtime rows online: set only by a completed /drain/retire, whose
-	// successor generation owns the same runtime ids (M-916 S5a).
-	skipDeregister atomic.Bool
-	// retireStopHeartbeats stops HTTP heartbeat rounds once a retire begins,
-	// so a retiring generation never overwrites its successor's
-	// last_seen_at (M-916 S5a).
+	cancelFunc           context.CancelFunc // set by Run(); called by triggerRestart
+	instanceID           string
+	peerInstanceID       string
+	skipDeregister       atomic.Bool
 	retireStopHeartbeats atomic.Bool
+	rootCtx              context.Context // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
 	// restartMu guards restartBinary. Two goroutines can reach triggerRestart —
 	// the server-triggered handleUpdate and the autoUpdateLoop — and
 	// trySelfReload reads RestartBinary() from the latter to avoid racing the
@@ -1104,18 +1093,12 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	// server can split logs/metrics by client version (parallel to the CLI).
 	client.SetVersion(cfg.CLIVersion)
 	client.SetDetachedRuntime(cfg.DetachedRuntime)
-	// M-916 S5a: one ephemeral instance id per daemon process, stamped on
-	// claims so a successor generation can tell this process's live tasks
-	// apart from true orphans.
-	instanceID := uuid.NewString()
-	client.SetInstanceID(instanceID)
 	// The coworktree seam is resolved once from config and shared by both
 	// worktree-add sites (repocache and the local-directory execenv path).
 	coworktreeSeam := coworktree.NewSeam(cfg.Coworktree, nil)
 	d := &Daemon{
 		cfg:                         cfg,
 		client:                      client,
-		instanceID:                  instanceID,
 		repoCache:                   repocache.New(cacheRoot, logger),
 		coworktreeSeam:              coworktreeSeam,
 		skillCache:                  NewSkillBundleCache(skillCacheRoot),
@@ -1183,6 +1166,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.runner = taskRunnerFunc(d.runTask)
 	d.runUpdateFn = d.runUpdate
 	client.HostStats = d.cachedHostStats
+	d.initInstanceMMX()
 	return d
 }
 
@@ -2521,23 +2505,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	if tcpAddr, ok := healthLn.Addr().(*net.TCPAddr); ok {
 		drainPort = tcpAddr.Port
 	}
-	// M-916 S5a: capture the previous generation's instance id from its
-	// drain control file before publishing ours overwrites it. At
-	// registration time this process passes it as an alive instance so
-	// recover-orphans spares tasks the previous generation still runs.
-	// M-916 S5b: generational daemons publish to per-gen drain files, so
-	// the rollout (dsh-runtime-ctl) hands the predecessor id over via
-	// MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID instead; that wins when set.
-	if controlPath, pathErr := d.drainControlPath(); pathErr == nil {
-		if peer := readDrainControlInstanceID(controlPath); peer != "" && peer != d.instanceID {
-			d.peerInstanceID = peer
-			d.logger.Info("previous daemon generation instance detected", "instance_id", d.instanceID, "peer_instance_id", peer)
-		}
-	}
-	if peer := d.cfg.PeerInstanceID; peer != "" && peer != d.instanceID {
-		d.peerInstanceID = peer
-		d.logger.Info("previous daemon generation instance passed by rollout", "instance_id", d.instanceID, "peer_instance_id", peer)
-	}
+	d.capturePeerInstanceMMX()
 	if err := d.publishDrainControl(drainPort); err != nil {
 		// Non-fatal: deploys without the credential simply abort before
 		// stopping the daemon, so they can never pause claims blindly.
@@ -2609,10 +2577,7 @@ func (d *Daemon) RestartBinary() string {
 
 // deregisterRuntimes notifies the server that all runtimes are going offline.
 func (d *Daemon) deregisterRuntimes() {
-	// M-916 S5a: a retired generation leaves its runtime rows online for
-	// the successor generation that shares the same runtime ids.
-	if d.skipDeregister.Load() {
-		d.logger.Info("retire complete: skipping deregister so the successor generation keeps these runtimes online")
+	if d.shouldSkipDeregisterMMX() {
 		return
 	}
 	runtimeIDs := d.allRuntimeIDs()
@@ -2661,16 +2626,6 @@ func (d *Daemon) allRuntimeIDs() []string {
 		ids = append(ids, ws.runtimeIDs...)
 	}
 	return ids
-}
-
-// alivePeerInstanceIDs returns the previous generation's instance id to
-// report as still-alive to recover-orphans (M-916 S5a), or nil when this
-// process detected no predecessor.
-func (d *Daemon) alivePeerInstanceIDs() []string {
-	if d.peerInstanceID == "" || d.peerInstanceID == d.instanceID {
-		return nil
-	}
-	return []string{d.peerInstanceID}
 }
 
 // findRuntime looks up a Runtime by its ID.
@@ -5153,9 +5108,7 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) erro
 		// at in_progress until the slow heartbeat sweeper or the in-flight
 		// task timeout (2.5h) kicks in.
 		for _, rid := range runtimeIDs {
-			// M-916 S5a: spare tasks still running on the previous
-			// generation (captured from its drain control file at startup).
-			res, err := d.client.RecoverOrphansWithAlive(ctx, rid, d.alivePeerInstanceIDs())
+			res, err := d.client.RecoverOrphansWithAlive(ctx, rid, d.alivePeerInstanceIDsMMX())
 			if err != nil {
 				d.logger.Warn("recover-orphans failed", "runtime_id", rid, "error", err)
 				continue
@@ -5280,9 +5233,7 @@ type heartbeatRoundState struct {
 // protocol.DaemonHeartbeatMaxBatchRuntimes runtimes. It returns the wait
 // before the next round, and whether a request failed transiently.
 func (d *Daemon) runHeartbeatRound(ctx context.Context, state *heartbeatRoundState) (time.Duration, bool) {
-	// M-916 S5a: a retiring generation stops overwriting heartbeats; its
-	// successor owns last_seen_at from here on.
-	if d.retireStopHeartbeats.Load() {
+	if d.retireStopHeartbeatsMMX() {
 		return state.interval, false
 	}
 	// Runtimes with a recent WebSocket ack are skipped: the WS path keeps

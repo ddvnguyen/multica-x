@@ -359,7 +359,6 @@ type AgentTaskQueue struct {
 	TierMemberID          pgtype.UUID        `json:"tier_member_id"`
 	IsWarmResume          bool               `json:"is_warm_resume"`
 	WarmWaitUntil         pgtype.Timestamptz `json:"warm_wait_until"`
-	InstanceID            pgtype.UUID        `json:"instance_id"`
 }
 
 type AgentTier struct {
@@ -2021,6 +2020,13 @@ type MemberSearchAccess struct {
 	UserID      pgtype.UUID        `json:"user_id"`
 	ChangedXid  pgtype.Uint64      `json:"changed_xid"`
 	ChangedAt   pgtype.Timestamptz `json:"changed_at"`
+}
+
+type MmxAgentTaskInstance struct {
+	TaskID     pgtype.UUID        `json:"task_id"`
+	InstanceID pgtype.UUID        `json:"instance_id"`
+	RuntimeID  pgtype.UUID        `json:"runtime_id"`
+	ClaimedAt  pgtype.Timestamptz `json:"claimed_at"`
 }
 
 type MoctPendingNotified struct {

@@ -1111,14 +1111,6 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		Profile:        profile,
 		HealthPort:     healthPortForProfile(profile),
 	}
-	// M-916 S5b: MULTICA_DAEMON_HEALTH_PORT (0 = ephemeral) must beat the
-	// profile-derived port above, or coexisting generations would collide.
-	if raw, ok := os.LookupEnv("MULTICA_DAEMON_HEALTH_PORT"); ok && strings.TrimSpace(raw) != "" {
-		if p, pErr := strconv.Atoi(strings.TrimSpace(raw)); pErr == nil && p >= 0 && p <= 65535 {
-			overrides.HealthPort = p
-			overrides.HealthPortExplicit = true
-		}
-	}
 	pollFlag, _ := cmd.Flags().GetDuration("poll-interval")
 	pollOverride, err := resolveDaemonDurationOverride(pollFlag, "MULTICA_DAEMON_POLL_INTERVAL", fileCfg.PollInterval)
 	if err != nil {

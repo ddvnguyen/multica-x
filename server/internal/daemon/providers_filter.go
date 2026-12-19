@@ -1,6 +1,22 @@
 package daemon
 
-import "strings"
+import (
+	"os"
+	"strings"
+)
+
+// init wraps CLI discovery with the MULTICA_DAEMON_PROVIDERS filter so
+// every probe caller (startup load AND the periodic refresh in
+// agents_refresh.go, which this fork keeps byte-identical to upstream)
+// sees the same restricted provider set. Tests that stub probeAgentCLIs
+// replace the whole var and bypass the wrapper, which is fine: the env
+// filter is unset there.
+func init() {
+	orig := probeAgentCLIs
+	probeAgentCLIs = func() map[string]AgentEntry {
+		return filterAgentsByProviders(orig(), parseProviderFilter(os.Getenv("MULTICA_DAEMON_PROVIDERS")))
+	}
+}
 
 // parseProviderFilter parses a MULTICA_DAEMON_PROVIDERS value: a
 // comma-separated provider list ("dsh", "dsh,claude"). Empty entries are

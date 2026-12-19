@@ -33,28 +33,9 @@ func (h *Handler) RecoverOrphanedTasks(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.requireDaemonRuntimeAccess(w, r, runtimeID); !ok {
 		return
 	}
-
-	// M-916 S5a: an optional alive_instance_ids list names daemon instances
-	// the caller reports still running (generational blue-green: <gen> still
-	// draining while <gen+1> registers). Their stamped tasks are spared
-	// below instead of being orphan-failed. Absent/empty (older daemons)
-	// keeps the legacy fail-all behaviour. Body is optional.
-	var aliveInstanceIDs []pgtype.UUID
-	if r.ContentLength != 0 {
-		var req struct {
-			AliveInstanceIDs []string `json:"alive_instance_ids"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
-			writeError(w, http.StatusBadRequest, "invalid request body")
-			return
-		}
-		for _, raw := range req.AliveInstanceIDs {
-			id, ok := parseUUIDOrBadRequest(w, raw, "alive_instance_ids")
-			if !ok {
-				return
-			}
-			aliveInstanceIDs = append(aliveInstanceIDs, id)
-		}
+	aliveIDs, ok := parseAliveInstanceIDsMMX(w, r)
+	if !ok {
+		return
 	}
 
 	// S3-C (M-139): runtimes that declare the detached capability launch their
@@ -81,7 +62,7 @@ func (h *Handler) RecoverOrphanedTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := h.TaskService.RecoverOrphanedTasksForRuntimeAlive(r.Context(), parseUUID(runtimeID), aliveInstanceIDs)
+	rows, err := h.TaskService.RecoverOrphanedTasksForRuntimeAlive(r.Context(), parseUUID(runtimeID), aliveIDs)
 	if err != nil {
 		slog.Warn("recover-orphans failed", "runtime_id", runtimeID, "error", err)
 		writeError(w, http.StatusInternalServerError, "recover orphans failed")
