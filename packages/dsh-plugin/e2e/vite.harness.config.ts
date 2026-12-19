@@ -3,6 +3,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { islandPropertyRules } from "../scripts/island-property-rules.mjs";
+import { islandFontFaceRules } from "../scripts/copy-fonts.mjs";
 import { collect } from "../../../scripts/mmx-version.mjs";
 
 // Deterministic build stamp (M-155): the Playwright specs assert the badge
@@ -26,6 +27,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), islandPropertyRules()],
   define: {
     __MMX_BUILD__: JSON.stringify(mmxBuild),
+    __MMX_FONT_FACES__: JSON.stringify(islandFontFaceRules()),
   },
   server: {
     // HARNESS_PORT lets a second checkout run the suite when another copy

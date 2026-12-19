@@ -65,7 +65,7 @@ describe("captureScrollEntries", () => {
 describe("watchScrollMemento (M-174)", () => {
   it("captures the outgoing route's containers during an in-tab navigation", () => {
     const s = createTabsStore(createIslandStorage({} as never), "demo");
-    const id = s.getState().openTab("/demo/issues");
+    const id = s.getState().openTab("/demo/issues/MUL-1");
     const { container } = render(
       <MementoHost tabsStore={s}>
         <div data-tab-scroll-root="" />
@@ -73,15 +73,15 @@ describe("watchScrollMemento (M-174)", () => {
     );
     scrollable(
       container.querySelector("[data-tab-scroll-root]") as HTMLElement,
-      // The DOM the capture sees during `set` is still the issues page's.
+      // The DOM the capture sees during `set` is still the detail page's.
       33,
       660,
     );
     act(() => {
-      s.getState().push("/demo/issues/MUL-1");
+      s.getState().push("/demo/issues/MUL-1?view=filters");
     });
-    expect(s.getState().tabs[0]?.url).toBe("/demo/issues/MUL-1");
-    expect(s.getState().tabs[0]?.memento.scroll["/demo/issues::main"]).toEqual({
+    expect(s.getState().tabs[0]?.url).toBe("/demo/issues/MUL-1?view=filters");
+    expect(s.getState().tabs[0]?.memento.scroll["/demo/issues/MUL-1::main"]).toEqual({
       top: 33,
       height: 660,
     });
@@ -98,7 +98,7 @@ describe("watchScrollMemento (M-174)", () => {
     );
     scrollable(container.querySelector("[data-tab-scroll-root]") as HTMLElement, 9, 90);
     act(() => {
-      s.getState().openTab("/demo/agents");
+      s.getState().openTab("/demo/issues/MUL-1");
     });
     const outgoing = s.getState().tabs.find((t) => t.id === a);
     expect(outgoing?.memento.scroll["/demo/issues::main"]).toEqual({
@@ -115,7 +115,7 @@ describe("watchScrollMemento (M-174)", () => {
     const { container } = render(<MementoHost tabsStore={s} />);
     Object.defineProperty(container, "_rootGone", { value: true });
     act(() => {
-      s.getState().push("/demo/issues/MUL-1");
+      s.getState().push("/demo/issues/MUL-1?view=filters");
     });
     // No root mounted: the capture is empty, and an empty capture just
     // clears stale offsets instead of writing one.

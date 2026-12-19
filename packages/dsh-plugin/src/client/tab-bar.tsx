@@ -479,11 +479,14 @@ export function TabBar({
   tabsStore,
   navigation,
   projectPicker,
+  workspaceSwitcher,
   slug,
   headerExtras,
 }: {
   tabsStore: StoreApi<TabsState>;
   navigation: NavigationAdapter;
+  /** Host-owned workspace switcher rendered before the project picker (M-1035). */
+  workspaceSwitcher?: React.ReactNode;
   /** Host-owned project filter rendered between back/forward and the strip. */
   projectPicker?: React.ReactNode;
   slug?: string;
@@ -684,6 +687,7 @@ export function TabBar({
       >
         <ArrowRight className="size-4" />
       </button>
+      {workspaceSwitcher}
       {projectPicker}
       {/* `data-tab-strip` is the strip's own address: the tests walk it, and
           nothing in the shell depends on the class names. */}

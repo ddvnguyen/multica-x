@@ -373,20 +373,20 @@ describe("createIslandNavigation over the window's history (M-197)", () => {
 
   it("focuses an existing resource tab when a page pushes that resource", () => {
     const store = tabs();
-    const agentsTab = store.getState().openTab("/demo/agents");
-    const agentTab = store.getState().openTab("/demo/agents/agent-7", {
+    const boardTab = store.getState().openTab("/demo/issues");
+    const issueTab = store.getState().openTab("/demo/issues/MUL-7", {
       activate: false,
     });
     const navigation = createIslandNavigation({ slug: "demo", tabs: store });
 
-    navigation.push("/demo/agents/agent-7?view=general");
+    navigation.push("/demo/issues/MUL-7?view=general");
 
-    expect(store.getState().activeId).toBe(agentTab);
+    expect(store.getState().activeId).toBe(issueTab);
     expect(store.getState().activeUrl()).toBe(
-      "/demo/agents/agent-7?view=general",
+      "/demo/issues/MUL-7?view=general",
     );
     expect(store.getState().tabs).toHaveLength(2);
-    expect(agentsTab).not.toBe(agentTab);
+    expect(boardTab).not.toBe(issueTab);
   });
 
   it("back crosses tabs and forward returns to the tab it left", () => {

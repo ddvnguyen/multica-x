@@ -26,12 +26,41 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* The shell supplies no font stack of its own to a shadow tree. */
+/*
+ * The shell supplies no font stack of its own to a shadow tree, so the island
+ * mirrors the desktop app's stack (M-1035): Inter for Latin UI text with the
+ * platform CJK fallback, and Geist Mono for code. The faces themselves are
+ * bundled through `fonts.ts` and registered on the document, where Chromium
+ * honours @font-face. Keep this tail in sync with
+ * apps/desktop/src/renderer/src/globals.css and apps/web/app/globals.css.
+ */
 :root {
-  --font-sans:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Microsoft YaHei", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: var(--font-ui, "Inter Variable", "Inter"),
+    var(--font-cjk, var(--font-cjk-sans));
+  --font-cjk-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", "Noto Sans CJK SC", "Apple SD Gothic Neo", "Malgun Gothic",
+    "Noto Sans CJK KR", sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular,
+    Menlo, Consolas, monospace;
+  --font-ui-inter: "Inter Variable", "Inter";
+  --font-ui-serif: "Source Serif 4 Variable", "Source Serif 4", "Iowan Old Style",
+    "Apple Garamond", Baskerville, "Times New Roman", serif;
+  --font-ui-mono: "Geist Mono Variable", "Geist Mono";
+  --font-code-jetbrains: "JetBrains Mono Variable", "JetBrains Mono";
+}
+
+/*
+ * Typography parity with the web and desktop apps (M-1035): grayscale
+ * antialiasing on web fonts, `font-synthesis: style` so CJK/Semibold never gets
+ * a faked bold, and Chrome's native CJK-Latin spacing. Applied to both the
+ * island surface and the popup portal host so dialogs and menus match.
+ */
+.multica-island-surface,
+.multica-island-portals {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-synthesis: style;
+  text-autospace: ideograph-alpha ideograph-numeric;
 }
 
 .multica-island-surface {

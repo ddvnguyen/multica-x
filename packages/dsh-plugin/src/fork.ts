@@ -185,6 +185,10 @@ export { useViewStore } from "@multica/core/issues/stores/view-store-context";
 export { useWorkspaceId } from "@multica/core/hooks";
 export type { Project } from "@multica/core/types/project";
 export type { ProjectResource } from "@multica/core/types/project";
+// The header's workspace switcher (M-1035): the avatar the fork already draws
+// for a workspace row, plus the workspace shape the list returns.
+export { WorkspaceAvatar } from "@multica/views/workspace/workspace-avatar";
+export type { Workspace } from "@multica/core/types";
 
 // Search: reuse the fork's command palette for results instead of a second search.
 // NB: v0.8.2 moved the palette's open/toggle store out of `views/search`

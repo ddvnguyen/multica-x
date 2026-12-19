@@ -17,7 +17,7 @@ import {
   type IslandRoute,
 } from "./navigation";
 import { createIslandStorage } from "./storage";
-import { createTabsStore, familyOfRoute } from "./tabs";
+import { createTabsStore, familyOfRoute, familyOfUrl } from "./tabs";
 import {
   createIslandScrollRestorationAdapter,
   watchScrollMemento,
@@ -28,6 +28,8 @@ import { panelSpaceForRoute } from "./panel-spaces";
 import { useIsCompact } from "../fork";
 import { HeaderNav } from "./header-nav";
 import { ProjectPicker } from "./project-picker";
+import { WorkspaceSwitcher } from "./workspace-switcher";
+import { readWorkspaceScope, writeWorkspaceScope } from "./workspace-scope";
 import { readProjectScope, writeProjectScope } from "./project-scope";
 import { createIslandLocaleAdapter, resolveIslandLocale } from "./locale";
 import { PanelZoomRow } from "./zoom-row";
@@ -335,12 +337,23 @@ function WorkspaceGate({
   attached: boolean;
   railRequest: RailEntryRequest | null;
 }) {
+  const storage = useMemo(() => createIslandStorage(), []);
   const { workspaces, ready } = useWorkspaceList();
+  const [pickedSlug, setPickedSlug] = useState<string | null>(() =>
+    readWorkspaceScope(storage),
+  );
   const workspace = useMemo(() => {
-    const preferred = preferredSlug?.trim();
-    if (!preferred) return null;
-    return workspaces.find((entry) => entry.slug === preferred) ?? null;
-  }, [preferredSlug, workspaces]);
+    // The switcher's stored pick wins, then the host's configured slug, then
+    // the first workspace the token can read (M-1035).
+    const wanted = [pickedSlug, preferredSlug?.trim() ?? ""].filter(
+      (value) => value !== "",
+    );
+    for (const slug of wanted) {
+      const found = workspaces.find((entry) => entry.slug === slug);
+      if (found !== undefined) return found;
+    }
+    return workspaces[0] ?? null;
+  }, [pickedSlug, preferredSlug, workspaces]);
 
   const slug = workspace?.slug;
   const id = workspace?.id;
@@ -357,9 +370,10 @@ function WorkspaceGate({
   useLayoutEffect(() => {
     if (slug === undefined || id === undefined) return;
     setCurrentWorkspace(slug, id);
+    writeWorkspaceScope(storage, slug);
     setArmed({ slug, id });
     return () => setCurrentWorkspace(null, null);
-  }, [slug, id]);
+  }, [slug, id, storage]);
 
   if (!ready) return <IslandMessage title="Connecting to Multica…" />;
   if (workspace === null) {
@@ -395,6 +409,7 @@ function WorkspaceGate({
           permission prompt on load. */}
       <Toaster />
       <IslandPages
+        key={workspace.id}
         slug={workspace.slug}
         workspaceId={workspace.id}
         wsPath={wsPath}
@@ -403,6 +418,16 @@ function WorkspaceGate({
         route={route}
         attached={attached}
         railRequest={railRequest}
+        workspaceSwitcher={
+          <WorkspaceSwitcher
+            workspaces={workspaces}
+            workspace={workspace}
+            onSelect={(next) => {
+              writeWorkspaceScope(storage, next);
+              setPickedSlug(next);
+            }}
+          />
+        }
       />
     </WorkspaceSlugProvider>
   );
@@ -490,6 +515,7 @@ export function IslandPages({
   route: entryRoute = BOARD_ROUTE,
   attached = false,
   railRequest = null,
+  workspaceSwitcher,
 }: {
   slug: string;
   workspaceId: string;
@@ -502,10 +528,12 @@ export function IslandPages({
   attached?: boolean;
   /** A rail click to apply, recorded by the row itself (M-552). */
   railRequest?: RailEntryRequest | null;
+  /** The header's workspace switcher, rendered before the project picker. */
+  workspaceSwitcher?: React.ReactNode;
 }) {
   const storage = useMemo(() => createIslandStorage(), []);
-  // One workspace, one tab set (M-173): the persisted key no longer varies by
-  // slug, so switching the host's slug can never strand a second history.
+  // Tabs are per workspace (M-1035): switching workspace remounts this tree
+  // keyed by workspace id, so each workspace owns its tab strip and history.
   const tabsStore = useMemo(() => createTabsStore(storage, slug), [storage, slug]);
 
   // The global project filter: the header picker's selection, read back from
@@ -514,15 +542,15 @@ export function IslandPages({
   // of its own once a page has loaded the list.
   const { data: projects } = useQuery(projectListOptions(workspaceId));
   const [projectId, setProjectId] = useState<string | null>(() =>
-    readProjectScope(storage, undefined),
+    readProjectScope(storage, undefined, slug),
   );
   useEffect(() => {
-    const resolved = readProjectScope(storage, projects);
+    const resolved = readProjectScope(storage, projects, slug);
     if (resolved !== projectId) setProjectId(resolved);
-  }, [projectId, projects, storage]);
+  }, [projectId, projects, storage, slug]);
   function selectProject(next: string | null) {
     setProjectId(next);
-    writeProjectScope(storage, next);
+    writeProjectScope(storage, next, slug);
   }
 
   // A rail click is an event (M-552): the row records it and `attachIsland`
@@ -570,8 +598,13 @@ export function IslandPages({
   const family = familyOfRoute(route);
   useEffect(() => {
     if (!attached) return;
-    selectShellPanel(family);
-  }, [attached, family]);
+    // Read the live tab rather than the rendered route: a rail click applies
+    // `railEntry` in an effect of the same commit, and the stale `family` from
+    // before that write would immediately bounce DSH's panel back (M-1035).
+    const liveUrl = tabsStore.getState().activeUrl();
+    const liveFamily = liveUrl === null ? family : (familyOfUrl(liveUrl) ?? family);
+    selectShellPanel(liveFamily);
+  }, [attached, family, tabsStore]);
 
   // The upstream side-bar panel for the active route's space (M-846 Slice A):
   // the same panel the web/desktop shell shows beside the page, mounted
@@ -671,6 +704,7 @@ export function IslandPages({
             tabsStore={tabsStore}
             navigation={navigation}
             slug={slug}
+            workspaceSwitcher={workspaceSwitcher}
             projectPicker={
               <ProjectPicker
                 projects={projects ?? []}

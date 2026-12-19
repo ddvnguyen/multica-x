@@ -1,5 +1,6 @@
-import { SEAT_STYLE, attachIsland, detachIsland, requestRailEntry } from "./island";
+import { SEAT_STYLE, applyRailEntryNow, attachIsland, detachIsland, requestRailEntry } from "./island";
 import type { IslandRoute } from "./navigation";
+import { activeShellPanelId } from "./shell";
 import { attachDecisionBadge } from "./decisions-badge-store";
 import { attachUnreadBadge } from "./unread-store";
 
@@ -117,7 +118,7 @@ export type RailGlyph =
  * caller without an entry inert. React 18 renders these components, so no
  * hooks: the listener is a closure made once per row. See `requestRailEntry`.
  */
-function createRailIntent(route: IslandRoute | undefined) {
+function createRailIntent(route: IslandRoute | undefined, panelId?: string) {
   let detach: (() => void) | null = null;
   return (node: Element | null): void => {
     detach?.();
@@ -125,7 +126,15 @@ function createRailIntent(route: IslandRoute | undefined) {
     if (node === null || route === undefined) return;
     const button = node.closest("button");
     if (button === null) return;
-    const onClick = () => requestRailEntry(route);
+    const onClick = () => {
+      // When this row is already the shell's active panel, dsh will not mount
+      // a new seat for the click; hand the entry to the mounted island now.
+      // Otherwise the seat mount it causes consumes the recorded request.
+      if (panelId !== undefined && activeShellPanelId() === panelId) {
+        if (applyRailEntryNow(route)) return;
+      }
+      requestRailEntry(route);
+    };
     button.addEventListener("click", onClick);
     detach = () => button.removeEventListener("click", onClick);
   };
@@ -135,6 +144,7 @@ export function createRailIcon(
   createElement: HostCreateElement,
   glyph: RailGlyph,
   route?: IslandRoute,
+  panelId?: string,
 ) {
   if (glyph === "decisions") {
     let detachBadge: (() => void) | null = null;
@@ -146,7 +156,7 @@ export function createRailIcon(
       detachBadge?.();
       detachBadge = null;
     };
-    const intentRef = createRailIntent(route);
+    const intentRef = createRailIntent(route, panelId);
     return function MulticaRailIcon({ size = 16 }: { size?: number }) {
       return createElement(
         "span",
@@ -163,7 +173,7 @@ export function createRailIcon(
   }
 
   if (glyph !== "inbox") {
-    const intentRef = createRailIntent(route);
+    const intentRef = createRailIntent(route, panelId);
     return function MulticaRailIcon({ size = 16 }: { size?: number }) {
       return railSvg(createElement, glyph, size, intentRef);
     };
@@ -184,7 +194,7 @@ export function createRailIcon(
     detachDot?.();
     detachDot = null;
   };
-  const intentRef = createRailIntent(route);
+  const intentRef = createRailIntent(route, panelId);
   const rootRef = (node: HTMLElement | null) => {
     dotHostRef(node);
     intentRef(node);

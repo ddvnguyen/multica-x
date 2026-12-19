@@ -206,12 +206,12 @@ describe("the island's tab strip (M-197)", () => {
     expect(tabs[0]?.getAttribute("title")).toBe(`${ISSUE.identifier}: ${ISSUE.title}`);
   }, 20000);
 
-  it("keeps three tabs in the strip and walks back across them", async () => {
+  it("keeps one main tab and walks back across its history with an issue tab", async () => {
     stubBackend();
     const { layout, selected } = fakeLayout();
     bindShell({ layout, panelOfFamily: PANEL_OF_FAMILY });
 
-    // Tab A: one issue. Tab B: the agents entry. Tab C: skills.
+    // Issue MUL-1 gets its own tab; every main-UI view shares one other tab.
     const issues = seatElement();
     act(() => attachSeat(issues, { view: "issue", issueId: "MUL-1" }));
     const host = islandHost() as HTMLElement;
@@ -231,13 +231,13 @@ describe("the island's tab strip (M-197)", () => {
       expect(shadowText(host)).toContain("Skills");
     });
 
+    // Team and Skill are both main-UI views: the same tab updates in place.
     expect(stripTabs(host).map((tab) => tab.textContent?.replace("×", "").trim())).toEqual([
       "MUL-1",
-      "Agents",
       "Skills",
     ]);
 
-    // Back crosses from the skills tab into the agents tab...
+    // Back rewinds the main tab through its history...
     const back = host.shadowRoot?.querySelector<HTMLButtonElement>("[aria-label='Back']");
     expect(back?.disabled).toBe(false);
     await act(async () => {
@@ -247,7 +247,7 @@ describe("the island's tab strip (M-197)", () => {
       expect(activeTabName(host)).toBe("Agents");
     });
 
-    // ...and again into the issue tab, two tabs away from where it started.
+    // ...and again into the issue tab, two history steps away.
     await act(async () => {
       host.shadowRoot?.querySelector<HTMLButtonElement>("[aria-label='Back']")?.click();
     });
@@ -256,8 +256,7 @@ describe("the island's tab strip (M-197)", () => {
       expect(shadowText(host)).toContain(ISSUE.title);
     });
 
-    // The rail followed every move, and two families of one space share its
-    // row: the shell never marks a stale one (M-846 B1).
+    // The rail followed every move, and families of one space share its row.
     expect(selected).toEqual(["multica", "multica-team", "multica"]);
 
     // Forward retraces it.

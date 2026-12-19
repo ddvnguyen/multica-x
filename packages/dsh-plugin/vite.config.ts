@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { islandPropertyRules } from "./scripts/island-property-rules.mjs";
+import { islandFontFaceRules } from "./scripts/copy-fonts.mjs";
 import { collect } from "../../scripts/mmx-version.mjs";
 
 /**
@@ -39,6 +40,9 @@ export default defineConfig({
     // The injected build identity (M-155); replaced in every bundled module,
     // including @multica/views' compiled output, which probes it with typeof.
     __MMX_BUILD__: JSON.stringify(mmxBuild),
+    // The island's bundled @font-face rules (M-1035), read from the workspace's
+    // fontsource sheets at build time so the client needs no font imports.
+    __MMX_FONT_FACES__: JSON.stringify(islandFontFaceRules()),
   },
   build: {
     outDir: "lib",

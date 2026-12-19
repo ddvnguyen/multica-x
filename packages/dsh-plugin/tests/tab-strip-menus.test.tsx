@@ -133,11 +133,10 @@ describe("tab strip context menus (M-174)", () => {
       // store on.
       expect(hostRows(islandHost() as HTMLElement)).toHaveLength(1);
     });
-    // A second family joins the strip with an entry in the window history.
+    // An issue tab joins the strip beside the main tab (M-1035).
     await act(async () => {
-      // The rail row's click, then the cell the shell mounts for it (M-552).
-      requestRailEntry({ view: "agents" });
-      attachIsland(seat, { view: "agents" });
+      requestRailEntry({ view: "issue", issueId: "MUL-1" });
+      attachIsland(seat, { view: "issue", issueId: "MUL-1" });
     });
     await settle(() => {
       expect(hostRows(islandHost() as HTMLElement)).toHaveLength(2);
@@ -145,10 +144,8 @@ describe("tab strip context menus (M-174)", () => {
 
     const host = islandHost() as HTMLElement;
     const shadow = host.shadowRoot as ShadowRoot;
-    // Right-click the *second* row (the agents entry): the menu keeps the
-    // tab it was opened on and closes the other unpinned one. Right-clicking
-    // the board row would read the same behavior with "Issues" surviving,
-    // and the assertion below pins the kept tab to the one clicked here.
+    // Right-click the *second* row (the issue tab): the menu keeps the tab it
+    // was opened on and closes the other unpinned one.
     let rowButton: HTMLElement | null = null;
     await act(async () => {
       rowButton = hostRows(islandHost() as HTMLElement)[1]?.querySelector("button") ?? null;
@@ -172,6 +169,6 @@ describe("tab strip context menus (M-174)", () => {
       expect(shadow.querySelector("[role='menu']")).toBeNull();
     });
     // The strip still renders its remaining tab.
-    expect(fullStrip(host).textContent ?? "").toContain("Agents");
+    expect(fullStrip(host).textContent ?? "").toContain("MUL-1");
   });
 });
