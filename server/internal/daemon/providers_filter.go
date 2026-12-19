@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"os"
 	"strings"
 )
@@ -30,6 +31,22 @@ func parseProviderFilter(raw string) []string {
 		}
 	}
 	return out
+}
+
+// applyProviderFilterMMX applies MULTICA_DAEMON_PROVIDERS to a probed
+// agent map for daemon startup: no filter = unchanged; a filter that
+// matches nothing is a hard error (a split daemon registering zero
+// runtimes must fail loudly, not silently).
+func applyProviderFilterMMX(agents map[string]AgentEntry) (map[string]AgentEntry, []string, error) {
+	providers := parseProviderFilter(os.Getenv("MULTICA_DAEMON_PROVIDERS"))
+	if len(providers) == 0 {
+		return agents, providers, nil
+	}
+	filtered := filterAgentsByProviders(agents, providers)
+	if len(filtered) == 0 {
+		return filtered, providers, fmt.Errorf("MULTICA_DAEMON_PROVIDERS=%v matched no installed agent CLI", providers)
+	}
+	return filtered, providers, nil
 }
 
 // filterAgentsByProviders restricts a probed agent map to the named
