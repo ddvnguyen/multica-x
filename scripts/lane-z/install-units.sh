@@ -38,8 +38,13 @@ install -m 0644 "$REPO_ROOT/deploy/dsh-z/dsh-z.env" "$AUTODEPLOY_BIN_DIR/dsh-z.e
 
 log "units -> $UNIT_DIR"
 mkdir -p "$UNIT_DIR"
+SERVICE_HOME="${SERVICE_HOME:-$HOME}"
+NODE_BIN="${NODE_BIN:-/usr/local/bin/node}"
+[ -x "$NODE_BIN" ] || NODE_BIN="/home/ddv/.nvm/versions/node/v24.15.0/bin/node"
 for u in dsh-z-autodeploy.service dsh-z-autodeploy.timer; do
-  sed "s|__BIN_DIR__|$AUTODEPLOY_BIN_DIR|g" "$SCRIPT_DIR/units/$u" > "$UNIT_DIR/.$u.tmp"
+  sed -e "s|__BIN_DIR__|$AUTODEPLOY_BIN_DIR|g" \
+      -e "s|__SERVICE_HOME__|$SERVICE_HOME|g" \
+      -e "s|__NODE_BIN__|$NODE_BIN|g" "$SCRIPT_DIR/units/$u" > "$UNIT_DIR/.$u.tmp"
   grep -q '__[A-Z_]*__' "$UNIT_DIR/.$u.tmp" && die "unsubstituted placeholder in $u"
   mv "$UNIT_DIR/.$u.tmp" "$UNIT_DIR/$u"
   chmod 600 "$UNIT_DIR/$u"
