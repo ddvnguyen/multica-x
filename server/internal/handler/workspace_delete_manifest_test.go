@@ -142,6 +142,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"tier_session_lease":                 workspaceDelete, // M-959: hour-quota lease ledger, workspace-owned via workspace_id.
 	"agent_mcp_server":                   workspaceDelete,
 	"moct_pending_notified":              workspaceDelete,
+	"mmx_agent_task_instance":            workspaceDelete, // M-916: keyed by task_id, removed with its task batch in DeleteTaskBatch.
 	"mcp_call_log":                       workspaceDelete,
 	"mcp_oauth_auth_code":                workspaceDelete,
 	"mcp_oauth_client":                   workspaceDeleteKeep, // Global OAuth DCR client registrations, not workspace-owned.

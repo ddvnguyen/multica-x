@@ -11,5 +11,6 @@ CREATE TABLE IF NOT EXISTS mmx_agent_task_instance (
     runtime_id UUID NOT NULL,
     claimed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS mmx_agent_task_instance_runtime_idx
-    ON mmx_agent_task_instance (runtime_id, instance_id);
+-- The (runtime_id, instance_id) lookup index lives in 971: a CREATE INDEX
+-- CONCURRENTLY cannot run inside the migrator's transaction, so repo rule
+-- puts it in its own single-statement migration file.
