@@ -384,6 +384,13 @@ deleted_issue_decision_responses AS (
 deleted_agent_github_token_audits AS (
     DELETE FROM agent_github_token_audit WHERE workspace_id = $1
 ),
+-- M-940 S3: agent tokens are workspace-scoped and carry no FK, like the
+-- broker audit rows. A workspace deleted while an agent still holds a live
+-- token must remove the token too, or it stays revocable-by-hash after its
+-- workspace is gone. Without this row the row lingers until its own expiry.
+deleted_agent_tokens AS (
+    DELETE FROM agent_token WHERE workspace_id = $1
+),
 deleted_orphan_task_supplement_capabilities AS (
     DELETE FROM task_supplement_capability WHERE workspace_id = $1
 ),
@@ -996,6 +1003,10 @@ DELETE FROM personal_access_token
 WHERE workspace_id = $1
 RETURNING token_hash;
 
+-- Delete agent tokens for the deleted workspace.
+DELETE FROM agent_token
+WHERE workspace_id = $1;
+
 -- name: DeleteWorkspaceMCPOAuthData :exec
 -- Delete workspace-bound MCP OAuth auth codes, tokens, and grants.
 WITH
@@ -1009,6 +1020,10 @@ WITH
     )
 DELETE FROM mcp_oauth_grant
 WHERE mcp_oauth_grant.workspace_id = $1;
+
+-- name: DeleteWorkspaceAgentTokens :exec
+DELETE FROM agent_token
+WHERE workspace_id = $1;
 
 -- name: DeleteWorkspaceMCPCallLogs :exec
 DELETE FROM mcp_call_log

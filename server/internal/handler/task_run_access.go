@@ -55,6 +55,10 @@ func isTaskTokenRequest(r *http.Request) bool {
 	return r.Header.Get("X-Actor-Source") == "task_token"
 }
 
+func isAgentTokenRequest(r *http.Request) bool {
+	return r.Header.Get("X-Actor-Source") == "agent_token"
+}
+
 // requestIsUser reports whether r acts as userID alone, for checks that grant
 // something because the caller owns it. A task token authenticates as its
 // runtime owner whoever triggered the run, so it qualifies only when the
@@ -68,7 +72,7 @@ func (h *Handler) requestIsUser(r *http.Request, userID pgtype.UUID) bool {
 	if run, ok := h.taskRun(r); ok {
 		return run.RecordsFor(userID)
 	}
-	if isTaskTokenRequest(r) {
+	if isTaskTokenRequest(r) || isMachineCredentialActor(r) {
 		return false
 	}
 	return requestUserID(r) == uuidToString(userID)

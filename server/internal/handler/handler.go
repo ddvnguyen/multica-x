@@ -998,6 +998,11 @@ func (h *Handler) resolveActor(r *http.Request, userID, workspaceID string) (act
 		// it directly without re-querying.
 		return "agent", r.Header.Get("X-Agent-ID")
 	}
+	if r.Header.Get("X-Actor-Source") == "agent_token" {
+		// Agent token middleware set X-Agent-ID from the token row.
+		// Trust it directly — the token is bound to the agent.
+		return "agent", r.Header.Get("X-Agent-ID")
+	}
 	agentID := r.Header.Get("X-Agent-ID")
 	if agentID == "" {
 		return "member", userID
@@ -1166,7 +1171,7 @@ func (h *Handler) requireWorkspaceMember(w http.ResponseWriter, r *http.Request,
 	// A task token is bound to one workspace (stamped into X-Workspace-ID by
 	// Auth). Membership in another workspace does not authorize the token to
 	// access resources outside its bound workspace.
-	if isTaskTokenRequest(r) {
+	if isTaskTokenRequest(r) || isAgentTokenRequest(r) {
 		boundUUID, boundErr := util.ParseUUID(r.Header.Get("X-Workspace-ID"))
 		wsUUID, wsErr := util.ParseUUID(workspaceID)
 		if boundErr != nil || wsErr != nil || boundUUID != wsUUID {

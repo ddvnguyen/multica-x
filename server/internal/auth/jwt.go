@@ -88,6 +88,21 @@ func GenerateAgentTaskToken() (string, error) {
 	return "mat_" + hex.EncodeToString(b), nil
 }
 
+// GenerateAgentToken creates a new long-lived agent token:
+// "mag_" + 40 random hex chars. Unlike the task token (mat_), which the
+// daemon injects per run and is scoped to one (agent_id, task_id) pair, a
+// mag_ token is minted by a human, bound to (agent_id, workspace_id), and
+// carries an explicit expiry (M-940 S3 / M-983). Automation that today acts
+// as the owner — CI notifiers, sweep scripts — authenticates with it and is
+// attributed to the agent; human-only routes refuse it.
+func GenerateAgentToken() (string, error) {
+	b := make([]byte, 20) // 20 bytes = 40 hex chars
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate agent token: %w", err)
+	}
+	return "mag_" + hex.EncodeToString(b), nil
+}
+
 // HashToken returns the hex-encoded SHA-256 hash of a token string.
 func HashToken(token string) string {
 	h := sha256.Sum256([]byte(token))

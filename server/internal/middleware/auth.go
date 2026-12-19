@@ -199,6 +199,67 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				return
 			}
 
+			// Agent API token: "mag_" prefix. Minted by a human at
+			// POST /api/agents/{id}/tokens and bound to one agent and one
+			// workspace; meant for headless automation scripts (CI
+			// notifiers, sweeps, screenshot jobs) that must act AS the
+			// agent, not as the human. The lookup only resolves rows that
+			// are active (revoked = FALSE AND expires_at > now()), so
+			// revoked or expired tokens fall through to the 401 below.
+			// The bound (agent_id, workspace_id, user_id) triple is
+			// stamped into request headers here, OVERRIDING whatever the
+			// client sent, and X-Actor-Source: agent_token marks the
+			// request as a machine credential so human-only route groups
+			// (see RequireHumanActor) reject it.
+			if strings.HasPrefix(tokenString, "mag_") {
+				if queries == nil {
+					http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+					return
+				}
+				hash := auth.HashToken(tokenString)
+				at, err := queries.GetAgentTokenByHash(r.Context(), hash)
+				if err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						slog.Warn("auth: invalid agent token", "path", r.URL.Path, "error", err)
+						http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+						return
+					}
+					if r.Context().Err() == context.Canceled && errors.Is(err, context.Canceled) {
+						w.WriteHeader(StatusClientClosedRequest)
+						return
+					}
+					slog.Warn("auth: agent token lookup unavailable", "path", r.URL.Path, "error", err)
+					http.Error(w, `{"error":"agent token lookup unavailable"}`, http.StatusServiceUnavailable)
+					return
+				}
+				userID := uuidToString(at.UserID)
+				if rejectDeniedUser(w, r, userID, "", "agent_token") {
+					return
+				}
+				// An agent token is bound to one agent and one workspace, and it
+				// has no cross-workspace opt-in or originator to authorize a
+				// retarget: every selector must name the bound workspace, or the
+				// request is refused. This is the same resolver the task-token
+				// branch uses (checkTaskTokenWorkspaceTarget, GitHub #9403),
+				// so a workspace named in one form and not another — a duplicated
+				// parameter, a mixed header/query pair, a non-canonical UUID —
+				// is caught in both paths instead of only the first value each.
+				// A mag_ run is never a trusted run, so it never retargets.
+				run := NewTaskRun(at.UserID, at.AgentID, pgtype.UUID{}, pgtype.UUID{})
+				run.BoundWorkspaceID = at.WorkspaceID
+				targetWorkspaceID, _, ok := checkTaskTokenWorkspaceTarget(w, r, queries, run)
+				if !ok {
+					return
+				}
+				r.Header.Set("X-User-ID", userID)
+				r.Header.Set("X-Agent-ID", uuidToString(at.AgentID))
+				r.Header.Set("X-Workspace-ID", targetWorkspaceID)
+				r.Header.Set("X-Actor-Source", "agent_token")
+				go queries.UpdateAgentTokenLastUsed(context.Background(), at.ID)
+				next.ServeHTTP(w, r)
+				return
+			}
+
 			// Cloud Node PAT: "mcn_" prefix. Verified by calling the
 			// Multica Cloud Fleet service — Cloud (not us) is the
 			// authoritative owner of the token's status and owner_id

@@ -206,11 +206,11 @@ func (h *Handler) ListWorkspaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A task token is bound to one workspace, and Auth stamps that workspace
-	// into X-Workspace-ID. List only that one, so an agent the owner started
-	// in one workspace never sees the owner's other workspaces.
+	// A task token or agent token is bound to one workspace, and Auth stamps
+	// that workspace into X-Workspace-ID. List only that one, so an agent the
+	// owner started in one workspace never sees the owner's other workspaces.
 	boundWorkspaceID := ""
-	if r.Header.Get("X-Actor-Source") == "task_token" {
+	if source := r.Header.Get("X-Actor-Source"); source == "task_token" || source == "agent_token" {
 		boundWorkspaceID = r.Header.Get("X-Workspace-ID")
 	} else if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" {
 		boundWorkspaceID = pat.WorkspaceID
@@ -1814,6 +1814,16 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 				_, err := tx.Exec(ctx, `DELETE FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, wsID)
 				return err
 			},
+		},
+		{
+			// M-940 S3: agent tokens are workspace-scoped and carry no FK, so
+			// the delete in the teardown is what removes them with the
+			// workspace. It sits in leaf data (after tasks and chat, before
+			// agent rows) so a token cannot outlive the workspace it belongs
+			// to, and it runs after delete tasks: a token outlives its
+			// runtime, and the agent rows come later.
+			name: "delete workspace agent tokens",
+			run:  func() error { return qtx.DeleteWorkspaceAgentTokens(ctx, wsID) },
 		},
 		{
 			name: "delete leaf data",
