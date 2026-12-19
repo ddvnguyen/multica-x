@@ -2022,6 +2022,13 @@ type MemberSearchAccess struct {
 	ChangedAt   pgtype.Timestamptz `json:"changed_at"`
 }
 
+type MmxAgentTaskInstance struct {
+	TaskID     pgtype.UUID        `json:"task_id"`
+	InstanceID pgtype.UUID        `json:"instance_id"`
+	RuntimeID  pgtype.UUID        `json:"runtime_id"`
+	ClaimedAt  pgtype.Timestamptz `json:"claimed_at"`
+}
+
 type MoctPendingNotified struct {
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	RecordID    string             `json:"record_id"`

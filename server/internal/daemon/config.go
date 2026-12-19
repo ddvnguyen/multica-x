@@ -165,7 +165,11 @@ type Config struct {
 	LaunchedBy      string                // "desktop" when spawned by the Electron app, empty for standalone
 	Profile         string                // profile name (empty = default)
 	Agents          map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, museapp (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
-	WorkspacesRoot  string                // base path for execution envs (default: ~/multica_workspaces)
+	Providers       []string
+	Generation      string
+	PeerInstanceID  string
+	PeerAddr        string
+	WorkspacesRoot  string // base path for execution envs (default: ~/multica_workspaces)
 	// SharedCacheRoot is the writable, shared tool-cache root (go-build, go-mod,
 	// pnpm-store). Opt-in via MULTICA_SHARED_CACHE_ROOT; never derived from the
 	// workspaces root and never deleted by the daemon (M-991, M-1012). When set,
@@ -393,6 +397,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// Discover installed agent CLIs. Extracted so the periodic workspace sync
 	// can re-run the same discovery on a live daemon (MUL-5439).
 	agents := probeAgentCLIs()
+	agents, providers, err := applyProviderFilterMMX(agents)
+	if err != nil {
+		return Config{}, err
+	}
 	if len(agents) == 0 && !overrides.AllowNoAgents {
 		return Config{}, fmt.Errorf("no agent CLI found: install claude, codebuddy, codearts, codex, copilot, opencode, deveco, openclaw, hermes, pi, omp, cursor-agent, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, or zcode and ensure it is on PATH")
 	}
@@ -892,6 +900,11 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		RuntimeName:                     runtimeName,
 		Profile:                         profile,
 		Agents:                          agents,
+		Providers:                       providers,
+		Generation:                      strings.TrimSpace(os.Getenv("MULTICA_DAEMON_GENERATION")),
+		PeerInstanceID:                  strings.TrimSpace(os.Getenv("MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID")),
+		PeerAddr:                        strings.TrimSpace(os.Getenv("MULTICA_DAEMON_PREDECESSOR_ADDR")),
+		DrainControlFile:                strings.TrimSpace(os.Getenv("MULTICA_DRAIN_CONTROL_FILE")),
 		WorkspacesRoot:                  workspacesRoot,
 		SharedCacheRoot:                 sharedCacheRoot,
 		SharedPnpmStoreDir:              sharedPnpmStoreDir,

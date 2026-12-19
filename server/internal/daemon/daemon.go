@@ -43,7 +43,6 @@ import (
 	"github.com/multica-ai/multica/server/pkg/httptransport"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
-	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
 	"github.com/multica-ai/multica/server/pkg/skillbundle"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
@@ -182,84 +181,6 @@ func taskScopedAuthToken(task Task) (string, error) {
 		return "", errors.New("server provided non-task-scoped auth token")
 	}
 	return token, nil
-}
-
-// claudeAutoCompactWindowEnv is Claude Code's auto-compact window in tokens.
-// Claude Code compacts at that window minus 33k (see
-// sessionpolicy.ClaudeAutoCompactWindowOffset), so the env value is derived
-// from the resolved policy's trigger rather than hard-coded. An agent can
-// raise the bound again through custom_env, which layers on top.
-const claudeAutoCompactWindowEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
-
-// claudePromptCacheTTLEnv selects the provider cache-write TTL Claude Code
-// asks for: "5m" or "1h" (M-684 S2). Unset keeps the provider default, and
-// custom_env still wins because it layers on top of this environment.
-const claudePromptCacheTTLEnv = "CLAUDE_CODE_PROMPT_CACHE_TTL"
-
-// applySessionPolicyEnv turns the resolved session policy into the provider
-// environment knobs this daemon can honour (M-684 S2).
-//
-// It writes into the task's base environment, which the agent's custom_env
-// layers on top of, so custom_env still wins — the same precedence the
-// pre-policy auto-compact default had. Settings the harness cannot honour are
-// reported by sessionPolicyNoOps, which the run log records.
-func applySessionPolicyEnv(env map[string]string, provider string, policy *sessionpolicy.Policy) {
-	autoCompact, cacheWrite := sessionPolicyValues(policy)
-	if provider != "claude" {
-		// Codex takes auto-compact as a launch argument; nothing else has a
-		// verified environment knob.
-		return
-	}
-	env[claudeAutoCompactWindowEnv] = strconv.FormatInt(sessionpolicy.ClaudeAutoCompactWindow(autoCompact), 10)
-	if cacheWrite == sessionpolicy.CacheWrite5m || cacheWrite == sessionpolicy.CacheWrite1h {
-		env[claudePromptCacheTTLEnv] = cacheWrite
-	}
-}
-
-// sessionPolicyValues reads the two backend-facing settings off the resolved
-// policy, filling in the built-ins for a claim that carries none.
-func sessionPolicyValues(policy *sessionpolicy.Policy) (autoCompact int64, cacheWrite string) {
-	autoCompact = int64(sessionpolicy.DefaultAutoCompactTokens)
-	cacheWrite = sessionpolicy.CacheWriteProviderDefault
-	if policy == nil {
-		return autoCompact, cacheWrite
-	}
-	if policy.CacheWritePolicy != nil {
-		cacheWrite = *policy.CacheWritePolicy
-	}
-	return policy.AutoCompact(), cacheWrite
-}
-
-// sessionPolicyAutoCompact is the resolved auto-compact trigger for a harness
-// that takes it as an argument. A claim with no policy (an older server) returns
-// 0 so the backend sends nothing at all: S1 pinned no trigger, and inventing the
-// built-in one here would silently change what an older server's run does.
-func sessionPolicyAutoCompact(policy *sessionpolicy.Policy) int64 {
-	if policy == nil {
-		return 0
-	}
-	return policy.AutoCompact()
-}
-
-// sessionPolicyNoOps names every resolved setting the harness cannot honour,
-// so the run log records the no-op instead of the operator believing it took
-// effect. An unset/default setting is not a no-op — there is nothing to wire.
-func sessionPolicyNoOps(provider string, policy *sessionpolicy.Policy) []string {
-	autoCompact, cacheWrite := sessionPolicyValues(policy)
-	var noops []string
-	if provider != "claude" && provider != "codex" && autoCompact != sessionpolicy.DefaultAutoCompactTokens {
-		noops = append(noops, fmt.Sprintf("auto_compact_tokens %d: no verified auto-compact knob for %s", autoCompact, provider))
-	}
-	switch cacheWrite {
-	case sessionpolicy.CacheWriteProviderDefault:
-	case sessionpolicy.CacheWriteOff:
-		noops = append(noops, "cache_write_policy off: no verified cache-disable switch for "+provider)
-	default:
-		if provider != "claude" {
-			noops = append(noops, fmt.Sprintf("cache_write_policy %s: no verified cache-TTL knob for %s", cacheWrite, provider))
-		}
-	}
-	return noops
 }
 
 // taskMessageFlushInterval bounds how often live transcript chunks are batched
@@ -913,8 +834,12 @@ type Daemon struct {
 	heldTasks            map[string]struct{}
 	claimRecoveryPending bool
 
-	cancelFunc context.CancelFunc // set by Run(); called by triggerRestart
-	rootCtx    context.Context    // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
+	cancelFunc           context.CancelFunc // set by Run(); called by triggerRestart
+	instanceID           string
+	peerInstanceID       string
+	skipDeregister       atomic.Bool
+	retireStopHeartbeats atomic.Bool
+	rootCtx              context.Context // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
 	// restartMu guards restartBinary. Two goroutines can reach triggerRestart —
 	// the server-triggered handleUpdate and the autoUpdateLoop — and
 	// trySelfReload reads RestartBinary() from the latter to avoid racing the
@@ -1162,6 +1087,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.runner = taskRunnerFunc(d.runTask)
 	d.runUpdateFn = d.runUpdate
 	client.HostStats = d.cachedHostStats
+	d.initInstanceMMX()
 	return d
 }
 
@@ -2500,6 +2426,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	if tcpAddr, ok := healthLn.Addr().(*net.TCPAddr); ok {
 		drainPort = tcpAddr.Port
 	}
+	d.capturePeerInstanceMMX()
 	if err := d.publishDrainControl(drainPort); err != nil {
 		// Non-fatal: deploys without the credential simply abort before
 		// stopping the daemon, so they can never pause claims blindly.
@@ -2571,6 +2498,9 @@ func (d *Daemon) RestartBinary() string {
 
 // deregisterRuntimes notifies the server that all runtimes are going offline.
 func (d *Daemon) deregisterRuntimes() {
+	if d.shouldSkipDeregisterMMX() {
+		return
+	}
 	runtimeIDs := d.allRuntimeIDs()
 	if len(runtimeIDs) == 0 {
 		d.logger.Debug("deregister: no runtimes to deregister")
@@ -5099,7 +5029,7 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) erro
 		// at in_progress until the slow heartbeat sweeper or the in-flight
 		// task timeout (2.5h) kicks in.
 		for _, rid := range runtimeIDs {
-			res, err := d.client.RecoverOrphans(ctx, rid)
+			res, err := d.client.RecoverOrphansWithAlive(ctx, rid, d.alivePeerInstanceIDsMMX())
 			if err != nil {
 				d.logger.Warn("recover-orphans failed", "runtime_id", rid, "error", err)
 				continue
@@ -5224,6 +5154,9 @@ type heartbeatRoundState struct {
 // protocol.DaemonHeartbeatMaxBatchRuntimes runtimes. It returns the wait
 // before the next round, and whether a request failed transiently.
 func (d *Daemon) runHeartbeatRound(ctx context.Context, state *heartbeatRoundState) (time.Duration, bool) {
+	if d.retireStopHeartbeatsMMX() {
+		return state.interval, false
+	}
 	// Runtimes with a recent WebSocket ack are skipped: the WS path keeps
 	// last_seen_at fresh and delivers actions, so the HTTP write would be a
 	// duplicate. If the WS heartbeat goes silent the freshness window expires

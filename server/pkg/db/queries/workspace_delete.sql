@@ -267,6 +267,9 @@ deleted_task_context_receipts AS (
 ),
 deleted_task_step_telemetry AS (
     DELETE FROM task_step_telemetry WHERE task_id IN (SELECT id FROM batch)
+),
+deleted_mmx_task_instances AS (
+    DELETE FROM mmx_agent_task_instance WHERE task_id IN (SELECT id FROM batch)
 )
 DELETE FROM agent_task_queue WHERE id IN (SELECT id FROM batch);
 

@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS mmx_agent_task_instance_runtime_idx;

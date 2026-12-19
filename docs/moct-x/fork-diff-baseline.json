@@ -2,6 +2,6 @@
   "upstream_base": "c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b",
   "upstream_tag": "v0.16.1",
   "modified_files": 1020,
-  "changed_lines": 72058,
-  "note": "Raised for PR #616 (M-1027) with Claude Architect approval: shadow-root event-target fixes in upstream files with no fork-only seam. Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline; lower this when a seam extraction shrinks the fork diff."
+  "changed_lines": 72069,
+  "note": "72056 after the M-916 S5b session-policy seam extraction; +7 for the mandatory workspace-delete cleanup registration of mmx_agent_task_instance; +6 for M-916 re-review hooks (971 concurrentIndexCleanups entry in cmd/migrate/main.go and the redelivery holdback/restamp call sites in task.go; all logic lives in fork *_mmx.go files). Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline; lower this when a seam extraction shrinks the fork diff."
 }

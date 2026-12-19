@@ -33,6 +33,10 @@ func (h *Handler) RecoverOrphanedTasks(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.requireDaemonRuntimeAccess(w, r, runtimeID); !ok {
 		return
 	}
+	aliveIDs, ok := parseAliveInstanceIDsMMX(w, r)
+	if !ok {
+		return
+	}
 
 	// S3-C (M-139): runtimes that declare the detached capability launch their
 	// tasks in their own transient systemd user scope, so a row here may still
@@ -58,7 +62,7 @@ func (h *Handler) RecoverOrphanedTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := h.TaskService.RecoverOrphanedTasksForRuntime(r.Context(), parseUUID(runtimeID))
+	rows, err := h.TaskService.RecoverOrphanedTasksForRuntimeAlive(r.Context(), parseUUID(runtimeID), aliveIDs)
 	if err != nil {
 		slog.Warn("recover-orphans failed", "runtime_id", runtimeID, "error", err)
 		writeError(w, http.StatusInternalServerError, "recover orphans failed")

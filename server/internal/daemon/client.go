@@ -115,7 +115,9 @@ type Client struct {
 	version  string
 	os       string
 
-	detachedRuntime bool
+	detachedRuntime  bool
+	instanceID       string
+	aliveInstanceIDs []string
 
 	// HostStats is an optional callback the daemon sets so heartbeats can
 	// attach a cached host telemetry sample (M-832).
@@ -254,7 +256,7 @@ func (c *Client) ClaimTask(ctx context.Context, runtimeID string) (*Task, error)
 	var resp struct {
 		Task *Task `json:"task"`
 	}
-	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/tasks/claim", runtimeID), map[string]any{}, &resp); err != nil {
+	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/tasks/claim", runtimeID), c.stampInstanceID(map[string]any{}), &resp); err != nil {
 		return nil, err
 	}
 	return resp.Task, nil
@@ -370,7 +372,7 @@ func claimTasksBody(daemonID string, runtimeIDs []string, maxTasks int, forceRec
 	if len(forceRecheckIDs) > 0 {
 		body["force_recheck_runtime_ids"] = forceRecheckIDs
 	}
-	return body
+	return stampClaimBodyMMX(body)
 }
 
 // isStepTelemetryUnsupported reports whether err is a 404 from the step
@@ -1049,11 +1051,7 @@ type RecoverOrphansResult struct {
 // auto-retry eligible tasks. A detached-capable runtime's running tasks are
 // not failed; they are returned in RecoverOrphansResult.RunningDetached.
 func (c *Client) RecoverOrphans(ctx context.Context, runtimeID string) (RecoverOrphansResult, error) {
-	var res RecoverOrphansResult
-	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/recover-orphans", runtimeID), map[string]any{}, &res); err != nil {
-		return RecoverOrphansResult{}, err
-	}
-	return res, nil
+	return c.RecoverOrphansWithAlive(ctx, runtimeID, c.aliveInstanceIDs)
 }
 
 // GetTaskStatus returns the current status of a task. Used by the daemon to
