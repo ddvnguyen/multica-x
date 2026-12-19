@@ -108,3 +108,14 @@ func isRetryableStatus(code int) bool {
 func isRetryableErr(err error) bool {
 	return err != nil
 }
+
+
+func init() {
+	// M-916 S5: wrap the fork-owned DefaultTransport with bounded transient-error
+	// retry without editing the upstream client.go (fork diff ratchet). The
+	// original function value is captured first, then replaced.
+	original := DefaultTransport
+	DefaultTransport = func() http.RoundTripper {
+		return newRetryTransport(original())
+	}
+}
