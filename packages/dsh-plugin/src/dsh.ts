@@ -77,12 +77,18 @@ export interface DshHostContext {
   /** Present in the shipped Web composition; absent in other hosts. */
   connection?: DshConnection;
   /**
-   * Look up an optional service without declaring it in `inject` (Cordis
-   * `ctx.reflect.get`). Optional because structural test hosts may not expose
-   * it; callers must not fall back to a direct property read, which Cordis
-   * throws for undeclared services.
+   * Open an optional child scope for a service without declaring it in the
+   * plugin `inject` export (Cordis `ctx.inject`). The callback runs only once
+   * the named service exists — whenever that is, including after `apply` —
+   * and never when it is absent, so the host plugin still activates on hosts
+   * without the service. Optional because structural test hosts may not
+   * expose it; callers must not fall back to a direct property read on the
+   * root context, which Cordis throws for undeclared services.
    */
-  reflect?: { get(name: string, strict?: boolean): unknown };
+  inject?: (
+    names: readonly string[],
+    callback: (scope: DshHostContext & { readonly externalWriters: DshExternalWriters }) => void,
+  ) => unknown;
 }
 
 /** One additive slot registration, in the shape dsh's slot registry takes. */

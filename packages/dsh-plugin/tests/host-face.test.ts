@@ -16,8 +16,9 @@ function host(overrides: Partial<DshHostContext> = {}): DshHostContext {
     },
     ...overrides,
   } as DshHostContext;
-  // Real Cordis contexts throw on a direct read of an undeclared service; the
-  // context also has no `ctx.get` method (the registry is `ctx.reflect`).
+  // Real Cordis contexts throw on a direct read of an undeclared service on
+  // the root context; the service is only readable inside the child scope
+  // opened with `ctx.inject(["externalWriters"], …)`.
   Object.defineProperty(ctx, "externalWriters", {
     configurable: true,
     get() {
@@ -35,30 +36,63 @@ describe("host face registration", () => {
 
   it("activates and serves routes when the host has no externalWriters service", () => {
     const ctx = host();
-    expect("get" in ctx).toBe(false);
     expect(() => apply(ctx, CONFIG)).not.toThrow();
     expect(ctx.effect).toHaveBeenCalledTimes(1);
   });
 
-  it("reads externalWriters through ctx.reflect.get and registers the delegate", () => {
+  it("activates without registering when the externalWriters scope never fires", () => {
+    // A host without the service never runs the inject callback.
+    const injectFn = vi.fn(() => undefined);
+    const ctx = host({ inject: injectFn });
+
+    expect(() => apply(ctx, CONFIG)).not.toThrow();
+
+    expect(injectFn).toHaveBeenCalledTimes(1);
+    expect(injectFn).toHaveBeenCalledWith(["externalWriters"], expect.any(Function));
+    expect(ctx.effect).toHaveBeenCalledTimes(1);
+  });
+
+  it("registers the delegate when externalWriters is provided after apply (late provision)", () => {
     const register = vi.fn(() => () => {});
     const writers: DshExternalWriters = { register };
-    const get = vi.fn((name: string) => (name === "externalWriters" ? writers : undefined));
-    const ctx = host({ reflect: { get } });
+    let onService: ((scope: DshHostContext & { readonly externalWriters: DshExternalWriters }) => void) | undefined;
+    const injectFn = vi.fn(
+      (
+        _names: readonly string[],
+        callback: (scope: DshHostContext & { readonly externalWriters: DshExternalWriters }) => void,
+      ) => {
+        onService = callback;
+      },
+    );
+    const ctx = host({ inject: injectFn });
 
     apply(ctx, CONFIG);
 
-    expect(get).toHaveBeenCalledWith("externalWriters");
+    // Not yet provided: nothing registered, but the transport is live.
+    expect(register).not.toHaveBeenCalled();
+    expect(ctx.effect).toHaveBeenCalledTimes(1);
+    if (onService === undefined) throw new Error("apply did not open the externalWriters scope");
+
+    // The service appears later; Cordis fires the scope callback with a child
+    // context that can read `externalWriters`.
+    const scope = {
+      effect: vi.fn((fn: () => (() => void) | void) => {
+        fn();
+      }),
+      externalWriters: writers,
+    } as unknown as DshHostContext & { readonly externalWriters: DshExternalWriters };
+    onService(scope);
+
     expect(register).toHaveBeenCalledTimes(1);
-    expect(ctx.effect).toHaveBeenCalledTimes(2);
+    expect(scope.effect).toHaveBeenCalledTimes(1);
   });
 
-  it("does not register a delegate when the server is unconfigured", () => {
-    const register = vi.fn(() => () => {});
-    const ctx = host({ reflect: { get: (name) => (name === "externalWriters" ? { register } : undefined) } });
+  it("does not open the externalWriters scope when the server is unconfigured", () => {
+    const injectFn = vi.fn(() => undefined);
+    const ctx = host({ inject: injectFn });
 
     apply(ctx, {});
 
-    expect(register).not.toHaveBeenCalled();
+    expect(injectFn).not.toHaveBeenCalled();
   });
 });
