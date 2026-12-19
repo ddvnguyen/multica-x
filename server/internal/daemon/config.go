@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -165,6 +166,14 @@ type Config struct {
 	LaunchedBy      string                // "desktop" when spawned by the Electron app, empty for standalone
 	Profile         string                // profile name (empty = default)
 	Agents          map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, museapp (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
+	// Providers restricts which probed providers this daemon advertises
+	// (MULTICA_DAEMON_PROVIDERS, comma-separated; empty = all). The
+	// generational dsh-runtime daemon sets it to "dsh" so only the dsh
+	// runtime is split onto multica-daemon-dsh@<gen>.service (M-916 S5b);
+	// every other provider stays on the main multica-daemon.service.
+	Providers        []string
+	Generation       string // MULTICA_DAEMON_GENERATION; label only, published in the drain control file
+	PeerInstanceID   string // MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID; previous generation's instance id when its drain file lives on a per-gen path the successor cannot read directly
 	WorkspacesRoot  string                // base path for execution envs (default: ~/multica_workspaces)
 	// SharedCacheRoot is the writable, shared tool-cache root (go-build, go-mod,
 	// pnpm-store). Opt-in via MULTICA_SHARED_CACHE_ROOT; never derived from the
@@ -315,6 +324,10 @@ type Overrides struct {
 	RuntimeName                    string
 	Profile                        string // profile name (empty = default)
 	HealthPort                     int    // health check port (0 = use default)
+	// HealthPortExplicit marks HealthPort as deliberately set (including
+	// 0 = bind an ephemeral port, M-916 S5b generational daemons), so
+	// LoadConfig does not fall back to the profile-derived port.
+	HealthPortExplicit bool
 	// AllowNoAgents is reserved for read-only local configuration probes. Daemon
 	// startup keeps the default false and still refuses to run with no agent CLI.
 	AllowNoAgents bool
@@ -393,6 +406,17 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// Discover installed agent CLIs. Extracted so the periodic workspace sync
 	// can re-run the same discovery on a live daemon (MUL-5439).
 	agents := probeAgentCLIs()
+	// M-916 S5b: optional provider split. A generational dsh-runtime
+	// daemon advertises only "dsh"; an empty filtered set is a hard
+	// error (same stance as no agents at all) so a misconfigured unit
+	// fails loudly instead of registering zero runtimes.
+	providers := parseProviderFilter(os.Getenv("MULTICA_DAEMON_PROVIDERS"))
+	if len(providers) > 0 {
+		agents = filterAgentsByProviders(agents, providers)
+		if len(agents) == 0 {
+			return Config{}, fmt.Errorf("MULTICA_DAEMON_PROVIDERS=%v matched no installed agent CLI: install the provider(s) or unset the filter", providers)
+		}
+	}
 	if len(agents) == 0 && !overrides.AllowNoAgents {
 		return Config{}, fmt.Errorf("no agent CLI found: install claude, codebuddy, codearts, codex, copilot, opencode, deveco, openclaw, hermes, pi, omp, cursor-agent, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, or zcode and ensure it is on PATH")
 	}
@@ -712,9 +736,23 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 
-	// Health port: override > default
+	// Health port: explicit override (0 = ephemeral) > env > override >
+	// default. The generational dsh daemon sets
+	// MULTICA_DAEMON_HEALTH_PORT=0 so <gen> and <gen+1> never collide on a
+	// profile-derived port; the actual port is published in the drain
+	// control file (M-916 S5b).
 	healthPort := DefaultHealthPort
 	if overrides.HealthPort > 0 {
+		healthPort = overrides.HealthPort
+	}
+	if raw, ok := os.LookupEnv("MULTICA_DAEMON_HEALTH_PORT"); ok && strings.TrimSpace(raw) != "" {
+		p, pErr := strconv.Atoi(strings.TrimSpace(raw))
+		if pErr != nil || p < 0 || p > 65535 {
+			return Config{}, fmt.Errorf("MULTICA_DAEMON_HEALTH_PORT must be an integer in [0,65535] (got %q)", raw)
+		}
+		healthPort = p
+	}
+	if overrides.HealthPortExplicit {
 		healthPort = overrides.HealthPort
 	}
 
@@ -892,6 +930,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		RuntimeName:                     runtimeName,
 		Profile:                         profile,
 		Agents:                          agents,
+		Providers:                       providers,
+		Generation:                      strings.TrimSpace(os.Getenv("MULTICA_DAEMON_GENERATION")),
+		PeerInstanceID:                  strings.TrimSpace(os.Getenv("MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID")),
+		DrainControlFile:                strings.TrimSpace(os.Getenv("MULTICA_DRAIN_CONTROL_FILE")),
 		WorkspacesRoot:                  workspacesRoot,
 		SharedCacheRoot:                 sharedCacheRoot,
 		SharedPnpmStoreDir:              sharedPnpmStoreDir,

@@ -2525,11 +2525,18 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// drain control file before publishing ours overwrites it. At
 	// registration time this process passes it as an alive instance so
 	// recover-orphans spares tasks the previous generation still runs.
+	// M-916 S5b: generational daemons publish to per-gen drain files, so
+	// the rollout (dsh-runtime-ctl) hands the predecessor id over via
+	// MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID instead; that wins when set.
 	if controlPath, pathErr := d.drainControlPath(); pathErr == nil {
 		if peer := readDrainControlInstanceID(controlPath); peer != "" && peer != d.instanceID {
 			d.peerInstanceID = peer
 			d.logger.Info("previous daemon generation instance detected", "instance_id", d.instanceID, "peer_instance_id", peer)
 		}
+	}
+	if peer := d.cfg.PeerInstanceID; peer != "" && peer != d.instanceID {
+		d.peerInstanceID = peer
+		d.logger.Info("previous daemon generation instance passed by rollout", "instance_id", d.instanceID, "peer_instance_id", peer)
 	}
 	if err := d.publishDrainControl(drainPort); err != nil {
 		// Non-fatal: deploys without the credential simply abort before

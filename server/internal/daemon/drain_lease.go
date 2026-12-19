@@ -104,7 +104,11 @@ func (d *Daemon) publishDrainControl(port int) error {
 		Port       int    `json:"port"`
 		Token      string `json:"token"`
 		InstanceID string `json:"instance_id,omitempty"`
-	}{Port: port, Token: token, InstanceID: d.instanceID})
+		// M-916 S5b: generational rollout reads these to find the live
+		// generation and to pass the predecessor instance id onward.
+		Generation string `json:"generation,omitempty"`
+		DaemonID   string `json:"daemon_id,omitempty"`
+	}{Port: port, Token: token, InstanceID: d.instanceID, Generation: d.cfg.Generation, DaemonID: d.cfg.DaemonID})
 	if err != nil {
 		return err
 	}

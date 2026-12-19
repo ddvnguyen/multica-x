@@ -44,6 +44,19 @@ func TestBindDaemonHealthPortFallsBackWithoutReleasingListener(t *testing.T) {
 	}
 }
 
+// M-916 S5b: preferred=0 is an ephemeral bind (generational daemons);
+// the reported port must be the listener's actual port, never 0.
+func TestBindDaemonHealthPortZeroIsEphemeral(t *testing.T) {
+	ln, port, err := bindDaemonHealthPort(0, net.Listen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if port == 0 || port != ln.Addr().(*net.TCPAddr).Port {
+		t.Fatalf("ephemeral bind port=%d listener=%v", port, ln.Addr())
+	}
+}
+
 func TestResolveHealthPortValidatesRecordAndFallsBack(t *testing.T) {
 	mkProfiles(t, "desktop-api.multica.ai")
 	profile := "desktop-api.multica.ai"

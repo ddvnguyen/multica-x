@@ -47,6 +47,42 @@ health endpoints and MOCT `/team/v1/health` (`deploy/dsh-z/deploy.sh:599-603`).
 - **Wrong lane:** use the lane CLI wrapper and inspect its target before any
   state-changing operation (`deploy/dsh-z/lane-cli.sh:5-14`).
 
+## Generational dsh runtime (M-916 S5b)
+
+The `dsh` provider — and only `dsh` — runs on generational
+`multica-daemon-dsh@<gen>.service` units
+(`deploy/systemd/multica-daemon-dsh@.service`), driven by
+`scripts/dsh-runtime-ctl.sh`. Every other provider stays on the main
+`multica-daemon.service`; the template drop-in
+`deploy/systemd/m828-single-runtime.conf` pins `MULTICA_DSH_PATH` to a
+nonexistent path there once the split is applied on the host.
+
+- **Rollout:** `scripts/dsh-runtime-ctl.sh rollout <gen+1> --binary <multica> --sha <sha>`
+  stages an immutable `releases/<sha>` binary under
+  `~/.multica/dsh-runtime/`, writes `gens/<gen>/env`
+  (`MULTICA_DAEMON_PROVIDERS=dsh`, ephemeral health port, per-gen drain
+  file, the shared per-machine `daemon_id`, and the predecessor's
+  instance id), starts the new generation on its own `dsh-gen<gen>`
+  profile, waits for its health endpoint, then retires the predecessor
+  via `POST /drain/retire` (permanent claim barrier; finishes active
+  tasks, drains the terminal report store, exits 0 without
+  deregistering). It never kills a daemon. `--dry-run` prints the plan.
+- **Status:** `scripts/dsh-runtime-ctl.sh status`.
+- **Split apply (host, after the first rollout is healthy):** install the
+  updated `m828-single-runtime.conf` drop-in, `daemon-reload`, restart
+  `multica-daemon.service` (drops the dsh runtime row from the main
+  daemon), then verify a dsh task runs on the generational unit and a
+  non-dsh provider still runs on the main daemon.
+- **Rollback:** restore the previous `m828` drop-in
+  (`MULTICA_DSH_PATH=<dsh-wrapper>`, `MESSAGE_SINK=dsh`), restart the
+  main daemon, and stop the generational units.
+- **Not yet done:** the disabled S3-C detached scope
+  (`server/pkg/agent/dsh_detached*.go`,
+  `server/internal/daemon/detached_recover.go`) is deleted only after a
+  live blue-green rollout proves the lane checks (long task survives a
+  backend restart and a `<gen+1>` rollout, successor runs concurrently,
+  predecessor exits 0 on idle); until then it remains the fallback.
+
 ## Unverified
 
 - Live lane state, credentials, production topology and current profile package

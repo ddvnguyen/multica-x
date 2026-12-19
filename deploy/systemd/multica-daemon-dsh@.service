@@ -1,0 +1,48 @@
+# multica-daemon-dsh@<gen>.service — generational dsh-runtime daemon (M-916 S5b).
+#
+# One instance per generation. Strictly the `dsh` provider: every other
+# provider stays on the main multica-daemon.service (see
+# m828-single-runtime.conf). A rollout starts <gen+1> next to <gen>, then
+# POSTs /drain/retire to <gen>, which finishes its active tasks and exits 0
+# without deregistering — the successor shares the same per-machine
+# daemon_id, so agents pinned to this machine's dsh runtime_id route
+# seamlessly. Driven by scripts/dsh-runtime-ctl.sh (do not hand-start
+# generations without it: it stages the release, writes the per-gen env
+# file, and retires the predecessor only after the successor is healthy).
+#
+# Layout under %h/.multica/dsh-runtime/ (created by dsh-runtime-ctl):
+#   releases/<sha>/multica      immutable release binary
+#   gens/<gen>/current          symlink -> ../../releases/<sha>
+#   gens/<gen>/env              EnvironmentFile written by the ctl
+#   gens/<gen>/daemon-drain.json  per-gen drain credential (0600)
+# Each generation runs its own daemon profile (dsh-gen<gen>) so profile
+# lock, pid and health-port records never collide while two generations
+# coexist; MULTICA_DAEMON_ID is pinned from the shared machine id file so
+# all generations register the same daemon_id.
+#
+# Install: dsh-runtime-ctl copies this file to
+# ~/.config/systemd/user/multica-daemon-dsh@.service (or install it by
+# hand, then `systemctl --user daemon-reload`).
+
+[Unit]
+Description=Multica generational dsh runtime daemon (gen %i)
+After=network-online.target
+Wants=network-online.target
+# Retire exits 0 on purpose; a crash must not resurrect a retired
+# generation next to its successor.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.multica/dsh-runtime/gens/%i/env
+ExecStart=%h/.multica/dsh-runtime/gens/%i/current/multica daemon start --foreground --profile dsh-gen%i --no-auto-reload
+Restart=on-failure
+RestartSec=10
+# A retiring generation drains its in-flight tasks before exiting 0;
+# give it room (matches the main daemon's override.conf rationale).
+TimeoutStopSec=180
+KillMode=process
+
+[Install]
+WantedBy=default.target
