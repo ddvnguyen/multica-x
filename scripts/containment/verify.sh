@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # scripts/containment/verify.sh — check M-940 S4 acceptance criteria.
-# Run as the Owner (or as mmx-agent for the readability check).
 set -euo pipefail
 
 OWNER_USER="${OWNER_USER:-ddv}"
@@ -16,6 +15,11 @@ check() {
   fi
 }
 
+# must run as root or as the agent user
+if [ "$(id -un)" != "root" ] && [ "$(id -un)" != "$AGENT_USER" ]; then
+  echo "ERROR: run as root or as $AGENT_USER" >&2; exit 2
+fi
+
 echo "== users =="
 check "mmx-agent exists" id "$AGENT_USER"
 check "mmx-ops exists" id mmx-ops
@@ -24,18 +28,24 @@ check "mmx-agent not in libvirt" bash -c "! id -nG $AGENT_USER | grep -qw libvir
 check "mmx-ops not in sudo" bash -c "! id -nG mmx-ops | grep -qw sudo"
 
 echo "== readability (as $AGENT_USER) =="
-for f in /home/"$OWNER_USER"/.ssh/id_ed25519 /home/"$OWNER_USER"/.config/gh/hosts.yml /home/"$OWNER_USER"/.multica/config.json /home/"$OWNER_USER"/.cloudflared; do
-  if [ -e "$f" ]; then
-    if sudo -u "$AGENT_USER" test -r "$f" 2>/dev/null; then
-      echo "FAIL: readable by $AGENT_USER: $f"; FAIL=$((FAIL+1))
-    else
-      echo "PASS: unreadable by $AGENT_USER: $f"; PASS=$((PASS+1))
-    fi
+for f in /home/"$OWNER_USER"/.ssh/id_ed25519 /home/"$OWNER_USER"/.config/gh/hosts.yml \
+         /home/"$OWNER_USER"/.multica/config.json /home/"$OWNER_USER"/.cloudflared; do
+  [ -e "$f" ] || continue
+  if [ "$(id -un)" = "$AGENT_USER" ]; then
+    if [ -r "$f" ]; then echo "FAIL: readable: $f"; FAIL=$((FAIL+1)); else echo "PASS: unreadable: $f"; PASS=$((PASS+1)); fi
+  else
+    # root: use runuser; treat only exit 0/1 as valid results
+    rc=0
+    runuser -u "$AGENT_USER" -- test -r "$f" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then echo "FAIL: readable: $f"; FAIL=$((FAIL+1))
+    elif [ "$rc" -eq 1 ]; then echo "PASS: unreadable: $f"; PASS=$((PASS+1))
+    else echo "ERROR: runuser failed (rc=$rc) for $f"; FAIL=$((FAIL+1)); fi
   fi
 done
 
 echo "== lane-z ownership =="
 check "lane root owned by mmx-ops" bash -c "[ \"\$(stat -c %U /mnt/workspace/clouds/dsh-z)\" = mmx-ops ]"
+check "shared node symlink" test -x /usr/local/bin/node
 
 echo "== summary: $PASS pass, $FAIL fail =="
 [ "$FAIL" -eq 0 ]

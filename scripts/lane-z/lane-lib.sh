@@ -97,8 +97,11 @@ render_lane_web_unit() { # $1 = release dir; flips lane-web/current
   out="$HOME/.config/systemd/user/${LANE_WEB_UNIT:?LANE_WEB_UNIT required}"
   tmp="$out.tmp.$$"
   mkdir -p "$(dirname "$out")"
+  NODE_BIN="${NODE_BIN:-/usr/local/bin/node}"
+  [ -x "$NODE_BIN" ] || NODE_BIN="/home/ddv/.nvm/versions/node/v24.15.0/bin/node"
   sed -e "s|__RELEASE_DIR__|$cur|g" \
-      -e "s|__WEB_ENV__|$LANE_ROOT/lane-web/env|g" "$tmpl" > "$tmp"
+      -e "s|__WEB_ENV__|$LANE_ROOT/lane-web/env|g" \
+      -e "s|__NODE_BIN__|$NODE_BIN|g" "$tmpl" > "$tmp"
   if grep -q '__[A-Z_]*__' "$tmp"; then
     log "render_lane_web_unit: unsubstituted placeholder in the rendered unit"
     rm -f "$tmp"

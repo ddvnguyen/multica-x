@@ -312,6 +312,8 @@ install_unit() { # $1=template $2=target $3..=substitutions (NAME=VALUE)
 }
 
 mkdir -p "$UNIT_DIR"
+NODE_BIN="${NODE_BIN:-/usr/local/bin/node}"
+[ -x "$NODE_BIN" ] || NODE_BIN="/home/ddv/.nvm/versions/node/v24.15.0/bin/node"
 install_unit multica-be-z.service "$MULTICA_BE_Z_UNIT" \
   "RELEASE_DIR=$LANE_ROOT/multica-be/current" \
   "SERVER_ENV=$LANE_ROOT/multica-be/env"
@@ -321,7 +323,8 @@ install_unit moct-backend-z.service "$MOCT_BE_Z_UNIT" \
 install_unit multica-daemon-z.service "$MULTICA_DAEMON_Z_UNIT" \
   "LANE_HOME=$LANE_HOME" \
   "RELEASE_DIR=$LANE_ROOT/multica-be" \
-  "DAEMON_ENV=$LANE_ROOT/data/multica-daemon-z.env"
+  "DAEMON_ENV=$LANE_ROOT/data/multica-daemon-z.env" \
+  "NODE_BIN=${NODE_BIN:-/usr/local/bin/node}"
 
 umask 077
 {
