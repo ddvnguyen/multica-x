@@ -2535,22 +2535,10 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		// away. Absent (older daemon, or nothing lost) → no immediate
 		// recovery; the 90s stale reclaim still applies.
 		HeldTaskIDs *[]string `json:"held_task_ids"`
-		// InstanceID is the claiming daemon's ephemeral per-process id
-		// (M-916 S5a); stamped on claimed rows so a successor generation's
-		// recover-orphans can spare tasks this instance still runs.
-		// Absent (older daemons) stamps NULL.
-		InstanceID string `json:"instance_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
-	}
-	if req.InstanceID != "" {
-		instanceID, ok := parseUUIDOrBadRequest(w, req.InstanceID, "instance_id")
-		if !ok {
-			return
-		}
-		r = r.WithContext(service.WithClaimInstanceID(r.Context(), instanceID))
 	}
 
 	// Machine-level ownership (MUL-4257 review): the batch claim is scoped to a
@@ -5441,25 +5429,6 @@ func worktreeClaimBlockReason(resources []ProjectResourceData, runtime db.AgentR
 func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
 	start := time.Now()
-
-	// M-916 S5a: optional instance_id stamp (see ClaimTasksByRuntime). The
-	// body is optional and older daemons send none / an empty object.
-	if r.ContentLength != 0 {
-		var req struct {
-			InstanceID string `json:"instance_id"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid request body")
-			return
-		}
-		if req.InstanceID != "" {
-			instanceID, ok := parseUUIDOrBadRequest(w, req.InstanceID, "instance_id")
-			if !ok {
-				return
-			}
-			r = r.WithContext(service.WithClaimInstanceID(r.Context(), instanceID))
-		}
-	}
 
 	var (
 		outcome                  = "unauth"

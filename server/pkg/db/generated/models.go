@@ -359,7 +359,6 @@ type AgentTaskQueue struct {
 	TierMemberID          pgtype.UUID        `json:"tier_member_id"`
 	IsWarmResume          bool               `json:"is_warm_resume"`
 	WarmWaitUntil         pgtype.Timestamptz `json:"warm_wait_until"`
-	InstanceID            pgtype.UUID        `json:"instance_id"`
 }
 
 type AgentTier struct {

@@ -43,7 +43,6 @@ var (
 	errDrainBusy          = errors.New("claim barrier already held (another drain or an update)")
 	errDrainNotFound      = errors.New("no drain lease")
 	errDrainTokenMismatch = errors.New("drain lease token mismatch")
-	errDrainRetire        = errors.New("retire is permanent and cannot be aborted")
 )
 
 // drainLeaseState is the live lease, guarded by Daemon.claimMu.
@@ -55,11 +54,8 @@ type drainLeaseState struct {
 	workflowRunID string
 	unit          string
 	force         bool
-	// retire marks a permanent M-916 S5a retire lease: no expiry, no abort;
-	// when drained it stops heartbeats, skips deregister and exits 0.
-	retire  bool
-	timeout time.Duration
-	stop    chan struct{}
+	timeout       time.Duration
+	stop          chan struct{}
 }
 
 // drainLeaseView is both the JSON response and the state a caller can act on.
@@ -73,7 +69,6 @@ type drainLeaseView struct {
 	WorkflowRunID   string `json:"workflow_run_id,omitempty"`
 	Unit            string `json:"unit,omitempty"`
 	Force           bool   `json:"force,omitempty"`
-	Retire          bool   `json:"retire,omitempty"`
 	TimeoutSeconds  int    `json:"timeout_seconds,omitempty"`
 }
 
@@ -93,18 +88,21 @@ func (d *Daemon) publishDrainControl(port int) error {
 	if err != nil {
 		return err
 	}
-	path, err := d.drainControlPath()
-	if err != nil {
-		return err
+	path := d.cfg.DrainControlFile
+	if path == "" {
+		dir, dirErr := cli.ProfileDir(d.cfg.Profile)
+		if dirErr != nil {
+			return fmt.Errorf("resolve drain control directory: %w", dirErr)
+		}
+		path = filepath.Join(dir, drainControlFileName)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create drain control directory: %w", err)
 	}
 	body, err := json.Marshal(struct {
-		Port       int    `json:"port"`
-		Token      string `json:"token"`
-		InstanceID string `json:"instance_id,omitempty"`
-	}{Port: port, Token: token, InstanceID: d.instanceID})
+		Port  int    `json:"port"`
+		Token string `json:"token"`
+	}{Port: port, Token: token})
 	if err != nil {
 		return err
 	}
@@ -135,36 +133,6 @@ func (d *Daemon) publishDrainControl(port int) error {
 	controlToken := token
 	drainControlToken.Store(&controlToken)
 	return nil
-}
-
-// drainControlPath resolves the drain control file path (explicit config or
-// the profile directory), shared by publish and the startup peer capture.
-func (d *Daemon) drainControlPath() (string, error) {
-	if d.cfg.DrainControlFile != "" {
-		return d.cfg.DrainControlFile, nil
-	}
-	dir, err := cli.ProfileDir(d.cfg.Profile)
-	if err != nil {
-		return "", fmt.Errorf("resolve drain control directory: %w", err)
-	}
-	return filepath.Join(dir, drainControlFileName), nil
-}
-
-// readDrainControlInstanceID extracts the instance_id a previous daemon
-// generation published in its drain control file. Any failure (missing
-// file, pre-S5a daemon without the field, malformed JSON) yields "".
-func readDrainControlInstanceID(path string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	var control struct {
-		InstanceID string `json:"instance_id"`
-	}
-	if err := json.Unmarshal(data, &control); err != nil {
-		return ""
-	}
-	return control.InstanceID
 }
 
 func randomDrainToken() (string, error) {
@@ -233,66 +201,6 @@ func (d *Daemon) beginDrainLease(ttl time.Duration, actor, workflowRunID, unit s
 	return view, nil
 }
 
-// beginDrainRetire starts a permanent retire (M-916 S5a): the claim barrier
-// is taken with no expiry and cannot be aborted. HTTP heartbeats stop
-// immediately so this generation stops overwriting last_seen_at; when
-// claims, active tasks and the terminal report store are all drained, the
-// watcher marks the lease drained, sets skipDeregister and cancels the root
-// context so the process exits 0 (successor-generation rearm happens when
-// the successor registers and rearms its own dsh summary clocks at startup).
-func (d *Daemon) beginDrainRetire(actor, workflowRunID, unit string) (drainLeaseView, error) {
-	token, err := randomDrainToken()
-	if err != nil {
-		return drainLeaseView{}, err
-	}
-
-	d.claimMu.Lock()
-	if d.pauseClaims || (d.drainLease != nil &&
-		(d.drainLease.state == drainStateDraining || d.drainLease.state == drainStateDrained)) {
-		d.claimMu.Unlock()
-		return drainLeaseView{}, errDrainBusy
-	}
-	d.pauseClaims = true
-	d.claimPauseOwner = claimPauseDrain
-	lease := &drainLeaseState{
-		token:         token,
-		state:         drainStateDraining,
-		actor:         actor,
-		workflowRunID: workflowRunID,
-		unit:          unit,
-		force:         true,
-		retire:        true,
-		stop:          make(chan struct{}),
-	}
-	d.drainLease = lease
-	d.retireStopHeartbeats.Store(true)
-	view := drainLeaseViewFrom(lease, d.claimsInFlight, d.activeTasks.Load())
-	d.claimMu.Unlock()
-
-	d.logger.Info("drain retire acquired; permanent claim barrier, heartbeats stopped",
-		"operation", "drain_retire_begin",
-		"actor", actor,
-		"workflow_run_id", workflowRunID,
-		"unit", unit,
-		"outcome", drainStateDraining,
-	)
-	go d.watchDrainLease(token, lease.stop)
-	return view, nil
-}
-
-// terminalReportsDrained reports whether the terminal report outbox holds
-// no pending reports a retiring daemon must flush before exiting.
-func (d *Daemon) terminalReportsDrained() bool {
-	if d.terminalReports == nil {
-		return true
-	}
-	items, err := d.terminalReports.list()
-	if err != nil {
-		return false
-	}
-	return len(items) == 0
-}
-
 // watchDrainLease waits for claims and running tasks to reach zero, then
 // marks the lease drained while leaving the claim barrier held. A timeout or
 // abort releases the barrier so the daemon resumes claiming on its own if the
@@ -315,7 +223,7 @@ func (d *Daemon) watchDrainLease(token string, stop <-chan struct{}) {
 			return
 		}
 		if lease.state == drainStateDraining {
-			if !lease.retire && lease.expiresAt.Before(time.Now().UTC()) {
+			if lease.expiresAt.Before(time.Now().UTC()) {
 				lease.state = drainStateExpired
 				d.clearClaimPauseIfOwner(claimPauseDrain)
 				d.claimMu.Unlock()
@@ -330,32 +238,14 @@ func (d *Daemon) watchDrainLease(token string, stop <-chan struct{}) {
 				)
 				return
 			}
-			if d.claimsInFlight == 0 && d.activeTasks.Load() == 0 && (!lease.retire || d.terminalReportsDrained()) {
+			if d.claimsInFlight == 0 && d.activeTasks.Load() == 0 {
 				lease.state = drainStateDrained
-				retire := lease.retire
-				actor, workflowRunID := lease.actor, lease.workflowRunID
 				d.claimMu.Unlock()
 				d.logger.Info("drain lease idle; claims remain paused",
 					"operation", "drain_idle",
-					"workflow_run_id", workflowRunID,
+					"workflow_run_id", lease.workflowRunID,
 					"outcome", drainStateDrained,
 				)
-				if retire {
-					// Permanent retire complete: leave runtimes online for
-					// the successor generation and exit 0 via the root
-					// context (main maps context.Canceled to exit 0).
-					d.skipDeregister.Store(true)
-					d.logger.Info("drain retire drained; exiting without deregister",
-						"operation", "drain_retire_drained",
-						"actor", actor,
-						"workflow_run_id", workflowRunID,
-						"outcome", drainStateDrained,
-					)
-					if d.cancelFunc != nil {
-						d.cancelFunc()
-					}
-					return
-				}
 				continue
 			}
 		}
@@ -364,21 +254,16 @@ func (d *Daemon) watchDrainLease(token string, stop <-chan struct{}) {
 }
 
 func drainLeaseViewFrom(lease *drainLeaseState, claimsInFlight int, activeTasks int64) drainLeaseView {
-	expiresAt := ""
-	if !lease.expiresAt.IsZero() {
-		expiresAt = lease.expiresAt.UTC().Format(time.RFC3339)
-	}
 	return drainLeaseView{
 		Status:          lease.state,
 		Token:           lease.token,
-		ExpiresAt:       expiresAt,
+		ExpiresAt:       lease.expiresAt.UTC().Format(time.RFC3339),
 		ActiveTaskCount: activeTasks,
 		ClaimsInFlight:  claimsInFlight,
 		Actor:           lease.actor,
 		WorkflowRunID:   lease.workflowRunID,
 		Unit:            lease.unit,
 		Force:           lease.force,
-		Retire:          lease.retire,
 		TimeoutSeconds:  int(lease.timeout / time.Second),
 	}
 }
@@ -413,14 +298,6 @@ func (d *Daemon) abortDrainLease(token string) (drainLeaseView, error) {
 	if !drainTokenEqual(lease.token, token) {
 		d.claimMu.Unlock()
 		return drainLeaseView{}, errDrainTokenMismatch
-	}
-	// A retire lease is permanent by design: aborting it would resume
-	// claims on a generation that is going away. The caller that wants the
-	// old behaviour uses /drain/begin + /drain/abort instead.
-	if lease.retire {
-		view := drainLeaseViewFrom(lease, d.claimsInFlight, d.activeTasks.Load())
-		d.claimMu.Unlock()
-		return view, errDrainRetire
 	}
 	// Abort is idempotent for a lease that already expired or was aborted:
 	// the deploy only needs the claims to be resumed, which they already are.
@@ -507,28 +384,6 @@ func (d *Daemon) drainHandler() http.HandlerFunc {
 			}
 			json.NewEncoder(w).Encode(view)
 
-		case r.Method == http.MethodPost && r.URL.Path == "/drain/retire":
-			// Permanent retire (M-916 S5a). Body is optional (actor /
-			// workflow_run_id / unit for audit); timeout is ignored --
-			// a retire never expires and cannot be aborted.
-			var req drainBeginRequest
-			if r.ContentLength != 0 {
-				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-					http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
-					return
-				}
-			}
-			view, err := d.beginDrainRetire(req.Actor, req.WorkflowRunID, req.Unit)
-			if err != nil {
-				status := http.StatusInternalServerError
-				if errors.Is(err, errDrainBusy) {
-					status = http.StatusConflict
-				}
-				http.Error(w, err.Error(), status)
-				return
-			}
-			json.NewEncoder(w).Encode(view)
-
 		case r.Method == http.MethodGet && r.URL.Path == "/drain/status",
 			r.Method == http.MethodPost && r.URL.Path == "/drain/status":
 			token := strings.TrimSpace(r.Header.Get("X-Multica-Drain-Token"))
@@ -568,8 +423,6 @@ func (d *Daemon) writeDrainLeaseError(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 	case errors.Is(err, errDrainTokenMismatch):
 		http.Error(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, errDrainRetire):
-		http.Error(w, err.Error(), http.StatusConflict)
 	default:
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}

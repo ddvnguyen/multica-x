@@ -1326,10 +1326,6 @@ UPDATE agent_task_queue
 SET status = 'dispatched',
     dispatched_at = now(),
     first_dispatched_at = now(),
-    -- M-916 S5a: stamp the claiming daemon's ephemeral per-process instance
-    -- id (NULL when the caller does not supply one, e.g. older daemons), so
-    -- recover-orphans can spare tasks a still-alive predecessor owns.
-    instance_id = @instance_id::uuid,
     prepare_lease_expires_at = now() + make_interval(secs => @prepare_lease_secs::double precision)
 WHERE id = (
     SELECT atq.id FROM agent_task_queue atq
@@ -2137,11 +2133,6 @@ SET status = 'failed',
     wait_reason = NULL,
     prepare_lease_expires_at = NULL
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
-  -- M-916 S5a: never orphan-fail tasks claimed by a daemon instance the
-  -- caller reports still alive (generational blue-green: <gen> still
-  -- running while <gen+1> registers on the shared runtime). Rows with no
-  -- stamp (pre-column / unstamped daemons) keep the legacy behaviour.
-  AND (instance_id IS NULL OR NOT (instance_id = ANY(@alive_instance_ids::uuid[])))
 RETURNING *;
 
 -- name: ListRunningTasksForRuntime :many

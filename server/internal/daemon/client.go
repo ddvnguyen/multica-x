@@ -117,11 +117,6 @@ type Client struct {
 
 	detachedRuntime bool
 
-	// instanceID is this daemon process's ephemeral per-process id
-	// (M-916 S5a), generated once by the Daemon and stamped on claim
-	// requests. Empty (tests / older wiring) stamps nothing.
-	instanceID string
-
 	// HostStats is an optional callback the daemon sets so heartbeats can
 	// attach a cached host telemetry sample (M-832).
 	HostStats func() *hostStats
@@ -250,20 +245,6 @@ func (c *Client) SetDetachedRuntime(enabled bool) {
 	c.detachedRuntime = enabled
 }
 
-// SetInstanceID records this process's ephemeral instance id. It must be
-// called before registration/claim traffic.
-func (c *Client) SetInstanceID(id string) {
-	c.instanceID = id
-}
-
-// stampInstanceID adds instance_id to a claim body map when set.
-func (c *Client) stampInstanceID(body map[string]any) map[string]any {
-	if c.instanceID != "" {
-		body["instance_id"] = c.instanceID
-	}
-	return body
-}
-
 // Token returns the current auth token.
 func (c *Client) Token() string {
 	return c.token
@@ -273,8 +254,7 @@ func (c *Client) ClaimTask(ctx context.Context, runtimeID string) (*Task, error)
 	var resp struct {
 		Task *Task `json:"task"`
 	}
-	body := c.stampInstanceID(map[string]any{})
-	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/tasks/claim", runtimeID), body, &resp); err != nil {
+	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/tasks/claim", runtimeID), map[string]any{}, &resp); err != nil {
 		return nil, err
 	}
 	return resp.Task, nil
@@ -370,7 +350,7 @@ func (c *Client) claimTasksWithBody(ctx context.Context, body map[string]any) (c
 	reqCtx, cancel := context.WithTimeout(ctx, batchClaimRequestTimeout)
 	defer cancel()
 	var resp claimTasksResult
-	if err := c.postJSON(reqCtx, "/api/daemon/tasks/claim", c.stampInstanceID(body), &resp); err != nil {
+	if err := c.postJSON(reqCtx, "/api/daemon/tasks/claim", body, &resp); err != nil {
 		return claimTasksResult{}, err
 	}
 	return resp, nil
@@ -1069,19 +1049,8 @@ type RecoverOrphansResult struct {
 // auto-retry eligible tasks. A detached-capable runtime's running tasks are
 // not failed; they are returned in RecoverOrphansResult.RunningDetached.
 func (c *Client) RecoverOrphans(ctx context.Context, runtimeID string) (RecoverOrphansResult, error) {
-	return c.RecoverOrphansWithAlive(ctx, runtimeID, nil)
-}
-
-// RecoverOrphansWithAlive is RecoverOrphans plus the M-916 S5a generational
-// guard: aliveInstanceIDs names daemon instances still running (claimed
-// tasks stamped with those ids are spared server-side).
-func (c *Client) RecoverOrphansWithAlive(ctx context.Context, runtimeID string, aliveInstanceIDs []string) (RecoverOrphansResult, error) {
 	var res RecoverOrphansResult
-	body := map[string]any{}
-	if len(aliveInstanceIDs) > 0 {
-		body["alive_instance_ids"] = aliveInstanceIDs
-	}
-	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/recover-orphans", runtimeID), body, &res); err != nil {
+	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/recover-orphans", runtimeID), map[string]any{}, &res); err != nil {
 		return RecoverOrphansResult{}, err
 	}
 	return res, nil

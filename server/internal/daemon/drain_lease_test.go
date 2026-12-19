@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -19,7 +18,6 @@ import (
 func drainTestDaemon(t *testing.T) *Daemon {
 	t.Helper()
 	d := freshDaemon("http://127.0.0.1:0")
-	d.instanceID = "test-instance-id"
 	d.cfg.DrainControlFile = filepath.Join(t.TempDir(), "daemon-drain.json")
 	if err := d.publishDrainControl(19514); err != nil {
 		t.Fatalf("publishDrainControl: %v", err)
@@ -328,98 +326,5 @@ func TestDrainBeginRequest_RejectsBadTimeout(t *testing.T) {
 		if status != http.StatusBadRequest {
 			t.Fatalf("timeout %d status = %d, want 400", timeout, status)
 		}
-	}
-}
-
-func drainRetireHTTP(t *testing.T, base, token string) drainLeaseView {
-	t.Helper()
-	status, raw := drainDo(t, http.MethodPost, base+"/drain/retire", token, "", drainBeginRequest{
-		Actor: "rollout-test", WorkflowRunID: "run-retire", Unit: "multica-daemon-dsh@1.service",
-	})
-	if status != http.StatusOK {
-		t.Fatalf("POST /drain/retire status = %d, want 200: %s", status, raw)
-	}
-	var view drainLeaseView
-	if err := json.Unmarshal(raw, &view); err != nil {
-		t.Fatalf("decode retire response: %v", err)
-	}
-	if view.Token == "" || view.Status != drainStateDraining || !view.Retire {
-		t.Fatalf("retire response = %+v, want token, draining, retire=true", view)
-	}
-	if view.ExpiresAt != "" {
-		t.Fatalf("retire response expires_at = %q, want empty (permanent)", view.ExpiresAt)
-	}
-	return view
-}
-
-func TestDrainRetire_PermanentBarrierAbortRejectedAndHeartbeatsStopped(t *testing.T) {
-	d := drainTestDaemon(t)
-	base, token := drainServer(t, d)
-
-	// The published control file carries this process's instance id so a
-	// successor generation can report it as alive to recover-orphans.
-	if got := readDrainControlInstanceID(d.cfg.DrainControlFile); got != "test-instance-id" {
-		t.Fatalf("drain control instance_id = %q, want test-instance-id", got)
-	}
-
-	d.activeTasks.Store(1)
-	view := drainRetireHTTP(t, base, token)
-
-	if !d.retireStopHeartbeats.Load() {
-		t.Fatal("heartbeats must stop as soon as retire begins")
-	}
-	if d.tryEnterClaim() {
-		t.Fatal("claims resumed under a retire lease")
-		d.exitClaim()
-	}
-
-	// Abort is rejected: a retire cannot resume claims on a dying generation.
-	status, _ := drainDo(t, http.MethodPost, base+"/drain/abort", token, view.Token, nil)
-	if status != http.StatusConflict {
-		t.Fatalf("abort retire status = %d, want 409", status)
-	}
-	if _, err := d.abortDrainLease(view.Token); err == nil {
-		t.Fatal("abortDrainLease on a retire lease succeeded")
-	}
-	if d.tryEnterClaim() {
-		t.Fatal("claims resumed after rejected retire abort")
-		d.exitClaim()
-	}
-
-	// No expiry: the lease stays draining well past any tick while a task runs.
-	time.Sleep(150 * time.Millisecond)
-	if got := drainStatusHTTP(t, base, token, view.Token); got.Status != drainStateDraining || !got.Retire {
-		t.Fatalf("retire status after wait = %+v, want draining retire", got)
-	}
-}
-
-func TestDrainRetire_DrainsSkipsDeregisterAndCancelsRoot(t *testing.T) {
-	d := drainTestDaemon(t)
-	base, token := drainServer(t, d)
-	var cancelled atomic.Bool
-	d.cancelFunc = func() { cancelled.Store(true) }
-
-	d.activeTasks.Store(1)
-	view := drainRetireHTTP(t, base, token)
-	if got := drainStatusHTTP(t, base, token, view.Token); got.Status != drainStateDraining {
-		t.Fatalf("status with active task = %s, want draining", got.Status)
-	}
-
-	d.activeTasks.Store(0)
-	waitForDrainState(t, d, view.Token, drainStateDrained)
-
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) && !cancelled.Load() {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !cancelled.Load() {
-		t.Fatal("root context was not cancelled after retire drained (process must exit 0)")
-	}
-	if !d.skipDeregister.Load() {
-		t.Fatal("skipDeregister not set after retire drained; successor would lose its runtimes")
-	}
-	if d.tryEnterClaim() {
-		t.Fatal("claims resumed after retire drained")
-		d.exitClaim()
 	}
 }
