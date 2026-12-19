@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { wrapClientBundle } from "../scripts/wrap-client.mjs";
 
@@ -30,7 +31,6 @@ describe("wrap-client bundle isolation (M-168)", () => {
     };
 
     // Evaluate the wrapper artifact so it calls window.__ModuleLoader__.load.
-    // eslint-disable-next-line no-eval
     eval(artifact);
 
     const factory = captured.factory;
@@ -45,5 +45,34 @@ describe("wrap-client bundle isolation (M-168)", () => {
   it("wraps the bundle in an IIFE so wrapper locals cannot shadow bundle locals", () => {
     const artifact = wrapClientBundle("module.exports = {};", "@multica/dsh-plugin-test");
     expect(artifact).toContain("(function (module, exports) {");
+  });
+
+  it("injects Vite's extracted editor CSS so island chrome keeps its rules (M-1027)", () => {
+    // The real editor stylesheet carries `.bubble-menu` and `.link-hover-card`;
+    // Vite extracts it into client.bundle.css, which dsh cannot fetch.
+    const extractedCss = readFileSync(
+      new URL("../../views/editor/styles/shell.css", import.meta.url),
+      "utf8",
+    );
+    const artifact = wrapClientBundle(
+      "module.exports = {};",
+      "@multica/dsh-plugin-test",
+      extractedCss,
+    );
+
+    const captured: { factory?: (require: unknown) => unknown } = {};
+    (globalThis as { window?: unknown }).window = {
+      __ModuleLoader__: {
+        load(spec: { factory: (require: unknown) => unknown }) {
+          captured.factory = spec.factory;
+        },
+      },
+    };
+    eval(artifact);
+    captured.factory?.(() => null);
+
+    const injected = (globalThis as { __MMX_EXTRACTED_CSS__?: string }).__MMX_EXTRACTED_CSS__;
+    expect(injected).toMatch(/\.bubble-menu\s*\{/);
+    expect(injected).toMatch(/\.link-hover-card\s*\{/);
   });
 });
