@@ -535,28 +535,12 @@ describe("mountIsland", () => {
   }, 20000);
 
   // M-330: a list-and-detail page renders its resize edge only inside a
-  // `SidebarProvider`, and the island renders pages without the dashboard
-  // shell — so Inbox in MMX had no working handle while the web had one. The
-  // edge must be there, and the widths must stay in the island's own store.
-  it("gives the inbox list column its resize edge inside the panel", async () => {
-    stubBackend();
-    const host = hostElement();
-    act(() => mountIsland(host, { initialRoute: { view: "inbox" } }));
-
-    await settle(() => {
-      expect(host.shadowRoot?.textContent ?? "").toContain("Inbox");
-    });
-    expect(host.shadowRoot?.querySelector("[data-slot='space-panel-resize']")).not.toBeNull();
-    // The shell shares this origin, so the island must not write the bare key.
-    expect(localStorage.getItem("list_column_width")).toBeNull();
-  });
-
-  // M-431: the presence of the edge above is not the interaction. Upstream
-  // names the live inbox's split `archiveSplit`, which reads like the archive's
-  // own page — the island's live Inbox takes it because it renders without the
-  // dashboard shell (`!hasAppShell && hasSidebarProvider`), so a drag has to
-  // resize the column and commit into the island's namespaced width store.
-  it("resizes the live inbox list column and keeps the width in the island's store", async () => {
+  // M-1027: the island now reports `hasAppShell` (PageChromeProvider), so the
+  // inbox page no longer draws its own list column (`archiveSplit` is false) and
+  // the duplicate inbox list disappears — the list lives only in the Work panel.
+  // Side-panel resize/collapse is intentionally deferred (needs AppShell in the
+  // island), so the page no longer carries a `list-column`/resize edge here.
+  it("shows the inbox list only in the Work panel, not a duplicate in the page", async () => {
     stubBackend();
     const host = hostElement();
     act(() => mountIsland(host, { initialRoute: { view: "inbox" } }));
@@ -565,36 +549,11 @@ describe("mountIsland", () => {
       expect(host.shadowRoot?.textContent ?? "").toContain("Inbox");
     });
     const shadow = host.shadowRoot!;
-    // The live list is the island's own column; nothing else sizes this page.
-    expect(shadow.querySelector("[data-slot='list-column']")).not.toBeNull();
-
-    const handle = shadow.querySelector<HTMLElement>("[data-slot='space-panel-resize']");
-    expect(handle).not.toBeNull();
-    // jsdom reports a zero-width box, so the drag clamps up to the minimum
-    // and commits from there; only the store the commit lands in is under test.
-    act(() => {
-      handle!.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          button: 0,
-          isPrimary: true,
-          clientX: 300,
-          pointerId: 1,
-        }),
-      );
-      document.dispatchEvent(
-        new PointerEvent("pointermove", { bubbles: true, clientX: 380, pointerId: 1 }),
-      );
-      document.dispatchEvent(
-        new PointerEvent("pointerup", { bubbles: true, clientX: 380, pointerId: 1 }),
-      );
-    });
-
-    const stored = localStorage.getItem("multica.dsh.list_column_width");
-    expect(stored).not.toBeNull();
-    expect(Number(stored)).toBeGreaterThanOrEqual(280);
-    expect(Number(stored)).toBeLessThanOrEqual(480);
-    // Still never the bare key the shell's own page would read back.
+    // The page must not render its own list column (that was the duplicate).
+    expect(shadow.querySelector("[data-slot='list-column']")).toBeNull();
+    // The island's Work panel carries the list; no page-level resize edge.
+    expect(shadow.querySelector("[data-slot='space-panel-resize']")).toBeNull();
+    // The shell shares this origin, so the island must not write the bare key.
     expect(localStorage.getItem("list_column_width")).toBeNull();
   });
 
