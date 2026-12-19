@@ -1906,8 +1906,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// Plan gate (docs/plannotator-gate.md): the parked run's plan and the
 		// gate's verdict, both resolved from the task so a daemon can reach
 		// exactly one plan — the open one on its own task's issue.
-		r.Get("/tasks/{taskId}/parked-plan", h.GetParkedPlan)
-		r.Post("/tasks/{taskId}/plan-verdict", h.SubmitParkedPlanVerdict)
+		r.With(h.RequireMmxAskPlan).Get("/tasks/{taskId}/parked-plan", h.GetParkedPlan)
+		r.With(h.RequireMmxAskPlan).Post("/tasks/{taskId}/plan-verdict", h.SubmitParkedPlanVerdict)
 		r.Post("/tasks/{taskId}/progress", h.ReportTaskProgress)
 		r.Post("/tasks/{taskId}/complete", h.CompleteTask)
 		r.Post("/tasks/{taskId}/fail", h.FailTask)
@@ -1924,9 +1924,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// Structured agent questions (M-81). The daemon opens a group when the
 		// runtime asks the user something, polls it until answered/expired, and
 		// expires the group itself when its run is cancelled.
-		r.Post("/tasks/{taskId}/questions", h.CreateTaskQuestions)
-		r.Get("/tasks/{taskId}/questions/{groupId}", h.GetTaskQuestionGroup)
-		r.Post("/tasks/{taskId}/questions/{groupId}/expire", h.ExpireTaskQuestionGroup)
+		r.With(h.RequireMmxAskPlan).Post("/tasks/{taskId}/questions", h.CreateTaskQuestions)
+		r.With(h.RequireMmxAskPlan).Get("/tasks/{taskId}/questions/{groupId}", h.GetTaskQuestionGroup)
+		r.With(h.RequireMmxAskPlan).Post("/tasks/{taskId}/questions/{groupId}/expire", h.ExpireTaskQuestionGroup)
 
 		r.Post("/workspaces/{workspaceId}/issues/gc-check", h.BatchIssueGCCheck)
 		r.Post("/workspaces/{workspaceId}/gc-check", h.BatchWorkspaceGCCheck)
@@ -2650,7 +2650,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/tasks/{taskId}/cancel", h.CancelTask)
 					r.With(handler.RequireHumanActor).Post("/tasks/{taskId}/supplements", h.CreateTaskSupplement)
 					r.With(handler.RequireHumanActor).Post("/tasks/{taskId}/supplements/{commentId}/retry", h.RetryTaskSupplement)
-					r.With(handler.RequireHumanActor).Post("/tasks/{taskId}/question-answers", h.CreateNativeQuestionAnswer)
+					r.With(h.RequireMmxAskPlan, handler.RequireHumanActor).Post("/tasks/{taskId}/question-answers", h.CreateNativeQuestionAnswer)
 					r.Post("/rerun", h.RerunIssue)
 					r.Post("/quick-actions/{quickActionId}/run", h.RunQuickAction)
 					r.Post("/quick-actions/{quickActionId}/render", h.RenderQuickAction)
@@ -2717,7 +2717,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// deliberately not issue-scoped — an addressee agent may be handed a
 			// question id by its own tool call and must not need the issue id.
 			r.Route("/api/questions/{id}", func(r chi.Router) {
-				r.Post("/answer", h.AnswerQuestion)
+				r.With(h.RequireMmxAskPlan).Post("/answer", h.AnswerQuestion)
 			})
 
 			// S1-A1 (M-332) ask/plan escalation: the project lead answering an
