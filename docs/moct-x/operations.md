@@ -57,22 +57,34 @@ The `dsh` provider — and only `dsh` — runs on generational
 `deploy/systemd/m828-single-runtime.conf` pins `MULTICA_DSH_PATH` to a
 nonexistent path there once the split is applied on the host.
 
+- **First split (`--from-main`):** `rollout 1 --from-main` drains the main
+  daemon first (`/drain/begin` on its drain credential), installs the
+  m828 drop-in, restarts the main daemon without `dsh`, and only then
+  starts gen 1 — starting gen 1 first would orphan-fail the main
+  daemon's live dsh tasks under the shared runtime row.
 - **Rollout:** `scripts/dsh-runtime-ctl.sh rollout <gen+1> --binary <multica> --sha <sha>`
   stages an immutable `releases/<sha>` binary under
-  `~/.multica/dsh-runtime/`, writes `gens/<gen>/env`
-  (`MULTICA_DAEMON_PROVIDERS=dsh`, ephemeral health port, per-gen drain
-  file, the shared per-machine `daemon_id`, and the predecessor's
-  instance id), starts the new generation on its own `dsh-gen<gen>`
-  profile, waits for its health endpoint, then retires the predecessor
-  via `POST /drain/retire` (permanent claim barrier; finishes active
-  tasks, drains the terminal report store, exits 0 without
-  deregistering). It never kills a daemon. `--dry-run` prints the plan.
+  `~/.multica/dsh-runtime/`, seeds the per-gen profile's `config.json`
+  from the default profile, writes `gens/<gen>/env`
+  (`MULTICA_DAEMON_PROVIDERS=dsh`, per-gen drain file, the shared
+  per-machine `daemon_id`, the predecessor's instance id + address for a
+  liveness probe, and the main daemon's runtime environment passed
+  through from the ctl's own environment — `PATH`,
+  `MULTICA_WORKSPACES_ROOT`, `TMPDIR`, `MULTICA_DSH_PATH`,
+  `MOCT_BASE_URL`, caches; `DSH_RUNTIME_EXTRA_ENV` appends a file), then
+  enables + starts the new generation on its own `dsh-gen<gen>` profile
+  (profile-derived health port, ephemeral fallback on collision; the
+  actual port is read from the per-gen drain file), waits until
+  `/health` reports `status:"running"` (stopping the successor if it
+  never gets there), then retires the predecessor via `POST /drain/retire`
+  (permanent claim barrier; finishes active tasks, drains the terminal
+  report store, exits 0 without deregistering) and disables its unit.
+  It never kills a daemon; `--dry-run` prints the plan. A successor
+  reports the predecessor to recover-orphans / held-task recovery only
+  after probing its `/health` live, and only while it answers.
 - **Status:** `scripts/dsh-runtime-ctl.sh status`.
-- **Split apply (host, after the first rollout is healthy):** install the
-  updated `m828-single-runtime.conf` drop-in, `daemon-reload`, restart
-  `multica-daemon.service` (drops the dsh runtime row from the main
-  daemon), then verify a dsh task runs on the generational unit and a
-  non-dsh provider still runs on the main daemon.
+- **Split verify (host, after `--from-main`):** a dsh task runs on the
+  generational unit and a non-dsh provider still runs on the main daemon.
 - **Rollback:** restore the previous `m828` drop-in
   (`MULTICA_DSH_PATH=<dsh-wrapper>`, `MESSAGE_SINK=dsh`), restart the
   main daemon, and stop the generational units.
