@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Duplex } from "node:stream";
-import type { DshExternalWriters, DshHostContext } from "./dsh.js";
+import type { DshHostContext } from "./dsh.js";
 import { createExternalWriterDelegate } from "./external-writer.js";
 import {
   MulticaProxy,
@@ -27,9 +27,10 @@ import {
  */
 // Cordis 4's object form of `inject` requires every declared key (the fiber
 // stays INACTIVE until each service exists); there is no `required: false`.
-// `externalWriters` is optional and only offered by M-913 hosts, so it is read
-// through the Cordis registry (`ctx.reflect.get`) in `apply` instead of being
-// declared here.
+// `externalWriters` is optional and only offered by M-913 hosts, so it is not
+// declared here; `apply` opens an optional `ctx.inject(["externalWriters"])`
+// child scope instead, whose callback runs whenever the service appears
+// (including after `apply`) and never when it is absent.
 export const inject = ["webServer", "connection", "connection.authentication"] as const;
 
 /** Same path the island reads; kept here so the two faces cannot drift. */
@@ -186,9 +187,10 @@ export function apply(ctx: DshHostContext, config?: unknown): void {
     };
   }, "multica: /multica transport");
 
-  const writers = ctx.reflect?.get?.("externalWriters") as DshExternalWriters | undefined;
-  if (writers !== undefined && settings !== null) {
+  if (settings !== null && typeof ctx.inject === "function") {
     const delegate = createExternalWriterDelegate(settings);
-    ctx.effect(() => writers.register(delegate), "multica: externalWriters");
+    ctx.inject(["externalWriters"], (scope) => {
+      scope.effect(() => scope.externalWriters.register(delegate), "multica: externalWriters");
+    });
   }
 }
