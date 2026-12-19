@@ -44,6 +44,7 @@ import { useEditor, EditorContent, type Editor } from "@tiptap/react";
 import type { EditorProps } from "@tiptap/pm/view";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { cn } from "@multica/ui/lib/utils";
+import { usePortalContainer } from "@multica/ui/components/ui/portal-container";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import { useWorkspaceSlug } from "@multica/core/paths";
 import { useQueryClient } from "@tanstack/react-query";
@@ -466,6 +467,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     ref,
   ) {
     const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+    const portalContainer = usePortalContainer();
     const flushPendingOnUnmountRef = useRef(flushPendingOnUnmount);
     // The document at `onUpdate` time, awaiting its debounce fire. The unmount
     // flush serializes this copy — it runs mid-teardown and can't assume the
@@ -772,6 +774,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       // Explicit for clarity — the real perf win is useEditorState in BubbleMenu.
       shouldRerenderOnTransaction: false,
       onCreate: ({ editor: ed }) => {
+        (ed.storage as { portalContainer?: HTMLElement | null }).portalContainer = portalContainer;
         // For large docs we mount empty (below) and parse in chunks here, so the
         // O(n²) marked tokenizer never sees the whole document at once.
         if (mountChunked) {

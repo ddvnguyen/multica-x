@@ -534,7 +534,6 @@ describe("mountIsland", () => {
     });
   }, 20000);
 
-  // M-330: a list-and-detail page renders its resize edge only inside a
   // M-1027: the island now reports `hasAppShell` (PageChromeProvider), so the
   // inbox page no longer draws its own list column (`archiveSplit` is false) and
   // the duplicate inbox list disappears — the list lives only in the Work panel.
@@ -555,6 +554,47 @@ describe("mountIsland", () => {
     expect(shadow.querySelector("[data-slot='space-panel-resize']")).toBeNull();
     // The shell shares this origin, so the island must not write the bare key.
     expect(localStorage.getItem("list_column_width")).toBeNull();
+  });
+
+  it("draws no Work panel on the compact inbox route", async () => {
+    const realMatchMedia = window.matchMedia;
+    const realInnerWidth = window.innerWidth;
+    let width = 500;
+    const queries = new Set<{ query: string; listeners: Set<(e: MediaQueryListEvent) => void> }>();
+    window.matchMedia = ((query: string) => {
+      const entry = { query, listeners: new Set<(e: MediaQueryListEvent) => void>() };
+      queries.add(entry);
+      return {
+        get matches() {
+          const min = /min-width:\s*(\d+)px/.exec(query);
+          const max = /max-width:\s*(\d+)px/.exec(query);
+          if (min && width < Number(min[1])) return false;
+          if (max && width > Number(max[1])) return false;
+          return true;
+        },
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: (_: string, l: (e: MediaQueryListEvent) => void) => entry.listeners.add(l),
+        removeEventListener: (_: string, l: (e: MediaQueryListEvent) => void) => entry.listeners.delete(l),
+        dispatchEvent: () => false,
+      } as unknown as MediaQueryList;
+    }) as typeof window.matchMedia;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width, writable: true });
+
+    stubBackend();
+    const host = hostElement();
+    act(() => mountIsland(host, { initialRoute: { view: "inbox" } }));
+
+    await settle(() => {
+      expect(host.shadowRoot?.textContent ?? "").toContain("Inbox");
+    });
+    // On compact, the island must not draw the Work panel on the inbox route.
+    expect(host.shadowRoot?.querySelector("[data-island-space-panel]")).toBeNull();
+
+    window.matchMedia = realMatchMedia;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: realInnerWidth, writable: true });
   });
 
   // M-330 gave MMX one open mode while the side preview had nowhere to go;
