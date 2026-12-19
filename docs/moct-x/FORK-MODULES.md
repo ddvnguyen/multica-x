@@ -55,11 +55,11 @@ Helpers: `featureflags.MmxTiersEnabled`, `MmxSessionPolicyEnabled`,
   (`EvaluateFrontendPublicFlags` overrides), and the `MMX_*_FLAG`
   constants are exported from `@multica/core/feature-flags`.
 - CI diff ratchet: active in the `changes` job (see below).
-- Not yet in this slice: tier-aware dispatch fallback in
-  `server/internal/service/task.go` (routes 404 but claim-time tier
-  resolution still runs), UI hiding in the hot files
-  (`issue-detail.tsx`, `comment-card.tsx`, tier pick), and the hot-file
-  seam extraction. Those remain S3 work items.
+- Tier-aware dispatch fallback in `server/internal/service/task.go` is now
+  implemented (M-965 S3 part 4): `applyTierResolutionWithOverride`
+  returns upstream dispatch (no tier stamp) when `mmx_tiers` is off.
+- Still pending in S3: UI hiding in the hot files (`issue-detail.tsx`,
+  `comment-card.tsx`, tier pick), and the hot-file seam extraction.
 
 ## Module -> files / hooked upstream paths
 

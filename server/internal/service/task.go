@@ -1323,6 +1323,11 @@ func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent
 		}
 		return s.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, issueID, properties, roleOverride)
 	}
+	// M-965 (S3): when the mmx_tiers module is off, fall back to upstream
+	// dispatch — no tier resolution, no tier stamp, agent's own runtime/model.
+	if !featureflags.MmxTiersEnabled(ctx, s.FeatureFlags) {
+		return none, pgtype.Bool{}, false, nil
+	}
 	if override.RuntimeID.Valid {
 		// One-off runtime+model override: allowed unless it targets a
 		// manual-only tier's runtime for a non-owner — the equivalent-tier
