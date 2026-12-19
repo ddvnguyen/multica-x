@@ -152,7 +152,12 @@ import { PullRequestsSection } from "./pull-requests-section";
 import { IssueEnvironmentsSection } from "./issue-environments-section";
 import { useGitHubSettings } from "@multica/core/github";
 import { useFeatureEnabled } from "@multica/core/config";
-import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
+import {
+  MMX_ASK_PLAN_FLAG,
+  MMX_DECISIONS_FLAG,
+  MMX_TIERS_FLAG,
+  PLUGINS_V1_FLAG,
+} from "@multica/core/feature-flags";
 import { DeliverablesSection } from "./deliverables/deliverables-section";
 import { IssueAppsSection } from "./issue-apps-section";
 import { DeliverablesOverview } from "./deliverables/deliverables-overview";
@@ -1335,6 +1340,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const [pullRequestsOpen, setPullRequestsOpen] = useState(true);
   const githubSettings = useGitHubSettings();
   const pluginsEnabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
+  const mmxTiersEnabled = useFeatureEnabled(MMX_TIERS_FLAG, true);
+  const mmxAskPlanEnabled = useFeatureEnabled(MMX_ASK_PLAN_FLAG, true);
+  const mmxDecisionsEnabled = useFeatureEnabled(MMX_DECISIONS_FLAG, true);
 
   // Per-issue, per-session set of optional properties currently visible in
   // the sidebar Properties section. Seeded on issue switch with whichever
@@ -3572,9 +3580,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               assigneeId={issue.assignee_id}
               onUpdate={handleUpdateField}
               align="start"
-              tierPick
-              tierId={issue.latest_run?.tier_id ?? undefined}
-              tierName={issue.latest_run?.tier_name ?? undefined}
+              tierPick={mmxTiersEnabled}
+              tierId={mmxTiersEnabled ? (issue.latest_run?.tier_id ?? undefined) : undefined}
+              tierName={mmxTiersEnabled ? (issue.latest_run?.tier_name ?? undefined) : undefined}
             />
           </PropRow>
           {visibleOptionalProps.has("project") && (
@@ -4461,6 +4469,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
           </div>
 
+          {mmxDecisionsEnabled && (
           <section className="mt-6 max-md:mt-4" aria-labelledby="owner-decisions-heading">
             <h2 id="owner-decisions-heading" className="mb-2 text-label font-semibold text-foreground">
               {tMoct2(($) => $.issues.detail.owner_decisions)}
@@ -4499,6 +4508,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               </ul>
             )}
           </section>
+          )}
 
           {/* Sub-issues — Linear-style */}
           {childIssues.length === 0 && !guest && (
@@ -4648,7 +4658,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               of its own — the card and the plan are their own tables — so the
               timeline cannot carry them. It sits above Activity so a member who
               arrived from the inbox notification meets it before the run. */}
-          <AskPlanPanel issueId={id} />
+          {mmxAskPlanEnabled && <AskPlanPanel issueId={id} />}
 
           <div className="my-8 max-md:my-4 border-t" />
 

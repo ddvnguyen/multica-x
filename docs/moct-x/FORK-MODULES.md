@@ -1,0 +1,136 @@
+# Fork modules map (M-965, S3)
+
+This document maps each MMX fork module to its feature flag, the files it
+owns, and the upstream paths it hooks. Future upstream sync PRs must mark
+every change touching a hooked upstream path as `adopt / ignore / later`
+in the PR body. A change that grows the modified-upstream-file or
+changed-line count above the recorded baseline fails the CI ratchet.
+
+## CI diff ratchet
+
+`scripts/check-mmx-diff-ratchet.mjs` runs in the `changes` job of
+`.github/workflows/ci.yml` on every PR/push. It fetches upstream `v0.16.1`
+(`c0409c266`), counts upstream files that differ from it and the added +
+deleted lines in those files, and fails when either count exceeds the
+recorded baseline in `docs/moct-x/fork-diff-baseline.json`. Fork-only new
+files are ignored. After an upstream sync or a seam extraction that shrinks
+the diff, lower the baseline with `node
+scripts/check-mmx-diff-ratchet.mjs --write-baseline`; never raise it.
+
+## Feature switches (default on)
+
+All four MMX module switches default **on**. An operator turns a module off
+with `FF_<KEY>=false` (or a YAML rule in `MULTICA_FEATURE_FLAGS_FILE`); off
+state means the module's routes 404, its UI is hidden, and dispatch falls
+back to upstream behavior. Data and schema are untouched either way.
+
+| Flag key (env `FF_<KEY>`) | Const (backend) | Const (frontend) | Module |
+| --- | --- | --- | --- |
+| `mmx_tiers` | `featureflags.MmxTiers` | `MMX_TIERS_FLAG` | Tier picker + model-tier routing (incl. auto-tier) |
+| `mmx_session_policy` | `featureflags.MmxSessionPolicy` | `MMX_SESSION_POLICY_FLAG` | Session policy (parked-session reclaim, thread sessions) |
+| `mmx_ask_plan` | `featureflags.MmxAskPlan` | `MMX_ASK_PLAN_FLAG` | Ask/plan (native question cards + plans) |
+| `mmx_decisions` | `featureflags.MmxDecisions` | `MMX_DECISIONS_FLAG` | Issue decisions (record/response) |
+| `agent_role_type` | `featureflags.AgentRoleType` | `AGENT_ROLE_TYPE_FLAG` | Agent Role subtype (existing, default off, workspace-targeted) |
+
+Helpers: `featureflags.MmxTiersEnabled`, `MmxSessionPolicyEnabled`,
+`MmxAskPlanEnabled`, `MmxDecisionsEnabled`, `AgentRoleTypeEnabledForWorkspace`.
+
+### Off-state enforcement (S3 part 2)
+
+- Route gates: `Handler.RequireMmxTiers` / `RequireMmxAskPlan` /
+  `RequireMmxDecisions` / `RequireMmxSessionPolicy`
+  (`server/internal/handler/mmx_module_gate.go`) answer 404 when the flag
+  is off; wired in `server/cmd/server/router.go` over the tiers CRUD +
+  roles + members + clear-cooldown routes, the ask/plan task/plan/
+  question-card routes (including the lead question-card routes and the
+  issue `/questions` read), and the decisions queue/detail +
+  decision-records/response routes. Presets (`/presets*`) and
+  `/interactions` (ask/plan timeout + memory switch, mixed surface) are
+  deliberately not gated in this slice.
+- Session policy has no dedicated route: off state ignores the
+  `session_policy` field on agent/runtime updates and resolves no
+  effective policy at claim time (`mmxSessionPolicyEnabled` in
+  `agent.go`, `runtime.go`, `daemon.go`); stored values are untouched.
+- Frontend: the published flag map carries the default-on verdict
+  (`EvaluateFrontendPublicFlags` overrides), and the `MMX_*_FLAG`
+  constants are exported from `@multica/core/feature-flags`.
+- CI diff ratchet: active in the `changes` job (see below).
+- Tier-aware dispatch fallback in `server/internal/service/task.go` is now
+  implemented (M-965 S3 part 4): `applyTierResolutionWithOverride`
+  returns upstream dispatch (no tier stamp) when `mmx_tiers` is off.
+- Still pending in S3: UI hiding in the hot files (`issue-detail.tsx`,
+  `comment-card.tsx`, tier pick), and the hot-file seam extraction.
+
+## Module -> files / hooked upstream paths
+
+### mmx_tiers (model tiers + auto-tier + tier pick)
+- Backend: `server/internal/handler/model_tier.go`, `run_tier.go`,
+  `agent_tiers_test.go`, `comment_tier_pick_test.go`,
+  `create_issue_tier_pick_test.go`, `thread_tier_test.go`,
+  `tier_pick_role_guard_test.go`, `agent_task_tier_response_test.go`.
+- Frontend: `packages/core/api/client.ts` + `schemas.ts` (tier endpoints),
+  `packages/views/issues/issue-detail.tsx` (tier pick slot).
+- Hooked upstream paths: `server/internal/daemon/daemon.go` (tier capacity
+  wiring), `server/internal/service/task.go` (tier-aware dispatch).
+
+### mmx_session_policy
+- Backend: `server/internal/handler/session_policy.go`,
+  `session_policy_db_test.go`, `session_policy_test.go`, `session.go`,
+  daemon linked/parked session handlers.
+- Hooked upstream paths: `server/internal/daemon/daemon.go` (session claim),
+  `server/internal/service/task.go` (session policy on claim).
+
+### mmx_ask_plan
+- Backend: `server/internal/handler/askplan.go`, `askplan_*_test.go`,
+  `issue_decision_record.go`.
+- Frontend: `packages/views/issues/issue-detail.tsx` (ask/plan slot),
+  `packages/views/issues/comment-card.tsx`.
+- Hooked upstream paths: `packages/views/issues/issue-detail.tsx`,
+  `packages/views/issues/comment-card.tsx`.
+
+### mmx_decisions
+- Backend: `server/internal/handler/decisions.go`, `decisions_test.go`,
+  `comment_decision_test.go`, `issue_decision_response.go`,
+  `issue_decision_record.go`.
+- Frontend: `packages/views/issues/comment-card.tsx` (decision card).
+- Hooked upstream paths: `packages/views/issues/comment-card.tsx`.
+
+### agent_role (existing)
+- Backend: `server/internal/handler/agent_role*.go`, `agent_role_route.go`.
+- Frontend: `packages/core/agents/role-type.ts`, `packages/core/api/client.ts`,
+  `packages/core/api/schemas.ts`, `packages/views/agents/*`.
+- Hooked upstream paths: `server/internal/daemon/daemon.go` (role routing).
+
+## Protected M-855 Office seams (do not touch in S3 refactors)
+- `server/cmd/multica/cmd_skill.go` + `main.go` registration
+- `server/internal/daemon/execenv/`
+- `server/internal/daemon/initctx/`
+
+## Hot-file merge seams (target: extract to `*_mmx.go` / `queries/mmx_*.sql` / `packages/core/api/mmx/`)
+- `server/internal/daemon/daemon.go`
+- `server/internal/service/task.go`
+- `packages/views/issues/issue-detail.tsx`
+- `packages/core/api/client.ts` + `schemas.ts`
+- `packages/views/issues/comment-card.tsx`
+
+## Legacy bloat audit (report only)
+
+Overlapping ask/plan/decision tables to audit for simplification/retirement:
+- `agent_question_card` (migration 866)
+- `native_question_answer` (877)
+- `issue_decision_response` (880)
+- `question` (888)
+- `agent_plan*` (867)
+- `issue_decision_record` (918)
+- `jev_shadow_decision` (928-929)
+- `task_step_telemetry` (936-937)
+- disabled `dsh_detached.go` (server/pkg/agent) + `detached_recover.go`
+
+Audit outcome: these tables overlap in storing question/answer/decision state
+across three generations (native question cards, ask/plan, issue decisions).
+Recommendation: keep `issue_decision_record` + `issue_decision_response` as the
+canonical decision store, deprecate `agent_question_card`/`native_question_answer`
+once ask/plan fully migrates to issue-decision records, and retire
+`task_step_telemetry` in favour of M-855's `sessions.sqlite` telemetry views
+(M-966). `dsh_detached.go` is retired by S5 (M-916). No deletion in S3;
+each retirement needs its own plan + migration under `server/migrations/fork/`.

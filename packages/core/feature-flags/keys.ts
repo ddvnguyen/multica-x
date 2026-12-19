@@ -3,6 +3,11 @@ export const PLUGINS_V1_FLAG = "plugins_v1";
 export const BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG =
   "billing_workspace_subscriptions";
 export const AGENT_ROLE_TYPE_FLAG = "agent_role_type";
+// MMX module switches (M-965, S3). Default on; published by the server.
+export const MMX_TIERS_FLAG = "mmx_tiers";
+export const MMX_SESSION_POLICY_FLAG = "mmx_session_policy";
+export const MMX_ASK_PLAN_FLAG = "mmx_ask_plan";
+export const MMX_DECISIONS_FLAG = "mmx_decisions";
 // Guests (MUL-9420): free, seatless members limited to shared projects. Not a
 // flag of its own: the server reports whether this deployment offers adding
 // guests (always on self-host; on Cloud once billing launches), and the plan

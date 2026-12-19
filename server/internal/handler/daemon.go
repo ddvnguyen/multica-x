@@ -3649,7 +3649,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				"task_id", uuidToString(task.ID), "tier_id", uuidToString(task.TierID), "error", tierErr)
 		}
 	}
-	resp.EffectiveSessionPolicy = resolveEffectiveSessionPolicy(runtime, agent, claimTier, task.ModelOverride.String)
+	if h.mmxSessionPolicyEnabled(r.Context()) {
+		resp.EffectiveSessionPolicy = resolveEffectiveSessionPolicy(runtime, agent, claimTier, task.ModelOverride.String)
+	}
 	// M-499 slice 3: an Agent that implements a Role inherits the Role's
 	// instructions and enabled skills. Resolve it once here so the instruction
 	// and skill paths below compose from the same, already-authorized Role.

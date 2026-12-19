@@ -1,0 +1,52 @@
+package featureflags
+
+import (
+	"context"
+
+	"github.com/multica-ai/multica/server/pkg/featureflag"
+)
+
+// MMX module switches (M-965, S3). Default on. Seam-extracted from keys.go
+// so the upstream file carries only its own flags.
+
+const (
+	// MmxTiers gates the MMX tier picker / model-tier routing surface
+	// (mmx_tiers, incl. auto-tier). Default on.
+	MmxTiers = "mmx_tiers"
+	// MmxSessionPolicy gates the MMX session policy surface. Default on.
+	MmxSessionPolicy = "mmx_session_policy"
+	// MmxAskPlan gates the MMX ask/plan (native question card + plan) surface.
+	// Default on.
+	MmxAskPlan = "mmx_ask_plan"
+	// MmxDecisions gates the MMX decisions (issue decision record/response)
+	// surface. Default on.
+	MmxDecisions = "mmx_decisions"
+)
+
+func MmxTiersEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	if flags == nil {
+		return true
+	}
+	return flags.IsEnabled(ctx, MmxTiers, true)
+}
+
+func MmxSessionPolicyEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	if flags == nil {
+		return true
+	}
+	return flags.IsEnabled(ctx, MmxSessionPolicy, true)
+}
+
+func MmxAskPlanEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	if flags == nil {
+		return true
+	}
+	return flags.IsEnabled(ctx, MmxAskPlan, true)
+}
+
+func MmxDecisionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	if flags == nil {
+		return true
+	}
+	return flags.IsEnabled(ctx, MmxDecisions, true)
+}
