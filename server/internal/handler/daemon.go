@@ -3649,8 +3649,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				"task_id", uuidToString(task.ID), "tier_id", uuidToString(task.TierID), "error", tierErr)
 		}
 	}
-	// M-965 (S3): mmx_session_policy off => upstream dispatch (no MMX
-	// session policy resolved for the claim); stored policy is untouched.
 	if h.mmxSessionPolicyEnabled(r.Context()) {
 		resp.EffectiveSessionPolicy = resolveEffectiveSessionPolicy(runtime, agent, claimTier, task.ModelOverride.String)
 	}

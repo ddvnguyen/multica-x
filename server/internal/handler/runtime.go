@@ -705,8 +705,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// M-965 (S3): mmx_session_policy off => ignore the field (upstream
-	// dispatch); the stored runtime policy is left untouched.
+	// M-965 (S3): mmx_session_policy off => upstream dispatch, ignore the field.
 	if req.SessionPolicy != nil && h.mmxSessionPolicyEnabled(r.Context()) {
 		updated, err := h.Queries.UpdateAgentRuntimeSessionPolicy(r.Context(), db.UpdateAgentRuntimeSessionPolicyParams{
 			SessionPolicy: req.sessionPolicy,

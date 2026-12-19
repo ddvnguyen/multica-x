@@ -2957,9 +2957,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		params.RuntimeConfig = rc
 	}
-	// M-965 (S3): mmx_session_policy off => ignore the field (upstream
-	// dispatch); a stored policy from before the flag was turned off is
-	// left untouched and simply not resolved at claim time.
+	// M-965 (S3): mmx_session_policy off => upstream dispatch, ignore the field.
 	if req.SessionPolicy != nil && h.mmxSessionPolicyEnabled(r.Context()) {
 		// Overlay the override onto whatever runtime_config is in force after
 		// this request, so a session-policy write never drops a sibling key
