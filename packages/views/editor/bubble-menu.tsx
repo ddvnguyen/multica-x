@@ -597,10 +597,7 @@ function EditorBubbleMenu({
   useEffect(() => {
     if (!visible) return;
     const handle = (e: MouseEvent) => {
-      // Document listener: inside a shadow root e.target retargets to the
-      // host, which would read as outside and unmount the menu before its
-      // own button's click (M-1027).
-      const target = eventTargetElement(e);
+      const target = eventTargetElement(e); // shadow-root presses retarget to the host (M-1027)
       if (editor.view.dom.contains(target)) return;
       if (floatingRef.current?.contains(target)) return;
       setVisible(false);

@@ -206,9 +206,7 @@ function IssuePeekHostContent({
       if (event.key !== " " || event.defaultPrevented || event.repeat || isImeComposing(event)) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       // A focused control keeps its own Space: buttons press, inputs type.
-      // Resolved through the shadow root: a document keydown's target is the
-      // island host when focus is inside it, which defeated these checks.
-      const target = eventTargetElement(event);
+      const target = eventTargetElement(event); // resolve through the shadow root (M-1027)
       if (isEditableShortcutTarget(target) || isControlTarget(target)) return;
       if (isPortalLayerShortcutTarget(target)) return;
       if (document.querySelector("[data-issue-dialog]")) return;

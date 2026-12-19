@@ -155,9 +155,7 @@ export function InlineCreateIssuePopover({
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
       if (childPopupOpenRef.current || submittingRef.current) return;
-      // Resolved through the shadow root: at document level e.target is the
-      // island host, so every press inside the popover read as outside (M-1027).
-      const target = eventTargetElement(event);
+      const target = eventTargetElement(event); // resolve through the shadow root (M-1027)
       if (!target) return;
       if (floatingRef.current?.contains(target)) return;
       // Ignore clicks inside portaled picker popups/listboxes that may be

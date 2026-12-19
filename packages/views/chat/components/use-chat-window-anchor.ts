@@ -49,9 +49,7 @@ export function useChatWindowAnchor(
     const container = win?.parentElement;
     if (!win || !container) return;
 
-    // The control the window was last placed above. Queried in the
-    // container's own root: inside a shadow root (the dsh island) the bar
-    // and its anchors are not in the document tree at all (M-1027).
+    // The control the window was last placed above (container root, so shadow DOM works).
     let placedAt: string | null = null;
     const root = container.getRootNode() as Document | ShadowRoot;
     const pressedAnchor = () => root.querySelector<HTMLElement>(PRESSED_ANCHOR_SELECTOR);

@@ -160,9 +160,7 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     let active = true;
     const onPointerDown = (event: PointerEvent) => {
       if (submittingRef.current) return;
-      // Document-level: resolve through the shadow root, where event.target
-      // retargets to the island host and the overlay-owner check never hit.
-      const target = eventTargetElement(event);
+      const target = eventTargetElement(event); // resolve through the shadow root (M-1027)
       if (target?.closest("[data-editor-overlay-owner]")?.getAttribute("data-editor-overlay-owner") === draftKey) return;
       dismiss();
     };

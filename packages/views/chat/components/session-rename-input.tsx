@@ -45,8 +45,6 @@ export function SessionRenameInput({
     const handlePointerDown = (e: PointerEvent) => {
       const input = inputRef.current;
       if (!input) return;
-      // e.target retargets to the island host inside a shadow root; resolve
-      // through composedPath so a press in the input does not commit (M-1027).
       if (input.contains(eventTargetElement(e))) return;
       onSubmitRef.current(valueRef.current);
     };
