@@ -28,9 +28,10 @@
 
 /* The shell supplies no font stack of its own to a shadow tree. */
 :root {
+  /* `--font-ui` / `--font-cjk` come from the theme or the reader's choice. */
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Microsoft YaHei", sans-serif;
+    var(--font-ui, -apple-system, BlinkMacSystemFont, "Segoe UI"),
+    var(--font-cjk, "PingFang SC", "Microsoft YaHei"), sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 

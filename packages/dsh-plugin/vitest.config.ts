@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -18,6 +19,8 @@ export default defineConfig({
   // property-rules plugin adds the `@property` export the same module carries
   // in the real build (M-148), so tests see the rules the island registers.
   plugins: [react(), tailwindcss(), islandPropertyRules()],
+  // The island keeps its own Light/Dark setting (see src/client/theme-mode.ts).
+  resolve: { alias: [{ find: /^next-themes$/, replacement: fileURLToPath(new URL("./src/client/theme-mode.ts", import.meta.url)) }] },
   define: {
     __MMX_BUILD__: JSON.stringify(mmxBuild),
   },

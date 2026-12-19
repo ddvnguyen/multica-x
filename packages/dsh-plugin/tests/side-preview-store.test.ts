@@ -27,6 +27,17 @@ afterEach(() => {
 });
 
 describe("side preview targets", () => {
+  it("follows the shell's dark mode on the shadow host and the surface", async () => {
+    document.documentElement.classList.add("dark");
+    const node = body();
+    publishSidePreview(node, issue("iss-1"));
+    await flush();
+
+    expect(node.classList.contains("dark")).toBe(true);
+    expect(getSidePreviewTargets()[0]?.surface.classList.contains("dark")).toBe(true);
+    document.documentElement.classList.remove("dark");
+  });
+
   it("publishes a styled surface inside the body's own shadow root", async () => {
     const node = body();
     publishSidePreview(node, issue("iss-1"));

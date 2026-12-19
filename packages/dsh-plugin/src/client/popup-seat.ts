@@ -1,4 +1,7 @@
 import islandCss, * as islandStyles from "./island.css?inline";
+import { shadowAppearanceCss } from "./shadow-css";
+
+export { shadowAppearanceCss };
 
 /**
  * The island's popup seat: the container overlays portal into.
@@ -43,36 +46,10 @@ import islandCss, * as islandStyles from "./island.css?inline";
 const SHELL_LAYER = "[data-shell-overlay]";
 
 /**
- * Rewrite `:root` to `:host`.
- *
- * Inside a shadow tree `:root` matches nothing: the fork's design tokens
- * would otherwise be injected and never land.
+ * The island stylesheet's rewrite for a shadow tree: `:root` matches nothing
+ * there, so the fork's design tokens would otherwise be injected and never land.
  */
-export function shadowStyles(css: string): string {
-  return shadowAppearanceCss(css);
-}
-
-/**
- * Rewrite a stylesheet written for the document (`:root`, `html`, `.theme-*`,
- * `data-theme`) so it can live inside a shadow root and target the host.
- * Used for the generated appearance/theme CSS.
- */
-export function shadowAppearanceCss(css: string): string {
-  return css
-    // compound class + attribute, e.g. :root.a[b] -> :host(.a[b])
-    .replace(/:root(\.[A-Za-z0-9_-]+)(\[[^\]]*\])/g, ":host($1$2)")
-    .replace(/html(\.[A-Za-z0-9_-]+)(\[[^\]]*\])/g, ":host($1$2)")
-    // attribute-only, e.g. :root[x] -> :host([x])
-    .replace(/:root(\[[^\]]*\])/g, ":host($1)")
-    .replace(/html(\[[^\]]*\])/g, ":host($1)")
-    // class-only, e.g. :root.x -> :host(.x)
-    .replace(/:root(\.[A-Za-z0-9_-]+)/g, ":host($1)")
-    .replace(/html(\.[A-Za-z0-9_-]+)/g, ":host($1)")
-    .replace(/(^|[^\w.(])\.theme-(light|dark)\b/g, "$1:host(.theme-$2)")
-    .replace(/:root\b/g, ":host")
-    .replace(/(^|[\s,{])html\b/g, "$1:host");
-}
-
+export const shadowStyles = shadowAppearanceCss;
 
 /** The island stylesheet, rewritten for a shadow tree. */
 export const ISLAND_CSS = shadowStyles(islandCss);
