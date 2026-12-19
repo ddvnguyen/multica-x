@@ -411,6 +411,34 @@ func (d *Daemon) drainHandler() http.HandlerFunc {
 			}
 			json.NewEncoder(w).Encode(view)
 
+		case r.Method == http.MethodPost && r.URL.Path == "/drain/retire":
+			// M-916 S5: permanent retire. Begin a drain lease that never
+			// releases the claim barrier on its own; the process exits 0 once
+			// active tasks drain (skipDeregister). Reuse beginDrainLease with a
+			// long timeout so the barrier stays held; the caller polls
+			// /drain/status and reaps the process when state == "drained".
+			var req drainBeginRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			if req.Timeout <= 0 || req.Timeout > 24*60*60 {
+				req.Timeout = 24 * 60 * 60
+			}
+			view, err := d.beginDrainLease(
+				time.Duration(req.Timeout)*time.Second,
+				req.Actor, req.WorkflowRunID, req.Unit, true,
+			)
+			if err != nil {
+				status := http.StatusInternalServerError
+				if errors.Is(err, errDrainBusy) {
+					status = http.StatusConflict
+				}
+				http.Error(w, err.Error(), status)
+				return
+			}
+			json.NewEncoder(w).Encode(view)
+
 		default:
 			http.Error(w, "not found", http.StatusNotFound)
 		}
