@@ -6,8 +6,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // M-916 S5: a claim stamps the claiming daemon's instance id in the
@@ -101,5 +103,113 @@ func TestHeldTaskIDsWithAliveMMX(t *testing.T) {
 	// No alive list: held list untouched (legacy recovery).
 	if got := f.svc.HeldTaskIDsWithAliveMMX(context.Background(), []pgtype.UUID{f.runtimeID}, nil, nil); len(got) != 0 {
 		t.Fatalf("held without alive = %v, want empty", got)
+	}
+}
+
+// M-916 review point 3: (b) a predecessor's immediate undelivered-claim
+// recovery must not redeliver a task stamped by its successor instance —
+// the predecessor cannot know the successor is alive, so the server holds
+// other-instance stamped tasks back from step-2a recovery. (a) Once the
+// time-based stale reclaim legitimately redelivers the task to a new
+// instance, the stamp moves with it, so a later recover-orphans spares the
+// task the new owner is actually running.
+func TestMMXImmediateRecoveryHoldsBackOtherInstanceAndStaleReclaimRestamps(t *testing.T) {
+	f := newClaimDecisionFixture(t, 5)
+	taskID := f.insertTask(t, "dispatched")
+	inst1 := util.MustParseUUID("44444444-5555-6666-7777-888888888888")
+	inst2 := util.MustParseUUID("55555555-6666-7777-8888-999999999999")
+	ctx := context.Background()
+
+	if _, err := f.pool.Exec(ctx, `INSERT INTO mmx_agent_task_instance (task_id, instance_id, runtime_id)
+		VALUES ($1, $2, $3)`, taskID, util.UUIDToString(inst1), util.UUIDToString(f.runtimeID)); err != nil {
+		t.Fatalf("stamp inst1: %v", err)
+	}
+	stampOf := func() string {
+		t.Helper()
+		var got string
+		if err := f.pool.QueryRow(ctx, `SELECT instance_id FROM mmx_agent_task_instance WHERE task_id = $1`, taskID).Scan(&got); err != nil {
+			t.Fatalf("read stamp: %v", err)
+		}
+		return got
+	}
+
+	// Fresh dispatch: only immediate recovery could take it, and inst2's
+	// recovery must be held back from inst1's stamped task.
+	if _, err := f.pool.Exec(ctx, `UPDATE agent_task_queue SET dispatched_at = now(),
+		first_dispatched_at = now(), prepare_lease_expires_at = now() + interval '1 minute' WHERE id = $1`, taskID); err != nil {
+		t.Fatalf("freshen dispatch: %v", err)
+	}
+	ctx2 := WithClaimInstanceID(ctx, inst2)
+	got, _, err := f.svc.ClaimTasksForRuntimesWithRecovery(ctx2, []pgtype.UUID{f.runtimeID}, 5, &UndeliveredClaimRecovery{
+		RuntimeIDs:  []pgtype.UUID{f.runtimeID},
+		HeldTaskIDs: []pgtype.UUID{},
+	})
+	if err != nil {
+		t.Fatalf("immediate recovery claim: %v", err)
+	}
+	for _, task := range got {
+		if util.UUIDToString(task.ID) == taskID {
+			t.Fatal("immediate recovery redelivered an other-instance stamped task to inst2")
+		}
+	}
+	if stampOf() != util.UUIDToString(inst1) {
+		t.Fatalf("stamp after held-back recovery = %s, want inst1 %s", stampOf(), util.UUIDToString(inst1))
+	}
+
+	// Age past the stale-reclaim window: inst2's plain claim reclaims it
+	// (time-based reclaim is not held back) and the stamp moves to inst2.
+	if _, err := f.pool.Exec(ctx, `UPDATE agent_task_queue SET dispatched_at = now() - interval '2 minutes',
+		prepare_lease_expires_at = now() - interval '1 second' WHERE id = $1`, taskID); err != nil {
+		t.Fatalf("age dispatch: %v", err)
+	}
+	svc2 := NewTaskService(db.New(f.pool), f.pool, nil, events.New())
+	got, _, err = svc2.ClaimTasksForRuntimes(ctx2, []pgtype.UUID{f.runtimeID}, 5)
+	if err != nil {
+		t.Fatalf("stale reclaim claim: %v", err)
+	}
+	found := false
+	for _, task := range got {
+		if util.UUIDToString(task.ID) == taskID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("stale reclaim did not redeliver %s to inst2 (got %v)", taskID, taskIDStrings(got))
+	}
+	if stampOf() != util.UUIDToString(inst2) {
+		t.Fatalf("stamp after stale reclaim = %s, want inst2 %s", stampOf(), util.UUIDToString(inst2))
+	}
+}
+
+// M-916 review point 3(a), singular path: ClaimTaskForRuntime's stale
+// reclaim must restamp the task to the reclaiming instance.
+func TestMMXSingularStaleReclaimRestamps(t *testing.T) {
+	f := newClaimDecisionFixture(t, 5)
+	taskID := f.insertTask(t, "dispatched")
+	inst1 := util.MustParseUUID("66666666-7777-8888-9999-000000000000")
+	inst2 := util.MustParseUUID("77777777-8888-9999-0000-111111111111")
+	ctx := context.Background()
+
+	if _, err := f.pool.Exec(ctx, `INSERT INTO mmx_agent_task_instance (task_id, instance_id, runtime_id)
+		VALUES ($1, $2, $3)`, taskID, util.UUIDToString(inst1), util.UUIDToString(f.runtimeID)); err != nil {
+		t.Fatalf("stamp inst1: %v", err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE agent_task_queue SET first_dispatched_at = now() WHERE id = $1`, taskID); err != nil {
+		t.Fatalf("set first_dispatched_at: %v", err)
+	}
+
+	claimed, err := f.svc.ClaimTaskForRuntime(WithClaimInstanceID(ctx, inst2), f.runtimeID)
+	if err != nil {
+		t.Fatalf("singular stale reclaim: %v", err)
+	}
+	if claimed == nil || util.UUIDToString(claimed.ID) != taskID {
+		t.Fatalf("singular claim = %v, want reclaimed %s", claimed, taskID)
+	}
+	var stamped string
+	if err := f.pool.QueryRow(ctx, `SELECT instance_id FROM mmx_agent_task_instance WHERE task_id = $1`, taskID).Scan(&stamped); err != nil {
+		t.Fatalf("read stamp: %v", err)
+	}
+	if stamped != util.UUIDToString(inst2) {
+		t.Fatalf("stamp after singular reclaim = %s, want inst2 %s", stamped, util.UUIDToString(inst2))
 	}
 }

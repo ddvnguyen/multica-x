@@ -27,20 +27,36 @@ cat > "$SANDBOX/bin/systemctl" <<'EOF'
 printf 'systemctl %s\n' "$*" >> "$STUB_LOG"
 case "$*" in
   *daemon-reload*|*enable*|*disable*|*restart*) exit 0 ;;
+  *"start multica-daemon-dsh@3.service"*)
+    mkdir -p "$DSH_RUNTIME_ROOT/gens/3"
+    printf '{"port":29999,"token":"tok-gen3","instance_id":"inst-3","daemon_id":"machine-daemon-id-1","generation":"3"}\n' \
+      > "$DSH_RUNTIME_ROOT/gens/3/daemon-drain.json"
+    : > "$STUB_STATE/gen3_active"
+    exit 0 ;;
   *"start multica-daemon-dsh@2.service"*)
     mkdir -p "$DSH_RUNTIME_ROOT/gens/2"
     printf '{"port":29998,"token":"tok-gen2","instance_id":"inst-2","daemon_id":"machine-daemon-id-1","generation":"2"}\n' \
       > "$DSH_RUNTIME_ROOT/gens/2/daemon-drain.json"
+    : > "$STUB_STATE/gen2_active"
     exit 0 ;;
   *"start multica-daemon-dsh@1.service"*)
     mkdir -p "$DSH_RUNTIME_ROOT/gens/1"
     printf '{"port":29998,"token":"tok-gen1new","instance_id":"inst-1new","daemon_id":"machine-daemon-id-1","generation":"1"}\n' \
       > "$DSH_RUNTIME_ROOT/gens/1/daemon-drain.json"
+    : > "$STUB_STATE/gen1_active"
     exit 0 ;;
+  *"stop multica-daemon-dsh@3.service"*) rm -f "$STUB_STATE/gen3_active"; exit 0 ;;
+  *"stop multica-daemon-dsh@2.service"*) rm -f "$STUB_STATE/gen2_active"; exit 0 ;;
+  *"stop multica-daemon-dsh@1.service"*) rm -f "$STUB_STATE/gen1_active"; exit 0 ;;
   *"is-active multica-daemon-dsh@1.service"*)
     [[ -e "$STUB_STATE/retired1" ]] && { echo inactive; exit 3; }
     echo active; exit 0 ;;
-  *"is-active multica-daemon-dsh@2.service"*) echo active; exit 0 ;;
+  *"is-active multica-daemon-dsh@2.service"*)
+    [[ -e "$STUB_STATE/gen2_active" ]] && { echo active; exit 0; }
+    echo inactive; exit 3 ;;
+  *"is-active multica-daemon-dsh@3.service"*)
+    [[ -e "$STUB_STATE/gen3_active" ]] && { echo active; exit 0; }
+    echo inactive; exit 3 ;;
   *is-active*) echo inactive; exit 3 ;;
   *) exit 0 ;;
 esac
@@ -123,6 +139,7 @@ assert_contains "$env_file" "MOCT_BASE_URL=http://127.0.0.1:8310"
 assert_contains "$env_file" "TMPDIR=/mnt/workspace/tmp"
 assert_contains "$env_file" "PATH="
 assert_not_contains "$env_file" "MULTICA_DAEMON_HEALTH_PORT"
+[[ "$(stat -c %a "$env_file")" == "600" ]] || fail "gens/2/env mode $(stat -c %a "$env_file"), want 600 (can carry POWERCONTEXT_TOKEN)"
 assert_contains "$DSH_RUNTIME_ROOT/daemon.id" "machine-daemon-id-1"
 assert_contains "$SYSTEMD_USER_DIR/multica-daemon-dsh@.service" "multica-daemon-dsh@<gen>.service"
 assert_contains "$SANDBOX/rollout.out" "gen 2 healthy (status running) on 127.0.0.1:29998"
@@ -171,8 +188,91 @@ if "$SCRIPT" rollout 2 --binary "$SANDBOX/multica-bin" --sha cafef00d --wait-sec
   fail "rollout succeeded despite successor never reporting running"
 fi
 assert_contains "$STUB_LOG" "systemctl --user stop multica-daemon-dsh@2.service"
+assert_contains "$STUB_LOG" "systemctl --user disable multica-daemon-dsh@2.service"
+[[ ! -e "$DSH_RUNTIME_ROOT/gens/2" ]] || fail "failed gen 2 directory was not removed"
 assert_not_contains "$STUB_LOG" "drain/retire"
 assert_contains "$SANDBOX/health.out" "never reported status running"
 assert_contains "$SANDBOX/health.out" "predecessor left running"
+assert_contains "$SANDBOX/health.out" "failed generation removed"
+
+# --- Scenario 4: failed gen 2 must not strand gen 1 on the next rollout ---
+# Gen 2 fails health (removed), then rollout 3 must pick the ACTIVE gen 1 as
+# predecessor — spare its instance and retire it with gen 1's credential.
+export DSH_RUNTIME_ROOT="$SANDBOX/runtime4"
+export SYSTEMD_USER_DIR="$SANDBOX/systemd-user4"
+export STUB_LOG="$SANDBOX/calls4.log"
+export STUB_STATE="$SANDBOX/state4"; mkdir -p "$STUB_STATE"
+setup_scenario "$DSH_RUNTIME_ROOT"
+: > "$STUB_STATE/health_starting"
+
+if "$SCRIPT" rollout 2 --binary "$SANDBOX/multica-bin" --sha 222222 --wait-seconds 3 --drain-seconds 5 \
+    > "$SANDBOX/fail2.out" 2>&1; then
+  fail "rollout 2 succeeded despite unhealthy gen 2"
+fi
+[[ ! -e "$DSH_RUNTIME_ROOT/gens/2" ]] || fail "failed gen 2 directory was not removed (scenario 4)"
+
+rm -f "$STUB_STATE/health_starting"
+"$SCRIPT" rollout 3 --binary "$SANDBOX/multica-bin" --sha 333333 --wait-seconds 10 --drain-seconds 10 \
+  > "$SANDBOX/rollout3.out" 2>&1 || { cat "$SANDBOX/rollout3.out"; fail "rollout 3 exited non-zero"; }
+assert_contains "$DSH_RUNTIME_ROOT/gens/3/env" "MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID=inst-1"
+assert_contains "$DSH_RUNTIME_ROOT/gens/3/env" "MULTICA_DAEMON_PREDECESSOR_ADDR=127.0.0.1:29997"
+assert_contains "$STUB_LOG" "29997/drain/retire"
+assert_contains "$SANDBOX/rollout3.out" "gen 1 retired; gen 3 is now the dsh runtime"
+[[ -e "$STUB_STATE/retired1" ]] || fail "gen 1 was never retired by rollout 3"
+
+# --- Scenario 5: refuse rollout while two generations are active ---------
+export DSH_RUNTIME_ROOT="$SANDBOX/runtime5"
+export SYSTEMD_USER_DIR="$SANDBOX/systemd-user5"
+export STUB_LOG="$SANDBOX/calls5.log"
+export STUB_STATE="$SANDBOX/state5"; mkdir -p "$STUB_STATE"
+setup_scenario "$DSH_RUNTIME_ROOT"
+mkdir -p "$DSH_RUNTIME_ROOT/gens/2"
+printf '{"port":29998,"token":"tok-gen2","instance_id":"inst-2","daemon_id":"machine-daemon-id-1","generation":"2"}\n' \
+  > "$DSH_RUNTIME_ROOT/gens/2/daemon-drain.json"
+: > "$STUB_STATE/gen2_active"
+
+if "$SCRIPT" rollout 3 --binary "$SANDBOX/multica-bin" --sha 333333 --wait-seconds 3 --drain-seconds 5 \
+    > "$SANDBOX/multi.out" 2>&1; then
+  fail "rollout proceeded with two active generations"
+fi
+assert_contains "$SANDBOX/multi.out" "refusing rollout"
+assert_not_contains "$STUB_LOG" "start multica-daemon-dsh@3.service"
+
+# Rollout lock: a concurrent rollout must refuse while the lock is held.
+if command -v flock >/dev/null 2>&1; then
+  export DSH_RUNTIME_ROOT="$SANDBOX/runtime5b"
+  export STUB_LOG="$SANDBOX/calls5b.log"
+  export STUB_STATE="$SANDBOX/state5b"; mkdir -p "$STUB_STATE"
+  setup_scenario "$DSH_RUNTIME_ROOT"
+  ( exec 9>"$DSH_RUNTIME_ROOT/.rollout.lock"; flock -n 9 || exit 9; sleep 3 ) &
+  holder=$!
+  sleep 1
+  if "$SCRIPT" rollout 2 --binary "$SANDBOX/multica-bin" --sha 222222 --wait-seconds 3 --drain-seconds 5 \
+      > "$SANDBOX/lock.out" 2>&1; then
+    fail "rollout proceeded while another rollout held the lock"
+  fi
+  assert_contains "$SANDBOX/lock.out" "another dsh-runtime-ctl rollout"
+  wait "$holder" || true
+fi
+
+# --- Scenario 6: --from-main failure restores the previous m828 drop-in --
+export DSH_RUNTIME_ROOT="$SANDBOX/runtime6"
+export SYSTEMD_USER_DIR="$SANDBOX/systemd-user6"
+export STUB_LOG="$SANDBOX/calls6.log"
+export STUB_STATE="$SANDBOX/state6"; mkdir -p "$STUB_STATE"
+mkdir -p "$SYSTEMD_USER_DIR/multica-daemon.service.d"
+printf 'old-dropin-content\n' > "$SYSTEMD_USER_DIR/multica-daemon.service.d/m828-single-runtime.conf"
+: > "$STUB_STATE/health_starting"
+
+if "$SCRIPT" rollout 1 --binary "$SANDBOX/multica-bin" --sha 111111 --from-main --wait-seconds 3 --drain-seconds 5 \
+    > "$SANDBOX/frommain-fail.out" 2>&1; then
+  fail "from-main rollout succeeded despite unhealthy gen 1"
+fi
+assert_contains "$SANDBOX/frommain-fail.out" "backed up existing m828 drop-in"
+assert_contains "$SANDBOX/frommain-fail.out" "restored previous m828 drop-in"
+assert_contains "$SANDBOX/frommain-fail.out" "back on the main daemon"
+assert_contains "$SYSTEMD_USER_DIR/multica-daemon.service.d/m828-single-runtime.conf" "old-dropin-content"
+[[ ! -e "$DSH_RUNTIME_ROOT/gens/1" ]] || fail "failed gen 1 directory was not removed"
+assert_not_contains "$STUB_LOG" "drain/retire"
 
 printf 'dsh-runtime-ctl.test.sh: PASS\n'

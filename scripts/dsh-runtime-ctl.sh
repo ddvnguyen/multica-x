@@ -80,6 +80,58 @@ latest_gen_below() {
   [[ -n "$best" ]] && printf '%s' "$best"
 }
 
+# Active generations below a target, per systemd — NOT per gens/ directory.
+# A failed rollout leaves its gen directory (and a previously enabled unit)
+# behind; naming that dead gen as the next predecessor would strand the
+# still-live older generation (the successor would neither spare its tasks
+# nor be able to retire it).
+active_gens_below() {
+  local below="$1" d n state
+  [[ -d "$ROOT/gens" ]] || return 0
+  for d in "$ROOT"/gens/*/; do
+    n="$(basename "$d")"
+    [[ "$n" =~ ^[0-9]+$ ]] || continue
+    (( n < below )) || continue
+    state="$("$SYSTEMCTL_BIN" --user is-active "$(unit_name "$n")" 2>/dev/null || true)"
+    [[ "$state" == "active" ]] && printf '%s\n' "$n"
+  done
+}
+
+# remove_failed_gen tears down a generation that never became healthy:
+# stop + disable its unit (so it cannot return at boot) and delete its gen
+# directory, so the next rollout picks the still-active predecessor.
+remove_failed_gen() {
+  local gen="$1"
+  run "$SYSTEMCTL_BIN" --user stop "$(unit_name "$gen")" || true
+  run "$SYSTEMCTL_BIN" --user disable "$(unit_name "$gen")" || true
+  if [[ "$DRY_RUN" == 1 ]]; then
+    log "dry-run: would remove gens/$gen"
+  else
+    rm -rf "$ROOT/gens/$gen"
+  fi
+  log "gen $gen removed (failed generation stopped, disabled and deleted)"
+}
+
+# restore_main_split undoes bootstrap_from_main's m828 drop-in install after
+# a failed first generation: put back the backed-up previous drop-in (or
+# remove the split when there was none) and restart the main daemon so dsh
+# is served again from multica-daemon.service.
+restore_main_split() {
+  local gen="$1"
+  local dropin="$UNIT_DIR/multica-daemon.service.d/m828-single-runtime.conf"
+  local backup="$dropin.pre-dsh-runtime.bak"
+  if [[ -f "$backup" ]]; then
+    cp "$backup" "$dropin"
+    log "gen $gen failed: restored previous m828 drop-in from $backup"
+  else
+    rm -f "$dropin"
+    log "gen $gen failed: removed m828 split drop-in (no previous drop-in backed up)"
+  fi
+  "$SYSTEMCTL_BIN" --user daemon-reload
+  "$SYSTEMCTL_BIN" --user restart multica-daemon.service
+  log "gen $gen failed: main multica-daemon.service restarted; dsh is back on the main daemon"
+}
+
 # A successor is only "healthy" once /health reports status running —
 # plain 200 also answers "starting" before registration, and retiring the
 # predecessor then would leave a gap with nobody claiming.
@@ -188,7 +240,15 @@ bootstrap_from_main() {
   log "bootstrap: draining main multica-daemon.service (port $port) before the split"
   drain_begin_and_wait "$port" "$token" "multica-daemon.service" "$drain_seconds"
   mkdir -p "$UNIT_DIR/multica-daemon.service.d"
-  cp "$m828_src" "$UNIT_DIR/multica-daemon.service.d/m828-single-runtime.conf"
+  # Back up any previous drop-in so a gen-1 health failure can restore the
+  # pre-split state exactly (restore_main_split); overwriting it blind
+  # would leave dsh with no serving daemon at all.
+  local dropin="$UNIT_DIR/multica-daemon.service.d/m828-single-runtime.conf"
+  if [[ -f "$dropin" ]]; then
+    cp "$dropin" "$dropin.pre-dsh-runtime.bak"
+    log "bootstrap: backed up existing m828 drop-in to $dropin.pre-dsh-runtime.bak"
+  fi
+  cp "$m828_src" "$dropin"
   "$SYSTEMCTL_BIN" --user daemon-reload
   "$SYSTEMCTL_BIN" --user restart multica-daemon.service
   log "bootstrap: main daemon drained, split applied, restarted without dsh"
@@ -220,9 +280,28 @@ cmd_rollout() {
   local gen_dir="$ROOT/gens/$gen" release_dir="$ROOT/releases/$sha"
   local profile_dir="$HOME/.multica/profiles/dsh-gen$gen"
   local prev_gen prev_instance="" prev_port="" daemon_id
-  prev_gen="$(latest_gen_below "$gen" || true)"
+  # Predecessor = the ACTIVE generation below the target (systemd truth),
+  # never merely the newest gens/ directory: a failed earlier rollout
+  # leaves a dead gen dir behind, and naming it would strand the live one.
+  # Two actives mean an earlier rollout already went wrong — refuse rather
+  # than guess. Dry runs stay side-effect free (no systemctl calls) and
+  # plan against the newest gen directory instead.
+  if [[ "$DRY_RUN" == 1 ]]; then
+    prev_gen="$(latest_gen_below "$gen" || true)"
+  else
+    local active_gens active_count=0 a
+    active_gens="$(active_gens_below "$gen" || true)"
+    for a in $active_gens; do active_count=$(( active_count + 1 )); done
+    if (( active_count > 1 )); then
+      die "refusing rollout: $active_count generations active below gen $gen ($(printf '%s' "$active_gens" | tr '\n' ' ')); retire or remove the extras first (see: dsh-runtime-ctl status)"
+    fi
+    prev_gen="$active_gens"
+    if [[ -z "$prev_gen" && -n "$(latest_gen_below "$gen" || true)" ]]; then
+      log "warning: generation directories exist below gen $gen but none is active; dead generations are ignored as predecessors"
+    fi
+  fi
   if [[ "$from_main" == 1 && -n "$prev_gen" ]]; then
-    die "--from-main needs no existing generation (gen $prev_gen found; use a plain rollout)"
+    die "--from-main needs no active generation (gen $prev_gen active; use a plain rollout)"
   fi
   if [[ -n "$prev_gen" ]]; then
     prev_instance="$(json_field "$ROOT/gens/$prev_gen/daemon-drain.json" instance_id || true)"
@@ -236,6 +315,13 @@ cmd_rollout() {
     log "dry-run: would stage $release_dir/multica, seed $profile_dir/config.json, point gens/$gen/current at it, write gens/$gen/env, install+enable unit, start $(unit_name "$gen")${from_main:+, drain main + apply m828 split first}, retire gen ${prev_gen:-none}"
     return 0
   fi
+
+  # One rollout at a time: a second concurrent rollout would race the
+  # predecessor pick and could retire the wrong generation.
+  mkdir -p "$ROOT"
+  command -v flock >/dev/null 2>&1 || die "flock not found; refusing to rollout without the rollout lock"
+  exec 9>"$ROOT/.rollout.lock"
+  flock -n 9 || die "another dsh-runtime-ctl rollout holds $ROOT/.rollout.lock; refusing concurrent rollout"
 
   # Immutable release snapshot + per-gen current symlink. The per-gen
   # profile needs the default profile's config.json (auth token) or the
@@ -284,6 +370,8 @@ cmd_rollout() {
       cat "$DSH_RUNTIME_EXTRA_ENV"
     fi
   } > "$gen_dir/env"
+  # The env file can carry secrets (e.g. POWERCONTEXT_TOKEN passthrough).
+  chmod 600 "$gen_dir/env"
 
   # First split ever: drain main + apply m828 BEFORE the successor exists.
   [[ "$from_main" == 1 ]] && bootstrap_from_main "$drain_seconds"
@@ -306,12 +394,14 @@ cmd_rollout() {
     sleep 1
   done
   if [[ -z "$port" ]]; then
-    run "$SYSTEMCTL_BIN" --user stop "$(unit_name "$gen")" || true
-    die "gen $gen published no drain credential within ${wait_seconds}s (see journalctl --user -u $(unit_name "$gen")); successor stopped, predecessor left running"
+    remove_failed_gen "$gen"
+    [[ "$from_main" == 1 ]] && restore_main_split "$gen"
+    die "gen $gen published no drain credential within ${wait_seconds}s (see journalctl --user -u $(unit_name "$gen")); failed generation removed, predecessor left running"
   fi
   if ! wait_for_health "$port" "$wait_seconds"; then
-    run "$SYSTEMCTL_BIN" --user stop "$(unit_name "$gen")" || true
-    die "gen $gen never reported status running on 127.0.0.1:$port within ${wait_seconds}s; successor stopped, predecessor left running"
+    remove_failed_gen "$gen"
+    [[ "$from_main" == 1 ]] && restore_main_split "$gen"
+    die "gen $gen never reported status running on 127.0.0.1:$port within ${wait_seconds}s; failed generation removed, predecessor left running"
   fi
   log "gen $gen healthy (status running) on 127.0.0.1:$port"
 

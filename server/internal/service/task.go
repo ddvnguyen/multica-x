@@ -4724,6 +4724,7 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 			if shadow := s.JevShadow; shadow != nil {
 				shadow.AssessReclaim(shadow.SnapshotReclaim(stale))
 			}
+			s.restampRedeliveredMMX(ctx, []db.AgentTaskQueue{stale})
 			return &stale, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -5149,6 +5150,10 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 		s.NotifyTaskEnqueued(ctx, task)
 	}
 
+	// M-916: a recovering predecessor must not immediately redeliver tasks
+	// stamped by another (successor) instance it cannot know is alive.
+	s.excludeOtherInstanceDispatchedMMX(ctx, recovery)
+
 	// A recovering daemon told us what it holds; step 2 must not hand any of
 	// it back either, even when its prepare lease has lapsed.
 	var heldTaskIDs []pgtype.UUID
@@ -5183,6 +5188,7 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 				"agent_id", util.UUIDToString(recovered[i].AgentID),
 			)
 		}
+		s.restampRedeliveredMMX(ctx, recovered)
 		if len(claimed) >= maxTasks {
 			// Same early return as a full stale reclaim below: nothing was
 			// scanned, so no forced runtime is acknowledged.
@@ -5249,6 +5255,7 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 			shadow.AssessReclaim(shadow.SnapshotReclaim(reclaimed[i]))
 		}
 	}
+	s.restampRedeliveredMMX(ctx, reclaimed)
 	if len(claimed) >= maxTasks {
 		// Reclaim (step 2) already filled the batch, so step 3 never runs and a
 		// forceRecheck runtime not among the reclaimed tasks keeps its stale

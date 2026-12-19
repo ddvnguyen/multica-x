@@ -53,6 +53,68 @@ func (s *TaskService) stampClaimInstanceMMX(ctx context.Context, qtx *db.Queries
 	})
 }
 
+// otherInstanceDispatchedMMX lists dispatched, never-started tasks on the
+// given runtimes that were stamped by an instance other than the requesting
+// daemon's. During a blue-green rollout the predecessor does not know its
+// successor exists, so its immediate undelivered-claim recovery must never
+// redeliver work the successor just dispatched (double execution); the
+// owner generation redelivers its own, and registration-time orphan
+// recovery deals with a stamped task whose owner is actually dead. A
+// requester without an instance id keeps legacy behaviour (no holdback).
+func (s *TaskService) otherInstanceDispatchedMMX(ctx context.Context, runtimeIDs []pgtype.UUID) []pgtype.UUID {
+	requester := claimInstanceIDFromContext(ctx)
+	if !requester.Valid || len(runtimeIDs) == 0 {
+		return nil
+	}
+	rows, err := s.Queries.ListMMXDispatchedTaskInstances(ctx, runtimeIDs)
+	if err != nil {
+		slog.Warn("other-instance dispatched lookup failed; recovery proceeds without holdback", "error", err)
+		return nil
+	}
+	var out []pgtype.UUID
+	for _, row := range rows {
+		if row.InstanceID.Valid && row.InstanceID != requester {
+			out = append(out, row.TaskID)
+		}
+	}
+	return out
+}
+
+// excludeOtherInstanceDispatchedMMX folds every dispatched task stamped by
+// another instance into a recovery report's held list, so step-2a immediate
+// recovery only ever redelivers the requester's own (or unstamped legacy)
+// tasks. The time-based stale reclaim is deliberately NOT held back: once
+// its window has passed the claim is presumed lost regardless of owner,
+// and restampRedeliveredMMX moves the stamp to the reclaiming instance.
+func (s *TaskService) excludeOtherInstanceDispatchedMMX(ctx context.Context, recovery *UndeliveredClaimRecovery) {
+	if recovery == nil {
+		return
+	}
+	recovery.HeldTaskIDs = append(recovery.HeldTaskIDs, s.otherInstanceDispatchedMMX(ctx, recovery.RuntimeIDs)...)
+}
+
+// restampRedeliveredMMX moves the instance stamp of redelivered tasks to
+// the redelivering daemon. Without it the stamp keeps naming the original
+// claiming generation, and a later generation's recover-orphans would fail
+// a task the current generation is actively running. Best-effort: the
+// redelivery already committed upstream, so a stamp failure must not lose
+// the task response — it only reopens the stale-stamp window.
+func (s *TaskService) restampRedeliveredMMX(ctx context.Context, tasks []db.AgentTaskQueue) {
+	instanceID := claimInstanceIDFromContext(ctx)
+	if !instanceID.Valid {
+		return
+	}
+	for _, task := range tasks {
+		if err := s.Queries.StampMMXTaskInstance(ctx, db.StampMMXTaskInstanceParams{
+			TaskID:     task.ID,
+			InstanceID: instanceID,
+			RuntimeID:  task.RuntimeID,
+		}); err != nil {
+			slog.Warn("restamp redelivered task instance failed", "task_id", task.ID.String(), "error", err)
+		}
+	}
+}
+
 // RecoverOrphanedTasksForRuntimeAlive is the M-916 generational guard over
 // RecoverOrphanedTasksForRuntime: tasks stamped with one of
 // aliveInstanceIDs belong to a daemon instance the caller has probed alive
