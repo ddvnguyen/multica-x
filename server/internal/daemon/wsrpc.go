@@ -410,6 +410,7 @@ func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtime
 	sentRecovery := false
 	buildBody := func() map[string]any {
 		body := claimTasksBody(daemonID, runtimeIDs, maxTasks, forceRecheckIDs...)
+		d.client.stampInstanceID(body)
 		held, ok := d.claimRecoveryHeldTaskIDs()
 		sentRecovery = ok
 		if ok {
