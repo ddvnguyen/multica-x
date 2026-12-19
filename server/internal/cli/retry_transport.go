@@ -55,22 +55,60 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			clone.Body = b
 		}
 		resp, err := t.base.RoundTrip(clone)
-		if err == nil && !isRetryableStatus(resp.StatusCode) {
-			return resp, nil
-		}
-		if resp != nil {
-			resp.Body.Close()
-		}
-		if err != nil && req.Context().Err() != nil {
-			return nil, err
-		}
-		if !isRetryableErr(err) && err != nil {
-			// non-transient? treat network err as transient anyway per spec
-		}
-		if time.Since(start) >= t.maxElapsed {
-			if err != nil {
+		if err != nil {
+			// Network/transport error: retry until budget exhausted.
+			if req.Context().Err() != nil {
 				return nil, err
 			}
+			if time.Since(start) >= t.maxElapsed {
+				return nil, err
+			}
+			sleep := backoff
+			if time.Since(start)+sleep > t.maxElapsed {
+				sleep = t.maxElapsed - time.Since(start)
+			}
+			if sleep <= 0 {
+				return nil, err
+			}
+			timer := time.NewTimer(sleep)
+			select {
+			case <-timer.C:
+			case <-req.Context().Done():
+				timer.Stop()
+				return nil, err
+			}
+			timer.Stop()
+			backoff *= 2
+			if backoff > 2*time.Second {
+				backoff = 2 * time.Second
+			}
+			continue
+		}
+
+		// Read (and buffer) the response body so it can be restored on both
+		// the success path and the retry path; otherwise a retried 5xx would
+		// hand the caller a response with a closed/empty body.
+		respBytes, rerr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if rerr != nil {
+			resp.Body = io.NopCloser(bytes.NewReader(nil))
+			return resp, rerr
+		}
+
+		// Only retry a 5xx when it looks like a transient infrastructure
+		// response (empty body). Responses carrying an application-level or
+		// proxy error body are propagated as-is so callers can surface the
+		// server's own message (and short-context probes can observe the
+		// status) instead of being retried into a context cancellation.
+		if !isRetryableStatus(resp.StatusCode) || len(bytes.TrimSpace(respBytes)) != 0 {
+			resp.Body = io.NopCloser(bytes.NewReader(respBytes))
+			return resp, nil
+		}
+
+		// Retryable 5xx: retry until budget exhausted, then return the last
+		// response with its body intact.
+		if time.Since(start) >= t.maxElapsed {
+			resp.Body = io.NopCloser(bytes.NewReader(respBytes))
 			return resp, nil
 		}
 		sleep := backoff
@@ -78,9 +116,7 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			sleep = t.maxElapsed - time.Since(start)
 		}
 		if sleep <= 0 {
-			if err != nil {
-				return nil, err
-			}
+			resp.Body = io.NopCloser(bytes.NewReader(respBytes))
 			return resp, nil
 		}
 		timer := time.NewTimer(sleep)
@@ -88,9 +124,7 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		case <-timer.C:
 		case <-req.Context().Done():
 			timer.Stop()
-			if err != nil {
-				return nil, err
-			}
+			resp.Body = io.NopCloser(bytes.NewReader(respBytes))
 			return resp, req.Context().Err()
 		}
 		timer.Stop()
@@ -104,11 +138,6 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 func isRetryableStatus(code int) bool {
 	return code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
 }
-
-func isRetryableErr(err error) bool {
-	return err != nil
-}
-
 
 func init() {
 	// M-916 S5: wrap the fork-owned DefaultTransport with bounded transient-error
