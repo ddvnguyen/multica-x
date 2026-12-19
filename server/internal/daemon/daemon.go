@@ -2603,6 +2603,11 @@ func (d *Daemon) resolveAuth() error {
 		return fmt.Errorf("not authenticated: run %s first", loginHint)
 	}
 	d.client.SetToken(cfg.Token)
+	// Generate ephemeral instance ID for DB-scoped task tracking (M-916 slice 2).
+	// This UUID distinguishes "same-runtime restart left rows behind" from genuine
+	// orphaned tasks: recovery queries match only rows whose instance_id matches
+	// alive runtimes or is NULL (legacy/unknown rows).
+	d.client.SetInstanceID(uuid.New().String())
 	d.logger.Info("authenticated")
 	d.logger.Debug("auth token loaded", "profile", d.cfg.Profile, "token_len", len(cfg.Token))
 	return nil

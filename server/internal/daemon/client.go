@@ -116,6 +116,7 @@ type Client struct {
 	os       string
 
 	detachedRuntime bool
+	instanceID      string // M-916 S5a: daemon instance identity for claim + orphan recovery
 
 	// HostStats is an optional callback the daemon sets so heartbeats can
 	// attach a cached host telemetry sample (M-832).
@@ -177,6 +178,13 @@ func normalizeGOOS(goos string) string {
 // Called by Daemon.Run after config is loaded.
 func (c *Client) SetVersion(v string) {
 	c.version = v
+}
+
+// SetInstanceID sets the daemon instance identity (M-916 S5a). The client
+// stamps it onto every claim body so the server can distinguish live daemons
+// from stale ones during orphan recovery.
+func (c *Client) SetInstanceID(id string) {
+	c.instanceID = id
 }
 
 // setIdentityHeaders attaches X-Client-Platform/Version/OS to req when set.
@@ -360,7 +368,8 @@ func (c *Client) claimTasksWithBody(ctx context.Context, body map[string]any) (c
 // WS-first transports so both stay byte-identical. force_recheck_runtime_ids
 // (#7452) is an optional, additive field: it is omitted when no runtime was
 // woken so a steady-state poll is exactly the pre-#7452 request, and an older
-// server that does not know the field simply ignores it.
+// server that does not know the field simply ignores it. instance_id (M-916
+// S5a) is stamped by the caller when the daemon has an instance identity set.
 func claimTasksBody(daemonID string, runtimeIDs []string, maxTasks int, forceRecheckIDs ...string) map[string]any {
 	body := map[string]any{
 		"daemon_id":   daemonID,
@@ -371,6 +380,14 @@ func claimTasksBody(daemonID string, runtimeIDs []string, maxTasks int, forceRec
 		body["force_recheck_runtime_ids"] = forceRecheckIDs
 	}
 	return body
+}
+
+// stampInstanceID adds the daemon's instance_id to the claim body when set
+// (M-916 S5a). The caller mutates the map in place after claimTasksBody.
+func (c *Client) stampInstanceID(body map[string]any) {
+	if c.instanceID != "" {
+		body["instance_id"] = c.instanceID
+	}
 }
 
 // isStepTelemetryUnsupported reports whether err is a 404 from the step
@@ -1050,7 +1067,11 @@ type RecoverOrphansResult struct {
 // not failed; they are returned in RecoverOrphansResult.RunningDetached.
 func (c *Client) RecoverOrphans(ctx context.Context, runtimeID string) (RecoverOrphansResult, error) {
 	var res RecoverOrphansResult
-	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/recover-orphans", runtimeID), map[string]any{}, &res); err != nil {
+	body := map[string]any{}
+	if c.instanceID != "" {
+		body["instance_id"] = c.instanceID
+	}
+	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/recover-orphans", runtimeID), body, &res); err != nil {
 		return RecoverOrphansResult{}, err
 	}
 	return res, nil

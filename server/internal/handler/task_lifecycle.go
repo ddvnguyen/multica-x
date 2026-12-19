@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -58,7 +59,29 @@ func (h *Handler) RecoverOrphanedTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := h.TaskService.RecoverOrphanedTasksForRuntime(r.Context(), parseUUID(runtimeID))
+	// M-916 S5a: parse optional alive_instance_ids from query/body to distinguish
+	// stale instances from live ones. Missing/invalid → nil (legacy NULL-aware recovery).
+	var aliveInstanceIDs []pgtype.UUID
+	if ids := r.URL.Query()["alive_instance_ids"]; len(ids) > 0 {
+		// Parse comma-separated UUIDs from query param.
+		var validIDs []pgtype.UUID
+		for _, idStr := range strings.Split(strings.Join(ids, ","), ",") {
+			idStr = strings.TrimSpace(idStr)
+			if idStr == "" {
+				continue
+			}
+			idUUID, err := util.ParseUUID(idStr)
+			if err != nil {
+				continue // Skip invalid UUID.
+			}
+			validIDs = append(validIDs, idUUID)
+		}
+		if len(validIDs) > 0 {
+			aliveInstanceIDs = validIDs
+		}
+	}
+
+	rows, err := h.TaskService.RecoverOrphanedTasksForRuntimeAlive(r.Context(), parseUUID(runtimeID), aliveInstanceIDs)
 	if err != nil {
 		slog.Warn("recover-orphans failed", "runtime_id", runtimeID, "error", err)
 		writeError(w, http.StatusInternalServerError, "recover orphans failed")

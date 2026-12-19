@@ -4533,6 +4533,9 @@ func (s *TaskService) claimTaskWithOutcome(ctx context.Context, agentID, runtime
 			AgentID:          agentID,
 			RuntimeID:        claimRuntimeID,
 			PrepareLeaseSecs: prepareLeaseDuration.Seconds(),
+			// M-916 S5a: stamp the claiming daemon instance (zero = NULL for
+			// callers that carry none, e.g. older daemons / internal claims).
+			InstanceID: claimInstanceIDFromContext(ctx),
 		})
 		claimAgentMs = time.Since(t0).Milliseconds()
 		if err != nil {
@@ -7957,8 +7960,22 @@ func (s *TaskService) ExpireStaleQueuedTasks(ctx context.Context, arg db.ExpireS
 // Detached-capable runtimes never call it: the handler returns early for them
 // and the sweeper's detached branch bounds those rows (S3-C, M-139).
 func (s *TaskService) RecoverOrphanedTasksForRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]db.AgentTaskQueue, error) {
+	return s.RecoverOrphanedTasksForRuntimeAlive(ctx, runtimeID, nil)
+}
+
+// RecoverOrphanedTasksForRuntimeAlive fails orphaned tasks except those stamped
+// with an alive instance id (M-916 S5a). The caller passes the list of
+// still-running predecessor daemon instances; their tasks survive recovery.
+func (s *TaskService) RecoverOrphanedTasksForRuntimeAlive(
+	ctx context.Context,
+	runtimeID pgtype.UUID,
+	aliveInstanceIDs []pgtype.UUID,
+) ([]db.AgentTaskQueue, error) {
 	return s.terminateTasksInTx(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
-		return qtx.RecoverOrphanedTasksForRuntime(ctx, runtimeID)
+		return qtx.RecoverOrphanedTasksForRuntime(ctx, db.RecoverOrphanedTasksForRuntimeParams{
+			RuntimeID:          runtimeID,
+			AliveInstanceIds:   aliveInstanceIDs,
+		})
 	})
 }
 

@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_atq_status_agent_instance;

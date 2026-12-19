@@ -2535,6 +2535,9 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		// away. Absent (older daemon, or nothing lost) → no immediate
 		// recovery; the 90s stale reclaim still applies.
 		HeldTaskIDs *[]string `json:"held_task_ids"`
+		// M-916 S5a: ephemeral per-process instance id for task claiming.
+		// Optional; invalid or missing → NULL stamp (legacy rows).
+		InstanceID *string `json:"instance_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -2679,12 +2682,24 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		forceRecheck = append(forceRecheck, ruid)
 	}
 
+	// M-916 S5a: stamp the claim with the daemon's instance id so orphan recovery
+	// can distinguish stale daemons from live ones. Missing or invalid → NULL
+	// stamp (legacy rows that are always considered orphans by the recovery query).
+	ctxWithInstance := r.Context()
+	if req.InstanceID != nil {
+		instanceUUID, err := util.ParseUUID(*req.InstanceID)
+		if err == nil {
+			ctxWithInstance = service.WithClaimInstanceID(ctxWithInstance, instanceUUID)
+		}
+		// Invalid UUID is silently ignored: we fall back to NULL stamp.
+	}
+
 	var recovery *service.UndeliveredClaimRecovery
 	if req.HeldTaskIDs != nil {
 		recovery = undeliveredClaimRecovery(req.DaemonID, *req.HeldTaskIDs, authorized, runtimeByID)
 	}
 
-	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(r.Context(), authorized, maxTasks, recovery, forceRecheck...)
+	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(ctxWithInstance, authorized, maxTasks, recovery, forceRecheck...)
 	if err != nil {
 		slog.Warn("claim tasks failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to claim tasks")
