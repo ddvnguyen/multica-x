@@ -1,0 +1,215 @@
+package service
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+// TierTriggerOverride, role-thread tier preference, and MMX tier resolution
+// (M-965, S3 seam extraction). Moved out of task.go so the upstream file
+// carries only the minimal mount hooks. Behavior is unchanged.
+
+type TierTriggerOverride struct {
+	TierID        pgtype.UUID
+	PresetID      pgtype.UUID
+	PresetAgentID pgtype.UUID
+	RuntimeID     pgtype.UUID
+	Model         string
+	Requester     pgtype.UUID
+
+	// M-662 soft thread-tier preference. These fields are deliberately NOT
+	// considered by IsZero: a reused thread tier must never be stamped
+	// tier_explicit or take the explicit pick's park-without-fallback path.
+	// ThreadCommentID is the comment that woke the Role; the resolver walks
+	// that comment's thread to find the preferred tier. ThreadAuthorID is the
+	// comment author's user id only when the author is a member — an agent
+	// author must not spend a manual-only tier a second time.
+	ThreadCommentID pgtype.UUID
+	ThreadAuthorID  pgtype.UUID
+
+	// SkipEnqueueDedup opts a replacement out of the M-989 120s rapid
+	// duplicate coalescing gate. Failover replacements set it so a replacement
+	// is never coalesced back into the run it is replacing.
+	SkipEnqueueDedup bool
+
+	// M-935 warm-session affinity opt-out. Failover replacements set it so
+	// the replacement goes through the cost ladder instead of sticking to
+	// the just-failed member. Like the thread fields, it never counts for
+	// IsZero and never stamps tier_explicit.
+	SkipWarmAffinity bool
+}
+
+func (o TierTriggerOverride) IsZero() bool {
+	return !o.TierID.Valid && !o.PresetID.Valid && !o.RuntimeID.Valid && o.Model == ""
+}
+
+// withRoleThreadTierPreference arms the M-662 soft tier preference for a Role
+// woken by a comment with no explicit tier or preset. Every other trigger —
+// plain Agents, top-level/assignee wakes without a comment, preset picks,
+// runtime overrides and explicit @Role#tier — is left untouched.
+func (s *TaskService) withRoleThreadTierPreference(ctx context.Context, agent db.Agent, triggerCommentID pgtype.UUID, override TierTriggerOverride) TierTriggerOverride {
+	if !roleRunEnabled(ctx, s, agent) || !override.IsZero() || !triggerCommentID.Valid {
+		return override
+	}
+	override.ThreadCommentID = triggerCommentID
+	comment, err := s.Queries.GetComment(ctx, triggerCommentID)
+	if err == nil && comment.AuthorType == "member" {
+		override.ThreadAuthorID = comment.AuthorID
+	}
+	return override
+}
+
+// tierExplicitFlag marks the M-359 run record: the stamp came from a
+// sender's explicit pick (override set and a tier actually stamped), not
+// the idx-ranked resolver. One-off runtime overrides stamp no tier, so
+// they stay unmarked.
+func tierExplicitFlag(tierID pgtype.UUID, override TierTriggerOverride) pgtype.Bool {
+	if tierID.Valid && !override.IsZero() {
+		return pgtype.Bool{Bool: true, Valid: true}
+	}
+	return pgtype.Bool{}
+}
+
+func (s *TaskService) applyTierResolution(ctx context.Context, agent db.Agent) (tierResolution, pgtype.Bool, bool, error) {
+	return s.applyTierResolutionWithOverride(ctx, agent, pgtype.UUID{}, nil, TierTriggerOverride{}, pgtype.UUID{})
+}
+
+// applyTierResolutionWithOverride is applyTierResolution plus the M-359
+// explicit pick, M-423 role/quality aware. TierID selects one tier without
+// ranking (owner-gated for manual-only via override.Requester); RuntimeID+
+// Model stamps a one-off override that is still blocked when it targets a
+// manual-only tier's runtime for a non-owner. issueID/properties carry the
+// task issue for difficulty-aware auto-resolve; zero values mean legacy
+// behavior (levels default to 1). requester is the picking member, threaded
+// separately because a plain (non-explicit) Role pick still authorizes the
+// Role against the member who performed it.
+func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent db.Agent, issueID pgtype.UUID, properties []byte, override TierTriggerOverride, requester pgtype.UUID) (res tierResolution, parked pgtype.Bool, queuedOnly bool, err error) {
+	var none tierResolution
+	// M-499 slice 2: a Role is a model-free identity. Its tiers come from the
+	// role-keyed M-497 index, not from agent_tier, and it is authorized on every
+	// pick (including retry). Everything else keeps the Agent path below —
+	// including a Role-shaped row seen while the flag is off (M-501 spike).
+	if roleRunEnabled(ctx, s, agent) {
+		roleOverride := override
+		if !roleOverride.Requester.Valid {
+			roleOverride.Requester = requester
+		}
+		return s.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, issueID, properties, roleOverride)
+	}
+	// M-965 (S3): when the mmx_tiers module is off, fall back to upstream
+	// dispatch — no tier resolution, no tier stamp, agent's own runtime/model.
+	if !featureflags.MmxTiersEnabled(ctx, s.FeatureFlags) {
+		return none, pgtype.Bool{}, false, nil
+	}
+	if override.RuntimeID.Valid {
+		// One-off runtime+model override: allowed unless it targets a
+		// manual-only tier's runtime for a non-owner — the equivalent-tier
+		// rule, so a raw override cannot bypass manual-only protection.
+		if s.runtimeGuardedByManualOnlyTier(ctx, agent.WorkspaceID, override.RuntimeID) &&
+			!s.isWorkspaceOwner(ctx, agent.WorkspaceID, override.Requester) {
+			return none, pgtype.Bool{}, false, errUnknownTier
+		}
+		var modelText pgtype.Text
+		if override.Model != "" {
+			modelText = pgtype.Text{String: override.Model, Valid: true}
+		}
+		return tierResolution{runtimeID: override.RuntimeID, modelOverride: modelText, hasCapacity: true}, pgtype.Bool{}, false, nil
+	}
+	if override.TierID.Valid {
+		if override.PresetID.Valid && (!override.PresetAgentID.Valid || util.UUIDToString(override.PresetAgentID) != util.UUIDToString(agent.ID)) {
+			return none, pgtype.Bool{}, false, errUnknownTier
+		}
+		r, rerr := s.resolveExplicitTierByIDAs(ctx, agent, override.TierID, override.Requester, issueID, override.ThreadCommentID, override.SkipWarmAffinity)
+		if rerr == nil {
+			return r, pgtype.Bool{}, false, nil
+		}
+		if override.PresetID.Valid {
+			// Manual-only authorization is never bypassed by preset fallback.
+			if !errors.Is(rerr, errUnknownTier) && !errors.Is(rerr, errNoExplicitTierCapacity) {
+				return none, pgtype.Bool{}, false, rerr
+			}
+			if tier, terr := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{ID: override.TierID, WorkspaceID: agent.WorkspaceID}); terr == nil {
+				if tier.Enabled && tier.ManualOnly && !s.isWorkspaceOwner(ctx, agent.WorkspaceID, override.Requester) {
+					return none, pgtype.Bool{}, false, errUnknownTier
+				}
+			} else if !errors.Is(terr, pgx.ErrNoRows) {
+				return none, pgtype.Bool{}, false, terr
+			}
+			if !agent.UseTiers {
+				none.presetFallbackReason = presetTierFallbackReason(rerr)
+				return none, pgtype.Bool{Bool: true, Valid: true}, true, nil
+			}
+			fallback, ferr := s.resolveAgentTierForIssueWithOverride(ctx, agent, issueID, properties, override)
+			if ferr == nil {
+				fallback.presetFallbackReason = presetTierFallbackReason(rerr)
+				return fallback, pgtype.Bool{}, false, nil
+			}
+			if errors.Is(ferr, errNoTierCapacity) {
+				none.presetFallbackReason = presetTierFallbackReason(rerr)
+				return none, pgtype.Bool{Bool: true, Valid: true}, true, nil
+			}
+			return none, pgtype.Bool{}, false, ferr
+		}
+		if errors.Is(rerr, errNoExplicitTierCapacity) {
+			// Parked with the tier stamped: queued, visible, no fallback.
+			tier, terr := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
+				ID:          override.TierID,
+				WorkspaceID: agent.WorkspaceID,
+			})
+			if terr != nil {
+				return none, pgtype.Bool{}, false, terr
+			}
+			return tierResolution{
+				modelOverride:     pgtype.Text{String: tier.Model, Valid: tier.Model != ""},
+				thinkingLevel:     tierTextOrNull(tier.ThinkingLevel),
+				serviceTier:       tierTextOrNull(tier.ServiceTier),
+				tierID:            tier.ID,
+				qualityUnverified: !tier.Quality.Valid,
+			}, pgtype.Bool{Bool: true, Valid: true}, true, nil
+		}
+		return none, pgtype.Bool{}, false, rerr
+	}
+
+	if !agent.UseTiers {
+		return tierResolution{runtimeID: agent.RuntimeID, hasCapacity: true}, pgtype.Bool{}, false, nil
+	}
+	r, rerr := s.resolveAgentTierForIssueWithOverride(ctx, agent, issueID, properties, override)
+	if rerr == nil {
+		return r, pgtype.Bool{}, false, nil
+	}
+	if errors.Is(rerr, errNoTierCapacity) {
+		return none, pgtype.Bool{Bool: true, Valid: true}, true, nil
+	}
+	return none, pgtype.Bool{}, false, rerr
+}
+
+func presetTierFallbackReason(err error) string {
+	if errors.Is(err, errNoExplicitTierCapacity) {
+		return "tier_no_capacity"
+	}
+	return "tier_unavailable"
+}
+
+// runtimeGuardedByManualOnlyTier reports whether any enabled manual-only tier
+// in the workspace binds the given runtime. A one-off runtime override onto
+// such a runtime is the functional equivalent of picking that tier, so the
+// owner gate applies to the override too.
+func (s *TaskService) runtimeGuardedByManualOnlyTier(ctx context.Context, workspaceID, runtimeID pgtype.UUID) bool {
+	tiers, err := s.Queries.ListModelTiers(ctx, workspaceID)
+	if err != nil {
+		return false
+	}
+	for _, t := range tiers {
+		if t.Enabled && t.ManualOnly && t.RuntimeID.Valid &&
+			util.UUIDToString(t.RuntimeID) == util.UUIDToString(runtimeID) {
+			return true
+		}
+	}
+	return false
+}

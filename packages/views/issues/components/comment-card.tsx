@@ -53,7 +53,8 @@ import type { AgentTask, TimelineEntry, Attachment } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { commentSupplementReceipts, isSupplementInFlight } from "@multica/core/issues/run-steering";
-import { useConfigStore } from "@multica/core/config";
+import { useConfigStore, useFeatureEnabled } from "@multica/core/config";
+import { MMX_ASK_PLAN_FLAG } from "@multica/core/feature-flags";
 import {
   orderStandaloneAttachments,
   selectStandaloneAttachments,
@@ -1282,6 +1283,7 @@ function CommentCardImpl({
   const { getActorName } = useActorName();
   const rootAuthorName = useCommentAuthorName(entry);
   const rootRunStamp = useCommentRunStamp(issueId, entry);
+  const mmxAskPlanEnabled = useFeatureEnabled(MMX_ASK_PLAN_FLAG, true);
   const replyTarget = useCommentDraftStore((s) => s.drafts[`reply:${issueId}:${entry.id}`]?.replyTarget);
   const replyTargetId = replyTarget?.commentId ?? entry.id;
   // A deleted target's tombstone is as gone as a removed row.
@@ -1392,7 +1394,7 @@ function CommentCardImpl({
     .map((run) => <PlacedInlineCommentRun key={run.task.id} run={run} presentation={presentation}
       viewState={run.commentId === entry.id ? runViewState : undefined} replacesFailureNotice={run === noticeRun} />),
     // A parked ask whose run answered this comment sits in this thread (M-285).
-    ...(presentation === "inline" ? [<ThreadAskCards key="ask-cards" issueId={issueId} commentId={commentId} />] : []),
+    ...(presentation === "inline" && mmxAskPlanEnabled ? [<ThreadAskCards key="ask-cards" issueId={issueId} commentId={commentId} />] : []),
   ];
 
   const renderRunHeader = (commentId: string) => {

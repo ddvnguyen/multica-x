@@ -72,21 +72,6 @@ const (
 	// on workspace_id. Existing Agents and their direct/use_tiers flows never
 	// read this flag.
 	AgentRoleType = "agent_role_type"
-	// MmxTiers gates the MMX tier picker / model-tier routing surface
-	// (mmx_tiers, incl. auto-tier). Default on. Off = tier routes 404, tier
-	// pickers hidden in the UI, and dispatch falls back to upstream
-	// (no tier-based routing). Data/schema untouched.
-	MmxTiers = "mmx_tiers"
-	// MmxSessionPolicy gates the MMX session policy surface. Default on.
-	// Off = session-policy routes 404, UI hidden, upstream dispatch.
-	MmxSessionPolicy = "mmx_session_policy"
-	// MmxAskPlan gates the MMX ask/plan (native question card + plan) surface.
-	// Default on. Off = ask/plan routes 404, UI hidden, upstream dispatch.
-	MmxAskPlan = "mmx_ask_plan"
-	// MmxDecisions gates the MMX decisions (issue decision record/response)
-	// surface. Default on. Off = decision routes 404, UI hidden, upstream
-	// dispatch.
-	MmxDecisions = "mmx_decisions"
 )
 
 var frontendPublicFlags = []string{
@@ -139,40 +124,6 @@ func AgentRoleTypeEnabledForWorkspace(ctx context.Context, flags *featureflag.Se
 	}
 	scoped := featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: workspaceID})
 	return flags.IsEnabled(scoped, AgentRoleType, false)
-}
-
-// MMX module switches (M-965, S3). Default on. These are simple global
-// switches (no workspace targeting) matching the upstream featureflag
-// convention: an operator turns a module off with FF_MMX_<KEY>=false, which
-// makes the corresponding routes 404, hides the UI, and falls back to
-// upstream dispatch. Data/schema are untouched.
-
-func MmxTiersEnabled(ctx context.Context, flags *featureflag.Service) bool {
-	if flags == nil {
-		return true
-	}
-	return flags.IsEnabled(ctx, MmxTiers, true)
-}
-
-func MmxSessionPolicyEnabled(ctx context.Context, flags *featureflag.Service) bool {
-	if flags == nil {
-		return true
-	}
-	return flags.IsEnabled(ctx, MmxSessionPolicy, true)
-}
-
-func MmxAskPlanEnabled(ctx context.Context, flags *featureflag.Service) bool {
-	if flags == nil {
-		return true
-	}
-	return flags.IsEnabled(ctx, MmxAskPlan, true)
-}
-
-func MmxDecisionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
-	if flags == nil {
-		return true
-	}
-	return flags.IsEnabled(ctx, MmxDecisions, true)
 }
 
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
