@@ -1,1 +1,1 @@
-export declare function wrapClientBundle(bundle: string, id: string): string;
+export declare function wrapClientBundle(bundle: string, id: string, extractedCss?: string): string;

@@ -79,8 +79,28 @@ export function shadowAppearanceCss(css: string): string {
 }
 
 
+/**
+ * CSS Vite extracted from the editor's JS-imported stylesheets.
+ *
+ * `scripts/wrap-client.mjs` injects that asset into the wrapped bundle before
+ * the island boots, because dsh fetches a single classic script and the
+ * extracted asset cannot ship alongside it. Reading it here keeps the island's
+ * floating chrome (link hover card, bubble menu, prose, KaTeX) styled inside
+ * the shadow roots (M-1027). It is empty in source-only contexts such as unit
+ * tests, where the extracted asset never exists.
+ */
+function extractedCss(): string {
+  const injected = (globalThis as { __MMX_EXTRACTED_CSS__?: unknown }).__MMX_EXTRACTED_CSS__;
+  return typeof injected === "string" ? injected : "";
+}
+
+/** Compose every stylesheet the island's shadow roots receive. */
+export function composeIslandCss(extracted: string): string {
+  return [islandCss, sonnerCss, extracted].map(shadowStyles).join("\n");
+}
+
 /** The island stylesheet, rewritten for a shadow tree. */
-export const ISLAND_CSS = `${shadowStyles(islandCss)}\n${shadowStyles(sonnerCss)}`;
+export const ISLAND_CSS = composeIslandCss(extractedCss());
 
 /**
  * The `@property` rules the compiled stylesheet carries, in source order.
