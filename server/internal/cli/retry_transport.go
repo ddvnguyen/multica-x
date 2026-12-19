@@ -110,8 +110,9 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		respBytes, rerr := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if rerr != nil {
-			resp.Body = io.NopCloser(bytes.NewReader(nil))
-			return resp, rerr
+			// Never return a response together with an error: http.Client
+			// drops the response when err != nil, hiding a real 5xx.
+			return nil, rerr
 		}
 
 		// Retryable 5xx: retry until budget exhausted, then return the last
@@ -128,13 +129,21 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			resp.Body = io.NopCloser(bytes.NewReader(respBytes))
 			return resp, nil
 		}
+		// If the caller's deadline leaves no room for this backoff, stop
+		// retrying now and return the last response intact. Sleeping into
+		// the deadline and surfacing ctx.Err() alongside the response would
+		// make http.Client drop it (e.g. the setup health probe reporting a
+		// real 502 as "not reachable").
+		if deadline, ok := req.Context().Deadline(); ok && time.Until(deadline) <= sleep {
+			resp.Body = io.NopCloser(bytes.NewReader(respBytes))
+			return resp, nil
+		}
 		timer := time.NewTimer(sleep)
 		select {
 		case <-timer.C:
 		case <-req.Context().Done():
 			timer.Stop()
-			resp.Body = io.NopCloser(bytes.NewReader(respBytes))
-			return resp, req.Context().Err()
+			return nil, req.Context().Err()
 		}
 		timer.Stop()
 		backoff *= 2

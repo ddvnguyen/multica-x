@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -155,5 +156,34 @@ func TestRetryTransport_GetDroppedResponseRetried(t *testing.T) {
 	}
 	if base.calls != 2 {
 		t.Fatalf("base calls = %d, want 2", base.calls)
+	}
+}
+
+// Regression (PR #613 CI): a GET against a constant 502 with a short caller
+// deadline (like the setup health probe's 2s timeout) must return the last
+// 502 response with a nil error once no backoff fits before the deadline --
+// never response+ctx.Err(), which http.Client would drop and misreport as
+// unreachable.
+func TestRetryTransport_Get502ReturnsLastResponseAtDeadline(t *testing.T) {
+	base := &fakeRoundTripper{fn: func(call int, req *http.Request) (*http.Response, error) {
+		return testResponse(http.StatusBadGateway, "bad gateway"), nil
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.test/health", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := newTestTransport(base).RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip err = %v, want nil (last 502 returned at deadline)", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadGateway || string(body) != "bad gateway" {
+		t.Fatalf("resp = %d %q, want 502 bad gateway", resp.StatusCode, body)
+	}
+	if base.calls != 1 {
+		t.Fatalf("base calls = %d, want 1 (no backoff fits before the deadline)", base.calls)
 	}
 }
