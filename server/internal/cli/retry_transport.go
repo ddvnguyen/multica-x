@@ -2,16 +2,25 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"time"
 )
 
 // retryTransport wraps an http.RoundTripper and retries transient failures
-// (network errors such as ECONNREFUSED, and 502/503/504 responses) with
-// bounded backoff up to roughly 20s total. This keeps agent CLI calls
-// surviving short MMX backend restarts instead of failing on the first
-// hiccup. Permanent 4xx responses and context cancellation are not retried.
+// with bounded backoff up to roughly 20s total, so agent CLI calls survive
+// short MMX backend restarts instead of failing on the first hiccup.
+// Permanent 4xx responses and context cancellation are not retried.
+//
+// Retries must never duplicate a write the server may already have committed:
+//   - GET/HEAD (no body semantics to duplicate) retry any transport error
+//     and any 502/503/504 response, including proxy error bodies.
+//   - Every other method retries only dial errors (net.OpError with
+//     Op == "dial"), which prove the request never reached the server. A
+//     dropped response (EOF/reset after the server committed the write) and
+//     a 502/503/504 response are returned as-is, never replayed.
 type retryTransport struct {
 	base       http.RoundTripper
 	maxElapsed time.Duration
@@ -56,7 +65,9 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		resp, err := t.base.RoundTrip(clone)
 		if err != nil {
-			// Network/transport error: retry until budget exhausted.
+			if !canRetryTransportError(req.Method, err) {
+				return nil, err
+			}
 			if req.Context().Err() != nil {
 				return nil, err
 			}
@@ -88,23 +99,19 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		// Non-retryable statuses (including all 2xx/4xx) are returned untouched
 		// so body-read errors (e.g. truncated responses) keep their original
 		// classification path through wrapBodyRead.
-		if !isRetryableStatus(resp.StatusCode) {
+		if !isRetryableStatus(resp.StatusCode) || !isSafeRetryMethod(req.Method) {
 			return resp, nil
 		}
 
-		// Retryable 5xx: read (and buffer) the body so it can be restored.
-		// Only retry when the body is empty (transient infrastructure
-		// response); responses carrying an application-level or proxy error
-		// body are propagated as-is.
+		// Retryable 5xx on a safe method: read (and buffer) the body so the
+		// last response can be returned intact once the budget is exhausted.
+		// The body content does not matter -- a proxy error page is still a
+		// transient infrastructure failure for GET/HEAD.
 		respBytes, rerr := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if rerr != nil {
 			resp.Body = io.NopCloser(bytes.NewReader(nil))
 			return resp, rerr
-		}
-		if len(bytes.TrimSpace(respBytes)) != 0 {
-			resp.Body = io.NopCloser(bytes.NewReader(respBytes))
-			return resp, nil
 		}
 
 		// Retryable 5xx: retry until budget exhausted, then return the last
@@ -139,6 +146,27 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func isRetryableStatus(code int) bool {
 	return code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
+}
+
+// isSafeRetryMethod reports whether replaying the request cannot duplicate
+// an effectful write. Only GET and HEAD qualify.
+func isSafeRetryMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead
+}
+
+func isDialError(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
+}
+
+// canRetryTransportError gates transport-error retries by method: safe
+// methods retry any transport error; all other methods retry only when the
+// failure proves the request never left the client (a dial error).
+func canRetryTransportError(method string, err error) bool {
+	if isSafeRetryMethod(method) {
+		return true
+	}
+	return isDialError(err)
 }
 
 func init() {
