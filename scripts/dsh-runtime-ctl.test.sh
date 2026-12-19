@@ -49,8 +49,12 @@ case "$*" in
   *"stop multica-daemon-dsh@2.service"*) rm -f "$STUB_STATE/gen2_active"; exit 0 ;;
   *"stop multica-daemon-dsh@1.service"*) rm -f "$STUB_STATE/gen1_active"; exit 0 ;;
   *"is-active multica-daemon-dsh@1.service"*)
-    [[ -e "$STUB_STATE/retired1" ]] && { echo inactive; exit 3; }
-    echo active; exit 0 ;;
+    # slow_drain1: retire is accepted but the unit never exits (scenario 7).
+    if [[ -e "$STUB_STATE/retired1" && ! -e "$STUB_STATE/slow_drain1" ]]; then echo inactive; exit 3; fi
+    # The gen-1 predecessor fixture (setup_scenario) is the active gen 1;
+    # bootstrap scenarios roll gen 1 before any such fixture exists.
+    if [[ -e "$DSH_RUNTIME_ROOT/gens/1/daemon-drain.json" ]]; then echo active; exit 0; fi
+    echo inactive; exit 3 ;;
   *"is-active multica-daemon-dsh@2.service"*)
     [[ -e "$STUB_STATE/gen2_active" ]] && { echo active; exit 0; }
     echo inactive; exit 3 ;;
@@ -168,7 +172,7 @@ assert_not_contains "$STUB_LOG" "drain/retire"
   || fail "m828 split drop-in not installed"
 begin_line="$(line_of "$STUB_LOG" '29990/drain/begin')"
 restart_line="$(line_of "$STUB_LOG" 'systemctl --user restart multica-daemon.service')"
-start_line="$(line_of "$STUB_LOG" 'multica-daemon-dsh@1.service')"
+start_line="$(line_of "$STUB_LOG" 'start multica-daemon-dsh@1.service')"
 [[ -n "$begin_line" && -n "$restart_line" && -n "$start_line" ]] \
   || fail "bootstrap log missing steps (begin=$begin_line restart=$restart_line start=$start_line)"
 (( begin_line < restart_line && restart_line < start_line )) \
@@ -274,5 +278,50 @@ assert_contains "$SANDBOX/frommain-fail.out" "back on the main daemon"
 assert_contains "$SYSTEMD_USER_DIR/multica-daemon.service.d/m828-single-runtime.conf" "old-dropin-content"
 [[ ! -e "$DSH_RUNTIME_ROOT/gens/1" ]] || fail "failed gen 1 directory was not removed"
 assert_not_contains "$STUB_LOG" "drain/retire"
+
+# --- Scenario 7: slow drain still disables the predecessor -----------------
+# Retire is accepted but gen 1 does not exit within --drain-seconds, so the
+# rollout dies. The predecessor must ALREADY be disabled by then, or it
+# would come back at reboot alongside its successor.
+export DSH_RUNTIME_ROOT="$SANDBOX/runtime7"
+export SYSTEMD_USER_DIR="$SANDBOX/systemd-user7"
+export STUB_LOG="$SANDBOX/calls7.log"
+export STUB_STATE="$SANDBOX/state7"; mkdir -p "$STUB_STATE"
+setup_scenario "$DSH_RUNTIME_ROOT"
+: > "$STUB_STATE/slow_drain1"
+
+if "$SCRIPT" rollout 2 --binary "$SANDBOX/multica-bin" --sha 222222 --wait-seconds 10 --drain-seconds 3 \
+    > "$SANDBOX/slow.out" 2>&1; then
+  fail "rollout succeeded despite the predecessor never exiting after retire"
+fi
+assert_contains "$SANDBOX/slow.out" "did not exit within"
+assert_contains "$STUB_LOG" "systemctl --user disable multica-daemon-dsh@1.service"
+retire_line="$(line_of "$STUB_LOG" '29997/drain/retire')"
+disable_line="$(line_of "$STUB_LOG" 'systemctl --user disable multica-daemon-dsh@1.service')"
+[[ -n "$retire_line" && -n "$disable_line" ]] \
+  || fail "slow-drain log missing retire/disable steps (retire=$retire_line disable=$disable_line)"
+(( retire_line < disable_line )) \
+  || fail "predecessor was not disabled right after retire was accepted (retire=$retire_line disable=$disable_line)"
+
+# --- Scenario 8: refuse to re-roll an already-active generation ----------
+# Gen 2's unit is already active: rollout 2 must refuse up front, before
+# staging anything or touching the live generation.
+export DSH_RUNTIME_ROOT="$SANDBOX/runtime8"
+export SYSTEMD_USER_DIR="$SANDBOX/systemd-user8"
+export STUB_LOG="$SANDBOX/calls8.log"
+export STUB_STATE="$SANDBOX/state8"; mkdir -p "$STUB_STATE"
+setup_scenario "$DSH_RUNTIME_ROOT"
+: > "$STUB_STATE/gen2_active"
+
+if "$SCRIPT" rollout 2 --binary "$SANDBOX/multica-bin" --sha 222222 --wait-seconds 3 --drain-seconds 5 \
+    > "$SANDBOX/active.out" 2>&1; then
+  fail "rollout proceeded for an already-active generation"
+fi
+assert_contains "$SANDBOX/active.out" "refusing rollout: gen 2"
+assert_contains "$SANDBOX/active.out" "is already active"
+assert_not_contains "$STUB_LOG" "start multica-daemon-dsh@2.service"
+assert_not_contains "$STUB_LOG" "stop multica-daemon-dsh@2.service"
+[[ ! -e "$DSH_RUNTIME_ROOT/gens/2" ]] || fail "gens/2 was staged despite the up-front refusal"
+[[ ! -e "$DSH_RUNTIME_ROOT/releases/222222" ]] || fail "release 222222 was staged despite the up-front refusal"
 
 printf 'dsh-runtime-ctl.test.sh: PASS\n'

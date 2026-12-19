@@ -81,11 +81,14 @@ func (s *TaskService) otherInstanceDispatchedMMX(ctx context.Context, runtimeIDs
 }
 
 // excludeOtherInstanceDispatchedMMX folds every dispatched task stamped by
-// another instance into a recovery report's held list, so step-2a immediate
-// recovery only ever redelivers the requester's own (or unstamped legacy)
-// tasks. The time-based stale reclaim is deliberately NOT held back: once
-// its window has passed the claim is presumed lost regardless of owner,
-// and restampRedeliveredMMX moves the stamp to the reclaiming instance.
+// another instance into a recovery report's held list. On a batch recovery
+// claim that held list is shared, so those tasks are held back from BOTH
+// step-2a immediate recovery and the same poll's time-based stale reclaim
+// (step 2 receives the held list as ExcludeTaskIds). Claims carrying no
+// recovery report have no held list, so their stale reclaim is not held
+// back: once its window has passed the claim is presumed lost regardless
+// of owner, and restampRedeliveredMMX moves the stamp to the reclaiming
+// instance.
 func (s *TaskService) excludeOtherInstanceDispatchedMMX(ctx context.Context, recovery *UndeliveredClaimRecovery) {
 	if recovery == nil {
 		return
