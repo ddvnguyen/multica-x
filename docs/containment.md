@@ -8,12 +8,12 @@ Root steps are Owner-only. Nothing here is a security boundary until S4 lands.
 
 1. Review the plan: `scripts/containment/migrate.sh --dry-run`
 2. Apply: `scripts/containment/migrate.sh --apply`
-3. Convert lane-z user units to system units with `User=mmx-ops`, `Group=mmx-ops`,
-   `WorkingDirectory` under `/mnt/workspace/clouds/dsh-z`, and explicit
-   `EnvironmentFile`. Enable them: `systemctl daemon-reload && systemctl enable --now ...`
-4. Run one throwaway agent under `mmx-agent` for Claude and Freebuff; verify auth.
-5. Run a lane deploy as `mmx-ops`; verify no admin account is needed.
-6. Verify: `scripts/containment/verify.sh`
+3. Handover (as root): stop/disable the ddv-owned lane-z units:
+   `systemctl --user disable --now multica-be-z moct-backend-z multica-daemon-z lane-web-z dsh-z dsh-z-autodeploy.timer lane-z-edge` (run as ddv)
+4. Run install-units as mmx-ops: `runuser -u mmx-ops -- scripts/lane-z/install-units.sh`
+5. Run one throwaway agent under `mmx-agent` for Claude and Freebuff; verify auth.
+6. Run a lane deploy as `mmx-ops`; verify no admin account is needed.
+7. Verify: `scripts/containment/verify.sh`
 
 ## Rollback
 

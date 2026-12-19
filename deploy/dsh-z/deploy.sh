@@ -323,8 +323,7 @@ install_unit moct-backend-z.service "$MOCT_BE_Z_UNIT" \
 install_unit multica-daemon-z.service "$MULTICA_DAEMON_Z_UNIT" \
   "LANE_HOME=$LANE_HOME" \
   "RELEASE_DIR=$LANE_ROOT/multica-be" \
-  "DAEMON_ENV=$LANE_ROOT/data/multica-daemon-z.env" \
-  "NODE_BIN=${NODE_BIN:-/usr/local/bin/node}"
+  "DAEMON_ENV=$LANE_ROOT/data/multica-daemon-z.env"
 
 umask 077
 {

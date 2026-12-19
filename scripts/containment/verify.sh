@@ -45,7 +45,14 @@ done
 
 echo "== lane-z ownership =="
 check "lane root owned by mmx-ops" bash -c "[ \"\$(stat -c %U /mnt/workspace/clouds/dsh-z)\" = mmx-ops ]"
-check "shared node symlink" test -x /usr/local/bin/node
+# verify node actually executes as each service user (not just -x as root)
+for u in "$AGENT_USER" mmx-ops; do
+  if runuser -u "$u" -- /usr/local/bin/node --version >/dev/null 2>&1; then
+    echo "PASS: node runs as $u"; PASS=$((PASS+1))
+  else
+    echo "FAIL: node does not run as $u"; FAIL=$((FAIL+1))
+  fi
+done
 
 echo "== summary: $PASS pass, $FAIL fail =="
 [ "$FAIL" -eq 0 ]
