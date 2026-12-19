@@ -232,6 +232,7 @@ export { mmxBuild } from "@multica/views/build-info";
 // and the realtime + navigation hooks the reporter subscribes through, so the
 // island toasts on live `inbox:new` without importing the fork directly.
 export { Toaster } from "@multica/ui/components/ui/sonner";
+export { useIsCompact } from "@multica/ui/hooks/use-mobile";
 export { useWSEvent } from "@multica/core/realtime";
 export { useIntentNavigate } from "@multica/views/navigation";
 export type { InboxItem } from "@multica/core/types/inbox";

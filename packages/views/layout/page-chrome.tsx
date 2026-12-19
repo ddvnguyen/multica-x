@@ -3,13 +3,15 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 interface PageChromeContextValue {
-  titleInHostChrome: boolean;
+  /** Host (e.g. the dsh island) shows its own Work panel, so list-and-detail
+   *  pages must not draw a second list column (M-1027). */
+  hasAppShell: boolean;
   /** Host-selected project every scoped page filters to; null means all. */
   projectId: string | null;
 }
 
 const PageChromeContext = createContext<PageChromeContextValue>({
-  titleInHostChrome: false,
+  hasAppShell: false,
   projectId: null,
 });
 
@@ -27,17 +29,17 @@ export interface PageScope {
 }
 
 export function PageChromeProvider({
-  titleInHostChrome = false,
+  hasAppShell = false,
   projectId = null,
   children,
 }: {
-  titleInHostChrome?: boolean;
+  hasAppShell?: boolean;
   projectId?: string | null;
   children: ReactNode;
 }) {
   const value = useMemo<PageChromeContextValue>(
-    () => ({ titleInHostChrome, projectId }),
-    [projectId, titleInHostChrome],
+    () => ({ hasAppShell, projectId }),
+    [projectId, hasAppShell],
   );
   return (
     <PageChromeContext.Provider value={value}>
