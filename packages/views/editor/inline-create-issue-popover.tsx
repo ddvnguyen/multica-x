@@ -23,6 +23,7 @@ import {
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { cn } from "@multica/ui/lib/utils";
+import { eventTargetElement } from "@multica/ui/lib/context-menu-origin";
 import { useReducedMotion } from "@multica/core/appearance";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueStatusCategory } from "@multica/core/issues";
@@ -154,7 +155,9 @@ export function InlineCreateIssuePopover({
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
       if (childPopupOpenRef.current || submittingRef.current) return;
-      const target = event.target as HTMLElement | null;
+      // Resolved through the shadow root: at document level e.target is the
+      // island host, so every press inside the popover read as outside (M-1027).
+      const target = eventTargetElement(event);
       if (!target) return;
       if (floatingRef.current?.contains(target)) return;
       // Ignore clicks inside portaled picker popups/listboxes that may be

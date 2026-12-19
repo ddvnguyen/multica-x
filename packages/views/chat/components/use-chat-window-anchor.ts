@@ -1,6 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
+import { eventTargetElement } from "@multica/ui/lib/context-menu-origin";
 
 /** The window's inset from its container, and its resting place with no anchor. */
 export const CHAT_WINDOW_INSET = 8;
@@ -48,9 +49,12 @@ export function useChatWindowAnchor(
     const container = win?.parentElement;
     if (!win || !container) return;
 
-    // The control the window was last placed above.
+    // The control the window was last placed above. Queried in the
+    // container's own root: inside a shadow root (the dsh island) the bar
+    // and its anchors are not in the document tree at all (M-1027).
     let placedAt: string | null = null;
-    const pressedAnchor = () => document.querySelector<HTMLElement>(PRESSED_ANCHOR_SELECTOR);
+    const root = container.getRootNode() as Document | ShadowRoot;
+    const pressedAnchor = () => root.querySelector<HTMLElement>(PRESSED_ANCHOR_SELECTOR);
 
     const measure = () => {
       const anchor = pressedAnchor();
@@ -79,7 +83,7 @@ export function useChatWindowAnchor(
     // so measure on the next frame, once the pressed control has moved.
     let frame = 0;
     const onClick = (event: MouseEvent) => {
-      if (!(event.target instanceof Element) || !event.target.closest(ANCHOR_TRIGGER_SELECTOR)) return;
+      if (!eventTargetElement(event)?.closest(ANCHOR_TRIGGER_SELECTOR)) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
     };
@@ -99,7 +103,7 @@ export function useChatWindowAnchor(
     const barObserver = new ResizeObserver(() => {
       if (pressedAnchor()?.dataset.chatAnchor === placedAt) measure();
     });
-    const bar = document.querySelector(CHAT_BAR_SELECTOR);
+    const bar = root.querySelector(CHAT_BAR_SELECTOR);
     if (bar) barObserver.observe(bar);
 
     return () => {

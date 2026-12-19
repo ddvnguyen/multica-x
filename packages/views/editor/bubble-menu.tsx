@@ -41,7 +41,7 @@ import { useT } from "../i18n";
 import { createShortcutChord, type ShortcutChord } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
-import { contextMenuOrigin } from "@multica/ui/lib/context-menu-origin";
+import { contextMenuOrigin, deepActiveElement, eventTargetElement } from "@multica/ui/lib/context-menu-origin";
 import { Toggle, toggleVariants } from "@multica/ui/components/ui/toggle";
 import { Separator } from "@multica/ui/components/ui/separator";
 import {
@@ -557,7 +557,7 @@ function EditorBubbleMenu({
       setTimeout(() => {
         if (editor.isDestroyed) return;
         const el = floatingRef.current;
-        const active = contextMenuOrigin(document.activeElement);
+        const active = contextMenuOrigin(deepActiveElement(document));
         if (el && el.contains(active)) return;
         if (editor.view.hasFocus() || editor.view.dom.contains(active)) return;
         setVisible(false);
@@ -597,7 +597,10 @@ function EditorBubbleMenu({
   useEffect(() => {
     if (!visible) return;
     const handle = (e: MouseEvent) => {
-      const target = contextMenuOrigin(e.target) as HTMLElement;
+      // Document listener: inside a shadow root e.target retargets to the
+      // host, which would read as outside and unmount the menu before its
+      // own button's click (M-1027).
+      const target = eventTargetElement(e);
       if (editor.view.dom.contains(target)) return;
       if (floatingRef.current?.contains(target)) return;
       setVisible(false);

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Issue } from "@multica/core/types";
 
@@ -138,6 +138,7 @@ vi.mock("../i18n", async () => {
   };
 });
 
+import { PortalContainerProvider } from "@multica/ui/components/ui/portal-container";
 import { InlineCreateIssuePopover } from "./inline-create-issue-popover";
 
 const MOCK_ISSUE = {
@@ -263,6 +264,40 @@ describe("InlineCreateIssuePopover", () => {
       assigneeType: "agent",
       assigneeId: "agent-1",
     });
+  });
+
+  it("does not close on a mousedown inside the popover in a shadow root (dsh island)", () => {
+    const onClose = vi.fn();
+    const host = document.body.appendChild(document.createElement("div"));
+    const shadow = host.attachShadow({ mode: "open" });
+    const container = shadow.appendChild(document.createElement("div"));
+    const portalHost = shadow.appendChild(document.createElement("div"));
+    render(
+      <PortalContainerProvider container={portalHost}>
+        <InlineCreateIssuePopover
+          anchor={document.createElement("div")}
+          initialTitle="Task"
+          sourceDoc={{ id: "doc-1", title: "Doc" }}
+          onCreated={vi.fn()}
+          onOpenFullForm={vi.fn()}
+          onClose={onClose}
+        />
+      </PortalContainerProvider>,
+      { container },
+    );
+
+    const input = within(portalHost).getByLabelText("Issue title");
+    act(() => {
+      input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, composed: true, button: 0 }));
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // A press truly outside still closes it.
+    const outside = document.body.appendChild(document.createElement("button"));
+    fireEvent.mouseDown(outside);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    host.remove();
+    outside.remove();
   });
 
   it("closes on Escape when no nested picker is open", () => {

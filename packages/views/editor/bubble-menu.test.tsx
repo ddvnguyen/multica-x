@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Editor } from "@tiptap/core";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -219,6 +219,31 @@ describe("EditorBubbleMenu accessibility", () => {
 
     expect(screen.getByLabelText("Bold", { selector: "button" })).not.toBeVisible();
     outside.remove();
+    editor.view.dom.remove();
+  });
+
+  it("stays up and fires its button on a mousedown inside a shadow root (dsh island)", () => {
+    const editor = createEditor();
+    Object.defineProperty(editor, "isInitialized", { value: true });
+    document.body.appendChild(editor.view.dom).textContent = "selected text";
+    // The island mounts the editor inside a shadow root; the menu's
+    // document mousedown listener must not read its own button as outside.
+    const host = document.body.appendChild(document.createElement("div"));
+    const shadow = host.attachShadow({ mode: "open" });
+    const container = shadow.appendChild(document.createElement("div"));
+    render(<EditorBubbleMenu editor={editor} />, { container });
+    const transaction = vi.mocked(editor.on).mock.calls.find(([event]) => event === "transaction")?.[1] as (() => void);
+    act(() => transaction());
+
+    const bold = within(container).getByLabelText("Bold", { selector: "button" });
+    act(() => {
+      bold.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, composed: true, button: 0 }));
+    });
+    expect(bold).toBeVisible();
+
+    fireEvent.click(bold);
+    expect(editor.chain().toggleBold).toHaveBeenCalled();
+    host.remove();
     editor.view.dom.remove();
   });
 
