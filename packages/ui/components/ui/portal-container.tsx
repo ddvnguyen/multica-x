@@ -15,6 +15,15 @@ import * as React from "react"
  */
 const PortalContainerContext = React.createContext<HTMLElement | null>(null)
 
+// Non-React consumers (e.g. tiptap suggestion renderers built outside React)
+// cannot read the context. The provider records its container here so they can
+// resolve it imperatively (M-1027).
+const portalContainerStack: HTMLElement[] = []
+
+export function getPortalContainer(): HTMLElement | null {
+  return portalContainerStack[portalContainerStack.length - 1] ?? null
+}
+
 export function PortalContainerProvider({
   container,
   children,
@@ -22,6 +31,16 @@ export function PortalContainerProvider({
   container: HTMLElement | null
   children: React.ReactNode
 }) {
+  React.useEffect(() => {
+    if (container) portalContainerStack.push(container)
+    return () => {
+      if (container) {
+        const idx = portalContainerStack.lastIndexOf(container)
+        if (idx !== -1) portalContainerStack.splice(idx, 1)
+      }
+    }
+  }, [container])
+
   return (
     <PortalContainerContext.Provider value={container}>
       {children}

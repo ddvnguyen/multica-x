@@ -29,7 +29,6 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { cn } from "@multica/ui/lib/utils";
-import { usePortalContainer } from "@multica/ui/components/ui/portal-container";
 import { isPickerAcceptKey, pickerNavigationDirection } from "../common/picker-keys";
 import { createSuggestionPopupRender } from "../editor/extensions/suggestion-popup";
 import { StatusIcon } from "../issues/components/status-icon";
@@ -276,7 +275,6 @@ export function StepInstructionsEditor({
   labelRef.current = labelOf;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
-  const portalContainer = usePortalContainer();
 
   const extensions = useMemo(() => {
     const pluginKey = new PluginKey("stepRefSuggestion");
@@ -376,9 +374,6 @@ export function StepInstructionsEditor({
     onUpdate: ({ editor: ed }) => onChangeRef.current(ed.getText({ blockSeparator: "\n" })),
   });
 
-  useEffect(() => {
-    if (editor) (editor.storage as { portalContainer?: HTMLElement | null }).portalContainer = portalContainer;
-  }, [editor, portalContainer]);
   useEffect(() => {
     editor?.setEditable(!readOnly);
   }, [editor, readOnly]);

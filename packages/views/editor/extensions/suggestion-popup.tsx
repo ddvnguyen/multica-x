@@ -7,6 +7,7 @@ import { exitSuggestion, type SuggestionKeyDownProps, type SuggestionProps } fro
 import type { PluginKey } from "@tiptap/pm/state";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { contextMenuOrigin } from "@multica/ui/lib/context-menu-origin";
+import { getPortalContainer } from "@multica/ui/components/ui/portal-container";
 import { UI_EASE_OUT_CSS, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 
 interface SuggestionPopupRenderOptions<
@@ -34,15 +35,6 @@ interface SuggestionPopupRenderOptions<
   onDismiss?: (props: SuggestionProps<TItem, TSelected>) => void;
   /** Preferred side; `flip` still moves it when that side lacks room. */
   placement?: "top-start" | "bottom-start";
-  /**
-   * Where the popup portals to. A value, a getter (receives the editor), or
-   * `undefined` to read `editor.storage.portalContainer`. Falls back to
-   * `document.body` (M-1027).
-   */
-  portalContainer?:
-    | HTMLElement
-    | null
-    | ((editor: any) => HTMLElement | null);
 }
 
 export function createSuggestionPopupRender<
@@ -58,7 +50,6 @@ export function createSuggestionPopupRender<
   onKeyDown,
   onDismiss,
   placement = "top-start",
-  portalContainer: portalContainerOption,
 }: SuggestionPopupRenderOptions<TItem, TSelected, TRef, TComponentProps>) {
   return () => {
     let renderer: ReactRenderer<TRef> | null = null;
@@ -272,16 +263,7 @@ export function createSuggestionPopupRender<
         // Portal into the host's overlay container when one exists (the dsh
         // island's popup seat) so the popup keeps the island's styles; fall
         // back to the document body for ordinary pages (M-1027).
-        let resolvedPortalContainer: HTMLElement | null = null;
-        if (typeof portalContainerOption === "function") {
-          resolvedPortalContainer = portalContainerOption(props.editor) ?? null;
-        } else if (portalContainerOption !== undefined) {
-          resolvedPortalContainer = portalContainerOption;
-        } else {
-          resolvedPortalContainer =
-            (props.editor as { storage?: { portalContainer?: HTMLElement | null } } | null)?.storage?.portalContainer ?? null;
-        }
-        const portalContainer = resolvedPortalContainer ?? doc.body;
+        const portalContainer = getPortalContainer() ?? doc.body;
         portalContainer.appendChild(popup);
 
         installOutsideListeners(props);
