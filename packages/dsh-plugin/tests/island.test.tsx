@@ -559,7 +559,7 @@ describe("mountIsland", () => {
   it("draws no Work panel on the compact inbox route", async () => {
     const realMatchMedia = window.matchMedia;
     const realInnerWidth = window.innerWidth;
-    let width = 500;
+    const width = 500;
     const queries = new Set<{ query: string; listeners: Set<(e: MediaQueryListEvent) => void> }>();
     window.matchMedia = ((query: string) => {
       const entry = { query, listeners: new Set<(e: MediaQueryListEvent) => void>() };
