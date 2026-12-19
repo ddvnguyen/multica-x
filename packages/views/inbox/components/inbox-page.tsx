@@ -481,7 +481,8 @@ export function InboxPage() {
   ]);
 
   const listCollapsed = useListColumnCollapsed();
-  const hasAppShell = useAppShell() !== null || usePageChrome().hasAppShell;
+  const pageChrome = usePageChrome();
+  const hasAppShell = useAppShell() !== null || pageChrome.hasAppShell;
   const hasSidebarProvider = useSidebarSafe() !== null;
   // Desktop shows every list in the Work panel; standalone hosts (the dsh
   // island) have no Work panel, so they keep the live list beside the detail page.
