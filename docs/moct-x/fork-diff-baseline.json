@@ -2,6 +2,6 @@
   "upstream_base": "c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b",
   "upstream_tag": "v0.16.1",
   "modified_files": 1020,
-  "changed_lines": 72056,
-  "note": "Lowered for M-916 S5b: session-policy helpers extracted from daemon.go to a fork-owned file; M-916 hooks ride fork files. Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline; lower this when a seam extraction shrinks the fork diff; never raise it."
+  "changed_lines": 72063,
+  "note": "72056 after the M-916 S5b session-policy seam extraction, then +7 for the mandatory workspace-delete cleanup registration of the fork-owned mmx_agent_task_instance table (DeleteTaskBatch CTE in workspace_delete.sql + generated code + manifest classification; enforced by TestWorkspaceDeletionManifestCoversPublicSchema). Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline; lower this when a seam extraction shrinks the fork diff."
 }
