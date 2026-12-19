@@ -85,22 +85,24 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			continue
 		}
 
-		// Read (and buffer) the response body so it can be restored on both
-		// the success path and the retry path; otherwise a retried 5xx would
-		// hand the caller a response with a closed/empty body.
+		// Non-retryable statuses (including all 2xx/4xx) are returned untouched
+		// so body-read errors (e.g. truncated responses) keep their original
+		// classification path through wrapBodyRead.
+		if !isRetryableStatus(resp.StatusCode) {
+			return resp, nil
+		}
+
+		// Retryable 5xx: read (and buffer) the body so it can be restored.
+		// Only retry when the body is empty (transient infrastructure
+		// response); responses carrying an application-level or proxy error
+		// body are propagated as-is.
 		respBytes, rerr := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if rerr != nil {
 			resp.Body = io.NopCloser(bytes.NewReader(nil))
 			return resp, rerr
 		}
-
-		// Only retry a 5xx when it looks like a transient infrastructure
-		// response (empty body). Responses carrying an application-level or
-		// proxy error body are propagated as-is so callers can surface the
-		// server's own message (and short-context probes can observe the
-		// status) instead of being retried into a context cancellation.
-		if !isRetryableStatus(resp.StatusCode) || len(bytes.TrimSpace(respBytes)) != 0 {
+		if len(bytes.TrimSpace(respBytes)) != 0 {
 			resp.Body = io.NopCloser(bytes.NewReader(respBytes))
 			return resp, nil
 		}
