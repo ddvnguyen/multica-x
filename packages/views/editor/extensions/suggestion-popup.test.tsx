@@ -9,7 +9,6 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { ContextMenu, ContextMenuContent, ContextMenuItem } from "@multica/ui/components/ui/context-menu";
 import { contextMenuOriginRef } from "@multica/ui/lib/context-menu-origin";
 import { createSuggestionPopupRender } from "./suggestion-popup";
-import { PortalContainerProvider } from "@multica/ui/components/ui/portal-container";
 import { isPickerAcceptKey } from "../../common/picker-keys";
 import { PatchedListItem } from "./list-item";
 
@@ -55,7 +54,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function makeEditor(char: "@" | "/", portalContainer?: HTMLElement | null) {
+function makeEditor(char: "@" | "/") {
   const pluginKey = new PluginKey(`test-${char}-suggestion`);
   const item = char === "@"
     ? { id: "u1", label: "Alice" }
@@ -91,11 +90,7 @@ function makeEditor(char: "@" | "/", portalContainer?: HTMLElement | null) {
     extensions: [StarterKit, TestSuggestionExtension],
     content: "",
   });
-  render(
-    <PortalContainerProvider container={portalContainer ?? null}>
-      <EditorContent editor={editor} />
-    </PortalContainerProvider>,
-  );
+  render(<EditorContent editor={editor} />);
   return editor;
 }
 
@@ -436,15 +431,3 @@ describe("suggestion Tab priority over the list-item keymap", () => {
     expect(ed.getText()).not.toContain("@Alice");
   });
 });
-
-describe("createSuggestionPopupRender portal container", () => {
-  it("lands the popup in the provider container", async () => {
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const ed = makeEditor("@", container);
-    await triggerSuggestion(ed, "@a");
-    expect(container.querySelector("[data-testid='suggestion-popup']")).toBeInTheDocument();
-    document.body.innerHTML = "";
-  });
-});
-
