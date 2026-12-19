@@ -25,6 +25,7 @@ import {
 import { selectShellPanel } from "./shell";
 import { TabBar } from "./tab-bar";
 import { panelSpaceForRoute } from "./panel-spaces";
+import { useIsCompact } from "../fork";
 import { HeaderNav } from "./header-nav";
 import { ProjectPicker } from "./project-picker";
 import { readProjectScope, writeProjectScope } from "./project-scope";
@@ -576,7 +577,14 @@ export function IslandPages({
   // the same panel the web/desktop shell shows beside the page, mounted
   // verbatim in the island's left column. Spaces without a panel (Chat,
   // Decisions, Settings) render the page alone.
-  const panelSpace = panelSpaceForRoute(slug, route);
+  const isCompact = useIsCompact();
+  // On compact, the inbox page renders its own full-screen list, so the
+  // island's Work panel (which also lists inbox rows) must not be drawn on
+  // the inbox route (M-1027).
+  const panelSpace =
+    isCompact && route.view === "inbox"
+      ? null
+      : panelSpaceForRoute(slug, route);
 
   const viewStore = useState(() => createIssueViewStore("dsh-issues"))[0];
   const { role } = useCurrentMember(workspaceId);
@@ -652,7 +660,7 @@ export function IslandPages({
             deduped by item id. Inside the provider: the toast action routes
             through useIntentNavigate. */}
         <AskPlanToastReporter />
-        <PageChromeProvider titleInHostChrome projectId={projectId}>
+        <PageChromeProvider hasAppShell projectId={projectId}>
           <DecisionsBadgeReporter workspaceId={workspaceId} projectId={projectId} />
           {/* The single tab bar (M-846): the tab strip with the header
               destinations — Docs, Automation, Settings, Chat, Decisions with

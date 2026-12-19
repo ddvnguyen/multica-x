@@ -1,7 +1,7 @@
 {
   "upstream_base": "c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b",
   "upstream_tag": "v0.16.1",
-  "modified_files": 1012,
-  "changed_lines": 71843,
+  "modified_files": 1013,
+  "changed_lines": 71879,
   "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it."
 }

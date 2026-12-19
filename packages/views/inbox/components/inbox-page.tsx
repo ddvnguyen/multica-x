@@ -91,6 +91,7 @@ import {
 import { useIsCompact } from "@multica/ui/hooks/use-mobile";
 import { useSidebarSafe } from "@multica/ui/components/ui/sidebar";
 import { useAppShell, useListColumnCollapsed } from "../../layout/app-shell-context";
+import { usePageChrome } from "../../layout/page-chrome";
 import { ListColumn } from "../../layout/list-column";
 import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
 import { PanelHeader } from "../../layout/panel-nav";
@@ -480,7 +481,8 @@ export function InboxPage() {
   ]);
 
   const listCollapsed = useListColumnCollapsed();
-  const hasAppShell = useAppShell() !== null;
+  const pageChrome = usePageChrome();
+  const hasAppShell = useAppShell() !== null || pageChrome.hasAppShell;
   const hasSidebarProvider = useSidebarSafe() !== null;
   // Desktop shows every list in the Work panel; standalone hosts (the dsh
   // island) have no Work panel, so they keep the live list beside the detail page.

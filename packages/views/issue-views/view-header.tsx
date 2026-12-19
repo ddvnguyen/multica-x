@@ -76,7 +76,6 @@ import {
 } from "@multica/core/issues/stores/filter-tree";
 import type { Project } from "@multica/core/types";
 import { PageHeader } from "../layout/page-header";
-import { usePageChrome } from "../layout/page-chrome";
 import { RefreshablePageIcon } from "../layout/refreshable-page-icon";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { ProjectIcon } from "../projects/components/project-icon";
@@ -143,7 +142,6 @@ export function IssueViewHeader({
   trailing?: ReactNode;
 }) {
   const { t } = useT("issues");
-  const { titleInHostChrome } = usePageChrome();
   const reduceMotion = useReducedMotion();
   const wsId = useWorkspaceId();
   // A guest (MUL-9420) cannot create issues.
@@ -366,7 +364,6 @@ export function IssueViewHeader({
 
   return (
     <>
-      {titleInHostChrome ? null : (
       <PageHeader className="@container/issue-header">
         <div className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-clip">
           {renaming && activeView ? (
@@ -590,7 +587,6 @@ export function IssueViewHeader({
           onConfirm={actions.remove}
         />
       </PageHeader>
-      )}
       <AnimatePresence initial={false}>
         {needsSetup && (
           <motion.div

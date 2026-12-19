@@ -1,4 +1,9 @@
 import islandCss, * as islandStyles from "./island.css?inline";
+// Sonner injects its stylesheet into `document.head` at runtime, which never
+// reaches the island's shadow root, so toasts rendered by the in-island
+// Toaster arrive unstyled (M-1027). Pull the same sheet into the island's
+// CSS bundle instead.
+import sonnerCss from "sonner/dist/styles.css?inline";
 
 /**
  * The island's popup seat: the container overlays portal into.
@@ -75,7 +80,7 @@ export function shadowAppearanceCss(css: string): string {
 
 
 /** The island stylesheet, rewritten for a shadow tree. */
-export const ISLAND_CSS = shadowStyles(islandCss);
+export const ISLAND_CSS = `${shadowStyles(islandCss)}\n${shadowStyles(sonnerCss)}`;
 
 /**
  * The `@property` rules the compiled stylesheet carries, in source order.

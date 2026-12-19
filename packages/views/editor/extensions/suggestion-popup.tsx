@@ -7,6 +7,7 @@ import { exitSuggestion, type SuggestionKeyDownProps, type SuggestionProps } fro
 import type { PluginKey } from "@tiptap/pm/state";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { contextMenuOrigin } from "@multica/ui/lib/context-menu-origin";
+import { getPortalContainer } from "@multica/ui/components/ui/portal-container";
 import { UI_EASE_OUT_CSS, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 
 interface SuggestionPopupRenderOptions<
@@ -100,12 +101,27 @@ export function createSuggestionPopupRender<
     };
 
     const isInsideSuggestionSurface = (
-      eventTarget: EventTarget | null,
+      event: Event | EventTarget | null,
       props: SuggestionProps<TItem, TSelected>,
     ) => {
-      const target = contextMenuOrigin(eventTarget);
-      if (!(target instanceof Node)) return false;
-      return props.editor.view.dom.contains(target) || !!popup?.contains(target);
+      const targets: Node[] = [];
+      if (event instanceof Event) {
+        for (const node of event.composedPath()) {
+          if (node instanceof Node) targets.push(node);
+        }
+      } else {
+        const target = contextMenuOrigin(event);
+        if (target instanceof Node) targets.push(target);
+      }
+      if (targets.length === 0) return false;
+      return targets.some((target) => {
+        // Context menus are portaled to the body and register their origin
+        // through `contextMenuOriginRef`; resolve the event back to that origin
+        // so a pick inside one does not dismiss the suggestion (M-1027).
+        const resolved = contextMenuOrigin(target);
+        const node = resolved instanceof Node ? resolved : target;
+        return props.editor.view.dom.contains(node) || !!popup?.contains(node);
+      });
     };
 
     const installOutsideListeners = (props: SuggestionProps<TItem, TSelected>) => {
@@ -114,12 +130,12 @@ export function createSuggestionPopupRender<
       const win = doc.defaultView ?? window;
 
       const onPointerDown = (event: PointerEvent) => {
-        if (isInsideSuggestionSurface(event.target, props)) return;
+        if (isInsideSuggestionSurface(event, props)) return;
         requestExit(props);
       };
 
       const onFocusIn = (event: FocusEvent) => {
-        if (isInsideSuggestionSurface(event.target, props)) return;
+        if (isInsideSuggestionSurface(event, props)) return;
         requestExit(props);
       };
 
@@ -244,7 +260,11 @@ export function createSuggestionPopupRender<
         const owner = props.editor.view.dom.closest("[data-editor-overlay-owner]")?.getAttribute("data-editor-overlay-owner");
         if (owner) popup.setAttribute("data-editor-overlay-owner", owner);
         popup.appendChild(renderer.element);
-        doc.body.appendChild(popup);
+        // Portal into the host's overlay container when one exists (the dsh
+        // island's popup seat) so the popup keeps the island's styles; fall
+        // back to the document body for ordinary pages (M-1027).
+        const portalContainer = getPortalContainer() ?? doc.body;
+        portalContainer.appendChild(popup);
 
         installOutsideListeners(props);
         trackPosition(popup, props.clientRect);

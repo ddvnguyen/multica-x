@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { usePortalContainer } from "@multica/ui/components/ui/portal-container";
 import {
   autoUpdate,
   computePosition,
@@ -92,6 +93,7 @@ export function InlineCreateIssuePopover({
   const p = useWorkspacePaths();
   const router = useOptionalNavigation();
   const reduceMotion = useReducedMotion();
+  const portalContainer = usePortalContainer();
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const statusLabelOf = useStatusLabel(wsId);
   const { getActorName } = useActorName();
@@ -447,5 +449,5 @@ export function InlineCreateIssuePopover({
   );
 
   if (typeof document === "undefined") return null;
-  return createPortal(content, document.body);
+  return createPortal(content, portalContainer ?? document.body);
 }

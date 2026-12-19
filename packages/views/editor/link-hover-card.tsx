@@ -26,6 +26,7 @@ import { useT } from "../i18n";
 import { openLink, isMentionHref } from "./utils/link-handler";
 import { useEditorOverlayOwner } from "./overlay-owner";
 import { useOpenAttachmentLink } from "./use-open-attachment-link";
+import { usePortalContainer } from "@multica/ui/components/ui/portal-container";
 
 function truncateUrl(url: string, max = 48): string {
   if (url.length <= max) return url;
@@ -153,6 +154,7 @@ function LinkHoverCard({
   const { t } = useT("editor");
   const overlayOwner = useEditorOverlayOwner();
   const attachmentLink = useOpenAttachmentLink();
+  const portalContainer = usePortalContainer();
 
   // Position the card when the portal div is mounted (ref callback).
   // Using useEffect would race with portal rendering — the div might
@@ -281,7 +283,7 @@ function LinkHoverCard({
               </motion.div>
             )}
           </AnimatePresence>,
-          document.body,
+          portalContainer ?? document.body,
         )}
     </>
   );
