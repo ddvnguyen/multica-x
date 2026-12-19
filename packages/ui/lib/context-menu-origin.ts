@@ -44,11 +44,17 @@ export function contextMenuOrigin<T extends EventTarget | null>(target: T): T | 
  * it is then resolved through `contextMenuOrigin` so a press inside a
  * portaled context menu still counts as inside the field it opened on.
  */
-export function eventTargetElement(event: Event): Element | null {
+/** `composedPath()[0]` only (no context-menu-origin resolution), for sites that read the raw `event.target`. */
+export function eventPathElement(event: Event): Element | null {
   const path = typeof event.composedPath === "function" ? event.composedPath() : [];
-  const first =
+  return (
     path.find((node): node is Element => node instanceof Element) ??
-    (event.target instanceof Element ? event.target : null);
+    (event.target instanceof Element ? event.target : null)
+  );
+}
+
+export function eventTargetElement(event: Event): Element | null {
+  const first = eventPathElement(event);
   if (!first) return null;
   const resolved = contextMenuOrigin(first);
   return resolved instanceof Element ? resolved : first;

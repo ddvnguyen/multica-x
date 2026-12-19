@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import type { TimelineEntry } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
+import { contextMenuOriginRef } from "@multica/ui/lib/context-menu-origin";
 import { useCommentAnnotations } from "./use-comment-annotations";
 import { Profiler, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -132,6 +133,20 @@ describe("selection to reply", () => {
       fireEvent(note, escape);
       expect(note).not.toBeInTheDocument();
     } finally { portal.remove(); }
+  });
+
+  it("keeps the overlay open on Escape from a context-menu popup opened on a field inside it", async () => {
+    const { container } = renderWithI18n(<Fixture />);
+    selectText(container);
+    fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+    const note = await screen.findByRole("textbox", { name: "Comment" });
+    const popup = document.body.appendChild(document.createElement("div"));
+    const item = popup.appendChild(document.createElement("button"));
+    const release = contextMenuOriginRef(note)(popup);
+    try {
+      fireEvent.keyDown(item, { key: "Escape" });
+      expect(note).toBeInTheDocument();
+    } finally { release?.(); popup.remove(); }
   });
 
   it.each([false, true])("does not rerender the host when unannotated source text changes (description: %s)", async (description) => {

@@ -6,7 +6,7 @@ import { MessageSquarePlus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
-import { deepActiveElement, eventTargetElement } from "@multica/ui/lib/context-menu-origin";
+import { deepActiveElement, eventPathElement } from "@multica/ui/lib/context-menu-origin";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues/stores";
 import { MAX_ANNOTATION_QUOTE_LENGTH, MAX_REPLY_ANNOTATIONS, type ReplyAnnotation } from "@multica/core/drafts/reply-annotation";
@@ -160,27 +160,27 @@ export function useCommentAnnotations({ issueId, draftKey, sources, enabled, onA
     let active = true;
     const onPointerDown = (event: PointerEvent) => {
       if (submittingRef.current) return;
-      const target = eventTargetElement(event); // resolve through the shadow root (M-1027)
-      if (target?.closest("[data-editor-overlay-owner]")?.getAttribute("data-editor-overlay-owner") === draftKey) return;
+      const el = eventPathElement(event); // resolve through the shadow root (M-1027)
+      if (el?.closest("[data-editor-overlay-owner]")?.getAttribute("data-editor-overlay-owner") === draftKey) return;
       dismiss();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || isImeComposing(event) || submittingRef.current) return;
       // A nested menu owns its first Escape; its portal is outside this DOM tree.
-      const target = eventTargetElement(event);
-      if (target?.closest("[data-editor-overlay-owner]")?.getAttribute("data-editor-overlay-owner") === draftKey &&
-        !target?.closest("[data-reply-annotation-overlay]")) return;
+      const el = eventPathElement(event);
+      if (el?.closest("[data-editor-overlay-owner]")?.getAttribute("data-editor-overlay-owner") === draftKey &&
+        !el?.closest("[data-reply-annotation-overlay]")) return;
       if (selection.root.isConnected) {
-        const focusTarget = editable ? selection.root.querySelector<HTMLElement>("[contenteditable=true]") ?? selection.root : selection.root;
-        focusTarget.focus({ preventScroll: true });
+        const target = editable ? selection.root.querySelector<HTMLElement>("[contenteditable=true]") ?? selection.root : selection.root;
+        target.focus({ preventScroll: true });
       }
       dismiss();
     };
     const onFocusIn = (event: FocusEvent) => {
       if (submittingRef.current) return;
-      const target = eventTargetElement(event);
-      if (!target || selection.root.contains(target) ||
-        target.closest("[data-editor-overlay-owner]")?.getAttribute("data-editor-overlay-owner") === draftKey) return;
+      const el = eventPathElement(event);
+      if (!el || selection.root.contains(el) ||
+        el.closest("[data-editor-overlay-owner]")?.getAttribute("data-editor-overlay-owner") === draftKey) return;
       // Clipboard fallback briefly focuses a hidden textarea, then restores
       // the owned control synchronously. Only dismiss if focus stays outside.
       queueMicrotask(() => {

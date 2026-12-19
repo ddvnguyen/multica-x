@@ -13,7 +13,7 @@ import {
 } from "@multica/ui/components/ui/tooltip";
 import { ErrorBoundary } from "@multica/ui/components/common/error-boundary";
 import { cn } from "@multica/ui/lib/utils";
-import { eventTargetElement } from "@multica/ui/lib/context-menu-origin";
+import { eventPathElement } from "@multica/ui/lib/context-menu-origin";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -206,9 +206,9 @@ function IssuePeekHostContent({
       if (event.key !== " " || event.defaultPrevented || event.repeat || isImeComposing(event)) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       // A focused control keeps its own Space: buttons press, inputs type.
-      const target = eventTargetElement(event); // resolve through the shadow root (M-1027)
-      if (isEditableShortcutTarget(target) || isControlTarget(target)) return;
-      if (isPortalLayerShortcutTarget(target)) return;
+      const el = eventPathElement(event); // resolve through the shadow root (M-1027)
+      if (isEditableShortcutTarget(el) || isControlTarget(el)) return;
+      if (isPortalLayerShortcutTarget(el)) return;
       if (document.querySelector("[data-issue-dialog]")) return;
       if (useModalStore.getState().modal) return;
       const hovered = hoveredCardRef.current;
@@ -368,14 +368,14 @@ function IssuePeekFollow({
     // should scroll the panel rather than step through the view.
     let readingPanel = false;
     const onPointerDown = (event: PointerEvent) => {
-      readingPanel = !!panelRef.current?.contains(eventTargetElement(event));
+      readingPanel = !!panelRef.current?.contains(eventPathElement(event));
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || isImeComposing(event)) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      const target = eventTargetElement(event);
-      if (isEditableShortcutTarget(target)) return;
-      if (isPortalLayerShortcutTarget(target)) return;
+      const el = eventPathElement(event);
+      if (isEditableShortcutTarget(el)) return;
+      if (isPortalLayerShortcutTarget(el)) return;
       if (useModalStore.getState().modal) return;
 
       if (event.key === "Escape") {
@@ -386,20 +386,20 @@ function IssuePeekFollow({
       let step = LETTER_STEPS[event.key.toUpperCase()];
       if (!step && event.key in ARROW_STEPS) {
         const inPanel =
-          readingPanel || !!panelRef.current?.contains(target);
+          readingPanel || !!panelRef.current?.contains(el);
         // Composite widgets (tabs, radios, sliders) own their arrow keys.
-        if (inPanel || isArrowWidgetTarget(target)) return;
+        if (inPanel || isArrowWidgetTarget(el)) return;
         step = ARROW_STEPS[event.key];
       }
-      const openTarget = step ? positionRef.current?.[step] : null;
-      if (!openTarget) {
+      const target = step ? positionRef.current?.[step] : null;
+      if (!target) {
         // Where H / L step across columns, the last column keeps them too:
         // L there is not a cue to edit labels.
         if ((step === "leftId" || step === "rightId") && columnCountRef.current > 1) event.preventDefault();
         return;
       }
       event.preventDefault();
-      actions.open(openTarget);
+      actions.open(target);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown);

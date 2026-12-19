@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { eventTargetElement } from "@multica/ui/lib/context-menu-origin";
+import { eventPathElement } from "@multica/ui/lib/context-menu-origin";
 
 /** The window's inset from its container, and its resting place with no anchor. */
 export const CHAT_WINDOW_INSET = 8;
@@ -81,7 +81,7 @@ export function useChatWindowAnchor(
     // so measure on the next frame, once the pressed control has moved.
     let frame = 0;
     const onClick = (event: MouseEvent) => {
-      if (!eventTargetElement(event)?.closest(ANCHOR_TRIGGER_SELECTOR)) return;
+      if (!eventPathElement(event)?.closest(ANCHOR_TRIGGER_SELECTOR)) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
     };
