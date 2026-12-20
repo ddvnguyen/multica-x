@@ -84,6 +84,7 @@ func init() {
 	environmentCmd.GroupID = groupRuntime
 
 	// Additional commands
+	accessCmd.GroupID = groupAdditional
 	authCmd.GroupID = groupAdditional
 	userCmd.GroupID = groupAdditional
 	loginCmd.GroupID = groupAdditional
