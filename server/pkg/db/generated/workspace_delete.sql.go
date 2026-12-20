@@ -482,6 +482,12 @@ deleted_orphan_task_supplements AS (
 deleted_issue_decision_responses AS (
     DELETE FROM issue_decision_response WHERE workspace_id = $1
 ),
+deleted_agent_access_grants AS (
+    DELETE FROM agent_access_grant WHERE workspace_id = $1
+),
+deleted_agent_access_grant_audits AS (
+    DELETE FROM agent_access_grant_audit WHERE workspace_id = $1
+),
 deleted_agent_github_token_audits AS (
     DELETE FROM agent_github_token_audit WHERE workspace_id = $1
 ),
