@@ -1,0 +1,18 @@
+# Fork-owned host row: the central session hub accepts remote worker events and
+# serves them back to Multica. It activates even when unconfigured — the routes
+# answer 503 with the reason instead of failing the whole web profile.
+- insert:
+    - id: dsh-session-hub
+      name: '@multica-ai/dsh-session-hub'
+      config:
+        # Bearer token shared with multica-be (MULTICA_DSH_HUB_TOKEN) and the
+        # worker runtime spool. Empty here on purpose: the token is a secret and
+        # belongs in the process environment, never in a world-readable patch
+        # file. Set MULTICA_DSH_HUB_TOKEN in the DSH web unit.
+        token: ''
+        # Durable cursor file. A session's last forwarded remote seq is stored
+        # here so a reconnect or a hub restart cannot replay the same events.
+        # Leave empty to use ~/.dsh/.segments/session-hub-cursors.json.
+        cursorPath: ''
+        # Raw request body ceiling in bytes (32 MiB).
+        maxBodyBytes: 33554432
