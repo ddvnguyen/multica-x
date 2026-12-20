@@ -2,6 +2,6 @@
   "upstream_base": "c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b",
   "upstream_tag": "v0.16.1",
   "modified_files": 1020,
-  "changed_lines": 72139,
-  "note": "72083 for M-982 access broker hooks; +56 for sqlc models regeneration. Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline; lower this when a seam extraction shrinks the fork diff."
+  "changed_lines": 72151,
+  "note": "72139 for M-982 access broker hooks and sqlc models; +12 for workspace deletion manifest additions. Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline; lower this when a seam extraction shrinks the fork diff."
 }
