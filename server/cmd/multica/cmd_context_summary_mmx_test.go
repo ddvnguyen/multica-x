@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -92,15 +91,9 @@ func TestContextSummaryCLICandidatesGetPut(t *testing.T) {
 		t.Fatalf("get output = %q", out)
 	}
 
-	if err := os.MkdirAll("/mnt/workspace/tmp", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	summaryDir, err := os.MkdirTemp("/mnt/workspace/tmp", "cs-cli-")
-	if err != nil {
-		t.Fatalf("temp dir: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(summaryDir) })
-	summaryFile := filepath.Join(summaryDir, "summary.md")
+	// The package's own test working directory is writable on every runner.
+	summaryFile := "context_summary_cli_test_summary.md"
+	t.Cleanup(func() { _ = os.Remove(summaryFile) })
 	if err := os.WriteFile(summaryFile, []byte("local model digest"), 0o600); err != nil {
 		t.Fatal(err)
 	}
