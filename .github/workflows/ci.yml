@@ -47,6 +47,7 @@ jobs:
       full: ${{ steps.decide.outputs.full }}
       runner: ${{ steps.runner.outputs.runner }}
       self_hosted: ${{ steps.runner.outputs.self_hosted }}
+      container_capable: ${{ steps.runner.outputs.container_capable }}
       unreviewed_deps: ${{ steps.runner.outputs.unreviewed_deps }}
     steps:
       - name: Checkout
@@ -151,7 +152,7 @@ jobs:
   # job's lifetime; $CANARY_PORT defaults to 39180.
   mmx-firewall:
     needs: changes
-    if: ${{ needs.changes.outputs.self_hosted == 'true' }}
+    if: ${{ needs.changes.outputs.container_capable == 'true' }}
     runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 5
     steps:
@@ -2129,6 +2130,6 @@ jobs:
       - name: Check aggregate job results
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          CONDITIONAL_JOBS: '{"mmx-firewall":"self_hosted"}'
+          CONDITIONAL_JOBS: '{"mmx-firewall":"container_capable"}'
         run: node scripts/ci-scope.mjs gate-ci
 

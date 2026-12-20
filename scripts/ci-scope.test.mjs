@@ -240,46 +240,46 @@ test("the ci job wires gate-ci to the always-run aggregates and the firewall", (
   for (const job of ["frontend", "backend"]) {
     assert.doesNotMatch(jobs[job], /^    if: \$\{\{ needs\.changes\.outputs\./m);
   }
-  assert.match(jobs["mmx-firewall"], /^    if: \$\{\{ needs\.changes\.outputs\.self_hosted == 'true' \}\}$/m);
+  assert.match(jobs["mmx-firewall"], /^    if: \$\{\{ needs\.changes\.outputs\.container_capable == 'true' \}\}$/m);
   assert.match(jobs.changes, /^      self_hosted: \$\{\{ steps\.runner\.outputs\.self_hosted \}\}$/m);
   assert.deepEqual(
     JSON.parse(field(jobs.ci, /^          CONDITIONAL_JOBS: '(.+)'$/m)),
-    { "mmx-firewall": "self_hosted" },
+    { "mmx-firewall": "container_capable" },
   );
 });
 
 test("the ci gate passes skipped paths and rejects failed or cancelled aggregates", () => {
   const docsOnly = () => Object.fromEntries([
     // self_hosted is a runner-step output, not a decide output.
-    ["changes", { result: "success", outputs: { ...decideScopes("pull_request", filterFiles([])), self_hosted: "false" } }],
+    ["changes", { result: "success", outputs: { ...decideScopes("pull_request", filterFiles([])), self_hosted: "false", container_capable: "false" } }],
     ["frontend", { result: "success" }],
     ["backend", { result: "success" }],
     ["mmx-firewall", { result: "skipped" }],
   ]);
-  checkTopLevelGate(docsOnly(), { "mmx-firewall": "self_hosted" });
+  checkTopLevelGate(docsOnly(), { "mmx-firewall": "container_capable" });
   for (const job of ["frontend", "backend"]) {
     for (const result of ["failure", "cancelled", "skipped", undefined]) {
       const input = docsOnly();
       input[job].result = result;
-      assert.throws(() => checkTopLevelGate(input, { "mmx-firewall": "self_hosted" }), new RegExp(job));
+      assert.throws(() => checkTopLevelGate(input, { "mmx-firewall": "container_capable" }), new RegExp(job));
     }
   }
-  const conditional = { "mmx-firewall": "self_hosted" };
+  const conditional = { "mmx-firewall": "container_capable" };
   for (const [selected, result] of [["true", "success"], ["false", "skipped"]]) {
     const input = docsOnly();
-    input.changes.outputs.self_hosted = selected;
+    input.changes.outputs.container_capable = selected;
     input["mmx-firewall"].result = result;
     checkTopLevelGate(input, conditional);
   }
   for (const [selected, result] of [["true", "failure"], ["false", "success"], ["false", "failure"], ["false", "cancelled"]]) {
     const input = docsOnly();
-    input.changes.outputs.self_hosted = selected;
+    input.changes.outputs.container_capable = selected;
     input["mmx-firewall"].result = result;
     assert.throws(() => checkTopLevelGate(input, conditional), /mmx-firewall/);
   }
   for (const value of [undefined, "", "unknown"]) {
     const input = docsOnly();
-    input.changes.outputs.self_hosted = value;
+    input.changes.outputs.container_capable = value;
     assert.throws(() => checkTopLevelGate(input, conditional), /scope/);
   }
   for (const result of ["failure", "cancelled", "skipped", undefined]) {
@@ -294,13 +294,13 @@ test("the CLI exits nonzero on a failed top-level gate", (t) => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const script = fileURLToPath(new URL("./ci-scope.mjs", import.meta.url));
   const failed = Object.fromEntries([
-    ["changes", { result: "success", outputs: { ...decideScopes("pull_request", filterFiles([])), self_hosted: "false" } }],
+    ["changes", { result: "success", outputs: { ...decideScopes("pull_request", filterFiles([])), self_hosted: "false", container_capable: "false" } }],
     ["frontend", { result: "cancelled" }],
     ["backend", { result: "success" }],
     ["mmx-firewall", { result: "skipped" }],
   ]);
   const run = spawnSync(process.execPath, [script, "gate-ci"], {
-    env: { ...process.env, NEEDS_JSON: JSON.stringify(failed), CONDITIONAL_JOBS: '{"mmx-firewall":"self_hosted"}' },
+    env: { ...process.env, NEEDS_JSON: JSON.stringify(failed), CONDITIONAL_JOBS: '{"mmx-firewall":"container_capable"}' },
     encoding: "utf8",
   });
   assert.equal(run.status, 1);
