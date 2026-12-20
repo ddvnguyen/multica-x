@@ -109,13 +109,17 @@ type warmAffinitySource struct {
 }
 
 // warmAffinityResolution picks the warm member among eligible before the
-// cost ladder. eligible is the gated candidate set (min_difficulty applied,
-// manual-only/auto-pick already filtered); required is the quality floor.
+// cost ladder. eligible is the candidate set whose tiers are authorized for
+// this turn; the caller applies min_difficulty and the quality floor only to
+// *fresh* picks, never here — an open warm session is not a new pick.
 // triggerCommentID narrows the session lookup to the waking thread when the
 // effective policy is thread-scoped. skip disables affinity (failover).
 // allowManualOnly admits a manual-only tier that the caller already
 // authorized (explicit pick or owner-gated thread preference); the auto
-// ladder always passes false so a manual-only tier can never auto-resolve.
+// path passes it only when the Owner gate cleared.
+// allowWait lets a busy warm member pin the turn with warm_wait_until while
+// its cache is still useful; explicit-pick refinement passes false so a warm
+// preference only changes which member is picked, never whether it parks.
 // ok=false means "no warm member": run the ladder unchanged.
 func (s *TaskService) warmAffinityResolution(
 	ctx context.Context,
@@ -127,7 +131,7 @@ func (s *TaskService) warmAffinityResolution(
 	eligible []db.ModelTier,
 	membersByTier map[string][]db.ModelTierMember,
 	runtimes map[string]db.AgentRuntime,
-	required int,
+	allowWait bool,
 ) (tierResolution, bool) {
 	var none tierResolution
 	if skip || !issueID.Valid || len(eligible) == 0 {
@@ -148,7 +152,7 @@ func (s *TaskService) warmAffinityResolution(
 
 	now := time.Now()
 	for _, src := range sources {
-		if res, ok := s.checkWarmSource(ctx, agent, src, threadRootStr, eligibleByID, membersByTier, runtimes, required, allowManualOnly, now); ok {
+		if res, ok := s.checkWarmSource(ctx, agent, src, threadRootStr, eligibleByID, membersByTier, runtimes, allowManualOnly, allowWait, now); ok {
 			return res, true
 		}
 	}
@@ -537,8 +541,8 @@ func (s *TaskService) checkWarmSource(
 	eligibleByID map[string]db.ModelTier,
 	membersByTier map[string][]db.ModelTierMember,
 	runtimes map[string]db.AgentRuntime,
-	required int,
 	allowManualOnly bool,
+	allowWait bool,
 	now time.Time,
 ) (tierResolution, bool) {
 	var none tierResolution
@@ -549,9 +553,8 @@ func (s *TaskService) checkWarmSource(
 	if !tier.Enabled || (tier.ManualOnly && !allowManualOnly) {
 		return none, false
 	}
-	if required > 0 && tierEffectiveQuality(tier) < required {
-		return none, false
-	}
+	// No quality-floor check: reusing an already-open session is not a fresh
+	// pick. The fresh ladder applies requiredTierQuality on its own.
 	if warmAffinityTierFailure(src.failureReason) {
 		return none, false
 	}
@@ -570,7 +573,7 @@ func (s *TaskService) checkWarmSource(
 		if member == nil {
 			return none, false
 		}
-		return s.checkWarmMember(ctx, agent, tier, *member, src, threadRootStr, runtimes, now)
+		return s.checkWarmMember(ctx, agent, tier, *member, src, threadRootStr, runtimes, allowWait, now)
 	}
 	// Legacy tier without members.
 	if tierCoolingDown(tier.CooldownUntil, now) {
@@ -583,15 +586,23 @@ func (s *TaskService) checkWarmSource(
 	if !ok || !isRuntimeClaimable(rt) {
 		return none, false
 	}
-	if free, err := LegacyTierFreeSlots(ctx, s.Queries, tier, rt); err != nil || free <= 0 {
-		return none, false // never wait for a busy member
-	}
 	if !s.warmSessionGate(agent, rt, tier.Model, &tier, src, threadRootStr) {
 		return none, false
 	}
+	wait := s.warmWaitUntilFor(agent, rt, src, threadRootStr, now)
+	if !wait.Valid {
+		return none, false
+	}
+	free, err := LegacyTierFreeSlots(ctx, s.Queries, tier, rt)
+	if err != nil {
+		return none, false
+	}
+	if free <= 0 && (src.sessionID == "" || !allowWait || !wait.Time.After(now.Add(30*time.Second))) {
+		return none, false // no cache to keep, explicit pick, or near-expired cache
+	}
 	res := tierResolutionFor(tierAvailability{tier: tier, runtime: rt}, false, !tier.Quality.Valid)
 	res.isWarmResume = true
-	res.warmWaitUntil = s.warmWaitUntilFor(agent, rt, src, threadRootStr, now)
+	res.warmWaitUntil = wait
 	return res, true
 }
 
@@ -605,6 +616,7 @@ func (s *TaskService) checkWarmMember(
 	src warmAffinitySource,
 	threadRootStr string,
 	runtimes map[string]db.AgentRuntime,
+	allowWait bool,
 	now time.Time,
 ) (tierResolution, bool) {
 	var none tierResolution
@@ -615,17 +627,25 @@ func (s *TaskService) checkWarmMember(
 	if !ok || !isRuntimeClaimable(rt) {
 		return none, false
 	}
+	if !s.warmSessionGate(agent, rt, member.Model, &tier, src, threadRootStr) {
+		return none, false
+	}
+	wait := s.warmWaitUntilFor(agent, rt, src, threadRootStr, now)
+	if !wait.Valid {
+		return none, false
+	}
 	// M-958: a task resuming this member's warm session may use its
 	// resume_concurrency burst; fresh tasks in the ladder may not.
-	if free, err := MemberFreeSlotsForKind(ctx, s.Queries, member, rt, true); err != nil || free <= 0 {
-		return none, false // never wait for a busy member
+	free, err := MemberFreeSlotsForKind(ctx, s.Queries, member, rt, true)
+	if err != nil {
+		return none, false
 	}
-	if !s.warmSessionGate(agent, rt, member.Model, &tier, src, threadRootStr) {
+	if free <= 0 && (src.sessionID == "" || !allowWait || !wait.Time.After(now.Add(30*time.Second))) {
 		return none, false
 	}
 	res := tierResolutionForMember(tierMemberAvailability{tier: tier, member: member, runtime: rt}, false, !tier.Quality.Valid)
 	res.isWarmResume = true
-	res.warmWaitUntil = s.warmWaitUntilFor(agent, rt, src, threadRootStr, now)
+	res.warmWaitUntil = wait
 	return res, true
 }
 
@@ -754,9 +774,10 @@ func (s *TaskService) warmMemberInTier(
 	if !tier.Enabled {
 		return none, false
 	}
-	// required=0: the caller already applied the quality floor to the tier.
 	// allowManualOnly=true: the caller already authorized this tier.
-	res, ok := s.warmAffinityResolution(ctx, agent, issueID, triggerCommentID, false, true, []db.ModelTier{tier}, membersByTier, runtimes, 0)
+	// allowWait=false: an explicit pick may refine the member but still
+	// parks when that member is busy, as before.
+	res, ok := s.warmAffinityResolution(ctx, agent, issueID, triggerCommentID, false, true, []db.ModelTier{tier}, membersByTier, runtimes, false)
 	if !ok {
 		return none, false
 	}
