@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS mmx_context_summary_ws_updated_idx;

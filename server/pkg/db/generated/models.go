@@ -2029,6 +2029,20 @@ type MmxAgentTaskInstance struct {
 	ClaimedAt  pgtype.Timestamptz `json:"claimed_at"`
 }
 
+type MmxContextSummary struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	ScopeType       string             `json:"scope_type"`
+	ScopeID         pgtype.UUID        `json:"scope_id"`
+	SummaryMd       string             `json:"summary_md"`
+	WatermarkItemID pgtype.UUID        `json:"watermark_item_id"`
+	WatermarkAt     pgtype.Timestamptz `json:"watermark_at"`
+	SourceCount     int32              `json:"source_count"`
+	Model           string             `json:"model"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
 type MoctPendingNotified struct {
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	RecordID    string             `json:"record_id"`
