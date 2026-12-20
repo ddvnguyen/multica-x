@@ -433,6 +433,67 @@ func TestPresenceHeartbeatRoute(t *testing.T) {
 	}
 }
 
+// M-822: the web app reaches this proxy through a Next.js rewrite, so the
+// browser Origin (public frontend host) never matches r.Host (rewrite target).
+// The origin gate must accept an exact match against the configured frontend
+// origins in addition to the classic same-host case, and must keep rejecting
+// subdomain/suffix lookalikes.
+func TestOriginGate(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer backend.Close()
+	tests := []struct {
+		name     string
+		origin   string
+		host     string
+		allowed  []string
+		wantCode int
+	}{
+		{"same host allowed", "http://app.test", "app.test", nil, http.StatusOK},
+		{"same host case-insensitive", "http://APP.test", "app.test", nil, http.StatusOK},
+		{"configured frontend origin allowed", "https://multica.ddvnguyen.com", "192.168.7.99:3702", []string{"https://multica.ddvnguyen.com"}, http.StatusOK},
+		{"configured origin with path prefix allowed", "https://multica.ddvnguyen.com/app", "backend.internal", []string{"https://multica.ddvnguyen.com/"}, http.StatusOK},
+		{"configured origin case-insensitive host", "https://MULTICA.ddvnguyen.com", "backend.internal", []string{"https://multica.ddvnguyen.com"}, http.StatusOK},
+		{"unconfigured origin rejected", "https://evil.example", "app.test", []string{"https://multica.ddvnguyen.com"}, http.StatusForbidden},
+		{"subdomain of configured origin rejected", "https://evil.multica.ddvnguyen.com", "backend.internal", []string{"https://multica.ddvnguyen.com"}, http.StatusForbidden},
+		{"suffix lookalike rejected", "https://multica.ddvnguyen.com.evil.example", "backend.internal", []string{"https://multica.ddvnguyen.com"}, http.StatusForbidden},
+		{"empty origin header passes through", "", "app.test", nil, http.StatusOK},
+		{"unparseable origin rejected", "not a url", "app.test", nil, http.StatusForbidden},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy := New(backend.URL).WithAllowedOrigins(tc.allowed)
+			req := httptest.NewRequest("GET", "http://"+tc.host+"/status", nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			req.Host = tc.host
+			res := httptest.NewRecorder()
+			proxy.Serve(res, req, Identity{WorkspaceID: "ws-a", ActorID: "user-a"}, "/status")
+			if res.Code != tc.wantCode {
+				t.Fatalf("status = %d body %s, want %d", res.Code, res.Body.String(), tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestWithAllowedOriginsNormalizesAndDeduplicates(t *testing.T) {
+	proxy := New("http://backend.internal").WithAllowedOrigins([]string{
+		" https://Multica.Ddvnguyen.com ",
+		"https://multica.ddvnguyen.com/",
+		"",
+		"   ",
+	})
+	if len(proxy.allowedOrigins) != 1 {
+		t.Fatalf("allowedOrigins = %v, want one normalized entry", proxy.allowedOrigins)
+	}
+	if !strings.EqualFold(proxy.allowedOrigins[0], "multica.ddvnguyen.com") {
+		t.Fatalf("allowedOrigins[0] = %q, want multica.ddvnguyen.com", proxy.allowedOrigins[0])
+	}
+}
+
 func TestPresenceGetRoute(t *testing.T) {
 	var gotPath, gotMethod string
 	var gotQuery url.Values

@@ -63,7 +63,34 @@ func (h *Handler) ProxyMoct(w http.ResponseWriter, r *http.Request) {
 	if len(rest) >= len(prefix) {
 		rest = rest[len(prefix):]
 	}
-	moctapi.New(os.Getenv("MOCT_BASE_URL")).Serve(w, r, identity, rest)
+	moctapi.New(os.Getenv("MOCT_BASE_URL")).WithAllowedOrigins(moctAllowedOrigins()).Serve(w, r, identity, rest)
+}
+
+// moctAllowedOrigins mirrors allowedOrigins in cmd/server (CORS_ALLOWED_ORIGINS
+// first, then FRONTEND_ORIGIN, then the localhost dev defaults). The web app
+// reaches this proxy through a Next.js rewrite, so the browser Origin (the
+// public frontend host) never matches r.Host (the rewrite target); without the
+// configured origins the moctapi origin gate rejects every web request with
+// 403 (M-822). Keep in sync with cmd/server's resolution if it changes.
+func moctAllowedOrigins() []string {
+	raw := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN"))
+	}
+	if raw == "" {
+		return []string{"http://localhost:3000", "http://localhost:5173", "http://localhost:5174"}
+	}
+	parts := strings.Split(raw, ",")
+	origins := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if origin := strings.TrimSpace(part); origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	if len(origins) == 0 {
+		return []string{"http://localhost:3000", "http://localhost:5173", "http://localhost:5174"}
+	}
+	return origins
 }
 
 // isMoctPurgeRequest reports whether r targets the memory purge route. The
