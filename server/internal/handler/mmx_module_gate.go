@@ -58,7 +58,3 @@ func (h *Handler) mmxSessionPolicyEnabled(ctx context.Context) bool {
 	return featureflags.MmxSessionPolicyEnabled(ctx, h.FeatureFlags)
 }
 
-// RequireMmxContextSummary gates the context-summary routes (mmx_context_summary).
-func (h *Handler) RequireMmxContextSummary(next http.Handler) http.Handler {
-	return h.mmxModuleGate(featureflags.MmxContextSummaryEnabled, next)
-}

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -319,4 +321,42 @@ func (h *Handler) PutMmxContextSummary(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) ContextSummaryCandidates(w http.ResponseWriter, r *http.Request) {
 	h.contextSummaryCandidates(w, r)
+}
+
+// populateClaimContextSummary injects the M-1060 digest on cold starts.
+func (h *Handler) populateClaimContextSummary(r *http.Request, task *db.AgentTaskQueue, resp *AgentTaskResponse) {
+	if !task.IssueID.Valid || resp.PriorSessionID != "" || !featureflags.MmxContextSummaryEnabled(r.Context(), h.FeatureFlags) {
+		return
+	}
+	wsID, _ := util.ParseUUID(resp.WorkspaceID)
+	row, err := h.Queries.GetMmxContextSummary(r.Context(), db.GetMmxContextSummaryParams{
+		WorkspaceID: wsID,
+		ScopeType:   "issue",
+		ScopeID:     task.IssueID,
+	})
+	if err != nil {
+		return
+	}
+	newer := 0
+	if c, err := h.Queries.CountCommentsSinceWatermark(r.Context(), db.CountCommentsSinceWatermarkParams{
+		IssueID:     task.IssueID,
+		WorkspaceID: wsID,
+		CreatedAt:   row.WatermarkAt,
+	}); err == nil {
+		newer = int(c)
+	}
+	resp.ContextSummary = &ContextSummaryPayload{
+		SummaryMD:          row.SummaryMd,
+		WatermarkAt:        row.WatermarkAt.Time.UTC().Format(time.RFC3339),
+		Model:              row.Model,
+		NewerCommentCount:  newer,
+		AuthoritativeFacts: h.contextSummaryFacts(r, wsID, task.IssueID),
+		WatermarkItemID:    uuidToString(row.WatermarkItemID),
+		SourceCount:         int(row.SourceCount),
+	}
+}
+
+// RequireMmxContextSummary gates the context-summary routes (mmx_context_summary).
+func (h *Handler) RequireMmxContextSummary(next http.Handler) http.Handler {
+	return h.mmxModuleGate(featureflags.MmxContextSummaryEnabled, next)
 }

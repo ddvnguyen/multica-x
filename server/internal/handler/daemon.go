@@ -29,7 +29,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -4650,32 +4649,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	}
 
 	// M-1060: cold-start context summary injection (issue tasks only).
-	if task.IssueID.Valid && resp.PriorSessionID == "" && featureflags.MmxContextSummaryEnabled(r.Context(), h.FeatureFlags) {
-		wsID, _ := util.ParseUUID(resp.WorkspaceID)
-		if row, err := h.Queries.GetMmxContextSummary(r.Context(), db.GetMmxContextSummaryParams{
-			WorkspaceID: wsID,
-			ScopeType:   "issue",
-			ScopeID:     task.IssueID,
-		}); err == nil {
-			newer := 0
-			if c, err := h.Queries.CountCommentsSinceWatermark(r.Context(), db.CountCommentsSinceWatermarkParams{
-				IssueID:     task.IssueID,
-				WorkspaceID: wsID,
-				CreatedAt:   row.WatermarkAt,
-			}); err == nil {
-				newer = int(c)
-			}
-			resp.ContextSummary = &ContextSummaryPayload{
-				SummaryMD:          row.SummaryMd,
-				WatermarkAt:        row.WatermarkAt.Time.UTC().Format(time.RFC3339),
-				Model:              row.Model,
-				NewerCommentCount:  newer,
-				AuthoritativeFacts: h.contextSummaryFacts(r, wsID, task.IssueID),
-				WatermarkItemID:    uuidToString(row.WatermarkItemID),
-				SourceCount:         int(row.SourceCount),
-			}
-		}
-	}
+	h.populateClaimContextSummary(r, task, &resp)
 
 	// Chat task: populate workspace/session info from the chat_session table.
 	if task.ChatSessionID.Valid {
