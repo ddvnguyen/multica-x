@@ -228,3 +228,82 @@ func TestM1066_SkipWarmAffinityBypassesWarm(t *testing.T) {
 	res := w.resolve(t, TierTriggerOverride{SkipWarmAffinity: true})
 	wantTier935(t, w, res, w.cheapTier, w.cheapMember, "failover bypasses warm")
 }
+
+// A bound tier that is no longer in the agent's selection is cold-dead: a
+// cold turn rebinds to a selected tier, while a live warm session on that
+// tier is still reused (warm reuse is unchanged).
+func TestM1066_ColdBoundTierRequiresCurrentSelection(t *testing.T) {
+	w := newWarm935Setup(t)
+	ctx := context.Background()
+	m958Bind(t, w, "auto", w.warmTier, w.warmMember)
+	if _, err := w.s.pool.Exec(ctx,
+		`DELETE FROM agent_tier WHERE agent_id = $1 AND tier_id = $2`, w.eng.ID, w.warmTier.ID); err != nil {
+		t.Fatalf("deselect bound tier: %v", err)
+	}
+	cold := w.resolve(t, TierTriggerOverride{})
+	m958WantTier(t, cold, w.cheapTier, "cold bound tier deselected")
+
+	w.seedWarmSession(t, "sess-m1066-deselected", nil)
+	warm := w.resolve(t, TierTriggerOverride{})
+	wantTier935(t, w, warm, w.warmTier, w.warmMember, "warm reuses deselected bound tier")
+}
+
+// The restamp caller passes an empty override: the failover marker lives on
+// the parked row's own context. stampTierBinding must detect it directly so
+// a healthy prior auto binding cannot swallow the failover rebind.
+func TestM1066_FailoverReplacementRestampRebinds(t *testing.T) {
+	w := newWarm935Setup(t)
+	ctx := context.Background()
+	bound := db.GetIssueRoleTierBindingParams{IssueID: util.MustParseUUID(w.issue), AgentID: w.eng.ID}
+	w.s.svc.stampTierBinding(ctx, db.AgentTaskQueue{
+		IssueID: util.MustParseUUID(w.issue), AgentID: w.eng.ID,
+		TierID: w.warmTier.ID, TierMemberID: w.warmMember.ID,
+	}, TierTriggerOverride{})
+	w.s.svc.stampTierBinding(ctx, db.AgentTaskQueue{
+		IssueID: util.MustParseUUID(w.issue), AgentID: w.eng.ID,
+		TierID: w.cheapTier.ID, TierMemberID: w.cheapMember.ID,
+		Context: []byte(`{"failover_of_task_id":"m1066-parent"}`),
+	}, TierTriggerOverride{})
+	got, err := w.s.qq.GetIssueRoleTierBinding(ctx, bound)
+	if err != nil {
+		t.Fatalf("reload binding: %v", err)
+	}
+	if util.UUIDToString(got.TierID) != util.UUIDToString(w.cheapTier.ID) {
+		t.Fatalf("failover replacement binding = %s, want %s",
+			util.UUIDToString(got.TierID), w.cheapTier.Name)
+	}
+}
+
+// An expired warm wait on a still-busy member must move to a free tier, not
+// re-pin the same member for another park window: the cache window is still
+// open, so without the expiry guard boundTierResolution reissues a wait.
+func TestM1066_ExpiredWarmWaitMovesToFreeTier(t *testing.T) {
+	w := newWarm935Setup(t)
+	ctx := context.Background()
+	m958Bind(t, w, "auto", w.warmTier, w.warmMember)
+	w.seedWarmSession(t, "sess-m1066-expired-wait", nil)
+	if _, err := w.s.pool.Exec(ctx,
+		`UPDATE model_tier_member SET provider_slots = 1 WHERE id = $1`, w.warmMember.ID); err != nil {
+		t.Fatalf("shrink warm member: %v", err)
+	}
+	w.s.fx.Task(t, util.UUIDToString(w.eng.ID), testutil.Cols{
+		"issue_id": w.issue, "runtime_id": util.UUIDToString(w.rtWarm),
+		"tier_id":        util.UUIDToString(w.warmTier.ID),
+		"tier_member_id": util.UUIDToString(w.warmMember.ID),
+		"status":         "running",
+	})
+	task := db.AgentTaskQueue{
+		AgentID: w.eng.ID, IssueID: util.MustParseUUID(w.issue),
+		TierID: w.warmTier.ID, TierMemberID: w.warmMember.ID, RuntimeID: w.rtWarm,
+		IsWarmResume:  true,
+		WarmWaitUntil: pgtype.Timestamptz{Time: time.Now().Add(-time.Minute), Valid: true},
+	}
+	res, sameTier, ok := w.s.svc.reResolveStampedTierTask(ctx, w.eng, task)
+	if !ok {
+		t.Fatal("expired warm wait: re-resolve found no capacity")
+	}
+	if sameTier {
+		t.Fatal("expired warm wait must not stay pinned to the busy member")
+	}
+	wantTier935(t, w, res, w.cheapTier, w.cheapMember, "expired wait moves to free tier")
+}

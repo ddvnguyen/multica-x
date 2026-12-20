@@ -185,6 +185,12 @@ func (s *TaskService) boundTierResolution(
 		// releases its identity here and is rebound by the ladder.
 		return none, false
 	}
+	if free <= 0 && override.DisallowWarmWait {
+		// M-1066 B4: re-resolving an expired warm wait must not re-pin a
+		// still-busy member for another park window. Fall through to a free
+		// tier instead of issuing a fresh warm_wait_until here.
+		return none, false
+	}
 	res := tierResolutionForMember(tierMemberAvailability{
 		tier: *tier, member: *member, runtime: runtime,
 	}, false, !tier.Quality.Valid)
