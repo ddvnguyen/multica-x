@@ -1013,7 +1013,6 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	// Tag every daemon HTTP request with the daemon's CLI version so the
 	// server can split logs/metrics by client version (parallel to the CLI).
 	client.SetVersion(cfg.CLIVersion)
-	client.SetDetachedRuntime(cfg.DetachedRuntime)
 	// The coworktree seam is resolved once from config and shared by both
 	// worktree-add sites (repocache and the local-directory execenv path).
 	coworktreeSeam := coworktree.NewSeam(cfg.Coworktree, nil)
@@ -2227,7 +2226,7 @@ func (d *Daemon) reregisterWorkspaceAfterRuntimeGone(ctx context.Context, worksp
 	// because its surviving runtime IDs may still be actively executing
 	// tasks for the user (MUL-3332).
 	for _, rid := range newIDs {
-		if _, err := d.client.RecoverOrphans(ctx, rid); err != nil {
+		if err := d.client.RecoverOrphans(ctx, rid); err != nil {
 			d.logger.Warn("recover-orphans after re-register failed",
 				"runtime_id", rid, "error", err)
 		}
@@ -5029,14 +5028,9 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) erro
 		// at in_progress until the slow heartbeat sweeper or the in-flight
 		// task timeout (2.5h) kicks in.
 		for _, rid := range runtimeIDs {
-			res, err := d.client.RecoverOrphansWithAlive(ctx, rid, d.alivePeerInstanceIDsMMX())
-			if err != nil {
+			if err := d.client.RecoverOrphansWithAlive(ctx, rid, d.alivePeerInstanceIDsMMX()); err != nil {
 				d.logger.Warn("recover-orphans failed", "runtime_id", rid, "error", err)
-				continue
 			}
-			// A detached-capable runtime's running tasks are not failed by the
-			// server; finish the ones whose scope ended while we were down.
-			d.recoverDetachedRunningTasks(rid, res)
 		}
 
 		d.logger.Info("watching workspace", "workspace_id", id, "name", name, "runtimes", len(runtimeIDs), "repos", len(resp.Repos))
@@ -6745,31 +6739,6 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 	return cancelled
 }
 
-type detachedShutdownKey struct{}
-
-type detachedShutdownState struct {
-	root      context.Context
-	started   atomic.Bool
-	cancelled <-chan struct{}
-}
-
-func (s *detachedShutdownState) preserve() bool {
-	if s == nil || !s.started.Load() || s.root.Err() == nil {
-		return false
-	}
-	select {
-	case <-s.cancelled:
-		return false
-	default:
-		return true
-	}
-}
-
-func detachedShutdownFromContext(ctx context.Context) *detachedShutdownState {
-	s, _ := ctx.Value(detachedShutdownKey{}).(*detachedShutdownState)
-	return s
-}
-
 func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease) {
 	d.mu.Lock()
 	rt, tracked := d.runtimeIndex[task.RuntimeID]
@@ -6892,8 +6861,6 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 	watchCtx, stopWatch := context.WithCancel(runCtx)
 	defer stopWatch()
 	cancelledByPoll := d.watchTaskCancellation(watchCtx, task.ID, pollInterval, taskLog)
-	detachedState := &detachedShutdownState{root: ctx, cancelled: cancelledByPoll}
-	runCtx = context.WithValue(runCtx, detachedShutdownKey{}, detachedState)
 	go func() {
 		select {
 		case <-cancelledByPoll:
@@ -6908,10 +6875,6 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 	// terminal hint for this daemon's own completion report with a redundant
 	// status request.
 	stopWatch()
-	if detachedState.preserve() && errors.Is(err, context.Canceled) {
-		taskLog.Info("leaving detached task running for recovery after daemon shutdown")
-		return
-	}
 	if errors.Is(err, errStartClaimRejected) {
 		// The row belongs to another claim (or is terminal). A task-id-only
 		// failure callback from this stale delivery could kill its new owner.
@@ -7036,10 +6999,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 		terminalSummaryPhase = "cancelled"
 	}
 
-	d.reportTaskResult(runCtx, task.ID, result, taskLog)
-	if result.Status == "cancelled" && detachedState.preserve() {
-		return
-	}
+	d.reportTaskResult(ctx, task.ID, result, taskLog)
 
 	// Write GC metadata after the task finishes so the periodic GC loop
 	// can look up the parent record (issue / chat session / autopilot run /
@@ -7509,10 +7469,6 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 		// user's successful output must remain authoritative in both cases.
 		taskLog.Error("complete task callback not acknowledged; durable report remains queued", "error", err)
 	default:
-		if result.Status == "cancelled" && detachedShutdownFromContext(ctx).preserve() {
-			taskLog.Info("leaving detached task running for recovery after daemon shutdown")
-			return
-		}
 		failureReason := result.FailureReason
 		if failureReason == "" {
 			if result.Status == "cancelled" {
@@ -9231,10 +9187,6 @@ func freebuffDesktopDiscoveryEnv(runEnv map[string]string, cmd agent.Command) ag
 }
 
 func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot int, taskLog *slog.Logger) (taskResult TaskResult, returnErr error) {
-	detachedState := detachedShutdownFromContext(ctx)
-	preservingDetached := func() bool {
-		return detachedState.preserve() && (taskResult.Status == "cancelled" || errors.Is(returnErr, context.Canceled))
-	}
 	phaseRecorder := taskPhaseRecorderFromContext(ctx)
 	phaseRecorder.Mark(taskPhasePrepareStarted)
 	// A claim carries the task-row agent id both at the top level and inside
@@ -10062,9 +10014,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// duplicating the same path under two lifecycle meanings.
 	if env.LocalWorktree != nil {
 		defer func() {
-			if preservingDetached() {
-				return
-			}
 			if taskResult.WorkDir == "" {
 				taskResult.WorkDir = env.WorkDir
 			}
@@ -10138,9 +10087,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// in place, leave them behind in the user's tree.
 	if env.LocalDirectory || env.LocalWorktree != nil {
 		defer func() {
-			if preservingDetached() {
-				return
-			}
 			if err := env.LocalWorktree.RestoreRuntimeConfigTracking(); err != nil {
 				env.LocalWorktree.AbortWithReason(err)
 				d.logger.Warn("execenv: restore runtime config tracking failed", "error", err)
@@ -10199,9 +10145,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// fails here leaves the .task_lock marker intact — without it the next
 		// sweep could not tell this directory from a pre-lock leftover.
 		execenv.ReleaseTaskTempLock(taskTempLock)
-		if preservingDetached() {
-			return
-		}
 		if cerr := execenv.RemoveTaskTempDir(taskTempDir); cerr != nil {
 			taskLog.Warn("task temp dir cleanup failed", "path", taskTempDir, "error", cerr)
 		}
@@ -10268,12 +10211,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, fmt.Errorf("start task failed: %w", err)
 	}
 	taskSupplementNegotiated := startCapabilities.TaskSupplement
-	if provider == "dsh" && agent.DshDetachedAvailable() {
-		if err := d.client.PinTaskSession(prepareCtx, task.ID, "", env.WorkDir); err != nil {
-			stopPrepareLease()
-			return TaskResult{}, fmt.Errorf("pin detached task workdir: %w", err)
-		}
-	}
 	if taskSupplementNegotiated {
 		// Register before provider launch so a hint cannot arrive in the gap
 		// between the committed server transition and turn/started. The row is
@@ -11231,10 +11168,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// literal so the field stays a one-line addition: a comment inside the
 	// literal re-aligns every field after it for no behaviour change.
 	execOpts.StaticLayerPath = env.StaticLayerPath
-	if detachedState != nil {
-		execOpts.DetachedStarted = func() { detachedState.started.Store(true) }
-		execOpts.PreserveDetached = detachedState.preserve
-	}
 	// Some providers do not reliably load the per-task runtime config files we
 	// write into the task workdir:
 	//   - openclaw is pinned to the task workdir via the per-task config we

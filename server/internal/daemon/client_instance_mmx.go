@@ -61,14 +61,10 @@ func (c *Client) stampInstanceID(body map[string]any) map[string]any {
 // RecoverOrphansWithAlive is RecoverOrphans plus the M-916 generational
 // guard: aliveInstanceIDs names daemon instances probed still running;
 // their stamped tasks are spared server-side.
-func (c *Client) RecoverOrphansWithAlive(ctx context.Context, runtimeID string, aliveInstanceIDs []string) (RecoverOrphansResult, error) {
+func (c *Client) RecoverOrphansWithAlive(ctx context.Context, runtimeID string, aliveInstanceIDs []string) error {
 	body := map[string]any{}
 	if len(aliveInstanceIDs) > 0 {
 		body["alive_instance_ids"] = aliveInstanceIDs
 	}
-	var res RecoverOrphansResult
-	if err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/recover-orphans", runtimeID), body, &res); err != nil {
-		return RecoverOrphansResult{}, err
-	}
-	return res, nil
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/runtimes/%s/recover-orphans", runtimeID), body, nil)
 }

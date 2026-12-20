@@ -118,7 +118,7 @@ func (d *Daemon) runTaskWakeupConnection(ctx context.Context, runtimeIDs []strin
 	}
 	// WS claims use the common capabilities plus scheduling hints that only the
 	// healthy-connection poller can consume.
-	headers.Set("X-Client-Capabilities", daemonClientCapabilities(d.client.detachedRuntime))
+	headers.Set("X-Client-Capabilities", daemonClientCapabilities())
 
 	// A hand-built websocket.Dialer has Proxy == nil, which gorilla reads as
 	// "dial direct" — unlike websocket.DefaultDialer, it does not fall back to

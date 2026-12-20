@@ -2121,10 +2121,6 @@ WHERE id = $1
 -- task is parked by design, not an orphan of a dead daemon. It survives the
 -- restart so the human can still answer; the answer's resume task then starts
 -- fresh if the park report never recorded a session (documented degradation).
---
--- S3-C (M-139): a detached-capable runtime never reaches this query — the
--- handler returns before it and the sweeper's detached branch bounds those
--- running rows instead (see FailStaleTasks below).
 UPDATE agent_task_queue
 SET status = 'failed',
     completed_at = now(),
@@ -2134,17 +2130,6 @@ SET status = 'failed',
     prepare_lease_expires_at = NULL
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
 RETURNING *;
-
--- name: ListRunningTasksForRuntime :many
--- Lists the tasks the server believes are executing on a runtime. A restarted
--- daemon of a detached-capable runtime (S3-C) does not know which of its
--- scopes still belong to a live run; recover-orphans hands it this list so it
--- can re-attach to or finalize each one. Callers must have authorized the
--- runtime already.
-SELECT id, work_dir, session_id
-FROM agent_task_queue
-WHERE runtime_id = $1 AND status = 'running'
-ORDER BY started_at ASC NULLS LAST, id;
 
 -- name: FailStaleTasks :many
 -- Fails tasks stuck in dispatched/running beyond the given thresholds.
@@ -2194,17 +2179,6 @@ ORDER BY started_at ASC NULLS LAST, id;
 -- S1-A1: 'blocked' also excluded — a parked task waits for a human, not for
 -- a liveness signal; no wall clock may reap it. Cancellation is the only exit
 -- besides the answer/verdict re-queue.
---
--- S3-C (M-139): the last branch is the detached-runtime backstop. A detached
--- run executes in its own transient systemd scope, so a restarted daemon can
--- no longer observe the orphaned row it left behind. The bound applies only to
--- a detached-capable runtime whose heartbeat is stale (older than the
--- reconnect grace, same predicate as the legacy running branch): a live
--- runtime's tasks are never failed by it, however long a healthy run takes.
--- A restarted daemon watches and reports recoverable detached runs. A skipped
--- run remains running while its daemon heartbeats; this bound requires a stale
--- heartbeat and therefore cannot recover an unreadable run on a live daemon.
--- @detached_timeout_secs <= 0 disables the branch.
 UPDATE agent_task_queue
 SET status = 'failed', completed_at = now(), error = 'task timed out',
     failure_reason = 'timeout',
@@ -2224,10 +2198,6 @@ WHERE (
    OR (
     status = 'running'
     AND started_at < now() - make_interval(secs => @running_timeout_secs::double precision)
-    AND NOT EXISTS (
-      SELECT 1 FROM agent_runtime r WHERE r.id = agent_task_queue.runtime_id
-        AND r.provider = 'dsh' AND r.metadata -> 'capabilities' ? 'detached-runtime-v1'
-    )
     AND NOT COALESCE((
       SELECT r.status = 'online'
            OR COALESCE(r.last_seen_at, r.updated_at) >=
@@ -2235,19 +2205,6 @@ WHERE (
       FROM agent_runtime r
       WHERE r.id = agent_task_queue.runtime_id
     ), false)
-  )
-   OR (
-    status = 'running'
-    AND @detached_timeout_secs::double precision > 0
-    AND started_at < now() - make_interval(secs => @detached_timeout_secs::double precision)
-    AND EXISTS (
-      SELECT 1 FROM agent_runtime r
-      WHERE r.id = agent_task_queue.runtime_id
-        AND r.provider = 'dsh'
-        AND r.metadata -> 'capabilities' ? 'detached-runtime-v1'
-        AND COALESCE(r.last_seen_at, r.updated_at) <
-            now() - make_interval(secs => @runtime_reconnect_grace_secs::double precision)
-    )
   )
 RETURNING *;
 

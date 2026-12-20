@@ -38,30 +38,6 @@ func (h *Handler) RecoverOrphanedTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// S3-C (M-139): runtimes that declare the detached capability launch their
-	// tasks in their own transient systemd user scope, so a row here may still
-	// be executing a live child after the restart. Failing it on re-register
-	// would be wrong; leaving it running forever would be worse. The bound
-	// lives in the sweeper (`detachedTaskTimeout` in cmd/server): a detached
-	// running row is failed once it exceeds its wall-clock budget plus the
-	// detached grace, whatever the daemon heartbeat says. Non-detached runtimes
-	// keep the legacy behaviour exactly.
-	if rt, err := h.Queries.GetAgentRuntime(r.Context(), parseUUID(runtimeID)); err == nil && runtimeHasDetachedCapability(rt) {
-		running, err := h.Queries.ListRunningTasksForRuntime(r.Context(), rt.ID)
-		if err != nil {
-			slog.Warn("recover-orphans: list running tasks failed", "runtime_id", runtimeID, "error", err)
-			writeError(w, http.StatusInternalServerError, "list running tasks failed")
-			return
-		}
-		slog.Info("recover-orphans skipped for detached-capable runtime",
-			"runtime_id", runtimeID, "running_detached", len(running))
-		writeJSON(w, http.StatusOK, recoverOrphansDetachedResponse{
-			Detached:        true,
-			RunningDetached: runningDetachedTasks(running),
-		})
-		return
-	}
-
 	rows, err := h.TaskService.RecoverOrphanedTasksForRuntimeAlive(r.Context(), parseUUID(runtimeID), aliveIDs)
 	if err != nil {
 		slog.Warn("recover-orphans failed", "runtime_id", runtimeID, "error", err)
@@ -88,56 +64,6 @@ func (h *Handler) RecoverOrphanedTasks(w http.ResponseWriter, r *http.Request) {
 		"orphaned": len(rows),
 		"retried":  retried,
 	})
-}
-
-// RunningDetachedTask is one task the server still records as running on a
-// detached-capable runtime. The restarted daemon uses it to re-attach to the
-// task's systemd scope or finalize it from the scope's recorded outcome.
-type RunningDetachedTask struct {
-	TaskID    string `json:"task_id"`
-	WorkDir   string `json:"work_dir"`
-	SessionID string `json:"session_id"`
-}
-
-// recoverOrphansDetachedResponse keeps the legacy counters (always zero here)
-// so daemons that predate running_detached keep decoding the response.
-type recoverOrphansDetachedResponse struct {
-	Orphaned        int                   `json:"orphaned"`
-	Retried         int                   `json:"retried"`
-	Detached        bool                  `json:"detached"`
-	RunningDetached []RunningDetachedTask `json:"running_detached,omitempty"`
-}
-
-func runningDetachedTasks(rows []db.ListRunningTasksForRuntimeRow) []RunningDetachedTask {
-	out := make([]RunningDetachedTask, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, RunningDetachedTask{
-			TaskID:    uuidToString(row.ID),
-			WorkDir:   row.WorkDir.String,
-			SessionID: row.SessionID.String,
-		})
-	}
-	return out
-}
-
-// runtimeHasDetachedCapability reports whether the runtime advertised the
-// detached-runtime capability in its registration metadata (S3-C, M-139).
-func runtimeHasDetachedCapability(rt db.AgentRuntime) bool {
-	var meta struct {
-		Capabilities []string `json:"capabilities"`
-	}
-	if len(rt.Metadata) == 0 {
-		return false
-	}
-	if err := json.Unmarshal(rt.Metadata, &meta); err != nil {
-		return false
-	}
-	for _, c := range meta.Capabilities {
-		if c == protocol.DaemonCapabilityDetachedRuntimeV1 {
-			return true
-		}
-	}
-	return false
 }
 
 // PinTaskSession lets the daemon persist the agent's session_id and

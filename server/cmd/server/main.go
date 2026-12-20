@@ -817,16 +817,11 @@ func main() {
 		)
 		runtimeReconnectGrace = minimumRuntimeReconnectGrace
 	}
-	// S3-C (M-139): a detached-capable runtime's running task may outlive the
-	// daemon that launched it; once that runtime's heartbeat is stale, this
-	// wall-clock bound fails it. Default is the standard running budget plus
-	// the detached grace; MULTICA_DETACHED_TASK_TIMEOUT=0 disables it.
-	detachedTaskTimeout := detachedTaskTimeoutFromEnv(os.Getenv("MULTICA_DETACHED_TASK_TIMEOUT"))
 	// Queued work now expires on the same runtime-liveness signal as in-flight
 	// work, so there is no separate queue TTL to tune: a busy runtime keeps its
 	// backlog, and a departed one retires everything it owned at once.
 	go h.RunQoderConnections(sweepCtx, pool, "http://localhost:"+port)
-	go runRuntimeSweeper(sweepCtx, queries, liveness, taskSvc, bus, runtimeReconnectGrace, detachedTaskTimeout)
+	go runRuntimeSweeper(sweepCtx, queries, liveness, taskSvc, bus, runtimeReconnectGrace)
 	if telemetryWorker != nil {
 		go telemetryWorker.Run(sweepCtx)
 	}
