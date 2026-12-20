@@ -23,7 +23,7 @@ var accessCmd = &cobra.Command{
 
 var accessGrantCmd = &cobra.Command{
 	Use:   "grant <host>",
-	Short: "Grant temporary *.ddvnguyen.com access for the current run",
+	Short: "Grant temporary access to an allowlisted host for the current run",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runAccessGrant,
 }
@@ -83,7 +83,9 @@ func runAccessGrant(cmd *cobra.Command, args []string) error {
 	raw, _ := json.MarshalIndent(meta, "", "  ")
 	_ = os.WriteFile(filepath.Join(dir, safe+".json"), raw, 0o600)
 
-	fmt.Fprintf(cmd.OutOrStdout(), "granted %s -> %s (expires %s)\n", host, path, resp.ExpiresAt)
+	// Sanitize host before printing to prevent control character injection.
+	safeHost := sanitizeHostForCLIOutput(resp.Host)
+	fmt.Fprintf(cmd.OutOrStdout(), "granted %s -> %s (expires %s)\n", safeHost, path, resp.ExpiresAt)
 	return nil
 }
 
@@ -128,4 +130,16 @@ func sanitizeAccessFilename(host string) string {
 		out = "host"
 	}
 	return out
+}
+
+// sanitizeHostForCLIOutput strips control characters and non-printable bytes
+// before echoing a hostname to stdout.
+func sanitizeHostForCLIOutput(host string) string {
+	var b strings.Builder
+	for _, r := range host {
+		if r >= 0x20 && r <= 0x7e {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

@@ -1,4 +1,4 @@
--- M-940 S2: audit + active-grant tracking for temporary *.ddvnguyen.com access.
+-- M-940 S2: audit + active-grant tracking for temporary host access.
 CREATE TABLE IF NOT EXISTS agent_access_grant (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     workspace_id UUID NOT NULL,
