@@ -24,6 +24,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent":                              workspaceDelete,
 	"agent_builder_draft":                workspaceDelete,
 	"agent_github_token_audit":            workspaceDelete,
+	"agent_access_grant":               workspaceDelete,
+	"agent_access_grant_audit":         workspaceDelete,
 	"agent_invocation_target":            workspaceDelete,
 	"agent_tier":                         workspaceDelete,
 	"agent_runtime":                      workspaceDelete,
