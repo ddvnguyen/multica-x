@@ -4556,15 +4556,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			applyFreshSessionRetryWorkdir(*task, &resp, requestHasClientCapability(r, protocol.DaemonCapabilityCheckoutKeepsWorkV1))
 		}
 
-		// S3-B2 (M-138): a dsh run with nothing resumable on its own issue can
-		// still be seeded from the newest terminal session on an explicitly
-		// linked issue — its parent or a child. Resolved here, server-side, so
-		// the candidate carries the same resume guards as the same-issue prior
-		// (GetLastTaskSession skips poisoned and retired sessions) and the
-		// daemon never has to duplicate that safety filter. Deterministic
-		// relevance v1: the link is the whole rule — never a sibling, never an
-		// arbitrary issue in the workspace. Only consulted when this issue has
-		// no session of its own: a same-issue session always wins.
+		// S3-B2 (M-138): a dsh run with no resumable session on its own issue
+		// is seeded from the newest terminal session on an explicitly linked
+		// issue (parent or child) — GetLastTaskSession applies the resume
+		// guards; the link is the whole rule, and a same-issue session wins.
 		if resp.PriorSessionID == "" && h.taskRuntimeProvider(r.Context(), task.RuntimeID) == "dsh" {
 			if linked, ok := h.linkedPriorSession(r.Context(), task.AgentID, task.IssueID, task.RuntimeID); ok {
 				resp.LinkedPriorSessionID = linked.SessionID.String
@@ -4573,7 +4568,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				resp.LinkedPriorSessionWorkDir = linked.WorkDir.String
 			}
 		}
-
+		// Rec 1 (M-1059): warm linked session as a native fork candidate.
+		applyLinkedPriorForkParent(r.Context(), h, task, &resp)
 		// MUL-8218: a comment edit cancels the affected run and retriggers from
 		// the edited comment, but the new run resumes that run's session, whose
 		// history still quotes the pre-edit text. Tell the agent which version
@@ -7156,17 +7152,19 @@ func priorSessionModelFilter(task *db.AgentTaskQueue) pgtype.Text {
 	return task.ModelOverride
 }
 
-// linkedPriorSessionCandidate is the newest terminal dsh session on an issue
-// explicitly linked to the claiming task's issue (S3-B2/M-138).
+// linkedPriorSessionCandidate is the newest terminal session on an issue
+// explicitly linked to the claiming task's issue (S3-B2/M-138, Rec 1/M-1059).
 type linkedPriorSessionCandidate struct {
-	issueID    pgtype.UUID
-	SessionID  pgtype.Text
-	WorkDir    pgtype.Text
-	TerminalAt pgtype.Timestamptz
-	runtimeID  pgtype.UUID
+	issueID           pgtype.UUID
+	SessionID         pgtype.Text
+	WorkDir           pgtype.Text
+	TerminalAt        pgtype.Timestamptz
+	runtimeID         pgtype.UUID
+	LastContextTokens int64
+	PriorModel        string
 }
 
-// linkedPriorSession picks the newest terminal dsh session among the issues
+// linkedPriorSession picks the newest terminal session among the issues
 // explicitly linked to issueID — its parent and its children, nothing else
 // (deterministic relevance v1).
 //
@@ -7189,11 +7187,13 @@ func (h *Handler) linkedPriorSession(ctx context.Context, agentID, issueID, runt
 			continue
 		}
 		candidates = append(candidates, linkedPriorSessionCandidate{
-			issueID:    id,
-			SessionID:  prior.SessionID,
-			WorkDir:    prior.WorkDir,
-			TerminalAt: prior.TerminalAt,
-			runtimeID:  prior.RuntimeID,
+			issueID:           id,
+			SessionID:         prior.SessionID,
+			WorkDir:           prior.WorkDir,
+			TerminalAt:        prior.TerminalAt,
+			runtimeID:         prior.RuntimeID,
+			LastContextTokens: prior.LastContextTokens,
+			PriorModel:        prior.PriorModel,
 		})
 	}
 	return newestLinkedPriorSession(candidates, runtimeID)
