@@ -27,6 +27,3 @@ CREATE TABLE IF NOT EXISTS agent_access_grant_audit (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Compatibility views for alternate audit table names.
-CREATE OR REPLACE VIEW agent_web_access_audit AS SELECT * FROM agent_access_grant_audit;
-CREATE OR REPLACE VIEW agent_access_token_audit AS SELECT * FROM agent_access_grant_audit;

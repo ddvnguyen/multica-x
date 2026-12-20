@@ -2573,9 +2573,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			r.Post("/api/agent/access/grant", h.IssueAgentAccessGrant)
 			r.Post("/api/agent/access/revoke", h.RevokeAgentAccessGrant)
-			r.Post("/api/agent/web/token", h.IssueAgentAccessGrant)
-			r.Post("/api/agent/web/access", h.IssueAgentAccessGrant)
-			r.Post("/api/agent/web-access/grant", h.IssueAgentAccessGrant)
 
 			// Assignee frequency
 			r.Get("/api/assignee-frequency", h.GetAssigneeFrequency)

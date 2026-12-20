@@ -120,6 +120,7 @@ func init() {
 	rootCmd.AddCommand(mcpCmd)
 	rootCmd.AddCommand(askPlanMCPCmd)
 	rootCmd.AddCommand(authCmd)
+	rootCmd.AddCommand(accessCmd)
 	rootCmd.AddCommand(userCmd)
 	rootCmd.AddCommand(loginCmd)
 	rootCmd.AddCommand(setupCmd)

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/google/uuid"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -70,7 +72,7 @@ func runAccessGrant(cmd *cobra.Command, args []string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	safe := strings.ReplaceAll(host, "/", "_")
+	safe := sanitizeAccessFilename(host)
 	path := filepath.Join(dir, safe+".headers")
 	content := fmt.Sprintf("CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n", resp.ClientID, resp.ClientSecret)
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -99,7 +101,7 @@ func runAccessRevoke(cmd *cobra.Command, args []string) error {
 	defer cancel()
 	client := cli.NewAPIClient(serverURL, "", taskToken)
 	body := map[string]any{}
-	if strings.Contains(target, "-") && len(target) > 20 {
+	if _, err := uuid.Parse(target); err == nil {
 		body["grant_id"] = target
 	} else {
 		body["client_id"] = target
@@ -110,4 +112,20 @@ func runAccessRevoke(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "revoked %s\n", target)
 	return nil
+}
+
+func sanitizeAccessFilename(host string) string {
+	var b strings.Builder
+	for _, r := range host {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '.' {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('_')
+		}
+	}
+	out := strings.Trim(b.String(), "._")
+	if out == "" {
+		out = "host"
+	}
+	return out
 }
