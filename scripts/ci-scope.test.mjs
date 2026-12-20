@@ -5,7 +5,7 @@ import { dirname, join, matchesGlob, posix, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { checkGate, checkTopLevelGate, decideScopes, filters } from "./ci-scope.mjs";
+import { checkGate, checkTopLevelGate, decideRunner, decideScopes, filters } from "./ci-scope.mjs";
 
 // The filters use only literal paths, * and **; Node's matcher exercises those
 // against realistic changes, including files removed or renamed by a PR.
@@ -567,4 +567,116 @@ test("the Go test scan follows relative paths, constants and repo-root helpers",
   const missing = uncoveredReads(root, reads, [".env.example", "examples/plugins/**", "scripts/*.sh"]);
   assert.equal(missingFilterMessage(missing).split("\n").at(-1),
     '  ".multica/environments.toml"  (read by server/pkg/a/a_test.go)');
+});
+
+test("decideRunner selects self-hosted runners from the allowlist", () => {
+  const result = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted", "mmx"]',
+    depsChanged: "false",
+    reviewDecision: "",
+  });
+  assert.equal(result.self_hosted, "true");
+  assert.equal(result.container_capable, "true");
+});
+
+test("decideRunner requires actor in allowlist for self-hosted", () => {
+  const result = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "unauthorized",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted", "mmx"]',
+    depsChanged: "false",
+    reviewDecision: "",
+  });
+  assert.equal(result.self_hosted, "false");
+  assert.equal(result.container_capable, "false");
+});
+
+test("decideRunner sets container_capable for mmx label", () => {
+  const mmxResult = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted", "mmx"]',
+    depsChanged: "false",
+    reviewDecision: "",
+  });
+  assert.equal(mmxResult.container_capable, "true");
+
+  const arm64Result = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted", "arm64"]',
+    depsChanged: "false",
+    reviewDecision: "",
+  });
+  assert.equal(arm64Result.container_capable, "false");
+});
+
+test("decideRunner flags unreviewed dependency changes in PRs", () => {
+  const result = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted"]',
+    depsChanged: "true",
+    reviewDecision: "",
+  });
+  assert.equal(result.unreviewed_deps, "true");
+
+  const approved = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted"]',
+    depsChanged: "true",
+    reviewDecision: "APPROVED",
+  });
+  assert.equal(approved.unreviewed_deps, "false");
+});
+
+test("decideRunner falls back to hosted for cross-repo PRs", () => {
+  const result = decideRunner({
+    event: "pull_request",
+    headRepo: "other/repo",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted", "mmx"]',
+    depsChanged: "false",
+    reviewDecision: "",
+  });
+  assert.equal(result.self_hosted, "false");
+  assert.equal(result.runner, '["ubuntu-latest"]');
+});
+
+test("decideRunner fails closed on malformed CI_RUNNER", () => {
+  const result = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: "not-json",
+    depsChanged: "false",
+    reviewDecision: "",
+  });
+  assert.equal(result.self_hosted, "false");
+  assert.equal(result.container_capable, "false");
 });

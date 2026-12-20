@@ -3,5 +3,5 @@
   "upstream_tag": "v0.16.1",
   "modified_files": 1020,
   "changed_lines": 72076,
-  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it."
+  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it. +5 M-1032 CI runner tests"
 }
