@@ -59,6 +59,10 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	// caller has a notification about it, so marking it read has an effect.
 	"issues/{issueId}":     func(f *privateRouteFixture, caller string) string { f.inboxItem(caller); return f.issue() },
 	"decisions/{sourceId}": func(f *privateRouteFixture, _ string) string { return f.issue() },
+	// M-1060: a digest key can name an issue, but the digest itself is a
+	// workspace-scoped row whose read/write authorization is defined by the
+	// context-summary feature, not by project-object visibility.
+	"context-summaries/{scope_id}": func(f *privateRouteFixture, _ string) string { return f.issue() },
 }
 
 // outsideProjectParam is a route parameter that cannot name an object inside a
@@ -150,6 +154,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"install/{sessionId}":            {why: "an integration install session"},
 	"logins/{loginId}":               {why: "a Weixin login session"},
 	"w/{slug}":                       {why: "a workspace slug for the public MCP gateway"},
+	"context-summaries/{scope_type}": {why: "an issue/thread discriminator for a workspace-scoped digest", value: func(*privateRouteFixture) string { return "issue" }},
 }
 
 // routePrefixesNotProbed are route trees a member session cannot probe, each
@@ -164,11 +169,13 @@ var routePrefixesNotProbed = map[string]string{
 // privateProjectRoutesNotProbed lists routes ("METHOD pattern") declaring a
 // project-scoped parameter that the probe cannot judge, each with the reason.
 var privateProjectRoutesNotProbed = map[string]string{
-	"GET /api/attachments/{id}/signed-download":                             "the signed URL is the credential, not a session; it is minted only by the attachment routes probed here",
-	"POST /api/projects/{id}/join":                                          "the workspace owner's way into a private project they cannot see; TestWorkspaceOwnerJoinsPrivateProject covers who may call it",
-	"POST /api/workspaces/{id}/tasks/{taskId}/ask":                          "requires the exact running task token; callerRunningIssueTask checks project visibility before creating a question card",
-	"POST /api/workspaces/{id}/tasks/{taskId}/plans":                        "requires the exact running task token; callerRunningIssueTask checks project visibility before creating a plan",
-	"POST /api/workspaces/{id}/plans/{planId}/comments/{commentId}/resolve": "workspace-scoped plan comment resolution; plan access is checked by its handler",
+	"GET /api/attachments/{id}/signed-download":                              "the signed URL is the credential, not a session; it is minted only by the attachment routes probed here",
+	"POST /api/projects/{id}/join":                                           "the workspace owner's way into a private project they cannot see; TestWorkspaceOwnerJoinsPrivateProject covers who may call it",
+	"POST /api/workspaces/{id}/tasks/{taskId}/ask":                           "requires the exact running task token; callerRunningIssueTask checks project visibility before creating a question card",
+	"POST /api/workspaces/{id}/tasks/{taskId}/plans":                         "requires the exact running task token; callerRunningIssueTask checks project visibility before creating a plan",
+	"POST /api/workspaces/{id}/plans/{planId}/comments/{commentId}/resolve":  "workspace-scoped plan comment resolution; plan access is checked by its handler",
+	"GET /api/workspaces/{id}/mmx/context-summaries/{scope_type}/{scope_id}": "M-1060 advisory digest: workspace-member reads are scoped by the context-summary feature flag, not by the visibility of the issue the digest describes",
+	"PUT /api/workspaces/{id}/mmx/context-summaries/{scope_type}/{scope_id}": "M-1060 advisory digest: writes are scoped by the context-summary feature flag and workspace role, not by project-object visibility",
 }
 
 // privateRouteRequest shapes the probe for a route an empty request cannot
