@@ -59,6 +59,9 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	// caller has a notification about it, so marking it read has an effect.
 	"issues/{issueId}":     func(f *privateRouteFixture, caller string) string { f.inboxItem(caller); return f.issue() },
 	"decisions/{sourceId}": func(f *privateRouteFixture, _ string) string { return f.issue() },
+	// M-1060: a digest key names the issue whose facts it exposes, so the same
+	// project visibility check applies as to any other issue object.
+	"context-summaries/{scope_id}": func(f *privateRouteFixture, _ string) string { return seedContextSummaryDigest(f) },
 }
 
 // outsideProjectParam is a route parameter that cannot name an object inside a
@@ -150,6 +153,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"install/{sessionId}":            {why: "an integration install session"},
 	"logins/{loginId}":               {why: "a Weixin login session"},
 	"w/{slug}":                       {why: "a workspace slug for the public MCP gateway"},
+	"context-summaries/{scope_type}": {why: "an issue/thread discriminator; scope_id carries the visibility check", value: func(*privateRouteFixture) string { return "issue" }},
 }
 
 // routePrefixesNotProbed are route trees a member session cannot probe, each
@@ -528,7 +532,7 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	t.Setenv("LOCAL_UPLOAD_BASE_URL", "")
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
-	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{FeatureFlags: contextSummaryProbeFlags()})
 	call := func(token, method, path, body string) routeAnswer {
 		var req *http.Request
 		switch method {

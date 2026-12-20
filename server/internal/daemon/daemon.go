@@ -9373,6 +9373,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		CommentReplyTargets: commentReplyThreads(task),
 		NewCommentCount:     task.NewCommentCount,
 		NewCommentsSince:    task.NewCommentsSince,
+		ContextSummary:      task.ContextSummary,
 		PriorSessionResumed: task.PriorSessionID != "",
 		// MUL-5305: the server sets this when a more recent Codex session was
 		// withheld (rollout missing) and PriorSessionID is an older fallback (or

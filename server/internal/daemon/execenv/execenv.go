@@ -158,6 +158,8 @@ type TaskContextForEnv struct {
 	NewCommentCount     int    // issue-wide comments since this agent's last run (excludes its own and the injected trigger)
 	NewCommentsSince    string // RFC3339 anchor (last run's started_at) the count is measured from; empty on cold start
 	PriorSessionResumed bool   // true when the daemon will resume an existing provider session for this task
+	// ContextSummary is the M-1060 digest, filled only on cold claims.
+	ContextSummary *ContextSummaryPayload
 	// PriorSessionResumeUnavailable is true when this task carried a prior
 	// session the daemon expected to resume but could NOT (the reused workdir was
 	// gone, or the Codex rollout was not present in the task CODEX_HOME). The

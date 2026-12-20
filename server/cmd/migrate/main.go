@@ -181,6 +181,7 @@ var concurrentIndexCleanups = map[string]string{
 	"965_agent_github_token_audit_workspace_created_index":      "idx_agent_github_token_audit_workspace_created",
 	"964_agent_github_token_audit_task_created_index":           "idx_agent_github_token_audit_task_created",
 	"971_mmx_agent_task_instance_runtime_idx":                   "mmx_agent_task_instance_runtime_idx",
+	"973_mmx_context_summary_ws_updated_idx":                    "mmx_context_summary_ws_updated_idx",
 	"969_agent_token_index_user":                                "idx_agent_token_user_id",
 	"968_agent_token_index_workspace":                           "idx_agent_token_workspace_id",
 	"967_agent_token_index_agent":                               "idx_agent_token_agent_id",

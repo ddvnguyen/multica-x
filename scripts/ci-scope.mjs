@@ -37,11 +37,11 @@ export function decideScopes(event, filtered) {
 // before any repo variable is consulted — vars are readable from fork PRs.
 export function decideRunner({ event, headRepo, repository, actor, allowlist, ciRunner, depsChanged, reviewDecision }) {
   if (event !== "pull_request" && event !== "push") {
-    return { runner: '["ubuntu-latest"]', self_hosted: "false", unreviewed_deps: "false" };
+    return { runner: '["ubuntu-latest"]', self_hosted: "false", unreviewed_deps: "false", container_capable: "false" };
   }
   // push events only fire in this repository; PRs must come from it too.
   if (event === "pull_request" && headRepo !== repository) {
-    return { runner: '["ubuntu-latest"]', self_hosted: "false", unreviewed_deps: "false" };
+    return { runner: '["ubuntu-latest"]', self_hosted: "false", unreviewed_deps: "false", container_capable: "false" };
   }
   let actors = [];
   if (allowlist) {
@@ -67,7 +67,11 @@ export function decideRunner({ event, headRepo, repository, actor, allowlist, ci
   const runner = eligible ? JSON.stringify(labels) : '["ubuntu-latest"]';
   const unreviewedDeps =
     eligible && event === "pull_request" && depsChanged === "true" && reviewDecision !== "APPROVED";
-  return { runner, self_hosted: String(eligible), unreviewed_deps: String(unreviewedDeps) };
+  // Container-capable runners are the ddv-server rootless-podman pool (mmx
+  // label). Phone (ARM64) runners cannot run containers, so mmx-firewall
+  // (container isolation proof) must not be required there.
+  const containerCapable = eligible && Array.isArray(labels) && labels.includes("mmx");
+  return { runner, self_hosted: String(eligible), unreviewed_deps: String(unreviewedDeps), container_capable: String(containerCapable) };
 }
 
 export function checkGate(needs, jobScopes) {

@@ -1832,7 +1832,7 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 		},
 		{
 			name: "delete leaf data",
-			run:  func() error { return qtx.DeleteWorkspaceLeafData(ctx, wsID) },
+			run:  func() error { return deleteWorkspaceContextSummaries(ctx, qtx, wsID) },
 		},
 		{
 			name: "delete autopilot runs",

@@ -21,6 +21,9 @@ const (
 	// MmxDecisions gates the MMX decisions (issue decision record/response)
 	// surface. Default on.
 	MmxDecisions = "mmx_decisions"
+	// MmxContextSummary gates the MMX context summary (two-layer Postgres
+	// digest) surface. Default OFF during initial canary.
+	MmxContextSummary = "mmx_context_summary"
 )
 
 func MmxTiersEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -49,4 +52,10 @@ func MmxDecisionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
 		return true
 	}
 	return flags.IsEnabled(ctx, MmxDecisions, true)
+}
+func MmxContextSummaryEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	if flags == nil {
+		return false
+	}
+	return flags.IsEnabled(ctx, MmxContextSummary, false)
 }

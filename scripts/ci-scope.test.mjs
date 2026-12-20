@@ -5,7 +5,7 @@ import { dirname, join, matchesGlob, posix, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { checkGate, checkTopLevelGate, decideScopes, filters } from "./ci-scope.mjs";
+import { checkGate, checkTopLevelGate, decideRunner, decideScopes, filters } from "./ci-scope.mjs";
 
 // The filters use only literal paths, * and **; Node's matcher exercises those
 // against realistic changes, including files removed or renamed by a PR.
@@ -240,46 +240,46 @@ test("the ci job wires gate-ci to the always-run aggregates and the firewall", (
   for (const job of ["frontend", "backend"]) {
     assert.doesNotMatch(jobs[job], /^    if: \$\{\{ needs\.changes\.outputs\./m);
   }
-  assert.match(jobs["mmx-firewall"], /^    if: \$\{\{ needs\.changes\.outputs\.self_hosted == 'true' \}\}$/m);
+  assert.match(jobs["mmx-firewall"], /^    if: \$\{\{ needs\.changes\.outputs\.container_capable == 'true' \}\}$/m);
   assert.match(jobs.changes, /^      self_hosted: \$\{\{ steps\.runner\.outputs\.self_hosted \}\}$/m);
   assert.deepEqual(
     JSON.parse(field(jobs.ci, /^          CONDITIONAL_JOBS: '(.+)'$/m)),
-    { "mmx-firewall": "self_hosted" },
+    { "mmx-firewall": "container_capable" },
   );
 });
 
 test("the ci gate passes skipped paths and rejects failed or cancelled aggregates", () => {
   const docsOnly = () => Object.fromEntries([
     // self_hosted is a runner-step output, not a decide output.
-    ["changes", { result: "success", outputs: { ...decideScopes("pull_request", filterFiles([])), self_hosted: "false" } }],
+    ["changes", { result: "success", outputs: { ...decideScopes("pull_request", filterFiles([])), self_hosted: "false", container_capable: "false" } }],
     ["frontend", { result: "success" }],
     ["backend", { result: "success" }],
     ["mmx-firewall", { result: "skipped" }],
   ]);
-  checkTopLevelGate(docsOnly(), { "mmx-firewall": "self_hosted" });
+  checkTopLevelGate(docsOnly(), { "mmx-firewall": "container_capable" });
   for (const job of ["frontend", "backend"]) {
     for (const result of ["failure", "cancelled", "skipped", undefined]) {
       const input = docsOnly();
       input[job].result = result;
-      assert.throws(() => checkTopLevelGate(input, { "mmx-firewall": "self_hosted" }), new RegExp(job));
+      assert.throws(() => checkTopLevelGate(input, { "mmx-firewall": "container_capable" }), new RegExp(job));
     }
   }
-  const conditional = { "mmx-firewall": "self_hosted" };
+  const conditional = { "mmx-firewall": "container_capable" };
   for (const [selected, result] of [["true", "success"], ["false", "skipped"]]) {
     const input = docsOnly();
-    input.changes.outputs.self_hosted = selected;
+    input.changes.outputs.container_capable = selected;
     input["mmx-firewall"].result = result;
     checkTopLevelGate(input, conditional);
   }
   for (const [selected, result] of [["true", "failure"], ["false", "success"], ["false", "failure"], ["false", "cancelled"]]) {
     const input = docsOnly();
-    input.changes.outputs.self_hosted = selected;
+    input.changes.outputs.container_capable = selected;
     input["mmx-firewall"].result = result;
     assert.throws(() => checkTopLevelGate(input, conditional), /mmx-firewall/);
   }
   for (const value of [undefined, "", "unknown"]) {
     const input = docsOnly();
-    input.changes.outputs.self_hosted = value;
+    input.changes.outputs.container_capable = value;
     assert.throws(() => checkTopLevelGate(input, conditional), /scope/);
   }
   for (const result of ["failure", "cancelled", "skipped", undefined]) {
@@ -294,13 +294,13 @@ test("the CLI exits nonzero on a failed top-level gate", (t) => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const script = fileURLToPath(new URL("./ci-scope.mjs", import.meta.url));
   const failed = Object.fromEntries([
-    ["changes", { result: "success", outputs: { ...decideScopes("pull_request", filterFiles([])), self_hosted: "false" } }],
+    ["changes", { result: "success", outputs: { ...decideScopes("pull_request", filterFiles([])), self_hosted: "false", container_capable: "false" } }],
     ["frontend", { result: "cancelled" }],
     ["backend", { result: "success" }],
     ["mmx-firewall", { result: "skipped" }],
   ]);
   const run = spawnSync(process.execPath, [script, "gate-ci"], {
-    env: { ...process.env, NEEDS_JSON: JSON.stringify(failed), CONDITIONAL_JOBS: '{"mmx-firewall":"self_hosted"}' },
+    env: { ...process.env, NEEDS_JSON: JSON.stringify(failed), CONDITIONAL_JOBS: '{"mmx-firewall":"container_capable"}' },
     encoding: "utf8",
   });
   assert.equal(run.status, 1);
@@ -567,4 +567,116 @@ test("the Go test scan follows relative paths, constants and repo-root helpers",
   const missing = uncoveredReads(root, reads, [".env.example", "examples/plugins/**", "scripts/*.sh"]);
   assert.equal(missingFilterMessage(missing).split("\n").at(-1),
     '  ".multica/environments.toml"  (read by server/pkg/a/a_test.go)');
+});
+
+test("decideRunner selects self-hosted runners from the allowlist", () => {
+  const result = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted", "mmx"]',
+    depsChanged: "false",
+    reviewDecision: "",
+  });
+  assert.equal(result.self_hosted, "true");
+  assert.equal(result.container_capable, "true");
+});
+
+test("decideRunner requires actor in allowlist for self-hosted", () => {
+  const result = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "unauthorized",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted", "mmx"]',
+    depsChanged: "false",
+    reviewDecision: "",
+  });
+  assert.equal(result.self_hosted, "false");
+  assert.equal(result.container_capable, "false");
+});
+
+test("decideRunner sets container_capable for mmx label", () => {
+  const mmxResult = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted", "mmx"]',
+    depsChanged: "false",
+    reviewDecision: "",
+  });
+  assert.equal(mmxResult.container_capable, "true");
+
+  const arm64Result = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted", "arm64"]',
+    depsChanged: "false",
+    reviewDecision: "",
+  });
+  assert.equal(arm64Result.container_capable, "false");
+});
+
+test("decideRunner flags unreviewed dependency changes in PRs", () => {
+  const result = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted"]',
+    depsChanged: "true",
+    reviewDecision: "",
+  });
+  assert.equal(result.unreviewed_deps, "true");
+
+  const approved = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted"]',
+    depsChanged: "true",
+    reviewDecision: "APPROVED",
+  });
+  assert.equal(approved.unreviewed_deps, "false");
+});
+
+test("decideRunner falls back to hosted for cross-repo PRs", () => {
+  const result = decideRunner({
+    event: "pull_request",
+    headRepo: "other/repo",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: '["self-hosted", "mmx"]',
+    depsChanged: "false",
+    reviewDecision: "",
+  });
+  assert.equal(result.self_hosted, "false");
+  assert.equal(result.runner, '["ubuntu-latest"]');
+});
+
+test("decideRunner fails closed on malformed CI_RUNNER", () => {
+  const result = decideRunner({
+    event: "pull_request",
+    headRepo: "ddvnguyen/multica-x",
+    repository: "ddvnguyen/multica-x",
+    actor: "ddvnguyen",
+    allowlist: "ddvnguyen",
+    ciRunner: "not-json",
+    depsChanged: "false",
+    reviewDecision: "",
+  });
+  assert.equal(result.self_hosted, "false");
+  assert.equal(result.container_capable, "false");
 });

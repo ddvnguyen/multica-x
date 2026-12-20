@@ -23,9 +23,9 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"activity_log":                       workspaceDelete,
 	"agent":                              workspaceDelete,
 	"agent_builder_draft":                workspaceDelete,
-	"agent_github_token_audit":            workspaceDelete,
-	"agent_access_grant":               workspaceDelete,
-	"agent_access_grant_audit":         workspaceDelete,
+	"agent_access_grant":                 workspaceDelete,
+	"agent_access_grant_audit":           workspaceDelete,
+	"agent_github_token_audit":           workspaceDelete,
 	"agent_invocation_target":            workspaceDelete,
 	"agent_tier":                         workspaceDelete,
 	"agent_runtime":                      workspaceDelete,
@@ -145,6 +145,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_mcp_server":                   workspaceDelete,
 	"moct_pending_notified":              workspaceDelete,
 	"mmx_agent_task_instance":            workspaceDelete, // M-916: keyed by task_id, removed with its task batch in DeleteTaskBatch.
+	"mmx_context_summary":                workspaceDelete, // M-1060: workspace-scoped context digest.
 	"mcp_call_log":                       workspaceDelete,
 	"mcp_oauth_auth_code":                workspaceDelete,
 	"mcp_oauth_client":                   workspaceDeleteKeep, // Global OAuth DCR client registrations, not workspace-owned.
