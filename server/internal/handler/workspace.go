@@ -1687,6 +1687,11 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 	}
 
 	bulkStart := time.Now()
+	// Delete upstream Cloudflare Access tokens for this workspace's grants
+	// BEFORE the bulk purge removes the grant/audit rows; afterwards the
+	// token ids are unrecoverable and the credentials would outlive the
+	// workspace (they self-expire within their TTL, but must not linger).
+	h.DeleteWorkspaceAgentAccessGrants(ctx, wsID)
 	if step, err := h.purgeWorkspaceBulkData(ctx, wsID); err != nil {
 		return timings, workspaceDeleteStepError{step: step, err: err}
 	}

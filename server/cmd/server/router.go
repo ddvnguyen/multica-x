@@ -2572,6 +2572,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// mmx-agent App installation token for the run's project repos.
 			r.Post("/api/agent/github/token", h.IssueAgentGitHubToken)
 
+			r.Post("/api/agent/access/grant", h.IssueAgentAccessGrant)
+			r.Post("/api/agent/access/revoke", h.RevokeAgentAccessGrant)
+
 			// Assignee frequency
 			r.Get("/api/assignee-frequency", h.GetAssigneeFrequency)
 

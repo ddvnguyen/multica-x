@@ -85,6 +85,7 @@ func init() {
 	environmentCmd.GroupID = groupRuntime
 
 	// Additional commands
+	accessCmd.GroupID = groupAdditional
 	authCmd.GroupID = groupAdditional
 	userCmd.GroupID = groupAdditional
 	loginCmd.GroupID = groupAdditional
@@ -121,6 +122,7 @@ func init() {
 	rootCmd.AddCommand(mcpCmd)
 	rootCmd.AddCommand(askPlanMCPCmd)
 	rootCmd.AddCommand(authCmd)
+	rootCmd.AddCommand(accessCmd)
 	rootCmd.AddCommand(userCmd)
 	rootCmd.AddCommand(loginCmd)
 	rootCmd.AddCommand(setupCmd)
