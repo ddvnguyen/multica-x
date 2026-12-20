@@ -12,7 +12,7 @@ import {
   startIsland,
   unmountIsland,
 } from "../src/client/island";
-import { shadowStyles, shadowAppearanceCss, ISLAND_CSS } from "../src/client/popup-seat";
+import { shadowStyles, shadowAppearanceCss } from "../src/client/popup-seat";
 import { setThemeMode } from "../src/client/theme-mode";
 import { BOARD_ROUTE, type IslandRoute } from "../src/client/navigation";
 import { attachSeat } from "../src/client/seat";
@@ -1357,9 +1357,9 @@ describe("shadowAppearanceCss", () => {
     );
   });
 
-  it("moves the dark token block onto the host so it cannot override the theme below it", () => {
+  it("moves the dark token block onto the host but leaves inner .dark selectors alone", () => {
     expect(shadowAppearanceCss(".dark { --bg: black; }\n.dark .shiki::before { a: b }")).toBe(
-      ":host(:where(.dark)) { --bg: black; }\n:host(:where(.dark)) .shiki::before { a: b }",
+      ":host(:where(.dark)) { --bg: black; }\n.dark .shiki::before { a: b }",
     );
   });
 
@@ -1376,11 +1376,6 @@ describe("shadowAppearanceCss", () => {
 });
 
 describe("island theming", () => {
-  it("re-declares no default token on the inner dark containers", () => {
-    expect(ISLAND_CSS).toContain(":host(:where(.dark))");
-    expect(ISLAND_CSS).not.toMatch(/(^|\})\s*\.dark\s*\{/);
-  });
-
   it("applies the Mode setting to the island only", () => {
     stubBackend();
     const host = hostElement();

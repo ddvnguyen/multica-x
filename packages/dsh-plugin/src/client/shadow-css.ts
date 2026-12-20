@@ -81,6 +81,7 @@ function splitSelectorList(list: string): string[] {
 }
 
 const HOST_COMPOUND = /^(:root|html|\.theme-light|\.theme-dark|\.dark)(?![\w\\-])/;
+const DESCENDANT_COMBINATOR = /\s{2,}|[\s>+~]/;
 
 function rewriteSelector(selector: string): string {
   const trivia = LEADING_TRIVIA.exec(selector)![0];
@@ -91,10 +92,20 @@ function rewriteSelector(selector: string): string {
   const first = match[1]!;
   const end = compoundEnd(body, first.length);
   const rest = body.slice(first.length, end);
+  const tail = body.slice(end);
   const isDocumentElement = first === ":root" || first === "html";
+
+  // A descendant after a host compound means the selector targets a child of
+  // that class, not the island's own wrapper. Keep it as-is so the cascade
+  // applies to the inner element, not the host. Trim leading whitespace to
+  // ignore formatting between comma-separated selectors.
+  if (!isDocumentElement && tail.length > 0 && DESCENDANT_COMBINATOR.test(tail.replace(/^\s+/, ""))) {
+    return trivia + body;
+  }
+
   const argument = isDocumentElement ? rest : `:where(${first})${rest}`;
   const host = argument === "" ? ":host" : `:host(${argument})`;
-  return trivia + host + body.slice(end);
+  return trivia + host + tail;
 }
 
 /** Where the compound selector starting the string ends (before any pseudo-element). */
