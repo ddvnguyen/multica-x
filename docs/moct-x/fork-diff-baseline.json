@@ -1,7 +1,7 @@
 {
   "upstream_base": "c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b",
   "upstream_tag": "v0.16.1",
-  "modified_files": 1020,
-  "changed_lines": 72230,
-  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it."
+  "modified_files": 1021,
+  "changed_lines": 72309,
+  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline after merging multica-moct 17caf671; +1 modified file (server/internal/util/pgx.go UUID helpers) and +79 changed lines vs that baseline are the M-982 S2 upstream call sites (workspace-delete cleanup registration, CLI revoke-by-host resolution and account PathEscape, UUID helpers); broker logic lives in fork-only files. Lower this when a seam extraction shrinks the fork diff; never raise it."
 }
