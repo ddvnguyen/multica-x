@@ -244,6 +244,23 @@ func TestLinkedForkParentSuppressedWhenFlagOff(t *testing.T) {
 // linkedPriorSessionCandidate must carry the linked session's context tokens
 // and prior model from GetLastTaskSession, and a newer linked session on
 // another runtime must still be dropped before it reaches the fork contract.
+func TestLinkedForkParentForcedFreshSkipped(t *testing.T) {
+	t.Parallel()
+	endedAt := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	h := &Handler{}
+	task := linkedTestTask()
+	task.ForceFreshSession = true
+	resp := &AgentTaskResponse{}
+	lookupCalls, _ := runLinkedForkApply(t, h, task, resp, "claude", linkedWarmCandidate(task.RuntimeID, endedAt), true)
+	if lookupCalls != 0 {
+		t.Fatalf("lookup calls = %d, want 0 for a forced-fresh task", lookupCalls)
+	}
+	if resp.PriorForkParentSessionID != "" || resp.PriorForkParentWorkDir != "" || resp.PriorForkParentEndedAt != "" ||
+		resp.PriorForkParentContextTokens != 0 || resp.PriorForkParentModel != "" || resp.PriorWorkDir != "" {
+		t.Fatalf("forced-fresh task still populated fields: %+v", resp)
+	}
+}
+
 func TestLinkedPriorSessionCarriesForkFields(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")

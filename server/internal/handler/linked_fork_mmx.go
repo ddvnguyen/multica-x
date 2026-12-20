@@ -39,8 +39,9 @@ func applyLinkedPriorForkParentWith(
 	if !featureflags.MmxSessionPolicyEnabled(ctx, h.FeatureFlags) {
 		return
 	}
-	// A same-issue session and a same-issue thread fork always win.
-	if resp.PriorSessionID != "" || resp.PriorForkParentSessionID != "" {
+	// A forced-fresh run (including a rerun that drops a poisoned session) never
+	// forks, and a same-issue session or same-issue thread fork always wins.
+	if task.ForceFreshSession || resp.PriorSessionID != "" || resp.PriorForkParentSessionID != "" {
 		return
 	}
 	provider := providerOf(ctx, task.RuntimeID)
