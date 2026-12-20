@@ -103,7 +103,7 @@ func (s *TaskService) warmFirstResolution(
 	// allowWait=true: a busy warm member pins the turn instead of dropping
 	// the cache to a cold tier. required=0: no fresh quality floor here.
 	return s.warmAffinityResolution(ctx, agent, issueID, override.ThreadCommentID,
-		override.SkipWarmAffinity, allowManualOnly, tiers, members, rtByID, true)
+		override.SkipWarmAffinity, allowManualOnly, tiers, members, rtByID, !override.DisallowWarmWait)
 }
 
 // tierHasWarmSession reports whether this issue still has a resumable session

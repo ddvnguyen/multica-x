@@ -313,7 +313,14 @@ func (s *TaskService) resolveRoleTierWithOverride(ctx context.Context, role db.A
 	}
 	// M-958: reuse the Role's bound tier on this issue before re-ranking;
 	// only an explicit pick or an unhealthy bound tier goes to the ladder.
-	if res, ok := s.boundTierResolution(ctx, role, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf); ok {
+	// idxByTier holds every tier in the Role's list, including rows with
+	// auto_pick=false, so a non-auto-pick bound tier stays admitted while a
+	// tier removed from the Role does not.
+	memberOf := func(t db.ModelTier) bool {
+		_, ok := idxByTier[util.UUIDToString(t.ID)]
+		return ok
+	}
+	if res, ok := s.boundTierResolution(ctx, role, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf, memberOf); ok {
 		return res, nil
 	}
 	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
@@ -349,25 +356,6 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 	var none tierResolution
 	if s == nil || s.Queries == nil || !override.ThreadCommentID.Valid {
 		return none, false
-	}
-	// M-1066: a still-warm conversation outranks this soft thread tier
-	// preference. Check it before the thread walk so a completed warm turn
-	// cannot be moved onto the thread's older tier choice.
-	if issueID.Valid && !override.SkipWarmAffinity && !override.TierID.Valid {
-		candidates, idxByTier, minDifficultyByTier, cerr := s.roleTierCandidates(ctx, role.WorkspaceID, roleKey)
-		if cerr == nil && len(candidates) > 0 {
-			important, complex := s.difficultyFromIssue(ctx, role.WorkspaceID, issueID, properties)
-			difficulty := taskDifficulty(important, complex)
-			minDiffOf := func(t db.ModelTier) int { return minDifficultyByTier[util.UUIDToString(t.ID)] }
-			idxOf := func(t db.ModelTier) int32 { return idxByTier[util.UUIDToString(t.ID)] }
-			eligible := gateTiersByMinDifficulty(candidates, difficulty, minDiffOf)
-			sortTiersByCostThenIdx(eligible, idxOf)
-			membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
-			sortTiersByEffectiveCost(eligible, idxOf, s.effectiveCostOf(ctx, membersByTier))
-			if res, ok := s.warmFirstResolution(ctx, role, issueID, override, candidates, membersByTier, runtimes); ok {
-				return res, true
-			}
-		}
 	}
 	root, err := s.Queries.GetCommentThreadRootID(ctx, override.ThreadCommentID)
 	if err != nil || !root.Valid {
@@ -472,7 +460,9 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 	if issueID.Valid {
 		important, complex = s.difficultyFromIssue(ctx, role.WorkspaceID, issueID, properties)
 	}
-	if !s.tierHasWarmSession(ctx, role, tier, issueID, override.ThreadCommentID) {
+	// A failover replacement bypasses warmth entirely; it must also keep
+	// the fresh gates instead of inheriting a warm session's exemption.
+	if override.SkipWarmAffinity || !s.tierHasWarmSession(ctx, role, tier, issueID, override.ThreadCommentID) {
 		if required := requiredTierQuality(roleKey, important, complex); required > 0 &&
 			tierEffectiveQuality(tier) < required {
 			return none, false
@@ -546,6 +536,26 @@ func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent
 			}, pgtype.Bool{Bool: true, Valid: true}, true, nil
 		}
 		return none, pgtype.Bool{}, false, terr
+	}
+
+	// M-1066 N1: hoist warmFirstResolution once before the thread preference
+	// and the fresh ladder, so an open warm session is reused instead of
+	// re-deriving it in roleThreadTierResolution and resolveRoleTierWithOverride.
+	if issueID.Valid && !override.SkipWarmAffinity && !override.TierID.Valid && !override.PresetID.Valid {
+		candidates, idxByTier, minDifficultyByTier, cerr := s.roleTierCandidates(ctx, role.WorkspaceID, roleKey)
+		if cerr == nil && len(candidates) > 0 {
+			important, complex := s.difficultyFromIssue(ctx, role.WorkspaceID, issueID, properties)
+			difficulty := taskDifficulty(important, complex)
+			minDiffOf := func(t db.ModelTier) int { return minDifficultyByTier[util.UUIDToString(t.ID)] }
+			idxOf := func(t db.ModelTier) int32 { return idxByTier[util.UUIDToString(t.ID)] }
+			eligible := gateTiersByMinDifficulty(candidates, difficulty, minDiffOf)
+			sortTiersByCostThenIdx(eligible, idxOf)
+			membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
+			sortTiersByEffectiveCost(eligible, idxOf, s.effectiveCostOf(ctx, membersByTier))
+			if res, ok := s.warmFirstResolution(ctx, role, issueID, override, candidates, membersByTier, runtimes); ok {
+				return res, pgtype.Bool{}, false, nil
+			}
+		}
 	}
 
 	// M-662: a Role woken by a comment in a thread soft-prefers that thread's

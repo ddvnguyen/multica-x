@@ -37,6 +37,7 @@ func (s *TaskService) boundTierResolution(
 	now time.Time,
 	difficulty int,
 	minDiffOf func(db.ModelTier) int,
+	memberOf func(db.ModelTier) bool,
 ) (tierResolution, bool) {
 	var none tierResolution
 	if !issueID.Valid || override.SkipWarmAffinity || override.TierID.Valid {
@@ -53,6 +54,7 @@ func (s *TaskService) boundTierResolution(
 	}
 
 	var tier *db.ModelTier
+	coldNotMember := false
 	for i := range eligible {
 		if util.UUIDToString(eligible[i].ID) == util.UUIDToString(binding.TierID) {
 			tier = &eligible[i]
@@ -64,6 +66,8 @@ func (s *TaskService) boundTierResolution(
 		// manual-only, not auto-pickable for this role, or gated by
 		// min_difficulty. M-1066: none of those exclude a live warm session;
 		// a manual-only tier still needs an Owner trigger (M-798).
+		// A tier no longer selected for the agent or Role stays re-admittable
+		// for warmth only; a cold turn must rebind.
 		full, ferr := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
 			ID: binding.TierID, WorkspaceID: agent.WorkspaceID,
 		})
@@ -73,6 +77,7 @@ func (s *TaskService) boundTierResolution(
 		if full.ManualOnly && !s.boundManualOnlyAuthorized(ctx, agent.WorkspaceID, override) {
 			return none, false
 		}
+		coldNotMember = memberOf != nil && !memberOf(full)
 		extraMembers, extraRuntimes := s.batchTierMembersAndRuntimes(ctx, []db.ModelTier{full})
 		for id, rt := range extraRuntimes {
 			runtimes[id] = rt
@@ -158,6 +163,9 @@ func (s *TaskService) boundTierResolution(
 	// A healthy warm session keeps its tier, even when unrated or below the
 	// current issue's floor.
 	if !warm {
+		if coldNotMember {
+			return none, false
+		}
 		if required > 0 && tierEffectiveQuality(*tier) < required {
 			return none, false
 		}
@@ -275,8 +283,9 @@ func (s *TaskService) stampTierBinding(ctx context.Context, task db.AgentTaskQue
 		prior, err := s.Queries.GetIssueRoleTierBinding(ctx, db.GetIssueRoleTierBindingParams{
 			IssueID: task.IssueID, AgentID: task.AgentID,
 		})
+		failover := override.SkipWarmAffinity || isFailoverReplacementTask(task)
 		if err == nil && prior.TierID.Valid &&
-			(prior.BoundBy == "explicit" || !override.SkipWarmAffinity) &&
+			(prior.BoundBy == "explicit" || !failover) &&
 			s.boundTierStillUsable(ctx, task.AgentID, prior) {
 			return
 		}
@@ -316,6 +325,9 @@ func (s *TaskService) boundTierStillUsable(ctx context.Context, agentID pgtype.U
 	if err != nil || !tier.Enabled || tierCoolingDown(tier.CooldownUntil, time.Now()) {
 		return false
 	}
+	if !s.boundTierStillMember(ctx, agent, binding) {
+		return false
+	}
 	if !binding.TierMemberID.Valid {
 		return true
 	}
@@ -324,5 +336,42 @@ func (s *TaskService) boundTierStillUsable(ctx context.Context, agentID pgtype.U
 		return false
 	}
 	rt, err := s.Queries.GetAgentRuntime(ctx, member.RuntimeID)
-	return err == nil && isRuntimeClaimable(rt)
+	if err != nil || !isRuntimeClaimable(rt) {
+		return false
+	}
+	return true
+}
+
+// boundTierStillMember checks that the bound tier is still selectable for
+// this agent: an agent_tier selection, or a row in the Role's role-keyed
+// list. auto_pick=false rows and Owner-gated manual_only tiers count as
+// membership — they were valid bindings, just not fresh auto picks.
+func (s *TaskService) boundTierStillMember(ctx context.Context, agent db.Agent, binding db.IssueRoleTierBinding) bool {
+	if !binding.TierID.Valid {
+		return false
+	}
+	tierID := util.UUIDToString(binding.TierID)
+	if roleRunEnabled(ctx, s, agent) {
+		roleKey := normalizeTierRole(agent.TierRole.String)
+		rows, err := s.Queries.ListModelTierRolesByWorkspace(ctx, agent.WorkspaceID)
+		if err != nil {
+			return false
+		}
+		for _, row := range rows {
+			if row.Role == roleKey && util.UUIDToString(row.TierID) == tierID {
+				return true
+			}
+		}
+		return false
+	}
+	ids, err := s.Queries.ListAgentTierIDs(ctx, agent.ID)
+	if err != nil {
+		return false
+	}
+	for _, id := range ids {
+		if util.UUIDToString(id) == tierID {
+			return true
+		}
+	}
+	return false
 }

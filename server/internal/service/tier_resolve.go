@@ -459,7 +459,17 @@ func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, 
 	// M-958: the sticky (issue, role/agent) identity wins over the cost
 	// ladder while its bound tier stays healthy. An explicit pick never
 	// reaches this auto path.
-	if res, ok := s.boundTierResolution(ctx, agent, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf); ok {
+	// A cold bound tier must still be in the agent's selection; a tier
+	// dropped from it is only reusable while its session is warm.
+	memberOf := func(t db.ModelTier) bool {
+		for _, sel := range selections {
+			if util.UUIDToString(sel.ID) == util.UUIDToString(t.ID) {
+				return true
+			}
+		}
+		return false
+	}
+	if res, ok := s.boundTierResolution(ctx, agent, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf, memberOf); ok {
 		return res, nil
 	}
 	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {

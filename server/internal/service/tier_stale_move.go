@@ -294,6 +294,10 @@ func (s *TaskService) reResolveStampedTierTask(ctx context.Context, agent db.Age
 		if isFailoverReplacementTask(task) {
 			override.SkipWarmAffinity = true
 		}
+		// M-1066 B4: an expired warm wait must not re-pin to a busy member.
+		if task.IsWarmResume && task.WarmWaitUntil.Valid && !time.Now().Before(task.WarmWaitUntil.Time) {
+			override.DisallowWarmWait = true
+		}
 		res, _, queuedOnly, rerr := s.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, task.IssueID, issueProps, override)
 		if rerr != nil || queuedOnly {
 			return none, false, false
@@ -306,6 +310,10 @@ func (s *TaskService) reResolveStampedTierTask(ctx context.Context, agent db.Age
 	staleOverride := TierTriggerOverride{ThreadCommentID: task.TriggerCommentID}
 	if isFailoverReplacementTask(task) {
 		staleOverride.SkipWarmAffinity = true
+	}
+	// M-1066 B4: an expired warm wait must not re-pin to a busy member.
+	if task.IsWarmResume && task.WarmWaitUntil.Valid && !time.Now().Before(task.WarmWaitUntil.Time) {
+		staleOverride.DisallowWarmWait = true
 	}
 	res, err := s.resolveAgentTierForIssueWithOverride(ctx, agent, task.IssueID, issueProps, staleOverride)
 	if err != nil {
