@@ -35,6 +35,7 @@ import (
 	composio "github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
+	"github.com/multica-ai/multica/server/internal/integrations/cloudflareaccess"
 	"github.com/multica-ai/multica/server/internal/integrations/mmxagent"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
@@ -512,6 +513,7 @@ type Handler struct {
 	// disabled) fails the credential broker closed: a run never falls back to
 	// the webhook App or the Owner's gh credentials.
 	MMXAgent *mmxagent.Client
+	CloudflareAccess *cloudflareaccess.Client
 	cfg      Config
 }
 
@@ -653,6 +655,12 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		slog.Warn("github: agent credential broker disabled (invalid mmx-agent App config)", "err", err)
 	}
 	h.MMXAgent = mmxAgentClient
+
+	cfAccessClient, err := cloudflareaccess.NewClientFromEnv()
+	if err != nil {
+		slog.Warn("cloudflare: agent web access broker disabled (invalid config)", "err", err)
+	}
+	h.CloudflareAccess = cfAccessClient
 
 	return h
 }
