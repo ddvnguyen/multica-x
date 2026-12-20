@@ -680,21 +680,18 @@ func TestIssueAgentAccessGrant_AuditFailureFailsClosed(t *testing.T) {
 	fake := &fakeCloudflareAPI{}
 	h, taskID, _ := webAccessTestHandler(t, fake)
 	// Scoped fault injection: mint audits for THIS task fail inside the fill tx.
-	if _, err := testPool.Exec(context.Background(), `CREATE OR REPLACE FUNCTION pg_temp.m982_fail_mint_audit() RETURNS trigger AS $fn$ BEGIN IF NEW.task_id=$1 AND NEW.outcome='minted' THEN RAISE EXCEPTION 'injected audit failure'; END IF; RETURN NEW; END $fn$ LANGUAGE plpgsql`); err != nil {
-		// pg_temp functions do not persist across pooled connections; use a real scoped trigger instead.
-		t.Logf("temp function unavailable (%v); using trigger on table", err)
-	}
-	// Real (session-independent) scoped trigger function.
+	// A real (session-independent) trigger is used because pooled connections
+	// do not keep pg_temp objects.
 	funcName := "m982_fail_mint_audit_" + strings.ReplaceAll(taskID, "-", "_")
 	if _, err := testPool.Exec(context.Background(), fmt.Sprintf(`CREATE OR REPLACE FUNCTION %s() RETURNS trigger AS $fn$ BEGIN IF NEW.outcome='minted' THEN RAISE EXCEPTION 'injected audit failure'; END IF; RETURN NEW; END $fn$ LANGUAGE plpgsql`, funcName)); err != nil {
 		t.Fatalf("create trigger function: %v", err)
 	}
 	triggerName := "m982_fail_mint_audit_trg_" + strings.ReplaceAll(taskID, "-", "_")
-	if _, err := testPool.Exec(context.Background(), fmt.Sprintf(`CREATE TRIGGER %s BEFORE INSERT ON agent_access_grant_audit FOR EACH ROW WHEN (NEW.task_id = '%s'::uuid) EXECUTE FUNCTION %s()`, triggerName, taskID, funcName)); err != nil {
+	if err := testutil.ExecDDL(context.Background(), testPool, fmt.Sprintf(`CREATE TRIGGER %s BEFORE INSERT ON agent_access_grant_audit FOR EACH ROW WHEN (NEW.task_id = '%s'::uuid) EXECUTE FUNCTION %s()`, triggerName, taskID, funcName)); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON agent_access_grant_audit`, triggerName))
+		_ = testutil.ExecDDL(context.Background(), testPool, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON agent_access_grant_audit`, triggerName))
 		_, _ = testPool.Exec(context.Background(), fmt.Sprintf(`DROP FUNCTION IF EXISTS %s()`, funcName))
 	})
 	rec := httptest.NewRecorder()
