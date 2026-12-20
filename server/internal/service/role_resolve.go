@@ -303,22 +303,30 @@ func (s *TaskService) resolveRoleTierWithOverride(ctx context.Context, role db.A
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
 	// M-959: re-rank by effective routing cost (open hour leases route at
 	// sunk cost 0; cold hour tiers route at their credit cost).
-	sortTiersByEffectiveCost(eligible, idxOf, s.effectiveCostOf(ctx, membersByTier))
+	costOf := s.effectiveCostOf(ctx, membersByTier)
+	sortTiersByEffectiveCost(eligible, idxOf, costOf)
 	now := time.Now()
-	// M-958: reuse the Role's bound tier on this issue before re-ranking;
-	// only an explicit pick or an unhealthy bound tier goes to the ladder.
-	if res, ok := s.boundTierResolution(ctx, role, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf); ok {
+	// M-1066: warm reuse is checked before thread preference, cold binding
+	// and the fresh ladder (see applyRoleTierResolution / the thread path).
+	if res, ok := s.warmFirstResolution(ctx, role, issueID, override, candidates, membersByTier, runtimes); ok {
 		return res, nil
 	}
-	// M-935: warm-session affinity before the cost ladder (same contract as
-	// the Agent auto path).
-	if res, ok := s.warmAffinityResolution(ctx, role, issueID, override.ThreadCommentID, override.SkipWarmAffinity, false, eligible, membersByTier, runtimes, required); ok {
+	// M-958: reuse the Role's bound tier on this issue before re-ranking;
+	// only an explicit pick or an unhealthy bound tier goes to the ladder.
+	// idxByTier holds every tier in the Role's list, including rows with
+	// auto_pick=false, so a non-auto-pick bound tier stays admitted while a
+	// tier removed from the Role does not.
+	memberOf := func(t db.ModelTier) bool {
+		_, ok := idxByTier[util.UUIDToString(t.ID)]
+		return ok
+	}
+	if res, ok := s.boundTierResolution(ctx, role, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf, memberOf); ok {
 		return res, nil
 	}
 	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
 		return tierResolutionForMember(res, false, !res.tier.Quality.Valid), nil
 	}
-	if res, ok := fallbackTierMember(ctx, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf); ok {
+	if res, ok := fallbackTierMember(ctx, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf, costOf); ok {
 		return tierResolutionForMember(res, true, !res.tier.Quality.Valid), nil
 	}
 	return none, errNoTierCapacity
@@ -445,19 +453,23 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 		}
 	}
 	// M-888: stickiness is a preference, not a bypass. Re-check the quality
-	// floor and the role's min_difficulty against the current task's
-	// difficulty; a thread that got harder must escalate to the auto resolver
-	// instead of reusing the weaker tier it started on.
+	// floor and the role's min_difficulty for a fresh pick; a thread that got
+	// harder escalates. M-1066: an open warm session is not a fresh pick, so
+	// those gates do not evict it (the Owner accepted this tradeoff).
 	important, complex := 1, 1
 	if issueID.Valid {
 		important, complex = s.difficultyFromIssue(ctx, role.WorkspaceID, issueID, properties)
 	}
-	if required := requiredTierQuality(roleKey, important, complex); required > 0 &&
-		tierEffectiveQuality(tier) < required {
-		return none, false
-	}
-	if minDiff := s.roleMinDifficulty(ctx, role.WorkspaceID, roleKey, tier.ID); taskDifficulty(important, complex) < minDiff {
-		return none, false
+	// A failover replacement bypasses warmth entirely; it must also keep
+	// the fresh gates instead of inheriting a warm session's exemption.
+	if override.SkipWarmAffinity || !s.tierHasWarmSession(ctx, role, tier, issueID, override.ThreadCommentID) {
+		if required := requiredTierQuality(roleKey, important, complex); required > 0 &&
+			tierEffectiveQuality(tier) < required {
+			return none, false
+		}
+		if minDiff := s.roleMinDifficulty(ctx, role.WorkspaceID, roleKey, tier.ID); taskDifficulty(important, complex) < minDiff {
+			return none, false
+		}
 	}
 	res, err := s.stampExplicitTierWarm(ctx, role, tier, issueID, override.ThreadCommentID, override.SkipWarmAffinity)
 	if err != nil {
@@ -524,6 +536,26 @@ func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent
 			}, pgtype.Bool{Bool: true, Valid: true}, true, nil
 		}
 		return none, pgtype.Bool{}, false, terr
+	}
+
+	// M-1066 N1: hoist warmFirstResolution once before the thread preference
+	// and the fresh ladder, so an open warm session is reused instead of
+	// re-deriving it in roleThreadTierResolution and resolveRoleTierWithOverride.
+	if issueID.Valid && !override.SkipWarmAffinity && !override.TierID.Valid && !override.PresetID.Valid {
+		candidates, idxByTier, minDifficultyByTier, cerr := s.roleTierCandidates(ctx, role.WorkspaceID, roleKey)
+		if cerr == nil && len(candidates) > 0 {
+			important, complex := s.difficultyFromIssue(ctx, role.WorkspaceID, issueID, properties)
+			difficulty := taskDifficulty(important, complex)
+			minDiffOf := func(t db.ModelTier) int { return minDifficultyByTier[util.UUIDToString(t.ID)] }
+			idxOf := func(t db.ModelTier) int32 { return idxByTier[util.UUIDToString(t.ID)] }
+			eligible := gateTiersByMinDifficulty(candidates, difficulty, minDiffOf)
+			sortTiersByCostThenIdx(eligible, idxOf)
+			membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
+			sortTiersByEffectiveCost(eligible, idxOf, s.effectiveCostOf(ctx, membersByTier))
+			if res, ok := s.warmFirstResolution(ctx, role, issueID, override, candidates, membersByTier, runtimes); ok {
+				return res, pgtype.Bool{}, false, nil
+			}
+		}
 	}
 
 	// M-662: a Role woken by a comment in a thread soft-prefers that thread's
