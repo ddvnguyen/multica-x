@@ -157,6 +157,7 @@ type TaskContextForEnv struct {
 	CommentReplyTargets []ThreadReplyTarget
 	NewCommentCount     int    // issue-wide comments since this agent's last run (excludes its own and the injected trigger)
 	NewCommentsSince    string // RFC3339 anchor (last run's started_at) the count is measured from; empty on cold start
+	ContextSummary      *ContextSummaryPayload // M-1060 two-layer digest, cold-start only
 	PriorSessionResumed bool   // true when the daemon will resume an existing provider session for this task
 	// PriorSessionResumeUnavailable is true when this task carried a prior
 	// session the daemon expected to resume but could NOT (the reused workdir was
@@ -1777,4 +1778,17 @@ func isEnvRootBookkeeping(name string) bool {
 	// lose, wedging that task permanently.
 	return strings.HasPrefix(name, envRootOwnerTempPrefix) &&
 		strings.HasSuffix(name, envRootOwnerTempSuffix)
+}
+
+
+// ContextSummaryPayload is the execenv-side mirror of the claim's context
+// summary (M-1060).
+type ContextSummaryPayload struct {
+	SummaryMD          string   `json:"summary_md"`
+	WatermarkAt        string   `json:"watermark_at"`
+	Model              string   `json:"model"`
+	NewerCommentCount  int      `json:"newer_comment_count"`
+	AuthoritativeFacts []string `json:"authoritative_facts"`
+	WatermarkItemID    string   `json:"watermark_item_id,omitempty"`
+	SourceCount        int      `json:"source_count,omitempty"`
 }

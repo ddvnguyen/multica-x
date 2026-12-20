@@ -2190,6 +2190,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(h.RequireMmxAskPlan).Get("/issues/{issueId}/ask-plan", h.GetIssueAskPlan)
 					r.With(h.RequireMmxDecisions).Get("/decisions", h.ListDecisions)
 					r.With(h.RequireMmxDecisions).Get("/decisions/{kind}/{sourceId}", h.GetDecisionDetail)
+					// M-1060 context summaries (mmx_context_summary).
+					r.With(h.RequireMmxContextSummary).Get("/mmx/context-summaries/candidates", h.ListContextSummaryCandidates)
+					r.With(h.RequireMmxContextSummary).Get("/mmx/context-summaries/{scope_type}/{scope_id}", h.GetContextSummary)
+					r.With(h.RequireMmxContextSummary).Put("/mmx/context-summaries/{scope_type}/{scope_id}", h.PutContextSummary)
 					// S2-C (M-123) settings the dsh panel's MOCT group reads: the
 					// ask/plan interaction timeout (with its per-project overrides)
 					// and the pre-run memory switch. Reads are member-visible —
