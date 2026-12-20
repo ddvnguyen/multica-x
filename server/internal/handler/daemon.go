@@ -6282,7 +6282,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("complete task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
 	// M-940 S2: revoke temporary web access grants at run end.
-	h.RevokeAgentAccessGrantsForTask(r.Context(), taskID)
+	h.RevokeAgentAccessGrantsForTask(r.Context(), task.ID)
 	// A completed run can never consume an answer.
 	h.expireQuestionsForTask(r.Context(), task.ID)
 
@@ -7091,7 +7091,7 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 	if err := h.Queries.DeleteTaskTokensByTask(r.Context(), task.ID); err != nil {
 		slog.Warn("fail task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
-	h.RevokeAgentAccessGrantsForTask(r.Context(), taskID)
+	h.RevokeAgentAccessGrantsForTask(r.Context(), task.ID)
 	// A failed run can never consume an answer.
 	h.expireQuestionsForTask(r.Context(), task.ID)
 
@@ -7937,7 +7937,7 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	// The daemon is still holding the tool call at this point; expiring here
 	// means its next poll returns "expired" instead of waiting for the TTL.
 	h.expireQuestionsForTask(r.Context(), task.ID)
-	h.RevokeAgentAccessGrantsForTask(r.Context(), taskID)
+	h.RevokeAgentAccessGrantsForTask(r.Context(), task.ID)
 	if task.IssueID.Valid {
 		h.recordIssueActivity(r.Context(), issue.WorkspaceID, task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
 			"task_id":  uuidToString(task.ID),
