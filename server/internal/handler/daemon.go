@@ -4648,7 +4648,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 	}
 
-	// M-1060: cold-start context summary injection (issue tasks only).
 	h.populateClaimContextSummary(r, task, &resp)
 
 	// Chat task: populate workspace/session info from the chat_session table.

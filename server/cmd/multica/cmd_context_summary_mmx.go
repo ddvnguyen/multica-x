@@ -54,6 +54,7 @@ func init() {
 	contextSummaryCmd.AddCommand(contextSummaryCandidatesCmd)
 	contextSummaryCmd.AddCommand(contextSummaryGetCmd)
 	contextSummaryCmd.AddCommand(contextSummaryPutCmd)
+	rootCmd.AddCommand(contextSummaryCmd)
 }
 
 func runContextSummaryCandidates(cmd *cobra.Command, args []string) error {

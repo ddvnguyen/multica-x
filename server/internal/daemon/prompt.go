@@ -1055,10 +1055,7 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		fmt.Fprintf(&b, "Read the discussion: scan with `multica issue comment list %s --roots-only --summary --compact --output json`, then expand what matters with `--thread <thread-id> --tail 30 --compact`.\n\n", task.IssueID)
 	}
 
-	// M-1060: inject two-layer context summary only on cold starts.
-	if !resumed && task.ContextSummary != nil {
-		b.WriteString(execenv.BuildContextSummaryHint(task.IssueID, task.ContextSummary))
-	}
+	if !resumed && task.ContextSummary != nil { b.WriteString(execenv.BuildContextSummaryHint(task.IssueID, task.ContextSummary)) }
 	// Reply routing. When this run coalesced comments spanning MORE THAN ONE
 	// root thread, answer each thread in its own thread instead of dumping one
 	// merged comment (MUL-4348). Same-thread follow-ups collapse to a single

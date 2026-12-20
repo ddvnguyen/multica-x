@@ -360,3 +360,10 @@ func (h *Handler) populateClaimContextSummary(r *http.Request, task *db.AgentTas
 func (h *Handler) RequireMmxContextSummary(next http.Handler) http.Handler {
 	return h.mmxModuleGate(featureflags.MmxContextSummaryEnabled, next)
 }
+
+// RegisterContextSummaryRoutes registers M-1060 routes on a workspace router.
+func (h *Handler) RegisterContextSummaryRoutes(r chi.Router) {
+	r.With(h.RequireMmxContextSummary).Get("/mmx/context-summaries/candidates", h.ListContextSummaryCandidates)
+	r.With(h.RequireMmxContextSummary).Get("/mmx/context-summaries/{scope_type}/{scope_id}", h.GetContextSummary)
+	r.With(h.RequireMmxContextSummary).Put("/mmx/context-summaries/{scope_type}/{scope_id}", h.PutContextSummary)
+}
