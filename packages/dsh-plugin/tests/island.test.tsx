@@ -1357,10 +1357,14 @@ describe("shadowAppearanceCss", () => {
     );
   });
 
-  it("moves the dark token block onto the host but leaves inner .dark selectors alone", () => {
-    expect(shadowAppearanceCss(".dark { --bg: black; }\n.dark .shiki::before { a: b }")).toBe(
-      ":host(:where(.dark)) { --bg: black; }\n.dark .shiki::before { a: b }",
-    );
+  it("generates both host and original selectors for .dark to support inner elements", () => {
+    const result = shadowAppearanceCss(".dark { --bg: black; }\n.dark .shiki::before { a: b }");
+    // Should have host version AND original for the .dark declaration
+    expect(result).toContain(":host(:where(.dark))");
+    expect(result).toContain(".dark { --bg: black; }");
+    // Should have host version AND original for the descendant selector
+    expect(result).toContain(":host(:where(.dark)) .shiki::before");
+    expect(result).toContain(".dark .shiki::before { a: b }");
   });
 
   it("is not confused by commas and quotes in comments", () => {

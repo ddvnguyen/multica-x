@@ -95,6 +95,16 @@ function rewriteSelector(selector: string): string {
   const tail = body.slice(end);
   const isDocumentElement = first === ":root" || first === "html";
 
+  // For .dark selectors, we need to generate both host and original versions
+  // so inner .dark elements get dark tokens while the island wrapper doesn't
+  // override the theme. Only .dark needs this dual treatment.
+  if (!isDocumentElement && first === ".dark") {
+    const argument = `:where(${first})${rest}`;
+    const host = argument === "" ? ":host" : `:host(${argument})`;
+    // Generate both: host version for island wrapper, original for inner elements
+    return trivia + host + tail + ",\n" + selector;
+  }
+
   // A descendant after a host compound means the selector targets a child of
   // that class, not the island's own wrapper. Keep it as-is so the cascade
   // applies to the inner element, not the host. Trim leading whitespace to
