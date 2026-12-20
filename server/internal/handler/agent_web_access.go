@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/util"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // M-940 S2: temporary per-run web access via Cloudflare Access service tokens.
@@ -153,6 +152,11 @@ func (h *Handler) IssueAgentAccessGrant(w http.ResponseWriter, r *http.Request) 
 		writeErrorCode(w, http.StatusBadRequest, "workspace_required", "X-Workspace-ID is required")
 		return
 	}
+	workspaceUUID, err := util.ParseUUID(workspaceID)
+	if err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "invalid_workspace", "invalid workspace ID")
+		return
+	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxAgentAccessGrantRequestBytes)
 	var req agentAccessGrantRequest
@@ -170,7 +174,7 @@ func (h *Handler) IssueAgentAccessGrant(w http.ResponseWriter, r *http.Request) 
 	userID := r.Header.Get("X-User-ID")
 
 	if !isHostAllowed(host) {
-		h.auditAccessGrant(r.Context(), h.DB, workspaceID, task.ID, task.AgentID, userID, host, "", "", agentAccessGrantAuditOutcomeRefused, "host_not_allowlisted")
+		h.auditAccessGrant(r.Context(), h.DB, workspaceUUID, task.ID, task.AgentID, userID, host, "", "", agentAccessGrantAuditOutcomeRefused, "host_not_allowlisted")
 		writeErrorCode(w, http.StatusForbidden, "host_not_allowed", "host is not in the configured access allowlist")
 		return
 	}
@@ -183,12 +187,12 @@ func (h *Handler) IssueAgentAccessGrant(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var activeCount int
-	if err := h.DB.QueryRow(r.Context(), `SELECT count(*) FROM agent_access_grant WHERE workspace_id=$1 AND task_id=$2 AND revoked_at IS NULL`, workspaceID, task.ID).Scan(&activeCount); err != nil {
+	if err := h.DB.QueryRow(r.Context(), `SELECT count(*) FROM agent_access_grant WHERE workspace_id=$1 AND task_id=$2 AND revoked_at IS NULL`, workspaceUUID, task.ID).Scan(&activeCount); err != nil {
 		writeErrorCode(w, http.StatusInternalServerError, "db_error", "could not check active grants")
 		return
 	}
 	if activeCount >= agentAccessGrantCap {
-		h.auditAccessGrant(r.Context(), h.DB, workspaceID, task.ID, task.AgentID, userID, host, "", "", agentAccessGrantAuditOutcomeRefused, "cap_exceeded")
+		h.auditAccessGrant(r.Context(), h.DB, workspaceUUID, task.ID, task.AgentID, userID, host, "", "", agentAccessGrantAuditOutcomeRefused, "cap_exceeded")
 		writeErrorCode(w, http.StatusForbidden, "grant_cap_exceeded", fmt.Sprintf("task already has %d active access grants (limit %d)", activeCount, agentAccessGrantCap))
 		return
 	}
@@ -204,7 +208,7 @@ func (h *Handler) IssueAgentAccessGrant(w http.ResponseWriter, r *http.Request) 
 	tokenName := fmt.Sprintf("agent-%s-%s-%s", workspaceID[:8], task.ID.String()[:8], host)
 	tok, err := h.CloudflareAccess.CreateServiceToken(r.Context(), tokenName, "1h")
 	if err != nil {
-		h.auditAccessGrant(r.Context(), h.DB, workspaceID, task.ID, task.AgentID, userID, host, "", "", agentAccessGrantAuditOutcomeFailed, "create_token_failed: "+err.Error())
+		h.auditAccessGrant(r.Context(), h.DB, workspaceUUID, task.ID, task.AgentID, userID, host, "", "", agentAccessGrantAuditOutcomeFailed, "create_token_failed: "+err.Error())
 		writeErrorCode(w, http.StatusBadGateway, "token_create_failed", "could not create access token")
 		return
 	}
@@ -213,7 +217,7 @@ func (h *Handler) IssueAgentAccessGrant(w http.ResponseWriter, r *http.Request) 
 	if err := h.DB.QueryRow(r.Context(),
 		`INSERT INTO agent_access_grant (workspace_id, task_id, agent_id, user_id, host, cf_service_token_id, client_id, expires_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-		workspaceID, task.ID, task.AgentID, util.ParseUUIDPtr(userID), host, tok.ID, tok.ClientID, tok.ExpiresAt,
+		workspaceUUID, task.ID, task.AgentID, util.ParseUUIDPtr(userID), host, tok.ID, tok.ClientID, tok.ExpiresAt,
 	).Scan(&grantID); err != nil {
 		// DB insert failed — delete the just-created token. Use a detached context
 		// with a bounded deadline since r.Context() may already be cancelled.
@@ -223,12 +227,12 @@ func (h *Handler) IssueAgentAccessGrant(w http.ResponseWriter, r *http.Request) 
 			slog.Warn("agent access grant: failed to delete orphaned token after DB insert failure",
 				"token_id", tok.ID, "error", delErr)
 		}
-		h.auditAccessGrant(r.Context(), h.DB, workspaceID, task.ID, task.AgentID, userID, host, tok.ID, tok.ClientID, agentAccessGrantAuditOutcomeFailed, "db_insert_failed: "+err.Error())
+		h.auditAccessGrant(r.Context(), h.DB, workspaceUUID, task.ID, task.AgentID, userID, host, tok.ID, tok.ClientID, agentAccessGrantAuditOutcomeFailed, "db_insert_failed: "+err.Error())
 		writeErrorCode(w, http.StatusInternalServerError, "db_error", "could not record access grant")
 		return
 	}
 
-	h.auditAccessGrant(r.Context(), h.DB, workspaceID, task.ID, task.AgentID, userID, host, tok.ID, tok.ClientID, agentAccessGrantAuditOutcomeMinted, "")
+	h.auditAccessGrant(r.Context(), h.DB, workspaceUUID, task.ID, task.AgentID, userID, host, tok.ID, tok.ClientID, agentAccessGrantAuditOutcomeMinted, "")
 
 	resp := agentAccessGrant{
 		Host:         host,
@@ -255,6 +259,11 @@ func (h *Handler) RevokeAgentAccessGrant(w http.ResponseWriter, r *http.Request)
 		writeErrorCode(w, http.StatusBadRequest, "workspace_required", "X-Workspace-ID is required")
 		return
 	}
+	workspaceUUID, err := util.ParseUUID(workspaceID)
+	if err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "invalid_workspace", "invalid workspace ID")
+		return
+	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxAgentAccessGrantRequestBytes)
 	var req agentAccessRevokeRequest
@@ -274,7 +283,7 @@ func (h *Handler) RevokeAgentAccessGrant(w http.ResponseWriter, r *http.Request)
 		RevokedAt   pgtype.Timestamptz `db:"revoked_at"`
 	}
 	q := `SELECT id, task_id, cf_service_token_id, client_id, host, revoked_at FROM agent_access_grant WHERE workspace_id=$1`
-	args := []any{workspaceID}
+	args := []any{workspaceUUID}
 	if req.GrantID != "" {
 		q += ` AND id::text=$2`
 		args = append(args, req.GrantID)
@@ -303,7 +312,7 @@ func (h *Handler) RevokeAgentAccessGrant(w http.ResponseWriter, r *http.Request)
 	defer cleanupCancel()
 	if h.CloudflareAccess != nil && h.CloudflareAccess.Enabled() && row.CfTokenID != "" {
 		if err := h.CloudflareAccess.DeleteServiceToken(cleanupCtx, row.CfTokenID); err != nil {
-			h.auditAccessGrant(r.Context(), h.DB, workspaceID, row.TaskID, task.AgentID, userID, row.Host, row.CfTokenID, row.ClientID, agentAccessGrantAuditOutcomeFailed, "delete_token_failed: "+err.Error())
+			h.auditAccessGrant(r.Context(), h.DB, workspaceUUID, row.TaskID, task.AgentID, userID, row.Host, row.CfTokenID, row.ClientID, agentAccessGrantAuditOutcomeFailed, "delete_token_failed: "+err.Error())
 			writeErrorCode(w, http.StatusBadGateway, "delete_token_failed", "could not delete upstream access token; grant remains active")
 			return
 		}
@@ -313,16 +322,16 @@ func (h *Handler) RevokeAgentAccessGrant(w http.ResponseWriter, r *http.Request)
 		writeErrorCode(w, http.StatusInternalServerError, "db_error", "could not mark grant revoked")
 		return
 	}
-	h.auditAccessGrant(r.Context(), h.DB, workspaceID, row.TaskID, task.AgentID, userID, row.Host, row.CfTokenID, row.ClientID, agentAccessGrantAuditOutcomeRevoked, "")
+	h.auditAccessGrant(r.Context(), h.DB, workspaceUUID, row.TaskID, task.AgentID, userID, row.Host, row.CfTokenID, row.ClientID, agentAccessGrantAuditOutcomeRevoked, "")
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": true, "grant_id": util.FormatUUID(row.ID)})
 }
 
 func (h *Handler) auditAccessGrant(ctx context.Context, exec dbExecutor, workspaceID pgtype.UUID, taskID pgtype.UUID, agentID pgtype.UUID, userID string, host, cfTokenID, clientID, outcome, reason string) {
-	_ = exec.QueryRow(ctx,
+	_, _ = exec.Exec(ctx,
 		`INSERT INTO agent_access_grant_audit (workspace_id, task_id, agent_id, user_id, host, cf_service_token_id, client_id, outcome, reason)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 		workspaceID, taskID, agentID, util.ParseUUIDPtr(userID), host, cfTokenID, clientID, outcome, reason,
-	).Exec()
+	)
 }
 
 // RevokeAgentAccessGrantsForTask revokes all active grants for a task. It is
@@ -375,14 +384,12 @@ func (h *Handler) RevokeAgentAccessGrantsForTask(ctx context.Context, taskID pgt
 
 // SweepExpiredAgentAccessGrants deletes upstream tokens for expired grants that
 // were not revoked at task end. It also sweeps grants for ended tasks before
-// their expires_at to prevent indefinite credential survival. Uses a detached
-// context; on delete failure it does NOT set revoked_at and audits the failure
-// so a later sweep can retry.
-func (h *Handler) SweepExpiredAgentAccessGrants() int {
+// their expires_at to prevent indefinite credential survival. On delete failure
+// it does NOT set revoked_at and audits the failure so a later sweep can retry.
+func (h *Handler) SweepExpiredAgentAccessGrants(ctx context.Context) int {
 	if h == nil {
 		return 0
 	}
-	ctx := context.Background()
 
 	// Part 1: expired grants that were never revoked.
 	rows, err := h.DB.Query(ctx, `SELECT id, cf_service_token_id FROM agent_access_grant WHERE revoked_at IS NULL AND expires_at IS NOT NULL AND expires_at < now()`)

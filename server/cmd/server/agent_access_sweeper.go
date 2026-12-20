@@ -19,7 +19,7 @@ func runAgentAccessSweeper(ctx context.Context, h *handler.Handler) {
 			return
 		case <-ticker.C:
 			sweepCtx, cancel := context.WithTimeout(ctx, time.Minute)
-			n := handler.SweepExpiredAgentAccessGrants(sweepCtx, h)
+			n := h.SweepExpiredAgentAccessGrants(sweepCtx)
 			if n > 0 {
 				slog.Debug("agent access sweep revoked expired grants", "count", n)
 			}
