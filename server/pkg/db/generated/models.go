@@ -2050,6 +2050,13 @@ type MemberSearchAccess struct {
 	ChangedAt   pgtype.Timestamptz `json:"changed_at"`
 }
 
+type MmxAgentSkillLoadMode struct {
+	AgentID   pgtype.UUID        `json:"agent_id"`
+	SkillID   pgtype.UUID        `json:"skill_id"`
+	LoadMode  string             `json:"load_mode"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type MmxAgentTaskInstance struct {
 	TaskID     pgtype.UUID        `json:"task_id"`
 	InstanceID pgtype.UUID        `json:"instance_id"`

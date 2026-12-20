@@ -3935,10 +3935,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// raw row, so a Mika that implements a Role keeps its Role instructions.
 		resp.Agent.Instructions = service.ComposeMikaInstructions(agent.Name, composition.InstructionsFor(agent.Instructions))
 	}
+	// M-1071: count only workspace skills so the deferred pointer below does
+	// not treat product built-ins as part of the workspace catalog.
+	mmxHydratedSkills := 0
 	if useSkillRefs {
 		_, skillRefs, err := h.TaskService.LoadComposedSkillBundles(r.Context(), composition, agent, agent.SystemKey.String, legacySkillRedirects)
 		if err != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
+		}
+		for _, ref := range skillRefs {
+			if ref.Source == skillbundle.SourceWorkspace {
+				mmxHydratedSkills++
+			}
 		}
 		agentSkillCount = len(skillRefs)
 		resp.Agent.SkillRefs = skillRefs
@@ -3947,11 +3955,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if err != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
 		}
+		mmxHydratedSkills = len(skills)
 		agentSkillCount = len(skills)
 		builtinSkills := h.TaskService.BuiltinSkills(agent.SystemKey.String, legacySkillRedirects)
 		builtinSkillCount = len(builtinSkills)
 		skills = append(skills, builtinSkills...)
 		resp.Agent.Skills = skills
+	}
+	// M-1071: a one-line, constant-size cue so deferred skills stay discoverable
+	// without hydrating their frontmatter into this run. Appended after the
+	// Mika composition so it cannot be overwritten by a later layer.
+	if hint := h.TaskService.MmxDeferredSkillHint(r.Context(), agent.WorkspaceID, mmxHydratedSkills); hint != "" {
+		resp.Agent.Instructions += "\n\n" + hint
 	}
 	if !claimResponseAgentIdentityMatches(resp) {
 		responseAgentID := ""
