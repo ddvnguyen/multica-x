@@ -368,7 +368,7 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 	}
 
 	runCtx, cancel := runContext(ctx, opts.Timeout)
-	args := dshLaunchArgs()
+	args := dshLaunchArgsFor(opts)
 
 	// S3-C (M-139): a detached run binds no daemon pipe — the pipes die with
 	// the daemon and would SIGPIPE a surviving child. See dsh_detached.go. Off
