@@ -115,7 +115,6 @@ type Client struct {
 	version  string
 	os       string
 
-	detachedRuntime  bool
 	instanceID       string
 	aliveInstanceIDs []string
 
@@ -192,15 +191,15 @@ func (c *Client) setIdentityHeaders(req *http.Request) {
 	if c.os != "" {
 		req.Header.Set("X-Client-OS", c.os)
 	}
-	req.Header.Set("X-Client-Capabilities", daemonHTTPClientCapabilities(c.detachedRuntime))
+	req.Header.Set("X-Client-Capabilities", daemonHTTPClientCapabilities())
 }
 
 // daemonClientCapabilities is the X-Client-Capabilities value the daemon
 // advertises on the WS handshake. A claim built over WS gets the common
 // capability gating plus WS-only scheduling metadata. rpc-v1 advertises WS
 // request/response support (MUL-4257).
-func daemonClientCapabilities(detached bool) string {
-	return strings.Join(append(daemonCommonCapabilities(detached),
+func daemonClientCapabilities() string {
+	return strings.Join(append(daemonCommonCapabilities(),
 		protocol.DaemonCapabilityClaimPollHintsV1,
 	), ",")
 }
@@ -209,12 +208,12 @@ func daemonClientCapabilities(detached bool) string {
 // responses cannot drive the healthy-WS scheduler. Advertising it there would
 // make the server run the deferred-task hint query only for the daemon to ignore
 // the result.
-func daemonHTTPClientCapabilities(detached bool) string {
-	return strings.Join(daemonCommonCapabilities(detached), ",")
+func daemonHTTPClientCapabilities() string {
+	return strings.Join(daemonCommonCapabilities(), ",")
 }
 
-func daemonCommonCapabilities(detached bool) []string {
-	caps := []string{
+func daemonCommonCapabilities() []string {
+	return []string{
 		protocol.DaemonCapabilityForceRecheckV1,
 		protocol.DaemonCapabilitySkillBundlesV1,
 		protocol.DaemonCapabilityCoalescedCommentsV1,
@@ -230,21 +229,11 @@ func daemonCommonCapabilities(detached bool) []string {
 		protocol.DaemonCapabilityDocCommentV1,
 		protocol.DaemonCapabilityLarkCLIAutoInstallV1,
 	}
-	if detached {
-		caps = append(caps, protocol.DaemonCapabilityDetachedRuntimeV1)
-	}
-	return caps
 }
 
 // SetToken sets the auth token for authenticated requests.
 func (c *Client) SetToken(token string) {
 	c.token = token
-}
-
-// SetDetachedRuntime toggles advertisement of the detached-runtime capability
-// (S3-C, M-139). Must be called before registration/claim traffic.
-func (c *Client) SetDetachedRuntime(enabled bool) {
-	c.detachedRuntime = enabled
 }
 
 // Token returns the current auth token.
@@ -1027,30 +1016,10 @@ func (c *Client) RecordTaskSummaryDecision(ctx context.Context, taskID string, r
 	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/summary-decision", taskID), record, nil)
 }
 
-// RunningDetachedTask is a task the server still records as running on a
-// detached-capable runtime, as reported by recover-orphans.
-type RunningDetachedTask struct {
-	TaskID    string `json:"task_id"`
-	WorkDir   string `json:"work_dir"`
-	SessionID string `json:"session_id"`
-}
-
-// RecoverOrphansResult is the recover-orphans response. For a detached-capable
-// runtime the server fails nothing and instead lists RunningDetached so the
-// daemon can re-attach to (or finalize) each task's scope. Servers that predate
-// the field leave RunningDetached empty.
-type RecoverOrphansResult struct {
-	Orphaned        int                   `json:"orphaned"`
-	Retried         int                   `json:"retried"`
-	Detached        bool                  `json:"detached"`
-	RunningDetached []RunningDetachedTask `json:"running_detached"`
-}
-
 // RecoverOrphans tells the server to fail any dispatched/running tasks the
 // previous daemon process for this runtime left behind. The server will
-// auto-retry eligible tasks. A detached-capable runtime's running tasks are
-// not failed; they are returned in RecoverOrphansResult.RunningDetached.
-func (c *Client) RecoverOrphans(ctx context.Context, runtimeID string) (RecoverOrphansResult, error) {
+// auto-retry eligible tasks.
+func (c *Client) RecoverOrphans(ctx context.Context, runtimeID string) error {
 	return c.RecoverOrphansWithAlive(ctx, runtimeID, c.aliveInstanceIDs)
 }
 

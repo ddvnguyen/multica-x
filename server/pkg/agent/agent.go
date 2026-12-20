@@ -52,10 +52,6 @@ type StepTelemetry struct {
 
 // ExecOptions configures a single execution.
 type ExecOptions struct {
-	// DetachedStarted is called after a dsh scope launcher starts successfully.
-	DetachedStarted func()
-	// PreserveDetached reports whether cancellation is a daemon shutdown.
-	PreserveDetached func() bool
 	// SkillInvocation is set only for validated member-authored skill selections.
 	SkillInvocation *SkillInvocation
 	// EnableTaskSupplement installs provider hooks only for runs whose daemon/server

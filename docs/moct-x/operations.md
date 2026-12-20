@@ -88,12 +88,11 @@ nonexistent path there once the split is applied on the host.
 - **Rollback:** restore the previous `m828` drop-in
   (`MULTICA_DSH_PATH=<dsh-wrapper>`, `MESSAGE_SINK=dsh`), restart the
   main daemon, and stop the generational units.
-- **Not yet done:** the disabled S3-C detached scope
+- **Detached scope removed:** the S3-C detached recovery path
   (`server/pkg/agent/dsh_detached*.go`,
-  `server/internal/daemon/detached_recover.go`) is deleted only after a
-  live blue-green rollout proves the lane checks (long task survives a
-  backend restart and a `<gen+1>` rollout, successor runs concurrently,
-  predecessor exits 0 on idle); until then it remains the fallback.
+  `server/internal/daemon/detached_recover.go`) has been deleted now that
+  the live blue-green rollout has proved the lane checks; the generational
+  drain-and-retire rollout is the only recovery path.
 
 ## Unverified
 

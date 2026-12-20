@@ -5250,10 +5250,6 @@ WHERE (
    OR (
     status = 'running'
     AND started_at < now() - make_interval(secs => $3::double precision)
-    AND NOT EXISTS (
-      SELECT 1 FROM agent_runtime r WHERE r.id = agent_task_queue.runtime_id
-        AND r.provider = 'dsh' AND r.metadata -> 'capabilities' ? 'detached-runtime-v1'
-    )
     AND NOT COALESCE((
       SELECT r.status = 'online'
            OR COALESCE(r.last_seen_at, r.updated_at) >=
@@ -5262,19 +5258,6 @@ WHERE (
       WHERE r.id = agent_task_queue.runtime_id
     ), false)
   )
-   OR (
-    status = 'running'
-    AND $4::double precision > 0
-    AND started_at < now() - make_interval(secs => $4::double precision)
-    AND EXISTS (
-      SELECT 1 FROM agent_runtime r
-      WHERE r.id = agent_task_queue.runtime_id
-        AND r.provider = 'dsh'
-        AND r.metadata -> 'capabilities' ? 'detached-runtime-v1'
-        AND COALESCE(r.last_seen_at, r.updated_at) <
-            now() - make_interval(secs => $2::double precision)
-    )
-  )
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id, is_warm_resume, warm_wait_until
 `
 
@@ -5282,7 +5265,6 @@ type FailStaleTasksParams struct {
 	DispatchTimeoutSecs       float64 `json:"dispatch_timeout_secs"`
 	RuntimeReconnectGraceSecs float64 `json:"runtime_reconnect_grace_secs"`
 	RunningTimeoutSecs        float64 `json:"running_timeout_secs"`
-	DetachedTimeoutSecs       float64 `json:"detached_timeout_secs"`
 }
 
 // Fails tasks stuck in dispatched/running beyond the given thresholds.
@@ -5332,24 +5314,8 @@ type FailStaleTasksParams struct {
 // S1-A1: 'blocked' also excluded — a parked task waits for a human, not for
 // a liveness signal; no wall clock may reap it. Cancellation is the only exit
 // besides the answer/verdict re-queue.
-//
-// S3-C (M-139): the last branch is the detached-runtime backstop. A detached
-// run executes in its own transient systemd scope, so a restarted daemon can
-// no longer observe the orphaned row it left behind. The bound applies only to
-// a detached-capable runtime whose heartbeat is stale (older than the
-// reconnect grace, same predicate as the legacy running branch): a live
-// runtime's tasks are never failed by it, however long a healthy run takes.
-// A restarted daemon watches and reports recoverable detached runs. A skipped
-// run remains running while its daemon heartbeats; this bound requires a stale
-// heartbeat and therefore cannot recover an unreadable run on a live daemon.
-// @detached_timeout_secs <= 0 disables the branch.
 func (q *Queries) FailStaleTasks(ctx context.Context, arg FailStaleTasksParams) ([]AgentTaskQueue, error) {
-	rows, err := q.db.Query(ctx, failStaleTasks,
-		arg.DispatchTimeoutSecs,
-		arg.RuntimeReconnectGraceSecs,
-		arg.RunningTimeoutSecs,
-		arg.DetachedTimeoutSecs,
-	)
+	rows, err := q.db.Query(ctx, failStaleTasks, arg.DispatchTimeoutSecs, arg.RuntimeReconnectGraceSecs, arg.RunningTimeoutSecs)
 	if err != nil {
 		return nil, err
 	}
@@ -9063,44 +9029,6 @@ func (q *Queries) ListQueuedRunClaimFences(ctx context.Context, issueID pgtype.U
 	return items, nil
 }
 
-const listRunningTasksForRuntime = `-- name: ListRunningTasksForRuntime :many
-SELECT id, work_dir, session_id
-FROM agent_task_queue
-WHERE runtime_id = $1 AND status = 'running'
-ORDER BY started_at ASC NULLS LAST, id
-`
-
-type ListRunningTasksForRuntimeRow struct {
-	ID        pgtype.UUID `json:"id"`
-	WorkDir   pgtype.Text `json:"work_dir"`
-	SessionID pgtype.Text `json:"session_id"`
-}
-
-// Lists the tasks the server believes are executing on a runtime. A restarted
-// daemon of a detached-capable runtime (S3-C) does not know which of its
-// scopes still belong to a live run; recover-orphans hands it this list so it
-// can re-attach to or finalize each one. Callers must have authorized the
-// runtime already.
-func (q *Queries) ListRunningTasksForRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]ListRunningTasksForRuntimeRow, error) {
-	rows, err := q.db.Query(ctx, listRunningTasksForRuntime, runtimeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListRunningTasksForRuntimeRow{}
-	for rows.Next() {
-		var i ListRunningTasksForRuntimeRow
-		if err := rows.Scan(&i.ID, &i.WorkDir, &i.SessionID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRuntimelessTierTasks = `-- name: ListRuntimelessTierTasks :many
 SELECT DISTINCT ON (atq.agent_id, COALESCE((atq.context->>'requested_tier_id')::uuid, CASE WHEN atq.tier_explicit THEN atq.tier_id END, '00000000-0000-0000-0000-000000000000'::uuid)) atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority, atq.dispatched_at, atq.started_at, atq.completed_at, atq.result, atq.error, atq.created_at, atq.context, atq.runtime_id, atq.session_id, atq.work_dir, atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id, atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason, atq.trigger_summary, atq.force_fresh_session, atq.is_leader_task, atq.wait_reason, atq.initiator_user_id, atq.handoff_note, atq.prepare_lease_expires_at, atq.squad_id, atq.runtime_mcp_overlay, atq.escalation_for_task_id, atq.fire_at, atq.originator_user_id, atq.runtime_connected_apps, atq.coalesced_comment_ids, atq.delivered_comment_ids, atq.chat_input_task_id, atq.chat_finalize_deferred_at, atq.originator_source, atq.delegated_from_task_id, atq.retry_of_task_id, atq.rerun_of_task_id, atq.rule_version_id, atq.trigger_evidence_kind, atq.trigger_evidence_ref_id, atq.accountable_user_id, atq.session_rollout_missing, atq.retired_session_id, atq.quick_actions_disabled, atq.regenerate_quick_actions_for, atq.branch_name, atq.durable_work_dir, atq.channel_context_revision, atq.comment_thread_id, atq.cancelled_by_type, atq.cancelled_by_id, atq.cancelled_by_name, atq.issue_snapshot, atq.workflow_step, atq.usage_squad_id, atq.doc_id, atq.doc_thread_id, atq.doc_comment_id, atq.transcript_purged_at, atq.transcript_purged_by, atq.first_dispatched_at, atq.account_id, atq.model_override, atq.thinking_level_override, atq.service_tier_override, atq.tier_id, atq.tier_parked, atq.tier_explicit, atq.tier_quality_fallback, atq.tier_quality_unverified, atq.tier_member_id, atq.is_warm_resume, atq.warm_wait_until
 FROM agent_task_queue atq
@@ -12565,10 +12493,6 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 // task is parked by design, not an orphan of a dead daemon. It survives the
 // restart so the human can still answer; the answer's resume task then starts
 // fresh if the park report never recorded a session (documented degradation).
-//
-// S3-C (M-139): a detached-capable runtime never reaches this query — the
-// handler returns before it and the sweeper's detached branch bounds those
-// running rows instead (see FailStaleTasks below).
 func (q *Queries) RecoverOrphanedTasksForRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]AgentTaskQueue, error) {
 	rows, err := q.db.Query(ctx, recoverOrphanedTasksForRuntime, runtimeID)
 	if err != nil {
