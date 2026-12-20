@@ -594,6 +594,7 @@ type AgentTaskResponse struct {
 	// than the Default (MUL-7420). Absent keeps the brief unchanged.
 	ProjectWorkflow    *TaskProjectWorkflowData `json:"project_workflow,omitempty"`
 	DecisionRecords    []TaskDecisionRecordData `json:"decision_records,omitempty"`
+	ContextSummary     *ContextSummaryPayload   `json:"context_summary,omitempty"`
 	ThreadName         string                   `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
 	Status             string                   `json:"status"`
 	Priority           int32                    `json:"priority"`

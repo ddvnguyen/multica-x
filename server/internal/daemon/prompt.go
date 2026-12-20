@@ -548,7 +548,7 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 	for _, apply := range options {
 		apply(&opts)
 	}
-	body := buildPromptBodyWithOptions(task, provider, opts)
+	body := appendContextSummaryHint(buildPromptBodyWithOptions(task, provider, opts), task)
 	if opts.freebuffDesktop {
 		const oldIntro = "You are running as a local coding agent for a Multica workspace.\n\n"
 		if rest, ok := strings.CutPrefix(body, oldIntro); ok {
