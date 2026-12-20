@@ -116,20 +116,6 @@ type AgentAccessGrantAudit struct {
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 }
 
-type AgentAccessTokenAudit struct {
-	ID               pgtype.UUID        `json:"id"`
-	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
-	TaskID           pgtype.UUID        `json:"task_id"`
-	AgentID          pgtype.UUID        `json:"agent_id"`
-	UserID           pgtype.UUID        `json:"user_id"`
-	Host             string             `json:"host"`
-	CfServiceTokenID string             `json:"cf_service_token_id"`
-	ClientID         string             `json:"client_id"`
-	Outcome          string             `json:"outcome"`
-	Reason           string             `json:"reason"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-}
-
 type AgentApp struct {
 	ID           pgtype.UUID        `json:"id"`
 	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
@@ -427,20 +413,6 @@ type AgentToken struct {
 	Revoked     bool               `json:"revoked"`
 	LastUsedAt  pgtype.Timestamptz `json:"last_used_at"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-}
-
-type AgentWebAccessAudit struct {
-	ID               pgtype.UUID        `json:"id"`
-	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
-	TaskID           pgtype.UUID        `json:"task_id"`
-	AgentID          pgtype.UUID        `json:"agent_id"`
-	UserID           pgtype.UUID        `json:"user_id"`
-	Host             string             `json:"host"`
-	CfServiceTokenID string             `json:"cf_service_token_id"`
-	ClientID         string             `json:"client_id"`
-	Outcome          string             `json:"outcome"`
-	Reason           string             `json:"reason"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 }
 
 type AppActionRequest struct {
