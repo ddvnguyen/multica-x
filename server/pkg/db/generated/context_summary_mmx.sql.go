@@ -30,6 +30,18 @@ func (q *Queries) CountCommentsSinceWatermark(ctx context.Context, arg CountComm
 	return column_1, err
 }
 
+const deleteMmxContextSummariesByWorkspace = `-- name: DeleteMmxContextSummariesByWorkspace :exec
+DELETE FROM mmx_context_summary WHERE workspace_id = $1
+`
+
+// mmx_context_summary is an MMX-owned table with no FK to workspace (own-table
+// rule). Workspace teardown removes its rows explicitly; the manifest test only
+// classifies the table, it does not delete anything.
+func (q *Queries) DeleteMmxContextSummariesByWorkspace(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMmxContextSummariesByWorkspace, workspaceID)
+	return err
+}
+
 const deleteMmxContextSummary = `-- name: DeleteMmxContextSummary :exec
 DELETE FROM mmx_context_summary
 WHERE workspace_id = $1 AND scope_type = $2 AND scope_id = $3
@@ -79,7 +91,7 @@ func (q *Queries) GetMmxContextSummary(ctx context.Context, arg GetMmxContextSum
 
 const listStaleIssueSummaryCandidates = `-- name: ListStaleIssueSummaryCandidates :many
 WITH issues AS (
-    SELECT i.id, i.workspace_id, i.updated_at
+    SELECT i.id, i.workspace_id, i.project_id, i.updated_at
     FROM issue i
     WHERE i.workspace_id = $4::uuid
       AND i.status NOT IN ('done', 'cancelled')
@@ -93,12 +105,14 @@ WITH issues AS (
     SELECT c.issue_id,
            count(*)::bigint AS total_comments,
            count(*) FILTER (WHERE s.watermark_at IS NULL OR c.created_at > s.watermark_at)::bigint AS new_comments,
-           COALESCE(sum(length(c.content)) FILTER (WHERE s.watermark_at IS NULL OR c.created_at > s.watermark_at), 0)::bigint AS new_chars
+           COALESCE(sum(char_length(c.content)) FILTER (WHERE s.watermark_at IS NULL OR c.created_at > s.watermark_at), 0)::bigint AS new_chars
     FROM comment c
     LEFT JOIN summaries s ON s.scope_id = c.issue_id
+    WHERE c.workspace_id = $4::uuid
     GROUP BY c.issue_id
 )
 SELECT i.id AS issue_id,
+       i.project_id,
        COALESCE(cs.total_comments, 0)::bigint AS total_comments,
        COALESCE(cs.new_comments, 0)::bigint AS new_comments,
        COALESCE(cs.new_chars, 0)::bigint AS new_chars
@@ -123,6 +137,7 @@ type ListStaleIssueSummaryCandidatesParams struct {
 
 type ListStaleIssueSummaryCandidatesRow struct {
 	IssueID       pgtype.UUID `json:"issue_id"`
+	ProjectID     pgtype.UUID `json:"project_id"`
 	TotalComments int64       `json:"total_comments"`
 	NewComments   int64       `json:"new_comments"`
 	NewChars      int64       `json:"new_chars"`
@@ -145,6 +160,7 @@ func (q *Queries) ListStaleIssueSummaryCandidates(ctx context.Context, arg ListS
 		var i ListStaleIssueSummaryCandidatesRow
 		if err := rows.Scan(
 			&i.IssueID,
+			&i.ProjectID,
 			&i.TotalComments,
 			&i.NewComments,
 			&i.NewChars,

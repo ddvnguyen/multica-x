@@ -19,9 +19,15 @@ RETURNING id, workspace_id, scope_type, scope_id, summary_md, watermark_item_id,
 DELETE FROM mmx_context_summary
 WHERE workspace_id = $1 AND scope_type = $2 AND scope_id = $3;
 
+-- name: DeleteMmxContextSummariesByWorkspace :exec
+-- mmx_context_summary is an MMX-owned table with no FK to workspace (own-table
+-- rule). Workspace teardown removes its rows explicitly; the manifest test only
+-- classifies the table, it does not delete anything.
+DELETE FROM mmx_context_summary WHERE workspace_id = $1;
+
 -- name: ListStaleIssueSummaryCandidates :many
 WITH issues AS (
-    SELECT i.id, i.workspace_id, i.updated_at
+    SELECT i.id, i.workspace_id, i.project_id, i.updated_at
     FROM issue i
     WHERE i.workspace_id = sqlc.arg(workspace_id)::uuid
       AND i.status NOT IN ('done', 'cancelled')
@@ -35,12 +41,14 @@ WITH issues AS (
     SELECT c.issue_id,
            count(*)::bigint AS total_comments,
            count(*) FILTER (WHERE s.watermark_at IS NULL OR c.created_at > s.watermark_at)::bigint AS new_comments,
-           COALESCE(sum(length(c.content)) FILTER (WHERE s.watermark_at IS NULL OR c.created_at > s.watermark_at), 0)::bigint AS new_chars
+           COALESCE(sum(char_length(c.content)) FILTER (WHERE s.watermark_at IS NULL OR c.created_at > s.watermark_at), 0)::bigint AS new_chars
     FROM comment c
     LEFT JOIN summaries s ON s.scope_id = c.issue_id
+    WHERE c.workspace_id = sqlc.arg(workspace_id)::uuid
     GROUP BY c.issue_id
 )
 SELECT i.id AS issue_id,
+       i.project_id,
        COALESCE(cs.total_comments, 0)::bigint AS total_comments,
        COALESCE(cs.new_comments, 0)::bigint AS new_comments,
        COALESCE(cs.new_chars, 0)::bigint AS new_chars

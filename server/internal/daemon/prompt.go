@@ -548,7 +548,7 @@ func BuildPrompt(task Task, provider string, options ...PromptOption) string {
 	for _, apply := range options {
 		apply(&opts)
 	}
-	body := buildPromptBodyWithOptions(task, provider, opts)
+	body := appendContextSummaryHint(buildPromptBodyWithOptions(task, provider, opts), task)
 	if opts.freebuffDesktop {
 		const oldIntro = "You are running as a local coding agent for a Multica workspace.\n\n"
 		if rest, ok := strings.CutPrefix(body, oldIntro); ok {
@@ -1054,8 +1054,6 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 	} else {
 		fmt.Fprintf(&b, "Read the discussion: scan with `multica issue comment list %s --roots-only --summary --compact --output json`, then expand what matters with `--thread <thread-id> --tail 30 --compact`.\n\n", task.IssueID)
 	}
-
-	if !resumed && task.ContextSummary != nil { b.WriteString(execenv.BuildContextSummaryHint(task.IssueID, task.ContextSummary)) }
 	// Reply routing. When this run coalesced comments spanning MORE THAN ONE
 	// root thread, answer each thread in its own thread instead of dumping one
 	// merged comment (MUL-4348). Same-thread follow-ups collapse to a single

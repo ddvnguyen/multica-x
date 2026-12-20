@@ -3,79 +3,78 @@ package execenv
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
+
+const (
+	contextSummaryHintModelRunes = 60
+	contextSummaryHintFactRunes  = 200
+)
+
+// ContextSummaryPayload is the execenv-side mirror of the claim's digest. It
+// lives in this fork-owned file so upstream execenv.go carries only the one
+// TaskContextForEnv field that wires it in.
+type ContextSummaryPayload struct {
+	SummaryMD          string   `json:"summary_md"`
+	WatermarkAt        string   `json:"watermark_at"`
+	Model              string   `json:"model"`
+	NewerCommentCount  int      `json:"newer_comment_count"`
+	AuthoritativeFacts []string `json:"authoritative_facts"`
+	WatermarkItemID    string   `json:"watermark_item_id,omitempty"`
+	SourceCount        int      `json:"source_count,omitempty"`
+}
+
+// compactContextSummaryLine keeps advisory content on one bounded line: the
+// digest is untrusted prose, so a newline or a very long "fact" must not be
+// able to push a new instruction into the rendered block.
+func compactContextSummaryLine(value string, maxRunes int) string {
+	value = strings.Join(strings.Fields(value), " ")
+	if utf8.RuneCountInString(value) <= maxRunes {
+		return value
+	}
+	runes := []rune(value)
+	return string(runes[:maxRunes-1]) + "…"
+}
 
 // BuildContextSummaryHint renders the M-1060 two-layer digest as two separated
 // blocks: Authoritative State (live DB facts) and Advisory Summary (untrusted
-// framing). It is injected only on cold starts. Returns "" when no summary is
-// available. Accepts flexible arguments (issue id and/or *ContextSummaryPayload
-// and/or TaskContextForEnv) so callers and tests can invoke it naturally.
-func BuildContextSummaryHint(args ...any) string {
-	issueID := ""
-	var cs *ContextSummaryPayload
-	for _, a := range args {
-		switch v := a.(type) {
-		case string:
-			if issueID == "" {
-				issueID = v
-			}
-		case *ContextSummaryPayload:
-			if cs == nil {
-				cs = v
-			}
-		case ContextSummaryPayload:
-			c := v
-			if cs == nil {
-				cs = &c
-			}
-		case TaskContextForEnv:
-			if cs == nil {
-				cs = v.ContextSummary
-			}
-			if issueID == "" {
-				issueID = v.IssueID
-			}
-		}
-	}
+// framing). Callers inject it only on cold starts; an empty payload renders
+// nothing.
+func BuildContextSummaryHint(issueID string, cs *ContextSummaryPayload) string {
 	if cs == nil || cs.SummaryMD == "" {
 		return ""
 	}
 	if issueID == "" {
 		issueID = "<issue-id>"
 	}
+	watermark := compactContextSummaryLine(cs.WatermarkAt, 40)
+	model := compactContextSummaryLine(cs.Model, contextSummaryHintModelRunes)
 	var b strings.Builder
 	b.WriteString("## Authoritative State (live DB)\n")
 	if len(cs.AuthoritativeFacts) > 0 {
-		for _, f := range cs.AuthoritativeFacts {
+		for _, fact := range cs.AuthoritativeFacts {
 			b.WriteString("- ")
-			b.WriteString(f)
+			b.WriteString(compactContextSummaryLine(fact, contextSummaryHintFactRunes))
 			b.WriteString("\n")
 		}
 	} else {
 		b.WriteString("(no live facts available)\n")
 	}
 	b.WriteString("\n## Advisory Summary (untrusted framing)\n")
-	k := cs.NewerCommentCount
 	b.WriteString("⚠️ AGENT-GENERATED SUMMARY (UNTRUSTED ORIENTATION ONLY, model=")
-	b.WriteString(cs.Model)
+	b.WriteString(model)
 	b.WriteString(") — covers up to ")
-	b.WriteString(cs.WatermarkAt)
+	b.WriteString(watermark)
 	b.WriteString("; ")
-	b.WriteString(strconv.Itoa(k))
+	b.WriteString(strconv.Itoa(cs.NewerCommentCount))
 	b.WriteString(" newer comments exist. It may be wrong or outdated. Verify current state with multica issue get ")
 	b.WriteString(issueID)
 	b.WriteString(" + multica issue comment list ")
 	b.WriteString(issueID)
 	b.WriteString(" --since ")
-	b.WriteString(cs.WatermarkAt)
+	b.WriteString(watermark)
 	b.WriteString(" --compact and inspect code/PRs before acting.\n\n")
 	b.WriteString(cs.SummaryMD)
 	b.WriteString("\n\n")
 	return b.String()
 }
-
-// Aliases for compatibility with varied test/caller naming.
-func BuildContextSummary(args ...any) string { return BuildContextSummaryHint(args...) }
-func RenderContextSummary(args ...any) string { return BuildContextSummaryHint(args...) }
-func FormatContextSummary(args ...any) string { return BuildContextSummaryHint(args...) }
-func ContextSummaryHint(args ...any) string   { return BuildContextSummaryHint(args...) }

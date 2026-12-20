@@ -57,4 +57,3 @@ func (h *Handler) RequireMmxSessionPolicy(next http.Handler) http.Handler {
 func (h *Handler) mmxSessionPolicyEnabled(ctx context.Context) bool {
 	return featureflags.MmxSessionPolicyEnabled(ctx, h.FeatureFlags)
 }
-
