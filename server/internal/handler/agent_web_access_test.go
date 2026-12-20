@@ -692,7 +692,7 @@ func TestIssueAgentAccessGrant_AuditFailureFailsClosed(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = testutil.ExecDDL(context.Background(), testPool, fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON agent_access_grant_audit`, triggerName))
-		_, _ = testutil.ExecDDL(context.Background(), testPool, fmt.Sprintf(`DROP FUNCTION IF EXISTS %s()`, funcName))
+		testutil.ExecDDL(context.Background(), testPool, fmt.Sprintf(`DROP FUNCTION IF EXISTS %s()`, funcName))
 	})
 	rec := httptest.NewRecorder()
 	h.IssueAgentAccessGrant(rec, webAccessRequest(t, taskID, "/api/agent/access/grant", `{"host":"alpha.example.test"}`))
