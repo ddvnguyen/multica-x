@@ -43,6 +43,11 @@ type TierTriggerOverride struct {
 	// the just-failed member. Like the thread fields, it never counts for
 	// IsZero and never stamps tier_explicit.
 	SkipWarmAffinity bool
+
+	// M-1066 B4: when re-resolving an expired warm wait, disallow re-pinning
+	// to a busy member so the task moves to a free tier instead of
+	// re-pinning the same busy member for another park window.
+	DisallowWarmWait bool
 }
 
 func (o TierTriggerOverride) IsZero() bool {

@@ -3,5 +3,5 @@
   "upstream_tag": "v0.16.1",
   "modified_files": 1020,
   "changed_lines": 72188,
-  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it."
+  "note": "72074 after M-1066 review call sites; +114 for M-1032 CI runner setup (decideRunner tests, ci.yml branch filters, runner documentation in fork-only docs/moct-x/ci-runner-setup.md). Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline; lower this when a seam extraction shrinks the fork diff."
 }

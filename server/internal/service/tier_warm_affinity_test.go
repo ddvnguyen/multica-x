@@ -152,7 +152,7 @@ func TestWarmAffinity_CoolingMemberFallsBack(t *testing.T) {
 	wantTier935(t, w, res, w.cheapTier, w.cheapMember, "cooling falls back")
 }
 
-func TestWarmAffinity_FullMemberFallsBack(t *testing.T) {
+func TestWarmAffinity_FullMemberWaits(t *testing.T) {
 	w := newWarm935Setup(t)
 	// Shrink the warm member to one slot and occupy it with a running row.
 	if _, err := w.s.pool.Exec(context.Background(),
@@ -167,7 +167,10 @@ func TestWarmAffinity_FullMemberFallsBack(t *testing.T) {
 	})
 	w.seedWarmSession(t, "sess-full", nil)
 	res := w.resolve(t, TierTriggerOverride{})
-	wantTier935(t, w, res, w.cheapTier, w.cheapMember, "full falls back, never waits")
+	wantTier935(t, w, res, w.warmTier, w.warmMember, "full warm member pins until its cache expires")
+	if !res.isWarmResume || !res.warmWaitUntil.Valid || !res.warmWaitUntil.Time.After(time.Now()) {
+		t.Fatalf("busy warm member must carry is_warm_resume and a future warm_wait_until: %+v", res)
+	}
 }
 
 func TestWarmAffinity_OfflineRuntimeFallsBack(t *testing.T) {
@@ -181,10 +184,10 @@ func TestWarmAffinity_OfflineRuntimeFallsBack(t *testing.T) {
 	wantTier935(t, w, res, w.cheapTier, w.cheapMember, "offline falls back")
 }
 
-func TestWarmAffinity_RaisedDifficultyFallsBack(t *testing.T) {
+func TestWarmAffinity_RaisedDifficultyKeepsWarm(t *testing.T) {
 	w := newWarm935Setup(t)
-	// Warm tier quality 60, cheap tier quality 62: an urgent task raises the
-	// floor above the warm tier.
+	// Warm tier quality 50, cheap tier quality 62: an urgent task raises the
+	// fresh floor above the warm tier, but an already-open session stays.
 	if _, err := w.s.pool.Exec(context.Background(),
 		`UPDATE model_tier SET quality = 50 WHERE id = $1`, w.warmTier.ID); err != nil {
 		t.Fatalf("weaken warm tier: %v", err)
@@ -207,8 +210,11 @@ func TestWarmAffinity_RaisedDifficultyFallsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	if util.UUIDToString(res.tierID) != util.UUIDToString(w.cheapTier.ID) {
-		t.Fatalf("raised difficulty = %s, want warm935-cheap (floor rose above warm)", tierName423(t, w.s, res.tierID))
+	if util.UUIDToString(res.tierID) != util.UUIDToString(w.warmTier.ID) {
+		t.Fatalf("raised difficulty = %s, want warm935-warm (warm session is not a fresh pick)", tierName423(t, w.s, res.tierID))
+	}
+	if !res.isWarmResume {
+		t.Fatal("below-floor warm reuse must carry is_warm_resume")
 	}
 }
 

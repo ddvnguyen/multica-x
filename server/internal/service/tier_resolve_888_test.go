@@ -179,10 +179,10 @@ func TestTier888_UnratedNotFreePass(t *testing.T) {
 	}
 }
 
-// TestTier888_ThreadStickinessEscalates: a thread that ran on a weak tier
-// escalates when the task difficulty rises above that tier's floor, instead
-// of reusing it forever.
-func TestTier888_ThreadStickinessEscalates(t *testing.T) {
+// TestTier888_ThreadStickinessKeepsWarm: the fresh quality floor still
+// escalates cold thread stickiness, but an open conversation on the weak tier
+// is not a fresh pick and keeps its tier (M-1066, accepted tradeoff).
+func TestTier888_ThreadStickinessKeepsWarm(t *testing.T) {
 	s := tier423Fixture(t)
 	s.svc.FeatureFlags = roleFlagService(true, s.wsID)
 	ctx := context.Background()
@@ -216,15 +216,15 @@ func TestTier888_ThreadStickinessEscalates(t *testing.T) {
 	if parked.Valid && parked.Bool {
 		t.Fatal("sticky resolve parked; want an auto pick")
 	}
-	if util.UUIDToString(res.tierID) != util.UUIDToString(strong.ID) {
-		t.Fatalf("sticky resolve = %q, want the strong tier (difficulty rose above the weak floor)",
-			tierName423(t, s, res.tierID))
+	if util.UUIDToString(res.tierID) != util.UUIDToString(weak.ID) {
+		t.Fatalf("sticky resolve = %q, want warm weak tier %q, not strong tier %q (difficulty rose, but the turn is not fresh)",
+			tierName423(t, s, res.tierID), weak.Name, strong.Name)
 	}
 }
 
-// TestTier888_MinDifficultyKeepsWeakThread: the gate also stops stickiness
-// from keeping a tier that a later min_difficulty edit reserved for hard work.
-func TestTier888_MinDifficultyKeepsWeakThread(t *testing.T) {
+// TestTier888_MinDifficultyKeepsWarmThread: min_difficulty still gates cold
+// stickiness, but it does not evict an already-open warm conversation.
+func TestTier888_MinDifficultyKeepsWarmThread(t *testing.T) {
 	s := tier423Fixture(t)
 	s.svc.FeatureFlags = roleFlagService(true, s.wsID)
 	ctx := context.Background()
@@ -258,8 +258,8 @@ func TestTier888_MinDifficultyKeepsWeakThread(t *testing.T) {
 	if parked.Valid && parked.Bool {
 		t.Fatal("sticky gate resolve parked; want an auto pick")
 	}
-	if util.UUIDToString(res.tierID) != util.UUIDToString(strong.ID) {
-		t.Fatalf("sticky gate resolve = %q, want the strong tier",
-			tierName423(t, s, res.tierID))
+	if util.UUIDToString(res.tierID) != util.UUIDToString(weak.ID) {
+		t.Fatalf("sticky gate resolve = %q, want warm weak tier %q, not strong tier %q",
+			tierName423(t, s, res.tierID), weak.Name, strong.Name)
 	}
 }

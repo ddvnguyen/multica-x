@@ -41,12 +41,65 @@ type Identity struct {
 }
 
 type Proxy struct {
-	baseURL string
-	client  *http.Client
+	baseURL        string
+	client         *http.Client
+	allowedOrigins []string
 }
 
 func New(baseURL string) *Proxy {
 	return &Proxy{baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"), client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+// WithAllowedOrigins lets the server side declare the frontend origins whose
+// browser requests are trusted (CORS_ALLOWED_ORIGINS / FRONTEND_ORIGIN). The
+// web app reaches this proxy through a Next.js rewrite, so the Origin header
+// carries the public frontend host while r.Host carries the rewrite target
+// host; the two never match and the exact-match gate rejected every web
+// heartbeat with 403 (M-822). Configured origins are still exact host
+// matches: subdomains and suffix lookalikes are not accepted.
+func (p *Proxy) WithAllowedOrigins(origins []string) *Proxy {
+	for _, raw := range origins {
+		trimmed := strings.Trim(strings.TrimSpace(raw), "/")
+		if trimmed == "" {
+			continue
+		}
+		if u, err := url.Parse(trimmed); err == nil && u.Host != "" {
+			trimmed = u.Host
+		}
+		if !containsFold(p.allowedOrigins, trimmed) {
+			p.allowedOrigins = append(p.allowedOrigins, trimmed)
+		}
+	}
+	return p
+}
+
+// originAllowed reports whether a request's Origin header may reach the
+// proxy. An Origin whose host equals r.Host is the classic same-host case.
+// Otherwise the Origin's host must exactly match one of the configured
+// frontend origins. Empty or unparseable Origins are rejected.
+func (p *Proxy) originAllowed(origin, requestHost string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || requestHost == "" || u.Host == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, requestHost) {
+		return true
+	}
+	for _, allowed := range p.allowedOrigins {
+		if strings.EqualFold(u.Host, allowed) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsFold(list []string, value string) bool {
+	for _, item := range list {
+		if strings.EqualFold(item, value) {
+			return true
+		}
+	}
+	return false
 }
 
 // Serve routes one request. The caller must first authenticate the user and
@@ -66,12 +119,9 @@ func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, identity Identity,
 		writeError(w, status, map[int]string{http.StatusNotFound: "not found", http.StatusMethodNotAllowed: "method not allowed"}[status])
 		return
 	}
-	if origin := r.Header.Get("Origin"); origin != "" {
-		u, err := url.Parse(origin)
-		if err != nil || r.Host == "" || u.Host != r.Host {
-			writeError(w, http.StatusForbidden, "cross-origin request")
-			return
-		}
+	if origin := r.Header.Get("Origin"); origin != "" && !p.originAllowed(origin, r.Host) {
+		writeError(w, http.StatusForbidden, "cross-origin request")
+		return
 	}
 	if r.Method == http.MethodPost && !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
 		writeError(w, http.StatusUnsupportedMediaType, "content-type must be application/json")

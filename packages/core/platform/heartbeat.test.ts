@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Mock the workspace-storage module before importing the hook.
@@ -18,6 +20,7 @@ vi.mock("../api", () => ({
 }));
 
 import { useHeartbeat } from "./heartbeat";
+import { ownerPresenceKeys } from "./owner-presence";
 
 /** Minimal authStore that mirrors the Zustand store shape. */
 function makeAuthStore(user: { id?: string } | null = null) {
@@ -42,7 +45,8 @@ describe("useHeartbeat", () => {
     vi.useFakeTimers();
     mockGetCurrentWsId.mockReturnValue(null);
     mockSubscribeToCurrentSlug.mockImplementation(() => () => {});
-    mockRequest.mockClear();
+    mockRequest.mockReset();
+    mockRequest.mockImplementation(() => Promise.resolve());
   });
 
   afterEach(() => {
@@ -132,6 +136,93 @@ describe("useHeartbeat", () => {
     // A later auth event must not start the loop either.
     store.setUser({ id: "u1" });
     expect(mockRequest).not.toHaveBeenCalled();
+  });
+
+  it("beats immediately on tab focus, throttled to one per 5s", async () => {
+    mockGetCurrentWsId.mockReturnValue("ws-1");
+    const store = makeAuthStore({ id: "u1" });
+    renderHook(() => useHeartbeat("web", store, "http://x"));
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+
+    // Focus right away is throttled away (the mount beat just fired).
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+
+    await act(async () => { vi.advanceTimersByTime(6_000); });
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+
+    // A burst of return events still collapses to the one beat.
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("pageshow"));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("beats on becoming visible and on pageshow/online, not when hidden", async () => {
+    mockGetCurrentWsId.mockReturnValue("ws-1");
+    const store = makeAuthStore({ id: "u1" });
+    renderHook(() => useHeartbeat("web", store, "http://x"));
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    await act(async () => { vi.advanceTimersByTime(6_000); });
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    await act(async () => { vi.advanceTimersByTime(6_000); });
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+
+    await act(async () => { vi.advanceTimersByTime(6_000); });
+    act(() => { window.dispatchEvent(new Event("pageshow")); });
+    expect(mockRequest).toHaveBeenCalledTimes(3);
+
+    await act(async () => { vi.advanceTimersByTime(6_000); });
+    act(() => { window.dispatchEvent(new Event("online")); });
+    expect(mockRequest).toHaveBeenCalledTimes(4);
+  });
+
+  it("sends an abort signal and does not block later beats after a hung beat times out", async () => {
+    mockGetCurrentWsId.mockReturnValue("ws-1");
+    mockRequest.mockImplementation(() => new Promise<never>(() => {}));
+    const store = makeAuthStore({ id: "u1" });
+    renderHook(() => useHeartbeat("web", store, "http://x"));
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    expect((mockRequest.mock.calls[0]![1] as { signal?: unknown }).signal).toBeInstanceOf(AbortSignal);
+
+    await act(async () => { vi.advanceTimersByTime(10_000); });
+
+    mockRequest.mockImplementation(() => Promise.resolve());
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("seeds the owner-presence cache from the beat response so the dot updates immediately", async () => {
+    mockGetCurrentWsId.mockReturnValue("ws-1");
+    mockRequest.mockImplementation(async () => ({
+      ok: true,
+      state: "online",
+      since: "2026-12-20T12:00:00Z",
+      last_beat_at: "2026-12-20T12:00:30Z",
+      surfaces: ["web"],
+    }) as never);
+    const queryClient = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    const store = makeAuthStore({ id: "u1" });
+    renderHook(() => useHeartbeat("web", store, "http://x"), { wrapper });
+
+    await act(async () => {});
+    expect(queryClient.getQueryData(ownerPresenceKeys.get("ws-1"))).toEqual({
+      state: "online",
+      since: "2026-12-20T12:00:00Z",
+      lastBeatAt: "2026-12-20T12:00:30Z",
+      surfaces: ["web"],
+    });
   });
 
   it("clears the interval on unmount", () => {

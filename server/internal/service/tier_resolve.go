@@ -447,24 +447,35 @@ func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, 
 	// M-959: re-rank by effective routing cost now that members (and their
 	// open hour leases) are known; the pre-load sort above remains the
 	// order members were batched in and the tie-break baseline.
-	sortTiersByEffectiveCost(eligible, idxOf, s.effectiveCostOf(ctx, membersByTier))
+	costOf := s.effectiveCostOf(ctx, membersByTier)
+	sortTiersByEffectiveCost(eligible, idxOf, costOf)
 	now := time.Now()
+	// M-1066: an open warm session is the conversation. It wins before the
+	// cold bound identity and before the fresh cost ladder, and is not
+	// evicted by the fresh quality floor or min_difficulty.
+	if res, ok := s.warmFirstResolution(ctx, agent, issueID, override, enabled, membersByTier, runtimes); ok {
+		return res, nil
+	}
 	// M-958: the sticky (issue, role/agent) identity wins over the cost
 	// ladder while its bound tier stays healthy. An explicit pick never
 	// reaches this auto path.
-	if res, ok := s.boundTierResolution(ctx, agent, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf); ok {
-		return res, nil
+	// A cold bound tier must still be in the agent's selection; a tier
+	// dropped from it is only reusable while its session is warm.
+	memberOf := func(t db.ModelTier) bool {
+		for _, sel := range selections {
+			if util.UUIDToString(sel.ID) == util.UUIDToString(t.ID) {
+				return true
+			}
+		}
+		return false
 	}
-	// M-935: a warm member holding this conversation's session beats the
-	// cost ladder when the daemon would resume it. Never waits: a busy
-	// warm member falls through to the ladder below.
-	if res, ok := s.warmAffinityResolution(ctx, agent, issueID, override.ThreadCommentID, override.SkipWarmAffinity, false, eligible, membersByTier, runtimes, required); ok {
+	if res, ok := s.boundTierResolution(ctx, agent, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf, memberOf); ok {
 		return res, nil
 	}
 	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
 		return tierResolutionForMember(res, false, !res.tier.Quality.Valid), nil
 	}
-	if res, ok := fallbackTierMember(ctx, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf); ok {
+	if res, ok := fallbackTierMember(ctx, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf, costOf); ok {
 		return tierResolutionForMember(res, true, !res.tier.Quality.Valid), nil
 	}
 	return none, errNoTierCapacity
@@ -866,17 +877,22 @@ func firstTierWithCapacity(ctx context.Context, q *db.Queries, tiers []db.ModelT
 	return tierAvailability{}, false
 }
 
-func fallbackTierMember(ctx context.Context, q *db.Queries, tiers []db.ModelTier, membersByTier map[string][]db.ModelTierMember, runtimes map[string]db.AgentRuntime, required int, now time.Time, idxOf func(db.ModelTier) int32) (tierMemberAvailability, bool) {
+func fallbackTierMember(ctx context.Context, q *db.Queries, tiers []db.ModelTier, membersByTier map[string][]db.ModelTierMember, runtimes map[string]db.AgentRuntime, required int, now time.Time, idxOf func(db.ModelTier) int32, costOf func(db.ModelTier) float64) (tierMemberAvailability, bool) {
 	// M-914: a busy/cooling measured set must not strand free unrated tiers.
 	// Unknown (quality NULL) tiers are never eligible at or above the floor,
 	// so they only run here — measured tiers below the floor first (highest
 	// quality wins), then unrated tiers in role idx order. The caller gated
 	// min_difficulty before this, so the fallback cannot re-admit a tier the
 	// operator gated out.
+	// M-1066: within both groups a sunk open hour_quota lease (effective
+	// cost 0) outranks quality/idx order — the hour is already paid for.
+	sunk := func(t db.ModelTier) bool {
+		return costOf != nil && CostModelFromTier(t.CostModel) == CostModelHourQuota && costOf(t) == 0
+	}
 	_, unknown, below := splitTiersByFloor(tiers, required)
 	ordered := append([]db.ModelTier(nil), below...)
 	sortTiersByQualityDescWithIdx(ordered, idxOf)
-	for _, t := range ordered {
+	for _, t := range sunkFirst(ordered, sunk) {
 		if t.ManualOnly {
 			continue
 		}
@@ -893,7 +909,7 @@ func fallbackTierMember(ctx context.Context, q *db.Queries, tiers []db.ModelTier
 			}
 			return byIdx[i].CreatedAt.Time.Before(byIdx[j].CreatedAt.Time)
 		})
-		for _, t := range byIdx {
+		for _, t := range sunkFirst(byIdx, sunk) {
 			if t.ManualOnly {
 				continue
 			}
@@ -903,6 +919,23 @@ func fallbackTierMember(ctx context.Context, q *db.Queries, tiers []db.ModelTier
 		}
 	}
 	return tierMemberAvailability{}, false
+}
+
+// sunkFirst stably partitions fallback candidates so tiers with an open
+// sunk lease are tried before the rest, preserving each group's own order.
+func sunkFirst(tiers []db.ModelTier, sunk func(db.ModelTier) bool) []db.ModelTier {
+	out := make([]db.ModelTier, 0, len(tiers))
+	for _, t := range tiers {
+		if sunk(t) {
+			out = append(out, t)
+		}
+	}
+	for _, t := range tiers {
+		if !sunk(t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func fallbackTier(ctx context.Context, q *db.Queries, tiers []db.ModelTier, runtimes map[string]db.AgentRuntime, required int, now time.Time) (tierAvailability, bool) {

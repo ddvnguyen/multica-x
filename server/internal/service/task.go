@@ -5570,13 +5570,16 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 				"task_id", util.UUIDToString(task.ID), "error", serr)
 			return task, false
 		}
-		s.stampTierBinding(ctx, stamped, TierTriggerOverride{})
+		// A parked failover replacement must keep SkipWarmAffinity so a
+		// healthy prior binding cannot swallow its rebind.
+		s.stampTierBinding(ctx, stamped, override)
 		return stamped, true
 	}
 	// M-359: an explicit-pick row waits on ITS tier only — never the
 	// idx-ranked fallback. A use_tiers=false agent with a parked explicit
 	// row keeps it too (plain rows never park).
 	var res tierResolution
+	failover := isFailoverReplacementTask(task)
 	var presetRequest struct {
 		PresetID string `json:"requested_preset_id"`
 		TierID   string `json:"requested_tier_id"`
@@ -5604,7 +5607,7 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 			return task, false
 		}
 	} else if task.TierExplicit && task.TierID.Valid {
-		res, err = s.resolveExplicitTierByIDAs(ctx, agent, task.TierID, task.OriginatorUserID, task.IssueID, task.TriggerCommentID, isFailoverReplacementTask(task))
+		res, err = s.resolveExplicitTierByIDAs(ctx, agent, task.TierID, task.OriginatorUserID, task.IssueID, task.TriggerCommentID, failover)
 	} else {
 		if !agent.UseTiers {
 			return task, false
@@ -5618,7 +5621,7 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 			}
 		}
 		restampOverride := TierTriggerOverride{ThreadCommentID: task.TriggerCommentID}
-		if isFailoverReplacementTask(task) {
+		if failover {
 			restampOverride.SkipWarmAffinity = true
 		}
 		res, err = s.resolveAgentTierForIssueWithOverride(ctx, agent, issueID, issueProps, restampOverride)
@@ -5655,7 +5658,7 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 			"task_id", util.UUIDToString(task.ID), "error", serr)
 		return task, false
 	}
-	s.stampTierBinding(ctx, stamped, TierTriggerOverride{})
+	s.stampTierBinding(ctx, stamped, TierTriggerOverride{SkipWarmAffinity: failover})
 	return stamped, true
 }
 
