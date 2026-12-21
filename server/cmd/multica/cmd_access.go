@@ -71,7 +71,11 @@ func runAccessGrant(cmd *cobra.Command, args []string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	headersPath, metaPath := accessGrantFilePaths(host)
+	fileHost := resp.Host
+	if strings.TrimSpace(fileHost) == "" {
+		fileHost = host
+	}
+	headersPath, metaPath := accessGrantFilePaths(fileHost)
 	path := headersPath
 	content := fmt.Sprintf("CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n", resp.ClientID, resp.ClientSecret)
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
@@ -79,7 +83,10 @@ func runAccessGrant(cmd *cobra.Command, args []string) error {
 	}
 	// also store grant metadata
 	meta := accessGrantMeta{Host: resp.Host, ClientID: resp.ClientID, ExpiresAt: resp.ExpiresAt, GrantID: resp.GrantID}
-	raw, _ := json.MarshalIndent(meta, "", "  ")
+	raw, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal access grant metadata: %w", err)
+	}
 	if err := os.WriteFile(metaPath, raw, 0o600); err != nil {
 		return err
 	}
@@ -160,11 +167,12 @@ func runAccessRevoke(cmd *cobra.Command, args []string) error {
 		_ = os.Remove(headersPath)
 		_ = os.Remove(metaPath)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "revoked %s\n", target)
+	fmt.Fprintf(cmd.OutOrStdout(), "revoked %s\n", sanitizeHostForCLIOutput(target))
 	return nil
 }
 
 func sanitizeAccessFilename(host string) string {
+	host = strings.ToLower(host)
 	var b strings.Builder
 	for _, r := range host {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '.' {

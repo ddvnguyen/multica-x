@@ -187,7 +187,9 @@
     ".github/workflows/ci.yml",
     ".github/ci-paths.json",
     "scripts/ci-scope.mjs",
-    "scripts/ci-scope.test.mjs"
+    "scripts/ci-scope.test.mjs",
+    "scripts/access-browser.mjs",
+    "scripts/access-browser.test.mjs"
   ],
   "installer": [
     "scripts/install.sh",

@@ -2034,6 +2034,9 @@ jobs:
         # checked-in Composio v3.1 spec defines; fields it lacks fail here.
         run: node --test scripts/fake-composio.test.mjs
 
+      - name: Test access browser helper
+        run: node --test scripts/access-browser.test.mjs
+
       - name: Verify reserved-slugs.ts is up to date
         # Re-runs the generator and fails on any drift from the
         # checked-in TypeScript output. The Go side embeds the JSON
