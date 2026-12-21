@@ -73,16 +73,14 @@ func (f *tierFailoverFixture) failoverStamp(t *testing.T, replacement db.AgentTa
 	return decoded.From, decoded.OfTaskID
 }
 
-// assertShortCooldown pins the M-853 short-cooldown-only property: the failed
-// member cools for DefaultTierCooldown (15m), never the long reset horizon.
-func (f *tierFailoverFixture) assertShortCooldown(t *testing.T, tierID string) {
+// assertNoCooldownArmed pins the M-1079 property (superseding M-853's
+// short cooldown): a runtime-down failure arms no cooldown — the failed
+// run fails over via runtime-health gating and explicit exclusion, not
+// via a timed penalty on the tier.
+func (f *tierFailoverFixture) assertNoCooldownArmed(t *testing.T, tierID string) {
 	t.Helper()
-	until := f.tierCooldownUntil(t, tierID)
-	if !until.Valid {
-		t.Fatal("tier cooldown was not armed")
-	}
-	if window := time.Until(until.Time); window <= 0 || window > 30*time.Minute {
-		t.Fatalf("tier cooldown window = %s, want the short ~15m default", window)
+	if until := f.tierCooldownUntil(t, tierID); until.Valid {
+		t.Fatalf("tier cooldown armed to %v by a runtime-down failure, want none (M-1079)", until.Time)
 	}
 }
 
@@ -158,7 +156,7 @@ func TestRuntimeDownFailover_OfflineSweeperFailsOver(t *testing.T) {
 	}
 
 	f.assertFailoverReplacement(t, first.ID, f.tierB, f.rtB, "failover-tier-a", wantReason)
-	f.assertShortCooldown(t, f.tierA)
+	f.assertNoCooldownArmed(t, f.tierA)
 	if got := f.issueStatus(t); got != "in_progress" {
 		t.Fatalf("issue status = %q after failover, want in_progress (no flap)", got)
 	}
@@ -195,7 +193,7 @@ func TestRuntimeDownFailover_RecoverySweeperFailsOver(t *testing.T) {
 	}
 
 	f.assertFailoverReplacement(t, first.ID, f.tierB, f.rtB, "failover-tier-a", wantReason)
-	f.assertShortCooldown(t, f.tierA)
+	f.assertNoCooldownArmed(t, f.tierA)
 	if got := f.issueStatus(t); got != "in_progress" {
 		t.Fatalf("issue status = %q after failover, want in_progress (no flap)", got)
 	}
@@ -244,7 +242,7 @@ func TestRuntimeDownFailover_QueuedExpiryFailsOver(t *testing.T) {
 	}
 
 	f.assertFailoverReplacement(t, first.ID, f.tierB, f.rtB, "failover-tier-a", wantReason)
-	f.assertShortCooldown(t, f.tierA)
+	f.assertNoCooldownArmed(t, f.tierA)
 	if got := f.issueStatus(t); got != "in_progress" {
 		t.Fatalf("issue status = %q after failover, want in_progress (no flap)", got)
 	}

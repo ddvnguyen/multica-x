@@ -64,8 +64,11 @@ func tierFailoverMaxAttempts() int {
 // Attempt is the 1-based position of that attempt in the chain, so a reader
 // never has to count rows to know "attempt 3 of 5".
 type failoverChainHop struct {
-	TaskID    string `json:"task_id,omitempty"`
-	TierID    string `json:"tier_id,omitempty"`
+	TaskID string `json:"task_id,omitempty"`
+	TierID string `json:"tier_id,omitempty"`
+	// MemberID is the tier member the attempt ran on (M-1079). Empty for a
+	// legacy memberless run, which excludes by tier instead.
+	MemberID  string `json:"member_id,omitempty"`
 	TierName  string `json:"tier_name,omitempty"`
 	RuntimeID string `json:"runtime_id,omitempty"`
 	Reason    string `json:"reason,omitempty"`
@@ -102,6 +105,36 @@ func selectionRefusalCooldown(failureReason string, zeroOutput bool) bool {
 	}
 	return failureReason == taskfailure.ReasonAgentProviderAuthOrAccess.String() ||
 		failureReason == taskfailure.ReasonAgentProviderServerError.String()
+}
+
+// failoverExcludeSets builds the M-1079 exclusion sets from a chain's hops:
+// a hop with a member excludes only that member (healthy siblings on the
+// same tier stay eligible); a hop without one (legacy memberless) excludes
+// the whole tier.
+func failoverExcludeSets(hops []failoverChainHop) (tierIDs, memberIDs map[string]bool) {
+	tierIDs = map[string]bool{}
+	memberIDs = map[string]bool{}
+	for _, hop := range hops {
+		if hop.MemberID != "" {
+			memberIDs[hop.MemberID] = true
+		} else if hop.TierID != "" {
+			tierIDs[hop.TierID] = true
+		}
+	}
+	return tierIDs, memberIDs
+}
+
+// applyFailoverHistoryExclusions arms a resolution override with the
+// exclusion sets rebuilt from a failover replacement task's own chain
+// history (M-1079). Used by the restamp and stale-move re-resolve paths so
+// a parked/moved replacement can never land back on a member an earlier
+// hop already failed on. A non-replacement task is left untouched.
+func applyFailoverHistoryExclusions(override *TierTriggerOverride, task db.AgentTaskQueue) {
+	if !isFailoverReplacementTask(task) {
+		return
+	}
+	chain := failoverChainFromContext(task.Context)
+	override.ExcludeTierIDs, override.ExcludeMemberIDs = failoverExcludeSets(chain.History)
 }
 
 // failoverSupersededByID reads the id of the run that replaced a superseded
@@ -263,13 +296,28 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 	// below still inserts a tier_parked=true replacement that takes the next
 	// freed slot instead of dropping the turn. Only a set with no healthy
 	// tier left (all cooling/offline/disabled) skips.
-	if rerr := s.resolveFailoverTier(ctx, agent, issue, failed.TriggerCommentID, failed.OriginatorUserID); rerr != nil {
+	//
+	// M-1079: exclusion sets cover every earlier hop plus the run that just
+	// failed, so the replacement can never re-pick a failed member — cloud
+	// members were already invisible via their cooldown, but a local member
+	// (which arms no cooldown) must be excluded explicitly.
+	excludeTierIDs, excludeMemberIDs := failoverExcludeSets(chain.History)
+	if failed.TierMemberID.Valid {
+		excludeMemberIDs[util.UUIDToString(failed.TierMemberID)] = true
+	} else if failed.TierID.Valid {
+		excludeTierIDs[util.UUIDToString(failed.TierID)] = true
+	}
+	exclusions := TierTriggerOverride{
+		ExcludeTierIDs:   excludeTierIDs,
+		ExcludeMemberIDs: excludeMemberIDs,
+	}
+	if rerr := s.resolveFailoverTier(ctx, agent, issue, failed.TriggerCommentID, failed.OriginatorUserID, exclusions); rerr != nil {
 		if !errors.Is(rerr, errNoTierCapacity) {
 			slog.Warn("tier failover: resolve next tier failed",
 				"task_id", util.UUIDToString(failed.ID), "error", rerr)
 			return "", false
 		}
-		if !s.hasParkableFailoverTier(ctx, agent, issue) {
+		if !s.hasParkableFailoverTier(ctx, agent, issue, exclusions) {
 			slog.Info("tier failover skipped: no eligible tier member",
 				"task_id", util.UUIDToString(failed.ID),
 				"issue_id", util.UUIDToString(failed.IssueID),
@@ -343,6 +391,7 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 	hop := failoverChainHop{
 		TaskID:    util.UUIDToString(failed.ID),
 		TierID:    util.UUIDToString(failed.TierID),
+		MemberID:  util.UUIDToString(failed.TierMemberID),
 		TierName:  tierName,
 		RuntimeID: util.UUIDToString(failed.RuntimeID),
 		Reason:    failureReason,
@@ -365,7 +414,15 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 	}
 	// M-935: a failover replacement goes through the cost ladder, never
 	// warm affinity back to the member it just failed on.
-	failoverOverride := TierTriggerOverride{SkipWarmAffinity: true, SkipEnqueueDedup: true}
+	// M-1079: the same exclusion sets that gated resolveFailoverTier ride
+	// the enqueue override, so thread preference and every later
+	// re-resolution of the replacement see them too.
+	failoverOverride := TierTriggerOverride{
+		SkipWarmAffinity: true,
+		SkipEnqueueDedup: true,
+		ExcludeTierIDs:   excludeTierIDs,
+		ExcludeMemberIDs: excludeMemberIDs,
+	}
 	if failed.TriggerCommentID.Valid {
 		failoverOverride.ThreadCommentID = failed.TriggerCommentID
 	}
@@ -448,8 +505,12 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 // feature exists for. The trigger comment carries the M-662 soft thread
 // preference, so the check sees the tier the enqueue would actually pick.
 // M-935: failover never affinity-sticks back to the just-failed member.
-func (s *TaskService) resolveFailoverTier(ctx context.Context, agent db.Agent, issue db.Issue, triggerCommentID, requester pgtype.UUID) error {
-	override := s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, TierTriggerOverride{SkipWarmAffinity: true})
+func (s *TaskService) resolveFailoverTier(ctx context.Context, agent db.Agent, issue db.Issue, triggerCommentID, requester pgtype.UUID, exclusions TierTriggerOverride) error {
+	override := s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, TierTriggerOverride{
+		SkipWarmAffinity: true,
+		ExcludeTierIDs:   exclusions.ExcludeTierIDs,
+		ExcludeMemberIDs: exclusions.ExcludeMemberIDs,
+	})
 	if !override.ThreadCommentID.Valid && triggerCommentID.Valid {
 		override.ThreadCommentID = triggerCommentID
 	}
@@ -475,7 +536,7 @@ func (s *TaskService) resolveFailoverTier(ctx context.Context, agent db.Agent, i
 // selections in resolveAgentTierForIssue, the role-keyed index in
 // resolveRoleTier) without the capacity check, so the park decision and the
 // enqueue agree on which tiers exist.
-func (s *TaskService) hasParkableFailoverTier(ctx context.Context, agent db.Agent, issue db.Issue) bool {
+func (s *TaskService) hasParkableFailoverTier(ctx context.Context, agent db.Agent, issue db.Issue, exclusions TierTriggerOverride) bool {
 	var candidates []db.ModelTier
 	if roleRunEnabled(ctx, s, agent) {
 		roleKey := ""
@@ -521,6 +582,10 @@ func (s *TaskService) hasParkableFailoverTier(ctx context.Context, agent db.Agen
 		return false
 	}
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, candidates)
+	// M-1079: an excluded member/tier must not look parkable — a
+	// non-cooling local member would otherwise park a replacement that
+	// restamp can only ever resolve back onto the failed member.
+	candidates, membersByTier = filterExcludedTierMembers(exclusions, candidates, membersByTier)
 	now := time.Now()
 	for _, t := range candidates {
 		if t.ManualOnly {

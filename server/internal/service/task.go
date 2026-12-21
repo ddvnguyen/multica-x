@@ -5533,8 +5533,10 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 				override.ThreadAuthorID = comment.AuthorID
 			}
 			// M-935: a parked failover replacement never affinity-sticks back.
+			// M-1079: and never re-resolves onto a member an earlier hop failed on.
 			if isFailoverReplacementTask(task) {
 				override.SkipWarmAffinity = true
+				applyFailoverHistoryExclusions(&override, task)
 			}
 		}
 		var issueProps []byte
@@ -5623,6 +5625,8 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 		restampOverride := TierTriggerOverride{ThreadCommentID: task.TriggerCommentID}
 		if failover {
 			restampOverride.SkipWarmAffinity = true
+			// M-1079: rebuild the chain exclusions from the task's history.
+			applyFailoverHistoryExclusions(&restampOverride, task)
 		}
 		res, err = s.resolveAgentTierForIssueWithOverride(ctx, agent, issueID, issueProps, restampOverride)
 	}
@@ -6643,32 +6647,39 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			// triggers cannot keep re-running the dead member. A legacy tier
 			// with no member row has no strike counter, so it keeps the base
 			// window.
-			window := tierIdleWatchdogCooldown(1)
-			if t.TierMemberID.Valid {
-				strikes, err := qtx.IncrementModelTierMemberIdleStrikes(ctx, t.TierMemberID)
-				if err != nil {
-					return fmt.Errorf("count idle watchdog strike: %w", err)
-				}
-				window = tierIdleWatchdogCooldown(strikes)
-				until := pgtype.Timestamptz{Time: time.Now().Add(window), Valid: true}
-				if err := qtx.SetModelTierMemberCooldown(ctx, db.SetModelTierMemberCooldownParams{
-					ID:            t.TierMemberID,
-					CooldownUntil: until,
-				}); err != nil {
-					return fmt.Errorf("arm member cooldown: %w", err)
-				}
-				// M-914: a silent member shares its quota pool with its
-				// siblings — cool them together so the next resolve cannot
-				// re-hit the same model on another tier.
-				if err := propagateTierMemberCooldown(ctx, qtx, t.TierMemberID, until); err != nil {
-					return err
-				}
-			} else if t.TierID.Valid {
-				if err := qtx.SetModelTierCooldown(ctx, db.SetModelTierCooldownParams{
-					ID:            t.TierID,
-					CooldownUntil: pgtype.Timestamptz{Time: time.Now().Add(window), Valid: true},
-				}); err != nil {
-					return fmt.Errorf("arm tier cooldown: %w", err)
+			// M-1079: a local model's silence is slow prefill/model-load, not
+			// a swallowed provider 429 — never strike or cool a local tier
+			// for it. Failover exclusion keeps the chain out of this member.
+			if localTier, lerr := isLocalTierInTx(ctx, qtx, t.TierID); lerr != nil {
+				return lerr
+			} else if !localTier {
+				window := tierIdleWatchdogCooldown(1)
+				if t.TierMemberID.Valid {
+					strikes, err := qtx.IncrementModelTierMemberIdleStrikes(ctx, t.TierMemberID)
+					if err != nil {
+						return fmt.Errorf("count idle watchdog strike: %w", err)
+					}
+					window = tierIdleWatchdogCooldown(strikes)
+					until := pgtype.Timestamptz{Time: time.Now().Add(window), Valid: true}
+					if err := qtx.SetModelTierMemberCooldown(ctx, db.SetModelTierMemberCooldownParams{
+						ID:            t.TierMemberID,
+						CooldownUntil: until,
+					}); err != nil {
+						return fmt.Errorf("arm member cooldown: %w", err)
+					}
+					// M-914: a silent member shares its quota pool with its
+					// siblings — cool them together so the next resolve cannot
+					// re-hit the same model on another tier.
+					if err := propagateTierMemberCooldown(ctx, qtx, t.TierMemberID, until); err != nil {
+						return err
+					}
+				} else if t.TierID.Valid {
+					if err := qtx.SetModelTierCooldown(ctx, db.SetModelTierCooldownParams{
+						ID:            t.TierID,
+						CooldownUntil: pgtype.Timestamptz{Time: time.Now().Add(window), Valid: true},
+					}); err != nil {
+						return fmt.Errorf("arm tier cooldown: %w", err)
+					}
 				}
 			}
 		}
@@ -7184,6 +7195,24 @@ func tierFailureAnchor(task db.AgentTaskQueue) time.Time {
 	return time.Time{}
 }
 
+// isLocalTierInTx reports whether tierID names a local tier (quota_kinds
+// contains "local", M-1079). A missing tier row is not local (arm as today);
+// any other lookup error is returned so the caller aborts its transaction
+// instead of querying on a poisoned tx (25P02).
+func isLocalTierInTx(ctx context.Context, qtx *db.Queries, tierID pgtype.UUID) (bool, error) {
+	if !tierID.Valid {
+		return false, nil
+	}
+	tier, err := qtx.GetModelTierByID(ctx, tierID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return tierQuotaKindLocal(tier.QuotaKinds), nil
+}
+
 // armTierCooldownInTx cools the failed member (or the tier itself for legacy
 // rows with no member) when the failure reason calls for it. Shared by the
 // daemon-reported failure path and the sweeper/startup-recovery batch path
@@ -7193,6 +7222,16 @@ func tierFailureAnchor(task db.AgentTaskQueue) time.Time {
 // outside tierCooldownReasons is a no-op.
 func armTierCooldownInTx(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueue, failureReason, errMsg string, zeroOutput bool) error {
 	if !tierCooldownReasons[failureReason] && !selectionRefusalCooldown(failureReason, zeroOutput) {
+		return nil
+	}
+	// M-1079: a local tier has no provider quota window to wait out —
+	// never arm a cooldown (or strikes, or sibling propagation) on it.
+	// Concurrency is gated by provider_slots and runtime health at
+	// resolve time; failover exclusion (tier_failover.go) keeps a failed
+	// local member out of the chain that replaces it.
+	if local, err := isLocalTierInTx(ctx, qtx, task.TierID); err != nil {
+		return err
+	} else if local {
 		return nil
 	}
 	// M-993: a provider-stated reset is relative to the attempt that hit it.

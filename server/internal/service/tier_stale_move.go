@@ -291,8 +291,10 @@ func (s *TaskService) reResolveStampedTierTask(ctx context.Context, agent db.Age
 			override.ThreadAuthorID = comment.AuthorID
 		}
 		// M-935: a stale failover replacement never affinity-sticks back.
+		// M-1079: and never re-resolves onto a member an earlier hop failed on.
 		if isFailoverReplacementTask(task) {
 			override.SkipWarmAffinity = true
+			applyFailoverHistoryExclusions(&override, task)
 		}
 		// M-1066 B4: an expired warm wait must not re-pin to a busy member.
 		if task.IsWarmResume && task.WarmWaitUntil.Valid && !time.Now().Before(task.WarmWaitUntil.Time) {
@@ -310,6 +312,7 @@ func (s *TaskService) reResolveStampedTierTask(ctx context.Context, agent db.Age
 	staleOverride := TierTriggerOverride{ThreadCommentID: task.TriggerCommentID}
 	if isFailoverReplacementTask(task) {
 		staleOverride.SkipWarmAffinity = true
+		applyFailoverHistoryExclusions(&staleOverride, task)
 	}
 	// M-1066 B4: an expired warm wait must not re-pin to a busy member.
 	if task.IsWarmResume && task.WarmWaitUntil.Valid && !time.Now().Before(task.WarmWaitUntil.Time) {
