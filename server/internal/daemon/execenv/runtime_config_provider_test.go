@@ -56,6 +56,32 @@ func TestAskPlanRuleForProviderDefault(t *testing.T) {
 	}
 }
 
+// M-1080: runtimes without MCP get the CLI question shim in both the
+// unsupported-provider branch and the generic fallback; MCP-capable branches
+// stay focused on the native tools.
+func TestAskPlanRuleCLIFallback(t *testing.T) {
+	t.Parallel()
+	const cliHint = "multica issue question ask <issue-id> --file <questions.json>"
+	for _, provider := range []string{"freebuff", "claude"} {
+		var b strings.Builder
+		writeAskPlanRuleForProvider(&b, kindIssue, provider)
+		out := b.String()
+		if !strings.Contains(out, cliHint) {
+			t.Errorf("%s: missing CLI fallback: %s", provider, out)
+		}
+		if !strings.Contains(out, "post ONE comment that names the missing tool") {
+			t.Errorf("%s: lost the no-tools no-free-text fallback", provider)
+		}
+	}
+	for _, provider := range []string{"opencode", "dsh"} {
+		var b strings.Builder
+		writeAskPlanRuleForProvider(&b, kindIssue, provider)
+		if strings.Contains(b.String(), cliHint) {
+			t.Errorf("%s: MCP-capable branch should not teach the CLI shim", provider)
+		}
+	}
+}
+
 func TestMemoryNudgeForProviderOpenCode(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder

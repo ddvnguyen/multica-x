@@ -94,6 +94,28 @@ nonexistent path there once the split is applied on the host.
   the live blue-green rollout has proved the lane checks; the generational
   drain-and-retire rollout is the only recovery path.
 
+## Asking a question from the CLI (M-1080)
+
+Runtimes that cannot carry MCP `ask`/`plan` tools can post the same native
+question card with `multica issue question ask <issue-id> --file questions.json`
+from the task workdir. The JSON shape is upstream-compatible (`text`,
+`questions[].title/type/options`), but validation uses the fork's ask-card
+limits: 1–6 questions, 2–4 options per question, and byte caps of 1200 for
+context, 300 for a prompt, 40 for a label and 200 for an option description.
+Upstream cards with 5–6 options, a question-level `description` or
+`allow_other: false` are rejected rather than silently changed; `title` maps to
+`prompt`, `type: "multiple"` to multi-select, `recommended` to `default`, and
+`text` or `--content-file` to the card context. The POST has no Idempotency-Key:
+after an uncertain transport error, check `multica question list <issue-id>`
+before retrying. The server binds the card's trigger comment from the running
+task, so `--parent` does not change threading. In a pooled session the daemon's
+`MULTICA_TASK_ENV_FILE` overlay supplies the active token and ids.
+
+This command complements — it does not replace — `multica question list/answer`
+(existing tool-call questions) and `multica question-card show/answer` (project
+lead's escalated ask cards). MCP-capable runtimes should keep using
+`mcp__multica__ask`; the CLI shim is the no-MCP fallback.
+
 ## Unverified
 
 - Live lane state, credentials, production topology and current profile package
