@@ -103,3 +103,38 @@ test("the Mode setting switches the island and not the shell", async ({ page }) 
   expect((await read(page)).popups).toEqual(painted("rgb(20, 40, 60)"));
   expect((await read(page)).shell).toEqual(untouched);
 });
+
+test("inner .dark containers get dark tokens in light mode", async ({ page }) => {
+  // Add an inner div.dark to test that inner .dark elements get dark tokens
+  // while the island wrapper keeps light mode tokens
+  await open(page, "light");
+  await page.evaluate(() => {
+    const surface = document.querySelector(".multica-island-surface");
+    if (surface && surface.shadowRoot) {
+      const innerDark = document.createElement("div");
+      innerDark.className = "dark text-foreground";
+      surface.shadowRoot.appendChild(innerDark);
+    }
+  });
+
+  const result = await page.evaluate(() => {
+    const surface = document.querySelector(".multica-island-surface");
+    if (!surface || !surface.shadowRoot) return null;
+
+    const innerDark = surface.shadowRoot.querySelector(".dark.text-foreground");
+    if (!innerDark) return null;
+
+    const innerStyle = getComputedStyle(innerDark);
+    const surfaceStyle = getComputedStyle(surface);
+
+    return {
+      innerCanvas: innerStyle.getPropertyValue("--page-canvas").trim(),
+      surfaceCanvas: surfaceStyle.getPropertyValue("--page-canvas").trim(),
+    };
+  });
+
+  // Inner .dark should have dark canvas, surface should have light canvas
+  expect(result).not.toBeNull();
+  expect(result!.innerCanvas).toBe("rgb(20, 40, 60)"); // dark from tokens.css
+  expect(result!.surfaceCanvas).toBe("rgb(250, 240, 230)"); // light from theme
+});

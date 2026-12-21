@@ -1359,12 +1359,14 @@ describe("shadowAppearanceCss", () => {
 
   it("generates both host and original selectors for .dark to support inner elements", () => {
     const result = shadowAppearanceCss(".dark { --bg: black; }\n.dark .shiki::before { a: b }");
-    // Should have host version AND original for the .dark declaration
+    // Should have host version for the non-descendant .dark declaration
     expect(result).toContain(":host(:where(.dark))");
-    expect(result).toContain(".dark { --bg: black; }");
-    // Should have host version AND original for the descendant selector
-    expect(result).toContain(":host(:where(.dark)) .shiki::before");
+    // Should have the excluded version for non-descendant .dark (excludes island wrappers)
+    expect(result).toContain(".dark:where(:not(.multica-island-surface, .multica-island-portals))");
+    // Should leave descendant .dark selectors unchanged (covers both wrapper and inner nodes)
     expect(result).toContain(".dark .shiki::before { a: b }");
+    // Should NOT have host version for the descendant selector
+    expect(result).not.toContain(":host(:where(.dark)) .shiki::before");
   });
 
   it("is not confused by commas and quotes in comments", () => {

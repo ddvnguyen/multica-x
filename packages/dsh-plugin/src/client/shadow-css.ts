@@ -117,11 +117,24 @@ function rewriteSelector(selector: string): string {
   // For .dark selectors, we need to generate both host and original versions
   // so inner .dark elements get dark tokens while the island wrapper doesn't
   // override the theme. Only .dark needs this dual treatment.
+  // The bare .dark selector must exclude the three island wrapper classes
+  // (.multica-island-surface, .multica-island-portals) to avoid overriding
+  // inherited theme tokens.
   if (!isDocumentElement && first === ".dark") {
     const argument = `:where(${first})${rest}`;
     const host = argument === "" ? ":host" : `:host(${argument})`;
-    // Generate both: host version for island wrapper, original for inner elements
-    return trivia + host + tail + ",\n" + selector;
+
+    // For non-descendant .dark selectors, emit:
+    // 1. :host(:where(.dark)) for the host
+    // 2. .dark:where(:not(.multica-island-surface, .multica-island-portals)) for inner elements
+    if (!DESCENDANT_COMBINATOR.test(tail.replace(/^\s+/, ""))) {
+      const excluded = ".dark" + rest + ":where(:not(.multica-island-surface, .multica-island-portals))";
+      return trivia + host + tail + ",\n" + trivia + excluded + tail;
+    }
+
+    // For descendant .dark ... rules, leave unchanged to cover both dark-mode
+    // wrappers and inner .dark nodes without duplicating selectors.
+    return trivia + body;
   }
 
   // A descendant after a host compound means the selector targets a child of
