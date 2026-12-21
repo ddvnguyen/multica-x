@@ -439,7 +439,6 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 		failoverOverride.ThreadCommentID = failed.TriggerCommentID
 	}
 	var replacement db.AgentTaskQueue
-	var err error
 	if failed.AgentID != issue.AssigneeID {
 		// M-1089 1b: enqueue for the failed (mentioned) agent, not the issue
 		// assignee.
@@ -702,8 +701,8 @@ func (s *TaskService) failoverAutopilotTierRun(ctx context.Context, failed db.Ag
 		ServiceTierOverride:   tierRes.serviceTier,
 		TierID:                tierRes.tierID,
 		TierMemberID:          tierRes.memberID,
-		TierParked:            tierParked,
-		TierExplicit:          false,
+		TierParked:            pgtype.Bool{Bool: tierParked, Valid: true},
+		TierExplicit:          pgtype.Bool{Bool: false, Valid: true},
 		TierQualityFallback:   pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
 		TierQualityUnverified: pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
 		Priority:              0,
