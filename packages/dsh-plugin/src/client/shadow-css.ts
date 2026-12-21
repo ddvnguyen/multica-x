@@ -10,7 +10,17 @@
  * Specificity matches the source sheet (`:where` keeps the host argument from
  * counting twice), so the cascade behaves as it does in the Multica web app.
  */
+
+// LRU cache to avoid redundant CSS rewriting (M-1026: e2e timeout fix)
+const cssCache = new Map<string, string>();
+const MAX_CACHE_SIZE = 50;
+
 export function shadowAppearanceCss(source: string): string {
+  // Check cache first
+  const cached = cssCache.get(source);
+  if (cached !== undefined) return cached;
+
+  // Cache miss - proceed with rewriting
   // Comments go first: their commas and quotes would read as selector syntax.
   const css = stripComments(source);
   let out = "";
@@ -35,7 +45,16 @@ export function shadowAppearanceCss(source: string): string {
       i += 1;
     }
   }
-  return out + css.slice(start);
+  const result = out + css.slice(start);
+
+  // Store in cache with LRU eviction
+  if (cssCache.size >= MAX_CACHE_SIZE) {
+    const firstKey = cssCache.keys().next().value;
+    if (firstKey) cssCache.delete(firstKey);
+  }
+  cssCache.set(source, result);
+
+  return result;
 }
 
 function stripComments(css: string): string {
