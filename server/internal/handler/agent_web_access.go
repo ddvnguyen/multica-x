@@ -195,7 +195,7 @@ func (h *Handler) IssueAgentAccessGrant(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer func() { _ = reserveTx.Rollback(r.Context()) }()
-	if _, err := reserveTx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, workspaceID, task.ID.String()); err != nil {
+	if _, err := reserveTx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, util.FormatUUID(workspaceUUID), util.FormatUUID(task.ID)); err != nil {
 		writeErrorCode(w, http.StatusInternalServerError, "lock_failed", "could not acquire grant lock")
 		return
 	}
@@ -224,7 +224,7 @@ func (h *Handler) IssueAgentAccessGrant(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	tokenName := fmt.Sprintf("agent-%s-%s-%s", workspaceID[:8], task.ID.String()[:8], host)
+	tokenName := fmt.Sprintf("agent-%s-%s-%s", util.FormatUUID(workspaceUUID)[:8], util.FormatUUID(task.ID)[:8], host)
 	tok, err := h.CloudflareAccess.CreateServiceToken(r.Context(), tokenName, "1h")
 	if err != nil {
 		h.releaseAgentAccessReservation(r.Context(), grantID)
@@ -262,9 +262,9 @@ func (h *Handler) IssueAgentAccessGrant(w http.ResponseWriter, r *http.Request) 
 		if delErr := h.CloudflareAccess.DeleteServiceToken(cleanupCtx, tok.ID); delErr != nil {
 			slog.Warn("agent access grant: failed to delete orphaned token after recording failure", "token_id", tok.ID, "error", delErr)
 		}
+		h.releaseAgentAccessReservation(cleanupCtx, grantID)
+		h.auditAccessGrantBestEffort(cleanupCtx, workspaceUUID, task.ID, task.AgentID, userUUID, host, tok.ID, tok.ClientID, agentAccessGrantAuditOutcomeFailed, "db_record_failed: "+fillErr.Error())
 		cleanupCancel()
-		h.releaseAgentAccessReservation(r.Context(), grantID)
-		h.auditAccessGrantBestEffort(r.Context(), workspaceUUID, task.ID, task.AgentID, userUUID, host, tok.ID, tok.ClientID, agentAccessGrantAuditOutcomeFailed, "db_record_failed: "+fillErr.Error())
 		writeErrorCode(w, http.StatusInternalServerError, "db_error", "could not record access grant")
 		return
 	}
