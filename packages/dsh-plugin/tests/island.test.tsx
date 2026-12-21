@@ -13,6 +13,7 @@ import {
   unmountIsland,
 } from "../src/client/island";
 import { shadowStyles, shadowAppearanceCss } from "../src/client/popup-seat";
+import { setThemeMode } from "../src/client/theme-mode";
 import { BOARD_ROUTE, type IslandRoute } from "../src/client/navigation";
 import { attachSeat } from "../src/client/seat";
 import { useModalStore } from "../src/fork";
@@ -1337,13 +1338,59 @@ describe("modal store", () => {
 
 
 describe("shadowAppearanceCss", () => {
-  it("scopes selector forms to the host", () => {
+  it("scopes selector forms to the host, keeping their specificity", () => {
     const css = ":root { --x: 1; }\n:root.theme-light { --y: 2; }\n:root[data-theme] { --z: 3; }\nhtml.foo { --w: 4; }\n.theme-dark { --v: 5; }";
     const out = shadowAppearanceCss(css);
     expect(out).toContain(":host { --x: 1; }");
     expect(out).toContain(":host(.theme-light) { --y: 2; }");
     expect(out).toContain(":host([data-theme]) { --z: 3; }");
     expect(out).toContain(":host(.foo) { --w: 4; }");
-    expect(out).toContain(":host(.theme-dark) { --v: 5; }");
+    expect(out).toContain(":host(:where(.theme-dark)) { --v: 5; }");
+  });
+
+  it("keeps the whole compound inside :host() for theme options", () => {
+    expect(shadowAppearanceCss('.theme-dark[data-theme-option-appearance="graphite"] { a: b }')).toBe(
+      ':host(:where(.theme-dark)[data-theme-option-appearance="graphite"]) { a: b }',
+    );
+    expect(shadowAppearanceCss(".theme-light[data-x]:not(.is-focused) .y, :root:not(.dark) { a: b }")).toBe(
+      ":host(:where(.theme-light)[data-x]:not(.is-focused)) .y, :host(:not(.dark)) { a: b }",
+    );
+  });
+
+  it("generates both host and original selectors for .dark to support inner elements", () => {
+    const result = shadowAppearanceCss(".dark { --bg: black; }\n.dark .shiki::before { a: b }");
+    // Should have host version for the non-descendant .dark declaration
+    expect(result).toContain(":host(:where(.dark))");
+    // Should have the excluded version for non-descendant .dark (excludes island wrappers)
+    expect(result).toContain(".dark:where(:not(.multica-island-surface, .multica-island-portals))");
+    // Should leave descendant .dark selectors unchanged (covers both wrapper and inner nodes)
+    expect(result).toContain(".dark .shiki::before { a: b }");
+    // Should NOT have host version for the descendant selector
+    expect(result).not.toContain(":host(:where(.dark)) .shiki::before");
+  });
+
+  it("is not confused by commas and quotes in comments", () => {
+    expect(shadowAppearanceCss("/* Shape, shared: it's both. */\n.theme-light,\n.theme-dark { a: b }")).toBe(
+      " \n:host(:where(.theme-light)),\n:host(:where(.theme-dark)) { a: b }",
+    );
+  });
+
+  it("leaves class names, declarations, strings and at-rules alone", () => {
+    const css = '@media (min-width: 1px) { .dark\\:x:is(.dark *) { content: ".dark {"; } }\n.theme-darker { a: b }';
+    expect(shadowAppearanceCss(css)).toBe(css);
+  });
+});
+
+describe("island theming", () => {
+  it("applies the Mode setting to the island only", () => {
+    stubBackend();
+    const host = hostElement();
+    act(() => mountIsland(host));
+    act(() => setThemeMode("dark"));
+    expect(host.classList.contains("dark")).toBe(true);
+    expect(portalHostElement()!.classList.contains("dark")).toBe(true);
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    act(() => setThemeMode("system"));
+    expect(host.classList.contains("dark")).toBe(false);
   });
 });

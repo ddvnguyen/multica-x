@@ -25,6 +25,8 @@ const mmxBuild = collect({
 export default defineConfig({
   root: fileURLToPath(new URL("./harness", import.meta.url)),
   plugins: [react(), tailwindcss(), islandPropertyRules()],
+  // The island keeps its own Light/Dark setting (see src/client/theme-mode.ts).
+  resolve: { alias: [{ find: /^next-themes$/, replacement: fileURLToPath(new URL("../src/client/theme-mode.ts", import.meta.url)) }] },
   define: {
     __MMX_BUILD__: JSON.stringify(mmxBuild),
     __MMX_FONT_FACES__: JSON.stringify(islandFontFaceRules()),
