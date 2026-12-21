@@ -384,13 +384,22 @@ func (s *TaskService) resolveAgentTierForIssue(ctx context.Context, agent db.Age
 	return s.resolveAgentTierForIssueWithOverride(ctx, agent, issueID, properties, TierTriggerOverride{})
 }
 
+// resolveAgentTierForIssueWithOverride keeps the issue-resolver signature used
+// by the rest of the service and its tests. M-1067 routes chat turns through
+// resolveAgentTierForConversation with a chat session scope instead; both run
+// the identical ladder and warm-first gate.
+func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, agent db.Agent, issueID pgtype.UUID, properties []byte, override TierTriggerOverride) (tierResolution, error) {
+	return s.resolveAgentTierForConversation(ctx, agent, tierConversationScope{issueID: issueID}, properties, override)
+}
+
 // resolveAgentTierForIssueWithOverride is resolveAgentTierForIssue with the
 // trigger override carried for M-935 warm-session affinity (thread filter
 // and failover opt-out). Explicit overrides never reach here — the caller
 // branches before the auto path — so only ThreadCommentID/ThreadAuthorID
 // and SkipWarmAffinity are read.
-func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, agent db.Agent, issueID pgtype.UUID, properties []byte, override TierTriggerOverride) (tierResolution, error) {
+func (s *TaskService) resolveAgentTierForConversation(ctx context.Context, agent db.Agent, scope tierConversationScope, properties []byte, override TierTriggerOverride) (tierResolution, error) {
 	var none tierResolution
+	issueID := scope.issueID
 	role := tierAgentRole(agent)
 	selections, err := s.Queries.ListAgentTiersForRole(ctx, db.ListAgentTiersForRoleParams{
 		AgentID: agent.ID,
@@ -461,7 +470,7 @@ func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, 
 	// M-1066: an open warm session is the conversation. It wins before the
 	// cold bound identity and before the fresh cost ladder, and is not
 	// evicted by the fresh quality floor or min_difficulty.
-	if res, ok := s.warmFirstResolution(ctx, agent, issueID, override, enabled, membersByTier, runtimes); ok {
+	if res, ok := s.warmFirstForConversation(ctx, agent, scope, override, enabled, membersByTier, runtimes); ok {
 		return res, nil
 	}
 	// M-958: the sticky (issue, role/agent) identity wins over the cost

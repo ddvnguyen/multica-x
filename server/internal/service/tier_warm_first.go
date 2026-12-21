@@ -39,10 +39,36 @@ func (s *TaskService) warmFirstResolution(
 	membersByTier map[string][]db.ModelTierMember,
 	runtimes map[string]db.AgentRuntime,
 ) (tierResolution, bool) {
+	return s.warmFirstForConversation(ctx, agent,
+		tierConversationScope{issueID: issueID}, override, warmTiers, membersByTier, runtimes)
+}
+
+// warmFirstForConversation is the one warm-session-first gate for both issue
+// and chat turns (M-1066 + M-1067). Chat has no issue binding or thread, so it
+// resolves from the conversation's chat session; everything else — the shared
+// checkWarmSource gate, manual-only owner guard, busy-member wait and failover
+// opt-out — is identical.
+func (s *TaskService) warmFirstForConversation(
+	ctx context.Context,
+	agent db.Agent,
+	scope tierConversationScope,
+	override TierTriggerOverride,
+	warmTiers []db.ModelTier,
+	membersByTier map[string][]db.ModelTierMember,
+	runtimes map[string]db.AgentRuntime,
+) (tierResolution, bool) {
 	var none tierResolution
-	if s == nil || s.Queries == nil || !issueID.Valid || override.SkipWarmAffinity || override.TierID.Valid || len(warmTiers) == 0 {
+	if s == nil || s.Queries == nil ||
+		(!scope.issueID.Valid && !scope.chatSessionID.Valid) ||
+		override.SkipWarmAffinity || override.TierID.Valid || len(warmTiers) == 0 {
 		return none, false
 	}
+	if scope.chatSessionID.Valid {
+		return s.chatWarmAffinityResolution(ctx, agent,
+			chatWarmAffinityScope{chatSessionID: scope.chatSessionID}, override,
+			warmTiers, membersByTier, runtimes, !override.DisallowWarmWait)
+	}
+	issueID := scope.issueID
 
 	// A tier already selected by an explicit pick is handled before the auto
 	// path; here only the Owner gate decides whether a manual-only warm
