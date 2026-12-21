@@ -83,12 +83,16 @@ var tierCooldownReasons = map[string]bool{
 	// the next resolve fall over to a non-Freebuff tier; tierCooldownUntil
 	// arms the long horizon below.
 	taskfailure.ReasonPromptPolicyRefused.String(): true,
-	// M-853: a runtime that is down (offline/recovering/expired) cools its
-	// member for the short default only, so the next resolve skips it instead
-	// of re-picking the same dead runtime.
-	taskfailure.ReasonRuntimeOffline.String():  true,
-	taskfailure.ReasonRuntimeRecovery.String(): true,
-	taskfailure.ReasonQueuedExpired.String():   true,
+	// M-1079 (supersedes the M-853 short cooldown for runtime-down reasons):
+	// runtime_offline / runtime_recovery / queued_expired are NOT in this
+	// set and arm no cooldown on any tier. A down runtime is not a quota
+	// window — the resolver already skips a non-claimable runtime at
+	// resolve time, so a timed penalty only punished the tier after the
+	// runtime recovered (and parked local tiers while a daemon flapped).
+	// Failover loop-safety no longer needs the cooldown side-effect: the
+	// M-1079 exclusion sets keep the failed member out of its own chain.
+	// tierRuntimeDownReasons still drives failover eligibility and the
+	// same-runtime retry suppression.
 }
 
 // tierIdleWatchdogWastedRun reports whether a failure is a wasted silent stop

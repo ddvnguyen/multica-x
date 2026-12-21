@@ -82,8 +82,9 @@ func TestM1079_LocalTierArmsNoCooldownCloudStillArms(t *testing.T) {
 		t.Fatalf("local tier-level cooldown armed to %v, want NULL", until.Time)
 	}
 
-	// runtime_recovery arms the flat default on cloud tiers; on a local
-	// tier it must also arm nothing (runtime health gates at resolve).
+	// runtime_recovery arms nothing on any tier (M-1079 correction): a
+	// daemon restart is runtime health, not quota — the resolver gates on
+	// live runtime health instead of a timed penalty.
 	if err := armTierCooldownInTx(ctx, qq, localTask,
 		taskfailure.ReasonRuntimeRecovery.String(), "daemon restarted while task was in flight", false); err != nil {
 		t.Fatalf("arm local runtime_recovery: %v", err)
@@ -93,8 +94,16 @@ func TestM1079_LocalTierArmsNoCooldownCloudStillArms(t *testing.T) {
 	}
 
 	// (d) Cloud regression: the same quota failure on the non-local tier
-	// arms the member cooldown and counts a strike, exactly as before.
+	// arms the member cooldown and counts a strike, exactly as before —
+	// but a cloud runtime_recovery arms nothing either.
 	cloudTask := db.AgentTaskQueue{TierID: util.MustParseUUID(tierB), TierMemberID: sibling.ID}
+	if err := armTierCooldownInTx(ctx, qq, cloudTask,
+		taskfailure.ReasonRuntimeRecovery.String(), "daemon restarted while task was in flight", false); err != nil {
+		t.Fatalf("arm cloud runtime_recovery: %v", err)
+	}
+	if until, strikes, _ := memberCooldownAndStrikes(t, pool, sibling.ID); until.Valid || strikes != 0 {
+		t.Fatalf("cloud member after runtime_recovery arm: cooldown=%v strikes=%d, want none/0 (runtime health is not quota)", until.Time, strikes)
+	}
 	if err := armTierCooldownInTx(ctx, qq, cloudTask, quota, unparsed, false); err != nil {
 		t.Fatalf("arm cloud quota: %v", err)
 	}

@@ -126,7 +126,13 @@ func TestRetryEligibleSkipsSameRuntimeForTieredRuntimeDown(t *testing.T) {
 	})
 }
 
-func TestRuntimeDownReasonsDoNotArmLongCooldown(t *testing.T) {
+// TestRuntimeDownReasonsArmNoCooldown pins the M-1079 correction
+// (superseding M-853's short cooldown): a runtime-down failure is not a
+// quota window, so it arms no cooldown at all. Runtime health is gated
+// live at resolve time and failover exclusion keeps the failed member
+// out of its chain; tierRuntimeDownReasons still drives failover
+// eligibility and same-runtime retry suppression.
+func TestRuntimeDownReasonsArmNoCooldown(t *testing.T) {
 	for _, reason := range []string{
 		taskfailure.ReasonRuntimeOffline.String(),
 		taskfailure.ReasonRuntimeRecovery.String(),
@@ -135,8 +141,11 @@ func TestRuntimeDownReasonsDoNotArmLongCooldown(t *testing.T) {
 		if tierResettingReasons[reason] {
 			t.Fatalf("%s is in tierResettingReasons and would arm the long reset horizon", reason)
 		}
-		if !tierCooldownReasons[reason] {
-			t.Fatalf("%s should cool the failed member for the short default", reason)
+		if tierCooldownReasons[reason] {
+			t.Fatalf("%s must not arm a cooldown: runtime health is not quota (M-1079)", reason)
+		}
+		if !tierRuntimeDownReasons[reason] {
+			t.Fatalf("%s should stay in tierRuntimeDownReasons for failover/retry policy", reason)
 		}
 	}
 }
