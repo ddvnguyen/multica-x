@@ -16,9 +16,13 @@ const cssCache = new Map<string, string>();
 const MAX_CACHE_SIZE = 50;
 
 export function shadowAppearanceCss(source: string): string {
-  // Check cache first
+  // Check cache first (LRU: refresh insertion order on hit)
   const cached = cssCache.get(source);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    cssCache.delete(source);
+    cssCache.set(source, cached);
+    return cached;
+  }
 
   // Cache miss - proceed with rewriting
   // Comments go first: their commas and quotes would read as selector syntax.

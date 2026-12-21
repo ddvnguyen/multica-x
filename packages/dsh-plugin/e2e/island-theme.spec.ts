@@ -108,11 +108,9 @@ test("theme mode switching repaints the island without touching the shell", asyn
   expect((await read(page)).surface.canvas).toBe("rgb(250, 240, 230)");
   expect((await read(page)).shell).toEqual(untouched);
 
-  // Switch to dark mode via localStorage (simulating the Mode setting)
+  // Switch to dark mode via the island's own theme key (simulating the Mode setting)
   await page.evaluate(() => {
-    const appearance = JSON.parse(localStorage.getItem("multica.dsh.multica_appearance") || "{}");
-    appearance.state = { ...appearance.state, mode: "dark" };
-    localStorage.setItem("multica.dsh.multica_appearance", JSON.stringify(appearance));
+    localStorage.setItem("multica.dsh.theme", "dark");
   });
   await page.reload();
   await page.waitForFunction(() => {
@@ -129,36 +127,27 @@ test("theme mode switching repaints the island without touching the shell", asyn
 });
 
 test("inner .dark containers get dark tokens in light mode", async ({ page }) => {
-  // Add an inner div.dark to test that inner .dark elements get dark tokens
-  // while the island wrapper keeps light mode tokens
   await open(page, "light");
-  await page.evaluate(() => {
-    const surface = document.querySelector(".multica-island-surface");
-    if (surface && surface.shadowRoot) {
-      const innerDark = document.createElement("div");
-      innerDark.className = "dark";
-      surface.shadowRoot.appendChild(innerDark);
-    }
-  });
-
+  // Inject an inner .dark container into the island's shadow root and read
+  // computed tokens through the host exposed by the harness.
   const result = await page.evaluate(() => {
-    const surface = document.querySelector(".multica-island-surface");
-    if (!surface || !surface.shadowRoot) return null;
-
-    const innerDark = surface.shadowRoot.querySelector(".dark");
-    if (!innerDark) return null;
-
+    const hostFn = window.__islandHost;
+    const host = typeof hostFn === "function" ? hostFn() : null;
+    const root = host?.shadowRoot;
+    const surface = root?.querySelector(".multica-island-surface") as Element | null;
+    const targetRoot = surface?.shadowRoot ?? root;
+    if (!targetRoot) return null;
+    const innerDark = document.createElement("div");
+    innerDark.className = "dark text-foreground";
+    targetRoot.appendChild(innerDark);
     const innerStyle = getComputedStyle(innerDark);
-    const surfaceStyle = getComputedStyle(surface);
-
+    const surfaceStyle = getComputedStyle(surface ?? host!);
     return {
       innerRadius: innerStyle.getPropertyValue("--radius").trim(),
       surfaceRadius: surfaceStyle.getPropertyValue("--radius").trim(),
     };
   });
 
-  // Inner .dark should get radius from the theme's .dark rule
-  // Both should have the same radius since the theme sets it for both modes
   expect(result).not.toBeNull();
   expect(result!.innerRadius).toBe("3px");
   expect(result!.surfaceRadius).toBe("3px");

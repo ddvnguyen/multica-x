@@ -33,7 +33,11 @@ export function islandPrefersDark(dshDark: boolean): boolean {
 }
 
 export function setThemeMode(mode: string): void {
-  storage.setItem(KEY, mode);
+  try {
+    storage.setItem(KEY, mode);
+  } catch {
+    // Storage may be unavailable (private mode, quota); ignore and still emit.
+  }
   emit();
 }
 
