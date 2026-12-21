@@ -145,6 +145,26 @@ export async function loadGrant(accessDir, host, now = new Date()) {
 // only when the request hostname is exactly the granted host; on every
 // other host (including redirect targets) any CF-Access headers present
 // on the request are stripped instead.
+function isGrantedUrlSecure(requestUrl) {
+  let parsed;
+  try {
+    parsed = new URL(requestUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === "https:") return true;
+  if (parsed.protocol === "http:") {
+    const host = normalizeHostName(parsed.hostname);
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "[::1]" ||
+      host === "::1"
+    );
+  }
+  return false;
+}
+
 export function routeHeaders(requestUrl, requestHeaders, grant) {
   const headers = {};
   for (const entry of Object.entries(requestHeaders ?? {})) {
@@ -159,7 +179,11 @@ export function routeHeaders(requestUrl, requestHeaders, grant) {
   } catch {
     return headers;
   }
-  if (hostname !== "" && hostname === normalizeHostName(grant.host)) {
+  if (
+    hostname !== "" &&
+    hostname === normalizeHostName(grant.host) &&
+    isGrantedUrlSecure(requestUrl)
+  ) {
     Object.assign(headers, grant.headers);
   }
   return headers;
@@ -188,7 +212,11 @@ async function followRedirects(route, grant) {
   const request = route.request();
   let url = request.url();
   let method = request.method();
-  let headers = routeHeaders(url, request.headers(), grant);
+  const initialHeaders = { ...request.headers() };
+  for (const key of Object.keys(initialHeaders)) {
+    if (key.toLowerCase() === "host") delete initialHeaders[key];
+  }
+  let headers = routeHeaders(url, initialHeaders, grant);
   let body =
     method === "GET" || method === "HEAD"
       ? undefined
@@ -207,6 +235,9 @@ async function followRedirects(route, grant) {
       return route.fulfill({ response });
     }
     const nextUrl = new URL(location, url).toString();
+    // Dispose intermediate redirect responses to free resources.
+    await response.dispose().catch(() => {});
+    const originChanged = new URL(url).origin !== new URL(nextUrl).origin;
     if (
       response.status() === 303 ||
       ((response.status() === 301 || response.status() === 302) && method === "POST")
@@ -220,19 +251,25 @@ async function followRedirects(route, grant) {
         ),
       );
     }
+    // Strip hop-specific and sensitive headers on redirects.
+    for (const key of Object.keys(headers)) {
+      const lower = key.toLowerCase();
+      if (lower === "host") delete headers[key];
+      if (
+        originChanged &&
+        (lower === "authorization" || lower === "cookie")
+      ) {
+        delete headers[key];
+      }
+    }
     headers = routeHeaders(nextUrl, headers, grant);
     url = nextUrl;
   }
 }
 
 export async function loadChromium() {
-  try {
-    const playwright = await import("playwright");
-    return playwright.chromium;
-  } catch {
-    const playwrightTest = await import("@playwright/test");
-    return playwrightTest.chromium;
-  }
+  const playwrightTest = await import("@playwright/test");
+  return playwrightTest.chromium;
 }
 
 function parseArgs(argv) {
