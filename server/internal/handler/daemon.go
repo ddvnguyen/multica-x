@@ -3480,7 +3480,7 @@ func (h *Handler) claimFirstOutputTimeoutSec(ctx context.Context, task db.AgentT
 			"task_id", uuidToString(task.ID), "tier_id", uuidToString(task.TierID), "error", err)
 		return 0
 	}
-	isWarmResume := task.IsWarmResume.Valid && task.IsWarmResume.Bool
+	isWarmResume := task.IsWarmResume
 	return service.TierFirstOutputTimeoutSec(tier, task.TierExplicit, isWarmResume)
 }
 
