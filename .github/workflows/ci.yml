@@ -446,6 +446,23 @@ jobs:
           if-no-files-found: error
           path: dist/dsh-plugin
 
+      # S6: the central session hub is a second host row in the same web
+      # profile. Its bundle is staged by the lane's own script so the artifact
+      # and a hand-built bundle cannot drift apart.
+      - name: Stage dsh-session-hub artifact
+        if: github.event_name != 'pull_request'
+        run: |
+          pnpm --filter @multica-ai/dsh-session-hub build
+          bash deploy/dsh-z/build-session-hub-bundle.sh . "" dist/dsh-session-hub
+
+      - name: Upload dsh-session-hub artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dsh-session-hub-${{ github.sha }}
+          if-no-files-found: error
+          path: dist/dsh-session-hub
+
   frontend-build:
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
@@ -2135,4 +2152,3 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
           CONDITIONAL_JOBS: '{"mmx-firewall":"container_capable"}'
         run: node scripts/ci-scope.mjs gate-ci
-
