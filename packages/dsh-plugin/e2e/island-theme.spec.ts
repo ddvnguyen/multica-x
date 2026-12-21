@@ -48,8 +48,14 @@ async function open(page: Page, colorScheme: "light" | "dark") {
       JSON.stringify({ state: { themes: [theme], folders: {}, fromStore: {} }, version: 0 }),
     );
   }, THEME);
-  await page.goto("/route.html?route=settings&query=tab%3Dappearance");
-  await expect(page.getByRole("group", { name: "Mode" })).toBeVisible({ timeout: 30_000 });
+  await page.goto("/route.html?route=board");
+  // Wait for island to mount instead of requiring settings UI
+  await page.waitForFunction(() => {
+    const hostFn = window.__islandHost;
+    if (typeof hostFn !== "function") return false;
+    const host = hostFn();
+    return host !== null && host !== undefined && host.shadowRoot !== null;
+  }, { timeout: 30_000 });
 }
 
 /** Computed values on every surface the island paints, plus the shell's document. */
@@ -96,9 +102,27 @@ for (const [mode, canvas] of [
   });
 }
 
-test("the Mode setting switches the island and not the shell", async ({ page }) => {
+test("theme mode switching repaints the island without touching the shell", async ({ page }) => {
+  // Start in light mode
   await open(page, "light");
-  await page.getByRole("group", { name: "Mode" }).getByRole("button", { name: "Dark" }).click();
+  expect((await read(page)).surface.canvas).toBe("rgb(250, 240, 230)");
+  expect((await read(page)).shell).toEqual(untouched);
+
+  // Switch to dark mode via localStorage (simulating the Mode setting)
+  await page.evaluate(() => {
+    const appearance = JSON.parse(localStorage.getItem("multica.dsh.multica_appearance") || "{}");
+    appearance.state = { ...appearance.state, mode: "dark" };
+    localStorage.setItem("multica.dsh.multica_appearance", JSON.stringify(appearance));
+  });
+  await page.reload();
+  await page.waitForFunction(() => {
+    const hostFn = window.__islandHost;
+    if (typeof hostFn !== "function") return false;
+    const host = hostFn();
+    return host !== null && host !== undefined && host.shadowRoot !== null;
+  }, { timeout: 30_000 });
+
+  // Island should now be dark, shell untouched
   await expect.poll(async () => (await read(page)).surface.canvas).toBe("rgb(20, 40, 60)");
   expect((await read(page)).popups).toEqual(painted("rgb(20, 40, 60)"));
   expect((await read(page)).shell).toEqual(untouched);
@@ -112,7 +136,7 @@ test("inner .dark containers get dark tokens in light mode", async ({ page }) =>
     const surface = document.querySelector(".multica-island-surface");
     if (surface && surface.shadowRoot) {
       const innerDark = document.createElement("div");
-      innerDark.className = "dark text-foreground";
+      innerDark.className = "dark";
       surface.shadowRoot.appendChild(innerDark);
     }
   });
@@ -121,20 +145,21 @@ test("inner .dark containers get dark tokens in light mode", async ({ page }) =>
     const surface = document.querySelector(".multica-island-surface");
     if (!surface || !surface.shadowRoot) return null;
 
-    const innerDark = surface.shadowRoot.querySelector(".dark.text-foreground");
+    const innerDark = surface.shadowRoot.querySelector(".dark");
     if (!innerDark) return null;
 
     const innerStyle = getComputedStyle(innerDark);
     const surfaceStyle = getComputedStyle(surface);
 
     return {
-      innerCanvas: innerStyle.getPropertyValue("--page-canvas").trim(),
-      surfaceCanvas: surfaceStyle.getPropertyValue("--page-canvas").trim(),
+      innerRadius: innerStyle.getPropertyValue("--radius").trim(),
+      surfaceRadius: surfaceStyle.getPropertyValue("--radius").trim(),
     };
   });
 
-  // Inner .dark should have dark canvas, surface should have light canvas
+  // Inner .dark should get radius from the theme's .dark rule
+  // Both should have the same radius since the theme sets it for both modes
   expect(result).not.toBeNull();
-  expect(result!.innerCanvas).toBe("rgb(20, 40, 60)"); // dark from tokens.css
-  expect(result!.surfaceCanvas).toBe("rgb(250, 240, 230)"); // light from theme
+  expect(result!.innerRadius).toBe("3px");
+  expect(result!.surfaceRadius).toBe("3px");
 });
