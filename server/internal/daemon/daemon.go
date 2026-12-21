@@ -12347,10 +12347,15 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// strictly shorter, so any inconsistent value simply drops the early
 	// budget and leaves the idle window as the sole bound.
 	firstOutputBudget := d.cfg.AgentFirstOutputWatchdog
-	// M-919: a per-tier selection budget from the claim shortens the budget
-	// when it is tighter; the global zero (watchdog suite disabled) still wins.
-	if opts.TierFirstOutputTimeout > 0 && (firstOutputBudget <= 0 || opts.TierFirstOutputTimeout < firstOutputBudget) {
-		firstOutputBudget = opts.TierFirstOutputTimeout
+	// M-1089 2a: honor a per-tier selection budget directly when set, instead
+	// of only shortening the global default. The global zero (watchdog suite
+	// disabled) still wins.
+	if opts.TierFirstOutputTimeout > 0 {
+		if idleWindow > 0 {
+			firstOutputBudget = opts.TierFirstOutputTimeout
+		} else {
+			firstOutputBudget = 0
+		}
 	}
 	if firstOutputBudget > 0 && (idleWindow <= 0 || firstOutputBudget >= idleWindow) {
 		firstOutputBudget = 0

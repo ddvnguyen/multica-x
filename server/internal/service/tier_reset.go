@@ -166,6 +166,24 @@ var tierQuotaStrikeBackoff = []time.Duration{
 	6 * time.Hour,
 }
 
+// tierModelNotFoundStrikeCooldown sizes the window for strikes consecutive
+// model_not_found refusals on one member (1 = the first): 15m → 1h → 6h → 24h.
+func tierModelNotFoundStrikeCooldown(strikes int32) time.Duration {
+	if strikes < 1 {
+		strikes = 1
+	}
+	switch strikes {
+	case 1:
+		return 15 * time.Minute
+	case 2:
+		return time.Hour
+	case 3:
+		return 6 * time.Hour
+	default:
+		return 24 * time.Hour
+	}
+}
+
 // tierQuotaStrikeCooldown sizes the window for strikes consecutive unparsed
 // quota/rate-limit refusals on one member (1 = the first).
 func tierQuotaStrikeCooldown(strikes int32) time.Duration {

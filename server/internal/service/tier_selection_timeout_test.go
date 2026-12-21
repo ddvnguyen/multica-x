@@ -19,13 +19,13 @@ func TestTierFirstOutputTimeoutSec(t *testing.T) {
 	}{
 		{name: "cloud auto tier", tier: db.ModelTier{QuotaKinds: []string{"cloud"}}, want: 30},
 		{name: "unrated quota kinds default to cloud", tier: db.ModelTier{}, want: 30},
-		{name: "local auto tier", tier: db.ModelTier{QuotaKinds: []string{"weekly", "local"}}, want: 120},
-		{name: "local is case-insensitive", tier: db.ModelTier{QuotaKinds: []string{"LOCAL"}}, want: 120},
+		{name: "local auto tier", tier: db.ModelTier{QuotaKinds: []string{"weekly", "local"}}, want: 240},
+		{name: "local is case-insensitive", tier: db.ModelTier{QuotaKinds: []string{"LOCAL"}}, want: 240},
 		{name: "explicit pick keeps the global watchdog", tier: db.ModelTier{QuotaKinds: []string{"local"}}, explicit: true, want: 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := TierFirstOutputTimeoutSec(tc.tier, tc.explicit); got != tc.want {
+			if got := TierFirstOutputTimeoutSec(tc.tier, tc.explicit, false); got != tc.want {
 				t.Fatalf("TierFirstOutputTimeoutSec = %d, want %d", got, tc.want)
 			}
 		})
@@ -35,15 +35,15 @@ func TestTierFirstOutputTimeoutSec(t *testing.T) {
 func TestTierFirstOutputTimeoutEnvOverride(t *testing.T) {
 	t.Setenv(tierCloudSelectTimeoutEnv, "45s")
 	t.Setenv(tierLocalSelectTimeoutEnv, "90s")
-	if got := TierFirstOutputTimeoutSec(db.ModelTier{}, false); got != 45 {
+	if got := TierFirstOutputTimeoutSec(db.ModelTier{}, false, false); got != 45 {
 		t.Fatalf("cloud override = %d, want 45", got)
 	}
-	if got := TierFirstOutputTimeoutSec(db.ModelTier{QuotaKinds: []string{"local"}}, false); got != 90 {
+	if got := TierFirstOutputTimeoutSec(db.ModelTier{QuotaKinds: []string{"local"}}, false, false); got != 90 {
 		t.Fatalf("local override = %d, want 90", got)
 	}
 	// A malformed override must not disable the budget.
 	t.Setenv(tierCloudSelectTimeoutEnv, "soon")
-	if got := TierFirstOutputTimeoutSec(db.ModelTier{}, false); got != 30 {
+	if got := TierFirstOutputTimeoutSec(db.ModelTier{}, false, false); got != 30 {
 		t.Fatalf("malformed override = %d, want the 30s default", got)
 	}
 }

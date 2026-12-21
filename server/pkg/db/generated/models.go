@@ -2114,6 +2114,7 @@ type ModelTier struct {
 	ContextCeilingTokens pgtype.Int4        `json:"context_ceiling_tokens"`
 	CostModel            string             `json:"cost_model"`
 	CostConfig           []byte             `json:"cost_config"`
+	FirstOutputTimeoutSec pgtype.Int4       `json:"first_output_timeout_sec"`
 }
 
 type ModelTierMember struct {

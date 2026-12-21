@@ -465,6 +465,8 @@ func classifyAgentErrorText(lower string) Reason {
 			"i/o timeout",
 			"deadline exceeded",
 			"timeout exceeded while awaiting",
+			"broken pipe",
+			"stream idle timeout",
 		):
 		return ReasonAgentProviderNetwork
 
@@ -1002,6 +1004,13 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if legacyTransportReasons[reason] &&
 		(isBunFetchTransportFailure(lowerError) || isAntigravityEligibilityEOF(lowerError)) &&
 		!hasAnyPrefix(lowerError, legacyEnvironmentPrepareWitnesses...) &&
+		Classify(rawError) == ReasonAgentProviderNetwork {
+		return ReasonAgentProviderNetwork
+	}
+	// M-1089 5a: upgrade older daemons reporting broken pipe / stream idle
+	// timeout as unknown/process_failure to provider_network.
+	if legacyTransportReasons[reason] &&
+		(strings.Contains(lowerError, "broken pipe") || strings.Contains(lowerError, "stream idle timeout")) &&
 		Classify(rawError) == ReasonAgentProviderNetwork {
 		return ReasonAgentProviderNetwork
 	}

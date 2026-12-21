@@ -869,9 +869,21 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		if frame.Error != nil {
 			errorText = strings.TrimSpace(frame.Error.Code + ": " + frame.Error.Message)
 		}
+		// M-1089 5b: recognize DSH_RESUME_REJECTED error code; transient when
+		// the session is "already owned by" another provider.
+		resumeRejected := frame.ResumeRejected
+		resumeRejectedTransient := false
+		if frame.Error != nil && strings.EqualFold(frame.Error.Code, "DSH_RESUME_REJECTED") {
+			resumeRejected = true
+		}
+		if frame.Error != nil && strings.Contains(strings.ToLower(frame.Error.Message), "already owned by") {
+			resumeRejected = false
+			resumeRejectedTransient = true
+		}
 		state.result = &Result{
 			Status: frame.Status, Output: frame.Output, Error: errorText,
-			SessionID: frame.SessionID, Usage: state.usage, ResumeRejected: frame.ResumeRejected,
+			SessionID: frame.SessionID, Usage: state.usage, ResumeRejected: resumeRejected,
+			ResumeRejectedTransient: resumeRejectedTransient,
 			FirstPromptTokens: state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens,
 			LastContextTokens: state.lastPromptTokens,
 		}

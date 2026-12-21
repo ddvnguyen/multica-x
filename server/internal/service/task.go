@@ -1436,7 +1436,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 		slog.Error("task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "error", "issue has no assignee")
 		return db.AgentTaskQueue{}, fmt.Errorf("issue has no assignee")
 	}
-	if err := guardIssueNotInTriage(ctx, s.Queries, issue.ID, origin); err != nil {
+	if err := guardIssueNotInTriageSkipBlockers(ctx, s.Queries, issue.ID, origin, override.SkipBlockerGuard); err != nil {
 		return db.AgentTaskQueue{}, err
 	}
 
@@ -1809,7 +1809,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 }
 
 func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, isLeader bool, squadID pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, origin RunOrigin, freshRerun, workflowHandoff bool, wasCorrected bool, override TierTriggerOverride) (db.AgentTaskQueue, error) {
-	if err := guardIssueNotInTriage(ctx, s.Queries, issue.ID, origin); err != nil {
+	if err := guardIssueNotInTriageSkipBlockers(ctx, s.Queries, issue.ID, origin, override.SkipBlockerGuard); err != nil {
 		return db.AgentTaskQueue{}, err
 	}
 	agent, err := s.Queries.GetAgent(ctx, agentID)
@@ -1908,6 +1908,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 		IsLeaderTask:          pgtype.Bool{Bool: isLeader, Valid: isLeader},
 		ForceFreshSession:     pgtype.Bool{Bool: forceFreshSession, Valid: forceFreshSession},
 		HandoffNote:           pgtype.Text{String: handoffNote, Valid: handoffNote != ""},
+		ExtraContext:          override.ExtraContext,
 		SquadID:               squadID,
 		UsageSquadID:          resolvedSquadID,
 		OriginatorUserID:      originatorUserID,
@@ -6991,10 +6992,18 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// already has a successor.
 	failedOver := false
 	if tierFailoverEligible(task, failureReason, retried != nil, idleWatchdogWasted, noToolCallsStarted && report.OutputBytes <= 0) {
-		if replacementID, ok := s.failoverTierRun(ctx, task, failureReason); ok {
+		var replacementID string
+		var ok bool
+		if task.AutopilotRunID.Valid {
+			replacementID, ok = s.failoverAutopilotTierRun(ctx, task, failureReason)
+		} else if task.ChatSessionID.Valid && noToolCallsStarted && report.OutputBytes <= 0 {
+			// zero-output chat failover: suppress assistant error message
+			replacementID, ok = s.failoverTierRun(ctx, task, failureReason)
+		} else {
+			replacementID, ok = s.failoverTierRun(ctx, task, failureReason)
+		}
+		if ok {
 			failedOver = true
-			// Mirror the persisted stamp into the in-memory row so the failure
-			// event below carries it (the DAO wrote the same context).
 			task.Context = withFailoverSuperseded(task.Context, replacementID)
 		}
 	}
@@ -7264,13 +7273,19 @@ func armTierCooldownInTx(ctx context.Context, qtx *db.Queries, task db.AgentTask
 		// M-914: an unparsed quota/rate-limit refusal escalates per consecutive
 		// strike instead of the flat 15m default. A refusal that names a
 		// precise reset arms that instant and ends the streak.
-		if tierResettingReasons[failureReason] && failureReason != taskfailure.ReasonPromptPolicyRefused.String() {
+		if (tierResettingReasons[failureReason] || failureReason == taskfailure.ReasonAgentModelNotFoundOrUnavailable.String()) && failureReason != taskfailure.ReasonPromptPolicyRefused.String() {
 			if _, ok := tierResetAt(errMsg, now); !ok {
 				strikes, serr := qtx.IncrementModelTierMemberQuotaStrikes(ctx, task.TierMemberID)
 				if serr != nil {
 					return fmt.Errorf("count quota strike: %w", serr)
 				}
-				until = pgtype.Timestamptz{Time: now.Add(tierQuotaStrikeCooldown(strikes)), Valid: true}
+				var cooldown time.Duration
+				if failureReason == taskfailure.ReasonAgentModelNotFoundOrUnavailable.String() {
+					cooldown = tierModelNotFoundStrikeCooldown(strikes)
+				} else {
+					cooldown = tierQuotaStrikeCooldown(strikes)
+				}
+				until = pgtype.Timestamptz{Time: now.Add(cooldown), Valid: true}
 			} else if err := qtx.ResetModelTierMemberQuotaStrikes(ctx, task.TierMemberID); err != nil {
 				return fmt.Errorf("reset quota strikes: %w", err)
 			}

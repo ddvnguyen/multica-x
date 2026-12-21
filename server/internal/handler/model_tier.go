@@ -2289,6 +2289,12 @@ func (h *Handler) UpdateModelTierMember(w http.ResponseWriter, r *http.Request) 
 	) {
 		params.CooldownUntil = pgtype.Timestamptz{}
 	}
+	// M-1089 4b: clearing cooldown/strikes takes effect immediately when a
+	// member's runtime_id or model changes.
+	runtimeOrModelChanged := existing.RuntimeID != params.RuntimeID || existing.Model != params.Model
+	if runtimeOrModelChanged {
+		params.CooldownUntil = pgtype.Timestamptz{}
+	}
 	updated, err := h.Queries.UpdateModelTierMember(r.Context(), db.UpdateModelTierMemberParams{
 		ID:                memberUUID,
 		Position:          params.Position,
@@ -2301,6 +2307,10 @@ func (h *Handler) UpdateModelTierMember(w http.ResponseWriter, r *http.Request) 
 		CooldownUntil:     params.CooldownUntil,
 		Enabled:           params.Enabled,
 	})
+	if err == nil && runtimeOrModelChanged {
+		_ = h.Queries.ResetModelTierMemberQuotaStrikes(r.Context(), memberUUID)
+		_ = h.Queries.ResetModelTierMemberIdleStrikes(r.Context(), memberUUID)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update tier member")
 		return
