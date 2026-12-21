@@ -73,6 +73,43 @@ test("routeHeaders strips grant headers for unparseable URLs", () => {
   assert.deepEqual(headers, {});
 });
 
+test("routeHeaders does not attach grant headers over plaintext non-loopback hosts", () => {
+  const grant = {
+    host: "example.com",
+    headers: {
+      "CF-Access-Client-Id": "cid-1",
+      "CF-Access-Client-Secret": "sec-1",
+    },
+  };
+  const headers = routeHeaders(
+    "http://example.com/path",
+    { "CF-Access-Client-Id": "stale", Accept: "text/html" },
+    grant,
+  );
+  assert.deepEqual(headers, { Accept: "text/html" });
+});
+
+test("routeHeaders still attaches grant headers over https and loopback http", () => {
+  const grant = {
+    host: "example.com",
+    headers: {
+      "CF-Access-Client-Id": "cid-1",
+      "CF-Access-Client-Secret": "sec-1",
+    },
+  };
+  const httpsHeaders = routeHeaders("https://example.com/path", {}, grant);
+  assert.equal(httpsHeaders["CF-Access-Client-Id"], "cid-1");
+  const loopbackGrant = {
+    host: "localhost",
+    headers: {
+      "CF-Access-Client-Id": "cid-1",
+      "CF-Access-Client-Secret": "sec-1",
+    },
+  };
+  const httpHeaders = routeHeaders("http://localhost/path", {}, loopbackGrant);
+  assert.equal(httpHeaders["CF-Access-Client-Id"], "cid-1");
+});
+
 test("parseGrantHeaders requires both CF-Access headers", () => {
   assert.deepEqual(
     parseGrantHeaders("CF-Access-Client-Id: cid-1\nCF-Access-Client-Secret: sec-1\n"),
