@@ -701,7 +701,7 @@ func (s *TaskService) failoverAutopilotTierRun(ctx context.Context, failed db.Ag
 		ServiceTierOverride:   tierRes.serviceTier,
 		TierID:                tierRes.tierID,
 		TierMemberID:          tierRes.memberID,
-		TierParked:            pgtype.Bool{Bool: tierParked, Valid: true},
+		TierParked:            tierParked,
 		TierExplicit:          pgtype.Bool{Bool: false, Valid: true},
 		TierQualityFallback:   pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
 		TierQualityUnverified: pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
