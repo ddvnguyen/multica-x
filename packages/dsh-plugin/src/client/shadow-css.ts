@@ -121,7 +121,7 @@ function rewriteSelector(selector: string): string {
   // For .dark selectors, we need to generate both host and original versions
   // so inner .dark elements get dark tokens while the island wrapper doesn't
   // override the theme. Only .dark needs this dual treatment.
-  // The bare .dark selector must exclude the three island wrapper classes
+  // The bare .dark selector must exclude the two island wrapper classes
   // (.multica-island-surface, .multica-island-portals) to avoid overriding
   // inherited theme tokens.
   if (!isDocumentElement && first === ".dark") {

@@ -128,27 +128,31 @@ test("theme mode switching repaints the island without touching the shell", asyn
 
 test("inner .dark containers get dark tokens in light mode", async ({ page }) => {
   await open(page, "light");
-  // Inject an inner .dark container into the island's shadow root and read
-  // computed tokens through the host exposed by the harness.
+
   const result = await page.evaluate(() => {
     const hostFn = window.__islandHost;
     const host = typeof hostFn === "function" ? hostFn() : null;
     const root = host?.shadowRoot;
-    const surface = root?.querySelector(".multica-island-surface") as Element | null;
-    const targetRoot = surface?.shadowRoot ?? root;
-    if (!targetRoot) return null;
+    const surface = root?.querySelector(".multica-island-surface") as HTMLElement | null;
+    if (!root || !surface) return null;
+
+    // Append the forced-dark container INSIDE the island surface.
     const innerDark = document.createElement("div");
     innerDark.className = "dark text-foreground";
-    targetRoot.appendChild(innerDark);
-    const innerStyle = getComputedStyle(innerDark);
-    const surfaceStyle = getComputedStyle(surface ?? host!);
-    return {
-      innerRadius: innerStyle.getPropertyValue("--radius").trim(),
-      surfaceRadius: surfaceStyle.getPropertyValue("--radius").trim(),
-    };
+    surface.appendChild(innerDark);
+
+    const innerColor = getComputedStyle(innerDark).color;
+    const surfaceColor = getComputedStyle(surface).color;
+    const surfaceForeground = getComputedStyle(surface).getPropertyValue("--foreground").trim();
+    const innerForeground = getComputedStyle(innerDark).getPropertyValue("--foreground").trim();
+
+    return { innerColor, surfaceColor, surfaceForeground, innerForeground };
   });
 
   expect(result).not.toBeNull();
-  expect(result!.innerRadius).toBe("3px");
-  expect(result!.surfaceRadius).toBe("3px");
+  // Forced-dark inner container renders with the dark-mode foreground (light text).
+  expect(result!.innerForeground).toMatch(/0\.9/);
+  expect(result!.innerColor).not.toBe(result!.surfaceColor);
+  // Surface wrapper keeps the light-mode foreground (not the default dark token).
+  expect(result!.surfaceForeground).toMatch(/0\.1/);
 });
