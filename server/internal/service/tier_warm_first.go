@@ -100,6 +100,15 @@ func (s *TaskService) warmFirstResolution(
 		}
 	}
 
+	// M-1079: failover exclusions also bind the warm path — a warm session
+	// on an excluded member must never be reused inside the chain. (The
+	// caller normally sets SkipWarmAffinity for failovers, which bails
+	// above; this guards any other carrier of the exclusion sets.)
+	tiers, members = filterExcludedTierMembers(override, tiers, members)
+	if len(tiers) == 0 {
+		return none, false
+	}
+
 	// allowWait=true: a busy warm member pins the turn instead of dropping
 	// the cache to a cold tier. required=0: no fresh quality floor here.
 	return s.warmAffinityResolution(ctx, agent, issueID, override.ThreadCommentID,

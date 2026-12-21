@@ -301,6 +301,10 @@ func (s *TaskService) resolveRoleTierWithOverride(ctx context.Context, role db.A
 	eligible := gateTiersByMinDifficulty(candidates, difficulty, minDiffOf)
 	sortTiersByCostThenIdx(eligible, idxOf)
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
+	// M-1079: failover exclusions remove failed members/tiers from every
+	// path below (warm list, bound identity, fresh ladder, fallback).
+	candidates, _ = filterExcludedTierMembers(override, candidates, membersByTier)
+	eligible, membersByTier = filterExcludedTierMembers(override, eligible, membersByTier)
 	// M-959: re-rank by effective routing cost (open hour leases route at
 	// sunk cost 0; cold hour tiers route at their credit cost).
 	costOf := s.effectiveCostOf(ctx, membersByTier)
@@ -428,6 +432,13 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 	if !ok || !candidateTask.TierID.Valid {
 		return none, false
 	}
+	// M-1079: a failover replacement must never re-pick a member/tier an
+	// earlier hop already failed on, even when thread history points at
+	// it. Falling through to the auto resolver (which applies the same
+	// exclusions) keeps the turn moving on a healthy route.
+	if override.excludesTierMember(candidateTask.TierID, candidateTask.TierMemberID) {
+		return none, false
+	}
 	// M-798: a manual-only tier may only be carried by this Role's own
 	// explicit pick in this thread. keep() already restricts manual
 	// candidates to that shape, but record it explicitly: the tier-level
@@ -473,6 +484,11 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 	}
 	res, err := s.stampExplicitTierWarm(ctx, role, tier, issueID, override.ThreadCommentID, override.SkipWarmAffinity)
 	if err != nil {
+		return none, false
+	}
+	// M-1079: the stamp may have chosen a different (excluded) member of
+	// the candidate tier than the thread task ran on; never hand it back.
+	if override.excludesTierMember(res.tierID, res.memberID) {
 		return none, false
 	}
 	return res, true

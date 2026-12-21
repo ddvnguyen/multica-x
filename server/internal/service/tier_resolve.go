@@ -444,6 +444,10 @@ func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, 
 	eligible := gateTiersByMinDifficulty(enabled, difficulty, minDiffOf)
 	sortTiersByCostThenIdx(eligible, idxOf)
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
+	// M-1079: failover exclusions remove failed members/tiers from every
+	// path below (warm list, bound identity, fresh ladder, fallback).
+	enabled, _ = filterExcludedTierMembers(override, enabled, membersByTier)
+	eligible, membersByTier = filterExcludedTierMembers(override, eligible, membersByTier)
 	// M-959: re-rank by effective routing cost now that members (and their
 	// open hour leases) are known; the pre-load sort above remains the
 	// order members were batched in and the tie-break baseline.

@@ -48,10 +48,72 @@ type TierTriggerOverride struct {
 	// to a busy member so the task moves to a free tier instead of
 	// re-pinning the same busy member for another park window.
 	DisallowWarmWait bool
+
+	// M-1079: failover exclusion sets. A failover hop names the member that
+	// just failed (ExcludeMemberIDs), or — for a legacy memberless run —
+	// the whole tier (ExcludeTierIDs). Resolvers must never re-pick an
+	// excluded member/tier within the chain. This replaces the old
+	// implicit exclusion via the failed member's cooldown, which local
+	// tiers no longer arm. Like the thread fields, exclusions never count
+	// for IsZero and never stamp tier_explicit.
+	ExcludeTierIDs   map[string]bool
+	ExcludeMemberIDs map[string]bool
 }
 
 func (o TierTriggerOverride) IsZero() bool {
 	return !o.TierID.Valid && !o.PresetID.Valid && !o.RuntimeID.Valid && o.Model == ""
+}
+
+// excludesTierMember reports whether (tierID, memberID) is excluded from a
+// failover resolution (M-1079): the tier is in the tier-level set, or the
+// member is in the member-level set. A memberless candidate (memberID
+// invalid) can only be excluded at the tier level.
+func (o TierTriggerOverride) excludesTierMember(tierID, memberID pgtype.UUID) bool {
+	if tierID.Valid && o.ExcludeTierIDs[util.UUIDToString(tierID)] {
+		return true
+	}
+	if memberID.Valid && o.ExcludeMemberIDs[util.UUIDToString(memberID)] {
+		return true
+	}
+	return false
+}
+
+// filterExcludedTierMembers drops excluded tiers/members from a resolver
+// candidate set (M-1079). A tier left with no members because every member
+// was excluded is dropped entirely — leaving it in the list would let the
+// memberless legacy path in tierMemberCapacity re-pick it. A genuinely
+// memberless legacy tier is dropped only by the tier-level set.
+func filterExcludedTierMembers(override TierTriggerOverride, tiers []db.ModelTier, membersByTier map[string][]db.ModelTierMember) ([]db.ModelTier, map[string][]db.ModelTierMember) {
+	if len(override.ExcludeTierIDs) == 0 && len(override.ExcludeMemberIDs) == 0 {
+		return tiers, membersByTier
+	}
+	outTiers := make([]db.ModelTier, 0, len(tiers))
+	outMembers := make(map[string][]db.ModelTierMember, len(membersByTier))
+	for _, t := range tiers {
+		tid := util.UUIDToString(t.ID)
+		if override.ExcludeTierIDs[tid] {
+			continue
+		}
+		members, batched := membersByTier[tid]
+		if batched && len(members) > 0 {
+			// Copy-on-filter: never mutate the caller's slice in place.
+			var kept []db.ModelTierMember
+			for _, m := range members {
+				if override.ExcludeMemberIDs[util.UUIDToString(m.ID)] {
+					continue
+				}
+				kept = append(kept, m)
+			}
+			if len(kept) == 0 {
+				continue
+			}
+			outMembers[tid] = kept
+		} else if batched {
+			outMembers[tid] = members
+		}
+		outTiers = append(outTiers, t)
+	}
+	return outTiers, outMembers
 }
 
 // withRoleThreadTierPreference arms the M-662 soft tier preference for a Role
