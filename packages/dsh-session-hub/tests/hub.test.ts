@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,7 +10,6 @@ import { CursorStore } from '../src/cursors.js'
 import { authorize, readJsonBody } from '../src/http.js'
 import { HubError, parseIngestBody } from '../src/types.js'
 
-const TEST_ROOT = '/mnt/workspace/tmp/01a29574-35d3-7754-80e2-c938821ec9a3'
 let dir: string
 
 interface FakeEvent { type: string; seq: number; time: number; data: unknown }
@@ -85,7 +85,7 @@ function fakeReq(url: string, method = 'GET', token?: string, body?: unknown): I
   } as unknown as IncomingMessage
 }
 
-beforeEach(async () => { dir = await mkdtemp(join(TEST_ROOT, 'hub-')) })
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'hub-')) })
 afterEach(async () => {
   // Cursor writes are fire-and-forget; let them settle before removing the
   // fixture so a late rename cannot recreate the directory mid-cleanup.

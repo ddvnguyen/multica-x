@@ -85,7 +85,12 @@ export function apply(ctx: HubContext, rawConfig?: unknown): void {
             return
           }
           authorize(req, config.token)
-          const sessionId = decodeURIComponent(match[1])
+          const encodedSessionId = match[1]
+          if (encodedSessionId === undefined) {
+            sendJson(res, 404, { error: 'unknown session hub route' })
+            return
+          }
+          const sessionId = decodeURIComponent(encodedSessionId)
           if (req.method === 'GET') {
             const offset = intParam(url.searchParams.get('offset'), 0, Number.MAX_SAFE_INTEGER)
             const limit = intParam(url.searchParams.get('limit'), DEFAULT_LIMIT, MAX_LIMIT)
