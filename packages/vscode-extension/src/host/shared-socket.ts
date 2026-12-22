@@ -211,6 +211,9 @@ export class SharedSocket {
     this.socket = null;
     if (socket !== null) {
       socket.removeAllListeners();
+      // ws emits an async 'error' when close() races CONNECTING; with every
+      // listener removed that surfaces as an unhandled error. Swallow it.
+      socket.on("error", () => {});
       if (
         socket.readyState === WebSocket.OPEN ||
         socket.readyState === WebSocket.CONNECTING
