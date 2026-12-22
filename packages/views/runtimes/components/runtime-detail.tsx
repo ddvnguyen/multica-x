@@ -40,7 +40,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { cn } from "@multica/ui/lib/utils";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
@@ -207,7 +206,7 @@ export function RuntimeDetail({
           />
         }
       >
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className={OBJECT_PAGE_BODY}>
           <ObjectIdentity
             media={
               <div className="flex size-12 items-center justify-center rounded-xl border bg-muted/50">

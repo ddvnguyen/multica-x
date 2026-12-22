@@ -38,7 +38,7 @@ import { useQuery } from "@tanstack/react-query";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import { useLocale, useTimeAgo } from "../../i18n";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
-import { ContentEditor, type ContentEditorRef, ReadonlyContent, useFileDropZone, FileDropOverlay, Attachment as AttachmentRenderer, AttachmentDownloadProvider, useUploadGate, useComposerSubmit } from "../../editor";
+import { ContentEditor, type ContentEditorRef, useFileDropZone, FileDropOverlay, Attachment as AttachmentRenderer, AttachmentDownloadProvider, useUploadGate, useComposerSubmit } from "../../editor";
 import { useCommentUploads } from "./use-comment-uploads";
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import { api, dispatchReasonCode, errorCode } from "@multica/core/api";
@@ -77,9 +77,18 @@ import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { TierBadge } from "./tier-badge";
+import { CommentBodyContent } from "./agent-question-card";
 
 const commentActionClassName =
   "text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50";
+
+/** Container- and density-responsive horizontal padding for comment card chrome. */
+const COMMENT_CARD_PX = "px-3 @[48rem]:px-[var(--comment-card-padding-x,1rem)]";
+/** Root comment body indent: flush under avatar on narrow panes (<48rem) or compact density. */
+const ROOT_BODY_INDENT = "pl-0 @[48rem]:pl-[var(--comment-body-indent,2rem)]";
+/** Reply body horizontal inset: flush under avatar on narrow panes (<48rem) or compact density. */
+const REPLY_BODY_INSET =
+  "px-3 @[48rem]:pl-[calc(var(--comment-card-padding-x,1rem)+var(--comment-body-indent,2rem))] @[48rem]:pr-[var(--comment-card-padding-x,1rem)]";
 
 const highlightedCommentBackgroundClass =
   "bg-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]";
@@ -888,7 +897,9 @@ function CommentRow({
   // A message that steered a run is part of that run's input: it cannot be
   // rewritten, and it cannot be removed while a turn is still receiving it.
   const receipts = commentSupplementReceipts(entry);
-  const canEditEntry = receipts.length === 0 && (isOwn || (canModerate && entry.actor_type === "member"));
+  // A question and its answer are a recorded exchange the server keeps as posted.
+  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer
+    && (isOwn || (canModerate && entry.actor_type === "member"));
   const canDeleteEntry = !receipts.some(isSupplementInFlight) && (isOwn || canModerate);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Right-click on the comment opens its ⋯ menu at the cursor; links, images
@@ -1029,12 +1040,12 @@ function CommentRow({
           />
         </div>
       </StickyHeaderShell>
-      {replyTo && <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3 pb-1.5">{replyTo}</div>}
+      {replyTo && <div className={cn(REPLY_BODY_INSET, "pb-1.5")}>{replyTo}</div>}
 
       {edit.editing ? (
         <div
           {...edit.dropZoneProps}
-          className="relative pl-12 pr-4 max-md:pl-3 max-md:pr-3 pt-1"
+          className={cn("relative pt-1", REPLY_BODY_INSET)}
           onKeyDown={(e) => { if (e.key === "Escape" && !isImeComposing(e)) edit.cancelEdit(); }}
         >
           <div className="text-body leading-relaxed">
@@ -1117,7 +1128,7 @@ function CommentRow({
           <div tabIndex={currentUserId ? 0 : undefined} role="group"
             aria-label={t(($) => $.reply.annotations.source_label, { name: authorName })}
             data-comment-content={entry.id} data-find-unit={entry.id} className="pl-12 pr-4 max-md:pl-3 max-md:pr-3 text-body leading-relaxed text-foreground">
-            <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
+            <CommentBodyContent issueId={issueId} entry={entry} />
           </div>
           <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-12 pr-4 max-md:pl-3 max-md:pr-3" />
           <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3">
@@ -1130,7 +1141,7 @@ function CommentRow({
             <TaskCommentRetryButton
               issueId={issueId}
               taskId={entry.source_task_id}
-              className="mt-2 pl-12 pr-4 max-md:pl-3 max-md:pr-3"
+              className={cn("mt-2", REPLY_BODY_INSET)}
             />
           )}
         </>
@@ -1142,7 +1153,7 @@ function CommentRow({
         currentUserId={currentUserId}
         onToggle={(emoji) => onToggleReaction(entry.id, emoji)}
         getActorName={getActorName}
-        className="mt-1.5 pl-12 pr-4 max-md:pl-3 max-md:pr-3"
+        className={cn("mt-1.5", REPLY_BODY_INSET)}
       />}
     </div>
   );
@@ -1235,7 +1246,7 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
           replyTo={replyTo}
           runHeader={<PlacedInlineCommentRun run={run} viewState={viewState} presentation="header" />}
           runMetadata={<PlacedInlineCommentRun run={run} viewState={viewState} />} />
-      ) : <div className="px-4 max-md:px-3">
+      ) : <div className={COMMENT_CARD_PX}>
         <InlineCommentRun run={run} viewState={viewState} showIdentity replyTo={replyTo} replacesFailureNotice={!!notice} />
       </div>}
     </div>
@@ -1329,7 +1340,9 @@ function CommentCardImpl({
 
   const isOwn = entry.actor_type === "member" && entry.actor_id === currentUserId;
   const receipts = commentSupplementReceipts(entry);
-  const canEditEntry = receipts.length === 0 && (isOwn || (canModerate && entry.actor_type === "member"));
+  // A question and its answer are a recorded exchange the server keeps as posted.
+  const canEditEntry = receipts.length === 0 && !entry.question && !entry.question_answer
+    && (isOwn || (canModerate && entry.actor_type === "member"));
   const canDeleteEntry = !receipts.some(isSupplementInFlight) && (isOwn || canModerate);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const rowMenu = useRowMenu();
@@ -1567,7 +1580,7 @@ function CommentCardImpl({
           type="button"
           onClick={onCollapseResolved}
           data-thread-sticky-bar
-          className="sticky top-0 z-20 flex w-full items-center gap-2.5 border-b border-border/50 bg-muted px-4 max-md:px-3 py-2.5 text-left text-body text-muted-foreground transition-colors cursor-pointer hover:bg-accent hover:text-accent-foreground"
+          className={cn("sticky top-0 z-20 flex w-full items-center gap-2.5 border-b border-border/50 bg-muted py-2.5 text-left text-body text-muted-foreground transition-colors cursor-pointer hover:bg-accent hover:text-accent-foreground", COMMENT_CARD_PX)}
           aria-label={t(($) => $.comment.resolve.collapse)}
         >
           <ListChevronsDownUp className="h-3.5 w-3.5" />
@@ -1595,7 +1608,14 @@ function CommentCardImpl({
           <StickyHeaderShell
             sticky={stickyHeader}
             highlighted={isHighlighted}
-            className={cn("px-4 max-md:px-3", !open ? "py-3" : stickyHeader ? "pt-3 pb-1" : "pt-3 pb-2")}
+            className={cn(
+              COMMENT_CARD_PX,
+              !open
+                ? "py-[var(--comment-card-padding-y,0.75rem)]"
+                : stickyHeader
+                  ? "pt-[var(--comment-card-padding-y,0.75rem)] pb-1"
+                  : "pt-[var(--comment-card-padding-y,0.75rem)] pb-2",
+            )}
           >
             <div className="flex items-center gap-2.5">
               {deleted ? (
@@ -1726,11 +1746,11 @@ function CommentCardImpl({
             `[id^="comment-"]` ancestor to a comment id, so a reading anchor
             taken inside the body would name a comment that does not exist. */}
         {open && !deleted && (
-          <div ref={bodyRevealRef} id={`root-comment-body-${entry.id}`} className="px-4 max-md:px-3 pb-3">
+          <div ref={bodyRevealRef} id={`root-comment-body-${entry.id}`} className={cn(COMMENT_CARD_PX, "pb-[var(--comment-card-padding-y,0.75rem)]")}>
             {edit.editing ? (
               <div
                 {...edit.dropZoneProps}
-                className="relative pl-8 max-md:pl-0"
+                className={cn("relative", ROOT_BODY_INDENT)}
                 onKeyDown={(e) => { if (e.key === "Escape" && !isImeComposing(e)) edit.cancelEdit(); }}
               >
                 <div className="text-body leading-relaxed">
@@ -1813,7 +1833,7 @@ function CommentCardImpl({
                 <div tabIndex={currentUserId ? 0 : undefined} role="group"
             aria-label={t(($) => $.reply.annotations.source_label, { name: rootAuthorName })}
             data-comment-content={entry.id} data-find-unit={entry.id} className="pl-8 max-md:pl-0 text-body leading-relaxed text-foreground">
-                  <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
+                  <CommentBodyContent issueId={issueId} entry={entry} />
                 </div>
                 <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-8 max-md:pl-0" />
                 <div className="pl-8 max-md:pl-0">
@@ -1826,7 +1846,7 @@ function CommentCardImpl({
                   <TaskCommentRetryButton
                     issueId={issueId}
                     taskId={entry.source_task_id}
-                    className="mt-2 pl-8 max-md:pl-0"
+                    className={cn("mt-2", ROOT_BODY_INDENT)}
                   />
                 )}
               </>
@@ -1838,7 +1858,7 @@ function CommentCardImpl({
               currentUserId={currentUserId}
               onToggle={(emoji) => onToggleReaction(entry.id, emoji)}
               getActorName={getActorName}
-              className="mt-1.5 pl-8 max-md:pl-0"
+              className={cn("mt-1.5", ROOT_BODY_INDENT)}
             />}
           </div>
         )}
@@ -1873,7 +1893,7 @@ function CommentCardImpl({
                   type="button"
                   onClick={() => onResolvedExpandChange(entry.id, false)}
                   data-thread-sticky-bar
-                  className="sticky top-0 z-20 flex w-full items-center gap-2.5 border-t border-border/50 bg-muted px-4 max-md:px-3 py-2.5 text-left text-body text-muted-foreground transition-colors cursor-pointer hover:bg-accent hover:text-accent-foreground"
+                  className={cn("sticky top-0 z-20 flex w-full items-center gap-2.5 border-t border-border/50 bg-muted py-2.5 text-left text-body text-muted-foreground transition-colors cursor-pointer hover:bg-accent hover:text-accent-foreground", COMMENT_CARD_PX)}
                   aria-label={t(($) => $.comment.resolve.collapse)}
                 >
                   <ListChevronsDownUp className="h-3.5 w-3.5" />

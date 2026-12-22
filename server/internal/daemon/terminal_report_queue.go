@@ -58,6 +58,7 @@ type persistedTerminalTaskReport struct {
 	FailureReason         string    `json:"failure_reason,omitempty"`
 	NoToolCallsStarted    bool      `json:"no_tool_calls_started,omitempty"`
 	OutputBytes           int64     `json:"output_bytes,omitempty"`
+	ProcessCleanupCheck   bool      `json:"process_cleanup_check,omitempty"`
 	SessionRolloutMissing bool      `json:"session_rollout_missing,omitempty"`
 	RetiredSessionID      string    `json:"retired_session_id,omitempty"`
 	// InitContext is the run's per-part price of its first request (M-140),
@@ -191,6 +192,7 @@ func persistedTerminalReport(report terminalTaskReport, createdAt time.Time) (pe
 		FailureReason:         report.failureReason,
 		NoToolCallsStarted:    report.noToolCallsStarted,
 		OutputBytes:           report.outputBytes,
+		ProcessCleanupCheck:   report.processCleanupCheck,
 		SessionRolloutMissing: report.sessionRolloutMissing,
 		RetiredSessionID:      report.retiredSessionID,
 		InitContext:           report.initContext,
@@ -229,6 +231,7 @@ func (record persistedTerminalTaskReport) terminalReport() (terminalTaskReport, 
 		failureReason:         record.FailureReason,
 		noToolCallsStarted:    record.NoToolCallsStarted,
 		outputBytes:           record.OutputBytes,
+		processCleanupCheck:   record.ProcessCleanupCheck,
 		sessionRolloutMissing: record.SessionRolloutMissing,
 		retiredSessionID:      record.RetiredSessionID,
 		initContext:           record.InitContext,

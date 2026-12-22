@@ -42,13 +42,13 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Checkout branch head for comparison
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@v6.1.0
         with:
           ref: multica-moct
           fetch-depth: 0
           fetch-tags: true
       - name: Set up Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
       - name: Reject disallowed dispatch ref and invalid inputs
@@ -124,7 +124,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout release tooling
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@v6.1.0
         with:
           ref: multica-moct
           fetch-depth: 1
@@ -151,7 +151,7 @@ jobs:
         run: mkdir -p "$TMPDIR"
 
       - name: Checkout selected source ref
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@v6.1.0
         with:
           ref: ${{ inputs.source_ref }}
           fetch-depth: 0

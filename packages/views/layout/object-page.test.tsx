@@ -131,6 +131,12 @@ describe("ObjectPage", () => {
 
     expect(sidebar).toHaveAttribute("groupresizebehavior", "preserve-relative-size");
   });
+
+  it("reserves symmetrical scrollbar gutters on the reading column scroller", () => {
+    renderPage();
+    const body = screen.getByText("Mock before you build.").closest<HTMLElement>("[data-tab-scroll-root]")!;
+    expect(body.className).toContain("[scrollbar-gutter:stable_both-edges]");
+  });
 });
 
 describe("ObjectSection collapsible", () => {

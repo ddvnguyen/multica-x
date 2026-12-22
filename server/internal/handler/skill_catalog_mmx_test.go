@@ -114,6 +114,10 @@ func (r *mmxCatalogRows) Scan(dest ...any) error {
 			if v, ok := values[i].(int32); ok {
 				*out = v
 			}
+		case *[]pgtype.UUID:
+			if v, ok := values[i].([]pgtype.UUID); ok {
+				*out = v
+			}
 		}
 	}
 	return nil
@@ -143,7 +147,7 @@ func TestSkillCatalogListAndLoad(t *testing.T) {
 	skillID := mmxCatalogUUID(2)
 	fake := &mmxCatalogDBTX{
 		rows:   [][]any{{skillID, "alpha", "first skill", int64(4)}},
-		oneRow: []any{skillID, mmxCatalogUUID(9), "alpha", "first", "alpha body", []byte(nil), pgtype.UUID{}, pgtype.Timestamptz{}, pgtype.Timestamptz{}, pgtype.UUID{}, int64(4)},
+		oneRow: []any{skillID, mmxCatalogUUID(9), "alpha", "first", "alpha body", []byte(nil), pgtype.UUID{}, pgtype.Timestamptz{}, pgtype.Timestamptz{}, pgtype.UUID{}, int64(4), "workspace", []pgtype.UUID(nil)},
 	}
 	_, router := mmxCatalogHandler(true, fake)
 	base := "/api/workspaces/" + mmxCatalogUUID(1).String() + "/mmx/skills/catalog"

@@ -92,6 +92,7 @@ type StaticLayerInput struct {
 	// every task on one daemon shares it.
 	desktop          bool
 	docsEnabled      bool
+	agentQuestions   bool
 	workspaceContext string
 	statuses         []IssueStatusForEnv
 	statusesOmitted  int
@@ -106,6 +107,7 @@ func StaticLayerInputForTask(ctx TaskContextForEnv) StaticLayerInput {
 		chatChannelType:  ctx.ChatChannelType,
 		desktop:          ctx.IsFreebuffDesktop,
 		docsEnabled:      ctx.DocsEnabled,
+		agentQuestions:   ctx.AgentQuestionsEnabled && classifyTask(ctx) == kindIssue,
 		workspaceContext: ctx.WorkspaceContext,
 		statuses:         ctx.IssueStatuses,
 		statusesOmitted:  ctx.IssueStatusesOmitted,
@@ -130,7 +132,7 @@ func BuildStaticLayer(input StaticLayerInput) string {
 		// the next cannot, so the layer always lists the workspace catalog
 		// and names the per-turn [Project workflow] block as the override
 		// (writeWorkflowStatusPointer).
-		writeCommandsCatalogue(&b, input.desktop, input.docsEnabled, input.statuses, input.statusesOmitted, false, false, true)
+		writeCommandsCatalogue(&b, input.desktop, input.docsEnabled, input.statuses, input.statusesOmitted, false, false, true, input.agentQuestions)
 	}
 	writeShellSafety(&b, input.kind)
 	writeIssueBodyFormatting(&b)

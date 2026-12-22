@@ -140,8 +140,22 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"980_obligation_target_tier_idx":                            "uq_comment_delivery_obligation_target",
 	"977_agent_access_grant_audit_lookup_idx":                   "idx_agent_access_grant_audit_lookup",
 	"976_agent_access_grant_active_idx":                         "idx_agent_access_grant_active",
+	"857_comment_delivery_obligation_agent_idx":                 "idx_comment_delivery_obligation_agent",
+	"856_comment_delivery_obligation_workspace_issue_idx":       "idx_comment_delivery_obligation_workspace_issue",
+	"851_runtime_rate_limit_workspace_idx":                      "idx_runtime_rate_limit_workspace_id",
+	"850_comment_delivery_obligation_due_idx":                   "idx_comment_delivery_obligation_due",
+	"849_comment_delivery_obligation_unique_idx":                "uq_comment_delivery_obligation_target",
+	"847_autopilot_run_triggered_at_idx":                        "idx_autopilot_run_triggered_at",
+	"840_comment_delegated_failure_unsettled_task_idx":          "idx_comment_delegated_failure_unsettled_task",
+	"838_task_usage_task_covering_idx":                          "idx_task_usage_task_covering",
+	"837_issue_child_event_parent_idx":                          "idx_issue_child_event_parent",
+	"836_issue_child_event_child_idx":                           "idx_issue_child_event_child",
+	"835_issue_unread_issue_idx":                                "idx_issue_unread_issue",
+	"834_task_supplement_issue_idx":                             "idx_task_supplement_issue",
+	"833_task_supplement_capability_issue_idx":                  "idx_task_supplement_capability_issue",
 	"832_activity_log_status_changed_idx":                       "idx_activity_log_status_changed",
 	"831_cli_login_code_consumed_idx":                           "idx_cli_login_code_consumed",
 	"830_cli_login_code_unredeemed_expires_idx":                 "idx_cli_login_code_unredeemed_expires",
@@ -531,6 +545,7 @@ var concurrentIndexCleanups = map[string]string{
 // the retry, while a bare CREATE would stay wedged on "already exists"; both
 // cases need direction-specific cleanup before the rollback can retry safely.
 var concurrentDownIndexCleanups = map[string]string{
+	"979_drop_obligation_target_idx":                        "uq_comment_delivery_obligation_target",
 	"826_agent_name_unique_rollback_idx":                    "agent_workspace_name_unique",
 	"785_project_folder_drop_workspace_name_idx":            "uq_project_folder_workspace_name",
 	"923_issue_decision_comment_index_swap":                 "issue_decision_record_comment_idx",

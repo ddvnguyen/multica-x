@@ -12,8 +12,8 @@ import { useStatusLabel } from "../utils/status-label";
 import { latestSquadHandoffRound, type ActivityT } from "./activity-text";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useId, memo, Fragment, type ComponentProps, type ReactNode } from "react";
-import { AnimatePresence } from "motion/react";
-import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { AnimatePresence, motion } from "motion/react";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso";
 import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
 import {
@@ -52,6 +52,7 @@ import { IconButton } from "@multica/ui/components/common/icon-button";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
+import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import {
   hasRoomForSidebar,
   useHasRoomForSidebar,
@@ -81,6 +82,8 @@ import { AvatarGroup, AvatarGroupCount } from "@multica/ui/components/ui/avatar"
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { COMPOSER_DOCK_GAP, ComposerDock, JumpToLatestButton } from "./composer-dock";
+import { IssueQuestionHeaderChip } from "./agent-question-card";
+import { IssueStandbyBanner } from "./issue-standby-banner";
 import { InboxIssueActions, IssueBarActions } from "./inbox-issue-actions";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
 import { uiScaleFactor, useAppearanceStore, useReducedMotion } from "@multica/core/appearance";
@@ -138,7 +141,7 @@ import { useCommentAnnotations } from "./use-comment-annotations";
 import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
 import { ResolvedThreadBar } from "./resolved-thread-bar";
 import { PinnedComments } from "./pinned-comments";
-import { ThreadMinimap, type ThreadMinimapThread } from "./thread-minimap";
+import { ThreadMinimap, ThreadOutlineButton, type ThreadMinimapThread } from "./thread-minimap";
 import { collectThreadParticipants, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
 import { IssuePresenceHeaderChip } from "./issue-presence-header-chip";
@@ -228,7 +231,7 @@ import {
 import { cn } from "@multica/ui/lib/utils";
 import { CollectionPageState } from "../../layout/collection-page";
 import { PAGE_GUTTER, usePageHeaderTitleBar } from "../../layout/page-header";
-import { READING_COLUMN } from "../../layout/reading-column";
+import { ISSUE_READING_GUTTER, READING_COLUMN } from "../../layout/reading-column";
 import { useShowInSidebar } from "../../layout/panels/show-in-sidebar";
 
 import { ProgressRing } from "./progress-ring";
@@ -1165,7 +1168,7 @@ export function IssueDetailSkeleton({
           {/* Width and gutters match the loaded column exactly (see its
               comment), so the skeleton doesn't reflow sideways when real
               content mounts. */}
-          <div className={cn(READING_COLUMN, "max-md:px-2.5 max-md:py-3 px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] space-y-6 md:px-[var(--space-xl,2rem)] md:py-[var(--space-xl,2rem)]")}>
+          <div className={cn(READING_COLUMN, ISSUE_READING_GUTTER, "max-md:px-2.5 max-md:py-3 px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] space-y-6 md:px-[var(--space-xl,2rem)] md:py-[var(--space-xl,2rem)]")}>
             {inboxItem?.title ? (
               <div className={cn("w-full leading-snug text-foreground", ISSUE_PAGE_TITLE_CLASS)}>
                 {inboxItem.title}
@@ -1373,6 +1376,49 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Read once when the container attaches, for the timeline's row height
   // estimates; 0 while it is not laid out (a hidden desktop tab).
   const [scrollContainerWidth, setScrollContainerWidth] = useState(0);
+  // Matches `@xl` (36rem) on the scroll container (`@container`) using the exact
+  // fractional content-box inline size — never rounded integer `clientWidth` —
+  // so sub-pixel widths like 575.64px stay consistent with CSS container queries
+  // and never mount the right-edge rail while the column is still in its narrow
+  // gutter tier. Unmeasured (`0`, e.g. SSR/jsdom) stays false until measured.
+  const [isNarrowDesktopPane, setIsNarrowDesktopPane] = useState(false);
+  useLayoutEffect(() => {
+    if (isMobile || isPeek || !scrollContainerEl) {
+      setIsNarrowDesktopPane(false);
+      return;
+    }
+    const readContentInlineWidth = (entry?: ResizeObserverEntry): number => {
+      const boxInline = entry?.contentBoxSize?.[0]?.inlineSize;
+      if (typeof boxInline === "number" && boxInline > 0) return boxInline;
+      const rectWidth = entry?.contentRect?.width;
+      if (typeof rectWidth === "number" && rectWidth > 0) return rectWidth;
+      const rect = scrollContainerEl.getBoundingClientRect();
+      if (rect.width > 0) {
+        const cs = getComputedStyle(scrollContainerEl);
+        const borderX = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+        const scrollbarX = Math.max(
+          0,
+          scrollContainerEl.offsetWidth - scrollContainerEl.clientWidth - Math.round(borderX),
+        );
+        return Math.max(0, rect.width - borderX - scrollbarX);
+      }
+      return scrollContainerEl.clientWidth;
+    };
+    const measure = (entries?: ResizeObserverEntry[]) => {
+      const width = readContentInlineWidth(entries?.[0]);
+      if (width === 0) {
+        setIsNarrowDesktopPane(false);
+        return;
+      }
+      const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      setIsNarrowDesktopPane(width < 36 * rootFontSize);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => measure(entries));
+    ro.observe(scrollContainerEl);
+    return () => ro.disconnect();
+  }, [isMobile, isPeek, scrollContainerEl]);
   // Bottom comment composer. Measured when scrolling a freshly posted comment
   // into view so its bottom lands above the composer rather than behind it.
   const composerRef = useRef<HTMLDivElement | null>(null);
@@ -1683,6 +1729,41 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
   });
   const { data: issue = null, isLoading: issueLoading, refetch: refetchIssue } = issueQuery;
+  const titleContainerRef = useRef<HTMLDivElement | null>(null);
+  const hasInbox = !!inbox;
+  const [inboxScrolledPastTitle, setInboxScrolledPastTitle] = useState(false);
+  useEffect(() => {
+    if (!hasInbox || !scrollContainerEl) {
+      setInboxScrolledPastTitle(false);
+      return;
+    }
+    const update = () => {
+      const titleEl = titleContainerRef.current;
+      if (titleEl) {
+        const titleRect = titleEl.getBoundingClientRect();
+        const containerRect = scrollContainerEl.getBoundingClientRect();
+        if (titleRect.height > 0 || containerRect.height > 0) {
+          const past = titleRect.bottom <= containerRect.top;
+          setInboxScrolledPastTitle((prev) => (prev === past ? prev : past));
+          return;
+        }
+      }
+      const past = scrollContainerEl.scrollTop > 48;
+      setInboxScrolledPastTitle((prev) => (prev === past ? prev : past));
+    };
+    update();
+    scrollContainerEl.addEventListener("scroll", update, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(update);
+      ro.observe(scrollContainerEl);
+      if (titleContainerRef.current) ro.observe(titleContainerRef.current);
+    }
+    return () => {
+      scrollContainerEl.removeEventListener("scroll", update);
+      ro?.disconnect();
+    };
+  }, [hasInbox, scrollContainerEl, id, sidebarOpen, issue?.title]);
   const decisionRecordsQuery = useQuery(issueDecisionRecordsOptions(wsId, issue?.id ?? ""));
   const decisionRecords = decisionRecordsQuery.data ?? [];
   const issueReadState = useIssueReadState(wsId, id, issueQuery);
@@ -2133,12 +2214,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const pending = range.endIndex < timelineItemCountRef.current - 1;
     setTimelineTail((prev) => (prev.issueId === id && prev.pending === pending ? prev : { issueId: id, pending }));
   }, [id]);
+  const timelineTailPending = timelineTail.issueId === id && timelineTail.pending;
   // Mobile shows it only near the top of the page, where it covers the text
   // column the least; desktop shows it whenever the latest entry is more than
   // a screen away.
   const jumpToLatest = useJumpToLatest(scrollContainerEl, {
     nearTopOnly: isMobile,
-    tailPending: timelineTail.issueId === id && timelineTail.pending,
+    tailPending: timelineTailPending,
   });
   // Keyed to `away`, not `visible`: mobile hides the button past the top of
   // the page, but the reader has not reached the new comments there.
@@ -2661,12 +2743,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     enabled: !!issue,
   });
   // Whether this issue has sub-issues, as opposed to "we have not looked yet".
-  // childIssuesOptions sets refetchOnMount: "always", so a cached snapshot is
-  // re-fetched on every mount and isSuccess alone still describes the previous
-  // visit. The unsubscribe control below picks a different server write from
-  // this answer, so a defaulted or stale empty array must not count as "no
-  // sub-issues" (MUL-5714). Nor may a list that a sub-issue created
-  // elsewhere marked stale while it waits for the coalesced refresh.
+  // childIssuesOptions refetches on its first active mount, so a cached
+  // snapshot is re-fetched when the issue is opened again and isSuccess alone
+  // still describes the previous visit. The unsubscribe control below picks a
+  // different server write from this answer, so a defaulted or stale empty
+  // array must not count as "no sub-issues" (MUL-5714). Nor may a list that a
+  // sub-issue created elsewhere marked stale while it waits for the coalesced
+  // refresh.
   const childCountKnown = childIssuesLoaded && !childIssuesFetching && !childIssuesOutdated;
   // Parent's children — used to render the "x/y" progress next to the
   // "Sub-issue of …" breadcrumb under the title.
@@ -3948,7 +4031,30 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     />
   ) : null;
 
-  const showHeaderIssueActions = !guest && !isPeek && !isMobile && !sidebarOpen;
+  const showHeaderIssueActions = !inbox && !guest && !isPeek && !isMobile && !sidebarOpen;
+  const showInboxInlineMeta = !!inbox && !guest && !isPeek && !isMobile && !sidebarOpen;
+  const showDesktopOutline = !isMobile && !isPeek && !landingChromeHeld;
+  const minimapDescription = {
+    targetId: descriptionSectionId,
+    title: issue.title,
+    onJump: () => {
+      jumpToLatest.cancel();
+      if (scrollContainerEl) scrollContainerEl.scrollTop = 0;
+    },
+  };
+  const minimapSubIssues = childIssues.length > 0 ? {
+    targetId: subIssuesSectionId,
+    done: doneChildCount,
+    total: childIssues.length,
+    onJump: () => {
+      jumpToLatest.cancel();
+      jumpToSubIssues();
+    },
+  } : undefined;
+  const handleMinimapJump = (commentId: string) => {
+    jumpToLatest.cancel();
+    jumpToMinimapTarget(commentId);
+  };
 
   const detailContent = (
     <CurrentIssueRenderContextProvider value={currentIssueRenderContext}>
@@ -3965,15 +4071,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             z-30: must beat every sticky affordance pinned at the timeline's
             top-0 (comment headers z-10, resolve collapse bars z-20) — at equal
             z the later-in-DOM sticky bar paints over the find bar and orphans
-            its close button (MUL-4414). On desktop it also steps inside the
-            thread rail's right-edge strip, so an open find bar can't cover
-            the topmost ticks. */}
+            its close button (MUL-4414). When the right-edge thread rail is
+            visible, step inside its strip so an open find bar never covers the
+            topmost ticks. */}
         <AnimatePresence initial={false}>
           {find.open && (
             <FindBar
               key="find-bar"
               find={find}
-              className={cn("absolute top-14 z-30", isMobile ? "right-4" : "right-10")}
+              className={cn("absolute top-14 z-30", isMobile || isNarrowDesktopPane ? "right-4" : "right-10")}
             />
           )}
         </AnimatePresence>
@@ -3982,19 +4088,63 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           leading={leadingAction}
           segments={breadcrumbSegments}
           leaf={
-            // The header shares its line with the actions, so a long title is
-            // cut off; hover (or focus) reveals it for the whole header width.
-            // Below the trigger, since the header sits at the top of the page.
-            <TruncatedTooltip content={headerLeafLabel} side="bottom">
-              <AppLink
-                href={paths.issueDetail(issueRouteRef(issue))}
-                className="flex min-w-0 transition-opacity hover:opacity-80"
-              >
-                <span className="truncate font-medium text-foreground">
-                  {headerLeafLabel}
-                </span>
-              </AppLink>
-            </TruncatedTooltip>
+            inbox ? (
+              // On the Inbox page the H1 title sits directly below the header,
+              // so default to the compact identifier link (opening the full
+              // issue page) and fade the title in only once the H1 has
+              // scrolled completely out of the scroll container.
+              <TooltipHint label={t(($) => $.detail.open_issue_page)} side="bottom">
+                <AppLink
+                  href={paths.issueDetail(issueRouteRef(issue))}
+                  aria-label={t(($) => $.detail.open_issue_page)}
+                  className="group inline-flex min-w-0 max-w-full overflow-hidden items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent @[28rem]/issue-header:-ml-1.5"
+                >
+                  <span
+                    className={cn(
+                      "min-w-0 truncate font-medium tabular-nums text-foreground",
+                      inboxScrolledPastTitle && "@[28rem]/issue-header:shrink-0",
+                    )}
+                  >
+                    {issue.identifier}
+                  </span>
+                  <AnimatePresence initial={false}>
+                    {inboxScrolledPastTitle && (
+                      <motion.span
+                        key="inbox-scrolled-title"
+                        initial={reduceMotion ? false : { opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={reduceMotion ? undefined : { opacity: 0 }}
+                        transition={{
+                          duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast,
+                          ease: UI_EASE_OUT,
+                        }}
+                        className="min-w-0 truncate font-normal text-muted-foreground @max-[28rem]/issue-header:hidden"
+                      >
+                        {issue.title}
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                  <ArrowUpRight
+                    aria-hidden="true"
+                    className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 @max-[28rem]/issue-header:hidden"
+                  />
+                </AppLink>
+              </TooltipHint>
+            ) : (
+              // The header shares its line with the actions, so a long title is
+              // cut off; hover (or focus) reveals it for the whole header width.
+              // Below the trigger, since the header sits at the top of the page.
+              <TruncatedTooltip content={headerLeafLabel} side="bottom">
+                <AppLink
+                  href={paths.issueDetail(issueRouteRef(issue))}
+                  className="flex min-w-0 transition-opacity hover:opacity-80"
+                >
+                  <span className="truncate font-medium text-foreground">
+                    {headerLeafLabel}
+                  </span>
+                </AppLink>
+              </TruncatedTooltip>
+            )
           }
           actions={
             <>
@@ -4012,6 +4162,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     onJump={jumpToCollaborator}
                   />
                 )}
+                <IssueQuestionHeaderChip timeline={timeline} onJump={jumpToPinnedComment} />
                 <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
               </div>
             )}
@@ -4050,23 +4201,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 data-testid="issue-header-actions"
                 className="flex min-w-0 items-center gap-0.5 after:ml-1 after:h-4 after:w-px after:bg-border"
               >
-                {inbox ? (
-                  <InboxIssueActions
-                    issue={issue}
-                    onUpdate={handleUpdateField}
-                    onMarkDuplicate={actions.openMarkDuplicate}
-                    isDuplicate={isDuplicateIssue(issue)}
-                  />
-                ) : (
-                  <IssueBarActions
-                    issue={issue}
-                    onUpdate={handleUpdateField}
-                    onMarkDuplicate={actions.openMarkDuplicate}
-                    isDuplicate={isDuplicateIssue(issue)}
-                    container="issue-header"
-                    side="bottom"
-                  />
-                )}
+                <IssueBarActions
+                  issue={issue}
+                  onUpdate={handleUpdateField}
+                  onMarkDuplicate={actions.openMarkDuplicate}
+                  isDuplicate={isDuplicateIssue(issue)}
+                  container="issue-header"
+                  side="bottom"
+                />
               </div>
             )}
             {inboxBar ? (
@@ -4078,16 +4220,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <IssueSnoozeBar issue={issue} />
               </div>
             )}
-            {inbox && (
-              <IconButton
-                label={t(($) => $.detail.open_issue_page)}
-                tooltipSide="bottom"
-                className="text-muted-foreground"
-                nativeButton={false}
-                render={<AppLink href={paths.issueDetail(issueRouteRef(issue))} />}
-              >
-                <ArrowUpRight />
-              </IconButton>
+            {showDesktopOutline && isNarrowDesktopPane && (
+              <ThreadOutlineButton
+                threads={minimapThreads}
+                description={minimapDescription}
+                subIssues={minimapSubIssues}
+                scrollContainerEl={scrollContainerEl}
+                onJump={handleMinimapJump}
+                onJumpToBottom={jumpToLatest.jump}
+                tailPending={timelineTailPending}
+              />
             )}
             {!guest ? (
               <IssueDetailActionsDropdown
@@ -4161,7 +4303,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             // and never reaches the chat launcher's corner (see IssuePeekHost).
             isPeek
               ? "mx-auto w-full px-6 py-5"
-              : cn(READING_COLUMN, "max-md:px-2.5 max-md:py-3 px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] md:px-[var(--space-xl,2rem)] md:py-[var(--space-xl,2rem)]", !stickyComposer && floatingChatEnabled && "max-md:pb-chat-launcher"),
+              : cn(READING_COLUMN, ISSUE_READING_GUTTER, "max-md:px-2.5 max-md:py-3 px-[var(--space-sm,0.75rem)] py-[var(--space-lg,1.5rem)] md:px-[var(--space-xl,2rem)] md:py-[var(--space-xl,2rem)]", !stickyComposer && floatingChatEnabled && "max-md:pb-chat-launcher"),
             // A sticky box only pins once the content overflows; on a short
             // issue the column fills the viewport so the composer still sits
             // at its bottom (see the spacer above the composer).
@@ -4188,8 +4330,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               )
             }
           />
+          <IssueStandbyBanner issue={issue} guest={guest} />
           <div id={descriptionSectionId}>
-          <div data-mc="issue-title">
+          <div ref={titleContainerRef} data-mc="issue-title">
           {guest && <div className={cn("w-full leading-snug", titleSizeClass)}>{issue.title}</div>}
           {!guest && titleLazy.active && (
             <div className={titleLazy.ready ? undefined : "hidden"}>
@@ -4295,6 +4438,30 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               )}
             />
           ) : null}
+
+          {showInboxInlineMeta && (
+            <div
+              data-testid="inbox-inline-meta"
+              className="-ml-2 mt-2 flex flex-wrap items-center gap-0.5"
+            >
+              <InboxIssueActions
+                issue={issue}
+                onUpdate={handleUpdateField}
+                onMarkDuplicate={actions.openMarkDuplicate}
+                isDuplicate={isDuplicateIssue(issue)}
+                container="inbox-inline"
+              />
+              {breadcrumbProject && (
+                <AppLink
+                  href={paths.projectDetail(breadcrumbProject.id)}
+                  className="inline-flex h-7 max-w-48 items-center gap-1.5 rounded-md px-2 text-caption text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <ProjectIcon project={breadcrumbProject} size="sm" />
+                  <span className="truncate">{breadcrumbProject.title}</span>
+                </AppLink>
+              )}
+            </div>
+          )}
 
           {parentIssue && !issue.source_context && (
             <AppLink
@@ -4568,7 +4735,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                   />}
                   {!guest && !issueClosed && (
                     <span className="ml-1 flex min-w-0 items-center gap-0.5 empty:hidden">
-                      <SystemWakeupChips workspaceId={wsId} issueId={issue.id} />
+                      <SystemWakeupChips workspaceId={wsId} issueId={issue.id} issueStatus={issue.status} />
                     </span>
                   )}
                   <div className="ml-auto flex items-center gap-0.5">
@@ -4988,32 +5155,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
         {/* Thread quick-jump rail — rides the scroll container's right edge,
             next to the scrollbar, where the pointer already is while
-            scrolling (MUL-4522). right-3 is the inset that works in both
-            scrollbar modes: it clears a classic scrollbar's ~11px gutter,
-            and the rail's own 20px width lands it exactly on the content
-            column's px-8 padding when the gutter is 0 (overlay scrollbars),
-            so it covers neither the scrollbar nor body text. It also clears
-            the resize handle's 4px drag strip at the panel edge. Hover
-            opens the outline; clicking jumps to a section or comment. Hidden on mobile: no
-            hover, and the gutter is too tight. */}
-        {!isMobile && !isPeek && !landingChromeHeld && (
+            scrolling (MUL-4522). right-3 (12px) clears a classic scrollbar's
+            10px track on one side, and the 18px hit strip / peak wave stays
+            within 12–30px of the panel edge — leaving 10px resting and 4px
+            active clearance against the reading column's 34px symmetric visual
+            margin in both classic and overlay scrollbar modes. Below `@xl`
+            (576px) the rail hides and yields to `ThreadOutlineButton` in the
+            header so narrow split panes stay symmetrically compact. */}
+        {showDesktopOutline && !isNarrowDesktopPane && (
           <ThreadMinimap
             threads={minimapThreads}
-            description={{
-              targetId: descriptionSectionId,
-              title: issue.title,
-              onJump: () => {
-                if (scrollContainerEl) scrollContainerEl.scrollTop = 0;
-              },
-            }}
-            subIssues={childIssues.length > 0 ? {
-              targetId: subIssuesSectionId,
-              done: doneChildCount,
-              total: childIssues.length,
-              onJump: jumpToSubIssues,
-            } : undefined}
+            description={minimapDescription}
+            subIssues={minimapSubIssues}
             scrollContainerEl={scrollContainerEl}
-            onJump={jumpToMinimapTarget}
+            onJump={handleMinimapJump}
+            onJumpToBottom={jumpToLatest.jump}
+            tailPending={timelineTailPending}
             className="absolute bottom-0 right-3 top-12"
           />
         )}

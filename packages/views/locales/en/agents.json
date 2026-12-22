@@ -468,7 +468,9 @@
       "footer_selected": "Selected:",
       "cancel": "Cancel",
       "next": "Next"
-    }
+    },
+    "duplicate_restricted_skills_notice_one": "{{count}} restricted skill isn't copied because you don't have access to it.",
+    "duplicate_restricted_skills_notice_other": "{{count}} restricted skills aren't copied because you don't have access to them."
   },
   "create_dialog": {
     "name_label": "Name",
@@ -729,7 +731,9 @@
       "save_failed_toast": "Failed to save MCP config",
       "redacted_title": "Configured — hidden from your view",
       "redacted_hint": "Only the agent owner or a workspace admin can read this config.",
-      "dialog_json_help": "Edit the full server configuration as JSON."
+      "dialog_json_help": "Edit the full server configuration as JSON.",
+      "runtime_conflict_badge": "Name conflict",
+      "runtime_always_loaded_hint": "Antigravity loads these servers on every run, and they can't be turned off here. A run fails if a Multica server has the same name as one of them."
     },
     "runtime_config": {
       "mode_label": "Routing mode",
@@ -794,7 +798,8 @@
       "add_dialog_cancel": "Cancel",
       "add_failed_toast": "Failed to add skill",
       "add_dialog_search_placeholder": "Search skills",
-      "add_dialog_no_match": "No skills match your search."
+      "add_dialog_no_match": "No skills match your search.",
+      "restricted_hint": "This agent still uses it, but you don't have access."
     },
     "activity": {
       "status": {

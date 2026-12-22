@@ -34,6 +34,7 @@ export const REASONS = new Set([
   "iteration_limit",
   "agent_blocked",
   "api_invalid_request",
+  "prompt_policy_refused",
   "skill_bundle_unavailable",
   "runtime_cli_timeout",
   "environment_prepare_failed",
