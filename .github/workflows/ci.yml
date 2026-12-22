@@ -666,7 +666,7 @@ jobs:
         # job's responsibility -- frontend-typecheck owns the `typecheck` task.
         # `test` reaches dependency sources through the hash-only
         # `^cache-inputs` edge (see turbo.json), so no `tsc` runs here.
-        run: pnpm exec turbo test --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/views'
+        run: pnpm exec turbo test --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/views' --concurrency=2
 
   # Split views across four runners (M-161: two shards still measured 270s
   # each cold, over the 2-minute per-job target). Most of the suite's cost is
