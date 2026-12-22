@@ -20,7 +20,7 @@ WHERE issue_id = $1 AND workspace_id = $2;
 
 -- name: CreateMmxThread :one
 INSERT INTO mmx_thread (workspace_id, project_id, issue_id, allowed_agent_ids)
-VALUES ($1, sqlc.narg('project_id')::uuid, $2, sqlc.narg('allowed_agent_ids')::uuid[])
+VALUES ($1, sqlc.narg('project_id')::uuid, $2, COALESCE(sqlc.narg('allowed_agent_ids')::uuid[], '{}'::uuid[]))
 RETURNING id, workspace_id, project_id, issue_id, allowed_agent_ids, created_at, updated_at;
 
 -- name: UpdateMmxThreadPolicy :one

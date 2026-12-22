@@ -191,9 +191,10 @@ func (h *Handler) createMmxThread(ctx context.Context, wsID, projectID pgtype.UU
 		return db.MmxThread{}, err
 	}
 	row, err := qtx.CreateMmxThread(ctx, db.CreateMmxThreadParams{
-		WorkspaceID: wsID,
-		IssueID:     issue.ID,
-		ProjectID:   projectID,
+		WorkspaceID:     wsID,
+		IssueID:         issue.ID,
+		ProjectID:       projectID,
+		AllowedAgentIds: []pgtype.UUID{},
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -230,12 +231,25 @@ func (h *Handler) updateMmxThreadPolicy(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if _, err := h.Queries.GetMmxThreadByID(r.Context(), db.GetMmxThreadByIDParams{
+	thread, err := h.Queries.GetMmxThreadByID(r.Context(), db.GetMmxThreadByIDParams{
 		ID:          threadID,
 		WorkspaceID: ws,
-	}); err != nil {
+	})
+	if err != nil {
 		writeError(w, http.StatusNotFound, "thread not found")
 		return
+	}
+	// A project thread answers like a missing one to callers who cannot
+	// see its (private) project — same rule as resolve.
+	if thread.ProjectID.Valid {
+		hidden, ok := h.requestHiddenProjects(w, r, uuidToString(ws))
+		if !ok {
+			return
+		}
+		if !hidden.CanSeeProject(thread.ProjectID) {
+			writeError(w, http.StatusNotFound, "thread not found")
+			return
+		}
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var req mmxThreadPolicyRequest

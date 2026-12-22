@@ -13,7 +13,7 @@ import (
 
 const createMmxThread = `-- name: CreateMmxThread :one
 INSERT INTO mmx_thread (workspace_id, project_id, issue_id, allowed_agent_ids)
-VALUES ($1, $3::uuid, $2, $4::uuid[])
+VALUES ($1, $3::uuid, $2, COALESCE($4::uuid[], '{}'::uuid[]))
 RETURNING id, workspace_id, project_id, issue_id, allowed_agent_ids, created_at, updated_at
 `
 

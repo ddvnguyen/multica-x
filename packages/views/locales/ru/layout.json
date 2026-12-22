@@ -15,7 +15,8 @@
     "settings": "Настройки",
     "views": "Представления",
     "reports": "Отчёты",
-    "docs": "Документы"
+    "docs": "Документы",
+    "threads": "Threads"
   },
   "tab": {
     "issue": "Задача",

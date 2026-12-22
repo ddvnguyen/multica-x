@@ -23,6 +23,7 @@ export type RouteIconName =
   | "Inbox"
   | "CircleDot"
   | "MessageSquare"
+  | "MessagesSquare"
   | "CircleUser"
   | "ListTodo"
   | "ClipboardList"
@@ -50,6 +51,7 @@ export type RouteIconName =
 export type NavLabelKey =
   | "inbox"
   | "decisions"
+  | "threads"
   | "chat"
   | "my_issues"
   | "issues"
@@ -69,6 +71,7 @@ export type NavLabelKey =
 export type WorkspacePageKey =
   | "inbox"
   | "decisions"
+  | "threads"
   | "chat"
   | "myIssues"
   | "issues"
@@ -100,6 +103,7 @@ export interface WorkspacePage {
 export const WORKSPACE_PAGES: Record<WorkspacePageKey, WorkspacePage> = {
   inbox: { segment: "inbox", icon: "Inbox", navKey: "inbox" },
   decisions: { segment: "decisions", icon: "CircleDot", navKey: "decisions" },
+  threads: { segment: "threads", icon: "MessagesSquare", navKey: "threads" },
   chat: { segment: "chat", icon: "MessageSquare", navKey: "chat" },
   myIssues: { segment: "my-issues", icon: "CircleUser", navKey: "my_issues" },
   issues: { segment: "issues", icon: "ListTodo", navKey: "issues" },
