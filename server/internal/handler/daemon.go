@@ -7430,7 +7430,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 	// unchanged: dsh owns the transcript.
 	// Provider comes from the report-target read above (MUL-11279 one-query
 	// path); the cached taskRuntimeProvider helper remains for other routes.
-	if strings.EqualFold(task.RuntimeProvider.String, "dsh") && h.dshSessionStore != "" {
+	if strings.EqualFold(task.RuntimeProvider.String, "dsh") && h.dshTranscriptExternal() {
 		questions := make([]TaskMessageRequest, 0, len(req.Messages))
 		for _, m := range req.Messages {
 			if m.Type == "question" {
@@ -8846,7 +8846,7 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 // unreadable state (store unset, invalid session pointer, unreadable session)
 // is a fallback, not an error page.
 func (h *Handler) dshTranscriptPayloads(ctx context.Context, task db.AgentTaskQueue, taskID, issueID string, rows []db.TaskMessage) ([]protocol.TaskMessagePayload, bool) {
-	if h.dshSessionStore == "" {
+	if !h.dshTranscriptExternal() {
 		return nil, false
 	}
 	sessionID := strings.TrimSpace(task.SessionID.String)
@@ -8857,13 +8857,7 @@ func (h *Handler) dshTranscriptPayloads(ctx context.Context, task db.AgentTaskQu
 	if task.WorkDir.Valid {
 		workDir = strings.TrimSpace(task.WorkDir.String)
 	}
-	// Private daemon roots nest runtime/agent above the project key, so a
-	// workdir-pinned path misses there — scan first (the same order the
-	// memory-report path uses), then fall back to the pinned layout.
-	events, err := dshsession.ReadTranscript(h.dshSessionStore, "", sessionID)
-	if err != nil && workDir != "" {
-		events, err = dshsession.ReadTranscript(h.dshSessionStore, workDir, sessionID)
-	}
+	events, err := h.readDshEvents(ctx, sessionID, workDir)
 	if err != nil {
 		slog.Debug("dsh transcript read fell back to rows", "task_id", taskID, "error", err)
 		return nil, false

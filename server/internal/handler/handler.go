@@ -54,6 +54,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dshhub"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/llm"
 )
@@ -253,11 +254,16 @@ type Handler struct {
 	// dshSessionStore is the root of the dsh session store this server reads
 	// dsh-owned transcripts from (MULTICA_DSH_SESSION_STORE; on a lane that is
 	// the lane DSH_HOME's `sessions` directory). Empty disables the dsh
-	// transcript read and leaves such transcripts empty (M-102).
+	// transcript read and leaves such transcripts empty (M-102). It is the
+	// legacy path, used only when no hub is configured.
 	dshSessionStore string
 	// dshWebURL is the base URL of the dsh web app (MULTICA_DSH_WEB_URL) that
-	// "Open session" links point at. Empty means no link is offered.
+	// "Open session" links point at and that the session hub is served from.
+	// Empty means no link is offered and no hub is configured.
 	dshWebURL string
+	// dshHub reads dsh-owned transcripts from the single DSH server. Nil keeps
+	// the legacy local-store path for deployments that have not moved to it.
+	dshHub *dshhub.Client
 	// Features restricts paid features (paid_feature.go). Nil leaves every
 	// feature usable, which is the self-hosted behavior.
 	Features entitlement.FeatureProvider
@@ -630,6 +636,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	// legacy behavior (rows rendered, no "Open session" link).
 	h.dshSessionStore = strings.TrimSpace(os.Getenv("MULTICA_DSH_SESSION_STORE"))
 	h.dshWebURL = strings.TrimSpace(os.Getenv("MULTICA_DSH_WEB_URL"))
+	h.dshHub = dshhub.New(h.dshWebURL, os.Getenv("MULTICA_DSH_HUB_TOKEN"))
 	h.WebhookDeliveryWorker = NewWebhookDeliveryWorker(h)
 	// The default passthrough scheduler reports sweeper-race recoveries so the
 	// daemon:register refresh fires even without the production batched wiring.

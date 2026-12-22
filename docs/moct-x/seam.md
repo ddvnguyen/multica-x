@@ -35,6 +35,17 @@ errors become `isError` tool results (`server/internal/moctmcp/server.go:218-239
 The client default timeout is 10 seconds (`server/internal/moct/client.go:30-32`),
 so graceful degradation can still add latency.
 
+## DSH transcript read
+
+The run dialog and the memory report read dsh-owned transcripts through one
+helper (`server/internal/handler/dsh_hub.go`). With `MULTICA_DSH_WEB_URL` and
+`MULTICA_DSH_HUB_TOKEN` set, `server/pkg/dshhub` reads events from
+`GET /multica/session-hub/sessions/{id}/events` on that DSH server, so a task on
+a worker machine has no shared-store dependency. A 404 or any failed read
+falls back to the legacy `MULTICA_DSH_SESSION_STORE` directory read where one
+is configured, then to `task_message` rows. Without a hub only the legacy read
+is used.
+
 ## Phase 2
 
 Per-workspace injection control and memory budget reporting exist in the
