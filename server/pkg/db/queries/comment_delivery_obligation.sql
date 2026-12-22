@@ -24,14 +24,16 @@ WITH admission_agent AS MATERIALIZED (
     FOR SHARE OF c
 )
 INSERT INTO comment_delivery_obligation (
-    workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at,
+    workspace_id, issue_id, comment_id, agent_id, tier_id, comment_revision, comment_content, input_updated_at,
     actor_type, actor_id, originator_user_id, authoring_task_id
 )
-SELECT c.workspace_id, c.issue_id, c.id, a.id, c.revision, c.content, c.updated_at,
+SELECT c.workspace_id, c.issue_id, c.id, a.id,
+       COALESCE(sqlc.narg('tier_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid),
+       c.revision, c.content, c.updated_at,
        @actor_type, sqlc.narg(actor_id)::uuid, sqlc.narg(originator_user_id)::uuid, sqlc.narg(authoring_task_id)::uuid
 FROM admission_source c
 JOIN admission_agent a ON a.workspace_id = c.workspace_id
-ON CONFLICT (comment_id, agent_id) DO UPDATE
+ON CONFLICT (comment_id, agent_id, tier_id) DO UPDATE
 SET comment_revision = CASE
         WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
              AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
@@ -80,13 +82,15 @@ RETURNING *;
 
 -- name: GetCommentDeliveryObligation :one
 SELECT * FROM comment_delivery_obligation
-WHERE workspace_id = @workspace_id AND comment_id = @comment_id AND agent_id = @agent_id;
+WHERE workspace_id = @workspace_id AND comment_id = @comment_id AND agent_id = @agent_id
+  AND tier_id = COALESCE(sqlc.narg('tier_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid);
 
 -- name: DeleteCommentDeliveryObligation :exec
 -- A drain of an older comment revision must not settle a later edit.
 DELETE FROM comment_delivery_obligation
 WHERE workspace_id = @workspace_id AND comment_id = @comment_id
-  AND agent_id = @agent_id AND comment_revision = @comment_revision;
+  AND agent_id = @agent_id AND comment_revision = @comment_revision
+  AND tier_id = COALESCE(sqlc.narg('tier_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid);
 
 -- name: ClaimCommentDeliveryObligations :many
 -- Retry backoff is independent of active ownership. Completed attempts release
@@ -97,12 +101,12 @@ WHERE workspace_id = @workspace_id AND comment_id = @comment_id
 -- join over every workspace's rows. The outer LIMIT pulls rows one at a time,
 -- so only the requested batch is locked and claimed, in due order.
 WITH due AS (
-    SELECT workspace_id, comment_id, agent_id
+    SELECT workspace_id, comment_id, agent_id, tier_id
     FROM (
-        SELECT workspace_id, comment_id, agent_id
+        SELECT workspace_id, comment_id, agent_id, tier_id
         FROM comment_delivery_obligation
         WHERE next_attempt_at <= now() AND lease_until <= now()
-        ORDER BY next_attempt_at, comment_id, agent_id
+        ORDER BY next_attempt_at, comment_id, agent_id, tier_id
         LIMIT 50
         FOR UPDATE SKIP LOCKED
     ) capped
@@ -112,7 +116,7 @@ UPDATE comment_delivery_obligation o
 SET next_attempt_at = now() + interval '30 seconds',
     lease_until = now() + interval '30 seconds'
 FROM due
-WHERE o.workspace_id = due.workspace_id AND o.comment_id = due.comment_id AND o.agent_id = due.agent_id
+WHERE o.workspace_id = due.workspace_id AND o.comment_id = due.comment_id AND o.agent_id = due.agent_id AND o.tier_id = due.tier_id
 RETURNING o.*;
 
 -- name: CommentDeliveryObligationCoverage :one
@@ -121,7 +125,9 @@ SELECT
         SELECT 1 FROM agent_task_queue t
         JOIN comment c ON c.id = @comment_id AND c.workspace_id = @workspace_id
         JOIN comment_delivery_obligation o ON o.comment_id = c.id AND o.workspace_id = c.workspace_id AND o.agent_id = @agent_id
+          AND o.tier_id = COALESCE(sqlc.narg('tier_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
         WHERE t.issue_id = c.issue_id AND t.agent_id = @agent_id
+          AND COALESCE((t.context->>'requested_tier_id')::uuid, CASE WHEN t.tier_explicit THEN t.tier_id END, '00000000-0000-0000-0000-000000000000'::uuid) = o.tier_id
           AND (
               (t.status IN ('completed', 'failed', 'cancelled')
                AND c.id = ANY(t.delivered_comment_ids)
@@ -151,7 +157,9 @@ SELECT
         SELECT 1 FROM agent_task_queue t
         JOIN comment_delivery_obligation o
           ON o.comment_id = @comment_id AND o.workspace_id = @workspace_id AND o.agent_id = @agent_id
+          AND o.tier_id = COALESCE(sqlc.narg('tier_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
         WHERE t.issue_id = o.issue_id AND t.agent_id = o.agent_id
+          AND COALESCE((t.context->>'requested_tier_id')::uuid, CASE WHEN t.tier_explicit THEN t.tier_id END, '00000000-0000-0000-0000-000000000000'::uuid) = o.tier_id
           AND t.created_at >= o.input_updated_at
           AND (t.trigger_comment_id = o.comment_id OR o.comment_id = ANY(t.coalesced_comment_ids))
           AND (t.status = 'failed' OR (
@@ -164,12 +172,14 @@ SELECT
         JOIN agent_task_queue t ON t.id = s.task_id
         JOIN comment c ON c.id = s.comment_id AND c.workspace_id = s.workspace_id
         WHERE s.workspace_id = @workspace_id AND s.comment_id = @comment_id AND t.agent_id = @agent_id
+          AND COALESCE((t.context->>'requested_tier_id')::uuid, CASE WHEN t.tier_explicit THEN t.tier_id END, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(sqlc.narg('tier_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
           AND (c.author_type <> 'agent' OR s.status = 'delivered')
     ) AS settled,
     EXISTS (
         SELECT 1 FROM agent_task_queue t
         JOIN comment c ON c.id = @comment_id AND c.workspace_id = @workspace_id
         WHERE t.issue_id = c.issue_id AND t.agent_id = @agent_id
+          AND COALESCE((t.context->>'requested_tier_id')::uuid, CASE WHEN t.tier_explicit THEN t.tier_id END, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE(sqlc.narg('tier_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
           AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
           AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
     ) AS planned;
@@ -193,6 +203,7 @@ UPDATE comment_delivery_obligation
 SET lease_until = now() + interval '30 seconds',
     next_attempt_at = now() + interval '30 seconds'
 WHERE workspace_id = @workspace_id AND comment_id = @comment_id AND agent_id = @agent_id
+  AND tier_id = COALESCE(sqlc.narg('tier_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
   AND comment_revision = @comment_revision AND lease_until <= now()
 RETURNING *;
 
@@ -200,6 +211,7 @@ RETURNING *;
 UPDATE comment_delivery_obligation
 SET lease_until = '-infinity'
 WHERE workspace_id = @workspace_id AND comment_id = @comment_id AND agent_id = @agent_id
+  AND tier_id = COALESCE(sqlc.narg('tier_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
   AND comment_revision = @comment_revision AND lease_until = @lease_until;
 
 -- name: LockAgentForCommentDelivery :one
@@ -219,6 +231,7 @@ FOR SHARE;
 -- name: LockClaimedCommentDeliveryObligation :one
 SELECT * FROM comment_delivery_obligation
 WHERE workspace_id = @workspace_id AND comment_id = @comment_id AND agent_id = @agent_id
+  AND tier_id = COALESCE(sqlc.narg('tier_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
   AND comment_revision = @comment_revision AND lease_until = @lease_until
   AND lease_until > clock_timestamp()
 FOR UPDATE;

@@ -2538,7 +2538,7 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 		originatorID = parseUUID(source.OriginatorUserID)
 	}
 	obligation, err := h.Queries.UpsertCommentDeliveryObligation(ctx, db.UpsertCommentDeliveryObligationParams{
-		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
+		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID, TierID: trigger.TierID,
 		SourceRevision: comment.Revision, SourceContent: comment.Content,
 		ActorType: source.ActorType, ActorID: actorID, OriginatorUserID: originatorID, AuthoringTaskID: comment.SourceTaskID,
 	})
@@ -2547,12 +2547,12 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 		return DispatchBlocked, ReasonInternalError
 	}
 	obligation, err = h.Queries.TryClaimCommentDeliveryObligation(ctx, db.TryClaimCommentDeliveryObligationParams{
-		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
+		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID, TierID: obligation.TierID,
 		CommentRevision: obligation.CommentRevision,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, err := h.Queries.GetCommentDeliveryObligation(ctx, db.GetCommentDeliveryObligationParams{
-			WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
+			WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID, TierID: obligation.TierID,
 		}); err != nil {
 			return DispatchBlocked, ReasonInternalError
 		}
@@ -2563,14 +2563,14 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 	}
 	defer h.releaseCommentDeliveryObligation(ctx, obligation)
 	coverage, err := h.Queries.CommentDeliveryObligationCoverage(ctx, db.CommentDeliveryObligationCoverageParams{
-		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
+		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID, TierID: obligation.TierID,
 	})
 	if err != nil {
 		return DispatchDeferred, ReasonDeferred
 	}
 	if coverage.Settled.Valid && coverage.Settled.Bool {
 		if err := h.Queries.DeleteCommentDeliveryObligation(ctx, db.DeleteCommentDeliveryObligationParams{
-			WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID, CommentRevision: obligation.CommentRevision,
+			WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID, TierID: obligation.TierID, CommentRevision: obligation.CommentRevision,
 		}); err != nil {
 			return DispatchDeferred, ReasonDeferred
 		}

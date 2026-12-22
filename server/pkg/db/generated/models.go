@@ -1022,6 +1022,7 @@ type CommentDeliveryObligation struct {
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	NextAttemptAt    pgtype.Timestamptz `json:"next_attempt_at"`
 	LeaseUntil       pgtype.Timestamptz `json:"lease_until"`
+	TierID           pgtype.UUID        `json:"tier_id"`
 }
 
 type CommentIdempotencyReceipt struct {

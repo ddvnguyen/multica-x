@@ -105,7 +105,7 @@ func (s *TaskService) WithAcceptedCommentWrite(ctx context.Context, issue db.Iss
 	if comment.IssueID != accepted.IssueID || comment.DeletedAt.Valid || comment.Content != accepted.CommentContent || comment.Revision < accepted.CommentRevision || slices.Contains(comment.SuppressedAgentIds, agent.ID) {
 		return ErrCommentDeliveryChanged
 	}
-	_, err = q.LockClaimedCommentDeliveryObligation(ctx, db.LockClaimedCommentDeliveryObligationParams{WorkspaceID: accepted.WorkspaceID, CommentID: accepted.CommentID, AgentID: accepted.AgentID, CommentRevision: accepted.CommentRevision, LeaseUntil: accepted.LeaseUntil})
+	_, err = q.LockClaimedCommentDeliveryObligation(ctx, db.LockClaimedCommentDeliveryObligationParams{WorkspaceID: accepted.WorkspaceID, CommentID: accepted.CommentID, AgentID: accepted.AgentID, TierID: accepted.TierID, CommentRevision: accepted.CommentRevision, LeaseUntil: accepted.LeaseUntil})
 	if err != nil {
 		return err
 	}

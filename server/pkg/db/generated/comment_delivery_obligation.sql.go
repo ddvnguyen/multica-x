@@ -13,12 +13,12 @@ import (
 
 const claimCommentDeliveryObligations = `-- name: ClaimCommentDeliveryObligations :many
 WITH due AS (
-    SELECT workspace_id, comment_id, agent_id
+    SELECT workspace_id, comment_id, agent_id, tier_id
     FROM (
-        SELECT workspace_id, comment_id, agent_id
+        SELECT workspace_id, comment_id, agent_id, tier_id
         FROM comment_delivery_obligation
         WHERE next_attempt_at <= now() AND lease_until <= now()
-        ORDER BY next_attempt_at, comment_id, agent_id
+        ORDER BY next_attempt_at, comment_id, agent_id, tier_id
         LIMIT 50
         FOR UPDATE SKIP LOCKED
     ) capped
@@ -28,8 +28,8 @@ UPDATE comment_delivery_obligation o
 SET next_attempt_at = now() + interval '30 seconds',
     lease_until = now() + interval '30 seconds'
 FROM due
-WHERE o.workspace_id = due.workspace_id AND o.comment_id = due.comment_id AND o.agent_id = due.agent_id
-RETURNING o.workspace_id, o.issue_id, o.comment_id, o.agent_id, o.comment_revision, o.comment_content, o.input_updated_at, o.actor_type, o.actor_id, o.originator_user_id, o.authoring_task_id, o.created_at, o.next_attempt_at, o.lease_until
+WHERE o.workspace_id = due.workspace_id AND o.comment_id = due.comment_id AND o.agent_id = due.agent_id AND o.tier_id = due.tier_id
+RETURNING o.workspace_id, o.issue_id, o.comment_id, o.agent_id, o.comment_revision, o.comment_content, o.input_updated_at, o.actor_type, o.actor_id, o.originator_user_id, o.authoring_task_id, o.created_at, o.next_attempt_at, o.lease_until, o.tier_id
 `
 
 // Retry backoff is independent of active ownership. Completed attempts release
@@ -63,6 +63,7 @@ func (q *Queries) ClaimCommentDeliveryObligations(ctx context.Context, batchSize
 			&i.CreatedAt,
 			&i.NextAttemptAt,
 			&i.LeaseUntil,
+			&i.TierID,
 		); err != nil {
 			return nil, err
 		}
@@ -80,7 +81,9 @@ SELECT
         SELECT 1 FROM agent_task_queue t
         JOIN comment c ON c.id = $1 AND c.workspace_id = $2
         JOIN comment_delivery_obligation o ON o.comment_id = c.id AND o.workspace_id = c.workspace_id AND o.agent_id = $3
+          AND o.tier_id = COALESCE($4::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
         WHERE t.issue_id = c.issue_id AND t.agent_id = $3
+          AND COALESCE((t.context->>'requested_tier_id')::uuid, CASE WHEN t.tier_explicit THEN t.tier_id END, '00000000-0000-0000-0000-000000000000'::uuid) = o.tier_id
           AND (
               (t.status IN ('completed', 'failed', 'cancelled')
                AND c.id = ANY(t.delivered_comment_ids)
@@ -110,7 +113,9 @@ SELECT
         SELECT 1 FROM agent_task_queue t
         JOIN comment_delivery_obligation o
           ON o.comment_id = $1 AND o.workspace_id = $2 AND o.agent_id = $3
+          AND o.tier_id = COALESCE($4::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
         WHERE t.issue_id = o.issue_id AND t.agent_id = o.agent_id
+          AND COALESCE((t.context->>'requested_tier_id')::uuid, CASE WHEN t.tier_explicit THEN t.tier_id END, '00000000-0000-0000-0000-000000000000'::uuid) = o.tier_id
           AND t.created_at >= o.input_updated_at
           AND (t.trigger_comment_id = o.comment_id OR o.comment_id = ANY(t.coalesced_comment_ids))
           AND (t.status = 'failed' OR (
@@ -123,12 +128,14 @@ SELECT
         JOIN agent_task_queue t ON t.id = s.task_id
         JOIN comment c ON c.id = s.comment_id AND c.workspace_id = s.workspace_id
         WHERE s.workspace_id = $2 AND s.comment_id = $1 AND t.agent_id = $3
+          AND COALESCE((t.context->>'requested_tier_id')::uuid, CASE WHEN t.tier_explicit THEN t.tier_id END, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE($4::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
           AND (c.author_type <> 'agent' OR s.status = 'delivered')
     ) AS settled,
     EXISTS (
         SELECT 1 FROM agent_task_queue t
         JOIN comment c ON c.id = $1 AND c.workspace_id = $2
         WHERE t.issue_id = c.issue_id AND t.agent_id = $3
+          AND COALESCE((t.context->>'requested_tier_id')::uuid, CASE WHEN t.tier_explicit THEN t.tier_id END, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE($4::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
           AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
           AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
     ) AS planned
@@ -138,6 +145,7 @@ type CommentDeliveryObligationCoverageParams struct {
 	CommentID   pgtype.UUID `json:"comment_id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	AgentID     pgtype.UUID `json:"agent_id"`
+	TierID      pgtype.UUID `json:"tier_id"`
 }
 
 type CommentDeliveryObligationCoverageRow struct {
@@ -146,7 +154,12 @@ type CommentDeliveryObligationCoverageRow struct {
 }
 
 func (q *Queries) CommentDeliveryObligationCoverage(ctx context.Context, arg CommentDeliveryObligationCoverageParams) (CommentDeliveryObligationCoverageRow, error) {
-	row := q.db.QueryRow(ctx, commentDeliveryObligationCoverage, arg.CommentID, arg.WorkspaceID, arg.AgentID)
+	row := q.db.QueryRow(ctx, commentDeliveryObligationCoverage,
+		arg.CommentID,
+		arg.WorkspaceID,
+		arg.AgentID,
+		arg.TierID,
+	)
 	var i CommentDeliveryObligationCoverageRow
 	err := row.Scan(&i.Settled, &i.Planned)
 	return i, err
@@ -156,6 +169,7 @@ const deleteCommentDeliveryObligation = `-- name: DeleteCommentDeliveryObligatio
 DELETE FROM comment_delivery_obligation
 WHERE workspace_id = $1 AND comment_id = $2
   AND agent_id = $3 AND comment_revision = $4
+  AND tier_id = COALESCE($5::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
 `
 
 type DeleteCommentDeliveryObligationParams struct {
@@ -163,6 +177,7 @@ type DeleteCommentDeliveryObligationParams struct {
 	CommentID       pgtype.UUID `json:"comment_id"`
 	AgentID         pgtype.UUID `json:"agent_id"`
 	CommentRevision int64       `json:"comment_revision"`
+	TierID          pgtype.UUID `json:"tier_id"`
 }
 
 // A drain of an older comment revision must not settle a later edit.
@@ -172,6 +187,7 @@ func (q *Queries) DeleteCommentDeliveryObligation(ctx context.Context, arg Delet
 		arg.CommentID,
 		arg.AgentID,
 		arg.CommentRevision,
+		arg.TierID,
 	)
 	return err
 }
@@ -207,18 +223,25 @@ func (q *Queries) DeleteCommentDeliveryObligationsForIssue(ctx context.Context, 
 }
 
 const getCommentDeliveryObligation = `-- name: GetCommentDeliveryObligation :one
-SELECT workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until FROM comment_delivery_obligation
+SELECT workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until, tier_id FROM comment_delivery_obligation
 WHERE workspace_id = $1 AND comment_id = $2 AND agent_id = $3
+  AND tier_id = COALESCE($4::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
 `
 
 type GetCommentDeliveryObligationParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	CommentID   pgtype.UUID `json:"comment_id"`
 	AgentID     pgtype.UUID `json:"agent_id"`
+	TierID      pgtype.UUID `json:"tier_id"`
 }
 
 func (q *Queries) GetCommentDeliveryObligation(ctx context.Context, arg GetCommentDeliveryObligationParams) (CommentDeliveryObligation, error) {
-	row := q.db.QueryRow(ctx, getCommentDeliveryObligation, arg.WorkspaceID, arg.CommentID, arg.AgentID)
+	row := q.db.QueryRow(ctx, getCommentDeliveryObligation,
+		arg.WorkspaceID,
+		arg.CommentID,
+		arg.AgentID,
+		arg.TierID,
+	)
 	var i CommentDeliveryObligation
 	err := row.Scan(
 		&i.WorkspaceID,
@@ -235,6 +258,7 @@ func (q *Queries) GetCommentDeliveryObligation(ctx context.Context, arg GetComme
 		&i.CreatedAt,
 		&i.NextAttemptAt,
 		&i.LeaseUntil,
+		&i.TierID,
 	)
 	return i, err
 }
@@ -302,9 +326,10 @@ func (q *Queries) LockAgentForCommentDelivery(ctx context.Context, arg LockAgent
 }
 
 const lockClaimedCommentDeliveryObligation = `-- name: LockClaimedCommentDeliveryObligation :one
-SELECT workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until FROM comment_delivery_obligation
+SELECT workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until, tier_id FROM comment_delivery_obligation
 WHERE workspace_id = $1 AND comment_id = $2 AND agent_id = $3
-  AND comment_revision = $4 AND lease_until = $5
+  AND tier_id = COALESCE($4::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+  AND comment_revision = $5 AND lease_until = $6
   AND lease_until > clock_timestamp()
 FOR UPDATE
 `
@@ -313,6 +338,7 @@ type LockClaimedCommentDeliveryObligationParams struct {
 	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
 	CommentID       pgtype.UUID        `json:"comment_id"`
 	AgentID         pgtype.UUID        `json:"agent_id"`
+	TierID          pgtype.UUID        `json:"tier_id"`
 	CommentRevision int64              `json:"comment_revision"`
 	LeaseUntil      pgtype.Timestamptz `json:"lease_until"`
 }
@@ -322,6 +348,7 @@ func (q *Queries) LockClaimedCommentDeliveryObligation(ctx context.Context, arg 
 		arg.WorkspaceID,
 		arg.CommentID,
 		arg.AgentID,
+		arg.TierID,
 		arg.CommentRevision,
 		arg.LeaseUntil,
 	)
@@ -341,6 +368,7 @@ func (q *Queries) LockClaimedCommentDeliveryObligation(ctx context.Context, arg 
 		&i.CreatedAt,
 		&i.NextAttemptAt,
 		&i.LeaseUntil,
+		&i.TierID,
 	)
 	return i, err
 }
@@ -414,13 +442,15 @@ const releaseCommentDeliveryObligation = `-- name: ReleaseCommentDeliveryObligat
 UPDATE comment_delivery_obligation
 SET lease_until = '-infinity'
 WHERE workspace_id = $1 AND comment_id = $2 AND agent_id = $3
-  AND comment_revision = $4 AND lease_until = $5
+  AND tier_id = COALESCE($4::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+  AND comment_revision = $5 AND lease_until = $6
 `
 
 type ReleaseCommentDeliveryObligationParams struct {
 	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
 	CommentID       pgtype.UUID        `json:"comment_id"`
 	AgentID         pgtype.UUID        `json:"agent_id"`
+	TierID          pgtype.UUID        `json:"tier_id"`
 	CommentRevision int64              `json:"comment_revision"`
 	LeaseUntil      pgtype.Timestamptz `json:"lease_until"`
 }
@@ -430,6 +460,7 @@ func (q *Queries) ReleaseCommentDeliveryObligation(ctx context.Context, arg Rele
 		arg.WorkspaceID,
 		arg.CommentID,
 		arg.AgentID,
+		arg.TierID,
 		arg.CommentRevision,
 		arg.LeaseUntil,
 	)
@@ -441,14 +472,16 @@ UPDATE comment_delivery_obligation
 SET lease_until = now() + interval '30 seconds',
     next_attempt_at = now() + interval '30 seconds'
 WHERE workspace_id = $1 AND comment_id = $2 AND agent_id = $3
-  AND comment_revision = $4 AND lease_until <= now()
-RETURNING workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until
+  AND tier_id = COALESCE($4::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+  AND comment_revision = $5 AND lease_until <= now()
+RETURNING workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until, tier_id
 `
 
 type TryClaimCommentDeliveryObligationParams struct {
 	WorkspaceID     pgtype.UUID `json:"workspace_id"`
 	CommentID       pgtype.UUID `json:"comment_id"`
 	AgentID         pgtype.UUID `json:"agent_id"`
+	TierID          pgtype.UUID `json:"tier_id"`
 	CommentRevision int64       `json:"comment_revision"`
 }
 
@@ -459,6 +492,7 @@ func (q *Queries) TryClaimCommentDeliveryObligation(ctx context.Context, arg Try
 		arg.WorkspaceID,
 		arg.CommentID,
 		arg.AgentID,
+		arg.TierID,
 		arg.CommentRevision,
 	)
 	var i CommentDeliveryObligation
@@ -477,6 +511,7 @@ func (q *Queries) TryClaimCommentDeliveryObligation(ctx context.Context, arg Try
 		&i.CreatedAt,
 		&i.NextAttemptAt,
 		&i.LeaseUntil,
+		&i.TierID,
 	)
 	return i, err
 }
@@ -484,13 +519,13 @@ func (q *Queries) TryClaimCommentDeliveryObligation(ctx context.Context, arg Try
 const upsertCommentDeliveryObligation = `-- name: UpsertCommentDeliveryObligation :one
 WITH admission_agent AS MATERIALIZED (
     SELECT a.id, a.workspace_id FROM agent a
-    WHERE a.id = $5 AND a.workspace_id = $6
+    WHERE a.id = $6 AND a.workspace_id = $7
     FOR KEY SHARE OF a
 ), admission_owners AS MATERIALIZED (
     SELECT a.id, a.workspace_id,
            lock_task_owner_rows(a.id, (
                SELECT c.issue_id FROM comment c
-               WHERE c.id = $7 AND c.workspace_id = a.workspace_id
+               WHERE c.id = $8 AND c.workspace_id = a.workspace_id
            ), NULL)::boolean AS locked
     FROM admission_agent a
 ), admission_source AS MATERIALIZED (
@@ -499,20 +534,22 @@ WITH admission_agent AS MATERIALIZED (
     SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id FROM comment c
     JOIN admission_owners a ON a.workspace_id = c.workspace_id AND a.locked
     JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
-    WHERE c.id = $7
-      AND c.revision = $8 AND c.content = $9
+    WHERE c.id = $8
+      AND c.revision = $9 AND c.content = $10
       AND c.deleted_at IS NULL
     FOR SHARE OF c
 )
 INSERT INTO comment_delivery_obligation (
-    workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at,
+    workspace_id, issue_id, comment_id, agent_id, tier_id, comment_revision, comment_content, input_updated_at,
     actor_type, actor_id, originator_user_id, authoring_task_id
 )
-SELECT c.workspace_id, c.issue_id, c.id, a.id, c.revision, c.content, c.updated_at,
-       $1, $2::uuid, $3::uuid, $4::uuid
+SELECT c.workspace_id, c.issue_id, c.id, a.id,
+       COALESCE($1::uuid, '00000000-0000-0000-0000-000000000000'::uuid),
+       c.revision, c.content, c.updated_at,
+       $2, $3::uuid, $4::uuid, $5::uuid
 FROM admission_source c
 JOIN admission_agent a ON a.workspace_id = c.workspace_id
-ON CONFLICT (comment_id, agent_id) DO UPDATE
+ON CONFLICT (comment_id, agent_id, tier_id) DO UPDATE
 SET comment_revision = CASE
         WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
              AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
@@ -557,10 +594,11 @@ SET comment_revision = CASE
              AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content THEN '-infinity'::timestamptz
         ELSE comment_delivery_obligation.lease_until
     END
-RETURNING workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until
+RETURNING workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until, tier_id
 `
 
 type UpsertCommentDeliveryObligationParams struct {
+	TierID           pgtype.UUID `json:"tier_id"`
 	ActorType        string      `json:"actor_type"`
 	ActorID          pgtype.UUID `json:"actor_id"`
 	OriginatorUserID pgtype.UUID `json:"originator_user_id"`
@@ -576,6 +614,7 @@ type UpsertCommentDeliveryObligationParams struct {
 // an edit cannot replace a newer revision or reset its retry schedule.
 func (q *Queries) UpsertCommentDeliveryObligation(ctx context.Context, arg UpsertCommentDeliveryObligationParams) (CommentDeliveryObligation, error) {
 	row := q.db.QueryRow(ctx, upsertCommentDeliveryObligation,
+		arg.TierID,
 		arg.ActorType,
 		arg.ActorID,
 		arg.OriginatorUserID,
@@ -602,6 +641,7 @@ func (q *Queries) UpsertCommentDeliveryObligation(ctx context.Context, arg Upser
 		&i.CreatedAt,
 		&i.NextAttemptAt,
 		&i.LeaseUntil,
+		&i.TierID,
 	)
 	return i, err
 }

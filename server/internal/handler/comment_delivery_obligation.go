@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -25,7 +26,7 @@ func (h *Handler) releaseCommentDeliveryObligation(ctx context.Context, obligati
 	defer cancel()
 	if err := h.Queries.ReleaseCommentDeliveryObligation(ctx, db.ReleaseCommentDeliveryObligationParams{
 		WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID,
-		AgentID: obligation.AgentID, CommentRevision: obligation.CommentRevision, LeaseUntil: obligation.LeaseUntil,
+		AgentID: obligation.AgentID, TierID: obligation.TierID, CommentRevision: obligation.CommentRevision, LeaseUntil: obligation.LeaseUntil,
 	}); err != nil {
 		slog.Warn("release comment input lease failed", "comment_id", uuidToString(obligation.CommentID), "error", err)
 	}
@@ -68,7 +69,7 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 	settle := func() error {
 		return h.Queries.DeleteCommentDeliveryObligation(ctx, db.DeleteCommentDeliveryObligationParams{
 			WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID,
-			AgentID: obligation.AgentID, CommentRevision: obligation.CommentRevision,
+			AgentID: obligation.AgentID, TierID: obligation.TierID, CommentRevision: obligation.CommentRevision,
 		})
 	}
 	comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
@@ -106,7 +107,7 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		return settle()
 	}
 	coverage, err := h.Queries.CommentDeliveryObligationCoverage(ctx, db.CommentDeliveryObligationCoverageParams{
-		WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID, AgentID: obligation.AgentID,
+		WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID, AgentID: obligation.AgentID, TierID: obligation.TierID,
 	})
 	if err != nil {
 		return err
@@ -160,10 +161,13 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		return reads.err
 	}
 	for _, trigger := range triggers {
-		if trigger.Agent.ID == obligation.AgentID {
+		if trigger.Agent.ID == obligation.AgentID && commentTierSlotMatches(trigger.TierID, obligation.TierID) {
 			h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
 			return nil
 		}
+	}
+	if !commentTierSlotMatches(pgtype.UUID{}, obligation.TierID) {
+		return settle()
 	}
 	fallback := reader.replayAcceptedAgentFallback(ctx, issue, comment.Content, parent, obligation.ActorType, actorID, opts, uuidToString(obligation.AgentID))
 	if reads.err != nil {
@@ -240,6 +244,19 @@ func (h *Handler) commentDeliveryReader() (*Handler, *commentDeliveryReads) {
 	}, reads
 }
 
+// commentTierSlotMatches compares a trigger's tier pick with an obligation's
+// normalized tier slot; an unset tier is the zero UUID used by the table.
+func commentTierSlotMatches(triggerTier, obligationTier pgtype.UUID) bool {
+	var trigger, obligation [16]byte
+	if triggerTier.Valid {
+		trigger = triggerTier.Bytes
+	}
+	if obligationTier.Valid {
+		obligation = obligationTier.Bytes
+	}
+	return trigger == obligation
+}
+
 func commentDeliveryInputMatches(obligation db.CommentDeliveryObligation, comment db.Comment) bool {
 	return comment.IssueID == obligation.IssueID && comment.Revision >= obligation.CommentRevision && comment.Content == obligation.CommentContent &&
 		!comment.DeletedAt.Valid && !isNoteComment(comment.Content) && !slices.Contains(comment.SuppressedAgentIds, obligation.AgentID)
@@ -286,7 +303,7 @@ func (h *Handler) commentDeliveryActorAllowed(ctx context.Context, obligation db
 
 func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation db.CommentDeliveryObligation, issue db.Issue, trigger commentAgentTrigger) (DispatchStatus, DispatchReasonCode) {
 	current, err := h.Queries.GetCommentDeliveryObligation(ctx, db.GetCommentDeliveryObligationParams{
-		WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID, AgentID: obligation.AgentID,
+		WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID, AgentID: obligation.AgentID, TierID: obligation.TierID,
 	})
 	if err != nil || current.CommentRevision != obligation.CommentRevision || !current.LeaseUntil.Time.Equal(obligation.LeaseUntil.Time) {
 		// Cancellation removes the record; a new admission can replace its
@@ -324,7 +341,7 @@ func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation
 	}
 	if err := h.Queries.DeleteCommentDeliveryObligation(ctx, db.DeleteCommentDeliveryObligationParams{
 		WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID,
-		AgentID: obligation.AgentID, CommentRevision: obligation.CommentRevision,
+		AgentID: obligation.AgentID, TierID: obligation.TierID, CommentRevision: obligation.CommentRevision,
 	}); err != nil {
 		return DispatchBlocked, ReasonInternalError
 	}

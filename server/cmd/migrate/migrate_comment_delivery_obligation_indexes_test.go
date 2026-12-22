@@ -26,13 +26,19 @@ func TestCommentDeliveryObligationIndexesMigrationAndPlans(t *testing.T) {
 	schema := createScratchSchema(t, ctx, adminPool, "migrate_comment_delivery_obligation_")
 	pool := openTestPoolWithSearchPath(t, schema)
 
+	files := realMigrationFiles(t, []string{
+		"848_comment_delivery_obligation",
+		"849_comment_delivery_obligation_unique_idx",
+		"850_comment_delivery_obligation_due_idx",
+	}, "up")
+	forkTier := filepath.Join("..", "..", "migrations", "fork", "978_obligation_tier.up.sql")
+	if _, err := os.Stat(forkTier); err != nil {
+		t.Fatalf("stat fork migration %s: %v", forkTier, err)
+	}
+	files = append(files, forkTier)
 	options := runOptions{
-		Direction: "up",
-		Files: realMigrationFiles(t, []string{
-			"848_comment_delivery_obligation",
-			"849_comment_delivery_obligation_unique_idx",
-			"850_comment_delivery_obligation_due_idx",
-		}, "up"),
+		Direction:             "up",
+		Files:                 files,
 		SchemaMigrationsTable: schema + ".schema_migrations",
 		AdvisoryLockKey:       int64(rand.Uint64()&0x7fffffffffffffff) | 1,
 		Hooks:                 hooksForDirection("up"),
@@ -136,7 +142,8 @@ func TestCommentDeliveryObligationIndexesMigrationAndPlans(t *testing.T) {
 			if strings.HasSuffix(line, "on comment_delivery_obligation o") && i+1 < len(lines) {
 				cond := lines[i+1]
 				probed = strings.Contains(line, "Index Scan") && strings.Contains(cond, "Index Cond:") &&
-					strings.Contains(cond, "comment_id = due.comment_id") && strings.Contains(cond, "agent_id = due.agent_id")
+					strings.Contains(cond, "comment_id = due.comment_id") && strings.Contains(cond, "agent_id = due.agent_id") &&
+					strings.Contains(cond, "tier_id = due.tier_id")
 			}
 		}
 		if !probed {
