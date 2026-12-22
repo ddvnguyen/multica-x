@@ -92,7 +92,7 @@ const headings = [...jobSource.matchAll(/^  ([\w-]+):$/gm)];
 const jobs = Object.fromEntries(headings.map((match, index) => [
   match[1], jobSource.slice(match.index, headings[index + 1]?.index),
 ]));
-const lightJobs = ["frontend-lint", "frontend-typecheck", "frontend-test", "frontend-views-test", "vscode-extension"];
+const lightJobs = ["frontend-lint", "frontend-typecheck", "vscode-extension"];
 
 test("changes job emits light runner outputs from the runner step", () => {
   assert.match(jobs.changes, /^      light_runner: \$\{\{ steps\.runner\.outputs\.light_runner \}\}$/m);

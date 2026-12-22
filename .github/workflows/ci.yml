@@ -24,8 +24,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # PRs and pushes select scopes by path; workflow_dispatch forces all scopes.
-  # The nightly run moved to nightly.yml (M-161).
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -461,7 +459,7 @@ jobs:
           path: dist/dsh-session-hub
 
   frontend-build:
-    needs: changes
+    needs: [changes, frontend-views-test]
     if: ${{ needs.changes.outputs.frontend == 'true' }}
     runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 30
@@ -602,7 +600,7 @@ jobs:
   frontend-test:
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.light_runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 30
     env:
       TURBO_CACHE_DIR: .turbo/cache
@@ -617,11 +615,11 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-          cache: ${{ needs.changes.outputs.light_self_hosted != 'true' && 'pnpm' || '' }}
+          cache: ${{ needs.changes.outputs.self_hosted != 'true' && 'pnpm' || '' }}
 
       - name: Configure cache directories
         env:
-          SELF_HOSTED: ${{ needs.changes.outputs.light_self_hosted }}
+          SELF_HOSTED: ${{ needs.changes.outputs.self_hosted }}
           UNREVIEWED_DEPS: ${{ needs.changes.outputs.unreviewed_deps }}
         run: |
           if [ "$SELF_HOSTED" != "true" ]; then
@@ -650,7 +648,7 @@ jobs:
       # logs rather than artifacts -- yet a hit still skips the whole suite,
       # which is the single most expensive task in the graph.
       - name: Restore turbo cache
-        if: needs.changes.outputs.light_self_hosted != 'true'
+        if: needs.changes.outputs.self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .turbo/cache
@@ -683,7 +681,7 @@ jobs:
             total: 4
           - index: 4
             total: 4
-    runs-on: ${{ fromJSON(needs.changes.outputs.light_runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 30
     env:
       TURBO_CACHE_DIR: .turbo/cache
@@ -703,11 +701,11 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-          cache: ${{ needs.changes.outputs.light_self_hosted != 'true' && 'pnpm' || '' }}
+          cache: ${{ needs.changes.outputs.self_hosted != 'true' && 'pnpm' || '' }}
 
       - name: Configure cache directories
         env:
-          SELF_HOSTED: ${{ needs.changes.outputs.light_self_hosted }}
+          SELF_HOSTED: ${{ needs.changes.outputs.self_hosted }}
           UNREVIEWED_DEPS: ${{ needs.changes.outputs.unreviewed_deps }}
         run: |
           if [ "$SELF_HOSTED" != "true" ]; then
@@ -736,7 +734,7 @@ jobs:
       # argument in the task hash, while dependency sources still flow through
       # turbo.json's hash-only `^cache-inputs` edge.
       - name: Restore turbo cache
-        if: needs.changes.outputs.light_self_hosted != 'true'
+        if: needs.changes.outputs.self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .turbo/cache
