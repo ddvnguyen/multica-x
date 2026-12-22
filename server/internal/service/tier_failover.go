@@ -255,7 +255,7 @@ func tierFailoverEligible(task db.AgentTaskQueue, failureReason string, retried,
 // enqueued). Callers use it to stamp the failed row as superseded before the
 // failure event goes out, so a live client never flashes the red card for an
 // attempt that already has a successor.
-func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQueue, failureReason string) (string, bool) {
+func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQueue, failureReason string, ev turnInterruptedEvidence) (string, bool) {
 	if !failed.IssueID.Valid {
 		return "", false
 	}
@@ -411,6 +411,10 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 	merged["failover_root_task_id"] = rootTaskID
 	merged["failover_attempt"] = attempt + 1
 	merged["failover_history"] = append(append([]failoverChainHop(nil), chain.History...), hop)
+	// M-1100: a mid-tool interrupted turn carries its unfinished calls
+	// into the replacement context as a reconciliation note; a
+	// zero-output interrupt fails over clean.
+	applyTurnInterruptedEvidence(merged, failureReason, ev)
 	if b, err := json.Marshal(merged); err == nil {
 		extraContext = b
 	}
@@ -653,9 +657,61 @@ func (s *TaskService) hasParkableFailoverTier(ctx context.Context, agent db.Agen
 	return false
 }
 
+// turnInterruptedEvidence carries what the failed run proved about a turn
+// interrupted by a process exit (M-1100): the prior session id and the
+// tool calls still unfinished when the process died. Empty for every
+// other failure shape.
+type turnInterruptedEvidence struct {
+	SessionID           string
+	UnfinishedToolCalls []string
+	// ZeroOutput is the caller's proven zero-output verdict
+	// (noToolCallsStarted && OutputBytes <= 0). Only a proven
+	// zero-output interrupt with no unfinished calls fails over clean:
+	// a completed-tool crash, partial streamed output, a sweeper row, or
+	// a pre-upgrade daemon's bare report cannot prove nothing ran, so
+	// they still get the reconciliation note.
+	ZeroOutput bool
+}
+
+// applyTurnInterruptedEvidence stamps the reconciliation keys into a
+// failover replacement's context. Only a turn_interrupted failure with
+// unfinished tool calls gets the note — a zero-output interrupt has no
+// side effects to reconcile and fails over clean. The note is rendered
+// into the replacement's prompt by the daemon (ClaimTask →
+// reconciliation_note → perTurnContextBlocks); ClaimTask also reads the
+// unfinished list/session only through this note, so the note text must
+// name them itself.
+func applyTurnInterruptedEvidence(merged map[string]any, failureReason string, ev turnInterruptedEvidence) {
+	if failureReason != taskfailure.ReasonAgentTurnInterrupted.String() {
+		return
+	}
+	if ev.ZeroOutput && len(ev.UnfinishedToolCalls) == 0 {
+		return
+	}
+	var b strings.Builder
+	b.WriteString("The previous turn was interrupted by a DSH process exit")
+	if ev.SessionID != "" {
+		b.WriteString(" (prior session " + ev.SessionID + ")")
+	}
+	if len(ev.UnfinishedToolCalls) > 0 {
+		b.WriteString(". Unfinished tool calls have unknown outcomes: " + strings.Join(ev.UnfinishedToolCalls, ", ") + ". Verify the state of these calls before repeating any side-effecting operation; do not assume they did or did not run.")
+		merged["unfinished_tool_calls"] = append([]string(nil), ev.UnfinishedToolCalls...)
+	} else {
+		// No unfinished calls were *reported*, but the interrupt was not
+		// proven zero-output: completed tool calls or partial output may
+		// already have taken effect before the exit.
+		b.WriteString(". Prior tool calls or partial output may have occurred before the exit, with unknown outcomes. Verify state before repeating any side-effecting operation; do not assume earlier work did or did not run.")
+	}
+	merged["reconciliation_note"] = b.String()
+	merged["unknown_outcomes"] = true
+	if ev.SessionID != "" {
+		merged["interrupted_session_id"] = ev.SessionID
+	}
+}
+
 // buildFailoverChainContext merges failover chain metadata (root task id,
 // next attempt number, history hop, and failover_from summary) into baseCtx.
-func (s *TaskService) buildFailoverChainContext(ctx context.Context, agent db.Agent, failed db.AgentTaskQueue, failureReason string, chain failoverChain, attempt int, baseCtx []byte) []byte {
+func (s *TaskService) buildFailoverChainContext(ctx context.Context, agent db.Agent, failed db.AgentTaskQueue, failureReason string, chain failoverChain, attempt int, baseCtx []byte, ev turnInterruptedEvidence) []byte {
 	tierName := ""
 	if failed.TierID.Valid {
 		if mt, err := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
@@ -695,6 +751,7 @@ func (s *TaskService) buildFailoverChainContext(ctx context.Context, agent db.Ag
 	merged["failover_root_task_id"] = rootTaskID
 	merged["failover_attempt"] = attempt + 1
 	merged["failover_history"] = append(append([]failoverChainHop(nil), chain.History...), hop)
+	applyTurnInterruptedEvidence(merged, failureReason, ev)
 	if b, err := json.Marshal(merged); err == nil {
 		return b
 	}
@@ -703,7 +760,7 @@ func (s *TaskService) buildFailoverChainContext(ctx context.Context, agent db.Ag
 
 // failoverAutopilotTierRun enqueues a replacement autopilot task on the next
 // eligible tier (M-1089 3a). Returns replacement task id and ok.
-func (s *TaskService) failoverAutopilotTierRun(ctx context.Context, failed db.AgentTaskQueue, failureReason string) (string, bool) {
+func (s *TaskService) failoverAutopilotTierRun(ctx context.Context, failed db.AgentTaskQueue, failureReason string, ev turnInterruptedEvidence) (string, bool) {
 	if !failed.AutopilotRunID.Valid {
 		return "", false
 	}
@@ -741,7 +798,7 @@ func (s *TaskService) failoverAutopilotTierRun(ctx context.Context, failed db.Ag
 	if tierErr != nil {
 		return "", false
 	}
-	extraContext := s.buildFailoverChainContext(ctx, agent, failed, failureReason, chain, attempt, failed.Context)
+	extraContext := s.buildFailoverChainContext(ctx, agent, failed, failureReason, chain, attempt, failed.Context, ev)
 	task, err := s.Queries.CreateAutopilotTask(ctx, db.CreateAutopilotTaskParams{
 		ID:                    dbid.NewV7(),
 		AgentID:               agent.ID,
@@ -788,7 +845,7 @@ func (s *TaskService) failoverAutopilotTierRun(ctx context.Context, failed db.Ag
 // failoverChatTierRun enqueues a replacement chat task on the next eligible
 // tier for a zero-output chat turn failure (M-1089 3b). Because zero assistant
 // bytes or tool calls were emitted, there is no double-speak risk.
-func (s *TaskService) failoverChatTierRun(ctx context.Context, failed db.AgentTaskQueue, failureReason string) (string, bool) {
+func (s *TaskService) failoverChatTierRun(ctx context.Context, failed db.AgentTaskQueue, failureReason string, ev turnInterruptedEvidence) (string, bool) {
 	if !failed.ChatSessionID.Valid {
 		return "", false
 	}
@@ -821,7 +878,7 @@ func (s *TaskService) failoverChatTierRun(ctx context.Context, failed db.AgentTa
 	if tierErr != nil {
 		return "", false
 	}
-	extraContext := s.buildFailoverChainContext(ctx, agent, failed, failureReason, chain, attempt, failed.Context)
+	extraContext := s.buildFailoverChainContext(ctx, agent, failed, failureReason, chain, attempt, failed.Context, ev)
 	task, err := s.Queries.CreateChatTask(ctx, db.CreateChatTaskParams{
 		ID:                     dbid.NewV7(),
 		AgentID:                agent.ID,

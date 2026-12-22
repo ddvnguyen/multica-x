@@ -127,6 +127,7 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(identity)
 	b.WriteString(execenv.BuildConnectedAppsBlock(task.ConnectedApps))
 	b.WriteString(buildCorrectionNoticeBlock(task))
+	b.WriteString(buildReconciliationBlock(task))
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	// Turn-prompt parts that are stable across a resumed session are omitted on
 	// a delta turn when their hash matches the committed cursor (M-830).
@@ -161,6 +162,20 @@ func buildCorrectionNoticeBlock(task Task) string {
 		return ""
 	}
 	return correctionNoticeLine + "\n"
+}
+
+// buildReconciliationBlock renders the M-1100 failover reconciliation note:
+// this run replaces a turn whose process exited mid-flight, so tool calls
+// it started may or may not have taken effect. The note (built server-side
+// from the failed run's evidence) names the prior session and the
+// unfinished calls; the replacement must verify state before repeating
+// side-effecting operations. Empty for ordinary runs and old servers.
+func buildReconciliationBlock(task Task) string {
+	note := strings.TrimSpace(task.ReconciliationNote)
+	if note == "" {
+		return ""
+	}
+	return "\n## Reconciliation needed (previous turn interrupted)\n" + note + "\n"
 }
 
 func buildIssueDecisionRecordsBlock(task Task) string {

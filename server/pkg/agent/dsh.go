@@ -497,27 +497,7 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 
 		result := state.result
 		if result == nil {
-			result = &Result{Status: "failed", SessionID: state.sessionID, Usage: state.usage,
-				FirstPromptTokens: state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens,
-				LastContextTokens: state.lastPromptTokens}
-			switch {
-			case errors.Is(runCtx.Err(), context.DeadlineExceeded):
-				result.Status = "timeout"
-				result.Error = fmt.Sprintf("dsh timed out after %s", opts.Timeout)
-			case errors.Is(runCtx.Err(), context.Canceled):
-				result.Status = "cancelled"
-				result.Error = "dsh execution cancelled"
-			case scanErr != nil:
-				result.Error = fmt.Sprintf("read dsh event stream: %v", scanErr)
-			case state.protocolError != "":
-				result.Error = state.protocolError
-			case !state.ready:
-				result.Error = "dsh exited before the runtime protocol became ready"
-			case exitErr != nil:
-				result.Error = fmt.Sprintf("dsh exited with error: %v", exitErr)
-			default:
-				result.Error = "dsh exited without a terminal result"
-			}
+			result = dshCrashFallbackResult(&state, opts.Timeout, runCtx.Err(), scanErr, exitErr)
 		}
 		if result.Error != "" {
 			result.Error = withAgentStderr(result.Error, "dsh", stderrBuf.Tail())
@@ -605,12 +585,20 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 }
 
 type dshRunState struct {
-	ready         bool
-	sessionID     string
-	protocolError string
-	frameCount    int
-	invalidFrames int
-	usage         map[string]TokenUsage
+	ready            bool
+	sessionID        string
+	protocolError    string
+	frameCount       int
+	invalidFrames    int
+	usage            map[string]TokenUsage
+	toolCallsStarted bool
+	// M-1100: tool calls started but not yet matched by a tool_result, in
+	// start order. On an interrupted turn these are the calls whose
+	// outcomes are unknown; the failover reconciliation note names them.
+	// Written only by handleDshFrame (scanner goroutine), read at result
+	// time on the same goroutine / after the scan ends.
+	pendingToolCalls map[string]string
+	pendingCallOrder []string
 	// S3-B1 (M-137): first/last model-request prompt sizes in frame order
 	// (input + cache read + cache write). Set by the usage case in
 	// handleDshFrame from the bridge's per-request frames; exposed on the
@@ -688,6 +676,132 @@ type dshInboxState struct {
 	Command string
 	State   string
 	Reason  string
+}
+
+// trackToolCallStart records a started tool call as pending (M-1100). A
+// frame without a call id cannot be matched to its result, so it is keyed
+// by name — a later result for the same name clears the oldest entry.
+func (s *dshRunState) trackToolCallStart(callID, name string) {
+	if s.pendingToolCalls == nil {
+		s.pendingToolCalls = map[string]string{}
+	}
+	key := callID
+	if key == "" {
+		key = name
+	}
+	if _, dup := s.pendingToolCalls[key]; !dup {
+		s.pendingCallOrder = append(s.pendingCallOrder, key)
+	}
+	s.pendingToolCalls[key] = name
+}
+
+// trackToolCallResult clears a pending tool call once its result
+// arrives. A result without a call id falls back to the tool name,
+// matching trackToolCallStart's keying.
+func (s *dshRunState) trackToolCallResult(callID, name string) {
+	key := callID
+	if key == "" {
+		key = name
+	}
+	if _, ok := s.pendingToolCalls[key]; !ok {
+		return
+	}
+	delete(s.pendingToolCalls, key)
+	for i, k := range s.pendingCallOrder {
+		if k == key {
+			s.pendingCallOrder = append(s.pendingCallOrder[:i], s.pendingCallOrder[i+1:]...)
+			break
+		}
+	}
+}
+
+// unfinishedToolCalls returns the still-pending tool calls in start order,
+// formatted "name (call_id)" so a reconciliation note can name exactly
+// which side effects are in doubt (M-1100).
+func (s *dshRunState) unfinishedToolCalls() []string {
+	if len(s.pendingCallOrder) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(s.pendingCallOrder))
+	for _, key := range s.pendingCallOrder {
+		name := s.pendingToolCalls[key]
+		if name == "" {
+			name = key
+		}
+		if key != name {
+			out = append(out, name+" ("+key+")")
+		} else {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// dshCrashFallbackResult builds the terminal result for a subprocess that
+// died mid-execute without sending a result frame (M-1100). Except for
+// timeout/cancel and the pre-turn failures (protocol mismatch, died
+// before ready) — which keep their own shapes and no interrupted
+// evidence — every exit names the process exit mid-turn, carries the
+// session id and the unfinished tool calls, and sets NoToolCallsStarted
+// from the observed tool-call frames, so the failure classifies as
+// turn_interrupted and can fail over (clean when nothing started,
+// reconciled when calls are unfinished) instead of dead-stopping as
+// agent_error.unknown.
+func dshCrashFallbackResult(state *dshRunState, timeout time.Duration, ctxErr, scanErr, exitErr error) *Result {
+	unfinished := state.unfinishedToolCalls()
+	result := &Result{Status: "failed", SessionID: state.sessionID, Usage: state.usage,
+		NoToolCallsStarted:  !state.toolCallsStarted,
+		UnfinishedToolCalls: unfinished,
+		FirstPromptTokens:   state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens,
+		LastContextTokens: state.lastPromptTokens}
+	evidence := dshInterruptedEvidence(state.sessionID, unfinished)
+	switch {
+	case errors.Is(ctxErr, context.DeadlineExceeded):
+		result.Status = "timeout"
+		result.Error = fmt.Sprintf("dsh timed out after %s", timeout)
+		result.NoToolCallsStarted = false
+		result.UnfinishedToolCalls = nil
+	case errors.Is(ctxErr, context.Canceled):
+		result.Status = "cancelled"
+		result.Error = "dsh execution cancelled"
+		result.NoToolCallsStarted = false
+		result.UnfinishedToolCalls = nil
+	case scanErr != nil:
+		result.Error = fmt.Sprintf("dsh process exited mid-turn (turn interrupted): read dsh event stream: %v%s", scanErr, evidence)
+	case state.protocolError != "":
+		// A protocol mismatch is a bridge/version failure, not a
+		// mid-turn exit: keep the plain error with no interrupted
+		// evidence (M-1100 round 2).
+		result.Error = state.protocolError
+		result.NoToolCallsStarted = false
+		result.UnfinishedToolCalls = nil
+	case !state.ready:
+		// Died before the protocol became ready — a boot failure, not
+		// an interrupted turn.
+		result.Error = "dsh exited before the runtime protocol became ready"
+		result.NoToolCallsStarted = false
+		result.UnfinishedToolCalls = nil
+	case exitErr != nil:
+		result.Error = fmt.Sprintf("dsh process exited mid-turn (turn interrupted): dsh exited with error: %v%s", exitErr, evidence)
+	default:
+		result.Error = fmt.Sprintf("dsh process exited mid-turn (turn interrupted): dsh exited without a terminal result%s", evidence)
+	}
+	return result
+}
+
+// dshInterruptedEvidence renders the session/unfinished-call suffix every
+// interrupted-turn error carries (M-1100), so the failure surface, the
+// classifier witnesses and the failover reconciliation note all name the
+// same facts.
+func dshInterruptedEvidence(sessionID string, unfinished []string) string {
+	var b strings.Builder
+	if sessionID != "" {
+		fmt.Fprintf(&b, " session_id=%s", sessionID)
+	}
+	if len(unfinished) > 0 {
+		fmt.Fprintf(&b, " unfinished_tool_calls=[%s]", strings.Join(unfinished, ", "))
+	}
+	return b.String()
 }
 
 func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *dshRunState) {
@@ -778,12 +892,15 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 			trySend(ch, Message{Type: MessageThinking, Content: frame.Content})
 		}
 	case "tool_call":
+		state.toolCallsStarted = true
+		state.trackToolCallStart(frame.CallID, frame.Name)
 		input := map[string]any{}
 		if frame.Arguments != "" && json.Unmarshal([]byte(frame.Arguments), &input) != nil {
 			input = map[string]any{"raw": frame.Arguments}
 		}
 		trySend(ch, Message{Type: MessageToolUse, Tool: frame.Name, CallID: frame.CallID, Input: input})
 	case "tool_result":
+		state.trackToolCallResult(frame.CallID, frame.Name)
 		trySend(ch, Message{Type: MessageToolResult, Tool: frame.Name, CallID: frame.CallID, Output: frame.Output})
 	case "question":
 		// Ask/plan parity (M-109): the bridge parked the run on a user
@@ -865,9 +982,30 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		state.queueDeferred = nil
 		state.mu.Unlock()
 		markDshTurnEnded(state)
+		interrupted := strings.EqualFold(frame.Status, "interrupted") || strings.EqualFold(frame.StopReason, "interrupted") ||
+			strings.EqualFold(frame.Reason, "interrupted") || (frame.Error != nil && strings.EqualFold(frame.Error.Code, "INTERRUPTED"))
 		errorText := ""
 		if frame.Error != nil {
 			errorText = strings.TrimSpace(frame.Error.Code + ": " + frame.Error.Message)
+		}
+		unfinished := state.unfinishedToolCalls()
+		sessionID := frame.SessionID
+		if sessionID == "" {
+			sessionID = state.sessionID
+		}
+		if interrupted {
+			// M-1100: name the cause explicitly even when the bridge
+			// supplied its own error (live @multica-ai/dsh-runtime sends
+			// code DSH_TURN_FAILED, message "DSH turn ended with
+			// interrupted", stop_reason interrupted — with no session id).
+			// The classifier's turn-interrupted witnesses match the
+			// prefix; the evidence suffix names the session and the
+			// unfinished tool calls whose outcomes are unknown.
+			text := "dsh process exited mid-turn (turn interrupted)"
+			if errorText != "" {
+				text += ": " + errorText
+			}
+			errorText = text + dshInterruptedEvidence(sessionID, unfinished)
 		}
 		// M-1089 5b: recognize DSH_RESUME_REJECTED error code; transient when
 		// the session is "already owned by" another provider.
@@ -880,11 +1018,17 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 			resumeRejected = false
 			resumeRejectedTransient = true
 		}
+		resultStatus := frame.Status
+		if interrupted {
+			resultStatus = "failed"
+		}
 		state.result = &Result{
-			Status: frame.Status, Output: frame.Output, Error: errorText,
+			Status: resultStatus, Output: frame.Output, Error: errorText,
 			SessionID: frame.SessionID, Usage: state.usage, ResumeRejected: resumeRejected,
 			ResumeRejectedTransient: resumeRejectedTransient,
-			FirstPromptTokens: state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens,
+			NoToolCallsStarted:      interrupted && !state.toolCallsStarted,
+			UnfinishedToolCalls:     unfinished,
+			FirstPromptTokens:       state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens,
 			LastContextTokens: state.lastPromptTokens,
 		}
 		if state.result.SessionID == "" {

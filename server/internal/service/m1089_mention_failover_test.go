@@ -34,7 +34,7 @@ func TestM1089FailoverMentionedAgent(t *testing.T) {
 		RuntimeID:        util.MustParseUUID(f.rtA),
 		OriginatorUserID: pgtype.UUID{},
 	}
-	replID, ok := f.svc.failoverTierRun(ctx, failed, taskfailure.ReasonAgentProviderQuotaLimit.String())
+	replID, ok := f.svc.failoverTierRun(ctx, failed, taskfailure.ReasonAgentProviderQuotaLimit.String(), turnInterruptedEvidence{})
 	if !ok {
 		t.Fatalf("failoverTierRun returned false")
 	}
