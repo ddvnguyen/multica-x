@@ -664,6 +664,13 @@ func (s *TaskService) hasParkableFailoverTier(ctx context.Context, agent db.Agen
 type turnInterruptedEvidence struct {
 	SessionID           string
 	UnfinishedToolCalls []string
+	// ZeroOutput is the caller's proven zero-output verdict
+	// (noToolCallsStarted && OutputBytes <= 0). Only a proven
+	// zero-output interrupt with no unfinished calls fails over clean:
+	// a completed-tool crash, partial streamed output, a sweeper row, or
+	// a pre-upgrade daemon's bare report cannot prove nothing ran, so
+	// they still get the reconciliation note.
+	ZeroOutput bool
 }
 
 // applyTurnInterruptedEvidence stamps the reconciliation keys into a
@@ -675,7 +682,10 @@ type turnInterruptedEvidence struct {
 // unfinished list/session only through this note, so the note text must
 // name them itself.
 func applyTurnInterruptedEvidence(merged map[string]any, failureReason string, ev turnInterruptedEvidence) {
-	if failureReason != taskfailure.ReasonAgentTurnInterrupted.String() || len(ev.UnfinishedToolCalls) == 0 {
+	if failureReason != taskfailure.ReasonAgentTurnInterrupted.String() {
+		return
+	}
+	if ev.ZeroOutput && len(ev.UnfinishedToolCalls) == 0 {
 		return
 	}
 	var b strings.Builder
@@ -683,10 +693,17 @@ func applyTurnInterruptedEvidence(merged map[string]any, failureReason string, e
 	if ev.SessionID != "" {
 		b.WriteString(" (prior session " + ev.SessionID + ")")
 	}
-	b.WriteString(". Unfinished tool calls have unknown outcomes: " + strings.Join(ev.UnfinishedToolCalls, ", ") + ". Verify the state of these calls before repeating any side-effecting operation; do not assume they did or did not run.")
+	if len(ev.UnfinishedToolCalls) > 0 {
+		b.WriteString(". Unfinished tool calls have unknown outcomes: " + strings.Join(ev.UnfinishedToolCalls, ", ") + ". Verify the state of these calls before repeating any side-effecting operation; do not assume they did or did not run.")
+		merged["unfinished_tool_calls"] = append([]string(nil), ev.UnfinishedToolCalls...)
+	} else {
+		// No unfinished calls were *reported*, but the interrupt was not
+		// proven zero-output: completed tool calls or partial output may
+		// already have taken effect before the exit.
+		b.WriteString(". Prior tool calls or partial output may have occurred before the exit, with unknown outcomes. Verify state before repeating any side-effecting operation; do not assume earlier work did or did not run.")
+	}
 	merged["reconciliation_note"] = b.String()
 	merged["unknown_outcomes"] = true
-	merged["unfinished_tool_calls"] = append([]string(nil), ev.UnfinishedToolCalls...)
 	if ev.SessionID != "" {
 		merged["interrupted_session_id"] = ev.SessionID
 	}

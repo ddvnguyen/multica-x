@@ -695,14 +695,20 @@ func (s *dshRunState) trackToolCallStart(callID, name string) {
 	s.pendingToolCalls[key] = name
 }
 
-// trackToolCallResult clears a pending tool call once its result arrives.
-func (s *dshRunState) trackToolCallResult(callID string) {
-	if _, ok := s.pendingToolCalls[callID]; !ok {
+// trackToolCallResult clears a pending tool call once its result
+// arrives. A result without a call id falls back to the tool name,
+// matching trackToolCallStart's keying.
+func (s *dshRunState) trackToolCallResult(callID, name string) {
+	key := callID
+	if key == "" {
+		key = name
+	}
+	if _, ok := s.pendingToolCalls[key]; !ok {
 		return
 	}
-	delete(s.pendingToolCalls, callID)
-	for i, key := range s.pendingCallOrder {
-		if key == callID {
+	delete(s.pendingToolCalls, key)
+	for i, k := range s.pendingCallOrder {
+		if k == key {
 			s.pendingCallOrder = append(s.pendingCallOrder[:i], s.pendingCallOrder[i+1:]...)
 			break
 		}
@@ -733,7 +739,8 @@ func (s *dshRunState) unfinishedToolCalls() []string {
 
 // dshCrashFallbackResult builds the terminal result for a subprocess that
 // died mid-execute without sending a result frame (M-1100). Except for
-// timeout/cancel — which keep their own shapes and no interrupted
+// timeout/cancel and the pre-turn failures (protocol mismatch, died
+// before ready) — which keep their own shapes and no interrupted
 // evidence — every exit names the process exit mid-turn, carries the
 // session id and the unfinished tool calls, and sets NoToolCallsStarted
 // from the observed tool-call frames, so the failure classifies as
@@ -762,9 +769,18 @@ func dshCrashFallbackResult(state *dshRunState, timeout time.Duration, ctxErr, s
 	case scanErr != nil:
 		result.Error = fmt.Sprintf("dsh process exited mid-turn (turn interrupted): read dsh event stream: %v%s", scanErr, evidence)
 	case state.protocolError != "":
-		result.Error = fmt.Sprintf("dsh process exited mid-turn (turn interrupted): %s%s", state.protocolError, evidence)
+		// A protocol mismatch is a bridge/version failure, not a
+		// mid-turn exit: keep the plain error with no interrupted
+		// evidence (M-1100 round 2).
+		result.Error = state.protocolError
+		result.NoToolCallsStarted = false
+		result.UnfinishedToolCalls = nil
 	case !state.ready:
-		result.Error = fmt.Sprintf("dsh process exited mid-turn (turn interrupted): dsh exited before the runtime protocol became ready%s", evidence)
+		// Died before the protocol became ready — a boot failure, not
+		// an interrupted turn.
+		result.Error = "dsh exited before the runtime protocol became ready"
+		result.NoToolCallsStarted = false
+		result.UnfinishedToolCalls = nil
 	case exitErr != nil:
 		result.Error = fmt.Sprintf("dsh process exited mid-turn (turn interrupted): dsh exited with error: %v%s", exitErr, evidence)
 	default:
@@ -884,7 +900,7 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		}
 		trySend(ch, Message{Type: MessageToolUse, Tool: frame.Name, CallID: frame.CallID, Input: input})
 	case "tool_result":
-		state.trackToolCallResult(frame.CallID)
+		state.trackToolCallResult(frame.CallID, frame.Name)
 		trySend(ch, Message{Type: MessageToolResult, Tool: frame.Name, CallID: frame.CallID, Output: frame.Output})
 	case "question":
 		// Ask/plan parity (M-109): the bridge parked the run on a user

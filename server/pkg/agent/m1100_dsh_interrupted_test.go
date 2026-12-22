@@ -139,4 +139,57 @@ func TestM1100DshCrashFallbackResult(t *testing.T) {
 		t.Errorf("cancel crash: got status=%q noTools=%v unfinished=%v, want cancelled/false/empty",
 			res4.Status, res4.NoToolCallsStarted, res4.UnfinishedToolCalls)
 	}
+
+	// Protocol mismatch / pre-ready death are NOT interrupted turns:
+	// plain errors, no interrupted prefix, no tool evidence — even when
+	// a pending call was recorded.
+	protoState := &dshRunState{
+		ready: true, sessionID: "sess-proto", toolCallsStarted: true, protocolError: "dsh returned unsupported protocol version 99",
+		pendingToolCalls: map[string]string{"call-1": "bash"}, pendingCallOrder: []string{"call-1"},
+	}
+	res5 := dshCrashFallbackResult(protoState, time.Minute, nil, nil, nil)
+	if res5.Error != "dsh returned unsupported protocol version 99" {
+		t.Errorf("protocol crash: Error = %q, want the plain protocol error", res5.Error)
+	}
+	if res5.NoToolCallsStarted || len(res5.UnfinishedToolCalls) != 0 {
+		t.Errorf("protocol crash: got noTools=%v unfinished=%v, want false/empty", res5.NoToolCallsStarted, res5.UnfinishedToolCalls)
+	}
+
+	notReady := &dshRunState{ready: false, sessionID: "sess-boot"}
+	res6 := dshCrashFallbackResult(notReady, time.Minute, nil, nil, errors.New("exit status 1"))
+	if res6.Error != "dsh exited before the runtime protocol became ready" {
+		t.Errorf("pre-ready crash: Error = %q, want the plain boot-failure text", res6.Error)
+	}
+	if res6.NoToolCallsStarted || len(res6.UnfinishedToolCalls) != 0 {
+		t.Errorf("pre-ready crash: got noTools=%v unfinished=%v, want false/empty", res6.NoToolCallsStarted, res6.UnfinishedToolCalls)
+	}
+}
+
+// TestM1100ToolResultWithoutCallIDClearsPending pins the name-fallback
+// keying: a tool_call/result pair without call ids still matches up, so
+// a later interrupt does not report the completed call as unfinished.
+func TestM1100ToolResultWithoutCallIDClearsPending(t *testing.T) {
+	msgs := make(chan Message, 32)
+	state := &dshRunState{requestID: "task-nc", sessionID: "sess-nc", inboxStateCh: make(chan dshInboxState, 16)}
+	handleDshFrame(dshFrame{
+		Version: DshProtocolVersion, Type: "tool_call", RequestID: "task-nc", Name: "bash",
+	}, "task-nc", msgs, state)
+	handleDshFrame(dshFrame{
+		Version: DshProtocolVersion, Type: "tool_result", RequestID: "task-nc", Name: "bash", Output: "ok",
+	}, "task-nc", msgs, state)
+	handleDshFrame(dshFrame{
+		Version: DshProtocolVersion, Type: "result", RequestID: "task-nc", Status: "interrupted",
+	}, "task-nc", msgs, state)
+	state.mu.Lock()
+	res := state.result
+	state.mu.Unlock()
+	if res == nil {
+		t.Fatal("no-call-id interrupt: result is nil")
+	}
+	if len(res.UnfinishedToolCalls) != 0 {
+		t.Errorf("no-call-id interrupt: UnfinishedToolCalls = %v, want empty (result cleared by name)", res.UnfinishedToolCalls)
+	}
+	if res.NoToolCallsStarted {
+		t.Errorf("no-call-id interrupt: NoToolCallsStarted = true, want false (a tool call did start)")
+	}
 }

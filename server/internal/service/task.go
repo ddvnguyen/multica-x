@@ -6991,7 +6991,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	if tierFailoverEligible(task, failureReason, retried != nil, idleWatchdogWasted, noToolCallsStarted && report.OutputBytes <= 0) {
 		// M-1100: what the daemon proved about an interrupted turn rides
 		// into the replacement's context as a reconciliation note.
-		ev := turnInterruptedEvidence{SessionID: sessionID, UnfinishedToolCalls: report.UnfinishedToolCalls}
+		ev := turnInterruptedEvidence{SessionID: sessionID, UnfinishedToolCalls: report.UnfinishedToolCalls, ZeroOutput: noToolCallsStarted && report.OutputBytes <= 0}
 		var replacementID string
 		var ok bool
 		if task.AutopilotRunID.Valid {

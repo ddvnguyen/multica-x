@@ -68,7 +68,7 @@ func TestM1100TurnInterruptedEvidence(t *testing.T) {
 	reason := taskfailure.ReasonAgentTurnInterrupted.String()
 
 	clean := map[string]any{}
-	applyTurnInterruptedEvidence(clean, reason, turnInterruptedEvidence{SessionID: "sess-1"})
+	applyTurnInterruptedEvidence(clean, reason, turnInterruptedEvidence{SessionID: "sess-1", ZeroOutput: true})
 	if _, ok := clean["reconciliation_note"]; ok {
 		t.Fatal("zero-output interrupt must not carry a reconciliation_note")
 	}
@@ -92,6 +92,30 @@ func TestM1100TurnInterruptedEvidence(t *testing.T) {
 	}
 	if midTool["interrupted_session_id"] != "sess-1" {
 		t.Errorf("interrupted_session_id = %v, want sess-1", midTool["interrupted_session_id"])
+	}
+
+	// Completed-tool crash: every call answered (nothing unfinished) but
+	// the run was not proven zero-output — the note must still land and
+	// warn that prior calls may have taken effect.
+	completed := map[string]any{}
+	applyTurnInterruptedEvidence(completed, reason, turnInterruptedEvidence{SessionID: "sess-2", ZeroOutput: false})
+	note2, _ := completed["reconciliation_note"].(string)
+	if !strings.Contains(note2, "sess-2") || !strings.Contains(note2, "may have occurred before the exit") {
+		t.Errorf("completed-tool note %q must name the session and the may-have-occurred warning", note2)
+	}
+	if completed["unknown_outcomes"] != true {
+		t.Errorf("completed-tool unknown_outcomes = %v, want true", completed["unknown_outcomes"])
+	}
+	if _, ok := completed["unfinished_tool_calls"]; ok {
+		t.Errorf("completed-tool case must not stamp unfinished_tool_calls, got %v", completed["unfinished_tool_calls"])
+	}
+
+	// Sweeper/pre-upgrade shape: only a session id is known. ZeroOutput
+	// defaults false, so the note still lands.
+	sweeper := map[string]any{}
+	applyTurnInterruptedEvidence(sweeper, reason, turnInterruptedEvidence{SessionID: "sess-3"})
+	if _, ok := sweeper["reconciliation_note"]; !ok {
+		t.Fatal("sweeper-shaped evidence must still carry a reconciliation_note")
 	}
 
 	other := map[string]any{}

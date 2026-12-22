@@ -11935,16 +11935,25 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if result.QuotaRefusedModel != "" && len(usageEntries) == 0 && tools == 0 && failureReason == taskfailure.ReasonAgentProviderQuotaLimit.String() {
 			usageEntries = []TaskUsageEntry{{Provider: provider, Model: result.QuotaRefusedModel, QuotaRefused: true}}
 		}
+		// M-1100: carry output evidence like the idle_watchdog branch, so
+		// the server's zero-output verdict (chat failover gate, interrupt
+		// reconciliation) sees streamed text even when the backend's
+		// final Output is empty.
+		outputBytes := int64(len(result.Output))
+		if outputBytes == 0 && outputObserver.sawOutput() {
+			outputBytes = 1
+		}
 		return TaskResult{
-			Status:             "blocked",
-			Comment:            errMsg,
-			SessionID:          result.SessionID,
-			WorkDir:            env.WorkDir,
-			EnvRoot:            env.RootDir,
-			Usage:              usageEntries,
+			Status:              "blocked",
+			Comment:             errMsg,
+			SessionID:           result.SessionID,
+			WorkDir:             env.WorkDir,
+			EnvRoot:             env.RootDir,
+			Usage:               usageEntries,
 			FailureReason:       failureReason,
 			NoToolCallsStarted:  noToolCallsStarted,
 			UnfinishedToolCalls: result.UnfinishedToolCalls,
+			OutputBytes:         outputBytes,
 		}, nil
 	}
 }
