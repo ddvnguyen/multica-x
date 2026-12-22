@@ -185,20 +185,13 @@ func (h *Handler) GetTaskMemoryReport(w http.ResponseWriter, r *http.Request) {
 	// dialog does and translate to tool rows before extracting memory calls;
 	// a failed read stays unavailable, never "no calls".
 	tools := memoryToolsReport{Available: false, Calls: []memoryToolCall{}}
-	if h.dshSessionStore != "" {
+	if h.dshTranscriptExternal() {
 		workDir := ""
 		if task.WorkDir.Valid {
 			workDir = strings.TrimSpace(task.WorkDir.String)
 		}
-		// Private daemon roots nest runtime/agent above the project key, so a
-		// workdir-pinned path misses there — same fallback the run dialog
-		// relies on via ReadTranscript's empty-cwd scan.
-		if events, err := dshsession.ReadTranscript(h.dshSessionStore, "", task.SessionID.String); err == nil {
+		if events, err := h.readDshEvents(r.Context(), task.SessionID.String, workDir); err == nil {
 			tools = memoryToolsReport{Available: true, Calls: memoryToolCalls(dshEntriesToTaskMessages(dshsession.Translate(events)))}
-		} else if workDir != "" {
-			if events, err := dshsession.ReadTranscript(h.dshSessionStore, workDir, task.SessionID.String); err == nil {
-				tools = memoryToolsReport{Available: true, Calls: memoryToolCalls(dshEntriesToTaskMessages(dshsession.Translate(events)))}
-			}
 		}
 	}
 	if !tools.Available {
@@ -207,10 +200,10 @@ func (h *Handler) GetTaskMemoryReport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, struct {
-		TaskID      string             `json:"task_id"`
-		WorkspaceID string             `json:"workspace_id"`
-		Memory      json.RawMessage    `json:"memory"`
-		MemoryTools memoryToolsReport  `json:"memory_tools"`
+		TaskID      string            `json:"task_id"`
+		WorkspaceID string            `json:"workspace_id"`
+		Memory      json.RawMessage   `json:"memory"`
+		MemoryTools memoryToolsReport `json:"memory_tools"`
 		// M-616: which block the run's reader found more useful, when they said.
 		// Absent (null) on every run nobody has judged.
 		Mark *MemoryMarkResponse `json:"mark"`

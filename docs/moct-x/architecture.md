@@ -34,6 +34,13 @@ flag the daemon uses a private per-runtime/agent root
 (`server/internal/daemon/daemon.go:9038-9049,9308-9318`). This is a configured
 choice, not an assertion that every lane has enabled it.
 
+Transcript reads use one of two sources. When `MULTICA_DSH_WEB_URL` and
+`MULTICA_DSH_HUB_TOKEN` are set, `server/pkg/dshhub` fetches the session's
+events over HTTP from that DSH server's session hub; a worker machine needs no
+shared filesystem with the Multica backend. An unavailable hub falls back to
+the legacy `MULTICA_DSH_SESSION_STORE` local read when one is configured, then
+to `task_message` rows (`server/internal/handler/dsh_hub.go`).
+
 Memory and work state can diverge: failed pre-run injection returns an empty
 block and the run continues (`server/internal/daemon/moct_memory.go:82-106`).
 See [seam.md](seam.md) for the switch and tool failures.
