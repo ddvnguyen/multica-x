@@ -1131,5 +1131,24 @@
       "owner_return_digest": "Owner returned",
       "plan_review": "Plan ready for review"
     }
+  },
+  "threads": {
+    "nav_label": "Threads",
+    "page": {
+      "title": "Threads",
+      "scope_workspace": "Workspace",
+      "scope_label": "Thread scope",
+      "loading": "Loading thread…",
+      "error_title": "Thread could not be loaded",
+      "error_hint": "The thread backing issue could not be resolved. Try again or pick another scope.",
+      "retry": "Retry",
+      "policy_button": "Allowed agents",
+      "policy_title": "Who can be triggered",
+      "policy_hint": "Only an owner or admin can trigger these agents or roles from this thread. Squads are not triggerable here.",
+      "policy_empty": "No agents or roles allowed yet. Only owner/admin comments will post; nothing will run.",
+      "policy_readonly": "Only workspace owners and admins can change who may be triggered.",
+      "role_suffix": "Role",
+      "save_failed": "Could not update allowed agents"
+    }
   }
 }

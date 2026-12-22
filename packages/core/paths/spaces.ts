@@ -36,6 +36,8 @@ const SPACE_BY_SEGMENT: Record<string, AppSpaceId> = {
   projects: "work",
   views: "work",
   decisions: "decisions",
+  // Threads live in the Work panel (below Pinned), so they light "work".
+  threads: "work",
   agents: "team",
   squads: "team",
   members: "team",

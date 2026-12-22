@@ -3093,7 +3093,15 @@ func (h *Handler) enqueueSingleCommentTriggerWithOutcome(ctx context.Context, is
 // @squad mention (MUL-4525 §2). Targets come only from the explicit-mention path
 // — the implicit routing fallbacks (assignee, thread parent, conversation) were
 // never named by the user, so a no-route there is not a silent no-op.
+// computeCommentAgentTriggers is the M-1062 Thread-gated entry point: the
+// inner resolver runs unchanged, then applyMmxThreadTriggerGate enforces
+// the Thread hard trigger policy for thread-backed issues (no-op otherwise).
 func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issue, content string, parentComment *db.Comment, actorType, actorID string, opts commentTriggerComputeOptions) ([]commentAgentTrigger, []commentMentionTarget) {
+	triggers, targets := h.computeCommentAgentTriggersInner(ctx, issue, content, parentComment, actorType, actorID, opts)
+	return h.applyMmxThreadTriggerGate(ctx, issue, triggers, targets, actorType, actorID)
+}
+
+func (h *Handler) computeCommentAgentTriggersInner(ctx context.Context, issue db.Issue, content string, parentComment *db.Comment, actorType, actorID string, opts commentTriggerComputeOptions) ([]commentAgentTrigger, []commentMentionTarget) {
 	// A persisted comment determines its thread; previews use the parent.
 	// A new top-level preview has no thread yet and cannot merge with a queue.
 	opts.ThreadCommentID = opts.ExcludeTriggerCommentID
@@ -3218,6 +3226,12 @@ func (h *Handler) routeAgentCommentFallback(ctx context.Context, issue db.Issue,
 // would take without them. Nil for a member author, whose mentions are a
 // deliberate choice they see the outcome of.
 func (h *Handler) agentCommentFallbackTriggers(ctx context.Context, issue db.Issue, content string, parentComment *db.Comment, actorType, actorID string, opts commentTriggerComputeOptions) []commentAgentTrigger {
+	// M-1062: the implicit-fallback replay path gets the same Thread gate
+	// as the main resolver (agent/system authors never trigger in Threads).
+	return h.applyMmxThreadFallbackGate(ctx, issue, h.agentCommentFallbackTriggersInner(ctx, issue, content, parentComment, actorType, actorID, opts), actorType, actorID)
+}
+
+func (h *Handler) agentCommentFallbackTriggersInner(ctx context.Context, issue db.Issue, content string, parentComment *db.Comment, actorType, actorID string, opts commentTriggerComputeOptions) []commentAgentTrigger {
 	if actorType == "member" || isNoteComment(content) {
 		return nil
 	}

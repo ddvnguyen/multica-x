@@ -1,0 +1,1 @@
+DROP TABLE IF EXISTS mmx_thread;

@@ -47,6 +47,7 @@ import { useDocSearch } from "./use-doc-search";
 const PAGE_KEYWORDS: Record<WorkspacePageKey, string[]> = {
   inbox: ["inbox", "notifications", "收件箱", "通知"],
   decisions: ["decisions", "pending", "approval", "approvals", "决策", "待处理"],
+  threads: ["threads", "conversation", "workspace chat", "话题", "讨论"],
   chat: ["chat", "messages", "conversation", "聊天", "消息", "对话"],
   myIssues: ["my", "issues", "assigned", "mine", "我的", "任务"],
   issues: ["issues", "tasks", "bugs", "任务"],

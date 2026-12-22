@@ -13,6 +13,9 @@ import (
 func contextSummaryProbeFlags() *featureflag.Service {
 	provider := featureflag.NewStaticProvider()
 	provider.Set(featureflags.MmxContextSummary, featureflag.Rule{Default: true})
+	// M-1062: same reasoning for the default-off threads flag — the policy
+	// route must reach its handler for the probe to prove anything.
+	provider.Set(featureflags.MmxThreads, featureflag.Rule{Default: true})
 	return featureflag.NewService(provider)
 }
 
@@ -31,4 +34,18 @@ func seedContextSummaryDigest(f *privateRouteFixture) string {
 		})
 	})
 	return issueID
+}
+
+// seedThread gives the route probe an existing project thread over the
+// fixture's private issue, so an insider's policy answer differs from a
+// missing id.
+func seedThread(f *privateRouteFixture) string {
+	issueID := f.issue()
+	return f.once("thread", func() string {
+		return f.fx.Insert(f.t, "mmx_thread", dbfx.Cols{
+			"workspace_id": f.fx.WorkspaceID,
+			"project_id":   f.projectID,
+			"issue_id":     issueID,
+		})
+	})
 }

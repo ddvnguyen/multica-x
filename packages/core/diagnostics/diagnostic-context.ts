@@ -72,6 +72,7 @@ const WORKSPACE_ROUTES: readonly RoutePattern[] = [
   ["squads", ":id"],
   ["inbox"],
   ["decisions"],
+  ["threads"],
   ["chat"],
   ["my-issues"],
   ["views"],

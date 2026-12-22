@@ -20,7 +20,9 @@ import { inboxTabFromParam } from "../../inbox/components/inbox-view";
 import { IssueContextMenuProvider } from "../../issues/actions";
 import { useIssueViewActions } from "../../issue-views/use-view-actions";
 import { useT } from "../../i18n";
-import { PanelBody, PanelHeader, isPathWithin } from "../panel-nav";
+import { PanelBody, PanelHeader, PanelLink, isPathWithin } from "../panel-nav";
+import { useFeatureEnabled } from "@multica/core/config";
+import { MessagesSquare } from "@multica/ui/icons";
 import { INBOX_LIST, InboxSection, useInboxSectionRows } from "./inbox-section";
 import { PinnedSection, usePanelPins } from "./pinned-section";
 import { useKeptActiveItem } from "./sidebar-tree";
@@ -95,6 +97,9 @@ export function KeptRowsRelease() {
 
 export function WorkPanel() {
   const { t } = useT("layout");
+  const { t: tMoct } = useT("moct");
+  // M-1062: the Threads destination is flag-gated (default off in canary).
+  const threadsEnabled = useFeatureEnabled("mmx_threads");
   const p = useWorkspacePaths();
   const { pathname, searchParams, openInNewTab } = useNavigation();
   const wsId = useCurrentWorkspace()?.id;
@@ -237,6 +242,15 @@ export function WorkPanel() {
       <IssueContextMenuProvider variant="sidebar">
         <PanelBody onClickCapture={rememberClickedIssue} onAuxClickCapture={rememberClickedIssue}>
           {wsId && <PinnedSection pins={pins} wsId={wsId} />}
+
+          {wsId && threadsEnabled && (
+            <PanelLink
+              href={p.threads()}
+              label={tMoct(($) => $.threads.nav_label)}
+              active={isPathWithin(pathname, p.threads())}
+              icon={<MessagesSquare aria-hidden="true" className="size-4 shrink-0" />}
+            />
+          )}
 
           {wsId && (
             <InboxSection

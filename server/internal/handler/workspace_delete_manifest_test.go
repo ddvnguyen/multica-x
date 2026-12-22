@@ -146,6 +146,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"moct_pending_notified":              workspaceDelete,
 	"mmx_agent_task_instance":            workspaceDelete, // M-916: keyed by task_id, removed with its task batch in DeleteTaskBatch.
 	"mmx_context_summary":                workspaceDelete, // M-1060: workspace-scoped context digest.
+	"mmx_thread":                         workspaceDelete, // M-1062: workspace-scoped thread index/policy rows.
 	"mmx_agent_skill_load_mode":          workspaceDelete, // M-1071: keyed by (agent_id, skill_id), workspace-owned through its agents and skills.
 	"mcp_call_log":                       workspaceDelete,
 	"mcp_oauth_auth_code":                workspaceDelete,

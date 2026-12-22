@@ -27,6 +27,11 @@ const (
 	// MmxSkillTieredLoading gates the MMX skill tiered loading surface
 	// (preload/deferred skill split). Default off.
 	MmxSkillTieredLoading = "mmx_skill_tiered_loading"
+	// MmxThreads gates the MMX issue-backed Threads surface (per-project
+	// and workspace threads, M-1062 Phase 4A). Default OFF during canary.
+	// Note: the server-side trigger gate for existing thread backing
+	// issues stays enforced even when this flag is off (see threads_mmx.go).
+	MmxThreads = "mmx_threads"
 )
 
 func MmxTiersEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -67,6 +72,13 @@ func MmxContextSummaryEnabled(ctx context.Context, flags *featureflag.Service) b
 // MmxSkillTieredLoadingEnabled gates the MMX skill tiered loading surface.
 // Unlike the other MMX switches this defaults OFF: it changes how skills are
 // hydrated at task claim, so it must be opted into explicitly.
+func MmxThreadsEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	if flags == nil {
+		return false
+	}
+	return flags.IsEnabled(ctx, MmxThreads, false)
+}
+
 func MmxSkillTieredLoadingEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	if flags == nil {
 		return false

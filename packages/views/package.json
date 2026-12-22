@@ -98,6 +98,7 @@
     "./docs": "./docs/index.ts",
     "./issues/issue-opening-capability": "./issues/surface/issue-opening-capability.tsx",
     "./decisions": "./decisions/index.ts",
+    "./threads": "./threads/index.ts",
     "./moct": "./moct/index.ts",
     "./build-info": "./build-info.ts",
     "./tabs": "./tabs/index.ts",
