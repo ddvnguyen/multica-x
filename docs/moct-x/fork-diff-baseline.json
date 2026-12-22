@@ -2,6 +2,6 @@
   "upstream_base": "c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b",
   "upstream_tag": "v0.16.1",
   "modified_files": 1036,
-  "changed_lines": 74026,
+  "changed_lines": 74021,
   "note": "M-1068 (PR #649): +14 modified files / +1697 changed lines vs the v0.16.1 baseline are the two Lead-approved cherry-picked upstream commits ab4fb51fd + 5688ecfcd (post-v0.16.1 upstream Antigravity/multi-runtime quota probing, also part of v0.17.0). The growth is upstream-originated code in upstream files that were identical to v0.16.1 at the fork base (e.g. daemon/rate_limits.go, handler/runtime_rate_limit.go, core runtimes/rate-limits.ts), not fork code inserted into upstream files, so there is no fork-only seam to extract to; relocating upstream logic would diverge from upstream at the next sync. upstream_base stays at v0.16.1 (c0409c266) because this PR is a partial cherry-pick, not the v0.17.0 sync (that is PR #644, whose branch re-records this baseline against 1d0a81802); advancing the base here without the full sync would falsely record 1781 files / 140413 lines against v0.17.0. Approval: Lead-approved two-commit fallback recorded on M-1068 and in PR #649. Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline; lower this when a seam extraction or the v0.17.0 sync shrinks the fork diff."
 }
