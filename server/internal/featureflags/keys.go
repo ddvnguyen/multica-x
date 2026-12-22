@@ -81,8 +81,7 @@ var frontendPublicFlags = []string{
 	// Team/Role UI gate; off by default.
 	AgentRoleType,
 	// MMX switches (M-965, S3), default on; FF_MMX_<KEY>=false hides them.
-	// MmxThreads is off by default (canary) but must be published: clients
-	// fail closed on absence, so FF_MMX_THREADS=true must reach /api/config.
+	// MmxThreads defaults off but must be published (clients fail closed).
 	MmxTiers,
 	MmxSessionPolicy,
 	MmxAskPlan,
