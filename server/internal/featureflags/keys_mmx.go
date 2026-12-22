@@ -24,6 +24,9 @@ const (
 	// MmxContextSummary gates the MMX context summary (two-layer Postgres
 	// digest) surface. Default OFF during initial canary.
 	MmxContextSummary = "mmx_context_summary"
+	// MmxSkillTieredLoading gates the MMX skill tiered loading surface
+	// (preload/deferred skill split). Default off.
+	MmxSkillTieredLoading = "mmx_skill_tiered_loading"
 )
 
 func MmxTiersEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -53,9 +56,20 @@ func MmxDecisionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	}
 	return flags.IsEnabled(ctx, MmxDecisions, true)
 }
+
 func MmxContextSummaryEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	if flags == nil {
 		return false
 	}
 	return flags.IsEnabled(ctx, MmxContextSummary, false)
+}
+
+// MmxSkillTieredLoadingEnabled gates the MMX skill tiered loading surface.
+// Unlike the other MMX switches this defaults OFF: it changes how skills are
+// hydrated at task claim, so it must be opted into explicitly.
+func MmxSkillTieredLoadingEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	if flags == nil {
+		return false
+	}
+	return flags.IsEnabled(ctx, MmxSkillTieredLoading, false)
 }
