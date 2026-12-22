@@ -239,12 +239,9 @@ jobs:
             exit 1
           fi
 
-  # The frontend lane runs typecheck, lint, build and the suites in parallel,
-  # each on its own runner with its own turbo cache prefix (M-161). On a full
-  # cache miss the combined build/typecheck/lint job measured 408s and was the
-  # lane's long pole; splitting it lets every worker start from a warm install
-  # and finish in parallel. The extra setup increases total runner-minutes but
-  # cuts wall-clock feedback time.
+  # Frontend lane jobs run in parallel, each on its own runner (M-161): the
+  # combined job measured 408s cold and was the long pole; splitting cuts
+  # wall-clock feedback at the cost of extra runner-minutes.
 
   frontend-typecheck:
     needs: changes
@@ -668,11 +665,8 @@ jobs:
         # `^cache-inputs` edge (see turbo.json), so no `tsc` runs here.
         run: pnpm exec turbo test --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/views' --concurrency=2
 
-  # Split views across four runners (M-161: two shards still measured 270s
-  # each cold, over the 2-minute per-job target). Most of the suite's cost is
-  # per file (a fresh jsdom and module graph for each file), so it divides
-  # across runners almost linearly. GitHub reports the matrix job's combined
-  # result, so the aggregate gate keeps one job ID.
+  # Split views across four runners (M-161): cost is per file (fresh jsdom),
+  # so sharding divides it almost linearly across runners.
   frontend-views-test:
     name: frontend-views-test (${{ matrix.index }}/${{ matrix.total }})
     needs: changes
@@ -753,10 +747,8 @@ jobs:
       - name: Test views shard ${{ matrix.index }}/${{ matrix.total }}
         run: pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }} --testTimeout=15000
 
-  # The VS Code extension (M-719 POC) is a workspace package the frontend
-  # filter already selects; its host/webview build runs here (not via turbo),
-  # gated by typecheck, lint, tests and scripts/check-fork-entry.mjs so the
-  # webview reaches the fork only through src/fork.ts.
+  # The VS Code extension (M-719 POC): host/webview build runs here (not via
+  # turbo), gated by typecheck, lint, tests and check-fork-entry.mjs.
   vscode-extension:
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
