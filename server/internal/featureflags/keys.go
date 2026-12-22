@@ -78,19 +78,15 @@ var frontendPublicFlags = []string{
 	BillingWorkspaceSubscriptions,
 	ComposioMCPApps,
 	PluginsV1,
-	// Published so Team/Role UI can gate on it; lane-only until the
-	// FF_AGENT_ROLE_TYPE env override is set elsewhere. Off by default.
+	// Team/Role UI gate; off by default.
 	AgentRoleType,
-	// MMX module switches (M-965, S3). Default on; published so the frontend
-	// can hide MMX surfaces when an operator turns a flag off
-	// (FF_MMX_<KEY>=false). Off = routes 404 + UI hidden + upstream dispatch.
+	// MMX switches (M-965, S3), default on; FF_MMX_<KEY>=false hides them.
+	// MmxThreads is off by default (canary) but must be published: clients
+	// fail closed on absence, so FF_MMX_THREADS=true must reach /api/config.
 	MmxTiers,
 	MmxSessionPolicy,
 	MmxAskPlan,
 	MmxDecisions,
-	// Published so the frontend can show the WorkPanel Threads row only
-	// when enabled (FF_MMX_THREADS=true). Off by default during canary;
-	// clients fail closed on absence, so this key must be present.
 	MmxThreads,
 }
 
@@ -144,8 +140,6 @@ func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service
 	out[MmxSessionPolicy] = MmxSessionPolicyEnabled(ctx, flags)
 	out[MmxAskPlan] = MmxAskPlanEnabled(ctx, flags)
 	out[MmxDecisions] = MmxDecisionsEnabled(ctx, flags)
-	// MmxThreads defaults off (canary): publish its helper verdict so
-	// FF_MMX_THREADS=true reaches /api/config and the Threads row renders.
 	out[MmxThreads] = MmxThreadsEnabled(ctx, flags)
 	out[agentBuilderCompat] = true
 	out[agentSkillTogglesCompat] = true
