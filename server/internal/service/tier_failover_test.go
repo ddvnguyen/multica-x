@@ -639,6 +639,19 @@ func TestTierFailoverEligible(t *testing.T) {
 			zeroOutput: true,
 			want:       true,
 		},
+		{
+			name:       "zero-output provider network",
+			task:       tiered,
+			reason:     taskfailure.ReasonAgentProviderNetwork.String(),
+			zeroOutput: true,
+			want:       true,
+		},
+		{
+			name:   "provider network after output",
+			task:   tiered,
+			reason: taskfailure.ReasonAgentProviderNetwork.String(),
+			want:   false,
+		},
 		{name: "auto-retry already made a child", task: tiered, reason: quota, retried: true, want: false},
 	}
 	for _, tc := range cases {
