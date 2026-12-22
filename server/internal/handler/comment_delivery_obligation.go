@@ -234,7 +234,8 @@ func (h *Handler) commentDeliveryReader() (*Handler, *commentDeliveryReads) {
 	reads := &commentDeliveryReads{dbExecutor: h.DB}
 	q := db.New(reads)
 	return &Handler{
-		Queries: q, DB: reads, TaskService: &service.TaskService{Queries: q}, Metrics: h.Metrics,
+		Queries: q, DB: reads, Metrics: h.Metrics,
+		TaskService:  &service.TaskService{Queries: q, FeatureFlags: h.FeatureFlags},
 		FeatureFlags: h.FeatureFlags,
 	}, reads
 }

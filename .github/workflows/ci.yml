@@ -477,6 +477,9 @@ jobs:
       # Pin turbo's filesystem cache somewhere actions/cache can address.
       # Overridden for self-hosted runs by the cache configuration step below.
       TURBO_CACHE_DIR: .turbo/cache
+      # Next's production type check needs more than the default ~2 GB old
+      # space on the arm64 self-hosted runner when the turbo cache is cold.
+      NODE_OPTIONS: --max-old-space-size=4096
       # Emit apps/web as the standalone bundle Dockerfile.web ships, so the
       # web-dist artifact below is deployable as-is (M-161). Declared in
       # turbo.json globalEnv so a cached non-standalone build can never be

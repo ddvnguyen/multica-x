@@ -60,11 +60,11 @@ func commentDeliveryReviewHead(ctx context.Context, q *db.Queries, issueID pgtyp
 
 var ErrCommentDeliveryChanged = errors.New("accepted comment input or execution context changed")
 
-func acceptedCommentAgentRunnable(agent db.Agent) error {
+func acceptedCommentAgentRunnable(ctx context.Context, s *TaskService, agent db.Agent) error {
 	if agent.ArchivedAt.Valid {
 		return ErrAgentArchived
 	}
-	if !agent.RuntimeID.Valid {
+	if !agent.RuntimeID.Valid && !agent.UseTiers && !roleRunEnabled(ctx, s, agent) {
 		return ErrAgentNoRuntime
 	}
 	return nil
@@ -88,7 +88,7 @@ func (s *TaskService) WithAcceptedCommentWrite(ctx context.Context, issue db.Iss
 	if err != nil {
 		return err
 	}
-	if err := acceptedCommentAgentRunnable(agent); err != nil {
+	if err := acceptedCommentAgentRunnable(ctx, s, agent); err != nil {
 		return err
 	}
 	locked, err := q.LockCommentDeliveryOwners(ctx, db.LockCommentDeliveryOwnersParams{AgentID: agent.ID, IssueID: accepted.IssueID, RuntimeID: agent.RuntimeID})
@@ -114,7 +114,7 @@ func (s *TaskService) WithAcceptedCommentWrite(ctx context.Context, issue db.Iss
 	if err != nil {
 		return err
 	}
-	if err := acceptedCommentAgentRunnable(agent); err != nil {
+	if err := acceptedCommentAgentRunnable(ctx, s, agent); err != nil {
 		return err
 	}
 	if agent.OwnerID != expectedAgent.OwnerID || agent.RuntimeID != expectedAgent.RuntimeID || agent.PermissionMode != expectedAgent.PermissionMode || !agent.UpdatedAt.Time.Equal(expectedAgent.UpdatedAt.Time) {
