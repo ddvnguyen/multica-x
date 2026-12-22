@@ -138,7 +138,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           ACTOR: ${{ github.actor }}
           ALLOWLIST: ${{ vars.MMX_CI_ALLOWLIST }}
-          CI_RUNNER: ${{ vars.CI_RUNNER }}
+          CI_RUNNER: '["self-hosted","linux","mmx","server-01"]'
           DEPS_CHANGED: ${{ steps.deps.outputs.deps }}
           REVIEW_DECISION: ${{ github.event.pull_request.review_decision }}
         run: node scripts/ci-scope.mjs runner
