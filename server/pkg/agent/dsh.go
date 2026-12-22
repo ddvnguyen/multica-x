@@ -876,7 +876,7 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		if frame.Error != nil && strings.EqualFold(frame.Error.Code, "DSH_RESUME_REJECTED") {
 			resumeRejected = true
 		}
-		if frame.Error != nil && strings.Contains(strings.ToLower(frame.Error.Message), "already owned by") {
+		if resumeRejected && frame.Error != nil && strings.Contains(strings.ToLower(frame.Error.Message), "already owned by") {
 			resumeRejected = false
 			resumeRejectedTransient = true
 		}

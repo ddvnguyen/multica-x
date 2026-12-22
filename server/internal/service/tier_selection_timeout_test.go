@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -12,20 +13,25 @@ func TestTierFirstOutputTimeoutSec(t *testing.T) {
 	t.Setenv(tierCloudSelectTimeoutEnv, "")
 	t.Setenv(tierLocalSelectTimeoutEnv, "")
 	cases := []struct {
-		name     string
-		tier     db.ModelTier
-		explicit bool
-		want     int
+		name         string
+		tier         db.ModelTier
+		explicit     bool
+		isWarmResume bool
+		want         int
 	}{
 		{name: "cloud auto tier", tier: db.ModelTier{QuotaKinds: []string{"cloud"}}, want: 30},
 		{name: "unrated quota kinds default to cloud", tier: db.ModelTier{}, want: 30},
 		{name: "local auto tier", tier: db.ModelTier{QuotaKinds: []string{"weekly", "local"}}, want: 240},
 		{name: "local is case-insensitive", tier: db.ModelTier{QuotaKinds: []string{"LOCAL"}}, want: 240},
+		{name: "local_power cost model", tier: db.ModelTier{CostModel: CostModelLocalPower}, want: 240},
+		{name: "hour_quota cost model", tier: db.ModelTier{CostModel: CostModelHourQuota}, want: 90},
+		{name: "warm cloud auto tier", tier: db.ModelTier{QuotaKinds: []string{"cloud"}}, isWarmResume: true, want: 90},
+		{name: "per-tier override wins on explicit pick", tier: db.ModelTier{QuotaKinds: []string{"cloud"}, FirstOutputTimeoutSec: pgtype.Int4{Int32: 180, Valid: true}}, explicit: true, want: 180},
 		{name: "explicit pick keeps the global watchdog", tier: db.ModelTier{QuotaKinds: []string{"local"}}, explicit: true, want: 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := TierFirstOutputTimeoutSec(tc.tier, tc.explicit, false); got != tc.want {
+			if got := TierFirstOutputTimeoutSec(tc.tier, tc.explicit, tc.isWarmResume); got != tc.want {
 				t.Fatalf("TierFirstOutputTimeoutSec = %d, want %d", got, tc.want)
 			}
 		})

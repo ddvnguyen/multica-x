@@ -6885,32 +6885,27 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// be claimed between the status flip and this row, placing its user input
 		// before the failure it follows.
 		if t.ChatSessionID.Valid && retried == nil {
-			// This turn is dead, so anything it owned has to move on. An adopted
-			// onboarding kickoff would otherwise stay bound to a task that will
-			// never run again: the next turn would reach Mika with no onboarding
-			// context and no record that she had already greeted the member, and
-			// she would introduce herself a second time (MUL-5827). The query
-			// hands it to the session's next queued turn — including one the
-			// member queued while THIS turn was still running, which adoption at
-			// send time could not have caught.
-			//
-			// Gated on retried == nil on purpose. A retry child inherits the
-			// root's chat_input_task_id, and the kickoff stays bound to that
-			// root, so the retry still reads it — releasing here would strip
-			// the context off a turn that is about to run.
-			if err := qtx.ReleaseOnboardingKickoffFromTask(ctx, chatInputOwnerID(t)); err != nil {
-				return fmt.Errorf("release onboarding kickoff: %w", err)
-			}
-			if _, err := createAssistantChatMessage(ctx, qtx, db.CreateChatMessageParams{
-				ID:            dbid.NewV7(),
-				ChatSessionID: t.ChatSessionID,
-				Role:          "assistant",
-				Content:       redact.Text(errMsg),
-				TaskID:        t.ID,
-				FailureReason: pgtype.Text{String: failureReason, Valid: failureReason != ""},
-				ElapsedMs:     computeChatElapsedMs(t),
-			}); err != nil {
-				return fmt.Errorf("write chat failure outcome: %w", err)
+			// M-1089 3b: defer the terminal chat failure message and kickoff
+			// release when a zero-output tiered chat turn is eligible to fail
+			// over, so a successful failover never writes a duplicate error.
+			// If failover cannot enqueue a replacement after commit, the
+			// fallback block below writes the error message and releases the
+			// kickoff.
+			if !tierFailoverEligible(t, failureReason, false, idleWatchdogWasted, zeroOutput) {
+				if err := qtx.ReleaseOnboardingKickoffFromTask(ctx, chatInputOwnerID(t)); err != nil {
+					return fmt.Errorf("release onboarding kickoff: %w", err)
+				}
+				if _, err := createAssistantChatMessage(ctx, qtx, db.CreateChatMessageParams{
+					ID:            dbid.NewV7(),
+					ChatSessionID: t.ChatSessionID,
+					Role:          "assistant",
+					Content:       redact.Text(errMsg),
+					TaskID:        t.ID,
+					FailureReason: pgtype.Text{String: failureReason, Valid: failureReason != ""},
+					ElapsedMs:     computeChatElapsedMs(t),
+				}); err != nil {
+					return fmt.Errorf("write chat failure outcome: %w", err)
+				}
 			}
 		}
 		return nil
@@ -6991,20 +6986,41 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// does, instead of flooding the issue with a red error for a run that
 	// already has a successor.
 	failedOver := false
+	chatFailoverDeferred := task.ChatSessionID.Valid && retried == nil &&
+		tierFailoverEligible(task, failureReason, false, idleWatchdogWasted, noToolCallsStarted && report.OutputBytes <= 0)
 	if tierFailoverEligible(task, failureReason, retried != nil, idleWatchdogWasted, noToolCallsStarted && report.OutputBytes <= 0) {
 		var replacementID string
 		var ok bool
 		if task.AutopilotRunID.Valid {
 			replacementID, ok = s.failoverAutopilotTierRun(ctx, task, failureReason)
-		} else if task.ChatSessionID.Valid && noToolCallsStarted && report.OutputBytes <= 0 {
-			// zero-output chat failover: suppress assistant error message
-			replacementID, ok = s.failoverTierRun(ctx, task, failureReason)
+		} else if task.ChatSessionID.Valid {
+			replacementID, ok = s.failoverChatTierRun(ctx, task, failureReason)
 		} else {
 			replacementID, ok = s.failoverTierRun(ctx, task, failureReason)
 		}
 		if ok {
 			failedOver = true
 			task.Context = withFailoverSuperseded(task.Context, replacementID)
+		}
+	}
+	if chatFailoverDeferred && !failedOver {
+		// M-1089 3b: no replacement could be enqueued, so surface the deferred
+		// assistant error message and release the onboarding kickoff now.
+		if rerr := s.Queries.ReleaseOnboardingKickoffFromTask(ctx, chatInputOwnerID(task)); rerr != nil {
+			slog.Warn("chat failover fallback: release onboarding kickoff failed",
+				"task_id", util.UUIDToString(task.ID), "error", rerr)
+		}
+		if _, cerr := createAssistantChatMessage(ctx, s.Queries, db.CreateChatMessageParams{
+			ID:            dbid.NewV7(),
+			ChatSessionID: task.ChatSessionID,
+			Role:          "assistant",
+			Content:       redact.Text(errMsg),
+			TaskID:        task.ID,
+			FailureReason: pgtype.Text{String: failureReason, Valid: failureReason != ""},
+			ElapsedMs:     computeChatElapsedMs(task),
+		}); cerr != nil {
+			slog.Warn("chat failover fallback: write chat failure outcome failed",
+				"task_id", util.UUIDToString(task.ID), "error", cerr)
 		}
 	}
 

@@ -279,8 +279,9 @@ func TestM914_FailoverKeepsNamedOriginOnBlockedIssue(t *testing.T) {
 		t.Fatalf("system comments = %d, want 0", systemComments)
 	}
 
-	// Derived run on a blocked issue with a free tier available: the
-	// replacement is still refused, and the error comment stays.
+	// M-1089 1a: a failover replacement continues an already-admitted turn,
+	// so even a derived run on a blocked issue fails over to the next tier
+	// (while ErrIssueInTriage remains enforced).
 	if err := f.q.SetModelTierCooldown(ctx, db.SetModelTierCooldownParams{
 		ID:            util.MustParseUUID(f.tierA),
 		CooldownUntil: pgtype.Timestamptz{Time: time.Now().Add(-time.Minute), Valid: true},
@@ -310,15 +311,15 @@ func TestM914_FailoverKeepsNamedOriginOnBlockedIssue(t *testing.T) {
 		`SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND status IN ('queued', 'dispatched')`, issue2ID).Scan(&issue2Queued); err != nil {
 		t.Fatalf("count issue2 runs: %v", err)
 	}
-	if issue2Queued != 0 {
-		t.Fatalf("derived failover on blocked issue produced %d runs, want none", issue2Queued)
+	if issue2Queued != 1 {
+		t.Fatalf("derived failover on blocked issue produced %d runs, want 1", issue2Queued)
 	}
 	var issue2Comments int
 	if err := f.pool.QueryRow(ctx,
 		`SELECT count(*) FROM comment WHERE issue_id = $1 AND type = 'system'`, issue2ID).Scan(&issue2Comments); err != nil {
 		t.Fatalf("count issue2 comments: %v", err)
 	}
-	if issue2Comments != 1 {
-		t.Fatalf("issue2 system comments = %d, want 1 (a dropped failover keeps its error)", issue2Comments)
+	if issue2Comments != 0 {
+		t.Fatalf("issue2 system comments = %d, want 0 (failover succeeded)", issue2Comments)
 	}
 }

@@ -670,7 +670,7 @@ INSERT INTO agent_task_queue (
     model_override, thinking_level_override, service_tier_override,
     tier_id, tier_member_id, tier_parked, tier_explicit,
     tier_quality_fallback, tier_quality_unverified,
-    id
+    id, context
 )
 SELECT
     sqlc.arg(agent_id), enqueue_agent.runtime_id, NULL, 'queued', sqlc.arg(priority), sqlc.narg(autopilot_run_id), sqlc.narg(trigger_summary),
@@ -689,7 +689,8 @@ SELECT
     COALESCE(sqlc.narg(tier_explicit)::boolean, FALSE),
     COALESCE(sqlc.narg(tier_quality_fallback)::boolean, FALSE),
     COALESCE(sqlc.narg(tier_quality_unverified)::boolean, FALSE),
-    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
+    sqlc.narg('context')::jsonb
 FROM enqueue_agent
 RETURNING *;
 

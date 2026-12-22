@@ -100,6 +100,10 @@ type ModelTierResponse struct {
 	// (M-1008). Nil means unset: resolution falls through to the runtime
 	// policy, then the model default. Omitted from JSON when unset.
 	ContextCeilingTokens *int `json:"context_ceiling_tokens,omitempty"`
+	// FirstOutputTimeoutSec is the optional per-tier first-output watchdog
+	// override in seconds (M-1089). Nil means unset: falls back to regime/warm
+	// defaults. Omitted from JSON when unset.
+	FirstOutputTimeoutSec *int `json:"first_output_timeout_sec,omitempty"`
 	// CostModel/CostConfig are the M-959 session-cost regime for this tier:
 	// token_quota, hour_quota, or local_power, plus its typed parameters as
 	// a JSON object ({} when unconfigured).
@@ -184,6 +188,10 @@ func modelTierToResponse(t db.ModelTier) ModelTierResponse {
 		ceiling := int(t.ContextCeilingTokens.Int32)
 		resp.ContextCeilingTokens = &ceiling
 	}
+	if t.FirstOutputTimeoutSec.Valid {
+		timeout := int(t.FirstOutputTimeoutSec.Int32)
+		resp.FirstOutputTimeoutSec = &timeout
+	}
 	// M-959: cost regime + parameters. A row predating migration 959 (or a
 	// cleared value) reads as token_quota with an empty config object.
 	resp.CostModel = service.CostModelFromTier(t.CostModel)
@@ -232,6 +240,9 @@ type modelTierInput struct {
 	// records presence, explicit null clears to unset, omitted keeps.
 	ContextCeilingTokens    *int `json:"context_ceiling_tokens"`
 	ContextCeilingTokensSet bool `json:"-"`
+	// FirstOutputTimeoutSec mirrors ContextCeilingTokens's tri-state (M-1089).
+	FirstOutputTimeoutSec    *int `json:"first_output_timeout_sec"`
+	FirstOutputTimeoutSecSet bool `json:"-"`
 	// M-959: session cost regime. CostModel omitted keeps the stored value
 	// (token_quota on create); CostConfigSet records presence so an explicit
 	// {} clears parameters while omission keeps them.
@@ -272,7 +283,8 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 		QuotaKinds           []string               `json:"quota_kinds"`
 		CtxMaxTokens         *int                   `json:"ctx_max_tokens"`
 		CompactAtPct         *int                   `json:"compact_at_pct"`
-		ContextCeilingTokens *int                   `json:"context_ceiling_tokens"`
+		ContextCeilingTokens  *int                   `json:"context_ceiling_tokens"`
+		FirstOutputTimeoutSec *int                   `json:"first_output_timeout_sec"`
 		CustomArgs           []string               `json:"custom_args"`
 		CostModel            *string                `json:"cost_model"`
 		CostConfig           json.RawMessage        `json:"cost_config"`
@@ -289,6 +301,7 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 	in.AllowFallback = a.AllowFallback
 	in.CtxMaxTokens, in.CompactAtPct = a.CtxMaxTokens, a.CompactAtPct
 	in.ContextCeilingTokens = a.ContextCeilingTokens
+	in.FirstOutputTimeoutSec = a.FirstOutputTimeoutSec
 	in.CostModel = a.CostModel
 	in.CostConfig = a.CostConfig
 	var probe map[string]json.RawMessage
@@ -309,6 +322,14 @@ func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 			in.ContextCeilingTokens = nil
 		} else {
 			in.ContextCeilingTokens = a.ContextCeilingTokens
+		}
+	}
+	if raw, ok := probe["first_output_timeout_sec"]; ok {
+		in.FirstOutputTimeoutSecSet = true
+		if string(raw) == "null" {
+			in.FirstOutputTimeoutSec = nil
+		} else {
+			in.FirstOutputTimeoutSec = a.FirstOutputTimeoutSec
 		}
 	}
 	if raw, ok := probe["roles"]; ok && string(raw) != "null" {
@@ -432,6 +453,7 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 		params.CtxMaxTokens = pgtype.Int4{Int32: cur.CtxMaxTokens, Valid: cur.CtxMaxTokens != 0}
 		params.CompactAtPct = pgtype.Int4{Int32: cur.CompactAtPct, Valid: cur.CompactAtPct != 0}
 		params.ContextCeilingTokens = cur.ContextCeilingTokens
+		params.FirstOutputTimeoutSec = cur.FirstOutputTimeoutSec
 		params.CostModel = pgtype.Text{String: service.CostModelFromTier(cur.CostModel), Valid: true}
 		params.CostConfig = append([]byte(nil), cur.CostConfig...)
 	}
@@ -537,6 +559,16 @@ func normalizeTierInput(in modelTierInput, cur *db.ModelTier, forCreate bool) (d
 				return params, nil, errors.New("context_ceiling_tokens must be between 1024 and 10000000")
 			}
 			params.ContextCeilingTokens = pgtype.Int4{Int32: int32(*in.ContextCeilingTokens), Valid: true}
+		}
+	}
+	if in.FirstOutputTimeoutSecSet || in.FirstOutputTimeoutSec != nil {
+		if in.FirstOutputTimeoutSec == nil {
+			params.FirstOutputTimeoutSec = pgtype.Int4{}
+		} else {
+			if *in.FirstOutputTimeoutSec <= 0 {
+				return params, nil, errors.New("first_output_timeout_sec must be greater than 0")
+			}
+			params.FirstOutputTimeoutSec = pgtype.Int4{Int32: int32(*in.FirstOutputTimeoutSec), Valid: true}
 		}
 	}
 	if in.ProviderSlots != nil {

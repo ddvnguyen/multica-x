@@ -12,7 +12,7 @@ INSERT INTO model_tier (
     roles, manual_only, quota_kind, is_free,
     auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct,
     custom_args, allow_fallback, context_ceiling_tokens,
-    cost_model, cost_config
+    cost_model, cost_config, first_output_timeout_sec
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     COALESCE(sqlc.narg('roles')::text[], '{}'::text[]),
@@ -27,7 +27,8 @@ INSERT INTO model_tier (
     COALESCE(sqlc.narg('allow_fallback')::boolean, FALSE),
     sqlc.narg('context_ceiling_tokens')::int,
     COALESCE(sqlc.narg('cost_model')::text, 'token_quota'),
-    COALESCE(sqlc.narg('cost_config')::jsonb, '{}'::jsonb)
+    COALESCE(sqlc.narg('cost_config')::jsonb, '{}'::jsonb),
+    sqlc.narg('first_output_timeout_sec')::int
 ) RETURNING *;
 
 -- name: GetModelTierInWorkspace :one
@@ -95,6 +96,7 @@ SET name = $2,
     allow_fallback = COALESCE(sqlc.narg('allow_fallback')::boolean, allow_fallback),
     cost_model = COALESCE(sqlc.narg('cost_model')::text, cost_model),
     cost_config = COALESCE(sqlc.narg('cost_config')::jsonb, cost_config),
+    first_output_timeout_sec = sqlc.narg('first_output_timeout_sec')::int,
     updated_at = now()
 WHERE id = $1
 RETURNING *;
