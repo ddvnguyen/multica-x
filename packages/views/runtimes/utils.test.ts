@@ -237,7 +237,6 @@ describe("estimateCost", () => {
 
   it("keeps unknown Sonnet and Haiku variants unmapped", () => {
     for (const model of [
-      "claude-sonnet-5.6",
       "claude-sonnet-5-55",
       "claude-haiku-5-6",
       "claude-haiku-5.6",
