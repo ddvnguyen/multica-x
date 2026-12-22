@@ -38,6 +38,7 @@ const WORKSPACE_ROUTE_SEGMENTS = new Set([
   "skills",
   "apps",
   "settings",
+  "threads",
 ]);
 
 /**
