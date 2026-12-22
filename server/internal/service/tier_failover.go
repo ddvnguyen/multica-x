@@ -837,7 +837,7 @@ func (s *TaskService) failoverChatTierRun(ctx context.Context, failed db.AgentTa
 		TierQualityUnverified:  pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
 		Priority:               failed.Priority,
 		ChatSessionID:          failed.ChatSessionID,
-		ChatInputTaskID:        failed.ChatInputTaskID,
+		ChatInputTaskID:        chatInputOwnerID(failed),
 		InitiatorUserID:        failed.InitiatorUserID,
 		OriginatorUserID:       failed.OriginatorUserID,
 		AccountableUserID:      failed.AccountableUserID,

@@ -28,7 +28,7 @@ func TestM1089GuardSkipBlockers(t *testing.T) {
 		t.Fatalf("blocked skip = %v, want nil", err)
 	}
 	// Triage still refuses even with skip.
-	f.Exec(t, "UPDATE issue SET triage_state='triage' WHERE id=$1", issueID)
+	f.Exec(t, "UPDATE issue SET triage_state='pending' WHERE id=$1", issueID)
 	if err := guardIssueNotInTriageSkipBlockers(ctx, f.q, issueID, OriginDerived, true); !errors.Is(err, ErrIssueInTriage) {
 		t.Fatalf("triage skip = %v, want ErrIssueInTriage", err)
 	}
