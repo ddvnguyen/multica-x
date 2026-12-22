@@ -6,10 +6,10 @@ Self-hosted GitHub Actions runners on flip5-server-03 (ARM64, 7GB RAM) for MMX C
 
 ## Current State
 
-✅ **Two runners operational**
-- Runner 1: `/mnt/workspace/runners/1/` (self-hosted, mmx label)
-- Runner 2: `/mnt/workspace/runners/2/` (self-hosted, mmx label)
-- Shared cache: `/mnt/workspace/cache/mmx/` (2775 permissions, group ci-runners)
+✅ **Two ARM64 runners operational**
+- Runner 1: `/mnt/workspace/runners/1/` (labels `self-hosted,Linux,ARM64,mmx-light`)
+- Runner 2: `/mnt/workspace/runners/2/` (labels `self-hosted,Linux,ARM64,mmx-light`)
+- Shared cache: `/mnt/workspace/cache/mmx/` (2775 permissions, group mmxcache)
 
 ✅ **Code fixes applied** (commit a19fd8b18)
 - Infrastructure split: `container_capable` vs `self_hosted` in `decideRunner()`
@@ -61,20 +61,11 @@ ssh flip5-server-03 'tail -f /mnt/workspace/runners/2/runner.log'
 
 ## GitHub Workflow Integration
 
-Runners are labeled `mmx` and `self-hosted`. Workflow decision logic:
+Two self-hosted pools share the allowlist/fork guard in `scripts/ci-scope.mjs`:
 
-```javascript
-// scripts/ci-scope.mjs
-decideRunner({
-  labels: ['mmx', 'self-hosted'],
-  self_hosted_allowlist: ['ddvnguyen'],
-  mmx_labels: ['mmx']
-})
-```
-
-- **mmx label** → sets `container_capable: true` (can run mmx-firewall)
-- **ARM64 label** → `container_capable: false` (no mmx-firewall)
-- **Unreviewed deps in PR** → fallback to hosted runner for security
+- **`CI_RUNNER`** (`self-hosted,linux,mmx`): container-capable x64 pool on `server-01`. `mmx` label → `container_capable: true` (may run `mmx-firewall`). Build/quality/container jobs use `needs.changes.outputs.runner`.
+- **`CI_RUNNER_LIGHT`** (`self-hosted,linux,mmx-light`): non-container ARM64 pool on the phones (`flip5-runner-1/2` on `server-03`, `mmx-s2-1` on `server-02`). Chosen by `scripts/ci-scope-light.mjs` for lint/typecheck/unit jobs (`frontend-lint`, `frontend-typecheck`, `frontend-test`, `frontend-views-test`, `vscode-extension`). Labels are validated to never include `mmx`; malformed values fail closed to `ubuntu-latest`. When the variable is unset, light jobs keep using `CI_RUNNER`.
+- **Unreviewed deps in PR** → per-run scratch cache directories on self-hosted runners.
 
 ## References
 
