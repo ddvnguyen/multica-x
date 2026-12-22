@@ -39,6 +39,7 @@ export const FAILURE_REASON_I18N_KEYS = {
 
   // Agent process side — agent / runner.
   "agent_error.process_failure": "agent_error_process_failure",
+  "agent_error.turn_interrupted": "agent_error_turn_interrupted",
   "agent_error.empty_or_unparseable_output":
     "agent_error_empty_or_unparseable_output",
   "agent_error.agent_timeout": "agent_error_agent_timeout",

@@ -988,6 +988,7 @@ func (c *Client) failTaskWithRetrySchedule(ctx context.Context, report terminalT
 		RetiredSessionID:      report.retiredSessionID,
 		SessionStartReason:    report.sessionStartReason,
 		NoToolCallsStarted:    report.noToolCallsStarted,
+		UnfinishedToolCalls:   report.unfinishedToolCalls,
 		OutputBytes:           report.outputBytes,
 	}
 	// Older servers automatically replay a provider_network failure. Keep the

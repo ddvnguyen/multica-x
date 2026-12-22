@@ -53,6 +53,21 @@ var (
 // member-facing recovery guidance describe the actual failure.
 const concurrentRequestLimitWitness = "concurrent request limit"
 
+// turnInterruptedWitnesses are the explicit phrases that name an
+// agent-process exit closing a turn mid-flight (M-1100): the live
+// @multica-ai/dsh-runtime emits "DSH turn ended with interrupted", the
+// dsh backend's crash fallback reports "dsh exited without a terminal
+// result", and the interrupted-frame handler prefixes its error with
+// "dsh process exited … (turn interrupted)". A bare "interrupted"
+// substring is deliberately not a witness.
+var turnInterruptedWitnesses = []string{
+	"dsh turn ended with interrupted",
+	"dsh process exited",
+	"dsh exited without a terminal result",
+	"turn interrupted",
+	"interrupted:",
+}
+
 var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 
 // providerContentFilterRe requires a provider reason/code field rather than a
@@ -516,6 +531,15 @@ func classifyAgentErrorText(lower string) Reason {
 		"requires a newer version",
 	):
 		return ReasonAgentRuntimeVersionUnsupported
+
+	// 12b. Turn interrupted by an agent-process exit mid-turn (M-1100).
+	//     Explicit witnesses only: a bare "interrupted" substring would
+	//     also match "user interrupted", "stream interrupted" or
+	//     "system call interrupted", none of which name a process exit.
+	//     Checked before rule 13 because "dsh process exited" also
+	//     contains rule 13's "process exited".
+	case containsAny(lower, turnInterruptedWitnesses...):
+		return ReasonAgentTurnInterrupted
 
 	// 13. Agent / runner process-level failure. Checked last among
 	//     specific rules because "exit status" / "signal" can co-occur
@@ -1016,6 +1040,15 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 			(strings.Contains(lowerError, "stream idle timeout") && !strings.Contains(lowerError, "cursor"))) &&
 		Classify(rawError) == ReasonAgentProviderNetwork {
 		return ReasonAgentProviderNetwork
+	}
+	// M-1100: upgrade older daemons reporting a turn interrupted by a
+	// process exit as unknown/process_failure to turn_interrupted, but
+	// only on the explicit witnesses — a bare "interrupted" substring in
+	// unrelated text must not upgrade.
+	if legacyTransportReasons[reason] &&
+		containsAny(lowerError, turnInterruptedWitnesses...) &&
+		Classify(rawError) == ReasonAgentTurnInterrupted {
+		return ReasonAgentTurnInterrupted
 	}
 	// #7112: same mixed-version gap. A daemon predating the OpenClaw CLI
 	// timeout sentinel reports provider_network for a local config-discovery

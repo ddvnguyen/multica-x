@@ -468,6 +468,12 @@ type Result struct {
 	// NoToolCallsStarted is set only for a failed prompt whose complete native
 	// turn history was observed without a tool call. Missing evidence is false.
 	NoToolCallsStarted bool
+	// UnfinishedToolCalls names tool calls that started but never produced
+	// a result before the turn ended (M-1100): their side effects may or
+	// may not have happened. Populated by the dsh backend on interrupted
+	// and crash paths; carried through the fail report so a failover
+	// replacement can reconcile instead of blindly re-executing.
+	UnfinishedToolCalls []string
 
 	// QuotaRefusedModel identifies the model when the provider refused the
 	// first request before any model work. Empty leaves usage undetermined.

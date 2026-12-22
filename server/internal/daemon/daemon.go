@@ -320,6 +320,10 @@ type terminalTaskReport struct {
 	failureReason  string
 	// noToolCallsStarted accompanies a verified Trae prompt failure.
 	noToolCallsStarted bool
+	// unfinishedToolCalls names tool calls left without a result by an
+	// interrupted turn (M-1100), carried through the outbox like the
+	// other terminal-report facts.
+	unfinishedToolCalls []string
 	// outputBytes is the assistant output the run produced before failing.
 	// Carried to the server so a zero-tool, zero-output watchdog stop can be
 	// cooled and failed over (M-887).
@@ -7513,6 +7517,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			branchName:            result.BranchName,
 			failureReason:         failureReason,
 			noToolCallsStarted:    result.NoToolCallsStarted,
+			unfinishedToolCalls:   result.UnfinishedToolCalls,
 			outputBytes:           result.OutputBytes,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
@@ -11941,15 +11946,25 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if result.QuotaRefusedModel != "" && len(usageEntries) == 0 && tools == 0 && failureReason == taskfailure.ReasonAgentProviderQuotaLimit.String() {
 			usageEntries = []TaskUsageEntry{{Provider: provider, Model: result.QuotaRefusedModel, QuotaRefused: true}}
 		}
+		// M-1100: carry output evidence like the idle_watchdog branch, so
+		// the server's zero-output verdict (chat failover gate, interrupt
+		// reconciliation) sees streamed text even when the backend's
+		// final Output is empty.
+		outputBytes := int64(len(result.Output))
+		if outputBytes == 0 && outputObserver.sawOutput() {
+			outputBytes = 1
+		}
 		return TaskResult{
-			Status:             "blocked",
-			Comment:            errMsg,
-			SessionID:          result.SessionID,
-			WorkDir:            env.WorkDir,
-			EnvRoot:            env.RootDir,
-			Usage:              usageEntries,
-			FailureReason:      failureReason,
-			NoToolCallsStarted: noToolCallsStarted,
+			Status:              "blocked",
+			Comment:             errMsg,
+			SessionID:           result.SessionID,
+			WorkDir:             env.WorkDir,
+			EnvRoot:             env.RootDir,
+			Usage:               usageEntries,
+			FailureReason:       failureReason,
+			NoToolCallsStarted:  noToolCallsStarted,
+			UnfinishedToolCalls: result.UnfinishedToolCalls,
+			OutputBytes:         outputBytes,
 		}, nil
 	}
 }
