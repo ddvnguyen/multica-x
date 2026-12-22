@@ -2191,6 +2191,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(h.RequireMmxDecisions).Get("/decisions", h.ListDecisions)
 					r.With(h.RequireMmxDecisions).Get("/decisions/{kind}/{sourceId}", h.GetDecisionDetail)
 					h.RegisterContextSummaryRoutes(r)
+					// M-1071: read-only deferred-skill catalog. Member-visible like
+					// `skill list`; 404 while mmx_skill_tiered_loading is off.
+					r.With(h.RequireMmxSkillCatalog).Get("/mmx/skills/catalog", h.ListSkillCatalog)
+					r.With(h.RequireMmxSkillCatalog).Get("/mmx/skills/catalog/{name}", h.GetSkillCatalogItem)
 					// S2-C (M-123) settings the dsh panel's MOCT group reads: the
 					// ask/plan interaction timeout (with its per-project overrides)
 					// and the pre-run memory switch. Reads are member-visible —

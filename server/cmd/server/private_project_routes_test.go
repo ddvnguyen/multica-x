@@ -112,6 +112,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"pinned-agents/{agentId}":        {why: "the caller's pinned agent"},
 	"skills/{id}":                    {why: "a workspace skill"},
 	"skills/{skillId}":               {why: "a workspace skill"},
+	"catalog/{name}":                 {why: "a workspace skill name served by the read-only MMX catalog; skills are workspace-scoped, not project-scoped"},
 	"files/{fileId}":                 {why: "a skill file"},
 	"versions/{version}":             {why: "a skill version"},
 	"mcp-servers/{serverId}":         {why: "a workspace MCP server"},

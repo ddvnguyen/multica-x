@@ -115,7 +115,11 @@ func (s *TaskService) ResolveRoleComposition(ctx context.Context, agent db.Agent
 // pre-slice-3 result (including its existing name ordering).
 func (s *TaskService) LoadComposedSkills(ctx context.Context, comp RoleComposition, agent db.Agent) ([]AgentSkillData, error) {
 	if !comp.Active() {
-		return s.LoadAgentSkills(ctx, agent.ID)
+		// M-1071: the same filtered load used by the non-composed claim path.
+		// It falls back to the full set when the flag is off or the load-mode
+		// read fails, so a no-Role Agent keeps its pre-slice-3 payload.
+		skills, _, err := s.LoadAgentSkillsWithTieredLoading(ctx, agent.ID)
+		return skills, err
 	}
 	var combined []db.Skill
 	seen := make(map[string]struct{})
@@ -141,6 +145,9 @@ func (s *TaskService) LoadComposedSkills(ctx context.Context, comp RoleCompositi
 		}
 		return util.UUIDToString(combined[i].ID) < util.UUIDToString(combined[j].ID)
 	})
+	// M-1071: when tiered loading is enabled, drop deferred skills from the
+	// hydrated set (they stay queryable via the read-only catalog).
+	combined, _ = s.filterDeferredDBSkills(ctx, comp.SkillAgentIDs, combined)
 	return s.skillsWithFiles(ctx, combined)
 }
 
