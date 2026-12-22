@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { providerSupportsMcpConfig } from "./mcp-support";
+import {
+  providerRuntimeMcpWinsNameClash,
+  providerSupportsMcpConfig,
+} from "./mcp-support";
 
 describe("providerSupportsMcpConfig", () => {
   it("accepts a provider whose runtime consumes mcp_config", () => {
@@ -28,5 +31,13 @@ describe("providerSupportsMcpConfig", () => {
     expect(providerSupportsMcpConfig("definitely-not-a-backend")).toBe(false);
     expect(providerSupportsMcpConfig(undefined)).toBe(false);
     expect(providerSupportsMcpConfig(null)).toBe(false);
+  });
+});
+
+describe("providerRuntimeMcpWinsNameClash", () => {
+  it("is true only for Antigravity", () => {
+    expect(providerRuntimeMcpWinsNameClash("antigravity")).toBe(true);
+    expect(providerRuntimeMcpWinsNameClash("claude")).toBe(false);
+    expect(providerRuntimeMcpWinsNameClash(undefined)).toBe(false);
   });
 });

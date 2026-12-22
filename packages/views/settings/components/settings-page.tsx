@@ -651,7 +651,7 @@ export function SettingsPage({
         </div>
         <nav
           aria-label={t(($) => $.page.title)}
-          className="hidden min-h-0 overflow-y-auto px-2 pb-6 md:block"
+          className="hidden min-h-0 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel pb-6 md:block"
         >
           {query ? (
             searchResults
@@ -713,7 +713,7 @@ export function SettingsPage({
             ref={attachContent}
             key={contentKey}
             data-tab-scroll-root={`settings:${contentKey}`}
-            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
           >
             <div className="mx-auto w-full max-w-(--settings-column) px-4 py-6 sm:px-6 md:px-10 md:py-8">
               {roleLoading && scopeOf(active.value)?.key === "workspace"

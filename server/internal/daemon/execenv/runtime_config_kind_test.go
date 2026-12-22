@@ -68,7 +68,7 @@ func TestBuildMetaSkillContentBriefContent(t *testing.T) {
 		AgentID:          "eve-1",
 	})
 
-	if !strings.Contains(out, "- `multica issue get <id> --output json` — full issue.\n") {
+	if !strings.Contains(out, "- `multica issue get <id> --compact --output json` — issue detail; add `--fields <list>` (e.g. id,title,status,description) to read only some fields.\n") {
 		t.Errorf("brief is missing the `issue get` one-liner\n---\n%s", out)
 	}
 	if strings.Contains(out, "Get full issue details.") {
@@ -525,17 +525,14 @@ func TestBackgroundTaskSafetySlimHardPins(t *testing.T) {
 func TestBackgroundTaskSafetySlimAllowsClaudeBackgroundTasks(t *testing.T) {
 	out := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "i-1"})
 	for _, want := range []string{
-		"Claude Code managed background tasks (`run_in_background`) and subagents",
-		"completion notifications in the same run",
-		"Yield the model subturn while waiting",
-		"have no such wakeup",
+		"When Claude Code reports session state, a non-ambient background task it tracks itself",
+		"keeps the run open until it ends",
+		"Without session state, the run ends at your first result and fails if a non-ambient tracked task is still running then",
+		"collect required results inside foreground tool calls",
 		"Never background-and-yield",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("claude Background Task Safety missing pin %q\n---\n%s", want, out)
 		}
-	}
-	if strings.Contains(out, "no background-completion wakeup") {
-		t.Errorf("claude brief must not deny its native background-completion wakeup\n---\n%s", out)
 	}
 }

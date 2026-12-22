@@ -58,6 +58,7 @@ import { SlashCommandExtension } from "./slash-command-extension";
 import { createSlashCommandSuggestion, createBuiltinCommandSuggestion } from "./slash-command-suggestion";
 import { createIssueHashMentionExtension } from "./issue-mention-suggestion";
 import type { BuiltinCommandSuggestionOptions } from "./slash-command-suggestion";
+import { createSkillSuggestionExtension, type SkillPickerMode } from "./skill-suggestion";
 import { createBlockInsertSuggestion } from "./block-insert-suggestion";
 import { SuggestionTriggerArmingExtension } from "./suggestion-trigger-arming";
 import { CodeBlockView } from "./code-block-view";
@@ -148,6 +149,11 @@ export interface EditorExtensionsOptions {
    */
   slashCommandMode?: "skill" | "command" | "blocks";
   /** Skills of the composer's active agent, read live without remounting. */
+  /** Disable the `$` skill picker (e.g. external feedback modal or squad instructions). */
+  disableSkills?: boolean;
+  /** "execute" for Chat & Issue comments; "reference" for descriptions, docs, and autopilots. */
+  skillPickerMode?: SkillPickerMode;
+  /** Target agent's enabled skills pinned above workspace skills in the `$` picker. */
   getSlashSkills?: () => AgentSkillSummary[];
   /**
    * Quick actions and Issue target-agent skills offered in the "command" `/`
@@ -280,6 +286,23 @@ export function createEditorExtensions(
               ? createSlashCommandSuggestion(options.getSlashSkills ?? (() => []))
               : { char: "/", allow: () => false },
     }),
+    // `$` Skill picker — orthogonal to `/`, offering target-agent enabled
+    // skills first followed by all viewer-accessible workspace skills mounted
+    // ephemerally on demand (MUL-11460).
+    ...(!options.disableMentions && !options.disableSkills && (options.queryClient || options.getSlashSkills || options.quickActionMenu?.getSkills)
+      ? [
+          createSkillSuggestionExtension({
+            queryClient: options.queryClient,
+            mode: options.skillPickerMode ?? "reference",
+            getTargetSkills: (editor) => {
+              const direct = options.getSlashSkills?.() ?? [];
+              if (direct.length > 0) return direct;
+              return options.quickActionMenu?.getSkills?.(editor) ?? [];
+            },
+            subscribeTargetSkills: options.quickActionMenu?.subscribeQuickActions,
+          }),
+        ]
+      : []),
     Typography,
     Placeholder.configure({ placeholder: placeholderText }),
     createMarkdownPasteExtension(),

@@ -179,7 +179,7 @@ var startupRetrySleep = retrySleep
 // Run fails visibly, exactly as before this retry existed.
 func (d *Daemon) syncWorkspacesForStartup(ctx context.Context) error {
 	for attempt := 1; ; attempt++ {
-		err := d.syncWorkspacesFromAPI(ctx, false)
+		err := d.syncWorkspaces(ctx, false, d.listStartupWorkspaces)
 		if err == nil || d.startupMayProceedWithoutRuntimes(err) {
 			return err
 		}

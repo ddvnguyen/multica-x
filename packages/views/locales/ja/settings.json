@@ -75,13 +75,24 @@
       "in_review": "納品済み、レビュー待ち。オートパイロットの実行を完了します。",
       "blocked": "外部依存でブロック中。",
       "done": "完了。",
-      "cancelled": "見送り。"
+      "cancelled": "見送り。",
+      "backlog_auto_start": "未着手。エージェントまたはスクワッドを割り当てるとすぐに開始します。"
     },
     "pr_auto_complete_badge": "PR のマージで自動設定",
     "built_in_locked": "組み込みステータスはシステムの動作に使われるため、編集やアーカイブはできません。並び順は変更できます。",
     "builtin_badge": "組み込み",
     "workflow_usage_other": "{{count}} 件のワークフローで使用中",
-    "workflow_usage_none": "ワークフローで未使用"
+    "workflow_usage_none": "ワークフローで未使用",
+    "auto_start_column": "自動開始",
+    "auto_start_label": "エージェントを自動開始",
+    "auto_start_on_hint": "エージェントやスクワッドの割り当て後すぐに実行を開始します。",
+    "auto_start_off_hint": "保留状態。エージェントやスクワッドを割り当てても自動開始しません。",
+    "auto_start_safety_note": "変更は今後の割り当てやステータス変更にのみ適用され、既存タスクは開始されません。",
+    "auto_start_locked_todo": "ワークフローの既定開始ステータスのため常に自動開始します。",
+    "auto_start_locked_builtin": "組み込みステータスは既定の実行動作を維持します。",
+    "auto_start_locked_terminal": "完了・キャンセル状態ではエージェントを実行しません。",
+    "auto_start_toggle_aria": "{{name}} のエージェント自動開始を切り替え",
+    "auto_start_update_failed": "自動開始設定の更新に失敗しました"
   },
   "quick_actions": {
     "title": "クイックアクション",
@@ -388,6 +399,14 @@
       "voiceInput": {
         "label": "音声入力",
         "description": "最後に使った入力欄に口述します。長押しで話します。"
+      },
+      "cyclePageWidth": {
+        "label": "ページ幅を切り替え",
+        "description": "詳細ページの本文幅を標準・ワイド・全幅の順に切り替えます。"
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "完了にしてアーカイブ",
+        "description": "開いている受信トレイ通知の課題を完了にしてアーカイブします。"
       }
     },
     "fixed": {
@@ -1332,7 +1351,14 @@
       "waiting_logs": "ログを待機中…",
       "reconnect_failed": "デーモンに再接続できませんでした",
       "try_again_moment": "しばらくしてからもう一度お試しください。",
-      "try_again": "もう一度お試しください。"
+      "try_again": "もう一度お試しください。",
+      "codex_hooks": "Codex のユーザーフックを継承",
+      "codex_hooks_description": "他のメンバーからの依頼を含むすべての Codex タスクで、承認済みのローカルコマンドが実行されることがあります。この端末で利用できるスクリプトが必要です。",
+      "codex_hooks_pending": "保存しました。タスクの終了後にデーモンを再起動して適用してください。",
+      "codex_hooks_override": "次の環境変数で管理されています",
+      "codex_hooks_external": "デーモンの実行端末で設定し、再起動してください。",
+      "codex_hooks_unavailable": "設定を利用できません。デーモンのバージョンとプロファイルを確認してください。",
+      "start_local": "ローカルデーモンを起動"
     },
     "errors": {
       "not_found_title": "このページは存在しません",
@@ -2302,5 +2328,344 @@
     "ceiling_placeholder": "Model default",
     "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
     "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
+  },
+  "appearance": {
+    "reset": "デフォルトに戻す",
+    "color": {
+      "title": "カラー"
+    },
+    "mode": {
+      "title": "モード",
+      "light": "ライト",
+      "dark": "ダーク",
+      "system": "システム"
+    },
+    "theme": {
+      "title": "テーマ",
+      "description": "アプリ全体の色、枠線、影、角丸。",
+      "default": "デフォルト",
+      "pop": "ポップ",
+      "built_in": "組み込み",
+      "installed": "インストール済み",
+      "remove": "{{name}} を削除",
+      "safe_mode": "セーフモード：このウィンドウを閉じるまでテーマを停止しています。",
+      "safe_mode_exit": "テーマを戻す",
+      "folder": "テーマフォルダ",
+      "folder_problems": "テーマフォルダ内の一部のテーマがチェックを通りません。修正して保存してください。それまでは最後に通ったバージョンを使います。"
+    },
+    "import": {
+      "button": "テーマを読み込む",
+      "from_zip": "テーマファイル（.zip）",
+      "from_folder": "テーマフォルダ",
+      "storage_full": "このデバイスにテーマを保存する空き容量がありません。ほかのテーマを削除してからもう一度お試しください。",
+      "confirm_title": "「{{name}}」をインストールしますか？",
+      "warning": "テーマはダイアログや警告を含むすべての画面の見た目を変えられます。信頼できる作者のテーマだけをインストールしてください。",
+      "author": "作者",
+      "version": "バージョン",
+      "replaces": "{{to}}（{{from}} を置き換え）",
+      "includes": "内容",
+      "cancel": "キャンセル",
+      "confirm": "インストールして使う",
+      "error_title": "このテーマをインストールできません",
+      "error_description": "何も変更していません。テーマファイルに次の問題があります：",
+      "close": "閉じる",
+      "has_options_other": "オプション {{count}} 個",
+      "has_assets_other": "フォント・画像 {{count}} 個",
+      "beta": "ベータ",
+      "beta_note": "カスタムテーマはベータ版です。テーマが使う変数やマニフェストは変わることがあり、テーマの更新が必要になる場合があります。"
+    },
+    "store": {
+      "manage": "管理",
+      "title": "テーマ",
+      "description": "インストールしたテーマと、コミュニティが作ったテーマです。",
+      "description_local": "インストールしたテーマです。",
+      "search": "テーマを検索",
+      "installed_only": "インストール済みのみ表示",
+      "showing_other": "{{count}} 個のテーマを表示中",
+      "installed": "インストール済み",
+      "loading": "テーマを読み込み中",
+      "error": "テーマストアを読み込めませんでした。しばらくしてからもう一度お試しください。",
+      "retry": "再試行",
+      "none_installed": "インストール済みのテーマはまだありません。",
+      "no_results": "「{{query}}」に一致するテーマはありません。",
+      "by": "作者：{{author}}",
+      "downloads_other": "{{downloads}} 回ダウンロード",
+      "source": "GitHub で {{repo}} を見る",
+      "no_preview": "プレビューなし",
+      "screenshot_alt": "{{name}}（{{mode}}モード）",
+      "install": "インストール",
+      "installing": "インストール中…",
+      "use": "使う",
+      "in_use": "使用中",
+      "update": "{{version}} に更新",
+      "remove": "削除",
+      "taken": "同じ ID のテーマがインストール済みです",
+      "installed_toast": "「{{name}}」をインストールしました。",
+      "updated": "「{{name}}」を {{version}} に更新しました。",
+      "install_failed": "「{{name}}」をインストールできませんでした",
+      "warning": "テーマはダイアログや警告を含むすべてのページのスタイルを変更できます。ストアのテーマは自動でチェックされますが、コミュニティが作成したものです。"
+    },
+    "updates": {
+      "title": "ストアのテーマ",
+      "description_other": "ストアのテーマを {{count}} 個インストールしています。",
+      "check": "アップデートを確認",
+      "checking": "確認中…",
+      "up_to_date": "ストアのテーマはすべて最新です。",
+      "update_all": "すべてアップデート ({{count}})"
+    },
+    "own": {
+      "title": "自分で作る",
+      "description": "チャットやタスクで任意のエージェントに作ってもらうか、.zip またはフォルダからテーマを読み込むか、現在のテーマのコピーから始めます。"
+    },
+    "tools": {
+      "duplicate": "「{{name}}」を複製して新しいテーマにする",
+      "open_folder": "テーマフォルダを開く",
+      "guide": "テーマの作り方",
+      "duplicated_web": "{{file}} をダウンロードしました。展開して theme.css を編集し、フォルダを読み込んでください。",
+      "duplicated_desktop": "テーマフォルダに「{{name}}」を作成しました。theme.css を保存するとすぐに反映されます。",
+      "duplicate_failed": "複製を作成できませんでした：{{error}}"
+    },
+    "theme_options": {
+      "title": "テーマのオプション",
+      "description": "{{name}} が提供しています。",
+      "reset": "オプションをリセット"
+    },
+    "ui_text": {
+      "title": "インターフェースの文字",
+      "description": "メニュー、ボタン、リスト、サイドバー、見出し。"
+    },
+    "latin_font": {
+      "title": "欧文フォント"
+    },
+    "ui_font": {
+      "inter": "デフォルト",
+      "system": "システム",
+      "serif": "セリフ",
+      "mono": "等幅"
+    },
+    "cjk_font": {
+      "title": "和文フォント",
+      "description": "漢字の字形。仮名とハングルもこれに従います。",
+      "sans": "ゴシック",
+      "serif": "明朝",
+      "kai": "楷書",
+      "built_in": "標準",
+      "local": "このデバイス",
+      "load_local": "このデバイスのフォントを表示…",
+      "loading": "フォントを探しています…",
+      "none": "このデバイスに漢字を含むフォントはありません。",
+      "load_failed": "このデバイスのフォントを読み込めませんでした。",
+      "sample": "永和九年 いろは"
+    },
+    "follow_ui": "インターフェースと同じ",
+    "theme_font": "テーマのフォント",
+    "font_size": {
+      "title": "文字サイズ",
+      "description": "文字だけを拡大します。余白とレイアウトは変わりません。",
+      "value": "{{size}} px",
+      "default": "{{size}} px · デフォルト"
+    },
+    "content_text": {
+      "title": "本文の文字",
+      "description": "課題の説明、コメント、チャット、ドキュメントの本文。",
+      "sample": "説明やコメントはじっくり読むものなので、読みやすい書体にできます。リストやボタンはコンパクトなままです。"
+    },
+    "code_font": {
+      "title": "コードフォント",
+      "description": "コードブロック、インラインコード、ログ。",
+      "geist": "デフォルト",
+      "jetbrains": "合字",
+      "system": "システム等幅"
+    },
+    "content_size": {
+      "title": "文字サイズ",
+      "description": "本文だけ。初期設定ではインターフェースと同じです。",
+      "follow": "インターフェースの文字サイズに合わせる"
+    },
+    "content_leading": {
+      "title": "行の高さ",
+      "compact": "詰める",
+      "default": "標準",
+      "relaxed": "ゆったり"
+    },
+    "layout": {
+      "title": "レイアウトとアクセシビリティ"
+    },
+    "content_width": {
+      "title": "ページ幅",
+      "description": "タスク、ドキュメント、チャット、詳細ページの本文幅。狭いペインでは余白を自動で調整します。",
+      "standard": "標準",
+      "wide": "ワイド",
+      "full": "全幅",
+      "switched_toast": "ページ幅：{{width}}"
+    },
+    "density": {
+      "title": "表示密度",
+      "description": "リスト・検索・サイドバーの行の高さ、ボードと詳細ページの余白。",
+      "compact": "コンパクト",
+      "default": "標準",
+      "comfortable": "ゆったり"
+    },
+    "reduce_motion": {
+      "title": "視差効果を減らす",
+      "description": "アニメーションとトランジションをオフにします。オフでもシステム設定は適用されます。"
+    },
+    "high_contrast": {
+      "title": "コントラストを上げる",
+      "description": "補助テキストを濃く、枠線をはっきりさせます。"
+    }
+  },
+  "notifications": {
+    "title": "インボックス",
+    "description": "「作業」サイドバーのインボックスに届くイベントを選びます。オフにしたイベントは通知を作らず、オンに戻しても見逃した通知は戻りません。",
+    "categories": {
+      "direct": "あなたに関するもの",
+      "issues": "購読中のタスク",
+      "projects": "購読中のプロジェクト",
+      "agents": "エージェント"
+    },
+    "others_issues": {
+      "label": "他の人のタスク",
+      "description": "他の人やそのエージェントに割り当てられたタスクで、作成・コメント・メンションによりフォローしているものです。重要な更新には、@メンション、参加したスレッドへの返信、および「ステータス変更」がオンの場合に確認が必要なステータス（レビュー中、ブロック中、完了）が含まれます。",
+      "key_updates": "重要な更新のみ",
+      "all": "すべてのアクティビティ"
+    },
+    "leaving": {
+      "title": "インボックスから外れるとき",
+      "description": "既読にしてもインボックスからは消えません。",
+      "manual_label": "手動でアーカイブ",
+      "manual_description": "サイドバーの行、または通知の上部から",
+      "manual_value": "いつでも",
+      "auto_label": "自分が対応したタスクをアーカイブ",
+      "auto_description": "自分の操作だけが対象です。新しい通知が届くとタスクは戻ってきます。",
+      "auto_presets": {
+        "never": "しない",
+        "completed": "完了したとき",
+        "handled": "完了またはエージェントを起動したとき",
+        "custom": "カスタム",
+        "custom_item": "カスタム..."
+      },
+      "auto_recommended": "おすすめ",
+      "auto_groups": {
+        "settle": "対応",
+        "tidy": "整理"
+      },
+      "auto_actions": {
+        "completed": "完了",
+        "agent_trigger": "エージェントを起動",
+        "comment": "返信",
+        "status": "ステータスを進める",
+        "assignee": "担当者変更",
+        "priority": "優先度変更",
+        "project": "プロジェクト変更",
+        "dates": "日付変更",
+        "labels": "ラベル変更"
+      },
+      "archived_label": "アーカイブ済みの通知",
+      "archived_description": "ここから見つけてアーカイブを解除できます",
+      "archived_action": "アーカイブ済みを表示"
+    },
+    "toast_failed": "通知設定を更新できませんでした",
+    "groups": {
+      "assignments": {
+        "label": "担当の割り当て",
+        "description": "タスクの担当者に割り当てられたとき、または解除されたとき"
+      },
+      "status_changes": {
+        "label": "ステータス変更",
+        "description": "フォロー中のタスクのステータスが変わったとき（例: 未着手、進行中、完了）"
+      },
+      "comments": {
+        "label": "コメント",
+        "description": "フォロー中のタスクに新しいコメントが付いたとき"
+      },
+      "squad_handoffs": {
+        "label": "スクワッド内の引き継ぎを含める",
+        "description": "スクワッドのリーダーとエージェントが作業を受け渡すコメントです。@メンション、エージェントの実行失敗、スクワッドが作業を終えたときの最終報告は引き続き通知されます。"
+      },
+      "mentions": {
+        "label": "メンション",
+        "description": "誰かがあなたを @メンションしたとき（@all と @squad を含む）"
+      },
+      "reactions": {
+        "label": "リアクション",
+        "description": "あなたが作成したタスクや書いたコメントに誰かがリアクションしたとき"
+      },
+      "updates": {
+        "label": "優先度と期限",
+        "description": "フォロー中のタスクの優先度や期限が変わったとき"
+      },
+      "new_issues": {
+        "label": "新しいタスク",
+        "description": "購読中のプロジェクトでタスクが作成されたとき"
+      },
+      "agent_activity": {
+        "label": "エージェントのアクティビティ",
+        "description": "エージェントの実行が失敗したとき、またはエージェントが求めたアプリ操作がブロックされたか期限切れになったとき"
+      },
+      "chat_replies": {
+        "label": "チャットの返信を含める"
+      }
+    },
+    "system": {
+      "title": "システム通知",
+      "label": "Multica がバックグラウンドにあるときにシステム通知を表示"
+    },
+    "browser": {
+      "label": "ブラウザ通知",
+      "hint": "受信トレイの通知とチャットの返信のバナー表示を、このブラウザに許可します。",
+      "enable": "有効にする",
+      "granted": "このブラウザは通知バナーを表示できます。",
+      "denied": "ブラウザによってブロックされています。ブラウザの設定でこのサイトの通知を許可してください。",
+      "enabled_badge": "有効"
+    }
+  },
+  "labs": {
+    "toast_failed": "設定を更新できませんでした"
+  },
+  "repositories": {
+    "section_title": "リポジトリ",
+    "description": "エージェントはこれらのリポジトリでコードを扱えます。",
+    "url_placeholder": "https://git.example.com/org/repo.git または git@git.example.com:org/repo.git",
+    "description_placeholder": "説明（例: Go バックエンド + Next.js フロントエンド）",
+    "add": "リポジトリを追加",
+    "connect_github": "GitHub に接続",
+    "choose_from_github": "GitHub から選択",
+    "github_browse_not_configured": "リポジトリの参照には GITHUB_APP_ID と GITHUB_APP_PRIVATE_KEY が必要です。",
+    "github_connect_failed": "GitHub に接続できませんでした。もう一度お試しください。",
+    "github_picker_title": "GitHub リポジトリを選択",
+    "github_picker_description": "既存の手動設定は変更されません。",
+    "github_account": "GitHub アカウント",
+    "github_search_placeholder": "読み込み済みのリポジトリを検索",
+    "github_loading": "リポジトリを読み込み中…",
+    "github_load_failed": "GitHub からリポジトリを読み込めませんでした。インストール権限を確認して再試行してください。",
+    "github_empty": "このインストールでアクセスできるリポジトリはありません。",
+    "github_no_search_results": "読み込み済みのリポジトリに一致するものがありません。",
+    "github_private": "非公開",
+    "github_archived": "アーカイブ済み",
+    "github_added": "追加済み",
+    "github_load_more": "さらに読み込む",
+    "github_selected_count": "{{count}} 件選択",
+    "github_cancel": "キャンセル",
+    "github_import": "{{count}} 件のリポジトリを追加",
+    "github_import_other": "{{count}} 件のリポジトリを追加",
+    "save": "保存",
+    "saving": "保存中...",
+    "empty": "まだリポジトリがありません。",
+    "edit_aria": "リポジトリを編集",
+    "delete_confirm_title": "リポジトリを削除しますか？",
+    "delete_confirm_description": "このリポジトリはワークスペースから直ちに削除されます。",
+    "delete_confirm_cancel": "キャンセル",
+    "delete_confirm_action": "リポジトリを削除",
+    "manage_hint": "リポジトリを管理できるのは admin と owner のみです。",
+    "toast_save_failed": "リポジトリを保存できませんでした",
+    "add_manually": "URL を入力...",
+    "add_title": "リポジトリを追加",
+    "edit_title": "リポジトリを編集",
+    "edit": "編集",
+    "url_label": "リポジトリ URL",
+    "description_label": "説明",
+    "duplicate": "このリポジトリは追加済みです。",
+    "actions_aria": "{{url}} の操作"
   }
 }

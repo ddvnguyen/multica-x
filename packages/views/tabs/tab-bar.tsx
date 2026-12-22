@@ -360,6 +360,7 @@ function SortableTabItemView({
   // as an unpinned tab. Pin/Unpin is reachable via the hover action button
   // below and the right-click menu.
   const showCloseButton = !tab.pinned && !isOnly;
+  const actionSlotKey = showCloseButton ? "with-close" : "pin-only";
   const [isEntering, setIsEntering] = useState(isNew && !shouldReduceMotion);
   const [showAddedHighlight, setShowAddedHighlight] = useState(isNew);
 
@@ -401,40 +402,69 @@ function SortableTabItemView({
       <ChatTabLeading state={chatState}>
         <ResourceLeadingVisual visual={visual} />
       </ChatTabLeading>
+      {/* Reserve right clearance before Pin/Close fade in, and hold it until
+          they fade out, so the title's own mask never overlaps the icons on
+          any transition frame or translucent/glass tab. Keying both the title
+          slot and action cluster on actionSlotKey keeps them in lockstep when
+          Close mounts or unmounts (sole tab -> 2 tabs while hovered, or
+          moving quickly from a sole tab to click New Tab mid-fade-out). */}
       <span
-        className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left"
-        style={{
-          maskImage: "linear-gradient(to right, black calc(100% - 12px), transparent)",
-          WebkitMaskImage: "linear-gradient(to right, black calc(100% - 12px), transparent)",
-        }}
+        key={actionSlotKey}
+        data-tab-title-slot
+        className={cn(
+          "min-w-0 flex-1 transition-[padding-right] duration-75 delay-75 ease-ui-out motion-reduce:transition-none",
+          "group-hover:duration-75 group-hover:delay-0 group-active:duration-75 group-active:delay-0",
+          showCloseButton
+            ? "group-hover:pr-7 group-active:pr-7"
+            : "group-hover:pr-3 group-active:pr-3",
+        )}
       >
-        {stripLabel}
+        <span
+          className="block w-full overflow-hidden whitespace-nowrap text-left"
+          style={{
+            maskImage: "linear-gradient(to right, black calc(100% - 12px), transparent)",
+            WebkitMaskImage: "linear-gradient(to right, black calc(100% - 12px), transparent)",
+          }}
+        >
+          {stripLabel}
+        </span>
       </span>
       {/* group-active keeps Pin/Close shown while pressed. In macOS fullscreen on a
           secondary display, Electron sends an offset pointermove right after
           pointerdown (electron/electron#55100); that drops :hover, hides the
           button before mouseup, and the click lands on the tab instead. */}
       <span
-        onClick={handleTogglePin}
-        onPointerDown={stopDragOnAction}
-        role="button"
-        aria-label={pinLabel}
-        title={pinLabel}
-        className="hidden size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors group-hover:flex group-active:flex hover:bg-muted-foreground/20 hover:text-foreground"
+        key={`actions-${actionSlotKey}`}
+        data-tab-actions
+        className={cn(
+          "pointer-events-none absolute inset-y-1.5 right-1.5 flex items-center gap-0.5",
+          "opacity-0 transition-opacity duration-[60ms] delay-0 ease-ui-in motion-reduce:transition-none",
+          "group-hover:opacity-100 group-hover:duration-100 group-hover:delay-75 group-hover:ease-ui-out",
+          "group-active:opacity-100 group-active:duration-100 group-active:delay-75 group-active:ease-ui-out",
+        )}
       >
-        {tab.pinned ? <PinOff className="size-2.5" /> : <Pin className="size-2.5" />}
-      </span>
-      {showCloseButton && (
         <span
-          onClick={handleClose}
+          onClick={handleTogglePin}
           onPointerDown={stopDragOnAction}
           role="button"
-          aria-label={closeLabel}
-          className="hidden size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors group-hover:flex group-active:flex hover:bg-muted-foreground/20 hover:text-foreground"
+          aria-label={pinLabel}
+          title={pinLabel}
+          className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors duration-100 ease-ui-out motion-reduce:transition-none group-hover:pointer-events-auto group-active:pointer-events-auto hover:bg-muted-foreground/20 hover:text-foreground"
         >
-          <X className="size-2.5" />
+          {tab.pinned ? <PinOff className="size-2.5" /> : <Pin className="size-2.5" />}
         </span>
-      )}
+        {showCloseButton && (
+          <span
+            onClick={handleClose}
+            onPointerDown={stopDragOnAction}
+            role="button"
+            aria-label={closeLabel}
+            className="pointer-events-none flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors duration-100 ease-ui-out motion-reduce:transition-none group-hover:pointer-events-auto group-active:pointer-events-auto hover:bg-muted-foreground/20 hover:text-foreground"
+          >
+            <X className="size-2.5" />
+          </span>
+        )}
+      </span>
     </button>
   );
 

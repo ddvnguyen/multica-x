@@ -216,6 +216,7 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.RecordTierParkFailover("engineer", "local")
 	m.RecordTierExhausted("engineer", "local")
 	m.RecordDelegatedFailureSuppressed("runtime_recovery")
+	m.RecordAPIRateLimitDecision("pat", "reject")
 	m.ObserveRuntimeSweepStage(RuntimeSweepStageLiveness, time.Second, 2, 1)
 
 	families, err := registry.Gather()

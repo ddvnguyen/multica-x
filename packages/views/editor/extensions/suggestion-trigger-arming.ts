@@ -41,9 +41,9 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
  */
 
 /** Trigger characters any suggestion in this editor listens for. `#` is the
- * M-359 tier pick (after an `@agent` pill); like `@` and `/` it opens only
+ * M-359 tier pick (after an `@agent` pill); like `@`, `/` and `$` it opens only
  * when actually typed, never on paste. */
-const TRIGGER_CHARS = new Set(["@", "/", "#"]);
+const TRIGGER_CHARS = new Set(["@", "/", "#", "$"]);
 
 /**
  * Latest armed position per editor.

@@ -108,6 +108,7 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
     statuses: Object.values(CATALOG),
     activeStatuses: Object.values(CATALOG),
     categoryOf: (key: string) => CATALOG[key]?.category ?? "unstarted",
+    isParked: (key: string) => key === "backlog",
     labelOf: (key: string) => CATALOG[key]?.name ?? key,
     entryOf: (key: string) => CATALOG[key],
     colorOf: (key: string) => CATALOG[key]?.is_system ? null : CATALOG[key]?.color ?? null,

@@ -6,7 +6,7 @@ import {
   useCreateIssueStatus,
   useUpdateIssueStatus,
 } from "@multica/core/issue-statuses/mutations";
-import { normalizeIssueStatusCategory } from "@multica/core/issue-statuses/queries";
+import { isIssueStatusEntryParked, normalizeIssueStatusCategory } from "@multica/core/issue-statuses/queries";
 import { ALL_STATUSES } from "@multica/core/issues/config";
 import { ISSUE_STATUS_ICONS } from "@multica/core/types/issue-status";
 import { isImeComposing } from "@multica/core/utils";
@@ -18,6 +18,7 @@ import type {
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
+import { Switch } from "@multica/ui/components/ui/switch";
 import { Label as FieldLabel } from "@multica/ui/components/ui/label";
 import {
   Dialog,
@@ -43,6 +44,7 @@ interface StatusDraft {
   category: IssueStatusCategory;
   color: string;
   icon: IssueStatusIcon | "";
+  parksAgent: boolean;
 }
 
 const EMPTY_DRAFT: StatusDraft = {
@@ -51,6 +53,7 @@ const EMPTY_DRAFT: StatusDraft = {
   category: "unstarted",
   color: COLOR_PICKER_PRESETS[6]!,
   icon: "",
+  parksAgent: false,
 };
 
 /**
@@ -97,10 +100,13 @@ export function StatusEditorDialog({
             color: status.color,
             icon: ISSUE_STATUS_ICONS.includes(status.icon as IssueStatusIcon)
               ? status.icon as IssueStatusIcon : "",
+            parksAgent: isIssueStatusEntryParked(status.key, status),
           }
         : { ...EMPTY_DRAFT, category: category ?? "unstarted" },
     );
   }, [status, category, open]);
+
+  const isTerminalDraft = draft.category === "done" || draft.category === "closed";
 
   const submit = () => {
     const name = draft.name.trim();
@@ -117,6 +123,7 @@ export function StatusEditorDialog({
           name,
           description: draft.description.trim(),
           color: draft.color,
+          ...(!isTerminalDraft ? { parks_agent: draft.parksAgent } : {}),
           // Preserve an unknown future icon when only other fields are edited.
           ...(iconChanged ? { icon: draft.icon } : {}),
         },
@@ -131,6 +138,7 @@ export function StatusEditorDialog({
         category: draft.category,
         color: draft.color,
         icon: draft.icon,
+        parks_agent: isTerminalDraft ? false : draft.parksAgent,
       },
       {
         onSuccess: (created) => {
@@ -227,6 +235,27 @@ export function StatusEditorDialog({
                   : t(($) => $.issue_statuses.categories[draft.category])}
               </p>
             </div>
+            {!isTerminalDraft && (
+              <div className="flex items-start justify-between gap-4 rounded-md border border-surface-border px-3 py-2.5">
+                <div className="space-y-0.5">
+                  <FieldLabel htmlFor="status-auto-start">
+                    {t(($) => $.issue_statuses.auto_start_label)}
+                  </FieldLabel>
+                  <p className="text-caption text-muted-foreground">
+                    {draft.parksAgent
+                      ? t(($) => $.issue_statuses.auto_start_off_hint)
+                      : t(($) => $.issue_statuses.auto_start_on_hint)}
+                  </p>
+                </div>
+                <Switch
+                  id="status-auto-start"
+                  checked={!draft.parksAgent}
+                  onCheckedChange={(checked) =>
+                    setDraft((current) => ({ ...current, parksAgent: !checked }))
+                  }
+                />
+              </div>
+            )}
             <div className="space-y-2">
               <FieldLabel htmlFor="status-description">
                 {t(($) => $.issue_statuses.editor.description)}
