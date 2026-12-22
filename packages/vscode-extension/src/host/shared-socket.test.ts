@@ -42,7 +42,10 @@ describe("SharedSocket workspace", () => {
     });
     const socket = new SharedSocket({ getContext: context, log: () => {} });
     await socket.refresh();
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await vi.waitFor(() => expect(seenUrls.length).toBe(1), {
+      timeout: 5000,
+      interval: 20,
+    });
     expect(seenUrls.length).toBe(1);
     expect(seenUrls[0]).toContain("workspace_slug=moct");
     socket.dispose();
