@@ -26,8 +26,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/util"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
@@ -449,12 +449,12 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 			failed.AgentID,
 			failed.TriggerCommentID,
 			failed.CoalescedCommentIds,
-			false, // isLeader
+			false,         // isLeader
 			pgtype.UUID{}, // squadID
-			false, // forceFreshSession
+			false,         // forceFreshSession
 			handoffNote,
 			failed.OriginatorUserID,
-			pgtype.UUID{},        // rerunOfTaskID
+			pgtype.UUID{}, // rerunOfTaskID
 			origin,
 			false, // freshRerun
 			false, // workflowHandoff
@@ -837,6 +837,7 @@ func (s *TaskService) failoverChatTierRun(ctx context.Context, failed db.AgentTa
 		TierQualityUnverified:  pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
 		Priority:               failed.Priority,
 		ChatSessionID:          failed.ChatSessionID,
+		ChatInputTaskID:        failed.ChatInputTaskID,
 		InitiatorUserID:        failed.InitiatorUserID,
 		OriginatorUserID:       failed.OriginatorUserID,
 		AccountableUserID:      failed.AccountableUserID,

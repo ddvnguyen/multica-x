@@ -1158,7 +1158,7 @@ WITH enqueue_agent AS MATERIALIZED (
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
-    agent_id, runtime_id, issue_id, status, priority, chat_session_id,
+    agent_id, runtime_id, issue_id, status, priority, chat_session_id, chat_input_task_id,
     initiator_user_id, originator_user_id, accountable_user_id, force_fresh_session, runtime_mcp_overlay,
     runtime_connected_apps, originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
     fire_at, channel_context_revision,
@@ -1174,7 +1174,7 @@ INSERT INTO agent_task_queue (
 SELECT
     sqlc.arg(agent_id), enqueue_agent.runtime_id, NULL,
     CASE WHEN sqlc.narg('fire_at')::timestamptz IS NULL THEN 'queued' ELSE 'deferred' END,
-    sqlc.arg(priority), sqlc.narg(chat_session_id), sqlc.narg(initiator_user_id),
+    sqlc.arg(priority), sqlc.narg(chat_session_id), sqlc.narg('chat_input_task_id')::uuid, sqlc.narg(initiator_user_id),
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
     COALESCE(sqlc.narg('force_fresh_session')::boolean, FALSE),

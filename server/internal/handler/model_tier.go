@@ -263,31 +263,31 @@ type modelTierInput struct {
 
 func (in *modelTierInput) UnmarshalJSON(data []byte) error {
 	type alias struct {
-		Name                 *string                `json:"name"`
-		Idx                  *int                   `json:"idx"`
-		RuntimeID            *string                `json:"runtime_id"`
-		Provider             *string                `json:"provider"`
-		Model                *string                `json:"model"`
-		ThinkingLevel        *string                `json:"thinking_level"`
-		ServiceTier          *string                `json:"service_tier"`
-		Cost                 any                    `json:"cost"`
-		Quality              *int                   `json:"quality"`
-		ProviderSlots        *int                   `json:"provider_slots"`
-		Enabled              *bool                  `json:"enabled"`
-		Roles                []string               `json:"roles"`
-		RoleSettings         []ModelTierRoleSetting `json:"role_settings"`
-		ManualOnly           *bool                  `json:"manual_only"`
-		AutoPick             *bool                  `json:"auto_pick"`
-		AllowFallback        *bool                  `json:"allow_fallback"`
-		QuotaKind            *string                `json:"quota_kind"`
-		QuotaKinds           []string               `json:"quota_kinds"`
-		CtxMaxTokens         *int                   `json:"ctx_max_tokens"`
-		CompactAtPct         *int                   `json:"compact_at_pct"`
+		Name                  *string                `json:"name"`
+		Idx                   *int                   `json:"idx"`
+		RuntimeID             *string                `json:"runtime_id"`
+		Provider              *string                `json:"provider"`
+		Model                 *string                `json:"model"`
+		ThinkingLevel         *string                `json:"thinking_level"`
+		ServiceTier           *string                `json:"service_tier"`
+		Cost                  any                    `json:"cost"`
+		Quality               *int                   `json:"quality"`
+		ProviderSlots         *int                   `json:"provider_slots"`
+		Enabled               *bool                  `json:"enabled"`
+		Roles                 []string               `json:"roles"`
+		RoleSettings          []ModelTierRoleSetting `json:"role_settings"`
+		ManualOnly            *bool                  `json:"manual_only"`
+		AutoPick              *bool                  `json:"auto_pick"`
+		AllowFallback         *bool                  `json:"allow_fallback"`
+		QuotaKind             *string                `json:"quota_kind"`
+		QuotaKinds            []string               `json:"quota_kinds"`
+		CtxMaxTokens          *int                   `json:"ctx_max_tokens"`
+		CompactAtPct          *int                   `json:"compact_at_pct"`
 		ContextCeilingTokens  *int                   `json:"context_ceiling_tokens"`
 		FirstOutputTimeoutSec *int                   `json:"first_output_timeout_sec"`
-		CustomArgs           []string               `json:"custom_args"`
-		CostModel            *string                `json:"cost_model"`
-		CostConfig           json.RawMessage        `json:"cost_config"`
+		CustomArgs            []string               `json:"custom_args"`
+		CostModel             *string                `json:"cost_model"`
+		CostConfig            json.RawMessage        `json:"cost_config"`
 	}
 	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
@@ -2339,13 +2339,17 @@ func (h *Handler) UpdateModelTierMember(w http.ResponseWriter, r *http.Request) 
 		CooldownUntil:     params.CooldownUntil,
 		Enabled:           params.Enabled,
 	})
-	if err == nil && runtimeOrModelChanged {
-		_ = h.Queries.ResetModelTierMemberQuotaStrikes(r.Context(), memberUUID)
-		_ = h.Queries.ResetModelTierMemberIdleStrikes(r.Context(), memberUUID)
-	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update tier member")
 		return
+	}
+	if runtimeOrModelChanged {
+		if rerr := h.Queries.ResetModelTierMemberQuotaStrikes(r.Context(), memberUUID); rerr != nil {
+			slog.Warn("reset quota strikes failed", "member_id", memberUUID, "error", rerr)
+		}
+		if rerr := h.Queries.ResetModelTierMemberIdleStrikes(r.Context(), memberUUID); rerr != nil {
+			slog.Warn("reset idle strikes failed", "member_id", memberUUID, "error", rerr)
+		}
 	}
 	h.syncTierLegacyFromMembers(r, tier)
 	writeJSON(w, http.StatusOK, modelTierMemberToResponse(updated))
