@@ -1,7 +1,7 @@
 {
   "upstream_base": "c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b",
   "upstream_tag": "v0.16.1",
-  "modified_files": 1021,
-  "changed_lines": 72162,
-  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it."
+  "modified_files": 1024,
+  "changed_lines": 72169,
+  "note": "M-1098: +3 modified upstream files and +7 changed lines for Claude Opus 5.6 and Sonnet 5.6 picker catalog entries and pricing (server/pkg/agent/models.go, server/internal/metrics/pricing.go, packages/views/runtimes/utils.ts). Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline; lower this when a seam extraction shrinks the fork diff."
 }
