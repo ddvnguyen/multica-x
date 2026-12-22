@@ -16,7 +16,8 @@
     "views": "뷰",
     "reports": "리포트",
     "docs": "문서",
-    "decisions": "결정"
+    "decisions": "결정",
+    "threads": "Threads"
   },
   "tab": {
     "issue": "태스크",

@@ -62,6 +62,9 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	// M-1060: a digest key names the issue whose facts it exposes, so the same
 	// project visibility check applies as to any other issue object.
 	"context-summaries/{scope_id}": func(f *privateRouteFixture, _ string) string { return seedContextSummaryDigest(f) },
+	// M-1062: a thread id names the project thread whose policy it edits,
+	// so the same project visibility check applies.
+	"threads/{threadId}": func(f *privateRouteFixture, _ string) string { return seedThread(f) },
 }
 
 // outsideProjectParam is a route parameter that cannot name an object inside a
@@ -203,6 +206,9 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 	}},
 	"POST /api/tasks/{taskId}/reassign": {body: func(f *privateRouteFixture, _ string) string {
 		return fmt.Sprintf(`{"agent_id":%q}`, f.shared.agentID)
+	}},
+	"PUT /api/workspaces/{id}/mmx/threads/{threadId}/policy": {body: func(*privateRouteFixture, string) string {
+		return `{"allowed_agent_ids":[]}`
 	}},
 }
 

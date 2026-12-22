@@ -110,6 +110,7 @@ SELECT project_id,
 FROM issue
 WHERE workspace_id = sqlc.arg('workspace_id')::uuid
   AND project_id = ANY(sqlc.arg('project_ids')::uuid[])
+  AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = issue.id)
 GROUP BY project_id;
 
 -- name: ListProjectProgressIssues :many
@@ -121,7 +122,8 @@ SELECT id, status, assignee_type, assignee_id, created_at,
        )::uuid[] AS label_ids
 FROM issue
 WHERE workspace_id = sqlc.arg('workspace_id')::uuid
-  AND project_id = sqlc.arg('project_id')::uuid;
+  AND project_id = sqlc.arg('project_id')::uuid
+  AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = issue.id);
 
 -- name: ListIssueStatusChangesSince :many
 SELECT issue_id, details, created_at

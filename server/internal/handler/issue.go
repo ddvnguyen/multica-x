@@ -1011,6 +1011,8 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	if hiddenProjectsParam != "" {
 		issueWhere += " AND " + hiddenProjectPredicate("i.project_id", hiddenProjectsParam)
 	}
+	// M-1062: thread backing issues never surface in search results; each
+	// CTE below appends the exclusion outside this shared predicate.
 	// PostgreSQL otherwise inlines scalar LATERAL subqueries and recomputes the
 	// LOWER expressions for every flag. The OFFSET 0 fences cache the normalized
 	// title and description per issue row without materializing the whole CTE.
@@ -1033,7 +1035,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 			WHERE NOT %s
 			OFFSET 0
 		) lowered_issue_description ON TRUE
-		WHERE %s
+		WHERE %s AND `+mmxThreadExclusionPredicate+`
 	)`, strings.Join(issueFlagColumns, ",\n\t\t\t"), titleMatchExpr, issueWhere)
 
 	// Comments are also scanned once, workspace-first. This intentionally avoids
@@ -1105,6 +1107,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 			" AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id AND %s)",
 			issueWhere,
 		)
+		commentWhere += " AND " + mmxThreadCommentExclusionPredicate
 	}
 
 	// PostgreSQL otherwise inlines this scalar LATERAL subquery and recomputes
@@ -1833,7 +1836,7 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build dynamic SQL — same approach as ListGroupedIssues.
-	where := []string{"i.workspace_id = $1"}
+	where := []string{"i.workspace_id = $1", mmxThreadExclusionPredicate}
 	if r.URL.Query().Get("blocked") == "true" {
 		where = append(where, blockedIssuePredicate)
 	}
@@ -2327,7 +2330,7 @@ func (h *Handler) ListGroupedIssues(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	where := []string{"i.workspace_id = $1"}
+	where := []string{"i.workspace_id = $1", mmxThreadExclusionPredicate}
 	if r.URL.Query().Get("blocked") == "true" {
 		where = append(where, blockedIssuePredicate)
 	}
@@ -4380,6 +4383,13 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	userID := requestUserID(r)
 	workspaceID := uuidToString(prevIssue.WorkspaceID)
 
+	// M-1062: thread backing issues are system-owned; refuse manual edits
+	// (status, assignee, title, ...) through the normal issue API.
+	if h.isMmxThreadIssue(r.Context(), prevIssue.WorkspaceID, prevIssue.ID) {
+		writeError(w, http.StatusForbidden, "thread issues cannot be modified")
+		return
+	}
+
 	// Read body as raw bytes so we can detect which fields were explicitly sent.
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -5164,6 +5174,12 @@ func (h *Handler) DeleteIssue(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	issue, ok := h.loadIssueForUser(w, r, id)
 	if !ok {
+		return
+	}
+	// M-1062: thread backing issues cannot be deleted through the normal
+	// issue API; they live and die with their mmx_thread row.
+	if h.isMmxThreadIssue(r.Context(), issue.WorkspaceID, issue.ID) {
+		writeError(w, http.StatusForbidden, "thread issues cannot be deleted")
 		return
 	}
 	if !h.requireIssueDeletion(w, r, issue.WorkspaceID, []db.Issue{issue}) {

@@ -15,7 +15,8 @@
     "settings": "Configurações",
     "views": "Visualizações",
     "reports": "Relatórios",
-    "docs": "Documentos"
+    "docs": "Documentos",
+    "threads": "Threads"
   },
   "tab": {
     "issue": "Tarefa",

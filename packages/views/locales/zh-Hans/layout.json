@@ -16,7 +16,8 @@
     "views": "视图",
     "reports": "反馈报告",
     "docs": "知识库",
-    "decisions": "决策"
+    "decisions": "决策",
+    "threads": "Threads"
   },
   "tab": {
     "issue": "任务",

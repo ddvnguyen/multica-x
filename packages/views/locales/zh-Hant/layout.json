@@ -16,7 +16,8 @@
     "views": "檢視",
     "reports": "回饋報告",
     "docs": "知識庫",
-    "decisions": "決策"
+    "decisions": "決策",
+    "threads": "Threads"
   },
   "tab": {
     "issue": "任務",

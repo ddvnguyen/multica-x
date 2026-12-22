@@ -2078,6 +2078,16 @@ type MmxContextSummary struct {
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
 
+type MmxThread struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	ProjectID       pgtype.UUID        `json:"project_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	AllowedAgentIds []pgtype.UUID      `json:"allowed_agent_ids"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
 type MoctPendingNotified struct {
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	RecordID    string             `json:"record_id"`
