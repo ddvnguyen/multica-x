@@ -24,9 +24,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// Upstream release the fork last synced to (v0.16.1, M-963). This commit is an
+// Upstream release the fork last synced to (v0.17.0, M-1068). This commit is an
 // ancestor of multica-moct, so a CI checkout can fetch it from origin.
-export const DEFAULT_UPSTREAM_BASE = "c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b";
+export const DEFAULT_UPSTREAM_BASE = "1d0a81802feb37dd60091fd7c365a6035c1ed99e";
 export const DEFAULT_BASELINE = "docs/moct-x/fork-diff-baseline.json";
 
 export function parseNumstat(output) {
@@ -112,7 +112,7 @@ function main(argv) {
   if (opts.write) {
     const baseline = {
       upstream_base: baseSha,
-      upstream_tag: "v0.16.1",
+      upstream_tag: "v0.17.0",
       modified_files: result.modifiedFiles,
       changed_lines: result.changedLines,
       note: "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it.",

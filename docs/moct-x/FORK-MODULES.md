@@ -9,8 +9,8 @@ changed-line count above the recorded baseline fails the CI ratchet.
 ## CI diff ratchet
 
 `scripts/check-mmx-diff-ratchet.mjs` runs in the `changes` job of
-`.github/workflows/ci.yml` on every PR/push. It fetches upstream `v0.16.1`
-(`c0409c266`), counts upstream files that differ from it and the added +
+`.github/workflows/ci.yml` on every PR/push. It fetches upstream `v0.17.0`
+(`1d0a81802`), counts upstream files that differ from it and the added +
 deleted lines in those files, and fails when either count exceeds the
 recorded baseline in `docs/moct-x/fork-diff-baseline.json`. Fork-only new
 files are ignored. After an upstream sync or a seam extraction that shrinks
