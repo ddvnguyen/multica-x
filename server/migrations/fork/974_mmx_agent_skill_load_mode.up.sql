@@ -9,9 +9,8 @@
 -- explicit load mode and defaults to 'preload', preserving legacy behaviour
 -- for every skill bound before this table existed.
 --
--- Numbered 974 to coordinate after M-1060 (972) / M-1062 (973). NOTE: open
--- PRs #622 (M-982) and #624 (M-1060) also claim 972-974; the merge order must
--- renumber this migration if another lands first.
+-- Numbered 974 to coordinate after M-1060 (972) / M-1062 (973). Slot 974 is free
+-- on the multica-moct tip.
 CREATE TABLE IF NOT EXISTS mmx_agent_skill_load_mode (
     agent_id UUID NOT NULL,
     skill_id UUID NOT NULL,
