@@ -658,6 +658,88 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# Phase 9d — central session hub row in the lane web profile (S6)
+# ---------------------------------------------------------------------------
+# `@multica-ai/dsh-session-hub` is the server half of the multi-machine session
+# hub: it appends worker events to a live DSH Session so Web UI live-follow and
+# the SQLite persistence writer see them. It is a second host row in the same
+# web profile as the board plugin, built by build-session-hub-bundle.sh. Its
+# secret token stays in the unit env, never in the row patch file.
+log "phase 9d: dsh-session-hub row"
+if [ -z "${DSH_Z_SESSION_HUB_BUNDLE:-}" ] || [ ! -f "$DSH_Z_SESSION_HUB_BUNDLE/lib/index.js" ]; then
+  log "skip session hub: DSH_Z_SESSION_HUB_BUNDLE unset or empty — run deploy/dsh-z/build-session-hub-bundle.sh from a built checkout"
+elif [ -z "${DSH_Z_WEB_UNIT:-}" ] || ! have_user_unit "$DSH_Z_WEB_UNIT"; then
+  log "skip session hub config: $DSH_Z_WEB_UNIT is not an existing user unit; install manually with:"
+  log "  DSH_HOME=$LANE_HOME $DSH_BIN plugin --profile web add $DSH_Z_SESSION_HUB_BUNDLE"
+else
+  HUB_DSH_BIN="${DSH_Z_DSH_BIN:-}"
+  [ -z "$HUB_DSH_BIN" ] && HUB_DSH_BIN="$(command -v dsh 2>/dev/null || true)"
+  HUB_WEB_HOME="$LANE_HOME"
+  HUB_WEB_PROFILE="$HUB_WEB_HOME/profiles/web"
+  if [ -z "$HUB_DSH_BIN" ]; then
+    log "WARN: no dsh on PATH; skip session hub install into $HUB_WEB_PROFILE"
+  else
+    dsh_hub_plugin_bin() {
+      DSH_HOME="$HUB_WEB_HOME" HOME="$HUB_WEB_HOME" PATH="$SCRIPT_DIR/pnpm-shim:$PATH" \
+        "$HUB_DSH_BIN" plugin --profile web "$@"
+    }
+    hub_installed="$HUB_WEB_PROFILE/node_modules/@multica-ai/dsh-session-hub/package.json"
+    if [ -f "$hub_installed" ] && diff -q "$DSH_Z_SESSION_HUB_BUNDLE/package.json" "$hub_installed" >/dev/null 2>&1; then
+      log "@multica-ai/dsh-session-hub already installed in $HUB_WEB_PROFILE"
+    else
+      log "installing @multica-ai/dsh-session-hub into $HUB_WEB_PROFILE"
+      dsh_hub_plugin_bin add "$DSH_Z_SESSION_HUB_BUNDLE" >/dev/null
+      touch "$LANE_ROOT/data/.plugin-changed"
+    fi
+  fi
+
+  # Row config: no token here (patch files are world-readable). The durable
+  # cursor file lives under the lane data dir so a hub restart dedupes replays.
+  umask 022
+  {
+    echo "- id: dsh-session-hub"
+    echo "  name: '@multica-ai/dsh-session-hub'"
+    echo "  config:"
+    echo "    token: ''"
+    echo "    cursorPath: $LANE_ROOT/data/session-hub-cursors.json"
+    echo "    maxBodyBytes: 33554432"
+  } > "$LANE_ROOT/data/dsh-session-hub-row.yml"
+
+  HUB_TOKEN="${MULTICA_DSH_HUB_TOKEN:-}"
+  [ -n "$HUB_TOKEN" ] || log "WARN: MULTICA_DSH_HUB_TOKEN is empty; session hub routes will answer 503 until configured"
+  umask 077
+  if [ -f "$LANE_ROOT/data/dsh-web.env" ]; then
+    grep -q '^MULTICA_DSH_HUB_TOKEN=' "$LANE_ROOT/data/dsh-web.env" \
+      || echo "MULTICA_DSH_HUB_TOKEN=$HUB_TOKEN" >> "$LANE_ROOT/data/dsh-web.env"
+  else
+    echo "MULTICA_DSH_HUB_TOKEN=$HUB_TOKEN" > "$LANE_ROOT/data/dsh-web.env"
+  fi
+  umask 022
+
+  # Extend the web unit's --patch chain with the hub row. Keep both possible
+  # chain shapes: phase 9c may not have added the board row on this host.
+  HUB_UNIT_FILE=""
+  for hub_unit_candidate in \
+    "$REAL_HOME/.config/systemd/user/$DSH_Z_WEB_UNIT" \
+    "/etc/systemd/user/$DSH_Z_WEB_UNIT" \
+    "$REAL_HOME/.local/share/systemd/user/$DSH_Z_WEB_UNIT"; do
+    if [ -f "$hub_unit_candidate" ]; then HUB_UNIT_FILE="$hub_unit_candidate"; break; fi
+  done
+  if [ -n "$HUB_UNIT_FILE" ]; then
+    if ! grep -q "dsh-session-hub-row.yml" "$HUB_UNIT_FILE"; then
+      if grep -q "multica-row.yml" "$HUB_UNIT_FILE"; then
+        sed -i "s|--patch $LANE_ROOT/data/multica-row.yml|--patch $LANE_ROOT/data/multica-row.yml --patch $LANE_ROOT/data/dsh-session-hub-row.yml|" "$HUB_UNIT_FILE"
+      else
+        sed -i "s|--patch $LANE_ROOT/data/overlay.yml|--patch $LANE_ROOT/data/overlay.yml --patch $LANE_ROOT/data/dsh-session-hub-row.yml|" "$HUB_UNIT_FILE"
+      fi
+    fi
+    systemctl --user daemon-reload
+  else
+    log "WARN: cannot locate the unit file of $DSH_Z_WEB_UNIT; wire the hub row patch manually"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
 # Phase 10 — verify
 # ---------------------------------------------------------------------------
 log "phase 10: verify"

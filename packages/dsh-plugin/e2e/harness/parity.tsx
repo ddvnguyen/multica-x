@@ -129,9 +129,12 @@ function islandBoundary(): Boundary {
   const surface = document.createElement("div");
   surface.className = "multica-island-surface";
   // `mountIsland` follows the shell's theme by toggling this class on the
-  // surface; the fork's `.dark` token block is a class rule, so it lands here
-  // rather than on the host.
-  if (dark) surface.classList.add("dark");
+  // host and the surface: the token block matches the host, the `dark:`
+  // utilities an ancestor inside the shadow tree.
+  if (dark) {
+    host.classList.add("dark");
+    surface.classList.add("dark");
+  }
   const root = document.createElement("div");
   root.className = "multica-island-root";
   root.dataset.parityRoot = "";
@@ -144,6 +147,8 @@ function islandBoundary(): Boundary {
   const seat = createPopupSeat(document);
   const portalHost = seat.portalHost;
   portalHost.classList.toggle("dark", dark);
+  seat.element.classList.toggle("dark", dark);
+  seat.onRebuilt((next) => next.classList.toggle("dark", dark));
 
   // The guard production installs on the island's root, and on the portal
   // container its overlays render into (a dialog's input is not a child of the

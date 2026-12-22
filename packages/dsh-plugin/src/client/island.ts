@@ -15,6 +15,7 @@ import { installPropertyRules } from "./property-shim";
 import { installIslandFonts } from "./fonts";
 import { mountAppearanceIsland, applyAppearanceTo } from "./appearance-island";
 import { swallowShellShortcuts } from "./shell-keys";
+import { islandPrefersDark, subscribeThemeMode } from "./theme-mode";
 
 /**
  * The React 19 island.
@@ -183,7 +184,7 @@ export function mountIsland(host: HTMLElement, options: MountIslandOptions = {})
   shadow.append(style, surface);
 
   const syncTheme = (): void => {
-    const dark = shellPrefersDark(doc);
+    const dark = islandPrefersDark(shellPrefersDark(doc));
     host.classList.toggle("dark", dark);
     surface.classList.toggle("dark", dark);
     // The popup seat lives outside this shadow root, so it must follow the
@@ -219,9 +220,10 @@ export function mountIsland(host: HTMLElement, options: MountIslandOptions = {})
   });
 
   const appearanceCleanup = mountAppearanceIsland(host, shadow, seat);
+  const offThemeMode = subscribeThemeMode(syncTheme);
 
   const offRebuilt = seat.onRebuilt((newSeat) => {
-    const dark = shellPrefersDark(doc);
+    const dark = islandPrefersDark(shellPrefersDark(doc));
     newSeat.classList.toggle("dark", dark);
     const sh = newSeat.shadowRoot;
     if (sh) applyAppearanceTo(newSeat, sh);
@@ -248,7 +250,10 @@ export function mountIsland(host: HTMLElement, options: MountIslandOptions = {})
   handles.set(host, {
     root,
     theme,
-    appearanceCleanup,
+    appearanceCleanup: () => {
+      offThemeMode();
+      appearanceCleanup();
+    },
     seatRebuiltCleanup: offRebuilt,
     seat,
     portalHost,
