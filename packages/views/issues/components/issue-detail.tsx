@@ -947,7 +947,15 @@ interface IssueDetailProps {
    * `"dialog"` (M-920) renders the same peek chrome inside the modal dialog,
    * except the Wide size keeps the properties sidebar.
    */
-  variant?: "page" | "peek" | "dialog";
+  variant?: "page" | "peek" | "dialog" | "thread";
+  /**
+   * Thread only (M-1062): replaces the breadcrumb leaf with the host's
+   * thread chrome (scope selector + policy popover). The backing issue's
+   * title, description, properties, decisions and sub-issues sections are
+   * hidden; pinned comments, the timeline, the composer and the minimap
+   * render exactly as on the page variant.
+   */
+  threadHeader?: ReactNode;
   /** Peek/dialog only: host controls at the end of the header (open full page, close). */
   trailingActions?: ReactNode;
   /** Dialog only: when true with `variant="dialog"`, the Wide layout keeps the
@@ -1203,9 +1211,12 @@ export function IssueDetailSkeleton({
 
 // IssueDetail
 
-export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", trailingActions, dialogWide = false, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
+export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", threadHeader, trailingActions, dialogWide = false, readsInbox = true, skipInitialRefetch = false, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
   const isDialog = variant === "dialog";
-  const isPeek = variant === "peek" || isDialog;
+  const isThread = variant === "thread";
+  // Threads render single-column like a peek (no properties sidebar), but
+  // keep the minimap rail below.
+  const isPeek = variant === "peek" || isDialog || isThread;
   // M-920: the Wide dialog keeps the desktop properties sidebar; every other
   // peek-like host stays single-column.
   const allowPeekSidebar = isDialog && dialogWide;
@@ -3956,7 +3967,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       data-mc="issue-detail"
       data-status={issue.status}
       data-priority={issue.priority}
-      data-view={isPeek ? "peek" : "page"}
+      data-view={isThread ? "thread" : isPeek ? "peek" : "page"}
       className="relative flex h-full min-w-0 flex-1 flex-col"
     >
         {/* In-page find bar — floats over the top-right of the content column
@@ -3980,21 +3991,27 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         <BreadcrumbHeader
           className="@container/issue-header"
           leading={leadingAction}
-          segments={breadcrumbSegments}
+          segments={isThread ? [] : breadcrumbSegments}
           leaf={
-            // The header shares its line with the actions, so a long title is
-            // cut off; hover (or focus) reveals it for the whole header width.
-            // Below the trigger, since the header sits at the top of the page.
-            <TruncatedTooltip content={headerLeafLabel} side="bottom">
-              <AppLink
-                href={paths.issueDetail(issueRouteRef(issue))}
-                className="flex min-w-0 transition-opacity hover:opacity-80"
-              >
-                <span className="truncate font-medium text-foreground">
-                  {headerLeafLabel}
-                </span>
-              </AppLink>
-            </TruncatedTooltip>
+            isThread && threadHeader ? (
+              threadHeader
+            ) : (
+              <>
+                {/* The header shares its line with the actions, so a long title is
+                    cut off; hover (or focus) reveals it for the whole header width.
+                    Below the trigger, since the header sits at the top of the page. */}
+                <TruncatedTooltip content={headerLeafLabel} side="bottom">
+                  <AppLink
+                    href={paths.issueDetail(issueRouteRef(issue))}
+                    className="flex min-w-0 transition-opacity hover:opacity-80"
+                  >
+                    <span className="truncate font-medium text-foreground">
+                      {headerLeafLabel}
+                    </span>
+                  </AppLink>
+                </TruncatedTooltip>
+              </>
+            )
           }
           actions={
             <>
@@ -4190,8 +4207,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           />
           <div id={descriptionSectionId}>
           <div data-mc="issue-title">
-          {guest && <div className={cn("w-full leading-snug", titleSizeClass)}>{issue.title}</div>}
-          {!guest && titleLazy.active && (
+          {guest && !isThread && <div className={cn("w-full leading-snug", titleSizeClass)}>{issue.title}</div>}
+          {!guest && !isThread && titleLazy.active && (
             <div className={titleLazy.ready ? undefined : "hidden"}>
               <TitleEditor
                 key={`title-${id}-${titleResetToken}`}
@@ -4222,7 +4239,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               />
             </div>
           )}
-          {!guest && !titleLazy.ready && (
+          {!guest && !isThread && !titleLazy.ready && (
             <div
               role="button"
               tabIndex={0}
@@ -4296,7 +4313,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             />
           ) : null}
 
-          {parentIssue && !issue.source_context && (
+          {!isThread && parentIssue && !issue.source_context && (
             <AppLink
               href={paths.issueDetail(issueRouteRef(parentIssue))}
               className="mt-2 inline-flex max-w-full items-center gap-1.5 text-label text-muted-foreground hover:text-foreground transition-colors group/parent"
@@ -4327,7 +4344,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             </AppLink>
           )}
 
-          {isPeek && !(allowPeekSidebar && sidebarOpen) && (
+          {!isThread && isPeek && !(allowPeekSidebar && sidebarOpen) && (
             <div className="mt-3">
               <IssuePropertyPills
                 issue={issue}
@@ -4338,7 +4355,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             </div>
           )}
 
-          {issue.source_context && (
+          {!isThread && issue.source_context && (
             <SourceContextBadge
               context={issue.source_context}
               parentIssue={parentIssue}
@@ -4359,7 +4376,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {...(guest ? {} : descDropZoneProps)}
             {...descriptionAnnotations.captureProps}
             ref={descriptionAnnotations.cardRef}
-            className="relative mt-5 rounded-lg"
+            className={cn("relative mt-5 rounded-lg", isThread && "hidden")}
             onFocusCapture={() => {
               if (!descriptionEditingRef.current) {
                 descriptionEditingRef.current = true;
@@ -4469,7 +4486,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
           </div>
 
-          {mmxDecisionsEnabled && (
+          {!isThread && mmxDecisionsEnabled && (
           <section className="mt-6 max-md:mt-4" aria-labelledby="owner-decisions-heading">
             <h2 id="owner-decisions-heading" className="mb-2 text-label font-semibold text-foreground">
               {tMoct2(($) => $.issues.detail.owner_decisions)}
@@ -4529,7 +4546,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               // delegate to (one singleton menu, not one per row).
               <IssueContextMenuProvider>
               <IssueSurfaceSelectionProvider selection={subIssueSelection}>
-              <div ref={subIssuesSectionRef} id={subIssuesSectionId} className="mt-10 max-md:mt-6 group/sub-issues">
+              <div ref={subIssuesSectionRef} id={subIssuesSectionId} className={cn("mt-10 max-md:mt-6 group/sub-issues", isThread && "hidden")}>
                 {/* Header */}
                 <div className="flex items-center gap-2 mb-2">
                   <button
@@ -4996,7 +5013,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             the resize handle's 4px drag strip at the panel edge. Hover
             opens the outline; clicking jumps to a section or comment. Hidden on mobile: no
             hover, and the gutter is too tight. */}
-        {!isMobile && !isPeek && !landingChromeHeld && (
+        {!isMobile && (!isPeek || isThread) && !landingChromeHeld && (
           <ThreadMinimap
             threads={minimapThreads}
             description={{
@@ -5006,7 +5023,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 if (scrollContainerEl) scrollContainerEl.scrollTop = 0;
               },
             }}
-            subIssues={childIssues.length > 0 ? {
+            subIssues={!isThread && childIssues.length > 0 ? {
               targetId: subIssuesSectionId,
               done: doneChildCount,
               total: childIssues.length,

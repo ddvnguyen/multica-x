@@ -224,6 +224,7 @@
     "./runtimes/qoder": "./runtimes/qoder.ts",
     "./docs": "./docs/index.ts",
     "./decisions": "./decisions/index.ts",
+    "./threads": "./threads/index.ts",
     "./issues/agent-question": "./issues/agent-question.ts",
     "./issues/ask-plan": "./issues/ask-plan.ts",
     "./runtimes/freebuff": "./runtimes/freebuff.ts",

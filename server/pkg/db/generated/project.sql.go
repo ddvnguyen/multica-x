@@ -200,6 +200,7 @@ SELECT project_id,
 FROM issue
 WHERE workspace_id = $4::uuid
   AND project_id = ANY($5::uuid[])
+  AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = issue.id)
 GROUP BY project_id
 `
 
@@ -387,6 +388,7 @@ SELECT id, status, assignee_type, assignee_id, created_at,
 FROM issue
 WHERE workspace_id = $1::uuid
   AND project_id = $2::uuid
+  AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = issue.id)
 `
 
 type ListProjectProgressIssuesParams struct {

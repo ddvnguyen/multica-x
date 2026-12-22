@@ -16,7 +16,8 @@
     "views": "Views",
     "reports": "Reports",
     "docs": "Docs",
-    "decisions": "Decisions"
+    "decisions": "Decisions",
+    "threads": "Threads"
   },
   "tab": {
     "issue": "Issue",

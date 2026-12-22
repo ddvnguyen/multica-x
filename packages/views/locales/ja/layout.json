@@ -16,7 +16,8 @@
     "views": "ビュー",
     "reports": "レポート",
     "docs": "ドキュメント",
-    "decisions": "意思決定"
+    "decisions": "意思決定",
+    "threads": "Threads"
   },
   "tab": {
     "issue": "タスク",

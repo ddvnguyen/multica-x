@@ -2192,6 +2192,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(h.RequireMmxDecisions).Get("/decisions", h.ListDecisions)
 					r.With(h.RequireMmxDecisions).Get("/decisions/{kind}/{sourceId}", h.GetDecisionDetail)
 					h.RegisterContextSummaryRoutes(r)
+					// M-1062: issue-backed Threads (Phase 4A). 404 while
+					// mmx_threads is off; the trigger gate for existing
+					// thread rows stays enforced regardless (threads_mmx.go).
+					h.RegisterThreadRoutes(r)
 					// M-1071: read-only deferred-skill catalog. Member-visible like
 					// `skill list`; 404 while mmx_skill_tiered_loading is off.
 					r.With(h.RequireMmxSkillCatalog).Get("/mmx/skills/catalog", h.ListSkillCatalog)
