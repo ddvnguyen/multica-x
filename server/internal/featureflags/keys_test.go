@@ -87,3 +87,30 @@ func TestMmxModuleSwitchesDefaultOnAndCanBeDisabled(t *testing.T) {
 		})
 	}
 }
+
+// M-1062: mmx_threads defaults off during canary but must still be
+// published to the frontend (clients fail closed on absence). With
+// FF_MMX_THREADS=true it must publish true so the WorkPanel Threads
+// row can render.
+func TestMmxThreadsPublishedToFrontend(t *testing.T) {
+	ctx := context.Background()
+
+	// Unset (default): key present, value false.
+	unset := featureflag.NewService(featureflag.NewStaticProvider())
+	out := EvaluateFrontendPublicFlags(ctx, unset)
+	if got, published := out[MmxThreads]; !published {
+		t.Fatal("mmx_threads: must be published to frontend")
+	} else if got {
+		t.Fatal("mmx_threads: want false by default, got true")
+	}
+
+	// FF_MMX_THREADS=true: key present, value true.
+	t.Setenv("FF_MMX_THREADS", "true")
+	envFlags := featureflag.NewService(featureflag.NewEnvProvider("FF_"))
+	out = EvaluateFrontendPublicFlags(ctx, envFlags)
+	if got, published := out[MmxThreads]; !published {
+		t.Fatal("mmx_threads: must be published to frontend when enabled")
+	} else if !got {
+		t.Fatal("mmx_threads: want true under FF_MMX_THREADS=true, got false")
+	}
+}

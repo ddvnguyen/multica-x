@@ -88,6 +88,10 @@ var frontendPublicFlags = []string{
 	MmxSessionPolicy,
 	MmxAskPlan,
 	MmxDecisions,
+	// Published so the frontend can show the WorkPanel Threads row only
+	// when enabled (FF_MMX_THREADS=true). Off by default during canary;
+	// clients fail closed on absence, so this key must be present.
+	MmxThreads,
 }
 
 func BillingWorkspaceSubscriptionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -140,6 +144,9 @@ func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service
 	out[MmxSessionPolicy] = MmxSessionPolicyEnabled(ctx, flags)
 	out[MmxAskPlan] = MmxAskPlanEnabled(ctx, flags)
 	out[MmxDecisions] = MmxDecisionsEnabled(ctx, flags)
+	// MmxThreads defaults off (canary): publish its helper verdict so
+	// FF_MMX_THREADS=true reaches /api/config and the Threads row renders.
+	out[MmxThreads] = MmxThreadsEnabled(ctx, flags)
 	out[agentBuilderCompat] = true
 	out[agentSkillTogglesCompat] = true
 	out[resourceLabelsCompat] = true
