@@ -47,6 +47,10 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 		`CREATE TABLE issue_wakeup (id UUID PRIMARY KEY, issue_id UUID NOT NULL)`,
 		`CREATE TABLE issue_wakeup_receipt (wakeup_id UUID NOT NULL)`,
 		`CREATE TABLE issue_blocker (workspace_id UUID NOT NULL, issue_id UUID NOT NULL, blocker_issue_id UUID NOT NULL)`,
+		// Fork-owned policies and decisions cleared by DeleteIssue.
+		`CREATE TABLE issue_decision_response (issue_id UUID NOT NULL, workspace_id UUID NOT NULL)`,
+		`CREATE TABLE issue_decision_record (issue_id UUID NOT NULL, workspace_id UUID NOT NULL)`,
+		`CREATE TABLE question (issue_id UUID NOT NULL)`,
 	}
 	for _, table := range []string{
 		"issue_vcs_pull_request", "issue_pr_automation", "issue_pull_request_exclusion",
