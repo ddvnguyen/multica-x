@@ -411,6 +411,13 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 	merged["failover_root_task_id"] = rootTaskID
 	merged["failover_attempt"] = attempt + 1
 	merged["failover_history"] = append(append([]failoverChainHop(nil), chain.History...), hop)
+	// M-1100: an interrupted DSH turn may have started side-effecting tool
+	// calls whose outcomes are unknown. Carry an explicit reconciliation
+	// note so the replacement verifies state before repeating them.
+	if failureReason == taskfailure.ReasonAgentProcessFailure.String() {
+		merged["reconciliation_note"] = "The previous turn was interrupted by a DSH process exit; unfinished tool calls have unknown outcomes. Verify state before repeating side-effecting calls."
+		merged["unknown_outcomes"] = true
+	}
 	if b, err := json.Marshal(merged); err == nil {
 		extraContext = b
 	}
@@ -695,6 +702,10 @@ func (s *TaskService) buildFailoverChainContext(ctx context.Context, agent db.Ag
 	merged["failover_root_task_id"] = rootTaskID
 	merged["failover_attempt"] = attempt + 1
 	merged["failover_history"] = append(append([]failoverChainHop(nil), chain.History...), hop)
+	if failureReason == taskfailure.ReasonAgentProcessFailure.String() {
+		merged["reconciliation_note"] = "The previous turn was interrupted by a DSH process exit; unfinished tool calls have unknown outcomes. Verify state before repeating side-effecting calls."
+		merged["unknown_outcomes"] = true
+	}
 	if b, err := json.Marshal(merged); err == nil {
 		return b
 	}

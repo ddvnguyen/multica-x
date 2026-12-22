@@ -54,9 +54,12 @@ var tierResettingReasons = map[string]bool{
 // of tierResettingReasons so tierCooldownUntil cannot mistake them for a
 // stated reset.
 var tierRuntimeDownReasons = map[string]bool{
-	taskfailure.ReasonRuntimeOffline.String():   true,
+	taskfailure.ReasonRuntimeOffline.String():  true,
 	taskfailure.ReasonRuntimeRecovery.String(): true,
-	taskfailure.ReasonQueuedExpired.String():    true,
+	taskfailure.ReasonQueuedExpired.String():   true,
+	// M-1100: a DSH process exit mid-turn (interrupted) is a runtime-side
+	// death, not a property of the work — fail over to the next healthy tier.
+	taskfailure.ReasonAgentProcessFailure.String(): true,
 }
 
 var (

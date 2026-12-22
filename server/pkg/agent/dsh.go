@@ -605,12 +605,13 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 }
 
 type dshRunState struct {
-	ready         bool
-	sessionID     string
-	protocolError string
-	frameCount    int
-	invalidFrames int
-	usage         map[string]TokenUsage
+	ready            bool
+	sessionID        string
+	protocolError    string
+	frameCount       int
+	invalidFrames    int
+	usage            map[string]TokenUsage
+	toolCallsStarted bool
 	// S3-B1 (M-137): first/last model-request prompt sizes in frame order
 	// (input + cache read + cache write). Set by the usage case in
 	// handleDshFrame from the bridge's per-request frames; exposed on the
@@ -778,6 +779,7 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 			trySend(ch, Message{Type: MessageThinking, Content: frame.Content})
 		}
 	case "tool_call":
+		state.toolCallsStarted = true
 		input := map[string]any{}
 		if frame.Arguments != "" && json.Unmarshal([]byte(frame.Arguments), &input) != nil {
 			input = map[string]any{"raw": frame.Arguments}
@@ -865,9 +867,14 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		state.queueDeferred = nil
 		state.mu.Unlock()
 		markDshTurnEnded(state)
+		interrupted := frame.Status == "interrupted" || frame.StopReason == "interrupted" ||
+			frame.Reason == "interrupted" || (frame.Error != nil && strings.EqualFold(frame.Error.Code, "INTERRUPTED"))
 		errorText := ""
 		if frame.Error != nil {
 			errorText = strings.TrimSpace(frame.Error.Code + ": " + frame.Error.Message)
+		}
+		if interrupted && errorText == "" {
+			errorText = "DSH process exited before this turn finished (interrupted)"
 		}
 		// M-1089 5b: recognize DSH_RESUME_REJECTED error code; transient when
 		// the session is "already owned by" another provider.
@@ -880,11 +887,16 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 			resumeRejected = false
 			resumeRejectedTransient = true
 		}
+		resultStatus := frame.Status
+		if interrupted {
+			resultStatus = "failed"
+		}
 		state.result = &Result{
-			Status: frame.Status, Output: frame.Output, Error: errorText,
+			Status: resultStatus, Output: frame.Output, Error: errorText,
 			SessionID: frame.SessionID, Usage: state.usage, ResumeRejected: resumeRejected,
 			ResumeRejectedTransient: resumeRejectedTransient,
-			FirstPromptTokens: state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens,
+			NoToolCallsStarted:      interrupted && !state.toolCallsStarted,
+			FirstPromptTokens:       state.firstPromptTokens, LastPromptTokens: state.lastPromptTokens,
 			LastContextTokens: state.lastPromptTokens,
 		}
 		if state.result.SessionID == "" {

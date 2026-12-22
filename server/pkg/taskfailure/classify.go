@@ -529,6 +529,7 @@ func classifyAgentErrorText(lower string) Reason {
 		"panic",
 		"sigsegv",
 		"process exited",
+		"interrupted",
 		"start codex:",
 		"pipe has been ended",
 		"file already closed",
@@ -1016,6 +1017,13 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 			(strings.Contains(lowerError, "stream idle timeout") && !strings.Contains(lowerError, "cursor"))) &&
 		Classify(rawError) == ReasonAgentProviderNetwork {
 		return ReasonAgentProviderNetwork
+	}
+	// M-1100: upgrade older daemons reporting an interrupted/process-exit
+	// turn as unknown/process_failure to process_failure.
+	if legacyTransportReasons[reason] &&
+		strings.Contains(lowerError, "interrupted") &&
+		Classify(rawError) == ReasonAgentProcessFailure {
+		return ReasonAgentProcessFailure
 	}
 	// #7112: same mixed-version gap. A daemon predating the OpenClaw CLI
 	// timeout sentinel reports provider_network for a local config-discovery
