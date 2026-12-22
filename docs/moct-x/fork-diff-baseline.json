@@ -1,7 +1,7 @@
 {
   "upstream_base": "c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b",
   "upstream_tag": "v0.16.1",
-  "modified_files": 1024,
-  "changed_lines": 72516,
-  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it."
+  "modified_files": 1038,
+  "changed_lines": 74208,
+  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline after merging origin/multica-moct (#650, M-1062 threads) into this branch. The +14 files / +1692 lines over the pre-merge multica-moct baseline are the two Lead-approved cherry-picked upstream commits ab4fb51fd + 5688ecfcd (post-v0.16.1 upstream Antigravity/multi-runtime quota probing, also part of v0.17.0; M-1068, PR #649). This growth is upstream-originated code in upstream files that were identical to v0.16.1 at the fork base, not fork code inserted into upstream files, so there is no fork-only seam to extract; relocating upstream logic would diverge from upstream at the next sync. upstream_base stays at v0.16.1 (c0409c266): this branch carries a partial cherry-pick, not the full v0.17.0 sync. Lower this baseline when a seam extraction or the full v0.17.0 sync (PR #644) shrinks the fork diff."
 }
