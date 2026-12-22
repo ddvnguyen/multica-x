@@ -28,13 +28,19 @@ const (
 	// auto-tier run (Owner decision 01a26f85: 30s per-tier selection).
 	DefaultTierCloudSelectTimeout = 30 * time.Second
 	// DefaultTierLocalSelectTimeout is the silence budget for a local
-	// auto-tier run: local prefill can legitimately take a minute plus, and
-	// killing it would throw away real work (Owner decision 01a26e0d).
-	DefaultTierLocalSelectTimeout = 120 * time.Second
-	// tierCloudSelectTimeoutEnv / tierLocalSelectTimeoutEnv override the two
-	// budgets (Go duration strings).
-	tierCloudSelectTimeoutEnv = "MULTICA_TIER_CLOUD_SELECT_TIMEOUT"
-	tierLocalSelectTimeoutEnv = "MULTICA_TIER_LOCAL_SELECT_TIMEOUT"
+	// auto-tier run.
+	DefaultTierLocalSelectTimeout = 240 * time.Second
+	// DefaultTierHourQuotaSelectTimeout is the silence budget for an hour_quota
+	// tier (e.g. Freebuff Desktop bridge).
+	DefaultTierHourQuotaSelectTimeout = 90 * time.Second
+	// DefaultTierWarmSelectTimeout is the silence budget for a warm cloud
+	// auto-tier run.
+	DefaultTierWarmSelectTimeout = 90 * time.Second
+	// tierCloudSelectTimeoutEnv / tierLocalSelectTimeoutEnv / tierHourQuotaSelectTimeoutEnv / tierWarmSelectTimeoutEnv override.
+	tierCloudSelectTimeoutEnv       = "MULTICA_TIER_CLOUD_SELECT_TIMEOUT"
+	tierLocalSelectTimeoutEnv       = "MULTICA_TIER_LOCAL_SELECT_TIMEOUT"
+	tierHourQuotaSelectTimeoutEnv   = "MULTICA_TIER_HOUR_QUOTA_SELECT_TIMEOUT"
+	tierWarmSelectTimeoutEnv        = "MULTICA_TIER_WARM_SELECT_TIMEOUT"
 )
 
 // tierSelectTimeoutFromEnv reads one budget, falling back to def for an unset,
@@ -67,12 +73,27 @@ func tierQuotaKindLocal(kinds []string) bool {
 // Only an auto-resolved tier run gets a budget: an explicit pick is the
 // sender's instruction and keeps 150s (M-359/M-917), and a tier-less run has
 // no selection phase to bound.
-func TierFirstOutputTimeoutSec(tier db.ModelTier, explicit bool) int {
+func TierFirstOutputTimeoutSec(tier db.ModelTier, explicit bool, isWarmResume bool) int {
+	// 1. Per-tier override wins even on explicit picks if configured.
+	if tier.FirstOutputTimeoutSec.Valid && tier.FirstOutputTimeoutSec.Int32 > 0 {
+		return int(tier.FirstOutputTimeoutSec.Int32)
+	}
+	// 2. Explicit pick with NULL column: global 150s.
 	if explicit {
 		return 0
 	}
-	if tierQuotaKindLocal(tier.QuotaKinds) {
+	// 3. Local tier.
+	if tierQuotaKindLocal(tier.QuotaKinds) || CostModelFromTier(tier.CostModel) == CostModelLocalPower {
 		return int(tierSelectTimeoutFromEnv(tierLocalSelectTimeoutEnv, DefaultTierLocalSelectTimeout).Seconds())
 	}
+	// 4. hour_quota tier.
+	if CostModelFromTier(tier.CostModel) == CostModelHourQuota {
+		return int(tierSelectTimeoutFromEnv(tierHourQuotaSelectTimeoutEnv, DefaultTierHourQuotaSelectTimeout).Seconds())
+	}
+	// 5. Warm cloud auto-tier.
+	if isWarmResume {
+		return int(tierSelectTimeoutFromEnv(tierWarmSelectTimeoutEnv, DefaultTierWarmSelectTimeout).Seconds())
+	}
+	// 6. Cold cloud auto-tier.
 	return int(tierSelectTimeoutFromEnv(tierCloudSelectTimeoutEnv, DefaultTierCloudSelectTimeout).Seconds())
 }

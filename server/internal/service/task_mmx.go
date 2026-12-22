@@ -64,6 +64,15 @@ type TierTriggerOverride struct {
 	// for IsZero and never stamp tier_explicit.
 	ExcludeTierIDs   map[string]bool
 	ExcludeMemberIDs map[string]bool
+
+	// M-1089 1a: failover replacements continue an already-admitted turn, so
+	// they bypass ErrIssueHasBlockers (stage-blocked issues) while still
+	// enforcing ErrIssueInTriage.
+	SkipBlockerGuard bool
+
+	// M-1089 1b: inherited context bytes for agent-targeted (mention) enqueues,
+	// e.g. failover chains. Carried into CreateAgentTask.ExtraContext.
+	ExtraContext []byte
 }
 
 func (o TierTriggerOverride) IsZero() bool {

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -12,20 +13,25 @@ func TestTierFirstOutputTimeoutSec(t *testing.T) {
 	t.Setenv(tierCloudSelectTimeoutEnv, "")
 	t.Setenv(tierLocalSelectTimeoutEnv, "")
 	cases := []struct {
-		name     string
-		tier     db.ModelTier
-		explicit bool
-		want     int
+		name         string
+		tier         db.ModelTier
+		explicit     bool
+		isWarmResume bool
+		want         int
 	}{
 		{name: "cloud auto tier", tier: db.ModelTier{QuotaKinds: []string{"cloud"}}, want: 30},
 		{name: "unrated quota kinds default to cloud", tier: db.ModelTier{}, want: 30},
-		{name: "local auto tier", tier: db.ModelTier{QuotaKinds: []string{"weekly", "local"}}, want: 120},
-		{name: "local is case-insensitive", tier: db.ModelTier{QuotaKinds: []string{"LOCAL"}}, want: 120},
+		{name: "local auto tier", tier: db.ModelTier{QuotaKinds: []string{"weekly", "local"}}, want: 240},
+		{name: "local is case-insensitive", tier: db.ModelTier{QuotaKinds: []string{"LOCAL"}}, want: 240},
+		{name: "local_power cost model", tier: db.ModelTier{CostModel: CostModelLocalPower}, want: 240},
+		{name: "hour_quota cost model", tier: db.ModelTier{CostModel: CostModelHourQuota}, want: 90},
+		{name: "warm cloud auto tier", tier: db.ModelTier{QuotaKinds: []string{"cloud"}}, isWarmResume: true, want: 90},
+		{name: "per-tier override wins on explicit pick", tier: db.ModelTier{QuotaKinds: []string{"cloud"}, FirstOutputTimeoutSec: pgtype.Int4{Int32: 180, Valid: true}}, explicit: true, want: 180},
 		{name: "explicit pick keeps the global watchdog", tier: db.ModelTier{QuotaKinds: []string{"local"}}, explicit: true, want: 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := TierFirstOutputTimeoutSec(tc.tier, tc.explicit); got != tc.want {
+			if got := TierFirstOutputTimeoutSec(tc.tier, tc.explicit, tc.isWarmResume); got != tc.want {
 				t.Fatalf("TierFirstOutputTimeoutSec = %d, want %d", got, tc.want)
 			}
 		})
@@ -35,15 +41,15 @@ func TestTierFirstOutputTimeoutSec(t *testing.T) {
 func TestTierFirstOutputTimeoutEnvOverride(t *testing.T) {
 	t.Setenv(tierCloudSelectTimeoutEnv, "45s")
 	t.Setenv(tierLocalSelectTimeoutEnv, "90s")
-	if got := TierFirstOutputTimeoutSec(db.ModelTier{}, false); got != 45 {
+	if got := TierFirstOutputTimeoutSec(db.ModelTier{}, false, false); got != 45 {
 		t.Fatalf("cloud override = %d, want 45", got)
 	}
-	if got := TierFirstOutputTimeoutSec(db.ModelTier{QuotaKinds: []string{"local"}}, false); got != 90 {
+	if got := TierFirstOutputTimeoutSec(db.ModelTier{QuotaKinds: []string{"local"}}, false, false); got != 90 {
 		t.Fatalf("local override = %d, want 90", got)
 	}
 	// A malformed override must not disable the budget.
 	t.Setenv(tierCloudSelectTimeoutEnv, "soon")
-	if got := TierFirstOutputTimeoutSec(db.ModelTier{}, false); got != 30 {
+	if got := TierFirstOutputTimeoutSec(db.ModelTier{}, false, false); got != 30 {
 		t.Fatalf("malformed override = %d, want the 30s default", got)
 	}
 }

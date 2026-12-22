@@ -84,7 +84,10 @@ var ErrRerunSourceIsTriage = errors.New("the source task is a triage run, which 
 // A missing issue is not in Triage: the enqueue proceeds and fails (or not) on
 // its own terms. A read error refuses, because a run that cannot be shown to be
 // allowed must not start.
-func guardIssueNotInTriage(ctx context.Context, q *db.Queries, issueID pgtype.UUID, origin RunOrigin) error {
+// guardIssueNotInTriageSkipBlockers is the full implementation; skipBlockers
+// bypasses ErrIssueHasBlockers (used by tier failover replacements, which
+// continue an already-admitted turn) while ErrIssueInTriage is always enforced.
+func guardIssueNotInTriageSkipBlockers(ctx context.Context, q *db.Queries, issueID pgtype.UUID, origin RunOrigin, skipBlockers bool) error {
 	if origin == OriginNamed || !issueID.Valid {
 		return nil
 	}
@@ -98,11 +101,15 @@ func guardIssueNotInTriage(ctx context.Context, q *db.Queries, issueID pgtype.UU
 	if admission.TriageState.Valid {
 		return ErrIssueInTriage
 	}
-	if admission.Blocked {
+	if admission.Blocked && !skipBlockers {
 		return ErrIssueHasBlockers
 	}
 
 	return nil
+}
+
+func guardIssueNotInTriage(ctx context.Context, q *db.Queries, issueID pgtype.UUID, origin RunOrigin) error {
+	return guardIssueNotInTriageSkipBlockers(ctx, q, issueID, origin, false)
 }
 
 // TriageContextType marks a task as a Triage run in its context JSONB

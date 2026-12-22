@@ -27,6 +27,8 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
@@ -198,7 +200,8 @@ func tierFailoverEligible(task db.AgentTaskQueue, failureReason string, retried,
 	// only in that zero-output shape: the same reasons after real work mean
 	// the turn genuinely failed, and another tier would fail it the same way.
 	selectionRefusal := zeroOutput && (failureReason == taskfailure.ReasonAgentProviderAuthOrAccess.String() ||
-		failureReason == taskfailure.ReasonAgentProviderServerError.String())
+		failureReason == taskfailure.ReasonAgentProviderServerError.String() ||
+		failureReason == taskfailure.ReasonAgentProviderNetwork.String())
 	if !tierResettingReasons[failureReason] && !tierRuntimeDownReasons[failureReason] && !idleWatchdogWasted &&
 		!tierCooldownReasons[failureReason] && !selectionRefusal {
 		return false
@@ -206,8 +209,16 @@ func tierFailoverEligible(task db.AgentTaskQueue, failureReason string, retried,
 	if !task.TierID.Valid || task.TierExplicit {
 		return false
 	}
-	if task.ChatSessionID.Valid || task.AutopilotRunID.Valid {
-		return false
+	// M-1089 3a: autopilot runs may fail over (handled by failoverAutopilotTierRun).
+	if task.AutopilotRunID.Valid {
+		return true
+	}
+	// M-1089 3b: chat runs fail over only on zero output (no double-speak).
+	if task.ChatSessionID.Valid {
+		if !zeroOutput {
+			return false
+		}
+		return true
 	}
 	return true
 }
@@ -422,27 +433,53 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 		SkipEnqueueDedup: true,
 		ExcludeTierIDs:   excludeTierIDs,
 		ExcludeMemberIDs: excludeMemberIDs,
+		SkipBlockerGuard: true,
+		ExtraContext:     extraContext,
 	}
 	if failed.TriggerCommentID.Valid {
 		failoverOverride.ThreadCommentID = failed.TriggerCommentID
 	}
-	replacement, err := s.enqueueIssueTaskWithCommentPlanAndOverride(
-		ctx,
-		issue,
-		failed.TriggerCommentID,
-		failed.CoalescedCommentIds,
-		false, // forceFreshSession: the new tier has no session to resume
-		handoffNote,
-		failed.OriginatorUserID,
-		pgtype.UUID{},        // rerunOfTaskID: a failover is not a manual rerun
-		pgtype.Timestamptz{}, // fireAt: dispatch now
-		origin,
-		false, // freshRerun
-		false, // wasCorrected
-		failoverOverride,
-		extraContext,
-		false, // workflowHandoff: tier failover is not a workflow handoff
-	)
+	var replacement db.AgentTaskQueue
+	if failed.AgentID != issue.AssigneeID {
+		// M-1089 1b: enqueue for the failed (mentioned) agent, not the issue
+		// assignee.
+		replacement, err = s.enqueueMentionTaskWithCommentPlanAndOverride(
+			ctx,
+			issue,
+			failed.AgentID,
+			failed.TriggerCommentID,
+			failed.CoalescedCommentIds,
+			false,         // isLeader
+			pgtype.UUID{}, // squadID
+			false,         // forceFreshSession
+			handoffNote,
+			failed.OriginatorUserID,
+			pgtype.UUID{}, // rerunOfTaskID
+			origin,
+			false, // freshRerun
+			false, // workflowHandoff
+			false, // wasCorrected
+			failoverOverride,
+		)
+	} else {
+		replacement, err = s.enqueueIssueTaskWithCommentPlanAndOverride(
+			ctx,
+			issue,
+			failed.TriggerCommentID,
+			failed.CoalescedCommentIds,
+			false, // forceFreshSession: the new tier has no session to resume
+			handoffNote,
+			failed.OriginatorUserID,
+			pgtype.UUID{},        // rerunOfTaskID: a failover is not a manual rerun
+			pgtype.Timestamptz{}, // fireAt: dispatch now
+			origin,
+			false, // freshRerun
+			false, // wasCorrected
+			failoverOverride,
+			extraContext,
+			false, // workflowHandoff: tier failover is not a workflow handoff
+		)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, errNoTierCapacity),
@@ -614,6 +651,217 @@ func (s *TaskService) hasParkableFailoverTier(ctx context.Context, agent db.Agen
 		}
 	}
 	return false
+}
+
+// buildFailoverChainContext merges failover chain metadata (root task id,
+// next attempt number, history hop, and failover_from summary) into baseCtx.
+func (s *TaskService) buildFailoverChainContext(ctx context.Context, agent db.Agent, failed db.AgentTaskQueue, failureReason string, chain failoverChain, attempt int, baseCtx []byte) []byte {
+	tierName := ""
+	if failed.TierID.Valid {
+		if mt, err := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
+			ID:          failed.TierID,
+			WorkspaceID: agent.WorkspaceID,
+		}); err == nil {
+			tierName = mt.Name
+		}
+	}
+	failoverFrom := map[string]any{
+		"tier_id":    util.UUIDToString(failed.TierID),
+		"tier_name":  tierName,
+		"runtime_id": util.UUIDToString(failed.RuntimeID),
+		"reason":     failureReason,
+	}
+	merged := map[string]any{}
+	if len(baseCtx) > 0 {
+		_ = json.Unmarshal(baseCtx, &merged)
+	}
+	if _, ok := merged["failover_of_task_id"]; !ok {
+		merged["failover_of_task_id"] = util.UUIDToString(failed.ID)
+	}
+	merged["failover_from"] = failoverFrom
+	rootTaskID := chain.RootTaskID
+	if rootTaskID == "" {
+		rootTaskID = util.UUIDToString(failed.ID)
+	}
+	hop := failoverChainHop{
+		TaskID:    util.UUIDToString(failed.ID),
+		TierID:    util.UUIDToString(failed.TierID),
+		MemberID:  util.UUIDToString(failed.TierMemberID),
+		TierName:  tierName,
+		RuntimeID: util.UUIDToString(failed.RuntimeID),
+		Reason:    failureReason,
+		Attempt:   attempt,
+	}
+	merged["failover_root_task_id"] = rootTaskID
+	merged["failover_attempt"] = attempt + 1
+	merged["failover_history"] = append(append([]failoverChainHop(nil), chain.History...), hop)
+	if b, err := json.Marshal(merged); err == nil {
+		return b
+	}
+	return baseCtx
+}
+
+// failoverAutopilotTierRun enqueues a replacement autopilot task on the next
+// eligible tier (M-1089 3a). Returns replacement task id and ok.
+func (s *TaskService) failoverAutopilotTierRun(ctx context.Context, failed db.AgentTaskQueue, failureReason string) (string, bool) {
+	if !failed.AutopilotRunID.Valid {
+		return "", false
+	}
+	agent, err := s.Queries.GetAgent(ctx, failed.AgentID)
+	if err != nil {
+		return "", false
+	}
+	run, err := s.Queries.GetAutopilotRun(ctx, failed.AutopilotRunID)
+	if err != nil {
+		return "", false
+	}
+	// chain bound
+	chain := failoverChainFromContext(failed.Context)
+	attempt := chain.Attempt
+	if attempt < 1 {
+		attempt = 1
+	}
+	if attempt >= tierFailoverMaxAttempts() {
+		return "", false
+	}
+	excludeTierIDs, excludeMemberIDs := failoverExcludeSets(chain.History)
+	if failed.TierMemberID.Valid {
+		excludeMemberIDs[util.UUIDToString(failed.TierMemberID)] = true
+	} else if failed.TierID.Valid {
+		excludeTierIDs[util.UUIDToString(failed.TierID)] = true
+	}
+	override := TierTriggerOverride{
+		SkipWarmAffinity: true,
+		SkipEnqueueDedup: true,
+		ExcludeTierIDs:   excludeTierIDs,
+		ExcludeMemberIDs: excludeMemberIDs,
+		SkipBlockerGuard: true,
+	}
+	tierRes, tierParked, tierQueuedOnly, tierErr := s.applyTierResolutionWithOverride(ctx, agent, pgtype.UUID{}, nil, override, failed.OriginatorUserID)
+	if tierErr != nil {
+		return "", false
+	}
+	extraContext := s.buildFailoverChainContext(ctx, agent, failed, failureReason, chain, attempt, failed.Context)
+	task, err := s.Queries.CreateAutopilotTask(ctx, db.CreateAutopilotTaskParams{
+		ID:                    dbid.NewV7(),
+		AgentID:               agent.ID,
+		RuntimeID:             tierRes.runtimeID,
+		ModelOverride:         tierRes.modelOverride,
+		ThinkingLevelOverride: tierRes.thinkingLevel,
+		ServiceTierOverride:   tierRes.serviceTier,
+		TierID:                tierRes.tierID,
+		TierMemberID:          tierRes.memberID,
+		TierParked:            tierParked,
+		TierExplicit:          pgtype.Bool{Bool: false, Valid: true},
+		TierQualityFallback:   pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
+		TierQualityUnverified: pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
+		Priority:              0,
+		AutopilotRunID:        run.ID,
+		TriggerSummary:        failed.TriggerSummary,
+		OriginatorUserID:      failed.OriginatorUserID,
+		AccountableUserID:     failed.AccountableUserID,
+		RuleVersionID:         failed.RuleVersionID,
+		OriginatorSource:      failed.OriginatorSource,
+		TriggerEvidenceKind:   failed.TriggerEvidenceKind,
+		TriggerEvidenceRefID:  failed.TriggerEvidenceRefID,
+		Context:               extraContext,
+	})
+	if err != nil {
+		return "", false
+	}
+	// update run
+	if _, err := s.Queries.UpdateAutopilotRunRunning(ctx, db.UpdateAutopilotRunRunningParams{ID: run.ID, TaskID: task.ID}); err != nil {
+		slog.Warn("failover autopilot: update run failed", "error", err)
+	}
+	// stamp superseded
+	if err := s.Queries.SetTaskFailoverSupersededBy(ctx, db.SetTaskFailoverSupersededByParams{SupersededBy: util.UUIDToString(task.ID), ID: failed.ID}); err != nil {
+		slog.Warn("failover autopilot: stamp failed", "error", err)
+	}
+	if tierQueuedOnly || task.TierParked {
+		s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
+	} else {
+		s.NotifyTaskEnqueued(ctx, task)
+	}
+	return util.UUIDToString(task.ID), true
+}
+
+// failoverChatTierRun enqueues a replacement chat task on the next eligible
+// tier for a zero-output chat turn failure (M-1089 3b). Because zero assistant
+// bytes or tool calls were emitted, there is no double-speak risk.
+func (s *TaskService) failoverChatTierRun(ctx context.Context, failed db.AgentTaskQueue, failureReason string) (string, bool) {
+	if !failed.ChatSessionID.Valid {
+		return "", false
+	}
+	agent, err := s.Queries.GetAgent(ctx, failed.AgentID)
+	if err != nil {
+		return "", false
+	}
+	chain := failoverChainFromContext(failed.Context)
+	attempt := chain.Attempt
+	if attempt < 1 {
+		attempt = 1
+	}
+	if attempt >= tierFailoverMaxAttempts() {
+		return "", false
+	}
+	excludeTierIDs, excludeMemberIDs := failoverExcludeSets(chain.History)
+	if failed.TierMemberID.Valid {
+		excludeMemberIDs[util.UUIDToString(failed.TierMemberID)] = true
+	} else if failed.TierID.Valid {
+		excludeTierIDs[util.UUIDToString(failed.TierID)] = true
+	}
+	override := TierTriggerOverride{
+		SkipWarmAffinity: true,
+		SkipEnqueueDedup: true,
+		ExcludeTierIDs:   excludeTierIDs,
+		ExcludeMemberIDs: excludeMemberIDs,
+		SkipBlockerGuard: true,
+	}
+	tierRes, tierParked, tierQueuedOnly, tierErr := s.applyTierResolutionWithOverride(ctx, agent, pgtype.UUID{}, nil, override, failed.OriginatorUserID)
+	if tierErr != nil {
+		return "", false
+	}
+	extraContext := s.buildFailoverChainContext(ctx, agent, failed, failureReason, chain, attempt, failed.Context)
+	task, err := s.Queries.CreateChatTask(ctx, db.CreateChatTaskParams{
+		ID:                     dbid.NewV7(),
+		AgentID:                agent.ID,
+		RuntimeID:              tierRes.runtimeID,
+		ModelOverride:          tierRes.modelOverride,
+		ThinkingLevelOverride:  tierRes.thinkingLevel,
+		ServiceTierOverride:    tierRes.serviceTier,
+		TierID:                 tierRes.tierID,
+		TierMemberID:           tierRes.memberID,
+		TierParked:             tierParked,
+		TierExplicit:           pgtype.Bool{Bool: false, Valid: true},
+		TierQualityFallback:    pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
+		TierQualityUnverified:  pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
+		Priority:               failed.Priority,
+		ChatSessionID:          failed.ChatSessionID,
+		ChatInputTaskID:        chatInputOwnerID(failed),
+		InitiatorUserID:        failed.InitiatorUserID,
+		OriginatorUserID:       failed.OriginatorUserID,
+		AccountableUserID:      failed.AccountableUserID,
+		OriginatorSource:       failed.OriginatorSource,
+		TriggerEvidenceKind:    failed.TriggerEvidenceKind,
+		TriggerEvidenceRefID:   failed.TriggerEvidenceRefID,
+		ForceFreshSession:      pgtype.Bool{Bool: false, Valid: true},
+		RuntimeMcpOverlay:      failed.RuntimeMcpOverlay,
+		RuntimeConnectedApps:   failed.RuntimeConnectedApps,
+		ChannelContextRevision: failed.ChannelContextRevision,
+		Context:                extraContext,
+	})
+	if err != nil {
+		return "", false
+	}
+	if err := s.Queries.SetTaskFailoverSupersededBy(ctx, db.SetTaskFailoverSupersededByParams{SupersededBy: util.UUIDToString(task.ID), ID: failed.ID}); err != nil {
+		slog.Warn("failover chat: stamp failed", "error", err)
+	}
+	if tierQueuedOnly || task.TierParked {
+		s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
+	} else {
+		s.NotifyTaskEnqueued(ctx, task)
+	}
+	return util.UUIDToString(task.ID), true
 }
 
 // failoverInheritedWakeupContext returns the prompt context a replacement must

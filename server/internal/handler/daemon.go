@@ -3464,7 +3464,7 @@ func (h *Handler) loadClaimParentIssue(ctx context.Context, task *db.AgentTaskQu
 // the daemon's global watchdog. A tier that cannot be read also returns 0: an
 // unknown catalog entry must never shorten the run.
 func (h *Handler) claimFirstOutputTimeoutSec(ctx context.Context, task db.AgentTaskQueue, workspaceID string) int {
-	if !task.TierID.Valid || task.TierExplicit {
+	if !task.TierID.Valid {
 		return 0
 	}
 	ws, err := parseUUIDStrict(workspaceID)
@@ -3480,7 +3480,8 @@ func (h *Handler) claimFirstOutputTimeoutSec(ctx context.Context, task db.AgentT
 			"task_id", uuidToString(task.ID), "tier_id", uuidToString(task.TierID), "error", err)
 		return 0
 	}
-	return service.TierFirstOutputTimeoutSec(tier, task.TierExplicit)
+	isWarmResume := task.IsWarmResume
+	return service.TierFirstOutputTimeoutSec(tier, task.TierExplicit, isWarmResume)
 }
 
 func claimResponseAgentIdentityMatches(resp AgentTaskResponse) bool {

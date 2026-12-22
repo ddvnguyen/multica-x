@@ -1332,6 +1332,12 @@ func (s *AutopilotService) SyncRunFromTask(ctx context.Context, task db.AgentTas
 	}
 	wsID := util.UUIDToString(autopilot.WorkspaceID)
 
+	// M-1089 3a: a run whose failed task was superseded by a tier
+	// failover must not be marked failed — the successor carries the run.
+	if (task.Status == "failed" || task.Status == "cancelled") &&
+		failoverSupersededByID(task.Context) != "" {
+		return
+	}
 	switch task.Status {
 	case "completed":
 		updatedRun, err := s.completeAutopilotRun(ctx, autopilotRunCompletion{

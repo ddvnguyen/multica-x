@@ -465,7 +465,11 @@ func classifyAgentErrorText(lower string) Reason {
 			"i/o timeout",
 			"deadline exceeded",
 			"timeout exceeded while awaiting",
-		):
+		),
+		// M-1089 5a: dsh broken pipe and pi-ai stream idle timeout. Scoped
+		// to non-cursor contexts so cursor tool failures keep their scope.
+		strings.Contains(lower, "broken pipe") && !strings.Contains(lower, "cursor"),
+		strings.Contains(lower, "stream idle timeout") && !strings.Contains(lower, "cursor"):
 		return ReasonAgentProviderNetwork
 
 	// 8. Model not found / unavailable. The SQL uses `%model%not%found%`,
@@ -1002,6 +1006,14 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	if legacyTransportReasons[reason] &&
 		(isBunFetchTransportFailure(lowerError) || isAntigravityEligibilityEOF(lowerError)) &&
 		!hasAnyPrefix(lowerError, legacyEnvironmentPrepareWitnesses...) &&
+		Classify(rawError) == ReasonAgentProviderNetwork {
+		return ReasonAgentProviderNetwork
+	}
+	// M-1089 5a: upgrade older daemons reporting broken pipe / stream idle
+	// timeout as unknown/process_failure to provider_network.
+	if legacyTransportReasons[reason] &&
+		((strings.Contains(lowerError, "broken pipe") && !strings.Contains(lowerError, "cursor")) ||
+			(strings.Contains(lowerError, "stream idle timeout") && !strings.Contains(lowerError, "cursor"))) &&
 		Classify(rawError) == ReasonAgentProviderNetwork {
 		return ReasonAgentProviderNetwork
 	}
