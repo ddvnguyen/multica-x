@@ -98,7 +98,7 @@ jobs:
         # Fetch only the upstream release commit the baseline is recorded
         # against; the PR checkout already carries the head tree.
         run: |
-          git fetch --no-tags --depth=1 origin c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b
+          git fetch --no-tags --depth=1 origin 1d0a81802feb37dd60091fd7c365a6035c1ed99e
           node scripts/check-mmx-diff-ratchet.mjs
 
       - name: Filter paths
