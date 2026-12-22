@@ -598,7 +598,14 @@ func TestTierFailoverEligible(t *testing.T) {
 			name:   "autopilot run",
 			task:   withTier(tiered, func(q *db.AgentTaskQueue) { q.AutopilotRunID = pgtype.UUID{Bytes: [16]byte{3}, Valid: true} }),
 			reason: quota,
-			want:   false,
+			want:   true,
+		},
+		{
+			name:       "zero-output chat turn",
+			task:       withTier(tiered, func(q *db.AgentTaskQueue) { q.ChatSessionID = pgtype.UUID{Bytes: [16]byte{2}, Valid: true} }),
+			reason:     quota,
+			zeroOutput: true,
+			want:       true,
 		},
 		{name: "a work failure is not a provider refusal", task: tiered, reason: taskfailure.ReasonTimeout.String(), want: false},
 		{
