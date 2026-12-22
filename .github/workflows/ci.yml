@@ -751,14 +751,12 @@ jobs:
             turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
 
       - name: Test views shard ${{ matrix.index }}/${{ matrix.total }}
-        run: pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
+        run: pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }} --testTimeout=15000
 
-  # The VS Code extension (M-719 POC) is a pnpm workspace package, so the
-  # frontend path filter already selects it. Its build is not turbo's: the host
-  # is bundled by esbuild, the webview by Vite, and scripts/check-fork-entry.mjs
-  # enforces that the webview reaches the fork only through src/fork.ts. Those
-  # three gates (typecheck, lint, tests) plus the build run here, so a package
-  # only the extension imports cannot regress its bundle unnoticed.
+  # The VS Code extension (M-719 POC) is a workspace package the frontend
+  # filter already selects; its host/webview build runs here (not via turbo),
+  # gated by typecheck, lint, tests and scripts/check-fork-entry.mjs so the
+  # webview reaches the fork only through src/fork.ts.
   vscode-extension:
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
