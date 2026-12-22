@@ -295,6 +295,10 @@ func (h *Handler) updateMmxThreadPolicy(w http.ResponseWriter, r *http.Request) 
 // normal issue listing (alias `i` required at the call site).
 const mmxThreadExclusionPredicate = "NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = i.id)"
 
+// mmxThreadCommentExclusionPredicate is the same exclusion for queries
+// aliased on the comment row (`c`).
+const mmxThreadCommentExclusionPredicate = "NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = c.issue_id)"
+
 // --- Trigger gate -------------------------------------------------------
 
 func (h *Handler) mmxThreadForIssue(ctx context.Context, issue db.Issue) (db.MmxThread, bool) {

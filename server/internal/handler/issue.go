@@ -1011,8 +1011,8 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	if hiddenProjectsParam != "" {
 		issueWhere += " AND " + hiddenProjectPredicate("i.project_id", hiddenProjectsParam)
 	}
-	// M-1062: thread backing issues never surface in search results.
-	issueWhere += " AND " + mmxThreadExclusionPredicate
+	// M-1062: thread backing issues never surface in search results; each
+	// CTE below appends the exclusion outside this shared predicate.
 	// PostgreSQL otherwise inlines scalar LATERAL subqueries and recomputes the
 	// LOWER expressions for every flag. The OFFSET 0 fences cache the normalized
 	// title and description per issue row without materializing the whole CTE.
@@ -1035,7 +1035,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 			WHERE NOT %s
 			OFFSET 0
 		) lowered_issue_description ON TRUE
-		WHERE %s
+		WHERE %s AND `+mmxThreadExclusionPredicate+`
 	)`, strings.Join(issueFlagColumns, ",\n\t\t\t"), titleMatchExpr, issueWhere)
 
 	// Comments are also scanned once, workspace-first. This intentionally avoids
@@ -1107,6 +1107,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 			" AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id AND %s)",
 			issueWhere,
 		)
+		commentWhere += " AND " + mmxThreadCommentExclusionPredicate
 	}
 
 	// PostgreSQL otherwise inlines this scalar LATERAL subquery and recomputes

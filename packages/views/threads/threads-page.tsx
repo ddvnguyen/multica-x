@@ -58,15 +58,15 @@ export function ThreadsPage() {
         <h1 className="truncate text-body font-medium">{t(($) => $.threads.page.title)}</h1>
       </header>
       {isLoading && (
-        <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+        <div className="flex flex-1 items-center justify-center gap-2 text-body text-muted-foreground">
           <Loader2 aria-hidden="true" className="size-4 animate-spin" />
           {t(($) => $.threads.page.loading)}
         </div>
       )}
       {isError && (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center">
-          <p className="text-sm font-medium">{t(($) => $.threads.page.error_title)}</p>
-          <p className="max-w-sm text-sm text-muted-foreground">
+          <p className="text-body font-medium">{t(($) => $.threads.page.error_title)}</p>
+          <p className="max-w-sm text-body text-muted-foreground">
             {t(($) => $.threads.page.error_hint)}
           </p>
           <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
