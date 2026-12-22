@@ -288,6 +288,15 @@ const (
 	// quality issue.
 	ReasonAgentProcessFailure Reason = "agent_error.process_failure"
 
+	// ReasonAgentTurnInterrupted: the agent process (observed for the dsh
+	// runtime) exited mid-turn, so the turn was closed as interrupted
+	// before producing a terminal result. Distinct from process_failure:
+	// generic exits/panics are about the work or the provider and must not
+	// blindly fail over (M-1100). Matched only on explicit witnesses (see
+	// turnInterruptedWitnesses in classify.go), never on a bare
+	// "interrupted" substring.
+	ReasonAgentTurnInterrupted Reason = "agent_error.turn_interrupted"
+
 	// ReasonAgentEmptyOrUnparseableOutput: the agent CLI returned
 	// empty output or output we couldn't parse against its known
 	// protocol. Wrapper / protocol robustness issue.
@@ -372,6 +381,7 @@ var allReasons = []Reason{
 
 	// Agent process side: agent / runner errors.
 	ReasonAgentProcessFailure,
+	ReasonAgentTurnInterrupted,
 	ReasonAgentEmptyOrUnparseableOutput,
 	ReasonAgentTimeout,
 	ReasonAgentContextOverflow,

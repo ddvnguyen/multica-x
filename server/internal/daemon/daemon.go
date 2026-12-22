@@ -320,6 +320,10 @@ type terminalTaskReport struct {
 	failureReason  string
 	// noToolCallsStarted accompanies a verified Trae prompt failure.
 	noToolCallsStarted bool
+	// unfinishedToolCalls names tool calls left without a result by an
+	// interrupted turn (M-1100), carried through the outbox like the
+	// other terminal-report facts.
+	unfinishedToolCalls []string
 	// outputBytes is the assistant output the run produced before failing.
 	// Carried to the server so a zero-tool, zero-output watchdog stop can be
 	// cooled and failed over (M-887).
@@ -7502,6 +7506,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			branchName:            result.BranchName,
 			failureReason:         failureReason,
 			noToolCallsStarted:    result.NoToolCallsStarted,
+			unfinishedToolCalls:   result.UnfinishedToolCalls,
 			outputBytes:           result.OutputBytes,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
@@ -11937,8 +11942,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			WorkDir:            env.WorkDir,
 			EnvRoot:            env.RootDir,
 			Usage:              usageEntries,
-			FailureReason:      failureReason,
-			NoToolCallsStarted: noToolCallsStarted,
+			FailureReason:       failureReason,
+			NoToolCallsStarted:  noToolCallsStarted,
+			UnfinishedToolCalls: result.UnfinishedToolCalls,
 		}, nil
 	}
 }

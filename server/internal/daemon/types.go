@@ -321,6 +321,7 @@ type Task struct {
 	WakeupJoined                  string                 `json:"wakeup_joined,omitempty"`         // wakeups that joined this run instead of queuing their own
 	HandoffNote                   string                 `json:"handoff_note,omitempty"`          // legacy assignment handoff instruction; rendered only in the per-turn prompt
 	WasCorrected                  bool                   `json:"was_corrected,omitempty"`         // M-604: this run starts because the agent was corrected (non-fresh rerun, changes_requested verdict, back-step move, or member follow-up on a failed/sent-back card); the per-turn prompt adds the mmx inner-loop line. Absent/false on old servers = ordinary run.
+	ReconciliationNote            string                 `json:"reconciliation_note,omitempty"`   // M-1100: this run is a failover replacement for a turn interrupted by a process exit; the per-turn prompt renders the note (prior session + unfinished tool calls). Absent on old servers = ordinary run.
 	TriggerEvidenceKind           string                 `json:"trigger_evidence_kind,omitempty"` // S1-A1: question_answer / plan_verdict names a parked ask/plan resume; the prompt renders the handoff as the answer/verdict block
 
 	ChatSource *protocol.ChatSource `json:"chat_source,omitempty"`
@@ -531,6 +532,10 @@ type TaskResult struct {
 	EnvRoot            string `json:"-"` // env root dir for writing GC metadata (not sent to server)
 	FailureReason      string `json:"-"` // classifier forwarded to FailTask on the blocked path; empty falls back to 'agent_error'
 	NoToolCallsStarted bool   `json:"-"` // positive evidence from the original prompt
+	// UnfinishedToolCalls names tool calls started but never answered
+	// before the turn ended (M-1100), forwarded on the terminal fail
+	// report so a failover replacement reconciles their unknown outcomes.
+	UnfinishedToolCalls []string `json:"-"`
 	// OutputBytes is the size of the assistant output this run produced before
 	// it ended. Sent on a failure so the tier layer can tell a wasted silent
 	// stop (no tool call, no output) from a hang after real work (M-887).

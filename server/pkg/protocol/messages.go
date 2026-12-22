@@ -282,6 +282,11 @@ type TaskFailRequest struct {
 	SessionStartReason string `json:"session_start_reason,omitempty"`
 	// Older daemons and incomplete transcripts leave this proof unset.
 	NoToolCallsStarted bool `json:"no_tool_calls_started,omitempty"`
+	// UnfinishedToolCalls names tool calls that started but never produced
+	// a result before the turn was interrupted (M-1100). The tier layer
+	// carries them into the failover replacement's context so it can
+	// reconcile unknown side effects instead of blindly re-executing.
+	UnfinishedToolCalls []string `json:"unfinished_tool_calls,omitempty"`
 	// OutputBytes is how much assistant output the run produced before it
 	// ended. The tier layer uses it only to tell a wasted silent stop (zero
 	// tools, zero output) from a run that hung after real work (M-887).

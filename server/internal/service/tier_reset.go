@@ -57,9 +57,12 @@ var tierRuntimeDownReasons = map[string]bool{
 	taskfailure.ReasonRuntimeOffline.String():  true,
 	taskfailure.ReasonRuntimeRecovery.String(): true,
 	taskfailure.ReasonQueuedExpired.String():   true,
-	// M-1100: a DSH process exit mid-turn (interrupted) is a runtime-side
-	// death, not a property of the work — fail over to the next healthy tier.
-	taskfailure.ReasonAgentProcessFailure.String(): true,
+	// M-1100: a turn interrupted by a DSH process exit is a runtime-side
+	// death, not a property of the work — fail over to the next healthy
+	// tier. Scoped to the explicit turn_interrupted reason: generic
+	// process_failure (any provider's exit status / panic) stays out, so
+	// mid-turn provider crashes do not blindly fail over.
+	taskfailure.ReasonAgentTurnInterrupted.String(): true,
 }
 
 var (

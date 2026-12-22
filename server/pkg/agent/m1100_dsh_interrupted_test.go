@@ -1,21 +1,24 @@
 package agent
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
-// M-1100: an interrupted DSH result frame must surface as failed with the
-// interrupt named, the session id preserved, and NoToolCallsStarted
-// reflecting whether any tool_call frame preceded it.
+// M-1100: an interrupted DSH result frame surfaces as failed, names the
+// process exit, preserves the session id (from the frame or run state),
+// and reports exactly the tool calls still unfinished.
 func TestM1100HandleDshFrameInterrupted(t *testing.T) {
 	msgs := make(chan Message, 32)
 
 	// Zero tool calls before the interrupt.
-	state := &dshRunState{requestID: "task-i1", inboxStateCh: make(chan dshInboxState, 16)}
+	state := &dshRunState{requestID: "task-i1", sessionID: "sess-state-1", inboxStateCh: make(chan dshInboxState, 16)}
 	handleDshFrame(dshFrame{
 		Version: DshProtocolVersion, Type: "result", RequestID: "task-i1",
-		SessionID: "sess-i1", Status: "interrupted",
+		Status: "interrupted",
 	}, "task-i1", msgs, state)
 	state.mu.Lock()
 	res := state.result
@@ -29,37 +32,111 @@ func TestM1100HandleDshFrameInterrupted(t *testing.T) {
 	if !res.NoToolCallsStarted {
 		t.Errorf("zero-tool interrupt: NoToolCallsStarted = false, want true")
 	}
-	if res.SessionID != "sess-i1" {
-		t.Errorf("zero-tool interrupt: SessionID = %q, want sess-i1", res.SessionID)
+	if len(res.UnfinishedToolCalls) != 0 {
+		t.Errorf("zero-tool interrupt: UnfinishedToolCalls = %v, want empty", res.UnfinishedToolCalls)
 	}
-	if !strings.Contains(res.Error, "interrupted") {
-		t.Errorf("zero-tool interrupt: Error = %q, want it to name the interrupt", res.Error)
+	if res.SessionID != "sess-state-1" {
+		t.Errorf("zero-tool interrupt: SessionID = %q, want sess-state-1 (backfilled from run state)", res.SessionID)
+	}
+	if !strings.Contains(res.Error, "dsh process exited") || !strings.Contains(res.Error, "session_id=sess-state-1") {
+		t.Errorf("zero-tool interrupt: Error = %q, want process-exit naming + session evidence", res.Error)
 	}
 
-	// A tool call started before the interrupt: side effects may exist.
-	state2 := &dshRunState{requestID: "task-i2", inboxStateCh: make(chan dshInboxState, 16)}
+	// Live @multica-ai/dsh-runtime shape: status failed, stop_reason
+	// interrupted, error DSH_TURN_FAILED, no session id on the frame.
+	// One tool call completed, one is still unfinished.
+	state2 := &dshRunState{requestID: "task-i2", sessionID: "sess-live-2", inboxStateCh: make(chan dshInboxState, 16)}
 	handleDshFrame(dshFrame{
 		Version: DshProtocolVersion, Type: "tool_call", RequestID: "task-i2",
-		CallID: "call-1", Name: "bash",
+		CallID: "call-done", Name: "read_file",
+	}, "task-i2", msgs, state2)
+	handleDshFrame(dshFrame{
+		Version: DshProtocolVersion, Type: "tool_result", RequestID: "task-i2",
+		CallID: "call-done", Name: "read_file", Output: "ok",
+	}, "task-i2", msgs, state2)
+	handleDshFrame(dshFrame{
+		Version: DshProtocolVersion, Type: "tool_call", RequestID: "task-i2",
+		CallID: "call-open", Name: "bash",
 	}, "task-i2", msgs, state2)
 	handleDshFrame(dshFrame{
 		Version: DshProtocolVersion, Type: "result", RequestID: "task-i2",
-		SessionID: "sess-i2", StopReason: "interrupted",
-		Error: &dshWireError{Code: "INTERRUPTED", Message: "process exited"},
+		Status: "failed", StopReason: "interrupted",
+		Error: &dshWireError{Code: "DSH_TURN_FAILED", Message: "DSH turn ended with interrupted"},
 	}, "task-i2", msgs, state2)
 	state2.mu.Lock()
 	res2 := state2.result
 	state2.mu.Unlock()
 	if res2 == nil {
-		t.Fatal("tool interrupt: result is nil")
+		t.Fatal("live-shape interrupt: result is nil")
 	}
 	if res2.Status != "failed" {
-		t.Errorf("tool interrupt: Status = %q, want failed", res2.Status)
+		t.Errorf("live-shape interrupt: Status = %q, want failed", res2.Status)
 	}
 	if res2.NoToolCallsStarted {
-		t.Errorf("tool interrupt: NoToolCallsStarted = true, want false (tool_call preceded interrupt)")
+		t.Errorf("live-shape interrupt: NoToolCallsStarted = true, want false")
 	}
-	if res2.SessionID != "sess-i2" {
-		t.Errorf("tool interrupt: SessionID = %q, want sess-i2", res2.SessionID)
+	if len(res2.UnfinishedToolCalls) != 1 || res2.UnfinishedToolCalls[0] != "bash (call-open)" {
+		t.Errorf("live-shape interrupt: UnfinishedToolCalls = %v, want [bash (call-open)] (completed call excluded)", res2.UnfinishedToolCalls)
+	}
+	if res2.SessionID != "sess-live-2" {
+		t.Errorf("live-shape interrupt: SessionID = %q, want sess-live-2", res2.SessionID)
+	}
+	if !strings.Contains(res2.Error, "DSH_TURN_FAILED: DSH turn ended with interrupted") ||
+		!strings.Contains(res2.Error, "session_id=sess-live-2") ||
+		!strings.Contains(res2.Error, "unfinished_tool_calls=[bash (call-open)]") {
+		t.Errorf("live-shape interrupt: Error = %q, want bridge error + session + unfinished evidence", res2.Error)
+	}
+}
+
+// TestM1100DshCrashFallbackResult pins the synthetic mid-execute
+// subprocess-death regression: no result frame at all. The fallback must
+// classify-ready (turn-interrupted witnesses), carry the no-tool
+// evidence, and name unfinished calls — never a bare unknown failure.
+func TestM1100DshCrashFallbackResult(t *testing.T) {
+	// Died after starting a tool call, ready session present.
+	state := &dshRunState{
+		ready: true, sessionID: "sess-crash", toolCallsStarted: true,
+		pendingToolCalls: map[string]string{"call-9": "bash"},
+		pendingCallOrder: []string{"call-9"},
+	}
+	res := dshCrashFallbackResult(state, time.Minute, nil, nil, errors.New("exit status 137"))
+	if res.Status != "failed" {
+		t.Errorf("crash after tool call: Status = %q, want failed", res.Status)
+	}
+	if res.NoToolCallsStarted {
+		t.Errorf("crash after tool call: NoToolCallsStarted = true, want false")
+	}
+	if len(res.UnfinishedToolCalls) != 1 || res.UnfinishedToolCalls[0] != "bash (call-9)" {
+		t.Errorf("crash after tool call: UnfinishedToolCalls = %v, want [bash (call-9)]", res.UnfinishedToolCalls)
+	}
+	if !strings.Contains(res.Error, "dsh process exited mid-turn (turn interrupted)") ||
+		!strings.Contains(res.Error, "session_id=sess-crash") ||
+		!strings.Contains(res.Error, "unfinished_tool_calls=[bash (call-9)]") {
+		t.Errorf("crash after tool call: Error = %q, want interrupted naming + evidence", res.Error)
+	}
+
+	// Died before any tool call: clean zero-tool evidence.
+	state2 := &dshRunState{ready: true, sessionID: "sess-clean"}
+	res2 := dshCrashFallbackResult(state2, time.Minute, nil, nil, nil)
+	if !res2.NoToolCallsStarted {
+		t.Errorf("crash before tool calls: NoToolCallsStarted = false, want true")
+	}
+	if len(res2.UnfinishedToolCalls) != 0 {
+		t.Errorf("crash before tool calls: UnfinishedToolCalls = %v, want empty", res2.UnfinishedToolCalls)
+	}
+	if !strings.Contains(res2.Error, "dsh exited without a terminal result") {
+		t.Errorf("crash before tool calls: Error = %q, want terminal-result witness", res2.Error)
+	}
+
+	// Timeout/cancel keep their own shapes with no interrupted evidence.
+	res3 := dshCrashFallbackResult(state, time.Minute, context.DeadlineExceeded, nil, nil)
+	if res3.Status != "timeout" || res3.NoToolCallsStarted || len(res3.UnfinishedToolCalls) != 0 {
+		t.Errorf("timeout crash: got status=%q noTools=%v unfinished=%v, want timeout/false/empty",
+			res3.Status, res3.NoToolCallsStarted, res3.UnfinishedToolCalls)
+	}
+	res4 := dshCrashFallbackResult(state, time.Minute, context.Canceled, nil, nil)
+	if res4.Status != "cancelled" || res4.NoToolCallsStarted || len(res4.UnfinishedToolCalls) != 0 {
+		t.Errorf("cancel crash: got status=%q noTools=%v unfinished=%v, want cancelled/false/empty",
+			res4.Status, res4.NoToolCallsStarted, res4.UnfinishedToolCalls)
 	}
 }

@@ -6989,14 +6989,17 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	chatFailoverDeferred := task.ChatSessionID.Valid && retried == nil &&
 		tierFailoverEligible(task, failureReason, false, idleWatchdogWasted, noToolCallsStarted && report.OutputBytes <= 0)
 	if tierFailoverEligible(task, failureReason, retried != nil, idleWatchdogWasted, noToolCallsStarted && report.OutputBytes <= 0) {
+		// M-1100: what the daemon proved about an interrupted turn rides
+		// into the replacement's context as a reconciliation note.
+		ev := turnInterruptedEvidence{SessionID: sessionID, UnfinishedToolCalls: report.UnfinishedToolCalls}
 		var replacementID string
 		var ok bool
 		if task.AutopilotRunID.Valid {
-			replacementID, ok = s.failoverAutopilotTierRun(ctx, task, failureReason)
+			replacementID, ok = s.failoverAutopilotTierRun(ctx, task, failureReason, ev)
 		} else if task.ChatSessionID.Valid {
-			replacementID, ok = s.failoverChatTierRun(ctx, task, failureReason)
+			replacementID, ok = s.failoverChatTierRun(ctx, task, failureReason, ev)
 		} else {
-			replacementID, ok = s.failoverTierRun(ctx, task, failureReason)
+			replacementID, ok = s.failoverTierRun(ctx, task, failureReason, ev)
 		}
 		if ok {
 			failedOver = true
@@ -7670,6 +7673,21 @@ func WasCorrectedTask(task db.AgentTaskQueue) bool {
 	return json.Unmarshal(task.Context, &context) == nil && context.Corrected
 }
 
+// ReconciliationNoteTask returns the failover reconciliation note stamped
+// into this task's context by an interrupted predecessor turn (M-1100),
+// or "" for ordinary runs. The claim path forwards it to the daemon,
+// whose prompt renders it so the replacement verifies the state of the
+// unfinished tool calls before repeating side effects.
+func ReconciliationNoteTask(task db.AgentTaskQueue) string {
+	var context struct {
+		Note string `json:"reconciliation_note"`
+	}
+	if json.Unmarshal(task.Context, &context) != nil {
+		return ""
+	}
+	return context.Note
+}
+
 // statusChangeDetails is the from/to of an issue status_changed activity.
 type statusChangeDetails struct {
 	From string `json:"from"`
@@ -8203,7 +8221,11 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 		// todo → in_progress.
 		failedOver := false
 		if !retryPending && tierFailoverEligible(t, failureReason, false, false, false) {
-			if _, ok := s.failoverTierRun(ctx, t, failureReason); ok {
+			// Sweeper rows carry no daemon report, so the unfinished-call
+			// evidence is unavailable; the pinned session id still names
+			// the interrupted turn when a note can be built from it.
+			ev := turnInterruptedEvidence{SessionID: t.SessionID.String}
+			if _, ok := s.failoverTierRun(ctx, t, failureReason, ev); ok {
 				failedOver = true
 			}
 			// The delegated recovery signal below is unchanged by a failover:
