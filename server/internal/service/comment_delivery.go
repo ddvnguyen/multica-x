@@ -16,7 +16,7 @@ import (
 
 // EnqueueAcceptedComment preserves the actor of the accepted comment action,
 // including an editor who differs from the comment's original author.
-func (s *TaskService) EnqueueAcceptedComment(ctx context.Context, issue db.Issue, accepted db.CommentDeliveryObligation, issueAssignee bool, squadID pgtype.UUID, origin RunOrigin) (db.AgentTaskQueue, error) {
+func (s *TaskService) EnqueueAcceptedComment(ctx context.Context, issue db.Issue, accepted db.CommentDeliveryObligation, issueAssignee bool, squadID pgtype.UUID, origin RunOrigin, override TierTriggerOverride) (db.AgentTaskQueue, error) {
 	if accepted.WorkspaceID != issue.WorkspaceID || accepted.IssueID != issue.ID {
 		return db.AgentTaskQueue{}, fmt.Errorf("accepted comment scope does not match issue")
 	}
@@ -24,9 +24,9 @@ func (s *TaskService) EnqueueAcceptedComment(ctx context.Context, issue db.Issue
 		if issue.AssigneeID != accepted.AgentID {
 			return db.AgentTaskQueue{}, fmt.Errorf("accepted comment recipient is no longer assigned")
 		}
-		return s.enqueueIssueTaskWithCommentPlanAccepted(ctx, issue, accepted.CommentID, nil, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{}, origin, false, false, &accepted)
+		return s.enqueueIssueTaskWithCommentPlanAndOverrideFull(ctx, issue, accepted.CommentID, nil, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{}, origin, false, false, override, nil, false, &accepted)
 	}
-	return s.enqueueMentionTaskWithCommentPlanAccepted(ctx, issue, accepted.AgentID, accepted.CommentID, nil, squadID.Valid, squadID, false, "", pgtype.UUID{}, pgtype.UUID{}, origin, false, false, &accepted)
+	return s.enqueueMentionTaskWithCommentPlanAndOverrideFull(ctx, issue, accepted.AgentID, accepted.CommentID, nil, squadID.Valid, squadID, false, "", pgtype.UUID{}, pgtype.UUID{}, origin, false, false, false, override, &accepted)
 }
 
 func (s *TaskService) attributionForAcceptedComment(ctx context.Context, accepted db.CommentDeliveryObligation, source attribution.Source) (attribution.Result, error) {

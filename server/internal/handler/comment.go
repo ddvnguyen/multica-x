@@ -2651,7 +2651,7 @@ func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.
 				// enqueue; a duplicate rechecks the slot before durable deferral.
 			}
 		}
-		if err := h.enqueueAcceptedCommentTrigger(ctx, issue, obligation, trigger); err != nil {
+		if task, err := h.enqueueAcceptedCommentTrigger(ctx, issue, obligation, trigger); err != nil {
 			// Lost the enqueue race: a sibling task for this (issue, agent) now
 			// exists. Re-resolve as pending so the next attempt folds this
 			// comment into that sibling (queued) or durably registers it
@@ -2663,6 +2663,8 @@ func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.
 			}
 			reason, retry := commentDeliveryEnqueueFailure(err)
 			return DispatchBlocked, reason, retry
+		} else if task.TierParked && task.TierID.Valid && trigger.TierName != "" {
+			return DispatchQueued, ReasonTierWaitingCapacity, false
 		}
 		return DispatchQueued, ReasonQueued, false
 	}
@@ -3246,24 +3248,28 @@ func (h *Handler) enqueueSingleCommentTriggerWithOutcome(ctx context.Context, is
 
 // enqueueAcceptedCommentTrigger enqueues one resolved trigger for an accepted
 // comment obligation.
-func (h *Handler) enqueueAcceptedCommentTrigger(ctx context.Context, issue db.Issue, obligation db.CommentDeliveryObligation, trigger commentAgentTrigger) error {
+func (h *Handler) enqueueAcceptedCommentTrigger(ctx context.Context, issue db.Issue, obligation db.CommentDeliveryObligation, trigger commentAgentTrigger) (db.AgentTaskQueue, error) {
 	origin := service.OriginNamed
 	switch trigger.Source {
 	case commentTriggerSourceIssueAssignee:
 		origin = service.OriginDerived
 	case commentTriggerSourceMentionSquadLeader, commentTriggerSourceMentionAgent, commentTriggerSourceThreadParent, commentTriggerSourceConversation:
 	default:
-		return errors.New("unsupported comment trigger source")
+		return db.AgentTaskQueue{}, errors.New("unsupported comment trigger source")
 	}
 	var squadID pgtype.UUID
 	if trigger.Squad != nil {
 		squadID = trigger.Squad.ID
 	}
-	_, err := h.TaskService.EnqueueAcceptedComment(ctx, issue, obligation, trigger.Source == commentTriggerSourceIssueAssignee, squadID, origin)
+	override, oerr := h.resolveTierTriggerOverride(ctx, issue, trigger)
+	if oerr != nil {
+		return db.AgentTaskQueue{}, oerr
+	}
+	task, err := h.TaskService.EnqueueAcceptedComment(ctx, issue, obligation, trigger.Source == commentTriggerSourceIssueAssignee, squadID, origin, override)
 	if err != nil {
 		logCommentEnqueueFailure("enqueue accepted comment failed", err, "issue_id", uuidToString(issue.ID), "agent_id", uuidToString(trigger.Agent.ID), "source", trigger.Source)
 	}
-	return err
+	return task, err
 }
 
 // computeCommentAgentTriggers resolves which agents a comment triggers (deduped
