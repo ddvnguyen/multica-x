@@ -199,6 +199,7 @@ const MODEL_PRICING: Record<
   "claude-sonnet-5":     { input: 2,    output: 10,   cacheRead: 0.20, cacheWrite: 2.50 },
   // Sonnet 5.5 keeps the 2/10 tier but halves the cache-read rate.
   "claude-sonnet-5-5":   { input: 2,    output: 10,   cacheRead: 0.10, cacheWrite: 2.50 },
+  "claude-sonnet-5-6":   { input: 2,    output: 10,   cacheRead: 0.10, cacheWrite: 2.50 },
   // Haiku 5.5 uses the <=100K prompt tier. Above 100K (including cache
   // reads/writes), all four rates are 5x higher. Rollups lack per-request
   // prompt sizes, so long requests are underestimated. Mirror the backend
@@ -208,6 +209,7 @@ const MODEL_PRICING: Record<
   "claude-fable-5-2":   { input: 8,    output: 40,   cacheRead: 0.20, cacheWrite: 10.00 },
   "claude-fable-5-1":   { input: 10,   output: 50,   cacheRead: 0.25, cacheWrite: 12.50 },
   "claude-fable-5":     { input: 10,   output: 50,   cacheRead: 1.00, cacheWrite: 12.50 },
+  "claude-opus-5-6":    { input: 4,    output: 20,   cacheRead: 0.20, cacheWrite: 5.00 },
   "claude-opus-5-5":    { input: 4,    output: 20,   cacheRead: 0.20, cacheWrite: 5.00 },
   "claude-opus-5":      { input: 5,    output: 25,   cacheRead: 0.50, cacheWrite: 6.25 },
   "claude-haiku-4-5":   { input: 1,    output: 5,    cacheRead: 0.10, cacheWrite: 1.25 },
