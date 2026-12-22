@@ -501,7 +501,17 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 // A one-off runtime+model override, or a preset naming another agent, cannot
 // bypass the Role's tier.
 func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent, workspaceID, issueID pgtype.UUID, properties []byte, override TierTriggerOverride) (res tierResolution, parked pgtype.Bool, queuedOnly bool, err error) {
+	return s.applyRoleTierResolutionForConversation(ctx, role, workspaceID,
+		tierConversationScope{issueID: issueID}, properties, override)
+}
+
+// applyRoleTierResolutionForConversation is the same Role decision point for
+// issue and chat conversations (M-1067). A chat scope has no issue, so the
+// issue-specific difficulty, thread and binding paths keep their legacy
+// no-issue behavior while warm-first resolves the chat session instead.
+func (s *TaskService) applyRoleTierResolutionForConversation(ctx context.Context, role db.Agent, workspaceID pgtype.UUID, scope tierConversationScope, properties []byte, override TierTriggerOverride) (res tierResolution, parked pgtype.Bool, queuedOnly bool, err error) {
 	var none tierResolution
+	issueID := scope.issueID
 	if err := s.authorizeRoleForRun(ctx, role, workspaceID, override.Requester); err != nil {
 		return none, pgtype.Bool{}, false, err
 	}
@@ -557,7 +567,7 @@ func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent
 	// M-1066 N1: hoist warmFirstResolution once before the thread preference
 	// and the fresh ladder, so an open warm session is reused instead of
 	// re-deriving it in roleThreadTierResolution and resolveRoleTierWithOverride.
-	if issueID.Valid && !override.SkipWarmAffinity && !override.TierID.Valid && !override.PresetID.Valid {
+	if (scope.issueID.Valid || scope.chatSessionID.Valid) && !override.SkipWarmAffinity && !override.TierID.Valid && !override.PresetID.Valid {
 		candidates, idxByTier, minDifficultyByTier, cerr := s.roleTierCandidates(ctx, role.WorkspaceID, roleKey)
 		if cerr == nil && len(candidates) > 0 {
 			important, complex := s.difficultyFromIssue(ctx, role.WorkspaceID, issueID, properties)
@@ -568,7 +578,7 @@ func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent
 			sortTiersByCostThenIdx(eligible, idxOf)
 			membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, eligible)
 			sortTiersByEffectiveCost(eligible, idxOf, s.effectiveCostOf(ctx, membersByTier))
-			if res, ok := s.warmFirstResolution(ctx, role, issueID, override, candidates, membersByTier, runtimes); ok {
+			if res, ok := s.warmFirstForConversation(ctx, role, scope, override, candidates, membersByTier, runtimes); ok {
 				return res, pgtype.Bool{}, false, nil
 			}
 		}

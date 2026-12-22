@@ -23,6 +23,12 @@ type TierTriggerOverride struct {
 	Model         string
 	Requester     pgtype.UUID
 
+	// M-1067: the conversation a chat turn continues. A chat task has no
+	// issue_id, so the tier resolver needs the chat session to find the warm
+	// session the conversation already owns. This is trigger context, not a
+	// pick: IsZero deliberately ignores it and an explicit tier still wins.
+	ChatSessionID pgtype.UUID
+
 	// M-662 soft thread-tier preference. These fields are deliberately NOT
 	// considered by IsZero: a reused thread tier must never be stamped
 	// tier_explicit or take the explicit pick's park-without-fallback path.
@@ -132,6 +138,23 @@ func (s *TaskService) withRoleThreadTierPreference(ctx context.Context, agent db
 	return override
 }
 
+// tierConversationScope is the conversation a turn continues. Exactly one of
+// IssueID / ChatSessionID is valid: an issue turn keeps its difficulty, sticky
+// binding and thread preference; a chat turn has no issue, so the same
+// warm-first resolver looks the session up by chat_session_id instead. This is
+// the single seam both paths share — chat does not get its own ladder.
+type tierConversationScope struct {
+	issueID       pgtype.UUID
+	chatSessionID pgtype.UUID
+}
+
+func conversationScope(issueID pgtype.UUID, override TierTriggerOverride) tierConversationScope {
+	if override.ChatSessionID.Valid {
+		return tierConversationScope{chatSessionID: override.ChatSessionID}
+	}
+	return tierConversationScope{issueID: issueID}
+}
+
 // tierExplicitFlag marks the M-359 run record: the stamp came from a
 // sender's explicit pick (override set and a tier actually stamped), not
 // the idx-ranked resolver. One-off runtime overrides stamp no tier, so
@@ -155,9 +178,12 @@ func (s *TaskService) applyTierResolution(ctx context.Context, agent db.Agent) (
 // task issue for difficulty-aware auto-resolve; zero values mean legacy
 // behavior (levels default to 1). requester is the picking member, threaded
 // separately because a plain (non-explicit) Role pick still authorizes the
-// Role against the member who performed it.
+// Role against the member who performed it. An override.ChatSessionID turns
+// this into a chat-scoped resolution; the same ladder and warm-first gate run
+// with the chat session as the conversation instead of the issue.
 func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent db.Agent, issueID pgtype.UUID, properties []byte, override TierTriggerOverride, requester pgtype.UUID) (res tierResolution, parked pgtype.Bool, queuedOnly bool, err error) {
 	var none tierResolution
+	scope := conversationScope(issueID, override)
 	// M-965 (S3): when the mmx_tiers module is off, fall back to upstream
 	// dispatch — no tier resolution, no tier stamp, agent's own runtime/model.
 	// Checked before the Role path so a Role also skips tier resolution while
@@ -179,7 +205,7 @@ func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent
 		if !roleOverride.Requester.Valid {
 			roleOverride.Requester = requester
 		}
-		return s.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, issueID, properties, roleOverride)
+		return s.applyRoleTierResolutionForConversation(ctx, agent, agent.WorkspaceID, scope, properties, roleOverride)
 	}
 	if override.RuntimeID.Valid {
 		// One-off runtime+model override: allowed unless it targets a
@@ -219,7 +245,7 @@ func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent
 				none.presetFallbackReason = presetTierFallbackReason(rerr)
 				return none, pgtype.Bool{Bool: true, Valid: true}, true, nil
 			}
-			fallback, ferr := s.resolveAgentTierForIssueWithOverride(ctx, agent, issueID, properties, override)
+			fallback, ferr := s.resolveAgentTierForConversation(ctx, agent, scope, properties, override)
 			if ferr == nil {
 				fallback.presetFallbackReason = presetTierFallbackReason(rerr)
 				return fallback, pgtype.Bool{}, false, nil
@@ -253,7 +279,7 @@ func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent
 	if !agent.UseTiers {
 		return tierResolution{runtimeID: agent.RuntimeID, hasCapacity: true}, pgtype.Bool{}, false, nil
 	}
-	r, rerr := s.resolveAgentTierForIssueWithOverride(ctx, agent, issueID, properties, override)
+	r, rerr := s.resolveAgentTierForConversation(ctx, agent, scope, properties, override)
 	if rerr == nil {
 		return r, pgtype.Bool{}, false, nil
 	}

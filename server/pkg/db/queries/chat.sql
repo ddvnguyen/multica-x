@@ -1165,6 +1165,10 @@ INSERT INTO agent_task_queue (
     model_override, thinking_level_override, service_tier_override, tier_id, tier_member_id,
     tier_parked, tier_explicit,
     tier_quality_fallback, tier_quality_unverified,
+    -- M-1067: a chat turn may carry a warm stamp (chatWarmAffinityResolution);
+    -- it rides the row so the daemon resumes that exact chat session and the
+    -- claim fence grants the resume_concurrency burst.
+    is_warm_resume, warm_wait_until,
     id, context
 )
 SELECT
@@ -1190,6 +1194,8 @@ SELECT
     COALESCE(sqlc.narg('tier_explicit')::boolean, FALSE),
     COALESCE(sqlc.narg('tier_quality_fallback')::boolean, FALSE),
     COALESCE(sqlc.narg('tier_quality_unverified')::boolean, FALSE),
+    COALESCE(sqlc.narg('is_warm_resume')::boolean, FALSE),
+    sqlc.narg('warm_wait_until')::timestamptz,
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
     sqlc.narg('context')::jsonb
 FROM enqueue_agent

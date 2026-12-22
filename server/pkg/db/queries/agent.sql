@@ -1251,6 +1251,16 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
 WHERE chat_session_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred', 'blocked')
 RETURNING *;
 
+-- name: ListChatTasks :many
+-- M-1067: this agent's task rows on one chat session, newest first. The chat
+-- warm-affinity resolver needs the tier/member stamps of the conversation's
+-- history (it is how it learns which tier the conversation is open on and
+-- which session belongs to which route). Unfiltered like ListTasksByIssue
+-- for the same reason: the chat scope is already the narrowing.
+SELECT * FROM agent_task_queue
+WHERE chat_session_id = $1 AND agent_id = $2
+ORDER BY created_at DESC;
+
 -- name: GetAgentTask :one
 SELECT * FROM agent_task_queue
 WHERE id = $1;

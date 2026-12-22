@@ -2137,7 +2137,11 @@ func (s *TaskService) enqueueQuickCreateTaskWithOverride(ctx context.Context, wo
 	if err != nil {
 		return db.AgentTaskQueue{}, err
 	}
-	// M-351 auto path, or the M-359 explicit pick when override is set.
+	// M-351 auto path, or the M-359 explicit pick when override is set. Chat has
+	// no issue: difficulty-unaware (levels default to 1).
+	// M-1067: an open chat session is the conversation — resolve it before the
+	// fresh Auto ladder so every Auto turn reuses the warm chat session. A
+	// tier-less agent (legacy runtime path) keeps the shared behavior.
 	tierRes, tierParked, tierQueuedOnly, tierErr := s.applyTierResolutionWithOverride(ctx, agent, pgtype.UUID{}, nil, override, requesterID)
 	tierExplicit := tierExplicitFlag(tierRes.tierID, override)
 	if tierErr != nil {
@@ -2629,13 +2633,18 @@ func (s *TaskService) enqueueChatTaskTxWithOverride(
 		mediaPendingUntil = pgtype.Timestamptz{}
 	}
 
-	// M-351 auto path, or the M-359 explicit pick when override is set.
-	// Chat has no issue: difficulty-unaware (levels default to 1).
-	tierRes, tierParked, _, tierErr := s.applyTierResolutionWithOverride(ctx, agent, pgtype.UUID{}, nil, override, initiatorUserID)
-	tierExplicit := tierExplicitFlag(tierRes.tierID, override)
+	// M-351 auto path, or the M-359 explicit pick when override is set. Chat has
+	// no issue: difficulty-unaware (levels default to 1).
+	// M-1067: an open chat session is the conversation — resolve it before the
+	// fresh Auto ladder so every Auto turn reuses the warm chat session. A
+	// tier-less agent (legacy runtime path) keeps the shared behavior.
+	chatOverride := override
+	chatOverride.ChatSessionID = chatSession.ID
+	tierRes, tierParked, _, tierErr := s.applyTierResolutionWithOverride(ctx, agent, pgtype.UUID{}, nil, chatOverride, initiatorUserID)
 	if tierErr != nil {
 		return db.AgentTaskQueue{}, tierErr
 	}
+	tierExplicit := tierExplicitFlag(tierRes.tierID, override)
 	task, err := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
 		ID:                    dbid.NewV7(),
 		AgentID:               chatSession.AgentID,
@@ -2649,6 +2658,8 @@ func (s *TaskService) enqueueChatTaskTxWithOverride(
 		TierExplicit:          tierExplicit,
 		TierQualityFallback:   pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
 		TierQualityUnverified: pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
+		IsWarmResume:          pgtype.Bool{Bool: tierRes.isWarmResume, Valid: tierRes.isWarmResume},
+		WarmWaitUntil:         tierRes.warmWaitUntil,
 		Priority:              2,
 		ChatSessionID:         chatSession.ID,
 		InitiatorUserID:       initiatorUserID,
@@ -3037,12 +3048,13 @@ func (s *TaskService) sendDirectChatMessageWithOverride(
 		// M-351 auto path, or the M-359 explicit pick when override is set.
 		// Uses the pool (not qtx) for the capacity reads; the insert below
 		// still runs in this tx so the row is atomic with the rest of the send.
-		// Chat has no issue: difficulty-unaware (levels default to 1).
-		tierRes, tierParked, _, tierErr := s.applyTierResolutionWithOverride(ctx, carrier, pgtype.UUID{}, nil, override, initiatorUserID)
-		tierExplicit := tierExplicitFlag(tierRes.tierID, override)
+		chatOverride := override
+		chatOverride.ChatSessionID = session.ID
+		tierRes, tierParked, _, tierErr := s.applyTierResolutionWithOverride(ctx, carrier, pgtype.UUID{}, nil, chatOverride, initiatorUserID)
 		if tierErr != nil {
 			return tierErr
 		}
+		tierExplicit := tierExplicitFlag(tierRes.tierID, override)
 
 		// Plain human messages use the text-only supplement transport, minus
 		// a member's explicit skill selection: the injection cannot invoke a
@@ -3081,6 +3093,8 @@ func (s *TaskService) sendDirectChatMessageWithOverride(
 				TierExplicit:          tierExplicit,
 				TierQualityFallback:   pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
 				TierQualityUnverified: pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
+				IsWarmResume:          pgtype.Bool{Bool: tierRes.isWarmResume, Valid: tierRes.isWarmResume},
+				WarmWaitUntil:         tierRes.warmWaitUntil,
 				Priority:              2, // medium priority for chat; matches EnqueueChatTask
 				ChatSessionID:         session.ID,
 				InitiatorUserID:       initiatorUserID,
