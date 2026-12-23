@@ -167,11 +167,12 @@ func (h *Handler) contextSummaryCandidates(w http.ResponseWriter, r *http.Reques
 		limit = 20
 	}
 	rows, err := h.Queries.ListStaleIssueSummaryCandidates(r.Context(), db.ListStaleIssueSummaryCandidatesParams{
-		WorkspaceID: ws,
-		MinComments: int32(minComments),
-		MinChars:    int32(minChars),
-		ActiveHours: int32(activeHours),
-		LimitCount:  int32(limit),
+		WorkspaceID:      ws,
+		MinComments:      int32(minComments),
+		MinChars:         int32(minChars),
+		ActiveHours:      int32(activeHours),
+		LimitCount:       int32(limit),
+		HiddenProjectIds: hidden.Param(),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load candidates")
@@ -179,9 +180,6 @@ func (h *Handler) contextSummaryCandidates(w http.ResponseWriter, r *http.Reques
 	}
 	out := make([]contextSummaryCandidate, 0, len(rows))
 	for _, row := range rows {
-		if !hidden.CanSeeProject(row.ProjectID) {
-			continue
-		}
 		out = append(out, contextSummaryCandidate{
 			IssueID:       uuidToString(row.IssueID),
 			TotalComments: row.TotalComments,
