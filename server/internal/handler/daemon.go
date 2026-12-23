@@ -4550,8 +4550,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// above, so there is no separate parent to fetch.
 			if threadScopedSessionPolicy(resp.EffectiveSessionPolicy) && task.CommentThreadID.Valid {
 				if parent, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
-					AgentID: task.AgentID,
-					IssueID: task.IssueID,
+					AgentID:   task.AgentID,
+					IssueID:   task.IssueID,
+					RuntimeID: task.RuntimeID,
 				}); err == nil && parent.SessionID.Valid && parent.RuntimeID == task.RuntimeID {
 					resp.PriorForkParentSessionID = parent.SessionID.String
 					resp.PriorForkParentWorkDir = parent.WorkDir.String
@@ -7205,6 +7206,8 @@ func (h *Handler) linkedPriorSession(ctx context.Context, agentID, issueID, runt
 		prior, err := h.Queries.GetLastTaskSession(ctx, db.GetLastTaskSessionParams{
 			AgentID: agentID,
 			IssueID: id,
+			// A newer session on another runtime must not hide this one's.
+			RuntimeID: runtimeID,
 		})
 		if err != nil {
 			continue

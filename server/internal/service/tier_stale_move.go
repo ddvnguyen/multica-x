@@ -296,6 +296,7 @@ func (s *TaskService) reResolveStampedTierTask(ctx context.Context, agent db.Age
 			override.SkipWarmAffinity = true
 			applyFailoverHistoryExclusions(&override, task)
 		}
+		override.FreshSession = taskStartsFreshSession(task)
 		// M-1066 B4: an expired warm wait must not re-pin to a busy member.
 		if task.IsWarmResume && task.WarmWaitUntil.Valid && !time.Now().Before(task.WarmWaitUntil.Time) {
 			override.DisallowWarmWait = true
@@ -309,7 +310,10 @@ func (s *TaskService) reResolveStampedTierTask(ctx context.Context, agent db.Age
 	if !agent.UseTiers {
 		return none, false, false
 	}
-	staleOverride := TierTriggerOverride{ThreadCommentID: task.TriggerCommentID}
+	staleOverride := TierTriggerOverride{
+		ThreadCommentID: task.TriggerCommentID,
+		FreshSession:    taskStartsFreshSession(task),
+	}
 	if isFailoverReplacementTask(task) {
 		staleOverride.SkipWarmAffinity = true
 		applyFailoverHistoryExclusions(&staleOverride, task)

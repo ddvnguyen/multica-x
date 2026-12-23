@@ -1541,12 +1541,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 		tierRequester = rolePickRequester(actorUserID, rolePickOriginator)
 	}
 	override = s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, override)
-	// M-935: carry the waking comment for warm-session affinity (thread
-	// filter). ThreadCommentID never counts for IsZero, so explicit picks
-	// are unaffected.
-	if !override.ThreadCommentID.Valid && triggerCommentID.Valid {
-		override.ThreadCommentID = triggerCommentID
-	}
+	override = override.withTurnContext(triggerCommentID, startsFreshSession(forceFreshSession, rerunOfTaskID, freshRerun))
 	tierRes, tierParked, tierQueuedOnly, tierErr := s.applyTierResolutionWithOverride(ctx, agent, issue.ID, issue.Properties, override, tierRequester)
 	tierExplicit := tierExplicitFlag(tierRes.tierID, override)
 	if tierErr != nil {
@@ -1856,12 +1851,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 		tierRequester = rolePickRequester(actorUserID, rolePickOriginator)
 	}
 	override = s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, override)
-	// M-935: carry the waking comment for warm-session affinity (thread
-	// filter). ThreadCommentID never counts for IsZero, so explicit picks
-	// are unaffected.
-	if !override.ThreadCommentID.Valid && triggerCommentID.Valid {
-		override.ThreadCommentID = triggerCommentID
-	}
+	override = override.withTurnContext(triggerCommentID, startsFreshSession(forceFreshSession, rerunOfTaskID, freshRerun))
 	tierRes, tierParked, tierQueuedOnly, tierErr := s.applyTierResolutionWithOverride(ctx, agent, issue.ID, issue.Properties, override, tierRequester)
 	tierExplicit := tierExplicitFlag(tierRes.tierID, override)
 	if tierErr != nil {
@@ -2641,6 +2631,7 @@ func (s *TaskService) enqueueChatTaskTxWithOverride(
 	// tier-less agent (legacy runtime path) keeps the shared behavior.
 	chatOverride := override
 	chatOverride.ChatSessionID = chatSession.ID
+	chatOverride.FreshSession = forceFreshSession
 	tierRes, tierParked, _, tierErr := s.applyTierResolutionWithOverride(ctx, agent, pgtype.UUID{}, nil, chatOverride, initiatorUserID)
 	if tierErr != nil {
 		return db.AgentTaskQueue{}, tierErr
@@ -5535,7 +5526,8 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 	// from the existing tier_id + tier_explicit stamp; auto rows keep resolving
 	// from the role-keyed list. Only runtime-less parked rows reach here.
 	if roleRunEnabled(ctx, s, agent) {
-		override := TierTriggerOverride{Requester: task.OriginatorUserID}
+		override := queuedTierOverride(task)
+		override.Requester = task.OriginatorUserID
 		if task.TierExplicit && task.TierID.Valid {
 			override.TierID = task.TierID
 		} else {
@@ -5560,7 +5552,7 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 				issueProps = issue.Properties
 			}
 		}
-		res, _, queuedOnly, rerr := s.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, task.IssueID, issueProps, override)
+		res, _, queuedOnly, rerr := s.applyRoleTierResolutionForConversation(ctx, agent, agent.WorkspaceID, conversationScope(task.IssueID, override), issueProps, override)
 		if rerr != nil || queuedOnly {
 			// M-838: a Role row parked past the bounded window leaves its
 			// role list for an allow_fallback tier, or fails as tier_exhausted.
@@ -5619,12 +5611,13 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 		var queuedOnly bool
 		res, _, queuedOnly, err = s.applyTierResolutionWithOverride(ctx, agent, task.IssueID, issueProps, TierTriggerOverride{
 			TierID: tierID, PresetID: presetID, PresetAgentID: agent.ID, Requester: task.OriginatorUserID,
+			FreshSession: taskStartsFreshSession(task),
 		}, task.OriginatorUserID)
 		if queuedOnly {
 			return task, false
 		}
 	} else if task.TierExplicit && task.TierID.Valid {
-		res, err = s.resolveExplicitTierByIDAs(ctx, agent, task.TierID, task.OriginatorUserID, task.IssueID, task.TriggerCommentID, failover)
+		res, err = s.resolveExplicitTierByIDAs(ctx, agent, task.TierID, task.OriginatorUserID, task.IssueID, task.TriggerCommentID, failover || taskStartsFreshSession(task))
 	} else {
 		if !agent.UseTiers {
 			return task, false
@@ -5637,13 +5630,14 @@ func (s *TaskService) restampQueuedTierTask(ctx context.Context, task db.AgentTa
 				issueProps = issue.Properties
 			}
 		}
-		restampOverride := TierTriggerOverride{ThreadCommentID: task.TriggerCommentID}
+		restampOverride := queuedTierOverride(task)
+		restampOverride.ThreadCommentID = task.TriggerCommentID
 		if failover {
 			restampOverride.SkipWarmAffinity = true
 			// M-1079: rebuild the chain exclusions from the task's history.
 			applyFailoverHistoryExclusions(&restampOverride, task)
 		}
-		res, err = s.resolveAgentTierForIssueWithOverride(ctx, agent, issueID, issueProps, restampOverride)
+		res, err = s.resolveAgentTierForConversation(ctx, agent, conversationScope(issueID, restampOverride), issueProps, restampOverride)
 	}
 	if err != nil {
 		if errors.Is(err, errNoTierCapacity) || errors.Is(err, errNoExplicitTierCapacity) || errors.Is(err, errUnknownTier) {

@@ -121,14 +121,14 @@ func (s *TaskService) boundTierResolution(
 			return none, false
 		}
 		if required > 0 && tierEffectiveQuality(*tier) < required &&
-			!s.tierHasWarmSession(ctx, agent, *tier, issueID, override.ThreadCommentID) {
+			(override.ignoresWarmSession() || !s.tierHasWarmSession(ctx, agent, *tier, issueID, override.ThreadCommentID)) {
 			return none, false
 		}
 		rt, ok := runtimes[util.UUIDToString(tier.RuntimeID)]
 		if !ok || !isRuntimeClaimable(rt) {
 			return none, false
 		}
-		return s.boundLegacyResolution(ctx, agent, *tier, rt, issueID, override.ThreadCommentID, now)
+		return s.boundLegacyResolution(ctx, agent, *tier, rt, issueID, override.ThreadCommentID, override.ignoresWarmSession(), now)
 	}
 	// Is the daemon going to resume a session on this member? The same
 	// sources and gate as M-935 affinity decide warmth; a failed tier source
@@ -136,8 +136,10 @@ func (s *TaskService) boundTierResolution(
 	warm := false
 	var warmSrc warmAffinitySource
 	var warmRoot string
-	keys := []warmLookupKey{{runtimeID: runtime.ID, model: member.Model}}
-	if sourceList, root := s.collectWarmSources(ctx, agent, issueID, override.ThreadCommentID, keys); len(sourceList) > 0 {
+	// A turn that starts a fresh session keeps its tier but is never warm.
+	if !override.ignoresWarmSession() {
+		keys := []warmLookupKey{{runtimeID: runtime.ID, model: member.Model}}
+		sourceList, root := s.collectWarmSources(ctx, agent, issueID, override.ThreadCommentID, keys)
 		for _, src := range sourceList {
 			if util.UUIDToString(src.tierID) != util.UUIDToString(tier.ID) {
 				continue
@@ -209,13 +211,14 @@ func (s *TaskService) boundTierResolution(
 
 func (s *TaskService) boundLegacyResolution(
 	ctx context.Context, agent db.Agent, tier db.ModelTier, rt db.AgentRuntime,
-	issueID pgtype.UUID, triggerCommentID pgtype.UUID, now time.Time,
+	issueID pgtype.UUID, triggerCommentID pgtype.UUID, ignoreWarm bool, now time.Time,
 ) (tierResolution, bool) {
 	warm := false
 	var warmSrc warmAffinitySource
 	var warmRoot string
-	keys := []warmLookupKey{{runtimeID: rt.ID, model: tier.Model}}
-	if sources, root := s.collectWarmSources(ctx, agent, issueID, triggerCommentID, keys); len(sources) > 0 {
+	if !ignoreWarm {
+		keys := []warmLookupKey{{runtimeID: rt.ID, model: tier.Model}}
+		sources, root := s.collectWarmSources(ctx, agent, issueID, triggerCommentID, keys)
 		for _, src := range sources {
 			if util.UUIDToString(src.tierID) != util.UUIDToString(tier.ID) {
 				continue

@@ -50,6 +50,13 @@ type TierTriggerOverride struct {
 	// IsZero and never stamps tier_explicit.
 	SkipWarmAffinity bool
 
+	// FreshSession marks a turn that starts a new provider session (a context
+	// reset or a fresh rerun). Such a turn resumes nothing, so it must not be
+	// pinned to, or wait for, a warm member. Unlike SkipWarmAffinity it is not
+	// a failover: the issue keeps its bound tier and binding. It never counts
+	// for IsZero and never stamps tier_explicit.
+	FreshSession bool
+
 	// M-1066 B4: when re-resolving an expired warm wait, disallow re-pinning
 	// to a busy member so the task moves to a free tier instead of
 	// re-pinning the same busy member for another park window.
@@ -73,6 +80,47 @@ type TierTriggerOverride struct {
 	// M-1089 1b: inherited context bytes for agent-targeted (mention) enqueues,
 	// e.g. failover chains. Carried into CreateAgentTask.ExtraContext.
 	ExtraContext []byte
+}
+
+// ignoresWarmSession reports whether this turn must not reuse a warm session:
+// a failover replacement, or a turn that starts a fresh one.
+func (o TierTriggerOverride) ignoresWarmSession() bool {
+	return o.SkipWarmAffinity || o.FreshSession
+}
+
+// startsFreshSession reports whether an enqueue really starts a new session.
+// A plain rerun also carries force_fresh_session, as a signal for older claim
+// handlers, but it resumes its exact source session; only a fresh rerun, or a
+// forced turn with no rerun source, discards continuity.
+func startsFreshSession(forceFreshSession bool, rerunOfTaskID pgtype.UUID, freshRerun bool) bool {
+	return freshRerun || (forceFreshSession && !rerunOfTaskID.Valid)
+}
+
+// taskStartsFreshSession is startsFreshSession for a row already queued, used
+// when a parked or stale row resolves its tier again.
+func taskStartsFreshSession(task db.AgentTaskQueue) bool {
+	return startsFreshSession(task.ForceFreshSession, task.RerunOfTaskID, IsFreshRerun(task))
+}
+
+// withTurnContext carries what warm-session reuse needs to know about the turn:
+// the waking comment (M-935 thread filter) and whether it starts fresh. Neither
+// counts for IsZero, so explicit picks are unaffected.
+func (o TierTriggerOverride) withTurnContext(triggerCommentID pgtype.UUID, fresh bool) TierTriggerOverride {
+	if !o.ThreadCommentID.Valid && triggerCommentID.Valid {
+		o.ThreadCommentID = triggerCommentID
+	}
+	o.FreshSession = fresh
+	return o
+}
+
+// queuedTierOverride carries a parked row's conversation back into the resolver:
+// its chat session, which has no issue to look up, and whether it starts fresh.
+func queuedTierOverride(task db.AgentTaskQueue) TierTriggerOverride {
+	o := TierTriggerOverride{FreshSession: taskStartsFreshSession(task)}
+	if !task.IssueID.Valid {
+		o.ChatSessionID = task.ChatSessionID
+	}
+	return o
 }
 
 func (o TierTriggerOverride) IsZero() bool {
@@ -234,7 +282,7 @@ func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent
 		if override.PresetID.Valid && (!override.PresetAgentID.Valid || util.UUIDToString(override.PresetAgentID) != util.UUIDToString(agent.ID)) {
 			return none, pgtype.Bool{}, false, errUnknownTier
 		}
-		r, rerr := s.resolveExplicitTierByIDAs(ctx, agent, override.TierID, override.Requester, issueID, override.ThreadCommentID, override.SkipWarmAffinity)
+		r, rerr := s.resolveExplicitTierByIDAs(ctx, agent, override.TierID, override.Requester, issueID, override.ThreadCommentID, override.ignoresWarmSession())
 		if rerr == nil {
 			return r, pgtype.Bool{}, false, nil
 		}
