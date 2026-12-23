@@ -32,6 +32,13 @@ var moctMCPCmd = &cobra.Command{
 	Short: "Serve the MOCT memory tools (memory_search, memory_get, memory_note) on stdio",
 	Long: `Serve the MOCT team-memory tools over the MCP stdio protocol.
 
+With --http <addr> it instead serves streamable HTTP at /mcp for shared use
+(CLI clients on other hosts): each request carries its identity as X-Moct-*
+headers (Workspace, Expert, optional Read-Expert, Task, Channel), a tools/call
+without Workspace and Expert is refused, and MOCT_BASE_URL is the only env
+read. Run it on loopback behind a gateway that authenticates callers and sets
+those headers.
+
 Machine-facing. The Multica daemon starts this inside a task and mounts it as
 the "moct" MCP server; it is not meant to be run by hand. It takes no
 arguments and speaks JSON-RPC on stdin/stdout, so everything it needs arrives
@@ -73,5 +80,15 @@ func runMoctMCP(cmd *cobra.Command, _ []string) error {
 			client = c
 		}
 	}
-	return moctmcp.New(client, scope, logger).Run(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout())
+	srv := moctmcp.New(client, scope, logger)
+	if addr, _ := cmd.Flags().GetString("http"); strings.TrimSpace(addr) != "" {
+		// Shared mode: identity comes from X-Moct-* request headers, not env.
+		logger.Info("moct-mcp: serving streamable HTTP", "addr", addr)
+		return srv.ServeHTTP(cmd.Context(), strings.TrimSpace(addr))
+	}
+	return srv.Run(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout())
+}
+
+func init() {
+	moctMCPCmd.Flags().String("http", "", "serve streamable HTTP on this address (e.g. 127.0.0.1:8312) instead of stdio; identity then comes from X-Moct-* request headers. Bind loopback behind an authenticating gateway")
 }
