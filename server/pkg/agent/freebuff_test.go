@@ -27,6 +27,7 @@ type fakeFreebuff struct {
 	posted      string
 	createCwd   string
 	createModel string
+	eventsErr   error
 	createErr   error
 	holdTurn    bool
 }
@@ -40,6 +41,9 @@ func (f *fakeFreebuff) AuthStatus(context.Context) (freebuffrt.AuthStatus, error
 }
 
 func (f *fakeFreebuff) Events(ctx context.Context) (<-chan freebuffrt.Event, func() error, error) {
+	if f.eventsErr != nil {
+		return nil, nil, f.eventsErr
+	}
 	return f.events, func() error { return nil }, nil
 }
 
@@ -160,6 +164,17 @@ func TestFreebuffRunReportsThreadlessEngine(t *testing.T) {
 	f := newFakeFreebuff()
 	f.createErr = &freebuffrt.APIError{Status: 404, Message: "not found"}
 	res, _ := runFake(t, f, ExecOptions{Cwd: "/work", Model: "m"})
+	if res.Status != "failed" || !strings.Contains(res.Error, "no local thread API") {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
+// Such an engine drops the event stream route too, and that is the first one a
+// run calls, so the cause must be named there and not as a bare 404.
+func TestFreebuffRunReportsEngineWithoutEventStream(t *testing.T) {
+	f := newFakeFreebuff()
+	f.eventsErr = &freebuffrt.APIError{Status: 404, Message: "not found"}
+	res, _ := runFake(t, f, ExecOptions{Cwd: "/work"})
 	if res.Status != "failed" || !strings.Contains(res.Error, "no local thread API") {
 		t.Fatalf("result = %+v", res)
 	}

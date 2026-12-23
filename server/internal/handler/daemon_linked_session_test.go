@@ -6,11 +6,14 @@ package handler
 // reader can tell a seeded run from a warm one).
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func linkedCandidate(sessionID string, endedAt time.Time, runtimeID pgtype.UUID) linkedPriorSessionCandidate {
@@ -128,5 +131,31 @@ func TestTaskCompleteRequestCarriesSessionStart(t *testing.T) {
 	}
 	if _, present := omitted["session_start"]; present {
 		t.Fatalf("session_start present on an unmeasured run: %s", empty)
+	}
+}
+
+// A linked issue's newest session may sit on another runtime. It must not hide
+// an older session that this runtime can fork.
+func TestLinkedPriorSessionLooksPastOtherRuntimes(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	fx := testutil.New(testPool, testWorkspaceID, testUserID)
+	mine := fx.Runtime(t, "linked session runtime")
+	other := fx.Runtime(t, "linked session other runtime")
+	agent := fx.Agent(t, "linked session agent", mine)
+	parent := fx.Issue(t, "linked session parent")
+	child := fx.Issue(t, "linked session child", testutil.Cols{"parent_issue_id": parent})
+	for session, row := range map[string]testutil.Cols{
+		"sess-linked-mine":  {"runtime_id": mine, "completed_at": testutil.Raw("now() - interval '10 minutes'")},
+		"sess-linked-other": {"runtime_id": other, "completed_at": testutil.Raw("now()")},
+	} {
+		row["issue_id"], row["status"], row["session_id"] = parent, "completed", session
+		fx.Task(t, agent, row)
+	}
+	got, ok := testHandler.linkedPriorSession(context.Background(),
+		parseUUID(agent), parseUUID(child), parseUUID(mine))
+	if !ok || got.SessionID.String != "sess-linked-mine" {
+		t.Fatalf("linked session = %q (ok=%v), want this runtime's session", got.SessionID.String, ok)
 	}
 }

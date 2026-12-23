@@ -15,8 +15,8 @@ package service
 // decide whether the gate applies:
 //   - an explicit tier or runtime/model override wins and binds (it is a new
 //     pick, not a reuse),
-//   - SkipWarmAffinity (a failover replacement) and ForceFreshSession (a
-//     user "new chat"/context reset) skip it, exactly like issues,
+//   - SkipWarmAffinity (a failover replacement) and FreshSession (a context
+//     reset, so the turn resumes nothing) skip it, exactly like issues,
 //   - a fresh chat session (no prior session) runs the ordinary ladder.
 //
 // Chat is difficulty-unaware and carries no issue binding: reuse is
@@ -58,7 +58,7 @@ func (s *TaskService) chatWarmAffinityResolution(
 	if s == nil || s.Queries == nil || len(eligible) == 0 {
 		return tierResolution{}, false
 	}
-	if override.SkipWarmAffinity || override.TierID.Valid || override.RuntimeID.Valid || override.Model != "" {
+	if override.ignoresWarmSession() || override.TierID.Valid || override.RuntimeID.Valid || override.Model != "" {
 		// An explicit pick or a one-off runtime/model override is a new
 		// session by definition: it must not be replaced by an old session.
 		return tierResolution{}, false
@@ -76,6 +76,12 @@ func (s *TaskService) chatWarmAffinityResolution(
 	if preferred := s.chatPreferredTier(ctx, agent, scope); preferred != nil {
 		eligible = prependTier(eligible, *preferred)
 	}
+	members, rtByID := s.withMissingTierMembers(ctx, eligible, membersByTier, runtimes)
+	// M-1079: failover exclusions bind the members loaded here too.
+	eligible, members = filterExcludedTierMembers(override, eligible, members)
+	if len(eligible) == 0 {
+		return tierResolution{}, false
+	}
 
 	// Chat sessions have no thread: the warm lookup is session-wide, so
 	// the thread root passed to the gate is empty.
@@ -87,7 +93,7 @@ func (s *TaskService) chatWarmAffinityResolution(
 	}
 	now := time.Now()
 	for _, src := range sources {
-		if res, ok := s.checkWarmSource(ctx, agent, src, "", eligibleByID, membersByTier, runtimes, allowManualOnly, allowWait, now); ok {
+		if res, ok := s.checkWarmSource(ctx, agent, src, "", eligibleByID, members, rtByID, allowManualOnly, allowWait, now); ok {
 			return res, true
 		}
 	}

@@ -60,7 +60,7 @@ func (s *TaskService) warmFirstForConversation(
 	var none tierResolution
 	if s == nil || s.Queries == nil ||
 		(!scope.issueID.Valid && !scope.chatSessionID.Valid) ||
-		override.SkipWarmAffinity || override.TierID.Valid || len(warmTiers) == 0 {
+		override.ignoresWarmSession() || override.TierID.Valid || len(warmTiers) == 0 {
 		return none, false
 	}
 	if scope.chatSessionID.Valid {
@@ -98,6 +98,34 @@ func (s *TaskService) warmFirstForConversation(
 		}
 		tiers = append(tiers, t)
 	}
+	members, rtByID := s.withMissingTierMembers(ctx, tiers, membersByTier, runtimes)
+
+	// M-1079: failover exclusions also bind the warm path — a warm session
+	// on an excluded member must never be reused inside the chain. (The
+	// caller normally sets SkipWarmAffinity for failovers, which bails
+	// above; this guards any other carrier of the exclusion sets.)
+	tiers, members = filterExcludedTierMembers(override, tiers, members)
+	if len(tiers) == 0 {
+		return none, false
+	}
+
+	// allowWait=true: a busy warm member pins the turn instead of dropping
+	// the cache to a cold tier. required=0: no fresh quality floor here.
+	return s.warmAffinityResolution(ctx, agent, issueID, override.ThreadCommentID,
+		override.SkipWarmAffinity, allowManualOnly, tiers, members, rtByID, !override.DisallowWarmWait)
+}
+
+// withMissingTierMembers returns copies of the caller's member and runtime maps
+// that also cover every tier in tiers. Callers batch members only for the fresh
+// ladder, so a tier gated out of it (min_difficulty) or admitted only as the
+// conversation's own tier has none loaded, and its warm session would look
+// unroutable.
+func (s *TaskService) withMissingTierMembers(
+	ctx context.Context,
+	tiers []db.ModelTier,
+	membersByTier map[string][]db.ModelTierMember,
+	runtimes map[string]db.AgentRuntime,
+) (map[string][]db.ModelTierMember, map[string]db.AgentRuntime) {
 	members := make(map[string][]db.ModelTierMember, len(membersByTier)+1)
 	for id, ms := range membersByTier {
 		members[id] = ms
@@ -106,10 +134,6 @@ func (s *TaskService) warmFirstForConversation(
 	for id, rt := range runtimes {
 		rtByID[id] = rt
 	}
-
-	// Members of tiers excluded from the fresh ladder by min_difficulty were
-	// never batched by the caller; load just those so the session lookup and
-	// health gates see the same routes.
 	var missing []db.ModelTier
 	for _, t := range tiers {
 		if _, ok := members[util.UUIDToString(t.ID)]; !ok {
@@ -125,20 +149,7 @@ func (s *TaskService) warmFirstForConversation(
 			rtByID[id] = rt
 		}
 	}
-
-	// M-1079: failover exclusions also bind the warm path — a warm session
-	// on an excluded member must never be reused inside the chain. (The
-	// caller normally sets SkipWarmAffinity for failovers, which bails
-	// above; this guards any other carrier of the exclusion sets.)
-	tiers, members = filterExcludedTierMembers(override, tiers, members)
-	if len(tiers) == 0 {
-		return none, false
-	}
-
-	// allowWait=true: a busy warm member pins the turn instead of dropping
-	// the cache to a cold tier. required=0: no fresh quality floor here.
-	return s.warmAffinityResolution(ctx, agent, issueID, override.ThreadCommentID,
-		override.SkipWarmAffinity, allowManualOnly, tiers, members, rtByID, !override.DisallowWarmWait)
+	return members, rtByID
 }
 
 // tierHasWarmSession reports whether this issue still has a resumable session

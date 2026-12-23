@@ -473,7 +473,7 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 	}
 	// A failover replacement bypasses warmth entirely; it must also keep
 	// the fresh gates instead of inheriting a warm session's exemption.
-	if override.SkipWarmAffinity || !s.tierHasWarmSession(ctx, role, tier, issueID, override.ThreadCommentID) {
+	if override.ignoresWarmSession() || !s.tierHasWarmSession(ctx, role, tier, issueID, override.ThreadCommentID) {
 		if required := requiredTierQuality(roleKey, important, complex); required > 0 &&
 			tierEffectiveQuality(tier) < required {
 			return none, false
@@ -482,7 +482,7 @@ func (s *TaskService) roleThreadTierResolution(ctx context.Context, role db.Agen
 			return none, false
 		}
 	}
-	res, err := s.stampExplicitTierWarm(ctx, role, tier, issueID, override.ThreadCommentID, override.SkipWarmAffinity)
+	res, err := s.stampExplicitTierWarm(ctx, role, tier, issueID, override.ThreadCommentID, override.ignoresWarmSession())
 	if err != nil {
 		return none, false
 	}
@@ -544,7 +544,7 @@ func (s *TaskService) applyRoleTierResolutionForConversation(ctx context.Context
 	if override.TierID.Valid {
 		tier, terr := s.roleExplicitTier(ctx, role, roleKey, override.TierID, override.Requester)
 		if terr == nil {
-			stamp, serr := s.stampExplicitTierWarm(ctx, role, tier, issueID, override.ThreadCommentID, override.SkipWarmAffinity)
+			stamp, serr := s.stampExplicitTierWarm(ctx, role, tier, issueID, override.ThreadCommentID, override.ignoresWarmSession())
 			if serr == nil {
 				return stamp, pgtype.Bool{}, false, nil
 			}
@@ -567,7 +567,7 @@ func (s *TaskService) applyRoleTierResolutionForConversation(ctx context.Context
 	// M-1066 N1: hoist warmFirstResolution once before the thread preference
 	// and the fresh ladder, so an open warm session is reused instead of
 	// re-deriving it in roleThreadTierResolution and resolveRoleTierWithOverride.
-	if (scope.issueID.Valid || scope.chatSessionID.Valid) && !override.SkipWarmAffinity && !override.TierID.Valid && !override.PresetID.Valid {
+	if (scope.issueID.Valid || scope.chatSessionID.Valid) && !override.ignoresWarmSession() && !override.TierID.Valid && !override.PresetID.Valid {
 		candidates, idxByTier, minDifficultyByTier, cerr := s.roleTierCandidates(ctx, role.WorkspaceID, roleKey)
 		if cerr == nil && len(candidates) > 0 {
 			important, complex := s.difficultyFromIssue(ctx, role.WorkspaceID, issueID, properties)

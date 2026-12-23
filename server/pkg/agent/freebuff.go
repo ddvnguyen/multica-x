@@ -45,6 +45,10 @@ const (
 	FreebuffEnvAppVersion = freebuffrt.EnvAppVersion
 )
 
+// freebuffNoThreadAPI is the failure for an engine whose router dropped the
+// local thread routes.
+const freebuffNoThreadAPI = "freebuff orchestrator has no local thread API (engine too new); pin engine <=0.0.190"
+
 const (
 	freebuffReadyTimeout     = 30 * time.Second
 	freebuffPollInterval     = time.Second
@@ -312,6 +316,12 @@ func (b *freebuffBackend) run(ctx context.Context, c freebuffClient, prompt stri
 	// Subscribe before sending so no early event is missed.
 	events, streamErr, err := c.Events(ctx)
 	if err != nil {
+		// The first local-API route a run touches, so an engine without that
+		// API fails here, before create-thread can name the cause.
+		var apiErr *freebuffAPIError
+		if errors.As(err, &apiErr) && apiErr.Status == 404 {
+			return fail("failed", freebuffNoThreadAPI)
+		}
 		return fail("failed", "freebuff event stream: %v", err)
 	}
 
@@ -340,7 +350,7 @@ func (b *freebuffBackend) run(ctx context.Context, c freebuffClient, prompt stri
 		if err != nil {
 			var apiErr *freebuffAPIError
 			if errors.As(err, &apiErr) && apiErr.Status == 404 {
-				return fail("failed", "freebuff orchestrator has no local thread API (engine too new); pin engine <=0.0.190")
+				return fail("failed", freebuffNoThreadAPI)
 			}
 			return fail("failed", "freebuff create thread: %v", err)
 		}
