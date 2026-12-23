@@ -60,14 +60,26 @@ vi.mock("@multica/core/workspace/queries", () => ({
   agentListOptions: (wsId: string) => ({
     queryKey: ["agents", wsId],
     queryFn: async () => [
-      { id: "agent-1", name: "Scout" },
-      { id: "role-1", name: "Reviewer Role", subtype: "role" },
+      { id: "agent-1", name: "Scout", runtime_id: "rt1", runtime_bound: true },
+      { id: "role-1", name: "Reviewer Role", subtype: "role", runtime_bound: false },
+      { id: "agent-old", name: "Archived Bot", runtime_id: "rt1", runtime_bound: true, archived_at: "2026-01-01T00:00:00Z" },
+      { id: "agent-nort", name: "Unbound Bot", runtime_id: "", runtime_bound: false },
     ],
   }),
 }));
 
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws1",
+}));
+
+vi.mock("@multica/core/agents", () => ({
+  useAgentRoleTypeEnabled: () => true,
+  isAgentRunnable: (a: { subtype?: string; runtime_bound?: boolean }) =>
+    a.subtype === "role" || a.runtime_bound === true,
+}));
+
+vi.mock("../common/actor-avatar", () => ({
+  ActorAvatar: ({ actorId }: { actorId: string }) => <span data-avatar={actorId} />,
 }));
 
 vi.mock("../navigation", async () => {
@@ -100,7 +112,8 @@ vi.mock("../issues/components", () => ({
 
 vi.mock("../i18n", async () => {
   const moct = (await import("../locales/en/moct.json")).default;
-  const bundles: Record<string, unknown> = { moct };
+  const issues = (await import("../locales/en/issues.json")).default;
+  const bundles: Record<string, unknown> = { moct, issues };
   return {
     useT: (namespace: string) => ({
       t: (select: (bundle: Record<string, unknown>) => string) =>
@@ -149,17 +162,19 @@ describe("ThreadsPage", () => {
     expect(screen.queryByTestId("issue-detail")).toBeNull();
   });
 
-  it("policy popover lists agents and roles (no squads) and toggles when editable", async () => {
+  it("policy picker lists runnable agents and roles in groups, hides archived and unbound agents, no squads", async () => {
     renderPage();
     await screen.findByTestId("issue-detail");
     fireEvent.click(await screen.findByText("Allowed agents"));
     expect(await screen.findByText("Scout")).toBeTruthy();
     expect(await screen.findByText("Reviewer Role")).toBeTruthy();
-    expect(await screen.findByText("Role")).toBeTruthy();
+    expect(await screen.findByText("Agents")).toBeTruthy();
+    expect(await screen.findByText("Roles")).toBeTruthy();
+    expect(screen.queryByText("Archived Bot")).toBeNull();
+    expect(screen.queryByText("Unbound Bot")).toBeNull();
 
-    const scoutCheckbox = document.querySelector('[data-slot="checkbox"]')!;
-    expect(scoutCheckbox).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(scoutCheckbox);
+    // Scout is allowed (checked); clicking it removes it from the policy.
+    fireEvent.click(screen.getByText("Scout"));
     await waitFor(() => expect(state.policyCalls.length).toBe(1));
     expect(state.policyCalls[0]).toEqual({
       threadId: "thread-ws",
@@ -167,7 +182,7 @@ describe("ThreadsPage", () => {
     });
   });
 
-  it("policy popover is read-only when can_manage is false", async () => {
+  it("policy picker is read-only when can_manage is false", async () => {
     state.canManage = false;
     renderPage();
     await screen.findByTestId("issue-detail");
@@ -175,8 +190,9 @@ describe("ThreadsPage", () => {
     expect(
       await screen.findByText("Only workspace owners and admins can change who may be triggered."),
     ).toBeTruthy();
-    expect(await screen.findByText("Scout")).toBeTruthy();
-    const scoutCheckbox = document.querySelector('[data-slot="checkbox"]')!;
-    expect(scoutCheckbox).toHaveAttribute("data-disabled");
+    const scout = (await screen.findByText("Scout")).closest("button")!;
+    expect(scout).toBeDisabled();
+    fireEvent.click(scout);
+    expect(state.policyCalls.length).toBe(0);
   });
 });
