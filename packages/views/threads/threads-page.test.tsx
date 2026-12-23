@@ -146,6 +146,8 @@ describe("ThreadsPage", () => {
     const detail = await screen.findByTestId("issue-detail");
     expect(detail).toHaveAttribute("data-issue-id", "issue-ws");
     expect(detail).toHaveAttribute("data-variant", "thread");
+    // One header bar: the title is rendered once, inside the thread header.
+    expect(screen.getAllByRole("heading", { name: "Threads" })).toHaveLength(1);
   });
 
   it("resolves the project thread from ?project=", async () => {

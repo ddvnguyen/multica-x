@@ -4528,7 +4528,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           )}
 
           {/* Sub-issues — Linear-style */}
-          {childIssues.length === 0 && !guest && (
+          {childIssues.length === 0 && !guest && !isThread && (
             <div className="mt-6 max-md:mt-4">
               <button
                 type="button"

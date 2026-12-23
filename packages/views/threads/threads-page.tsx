@@ -53,10 +53,15 @@ export function ThreadsPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-        <MessagesSquare aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-        <h1 className="truncate text-body font-medium">{t(($) => $.threads.page.title)}</h1>
-      </header>
+      {/* Once the thread resolves, the title lives in the ThreadsHeader inside
+          the IssueDetail header bar (one bar, not two); this bar only covers
+          the loading and error states. */}
+      {!thread && (
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+          <MessagesSquare aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <h1 className="truncate text-body font-medium">{t(($) => $.threads.page.title)}</h1>
+        </header>
+      )}
       {isLoading && (
         <div className="flex flex-1 items-center justify-center gap-2 text-body text-muted-foreground">
           <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
