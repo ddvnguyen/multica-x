@@ -44,6 +44,7 @@ vi.mock("../billing/trial-status", () => ({
   TrialStatus: () => (h.trialVisible ? <a href="/acme/settings">Trial</a> : null),
   useTrialStatusVisible: () => h.trialVisible,
 }));
+vi.mock("../runtimes/components/bottom-bar-quota", () => ({ RuntimeQuotaStatus: () => null }));
 
 function renderBar(pathname = "/acme/issues") {
   const adapter: NavigationAdapter = {

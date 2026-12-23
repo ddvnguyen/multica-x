@@ -140,11 +140,17 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
-	"982_mmx_thread_project_unique_idx":                         "mmx_thread_project_unique_idx",
-	"981_mmx_thread_workspace_unique_idx":                       "mmx_thread_workspace_unique_idx",
-	"978_mmx_chat_warm_affinity_idx":                            "idx_agent_task_queue_chat_session_terminal",
-	"977_agent_access_grant_audit_lookup_idx":                   "idx_agent_access_grant_audit_lookup",
-	"976_agent_access_grant_active_idx":                         "idx_agent_access_grant_active",
+	"982_mmx_thread_project_unique_idx":       "mmx_thread_project_unique_idx",
+	"981_mmx_thread_workspace_unique_idx":     "mmx_thread_workspace_unique_idx",
+	"978_mmx_chat_warm_affinity_idx":          "idx_agent_task_queue_chat_session_terminal",
+	"977_agent_access_grant_audit_lookup_idx": "idx_agent_access_grant_audit_lookup",
+	"976_agent_access_grant_active_idx":       "idx_agent_access_grant_active",
+	// M-1068: only 851 is registered here. The cherry-picked upstream commit
+	// also listed cleanups for 833-850, but those up migrations were not
+	// cherry-picked, and TestConcurrentIndexCleanupsMatchTheirMigrations
+	// requires every cleanup hook to have its up migration file. The 833-850
+	// entries arrive with the full v0.17.0 sync (PR #644).
+	"851_runtime_rate_limit_workspace_idx":                      "idx_runtime_rate_limit_workspace_id",
 	"832_activity_log_status_changed_idx":                       "idx_activity_log_status_changed",
 	"831_cli_login_code_consumed_idx":                           "idx_cli_login_code_consumed",
 	"830_cli_login_code_unredeemed_expires_idx":                 "idx_cli_login_code_unredeemed_expires",
