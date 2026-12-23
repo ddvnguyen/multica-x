@@ -17,6 +17,8 @@ SELECT i.*,
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
+  -- M-1062: Thread backing issues are hidden and never surface in the inbox.
+  AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = i.issue_id)
   -- MUL-9333: a snoozed issue stays out of the inbox until its time. A row
   -- whose time has passed is listed again and keeps snoozed_until, which is
   -- how the client tells an issue that came back on its own.
@@ -70,6 +72,8 @@ WITH active_issue AS MATERIALIZED (
       AND i.recipient_type = $2
       AND i.recipient_id = $3
       AND i.archived = true
+      -- M-1062: Thread backing issues are hidden and never surface in the inbox.
+      AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = i.issue_id)
       -- MUL-8472: private projects the caller cannot see.
       -- A row without an issue counts as outside any project, which a guest's
       -- hidden set holds (projectaccess.NoProject), as ListInboxItems does.
@@ -121,7 +125,9 @@ ORDER BY i.created_at DESC, i.id DESC;
 
 -- name: GetInboxItemInWorkspace :one
 SELECT * FROM inbox_item
-WHERE id = $1 AND workspace_id = $2;
+WHERE id = $1 AND workspace_id = $2
+  -- M-1062: Thread backing issues are hidden and never surface in the inbox.
+  AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = inbox_item.issue_id);
 
 -- name: CreateInboxItem :one
 -- A missing recipient is a quiet skip (pgx.ErrNoRows), not a delivery failure.
@@ -363,6 +369,8 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND i.recipient_id = sqlc.arg('recipient_id')
   AND i.read = false
   AND i.archived = false
+  -- M-1062: Thread backing issues are hidden and never surface in the inbox.
+  AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = i.issue_id)
   AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
   -- MUL-8472: private projects the caller cannot see.
   -- A row without an issue counts as outside any project (see ListInboxItems).
@@ -405,6 +413,8 @@ FROM (
     ORDER BY i.workspace_id, COALESCE(i.issue_id, i.id), i.created_at DESC
 ) newest
 WHERE newest.read = false
+  -- M-1062: Thread backing issues are hidden and never surface in the inbox.
+  AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = newest.issue_id)
   -- MUL-8472: issues in private projects the recipient is not a member of do
   -- not count.
   AND NOT EXISTS (
