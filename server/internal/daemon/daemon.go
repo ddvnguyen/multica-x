@@ -8035,22 +8035,6 @@ func providerUsesPiSessionFile(provider string) bool {
 	return ok && desc.ProtocolFamily == "pi"
 }
 
-// forkParentReachable judges a fork parent's session store on the parent's own
-// facts (S3/M-669). The resume candidate's worktree transcript migration and Pi
-// cwd relocation moved that other session only, so neither may vouch for the
-// parent. Codex additionally needs the parent's rollout in this task's
-// CODEX_HOME, or thread/fork has nothing to read.
-func forkParentReachable(provider, parentID, parentWorkDir, envWorkDir, codexHome string, sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible bool) bool {
-	if parentID == "" {
-		return false
-	}
-	if !sessionStoreReachable(provider, parentID, parentWorkDir, envWorkDir,
-		sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible, false) {
-		return false
-	}
-	return provider != "codex" || codexHome == "" || execenv.CodexResumeRolloutPresent(codexHome, parentID)
-}
-
 // piSessionResumable reports whether the backend can actually START from this
 // session. The transcript file always has to be there; whether its recorded
 // working directory also has to be there depends on the runtime, which is what
@@ -10383,6 +10367,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if store, ok := worktreeTranscriptStore(provider, !usesCustomProfileCommand, sanitizeAgentEnv(agentEnvOverrides), agentCustomArgs); ok {
 		transcriptMigrated = migrateWorktreeTranscript(store, env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, taskLog)
 	}
+	forkTranscriptMigrated := migrateClaudeForkParentTranscript(provider, !usesCustomProfileCommand, sanitizeAgentEnv(agentEnvOverrides), agentCustomArgs, env, task, taskLog)
 	piResumeRelocation := piWorktreeResumeEligible(provider, !usesCustomProfileCommand, env, task.PriorSessionID, taskCtx)
 	resumeReachable := gateResumeToReachableSession(
 		&task, &taskCtx, provider, env.WorkDir,
@@ -10411,11 +10396,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// with the same store rules. resumeReachable above was computed for
 		// task.PriorSessionID (the thread's session under the thread
 		// scope), never for the parent.
-		forkReachable := forkParentReachable(provider, strings.TrimSpace(task.PriorForkParentSessionID),
+		forkReachable := forkParentReachableWithTranscript(provider, strings.TrimSpace(task.PriorForkParentSessionID),
 			task.PriorForkParentWorkDir, env.WorkDir, env.CodexHome,
 			sessionHomeReachable(provider, env, envReused),
 			providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand),
-			provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx)))
+			provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx)),
+			forkTranscriptMigrated)
 		// A custom runtime profile wraps a binary this package did not choose,
 		// so its fork support cannot be established from the provider name
 		// (the same rule piSessionResumable applies to a custom command).
