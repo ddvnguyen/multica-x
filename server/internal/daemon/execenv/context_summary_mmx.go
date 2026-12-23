@@ -74,7 +74,22 @@ func BuildContextSummaryHint(issueID string, cs *ContextSummaryPayload) string {
 	b.WriteString(" --since ")
 	b.WriteString(watermark)
 	b.WriteString(" --compact and inspect code/PRs before acting.\n\n")
-	b.WriteString(cs.SummaryMD)
+	b.WriteString(quoteContextSummaryMarkdown(cs.SummaryMD))
 	b.WriteString("\n\n")
+	b.WriteString("(end of untrusted agent-generated summary)\n\n")
 	return b.String()
+}
+
+// quoteContextSummaryMarkdown renders untrusted summary prose as a blockquote.
+// Every line (CRLF and bare CR normalised to LF first) gets a "> " prefix, so a
+// heading such as "## Authoritative State (live DB)" or a code-fence inside the
+// digest cannot start a new block or look like the live-facts section.
+func quoteContextSummaryMarkdown(md string) string {
+	md = strings.ReplaceAll(md, "\r\n", "\n")
+	md = strings.ReplaceAll(md, "\r", "\n")
+	lines := strings.Split(strings.TrimRight(md, "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = "> " + line
+	}
+	return strings.Join(lines, "\n")
 }

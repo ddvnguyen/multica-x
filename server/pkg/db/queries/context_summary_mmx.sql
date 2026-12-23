@@ -32,6 +32,9 @@ WITH issues AS (
     WHERE i.workspace_id = sqlc.arg(workspace_id)::uuid
       AND i.status NOT IN ('done', 'cancelled')
       AND i.updated_at >= now() - (sqlc.arg(active_hours)::int * interval '1 hour')
+      -- Hidden private projects are dropped here, before ORDER BY/LIMIT, so
+      -- issues the caller may not see cannot fill the page and starve visible ones.
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
 ), summaries AS (
     SELECT s.scope_id, s.watermark_at
     FROM mmx_context_summary s
