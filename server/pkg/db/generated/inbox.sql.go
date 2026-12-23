@@ -875,7 +875,7 @@ func (q *Queries) DeleteSnoozedReminderByIssue(ctx context.Context, arg DeleteSn
 
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one
 SELECT id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at FROM inbox_item
-WHERE id = $1 AND workspace_id = $2
+WHERE inbox_item.id = $1 AND inbox_item.workspace_id = $2
   -- M-1062: Thread backing issues are hidden and never surface in the inbox.
   AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = inbox_item.issue_id)
 `

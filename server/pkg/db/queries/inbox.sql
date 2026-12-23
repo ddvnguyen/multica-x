@@ -125,7 +125,7 @@ ORDER BY i.created_at DESC, i.id DESC;
 
 -- name: GetInboxItemInWorkspace :one
 SELECT * FROM inbox_item
-WHERE id = $1 AND workspace_id = $2
+WHERE inbox_item.id = $1 AND inbox_item.workspace_id = $2
   -- M-1062: Thread backing issues are hidden and never surface in the inbox.
   AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = inbox_item.issue_id);
 
