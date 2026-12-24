@@ -49,6 +49,22 @@ func (h *Handler) AllowTrustedHumanTriggeredAgent(next http.Handler) http.Handle
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), trustedAgentContextKey{}, workspaceID)))
+		case "agent_token":
+			// M-1145: an admin-scoped mag_ token (minted by the workspace
+			// owner, bound to this workspace by the auth middleware) is
+			// admitted with an audit entry. An ordinary worker token is
+			// still refused like every other machine credential.
+			if !adminScopedAgentToken(r) {
+				writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+				return
+			}
+			workspaceID, err := util.ParseUUID(r.Header.Get("X-Workspace-ID"))
+			if err != nil {
+				writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+				return
+			}
+			auditAdminScopedAction(r)
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), trustedAgentContextKey{}, workspaceID)))
 		default:
 			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		}
@@ -60,6 +76,27 @@ func (h *Handler) AllowTrustedHumanTriggeredAgent(next http.Handler) http.Handle
 func isTrustedAgentRequest(r *http.Request) bool {
 	workspaceID, ok := r.Context().Value(trustedAgentContextKey{}).(pgtype.UUID)
 	return ok && uuidToString(workspaceID) == r.Header.Get("X-Workspace-ID")
+}
+
+// adminScopedAgentToken reports whether r is a mag_ agent token minted with the
+// explicit admin scope (M-1145): X-Actor-Source is the server-set
+// "agent_token" and X-Actor-Scope the server-set "admin" from the token row.
+// Only the auth middleware sets either header; it strips client copies first.
+func adminScopedAgentToken(r *http.Request) bool {
+	return r.Header.Get("X-Actor-Source") == "agent_token" && r.Header.Get("X-Actor-Scope") == "admin"
+}
+
+// auditAdminScopedAction writes one audit entry for a config action taken by
+// an admin-scoped agent token: which agent, which workspace, method and path.
+// Never the token value. The wrapper and the direct guards each call it once per
+// request (the wrapper admits first, so the direct guard then returns early).
+func auditAdminScopedAction(r *http.Request) {
+	slog.Info("audit: admin-scoped agent token action",
+		"agent_id", r.Header.Get("X-Agent-ID"),
+		"workspace_id", r.Header.Get("X-Workspace-ID"),
+		"method", r.Method,
+		"path", r.URL.Path,
+	)
 }
 
 // sentField reports whether the request body named field. encoding/json
@@ -149,6 +186,13 @@ func (h *Handler) trustedRunAdmitted(ctx context.Context, workspaceID pgtype.UUI
 // It returns true when it has written a refusal.
 func (h *Handler) requireTrustedAgentWrite(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID) bool {
 	if !isMachineCredentialActor(r) || isTrustedAgentRequest(r) {
+		return false
+	}
+	// M-1145: an admin-scoped mag_ token (workspace owner minted) may change a
+	// protected target on routes that do not carry the wrapper middleware;
+	// the bound workspace is already enforced by the auth middleware.
+	if adminScopedAgentToken(r) {
+		auditAdminScopedAction(r)
 		return false
 	}
 	admitted, err := h.trustedRunAdmitted(r.Context(), workspaceID)

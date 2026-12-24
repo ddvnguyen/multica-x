@@ -344,3 +344,63 @@ func TestAgentTokenResolveActorAttribution(t *testing.T) {
 		t.Fatalf("actor id = %s, want %s", actorID, agent)
 	}
 }
+
+// TestCreateAgentTokenAdminScopeOwnerOnly pins M-1145's mint rule: scope
+// "admin" is stored on the row, shown as admin_scope, accepted only from a
+// workspace owner, and any other scope value is a 400. A plain token keeps
+// admin_scope false, so existing tokens stay workers.
+func TestCreateAgentTokenAdminScopeOwnerOnly(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	agent := createHandlerTestAgent(t, "M1145 admin scope agent", []byte(`{}`))
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_token WHERE agent_id=$1`, agent)
+	})
+	mint := func(req *http.Request) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		testHandler.CreateAgentToken(w, req)
+		return w
+	}
+	type minted struct {
+		Token      string `json:"token"`
+		AdminScope bool   `json:"admin_scope"`
+	}
+
+	w := mint(tokenRequest("POST", agent, map[string]any{"name": "worker"}))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("plain mint = %d: %s", w.Code, w.Body.String())
+	}
+	var worker minted
+	_ = json.Unmarshal(w.Body.Bytes(), &worker)
+	if worker.AdminScope {
+		t.Fatal("plain token reported admin_scope=true")
+	}
+
+	w = mint(tokenRequest("POST", agent, map[string]any{"name": "admin-ci", "scope": "admin"}))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("admin mint = %d: %s", w.Code, w.Body.String())
+	}
+	var admin minted
+	_ = json.Unmarshal(w.Body.Bytes(), &admin)
+	if !admin.AdminScope || !strings.HasPrefix(admin.Token, "mag_") {
+		t.Fatalf("admin mint response = %+v, want admin_scope true and a mag_ token", admin)
+	}
+	var stored bool
+	if err := testPool.QueryRow(t.Context(), `SELECT admin_scope FROM agent_token WHERE token_hash=$1`, auth.HashToken(admin.Token)).Scan(&stored); err != nil || !stored {
+		t.Fatalf("stored admin_scope = %v (err %v), want true", stored, err)
+	}
+
+	w = mint(tokenRequest("POST", agent, map[string]any{"name": "x", "scope": "superuser"}))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("unknown scope = %d, want 400", w.Code)
+	}
+
+	memberID := dbfx.User(t, "M1145 member", "m1145-member@example.test")
+	dbfx.Member(t, testWorkspaceID, memberID, "member")
+	req := withURLParam(newRequestAs(memberID, "POST", "/api/agents/"+agent+"/tokens", map[string]any{"name": "x", "scope": "admin"}), "id", agent)
+	w = mint(req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-owner admin mint = %d, want 403", w.Code)
+	}
+}

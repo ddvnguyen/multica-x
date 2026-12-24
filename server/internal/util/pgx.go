@@ -56,18 +56,6 @@ func UUIDToString(u pgtype.UUID) string {
 	return string(dst)
 }
 
-func FormatUUID(u pgtype.UUID) string {
-	return UUIDToString(u)
-}
-
-func ParseUUIDPtr(s string) *pgtype.UUID {
-	u, err := ParseUUID(s)
-	if err != nil {
-		return nil
-	}
-	return &u
-}
-
 func TextToPtr(t pgtype.Text) *string {
 	if !t.Valid {
 		return nil

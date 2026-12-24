@@ -413,6 +413,7 @@ type AgentToken struct {
 	Revoked     bool               `json:"revoked"`
 	LastUsedAt  pgtype.Timestamptz `json:"last_used_at"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	AdminScope  bool               `json:"admin_scope"`
 }
 
 type AppActionRequest struct {
