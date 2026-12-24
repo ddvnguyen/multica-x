@@ -102,7 +102,6 @@
     "./runtimes/mutations": "./runtimes/mutations.ts",
     "./runtimes/custom-pricing-store": "./runtimes/custom-pricing-store.ts",
     "./runtimes/rate-limits": "./runtimes/rate-limits.ts",
-    "./runtimes/machine-limit": "./runtimes/machine-limit.ts",
     "./dashboard": "./dashboard/index.ts",
     "./dashboard/queries": "./dashboard/queries.ts",
     "./agents": "./agents/index.ts",

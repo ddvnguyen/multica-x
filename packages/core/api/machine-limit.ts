@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { ApiClient } from "./client";
+import { parseWithFallback } from "./schema";
 
 /**
  * Machine-wide concurrency limit for a runtime's owner + machine + runtime key
@@ -26,3 +28,35 @@ export const EMPTY_MACHINE_RUNTIME_LIMIT: MachineRuntimeLimit = {
   workspaces: 0,
   supported: false,
 };
+
+type RequestClient = Pick<ApiClient, "request">;
+
+export async function getMachineRuntimeLimit(
+  client: RequestClient,
+  runtimeId: string,
+): Promise<MachineRuntimeLimit> {
+  const raw = await client.request(`/api/runtimes/${runtimeId}/machine-limit`);
+  return parseWithFallback<MachineRuntimeLimit>(
+    raw,
+    MachineRuntimeLimitSchema,
+    EMPTY_MACHINE_RUNTIME_LIMIT,
+    { endpoint: "GET /api/runtimes/:id/machine-limit" },
+  );
+}
+
+export async function updateMachineRuntimeLimit(
+  client: RequestClient,
+  runtimeId: string,
+  maxConcurrent: number | null,
+): Promise<MachineRuntimeLimit> {
+  const raw = await client.request(`/api/runtimes/${runtimeId}/machine-limit`, {
+    method: "PATCH",
+    body: JSON.stringify({ max_concurrent: maxConcurrent }),
+  });
+  return parseWithFallback<MachineRuntimeLimit>(
+    raw,
+    MachineRuntimeLimitSchema,
+    EMPTY_MACHINE_RUNTIME_LIMIT,
+    { endpoint: "PATCH /api/runtimes/:id/machine-limit" },
+  );
+}

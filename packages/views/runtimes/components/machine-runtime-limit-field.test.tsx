@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import type { AgentRuntime } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enRuntimes from "../../locales/en/runtimes.json";
+import enMoct from "../../locales/en/moct.json";
 import { MachineRuntimeLimitField } from "./machine-runtime-limit-field";
 
 const h = vi.hoisted(() => ({
@@ -22,8 +23,14 @@ vi.mock("@multica/core/config", () => ({
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: {
-    getMachineRuntimeLimit: (...args: unknown[]) => h.get(...args),
-    updateMachineRuntimeLimit: (...args: unknown[]) => h.update(...args),
+    request: (path: string, init?: { method?: string; body?: string }) => {
+      const runtimeId = path.split("/")[3] ?? "";
+      if (init?.method === "PATCH") {
+        const body = JSON.parse(init.body ?? "{}") as { max_concurrent: number | null };
+        return h.update(runtimeId, body.max_concurrent);
+      }
+      return h.get(runtimeId);
+    },
   },
 }));
 
@@ -68,7 +75,7 @@ function renderField(runtime: AgentRuntime = makeRuntime(), canEdit = true) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
-    <I18nProvider locale="en" resources={{ en: { runtimes: enRuntimes } }}>
+    <I18nProvider locale="en" resources={{ en: { runtimes: enRuntimes, moct: enMoct } }}>
       <QueryClientProvider client={qc}>
         <MachineRuntimeLimitField runtime={runtime} canEdit={canEdit} />
       </QueryClientProvider>

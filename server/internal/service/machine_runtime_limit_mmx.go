@@ -69,6 +69,20 @@ func (s *TaskService) checkMachineRuntimeLimitMMX(ctx context.Context, qtx *db.Q
 	return false, active, limitRow, nil
 }
 
+func (s *TaskService) checkMachineRuntimeLimitOnClaimMMX(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID, outcome *string, detail *claimDecisionDetail) (bool, error) {
+	blocked, running, limit, err := s.checkMachineRuntimeLimitMMX(ctx, qtx, runtimeID)
+	if err != nil {
+		*outcome = claimOutcomeErrorCountRunning
+		return false, fmt.Errorf("check machine runtime limit: %w", err)
+	}
+	if !blocked {
+		return false, nil
+	}
+	*detail = claimDecisionDetail{running: running, maxConcurrent: int64(limit)}
+	*outcome = claimOutcomeRuntimeNoCapacity
+	return true, nil
+}
+
 // propagateMachineCooldownFromTaskMMX copies a quota cooldown armed on the
 // failed task's member/tier to the same owner + machine + runtime + model in
 // every workspace, so the sibling workspace's scheduler also backs off.

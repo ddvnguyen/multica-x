@@ -3106,8 +3106,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/usage/by-agent", h.GetRuntimeUsageByAgent)
 					r.Get("/usage/by-hour", h.GetRuntimeUsageByHour)
 					r.Get("/rate-limits", h.GetRuntimeRateLimits)
-					// S2 (M-1135): machine-wide concurrency limit shared across the
-					// owner's workspaces on the same machine.
 					r.Get("/machine-limit", h.GetMachineRuntimeLimitMMX)
 					r.Patch("/machine-limit", h.UpdateMachineRuntimeLimitMMX)
 					r.Get("/activity", h.GetRuntimeTaskActivity)

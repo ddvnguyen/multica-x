@@ -10,16 +10,28 @@ import {
   AGENT_MAX_CONCURRENT_TASKS_MIN,
 } from "@multica/core/agents";
 import { api } from "@multica/core/api";
-import type { MachineRuntimeLimit } from "@multica/core/api/machine-limit";
 import {
-  machineRuntimeLimitKey,
-  machineRuntimeLimitOptions,
-} from "@multica/core/runtimes/machine-limit";
+  getMachineRuntimeLimit,
+  updateMachineRuntimeLimit,
+  type MachineRuntimeLimit,
+} from "@multica/core/api/machine-limit";
 import { isImeComposing } from "@multica/core/utils";
 import { Input } from "@multica/ui/components/ui/input";
 import { ObjectPanelSection } from "../../layout/object-page";
 import { useT } from "../../i18n";
 import { parseRuntimeConcurrencyDraft } from "./runtime-concurrency-field";
+
+const machineRuntimeLimitKey = (runtimeId: string) =>
+  ["runtimes", "machine-limit", runtimeId] as const;
+
+function machineRuntimeLimitOptions(runtimeId: string) {
+  return {
+    queryKey: machineRuntimeLimitKey(runtimeId),
+    queryFn: () => getMachineRuntimeLimit(api, runtimeId),
+    staleTime: 30 * 1000,
+    retry: 1,
+  };
+}
 
 /**
  * Machine-wide concurrency cap (M-1135 S2): one limit shared by the same
@@ -74,7 +86,8 @@ function MachineRuntimeLimitEditor({
   data: MachineRuntimeLimit;
   canEdit: boolean;
 }) {
-  const { t } = useT("runtimes");
+  const { t } = useT("moct");
+  const { t: tRuntimes } = useT("runtimes");
   const queryClient = useQueryClient();
   const value = data.max_concurrent ?? null;
   const toDraft = (v: number | null) => (v === null ? "" : String(v));
@@ -84,17 +97,17 @@ function MachineRuntimeLimitEditor({
 
   const mutation = useMutation({
     mutationFn: (next: number | null) =>
-      api.updateMachineRuntimeLimit(runtimeId, next),
+      updateMachineRuntimeLimit(api, runtimeId, next),
     onSuccess: (updated) => {
       queryClient.setQueryData(machineRuntimeLimitKey(runtimeId), updated);
-      toast.success(t(($) => $.detail.machine_limit_saved));
+      toast.success(t(($) => $.runtimes.machine_limit_saved));
     },
     onError: (err: unknown) => {
       setDraft(toDraft(value));
       toast.error(
         err instanceof Error && err.message
           ? err.message
-          : t(($) => $.detail.machine_limit_failed),
+          : t(($) => $.runtimes.machine_limit_failed),
       );
     },
   });
@@ -110,11 +123,11 @@ function MachineRuntimeLimitEditor({
   };
 
   return (
-    <ObjectPanelSection title={t(($) => $.detail.machine_limit_title)}>
+    <ObjectPanelSection title={t(($) => $.runtimes.machine_limit_title)}>
       <div className="pr-0.5 pt-1">
         {!canEdit ? (
           <span className="font-mono text-caption tabular-nums text-muted-foreground">
-            {value ?? t(($) => $.detail.concurrency_none)}
+            {value ?? tRuntimes(($) => $.detail.concurrency_none)}
           </span>
         ) : (
           <Input
@@ -125,7 +138,7 @@ function MachineRuntimeLimitEditor({
             inputMode="numeric"
             min={AGENT_MAX_CONCURRENT_TASKS_MIN}
             max={AGENT_MAX_CONCURRENT_TASKS_MAX}
-            placeholder={t(($) => $.detail.concurrency_none)}
+            placeholder={tRuntimes(($) => $.detail.concurrency_none)}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onBlur={commit}
@@ -137,19 +150,19 @@ function MachineRuntimeLimitEditor({
               }
             }}
             disabled={mutation.isPending}
-            aria-label={t(($) => $.detail.machine_limit_title)}
+            aria-label={t(($) => $.runtimes.machine_limit_title)}
             className="font-mono tabular-nums"
           />
         )}
         <p className="mt-1 text-caption text-muted-foreground">
-          {t(($) => $.detail.machine_limit_hint, {
+          {t(($) => $.runtimes.machine_limit_hint, {
             min: AGENT_MAX_CONCURRENT_TASKS_MIN,
             max: AGENT_MAX_CONCURRENT_TASKS_MAX,
           })}
         </p>
         {data.shared && (
           <p className="mt-0.5 text-caption text-muted-foreground">
-            {t(($) => $.detail.machine_limit_shared, {
+            {t(($) => $.runtimes.machine_limit_shared, {
               count: data.workspaces,
             })}
           </p>

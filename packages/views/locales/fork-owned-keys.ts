@@ -261,11 +261,6 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
   ],
   runtimes: [
     "accounts",
-    "detail.machine_limit_title",
-    "detail.machine_limit_hint",
-    "detail.machine_limit_shared",
-    "detail.machine_limit_saved",
-    "detail.machine_limit_failed",
     "detail.diagnostics_title",
     "detail.serving_count_count",
     "detail.serving_title",
@@ -350,7 +345,13 @@ export const FORK_OWNED_PREFIXES: Readonly<Record<string, readonly string[]>> = 
     "create_issue.tier.tier_auto_trigger",
     "create_issue.tier.tier_auto",
   ],
-  moct: [],
+  moct: [
+    "runtimes.machine_limit_title",
+    "runtimes.machine_limit_hint",
+    "runtimes.machine_limit_shared",
+    "runtimes.machine_limit_saved",
+    "runtimes.machine_limit_failed",
+  ],
   squads: [
     "detail_tabs",
     "discard_changes_dialog",
