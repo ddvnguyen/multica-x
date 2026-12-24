@@ -32,6 +32,9 @@ const (
 	// Note: the server-side trigger gate for existing thread backing
 	// issues stays enforced even when this flag is off (see threads_mmx.go).
 	MmxThreads = "mmx_threads"
+	// MmxSharedConfig gates sharing custom runtimes across workspaces on one
+	// machine (M-1135 S1). Default on.
+	MmxSharedConfig = "mmx_shared_config"
 )
 
 func MmxTiersEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -84,4 +87,11 @@ func MmxSkillTieredLoadingEnabled(ctx context.Context, flags *featureflag.Servic
 		return false
 	}
 	return flags.IsEnabled(ctx, MmxSkillTieredLoading, false)
+}
+
+func MmxSharedConfigEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	if flags == nil {
+		return true
+	}
+	return flags.IsEnabled(ctx, MmxSharedConfig, true)
 }
