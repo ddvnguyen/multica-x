@@ -110,6 +110,26 @@ describe("parseIslandRoute", () => {
     });
   });
 
+  it("reads a project row's link from the Work panel (M-1165)", () => {
+    // The sidebar project rows push `/<slug>/projects/<id>`. Refusing that path
+    // made the click do nothing; the island opens it as the project's issues.
+    expect(parseIslandRoute("/demo/projects/project-1")).toEqual({
+      view: "project",
+      projectId: "project-1",
+    });
+    expect(parseIslandRoute("/demo/projects/project-1?tab=issues")).toEqual({
+      view: "project",
+      projectId: "project-1",
+      query: "tab=issues",
+    });
+    expect(parseIslandRoute("/demo/projects/project%20one")).toEqual({
+      view: "project",
+      projectId: "project one",
+    });
+    expect(parseIslandRoute("/demo/projects")).toBeNull();
+    expect(parseIslandRoute("/demo/projects/project-1/extra")).toBeNull();
+  });
+
   it("reads the tier-config page the Team panel links (M-661)", () => {
     // `/agents/tiers` serves TierConfigPage in the web app; the panel must
     // render it instead of an agent detail with id "tiers".
@@ -169,6 +189,7 @@ describe("islandPath", () => {
     const routes = [
       BOARD_ROUTE,
       { view: "issue" as const, issueId: "MUL-9" },
+      { view: "project" as const, projectId: "project-1" },
       { view: "agents" as const },
       { view: "agent" as const, agentId: "agent-7" },
       { view: "skills" as const },
@@ -204,6 +225,12 @@ describe("islandPath", () => {
     expect(islandPathname("demo", FAMILY_ROOTS.settings)).toBe("/demo/settings");
   });
 
+  it("renders a project route at the Work panel's own path", () => {
+    expect(islandPathname("demo", { view: "project", projectId: "project-1" })).toBe(
+      "/demo/projects/project-1",
+    );
+  });
+
   it("renders runtime detail at the web app's own paths", () => {
     expect(
       islandPathname("demo", { view: "runtime", machineId: "ddv-server" }),
@@ -220,6 +247,7 @@ describe("islandPath", () => {
 describe("islandParent", () => {
   it("gives each detail view its family root and each root nothing", () => {
     expect(islandParent({ view: "issue", issueId: "MUL-1" })).toEqual(BOARD_ROUTE);
+    expect(islandParent({ view: "project", projectId: "p1" })).toEqual(BOARD_ROUTE);
     expect(islandParent({ view: "agent", agentId: "a" })).toEqual(FAMILY_ROOTS.agents);
     expect(islandParent({ view: "skill", skillId: "s" })).toEqual(FAMILY_ROOTS.skills);
     // Runtime detail returns to the Runtimes settings tab, not a rail root.
@@ -242,6 +270,7 @@ describe("islandRouteKey", () => {
       new Set([
         islandRouteKey(BOARD_ROUTE),
         islandRouteKey({ view: "issue", issueId: "MUL-1" }),
+        islandRouteKey({ view: "project", projectId: "p1" }),
         islandRouteKey(FAMILY_ROOTS.agents),
         islandRouteKey({ view: "agent", agentId: "a" }),
         islandRouteKey(FAMILY_ROOTS.skills),
@@ -256,7 +285,7 @@ describe("islandRouteKey", () => {
           runtimeId: "r",
         }),
       ]).size,
-    ).toBe(11);
+    ).toBe(12);
   });
 });
 
@@ -270,6 +299,8 @@ describe("createIslandNavigation", () => {
     });
     navigation.push("/demo/issues/MUL-3");
     expect(onChange).toHaveBeenCalledWith({ view: "issue", issueId: "MUL-3" });
+    navigation.push("/demo/projects/project-1");
+    expect(onChange).toHaveBeenCalledWith({ view: "project", projectId: "project-1" });
     navigation.push("/demo/chat?session=abc");
     expect(onChange).toHaveBeenCalledWith({ view: "chat", query: "session=abc" });
   });

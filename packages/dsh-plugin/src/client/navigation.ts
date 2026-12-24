@@ -61,6 +61,7 @@ type WithQuery<Route> = Route & { query?: string };
 export type IslandRoute =
   | WithQuery<{ view: "board" }>
   | WithQuery<{ view: "issue"; issueId: string }>
+  | WithQuery<{ view: "project"; projectId: string }>
   | WithQuery<{ view: "agents" }>
   | WithQuery<{ view: "agent"; agentId: string }>
   | WithQuery<{ view: "tier-config" }>
@@ -136,6 +137,13 @@ export function parseIslandRoute(path: string): IslandRoute | null {
   if (runtimeRoute !== null) {
     return query === "" ? runtimeRoute : { ...runtimeRoute, query };
   }
+  // A project row in the Work panel links to `/<slug>/projects/<id>`. It is
+  // the project's issues view, not a family root, so it is handled like the
+  // Runtimes detail paths instead of joining ISLAND_FAMILIES.
+  const projectRoute = parseProjectPath(parts);
+  if (projectRoute !== null) {
+    return query === "" ? projectRoute : { ...projectRoute, query };
+  }
   const at = parts.findIndex(isFamily);
   if (at === -1) return null;
   const route = parseFamilyPath(parts[at] as IslandFamily, parts.slice(at + 1));
@@ -166,6 +174,17 @@ function parseRuntimesPath(parts: string[]): IslandRoute | null {
     };
   }
   return null;
+}
+
+/**
+ * Read the Work panel's project link: `/<slug>/projects/<id>`. The id is the
+ * only segment; `/projects` itself and deeper paths are refused.
+ */
+function parseProjectPath(parts: string[]): IslandRoute | null {
+  if (parts.length < 2 || parts[1] !== "projects") return null;
+  const [projectId, ...extra] = parts.slice(2);
+  if (projectId === undefined || projectId === "" || extra.length > 0) return null;
+  return { view: "project", projectId: decodeURIComponent(projectId) };
 }
 
 function parseFamilyPath(
@@ -234,6 +253,8 @@ export function islandPathname(slug: string, route: IslandRoute): string {
       return `${base}/issues`;
     case "issue":
       return `${base}/issues/${encodeURIComponent(route.issueId)}`;
+    case "project":
+      return `${base}/projects/${encodeURIComponent(route.projectId)}`;
     case "agents":
       return `${base}/agents`;
     case "agent":
@@ -290,6 +311,7 @@ export function islandPath(slug: string, route: IslandRoute): string {
 export function islandParent(route: IslandRoute): IslandRoute | null {
   switch (route.view) {
     case "issue":
+    case "project":
       return BOARD_ROUTE;
     case "agent":
     case "tier-config":
@@ -315,6 +337,8 @@ export function islandRouteKey(route: IslandRoute): string {
   switch (route.view) {
     case "issue":
       return `issue:${route.issueId}`;
+    case "project":
+      return `project:${route.projectId}`;
     case "agent":
       return `agent:${route.agentId}`;
     case "skill":

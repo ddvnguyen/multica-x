@@ -27,10 +27,8 @@ import { TabBar } from "./tab-bar";
 import { panelSpaceForRoute } from "./panel-spaces";
 import { useIsCompact } from "../fork";
 import { HeaderNav } from "./header-nav";
-import { ProjectPicker } from "./project-picker";
 import { WorkspaceSwitcher } from "./workspace-switcher";
 import { readWorkspaceScope, writeWorkspaceScope } from "./workspace-scope";
-import { readProjectScope, writeProjectScope } from "./project-scope";
 import { createIslandLocaleAdapter, resolveIslandLocale } from "./locale";
 import { PanelZoomRow } from "./zoom-row";
 import { useZoom } from "./zoom-store";
@@ -448,7 +446,6 @@ function WorkspaceGate({
  */
 function IslandPage({
   route,
-  projectId,
   /** The agent page's host sections (the MOCT Memory tab); absent, a stock page. */
   extraAgentSections,
 }: {
@@ -457,7 +454,6 @@ function IslandPage({
     IslandRoute,
     { view: "settings" } | { view: "runtime" } | { view: "runtime-settings" }
   >;
-  projectId: string | null;
   extraAgentSections?: ReturnType<typeof createAgentMemorySections>;
 }) {
   switch (route.view) {
@@ -483,7 +479,12 @@ function IslandPage({
     case "inbox":
       return <InboxPage />;
     case "decisions":
-      return <DecisionsPage projectId={projectId} />;
+      return <DecisionsPage projectId={null} />;
+    case "project":
+      // A project row in the Work panel links to /<slug>/projects/<id>; the
+      // island opens it as the project's issues, using PageChromeProvider's
+      // project scope (the picker that used to feed that scope is gone).
+      return <IssuesPage />;
     case "chat":
       return <ChatPage />;
     case "docs":
@@ -528,7 +529,7 @@ export function IslandPages({
   attached?: boolean;
   /** A rail click to apply, recorded by the row itself (M-552). */
   railRequest?: RailEntryRequest | null;
-  /** The header's workspace switcher, rendered before the project picker. */
+  /** The header's workspace switcher. */
   workspaceSwitcher?: React.ReactNode;
 }) {
   const storage = useMemo(() => createIslandStorage(), []);
@@ -536,22 +537,9 @@ export function IslandPages({
   // keyed by workspace id, so each workspace owns its tab strip and history.
   const tabsStore = useMemo(() => createTabsStore(storage, slug), [storage, slug]);
 
-  // The global project filter: the header picker's selection, read back from
-  // storage on mount and reconciled against the live list below. The fork's
-  // own project query is shared with the pages, so the picker costs no request
-  // of its own once a page has loaded the list.
+  // The project list the header's shell buttons and side preview resolve a
+  // project folder from. Shared with the pages through the same query cache.
   const { data: projects } = useQuery(projectListOptions(workspaceId));
-  const [projectId, setProjectId] = useState<string | null>(() =>
-    readProjectScope(storage, undefined, slug),
-  );
-  useEffect(() => {
-    const resolved = readProjectScope(storage, projects, slug);
-    if (resolved !== projectId) setProjectId(resolved);
-  }, [projectId, projects, storage, slug]);
-  function selectProject(next: string | null) {
-    setProjectId(next);
-    writeProjectScope(storage, next, slug);
-  }
 
   // A rail click is an event (M-552): the row records it and `attachIsland`
   // only replays it on the attach it caused, never on a re-attach of the same
@@ -589,6 +577,10 @@ export function IslandPages({
   );
   const route: IslandRoute =
     activeUrl !== null ? (parseIslandRoute(activeUrl) ?? entryRoute) : entryRoute;
+  // A project route is the project's issues page: it scopes the board through
+  // the fork's PageChromeProvider and lets the side-panel toggle address the
+  // project's folder. Every other route has no global project selection.
+  const pageProjectId = route.view === "project" ? route.projectId : null;
 
   // The rail and the strip must never disagree (M-197): whatever the active
   // tab shows — after a tab click, Back/Forward across tabs, a closed tab, or
@@ -693,8 +685,8 @@ export function IslandPages({
             deduped by item id. Inside the provider: the toast action routes
             through useIntentNavigate. */}
         <AskPlanToastReporter />
-        <PageChromeProvider hasAppShell projectId={projectId}>
-          <DecisionsBadgeReporter workspaceId={workspaceId} projectId={projectId} />
+        <PageChromeProvider hasAppShell projectId={pageProjectId}>
+          <DecisionsBadgeReporter workspaceId={workspaceId} projectId={null} />
           {/* The single tab bar (M-846): the tab strip with the header
               destinations — Docs, Automation, Settings, Chat, Decisions with
               its pending badge (B2) — beside the shell buttons at its right
@@ -705,20 +697,13 @@ export function IslandPages({
             navigation={navigation}
             slug={slug}
             workspaceSwitcher={workspaceSwitcher}
-            projectPicker={
-              <ProjectPicker
-                projects={projects ?? []}
-                projectId={projectId}
-                onSelect={selectProject}
-              />
-            }
             headerExtras={
               <div className="flex items-center gap-1">
                 <HeaderNav slug={slug} route={route} navigation={navigation} />
                 <ShellButtons
                   workspaceId={workspaceId}
                   projects={projects}
-                  projectId={projectId}
+                  projectId={pageProjectId}
                   workspaceFolder={workspaceFolder}
                   route={route}
                 />
@@ -747,7 +732,7 @@ export function IslandPages({
             input={{
               workspaceId,
               projects: projects ?? undefined,
-              projectId,
+              projectId: pageProjectId,
               workspaceFolder,
               route,
               daemonId: hostShell()?.daemonId ?? "",
@@ -817,7 +802,6 @@ export function IslandPages({
               ) : (
                 <IslandPage
                   route={route}
-                  projectId={projectId}
                   extraAgentSections={agentMemorySections}
                 />
               )}
