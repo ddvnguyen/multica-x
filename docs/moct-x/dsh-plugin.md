@@ -44,6 +44,8 @@ For build, test, lint and typecheck commands use the scripts in
 pnpm --filter @multica/dsh-plugin test
 ```
 
+The header project picker is gone (M-1165): project filtering lives in the issue views, and a project row in the Work panel opens that project's issues.
+
 ## Unverified
 
 - Live shell behavior was verified on lane z running DSH 0.3.0-rc.4 /`node`

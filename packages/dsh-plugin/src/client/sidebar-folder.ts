@@ -12,11 +12,11 @@ import {
  * Which folder dsh's right column addresses right now (M-159, M-316).
  *
  * The chain is the reader's own context, most specific first: the project the
- * header picked, the project the viewed issue belongs to, the one project the
- * board/list filter names, then the host's `workspaceFolder`. Two surfaces ask
- * the question — the header's panel toggle and the side preview (M-336) — and
- * they must answer it the same way, or a preview would open onto one folder
- * while the column shown beside it edits another.
+ * route is showing (a project's issues page), the viewed issue's project, the
+ * one project the board/list filter names, then the host's `workspaceFolder`.
+ * Two surfaces ask the question — the header's panel toggle and the side
+ * preview (M-336) — and they must answer it the same way, or a preview would
+ * open onto one folder while the column shown beside it edits another.
  */
 
 /**
@@ -41,7 +41,7 @@ function useProjectFolder(
 
 export interface SidebarFolderInput {
   workspaceId: string;
-  /** The header picker's project, or `null` for "All projects". */
+  /** The project named by the route, or `null` when the route names none. */
   projects: readonly { id: string }[] | undefined;
   projectId: string | null;
   /** The host's default for "All projects"; may be empty. */
@@ -58,10 +58,10 @@ export function useSidebarFolder(input: SidebarFolderInput): {
 } {
   const { workspaceId, projects, projectId, workspaceFolder, route, daemonId } = input;
 
-  // The viewed issue's project is the second rung (M-316): an issue page whose
-  // picker still says "All projects" belongs to exactly one project, and the
-  // toggle must work there. The identifier resolution shares the detail page's
-  // own request, so this is one cache entry, not a second read.
+  // The viewed issue's project is the second rung (M-316): an issue page
+  // belongs to exactly one project, and the toggle must work there. The
+  // identifier resolution shares the detail page's own request, so this is one
+  // cache entry, not a second read.
   const issueSegment = route.view === "issue" ? route.issueId : null;
   const { issue } = useCanonicalIssue(workspaceId, issueSegment ?? "", {
     enabled: issueSegment !== null,
@@ -81,8 +81,8 @@ export function useSidebarFolder(input: SidebarFolderInput): {
   const viewProjectFolder = useProjectFolder(workspaceId, viewProjectId, daemonId);
 
   return useMemo(() => {
-    // The picked project is set last: when two rungs name the same project, the
-    // picker's own resources answer for it.
+    // The route-named project is set last: when two rungs name the same
+    // project, its own resources answer for it.
     const folders = new Map<string, string | null | undefined>();
     if (issueProjectId !== null) folders.set(issueProjectId, issueProjectFolder);
     if (viewProjectId !== null) folders.set(viewProjectId, viewProjectFolder);
