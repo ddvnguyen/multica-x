@@ -139,6 +139,7 @@ import { useInboxShortcut } from "./use-inbox-shortcut";
 import { InboxAppRequest } from "../../common/app-requests";
 import { useT } from "../../i18n";
 import { useLimitRecoveryPrompt } from "../../modals/use-limit-recovery-prompt";
+import { useThreadRedirect } from "../../threads/thread-links";
 
 
 /** The phone's Inbox list, apart from the Work panel section's. */
@@ -1112,6 +1113,8 @@ export function InboxPage() {
   // The issue the detail shows: the open notification's, or on the Snoozed
   // tab the snoozed issue itself.
   const detailIssueId = isSnoozedView ? detailKey || null : (detailItem?.issue_id ?? null);
+  // M-1062: a thread's notification opens on the Threads page, not here.
+  const toThread = useThreadRedirect(detailIssueId, isSnoozedView ? undefined : landingCommentId);
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
     item: tab === "inbox" ? (detailItem ?? undefined) : undefined,
     bar: (controls) =>
@@ -1142,7 +1145,7 @@ export function InboxPage() {
     ),
   });
 
-  const detailContent = detailIssueId ? (
+  const detailContent = detailIssueId && !toThread ? (
     // Key by issue_id (not inbox-item id): a new comment/reaction generates a
     // new inbox notification for the same issue, and the dedup helper picks the
     // newest one — keying on its id would remount IssueDetail on every event,

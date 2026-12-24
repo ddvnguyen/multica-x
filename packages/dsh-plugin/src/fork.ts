@@ -166,17 +166,17 @@ export {
   SelectValue,
 } from "@multica/ui/components/ui/select";
 
-// The header's project picker (M-173): the workspace's projects as the fork
-// already loads them, and the one page-scope hook every MMX view narrows by.
+// The workspace's projects as the fork already loads them, and the page-scope
+// hook the project's issues route narrows by.
 export { usePageScope } from "@multica/views/layout";
 export type { PageScope } from "@multica/views/layout";
 export { projectListOptions } from "@multica/core/projects/queries";
 export { projectResourcesOptions } from "@multica/core/projects";
 
-// The side panel's folder chain (M-316) reads the view rather than only the
-// header's picker: the issue on screen names its project, and the board's filter
-// can name one too. Both come from the fork's own stores and route resolver, so
-// the header reads the same cache entries the page it sits above already fills.
+// The side panel's folder chain (M-316) reads the view: the project route and
+// the issue on screen name their project, and the board's filter can name one
+// too. These come from the fork's own stores and route resolver, so the header
+// reads the same cache entries the page it sits above already fills.
 export { useCanonicalIssue } from "@multica/core/issues/canonical-id";
 export { useViewStore } from "@multica/core/issues/stores/view-store-context";
 // The side preview's body header (M-336) names the issue it shows; the

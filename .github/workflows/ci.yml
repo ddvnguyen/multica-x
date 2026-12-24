@@ -319,12 +319,8 @@ jobs:
             turbo-typecheck-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
       # Mobile is excluded from every root turbo invocation (see root
       # package.json scripts); keep these filters in sync with them.
-      # Same `--concurrency=2` cap as `frontend-test`: on the 12GiB mmx-runners
-      # container the default turbo concurrency (up to 10) runs several
-      # `tsc --noEmit` workers at once and the container OOM-kills the job
-      # (exit 137). See M-1062.
       - name: Type check
-        run: pnpm exec turbo typecheck --filter='!@multica/docs' --filter='!@multica/mobile' --concurrency=2
+        run: pnpm exec turbo typecheck --filter='!@multica/docs' --filter='!@multica/mobile'
   frontend-lint:
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
@@ -560,10 +556,6 @@ jobs:
         # STANDALONE=true (job env above) makes apps/web emit the same
         # standalone output Dockerfile.web ships, so the web-dist artifact
         # below is what production runs.
-        # Node picks a ~2 GiB heap on the 7 GiB mmx-light runners, which OOMs
-        # next build's type check; give it 3.5 GiB (M-1098 run 51609705537).
-        env:
-          NODE_OPTIONS: "--max-old-space-size=3584"
         run: pnpm exec turbo build --filter='!@multica/docs' --filter='!@multica/mobile'
 
       - name: Check frontend quality

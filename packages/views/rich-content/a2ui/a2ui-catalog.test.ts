@@ -9,8 +9,10 @@ import { describe, expect, it } from "vitest";
 import { MessageProcessor, STRICT_VALIDATION } from "@a2ui/web_core";
 import { trustedA2uiCatalog } from "./catalog";
 import {
+  A2UI_ACTION_NAME_RE,
   TRUSTED_A2UI_CATALOG_ID,
   TRUSTED_A2UI_COMPONENTS,
+  formatA2uiUserAction,
   isTrustedA2uiComponent,
   validateA2uiPayload,
 } from "./schema";
@@ -115,8 +117,8 @@ describe("validateA2uiPayload", () => {
       expect(result.diagnosis.code).toBe("unknown-message-type");
   });
 
-  it("rejects uncatalogued and interactive components", () => {
-    for (const component of ["Button", "TextField", "script", "iframe"]) {
+  it("rejects uncatalogued components", () => {
+    for (const component of ["script", "iframe", "Modal", "UnknownWidget"]) {
       const parsed = JSON.parse(validBody()) as {
         messages: { updateComponents?: { components: { component: string }[] } }[];
       };
@@ -180,7 +182,7 @@ describe("isTrustedA2uiComponent", () => {
     for (const name of TRUSTED_A2UI_COMPONENTS) {
       expect(isTrustedA2uiComponent(name)).toBe(true);
     }
-    for (const name of ["Button", "Form", "script", "Column "] as const) {
+    for (const name of ["Iframe", "Modal", "script", "Column "] as const) {
       expect(isTrustedA2uiComponent(name)).toBe(false);
     }
   });
@@ -242,5 +244,105 @@ describe("trustedA2uiCatalog", () => {
     } finally {
       processor.dispose();
     }
+  });
+});
+
+
+function interactiveBody(action: unknown, component = "Button"): string {
+  return JSON.stringify({
+    version: "1.0",
+    messages: [
+      { version: "1.0", createSurface: { surfaceId: SURFACE_ID } },
+      {
+        version: "1.0",
+        updateComponents: {
+          surfaceId: SURFACE_ID,
+          components: [
+            { id: "root", component: "Column", children: ["control"] },
+            {
+              id: "control",
+              component,
+              label: "Run",
+              action,
+            },
+          ],
+        },
+      },
+    ],
+  });
+}
+
+describe("interactive action shape validation (M-885)", () => {
+  it("accepts a valid event action on a trusted interactive component", () => {
+    const result = validateA2uiPayload(
+      interactiveBody({
+        event: { name: "submit", context: { ticket: "M-885" } },
+      }),
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it("accepts any safe event name (no host allow-list in the schema)", () => {
+    for (const name of ["answer-ask", "open-issue", "custom.action:1", "x_y"]) {
+      const result = validateA2uiPayload(
+        interactiveBody({ event: { name } }),
+      );
+      expect(result.ok).toBe(true);
+    }
+  });
+
+  it("rejects functionCall actions outright", () => {
+    const result = validateA2uiPayload(
+      interactiveBody({
+        functionCall: { call: "callAgentFunction", args: {} },
+      }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.diagnosis.code).toBe("untrusted-action");
+      expect(result.diagnosis.message).toContain("functionCall");
+    }
+  });
+
+  it("rejects unsafe event names", () => {
+    for (const name of ["", "has space", "<script>", "a/b", "a\nb"]) {
+      const result = validateA2uiPayload(
+        interactiveBody({ event: { name } }),
+      );
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.diagnosis.code).toBe("untrusted-action");
+    }
+  });
+
+  it("rejects missing/ill-shaped event actions", () => {
+    for (const action of [
+      null,
+      "submit",
+      {},
+      { event: null },
+      { event: {} },
+      { event: { name: "ok", context: [] } },
+      { event: { name: "ok", userMessage: 42 } },
+    ]) {
+      const result = validateA2uiPayload(interactiveBody(action));
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.diagnosis.code).toBe("untrusted-action");
+    }
+  });
+});
+
+describe("formatA2uiUserAction", () => {
+  it("renders the canonical marker + JSON payload", () => {
+    const action = {
+      name: "submit",
+      surfaceId: "s1",
+      sourceComponentId: "btn",
+      timestamp: "2026-12-24T00:00:00.000Z",
+      context: { ticket: "M-885" },
+    };
+    expect(formatA2uiUserAction(action)).toBe(
+      `a2ui:userAction ${JSON.stringify(action)}`,
+    );
+    expect(A2UI_ACTION_NAME_RE.test(action.name)).toBe(true);
   });
 });

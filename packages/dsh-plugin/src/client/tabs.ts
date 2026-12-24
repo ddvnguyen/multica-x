@@ -263,6 +263,7 @@ export function familyOfRoute(route: IslandRoute): string {
   switch (route.view) {
     case "board":
     case "issue":
+    case "project":
       return "issues";
     case "agents":
     case "agent":

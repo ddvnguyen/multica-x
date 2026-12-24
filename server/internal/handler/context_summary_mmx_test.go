@@ -484,3 +484,20 @@ func TestContextSummaryRowsDeletedWithIssueAndWorkspace(t *testing.T) {
 		t.Fatalf("%d digest rows survived workspace deletion", wsRows)
 	}
 }
+
+// Non-management agents may not delete context summaries.
+func TestContextSummaryDeleteRoleCheck(t *testing.T) {
+	setContextSummaryFlag(t, true)
+	f := newContextSummaryFixture(t)
+
+	member := dbfx.User(t, "summary member2", "summary-member2-"+uuid.NewString()+"@example.test")
+	dbfx.Member(t, testWorkspaceID, member, "member")
+
+	req := contextSummaryRequest(http.MethodDelete, testWorkspaceID, "issue", f.issueID, nil)
+	req.Header.Set("X-User-ID", member)
+	rec := httptest.NewRecorder()
+	testHandler.contextSummaryDelete(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("member DELETE = %d, want 403", rec.Code)
+	}
+}

@@ -1,13 +1,16 @@
 /**
- * Wire-format envelope for fenced ```a2ui blocks (M-883, Slice 2).
+ * Wire-format envelope for fenced ```a2ui blocks (M-883, Slice 2; M-884/M-885
+ * interactive `userAction`).
  *
  * Agents author declarative A2UI JSON inside a CLOSED fence; this module
  * validates the envelope BEFORE anything reaches the MessageProcessor, so a
  * malformed or uncatalogued payload degrades to a readable source view with
  * an inline diagnostic instead of crashing the surface.
  *
- * Display-only v1: protocol version "1.0", no AgentFunctions, no userAction.
- * Interactive callbacks arrive in Slice 3 (M-884).
+ * Interactive actions are shape-validated here (`event` with a safe name and
+ * plain context; `functionCall` is rejected) and aligned with DSH
+ * `client-ui-a2ui` (`A2uiUserAction` / `formatA2uiUserAction`). Which action
+ * names cause side effects is decided by the host handler, not this schema.
  *
  * Agent payload note: component `id`s must be valid UAX #31 identifiers
  * (letters, digits, `_`, `$` — no hyphens, no spaces). Strict validation
@@ -24,9 +27,9 @@ export const TRUSTED_A2UI_CATALOG_ID =
   "https://multica.ai/catalogs/a2ui/v1.json";
 
 /**
- * Component names the trusted catalog implements. Anything else — including
- * upstream interactive inputs (Button, TextField, …) — is rejected before
- * render and shown as source with a diagnostic.
+ * Component names the trusted catalog implements. Anything else is rejected
+ * before render and shown as source with a diagnostic. Interactive controls
+ * mirror DSH `client-ui-a2ui` (Button, TextField, Select, Checkbox, Form).
  */
 export const TRUSTED_A2UI_COMPONENTS = [
   "Column",
@@ -40,6 +43,11 @@ export const TRUSTED_A2UI_COMPONENTS = [
   "Tabs",
   "Divider",
   "AcEvidenceReport",
+  "Button",
+  "TextField",
+  "Select",
+  "Checkbox",
+  "Form",
 ] as const;
 
 export type TrustedA2uiComponentName =
@@ -77,6 +85,7 @@ export interface A2uiEnvelopeDiagnosis {
     | "unknown-message-type"
     | "untrusted-component"
     | "untrusted-catalog"
+    | "untrusted-action"
     | "unsupported-version";
 }
 
@@ -161,6 +170,111 @@ export interface ValidatedA2uiPayload {
   version: typeof A2UI_PROTOCOL_VERSION;
   catalogId: string;
   messages: Record<string, unknown>[];
+}
+
+/** One structured user action sent from an A2UI surface to the host. */
+export interface A2uiUserAction {
+  readonly name: string;
+  readonly surfaceId: string;
+  readonly sourceComponentId: string;
+  readonly timestamp: string;
+  readonly context: Record<string, unknown>;
+  readonly userMessage?: string;
+}
+
+/** Safe wire event names: no whitespace, HTML, or control characters. */
+export const A2UI_ACTION_NAME_RE = /^[a-zA-Z0-9._:-]+$/;
+
+const ACTION_MARKER = "a2ui:userAction";
+
+/**
+ * Render one userAction as the host prompt text: a short machine-readable
+ * marker followed by the canonical JSON payload (same contract as DSH
+ * `client-ui-a2ui` `formatA2uiUserAction`).
+ */
+export function formatA2uiUserAction(action: A2uiUserAction): string {
+  return `${ACTION_MARKER} ${JSON.stringify(action)}`;
+}
+
+/**
+ * Shape-validate the `action` prop of one interactive component. `functionCall`
+ * actions are rejected outright (this fork installs no AgentFunction caller);
+ * `event` actions must carry a safe `name` and plain-object context.
+ */
+function validateComponentAction(
+  componentName: string,
+  component: Record<string, unknown>,
+): A2uiEnvelopeDiagnosis | null {
+  if (!("action" in component)) return null;
+  const action = component.action;
+  if (typeof action !== "object" || action === null || Array.isArray(action)) {
+    return {
+      code: "untrusted-action",
+      message: `component ${JSON.stringify(componentName)} action must be an object`,
+    };
+  }
+  const record = action as Record<string, unknown>;
+  if ("functionCall" in record) {
+    return {
+      code: "untrusted-action",
+      message: `component ${JSON.stringify(componentName)} uses a functionCall action; only event actions are allowed`,
+    };
+  }
+  const event = record.event;
+  if (typeof event !== "object" || event === null || Array.isArray(event)) {
+    return {
+      code: "untrusted-action",
+      message: `component ${JSON.stringify(componentName)} action must carry an event`,
+    };
+  }
+  const ev = event as Record<string, unknown>;
+  if (typeof ev.name !== "string" || !A2UI_ACTION_NAME_RE.test(ev.name)) {
+    return {
+      code: "untrusted-action",
+      message: `component ${JSON.stringify(componentName)} event.name must match ${A2UI_ACTION_NAME_RE}`,
+    };
+  }
+  if (
+    ev.context !== undefined &&
+    (typeof ev.context !== "object" || ev.context === null || Array.isArray(ev.context))
+  ) {
+    return {
+      code: "untrusted-action",
+      message: `component ${JSON.stringify(componentName)} event.context must be an object`,
+    };
+  }
+  if (
+    ev.userMessage !== undefined &&
+    typeof ev.userMessage !== "string" &&
+    (typeof ev.userMessage !== "object" || ev.userMessage === null || Array.isArray(ev.userMessage))
+  ) {
+    return {
+      code: "untrusted-action",
+      message: `component ${JSON.stringify(componentName)} event.userMessage must be a string or binding`,
+    };
+  }
+  return null;
+}
+
+function collectActionDiagnosis(
+  messages: Record<string, unknown>[],
+): A2uiEnvelopeDiagnosis | null {
+  for (const message of messages) {
+    const update = (message as Record<string, unknown>).updateComponents;
+    const components = (update as { components?: unknown } | null | undefined)
+      ?.components;
+    if (!Array.isArray(components)) continue;
+    for (const component of components) {
+      if (typeof component !== "object" || component === null) continue;
+      const record = component as Record<string, unknown>;
+      const diagnosis = validateComponentAction(
+        String(record.component ?? ""),
+        record,
+      );
+      if (diagnosis !== null) return diagnosis;
+    }
+  }
+  return null;
 }
 
 export function validateA2uiPayload(
@@ -275,6 +389,11 @@ export function validateA2uiPayload(
         message: `untrusted component${unique.length === 1 ? "" : "s"}: ${unique.join(", ")} (trusted: ${TRUSTED_A2UI_COMPONENTS.join(", ")})`,
       },
     };
+  }
+
+  const actionDiagnosis = collectActionDiagnosis(normalized.messages);
+  if (actionDiagnosis !== null) {
+    return { ok: false, diagnosis: actionDiagnosis };
   }
 
   return {

@@ -1809,7 +1809,7 @@ func (q *Queries) LockAgentRuntimeForClaimDelivery(ctx context.Context, id pgtyp
 }
 
 const lockProfileForInstanceRetirement = `-- name: LockProfileForInstanceRetirement :one
-SELECT p.id, p.workspace_id, p.display_name, p.protocol_family, p.command_name, p.description, p.fixed_args, p.visibility, p.created_by, p.enabled, p.created_at, p.updated_at, p.runtime_type, p.daemon_id FROM runtime_profile p
+SELECT p.id, p.workspace_id, p.display_name, p.protocol_family, p.command_name, p.description, p.fixed_args, p.visibility, p.created_by, p.enabled, p.created_at, p.updated_at, p.runtime_type, p.daemon_id, p.source_profile_id, p.is_shared_copy FROM runtime_profile p
 JOIN member m ON m.workspace_id = p.workspace_id
 WHERE p.id = $1 AND p.workspace_id = $2
   AND m.user_id = $3 AND m.role IN ('owner', 'admin')
@@ -1842,6 +1842,8 @@ func (q *Queries) LockProfileForInstanceRetirement(ctx context.Context, arg Lock
 		&i.UpdatedAt,
 		&i.RuntimeType,
 		&i.DaemonID,
+		&i.SourceProfileID,
+		&i.IsSharedCopy,
 	)
 	return i, err
 }

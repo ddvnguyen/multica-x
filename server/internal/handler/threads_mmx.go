@@ -214,6 +214,34 @@ type mmxThreadPolicyRequest struct {
 	AllowedAgentIDs []string `json:"allowed_agent_ids"`
 }
 
+// listMmxThreads handles GET /mmx/threads: the scopes' backing issue ids, so
+// a client can send a link to one of them (a notification, /issues/<key>) to
+// the Threads page instead of the plain issue view. Creates nothing.
+func (h *Handler) listMmxThreads(w http.ResponseWriter, r *http.Request) {
+	ws, ok := h.workspaceIDFromURL(w, r)
+	if !ok {
+		return
+	}
+	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(ws))
+	if !ok {
+		return
+	}
+	rows, err := h.Queries.ListMmxThreads(r.Context(), ws)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list threads")
+		return
+	}
+	canManage := h.mmxThreadCanManage(r, ws)
+	threads := make([]mmxThreadResponse, 0, len(rows))
+	for _, row := range rows {
+		if row.ProjectID.Valid && !hidden.CanSeeProject(row.ProjectID) {
+			continue
+		}
+		threads = append(threads, mmxThreadToResponse(row, canManage))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"threads": threads})
+}
+
 // updateMmxThreadPolicy handles PUT /mmx/threads/{threadId}/policy.
 // Owner/admin members only; every id must be a live individual agent or
 // role in this workspace. Squads are rejected by construction: a squad id
@@ -408,6 +436,7 @@ func (h *Handler) RequireMmxThreads(next http.Handler) http.Handler {
 
 // RegisterThreadRoutes registers M-1062 routes on a workspace router.
 func (h *Handler) RegisterThreadRoutes(r chi.Router) {
+	r.With(h.RequireMmxThreads).Get("/mmx/threads", h.listMmxThreads)
 	r.With(h.RequireMmxThreads).Get("/mmx/threads/resolve", h.resolveMmxThread)
 	r.With(h.RequireMmxThreads).Put("/mmx/threads/{threadId}/policy", h.updateMmxThreadPolicy)
 }

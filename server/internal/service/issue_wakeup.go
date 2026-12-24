@@ -32,8 +32,8 @@ var ErrWakeupAgentNotInvocable = fmt.Errorf("%w: the agent cannot be run", ErrWa
 
 // ErrWakeupTargetNotAllowed is returned when a wakeup targets an agent that must
 // not be woken by the issue_wakeup machinery (an Architect/Claude Arc role
-// agent). Callers must route the work to Lead (2bd96ccd-0e7a-48cb-96d4-4e90f334b6fe) instead.
-var ErrWakeupTargetNotAllowed = fmt.Errorf("%w: wakeup target is an architect role agent; route to Lead (2bd96ccd-0e7a-48cb-96d4-4e90f334b6fe) instead", ErrWakeupAgentNotInvocable)
+// agent). Callers resume the card with `multica issue rerun` instead.
+var ErrWakeupTargetNotAllowed = fmt.Errorf("%w: wakeup target is an architect role agent, which wakeups never start; resume its card with `multica issue rerun <issue-id>`", ErrWakeupAgentNotInvocable)
 
 // WakeupEventTypes is independent of plugin availability. These facts have
 // transactional capture into matching receipts, including non-HTTP writers.
@@ -1248,8 +1248,8 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	}
 	if agent.ID.Valid && !wakeupTargetAllowed(ctx, q, agent) {
 		// Architect/Claude Arc targets must never be woken by issue_wakeup.
-		// Disable the rule and skip dispatch; the caller routes to Lead.
-		if _, err := tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=COALESCE(last_error,$2) WHERE id=$1", w.ID, "Wakeup disabled: architect role target not allowed; route to Lead (2bd96ccd-0e7a-48cb-96d4-4e90f334b6fe)"); err != nil {
+		// Disable the rule and skip dispatch; the card is resumed with rerun.
+		if _, err := tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=COALESCE(last_error,$2) WHERE id=$1", w.ID, "Wakeup disabled: wakeups never start architect role agents; resume the card with multica issue rerun"); err != nil {
 			return err
 		}
 		if err := q.DiscardWakeupReceipts(ctx, w.ID); err != nil {

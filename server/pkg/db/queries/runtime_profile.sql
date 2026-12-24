@@ -14,8 +14,10 @@ INSERT INTO runtime_profile (
     created_by,
     enabled,
     runtime_type,
-    daemon_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    daemon_id,
+    source_profile_id,
+    is_shared_copy
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 RETURNING *;
 
 -- name: GetRuntimeProfile :one

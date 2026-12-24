@@ -1,10 +1,9 @@
 /**
  * The header's workspace switcher (M-1035).
  *
- * Sits at the start of the tab strip, before the project picker, so the two
- * scopes read in order: which workspace, then which project inside it. Only
- * workspaces the token can read are listed; choosing one re-arms the island's
- * workspace pointer and its per-workspace tabs/project filter.
+ * Sits at the start of the tab strip. Only workspaces the token can read are
+ * listed; choosing one re-arms the island's workspace pointer and its
+ * per-workspace tabs.
  */
 
 import {

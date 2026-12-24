@@ -5,6 +5,7 @@ import { DashboardLayout } from "@multica/views/layout";
 import { MulticaIcon } from "@multica/ui/components/common/multica-icon";
 import { SearchCommand } from "@multica/views/search";
 import { IssueOpeningCapabilityProvider } from "@multica/views/issues/issue-opening-capability";
+import { ThreadLinksProvider } from "@multica/views/threads";
 import { FloatingChat } from "@multica/views/chat/floating-chat";
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WhatsNewDeck } from "@multica/views/whats-new";
@@ -48,7 +49,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               </>
             }
           >
-            <WebTabShell>{children}</WebTabShell>
+            <ThreadLinksProvider>
+              <WebTabShell>{children}</WebTabShell>
+            </ThreadLinksProvider>
           </DashboardLayout>
         </IssueOpeningCapabilityProvider>
       </WebTabProvider>
