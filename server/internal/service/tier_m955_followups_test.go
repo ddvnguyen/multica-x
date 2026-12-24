@@ -37,14 +37,17 @@ func TestM955ColdBoundFullMemberTriesSiblings(t *testing.T) {
 	w := newWarm935Setup(t)
 	m958Bind(t, w, "auto", w.warmTier, w.warmMember)
 	fillMember955(t, w, w.warmMember, w.rtWarm)
+	// The running task above is an in-flight warm source; FreshSession makes
+	// the turn cold (the established idiom), which is what this test exercises.
+	cold := TierTriggerOverride{FreshSession: true}
 
 	// No sibling: the identity is released to the ladder (unchanged).
-	res := w.resolve(t, TierTriggerOverride{})
+	res := w.resolve(t, cold)
 	m958WantTier(t, res, w.cheapTier, "no sibling: ladder takes over")
 
 	sibling := seedTierMember(t, w.s.qq, util.UUIDToString(w.warmTier.ID), util.UUIDToString(w.rtCheap),
 		"warm935", "m-warm935", 1, 99)
-	res = w.resolve(t, TierTriggerOverride{})
+	res = w.resolve(t, cold)
 	wantTier935(t, w, res, w.warmTier, sibling, "free sibling keeps the tier")
 	if res.isWarmResume {
 		t.Fatalf("sibling pick is cold, got warm resume: %+v", res)
@@ -55,7 +58,7 @@ func TestM955ColdBoundFullMemberTriesSiblings(t *testing.T) {
 		`UPDATE model_tier_member SET cooldown_until = now() + interval '10 minutes' WHERE id = $1`, sibling.ID); err != nil {
 		t.Fatalf("cool sibling: %v", err)
 	}
-	res = w.resolve(t, TierTriggerOverride{})
+	res = w.resolve(t, cold)
 	m958WantTier(t, res, w.cheapTier, "cooling sibling is skipped")
 }
 
