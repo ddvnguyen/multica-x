@@ -172,7 +172,7 @@ func main() {
 	askplanmcp.SetReportVersion(version)
 	if err := rootCmd.Execute(); err != nil {
 		if err != errSilent {
-			fmt.Fprintln(os.Stderr, cli.FormatError(err, debugFlag))
+			fmt.Fprintln(os.Stderr, cli.FormatError(explainWakeupRefusal(err), debugFlag))
 		}
 		os.Exit(cli.ExitCodeFor(err))
 	}

@@ -1248,7 +1248,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	}
 	if agent.ID.Valid && !wakeupTargetAllowed(ctx, q, agent) {
 		// Architect/Claude Arc targets must never be woken by issue_wakeup.
-		// Disable the rule and skip dispatch; the caller routes to Lead.
+		// Disable the rule and skip dispatch; the card is resumed with rerun.
 		if _, err := tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=COALESCE(last_error,$2) WHERE id=$1", w.ID, "Wakeup disabled: wakeups never start architect role agents; resume the card with multica issue rerun"); err != nil {
 			return err
 		}

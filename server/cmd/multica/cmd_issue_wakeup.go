@@ -220,11 +220,6 @@ func runIssueWakeup(cmd *cobra.Command, args []string, action string) error {
 		result = row
 	}
 	if err != nil {
-		// The generic 403 copy reads as a broken identity; the server's
-		// sentence says which agent rule refused and what to do instead.
-		if cli.ServerErrorCode(err) == "wakeup_agent_not_invocable" {
-			return cli.WithUserMessage(cli.ServerMessage(err), err)
-		}
 		return err
 	}
 	output, _ := cmd.Flags().GetString("output")
