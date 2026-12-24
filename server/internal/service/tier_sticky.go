@@ -181,6 +181,25 @@ func (s *TaskService) boundTierResolution(
 		return none, false
 	}
 	if free <= 0 && !warm {
+		// M-955: the bound member is cold and full, but the tier (the agent
+		// identity) may have a healthy sibling with a free slot. Keep the
+		// tier before releasing the identity to the ladder.
+		for i := range members {
+			if util.UUIDToString(members[i].ID) == util.UUIDToString(member.ID) {
+				continue
+			}
+			m, rt, ok := healthyBoundMember(members[i], runtimes, now)
+			if !ok {
+				continue
+			}
+			sibFree, ferr := MemberFreeSlotsForKind(ctx, s.Queries, m, rt, false)
+			if ferr != nil || sibFree <= 0 {
+				continue
+			}
+			return tierResolutionForMember(tierMemberAvailability{
+				tier: *tier, member: m, runtime: rt,
+			}, false, !tier.Quality.Valid), true
+		}
 		// A fresh (or cache-cold) turn must not queue behind a full member:
 		// another tier/member may be free, and Owner decision 01a26e08 says
 		// auto picks never wait behind a busy tier. A quota-out bound tier
