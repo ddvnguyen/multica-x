@@ -56,6 +56,21 @@ func Deliver(ctx context.Context, queries *db.Queries, pub Publisher, n Notifica
 			return db.InboxItem{}, false, nil
 		}
 	}
+	// M-1062: Thread backing issues are hidden system-owned rows. Never
+	// deliver inbox rows for them (agent-reply fan-out reaches project
+	// watchers, mentions reach members); silent drop like a muted row.
+	if n.Params.IssueID.Valid {
+		isThread, err := queries.IsMmxThreadIssue(ctx, db.IsMmxThreadIssueParams{
+			IssueID:     n.Params.IssueID,
+			WorkspaceID: n.Params.WorkspaceID,
+		})
+		if err != nil {
+			return db.InboxItem{}, false, err
+		}
+		if isThread {
+			return db.InboxItem{}, false, nil
+		}
+	}
 	item, inserted, err = createIfEligible(ctx, queries, n.Params)
 	if err != nil || !inserted {
 		return item, inserted, err

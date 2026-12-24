@@ -230,6 +230,45 @@ func TestContextSummaryPrivateProjectVisibility(t *testing.T) {
 	}
 }
 
+// The hidden-project filter must run inside the SQL before LIMIT: a newer
+// private issue the caller may not see must not occupy the only page slot and
+// starve a visible one.
+func TestContextSummaryCandidatesHiddenIssuesDoNotStarveVisible(t *testing.T) {
+	setContextSummaryFlag(t, true)
+	projectID := dbfx.Project(t, "private starve project", testutil.Cols{"visibility": projectaccess.VisibilityPrivate})
+	// Future timestamps keep both rows at the top of the updated_at order even
+	// when other tests leave candidates behind in the shared workspace.
+	hiddenIssue := dbfx.Issue(t, "private newer issue", testutil.Cols{
+		"project_id": projectID,
+		"updated_at": testutil.Raw("now() + interval '2 minutes'"),
+	})
+	visibleIssue := dbfx.Issue(t, "visible older issue", testutil.Cols{
+		"updated_at": testutil.Raw("now() + interval '1 minute'"),
+	})
+	dbfx.Comment(t, hiddenIssue, "private comment")
+	dbfx.Comment(t, visibleIssue, "visible comment")
+
+	outsider := dbfx.User(t, "starve outsider", "starve-outsider-"+uuid.NewString()+"@example.test")
+	dbfx.Member(t, testWorkspaceID, outsider, "admin")
+
+	req := contextSummaryCandidatesRequest(testWorkspaceID, "?min_comments=1&limit=1")
+	req.Header.Set("X-User-ID", outsider)
+	rec := httptest.NewRecorder()
+	testHandler.contextSummaryCandidates(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("candidates = %d: %s", rec.Code, rec.Body.String())
+	}
+	var rows []struct {
+		IssueID string `json:"issue_id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil {
+		t.Fatalf("decode candidates: %v", err)
+	}
+	if len(rows) != 1 || rows[0].IssueID != visibleIssue {
+		t.Fatalf("limit=1 candidates = %+v, want only the visible issue %s (hidden %s must not fill the page)", rows, visibleIssue, hiddenIssue)
+	}
+}
+
 func TestContextSummaryPutValidation(t *testing.T) {
 	setContextSummaryFlag(t, true)
 	f := newContextSummaryFixture(t)

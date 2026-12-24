@@ -5569,6 +5569,13 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		identifier := identifierOf(prevIssue)
 		issueID = uuidToString(prevIssue.ID)
 
+		// M-1062: thread backing issues are system-owned; refuse batch
+		// edits the same way UpdateIssue refuses single edits.
+		if h.isMmxThreadIssue(r.Context(), prevIssue.WorkspaceID, prevIssue.ID) {
+			skip(issueID, identifier, "thread_issue", "thread issues cannot be modified")
+			continue
+		}
+
 		params := db.UpdateIssueParams{
 			SourceTaskID:  h.wakeupSourceTaskID(r),
 			ID:            prevIssue.ID,
@@ -6037,6 +6044,14 @@ func (h *Handler) BatchDeleteIssues(w http.ResponseWriter, r *http.Request) {
 		})
 		if err != nil || !hidden.CanSeeProject(issue.ProjectID) {
 			results = append(results, batchIssueResult{IssueID: issueID, Outcome: batchOutcomeSkipped, Code: "not_found", Message: "issue not found"})
+			continue
+		}
+
+		// M-1062: thread backing issues are system-owned; refuse batch
+		// deletes the same way DeleteIssue refuses single deletes (a
+		// deleted backing row would orphan its mmx_thread row).
+		if h.isMmxThreadIssue(r.Context(), issue.WorkspaceID, issue.ID) {
+			results = append(results, batchIssueResult{IssueID: issueID, Outcome: batchOutcomeSkipped, Code: "thread_issue", Message: "thread issues cannot be deleted"})
 			continue
 		}
 

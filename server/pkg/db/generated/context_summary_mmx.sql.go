@@ -96,6 +96,9 @@ WITH issues AS (
     WHERE i.workspace_id = $4::uuid
       AND i.status NOT IN ('done', 'cancelled')
       AND i.updated_at >= now() - ($5::int * interval '1 hour')
+      -- Hidden private projects are dropped here, before ORDER BY/LIMIT, so
+      -- issues the caller may not see cannot fill the page and starve visible ones.
+      AND ($6::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($6::uuid[])))
 ), summaries AS (
     SELECT s.scope_id, s.watermark_at
     FROM mmx_context_summary s
@@ -128,11 +131,12 @@ LIMIT $3::int
 `
 
 type ListStaleIssueSummaryCandidatesParams struct {
-	MinComments int32       `json:"min_comments"`
-	MinChars    int32       `json:"min_chars"`
-	LimitCount  int32       `json:"limit_count"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	ActiveHours int32       `json:"active_hours"`
+	MinComments      int32         `json:"min_comments"`
+	MinChars         int32         `json:"min_chars"`
+	LimitCount       int32         `json:"limit_count"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	ActiveHours      int32         `json:"active_hours"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
 }
 
 type ListStaleIssueSummaryCandidatesRow struct {
@@ -150,6 +154,7 @@ func (q *Queries) ListStaleIssueSummaryCandidates(ctx context.Context, arg ListS
 		arg.LimitCount,
 		arg.WorkspaceID,
 		arg.ActiveHours,
+		arg.HiddenProjectIds,
 	)
 	if err != nil {
 		return nil, err
