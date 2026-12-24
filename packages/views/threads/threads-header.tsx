@@ -9,6 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@multica/ui/components/ui/select";
+import { MessagesSquare } from "@multica/ui/icons";
 import { useT } from "../i18n";
 import { ThreadPolicyPopover } from "./thread-policy-popover";
 
@@ -38,6 +39,8 @@ export function ThreadsHeader({
   ];
   return (
     <div className="flex min-w-0 items-center gap-2">
+      <MessagesSquare aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      <h1 className="shrink-0 text-body font-medium">{t(($) => $.threads.page.title)}</h1>
       <Select
         items={items}
         value={value}

@@ -250,6 +250,7 @@ import { useJumpToLatest } from "../hooks/use-jump-to-latest";
 import { useNewCommentsWhileAway } from "../hooks/use-new-comments-while-away";
 import { useInPageFind } from "../hooks/use-in-page-find";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
+import { useThreadLanding } from "../../threads/use-thread-landing";
 import { FindBar } from "./find-bar";
 import {
   AnimatedRightSidebar,
@@ -1958,6 +1959,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // the whole history to search its DOM blocked the page for seconds.
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const virtualTimelineRef = useRef<HTMLDivElement>(null);
+  useThreadLanding({ enabled: isThread && !linkedCommentId, issueId: id, items, newestFirst: timelineNewestFirst, ready: !!scrollContainerEl && !timelineLoading, virtuosoRef });
   const collapsedThreadIds = useCommentCollapseStore((s) => s.collapsedByIssue[id] ?? EMPTY_COLLAPSED_IDS);
   const findUnits = useMemo(() => {
     let built: TimelineFindUnit[] | null = null;
@@ -4019,6 +4021,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 who else has it open, then which agent is working. Each chip
                 hides itself when there is nothing to say; the hairline before
                 the actions shows only while one of them does. */}
+            {/* Reading order lives in the header bar (Threads and issue page
+                alike), apart from the Activity section title. */}
+            <TimelineOrderToggle tMoct={tMoct2} />
             {!guest && (
               <div className="flex items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
                 {descLive && (
@@ -4528,7 +4533,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           )}
 
           {/* Sub-issues — Linear-style */}
-          {childIssues.length === 0 && !guest && (
+          {childIssues.length === 0 && !guest && !isThread && (
             <div className="mt-6 max-md:mt-4">
               <button
                 type="button"
@@ -4683,8 +4688,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1">
-                <h2 className="text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
-                <TimelineOrderToggle tMoct={tMoct2} />
+                {!isThread && (
+                  <h2 className="text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
+                )}
                 {showTimelineFilter && (
                   <div
                     role="tablist"

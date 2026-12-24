@@ -1147,7 +1147,9 @@
       "policy_hint": "Only an owner or admin can trigger these agents or roles from this thread. Squads are not triggerable here.",
       "policy_empty": "No agents or roles allowed yet. Only owner/admin comments will post; nothing will run.",
       "policy_readonly": "Only workspace owners and admins can change who may be triggered.",
-      "role_suffix": "Role",
+      "policy_filter_placeholder": "Filter agents or roles...",
+      "policy_agents_group": "Agents",
+      "policy_roles_group": "Roles",
       "save_failed": "Could not update allowed agents"
     }
   }
