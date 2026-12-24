@@ -578,6 +578,21 @@ func (s *Server) reject(ctx context.Context, args json.RawMessage) (any, error) 
 			out = append(out, result{ID: id, Status: "dry_run", Record: r})
 			continue
 		}
+		// memory_reject only applies to pending records: retract would also
+		// accept active ones and withdraw live memory.
+		got, err := s.client.Get(ctx, []string{id}, s.scope.readerScope())
+		if err != nil {
+			out = append(out, result{ID: id, Status: "error", Error: err.Error()})
+			continue
+		}
+		if len(got.Records) == 0 {
+			out = append(out, result{ID: id, Status: "error", Error: "record not found"})
+			continue
+		}
+		if got.Records[0].Status != "pending" {
+			out = append(out, result{ID: id, Status: "error", Error: "memory_reject: record is not pending (status=" + got.Records[0].Status + ")"})
+			continue
+		}
 		rec, err := s.client.Retract(ctx, moct.RetractParams{
 			ID:          id,
 			BaseVersion: in.BaseVersions[i],
