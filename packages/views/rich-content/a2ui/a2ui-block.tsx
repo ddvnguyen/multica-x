@@ -10,6 +10,10 @@
  * mermaid-diagram.tsx pattern), so SSR `renderToString` and the first frame
  * render a static placeholder and never suspend; the static graph keeps zero
  * A2UI weight for surfaces that never use it.
+ *
+ * M-884/M-885: interactive `event` actions are forwarded to the enclosing
+ * `A2uiActionProvider` handler; without a provider (or outside its scope) the
+ * controls render but stay inert (read-only default).
  */
 
 import {
@@ -20,11 +24,13 @@ import {
   type ReactNode,
 } from "react";
 import { CodeBlockShell, StaticCodeBody } from "../rich-code-block";
-import { validateA2uiPayload } from "./schema";
+import { useA2uiActionHandler } from "./action-context";
+import { validateA2uiPayload, type A2uiUserAction } from "./schema";
 
 type SurfaceHostProps = {
   body: string;
   messages: Record<string, unknown>[];
+  onAction?: (action: A2uiUserAction) => void | Promise<void>;
   onError?: (message: string) => void;
 };
 
@@ -37,6 +43,7 @@ export function A2uiBlock({
   title?: string | null;
 }) {
   const validated = useMemo(() => validateA2uiPayload(body), [body]);
+  const onUserAction = useA2uiActionHandler();
   const [host, setHost] = useState<{
     SurfaceHost: ComponentType<SurfaceHostProps>;
   } | null>(null);
@@ -75,6 +82,7 @@ export function A2uiBlock({
       <host.SurfaceHost
         body={body}
         messages={validated.payload.messages}
+        onAction={onUserAction ?? undefined}
         onError={(message) => setFailure({ body, message })}
       />
     </div>

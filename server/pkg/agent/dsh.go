@@ -34,6 +34,11 @@ const (
 	// inbox_state answer. The bridge answers synchronously while dispatching
 	// the command, so silence past this bound means it never took the message.
 	dshInboxAckTimeout = 2 * time.Second
+	// dshModelsTimeout bounds the `dsh --profile ... --list-models` probe
+	// (M-1154). A wedged binary hung before the handshake and parked task
+	// startup with no timeout and no process-tree kill; the bound plus the
+	// watchdog goroutine below guarantees the probe always terminates.
+	dshModelsTimeout = 30 * time.Second
 )
 
 // ErrDshInboxUnconfirmed reports a steer/queue the bridge never answered with
@@ -1710,6 +1715,13 @@ func discoverDshModels(ctx context.Context, runtimeCmd Command) ([]Model, error)
 	if runtimeCmd.Path == "" {
 		runtimeCmd.Path = "dsh"
 	}
+	// M-1154: the discovery probe had no deadline and no process-tree kill, so a
+	// wedged binary (hung before the handshake) parked task startup forever —
+	// the daemon's 30s liveness watchdog never fired because the task had no
+	// session yet. Bound the whole probe and kill the process tree when it
+	// expires, so the probe always terminates even if the binary ignores ctx.
+	ctx, cancelModels := context.WithTimeout(ctx, dshModelsTimeout)
+	defer cancelModels()
 	cmd := runtimeCmd.exec(ctx, "--profile", dshProfile, "--list-models")
 	hideAgentWindow(cmd)
 	cmd.WaitDelay = time.Second
@@ -1717,10 +1729,31 @@ func discoverDshModels(ctx context.Context, runtimeCmd Command) ([]Model, error)
 	if err != nil {
 		return nil, err
 	}
-	cmd.Stderr = io.Discard
+	// Keep a bounded stderr tail: a discovery failure that only reports "exit
+	// status N" is root-cause-unusable, and the tail rides the returned error.
+	// The inner writer stays io.Discard because the probe has no logger (a bare
+	// Command, and tests build one without), and logWriter would nil-panic.
+	stderrTail := newStderrTail(io.Discard, 4096)
+	cmd.Stderr = stderrTail
 	if err := startOwnedProcessTree(cmd, runtimeCmd.logger); err != nil {
 		return nil, err
 	}
+	// Watchdog: when the deadline fires the scanner below is still blocked on a
+	// wedged stdout. Killing the process tree closes the pipe, unblocks the
+	// scan, and lets Wait return so the error path can report the tail.
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-done:
+			return
+		case <-ctx.Done():
+			signalProcessGroup(cmd, syscall.SIGTERM)
+			if !waitProcessGroupGone(cmd, dshTerminateGrace) {
+				signalProcessGroup(cmd, syscall.SIGKILL)
+			}
+		}
+	}()
 	var models []Model
 	scanner := newAgentStreamScanner(stdout)
 	for scanner.Scan() {
@@ -1739,11 +1772,19 @@ func discoverDshModels(ctx context.Context, runtimeCmd Command) ([]Model, error)
 	scanErr := scanner.Err()
 	exitErr := cmd.Wait()
 	releaseProcessGroup(cmd)
+	// Compose a diagnostic fragment from the captured stderr once, reused below.
+	diag := sanitizeAgentDiagnostic(stderrTail.Tail())
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if diag == "" {
+			return nil, fmt.Errorf("dsh model discovery exceeded %s", dshModelsTimeout)
+		}
+		return nil, fmt.Errorf("dsh model discovery exceeded %s; dsh stderr: %s", dshModelsTimeout, diag)
+	}
 	if scanErr != nil {
-		return nil, scanErr
+		return nil, errors.New(withAgentStderr(scanErr.Error(), "dsh", diag))
 	}
 	if exitErr != nil {
-		return nil, exitErr
+		return nil, errors.New(withAgentStderr(exitErr.Error(), "dsh", diag))
 	}
 	if len(models) == 0 {
 		return nil, errors.New("dsh returned an empty model catalog")

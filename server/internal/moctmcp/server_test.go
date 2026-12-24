@@ -593,3 +593,51 @@ func TestOwnerPresenceServerError(t *testing.T) {
 		t.Errorf("error text should mention owner_presence, got %v", result.Content)
 	}
 }
+
+func TestNewMemoryToolsPresent(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {})
+	frames := drive(t, client, testScope(),
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if len(frames) != 2 {
+		t.Fatalf("got %d frames", len(frames))
+	}
+	var result struct {
+		Tools []struct {
+			Name        string         `json:"name"`
+			Annotations map[string]any `json:"annotations"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(frames[1].Result, &result); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	names := map[string]bool{}
+	for _, tool := range result.Tools {
+		names[tool.Name] = true
+	}
+	for _, want := range []string{"memory_approve", "memory_reject", "memory_retract", "memory_update", "memory_stats", "context_preview"} {
+		if !names[want] {
+			t.Errorf("missing tool %s", want)
+		}
+	}
+}
+
+func TestMemoryRejectRefusesNonPending(t *testing.T) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"records": []map[string]any{{"id": "mem_1", "status": "active", "version": 3}}, "missing": []string{}})
+	}
+	client := testClient(t, handler)
+	frames := drive(t, client, testScope(),
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_reject","arguments":{"ids":["mem_1"],"baseVersions":[3]}}}`)
+	if len(frames) != 2 {
+		t.Fatalf("got %d frames", len(frames))
+	}
+	text := toolText(t, frames[1])
+	if !strings.Contains(text, "not pending") {
+		t.Fatalf("expected not pending error, got %s", text)
+	}
+}

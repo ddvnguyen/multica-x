@@ -172,6 +172,41 @@ func (q *Queries) IsMmxThreadIssue(ctx context.Context, arg IsMmxThreadIssuePara
 	return column_1, err
 }
 
+const listMmxThreads = `-- name: ListMmxThreads :many
+SELECT id, workspace_id, project_id, issue_id, allowed_agent_ids, created_at, updated_at
+FROM mmx_thread
+WHERE workspace_id = $1
+ORDER BY created_at
+`
+
+func (q *Queries) ListMmxThreads(ctx context.Context, workspaceID pgtype.UUID) ([]MmxThread, error) {
+	rows, err := q.db.Query(ctx, listMmxThreads, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MmxThread{}
+	for rows.Next() {
+		var i MmxThread
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ProjectID,
+			&i.IssueID,
+			&i.AllowedAgentIds,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateMmxThreadPolicy = `-- name: UpdateMmxThreadPolicy :one
 UPDATE mmx_thread
 SET allowed_agent_ids = $3, updated_at = now()

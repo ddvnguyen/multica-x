@@ -14,7 +14,9 @@ import {
   type AskPlanQuestionCard,
 } from "@multica/core/issues/ask-plan";
 import { useT } from "../../i18n";
+import { A2uiActionProvider } from "../../rich-content/a2ui/action-context";
 import { AgentQuestionCard } from "./agent-question-card";
+import { askAnswersFromA2uiAction } from "./a2ui-issue-actions";
 import { PlanReviewPanel } from "./plan-review-panel";
 
 /**
@@ -138,15 +140,27 @@ export function AskPlanQuestionForm({
       {card.context !== null && card.context !== undefined && card.context !== "" && (
         <p className="mb-1 text-caption text-muted-foreground">{card.context}</p>
       )}
-      <AgentQuestionCard
-        issueId={card.issue_id}
-        taskId={card.task_id}
-        questions={questions}
-        draftKey={`ask:${card.id}`}
-        submit={async (drafts) => {
-          await onAnswer({ cardId: card.id, answers: draftsToCardAnswers(drafts) });
+      <A2uiActionProvider
+        onAction={(action) => {
+          // Only `answer-ask` on an open card answers; other actions are inert.
+          const answers = askAnswersFromA2uiAction(action);
+          if (answers === null) return;
+          void onAnswer({
+            cardId: card.id,
+            answers: draftsToCardAnswers(answers),
+          }).catch(() => undefined);
         }}
-      />
+      >
+        <AgentQuestionCard
+          issueId={card.issue_id}
+          taskId={card.task_id}
+          questions={questions}
+          draftKey={`ask:${card.id}`}
+          submit={async (drafts) => {
+            await onAnswer({ cardId: card.id, answers: draftsToCardAnswers(drafts) });
+          }}
+        />
+      </A2uiActionProvider>
       {autoApproveAt !== null ? (
         <p className="mt-1 text-micro text-muted-foreground">
           {tMoct(($) => $.issues.agent_question.auto_approve_hint, { time: autoApproveAt })}

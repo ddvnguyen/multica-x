@@ -8,7 +8,10 @@
  * The host owns one MessageProcessor per settled payload, normalizes the
  * envelope (injects the trusted catalog id, synthesizes a missing
  * createSurface), feeds the messages, and renders every resulting surface.
- * Display-only: no outbound listener, no AgentFunctions.
+ * M-884/M-885: `processor.model.onAction` is forwarded as structured
+ * `A2uiUserAction` values to the optional `onAction` handler (supplied by
+ * `A2uiActionProvider`); without a handler interactive controls are inert. No
+ * outbound listener, no AgentFunctions.
  *
  * Lifecycle: the processor is created inside an effect (not `useMemo`) so
  * StrictMode's mount → cleanup → remount sequence — dev and the e2e harness —
@@ -16,7 +19,7 @@
  * disposes; a body change disposes the old processor and builds a new one.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { A2uiSurface } from "@a2ui/react";
 import {
   MessageProcessor,
@@ -24,7 +27,10 @@ import {
   type ProcessableMessagePayload,
 } from "@a2ui/web_core";
 import { trustedA2uiCatalog } from "./catalog";
-import { TRUSTED_A2UI_CATALOG_ID } from "./schema";
+import {
+  TRUSTED_A2UI_CATALOG_ID,
+  type A2uiUserAction,
+} from "./schema";
 
 function withTrustedCatalogId(
   messages: Record<string, unknown>[],
@@ -96,14 +102,37 @@ function buildProcessor(messages: Record<string, unknown>[]) {
   return next;
 }
 
+function toUserAction(payload: {
+  name: string;
+  surfaceId: string;
+  sourceComponentId: string;
+  timestamp: string;
+  context: Record<string, unknown>;
+  userMessage?: string;
+}): A2uiUserAction {
+  const action: A2uiUserAction = {
+    name: payload.name,
+    surfaceId: payload.surfaceId,
+    sourceComponentId: payload.sourceComponentId,
+    timestamp: payload.timestamp,
+    context: payload.context ?? {},
+  };
+  return payload.userMessage !== undefined && payload.userMessage.length > 0
+    ? { ...action, userMessage: payload.userMessage }
+    : action;
+}
+
 export function A2uiSurfaceHost({
   body,
   messages,
+  onAction,
   onError,
 }: {
   /** Raw fence body: memo key (the payload is settled — closed fence only). */
   body: string;
   messages: Record<string, unknown>[];
+  /** Optional host routing for interactive `event` actions. */
+  onAction?: (action: A2uiUserAction) => void | Promise<void>;
   /**
    * Reports a payload the processor rejected. Without it the host has no
    * surface to render and returns null, which would leave the block blank
@@ -112,15 +141,30 @@ export function A2uiSurfaceHost({
   onError?: (message: string) => void;
 }) {
   const [processor, setProcessor] = useState<TrustedProcessor | null>(null);
+  const actionRef = useRef(onAction);
+  actionRef.current = onAction;
 
   useEffect(() => {
     let next: TrustedProcessor | null = null;
+    let subscription: { unsubscribe(): void } | null = null;
     try {
       next = buildProcessor(messages);
       if (next.getSurfaces().size === 0) {
         next.dispose();
         next = null;
         onError?.("a2ui payload produced no renderable surface");
+      } else {
+        subscription = next.model.onAction.subscribe((payload) => {
+          const handler = actionRef.current;
+          if (!handler) return;
+          try {
+            void Promise.resolve(handler(toUserAction(payload))).catch(
+              () => undefined,
+            );
+          } catch {
+            // A host handler error never breaks the settled surface.
+          }
+        });
       }
     } catch (error) {
       next = null;
@@ -130,6 +174,7 @@ export function A2uiSurfaceHost({
     }
     setProcessor(next);
     return () => {
+      subscription?.unsubscribe();
       next?.dispose();
     };
     // Settled payload: rebuild only when the body changes.

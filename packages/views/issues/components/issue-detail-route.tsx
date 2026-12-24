@@ -7,6 +7,7 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
 import { IssueDetail, IssueDetailSkeleton, IssueNotFound, IssueLoadError } from "./issue-detail";
 import { IssuePeekHost } from "./issue-peek";
+import { useThreadRedirect } from "../../threads/thread-links";
 
 interface IssueDetailRouteProps {
   /**
@@ -94,7 +95,9 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
 
-  useCanonicalIssueUrl(routeId, issue?.identifier, highlight.hash, deliverable);
+  // M-1062: a thread's backing issue is shown on the Threads page.
+  const toThread = useThreadRedirect(canonicalId, highlight.commentId);
+  useCanonicalIssueUrl(routeId, toThread ? undefined : issue?.identifier, highlight.hash, deliverable);
   // A UUID or differently-cased address is about to be rewritten, which mounts
   // a new page (a new route segment on web). Landing here would scroll a page
   // that is about to go, and record the landing as done for the next one.
@@ -115,7 +118,7 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
     return <IssueLoadError showBackLink={!onDelete} onRetry={retry} isRetrying={isRetrying} />;
   }
 
-  if (isResolving || (!issue && !notFound)) {
+  if (toThread || isResolving || (!issue && !notFound)) {
     return (
       <IssueDetailSkeleton />
     );

@@ -68,6 +68,8 @@ import { CommentsFoldBar } from "./resolved-thread-bar";
 import { deriveThreadResolution } from "./thread-utils";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
 import { ThreadAskCards } from "./ask-plan-panel";
+import { A2uiActionProvider } from "../../rich-content/a2ui/action-context";
+import { prefillCommentA2uiDraft } from "./a2ui-issue-actions";
 import { CommentRunLogButton, InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
 import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type CommentRun, type CommentRunLog, type ThreadRunSlot } from "./comment-runs";
 import { descriptionPreview } from "./description-preview";
@@ -1560,6 +1562,7 @@ function CommentCardImpl({
     // overflow-clip (not -hidden) clips the rounded corners WITHOUT creating a
     // scroll container, so the sticky collapse affordances below resolve to the
     // timeline's scroll parent instead of this card. See PR #3623.
+    <A2uiActionProvider onAction={(action) => prefillCommentA2uiDraft(issueId, entry.id, action)}>
     <Card data-mc="comment" data-author-type={entry.actor_type} ref={cardRef} {...annotation.captureProps} className="!py-0 !gap-0 overflow-clip transition-colors duration-700">
       {annotation.popup}
       {onCollapseResolved && (
@@ -1889,6 +1892,7 @@ function CommentCardImpl({
           </>
         )}
     </Card>
+    </A2uiActionProvider>
   );
 }
 

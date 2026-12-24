@@ -8,6 +8,12 @@ SELECT id, workspace_id, project_id, issue_id, allowed_agent_ids, created_at, up
 FROM mmx_thread
 WHERE workspace_id = $1 AND project_id = $2;
 
+-- name: ListMmxThreads :many
+SELECT id, workspace_id, project_id, issue_id, allowed_agent_ids, created_at, updated_at
+FROM mmx_thread
+WHERE workspace_id = $1
+ORDER BY created_at;
+
 -- name: GetMmxThreadByID :one
 SELECT id, workspace_id, project_id, issue_id, allowed_agent_ids, created_at, updated_at
 FROM mmx_thread

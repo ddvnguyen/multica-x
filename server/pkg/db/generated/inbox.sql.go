@@ -521,8 +521,6 @@ WHERE i.workspace_id = $1
   AND i.recipient_id = $3
   AND i.read = false
   AND i.archived = false
-  -- M-1062: Thread backing issues are hidden and never surface in the inbox.
-  AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = i.issue_id)
   AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
   -- MUL-8472: private projects the caller cannot see.
   -- A row without an issue counts as outside any project (see ListInboxItems).
@@ -566,8 +564,6 @@ FROM (
     ORDER BY i.workspace_id, COALESCE(i.issue_id, i.id), i.created_at DESC
 ) newest
 WHERE newest.read = false
-  -- M-1062: Thread backing issues are hidden and never surface in the inbox.
-  AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = newest.issue_id)
   -- MUL-8472: issues in private projects the recipient is not a member of do
   -- not count.
   AND NOT EXISTS (
@@ -875,9 +871,7 @@ func (q *Queries) DeleteSnoozedReminderByIssue(ctx context.Context, arg DeleteSn
 
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one
 SELECT id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at FROM inbox_item
-WHERE inbox_item.id = $1 AND inbox_item.workspace_id = $2
-  -- M-1062: Thread backing issues are hidden and never surface in the inbox.
-  AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = inbox_item.issue_id)
+WHERE id = $1 AND workspace_id = $2
 `
 
 type GetInboxItemInWorkspaceParams struct {
@@ -1082,8 +1076,6 @@ WITH active_issue AS MATERIALIZED (
       AND i.recipient_type = $2
       AND i.recipient_id = $3
       AND i.archived = true
-      -- M-1062: Thread backing issues are hidden and never surface in the inbox.
-      AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = i.issue_id)
       -- MUL-8472: private projects the caller cannot see.
       -- A row without an issue counts as outside any project, which a guest's
       -- hidden set holds (projectaccess.NoProject), as ListInboxItems does.
@@ -1263,8 +1255,6 @@ SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severit
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
-  -- M-1062: Thread backing issues are hidden and never surface in the inbox.
-  AND NOT EXISTS (SELECT 1 FROM mmx_thread mt WHERE mt.issue_id = i.issue_id)
   -- MUL-9333: a snoozed issue stays out of the inbox until its time. A row
   -- whose time has passed is listed again and keeps snoozed_until, which is
   -- how the client tells an issue that came back on its own.
