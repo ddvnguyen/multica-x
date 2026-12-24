@@ -149,6 +149,18 @@ services:
       # its newlines survive into the container.
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      # Agent broker (M-940 S1/S2): GitHub App identity and Cloudflare
+      # temporary web access. Empty defaults keep both features fail-closed.
+      MMX_AGENT_GITHUB_APP_ID: ${MMX_AGENT_GITHUB_APP_ID:-}
+      MMX_AGENT_GITHUB_APP_PRIVATE_KEY: ${MMX_AGENT_GITHUB_APP_PRIVATE_KEY:-}
+      MMX_AGENT_GITHUB_APP_SLUG: ${MMX_AGENT_GITHUB_APP_SLUG:-}
+      MMX_AGENT_GITHUB_BOT_USER_ID: ${MMX_AGENT_GITHUB_BOT_USER_ID:-}
+      MMX_AGENT_GITHUB_API_BASE: ${MMX_AGENT_GITHUB_API_BASE:-}
+      MMX_AGENT_CLOUDFLARE_API_TOKEN: ${MMX_AGENT_CLOUDFLARE_API_TOKEN:-}
+      MMX_AGENT_CLOUDFLARE_ACCOUNT_ID: ${MMX_AGENT_CLOUDFLARE_ACCOUNT_ID:-}
+      MMX_AGENT_CLOUDFLARE_API_BASE: ${MMX_AGENT_CLOUDFLARE_API_BASE:-}
+      MULTICA_AGENT_WEB_ACCESS_ALLOWLIST: ${MULTICA_AGENT_WEB_ACCESS_ALLOWLIST:-}
+      MULTICA_AGENT_WEB_ACCESS_BASE_DOMAIN: ${MULTICA_AGENT_WEB_ACCESS_BASE_DOMAIN:-}
       # Public URL the API is reachable at from the open internet, no
       # trailing slash. Used to mint absolute webhook URLs for autopilot
       # webhook triggers. Leave unset behind a same-origin reverse proxy
