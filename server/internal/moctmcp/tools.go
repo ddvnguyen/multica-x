@@ -128,5 +128,169 @@ func toolDescriptors() []map[string]any {
 				"properties": map[string]any{},
 			},
 		},
+		{
+			"name":        "memory_approve",
+			"description": "Approve one or more pending MOCT memory records (orchestrator/human only; a worker is refused). Pass record ids (from memory_search/status pending) plus baseVersion from a search/get; optional reason. dry_run returns the current record without mutating. Returns per-id results. Approval may be blocked by budget-full (blocked_budget) or self-approval guards.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"ids", "baseVersions"},
+				"properties": map[string]any{
+					"ids": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Record ids to approve, 1..10.",
+						"minItems":    1,
+						"maxItems":    10,
+					},
+					"baseVersions": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "integer"},
+						"description": "Base version for each id (parallel to ids), from memory_search/memory_get.",
+						"minItems":    1,
+						"maxItems":    10,
+					},
+					"reason": map[string]any{
+						"type":        "string",
+						"description": "Optional reason recorded in version history.",
+					},
+					"dry_run": map[string]any{
+						"type":        "boolean",
+						"description": "If true, fetch and return the records without approving.",
+					},
+				},
+			},
+		},
+		{
+			"name":        "memory_reject",
+			"description": "Reject (retract) one or more pending MOCT memory records with a reason. Backend has no distinct reject verb: a pending record is retracted as rejected-retracted. Orchestrator/human may reject any; workers only their own. Pass ids + baseVersions (+ optional reason). dry_run previews.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"ids", "baseVersions"},
+				"properties": map[string]any{
+					"ids": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Record ids to reject, 1..10.",
+						"minItems":    1,
+						"maxItems":    10,
+					},
+					"baseVersions": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "integer"},
+						"description": "Base version for each id (parallel to ids).",
+						"minItems":    1,
+						"maxItems":    10,
+					},
+					"reason": map[string]any{
+						"type":        "string",
+						"description": "Reason recorded in version history (recommended).",
+					},
+					"dry_run": map[string]any{
+						"type":        "boolean",
+						"description": "If true, fetch and return the records without rejecting.",
+					},
+				},
+			},
+		},
+		{
+			"name":        "memory_retract",
+			"description": "Withdraw one active MOCT memory record (no replacement). Orchestrator/human may retract any; workers only their own. Pass id + baseVersion (+ optional reason). dry_run previews.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"id", "baseVersion"},
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Record id to retract.",
+					},
+					"baseVersion": map[string]any{
+						"type":        "integer",
+						"description": "Base version from memory_search/memory_get.",
+					},
+					"reason": map[string]any{
+						"type":        "string",
+						"description": "Optional reason recorded in version history.",
+					},
+					"dry_run": map[string]any{
+						"type":        "boolean",
+						"description": "If true, fetch and return the record without retracting.",
+					},
+				},
+			},
+		},
+		{
+			"name":        "memory_update",
+			"description": "Edit an existing MOCT memory record's title, body, attrs, pinned, or priority (baseVersion required). Orchestrator/human may edit any; workers only their own. Type, home/scope and status are not editable here. dry_run previews.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"id", "baseVersion"},
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Record id to update.",
+					},
+					"baseVersion": map[string]any{
+						"type":        "integer",
+						"description": "Base version from memory_search/memory_get.",
+					},
+					"title": map[string]any{
+						"type":        "string",
+						"description": "New title.",
+					},
+					"body": map[string]any{
+						"type":        "string",
+						"description": "New body.",
+					},
+					"attrs": map[string]any{
+						"type":        "object",
+						"description": "New attrs (replaces).",
+					},
+					"pinned": map[string]any{
+						"type":        "boolean",
+						"description": "Pin/unpin.",
+					},
+					"priority": map[string]any{
+						"type":        "integer",
+						"description": "New priority.",
+					},
+					"reason": map[string]any{
+						"type":        "string",
+						"description": "Optional reason recorded in version history.",
+					},
+					"dry_run": map[string]any{
+						"type":        "boolean",
+						"description": "If true, fetch and return the record without updating.",
+					},
+				},
+			},
+		},
+		{
+			"name":        "context_preview",
+			"description": "Read-only preview of the MOCT memory injection for this run: which records (L0-L6 layers) would be injected, their token counts, omitted/duplicate/conflict counts, and layer token budget. Uses this run's workspace/agent/issue refs.",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{
+					"layerTokens": map[string]any{
+						"type":        "integer",
+						"description": "Override inject layer token budget (0 = moct-be default).",
+					},
+				},
+			},
+		},
+		{
+			"name":        "memory_stats",
+			"description": "Read-only counts and total token budgets of MOCT memory records visible to this run, grouped by status, type, and home kind. Aggregates search results (status=all).",
+			"inputSchema": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "Page size for aggregation, 1..20 (default 20).",
+						"minimum":     1,
+						"maximum":     20,
+					},
+				},
+			},
+		},
 	}
 }

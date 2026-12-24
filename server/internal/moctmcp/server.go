@@ -222,6 +222,18 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *rp
 		payload, err = s.get(ctx, args)
 	case "memory_note":
 		payload, err = s.note(ctx, args)
+	case "memory_approve":
+		payload, err = s.approve(ctx, args)
+	case "memory_reject":
+		payload, err = s.reject(ctx, args)
+	case "memory_retract":
+		payload, err = s.retractDirect(ctx, args)
+	case "memory_update":
+		payload, err = s.update(ctx, args)
+	case "context_preview":
+		payload, err = s.contextPreview(ctx, args)
+	case "memory_stats":
+		payload, err = s.stats(ctx, args)
 	case "owner_presence":
 		payload, err = s.ownerPresence(ctx, args)
 	default:
@@ -468,4 +480,302 @@ func (s *Server) noteHome(explicit *moct.Home) (moct.Home, error) {
 		return moct.Home{Kind: "team", Ref: s.scope.WorkspaceRef}, nil
 	}
 	return moct.Home{Kind: "task", Ref: s.scope.TaskRef}, nil
+}
+
+// approve handles memory_approve (batch, with dry_run).
+func (s *Server) approve(ctx context.Context, args json.RawMessage) (any, error) {
+	if err := s.notConfigured(); err != nil {
+		return nil, err
+	}
+	var in struct {
+		IDs          []string `json:"ids"`
+		BaseVersions []int    `json:"baseVersions"`
+		Reason       string   `json:"reason"`
+		DryRun       bool     `json:"dry_run"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return nil, fmt.Errorf("memory_approve: bad arguments: %w", err)
+	}
+	if len(in.IDs) == 0 || len(in.IDs) != len(in.BaseVersions) {
+		return nil, errors.New("memory_approve: ids and baseVersions must be non-empty and the same length")
+	}
+	type result struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+		Record any    `json:"record,omitempty"`
+		Error  string `json:"error,omitempty"`
+	}
+	out := make([]result, 0, len(in.IDs))
+	for i, id := range in.IDs {
+		if in.DryRun {
+			rec, err := s.client.Get(ctx, []string{id}, s.scope.readerScope())
+			if err != nil {
+				out = append(out, result{ID: id, Status: "dry_run", Error: err.Error()})
+				continue
+			}
+			var r any
+			if len(rec.Records) > 0 {
+				r = rec.Records[0]
+			} else {
+				r = rec.Missing
+			}
+			out = append(out, result{ID: id, Status: "dry_run", Record: r})
+			continue
+		}
+		rec, err := s.client.Approve(ctx, moct.ApproveParams{
+			ID:          id,
+			BaseVersion: in.BaseVersions[i],
+			Reason:      in.Reason,
+			WorkspaceID: s.scope.WorkspaceRef,
+			Actor:       moct.Actor{Kind: "member", ID: s.scope.ExpertRef},
+		})
+		if err != nil {
+			out = append(out, result{ID: id, Status: "error", Error: err.Error()})
+			continue
+		}
+		out = append(out, result{ID: id, Status: "approved", Record: rec})
+	}
+	return map[string]any{"results": out}, nil
+}
+
+// reject handles memory_reject (batch, with dry_run).
+func (s *Server) reject(ctx context.Context, args json.RawMessage) (any, error) {
+	if err := s.notConfigured(); err != nil {
+		return nil, err
+	}
+	var in struct {
+		IDs          []string `json:"ids"`
+		BaseVersions []int    `json:"baseVersions"`
+		Reason       string   `json:"reason"`
+		DryRun       bool     `json:"dry_run"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return nil, fmt.Errorf("memory_reject: bad arguments: %w", err)
+	}
+	if len(in.IDs) == 0 || len(in.IDs) != len(in.BaseVersions) {
+		return nil, errors.New("memory_reject: ids and baseVersions must be non-empty and the same length")
+	}
+	type result struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+		Record any    `json:"record,omitempty"`
+		Error  string `json:"error,omitempty"`
+	}
+	out := make([]result, 0, len(in.IDs))
+	for i, id := range in.IDs {
+		if in.DryRun {
+			rec, err := s.client.Get(ctx, []string{id}, s.scope.readerScope())
+			if err != nil {
+				out = append(out, result{ID: id, Status: "dry_run", Error: err.Error()})
+				continue
+			}
+			var r any
+			if len(rec.Records) > 0 {
+				r = rec.Records[0]
+			} else {
+				r = rec.Missing
+			}
+			out = append(out, result{ID: id, Status: "dry_run", Record: r})
+			continue
+		}
+		rec, err := s.client.Retract(ctx, moct.RetractParams{
+			ID:          id,
+			BaseVersion: in.BaseVersions[i],
+			Reason:      in.Reason,
+			WorkspaceID: s.scope.WorkspaceRef,
+			Actor:       moct.Actor{Kind: "member", ID: s.scope.ExpertRef},
+		})
+		if err != nil {
+			out = append(out, result{ID: id, Status: "error", Error: err.Error()})
+			continue
+		}
+		out = append(out, result{ID: id, Status: "rejected", Record: rec})
+	}
+	return map[string]any{"results": out}, nil
+}
+
+// retractDirect handles memory_retract (single, with dry_run).
+func (s *Server) retractDirect(ctx context.Context, args json.RawMessage) (any, error) {
+	if err := s.notConfigured(); err != nil {
+		return nil, err
+	}
+	var in struct {
+		ID          string `json:"id"`
+		BaseVersion int    `json:"baseVersion"`
+		Reason      string `json:"reason"`
+		DryRun      bool   `json:"dry_run"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return nil, fmt.Errorf("memory_retract: bad arguments: %w", err)
+	}
+	if in.ID == "" {
+		return nil, errors.New("memory_retract: id is required")
+	}
+	if in.DryRun {
+		rec, err := s.client.Get(ctx, []string{in.ID}, s.scope.readerScope())
+		if err != nil {
+			return nil, err
+		}
+		if len(rec.Records) == 0 {
+			return map[string]any{"status": "dry_run", "missing": rec.Missing}, nil
+		}
+		return map[string]any{"status": "dry_run", "record": rec.Records[0]}, nil
+	}
+	rec, err := s.client.Retract(ctx, moct.RetractParams{
+		ID:          in.ID,
+		BaseVersion: in.BaseVersion,
+		Reason:      in.Reason,
+		WorkspaceID: s.scope.WorkspaceRef,
+		Actor:       moct.Actor{Kind: "member", ID: s.scope.ExpertRef},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
+// update handles memory_update (single, with dry_run).
+func (s *Server) update(ctx context.Context, args json.RawMessage) (any, error) {
+	if err := s.notConfigured(); err != nil {
+		return nil, err
+	}
+	var in struct {
+		ID          string         `json:"id"`
+		BaseVersion int            `json:"baseVersion"`
+		Title       *string        `json:"title"`
+		Body        *string        `json:"body"`
+		Attrs       map[string]any `json:"attrs"`
+		HasAttrs    bool           `json:"-"`
+		Pinned      *bool          `json:"pinned"`
+		Priority    *int           `json:"priority"`
+		Reason      string         `json:"reason"`
+		DryRun      bool           `json:"dry_run"`
+	}
+	// detect attrs presence
+	raw := map[string]json.RawMessage{}
+	_ = json.Unmarshal(args, &raw)
+	_, in.HasAttrs = raw["attrs"]
+	if err := json.Unmarshal(args, &in); err != nil {
+		return nil, fmt.Errorf("memory_update: bad arguments: %w", err)
+	}
+	if in.ID == "" {
+		return nil, errors.New("memory_update: id is required")
+	}
+	if in.DryRun {
+		rec, err := s.client.Get(ctx, []string{in.ID}, s.scope.readerScope())
+		if err != nil {
+			return nil, err
+		}
+		if len(rec.Records) == 0 {
+			return map[string]any{"status": "dry_run", "missing": rec.Missing}, nil
+		}
+		return map[string]any{"status": "dry_run", "record": rec.Records[0]}, nil
+	}
+	pp := moct.PatchParams{
+		ID:          in.ID,
+		BaseVersion: in.BaseVersion,
+		Reason:      in.Reason,
+		WorkspaceID: s.scope.WorkspaceRef,
+		Actor:       moct.Actor{Kind: "member", ID: s.scope.ExpertRef},
+	}
+	if in.Title != nil {
+		pp.Title = in.Title
+		pp.HasTitle = true
+	}
+	if in.Body != nil {
+		pp.Body = in.Body
+		pp.HasBody = true
+	}
+	if in.HasAttrs {
+		pp.Attrs = in.Attrs
+		pp.HasAttrs = true
+	}
+	if in.Pinned != nil {
+		pp.Pinned = in.Pinned
+		pp.HasPinned = true
+	}
+	if in.Priority != nil {
+		pp.Priority = in.Priority
+		pp.HasPriority = true
+	}
+	rec, err := s.client.Patch(ctx, pp)
+	if err != nil {
+		return nil, err
+	}
+	return rec, nil
+}
+
+// stats handles memory_stats (aggregation over search, status=all).
+func (s *Server) stats(ctx context.Context, args json.RawMessage) (any, error) {
+	if err := s.notConfigured(); err != nil {
+		return nil, err
+	}
+	var in struct {
+		Limit int `json:"limit"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return nil, fmt.Errorf("memory_stats: bad arguments: %w", err)
+	}
+	if in.Limit <= 0 || in.Limit > 20 {
+		in.Limit = 20
+	}
+	byStatus := map[string]int{}
+	byType := map[string]int{}
+	byHome := map[string]int{}
+	tokensByStatus := map[string]int{}
+	total := 0
+	cursor := ""
+	for {
+		sr, err := s.client.Search(ctx, moct.SearchParams{
+			Scope:  s.scope.readerScope(),
+			Status: "all",
+			Limit:  in.Limit,
+			Cursor: cursor,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range sr.Results {
+			byStatus[r.Status]++
+			byType[r.Type]++
+			byHome[r.Home.Kind]++
+			tokensByStatus[r.Status] += r.Tokens
+			total++
+		}
+		if sr.NextCursor == "" {
+			break
+		}
+		cursor = sr.NextCursor
+	}
+	return map[string]any{
+		"total":          total,
+		"by_status":      byStatus,
+		"by_type":        byType,
+		"by_home":        byHome,
+		"tokens_by_status": tokensByStatus,
+	}, nil
+}
+
+// contextPreview handles context_preview (read-only Inject preview).
+func (s *Server) contextPreview(ctx context.Context, args json.RawMessage) (any, error) {
+	if err := s.notConfigured(); err != nil {
+		return nil, err
+	}
+	var in struct {
+		LayerTokens int `json:"layerTokens"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return nil, fmt.Errorf("context_preview: bad arguments: %w", err)
+	}
+	inj, err := s.client.Inject(ctx, moct.InjectParams{
+		WorkspaceID: s.scope.WorkspaceRef,
+		ExpertID:    s.scope.ExpertRef,
+		TaskRef:     s.scope.TaskRef,
+		ChannelRef:  s.scope.ChannelRef,
+		LayerTokens: in.LayerTokens,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return inj, nil
 }
