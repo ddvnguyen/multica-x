@@ -140,6 +140,7 @@ func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service
 	out[MmxAskPlan] = MmxAskPlanEnabled(ctx, flags)
 	out[MmxDecisions] = MmxDecisionsEnabled(ctx, flags)
 	out[MmxThreads] = MmxThreadsEnabled(ctx, flags)
+	out[MmxSharedConfig] = MmxSharedConfigEnabled(ctx, flags)
 	out[agentBuilderCompat] = true
 	out[agentSkillTogglesCompat] = true
 	out[resourceLabelsCompat] = true

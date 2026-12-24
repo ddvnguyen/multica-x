@@ -12,8 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentsecret"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -254,6 +256,10 @@ func (h *Handler) CreateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		"runtime_profile_id": profileID,
 	})
 
+	// S1 (M-1135): propagate this custom runtime to every other workspace
+	// the caller owns or administers on this machine.
+	ensureSharedRuntimeProfiles(r.Context(), h, member.UserID)
+
 	writeJSON(w, http.StatusCreated, runtimeProfileToResponse(profile))
 }
 
@@ -261,13 +267,17 @@ func (h *Handler) CreateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 // Member-gated by the router.
 func (h *Handler) ListRuntimeProfiles(w http.ResponseWriter, r *http.Request) {
 	wsID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := h.requireWorkspaceMember(w, r, wsID, "workspace not found"); !ok {
+	member, ok := h.requireWorkspaceMember(w, r, wsID, "workspace not found")
+	if !ok {
 		return
 	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, wsID, "workspace id")
 	if !ok {
 		return
 	}
+
+	// S1 (M-1135): repair/backfill shared copies before listing.
+	ensureSharedRuntimeProfiles(r.Context(), h, member.UserID)
 
 	profiles, err := h.Queries.ListRuntimeProfiles(r.Context(), wsUUID)
 	if err != nil {
@@ -347,6 +357,21 @@ func (h *Handler) UpdateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// S1 (M-1135): a copy managed by a source profile is read-only while the
+	// source exists (only when shared config is enabled).
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) {
+		if existing, err := h.Queries.GetRuntimeProfileForWorkspace(r.Context(), db.GetRuntimeProfileForWorkspaceParams{ID: profileUUID, WorkspaceID: wsUUID}); err == nil {
+			if existing.SourceProfileID.Valid {
+				// Only 409 while the source row still exists; detached copies
+				// (source deleted) become editable.
+				if _, serr := h.Queries.GetRuntimeProfile(r.Context(), existing.SourceProfileID); serr == nil {
+					writeError(w, http.StatusConflict, "runtime profile is managed by its source workspace")
+					return
+				}
+			}
+		}
+	}
+
 	params := db.UpdateRuntimeProfileParams{ID: profileUUID, WorkspaceID: wsUUID}
 	if req.DisplayName != nil {
 		name := strings.TrimSpace(*req.DisplayName)
@@ -423,6 +448,41 @@ func (h *Handler) UpdateRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 	for _, teardown := range binding.teardowns {
 		h.publishRuntimeTeardown(r.Context(), teardown, wsID, uuidToString(member.UserID))
 	}
+	// S1 (M-1135): push edits to each copy of this (original) profile BEFORE
+	// publishing, so a refetch that triggers sync cannot create a duplicate.
+	// Only when shared config is enabled.
+	if !profile.SourceProfileID.Valid && featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) {
+		rows, qerr := h.DB.Query(r.Context(), `SELECT id FROM runtime_profile WHERE source_profile_id = $1`, profile.ID)
+		if qerr == nil {
+			var copyIDs []pgtype.UUID
+			for rows.Next() {
+				var id pgtype.UUID
+				if err := rows.Scan(&id); err == nil {
+					copyIDs = append(copyIDs, id)
+				}
+			}
+			rows.Close()
+			for _, cid := range copyIDs {
+				if _, err := h.DB.Exec(r.Context(), `
+					UPDATE runtime_profile
+					SET display_name = $1,
+					    protocol_family = $2,
+					    runtime_type = $3,
+					    command_name = $4,
+					    description = $5,
+					    fixed_args = $6,
+					    enabled = $7,
+					    daemon_id = $8,
+					    updated_at = now()
+					WHERE id = $9
+				`, profile.DisplayName, profile.ProtocolFamily, profile.RuntimeType, profile.CommandName,
+					profile.Description, profile.FixedArgs, profile.Enabled, profile.DaemonID, cid); err != nil {
+					slog.Warn("shared runtime profile: push update to copy failed", "error", err, "copy_id", uuidToString(cid))
+				}
+			}
+		}
+	}
+
 	h.requestDaemonRuntimeProfileRefresh(wsID, profileID)
 	h.publish(protocol.EventDaemonRegister, wsID, "member", uuidToString(member.UserID), map[string]any{
 		"runtime_profile_id": profileID,
@@ -634,6 +694,15 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// S1 (M-1135): deleting a source profile detaches its copies, which become
+	// editable standalone profiles. Only when the profile actually exists in
+	// this workspace, inside the transaction and after the agent guard.
+	if !profileMissing && featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) {
+		if _, err := tx.Exec(r.Context(), `UPDATE runtime_profile SET source_profile_id = NULL, is_shared_copy = TRUE, updated_at = now() WHERE source_profile_id = $1`, profileUUID); err != nil {
+			slog.Warn("shared runtime profile: detach copies failed", "error", err)
+		}
+	}
+
 	// App-layer cascade, per runtime, mirroring DeleteAgentRuntime: unbind the
 	// remaining (archived) agents and their task history, cancel anything still
 	// in flight, and hard-delete only the system agents, so removing the runtime
@@ -752,6 +821,24 @@ func (h *Handler) DaemonListRuntimeProfiles(w http.ResponseWriter, r *http.Reque
 			}
 		}
 	}
+	// S1 (M-1135): repair/backfill shared copies for the owners of this
+	// machine before serving the profile list.
+	if daemonID != "" {
+		owners, _ := h.Queries.ListRuntimeOwnersByDaemon(r.Context(), db.ListRuntimeOwnersByDaemonParams{
+			WorkspaceID: wsUUID,
+			DaemonID:    strToText(daemonID),
+		})
+		for _, owner := range owners {
+			if owner.OwnerID.Valid {
+				ensureSharedRuntimeProfiles(r.Context(), h, owner.OwnerID)
+			}
+		}
+	} else if uid := requestUserID(r); uid != "" {
+		if u, err := util.ParseUUID(uid); err == nil {
+			ensureSharedRuntimeProfiles(r.Context(), h, u)
+		}
+	}
+
 	var profiles []db.RuntimeProfile
 	var err error
 	if daemonID == "" && requestUserID(r) != "" {
