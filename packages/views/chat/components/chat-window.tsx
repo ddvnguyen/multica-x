@@ -70,6 +70,8 @@ import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { CHAT_WINDOW_INSET, useChatWindowAnchor } from "./use-chat-window-anchor";
 import { useFormatTimeAgo } from "./use-format-time-ago";
 import { useChatController } from "./use-chat-controller";
+import { A2uiActionProvider } from "../../rich-content/a2ui/action-context";
+import { dispatchChatA2uiAction } from "../lib/a2ui-actions";
 import { createLogger } from "@multica/core/logger";
 import type { Agent, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
 import { useT } from "../../i18n";
@@ -263,6 +265,13 @@ export function ChatWindow() {
     <OfflineBanner agentName={activeAgent?.name} availability={c.availability} />
   ) : null;
   const hasActiveWakeup = !!activeSessionId && wakeups.some((w) => w.status === "active");
+  const quickActionsDisabled =
+    !!pendingTaskId ||
+    c.isSessionArchived ||
+    c.isAgentArchived ||
+    c.isAgentAccessRevoked ||
+    !c.isAgentRunnable ||
+    c.noAgent;
 
   return (
     <motion.div
@@ -377,35 +386,37 @@ export function ChatWindow() {
       </div>
 
       {/* Messages / skeleton / empty state */}
-      <AnimatePresence initial={false}>
-        {isOpen && (
-          <ChatWindowMessages
-            sessionId={activeSessionId}
-            pendingTask={pendingTask}
-            pendingTaskLoading={c.pendingTaskLoading}
-            availability={c.availability}
-            onQuickAction={(action) => c.handleSend(action.prompt)}
-            onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
-            quickActionsDisabled={
-              !!pendingTaskId ||
-              c.isSessionArchived ||
-              c.isAgentArchived ||
-              c.isAgentAccessRevoked ||
-              !c.isAgentRunnable ||
-              c.noAgent
-            }
-            quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
-            onReady={markContentReady}
-            annotations={annotations}
-          >
-            <EmptyState
-              agent={activeAgent}
-              hasSessions={c.sessions.length > 0}
-              onPickPrompt={c.sendConversationStarter}
-            />
-          </ChatWindowMessages>
-        )}
-      </AnimatePresence>
+      <A2uiActionProvider
+        onAction={(action) => {
+          dispatchChatA2uiAction(action, {
+            disabled: quickActionsDisabled,
+            send: c.handleSend,
+          });
+        }}
+      >
+        <AnimatePresence initial={false}>
+          {isOpen && (
+            <ChatWindowMessages
+              sessionId={activeSessionId}
+              pendingTask={pendingTask}
+              pendingTaskLoading={c.pendingTaskLoading}
+              availability={c.availability}
+              onQuickAction={(action) => c.handleSend(action.prompt)}
+              onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
+              quickActionsDisabled={quickActionsDisabled}
+              quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
+              onReady={markContentReady}
+              annotations={annotations}
+            >
+              <EmptyState
+                agent={activeAgent}
+                hasSessions={c.sessions.length > 0}
+                onPickPrompt={c.sendConversationStarter}
+              />
+            </ChatWindowMessages>
+          )}
+        </AnimatePresence>
+      </A2uiActionProvider>
 
       {/* Status banner above the input — single mutually-exclusive slot.
        *  Priority: no-agent > offline / unstable. Agent presence is the

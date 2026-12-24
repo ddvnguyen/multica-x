@@ -39,6 +39,8 @@ import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
+import { A2uiActionProvider } from "../rich-content/a2ui/action-context";
+import { dispatchChatA2uiAction } from "./lib/a2ui-actions";
 import { useChatAnnotations } from "./components/use-chat-annotations";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
 import { OfflineBanner } from "./components/offline-banner";
@@ -121,6 +123,16 @@ export function ChatPage() {
     isActive: isSurfaceActive,
   });
   const reduceMotion = useReducedMotion();
+  // One gate for quick actions and A2UI surface actions (M-884/M-885): no
+  // follow-up turn while a turn is pending, the session is archived, or the
+  // agent is not runnable.
+  const quickActionsDisabled =
+    !!c.pendingTaskId ||
+    c.isSessionArchived ||
+    c.isAgentArchived ||
+    c.isAgentAccessRevoked ||
+    !c.isAgentRunnable ||
+    c.noAgent;
   const { data: quickActionsPending = null } = useQuery(
     chatQuickActionsPendingOptions(c.activeSessionId ?? ""),
   );
@@ -449,39 +461,41 @@ export function ChatPage() {
       {c.showSkeleton ? (
         <ChatMessageSkeleton />
       ) : c.hasMessages ? (
-        <ChatMessageList
-          key={c.activeSessionId}
-          revealKey={c.activeSessionId}
-          enterTransition={activeTransition}
-          messages={c.messages}
-          pendingTask={c.pendingTask}
-          availability={c.availability}
-          firstItemIndex={c.firstItemIndex}
-          hasOlderMessages={c.hasOlderMessages}
-          isFetchingOlderMessages={c.isFetchingOlderMessages}
-          onLoadOlderMessages={() => void c.fetchOlderMessages()}
-          onQuickAction={(action) => c.handleSend(action.prompt)}
-          onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
-          quickActionsDisabled={
-            !!c.pendingTaskId ||
-            c.isSessionArchived ||
-            c.isAgentArchived ||
-            c.isAgentAccessRevoked ||
-            !c.isAgentRunnable ||
-            c.noAgent
-          }
-          onRegenerateQuickActions={(message) =>
-            c.activeSessionId
-              ? regenerateQuickActions.mutateAsync({
-                  sessionId: c.activeSessionId,
-                  messageId: message.id,
-                })
-              : undefined
-          }
-          quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
-          annotations={annotations}
-          wakeups={wakeups}
-        />
+        <A2uiActionProvider
+          onAction={(action) => {
+            dispatchChatA2uiAction(action, {
+              disabled: quickActionsDisabled,
+              send: c.handleSend,
+            });
+          }}
+        >
+          <ChatMessageList
+            key={c.activeSessionId}
+            revealKey={c.activeSessionId}
+            enterTransition={activeTransition}
+            messages={c.messages}
+            pendingTask={c.pendingTask}
+            availability={c.availability}
+            firstItemIndex={c.firstItemIndex}
+            hasOlderMessages={c.hasOlderMessages}
+            isFetchingOlderMessages={c.isFetchingOlderMessages}
+            onLoadOlderMessages={() => void c.fetchOlderMessages()}
+            onQuickAction={(action) => c.handleSend(action.prompt)}
+            onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
+            quickActionsDisabled={quickActionsDisabled}
+            onRegenerateQuickActions={(message) =>
+              c.activeSessionId
+                ? regenerateQuickActions.mutateAsync({
+                    sessionId: c.activeSessionId,
+                    messageId: message.id,
+                  })
+                : undefined
+            }
+            quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
+            annotations={annotations}
+            wakeups={wakeups}
+          />
+        </A2uiActionProvider>
       ) : (
         <div
           key={c.activeSessionId ?? "new"}

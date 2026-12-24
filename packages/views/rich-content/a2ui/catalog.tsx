@@ -1,14 +1,16 @@
 /**
- * Trusted A2UI catalog for MMX read-only surfaces (M-883, Slice 2).
+ * Trusted A2UI catalog for MMX surfaces (M-883, Slice 2; M-884/M-885
+ * interactive `userAction`).
  *
- * Display-only v1: layout + content components only. Upstream layout
- * primitives reuse the published schemas from
- * `@a2ui/web_core/catalogs/basic/v1` (validation stays identical to the
- * spec) but render through local React views bound to `@multica/ui` tokens,
- * so no Lit custom elements or shadow-host styles leak into Chat, Issues,
- * Comments, or the `@multica/dsh-plugin` island. Interactive inputs
- * (Button, TextField, …) and AgentFunctions are deliberately excluded until
- * Slice 3 (M-884) wires `userAction`.
+ * Layout + content components reuse the published schemas from
+ * `@a2ui/web_core/catalogs/basic/v1` (validation stays identical to the spec)
+ * but render through local React views bound to `@multica/ui` tokens, so no
+ * Lit custom elements or shadow-host styles leak into Chat, Issues, Comments,
+ * or the `@multica/dsh-plugin` island. Interactive controls mirror DSH
+ * `client-ui-a2ui` (Button, TextField, Select, Checkbox, Form): their `event`
+ * actions dispatch through the processor's action stream to the host handler
+ * installed by `A2uiActionProvider` (inert without one). Zero AgentFunctions —
+ * `functionCall` actions are rejected by `schema.ts`.
  *
  * All views render agent-provided strings only — no hardcoded copy — so the
  * package i18n guard (`i18next/no-literal-string`) holds.
@@ -30,6 +32,13 @@ import {
   A2uiTabs,
   A2uiText,
 } from "@a2ui/web_core/catalogs/basic/v1";
+import {
+  ActionSchema,
+  ChildSchema,
+  DynamicBooleanSchema,
+  DynamicStringSchema,
+} from "@a2ui/web_core/v1_0";
+import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { cn } from "@multica/ui/lib/utils";
 import {
   A2UI_PROTOCOL_VERSION,
@@ -94,6 +103,17 @@ function childList(
   children: readonly A2uiChild[] | undefined,
 ): readonly A2uiChild[] {
   return Array.isArray(children) ? children : [];
+}
+
+function textValue(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** Action props resolve to callable dispatchers through the generic binder. */
+function invokeAction(action: unknown): void {
+  if (typeof action === "function") {
+    void Promise.resolve((action as () => unknown)()).catch(() => undefined);
+  }
 }
 
 const ColumnView = createComponentImplementation(
@@ -458,12 +478,225 @@ const AcEvidenceReportView = createComponentImplementation(
 );
 
 // ---------------------------------------------------------------------------
+// Interactive controls (event actions only; shape validated in schema.ts)
+// ---------------------------------------------------------------------------
+
+const ButtonApi = {
+  name: "Button",
+  schema: z
+    .object({
+      label: DynamicStringSchema,
+      action: ActionSchema,
+      variant: z.enum(["default", "primary"]).optional(),
+      weight: z.number().optional(),
+    })
+    .strict(),
+} satisfies ComponentApi;
+
+const ButtonView = createComponentImplementation(
+  ButtonApi,
+  ({ props }) => (
+    <button
+      type="button"
+      className={cn(
+        "inline-flex w-fit items-center rounded-md border px-3 py-1.5 text-caption font-medium transition-colors",
+        props.variant === "primary"
+          ? "border-primary bg-primary text-primary-foreground"
+          : "border-border bg-card text-foreground hover:bg-muted",
+      )}
+      onClick={() => invokeAction(props.action)}
+    >
+      {textValue(props.label)}
+    </button>
+  ),
+);
+
+const TextFieldApi = {
+  name: "TextField",
+  schema: z
+    .object({
+      label: DynamicStringSchema.optional(),
+      value: DynamicStringSchema,
+      placeholder: DynamicStringSchema.optional(),
+      weight: z.number().optional(),
+    })
+    .strict(),
+} satisfies ComponentApi;
+
+const TextFieldView = createComponentImplementation(
+  TextFieldApi,
+  ({ props, accessibilityRef }) => {
+    const setValue = (props as { setValue?: unknown }).setValue;
+    const bound =
+      typeof setValue === "function" &&
+      (setValue as (...args: unknown[]) => unknown).length > 0;
+    const [localValue, setLocalValue] = useState(() => textValue(props.value));
+    return (
+      <label className="flex min-w-0 flex-col gap-1 text-caption text-muted-foreground">
+        {props.label ? <span>{textValue(props.label)}</span> : null}
+        <input
+          ref={accessibilityRef}
+          type="text"
+          className="rounded-md border border-border bg-card px-2.5 py-1.5 text-body text-foreground"
+          value={bound ? textValue(props.value) : localValue}
+          placeholder={textValue(props.placeholder)}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (bound) {
+              (props as { setValue?: (value: string) => void }).setValue?.(
+                next,
+              );
+            } else {
+              setLocalValue(next);
+            }
+          }}
+        />
+      </label>
+    );
+  },
+);
+
+const CheckboxApi = {
+  name: "Checkbox",
+  schema: z
+    .object({
+      label: DynamicStringSchema.optional(),
+      value: DynamicBooleanSchema,
+      weight: z.number().optional(),
+    })
+    .strict(),
+} satisfies ComponentApi;
+
+const CheckboxView = createComponentImplementation(
+  CheckboxApi,
+  ({ props, accessibilityRef }) => {
+    const setValue = (props as { setValue?: unknown }).setValue;
+    const bound =
+      typeof setValue === "function" &&
+      (setValue as (...args: unknown[]) => unknown).length > 0;
+    const [localChecked, setLocalChecked] = useState(() => props.value === true);
+    return (
+      <label className="inline-flex items-center gap-2 text-body text-foreground">
+        <Checkbox
+          ref={accessibilityRef}
+          checked={bound ? props.value === true : localChecked}
+          onCheckedChange={(next) => {
+            if (bound) {
+              (props as { setValue?: (value: boolean) => void }).setValue?.(
+                next,
+              );
+            } else {
+              setLocalChecked(next);
+            }
+          }}
+        />
+        {props.label ? <span>{textValue(props.label)}</span> : null}
+      </label>
+    );
+  },
+);
+
+const SelectOption = z.union([
+  z.string(),
+  z.object({ label: z.string(), value: z.string() }).strict(),
+]);
+
+const SelectApi = {
+  name: "Select",
+  schema: z
+    .object({
+      label: DynamicStringSchema.optional(),
+      value: DynamicStringSchema,
+      options: z.array(SelectOption).min(1),
+      weight: z.number().optional(),
+    })
+    .strict(),
+} satisfies ComponentApi;
+
+const SelectView = createComponentImplementation(
+  SelectApi,
+  ({ props, accessibilityRef }) => {
+    const setValue = (props as { setValue?: unknown }).setValue;
+    const bound =
+      typeof setValue === "function" &&
+      (setValue as (...args: unknown[]) => unknown).length > 0;
+    const [localValue, setLocalValue] = useState(() => textValue(props.value));
+    return (
+      <label className="flex min-w-0 flex-col gap-1 text-caption text-muted-foreground">
+        {props.label ? <span>{textValue(props.label)}</span> : null}
+        <select
+          ref={accessibilityRef}
+          className="rounded-md border border-border bg-card px-2.5 py-1.5 text-body text-foreground"
+          value={bound ? textValue(props.value) : localValue}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (bound) {
+              (props as { setValue?: (value: string) => void }).setValue?.(
+                next,
+              );
+            } else {
+              setLocalValue(next);
+            }
+          }}
+        >
+          {props.options.map((option) => {
+            const value = typeof option === "string" ? option : option.value;
+            const label = typeof option === "string" ? option : option.label;
+            return (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            );
+          })}
+        </select>
+      </label>
+    );
+  },
+);
+
+const FormApi = {
+  name: "Form",
+  schema: z
+    .object({
+      child: ChildSchema,
+      submitLabel: DynamicStringSchema,
+      action: ActionSchema,
+      weight: z.number().optional(),
+    })
+    .strict(),
+} satisfies ComponentApi;
+
+const FormView = createComponentImplementation(
+  FormApi,
+  ({ props, buildChild }) => (
+    <form
+      className="flex min-w-0 flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        invokeAction(props.action);
+      }}
+    >
+      {buildChild(props.child)}
+      <div className="flex justify-end">
+        <button
+          type="submit"
+          className="inline-flex w-fit items-center rounded-md border border-primary bg-primary px-3 py-1.5 text-caption font-medium text-primary-foreground"
+        >
+          {textValue(props.submitLabel)}
+        </button>
+      </div>
+    </form>
+  ),
+);
+
+// ---------------------------------------------------------------------------
 // Trusted catalog
 // ---------------------------------------------------------------------------
 
 /**
  * The v1 trusted catalog: upstream layout/content schemas rendered through
- * local React views, plus local display components. Zero AgentFunctions —
+ * local React views, local display components, and interactive controls whose
+ * `event` actions flow to the host `A2uiActionProvider`. Zero AgentFunctions —
  * the surface host never sets an outbound listener, so even a smuggled
  * `callAgentFunction` has nowhere to go.
  */
@@ -482,6 +715,11 @@ export const trustedA2uiCatalog = new Catalog(
     TabsView,
     DividerView,
     AcEvidenceReportView,
+    ButtonView,
+    TextFieldView,
+    CheckboxView,
+    SelectView,
+    FormView,
   ],
   [],
 );

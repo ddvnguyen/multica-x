@@ -68,6 +68,8 @@ import { CommentsFoldBar } from "./resolved-thread-bar";
 import { deriveThreadResolution } from "./thread-utils";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
 import { ThreadAskCards } from "./ask-plan-panel";
+import { A2uiActionProvider } from "../../rich-content/a2ui/action-context";
+import { prefillFromCommentA2uiAction } from "./a2ui-issue-actions";
 import { CommentRunLogButton, InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
 import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type CommentRun, type CommentRunLog, type ThreadRunSlot } from "./comment-runs";
 import { descriptionPreview } from "./description-preview";
@@ -1117,7 +1119,20 @@ function CommentRow({
           <div tabIndex={currentUserId ? 0 : undefined} role="group"
             aria-label={t(($) => $.reply.annotations.source_label, { name: authorName })}
             data-comment-content={entry.id} data-find-unit={entry.id} className="pl-12 pr-4 max-md:pl-3 max-md:pr-3 text-body leading-relaxed text-foreground">
-            <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
+            <A2uiActionProvider
+              onAction={(action) => {
+                const prefill = prefillFromCommentA2uiAction(
+                  issueId,
+                  entry.id,
+                  action,
+                );
+                useCommentDraftStore
+                  .getState()
+                  .setDraft(prefill.draftKey, prefill.text);
+              }}
+            >
+              <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
+            </A2uiActionProvider>
           </div>
           <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-12 pr-4 max-md:pl-3 max-md:pr-3" />
           <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3">
@@ -1813,7 +1828,20 @@ function CommentCardImpl({
                 <div tabIndex={currentUserId ? 0 : undefined} role="group"
             aria-label={t(($) => $.reply.annotations.source_label, { name: rootAuthorName })}
             data-comment-content={entry.id} data-find-unit={entry.id} className="pl-8 max-md:pl-0 text-body leading-relaxed text-foreground">
-                  <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
+                  <A2uiActionProvider
+                    onAction={(action) => {
+                      const prefill = prefillFromCommentA2uiAction(
+                        issueId,
+                        entry.id,
+                        action,
+                      );
+                      useCommentDraftStore
+                        .getState()
+                        .setDraft(prefill.draftKey, prefill.text);
+                    }}
+                  >
+                    <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
+                  </A2uiActionProvider>
                 </div>
                 <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-8 max-md:pl-0" />
                 <div className="pl-8 max-md:pl-0">

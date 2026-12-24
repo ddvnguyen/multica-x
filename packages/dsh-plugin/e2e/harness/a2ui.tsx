@@ -13,9 +13,13 @@
  * (`../a2ui-parity.spec.ts`) asserts the same surface content in both modes
  * and captures >=1300px light/dark screenshots.
  */
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { A2uiBlock } from "@multica/views/rich-content/a2ui";
+import {
+  A2uiActionProvider,
+  A2uiBlock,
+  type A2uiUserAction,
+} from "@multica/views/rich-content/a2ui";
 import islandCss from "../../src/client/island.css?inline";
 import {
   ISLAND_PROPERTY_RULES,
@@ -62,6 +66,8 @@ const POPULATED_A2UI_BODY = JSON.stringify({
               "diffSummary",
               "tabs",
               "evidence",
+              "interactive",
+              "probe",
             ],
           },
           {
@@ -135,6 +141,46 @@ const POPULATED_A2UI_BODY = JSON.stringify({
             text: "Pinned browser missing on this host; override documented.",
           },
           {
+            id: "interactive",
+            component: "Column",
+            children: ["runBtn", "noteField", "askForm"],
+          },
+          {
+            id: "runBtn",
+            component: "Button",
+            label: "Run AC check",
+            variant: "primary",
+            action: {
+              event: { name: "submit", context: { ticket: "M-885" } },
+            },
+          },
+          {
+            id: "noteField",
+            component: "TextField",
+            label: "Run note",
+            value: "re-check AC2",
+          },
+          {
+            id: "askForm",
+            component: "Form",
+            child: "askBody",
+            submitLabel: "Send answer",
+            action: {
+              event: { name: "answer-ask", context: { card: "ask-1" } },
+            },
+          },
+          {
+            id: "askBody",
+            component: "Checkbox",
+            label: "Confirm evidence attached",
+            value: true,
+          },
+          {
+            id: "probe",
+            component: "Text",
+            text: "Action probe ready",
+          },
+          {
             id: "evidence",
             component: "AcEvidenceReport",
             title: "M-883 acceptance evidence",
@@ -203,10 +249,24 @@ function mountTarget(): HTMLElement {
   return root;
 }
 
+function HarnessApp() {
+  const [actions, setActions] = useState<A2uiUserAction[]>([]);
+  return (
+    <A2uiActionProvider
+      onAction={(action) => setActions((previous) => [...previous, action])}
+    >
+      <div data-testid="a2ui-harness-surface">
+        <A2uiBlock body={POPULATED_A2UI_BODY} />
+      </div>
+      <pre data-testid="a2ui-action-log" className="whitespace-pre-wrap break-all">
+        {JSON.stringify(actions)}
+      </pre>
+    </A2uiActionProvider>
+  );
+}
+
 createRoot(mountTarget()).render(
   <StrictMode>
-    <div data-testid="a2ui-harness-surface">
-      <A2uiBlock body={POPULATED_A2UI_BODY} />
-    </div>
+    <HarnessApp />
   </StrictMode>,
 );

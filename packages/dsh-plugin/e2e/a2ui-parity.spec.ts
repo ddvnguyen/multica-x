@@ -21,6 +21,10 @@ const EXPECTED_TEXT = [
   "AC1",
   "AC2",
   "AC4",
+  "Run AC check",
+  "Run note",
+  "Send answer",
+  "Action probe ready",
 ];
 
 test.describe("a2ui surface parity", () => {
@@ -51,6 +55,18 @@ test.describe("a2ui surface parity", () => {
               .locator("code.hljs")
               .count(),
           ).toBe(0);
+        }
+
+        // M-885: interactive controls dispatch userActions across the Shadow
+        // DOM boundary (prop/context transport, not postMessage).
+        for (const page of [reference, island]) {
+          await page.getByRole("button", { name: "Run AC check" }).click();
+          await page.getByRole("button", { name: "Send answer" }).click();
+          const log = page.getByTestId("a2ui-action-log");
+          await expect(log).toContainText('"name":"submit"');
+          await expect(log).toContainText('"ticket":"M-885"');
+          await expect(log).toContainText('"surfaceId":"m-883-demo"');
+          await expect(log).toContainText('"name":"answer-ask"');
         }
 
         await reference.screenshot({
