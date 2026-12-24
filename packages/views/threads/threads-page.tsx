@@ -9,6 +9,7 @@ import { Loader2, MessagesSquare } from "@multica/ui/icons";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
 import { IssueDetail } from "../issues/components";
+import { parseCommentHighlightHash } from "../issues/components/issue-detail-route";
 import { ThreadsHeader } from "./threads-header";
 
 /**
@@ -85,6 +86,7 @@ export function ThreadsPage() {
           key={thread.issue_id}
           issueId={thread.issue_id}
           variant="thread"
+          highlightCommentId={parseCommentHighlightHash(navigation.hash)}
           threadHeader={
             <ThreadsHeader
               projects={projects}

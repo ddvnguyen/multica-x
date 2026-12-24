@@ -400,3 +400,31 @@ func TestThreadBackingIssueHiddenAndGuarded(t *testing.T) {
 		t.Fatalf("DeleteIssue thread backing = %d, want 403", rec.Code)
 	}
 }
+
+func TestThreadListHidesPrivateProjectThreads(t *testing.T) {
+	setThreadsFlag(t, true)
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	projectID := dbfx.Project(t, "private listed thread", testutil.Cols{"visibility": projectaccess.VisibilityPrivate})
+	f := newThreadFixture(t, projectID, nil)
+	outsider := dbfx.User(t, "thread list outsider", "thread-list-"+uuid.NewString()+"@example.test")
+	dbfx.Member(t, testWorkspaceID, outsider, "admin")
+
+	rec := httptest.NewRecorder()
+	testHandler.listMmxThreads(rec, threadResolveRequest(testWorkspaceID, "", outsider))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list threads = %d, want 200", rec.Code)
+	}
+	var resp struct {
+		Threads []mmxThreadResponse `json:"threads"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode thread list: %v", err)
+	}
+	for _, thread := range resp.Threads {
+		if thread.IssueID == f.issueID {
+			t.Fatalf("outsider list includes private project thread %s", f.issueID)
+		}
+	}
+}
