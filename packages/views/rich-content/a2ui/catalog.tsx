@@ -12,6 +12,11 @@
  * installed by `A2uiActionProvider` (inert without one). Zero AgentFunctions —
  * `functionCall` actions are rejected by `schema.ts`.
  *
+ * Unbound interactive controls (TextField, Checkbox, Select with no data
+ * binding) keep only component-local state: Form submit dispatches its own
+ * `event` action and does not fold those local values into `event.context`.
+ * Agent payloads that need field values in the action must bind them.
+ *
  * All views render agent-provided strings only — no hardcoded copy — so the
  * package i18n guard (`i18next/no-literal-string`) holds.
  */
@@ -478,7 +483,9 @@ const AcEvidenceReportView = createComponentImplementation(
 );
 
 // ---------------------------------------------------------------------------
-// Interactive controls (event actions only; shape validated in schema.ts)
+// Interactive controls (event actions only; shape validated in schema.ts).
+// Without a data binding, TextField/Checkbox/Select hold only local state and
+// Form submit never merges them into `event.context`.
 // ---------------------------------------------------------------------------
 
 const ButtonApi = {

@@ -24,6 +24,7 @@ import islandCss from "../../src/client/island.css?inline";
 import {
   ISLAND_PROPERTY_RULES,
   createPopupSeat,
+  shadowAppearanceCss,
 } from "../../src/client/popup-seat";
 import { installPropertyRules } from "../../src/client/property-shim";
 
@@ -231,7 +232,9 @@ function mountTarget(): HTMLElement {
   const shadow = host.attachShadow({ mode: "open" });
   const style = document.createElement("style");
   style.dataset.multicaStyles = "";
-  style.textContent = islandCss;
+  // Same rewrite as `mountIsland` / `ISLAND_CSS`: `:root` tokens become
+  // `:host(...)` so light-mode design tokens land inside the shadow tree.
+  style.textContent = shadowAppearanceCss(islandCss);
   const surface = document.createElement("div");
   surface.className = "multica-island-surface";
   if (dark) {

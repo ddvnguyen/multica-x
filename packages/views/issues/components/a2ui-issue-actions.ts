@@ -63,7 +63,9 @@ export function askAnswersFromA2uiAction(
     const draft = entry as { selected?: unknown; text?: unknown };
     return (
       Array.isArray(draft.selected) &&
-      draft.selected.every((index) => typeof index === "number") &&
+      draft.selected.every(
+        (index) => typeof index === "number" && Number.isInteger(index) && index >= 0,
+      ) &&
       typeof draft.text === "string"
     );
   });

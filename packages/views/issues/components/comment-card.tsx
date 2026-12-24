@@ -1119,20 +1119,7 @@ function CommentRow({
           <div tabIndex={currentUserId ? 0 : undefined} role="group"
             aria-label={t(($) => $.reply.annotations.source_label, { name: authorName })}
             data-comment-content={entry.id} data-find-unit={entry.id} className="pl-12 pr-4 max-md:pl-3 max-md:pr-3 text-body leading-relaxed text-foreground">
-            <A2uiActionProvider
-              onAction={(action) => {
-                const prefill = prefillFromCommentA2uiAction(
-                  issueId,
-                  entry.id,
-                  action,
-                );
-                useCommentDraftStore
-                  .getState()
-                  .setDraft(prefill.draftKey, prefill.text);
-              }}
-            >
-              <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
-            </A2uiActionProvider>
+            <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
           </div>
           <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-12 pr-4 max-md:pl-3 max-md:pr-3" />
           <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3">
@@ -1572,9 +1559,25 @@ function CommentCardImpl({
     open && !onCollapseResolved && !(replyResolutionId != null && threadExpanded);
 
   return (
-    // overflow-clip (not -hidden) clips the rounded corners WITHOUT creating a
-    // scroll container, so the sticky collapse affordances below resolve to the
-    // timeline's scroll parent instead of this card. See PR #3623.
+    // One A2UI action host per thread, bound to the ROOT comment: replies can
+    // target another reply, but the only ReplyInput listening is the thread
+    // root's (`reply:${issueId}:${rootId}`), so every comment body in the
+    // thread (root or reply) prefills that draft and never auto-submits.
+    <A2uiActionProvider
+      onAction={(action) => {
+        const prefill = prefillFromCommentA2uiAction(
+          issueId,
+          entry.id,
+          action,
+        );
+        useCommentDraftStore
+          .getState()
+          .setDraft(prefill.draftKey, prefill.text);
+      }}
+    >
+    {/* overflow-clip (not -hidden) clips the rounded corners WITHOUT creating a
+        scroll container, so the sticky collapse affordances below resolve to the
+        timeline's scroll parent instead of this card. See PR #3623. */}
     <Card data-mc="comment" data-author-type={entry.actor_type} ref={cardRef} {...annotation.captureProps} className="!py-0 !gap-0 overflow-clip transition-colors duration-700">
       {annotation.popup}
       {onCollapseResolved && (
@@ -1828,20 +1831,7 @@ function CommentCardImpl({
                 <div tabIndex={currentUserId ? 0 : undefined} role="group"
             aria-label={t(($) => $.reply.annotations.source_label, { name: rootAuthorName })}
             data-comment-content={entry.id} data-find-unit={entry.id} className="pl-8 max-md:pl-0 text-body leading-relaxed text-foreground">
-                  <A2uiActionProvider
-                    onAction={(action) => {
-                      const prefill = prefillFromCommentA2uiAction(
-                        issueId,
-                        entry.id,
-                        action,
-                      );
-                      useCommentDraftStore
-                        .getState()
-                        .setDraft(prefill.draftKey, prefill.text);
-                    }}
-                  >
-                    <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
-                  </A2uiActionProvider>
+                  <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
                 </div>
                 <AttachmentList attachments={entry.attachments} content={entry.content} className="mt-1.5 pl-8 max-md:pl-0" />
                 <div className="pl-8 max-md:pl-0">
@@ -1917,6 +1907,7 @@ function CommentCardImpl({
           </>
         )}
     </Card>
+    </A2uiActionProvider>
   );
 }
 
