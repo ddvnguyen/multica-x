@@ -250,6 +250,7 @@ import { useJumpToLatest } from "../hooks/use-jump-to-latest";
 import { useNewCommentsWhileAway } from "../hooks/use-new-comments-while-away";
 import { useInPageFind } from "../hooks/use-in-page-find";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
+import { useThreadLanding } from "../../threads/use-thread-landing";
 import { FindBar } from "./find-bar";
 import {
   AnimatedRightSidebar,
@@ -1958,26 +1959,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // the whole history to search its DOM blocked the page for seconds.
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const virtualTimelineRef = useRef<HTMLDivElement>(null);
-  // Opening a Threads conversation lands on its latest comments (the bottom
-  // when oldest-first, the top when newest-first) instead of the thread's
-  // first message. Once per mount; a comment deep link keeps its own landing.
-  const threadLandedRef = useRef(false);
-  const threadItemCount = items.length;
-  useEffect(() => {
-    if (!isThread || threadLandedRef.current || linkedCommentId) return;
-    if (!scrollContainerEl || timelineLoading || threadItemCount === 0) return;
-    threadLandedRef.current = true;
-    const index = timelineNewestFirst ? 0 : threadItemCount - 1;
-    // Estimated row heights settle over a few frames, so re-aim a couple of
-    // times; the user scrolling away does not re-trigger it (one-shot ref).
-    // Not cleared on re-run: the one-shot ref above is already set, and the
-    // ref is null-safe after unmount.
-    for (const ms of [0, 150, 400]) {
-      window.setTimeout(() => {
-        virtuosoRef.current?.scrollToIndex({ index, align: timelineNewestFirst ? "start" : "end" });
-      }, ms);
-    }
-  }, [isThread, linkedCommentId, scrollContainerEl, timelineLoading, threadItemCount, timelineNewestFirst]);
+  useThreadLanding({ enabled: isThread && !linkedCommentId, issueId: id, items, newestFirst: timelineNewestFirst, ready: !!scrollContainerEl && !timelineLoading, virtuosoRef });
   const collapsedThreadIds = useCommentCollapseStore((s) => s.collapsedByIssue[id] ?? EMPTY_COLLAPSED_IDS);
   const findUnits = useMemo(() => {
     let built: TimelineFindUnit[] | null = null;

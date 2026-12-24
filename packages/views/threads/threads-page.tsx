@@ -81,6 +81,8 @@ export function ThreadsPage() {
       )}
       {thread && (
         <IssueDetail
+          // One mount per thread, so each scope lands on its own read position.
+          key={thread.issue_id}
           issueId={thread.issue_id}
           variant="thread"
           threadHeader={
