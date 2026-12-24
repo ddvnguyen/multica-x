@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -253,6 +257,61 @@ printf '%s\n' '{"v":1,"type":"models","models":[{"id":"deepseek-official/deepsee
 	}
 }
 
+// TestDiscoverDshModelsTimeout verifies the acceptance criterion from M-1154:
+// a fake runtime that prints to stderr and never exits returns an error within
+// the deadline, the error includes the stderr tail, and no child process is left
+// running. The test uses a short caller-side timeout (2s) so it completes in
+// bounded time; the production 30s inner deadline would also fire correctly.
+func TestDiscoverDshModelsTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	// The fake binary writes its PID to a file, emits a stderr line, then exec
+	// sleeps forever. The caller's 2s ctx fires before the inner 30s deadline,
+	// which exercises the same watchdog kill path and stderr-tail surfacing.
+	bin := writeDshFixture(t, fmt.Sprintf(`
+echo $$ > %s
+echo "fake runtime: startup failed" >&2
+exec sleep 300
+`, strconv.Quote(pidFile)))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := discoverDshModels(ctx, Command{Path: bin})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected timeout error, got nil")
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("discovery took too long: %v (want < 5s)", elapsed)
+	}
+	if !strings.Contains(err.Error(), "fake runtime: startup failed") {
+		t.Fatalf("error does not contain stderr tail: %v", err)
+	}
+	if !strings.Contains(err.Error(), "exceeded") {
+		t.Fatalf("error does not mention timeout: %v", err)
+	}
+	// Verify no child process is left running: read the PID the fake wrote and
+	// confirm it is gone.
+	pidData, readErr := os.ReadFile(pidFile)
+	if readErr != nil {
+		t.Fatalf("fake did not write pid file: %v", readErr)
+	}
+	pid, parseErr := strconv.Atoi(strings.TrimSpace(string(pidData)))
+	if parseErr != nil {
+		t.Fatalf("invalid pid in %s: %v", pidFile, parseErr)
+	}
+	proc, findErr := os.FindProcess(pid)
+	if findErr != nil {
+		t.Fatalf("FindProcess(%d): %v", pid, findErr)
+	}
+	if signalErr := proc.Signal(syscall.Signal(0)); signalErr == nil {
+		t.Fatalf("process %d still alive after timeout (no SIGKILL?)", pid)
+	}
+}
+
 func writeDshFixture(t *testing.T, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "dsh")
@@ -344,7 +403,13 @@ printf '%s\n' '{"v":1,"type":"result","request_id":"task-q","status":"completed"
 	if result.Status != "completed" {
 		t.Fatalf("bad result: %#v", result)
 	}
-	res, err := session.Supplement(context.Background(), "again", "steer"); if res != nil { if e := <-res.Done; e != nil { err = e } }; if err == nil || !strings.Contains(err.Error(), "no question is pending") {
+	res, err := session.Supplement(context.Background(), "again", "steer")
+	if res != nil {
+		if e := <-res.Done; e != nil {
+			err = e
+		}
+	}
+	if err == nil || !strings.Contains(err.Error(), "no question is pending") {
 		t.Fatalf("second Supplement should report no pending question, got %v", err)
 	}
 }
