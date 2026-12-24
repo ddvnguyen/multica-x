@@ -209,6 +209,9 @@ func (s *TaskService) tierCapacityDetails(ctx context.Context, workspaceID pgtyp
 // earliest member cooldown, a missing runtime, or a full/offline runtime.
 func (s *TaskService) tierUnavailableReason(ctx context.Context, tier db.ModelTier, now time.Time) string {
 	members, err := s.Queries.ListEnabledModelTierMembersByTier(ctx, tier.ID)
+	if err == nil {
+		s.overlayMachineCooldownForTierMMX(ctx, &tier, members)
+	}
 	if err != nil || len(members) == 0 {
 		if tierCoolingDown(tier.CooldownUntil, now) {
 			return "cooling until " + formatTierDeadline(tier.CooldownUntil.Time)

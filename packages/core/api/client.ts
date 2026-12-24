@@ -1,5 +1,6 @@
 import { DecisionDetailSchema, DecisionResponseReceiptSchema, DecisionsPageSchema, type DecisionDetail, type DecisionResponseReceipt, type DecisionsPage, type DecisionsParams } from "../decisions/schema";
 import { z, type ZodType } from "zod";
+import { EMPTY_MACHINE_RUNTIME_LIMIT, MachineRuntimeLimitSchema, type MachineRuntimeLimit } from "./machine-limit";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
@@ -3506,6 +3507,32 @@ export class ApiClient {
       RuntimeRateLimitsResponseSchema,
       { rate_limits: null },
       { endpoint: "GET /api/runtimes/:id/rate-limits" },
+    );
+  }
+
+  async getMachineRuntimeLimit(runtimeId: string): Promise<MachineRuntimeLimit> {
+    const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/machine-limit`);
+    return parseWithFallback<MachineRuntimeLimit>(
+      raw,
+      MachineRuntimeLimitSchema,
+      EMPTY_MACHINE_RUNTIME_LIMIT,
+      { endpoint: "GET /api/runtimes/:id/machine-limit" },
+    );
+  }
+
+  async updateMachineRuntimeLimit(
+    runtimeId: string,
+    maxConcurrent: number | null,
+  ): Promise<MachineRuntimeLimit> {
+    const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/machine-limit`, {
+      method: "PATCH",
+      body: JSON.stringify({ max_concurrent: maxConcurrent }),
+    });
+    return parseWithFallback<MachineRuntimeLimit>(
+      raw,
+      MachineRuntimeLimitSchema,
+      EMPTY_MACHINE_RUNTIME_LIMIT,
+      { endpoint: "PATCH /api/runtimes/:id/machine-limit" },
     );
   }
 

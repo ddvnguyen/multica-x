@@ -64,6 +64,7 @@ import { RateLimitSection } from "./rate-limit-section";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { RuntimeAccessEditor, RuntimeAccessReadout } from "./runtime-access-editor";
 import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
+import { MachineRuntimeLimitField } from "./machine-runtime-limit-field";
 import { SessionPolicyEditor } from "../../session-policy/session-policy-editor";
 import { DeleteRuntimeProfileDialog } from "./delete-runtime-profile-dialog";
 import { runtimeRowLabel } from "./runtime-machines";
@@ -427,6 +428,7 @@ function RuntimeProperties({
           <RuntimeConcurrencyField runtime={runtime} canEdit={canEditRuntime} />
         </div>
       </ObjectPanelSection>
+      <MachineRuntimeLimitField runtime={runtime} canEdit={canEditRuntime} />
       <ObjectPanelSection title={t(($) => $.session_policy.title)}>
         <div className="px-3 py-2.5">
           <SessionPolicyEditor

@@ -4531,6 +4531,17 @@ func (s *TaskService) claimTaskWithOutcome(ctx context.Context, agentID, runtime
 				return nil
 			}
 		}
+		// S2 (M-1135): machine-wide cap shared by this owner's runtime instances
+		// across workspaces (same owner + daemon + runtime key). Checked under the
+		// same claim transaction so two workspaces cannot both take the last slot.
+		if blocked, machineRunning, machineLimit, merr := s.checkMachineRuntimeLimitMMX(ctx, qtx, claimRuntimeID); merr != nil {
+			outcome = claimOutcomeErrorCountRunning
+			return fmt.Errorf("check machine runtime limit: %w", merr)
+		} else if blocked {
+			decisionDetail = claimDecisionDetail{running: machineRunning, maxConcurrent: int64(machineLimit)}
+			outcome = claimOutcomeRuntimeNoCapacity
+			return nil
+		}
 		countRunningMs = time.Since(t0).Milliseconds()
 
 		t0 = time.Now()
@@ -6650,6 +6661,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg, zeroOutput); err != nil {
 				return err
 			}
+			if err := s.propagateMachineCooldownFromTaskMMX(ctx, qtx, t); err != nil {
+				return err
+			}
 		} else if idleWatchdogWasted {
 			// M-887: the provider accepted the task and then went silent. Arm
 			// the member's cooldown for a doubling window so a burst of
@@ -6689,6 +6703,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 					}); err != nil {
 						return fmt.Errorf("arm tier cooldown: %w", err)
 					}
+				}
+				if err := s.propagateMachineCooldownFromTaskMMX(ctx, qtx, t); err != nil {
+					return err
 				}
 			}
 		}
@@ -6853,6 +6870,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// child could be created, so the member is cooled now.
 		if policyRetryPending && retried == nil {
 			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg, zeroOutput); err != nil {
+				return err
+			}
+			if err := s.propagateMachineCooldownFromTaskMMX(ctx, qtx, t); err != nil {
 				return err
 			}
 		}
@@ -8119,6 +8139,9 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 				continue
 			}
 			if err := armTierCooldownInTx(ctx, qtx, task, task.FailureReason.String, task.Error.String, false); err != nil {
+				return err
+			}
+			if err := s.propagateMachineCooldownFromTaskMMX(ctx, qtx, task); err != nil {
 				return err
 			}
 		}
