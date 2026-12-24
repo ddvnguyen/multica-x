@@ -70,6 +70,8 @@ import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { CHAT_WINDOW_INSET, useChatWindowAnchor } from "./use-chat-window-anchor";
 import { useFormatTimeAgo } from "./use-format-time-ago";
 import { useChatController } from "./use-chat-controller";
+import { A2uiActionProvider } from "../../rich-content/a2ui/action-context";
+import { dispatchChatA2uiAction } from "../lib/a2ui-actions";
 import { createLogger } from "@multica/core/logger";
 import type { Agent, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
 import { useT } from "../../i18n";
@@ -377,6 +379,9 @@ export function ChatWindow() {
       </div>
 
       {/* Messages / skeleton / empty state */}
+      <A2uiActionProvider
+        onAction={(action) => { dispatchChatA2uiAction(action, { disabled: !!pendingTaskId || c.isSessionArchived || c.isAgentArchived || c.isAgentAccessRevoked || !c.isAgentRunnable || c.noAgent, send: c.handleSend }); }}
+      >
       <AnimatePresence initial={false}>
         {isOpen && (
           <ChatWindowMessages
@@ -406,6 +411,7 @@ export function ChatWindow() {
           </ChatWindowMessages>
         )}
       </AnimatePresence>
+      </A2uiActionProvider>
 
       {/* Status banner above the input — single mutually-exclusive slot.
        *  Priority: no-agent > offline / unstable. Agent presence is the
