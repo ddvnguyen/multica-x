@@ -242,6 +242,10 @@ var modelAliasRules = []struct {
 	{regexp.MustCompile(`(^|/|:)gpt-5[.-]4-mini($|[^a-z0-9])`), "openai:gpt-5.4-mini"},
 	{regexp.MustCompile(`(^|/|:)gpt-5[.-]3-codex$`), "openai:gpt-5.3-codex"},
 	{regexp.MustCompile(`(^|/|:)gpt-5[.-]2-codex$`), "openai:gpt-5.2-codex"},
+	// Sonnet 5.6 and 5.5 share rates ($2 / $10, cache read $0.10), but each
+	// still gets its own rule: the 5 rule ends at its own version so it can
+	// never swallow a later SKU, and 5.6 ids resolve through 5.6 first.
+	{regexp.MustCompile(`claude-sonnet-5[-.]6` + claudeVersionEnd), "anthropic:claude-sonnet-5-6"},
 	// Sonnet 5.5 halves Sonnet 5's cache-read rate. End both rules at their
 	// own version so later SKUs cannot inherit either tier.
 	{regexp.MustCompile(`claude-sonnet-5[-.]5` + claudeVersionEnd), "anthropic:claude-sonnet-5-5"},
@@ -254,6 +258,9 @@ var modelAliasRules = []struct {
 	{regexp.MustCompile(`claude-fable-5[-.]2` + claudeVersionEnd), "anthropic:claude-fable-5-2"},
 	{regexp.MustCompile(`claude-fable-5[-.]1` + claudeVersionEnd), "anthropic:claude-fable-5-1"},
 	{regexp.MustCompile(`claude-fable-5` + claudeVersionEnd), "anthropic:claude-fable-5"},
+	// Opus 5.6 prices the same as Opus 5.5 ($4 / $20, cache read $0.20) but
+	// keeps its own rule so each version resolves explicitly.
+	{regexp.MustCompile(`claude-opus-5[-.]6` + claudeVersionEnd), "anthropic:claude-opus-5-6"},
 	// Opus 5.5 is cheaper than Opus 5 ($4 / $20) and prices cache reads at
 	// 0.05x input, so the two need separate rows. Both rules end at their own
 	// version (claudeVersionEnd), the same as the Fable pair above, so the
