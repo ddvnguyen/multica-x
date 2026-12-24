@@ -319,8 +319,12 @@ jobs:
             turbo-typecheck-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
       # Mobile is excluded from every root turbo invocation (see root
       # package.json scripts); keep these filters in sync with them.
+      # Same `--concurrency=2` cap as `frontend-test`: on the 12GiB mmx-runners
+      # container the default turbo concurrency (up to 10) runs several
+      # `tsc --noEmit` workers at once and the container OOM-kills the job
+      # (exit 137). See M-1062.
       - name: Type check
-        run: pnpm exec turbo typecheck --filter='!@multica/docs' --filter='!@multica/mobile'
+        run: pnpm exec turbo typecheck --filter='!@multica/docs' --filter='!@multica/mobile' --concurrency=2
   frontend-lint:
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
