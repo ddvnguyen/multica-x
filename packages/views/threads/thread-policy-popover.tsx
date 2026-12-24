@@ -64,8 +64,11 @@ export function ThreadPolicyPopover({ thread }: { thread: MmxThread }) {
     const nextAllowed = new Set(allowed);
     if (nextAllowed.has(agentId)) nextAllowed.delete(agentId);
     else nextAllowed.add(agentId);
+    // The server rejects archived ids, and their rows are hidden here, so
+    // drop them or one archived agent would fail every later save.
+    const live = new Set(agents.filter((a) => !a.archived_at).map((a) => a.id));
     updatePolicy.mutate(
-      { threadId: thread.id, allowedAgentIds: [...nextAllowed] },
+      { threadId: thread.id, allowedAgentIds: [...nextAllowed].filter((id) => live.has(id)) },
       {
         onError: () => toast.error(t(($) => $.threads.page.save_failed)),
       },

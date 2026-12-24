@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   search: "",
   canManage: true,
   failResolve: false,
+  allowed: ["agent-1"],
   policyCalls: [] as Array<{ threadId: string; allowedAgentIds: string[] }>,
 }));
 
@@ -36,7 +37,7 @@ vi.mock("@multica/core/threads", () => ({
       return {
         ...base,
         workspace_id: "ws1",
-        allowed_agent_ids: ["agent-1"],
+        allowed_agent_ids: state.allowed,
         can_manage: state.canManage,
       };
     },
@@ -138,6 +139,7 @@ describe("ThreadsPage", () => {
     state.search = "";
     state.canManage = true;
     state.failResolve = false;
+    state.allowed = ["agent-1"];
     state.policyCalls = [];
   });
 
@@ -181,6 +183,19 @@ describe("ThreadsPage", () => {
     expect(state.policyCalls[0]).toEqual({
       threadId: "thread-ws",
       allowedAgentIds: [],
+    });
+  });
+
+  it("drops an archived agent from the saved policy so the save is not rejected", async () => {
+    state.allowed = ["agent-1", "agent-old"];
+    renderPage();
+    await screen.findByTestId("issue-detail");
+    fireEvent.click(await screen.findByText("Allowed agents"));
+    fireEvent.click(await screen.findByText("Reviewer Role"));
+    await waitFor(() => expect(state.policyCalls.length).toBe(1));
+    expect(state.policyCalls[0]).toEqual({
+      threadId: "thread-ws",
+      allowedAgentIds: ["agent-1", "role-1"],
     });
   });
 
