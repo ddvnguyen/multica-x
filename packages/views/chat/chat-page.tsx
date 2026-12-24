@@ -123,16 +123,6 @@ export function ChatPage() {
     isActive: isSurfaceActive,
   });
   const reduceMotion = useReducedMotion();
-  // One gate for quick actions and A2UI surface actions (M-884/M-885): no
-  // follow-up turn while a turn is pending, the session is archived, or the
-  // agent is not runnable.
-  const quickActionsDisabled =
-    !!c.pendingTaskId ||
-    c.isSessionArchived ||
-    c.isAgentArchived ||
-    c.isAgentAccessRevoked ||
-    !c.isAgentRunnable ||
-    c.noAgent;
   const { data: quickActionsPending = null } = useQuery(
     chatQuickActionsPendingOptions(c.activeSessionId ?? ""),
   );
@@ -462,39 +452,41 @@ export function ChatPage() {
         <ChatMessageSkeleton />
       ) : c.hasMessages ? (
         <A2uiActionProvider
-          onAction={(action) => {
-            dispatchChatA2uiAction(action, {
-              disabled: quickActionsDisabled,
-              send: c.handleSend,
-            });
-          }}
+          onAction={(action) => { dispatchChatA2uiAction(action, { disabled: !!c.pendingTaskId || c.isSessionArchived || c.isAgentArchived || c.isAgentAccessRevoked || !c.isAgentRunnable || c.noAgent, send: c.handleSend }); }}
         >
-          <ChatMessageList
-            key={c.activeSessionId}
-            revealKey={c.activeSessionId}
-            enterTransition={activeTransition}
-            messages={c.messages}
-            pendingTask={c.pendingTask}
-            availability={c.availability}
-            firstItemIndex={c.firstItemIndex}
-            hasOlderMessages={c.hasOlderMessages}
-            isFetchingOlderMessages={c.isFetchingOlderMessages}
-            onLoadOlderMessages={() => void c.fetchOlderMessages()}
-            onQuickAction={(action) => c.handleSend(action.prompt)}
-            onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
-            quickActionsDisabled={quickActionsDisabled}
-            onRegenerateQuickActions={(message) =>
-              c.activeSessionId
-                ? regenerateQuickActions.mutateAsync({
-                    sessionId: c.activeSessionId,
-                    messageId: message.id,
-                  })
-                : undefined
-            }
-            quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
-            annotations={annotations}
-            wakeups={wakeups}
-          />
+        <ChatMessageList
+          key={c.activeSessionId}
+          revealKey={c.activeSessionId}
+          enterTransition={activeTransition}
+          messages={c.messages}
+          pendingTask={c.pendingTask}
+          availability={c.availability}
+          firstItemIndex={c.firstItemIndex}
+          hasOlderMessages={c.hasOlderMessages}
+          isFetchingOlderMessages={c.isFetchingOlderMessages}
+          onLoadOlderMessages={() => void c.fetchOlderMessages()}
+          onQuickAction={(action) => c.handleSend(action.prompt)}
+          onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
+          quickActionsDisabled={
+            !!c.pendingTaskId ||
+            c.isSessionArchived ||
+            c.isAgentArchived ||
+            c.isAgentAccessRevoked ||
+            !c.isAgentRunnable ||
+            c.noAgent
+          }
+          onRegenerateQuickActions={(message) =>
+            c.activeSessionId
+              ? regenerateQuickActions.mutateAsync({
+                  sessionId: c.activeSessionId,
+                  messageId: message.id,
+                })
+              : undefined
+          }
+          quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
+          annotations={annotations}
+          wakeups={wakeups}
+        />
         </A2uiActionProvider>
       ) : (
         <div

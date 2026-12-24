@@ -11,7 +11,7 @@
  */
 
 import type { AgentAnswerDraft } from "@multica/core/issues/agent-question";
-import type { CommentDraftKey } from "@multica/core/issues/stores";
+import { useCommentDraftStore, type CommentDraftKey } from "@multica/core/issues/stores";
 import {
   formatA2uiUserAction,
   type A2uiUserAction,
@@ -45,6 +45,20 @@ export function prefillFromCommentA2uiAction(
         ? action.userMessage
         : formatA2uiUserAction(action),
   };
+}
+
+/**
+ * Route one comment-thread A2UI action to its thread ROOT's reply draft.
+ * Replies can target another reply, so callers always pass the thread root id
+ * (the only ReplyInput key a composer listens to is `reply:${issueId}:${rootId}`).
+ */
+export function prefillCommentA2uiDraft(
+  issueId: string,
+  threadRootId: string,
+  action: A2uiUserAction,
+): void {
+  const prefill = prefillFromCommentA2uiAction(issueId, threadRootId, action);
+  useCommentDraftStore.getState().setDraft(prefill.draftKey, prefill.text);
 }
 
 /**

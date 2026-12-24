@@ -69,7 +69,7 @@ import { deriveThreadResolution } from "./thread-utils";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
 import { ThreadAskCards } from "./ask-plan-panel";
 import { A2uiActionProvider } from "../../rich-content/a2ui/action-context";
-import { prefillFromCommentA2uiAction } from "./a2ui-issue-actions";
+import { prefillCommentA2uiDraft } from "./a2ui-issue-actions";
 import { CommentRunLogButton, InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
 import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type CommentRun, type CommentRunLog, type ThreadRunSlot } from "./comment-runs";
 import { descriptionPreview } from "./description-preview";
@@ -1559,25 +1559,10 @@ function CommentCardImpl({
     open && !onCollapseResolved && !(replyResolutionId != null && threadExpanded);
 
   return (
-    // One A2UI action host per thread, bound to the ROOT comment: replies can
-    // target another reply, but the only ReplyInput listening is the thread
-    // root's (`reply:${issueId}:${rootId}`), so every comment body in the
-    // thread (root or reply) prefills that draft and never auto-submits.
-    <A2uiActionProvider
-      onAction={(action) => {
-        const prefill = prefillFromCommentA2uiAction(
-          issueId,
-          entry.id,
-          action,
-        );
-        useCommentDraftStore
-          .getState()
-          .setDraft(prefill.draftKey, prefill.text);
-      }}
-    >
-    {/* overflow-clip (not -hidden) clips the rounded corners WITHOUT creating a
-        scroll container, so the sticky collapse affordances below resolve to the
-        timeline's scroll parent instead of this card. See PR #3623. */}
+    // overflow-clip (not -hidden) clips the rounded corners WITHOUT creating a
+    // scroll container, so the sticky collapse affordances below resolve to the
+    // timeline's scroll parent instead of this card. See PR #3623.
+    <A2uiActionProvider onAction={(action) => prefillCommentA2uiDraft(issueId, entry.id, action)}>
     <Card data-mc="comment" data-author-type={entry.actor_type} ref={cardRef} {...annotation.captureProps} className="!py-0 !gap-0 overflow-clip transition-colors duration-700">
       {annotation.popup}
       {onCollapseResolved && (

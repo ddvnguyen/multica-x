@@ -265,13 +265,6 @@ export function ChatWindow() {
     <OfflineBanner agentName={activeAgent?.name} availability={c.availability} />
   ) : null;
   const hasActiveWakeup = !!activeSessionId && wakeups.some((w) => w.status === "active");
-  const quickActionsDisabled =
-    !!pendingTaskId ||
-    c.isSessionArchived ||
-    c.isAgentArchived ||
-    c.isAgentAccessRevoked ||
-    !c.isAgentRunnable ||
-    c.noAgent;
 
   return (
     <motion.div
@@ -387,35 +380,37 @@ export function ChatWindow() {
 
       {/* Messages / skeleton / empty state */}
       <A2uiActionProvider
-        onAction={(action) => {
-          dispatchChatA2uiAction(action, {
-            disabled: quickActionsDisabled,
-            send: c.handleSend,
-          });
-        }}
+        onAction={(action) => { dispatchChatA2uiAction(action, { disabled: !!pendingTaskId || c.isSessionArchived || c.isAgentArchived || c.isAgentAccessRevoked || !c.isAgentRunnable || c.noAgent, send: c.handleSend }); }}
       >
-        <AnimatePresence initial={false}>
-          {isOpen && (
-            <ChatWindowMessages
-              sessionId={activeSessionId}
-              pendingTask={pendingTask}
-              pendingTaskLoading={c.pendingTaskLoading}
-              availability={c.availability}
-              onQuickAction={(action) => c.handleSend(action.prompt)}
-              onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
-              quickActionsDisabled={quickActionsDisabled}
-              quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
-              onReady={markContentReady}
-              annotations={annotations}
-            >
-              <EmptyState
-                agent={activeAgent}
-                hasSessions={c.sessions.length > 0}
-                onPickPrompt={c.sendConversationStarter}
-              />
-            </ChatWindowMessages>
-          )}
-        </AnimatePresence>
+      <AnimatePresence initial={false}>
+        {isOpen && (
+          <ChatWindowMessages
+            sessionId={activeSessionId}
+            pendingTask={pendingTask}
+            pendingTaskLoading={c.pendingTaskLoading}
+            availability={c.availability}
+            onQuickAction={(action) => c.handleSend(action.prompt)}
+            onEditQuickAction={(action) => c.insertIntoDraft(action.prompt)}
+            quickActionsDisabled={
+              !!pendingTaskId ||
+              c.isSessionArchived ||
+              c.isAgentArchived ||
+              c.isAgentAccessRevoked ||
+              !c.isAgentRunnable ||
+              c.noAgent
+            }
+            quickActionsPendingMessageId={quickActionsPending?.message_id ?? null}
+            onReady={markContentReady}
+            annotations={annotations}
+          >
+            <EmptyState
+              agent={activeAgent}
+              hasSessions={c.sessions.length > 0}
+              onPickPrompt={c.sendConversationStarter}
+            />
+          </ChatWindowMessages>
+        )}
+      </AnimatePresence>
       </A2uiActionProvider>
 
       {/* Status banner above the input — single mutually-exclusive slot.
