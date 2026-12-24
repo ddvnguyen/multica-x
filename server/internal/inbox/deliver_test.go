@@ -2,10 +2,14 @@ package inbox
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -117,5 +121,88 @@ func TestNewEventAnnouncesSnoozedRowAsSnoozed(t *testing.T) {
 	item := db.InboxItem{SnoozedUntil: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true}}
 	if got := newEvent(item, nil).Type; got != protocol.EventInboxSnoozed {
 		t.Fatalf("snoozed row announced as %s, want %s", got, protocol.EventInboxSnoozed)
+	}
+}
+
+// stubRow is a pgx.Row that scans a single bool (the EXISTS result).
+type stubRow struct{ value bool }
+
+func (r stubRow) Scan(dest ...any) error {
+	if len(dest) != 1 {
+		return fmt.Errorf("stub row: want 1 dest, got %d", len(dest))
+	}
+	b, ok := dest[0].(*bool)
+	if !ok {
+		return fmt.Errorf("stub row: want *bool dest, got %T", dest[0])
+	}
+	*b = r.value
+	return nil
+}
+
+// stubDBTX answers every QueryRow with the same EXISTS bool and counts calls.
+type stubDBTX struct {
+	thread  bool
+	queries int
+}
+
+func (s *stubDBTX) Exec(context.Context, string, ...interface{}) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (s *stubDBTX) Query(context.Context, string, ...interface{}) (pgx.Rows, error) {
+	return nil, errors.New("stubDBTX: unexpected Query")
+}
+
+func (s *stubDBTX) QueryRow(context.Context, string, ...interface{}) pgx.Row {
+	s.queries++
+	return stubRow{value: s.thread}
+}
+
+// M-1062: a Thread backing issue must never produce an inbox row (the
+// agent-reply fan-out would surface it to issue subscribers and project
+// watchers). The row is dropped silently, like a muted notification.
+func TestDeliverDropsThreadBackingIssue(t *testing.T) {
+	stub := &stubDBTX{thread: true}
+	queries := db.New(stub)
+	_, inserted, err := Deliver(context.Background(), queries, nil, Notification{
+		Params: db.CreateInboxItemParams{
+			WorkspaceID:   util.MustParseUUID("33333333-3333-3333-3333-333333333333"),
+			RecipientType: "agent",
+			RecipientID:   util.MustParseUUID("22222222-2222-2222-2222-222222222222"),
+			Type:          "new_comment",
+			IssueID:       util.MustParseUUID("44444444-4444-4444-4444-444444444444"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("Deliver error = %v, want nil (silent drop)", err)
+	}
+	if inserted {
+		t.Fatal("Deliver inserted a row for a Thread backing issue")
+	}
+	if stub.queries != 1 {
+		t.Fatalf("queries = %d, want 1 (only the mmx_thread EXISTS check)", stub.queries)
+	}
+}
+
+// A non-Thread issue falls through the guard into the normal insert path
+// (the stub's second QueryRow cannot scan a full inbox row, so Deliver
+// surfaces that error — proving it got past the guard).
+func TestDeliverNonThreadIssueFallsThrough(t *testing.T) {
+	stub := &stubDBTX{thread: false}
+	queries := db.New(stub)
+	_, _, err := Deliver(context.Background(), queries, nil, Notification{
+		Params: db.CreateInboxItemParams{
+			WorkspaceID:   util.MustParseUUID("33333333-3333-3333-3333-333333333333"),
+			RecipientType: "agent",
+			RecipientID:   util.MustParseUUID("22222222-2222-2222-2222-222222222222"),
+			Type:          "new_comment",
+			IssueID:       util.MustParseUUID("44444444-4444-4444-4444-444444444444"),
+		},
+	})
+	if err == nil {
+		t.Fatal("Deliver error = nil, want fallthrough into createIfEligible")
+	}
+	if stub.queries != 2 {
+		t.Fatalf("queries = %d, want 2 (EXISTS check + insert attempt)", stub.queries)
 	}
 }
