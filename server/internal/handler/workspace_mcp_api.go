@@ -383,8 +383,14 @@ func (h *Handler) requireAgentMcpWriter(w http.ResponseWriter, r *http.Request) 
 	}
 	workspaceID := uuidToString(agent.WorkspaceID)
 	if actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID); actsAsAgent(r, actorType) {
-		writeError(w, http.StatusForbidden, "agents cannot modify MCP server assignments")
-		return db.Agent{}, false
+		// M-1145: only an admin-scoped mag_ token (minted by the workspace
+		// owner) may administer an agent's MCP bindings as a machine
+		// credential; every action is audited.
+		if !adminScopedAgentToken(r) {
+			writeError(w, http.StatusForbidden, "agents cannot modify MCP server assignments")
+			return db.Agent{}, false
+		}
+		auditAdminScopedAction(r)
 	}
 	member, ok := h.workspaceMember(w, r, workspaceID)
 	if !ok {

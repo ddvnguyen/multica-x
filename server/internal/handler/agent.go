@@ -948,9 +948,9 @@ type AgentTaskResponse struct {
 	// True only when the mmx-agent App is configured and the workspace Git
 	// identity mode is not "bot" (managed bot writes its own worktree identity).
 	// Absent/false leaves the run on the legacy host Git identity.
-	AgentGitHubIdentity bool `json:"agent_github_identity,omitempty"`
-	GitHubBotName      string `json:"github_bot_name,omitempty"`
-	GitHubBotEmail       string `json:"github_bot_email,omitempty"`
+	AgentGitHubIdentity bool   `json:"agent_github_identity,omitempty"`
+	GitHubBotName       string `json:"github_bot_name,omitempty"`
+	GitHubBotEmail      string `json:"github_bot_email,omitempty"`
 }
 
 // TaskAttribution is the wire shape of a run's accountable-human provenance
@@ -2779,6 +2779,13 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	// the changes below that are otherwise reserved to a person. ok is false
 	// when it has written an error response.
 	resolveTrust := sync.OnceValues(func() (bool, error) {
+		// M-1145: an admin-scoped mag_ token (minted by the workspace owner)
+		// may make the config changes otherwise reserved to a human or a
+		// trusted agent run; each request is audited once.
+		if adminScopedAgentToken(r) {
+			auditAdminScopedAction(r)
+			return true, nil
+		}
 		return h.authorizeTrustedAgent(r, existing.WorkspaceID)
 	})
 	trustedRun := func() (trusted, ok bool) {
