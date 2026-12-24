@@ -18,11 +18,15 @@ echo "$out" | grep -q "DRY RUN" || { echo "FAIL: dry-run missing header"; exit 1
 echo "$out" | grep -q "mmx-agent" || { echo "FAIL: dry-run missing agent user"; exit 1; }
 echo "PASS: dry-run prints plan"
 
-# apply without root fails
-if bash "$SCRIPT" --apply >/dev/null 2>&1; then
-  echo "FAIL: apply should require root"; exit 1
-else
-  echo "PASS: apply requires root"
+# apply is refused unconditionally (M-1142), even as root
+for flag in --apply --apply-force; do
+  out="$(bash "$SCRIPT" "$flag" 2>&1)" && { echo "FAIL: $flag should exit non-zero"; exit 1; } || true
+  echo "$out" | grep -q "disabled (M-1142)" || { echo "FAIL: $flag missing refusal message"; exit 1; }
+  echo "$out" | grep -qi "no changes were made" || { echo "FAIL: $flag missing no-changes note"; exit 1; }
+  echo "PASS: $flag is refused (M-1142)"
+done
+if [ "$(id -u)" -eq 0 ]; then
+  echo "WARN: running as root; refusal must not depend on uid"
 fi
 
 # rollback without state fails
