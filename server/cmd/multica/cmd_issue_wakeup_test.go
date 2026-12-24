@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/cli"
 )
 
 func TestIssueWakeupCLIPreservesInstructionAndDuration(t *testing.T) {
@@ -227,5 +229,24 @@ func TestIssueWakeupCLIConditionsAndManagement(t *testing.T) {
 	}
 	if err := run("checkin", issue, "w1"); err == nil {
 		t.Error("check-in without a note accepted")
+	}
+}
+
+func TestIssueWakeupCreateShowsWhyTheAgentCannotBeRun(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const why = "wakeup permission denied: the agent cannot be run: resume with rerun"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"code":"wakeup_agent_not_invocable","error":"` + why + `"}`))
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	cmd := newIssueWakeupCommand()
+	cmd.SetArgs([]string{"create", "a57c0511-1ebc-471d-a314-438ca16cc75d", "--event", "task.completed", "--instruction", "inspect"})
+	err := cmd.Execute()
+	if got := cli.FormatError(err, false); got != why {
+		t.Fatalf("message=%q", got)
 	}
 }
