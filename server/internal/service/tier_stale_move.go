@@ -161,7 +161,10 @@ func (s *TaskService) moveStaleStampedTierTask(ctx context.Context, task db.Agen
 		return task, staleMoveNoCapacity
 	}
 	if sameTier {
-		return task, staleMoveStay
+		// M-955: the stamp stays, but the warm flags must follow the fresh
+		// resolution — an expired wait or a newly matched live session would
+		// otherwise keep the stale claim-fence behavior.
+		return s.refreshStaleStampWarm(ctx, task, res), staleMoveStay
 	}
 	moved, merr := s.Queries.MoveQueuedTierTask(ctx, db.MoveQueuedTierTaskParams{
 		ID:                    task.ID,
@@ -174,7 +177,12 @@ func (s *TaskService) moveStaleStampedTierTask(ctx context.Context, task db.Agen
 		TierQualityFallback:   res.qualityFallback,
 		TierQualityUnverified: res.qualityUnverified,
 		PresetFallbackReason:  res.presetFallbackReason,
-		OldRuntimeID:          task.RuntimeID,
+		// M-955: carry the fresh resolution's warm flags instead of clearing
+		// them, so a move onto another member that holds a live session keeps
+		// its resume burst and warm wait.
+		IsWarmResume:  res.isWarmResume,
+		WarmWaitUntil: res.warmWaitUntil,
+		OldRuntimeID:  task.RuntimeID,
 	})
 	if merr != nil {
 		if errors.Is(merr, pgx.ErrNoRows) {
@@ -189,6 +197,36 @@ func (s *TaskService) moveStaleStampedTierTask(ctx context.Context, task db.Agen
 	// M-958: a moved row is the new identity for this (issue, role).
 	s.stampTierBinding(ctx, moved, TierTriggerOverride{})
 	return moved, staleMoveMoved
+}
+
+// refreshStaleStampWarm rewrites is_warm_resume / warm_wait_until on a stale
+// row whose re-resolve landed back on the same tier+member (M-955). It is a
+// no-op write when the flags already match, and returns the row as stored.
+func (s *TaskService) refreshStaleStampWarm(ctx context.Context, task db.AgentTaskQueue, res tierResolution) db.AgentTaskQueue {
+	if task.IsWarmResume == res.isWarmResume && warmWaitEqual(task.WarmWaitUntil, res.warmWaitUntil) {
+		return task
+	}
+	row, err := s.Queries.RefreshQueuedTierTaskWarm(ctx, db.RefreshQueuedTierTaskWarmParams{
+		ID:            task.ID,
+		RuntimeID:     task.RuntimeID,
+		IsWarmResume:  res.isWarmResume,
+		WarmWaitUntil: res.warmWaitUntil,
+	})
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("stale tier move: warm flag refresh failed",
+				"task_id", util.UUIDToString(task.ID), "error", err)
+		}
+		return task
+	}
+	return row
+}
+
+func warmWaitEqual(a, b pgtype.Timestamptz) bool {
+	if a.Valid != b.Valid {
+		return false
+	}
+	return !a.Valid || a.Time.Equal(b.Time)
 }
 
 // staleStampHasCapacity reports whether the task's stamped slot can take it

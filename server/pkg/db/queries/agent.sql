@@ -3915,37 +3915,6 @@ WHERE atq.status = 'queued'
 ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
 LIMIT @limit_n::int;
 
--- M-897: move a still-queued tier-stamped row onto a freshly resolved tier.
--- The CAS keeps this a pure capacity move: only a queued row still sitting on
--- the expected runtime moves, so a concurrent claim (dispatched) or restamp
--- wins and this is a no-op for it (0 rows, pgx.ErrNoRows). tier_parked is
--- already FALSE on these rows; setting it again keeps the write idempotent
--- with RestampQueuedTierTask.
--- name: MoveQueuedTierTask :one
-UPDATE agent_task_queue
-SET runtime_id = @runtime_id,
-    model_override = @model_override,
-    thinking_level_override = @thinking_level_override,
-    service_tier_override = @service_tier_override,
-    tier_id = @tier_id,
-    tier_member_id = @tier_member_id,
-    tier_quality_fallback = @tier_quality_fallback,
-    tier_quality_unverified = @tier_quality_unverified,
-    context = CASE
-        WHEN COALESCE(@preset_fallback_reason::text, '') = ''
-        THEN COALESCE(context, '{}'::jsonb) - 'preset_fallback_reason'
-        ELSE COALESCE(context, '{}'::jsonb) || jsonb_build_object('preset_fallback_reason', @preset_fallback_reason::text)
-    END,
-    tier_parked = FALSE,
-    -- M-958: a move off the cached member gives up the warm session, so the
-    -- claim fence must fall back to plain provider_slots on the new stamp.
-    is_warm_resume = FALSE,
-    warm_wait_until = NULL
-WHERE id = @id
-  AND status = 'queued'
-  AND runtime_id = @old_runtime_id
-RETURNING *;
-
 -- name: TaskPassedWorkOn :one
 -- Whether a run posted a comment on its issue, started another agent run
 -- there, or left an enabled wakeup waiting on it: a squad leader run that did
