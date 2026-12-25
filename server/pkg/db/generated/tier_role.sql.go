@@ -30,15 +30,16 @@ func (q *Queries) CountTiersUsingRole(ctx context.Context, arg CountTiersUsingRo
 
 const createTierRole = `-- name: CreateTierRole :one
 
-INSERT INTO tier_role (workspace_id, key, position)
-VALUES ($1, $2, $3)
-RETURNING id, workspace_id, key, position, created_at
+INSERT INTO tier_role (workspace_id, key, position, source_role_id)
+VALUES ($1, $2, $3, $4::uuid)
+RETURNING id, workspace_id, key, position, created_at, source_role_id
 `
 
 type CreateTierRoleParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	Key         string      `json:"key"`
-	Position    int32       `json:"position"`
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	Key          string      `json:"key"`
+	Position     int32       `json:"position"`
+	SourceRoleID pgtype.UUID `json:"source_role_id"`
 }
 
 // Registry management (M-498). The registry is the workspace's role set; a
@@ -46,7 +47,12 @@ type CreateTierRoleParams struct {
 // the set explicitly. Rename and delete move the per-role rows with the key so
 // a tier never keeps a position in a role that no longer exists.
 func (q *Queries) CreateTierRole(ctx context.Context, arg CreateTierRoleParams) (TierRole, error) {
-	row := q.db.QueryRow(ctx, createTierRole, arg.WorkspaceID, arg.Key, arg.Position)
+	row := q.db.QueryRow(ctx, createTierRole,
+		arg.WorkspaceID,
+		arg.Key,
+		arg.Position,
+		arg.SourceRoleID,
+	)
 	var i TierRole
 	err := row.Scan(
 		&i.ID,
@@ -54,6 +60,7 @@ func (q *Queries) CreateTierRole(ctx context.Context, arg CreateTierRoleParams) 
 		&i.Key,
 		&i.Position,
 		&i.CreatedAt,
+		&i.SourceRoleID,
 	)
 	return i, err
 }
@@ -77,7 +84,7 @@ func (q *Queries) DeleteTierRole(ctx context.Context, arg DeleteTierRoleParams) 
 }
 
 const getTierRole = `-- name: GetTierRole :one
-SELECT id, workspace_id, key, position, created_at FROM tier_role
+SELECT id, workspace_id, key, position, created_at, source_role_id FROM tier_role
 WHERE workspace_id = $1 AND key = $2
 `
 
@@ -95,6 +102,26 @@ func (q *Queries) GetTierRole(ctx context.Context, arg GetTierRoleParams) (TierR
 		&i.Key,
 		&i.Position,
 		&i.CreatedAt,
+		&i.SourceRoleID,
+	)
+	return i, err
+}
+
+const getTierRoleByID = `-- name: GetTierRoleByID :one
+SELECT id, workspace_id, key, position, created_at, source_role_id FROM tier_role
+WHERE id = $1
+`
+
+func (q *Queries) GetTierRoleByID(ctx context.Context, id pgtype.UUID) (TierRole, error) {
+	row := q.db.QueryRow(ctx, getTierRoleByID, id)
+	var i TierRole
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Key,
+		&i.Position,
+		&i.CreatedAt,
+		&i.SourceRoleID,
 	)
 	return i, err
 }
@@ -118,7 +145,7 @@ func (q *Queries) InsertTierRoleIgnore(ctx context.Context, arg InsertTierRoleIg
 
 const listTierRolesByWorkspace = `-- name: ListTierRolesByWorkspace :many
 
-SELECT id, workspace_id, key, position, created_at FROM tier_role
+SELECT id, workspace_id, key, position, created_at, source_role_id FROM tier_role
 WHERE workspace_id = $1
 ORDER BY position ASC, key ASC
 `
@@ -141,6 +168,7 @@ func (q *Queries) ListTierRolesByWorkspace(ctx context.Context, workspaceID pgty
 			&i.Key,
 			&i.Position,
 			&i.CreatedAt,
+			&i.SourceRoleID,
 		); err != nil {
 			return nil, err
 		}

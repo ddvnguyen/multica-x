@@ -12,7 +12,8 @@ INSERT INTO model_tier (
     roles, manual_only, quota_kind, is_free,
     auto_pick, quota_kinds, ctx_max_tokens, compact_at_pct,
     custom_args, allow_fallback, context_ceiling_tokens,
-    cost_model, cost_config, first_output_timeout_sec
+    cost_model, cost_config, first_output_timeout_sec,
+    source_tier_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
     COALESCE(sqlc.narg('roles')::text[], '{}'::text[]),
@@ -28,7 +29,8 @@ INSERT INTO model_tier (
     sqlc.narg('context_ceiling_tokens')::int,
     COALESCE(sqlc.narg('cost_model')::text, 'token_quota'),
     COALESCE(sqlc.narg('cost_config')::jsonb, '{}'::jsonb),
-    sqlc.narg('first_output_timeout_sec')::int
+    sqlc.narg('first_output_timeout_sec')::int,
+    sqlc.narg('source_tier_id')::uuid
 ) RETURNING *;
 
 -- name: GetModelTierInWorkspace :one
