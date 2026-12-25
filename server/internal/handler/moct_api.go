@@ -185,7 +185,8 @@ func (h *Handler) GetTaskMemoryReport(w http.ResponseWriter, r *http.Request) {
 	// dialog does and translate to tool rows before extracting memory calls;
 	// a failed read stays unavailable, never "no calls".
 	tools := memoryToolsReport{Available: false, Calls: []memoryToolCall{}}
-	if h.dshTranscriptExternal() {
+	rows, rowsErr := h.Queries.ListTaskMessages(r.Context(), task.ID)
+	if h.dshTranscriptExternal() && !hasTranscriptRows(rows) {
 		workDir := ""
 		if task.WorkDir.Valid {
 			workDir = strings.TrimSpace(task.WorkDir.String)
@@ -194,10 +195,8 @@ func (h *Handler) GetTaskMemoryReport(w http.ResponseWriter, r *http.Request) {
 			tools = memoryToolsReport{Available: true, Calls: memoryToolCalls(dshEntriesToTaskMessages(dshsession.Translate(events)))}
 		}
 	}
-	if !tools.Available {
-		if rows, err := h.Queries.ListTaskMessages(r.Context(), task.ID); err == nil {
-			tools = memoryToolsReport{Available: true, Calls: memoryToolCalls(rows)}
-		}
+	if !tools.Available && rowsErr == nil {
+		tools = memoryToolsReport{Available: true, Calls: memoryToolCalls(rows)}
 	}
 	writeJSON(w, http.StatusOK, struct {
 		TaskID      string            `json:"task_id"`

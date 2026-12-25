@@ -29,7 +29,9 @@ project refs (`server/internal/moct/refs.go:3-27`).
 
 The dsh bridge carries a session id (`server/pkg/agent/dsh.go:211`). With
 `MESSAGE_SINK=dsh`, dsh-runtime transcript frames are owned by the dsh
-session store instead of reported as ordinary transcript frames; without the
+session store instead of reported as ordinary transcript frames. The server
+keeps every frame it receives, so set the flag only on a machine whose session
+store the server can read; a remote worker leaves it unset. Without the
 flag the daemon uses a private per-runtime/agent root
 (`server/internal/daemon/daemon.go:9038-9049,9308-9318`). This is a configured
 choice, not an assertion that every lane has enabled it.

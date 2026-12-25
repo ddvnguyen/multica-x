@@ -7242,9 +7242,8 @@ func newestLinkedPriorSession(candidates []linkedPriorSessionCandidate, runtimeI
 	return best, best.SessionID.Valid
 }
 
-// dshOwnedTranscript reports whether this task's transcript is owned by the
-// dsh session store: a dsh-runtime task whose transcript rows the drain path
-// sinks (M-102). The session pointer is pinned mid-run by the existing
+// dshOwnedTranscript reports whether this task's transcript may be owned by the
+// dsh session store: a dsh-runtime task with a session (M-102). The session pointer is pinned mid-run by the existing
 // PinTaskSession path, so it is the only reliable signal here.
 func (h *Handler) dshOwnedTranscript(ctx context.Context, task db.AgentTaskQueue) bool {
 	if h.taskRuntimeProvider(ctx, task.RuntimeID) != "dsh" {
@@ -7334,45 +7333,10 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// M-102: a dsh-runtime task owns its transcript in the dsh session store
-	// the dsh surfaces read locally, so transcript frames (text / thinking /
-	// tool / error) must not become task_message rows and must not fan out as
-	// task:message events — the dsh sidebar and inspector are the viewers.
-	// The one exception is the `question` type: it is control plane, not
-	// transcript. It drives the ask/plan flow (M-109), the question inbox
-	// notification (notification_listeners.go) and the answer correlation, and
-	// it is what the parked question card renders from — so a sunk task keeps
-	// writing and publishing its questions, and nothing downstream has to know
-	// that the rest of its transcript lives elsewhere.
-	//
-	// Telegram is the consumer the verdict named explicitly: with no
-	// task:message events the outbound streamer never opens a partial message
-	// for a dsh run, and the final reply still lands through EventChatDone —
-	// nothing dangles (see integrations/telegram/outbound.go). The web live
-	// stream simply carries no progressive frames for dsh runs; the transcript
-	// dialog reads the dsh session instead, and dsh-side live-follow is
-	// M-142's slice, deliberately not this one.
-	// M-764: when the session store is unset (production without the mount),
-	// the task_message rows are the only record, so keep every frame instead
-	// of sinking it. With the store configured (lane z), behaviour is
-	// unchanged: dsh owns the transcript.
-	// Provider comes from the report-target read above (MUL-11279 one-query
-	// path); the cached taskRuntimeProvider helper remains for other routes.
-	if strings.EqualFold(task.RuntimeProvider.String, "dsh") && h.dshTranscriptExternal() {
-		questions := make([]TaskMessageRequest, 0, len(req.Messages))
-		for _, m := range req.Messages {
-			if m.Type == "question" {
-				questions = append(questions, m)
-			}
-		}
-		if len(questions) == 0 {
-			// Still a 200: the daemon's flush treats it as delivered and the
-			// pulse keeps running; there is simply nothing to persist.
-			writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-			return
-		}
-		req.Messages = questions
-	}
+	// M-966: every frame a daemon sends is persisted, dsh runtimes included.
+	// A machine that shares the server's session store opts out at the source
+	// (MESSAGE_SINK=dsh sends only questions). Dropping frames here by provider
+	// left remote dsh workers with an empty transcript and no live progress.
 
 	// Broadcast reach is deliberately unchanged: only issue- and chat-backed
 	// tasks streamed live messages before, and widening that to autopilot /
@@ -8715,8 +8679,8 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 
 	issueID := uuidToString(task.IssueID)
 
-	// M-102: a dsh-runtime task's transcript is owned by the dsh session
-	// store, not the task_message table — the drain path sinks its frames.
+	// M-102: a dsh-runtime task under MESSAGE_SINK=dsh keeps its transcript in
+	// the dsh session store, not the task_message table.
 	// Render from the session when the store is configured and the session is
 	// readable, appending this task's stored rows (its questions — the only
 	// control-plane rows a sunk task writes) after the session stream, so the
@@ -8726,7 +8690,17 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	// read the store (not configured, session not yet created, truncated read)
 	// falls back to the plain rows below rather than failing the dialog.
 	if h.dshOwnedTranscript(r.Context(), task) {
-		if payloads, ok := h.dshTranscriptPayloads(r.Context(), task, taskID, issueID, messages); ok {
+		// A `since` page can miss the earlier rows that prove this run reports
+		// its own transcript, so judge from the whole set.
+		rows := messages
+		if r.URL.Query().Get("since") != "" && !hasTranscriptRows(rows) {
+			if all, err := h.listTaskMessages(r.Context(), taskUUID); err == nil && hasTranscriptRows(all) {
+				rows = all
+			}
+		}
+		if hasTranscriptRows(rows) {
+			// Fall through to the plain rows: the session would duplicate them.
+		} else if payloads, ok := h.dshTranscriptPayloads(r.Context(), task, taskID, issueID, messages); ok {
 			writeJSON(w, http.StatusOK, payloads)
 			return
 		}
@@ -8738,6 +8712,17 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// hasTranscriptRows reports whether a run's daemon stored its transcript as
+// rows. A daemon under MESSAGE_SINK=dsh stores only questions.
+func hasTranscriptRows(rows []db.TaskMessage) bool {
+	for _, m := range rows {
+		if m.Type != "question" {
+			return true
+		}
+	}
+	return false
 }
 
 // dshTranscriptPayloads renders one dsh-owned task's transcript from the dsh
