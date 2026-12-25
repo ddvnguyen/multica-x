@@ -6,7 +6,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
-
 )
 
 func newLinkTestUser(t *testing.T) string {
@@ -160,4 +159,3 @@ func TestWorkspaceConfigLink_CopyReadOnlyGuard(t *testing.T) {
 		t.Fatal("source missing")
 	}
 }
-

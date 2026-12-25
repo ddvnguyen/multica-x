@@ -1743,6 +1743,13 @@ func (h *Handler) ClearModelTierCooldown(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
 	}
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && tier.SourceTierID.Valid {
+		if _, serr := h.Queries.GetModelTierByID(r.Context(), tier.SourceTierID); serr == nil {
+			writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+			return
+		}
+	}
+
 	// Always run the tier-scoped clear first (clears the tier's own row and all
 	// its member rows regardless of runtime), then the machine-wide clear for
 	// cross-workspace propagation.
@@ -1958,6 +1965,7 @@ func (h *Handler) ReorderModelTiers(w http.ResponseWriter, r *http.Request) {
 			}
 			return out[i].CreatedAt < out[j].CreatedAt
 		})
+		syncLinkedWorkspaces(r.Context(), h, wsUUID)
 		writeJSON(w, http.StatusOK, map[string]any{"tiers": withRoleIdx(out, roleIdx)})
 		return
 	}
@@ -1983,6 +1991,7 @@ func (h *Handler) ReorderModelTiers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.attachTierRoleSettings(out, roleRows)
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	writeJSON(w, http.StatusOK, map[string]any{"tiers": out})
 }
 
@@ -2271,6 +2280,13 @@ func (h *Handler) CreateModelTierMember(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
 	}
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && tier.SourceTierID.Valid {
+		if _, serr := h.Queries.GetModelTierByID(r.Context(), tier.SourceTierID); serr == nil {
+			writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+			return
+		}
+	}
+
 	var in modelTierMemberInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -2325,6 +2341,13 @@ func (h *Handler) UpdateModelTierMember(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
 	}
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && tier.SourceTierID.Valid {
+		if _, serr := h.Queries.GetModelTierByID(r.Context(), tier.SourceTierID); serr == nil {
+			writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+			return
+		}
+	}
+
 	existing, err := h.Queries.GetModelTierMemberInTier(r.Context(), db.GetModelTierMemberInTierParams{ID: memberUUID, TierID: tierUUID})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -2427,6 +2450,13 @@ func (h *Handler) DeleteModelTierMember(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
 	}
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && tier.SourceTierID.Valid {
+		if _, serr := h.Queries.GetModelTierByID(r.Context(), tier.SourceTierID); serr == nil {
+			writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+			return
+		}
+	}
+
 	if _, err := h.Queries.GetModelTierMemberInTier(r.Context(), db.GetModelTierMemberInTierParams{ID: memberUUID, TierID: tierUUID}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "member not found")
@@ -2466,6 +2496,13 @@ func (h *Handler) ReorderModelTierMembers(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
 	}
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && tier.SourceTierID.Valid {
+		if _, serr := h.Queries.GetModelTierByID(r.Context(), tier.SourceTierID); serr == nil {
+			writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+			return
+		}
+	}
+
 	var req struct {
 		IDs []string `json:"ids"`
 	}
@@ -2497,6 +2534,7 @@ func (h *Handler) ReorderModelTierMembers(w http.ResponseWriter, r *http.Request
 		return
 	}
 	h.syncTierLegacyFromMembers(r, tier)
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	members, err := h.Queries.ListModelTierMembers(r.Context(), tierUUID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list tier members")

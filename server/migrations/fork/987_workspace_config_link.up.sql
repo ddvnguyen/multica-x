@@ -8,5 +8,3 @@ CREATE TABLE IF NOT EXISTS workspace_config_link (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS idx_workspace_config_link_source
-    ON workspace_config_link (source_workspace_id);
