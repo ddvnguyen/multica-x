@@ -66,6 +66,29 @@ WHERE active.status IN ('dispatched', 'running', 'waiting_local_directory')
       END
   )::text = sqlc.arg('runtime_key')::text;
 
+-- name: CountMMXQueuedTasksByMachineRuntime :one
+-- Queued, non-parked rows stamped on any runtime of one machine (owner + daemon +
+-- runtime_key), across workspaces and tiered or non-tiered agents. The resolver
+-- counts these next to the active rows so a burst of enqueues cannot oversubscribe
+-- machine_runtime_limit. NULL exclude_id counts every queued row; a set exclude_id
+-- drops that one row (the stale-stamp sweep evaluates a queued row against itself).
+SELECT count(*)
+FROM agent_task_queue queued
+JOIN agent_runtime r ON r.id = queued.runtime_id
+LEFT JOIN runtime_profile rp ON rp.id = r.profile_id
+WHERE queued.status = 'queued'
+  AND NOT queued.tier_parked
+  AND (sqlc.narg('exclude_id')::uuid IS NULL OR queued.id <> sqlc.narg('exclude_id')::uuid)
+  AND r.owner_id = sqlc.arg('owner_id')
+  AND r.daemon_id = sqlc.arg('daemon_id')
+  AND (
+      CASE
+          WHEN r.profile_id IS NOT NULL
+              THEN 'profile:' || COALESCE(rp.source_profile_id, rp.id, r.profile_id)::text
+          ELSE 'provider:' || COALESCE(r.provider, '')
+      END
+  )::text = sqlc.arg('runtime_key')::text;
+
 -- name: ListMMXMachineRuntimeIDs :many
 SELECT r.id
 FROM agent_runtime r
