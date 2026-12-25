@@ -37,9 +37,14 @@ The worker needs `MULTICA_DSH_HUB_URL` and `MULTICA_DSH_HUB_TOKEN` in the dsh
 process environment. The Multica daemon does not pass inherited `MULTICA_*`
 variables to agent processes, so set them in the script that launches `dsh`.
 
+The runtime sends a session's earlier events ahead of its first live one, so a
+resumed session is mirrored from seq 0. The hub answers 409 for a new session
+that starts later, because DSH cannot read such a log.
+
 ## After a server restart
 
 A mirrored run keeps going and the worker flushes its spool once the hub is
-back. Reopening the log makes DSH close the unfinished turn, so the transcript
-shows an interrupted tool result before the real one. A plugin that resumes
-interrupted conversations on boot can also try to resume the mirrored session.
+back. Opening an unfinished log as a Session makes DSH close its turn, so at boot
+the hub takes the write lease on each such log and appends to storage directly
+until the turn ends. If the worker dies mid-turn, the hub keeps that lease: the
+session stays readable but cannot be continued from this server.

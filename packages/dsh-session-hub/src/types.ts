@@ -90,6 +90,18 @@ export interface SessionDataLike {
   readonlyView(): ReadonlyDataLike
 }
 
+/** A write handle on a stored log, from `sessionPersistence`. */
+export interface HandleLike {
+  read(): Promise<{ events: readonly { type: string }[] }>
+  append(events: readonly unknown[]): Promise<void>
+  flush(): Promise<void>
+  close(): Promise<void>
+}
+
+export interface PersistenceLike {
+  open(id: string, access: 'write'): Promise<HandleLike>
+}
+
 export interface DshContextLike {
   get(name: string): unknown
   effect(disposerFactory: () => () => void, label?: string): () => void

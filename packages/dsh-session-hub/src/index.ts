@@ -70,8 +70,8 @@ function intParam(value: string | null, fallback: number, max: number): number {
 export function apply(ctx: HubContext, rawConfig?: unknown): void {
   const config = resolveConfig(rawConfig)
   const cursors = new CursorStore(config.cursorPath)
-  void cursors.load()
   const hub = new HubService(ctx, cursors)
+  void hub.start(cursors.load()).catch(() => {})
 
   ctx.effect(() => {
     const off = ctx.webServer.register({

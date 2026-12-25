@@ -202,6 +202,50 @@ describe('session hub (M-966)', () => {
     expect(reloaded.local('sess-1', 3)).toBe(4)
   })
 
+  it('writes a turn cut off by a restart to storage until it ends', async () => {
+    const services = makeServices()
+    const path = join(dir, 'cursors.json')
+    const cursors = new CursorStore(path)
+    await cursors.load()
+    await new HubService(makeCtx(services).ctx, cursors).ingest('sess-1', { events: [{ type: 'turn/start', seq: 0, data: {} }] })
+
+    const stored: unknown[] = []
+    const handle = {
+      read: vi.fn(async () => ({ events: [...services.log] })),
+      append: vi.fn(async (events: unknown[]) => { stored.push(...events) }),
+      flush: vi.fn(async () => {}),
+      close: vi.fn(async () => {}),
+    }
+    const persistence = { open: vi.fn(async () => handle) }
+    const { ctx } = makeCtx(services)
+    const get = ctx.get.bind(ctx)
+    ctx.get = (name: string) => (name === 'sessionPersistence' ? persistence : get(name))
+    const hub = new HubService(ctx, cursors)
+    await hub.start(Promise.resolve())
+    expect(persistence.open).toHaveBeenCalledWith('sess-1', 'write')
+
+    services.data.open.mockClear()
+    await hub.ingest('sess-1', { events: [
+      { type: 'step/start', seq: 1, data: {} },
+      { type: 'turn/end', seq: 2, data: {} },
+    ] })
+    expect(stored).toMatchObject([{ type: 'step/start', seq: 1 }, { type: 'turn/end', seq: 2 }])
+    expect(services.data.open).not.toHaveBeenCalled() // opening a Session would close the turn
+    expect(handle.close).toHaveBeenCalled()
+    expect(cursors.unfinished()).toEqual([])
+  })
+
+  it('rejects a new session that starts part-way', async () => {
+    const services = makeServices()
+    services.data.open.mockRejectedValueOnce(new Error('not found'))
+    const cursors = new CursorStore(join(dir, 'cursors.json'))
+    await cursors.load()
+    const hub = new HubService(makeCtx(services).ctx, cursors)
+    await expect(hub.ingest('sess-1', { events: [{ type: 'turn/start', seq: 7, data: {} }] }))
+      .rejects.toMatchObject({ status: 409 })
+    expect(services.data.create).not.toHaveBeenCalled()
+  })
+
   it('reads events back in the multica-be response shape', async () => {
     const services = makeServices()
     const hub = new HubService(makeCtx(services).ctx, new CursorStore(join(dir, 'c.json')))

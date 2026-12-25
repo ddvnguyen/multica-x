@@ -17,6 +17,8 @@ interface Cursor {
   seq: number
   /** [first remote seq, local minus remote] wherever that offset changed. */
   shifts: [number, number][]
+  /** Set while the last accepted turn has not ended. */
+  open?: boolean
 }
 
 export class CursorStore {
@@ -30,12 +32,17 @@ export class CursorStore {
     try {
       const parsed = JSON.parse(await readFile(this.path, 'utf8')) as Record<string, unknown>
       for (const [id, value] of Object.entries(parsed)) {
-        const { seq, shifts } = typeof value === 'number' ? { seq: value, shifts: [] } : (value ?? {}) as Partial<Cursor>
-        if (typeof seq === 'number' && Number.isInteger(seq) && seq >= 0) this.cursors.set(id, { seq, shifts: shifts ?? [] })
+        const { seq, shifts, open } = typeof value === 'number' ? { seq: value, shifts: [] } : (value ?? {}) as Partial<Cursor>
+        if (typeof seq === 'number' && Number.isInteger(seq) && seq >= 0) this.cursors.set(id, { seq, shifts: shifts ?? [], ...(open ? { open } : {}) })
       }
     } catch {
       // No file, or a torn one: an empty cursor is the safe fallback.
     }
+  }
+
+  /** Sessions whose last accepted turn has not ended. */
+  unfinished(): string[] {
+    return [...this.cursors].filter(([, cursor]) => cursor.open).map(([id]) => id)
   }
 
   /** Highest remote seq already accepted for a session (-1 when none). */
@@ -50,11 +57,12 @@ export class CursorStore {
   }
 
   /** Record a newly accepted event. Persistence is atomic and best-effort. */
-  commit(sessionId: string, seq: number, localSeq: number = seq): void {
+  commit(sessionId: string, seq: number, localSeq: number = seq, type?: string): void {
     if (seq <= this.last(sessionId)) return
     const shifts = this.cursors.get(sessionId)?.shifts ?? []
+    const open = type === 'turn/start' || (type !== 'turn/end' && this.cursors.get(sessionId)?.open === true)
     if (localSeq - seq !== (shifts.at(-1)?.[1] ?? 0)) shifts.push([seq, localSeq - seq])
-    this.cursors.set(sessionId, { seq, shifts })
+    this.cursors.set(sessionId, { seq, shifts, ...(open ? { open } : {}) })
     this.dirty = true
     this.scheduleWrite()
   }
