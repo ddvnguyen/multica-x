@@ -457,6 +457,11 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/timeline-display-store")
   >("@multica/core/issues/stores/timeline-display-store")),
+  // Real store: the thread conversation's persisted reading-order preference
+  // (M-1062). Decoupled from the issue timeline order above.
+  ...(await vi.importActual<
+    typeof import("@multica/core/issues/stores/thread-timeline-display-store")
+  >("@multica/core/issues/stores/thread-timeline-display-store")),
   // Real store: the run dialog's insight-tabs switch (M-774). Persistence is a
   // no-op under jsdom, and the default is on, which is what these tests expect.
   ...(await vi.importActual<
@@ -6123,6 +6128,31 @@ describe("IssueDetail (shared)", () => {
     } else {
       expect(linkPos).toBeGreaterThan(edgePos);
     }
+  });
+
+  describe("thread variant hides activity and subscribe (M-1062)", () => {
+    function renderThread() {
+      const queryClient = createTestQueryClient();
+      return render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" variant="thread" />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+    }
+
+    it("shows no Subscribe control and no activity stream in a thread", async () => {
+      const { container } = renderThread();
+      await waitFor(() => {
+        expect(screen.getByText("Started working on this")).toBeInTheDocument();
+      });
+      expect(screen.queryByText("Subscribe")).toBeNull();
+      expect(screen.queryByText("Unsubscribe")).toBeNull();
+      expect(container.querySelector("[data-activity-stream]")).toBeNull();
+      // Filter tabs are not rendered in thread mode.
+      expect(screen.queryByRole("tablist")).toBeNull();
+    });
   });
 
 });
