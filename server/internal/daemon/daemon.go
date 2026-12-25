@@ -11373,58 +11373,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	stopUsageFlush := d.startUsageFlush(ctx, task.ID, &liveUsage, taskLog)
 	defer stopUsageFlush()
-	// M-774: emit step-level telemetry for each agent execution step.
-	// Buffer telemetry in a channel, drain in a dedicated goroutine with a
-	// per-request context so the final events survive run cancellation. On
-	// shutdown, signal the goroutine to drain and wait briefly.
-	telemetryCh := make(chan StepTelemetryData, 64)
-	telemetryDone := make(chan struct{})
-	// stepTelemetryUnsupported latches when the server answers 404: it
-	// predates the step-telemetry route, so further posts would only spam
-	// the log once per step. Guarded by the drain goroutine alone — the
-	// producer only sends into telemetryCh.
-	stepTelemetryUnsupported := false
-	go func() {
-		defer close(telemetryDone)
-		for data := range telemetryCh {
-			if stepTelemetryUnsupported {
-				continue
-			}
-			reqCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			if err := d.client.ReportStepTelemetry(reqCtx, task.ID, data); err != nil {
-				if isStepTelemetryUnsupported(err) {
-					stepTelemetryUnsupported = true
-					taskLog.Debug("step telemetry unsupported by server, skipping further posts")
-				} else {
-					taskLog.Debug("step telemetry report failed", "error", err)
-				}
-			}
-			cancel()
-		}
-	}()
-	execOpts.OnStepTelemetry = func(telemetry agent.StepTelemetry) {
-		data := StepTelemetryData{
-			StepIndex:     telemetry.StepIndex,
-			EventKind:     telemetry.EventKind,
-			Model:         telemetry.Model,
-			InputTokens:   telemetry.Usage.InputTokens,
-			OutputTokens:  telemetry.Usage.OutputTokens,
-			CacheRead:     telemetry.Usage.CacheReadTokens,
-			CacheWrite:    telemetry.Usage.CacheWriteTokens,
-			DurationMs:    telemetry.DurationMs,
-			ContextTokens: telemetry.ContextTokens,
-			Metadata:      telemetry.Metadata,
-		}
-		select {
-		case telemetryCh <- data:
-		default:
-			// Channel full: drop this telemetry event (best-effort).
-		}
-	}
-	defer func() {
-		close(telemetryCh)
-		<-telemetryDone
-	}()
+	observeStepTelemetry, stopStepTelemetry := d.startStepTelemetry(task.ID, taskLog); execOpts.OnStepTelemetry = observeStepTelemetry; defer stopStepTelemetry()
 
 	// MUL-9427: forward the account's rate-limit state the CLI reports, so the
 	// runtime pages show how much of the plan's windows is left.
