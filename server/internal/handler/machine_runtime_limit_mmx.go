@@ -124,8 +124,8 @@ func (h *Handler) UpdateMachineRuntimeLimitMMX(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	if !h.canEditRuntime(r, member, rt) {
-		writeError(w, http.StatusForbidden, "only the runtime owner or a workspace admin can change the machine limit")
+	if !h.canSetRuntimeVisibility(r, member, rt) {
+		writeError(w, http.StatusForbidden, "only the runtime owner can change the machine limit")
 		return
 	}
 	var req updateMachineRuntimeLimitRequest
@@ -207,4 +207,62 @@ func (h *Handler) UpdateMachineRuntimeLimitMMX(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// clearMachineCooldownRowsMMX clears the machine-wide cooldown rows that the
+// resolver overlay would otherwise re-apply after an explicit "clear cooldown".
+// The runtime owner clears every row (tier and member) on the same machine
+// runtime key + model; any other workspace admin clears only rows inside the
+// tier's workspace. Returns false when the shared-config overlay does not apply,
+// so the caller can fall back to the tier-scoped clear.
+func (h *Handler) clearMachineCooldownRowsMMX(ctx context.Context, r *http.Request, wsUUID pgtype.UUID, tier db.ModelTier, member db.Member) (bool, error) {
+	if !featureflags.MmxSharedConfigEnabled(ctx, h.FeatureFlags) {
+		return false, nil
+	}
+	runtimeID := tier.RuntimeID
+	if !runtimeID.Valid {
+		members, err := h.Queries.ListModelTierMembers(ctx, tier.ID)
+		if err != nil {
+			return false, err
+		}
+		for _, m := range members {
+			if m.RuntimeID.Valid {
+				runtimeID = m.RuntimeID
+				break
+			}
+		}
+	}
+	if !runtimeID.Valid || tier.Model == "" {
+		return false, nil
+	}
+	target, err := h.Queries.GetMMXMachineRuntimeTarget(ctx, runtimeID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !target.OwnerID.Valid || !target.DaemonID.Valid || target.RuntimeKey == "" {
+		return false, nil
+	}
+	allWorkspaces := target.OwnerID == member.UserID && h.requestIsUser(r, target.OwnerID)
+	memberParams := db.ClearMMXMachineMemberCooldownsParams{
+		RuntimeID:     runtimeID,
+		Model:         tier.Model,
+		AllWorkspaces: allWorkspaces,
+		WorkspaceID:   wsUUID,
+	}
+	if err := h.Queries.ClearMMXMachineMemberCooldowns(ctx, memberParams); err != nil {
+		return false, err
+	}
+	tierParams := db.ClearMMXMachineTierCooldownsParams{
+		RuntimeID:     runtimeID,
+		Model:         tier.Model,
+		AllWorkspaces: allWorkspaces,
+		WorkspaceID:   wsUUID,
+	}
+	if err := h.Queries.ClearMMXMachineTierCooldowns(ctx, tierParams); err != nil {
+		return false, err
+	}
+	return true, nil
 }

@@ -11,6 +11,119 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearMMXMachineMemberCooldowns = `-- name: ClearMMXMachineMemberCooldowns :exec
+WITH target AS (
+    SELECT
+        r.owner_id,
+        r.daemon_id,
+        (
+            CASE
+                WHEN r.profile_id IS NOT NULL
+                    THEN 'profile:' || COALESCE(rp.source_profile_id, rp.id, r.profile_id)::text
+                ELSE 'provider:' || COALESCE(r.provider, '')
+            END
+        )::text AS runtime_key
+    FROM agent_runtime r
+    LEFT JOIN runtime_profile rp ON rp.id = r.profile_id
+    WHERE r.id = $4
+)
+UPDATE model_tier_member m
+SET cooldown_until = NULL,
+    idle_watchdog_strikes = 0,
+    updated_at = now()
+FROM agent_runtime r
+LEFT JOIN runtime_profile rp ON rp.id = r.profile_id
+JOIN target t
+  ON t.owner_id = r.owner_id
+ AND t.daemon_id = r.daemon_id
+ AND (
+     CASE
+         WHEN r.profile_id IS NOT NULL
+             THEN 'profile:' || COALESCE(rp.source_profile_id, rp.id, r.profile_id)::text
+         ELSE 'provider:' || COALESCE(r.provider, '')
+     END
+ ) = t.runtime_key
+WHERE m.runtime_id = r.id
+  AND m.model = $1
+  AND (
+      $2::boolean
+      OR r.workspace_id = $3::uuid
+  )
+`
+
+type ClearMMXMachineMemberCooldownsParams struct {
+	Model         string      `json:"model"`
+	AllWorkspaces bool        `json:"all_workspaces"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	RuntimeID     pgtype.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) ClearMMXMachineMemberCooldowns(ctx context.Context, arg ClearMMXMachineMemberCooldownsParams) error {
+	_, err := q.db.Exec(ctx, clearMMXMachineMemberCooldowns,
+		arg.Model,
+		arg.AllWorkspaces,
+		arg.WorkspaceID,
+		arg.RuntimeID,
+	)
+	return err
+}
+
+const clearMMXMachineTierCooldowns = `-- name: ClearMMXMachineTierCooldowns :exec
+WITH target AS (
+    SELECT
+        r.owner_id,
+        r.daemon_id,
+        (
+            CASE
+                WHEN r.profile_id IS NOT NULL
+                    THEN 'profile:' || COALESCE(rp.source_profile_id, rp.id, r.profile_id)::text
+                ELSE 'provider:' || COALESCE(r.provider, '')
+            END
+        )::text AS runtime_key
+    FROM agent_runtime r
+    LEFT JOIN runtime_profile rp ON rp.id = r.profile_id
+    WHERE r.id = $4
+)
+UPDATE model_tier mt
+SET cooldown_until = NULL,
+    updated_at = now()
+FROM agent_runtime r
+LEFT JOIN runtime_profile rp ON rp.id = r.profile_id
+JOIN target t
+  ON t.owner_id = r.owner_id
+ AND t.daemon_id = r.daemon_id
+ AND (
+     CASE
+         WHEN r.profile_id IS NOT NULL
+             THEN 'profile:' || COALESCE(rp.source_profile_id, rp.id, r.profile_id)::text
+         ELSE 'provider:' || COALESCE(r.provider, '')
+     END
+ ) = t.runtime_key
+WHERE mt.runtime_id = r.id
+  AND mt.model = $1
+  AND (
+      $2::boolean
+      OR r.workspace_id = $3::uuid
+  )
+`
+
+type ClearMMXMachineTierCooldownsParams struct {
+	Model         string      `json:"model"`
+	AllWorkspaces bool        `json:"all_workspaces"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	RuntimeID     pgtype.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) ClearMMXMachineTierCooldowns(ctx context.Context, arg ClearMMXMachineTierCooldownsParams) error {
+	_, err := q.db.Exec(ctx, clearMMXMachineTierCooldowns,
+		arg.Model,
+		arg.AllWorkspaces,
+		arg.WorkspaceID,
+		arg.RuntimeID,
+	)
+	return err
+}
+
 const countMMXActiveTasksByMachineRuntime = `-- name: CountMMXActiveTasksByMachineRuntime :one
 SELECT count(*)
 FROM agent_task_queue active

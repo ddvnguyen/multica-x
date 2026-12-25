@@ -6589,6 +6589,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	var task db.AgentTaskQueue
 	var retried *db.AgentTaskQueue
 	var queuedChat []db.AgentTaskQueue
+	var cooldownTasks []db.AgentTaskQueue
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
 			return err
@@ -6655,9 +6656,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg, zeroOutput); err != nil {
 				return err
 			}
-			if err := s.propagateMachineCooldownFromTaskMMX(ctx, qtx, t); err != nil {
-				return err
-			}
+			cooldownTasks = append(cooldownTasks, t)
 		} else if idleWatchdogWasted {
 			// M-887: the provider accepted the task and then went silent. Arm
 			// the member's cooldown for a doubling window so a burst of
@@ -6698,9 +6697,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 						return fmt.Errorf("arm tier cooldown: %w", err)
 					}
 				}
-				if err := s.propagateMachineCooldownFromTaskMMX(ctx, qtx, t); err != nil {
-					return err
-				}
+				cooldownTasks = append(cooldownTasks, t)
 			}
 		}
 
@@ -6866,9 +6863,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg, zeroOutput); err != nil {
 				return err
 			}
-			if err := s.propagateMachineCooldownFromTaskMMX(ctx, qtx, t); err != nil {
-				return err
-			}
+			cooldownTasks = append(cooldownTasks, t)
 		}
 
 		if retried != nil && t.ChatSessionID.Valid {
@@ -6944,6 +6939,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		return nil, false, fmt.Errorf("fail task: %w", err)
 	}
 
+	s.propagateMachineCooldownAfterCommitMMX(ctx, cooldownTasks)
 	slog.Warn("task failed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID), "error", errMsg, "failure_reason", failureReason)
 	s.captureTaskFailed(ctx, task)
 	s.publishRequeuedChatTasks(ctx, queuedChat)
@@ -7985,6 +7981,7 @@ func (s *TaskService) CancelTasksForArchivedAgent(ctx context.Context, agentID p
 func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Queries) ([]db.AgentTaskQueue, error)) ([]db.AgentTaskQueue, error) {
 	var failed []db.AgentTaskQueue
 	var queuedChat []db.AgentTaskQueue
+	var cooldownTasks []db.AgentTaskQueue
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		var err error
 		failed, err = fail(qtx)
@@ -8003,9 +8000,7 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 			if err := armTierCooldownInTx(ctx, qtx, task, task.FailureReason.String, task.Error.String, false); err != nil {
 				return err
 			}
-			if err := s.propagateMachineCooldownFromTaskMMX(ctx, qtx, task); err != nil {
-				return err
-			}
+			cooldownTasks = append(cooldownTasks, task)
 		}
 		// A terminal infrastructure error does not stop an independent Muse
 		// worker. Persist that uncertainty in this transaction, before retry
@@ -8050,6 +8045,7 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 	}); err != nil {
 		return nil, err
 	}
+	s.propagateMachineCooldownAfterCommitMMX(ctx, cooldownTasks)
 	s.publishRequeuedChatTasks(ctx, queuedChat)
 	return failed, nil
 }
