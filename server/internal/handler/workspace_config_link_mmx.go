@@ -425,6 +425,17 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	// target must not already be a source for another workspace (no chains)
+	links, err := h.Queries.GetWorkspaceConfigLinkBySource(r.Context(), wsUUID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to link")
+		return
+	}
+	if len(links) > 0 {
+		writeError(w, http.StatusConflict, "workspace is already a source for another workspace")
+		return
+	}
+
 	// detach old copies only if re-linking to a different source
 	if existing, err := h.Queries.GetWorkspaceConfigLink(r.Context(), wsUUID); err == nil {
 		if existing.SourceWorkspaceID == srcUUID {
