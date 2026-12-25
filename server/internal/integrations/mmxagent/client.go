@@ -47,16 +47,18 @@ const (
 )
 
 // TokenPermissions is the permission set every minted token carries. It is the
-// App's configured grant from M-940: contents, pull requests, issues and
-// workflows write; checks and actions read. No administration, environments or
-// deployments. metadata:read is implicit on every installation token.
+// App's configured grant from M-940 (Revision 7): contents, pull requests,
+// issues, workflows and actions write. `checks` is requested only when the
+// installation actually grants it (preflight on 2026-12-25 showed it absent,
+// so it is omitted here); a repo's check runs stay readable via `gh run
+// list`/`gh run view`. No administration, environments or deployments.
+// metadata:read is implicit on every installation token.
 var TokenPermissions = map[string]string{
 	"contents":      "write",
 	"pull_requests": "write",
 	"issues":        "write",
 	"workflows":     "write",
-	"checks":        "read",
-	"actions":       "read",
+	"actions":       "write",
 }
 
 // Config is the explicit constructor input (tests use it directly; production
