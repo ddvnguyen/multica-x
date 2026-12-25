@@ -11384,6 +11384,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// the log once per step. Guarded by the drain goroutine alone — the
 	// producer only sends into telemetryCh.
 	stepTelemetryUnsupported := false
+	// Guard the channel close against late producers (e.g. a dsh goroutine
+	// that replays step telemetry after runTask has returned on cancellation).
+	// Without this, a send on the closed channel panics and takes down the
+	// whole daemon (M-1170).
+	telemetryMu := &sync.Mutex{}
+	telemetryClosed := false
 	go func() {
 		defer close(telemetryDone)
 		for data := range telemetryCh {
@@ -11403,6 +11409,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}()
 	execOpts.OnStepTelemetry = func(telemetry agent.StepTelemetry) {
+		telemetryMu.Lock()
+		if telemetryClosed {
+			telemetryMu.Unlock()
+			// Late telemetry after runTask returned: drop it.
+			return
+		}
+		telemetryMu.Unlock()
 		data := StepTelemetryData{
 			StepIndex:     telemetry.StepIndex,
 			EventKind:     telemetry.EventKind,
@@ -11415,14 +11428,24 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			ContextTokens: telemetry.ContextTokens,
 			Metadata:      telemetry.Metadata,
 		}
+		telemetryMu.Lock()
+		if telemetryClosed {
+			telemetryMu.Unlock()
+			return
+		}
 		select {
 		case telemetryCh <- data:
 		default:
 			// Channel full: drop this telemetry event (best-effort).
 		}
+		telemetryMu.Unlock()
 	}
 	defer func() {
+		telemetryMu.Lock()
+		telemetryClosed = true
+		// Close while holding the mutex so no callback can be mid-send.
 		close(telemetryCh)
+		telemetryMu.Unlock()
 		<-telemetryDone
 	}()
 
