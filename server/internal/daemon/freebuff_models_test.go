@@ -41,6 +41,30 @@ func accountWithCatalog(models ...freebuffrt.ModelCatalogEntry) *fakeAccount {
 	return f
 }
 
+func TestFreebuffEnginePinSharedByDiscoveryAndRuns(t *testing.T) {
+	const rt = "pin-shared"
+	freebuffPins.Store(rt, "0.0.190")
+	t.Cleanup(func() { freebuffPins.Delete(rt) })
+
+	// Model discovery and account probing launch with the runtime pin.
+	discEnv := freebuffPinEnv(rt, "a")
+	if discEnv[agent.FreebuffEnvAppVersion] != "0.0.190" {
+		t.Fatalf("discovery pin = %q, want 0.0.190", discEnv[agent.FreebuffEnvAppVersion])
+	}
+	// Task runs resolve the same pin, and a per-agent override cannot make
+	// the run use a different engine than the picker enumerated.
+	runEnv := applyFreebuffEnginePin(map[string]string{agent.FreebuffEnvAppVersion: "0.0.196"}, rt)
+	if runEnv[agent.FreebuffEnvAppVersion] != "0.0.190" {
+		t.Fatalf("run pin = %q, want 0.0.190", runEnv[agent.FreebuffEnvAppVersion])
+	}
+
+	// With no runtime pin, discovery leaves bundle selection to the resolver.
+	freebuffPins.Delete(rt)
+	if env := freebuffPinEnv(rt, "a"); env != nil {
+		t.Fatalf("env with no pin = %#v, want nil", env)
+	}
+}
+
 func TestDiscoverFreebuffCatalogsMergesAccounts(t *testing.T) {
 	got, err := discoverFreebuffCatalogs(context.Background(), "rt-fb", []string{"a", "b"},
 		func(_ context.Context, _, accountID string) (freebuffAccount, func(), error) {
