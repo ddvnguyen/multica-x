@@ -163,7 +163,28 @@ func (d *Daemon) activeRunLease(r *http.Request) (*runLease, repoCheckoutAuthRes
 func (d *Daemon) runLeaseSupervisor(ctx context.Context, agentCtx context.Context, cancel context.CancelFunc, session *agent.Session, taskID string, lease *runLease, taskLog *slog.Logger) {
 	slice := d.cfg.RunLeaseSlice
 	grace := d.cfg.RunLeaseGrace
-	if slice <= 0 || grace <= 0 {
+	if slice <= 0 {
+		return
+	}
+	// Non-steerable runtimes (opencode, codebuddy, Freebuff Native) cannot
+	// receive a mid-turn steer notice. Fall back to checkpoint/cancel-only
+	// enforcement: stop the run at slice expiry with lease_expired_no_extension.
+	// Renewal via a checkpoint turn is not yet wired for these runtimes.
+	if session == nil || session.Supplement == nil {
+		if grace <= 0 {
+			grace = d.cfg.RunLeaseGrace
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(slice):
+		}
+		lease.markExpired()
+		taskLog.Warn("run lease expired without extension (non-steerable runtime)", "task", taskID)
+		cancel()
+		return
+	}
+	if grace <= 0 {
 		return
 	}
 	for {

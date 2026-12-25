@@ -12377,10 +12377,10 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	}
 
 	if d.cfg.RunLeaseSlice > 0 {
-		if lease := d.runLeaseForTask(taskID); lease != nil && session.Supplement != nil {
+		if lease := d.runLeaseForTask(taskID); lease != nil {
 			go d.runLeaseSupervisor(ctx, agentCtx, agentCancel, session, taskID, lease, taskLog)
 		} else {
-			taskLog.Info("run lease: no steer delivery path; enforcement disabled", "task", taskID)
+			taskLog.Info("run lease: no lease registered; enforcement disabled", "task", taskID)
 		}
 	}
 
