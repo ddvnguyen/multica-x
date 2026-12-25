@@ -457,6 +457,11 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/timeline-display-store")
   >("@multica/core/issues/stores/timeline-display-store")),
+  // Real store: the thread conversation's persisted reading-order preference
+  // (M-1062). Decoupled from the issue timeline order above.
+  ...(await vi.importActual<
+    typeof import("@multica/core/issues/stores/thread-timeline-display-store")
+  >("@multica/core/issues/stores/thread-timeline-display-store")),
   // Real store: the run dialog's insight-tabs switch (M-774). Persistence is a
   // no-op under jsdom, and the default is on, which is what these tests expect.
   ...(await vi.importActual<

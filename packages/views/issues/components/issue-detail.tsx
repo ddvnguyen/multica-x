@@ -199,6 +199,7 @@ import {
   useSubIssuesCollapseStore,
   useSubIssueDisplayStore,
   useTimelineDisplayStore,
+  useThreadTimelineDisplayStore,
   SUB_ISSUE_ROW_PROPERTY_KEYS,
   type SubIssueRowProperties,
   type SubIssueRowPropertyKey,
@@ -466,9 +467,13 @@ export { groupSubIssuesByStage, epicStageSummary };
 // visible exactly where the cost is paid.
 type MoctT = ReturnType<typeof useT<"moct">>["t"];
 
-function TimelineOrderToggle({ tMoct }: { tMoct: MoctT }) {
-  const order = useTimelineDisplayStore((s) => s.order);
-  const toggleOrder = useTimelineDisplayStore((s) => s.toggleOrder);
+function TimelineOrderToggle({ tMoct, isThread = false }: { tMoct: MoctT; isThread?: boolean }) {
+  const issueOrder = useTimelineDisplayStore((s) => s.order);
+  const issueToggle = useTimelineDisplayStore((s) => s.toggleOrder);
+  const threadOrder = useThreadTimelineDisplayStore((s) => s.order);
+  const threadToggle = useThreadTimelineDisplayStore((s) => s.toggleOrder);
+  const order = isThread ? threadOrder : issueOrder;
+  const toggleOrder = isThread ? threadToggle : issueToggle;
   const newestFirst = order === "newest-first";
   return (
     <button
@@ -1912,7 +1917,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // coalescing, thread nesting and every id-based lookup keep working on the
   // same rows, just in the opposite page order. The activity stream keeps its
   // own most-recent-first order.
-  const timelineNewestFirst = useTimelineDisplayStore((s) => s.order === "newest-first");
+  const issueTimelineNewestFirst = useTimelineDisplayStore((s) => s.order === "newest-first");
+  const threadTimelineNewestFirst = useThreadTimelineDisplayStore((s) => s.order === "newest-first");
+  const timelineNewestFirst = isThread ? threadTimelineNewestFirst : issueTimelineNewestFirst;
   const items = useMemo<TimelineItem[]>(
     () => timelineNewestFirst && effectiveTimelineFilter !== "activity" ? [...filteredItems].reverse() : filteredItems,
     [filteredItems, timelineNewestFirst, effectiveTimelineFilter],
@@ -4023,7 +4030,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 the actions shows only while one of them does. */}
             {/* Reading order lives in the header bar (Threads and issue page
                 alike), apart from the Activity section title. */}
-            <TimelineOrderToggle tMoct={tMoct2} />
+            <TimelineOrderToggle tMoct={tMoct2} isThread={isThread} />
             {!guest && (
               <div className="flex items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
                 {descLive && (
@@ -4691,7 +4698,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 {!isThread && (
                   <h2 className="text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
                 )}
-                {showTimelineFilter && (
+                {!isThread && showTimelineFilter && (
                   <div
                     role="tablist"
                     aria-label={t(($) => $.timeline.filter_label)}

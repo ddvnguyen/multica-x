@@ -91,6 +91,10 @@ export {
   type TimelineOrder,
 } from "./timeline-display-store";
 export {
+  useThreadTimelineDisplayStore,
+  type ThreadTimelineOrder,
+} from "./thread-timeline-display-store";
+export {
   useSubIssueDisplayStore,
   SUB_ISSUE_ROW_PROPERTY_KEYS,
   DEFAULT_SUB_ISSUE_ROW_PROPERTIES,
