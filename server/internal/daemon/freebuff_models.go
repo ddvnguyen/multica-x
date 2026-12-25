@@ -47,6 +47,8 @@ func (d *Daemon) discoverFreebuffModelList(ctx context.Context, rt Runtime, requ
 	}
 	merged, err := discoverFreebuffCatalogs(ctx, rt.ID, ids, startFreebuffAccount)
 	if err != nil {
+		d.logger.Error("freebuff model discovery failed for all accounts",
+			"runtime_id", rt.ID, "error", err)
 		d.reportModelListResult(ctx, rt, requestID, map[string]any{
 			"status":    "failed",
 			"supported": supported,
