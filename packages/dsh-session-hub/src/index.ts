@@ -33,7 +33,8 @@ export const name = 'dsh-session-hub'
 export const inject = ['webServer', 'connection', 'connection.authentication'] as const
 
 const ROOT = '/multica/session-hub'
-const SESSIONS_PREFIX = `${ROOT}/sessions/`
+// A prefix route matches its path and anything below it, so no trailing slash.
+const SESSIONS_PREFIX = `${ROOT}/sessions`
 const HEALTH_PATH = `${ROOT}/health`
 const SESSION_ROUTE = /^\/multica\/session-hub\/sessions\/([^/]+)\/events$/
 const DEFAULT_MAX_BODY_BYTES = 32 * 1024 * 1024
@@ -69,8 +70,8 @@ function intParam(value: string | null, fallback: number, max: number): number {
 export function apply(ctx: HubContext, rawConfig?: unknown): void {
   const config = resolveConfig(rawConfig)
   const cursors = new CursorStore(config.cursorPath)
-  void cursors.load()
   const hub = new HubService(ctx, cursors)
+  void hub.start(cursors.load()).catch(() => {})
 
   ctx.effect(() => {
     const off = ctx.webServer.register({

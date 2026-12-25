@@ -34,6 +34,7 @@ function makeServices() {
     flush: vi.fn(async () => { flushes.push('flush'); return true }),
   }
   const data = {
+    flush: vi.fn(async () => {}),
     open: vi.fn(async (id: string, opts: { mode: string }) => {
       if (opts.mode === 'read') {
         if (id === 'missing') throw new Error('not found')
@@ -143,7 +144,106 @@ describe('session hub (M-966)', () => {
     await reloaded.load()
     const hub2 = new HubService(makeCtx(makeServices()).ctx, reloaded)
     expect((await hub2.ingest('sess-1', body)).accepted).toBe(0)
-    expect(JSON.parse(await readFile(cursorPath, 'utf8'))['sess-1']).toBe(2)
+    expect(JSON.parse(await readFile(cursorPath, 'utf8'))['sess-1'].seq).toBe(2)
+  })
+
+  it('appends message events with their surface fields', async () => {
+    const services = makeServices()
+    const append = vi.spyOn(services.session, 'append')
+    const cursors = new CursorStore(join(dir, 'cursors.json'))
+    await cursors.load()
+    const hub = new HubService(makeCtx(services).ctx, cursors)
+    await hub.ingest('sess-1', parseIngestBody({ events: [
+      { type: 'system/message', seq: 0, data: { n: 0 }, surfaceOp: 'append' },
+      { type: 'tool/result', seq: 1, data: { n: 1 }, surfaceOp: 'append', sourceEventSeqs: [0] },
+      { type: 'turn/start', seq: 2, data: { n: 2 } },
+    ] }))
+    expect(append.mock.calls as unknown[][]).toEqual([
+      ['system/message', { n: 0 }, { surfaceOp: 'append' }],
+      ['tool/result', { n: 1 }, { surfaceOp: 'append', sourceEventSeqs: [0] }],
+      ['turn/start', { n: 2 }],
+    ])
+  })
+
+  it('creates an unknown session without a restore marker', async () => {
+    const services = makeServices()
+    services.data.open.mockRejectedValueOnce(new Error('not found'))
+    const cursors = new CursorStore(join(dir, 'cursors.json'))
+    await cursors.load()
+    await new HubService(makeCtx(services).ctx, cursors).ingest('sess-1', { events: [{ type: 'turn/start', seq: 0, data: {} }] })
+    expect(services.sessions.prepare as unknown as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(services.data, { mode: 'create' })
+    expect(services.data.flush).not.toHaveBeenCalled()
+  })
+
+  it('stores the restore marker and shifts later seq references past it', async () => {
+    const services = makeServices()
+    const append = vi.spyOn(services.session, 'append')
+    const path = join(dir, 'cursors.json')
+    const cursors = new CursorStore(path)
+    await cursors.load()
+    const event = (seq: number) => ({ type: 'user/message', seq, data: {}, surfaceOp: 'append' as const })
+    await new HubService(makeCtx(services).ctx, cursors).ingest('sess-1', { events: [event(0), event(1)] })
+
+    // Hub restart: restoring adds one local-only marker at seq 2.
+    services.log.push({ type: 'session/end-seed', seq: 2, time: 0, data: {} })
+    const hub = new HubService(makeCtx(services).ctx, cursors)
+    await hub.ingest('sess-1', { events: [
+      event(2),
+      { ...event(3), surfaceOp: { op: 'replace', startSeq: 1, endSeq: 2 }, sourceEventSeqs: [1, 2] },
+    ] })
+    expect(services.data.flush).toHaveBeenCalled()
+    expect((append.mock.calls as unknown[][]).at(-1)![2]).toEqual({
+      surfaceOp: { op: 'replace', startSeq: 1, endSeq: 3 },
+      sourceEventSeqs: [1, 3],
+    })
+    await new Promise(resolve => setTimeout(resolve, 50))
+    const reloaded = new CursorStore(path)
+    await reloaded.load()
+    expect(reloaded.local('sess-1', 3)).toBe(4)
+  })
+
+  it('writes a turn cut off by a restart to storage until it ends', async () => {
+    const services = makeServices()
+    const path = join(dir, 'cursors.json')
+    const cursors = new CursorStore(path)
+    await cursors.load()
+    await new HubService(makeCtx(services).ctx, cursors).ingest('sess-1', { events: [{ type: 'turn/start', seq: 0, data: {} }] })
+
+    const stored: unknown[] = []
+    const handle = {
+      read: vi.fn(async () => ({ events: [...services.log] })),
+      append: vi.fn(async (events: unknown[]) => { stored.push(...events) }),
+      flush: vi.fn(async () => {}),
+      close: vi.fn(async () => {}),
+    }
+    const persistence = { open: vi.fn(async () => handle) }
+    const { ctx } = makeCtx(services)
+    const get = ctx.get.bind(ctx)
+    ctx.get = (name: string) => (name === 'sessionPersistence' ? persistence : get(name))
+    const hub = new HubService(ctx, cursors)
+    await hub.start(Promise.resolve())
+    expect(persistence.open).toHaveBeenCalledWith('sess-1', 'write')
+
+    services.data.open.mockClear()
+    await hub.ingest('sess-1', { events: [
+      { type: 'step/start', seq: 1, data: {} },
+      { type: 'turn/end', seq: 2, data: {} },
+    ] })
+    expect(stored).toMatchObject([{ type: 'step/start', seq: 1 }, { type: 'turn/end', seq: 2 }])
+    expect(services.data.open).not.toHaveBeenCalled() // opening a Session would close the turn
+    expect(handle.close).toHaveBeenCalled()
+    expect(cursors.unfinished()).toEqual([])
+  })
+
+  it('rejects a new session that starts part-way', async () => {
+    const services = makeServices()
+    services.data.open.mockRejectedValueOnce(new Error('not found'))
+    const cursors = new CursorStore(join(dir, 'cursors.json'))
+    await cursors.load()
+    const hub = new HubService(makeCtx(services).ctx, cursors)
+    await expect(hub.ingest('sess-1', { events: [{ type: 'turn/start', seq: 7, data: {} }] }))
+      .rejects.toMatchObject({ status: 409 })
+    expect(services.data.create).not.toHaveBeenCalled()
   })
 
   it('reads events back in the multica-be response shape', async () => {
@@ -160,7 +260,7 @@ describe('session hub (M-966)', () => {
     const services = makeServices()
     const { ctx, routes } = makeCtx(services)
     apply(ctx, { token: 'tok', cursorPath: join(dir, 'routes.json') })
-    const prefix = routes.get('/multica/session-hub/sessions/')!
+    const prefix = routes.get('/multica/session-hub/sessions')!
     expect(prefix).toBeTypeOf('function')
     expect(routes.get('/multica/session-hub/health')).toBeTypeOf('function')
 
