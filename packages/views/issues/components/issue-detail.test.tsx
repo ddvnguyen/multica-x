@@ -6130,6 +6130,31 @@ describe("IssueDetail (shared)", () => {
     }
   });
 
+  describe("thread variant hides activity and subscribe (M-1062)", () => {
+    function renderThread() {
+      const queryClient = createTestQueryClient();
+      return render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" variant="thread" />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+    }
+
+    it("shows no Subscribe control and no activity stream in a thread", async () => {
+      const { container } = renderThread();
+      await waitFor(() => {
+        expect(screen.getByText("Started working on this")).toBeInTheDocument();
+      });
+      expect(screen.queryByText("Subscribe")).toBeNull();
+      expect(screen.queryByText("Unsubscribe")).toBeNull();
+      expect(container.querySelector("[data-activity-stream]")).toBeNull();
+      // Filter tabs are not rendered in thread mode.
+      expect(screen.queryByRole("tablist")).toBeNull();
+    });
+  });
+
 });
 
 describe("groupSubIssuesByStage", () => {

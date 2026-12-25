@@ -8,8 +8,9 @@ import { defaultStorage } from "../../platform/storage";
  * Mirrors `useTimelineDisplayStore` but is persisted under its own key so a
  * Threads conversation does not share its reading-order preference with the
  * issue-detail Activity timeline (M-1062, Owner decision: comment order is
- * separate between the two views). Defaults to newest-first, since Threads
- * is a chat-like surface where the latest entry is what matters.
+ * separate between the two views). Defaults to oldest-first, matching the
+ * long-standing issue-timeline behaviour; Threads is chat-like but keeps
+ * the same default so the preference stays invisible until changed.
  */
 export type ThreadTimelineOrder = "oldest-first" | "newest-first";
 

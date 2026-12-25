@@ -1894,8 +1894,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return { discussionCount: discussion, processEventCount: processEvents };
   }, [allItems]);
   const showTimelineFilter = discussionCount > 0 && processEventCount > 0;
-  const effectiveTimelineFilter: TimelineFilter =
-    !showTimelineFilter ? "all" : timelineFilter;
+  // Threads are a chat-like surface: they never show the Activity stream,
+  // so force the comments-only filter there regardless of the (hidden) tabs.
+  const effectiveTimelineFilter: TimelineFilter = isThread
+    ? "comments"
+    : !showTimelineFilter
+      ? "all"
+      : timelineFilter;
   const activityTabCount = processEventCount + activityCommentEntries.length;
   const filteredItems = useMemo<TimelineItem[]>(() => {
     if (effectiveTimelineFilter === "all") return allItems;
@@ -4689,10 +4694,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               arrived from the inbox notification meets it before the run. */}
           {mmxAskPlanEnabled && <AskPlanPanel issueId={id} />}
 
-          <div className="my-8 max-md:my-4 border-t" />
+          {!isThread && <div className="my-8 max-md:my-4 border-t" />}
 
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
+            {!isThread && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1">
                 {!isThread && (
@@ -4869,6 +4875,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 )}
               </div>
             </div>
+            )}
 
             <PinnedComments comments={pinnedComments} onJump={jumpToPinnedComment} />
 
