@@ -428,7 +428,7 @@ function RuntimeProperties({
           <RuntimeConcurrencyField runtime={runtime} canEdit={canEditRuntime} />
         </div>
       </ObjectPanelSection>
-      <MachineRuntimeLimitField runtime={runtime} canEdit={!!isRuntimeOwner} />
+      <MachineRuntimeLimitField runtime={runtime} canEdit={canEditVisibility} />
       <ObjectPanelSection title={t(($) => $.session_policy.title)}>
         <div className="px-3 py-2.5">
           <SessionPolicyEditor

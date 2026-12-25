@@ -287,6 +287,7 @@ func addMachineLimitTierMember(t *testing.T, wsID, actorID, tierID, runtimeID, m
 		newRequestAs(actorID, http.MethodPost, "/api/workspaces/"+wsID+"/tiers/"+tierID+"/members", map[string]any{
 			"runtime_id": runtimeID,
 			"model":      model,
+			"provider":   "machine_limit_test",
 		}),
 		"id", wsID, "tierId", tierID)).Want(http.StatusCreated)
 }
