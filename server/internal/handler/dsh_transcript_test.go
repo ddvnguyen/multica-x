@@ -58,38 +58,30 @@ func userMessagesRequest(t *testing.T, taskID string) *http.Request {
 	return req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, memberRow))
 }
 
-// TestReportTaskMessagesDshSinkKeepsQuestionsOnly pins the M-102 drain-path
-// gate: a dsh-runtime task's transcript frames become no rows and no events,
-// while its question rows (the ask/plan control plane) persist and publish.
-func TestReportTaskMessagesDshSinkKeepsQuestionsOnly(t *testing.T) {
+// TestReportTaskMessagesDshKeepsAllFrames (M-966): a configured session store
+// must not drop a dsh worker's frames — a remote machine's session is not in it,
+// so the rows are its only visible progress, and they win over the session read.
+func TestReportTaskMessagesDshKeepsAllFrames(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	ctx := context.Background()
-	taskID := seedDshTask(t, "dsh-sink")
+	taskID := seedDshTask(t, "dsh-remote")
 
-	// Store configured: sink behaviour (M-102) applies.
-	store := t.TempDir()
-	testHandler.dshSessionStore = store
+	testHandler.dshSessionStore = t.TempDir()
 	t.Cleanup(func() { testHandler.dshSessionStore = "" })
 
 	testutil.Call(t, testHandler.ReportTaskMessages, batchMessagesRequest(t, taskID, []any{
 		map[string]any{"seq": 1, "type": "text", "content": "working on it"},
 		map[string]any{"seq": 2, "type": "tool_use", "tool": "bash", "input": map[string]any{"command": "ls"}},
-		map[string]any{"seq": 3, "type": "question", "content": "Which plan?", "input": map[string]any{
-			"questions": []any{map[string]any{"question": "Approve this plan?"}},
-		}},
 	})).Want(http.StatusOK)
 
-	stored, err := testHandler.Queries.ListTaskMessages(ctx, util.MustParseUUID(taskID))
-	if err != nil {
-		t.Fatalf("list task messages: %v", err)
+	rec := testutil.Call(t, testHandler.ListTaskMessagesByUser, userMessagesRequest(t, taskID)).Want(http.StatusOK)
+	var payloads []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payloads); err != nil {
+		t.Fatalf("decode response: %v", err)
 	}
-	if len(stored) != 1 {
-		t.Fatalf("dsh sink persisted %d rows, want only the question", len(stored))
-	}
-	if stored[0].Type != "question" || stored[0].Seq != 3 {
-		t.Fatalf("persisted row = type %q seq %d, want the question at seq 3", stored[0].Type, stored[0].Seq)
+	if len(payloads) != 2 {
+		t.Fatalf("got %d transcript entries, want the 2 stored rows: %+v", len(payloads), payloads)
 	}
 }
 
