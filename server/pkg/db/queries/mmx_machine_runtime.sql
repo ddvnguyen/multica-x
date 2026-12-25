@@ -217,3 +217,80 @@ JOIN target t
 WHERE mt.runtime_id = r.id
   AND mt.model = sqlc.arg('model')
   AND mt.enabled;
+
+-- name: ClearMMXMachineMemberCooldowns :exec
+WITH target AS (
+    SELECT
+        r.owner_id,
+        r.daemon_id,
+        (
+            CASE
+                WHEN r.profile_id IS NOT NULL
+                    THEN 'profile:' || COALESCE(rp.source_profile_id, rp.id, r.profile_id)::text
+                ELSE 'provider:' || COALESCE(r.provider, '')
+            END
+        )::text AS runtime_key
+    FROM agent_runtime r
+    LEFT JOIN runtime_profile rp ON rp.id = r.profile_id
+    WHERE r.id = sqlc.arg('runtime_id')
+)
+UPDATE model_tier_member m
+SET cooldown_until = NULL,
+    idle_watchdog_strikes = 0,
+    updated_at = now()
+FROM agent_runtime r
+LEFT JOIN runtime_profile rp ON rp.id = r.profile_id
+JOIN target t
+  ON t.owner_id = r.owner_id
+ AND t.daemon_id = r.daemon_id
+ AND (
+     CASE
+         WHEN r.profile_id IS NOT NULL
+             THEN 'profile:' || COALESCE(rp.source_profile_id, rp.id, r.profile_id)::text
+         ELSE 'provider:' || COALESCE(r.provider, '')
+     END
+ ) = t.runtime_key
+WHERE m.runtime_id = r.id
+  AND m.model = sqlc.arg('model')
+  AND (
+      sqlc.arg('all_workspaces')::boolean
+      OR r.workspace_id = sqlc.arg('workspace_id')::uuid
+  );
+
+-- name: ClearMMXMachineTierCooldowns :exec
+WITH target AS (
+    SELECT
+        r.owner_id,
+        r.daemon_id,
+        (
+            CASE
+                WHEN r.profile_id IS NOT NULL
+                    THEN 'profile:' || COALESCE(rp.source_profile_id, rp.id, r.profile_id)::text
+                ELSE 'provider:' || COALESCE(r.provider, '')
+            END
+        )::text AS runtime_key
+    FROM agent_runtime r
+    LEFT JOIN runtime_profile rp ON rp.id = r.profile_id
+    WHERE r.id = sqlc.arg('runtime_id')
+)
+UPDATE model_tier mt
+SET cooldown_until = NULL,
+    updated_at = now()
+FROM agent_runtime r
+LEFT JOIN runtime_profile rp ON rp.id = r.profile_id
+JOIN target t
+  ON t.owner_id = r.owner_id
+ AND t.daemon_id = r.daemon_id
+ AND (
+     CASE
+         WHEN r.profile_id IS NOT NULL
+             THEN 'profile:' || COALESCE(rp.source_profile_id, rp.id, r.profile_id)::text
+         ELSE 'provider:' || COALESCE(r.provider, '')
+     END
+ ) = t.runtime_key
+WHERE mt.runtime_id = r.id
+  AND mt.model = sqlc.arg('model')
+  AND (
+      sqlc.arg('all_workspaces')::boolean
+      OR r.workspace_id = sqlc.arg('workspace_id')::uuid
+  );

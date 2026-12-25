@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -81,6 +82,21 @@ func (s *TaskService) checkMachineRuntimeLimitOnClaimMMX(ctx context.Context, qt
 	*detail = claimDecisionDetail{running: running, maxConcurrent: int64(limit)}
 	*outcome = claimOutcomeRuntimeNoCapacity
 	return true, nil
+}
+
+// propagateMachineCooldownAfterCommitMMX copies each failure's machine-wide
+// cooldown after the fail transaction committed. Propagation is best-effort:
+// a cross-workspace write must never abort or roll back the task failure, and
+// the resolver's read overlay covers the brief gap before these writes land.
+func (s *TaskService) propagateMachineCooldownAfterCommitMMX(ctx context.Context, tasks []db.AgentTaskQueue) {
+	for _, task := range tasks {
+		if err := s.propagateMachineCooldownFromTaskMMX(ctx, s.Queries, task); err != nil {
+			slog.Warn("machine cooldown propagation failed",
+				"task_id", util.UUIDToString(task.ID),
+				"error", err,
+			)
+		}
+	}
 }
 
 // propagateMachineCooldownFromTaskMMX copies a quota cooldown armed on the

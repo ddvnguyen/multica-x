@@ -1694,7 +1694,8 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 // next tier). Idempotent when nothing is armed.
 func (h *Handler) ClearModelTierCooldown(w http.ResponseWriter, r *http.Request) {
 	workspaceID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin"); !ok {
+	caller, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin")
+	if !ok {
 		return
 	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
@@ -1705,7 +1706,8 @@ func (h *Handler) ClearModelTierCooldown(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	if _, err := h.Queries.GetModelTierInWorkspace(r.Context(), db.GetModelTierInWorkspaceParams{ID: tierUUID, WorkspaceID: wsUUID}); err != nil {
+	tier, err := h.Queries.GetModelTierInWorkspace(r.Context(), db.GetModelTierInWorkspaceParams{ID: tierUUID, WorkspaceID: wsUUID})
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "tier not found")
 			return
@@ -1713,6 +1715,9 @@ func (h *Handler) ClearModelTierCooldown(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
 	}
+	// Always run the tier-scoped clear first (clears the tier's own row and all
+	// its member rows regardless of runtime), then the machine-wide clear for
+	// cross-workspace propagation.
 	if err := h.Queries.ClearModelTierCooldowns(r.Context(), tierUUID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to clear tier cooldown")
 		return
@@ -1721,7 +1726,11 @@ func (h *Handler) ClearModelTierCooldown(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to clear tier member cooldowns")
 		return
 	}
-	tier, err := h.Queries.GetModelTierInWorkspace(r.Context(), db.GetModelTierInWorkspaceParams{ID: tierUUID, WorkspaceID: wsUUID})
+	if _, err := h.clearMachineCooldownRowsMMX(r.Context(), r, wsUUID, tier, caller); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to clear machine cooldown")
+		return
+	}
+	tier, err = h.Queries.GetModelTierInWorkspace(r.Context(), db.GetModelTierInWorkspaceParams{ID: tierUUID, WorkspaceID: wsUUID})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
