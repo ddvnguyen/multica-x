@@ -2152,6 +2152,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// M-965 (S3): MMX module gates — off state answers 404.
 					r.With(h.RequireMmxTiers).Get("/tiers", h.ListModelTiers)
 					r.With(h.RequireMmxTiers).Get("/tiers/roles", h.ListTierRoles)
+					// S3 (M-1135): workspace config inheritance link.
+					r.Get("/config-link", h.GetWorkspaceConfigLink)
 					r.With(h.RequireMmxTiers).Get("/tiers/{tierId}/members", h.ListModelTierMembers)
 					r.Get("/presets", h.ListAgentPresets)
 					// Installed Plugins are member-visible so a member can
@@ -2243,6 +2245,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// Model tiers (M-350). Curating the tier list is an admin
 					// action; agents pick from it in M-351.
 					r.With(h.RequireMmxTiers).Post("/tiers", h.CreateModelTier)
+					// S3 (M-1135): link/unlink workspace config inheritance.
+					r.Post("/config-link", h.CreateWorkspaceConfigLink)
+					r.Delete("/config-link", h.DeleteWorkspaceConfigLink)
 					r.Post("/presets", h.CreateAgentPreset)
 					r.Put("/presets/{presetId}", h.UpdateAgentPreset)
 					r.Delete("/presets/{presetId}", h.DeleteAgentPreset)

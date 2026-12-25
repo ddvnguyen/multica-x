@@ -1273,6 +1273,7 @@ func (h *Handler) CreateTierRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create role")
 		return
 	}
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	h.tierRoleList(w, r, wsUUID)
 }
 
@@ -1304,9 +1305,16 @@ func (h *Handler) RenameTierRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "role must be lowercase letters, digits or hyphens, up to 40 chars")
 		return
 	}
-	if _, err := h.Queries.GetTierRole(r.Context(), db.GetTierRoleParams{WorkspaceID: wsUUID, Key: oldKey}); err != nil {
+	roleRow, err := h.Queries.GetTierRole(r.Context(), db.GetTierRoleParams{WorkspaceID: wsUUID, Key: oldKey})
+	if err != nil {
 		writeError(w, http.StatusNotFound, "role not found")
 		return
+	}
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && roleRow.SourceRoleID.Valid {
+		if _, serr := h.Queries.GetTierRoleByID(r.Context(), roleRow.SourceRoleID); serr == nil {
+			writeError(w, http.StatusConflict, "tier role is managed by its source workspace")
+			return
+		}
 	}
 	if newKey == oldKey {
 		h.tierRoleList(w, r, wsUUID)
@@ -1372,6 +1380,7 @@ func (h *Handler) RenameTierRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to rename role")
 		return
 	}
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	h.tierRoleList(w, r, wsUUID)
 }
 
@@ -1390,6 +1399,14 @@ func (h *Handler) DeleteTierRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := canonicalTierRole(strings.TrimSpace(chi.URLParam(r, "roleKey")))
+	if roleRow, err := h.Queries.GetTierRole(r.Context(), db.GetTierRoleParams{WorkspaceID: wsUUID, Key: key}); err == nil {
+		if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && roleRow.SourceRoleID.Valid {
+			if _, serr := h.Queries.GetTierRoleByID(r.Context(), roleRow.SourceRoleID); serr == nil {
+				writeError(w, http.StatusConflict, "tier role is managed by its source workspace")
+				return
+			}
+		}
+	}
 	inUse, err := h.Queries.CountTiersUsingRole(r.Context(), db.CountTiersUsingRoleParams{
 		WorkspaceID: wsUUID, Role: key,
 	})
@@ -1423,6 +1440,7 @@ func (h *Handler) DeleteTierRole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "role not found")
 		return
 	}
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	h.tierRoleList(w, r, wsUUID)
 }
 
@@ -1487,6 +1505,7 @@ func (h *Handler) CreateModelTier(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.RoleSettings = tierRoleSettings(rows)
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	writeJSON(w, http.StatusCreated, response)
 }
 
@@ -1531,6 +1550,14 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 		}
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
+	}
+	// S3 (M-1135): a tier copied from a source workspace is read-only while
+	// the source row exists.
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && existing.SourceTierID.Valid {
+		if _, serr := h.Queries.GetModelTierByID(r.Context(), existing.SourceTierID); serr == nil {
+			writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+			return
+		}
 	}
 	var in modelTierInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -1682,6 +1709,7 @@ func (h *Handler) UpdateModelTier(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.RoleSettings = tierRoleSettings(rows)
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -1780,6 +1808,12 @@ func (h *Handler) DeleteModelTier(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
 	}
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && existing.SourceTierID.Valid {
+		if _, serr := h.Queries.GetModelTierByID(r.Context(), existing.SourceTierID); serr == nil {
+			writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+			return
+		}
+	}
 	// M-423: deleting a manual-only tier drops owner-only protection — owner
 	// only (admin gets 403).
 	if existing.ManualOnly && caller.Role != "owner" {
@@ -1807,6 +1841,7 @@ func (h *Handler) DeleteModelTier(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to delete tier")
 		return
 	}
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1878,6 +1913,18 @@ func (h *Handler) ReorderModelTiers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// S3: reordering managed copies is not allowed.
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) {
+		for _, s := range req.IDs {
+			tu, _ := parseUUIDStrict(strings.TrimSpace(s))
+			if t, err := h.Queries.GetModelTierByID(r.Context(), tu); err == nil && t.SourceTierID.Valid {
+				if _, serr := h.Queries.GetModelTierByID(r.Context(), t.SourceTierID); serr == nil {
+					writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+					return
+				}
+			}
+		}
+	}
 	if role != "" {
 		// A role reorder may only reorder that role's own list (M-498 review):
 		// an id outside it would silently join the role through the upsert,
@@ -1923,6 +1970,7 @@ func (h *Handler) ReorderModelTiers(w http.ResponseWriter, r *http.Request) {
 			}
 			return out[i].CreatedAt < out[j].CreatedAt
 		})
+		syncLinkedWorkspaces(r.Context(), h, wsUUID)
 		writeJSON(w, http.StatusOK, map[string]any{"tiers": withRoleIdx(out, roleIdx)})
 		return
 	}
@@ -1948,6 +1996,7 @@ func (h *Handler) ReorderModelTiers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.attachTierRoleSettings(out, roleRows)
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	writeJSON(w, http.StatusOK, map[string]any{"tiers": out})
 }
 
@@ -2236,6 +2285,13 @@ func (h *Handler) CreateModelTierMember(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
 	}
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && tier.SourceTierID.Valid {
+		if _, serr := h.Queries.GetModelTierByID(r.Context(), tier.SourceTierID); serr == nil {
+			writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+			return
+		}
+	}
+
 	var in modelTierMemberInput
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -2260,6 +2316,7 @@ func (h *Handler) CreateModelTierMember(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	h.syncTierLegacyFromMembers(r, tier)
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	writeJSON(w, http.StatusCreated, modelTierMemberToResponse(created))
 }
 
@@ -2289,6 +2346,13 @@ func (h *Handler) UpdateModelTierMember(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
 	}
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && tier.SourceTierID.Valid {
+		if _, serr := h.Queries.GetModelTierByID(r.Context(), tier.SourceTierID); serr == nil {
+			writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+			return
+		}
+	}
+
 	existing, err := h.Queries.GetModelTierMemberInTier(r.Context(), db.GetModelTierMemberInTierParams{ID: memberUUID, TierID: tierUUID})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -2361,6 +2425,7 @@ func (h *Handler) UpdateModelTierMember(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	h.syncTierLegacyFromMembers(r, tier)
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	writeJSON(w, http.StatusOK, modelTierMemberToResponse(updated))
 }
 
@@ -2390,6 +2455,13 @@ func (h *Handler) DeleteModelTierMember(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
 	}
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && tier.SourceTierID.Valid {
+		if _, serr := h.Queries.GetModelTierByID(r.Context(), tier.SourceTierID); serr == nil {
+			writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+			return
+		}
+	}
+
 	if _, err := h.Queries.GetModelTierMemberInTier(r.Context(), db.GetModelTierMemberInTierParams{ID: memberUUID, TierID: tierUUID}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "member not found")
@@ -2403,6 +2475,7 @@ func (h *Handler) DeleteModelTierMember(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	h.syncTierLegacyFromMembers(r, tier)
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -2428,6 +2501,13 @@ func (h *Handler) ReorderModelTierMembers(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
 	}
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && tier.SourceTierID.Valid {
+		if _, serr := h.Queries.GetModelTierByID(r.Context(), tier.SourceTierID); serr == nil {
+			writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+			return
+		}
+	}
+
 	var req struct {
 		IDs []string `json:"ids"`
 	}
@@ -2459,6 +2539,7 @@ func (h *Handler) ReorderModelTierMembers(w http.ResponseWriter, r *http.Request
 		return
 	}
 	h.syncTierLegacyFromMembers(r, tier)
+	syncLinkedWorkspaces(r.Context(), h, wsUUID)
 	members, err := h.Queries.ListModelTierMembers(r.Context(), tierUUID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list tier members")

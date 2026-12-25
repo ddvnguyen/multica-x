@@ -2135,6 +2135,7 @@ type ModelTier struct {
 	CostModel             string             `json:"cost_model"`
 	CostConfig            []byte             `json:"cost_config"`
 	FirstOutputTimeoutSec pgtype.Int4        `json:"first_output_timeout_sec"`
+	SourceTierID          pgtype.UUID        `json:"source_tier_id"`
 }
 
 type ModelTierMember struct {
@@ -2785,11 +2786,12 @@ type ThemeStoreDownload struct {
 }
 
 type TierRole struct {
-	ID          pgtype.UUID        `json:"id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Key         string             `json:"key"`
-	Position    int32              `json:"position"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	ID           pgtype.UUID        `json:"id"`
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	Key          string             `json:"key"`
+	Position     int32              `json:"position"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	SourceRoleID pgtype.UUID        `json:"source_role_id"`
 }
 
 type TierSessionLease struct {
@@ -3053,6 +3055,13 @@ type WorkspaceComposioConnection struct {
 	LastUsedAt         pgtype.Timestamptz `json:"last_used_at"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
+type WorkspaceConfigLink struct {
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	SourceWorkspaceID pgtype.UUID        `json:"source_workspace_id"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 }
 
 type WorkspaceInvitation struct {

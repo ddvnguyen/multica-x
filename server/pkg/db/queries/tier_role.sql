@@ -22,8 +22,8 @@ ON CONFLICT DO NOTHING;
 -- a tier never keeps a position in a role that no longer exists.
 
 -- name: CreateTierRole :one
-INSERT INTO tier_role (workspace_id, key, position)
-VALUES ($1, $2, $3)
+INSERT INTO tier_role (workspace_id, key, position, source_role_id)
+VALUES ($1, $2, $3, sqlc.narg('source_role_id')::uuid)
 RETURNING *;
 
 -- name: GetTierRole :one
@@ -51,3 +51,7 @@ WHERE workspace_id = @workspace_id AND @old_key::text = ANY(roles);
 -- name: CountTiersUsingRole :one
 SELECT COUNT(*)::int AS tier_count FROM model_tier_role
 WHERE workspace_id = $1 AND role = $2;
+
+-- name: GetTierRoleByID :one
+SELECT * FROM tier_role
+WHERE id = $1;
