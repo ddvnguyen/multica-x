@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -489,10 +490,10 @@ func (s *TaskService) resolveAgentTierForConversation(ctx context.Context, agent
 	if res, ok := s.boundTierResolution(ctx, agent, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf, memberOf); ok {
 		return res, nil
 	}
-	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
+	if res, ok := firstTierMemberWithCapacity(ctx, s.FeatureFlags, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
 		return tierResolutionForMember(res, false, !res.tier.Quality.Valid), nil
 	}
-	if res, ok := fallbackTierMember(ctx, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf, costOf); ok {
+	if res, ok := fallbackTierMember(ctx, s.FeatureFlags, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf, costOf); ok {
 		return tierResolutionForMember(res, true, !res.tier.Quality.Valid), nil
 	}
 	return none, errNoTierCapacity
@@ -815,33 +816,33 @@ func (s *TaskService) batchTierMembersAndRuntimes(ctx context.Context, tiers []d
 	return membersByTier, runtimes
 }
 
-func firstTierMemberWithCapacity(ctx context.Context, q *db.Queries, tiers []db.ModelTier, membersByTier map[string][]db.ModelTierMember, runtimes map[string]db.AgentRuntime, now time.Time) (tierMemberAvailability, bool) {
+func firstTierMemberWithCapacity(ctx context.Context, flags *featureflag.Service, q *db.Queries, tiers []db.ModelTier, membersByTier map[string][]db.ModelTierMember, runtimes map[string]db.AgentRuntime, now time.Time) (tierMemberAvailability, bool) {
 	for _, t := range tiers {
-		if av, ok := tierMemberCapacity(ctx, q, t, membersByTier, runtimes, now); ok {
+		if av, ok := tierMemberCapacity(ctx, flags, q, t, membersByTier, runtimes, now); ok {
 			return av, true
 		}
 	}
 	return tierMemberAvailability{}, false
 }
 
-func tierMemberCapacity(ctx context.Context, q *db.Queries, t db.ModelTier, membersByTier map[string][]db.ModelTierMember, runtimes map[string]db.AgentRuntime, now time.Time) (tierMemberAvailability, bool) {
+func tierMemberCapacity(ctx context.Context, flags *featureflag.Service, q *db.Queries, t db.ModelTier, membersByTier map[string][]db.ModelTierMember, runtimes map[string]db.AgentRuntime, now time.Time) (tierMemberAvailability, bool) {
 	members := membersByTier[util.UUIDToString(t.ID)]
 	if len(members) == 0 {
 		// Legacy tier without members: use tier-level fields.
-		if av, ok := tierCapacity(ctx, q, t, runtimes, now); ok {
+		if av, ok := tierCapacity(ctx, flags, q, t, runtimes, now); ok {
 			return tierMemberAvailability{tier: av.tier, runtime: av.runtime, legacy: true}, true
 		}
 		return tierMemberAvailability{}, false
 	}
 	for _, m := range members {
-		if av, ok := memberCapacity(ctx, q, t, m, runtimes, now); ok {
+		if av, ok := memberCapacity(ctx, flags, q, t, m, runtimes, now); ok {
 			return av, true
 		}
 	}
 	return tierMemberAvailability{}, false
 }
 
-func memberCapacity(ctx context.Context, q *db.Queries, t db.ModelTier, m db.ModelTierMember, runtimes map[string]db.AgentRuntime, now time.Time) (tierMemberAvailability, bool) {
+func memberCapacity(ctx context.Context, flags *featureflag.Service, q *db.Queries, t db.ModelTier, m db.ModelTierMember, runtimes map[string]db.AgentRuntime, now time.Time) (tierMemberAvailability, bool) {
 	if !m.Enabled {
 		return tierMemberAvailability{}, false
 	}
@@ -858,14 +859,14 @@ func memberCapacity(ctx context.Context, q *db.Queries, t db.ModelTier, m db.Mod
 	// M-887: the member's own quota and the runtime's host cap are both
 	// honoured through the shared formula; a runtime at cap is no free slot
 	// even when this member has never run.
-	free, err := MemberFreeSlots(ctx, q, m, rt)
+	free, err := MemberFreeSlots(ctx, flags, q, m, rt)
 	if err != nil || free <= 0 {
 		return tierMemberAvailability{}, false
 	}
 	return tierMemberAvailability{tier: t, member: m, runtime: rt}, true
 }
 
-func tierCapacity(ctx context.Context, q *db.Queries, t db.ModelTier, runtimes map[string]db.AgentRuntime, now time.Time) (tierAvailability, bool) {
+func tierCapacity(ctx context.Context, flags *featureflag.Service, q *db.Queries, t db.ModelTier, runtimes map[string]db.AgentRuntime, now time.Time) (tierAvailability, bool) {
 	if tierCoolingDown(t.CooldownUntil, now) {
 		return tierAvailability{}, false
 	}
@@ -876,7 +877,7 @@ func tierCapacity(ctx context.Context, q *db.Queries, t db.ModelTier, runtimes m
 	if !isRuntimeClaimable(rt) {
 		return tierAvailability{}, false
 	}
-	free, err := LegacyTierFreeSlots(ctx, q, t, rt)
+	free, err := LegacyTierFreeSlots(ctx, flags, q, t, rt)
 	if err != nil || free <= 0 {
 		return tierAvailability{}, false
 	}
@@ -888,16 +889,16 @@ func (s *TaskService) batchTierRuntimes(ctx context.Context, tiers []db.ModelTie
 	return runtimes
 }
 
-func firstTierWithCapacity(ctx context.Context, q *db.Queries, tiers []db.ModelTier, runtimes map[string]db.AgentRuntime, now time.Time) (tierAvailability, bool) {
+func firstTierWithCapacity(ctx context.Context, flags *featureflag.Service, q *db.Queries, tiers []db.ModelTier, runtimes map[string]db.AgentRuntime, now time.Time) (tierAvailability, bool) {
 	for _, t := range tiers {
-		if av, ok := tierCapacity(ctx, q, t, runtimes, now); ok {
+		if av, ok := tierCapacity(ctx, flags, q, t, runtimes, now); ok {
 			return av, true
 		}
 	}
 	return tierAvailability{}, false
 }
 
-func fallbackTierMember(ctx context.Context, q *db.Queries, tiers []db.ModelTier, membersByTier map[string][]db.ModelTierMember, runtimes map[string]db.AgentRuntime, required int, now time.Time, idxOf func(db.ModelTier) int32, costOf func(db.ModelTier) float64) (tierMemberAvailability, bool) {
+func fallbackTierMember(ctx context.Context, flags *featureflag.Service, q *db.Queries, tiers []db.ModelTier, membersByTier map[string][]db.ModelTierMember, runtimes map[string]db.AgentRuntime, required int, now time.Time, idxOf func(db.ModelTier) int32, costOf func(db.ModelTier) float64) (tierMemberAvailability, bool) {
 	// M-914: a busy/cooling measured set must not strand free unrated tiers.
 	// Unknown (quality NULL) tiers are never eligible at or above the floor,
 	// so they only run here — measured tiers below the floor first (highest
@@ -916,7 +917,7 @@ func fallbackTierMember(ctx context.Context, q *db.Queries, tiers []db.ModelTier
 		if t.ManualOnly {
 			continue
 		}
-		if av, ok := tierMemberCapacity(ctx, q, t, membersByTier, runtimes, now); ok {
+		if av, ok := tierMemberCapacity(ctx, flags, q, t, membersByTier, runtimes, now); ok {
 			return av, true
 		}
 	}
@@ -933,7 +934,7 @@ func fallbackTierMember(ctx context.Context, q *db.Queries, tiers []db.ModelTier
 			if t.ManualOnly {
 				continue
 			}
-			if av, ok := tierMemberCapacity(ctx, q, t, membersByTier, runtimes, now); ok {
+			if av, ok := tierMemberCapacity(ctx, flags, q, t, membersByTier, runtimes, now); ok {
 				return av, true
 			}
 		}
@@ -958,7 +959,7 @@ func sunkFirst(tiers []db.ModelTier, sunk func(db.ModelTier) bool) []db.ModelTie
 	return out
 }
 
-func fallbackTier(ctx context.Context, q *db.Queries, tiers []db.ModelTier, runtimes map[string]db.AgentRuntime, required int, now time.Time) (tierAvailability, bool) {
+func fallbackTier(ctx context.Context, flags *featureflag.Service, q *db.Queries, tiers []db.ModelTier, runtimes map[string]db.AgentRuntime, required int, now time.Time) (tierAvailability, bool) {
 	// M-914: same unknown-after-below order as fallbackTierMember, for the
 	// legacy tier-level path (tiers without members).
 	_, unknown, below := splitTiersByFloor(tiers, required)
@@ -968,7 +969,7 @@ func fallbackTier(ctx context.Context, q *db.Queries, tiers []db.ModelTier, runt
 		if t.ManualOnly {
 			continue
 		}
-		if av, ok := tierCapacity(ctx, q, t, runtimes, now); ok {
+		if av, ok := tierCapacity(ctx, flags, q, t, runtimes, now); ok {
 			return av, true
 		}
 	}
@@ -984,7 +985,7 @@ func fallbackTier(ctx context.Context, q *db.Queries, tiers []db.ModelTier, runt
 			if t.ManualOnly {
 				continue
 			}
-			if av, ok := tierCapacity(ctx, q, t, runtimes, now); ok {
+			if av, ok := tierCapacity(ctx, flags, q, t, runtimes, now); ok {
 				return av, true
 			}
 		}
@@ -1206,7 +1207,7 @@ func (s *TaskService) stampExplicitTierWarm(ctx context.Context, agent db.Agent,
 		if rerr != nil || !isRuntimeClaimable(rt) {
 			return none, errNoExplicitTierCapacity
 		}
-		free, cerr := LegacyTierFreeSlots(ctx, s.Queries, tier, rt)
+		free, cerr := LegacyTierFreeSlots(ctx, s.FeatureFlags, s.Queries, tier, rt)
 		if cerr != nil {
 			return none, cerr
 		}
@@ -1231,7 +1232,7 @@ func (s *TaskService) stampExplicitTierWarm(ctx context.Context, agent db.Agent,
 		if rerr != nil || !isRuntimeClaimable(rt) {
 			continue
 		}
-		free, cerr := MemberFreeSlots(ctx, s.Queries, m, rt)
+		free, cerr := MemberFreeSlots(ctx, s.FeatureFlags, s.Queries, m, rt)
 		if cerr != nil {
 			return none, cerr
 		}

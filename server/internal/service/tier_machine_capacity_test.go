@@ -60,14 +60,14 @@ func TestMachineRuntimeFreeSlots_CountsQueuedAndNonTieredRows(t *testing.T) {
 
 	// capFreeByMachineRuntime clamps a runtime-level free count to the machine
 	// remainder and never reports a negative or positive count past the cap.
-	got, err := capFreeByMachineRuntime(ctx, f.q, rtA, pgtype.UUID{}, 5)
+	got, err := capFreeByMachineRuntime(ctx, f.svc.FeatureFlags, f.q, rtA, pgtype.UUID{}, 5)
 	if err != nil {
 		t.Fatalf("cap free: %v", err)
 	}
 	if got != 0 {
 		t.Fatalf("capped free = %d, want 0 (machine full)", got)
 	}
-	got, err = capFreeByMachineRuntime(ctx, f.q, rtA, pgtype.UUID{}, 0)
+	got, err = capFreeByMachineRuntime(ctx, f.svc.FeatureFlags, f.q, rtA, pgtype.UUID{}, 0)
 	if err != nil || got != 0 {
 		t.Fatalf("capped free for zero input = %d, %v; want 0, nil", got, err)
 	}

@@ -229,7 +229,7 @@ func (h *Handler) roleRouteMember(ctx context.Context, m db.ModelTierMember, run
 			// the runtime's host-wide max_concurrent_tasks. M-897: the shared
 			// formula counts queued non-parked backlog alongside active runs,
 			// so a tier buried under unclaimed stamps reports no free slot.
-			free, err := service.MemberFreeSlots(ctx, h.Queries, m, rt)
+			free, err := service.MemberFreeSlots(ctx, h.FeatureFlags, h.Queries, m, rt)
 			if err != nil {
 				return RoleRouteMemberResponse{}, err
 			}

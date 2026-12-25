@@ -327,10 +327,10 @@ func (s *TaskService) resolveRoleTierWithOverride(ctx context.Context, role db.A
 	if res, ok := s.boundTierResolution(ctx, role, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf, memberOf); ok {
 		return res, nil
 	}
-	if res, ok := firstTierMemberWithCapacity(ctx, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
+	if res, ok := firstTierMemberWithCapacity(ctx, s.FeatureFlags, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
 		return tierResolutionForMember(res, false, !res.tier.Quality.Valid), nil
 	}
-	if res, ok := fallbackTierMember(ctx, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf, costOf); ok {
+	if res, ok := fallbackTierMember(ctx, s.FeatureFlags, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf, costOf); ok {
 		return tierResolutionForMember(res, true, !res.tier.Quality.Valid), nil
 	}
 	return none, errNoTierCapacity
