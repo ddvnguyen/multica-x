@@ -780,6 +780,18 @@ func TestClassifyFreebuffFailures(t *testing.T) {
 			ReasonAgentProviderQuotaLimit,
 		},
 		{
+			// M-1183: Freebuff's daily-hours window, including the wrapper
+			// that used to win as provider_server_error.
+			"daily hours exhausted with a stated return",
+			"freebuff turn ended with outcome error: ⚠️ An hour of DeepSeek V4.1 Flash uses 2 hours and you have 0 hours. Today's hours come back in 5h 8m. Turn on auto top-up to keep going: https://freebuff.com/freebucks. Upgrade to Plus for 40 hours a day. https://freebuff.com/plans (provider returned error); codebuddy stderr: freebuff rejected the prompt, resend 1/5 in 11813ms: freebuff turn ended with outcome error: ⚠️ An hour of DeepSeek V4.1 Flash uses 2 hours and you have 0 hours. Today's hours come back in 5h 10m.",
+			ReasonAgentProviderQuotaLimit,
+		},
+		{
+			"daily hours exhausted without the wrapper",
+			"freebuff turn ended with outcome error: you have 0 hours",
+			ReasonAgentProviderQuotaLimit,
+		},
+		{
 			"quota exhausted wording",
 			"freebuff turn ended with outcome error: daily quota exhausted for this account",
 			ReasonAgentProviderQuotaLimit,
@@ -832,6 +844,23 @@ func TestClassifyFreebuffFailures(t *testing.T) {
 				t.Errorf("Classify(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// M-1183: an already-upgraded daemon files the Freebuff 0-hours refusal as a
+// quota wall; an older daemon reports the generic provider_server_error that
+// the trailing "(provider returned error)" wrapper used to produce. The server
+// upgrades the legacy label so the tier cools until its stated reset.
+func TestNormalizeDaemonReasonUpgradesFreebuffZeroHours(t *testing.T) {
+	msg := "freebuff turn ended with outcome error: ⚠️ An hour of DeepSeek V4.1 Flash uses 2 hours and you have 0 hours. Today's hours come back in 5h 8m. Turn on auto top-up to keep going: https://freebuff.com/freebucks. Upgrade to Plus for 40 hours a day. https://freebuff.com/plans (provider returned error); codebuddy stderr: freebuff rejected the prompt, resend 1/5 in 11813ms: freebuff turn ended with outcome error: ⚠️ An hour of DeepSeek V4.1 Flash uses 2 hours and you have 0 hours. Today's hours come back in 5h 10m."
+	for _, legacy := range []Reason{ReasonAgentProviderServerError, ReasonAgentUnknown, "agent_error"} {
+		if got := NormalizeDaemonReason(legacy.String(), msg); got != ReasonAgentProviderQuotaLimit {
+			t.Errorf("NormalizeDaemonReason(%s, freebuff 0 hours) = %q, want %q", legacy, got, ReasonAgentProviderQuotaLimit)
+		}
+	}
+	other := "freebuff turn ended with outcome error: ⚠️ Connection timed out: no data was received from the server for 5 minutes"
+	if got := NormalizeDaemonReason(ReasonAgentProviderServerError.String(), other); got != ReasonAgentProviderServerError {
+		t.Fatalf("NormalizeDaemonReason(provider_server_error, timeout) = %q, want it unchanged", got)
 	}
 }
 
