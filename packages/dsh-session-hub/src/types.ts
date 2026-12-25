@@ -13,8 +13,8 @@ export interface Config {
 
 /** How a message event joins the DSH surface; DSH refuses to append one without it. */
 export interface SurfaceFields {
-  surfaceOp?: unknown
-  sourceEventSeqs?: unknown
+  surfaceOp?: 'append' | { op: 'replace'; startSeq: number; endSeq: number }
+  sourceEventSeqs?: number[]
 }
 
 /** One event as forwarded by a worker runtime spool. */
@@ -84,6 +84,8 @@ export interface ReadonlyDataLike {
 
 export interface SessionDataLike {
   create(id: string, meta?: { cwd?: string }): Promise<SessionDataLike>
+  /** Store events the live session holds that were never published. */
+  flush(): Promise<void>
   open(id: string, options: { mode: 'write' | 'read' }): Promise<SessionDataLike & ReadonlyDataLike>
   readonlyView(): ReadonlyDataLike
 }
@@ -117,8 +119,9 @@ export function parseIngestBody(value: unknown): IngestRequest {
       type: event.type,
       seq: event.seq,
       data: event.data,
-      ...(event.surfaceOp === undefined ? {} : { surfaceOp: event.surfaceOp }),
-      ...(event.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: event.sourceEventSeqs }),
+      // DSH validates these shapes itself when the event is appended.
+      ...(event.surfaceOp === undefined ? {} : { surfaceOp: event.surfaceOp as SurfaceFields['surfaceOp'] }),
+      ...(Array.isArray(event.sourceEventSeqs) ? { sourceEventSeqs: event.sourceEventSeqs as number[] } : {}),
     })
   }
   const cwd = typeof body.cwd === 'string' ? body.cwd : undefined

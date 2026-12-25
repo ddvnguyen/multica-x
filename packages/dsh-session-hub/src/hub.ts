@@ -2,6 +2,7 @@
  * them back in the shape multica-be's dshhub client decodes. */
 import type {
   DshContextLike,
+  IngestEventInput,
   IngestRequest,
   IngestResponse,
   ReadonlyDataLike,
@@ -14,7 +15,6 @@ import { assertSessionId, HubError } from './types.js'
 import { CursorStore } from './cursors.js'
 
 interface HeldSession {
-  data: SessionDataLike
   session: SessionLike
   detach: () => void
 }
@@ -60,23 +60,30 @@ export class HubService {
     }
 
     try {
-      for (const event of fresh) {
-        // DSH assigns the local seq and time; the remote seq is only a cursor.
-        // Message events carry surface fields that DSH requires on append. Their
-        // seq references stay valid because a hub-created log mirrors the
-        // worker's from seq 0.
-        const { surfaceOp, sourceEventSeqs } = event
-        if (surfaceOp === undefined) held.session.append(event.type, event.data)
-        else held.session.append(event.type, event.data, { surfaceOp, ...(sourceEventSeqs === undefined ? {} : { sourceEventSeqs }) })
-      }
+      for (const event of fresh) this.appendEvent(held.session, sessionId, event)
       await sessions.flush(held.session)
     } catch (error) {
       throw new HubError(400, `event append rejected: ${error instanceof Error ? error.message : String(error)}`)
     }
 
     const last = Math.max(...fresh.map(event => event.seq))
-    this.cursors.commit(sessionId, last)
     return { ok: true, session_id: sessionId, accepted: fresh.length, last_seq: last }
+  }
+
+  /** Append one remote event, translating the seqs it refers to. DSH assigns
+   * the local seq and time, and requires the surface fields on message events. */
+  private appendEvent(session: SessionLike, sessionId: string, event: IngestEventInput): void {
+    const local = (seq: number): number => this.cursors.local(sessionId, seq)
+    const { surfaceOp, sourceEventSeqs } = event
+    const appended = surfaceOp === undefined
+      ? session.append(event.type, event.data)
+      : session.append(event.type, event.data, {
+          surfaceOp: typeof surfaceOp === 'string'
+            ? surfaceOp
+            : { ...surfaceOp, startSeq: local(surfaceOp.startSeq), endSeq: local(surfaceOp.endSeq) },
+          ...(sourceEventSeqs === undefined ? {} : { sourceEventSeqs: sourceEventSeqs.map(local) }),
+        })
+    this.cursors.commit(sessionId, event.seq, appended.seq)
   }
 
   private async openOrCreate(
@@ -85,24 +92,22 @@ export class HubService {
     sessionId: string,
     cwd: string | undefined,
   ): Promise<HeldSession> {
-    const existing = sessions.get(sessionId)
-    if (existing !== undefined) {
-      const data = await dataService.open(sessionId, { mode: 'write' })
-      const session = sessions.prepare(data, { mode: 'restore' })
-      const detach = sessions.enter(session)
-      sessions.announce(session)
-      return { data, session, detach }
-    }
+    const live = sessions.get(sessionId)
+    if (live !== undefined) return { session: live, detach: () => {} }
     let data: SessionDataLike
+    let mode: 'create' | 'restore' = 'restore'
     try {
       data = await dataService.open(sessionId, { mode: 'write' })
     } catch {
       data = await dataService.create(sessionId, { cwd })
+      mode = 'create'
     }
-    const session = sessions.prepare(data, { mode: 'restore' })
+    const session = sessions.prepare(data, { mode })
     const detach = sessions.enter(session)
     sessions.announce(session)
-    return { data, session, detach }
+    // Restoring appends a resume marker that no listener sees; store it now.
+    if (mode === 'restore') await data.flush()
+    return { session, detach }
   }
 
   /** Read a slice of the persisted log in the multica-be event shape. */

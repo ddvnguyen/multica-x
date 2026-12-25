@@ -34,6 +34,7 @@ function makeServices() {
     flush: vi.fn(async () => { flushes.push('flush'); return true }),
   }
   const data = {
+    flush: vi.fn(async () => {}),
     open: vi.fn(async (id: string, opts: { mode: string }) => {
       if (opts.mode === 'read') {
         if (id === 'missing') throw new Error('not found')
@@ -143,7 +144,7 @@ describe('session hub (M-966)', () => {
     await reloaded.load()
     const hub2 = new HubService(makeCtx(makeServices()).ctx, reloaded)
     expect((await hub2.ingest('sess-1', body)).accepted).toBe(0)
-    expect(JSON.parse(await readFile(cursorPath, 'utf8'))['sess-1']).toBe(2)
+    expect(JSON.parse(await readFile(cursorPath, 'utf8'))['sess-1'].seq).toBe(2)
   })
 
   it('appends message events with their surface fields', async () => {
@@ -162,6 +163,43 @@ describe('session hub (M-966)', () => {
       ['tool/result', { n: 1 }, { surfaceOp: 'append', sourceEventSeqs: [0] }],
       ['turn/start', { n: 2 }],
     ])
+  })
+
+  it('creates an unknown session without a restore marker', async () => {
+    const services = makeServices()
+    services.data.open.mockRejectedValueOnce(new Error('not found'))
+    const cursors = new CursorStore(join(dir, 'cursors.json'))
+    await cursors.load()
+    await new HubService(makeCtx(services).ctx, cursors).ingest('sess-1', { events: [{ type: 'turn/start', seq: 0, data: {} }] })
+    expect(services.sessions.prepare as unknown as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(services.data, { mode: 'create' })
+    expect(services.data.flush).not.toHaveBeenCalled()
+  })
+
+  it('stores the restore marker and shifts later seq references past it', async () => {
+    const services = makeServices()
+    const append = vi.spyOn(services.session, 'append')
+    const path = join(dir, 'cursors.json')
+    const cursors = new CursorStore(path)
+    await cursors.load()
+    const event = (seq: number) => ({ type: 'user/message', seq, data: {}, surfaceOp: 'append' as const })
+    await new HubService(makeCtx(services).ctx, cursors).ingest('sess-1', { events: [event(0), event(1)] })
+
+    // Hub restart: restoring adds one local-only marker at seq 2.
+    services.log.push({ type: 'session/end-seed', seq: 2, time: 0, data: {} })
+    const hub = new HubService(makeCtx(services).ctx, cursors)
+    await hub.ingest('sess-1', { events: [
+      event(2),
+      { ...event(3), surfaceOp: { op: 'replace', startSeq: 1, endSeq: 2 }, sourceEventSeqs: [1, 2] },
+    ] })
+    expect(services.data.flush).toHaveBeenCalled()
+    expect((append.mock.calls as unknown[][]).at(-1)![2]).toEqual({
+      surfaceOp: { op: 'replace', startSeq: 1, endSeq: 3 },
+      sourceEventSeqs: [1, 3],
+    })
+    await new Promise(resolve => setTimeout(resolve, 50))
+    const reloaded = new CursorStore(path)
+    await reloaded.load()
+    expect(reloaded.local('sess-1', 3)).toBe(4)
   })
 
   it('reads events back in the multica-be response shape', async () => {

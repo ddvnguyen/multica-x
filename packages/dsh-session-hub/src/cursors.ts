@@ -5,12 +5,22 @@
  * hub restart idempotent without touching the event payloads: DSH itself owns
  * the local seq/time of each appended event. A corrupt or missing cursor file
  * degrades to "no cursor" (a replay), never a failed ingest.
+ *
+ * A restored session appends markers of its own, so the local seq can drift from
+ * the remote one. `shifts` records where the offset changed, so references made
+ * by later events can be translated.
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
+interface Cursor {
+  seq: number
+  /** [first remote seq, local minus remote] wherever that offset changed. */
+  shifts: [number, number][]
+}
+
 export class CursorStore {
-  private readonly cursors = new Map<string, number>()
+  private readonly cursors = new Map<string, Cursor>()
   private writing: Promise<void> = Promise.resolve()
   private dirty = false
 
@@ -19,8 +29,9 @@ export class CursorStore {
   async load(): Promise<void> {
     try {
       const parsed = JSON.parse(await readFile(this.path, 'utf8')) as Record<string, unknown>
-      for (const [id, seq] of Object.entries(parsed)) {
-        if (typeof seq === 'number' && Number.isInteger(seq) && seq >= 0) this.cursors.set(id, seq)
+      for (const [id, value] of Object.entries(parsed)) {
+        const { seq, shifts } = typeof value === 'number' ? { seq: value, shifts: [] } : (value ?? {}) as Partial<Cursor>
+        if (typeof seq === 'number' && Number.isInteger(seq) && seq >= 0) this.cursors.set(id, { seq, shifts: shifts ?? [] })
       }
     } catch {
       // No file, or a torn one: an empty cursor is the safe fallback.
@@ -29,13 +40,21 @@ export class CursorStore {
 
   /** Highest remote seq already accepted for a session (-1 when none). */
   last(sessionId: string): number {
-    return this.cursors.get(sessionId) ?? -1
+    return this.cursors.get(sessionId)?.seq ?? -1
   }
 
-  /** Record a newly accepted seq. Persistence is atomic and best-effort. */
-  commit(sessionId: string, seq: number): void {
+  /** Local seq of an already accepted remote seq. */
+  local(sessionId: string, remoteSeq: number): number {
+    const shift = this.cursors.get(sessionId)?.shifts.findLast(([from]) => from <= remoteSeq)
+    return remoteSeq + (shift?.[1] ?? 0)
+  }
+
+  /** Record a newly accepted event. Persistence is atomic and best-effort. */
+  commit(sessionId: string, seq: number, localSeq: number = seq): void {
     if (seq <= this.last(sessionId)) return
-    this.cursors.set(sessionId, seq)
+    const shifts = this.cursors.get(sessionId)?.shifts ?? []
+    if (localSeq - seq !== (shifts.at(-1)?.[1] ?? 0)) shifts.push([seq, localSeq - seq])
+    this.cursors.set(sessionId, { seq, shifts })
     this.dirty = true
     this.scheduleWrite()
   }

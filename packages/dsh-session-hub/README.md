@@ -4,10 +4,12 @@ Host plugin for the single DSH 0.3.0 server. It exposes two bearer-authenticated
 routes under `/multica/session-hub`:
 
 - `POST /multica/session-hub/sessions/{id}/events` — append worker events to a
-  live DSH Session. The body is `{ cwd?, events: [{ type, seq, data }] }`;
-  `seq` is the worker's cursor, while DSH assigns each event's real seq and
-  time. Events already seen (by remote seq) are dropped, including after a hub
-  restart.
+  live DSH Session. The body is
+  `{ cwd?, events: [{ type, seq, data, surfaceOp?, sourceEventSeqs? }] }`.
+  Message events must keep their surface fields, which DSH requires on append.
+  `seq` is the worker's cursor; DSH assigns each event's real seq and time, and
+  the hub translates surface references when the two differ. Events already seen
+  (by remote seq) are dropped, including after a hub restart.
 - `GET /multica/session-hub/sessions/{id}/events?offset=&limit=` — return
   `{ session_id, events: [{ type, seq, time, data }] }`, the shape multica-be
   decodes.
@@ -24,3 +26,20 @@ environment:
 Appending goes through a live Session (`sessionData.open/create` →
 `sessions.prepare` → `enter` → `announce` → `append` → `flush`) so the Web UI
 live-follow and the SQLite persistence writer both observe the events.
+
+## Remote workers
+
+Configure the hub only on workers that do **not** share the server's session
+store. A worker that shares the store already writes the same log, and a second
+writer would corrupt it.
+
+The worker needs `MULTICA_DSH_HUB_URL` and `MULTICA_DSH_HUB_TOKEN` in the dsh
+process environment. The Multica daemon does not pass inherited `MULTICA_*`
+variables to agent processes, so set them in the script that launches `dsh`.
+
+## After a server restart
+
+A mirrored run keeps going and the worker flushes its spool once the hub is
+back. Reopening the log makes DSH close the unfinished turn, so the transcript
+shows an interrupted tool result before the real one. A plugin that resumes
+interrupted conversations on boot can also try to resume the mirrored session.
