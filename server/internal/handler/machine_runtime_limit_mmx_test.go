@@ -281,15 +281,13 @@ func clearMachineLimitCooldown(t *testing.T, actorID, wsID, tierID string) *http
 	return testutil.Call(t, testHandler.ClearModelTierCooldown, req).ResponseRecorder
 }
 
-func addMachineLimitTierMember(t *testing.T, wsID, actorID, tierID, runtimeID, model string) {
+func addMachineLimitTierMember(t *testing.T, tierID, runtimeID, provider, model string) {
 	t.Helper()
-	testutil.Call(t, testHandler.CreateModelTierMember, withURLParams(
-		newRequestAs(actorID, http.MethodPost, "/api/workspaces/"+wsID+"/tiers/"+tierID+"/members", map[string]any{
-			"runtime_id": runtimeID,
-			"model":      model,
-			"provider":   "machine_limit_test",
-		}),
-		"id", wsID, "tierId", tierID)).Want(http.StatusCreated)
+	if _, err := testPool.Exec(context.Background(),
+		`INSERT INTO model_tier_member (tier_id, position, provider, model, runtime_id) VALUES ($1::uuid, 1, $2, $3, $4::uuid)`,
+		tierID, provider, model, runtimeID); err != nil {
+		t.Fatalf("add tier member: %v", err)
+	}
 }
 
 // A clear by the runtime owner drops cooldown rows across every tier/member on
@@ -358,68 +356,41 @@ func TestMachineRuntimeLimit_ClearCooldownScope(t *testing.T) {
 	assertCleared([]string{tierA.ID, tierA2.ID}, false)
 }
 
-// TestClearModelTierCooldown_CrossWorkspaceMachineScope verifies that when an
-// owner clears a tier from one workspace, all members of that tier are cleared
-// (tier-scoped), and then the machine-wide clear propagates to matching rows
-// in other workspaces. The test creates a tier with two members on different
-// runtimes and models, arms all cooldowns, clears from wsA, and verifies both
-// members are cleared in wsA and the matching rows in wsB are cleared.
 func TestClearModelTierCooldown_CrossWorkspaceMachineScope(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	withFeatureFlag(t, testHandler, featureflags.MmxSharedConfig, true)
 	f := newMachineLimitFixture(t)
+	other := func(wsID string) string {
+		return dbfx.Insert(t, "agent_runtime", testutil.Cols{
+			"workspace_id": wsID, "daemon_id": f.daemonID, "name": "Other", "runtime_mode": "local",
+			"provider": "machine_limit_other", "status": "online", "device_info": "",
+			"metadata": testutil.Raw("'{}'::jsonb"), "last_seen_at": testutil.Raw("now()"),
+			"visibility": "private", "owner_id": f.ownerID,
+		})
+	}
+	otherA, otherB := other(f.wsA), other(f.wsB)
 
-	// Create a tier in wsA with runtimeA and model "alpha".
+	// Two members on different runtimes and models, each mirrored in wsB.
 	tierA := createMachineLimitTier(t, f.wsA, f.ownerID, f.runtimeA, "ml-cross-a", "alpha")
-
-	// Add a second member to the same tier with a different model "beta".
-	// We use runtimeA again because runtimeB is in wsB, not wsA, and the
-	// handler validates that the runtime exists in the workspace.
-	addMachineLimitTierMember(t, f.wsA, f.ownerID, tierA.ID, f.runtimeA, "beta")
-
-	// Create a matching tier in wsB with runtimeB and model "alpha" to verify
-	// cross-workspace propagation.
-	tierB := createMachineLimitTier(t, f.wsB, f.ownerID, f.runtimeB, "ml-cross-b", "alpha")
-
+	addMachineLimitTierMember(t, tierA.ID, otherA, "machine_limit_other", "beta")
+	alphaB := createMachineLimitTier(t, f.wsB, f.ownerID, f.runtimeB, "ml-cross-b-alpha", "alpha")
+	betaB := createMachineLimitTier(t, f.wsB, f.ownerID, otherB, "ml-cross-b-beta", "beta")
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(),
-			`DELETE FROM model_tier_member WHERE tier_id IN (SELECT id FROM model_tier WHERE workspace_id IN ($1, $2))`,
-			f.wsA, f.wsB)
 		_, _ = testPool.Exec(context.Background(),
 			`DELETE FROM model_tier WHERE workspace_id IN ($1, $2)`, f.wsA, f.wsB)
 	})
-
-	// Arm cooldowns on both tiers.
-	armTierCooldown(t, tierA.ID)
-	armTierCooldown(t, tierB.ID)
-
-	// Verify both tiers are armed before clear.
-	tierAArmed, membersAArmed := cooldownRows(t, tierA.ID)
-	if !tierAArmed || membersAArmed != 2 {
-		t.Fatalf("tier A before clear: tier_armed=%v members_armed=%d, want true and 2", tierAArmed, membersAArmed)
-	}
-	tierBArmed, membersBArmed := cooldownRows(t, tierB.ID)
-	if !tierBArmed || membersBArmed != 1 {
-		t.Fatalf("tier B before clear: tier_armed=%v members_armed=%d, want true and 1", tierBArmed, membersBArmed)
+	for _, id := range []string{tierA.ID, alphaB.ID, betaB.ID} {
+		armTierCooldown(t, id)
 	}
 
-	// Owner clears tier A from wsA.
 	if rec := clearMachineLimitCooldown(t, f.ownerID, f.wsA, tierA.ID); rec.Code != http.StatusOK {
 		t.Fatalf("owner clear = %d, want 200: %s", rec.Code, rec.Body)
 	}
-
-	// Verify tier A is fully cleared (both members on alpha and beta).
-	tierAArmed, membersAArmed = cooldownRows(t, tierA.ID)
-	if tierAArmed || membersAArmed != 0 {
-		t.Fatalf("tier A after clear: tier_armed=%v members_armed=%d, want false and 0", tierAArmed, membersAArmed)
-	}
-
-	// Verify tier B's member on "alpha" is cleared by the machine-wide propagation
-	// (same runtime_key + model "alpha" across workspaces).
-	tierBArmed, membersBArmed = cooldownRows(t, tierB.ID)
-	if tierBArmed || membersBArmed != 0 {
-		t.Fatalf("tier B after cross-workspace clear: tier_armed=%v members_armed=%d, want false and 0", tierBArmed, membersBArmed)
+	for name, id := range map[string]string{"tier A": tierA.ID, "wsB alpha": alphaB.ID, "wsB beta": betaB.ID} {
+		if armed, members := cooldownRows(t, id); armed || members != 0 {
+			t.Errorf("%s still cooling: tier_armed=%v members_armed=%d", name, armed, members)
+		}
 	}
 }

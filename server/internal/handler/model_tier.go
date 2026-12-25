@@ -1726,7 +1726,7 @@ func (h *Handler) ClearModelTierCooldown(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to clear tier member cooldowns")
 		return
 	}
-	if _, err := h.clearMachineCooldownRowsMMX(r.Context(), r, wsUUID, tier, caller); err != nil {
+	if err := h.clearMachineCooldownRowsMMX(r.Context(), r, wsUUID, tier, caller); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to clear machine cooldown")
 		return
 	}

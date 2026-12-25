@@ -210,59 +210,59 @@ func (h *Handler) UpdateMachineRuntimeLimitMMX(w http.ResponseWriter, r *http.Re
 }
 
 // clearMachineCooldownRowsMMX clears the machine-wide cooldown rows that the
-// resolver overlay would otherwise re-apply after an explicit "clear cooldown".
-// The runtime owner clears every row (tier and member) on the same machine
-// runtime key + model; any other workspace admin clears only rows inside the
-// tier's workspace. Returns false when the shared-config overlay does not apply,
-// so the caller can fall back to the tier-scoped clear.
-func (h *Handler) clearMachineCooldownRowsMMX(ctx context.Context, r *http.Request, wsUUID pgtype.UUID, tier db.ModelTier, member db.Member) (bool, error) {
+// resolver overlay would otherwise re-apply after an explicit "clear cooldown",
+// for every (runtime, model) the tier or one of its members points at. The
+// runtime owner clears every workspace; any other workspace admin clears only
+// rows inside the tier's workspace.
+func (h *Handler) clearMachineCooldownRowsMMX(ctx context.Context, r *http.Request, wsUUID pgtype.UUID, tier db.ModelTier, member db.Member) error {
 	if !featureflags.MmxSharedConfigEnabled(ctx, h.FeatureFlags) {
-		return false, nil
+		return nil
 	}
-	runtimeID := tier.RuntimeID
-	if !runtimeID.Valid {
-		members, err := h.Queries.ListModelTierMembers(ctx, tier.ID)
-		if err != nil {
-			return false, err
-		}
-		for _, m := range members {
-			if m.RuntimeID.Valid {
-				runtimeID = m.RuntimeID
-				break
-			}
-		}
-	}
-	if !runtimeID.Valid || tier.Model == "" {
-		return false, nil
-	}
-	target, err := h.Queries.GetMMXMachineRuntimeTarget(ctx, runtimeID)
+	members, err := h.Queries.ListModelTierMembers(ctx, tier.ID)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
+		return err
+	}
+	type pair struct {
+		runtimeID pgtype.UUID
+		model     string
+	}
+	pairs := []pair{{tier.RuntimeID, tier.Model}}
+	for _, m := range members {
+		pairs = append(pairs, pair{m.RuntimeID, m.Model})
+	}
+	seen := map[pair]bool{}
+	for _, p := range pairs {
+		if !p.runtimeID.Valid || p.model == "" || seen[p] {
+			continue
 		}
-		return false, err
+		seen[p] = true
+		target, err := h.Queries.GetMMXMachineRuntimeTarget(ctx, p.runtimeID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !target.OwnerID.Valid || !target.DaemonID.Valid || target.RuntimeKey == "" {
+			continue
+		}
+		allWorkspaces := target.OwnerID == member.UserID && h.requestIsUser(r, target.OwnerID)
+		if err := h.Queries.ClearMMXMachineMemberCooldowns(ctx, db.ClearMMXMachineMemberCooldownsParams{
+			RuntimeID:     p.runtimeID,
+			Model:         p.model,
+			AllWorkspaces: allWorkspaces,
+			WorkspaceID:   wsUUID,
+		}); err != nil {
+			return err
+		}
+		if err := h.Queries.ClearMMXMachineTierCooldowns(ctx, db.ClearMMXMachineTierCooldownsParams{
+			RuntimeID:     p.runtimeID,
+			Model:         p.model,
+			AllWorkspaces: allWorkspaces,
+			WorkspaceID:   wsUUID,
+		}); err != nil {
+			return err
+		}
 	}
-	if !target.OwnerID.Valid || !target.DaemonID.Valid || target.RuntimeKey == "" {
-		return false, nil
-	}
-	allWorkspaces := target.OwnerID == member.UserID && h.requestIsUser(r, target.OwnerID)
-	memberParams := db.ClearMMXMachineMemberCooldownsParams{
-		RuntimeID:     runtimeID,
-		Model:         tier.Model,
-		AllWorkspaces: allWorkspaces,
-		WorkspaceID:   wsUUID,
-	}
-	if err := h.Queries.ClearMMXMachineMemberCooldowns(ctx, memberParams); err != nil {
-		return false, err
-	}
-	tierParams := db.ClearMMXMachineTierCooldownsParams{
-		RuntimeID:     runtimeID,
-		Model:         tier.Model,
-		AllWorkspaces: allWorkspaces,
-		WorkspaceID:   wsUUID,
-	}
-	if err := h.Queries.ClearMMXMachineTierCooldowns(ctx, tierParams); err != nil {
-		return false, err
-	}
-	return true, nil
+	return nil
 }
