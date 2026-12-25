@@ -1743,13 +1743,6 @@ func (h *Handler) ClearModelTierCooldown(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to load tier")
 		return
 	}
-	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) && tier.SourceTierID.Valid {
-		if _, serr := h.Queries.GetModelTierByID(r.Context(), tier.SourceTierID); serr == nil {
-			writeError(w, http.StatusConflict, "tier is managed by its source workspace")
-			return
-		}
-	}
-
 	// Always run the tier-scoped clear first (clears the tier's own row and all
 	// its member rows regardless of runtime), then the machine-wide clear for
 	// cross-workspace propagation.
@@ -1918,6 +1911,18 @@ func (h *Handler) ReorderModelTiers(w http.ResponseWriter, r *http.Request) {
 		if _, ok := owned[strings.TrimSpace(s)]; !ok {
 			writeError(w, http.StatusNotFound, "tier not found")
 			return
+		}
+	}
+	// S3: reordering managed copies is not allowed.
+	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) {
+		for _, s := range req.IDs {
+			tu, _ := parseUUIDStrict(strings.TrimSpace(s))
+			if t, err := h.Queries.GetModelTierByID(r.Context(), tu); err == nil && t.SourceTierID.Valid {
+				if _, serr := h.Queries.GetModelTierByID(r.Context(), t.SourceTierID); serr == nil {
+					writeError(w, http.StatusConflict, "tier is managed by its source workspace")
+					return
+				}
+			}
 		}
 	}
 	if role != "" {

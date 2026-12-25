@@ -17,7 +17,12 @@ import (
 // workspaceConfigLinkSource reports whether sourceWS is allowed to be a source:
 // it must not itself be linked (no chains).
 func workspaceConfigLinkSourceAllowed(ctx context.Context, h *Handler, sourceWS pgtype.UUID) bool {
+	// source must not itself be linked (no chains)
 	if _, err := h.Queries.GetWorkspaceConfigLink(ctx, sourceWS); err == nil {
+		return false
+	}
+	// source must not already be a source for another workspace (no chains)
+	if links, err := h.Queries.GetWorkspaceConfigLinkBySource(ctx, sourceWS); err == nil && len(links) > 0 {
 		return false
 	}
 	return true
@@ -162,6 +167,16 @@ func syncTierMembers(ctx context.Context, h *Handler, sourceTierID, targetTierID
 		seenPos[sm.Position] = true
 		runtimeID := translateAgentRuntime(ctx, h, sm.RuntimeID, targetWS)
 		if existing, ok := tgtByPos[sm.Position]; ok {
+			// only update on difference
+			needs := existing.Provider != sm.Provider || existing.Model != sm.Model ||
+				existing.Enabled != sm.Enabled || existing.ProviderSlots != sm.ProviderSlots ||
+				existing.ResumeConcurrency != sm.ResumeConcurrency ||
+				!existing.RuntimeID.Valid && runtimeID.Valid ||
+				existing.RuntimeID.Valid && !runtimeID.Valid ||
+				(existing.RuntimeID.Valid && runtimeID.Valid && existing.RuntimeID != runtimeID)
+			if !needs {
+				continue
+			}
 			_, _ = h.DB.Exec(ctx, `
 				UPDATE model_tier_member
 				SET provider = $1, model = $2, thinking_level = $3, runtime_id = $4,
@@ -261,7 +276,15 @@ func syncModelTiers(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.U
 				existing.AutoPick != st.AutoPick || existing.CtxMaxTokens != st.CtxMaxTokens ||
 				existing.CompactAtPct != st.CompactAtPct || existing.AllowFallback != st.AllowFallback ||
 				existing.CostModel != st.CostModel || existing.QuotaKind != st.QuotaKind ||
-				existing.IsFree != st.IsFree || !existing.RuntimeID.Valid && runtimeID.Valid ||
+				existing.IsFree != st.IsFree || existing.ThinkingLevel != st.ThinkingLevel ||
+				existing.ServiceTier != st.ServiceTier || existing.Quality != st.Quality ||
+				existing.ProviderSlots != st.ProviderSlots || existing.FirstOutputTimeoutSec != st.FirstOutputTimeoutSec ||
+				existing.ContextCeilingTokens != st.ContextCeilingTokens || existing.Cost != st.Cost ||
+				string(existing.CustomArgs) != string(st.CustomArgs) ||
+				string(existing.CostConfig) != string(st.CostConfig) ||
+				!stringSliceEqual(existing.Roles, st.Roles) ||
+				!stringSliceEqual(existing.QuotaKinds, st.QuotaKinds) ||
+				!existing.RuntimeID.Valid && runtimeID.Valid ||
 				existing.RuntimeID.Valid && !runtimeID.Valid ||
 				(existing.RuntimeID.Valid && runtimeID.Valid && existing.RuntimeID != runtimeID)
 			if !needs {
@@ -344,12 +367,13 @@ func syncModelTiers(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.U
 }
 
 // syncWorkspaceConfig performs a full idempotent sync from sourceWS to targetWS.
-func syncWorkspaceConfig(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.UUID) {
+func syncWorkspaceConfig(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.UUID) error {
 	if !featureflags.MmxSharedConfigEnabled(ctx, h.FeatureFlags) {
-		return
+		return nil
 	}
 	syncTierRoleRegistry(ctx, h, sourceWS, targetWS)
 	syncModelTiers(ctx, h, sourceWS, targetWS)
+	return nil
 }
 
 // CreateWorkspaceConfigLinkHandler links target workspace (URL id) to source.
@@ -359,7 +383,8 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	workspaceID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin"); !ok {
+	caller, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin")
+	if !ok {
 		return
 	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
@@ -382,11 +407,13 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "cannot link a workspace to itself")
 		return
 	}
-	if _, ok := h.requireWorkspaceRole(w, r, srcWS, "source workspace not found", "owner", "admin"); !ok {
+	srcCaller, ok := h.requireWorkspaceRole(w, r, srcWS, "source workspace not found", "owner", "admin")
+	if !ok {
 		return
 	}
+	_ = srcCaller
 	// D6: caller must own runtimes in both workspaces.
-	if !callerOwnsRuntime(r, h, wsUUID) || !callerOwnsRuntime(r, h, srcUUID) {
+	if !callerOwnsRuntime(r, h, wsUUID, caller.UserID) || !callerOwnsRuntime(r, h, srcUUID, caller.UserID) {
 		writeError(w, http.StatusForbidden, "runtime ownership required")
 		return
 	}
@@ -394,8 +421,21 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusConflict, "source workspace is itself linked (no chains)")
 		return
 	}
-	// detach old copies if re-linking
+	if links, _ := h.Queries.GetWorkspaceConfigLinkBySource(r.Context(), wsUUID); len(links) > 0 {
+		writeError(w, http.StatusConflict, "workspace is already a source for another workspace")
+		return
+	}
+	// detach old copies only if re-linking to a different source
 	if existing, err := h.Queries.GetWorkspaceConfigLink(r.Context(), wsUUID); err == nil {
+		if existing.SourceWorkspaceID == srcUUID {
+			// same source: just re-sync, do not detach
+			if err := syncWorkspaceConfigTx(r.Context(), h, srcUUID, wsUUID); err != nil {
+				writeError(w, http.StatusInternalServerError, "sync failed: "+err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, existing)
+			return
+		}
 		detachCopies(r.Context(), h, existing.SourceWorkspaceID, wsUUID)
 		_, _ = h.Queries.DeleteWorkspaceConfigLink(r.Context(), wsUUID)
 	}
@@ -480,14 +520,17 @@ func syncLinkedWorkspaces(ctx context.Context, h *Handler, sourceWS pgtype.UUID)
 	}
 }
 
-func callerOwnsRuntime(r *http.Request, h *Handler, ws pgtype.UUID) bool {
+func callerOwnsRuntime(r *http.Request, h *Handler, ws pgtype.UUID, userID pgtype.UUID) bool {
 	rts, err := h.Queries.ListAgentRuntimes(r.Context(), ws)
 	if err != nil {
 		return false
 	}
-	// accept if any runtime owned by the caller (user id from context) or any runtime exists
-	_ = rts
-	return len(rts) > 0
+	for _, rt := range rts {
+		if rt.OwnerID.Valid && rt.OwnerID == userID {
+			return true
+		}
+	}
+	return false
 }
 
 func detachCopies(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.UUID) {
@@ -497,6 +540,17 @@ func detachCopies(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.UUI
 
 // syncWorkspaceConfigTx wraps sync in error return (best-effort tx not enforced at DB level).
 func syncWorkspaceConfigTx(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.UUID) error {
-	syncWorkspaceConfig(ctx, h, sourceWS, targetWS)
-	return nil
+	return syncWorkspaceConfig(ctx, h, sourceWS, targetWS)
+}
+
+func stringSliceEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
