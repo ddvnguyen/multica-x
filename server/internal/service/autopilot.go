@@ -226,7 +226,7 @@ func (s *AutopilotService) AdmitAutopilotWebhookDelivery(
 	// Webhook admission has no member actor → the automation principal is this
 	// trigger's created_by (MUL-6951; see ResolveAutopilotTriggerPrincipal); the
 	// per-run reason code is not surfaced to a human here, so it is dropped.
-	if reason, _, skip := s.shouldSkipDispatch(ctx, autopilot, pgtype.UUID{}, triggerID); skip {
+	if reason, _, skip := s.shouldSkipDispatch(ctx, autopilot, pgtype.UUID{}, triggerID, "webhook"); skip {
 		run, err := s.recordSkippedRun(
 			ctx,
 			autopilot,
@@ -1680,7 +1680,7 @@ func (s *AutopilotService) failRun(ctx context.Context, runID pgtype.UUID, reaso
 //     scheduled run. Migration 096 removed the agent FK on autopilot, so an
 //     agent assignee being missing is now a real condition the gate must
 //     handle (previously cascade-deleted).
-func (s *AutopilotService) shouldSkipDispatch(ctx context.Context, ap db.Autopilot, actorUserID, triggerID pgtype.UUID, source ...string) (string, dispatch.ReasonCode, bool) {
+func (s *AutopilotService) shouldSkipDispatch(ctx context.Context, ap db.Autopilot, actorUserID, triggerID pgtype.UUID, source string) (string, dispatch.ReasonCode, bool) {
 	if !ap.AssigneeID.Valid {
 		return "autopilot has no assignee", dispatch.ReasonTargetUnavailable, true
 	}
@@ -1768,25 +1768,13 @@ func (s *AutopilotService) shouldSkipDispatch(ctx context.Context, ap db.Autopil
 		return "this trigger's owner lacks access to the private assignee agent, or the trigger records no owner", dispatch.ReasonInvocationNotAllowed, true
 	}
 
-	// Scheduled ticks of a run_only autopilot must not pile up behind a task
-	// that has not been claimed yet: at most one tick may wait. Manual and
-	// webhook dispatches keep their existing behaviour.
-	src := ""
-	if len(source) > 0 {
-		src = source[0]
+	// M-1194: a scheduled tick of a run_only autopilot must not pile up behind
+	// a task that has not been claimed yet — at most one tick waits. The check
+	// and its data access live in autopilot_queued_check.go; manual and webhook
+	// dispatches keep their existing behaviour (a running task never blocks).
+	if s.scheduledTickQueuedBlocked(ctx, ap, source) {
+		return "an earlier run of this autopilot still has a queued task", dispatch.ReasonAlreadyActive, true
 	}
-	if src == "schedule" && ap.ExecutionMode == "run_only" {
-		queued, err := s.hasQueuedEarlierAutopilotRunTask(ctx, ap)
-		if err != nil {
-			slog.Warn("autopilot admission: failed to check for queued earlier run",
-				"autopilot_id", util.UUIDToString(ap.ID),
-				"error", err,
-			)
-		} else if queued {
-			return "an earlier run of this autopilot still has a queued task", dispatch.ReasonAlreadyActive, true
-		}
-	}
-
 	return "", "", false
 }
 
@@ -1872,34 +1860,6 @@ func autopilotSquadAttribution(ap db.Autopilot) pgtype.UUID {
 		return ap.AssigneeID
 	}
 	return pgtype.UUID{}
-}
-
-// hasQueuedEarlierAutopilotRunTask reports whether an earlier run of the same
-// autopilot still has its agent task in the queued (unclaimed) state. Skipped,
-// partial, and terminal runs are ignored, as are runs whose task has already
-// been claimed (dispatched/running) or finished.
-func (s *AutopilotService) hasQueuedEarlierAutopilotRunTask(ctx context.Context, ap db.Autopilot) (bool, error) {
-	runs, err := s.Queries.ListAutopilotRuns(ctx, db.ListAutopilotRunsParams{
-		AutopilotID: ap.ID,
-		Limit:       100,
-		Offset:      0,
-	})
-	if err != nil {
-		return false, err
-	}
-	for _, run := range runs {
-		task, err := s.Queries.GetAutopilotTaskByRun(ctx, run.ID)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				continue
-			}
-			return false, err
-		}
-		if task.Status == "queued" {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // recordSkippedRun persists a `skipped` autopilot_run with the given reason
