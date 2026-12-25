@@ -71,8 +71,9 @@ var (
 	// without one means its next occurrence.
 	tierResetClockPattern = regexp.MustCompile(`(?i)resets?\s+(?:([a-z]{3,9})\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(\s*([A-Za-z0-9_+/-]+)\s*\)`)
 
-	// "resets in 3d 15h", "resets in 45m". A duration needs no zone.
-	tierResetDurationPattern = regexp.MustCompile(`(?i)resets?\s+in\s+(?:(\d+)\s*d(?:ays?)?)?\s*(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?`)
+	// "resets in 3d 15h", "resets in 45m", "Today's hours come back in 5h 8m".
+	// A duration needs no zone.
+	tierResetDurationPattern = regexp.MustCompile(`(?i)(?:resets?\s+in|come\s+back\s+in)\s+(?:(\d+)\s*d(?:ays?)?)?\s*(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?`)
 
 	// "reset at 2026-12-12 21:23:19 UTC+8" — the shape a Codebuddy quota 429
 	// carries (M-887). The offset is required: a bare local timestamp would be
@@ -349,14 +350,14 @@ func tierResetOffsetSeconds(text string) (int, bool) {
 	return sign * (hours*3600 + minutes*60), true
 }
 
-// tierResetFromDuration handles the "resets in 3d 15h" form.
+// tierResetFromDuration handles the "resets in 3d 15h" and "come back in 5h 8m" forms.
 func tierResetFromDuration(errMsg string, now time.Time) (time.Time, bool) {
 	match := tierResetDurationPattern.FindStringSubmatch(errMsg)
 	if match == nil {
 		return time.Time{}, false
 	}
 	if match[1] == "" && match[2] == "" && match[3] == "" {
-		// "resets in" with no number says nothing usable.
+		// "resets in" / "come back in" with no number says nothing usable.
 		return time.Time{}, false
 	}
 	var total time.Duration

@@ -234,6 +234,12 @@ func classifyFreebuffError(lower string) (Reason, bool) {
 			"insufficient credit",
 			"credit balance",
 			"no credits left",
+			// Freebuff's daily hours window: "An hour of <model> uses N hours
+			// and you have 0 hours. Today's hours come back in 5h 8m." The
+			// trailing "(provider returned error)" is its wrapper and must
+			// not win as a provider 5xx (M-1183).
+			"you have 0 hours",
+			"hours come back in",
 		):
 		return ReasonAgentProviderQuotaLimit, true
 	// Rate / capacity: short cooldown, no retry on the same tier.
@@ -905,6 +911,16 @@ var legacyUsageLimit403Reasons = map[string]bool{
 	"agent_error":                           true,
 }
 
+// legacyFreebuffZeroHoursReasons are the stale buckets an older daemon lands
+// Freebuff's daily-hours refusal in: provider_server_error from its trailing
+// "(provider returned error)" wrapper, or the catchalls from daemons preceding
+// the Freebuff-specific rules (M-918).
+var legacyFreebuffZeroHoursReasons = map[string]bool{
+	string(ReasonAgentProviderServerError): true,
+	string(ReasonAgentUnknown):             true,
+	"agent_error":                          true,
+}
+
 // legacyContentFilterReasons are the buckets an older daemon lands a filtered
 // response in: provider_network from the stream-disconnection wrapper (which is
 // retryable, so the stale label replays the same blocked request),
@@ -944,6 +960,16 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	// they only recognized the numeric status and the structured balance code.
 	if reason == ReasonAgentProviderCapacityOrRateLimit.String() &&
 		strings.Contains(strings.ToLower(rawError), "insufficient balance") &&
+		Classify(rawError) == ReasonAgentProviderQuotaLimit {
+		return ReasonAgentProviderQuotaLimit
+	}
+	// M-1183: older daemons filed Freebuff's daily-hours quota refusal
+	// ("you have 0 hours ... hours come back in 5h 8m") as
+	// provider_server_error because its trailing "(provider returned error)"
+	// wrapper matched the 5xx rule. Upgrade it so the tier cools until reset.
+	if lower := strings.ToLower(rawError); legacyFreebuffZeroHoursReasons[reason] &&
+		strings.Contains(lower, freebuffWitness) &&
+		containsAny(lower, "you have 0 hours", "hours come back in") &&
 		Classify(rawError) == ReasonAgentProviderQuotaLimit {
 		return ReasonAgentProviderQuotaLimit
 	}
