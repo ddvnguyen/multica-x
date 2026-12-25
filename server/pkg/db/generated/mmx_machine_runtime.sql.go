@@ -182,6 +182,49 @@ func (q *Queries) CountMMXMachineRuntimeWorkspaces(ctx context.Context, arg Coun
 	return count, err
 }
 
+const countMMXQueuedTasksByMachineRuntime = `-- name: CountMMXQueuedTasksByMachineRuntime :one
+SELECT count(*)
+FROM agent_task_queue queued
+JOIN agent_runtime r ON r.id = queued.runtime_id
+LEFT JOIN runtime_profile rp ON rp.id = r.profile_id
+WHERE queued.status = 'queued'
+  AND NOT queued.tier_parked
+  AND ($1::uuid IS NULL OR queued.id <> $1::uuid)
+  AND r.owner_id = $2
+  AND r.daemon_id = $3
+  AND (
+      CASE
+          WHEN r.profile_id IS NOT NULL
+              THEN 'profile:' || COALESCE(rp.source_profile_id, rp.id, r.profile_id)::text
+          ELSE 'provider:' || COALESCE(r.provider, '')
+      END
+  )::text = $4::text
+`
+
+type CountMMXQueuedTasksByMachineRuntimeParams struct {
+	ExcludeID  pgtype.UUID `json:"exclude_id"`
+	OwnerID    pgtype.UUID `json:"owner_id"`
+	DaemonID   pgtype.Text `json:"daemon_id"`
+	RuntimeKey string      `json:"runtime_key"`
+}
+
+// Queued, non-parked rows stamped on any runtime of one machine (owner + daemon +
+// runtime_key), across workspaces and tiered or non-tiered agents. The resolver
+// counts these next to the active rows so a burst of enqueues cannot oversubscribe
+// machine_runtime_limit. NULL exclude_id counts every queued row; a set exclude_id
+// drops that one row (the stale-stamp sweep evaluates a queued row against itself).
+func (q *Queries) CountMMXQueuedTasksByMachineRuntime(ctx context.Context, arg CountMMXQueuedTasksByMachineRuntimeParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countMMXQueuedTasksByMachineRuntime,
+		arg.ExcludeID,
+		arg.OwnerID,
+		arg.DaemonID,
+		arg.RuntimeKey,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteMMXMachineRuntimeLimit = `-- name: DeleteMMXMachineRuntimeLimit :exec
 DELETE FROM machine_runtime_limit
 WHERE owner_id = $1

@@ -210,7 +210,7 @@ func TestM1066_FallbackPrefersOpenHourLease(t *testing.T) {
 		}
 		return 1
 	}
-	av, ok := fallbackTierMember(ctx, w.s.qq, tiers, membersByTier, runtimes, 70, now, idxOf, costOf)
+	av, ok := fallbackTierMember(ctx, w.s.svc.FeatureFlags, w.s.qq, tiers, membersByTier, runtimes, 70, now, idxOf, costOf)
 	if !ok {
 		t.Fatal("fallback found no member")
 	}

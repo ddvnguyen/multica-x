@@ -2535,6 +2535,8 @@
     "auto_pick_label": "Auto-pick",
     "auto_pick_hint": "The system may pick this tier by index, quota and quality. Off = manual only (@agent#tier or the picker).",
     "auto_pick_badge_manual": "manual only",
+    "unrated_badge": "unrated",
+    "unrated_hint": "Auto-pick is on but this tier has no quality or cost rating, so the router cannot rank it. Set both to route traffic to it deliberately.",
     "ctx_label": "Context max (tokens)",
     "ctx_invalid": "Context max must be a whole number of 1000 or more.",
     "compact_label": "Compact at (% of context)",

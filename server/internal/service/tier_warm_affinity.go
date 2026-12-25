@@ -593,7 +593,7 @@ func (s *TaskService) checkWarmSource(
 	if !wait.Valid {
 		return none, false
 	}
-	free, err := LegacyTierFreeSlots(ctx, s.Queries, tier, rt)
+	free, err := LegacyTierFreeSlots(ctx, s.FeatureFlags, s.Queries, tier, rt)
 	if err != nil {
 		return none, false
 	}
@@ -636,7 +636,7 @@ func (s *TaskService) checkWarmMember(
 	}
 	// M-958: a task resuming this member's warm session may use its
 	// resume_concurrency burst; fresh tasks in the ladder may not.
-	free, err := MemberFreeSlotsForKind(ctx, s.Queries, member, rt, true)
+	free, err := MemberFreeSlotsForKind(ctx, s.FeatureFlags, s.Queries, member, rt, true)
 	if err != nil {
 		return none, false
 	}
