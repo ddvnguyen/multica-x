@@ -100,14 +100,40 @@ type freebuffAccount interface {
 	PID() int
 }
 
+// freebuffPinEnv resolves the engine version env for a runtime's orchestrator
+// launch. Model discovery, account probing and task runs all go through the
+// same pin resolution so the catalog the picker shows is the bundle a run
+// uses.
+func freebuffPinEnv(runtimeID, accountID string) map[string]string {
+	if pin := freebuffAccountEngineVersion(runtimeID, accountID); pin != "" {
+		return map[string]string{agent.FreebuffEnvAppVersion: pin}
+	}
+	return nil
+}
+
+// applyFreebuffEnginePin pins a Freebuff task's env to the runtime's engine
+// bundle. The runtime page pin is authoritative: model discovery enumerates
+// the runtime with this same pin, so a per-agent FREEBUFF_APP_VERSION must not
+// make a task run a different engine than the picker read.
+func applyFreebuffEnginePin(env map[string]string, runtimeID string) map[string]string {
+	pin := freebuffEngineVersion(runtimeID)
+	if pin == "" {
+		return env
+	}
+	// Copy before writing: env may be an agent's shared custom_env map.
+	out := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		out[k] = v
+	}
+	out[agent.FreebuffEnvAppVersion] = pin
+	return out
+}
+
 // startFreebuffAccount launches the orchestrator for one account of a runtime
 // and returns its client and a stop function. It is a variable so tests can run
 // the account flow without a real orchestrator.
 var startFreebuffAccount = func(ctx context.Context, runtimeID, accountID string) (freebuffAccount, func(), error) {
-	cfg := agent.Config{RuntimeID: runtimeID, Logger: slog.Default().With("account_id", accountID)}
-	if pin := freebuffAccountEngineVersion(runtimeID, accountID); pin != "" {
-		cfg.Env = map[string]string{agent.FreebuffEnvAppVersion: pin}
-	}
+	cfg := agent.Config{RuntimeID: runtimeID, Logger: slog.Default().With("account_id", accountID), Env: freebuffPinEnv(runtimeID, accountID)}
 	dir, err := agent.EnsureFreebuffAccountDir(cfg, accountID)
 	if err != nil {
 		return nil, nil, err
@@ -419,7 +445,11 @@ func (d *Daemon) freebuffAccountEntry(ctx context.Context, rt Runtime, accountID
 // with what it receives.
 func (d *Daemon) reportFreebuffEntries(ctx context.Context, rt Runtime, entries []freebuffAccountReport, complete bool) {
 	payload := map[string]any{"accounts": entries, "complete": complete}
-	if installed := freebuffrt.InstalledVersions(agent.FreebuffBundleDir(agent.Config{RuntimeID: rt.ID})); installed != nil {
+	// Include versions whenever this machine has a version store root, even
+	// when it is empty: omitting the key tells the server the report cannot
+	// speak for the store, and the server keeps its mirror and engine pin.
+	if dir := agent.FreebuffBundleDir(agent.Config{RuntimeID: rt.ID}); dir != "" {
+		installed := freebuffrt.InstalledVersions(dir)
 		versions := make([]map[string]string, 0, len(installed))
 		for _, in := range installed {
 			versions = append(versions, map[string]string{"version": in.Version, "commit": in.Commit})
