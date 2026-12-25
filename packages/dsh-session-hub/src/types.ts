@@ -11,8 +11,14 @@ export interface Config {
   maxBodyBytes?: number
 }
 
+/** How a message event joins the DSH surface; DSH refuses to append one without it. */
+export interface SurfaceFields {
+  surfaceOp?: unknown
+  sourceEventSeqs?: unknown
+}
+
 /** One event as forwarded by a worker runtime spool. */
-export interface IngestEventInput {
+export interface IngestEventInput extends SurfaceFields {
   type: string
   /** Remote sequence assigned by the worker's DSH. Used only for dedupe. */
   seq: number
@@ -61,7 +67,7 @@ export class HubError extends Error {
 
 /** Minimum DSH 0.3.0 surface used by the hub. */
 export interface SessionLike {
-  append(type: string, data: unknown): { seq: number; time: number }
+  append(type: string, data: unknown, surface?: SurfaceFields): { seq: number; time: number }
 }
 
 export interface SessionStoreLike {
@@ -107,7 +113,13 @@ export function parseIngestBody(value: unknown): IngestRequest {
     if (typeof event.seq !== 'number' || !Number.isInteger(event.seq) || event.seq < 0) {
       throw new HubError(400, 'event.seq must be a non-negative integer')
     }
-    events.push({ type: event.type, seq: event.seq, data: event.data })
+    events.push({
+      type: event.type,
+      seq: event.seq,
+      data: event.data,
+      ...(event.surfaceOp === undefined ? {} : { surfaceOp: event.surfaceOp }),
+      ...(event.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: event.sourceEventSeqs }),
+    })
   }
   const cwd = typeof body.cwd === 'string' ? body.cwd : undefined
   return { cwd, events }

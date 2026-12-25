@@ -62,7 +62,12 @@ export class HubService {
     try {
       for (const event of fresh) {
         // DSH assigns the local seq and time; the remote seq is only a cursor.
-        held.session.append(event.type as never, event.data as never)
+        // Message events carry surface fields that DSH requires on append. Their
+        // seq references stay valid because a hub-created log mirrors the
+        // worker's from seq 0.
+        const { surfaceOp, sourceEventSeqs } = event
+        if (surfaceOp === undefined) held.session.append(event.type, event.data)
+        else held.session.append(event.type, event.data, { surfaceOp, ...(sourceEventSeqs === undefined ? {} : { sourceEventSeqs }) })
       }
       await sessions.flush(held.session)
     } catch (error) {

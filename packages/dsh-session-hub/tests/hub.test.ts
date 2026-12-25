@@ -146,6 +146,24 @@ describe('session hub (M-966)', () => {
     expect(JSON.parse(await readFile(cursorPath, 'utf8'))['sess-1']).toBe(2)
   })
 
+  it('appends message events with their surface fields', async () => {
+    const services = makeServices()
+    const append = vi.spyOn(services.session, 'append')
+    const cursors = new CursorStore(join(dir, 'cursors.json'))
+    await cursors.load()
+    const hub = new HubService(makeCtx(services).ctx, cursors)
+    await hub.ingest('sess-1', parseIngestBody({ events: [
+      { type: 'system/message', seq: 0, data: { n: 0 }, surfaceOp: 'append' },
+      { type: 'tool/result', seq: 1, data: { n: 1 }, surfaceOp: 'append', sourceEventSeqs: [0] },
+      { type: 'turn/start', seq: 2, data: { n: 2 } },
+    ] }))
+    expect(append.mock.calls as unknown[][]).toEqual([
+      ['system/message', { n: 0 }, { surfaceOp: 'append' }],
+      ['tool/result', { n: 1 }, { surfaceOp: 'append', sourceEventSeqs: [0] }],
+      ['turn/start', { n: 2 }],
+    ])
+  })
+
   it('reads events back in the multica-be response shape', async () => {
     const services = makeServices()
     const hub = new HubService(makeCtx(services).ctx, new CursorStore(join(dir, 'c.json')))
@@ -160,7 +178,7 @@ describe('session hub (M-966)', () => {
     const services = makeServices()
     const { ctx, routes } = makeCtx(services)
     apply(ctx, { token: 'tok', cursorPath: join(dir, 'routes.json') })
-    const prefix = routes.get('/multica/session-hub/sessions/')!
+    const prefix = routes.get('/multica/session-hub/sessions')!
     expect(prefix).toBeTypeOf('function')
     expect(routes.get('/multica/session-hub/health')).toBeTypeOf('function')
 
