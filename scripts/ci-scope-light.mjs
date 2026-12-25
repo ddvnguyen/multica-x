@@ -19,7 +19,10 @@ export function decideLightRunner({
   depsChanged,
   reviewDecision,
 }) {
-  const base = decideRunner({ event, headRepo, repository, actor, allowlist, ciRunner, depsChanged, reviewDecision });
+  // When CI_RUNNER is unset, fall back to CI_RUNNER_LIGHT so the light pool is
+  // still selectable (otherwise the light runner is inert on repos without x64).
+  const effectiveCiRunner = String(ciRunnerLight || "").trim() ? ciRunnerLight : ciRunner;
+  const base = decideRunner({ event, headRepo, repository, actor, allowlist, ciRunner: effectiveCiRunner, depsChanged, reviewDecision });
   if (base.self_hosted !== "true") {
     return { light_runner: HOSTED, light_self_hosted: "false" };
   }

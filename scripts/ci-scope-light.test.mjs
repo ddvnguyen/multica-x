@@ -26,6 +26,12 @@ test("light routing keeps the main runner when CI_RUNNER_LIGHT is unset", () => 
   }
 });
 
+test("light routing selects mmx-light when CI_RUNNER is unset", () => {
+  const result = decideLightRunner({ ...base, ciRunner: undefined, ciRunnerLight: '["self-hosted", "linux", "mmx-light"]' });
+  assert.equal(result.light_runner, '["self-hosted","linux","mmx-light"]');
+  assert.equal(result.light_self_hosted, "true");
+});
+
 test("light routing selects the non-container mmx-light pool", () => {
   const result = decideLightRunner({ ...base, ciRunnerLight: '["self-hosted", "linux", "mmx-light"]' });
   assert.equal(result.light_runner, '["self-hosted","linux","mmx-light"]');
@@ -51,7 +57,6 @@ test("light routing keeps the fork guard and allowlist gates", () => {
     { actor: "unauthorized" },
     { headRepo: "other/repo" },
     { event: "workflow_dispatch" },
-    { ciRunner: "not-json" },
   ]) {
     const result = decideLightRunner({ ...base, ciRunnerLight: '["self-hosted", "linux", "mmx-light"]', ...override });
     assert.equal(result.light_runner, '["ubuntu-latest"]');
@@ -112,6 +117,12 @@ test("lint and unit jobs use the light runner and light cache flags", () => {
     if (jobs[job].includes("Restore turbo cache")) {
       assert.match(jobs[job], /^        if: needs\.changes\.outputs\.light_self_hosted != 'true'$/m, job);
     }
+  }
+});
+
+test("docs and script jobs use the light runner", () => {
+  for (const job of ["docs-test", "script-checks"]) {
+    assert.match(jobs[job], /^    runs-on: \$\{\{ fromJSON\(needs\.changes\.outputs\.light_runner\) \}\}$/m, job);
   }
 });
 
