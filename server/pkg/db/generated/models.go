@@ -1932,6 +1932,15 @@ type LarkUserBinding struct {
 	BoundAt        pgtype.Timestamptz `json:"bound_at"`
 }
 
+type MachineRuntimeLimit struct {
+	OwnerID       string             `json:"owner_id"`
+	DaemonID      string             `json:"daemon_id"`
+	RuntimeKey    string             `json:"runtime_key"`
+	MaxConcurrent int32              `json:"max_concurrent"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
 type MaintenanceJob struct {
 	ID             pgtype.UUID        `json:"id"`
 	JobType        string             `json:"job_type"`

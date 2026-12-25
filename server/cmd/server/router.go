@@ -3109,6 +3109,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/usage/by-agent", h.GetRuntimeUsageByAgent)
 					r.Get("/usage/by-hour", h.GetRuntimeUsageByHour)
 					r.Get("/rate-limits", h.GetRuntimeRateLimits)
+					r.Get("/machine-limit", h.GetMachineRuntimeLimitMMX)
+					r.Patch("/machine-limit", h.UpdateMachineRuntimeLimitMMX)
 					r.Get("/activity", h.GetRuntimeTaskActivity)
 					r.Post("/update", h.InitiateUpdate)
 					r.Get("/update", h.GetActiveUpdate)

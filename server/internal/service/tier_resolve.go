@@ -795,6 +795,9 @@ func (s *TaskService) batchTierMembersAndRuntimes(ctx context.Context, tiers []d
 			runtimeIDs[util.UUIDToString(t.RuntimeID)] = t.RuntimeID
 		}
 	}
+	// S2 (M-1135): overlay the machine-wide quota cooldown shared across the
+	// owner's workspaces before any capacity check reads these rows.
+	s.applyMachineCooldownsMMX(ctx, tiers, membersByTier)
 	runtimes := map[string]db.AgentRuntime{}
 	if len(runtimeIDs) == 0 {
 		return membersByTier, runtimes
@@ -1192,6 +1195,7 @@ func (s *TaskService) stampExplicitTierWarm(ctx context.Context, agent db.Agent,
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return none, err
 	}
+	s.overlayMachineCooldownForTierMMX(ctx, &tier, members)
 	now := time.Now()
 	if len(members) == 0 {
 		// Legacy tier without members.

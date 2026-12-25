@@ -233,6 +233,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"workspace":                          workspaceDelete,
 	"workspace_invitation":               workspaceDelete,
 	"workspace_share_link":               workspaceDelete,
+
+	"machine_runtime_limit": workspaceDeleteKeep, // M-1135 S2: machine-level limit keyed by owner+machine+runtime; shared across workspaces.
 }
 
 func TestWorkspaceDeletionManifestCoversPublicSchema(t *testing.T) {

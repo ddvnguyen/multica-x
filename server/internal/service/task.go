@@ -4531,6 +4531,11 @@ func (s *TaskService) claimTaskWithOutcome(ctx context.Context, agentID, runtime
 				return nil
 			}
 		}
+		if stop, err := s.checkMachineRuntimeLimitOnClaimMMX(ctx, qtx, claimRuntimeID, &outcome, &decisionDetail); err != nil {
+			return err
+		} else if stop {
+			return nil
+		}
 		countRunningMs = time.Since(t0).Milliseconds()
 
 		t0 = time.Now()
@@ -6584,6 +6589,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	var task db.AgentTaskQueue
 	var retried *db.AgentTaskQueue
 	var queuedChat []db.AgentTaskQueue
+	var cooldownTasks []db.AgentTaskQueue
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
 			return err
@@ -6650,6 +6656,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg, zeroOutput); err != nil {
 				return err
 			}
+			cooldownTasks = append(cooldownTasks, t)
 		} else if idleWatchdogWasted {
 			// M-887: the provider accepted the task and then went silent. Arm
 			// the member's cooldown for a doubling window so a burst of
@@ -6690,6 +6697,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 						return fmt.Errorf("arm tier cooldown: %w", err)
 					}
 				}
+				cooldownTasks = append(cooldownTasks, t)
 			}
 		}
 
@@ -6855,6 +6863,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg, zeroOutput); err != nil {
 				return err
 			}
+			cooldownTasks = append(cooldownTasks, t)
 		}
 
 		if retried != nil && t.ChatSessionID.Valid {
@@ -6930,6 +6939,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		return nil, false, fmt.Errorf("fail task: %w", err)
 	}
 
+	s.propagateMachineCooldownAfterCommitMMX(ctx, cooldownTasks)
 	slog.Warn("task failed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID), "error", errMsg, "failure_reason", failureReason)
 	s.captureTaskFailed(ctx, task)
 	s.publishRequeuedChatTasks(ctx, queuedChat)
@@ -7215,138 +7225,6 @@ func ResumeUnsafeFailure(failureReason, errorText string) bool {
 		return true
 	}
 	return taskfailure.AuthMethodUnresolved(errorText)
-}
-
-// tierFailureAnchor returns the instant a failed task ended, which is the
-// reference a provider-stated reset window must be parsed against. Falling back
-// through started_at and created_at covers in-flight rows reported by the
-// sweeper; a row that carries no timestamp at all falls back to wall-clock at
-// the call site rather than to a zero time.
-func tierFailureAnchor(task db.AgentTaskQueue) time.Time {
-	for _, ts := range []pgtype.Timestamptz{task.CompletedAt, task.StartedAt, task.CreatedAt} {
-		if ts.Valid && !ts.Time.IsZero() {
-			return ts.Time
-		}
-	}
-	return time.Time{}
-}
-
-// isLocalTierInTx reports whether tierID names a local tier (quota_kinds
-// contains "local", M-1079). A missing tier row is not local (arm as today);
-// any other lookup error is returned so the caller aborts its transaction
-// instead of querying on a poisoned tx (25P02).
-func isLocalTierInTx(ctx context.Context, qtx *db.Queries, tierID pgtype.UUID) (bool, error) {
-	if !tierID.Valid {
-		return false, nil
-	}
-	tier, err := qtx.GetModelTierByID(ctx, tierID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
-		return false, err
-	}
-	return tierQuotaKindLocal(tier.QuotaKinds), nil
-}
-
-// armTierCooldownInTx cools the failed member (or the tier itself for legacy
-// rows with no member) when the failure reason calls for it. Shared by the
-// daemon-reported failure path and the sweeper/startup-recovery batch path
-// (terminateTasksInTx): a runtime that dies offline must cool its member in
-// the same transaction that fails the row, so the failover resolver in
-// HandleFailedTasks skips the dead member instead of re-picking it. A reason
-// outside tierCooldownReasons is a no-op.
-func armTierCooldownInTx(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueue, failureReason, errMsg string, zeroOutput bool) error {
-	if !tierCooldownReasons[failureReason] && !selectionRefusalCooldown(failureReason, zeroOutput) {
-		return nil
-	}
-	// M-1079: a local tier has no provider quota window to wait out —
-	// never arm a cooldown (or strikes, or sibling propagation) on it.
-	// Concurrency is gated by provider_slots and runtime health at
-	// resolve time; failover exclusion (tier_failover.go) keeps a failed
-	// local member out of the chain that replaces it.
-	if local, err := isLocalTierInTx(ctx, qtx, task.TierID); err != nil {
-		return err
-	} else if local {
-		return nil
-	}
-	// M-993: a provider-stated reset is relative to the attempt that hit it.
-	// Parsing "resets 9:10am" against wall-clock read time rolls a
-	// late-reported failure to the next day, so a live quota wall is re-opened
-	// and every later trigger fires into it again. Anchor quota cooldowns to
-	// the failed row's own completion time; non-quota reasons keep wall-clock.
-	now := time.Now()
-	if tierResettingReasons[failureReason] {
-		if failedAt := tierFailureAnchor(task); !failedAt.IsZero() {
-			now = failedAt
-		}
-	}
-	until := pgtype.Timestamptz{Time: tierCooldownUntil(failureReason, errMsg, now), Valid: true}
-	if task.TierMemberID.Valid {
-		// M-914: an unparsed quota/rate-limit refusal escalates per consecutive
-		// strike instead of the flat 15m default. A refusal that names a
-		// precise reset arms that instant and ends the streak.
-		if (tierResettingReasons[failureReason] || failureReason == taskfailure.ReasonAgentModelNotFoundOrUnavailable.String()) && failureReason != taskfailure.ReasonPromptPolicyRefused.String() {
-			if _, ok := tierResetAt(errMsg, now); !ok {
-				strikes, serr := qtx.IncrementModelTierMemberQuotaStrikes(ctx, task.TierMemberID)
-				if serr != nil {
-					return fmt.Errorf("count quota strike: %w", serr)
-				}
-				var cooldown time.Duration
-				if failureReason == taskfailure.ReasonAgentModelNotFoundOrUnavailable.String() {
-					cooldown = tierModelNotFoundStrikeCooldown(strikes)
-				} else {
-					cooldown = tierQuotaStrikeCooldown(strikes)
-				}
-				until = pgtype.Timestamptz{Time: now.Add(cooldown), Valid: true}
-			} else if err := qtx.ResetModelTierMemberQuotaStrikes(ctx, task.TierMemberID); err != nil {
-				return fmt.Errorf("reset quota strikes: %w", err)
-			}
-		}
-		if err := qtx.SetModelTierMemberCooldown(ctx, db.SetModelTierMemberCooldownParams{
-			ID:            task.TierMemberID,
-			CooldownUntil: until,
-		}); err != nil {
-			return fmt.Errorf("arm member cooldown: %w", err)
-		}
-		// M-914: quotas are per upstream key, not per tier row — cool the
-		// sibling members sharing this member's (runtime_id, model) to the
-		// same deadline so the next resolve cannot re-hit the same quota.
-		if err := propagateTierMemberCooldown(ctx, qtx, task.TierMemberID, until); err != nil {
-			return err
-		}
-	} else if task.TierID.Valid {
-		if err := qtx.SetModelTierCooldown(ctx, db.SetModelTierCooldownParams{
-			ID:            task.TierID,
-			CooldownUntil: until,
-		}); err != nil {
-			return fmt.Errorf("arm tier cooldown: %w", err)
-		}
-	}
-	return nil
-}
-
-// propagateTierMemberCooldown cools every enabled member sharing one quota
-// pool (runtime_id, model) with the named member to the same deadline. A
-// legacy tier row with no member has no pool key and keeps its own cooldown.
-// Best-effort on the lookup: the primary member is already cooled above, so
-// an unreadable member only loses the sibling propagation, never the arm.
-func propagateTierMemberCooldown(ctx context.Context, qtx *db.Queries, memberID pgtype.UUID, until pgtype.Timestamptz) error {
-	member, err := qtx.GetModelTierMember(ctx, memberID)
-	if err != nil {
-		return nil
-	}
-	if !member.RuntimeID.Valid || member.Model == "" {
-		return nil
-	}
-	if err := qtx.PropagateModelTierMemberCooldown(ctx, db.PropagateModelTierMemberCooldownParams{
-		RuntimeID:     member.RuntimeID,
-		Model:         member.Model,
-		CooldownUntil: until,
-	}); err != nil {
-		return fmt.Errorf("propagate member cooldown: %w", err)
-	}
-	return nil
 }
 
 // retryEligible reports whether a failed task qualifies for an automatic retry
@@ -8103,6 +7981,7 @@ func (s *TaskService) CancelTasksForArchivedAgent(ctx context.Context, agentID p
 func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Queries) ([]db.AgentTaskQueue, error)) ([]db.AgentTaskQueue, error) {
 	var failed []db.AgentTaskQueue
 	var queuedChat []db.AgentTaskQueue
+	var cooldownTasks []db.AgentTaskQueue
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		var err error
 		failed, err = fail(qtx)
@@ -8121,6 +8000,7 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 			if err := armTierCooldownInTx(ctx, qtx, task, task.FailureReason.String, task.Error.String, false); err != nil {
 				return err
 			}
+			cooldownTasks = append(cooldownTasks, task)
 		}
 		// A terminal infrastructure error does not stop an independent Muse
 		// worker. Persist that uncertainty in this transaction, before retry
@@ -8165,6 +8045,7 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 	}); err != nil {
 		return nil, err
 	}
+	s.propagateMachineCooldownAfterCommitMMX(ctx, cooldownTasks)
 	s.publishRequeuedChatTasks(ctx, queuedChat)
 	return failed, nil
 }

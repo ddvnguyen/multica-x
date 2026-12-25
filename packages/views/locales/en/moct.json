@@ -1152,5 +1152,12 @@
       "policy_roles_group": "Roles",
       "save_failed": "Could not update allowed agents"
     }
+  },
+  "runtimes": {
+    "machine_limit_title": "Machine concurrency",
+    "machine_limit_hint": "Max runs at once on this machine across workspaces sharing the runtime ({{min}}–{{max}}). Leave empty for no limit.",
+    "machine_limit_shared": "Shared with {{count}} workspaces on this machine.",
+    "machine_limit_saved": "Machine concurrency updated",
+    "machine_limit_failed": "Failed to update machine concurrency"
   }
 }
