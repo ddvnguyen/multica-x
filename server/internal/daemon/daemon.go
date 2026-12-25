@@ -935,6 +935,11 @@ type Daemon struct {
 	repoCheckoutTasksMu sync.RWMutex
 	repoCheckoutTasks   map[string]activeRepoCheckoutTask
 
+	// runLeaseState tracks the soft 30-minute lease for each active task.
+	runLeaseMu    sync.RWMutex
+	runLeaseState map[string]*runLease
+	runLeaseByTask map[string]*runLease
+
 	// environments supervises what tasks start with `multica env start` and
 	// reports it, with the servers detected in task directories, to each
 	// task's issue. Nil when the daemon has no workspaces root.
@@ -11272,6 +11277,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		WorkDir:     env.WorkDir,
 	})
 	defer d.clearActiveRepoCheckoutTask(agentToken)
+	lease := newRunLease(task.ID)
+	d.registerRunLease(agentToken, lease)
+	defer d.clearRunLease(agentToken)
 	defer d.environments.trackTask(env.RootDir, localenv.Task{
 		TaskID: task.ID, IssueID: task.IssueID, WorkspaceID: task.WorkspaceID,
 	})()
@@ -11320,6 +11328,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Shared across the resume-retry below so the retry's transcript rows
 	// keep ascending seq values for the same task.
 	var msgSeq atomic.Int32
+	if lease != nil {
+		lease.setMsgSeq(&msgSeq)
+	}
 	// M-102: a dsh task under MESSAGE_SINK=dsh owns its transcript in the dsh
 	// session store — transcript frames are not reported (the server's
 	// drain-path gate drops them anyway, so this side only saves the bytes),
@@ -11386,7 +11397,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 
 	// A later repair or fresh-session turn cannot certify the original prompt.
 	noToolCallsStarted := result.NoToolCallsStarted && tools == 0
-	if shouldRetryWithFreshSession(result, task.PriorSessionID, tools, provider) {
+	if shouldRetryWithFreshSession(result, task.PriorSessionID, tools, provider) && result.Status != "lease_expired" {
 		noToolCallsStarted = false
 		firstResult := result
 		firstUsage := result.Usage
@@ -11780,6 +11791,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			WorkDir:   env.WorkDir,
 			EnvRoot:   env.RootDir,
 			Usage:     usageEntries,
+		}, nil
+	case "lease_expired":
+		return TaskResult{
+			Status:        "blocked",
+			Comment:       result.Error,
+			SessionID:     result.SessionID,
+			WorkDir:       env.WorkDir,
+			EnvRoot:       env.RootDir,
+			FailureReason: taskfailure.ReasonLeaseExpiredNoExtension.String(),
+			Usage:         usageEntries,
 		}, nil
 	default:
 		errMsg := result.Error
@@ -12261,6 +12282,15 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			d.cleanupUnconfirmed.Store(true)
 		}
 	}()
+	defer func() {
+		if lease := d.runLeaseForTask(taskID); lease != nil && lease.isExpired() {
+			finalResult.Status = "lease_expired"
+			if finalResult.Error == "" {
+				finalResult.Error = "run lease expired without extension"
+			}
+			finalErr = nil
+		}
+	}()
 	phaseRecorder := taskPhaseRecorderFromContext(ctx)
 	// Wrap the caller's ctx so the idle watchdog (below) can interrupt both
 	// the agent subprocess (via the ctx passed to backend.Execute) AND the
@@ -12344,6 +12374,14 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			cancelSupplements()
 			<-supplementsDone
 		}()
+	}
+
+	if d.cfg.RunLeaseSlice > 0 {
+		if lease := d.runLeaseForTask(taskID); lease != nil && session.Supplement != nil {
+			go d.runLeaseSupervisor(ctx, agentCtx, agentCancel, session, taskID, lease, taskLog)
+		} else {
+			taskLog.Info("run lease: no steer delivery path; enforcement disabled", "task", taskID)
+		}
 	}
 
 	// Bound the drain loop only when there is a wall-clock cap. With a positive

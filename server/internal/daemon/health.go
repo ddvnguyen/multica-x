@@ -680,6 +680,8 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	mux.HandleFunc("/storage/clean", d.storageCleanHandler())
 	mux.HandleFunc("/drain/", d.drainHandler())
 	mux.HandleFunc("/repo/checkout", d.repoCheckoutHandler())
+	mux.HandleFunc("/task/extend", d.taskExtendHandler())
+	mux.HandleFunc("/lease/extend", d.taskExtendHandler())
 	mux.HandleFunc("/environments/start", d.environmentStartHandler())
 	mux.HandleFunc("/environments/stop", d.environmentStopHandler())
 	mux.HandleFunc("/environments/list", d.environmentListHandler())
@@ -859,5 +861,51 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(result)
+	}
+}
+
+func (d *Daemon) taskExtendHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		lease, authResult := d.activeRunLease(r)
+		if authResult != repoCheckoutAuthOK {
+			http.Error(w, "task extend credential is not bound to a task running in this daemon", http.StatusUnauthorized)
+			return
+		}
+		var req struct {
+			Nonce  string `json:"nonce"`
+			Reason string `json:"reason"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid request body: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		ok, status, msg := lease.acceptExtension(req.Nonce, req.Reason)
+		if !ok {
+			http.Error(w, msg, status)
+			return
+		}
+		if ptr := lease.msgSeqPtr(); ptr != nil {
+			go func() {
+				seq := int(ptr.Add(1))
+				m := TaskMessageData{
+					Seq:       seq,
+					Type:      "text",
+					Content:   "run lease extended: " + strings.TrimSpace(req.Reason) + "\n\n",
+					CreatedAt: time.Now(),
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_, _ = d.client.ReportTaskMessages(ctx, lease.taskID, []TaskMessageData{m}, 0)
+			}()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":               true,
+			"extensions_count": lease.extensionCount(),
+		})
 	}
 }

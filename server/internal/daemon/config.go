@@ -35,6 +35,12 @@ const (
 	// never killed merely for running long (MUL-3064). Operators who want a
 	// hard ceiling for cost/resource control can set MULTICA_AGENT_TIMEOUT.
 	DefaultAgentTimeout                   = 0
+	// DefaultRunLeaseSlice is the soft time slice a run gets before the
+	// harness issues a time-up notice and asks it to extend or finish.
+	DefaultRunLeaseSlice = 30 * time.Minute
+	// DefaultRunLeaseGrace is how long a run has to answer the time-up notice
+	// with `multica task extend` before the harness stops it.
+	DefaultRunLeaseGrace = 2 * time.Minute
 	DefaultCodexSemanticInactivityTimeout = 10 * time.Minute
 	DefaultCodexHandshakeTimeout          = 30 * time.Second
 	DefaultCodexTurnInterruptTimeout      = 2 * time.Second
@@ -218,6 +224,8 @@ type Config struct {
 	WSClaimPollInterval            time.Duration    // upper bound for healthy WS batch-claim safety polls; actual sleeps use downward-only jitter
 	HeartbeatInterval              time.Duration
 	AgentTimeout                   time.Duration
+	RunLeaseSlice                  time.Duration
+	RunLeaseGrace                  time.Duration
 	CodexSemanticInactivityTimeout time.Duration
 	// CodexFirstTurnNoProgressTimeout is an explicit override for the Codex
 	// first-turn no-progress ceiling (MULTICA_CODEX_FIRST_TURN_TIMEOUT). 0 means
@@ -485,6 +493,14 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	}
 	if overrides.AgentIdleWatchdog != nil {
 		agentIdleWatchdog = *overrides.AgentIdleWatchdog
+	}
+	runLeaseSlice, err := durationFromEnv("MULTICA_RUN_LEASE_SLICE", DefaultRunLeaseSlice)
+	if err != nil {
+		return Config{}, err
+	}
+	runLeaseGrace, err := durationFromEnv("MULTICA_RUN_LEASE_GRACE", DefaultRunLeaseGrace)
+	if err != nil {
+		return Config{}, err
 	}
 	// MULTICA_OPENCODE_IDLE_WATCHDOG narrows the no-message window for
 	// OpenCode's streamed model responses. Zero removes the provider-specific
@@ -947,6 +963,8 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		CodexThreadHandshakeTimeout:     codexThreadHandshakeTimeout,
 		OpenCodeIdleWatchdog:            openCodeIdleWatchdog,
 		AgentIdleWatchdog:               agentIdleWatchdog,
+		RunLeaseSlice:                   runLeaseSlice,
+		RunLeaseGrace:                   runLeaseGrace,
 		AgentToolWatchdog:               agentToolWatchdog,
 		AgentFirstOutputWatchdog:        agentFirstOutputWatchdog,
 		ClaudeArgs:                      claudeArgs,
