@@ -21,10 +21,6 @@ func workspaceConfigLinkSourceAllowed(ctx context.Context, h *Handler, sourceWS 
 	if _, err := h.Queries.GetWorkspaceConfigLink(ctx, sourceWS); err == nil {
 		return false
 	}
-	// source must not already be a source for another workspace (no chains)
-	if links, err := h.Queries.GetWorkspaceConfigLinkBySource(ctx, sourceWS); err == nil && len(links) > 0 {
-		return false
-	}
 	return true
 }
 
@@ -101,16 +97,16 @@ func translateAgentRuntime(ctx context.Context, h *Handler, sourceRuntimeID pgty
 // syncTierRoleRegistry copies the source workspace's tier_role registry rows
 // into the target workspace. Idempotent: existing copies are matched by
 // source_role_id and updated in place; name collisions are skipped by default.
-func syncTierRoleRegistry(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.UUID) {
+func syncTierRoleRegistry(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.UUID) error {
 	srcRoles, err := h.Queries.ListTierRolesByWorkspace(ctx, sourceWS)
 	if err != nil {
 		slog.Warn("sync tier roles: list source failed", "error", err)
-		return
+		return err
 	}
 	tgtRoles, err := h.Queries.ListTierRolesByWorkspace(ctx, targetWS)
 	if err != nil {
 		slog.Warn("sync tier roles: list target failed", "error", err)
-		return
+		return err
 	}
 	tgtBySource := map[string]db.TierRole{}
 	tgtByName := map[string]db.TierRole{}
@@ -142,6 +138,7 @@ func syncTierRoleRegistry(ctx context.Context, h *Handler, sourceWS, targetWS pg
 			slog.Warn("sync tier roles: create copy failed", "error", err, "key", sr.Key)
 		}
 	}
+	return nil
 }
 
 // syncTierMembers copies members from a source tier into a target tier id.
@@ -171,6 +168,7 @@ func syncTierMembers(ctx context.Context, h *Handler, sourceTierID, targetTierID
 			needs := existing.Provider != sm.Provider || existing.Model != sm.Model ||
 				existing.Enabled != sm.Enabled || existing.ProviderSlots != sm.ProviderSlots ||
 				existing.ResumeConcurrency != sm.ResumeConcurrency ||
+				existing.ThinkingLevel != sm.ThinkingLevel ||
 				!existing.RuntimeID.Valid && runtimeID.Valid ||
 				existing.RuntimeID.Valid && !runtimeID.Valid ||
 				(existing.RuntimeID.Valid && runtimeID.Valid && existing.RuntimeID != runtimeID)
@@ -243,16 +241,16 @@ func syncTierRoleRowsForTier(ctx context.Context, h *Handler, sourceTierID, targ
 
 // syncModelTiers copies the source workspace's model tiers (with members and
 // role rows) into the target workspace. Idempotent.
-func syncModelTiers(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.UUID) {
+func syncModelTiers(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.UUID) error {
 	srcTiers, err := h.Queries.ListModelTiers(ctx, sourceWS)
 	if err != nil {
 		slog.Warn("sync tiers: list source failed", "error", err)
-		return
+		return err
 	}
 	tgtTiers, err := h.Queries.ListModelTiers(ctx, targetWS)
 	if err != nil {
 		slog.Warn("sync tiers: list target failed", "error", err)
-		return
+		return err
 	}
 	tgtBySource := map[string]db.ModelTier{}
 	tgtByName := map[string]db.ModelTier{}
@@ -364,6 +362,7 @@ func syncModelTiers(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.U
 		}
 		_, _ = h.DB.Exec(ctx, `UPDATE model_tier SET enabled = FALSE, updated_at = now() WHERE id = $1`, t.ID)
 	}
+	return nil
 }
 
 // syncWorkspaceConfig performs a full idempotent sync from sourceWS to targetWS.
@@ -371,8 +370,12 @@ func syncWorkspaceConfig(ctx context.Context, h *Handler, sourceWS, targetWS pgt
 	if !featureflags.MmxSharedConfigEnabled(ctx, h.FeatureFlags) {
 		return nil
 	}
-	syncTierRoleRegistry(ctx, h, sourceWS, targetWS)
-	syncModelTiers(ctx, h, sourceWS, targetWS)
+	if err := syncTierRoleRegistry(ctx, h, sourceWS, targetWS); err != nil {
+		return err
+	}
+	if err := syncModelTiers(ctx, h, sourceWS, targetWS); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -421,16 +424,13 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusConflict, "source workspace is itself linked (no chains)")
 		return
 	}
-	if links, _ := h.Queries.GetWorkspaceConfigLinkBySource(r.Context(), wsUUID); len(links) > 0 {
-		writeError(w, http.StatusConflict, "workspace is already a source for another workspace")
-		return
-	}
+
 	// detach old copies only if re-linking to a different source
 	if existing, err := h.Queries.GetWorkspaceConfigLink(r.Context(), wsUUID); err == nil {
 		if existing.SourceWorkspaceID == srcUUID {
 			// same source: just re-sync, do not detach
 			if err := syncWorkspaceConfigTx(r.Context(), h, srcUUID, wsUUID); err != nil {
-				writeError(w, http.StatusInternalServerError, "sync failed: "+err.Error())
+				writeError(w, http.StatusInternalServerError, "sync failed")
 				return
 			}
 			writeJSON(w, http.StatusOK, existing)
@@ -448,7 +448,7 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := syncWorkspaceConfigTx(r.Context(), h, srcUUID, wsUUID); err != nil {
-		writeError(w, http.StatusInternalServerError, "sync failed: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "sync failed")
 		return
 	}
 	writeJSON(w, http.StatusOK, row)
