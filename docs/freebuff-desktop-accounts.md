@@ -118,8 +118,25 @@ wins on collision).
 - **Session rotation (M-199):** a known or resumed thread is reused only when
   the desktop API reports its creation time as less than four hours ago. A
   stale thread or one with an unknown creation time is abandoned. The bridge
-  does not scan project threads for idle conversations. It stores the thread
-  ID in account-local `state.json`; state writes are atomic (`renameSync`).
+  does not scan project threads for idle conversations. It stores thread
+  buckets in account-local `state.json`; state writes are atomic (`renameSync`).
+- **Thread scope (M-1197):** the daemon exports `FREEBUFF_DESKTOP_SCOPE`, a
+  sha256 over workspace, agent, runtime, account, initiator, surface and the
+  issue or chat id. The bridge keys its reusable thread by
+  `(FREEBUFF_DESKTOP_SCOPE, model)` in `state.json` as
+  `scopes[<scope>][<model|_default>]`. Only the current scope+model bucket is a
+  candidate; a `--resume` is honoured only when it names that bucket's thread.
+  Any other resume (another scope's thread, a legacy per-model thread, an
+  unknown id) starts a fresh thread and adds a "Previous session unavailable"
+  prompt line telling the agent to re-read the issue and its comments. Legacy
+  `threads`/`thread_id` caches are ignored and dropped on save. Each scope gets
+  its own project directory (`<state dir>/scopes/<scope>`), so cards do not
+  share task files in the account state dir. State saves re-read and merge
+  buckets from disk, prune buckets older than the rotation window, and write a
+  pid-suffixed temp file before `renameSync`. A run without
+  `FREEBUFF_DESKTOP_SCOPE` fails closed: it starts its own thread and does not
+  write state. Scope limit: the scope includes the originator, so a different
+  or missing originator on the same issue starts a fresh thread (accepted).
 - **System instruction (M-199):** references `CODEBUDDY.md` only, never
   `AGENTS.md`.
 - Fork PR: https://github.com/ddvnguyen/freebuff/pull/1 (the `proxy.ts` hunks
