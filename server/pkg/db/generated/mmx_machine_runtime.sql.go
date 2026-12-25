@@ -154,6 +154,34 @@ func (q *Queries) CountMMXActiveTasksByMachineRuntime(ctx context.Context, arg C
 	return count, err
 }
 
+const countMMXMachineRuntimeWorkspaces = `-- name: CountMMXMachineRuntimeWorkspaces :one
+SELECT count(DISTINCT r.workspace_id)
+FROM agent_runtime r
+LEFT JOIN runtime_profile rp ON rp.id = r.profile_id
+WHERE r.owner_id = $1
+  AND r.daemon_id = $2
+  AND (
+      CASE
+          WHEN r.profile_id IS NOT NULL
+              THEN 'profile:' || COALESCE(rp.source_profile_id, rp.id, r.profile_id)::text
+          ELSE 'provider:' || COALESCE(r.provider, '')
+      END
+  )::text = $3::text
+`
+
+type CountMMXMachineRuntimeWorkspacesParams struct {
+	OwnerID    pgtype.UUID `json:"owner_id"`
+	DaemonID   pgtype.Text `json:"daemon_id"`
+	RuntimeKey string      `json:"runtime_key"`
+}
+
+func (q *Queries) CountMMXMachineRuntimeWorkspaces(ctx context.Context, arg CountMMXMachineRuntimeWorkspacesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countMMXMachineRuntimeWorkspaces, arg.OwnerID, arg.DaemonID, arg.RuntimeKey)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countMMXQueuedTasksByMachineRuntime = `-- name: CountMMXQueuedTasksByMachineRuntime :one
 SELECT count(*)
 FROM agent_task_queue queued
@@ -192,34 +220,6 @@ func (q *Queries) CountMMXQueuedTasksByMachineRuntime(ctx context.Context, arg C
 		arg.DaemonID,
 		arg.RuntimeKey,
 	)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const countMMXMachineRuntimeWorkspaces = `-- name: CountMMXMachineRuntimeWorkspaces :one
-SELECT count(DISTINCT r.workspace_id)
-FROM agent_runtime r
-LEFT JOIN runtime_profile rp ON rp.id = r.profile_id
-WHERE r.owner_id = $1
-  AND r.daemon_id = $2
-  AND (
-      CASE
-          WHEN r.profile_id IS NOT NULL
-              THEN 'profile:' || COALESCE(rp.source_profile_id, rp.id, r.profile_id)::text
-          ELSE 'provider:' || COALESCE(r.provider, '')
-      END
-  )::text = $3::text
-`
-
-type CountMMXMachineRuntimeWorkspacesParams struct {
-	OwnerID    pgtype.UUID `json:"owner_id"`
-	DaemonID   pgtype.Text `json:"daemon_id"`
-	RuntimeKey string      `json:"runtime_key"`
-}
-
-func (q *Queries) CountMMXMachineRuntimeWorkspaces(ctx context.Context, arg CountMMXMachineRuntimeWorkspacesParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countMMXMachineRuntimeWorkspaces, arg.OwnerID, arg.DaemonID, arg.RuntimeKey)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
