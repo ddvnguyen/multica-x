@@ -33,6 +33,8 @@ func init() {
 	taskExtendCmd.Flags().StringVar(&taskExtendNonce, "nonce", "", "nonce from the time-up notice")
 	taskExtendCmd.Flags().StringVar(&taskExtendReason, "reason", "", "progress and next step")
 	taskCmd.AddCommand(taskExtendCmd)
+	taskCmd.GroupID = groupCore
+	rootCmd.AddCommand(taskCmd)
 }
 
 func runTaskExtend(cmd *cobra.Command, _ []string) error {

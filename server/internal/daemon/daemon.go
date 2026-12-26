@@ -935,11 +935,6 @@ type Daemon struct {
 	repoCheckoutTasksMu sync.RWMutex
 	repoCheckoutTasks   map[string]activeRepoCheckoutTask
 
-	// runLeaseState tracks the soft 30-minute lease for each active task.
-	runLeaseMu    sync.RWMutex
-	runLeaseState map[string]*runLease
-	runLeaseByTask map[string]*runLease
-
 	// environments supervises what tasks start with `multica env start` and
 	// reports it, with the servers detected in task directories, to each
 	// task's issue. Nil when the daemon has no workspaces root.
@@ -3677,60 +3672,6 @@ func repoIdentity(rawURL string) string {
 }
 
 var scpLikeURL = regexp.MustCompile(`^(?:[^@\s/]+@)?([^:\s/]+):(.+)$`)
-
-// opencodeMCPCallRE matches an opencode CodeMode MCP call inside an
-// `execute` code block: "await tools.<server>.<tool>({…})".
-var opencodeMCPCallRE = regexp.MustCompile(`tools\.(\w+)\.(\w+)\s*\(`)
-
-// opencodeMCPNamesInCommand extracts MCP tool names from an opencode
-// CodeMode `execute` code string. OpenCode CodeMode calls MCP tools as
-// "await tools.<server>.<tool>({…})". This function returns the unique
-// "<server>.<tool>" names found in the code, in first-seen order.
-func opencodeMCPNamesInCommand(code string) []string {
-	if code == "" {
-		return nil
-	}
-	seen := make(map[string]struct{})
-	var result []string
-	for _, m := range opencodeMCPCallRE.FindAllStringSubmatch(code, -1) {
-		name := m[1] + "." + m[2]
-		if _, dup := seen[name]; !dup {
-			seen[name] = struct{}{}
-			result = append(result, name)
-		}
-	}
-	return result
-}
-
-// executeCodeFromInput returns the code an opencode `execute` tool call runs.
-// OpenCode 2.x CodeMode sends it as `code`; older/other shapes use
-// `command`, so accept that as a fallback.
-func executeCodeFromInput(input map[string]any) string {
-	if input == nil {
-		return ""
-	}
-	if code, ok := input["code"].(string); ok {
-		return code
-	}
-	if cmd, ok := input["command"].(string); ok {
-		return cmd
-	}
-	return ""
-}
-
-// toolUseLogLine renders the daemon log line for one tool call. MCP calls made
-// from inside opencode's `execute` are otherwise invisible (logged as plain
-// `execute`), so name them as countable `mcp=<server>.<tool>` tokens.
-func toolUseLogLine(n int32, tool string, input map[string]any) string {
-	line := fmt.Sprintf("tool #%d: %s", n, tool)
-	if tool != "execute" {
-		return line
-	}
-	if names := opencodeMCPNamesInCommand(executeCodeFromInput(input)); len(names) > 0 {
-		line += " mcp=" + strings.Join(names, ",")
-	}
-	return line
-}
 
 // resolveWorkspaceRepoURL returns the registered URL to use for cache and
 // checkout operations. Exact matches take precedence across both sources;
@@ -11277,8 +11218,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		WorkDir:     env.WorkDir,
 	})
 	defer d.clearActiveRepoCheckoutTask(agentToken)
-	lease := newRunLease(task.ID)
-	d.registerRunLease(agentToken, lease)
+	d.registerRunLease(agentToken, newRunLease(task.ID))
 	defer d.clearRunLease(agentToken)
 	defer d.environments.trackTask(env.RootDir, localenv.Task{
 		TaskID: task.ID, IssueID: task.IssueID, WorkspaceID: task.WorkspaceID,
@@ -11328,9 +11268,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Shared across the resume-retry below so the retry's transcript rows
 	// keep ascending seq values for the same task.
 	var msgSeq atomic.Int32
-	if lease != nil {
-		lease.setMsgSeq(&msgSeq)
-	}
+	d.setRunLeaseMsgSeq(task.ID, &msgSeq)
 	// M-102: a dsh task under MESSAGE_SINK=dsh owns its transcript in the dsh
 	// session store — transcript frames are not reported (the server's
 	// drain-path gate drops them anyway, so this side only saves the bytes),
@@ -11793,15 +11731,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			Usage:     usageEntries,
 		}, nil
 	case "lease_expired":
-		return TaskResult{
-			Status:        "blocked",
-			Comment:       result.Error,
-			SessionID:     result.SessionID,
-			WorkDir:       env.WorkDir,
-			EnvRoot:       env.RootDir,
-			FailureReason: taskfailure.ReasonLeaseExpiredNoExtension.String(),
-			Usage:         usageEntries,
-		}, nil
+		return leaseExpiredTaskResult(result, env.WorkDir, env.RootDir, usageEntries), nil
 	default:
 		errMsg := result.Error
 		if errMsg == "" {
@@ -12282,9 +12212,6 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			d.cleanupUnconfirmed.Store(true)
 		}
 	}()
-	defer func() {
-		d.applyLeaseExpired(&finalResult, &finalErr, taskID)
-	}()
 	phaseRecorder := taskPhaseRecorderFromContext(ctx)
 	// Wrap the caller's ctx so the idle watchdog (below) can interrupt both
 	// the agent subprocess (via the ctx passed to backend.Execute) AND the
@@ -12293,6 +12220,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// drain, leaving the subprocess running.
 	agentCtx, agentCancel := context.WithCancel(ctx)
 	var leaseSupervisorDone chan struct{}
+	defer d.applyLeaseExpired(&finalResult, &finalErr, taskID)
 	defer func() {
 		agentCancel()
 		if leaseSupervisorDone != nil {
@@ -12376,9 +12304,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		}()
 	}
 
-	if d.cfg.RunLeaseSlice > 0 {
-		leaseSupervisorDone = d.startRunLeaseSupervisor(ctx, agentCtx, agentCancel, opts, session, taskID, taskLog)
-	}
+	leaseSupervisorDone = d.startRunLeaseSupervisor(ctx, agentCtx, agentCancel, opts, session, taskID, taskLog)
 
 	// Bound the drain loop only when there is a wall-clock cap. With a positive
 	// opts.Timeout, give the drain a slightly longer deadline than the backend

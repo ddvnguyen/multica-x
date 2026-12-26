@@ -8,6 +8,14 @@ import (
 	"time"
 )
 
+// registerTaskExtendRoutes mounts the run-lease extension HTTP endpoints.
+// Fork-owned (M-1192): keeps health.go to a single hook line.
+func (d *Daemon) registerTaskExtendRoutes(mux *http.ServeMux) {
+	h := d.taskExtendHandler()
+	mux.HandleFunc("/task/extend", h)
+	mux.HandleFunc("/lease/extend", h)
+}
+
 // taskExtendHandler handles `multica task extend` / `lease extend` requests.
 // Fork-owned (M-1192): moved out of health.go to keep the upstream diff ratchet clean.
 func (d *Daemon) taskExtendHandler() http.HandlerFunc {
