@@ -50,10 +50,11 @@ type AgentTokenResponse struct {
 	Revoked     bool    `json:"revoked"`
 	// AdminScope marks a token explicitly minted for MMX config admin
 	// (M-1145): the guarded config routes admit it with an audit entry.
-	AdminScope    bool    `json:"admin_scope"`
-	ActForCreator bool    `json:"act_for_creator"`
-	IssuerName    *string `json:"issuer_name,omitempty"`
-	IssuerEmail   *string `json:"issuer_email,omitempty"`
+	AdminScope  bool    `json:"admin_scope"`
+	IssuerName  *string `json:"issuer_name,omitempty"`
+	IssuerEmail *string `json:"issuer_email,omitempty"`
+
+	ActForCreator bool `json:"act_for_creator"`
 }
 
 // CreateAgentTokenResponse carries the plaintext token exactly once.
@@ -188,7 +189,8 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 			Time:  time.Now().Add(time.Duration(days) * 24 * time.Hour),
 			Valid: true,
 		},
-		AdminScope:    adminScope,
+		AdminScope: adminScope,
+
 		ActForCreator: req.ActForCreator,
 	})
 	if err != nil {
@@ -283,15 +285,16 @@ func (h *Handler) RevokeAgentToken(w http.ResponseWriter, r *http.Request) {
 
 func agentTokenToResponse(tok db.AgentToken, issuer issuerInfo) AgentTokenResponse {
 	resp := AgentTokenResponse{
-		ID:            uuidToString(tok.ID),
-		AgentID:       uuidToString(tok.AgentID),
-		Name:          tok.Name,
-		TokenPrefix:   tok.TokenPrefix,
-		ExpiresAt:     timestampToPtr(tok.ExpiresAt),
-		LastUsedAt:    timestampToPtr(tok.LastUsedAt),
-		CreatedAt:     timestampToString(tok.CreatedAt),
-		Revoked:       tok.Revoked,
-		AdminScope:    tok.AdminScope,
+		ID:          uuidToString(tok.ID),
+		AgentID:     uuidToString(tok.AgentID),
+		Name:        tok.Name,
+		TokenPrefix: tok.TokenPrefix,
+		ExpiresAt:   timestampToPtr(tok.ExpiresAt),
+		LastUsedAt:  timestampToPtr(tok.LastUsedAt),
+		CreatedAt:   timestampToString(tok.CreatedAt),
+		Revoked:     tok.Revoked,
+		AdminScope:  tok.AdminScope,
+
 		ActForCreator: tok.ActForCreator,
 	}
 	if issuer.name != "" {

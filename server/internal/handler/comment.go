@@ -2596,10 +2596,7 @@ func commentEnqueueFailureReason(err error) DispatchReasonCode {
 	if errors.Is(err, service.ErrExplicitTierUnavailable) {
 		return ReasonTierUnavailable
 	}
-	if r := roleAccessDeniedReason(err); r != "" {
-		return r
-	}
-	return ReasonInternalError
+	return roleAccessDeniedOrDefault(err, ReasonInternalError)
 }
 
 // hasActiveTaskForIssueAndAgent reports whether the (issue, agent) pair has any

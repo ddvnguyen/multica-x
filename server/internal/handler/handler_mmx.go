@@ -7,7 +7,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 )
 
-
 // recordAgentTokenActing inserts an audit row when an approved mag_ token acts
 // for its creator (Owner) on a write that started a run (M-1195).
 func (h *Handler) recordAgentTokenActing(ctx context.Context, workspaceID, issueID, commentID string) {
@@ -20,4 +19,3 @@ func (h *Handler) recordAgentTokenActing(ctx context.Context, workspaceID, issue
 		slog.Warn("record agent token acting failed", "error", err)
 	}
 }
-

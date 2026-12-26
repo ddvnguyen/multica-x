@@ -3921,7 +3921,6 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		h.writeTierPickError(w, toerr)
 		return
 	}
-
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
 		BlockedBy:              blockerIDs,
 		WorkspaceID:            wsUUID,
@@ -4033,7 +4032,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.PRAutoCompleteDisabled {
 		h.recordPRAutoCompleteActivity(r.Context(), issue, creatorType, actualCreatorID, true)
 	}
-	h.applyCreateIssueRunOutcome(&resp, res, assigneeType, assigneeID, workspaceID, uuidToString(issue.ID), r)
+	h.applyCreateIssueRunOutcome(&resp, res, creatorType, actualCreatorID, r)
 	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
 }
 
@@ -4932,7 +4931,6 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote, override)
-	h.recordUpdateIssueAgentTokenActing(r.Context(), workspaceID, uuidToString(issue.ID), resp.RunOutcome)
 	if handoff != nil {
 		h.followHandoffStep(r.Context(), prevIssue, issue)
 	}

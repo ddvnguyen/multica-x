@@ -23,7 +23,6 @@ func agentTokenActingFor(r *http.Request, queries *db.Queries, at db.AgentToken,
 	return userID
 }
 
-
 // Acting-for-user context helpers (M-1195). The auth middleware sets these
 // when an approved mag_ token carries a valid Owner-request mark.
 type actingForUserKey struct{}
@@ -48,14 +47,12 @@ func ActingForTokenIDFromContext(ctx context.Context) string {
 	return ""
 }
 
-
 // applyAgentTokenActingContext stamps the acting-for user onto the request when
 // an approved mag_ token carries a valid Owner-request mark (M-1195).
 func applyAgentTokenActingContext(r *http.Request, actingFor string, at db.AgentToken) *http.Request {
 	if actingFor == "" {
 		return r
 	}
-	r.Header.Set("X-MMX-Acting-For-User-ID", actingFor)
 	ctx := r.Context()
 	ctx = context.WithValue(ctx, actingForUserKey{}, actingFor)
 	ctx = context.WithValue(ctx, actingForTokenIDKey{}, uuidToString(at.ID))
