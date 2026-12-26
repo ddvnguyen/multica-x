@@ -1015,7 +1015,8 @@
       "agent_error": "Error de ejecución del agente",
       "codex_semantic_inactivity": "Codex dejó de avanzar",
       "manual": "Cancelada por el usuario",
-      "user_cancelled": "Cancelada por el usuario"
+      "user_cancelled": "Cancelada por el usuario",
+      "lease_expired_no_extension": "Run stopped after its 30-minute lease expired without an extension"
     }
   },
   "last_active": {

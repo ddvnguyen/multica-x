@@ -12298,7 +12298,13 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// stay tied to the parent ctx and our cancellation could only abort
 	// drain, leaving the subprocess running.
 	agentCtx, agentCancel := context.WithCancel(ctx)
-	defer agentCancel()
+	var leaseSupervisorDone chan struct{}
+	defer func() {
+		agentCancel()
+		if leaseSupervisorDone != nil {
+			<-leaseSupervisorDone
+		}
+	}()
 
 	// The silence budgets the watchdog below will apply are computed before
 	// Execute so the backend receives them on the same ExecOptions: a run that
@@ -12378,7 +12384,16 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 
 	if d.cfg.RunLeaseSlice > 0 {
 		if lease := d.runLeaseForTask(taskID); lease != nil {
-			go d.runLeaseSupervisor(ctx, agentCtx, agentCancel, session, taskID, lease, taskLog)
+			if session.Supplement != nil && session.SupplementReady != nil {
+				leaseSupervisorDone = make(chan struct{})
+				done := leaseSupervisorDone
+				go func() {
+					defer close(done)
+					d.runLeaseSupervisor(ctx, agentCtx, agentCancel, session, taskID, lease, taskLog)
+				}()
+			} else {
+				taskLog.Info("run lease: notice delivery not installed; enforcement disabled", "task", taskID)
+			}
 		} else {
 			taskLog.Info("run lease: no lease registered; enforcement disabled", "task", taskID)
 		}

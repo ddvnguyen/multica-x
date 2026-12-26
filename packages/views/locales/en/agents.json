@@ -1172,7 +1172,8 @@
       "manual": "Cancelled by user",
       "user_cancelled": "Cancelled by user",
       "tier_exhausted": "No model tier had free capacity",
-      "prompt_policy_refused": "Provider refused the turn under its usage policy"
+      "prompt_policy_refused": "Provider refused the turn under its usage policy",
+      "lease_expired_no_extension": "Run stopped after its 30-minute lease expired without an extension"
     }
   },
   "last_active": {

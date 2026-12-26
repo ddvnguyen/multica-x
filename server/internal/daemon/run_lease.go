@@ -21,9 +21,9 @@ type runLease struct {
 	taskID string
 
 	mu           sync.Mutex
-	nonceHash    string
+	nonceHash    string // hash of the currently issued (or in-flight) nonce
 	graceExpires time.Time
-	extensions    int
+	extensions   int
 	expired      bool
 	renewed      chan struct{}
 
@@ -43,10 +43,24 @@ func (l *runLease) issueNotice(nonce string, grace time.Duration) {
 	l.renewed = make(chan struct{}, 1)
 }
 
+// setPendingNonce records a nonce that has been generated for a notice that
+// has not yet been delivered (grace not started). It lets an early
+// `multica task extend` be accepted before grace starts.
+func (l *runLease) setPendingNonce(nonce string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	sum := sha256.Sum256([]byte(nonce))
+	l.nonceHash = hex.EncodeToString(sum[:])
+	if l.renewed == nil {
+		l.renewed = make(chan struct{}, 1)
+	}
+}
+
 func (l *runLease) clearNotice() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.nonceHash = ""
+	l.graceExpires = time.Time{}
 }
 
 func (l *runLease) acceptExtension(nonce, reason string) (bool, int, string) {
@@ -56,10 +70,16 @@ func (l *runLease) acceptExtension(nonce, reason string) (bool, int, string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.expired {
+		return false, 410, "lease grace window expired"
+	}
 	if l.nonceHash == "" {
 		return false, 409, "no active lease notice"
 	}
-	if time.Now().After(l.graceExpires) {
+	// Early extend: grace has not started yet (notice still being delivered).
+	// Accept it instead of 409.
+	early := l.graceExpires.IsZero()
+	if !early && time.Now().After(l.graceExpires) {
 		l.nonceHash = ""
 		l.expired = true
 		return false, 410, "lease grace window expired"
@@ -69,11 +89,13 @@ func (l *runLease) acceptExtension(nonce, reason string) (bool, int, string) {
 		return false, 409, "invalid or stale nonce"
 	}
 	l.nonceHash = ""
+	l.graceExpires = time.Time{}
 	l.extensions++
 	select {
 	case l.renewed <- struct{}{}:
 	default:
 	}
+	_ = early
 	return true, 200, ""
 }
 
@@ -88,6 +110,7 @@ func (l *runLease) markExpired() {
 	defer l.mu.Unlock()
 	l.expired = true
 	l.nonceHash = ""
+	l.graceExpires = time.Time{}
 }
 
 func (l *runLease) setMsgSeq(seq *atomic.Int32) {
@@ -166,43 +189,76 @@ func (d *Daemon) runLeaseSupervisor(ctx context.Context, agentCtx context.Contex
 	if slice <= 0 {
 		return
 	}
-	// Non-steerable runtimes (opencode, codebuddy, Freebuff Native) cannot
-	// receive a mid-turn steer notice. Fall back to checkpoint/cancel-only
-	// enforcement: stop the run at slice expiry with lease_expired_no_extension.
-	// Renewal via a checkpoint turn is not yet wired for these runtimes.
-	if session == nil || session.Supplement == nil {
-		if grace <= 0 {
-			grace = d.cfg.RunLeaseGrace
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(slice):
-		}
-		lease.markExpired()
-		taskLog.Warn("run lease expired without extension (non-steerable runtime)", "task", taskID)
-		cancel()
+	// Only run where notice delivery is really installed.
+	if session == nil || session.Supplement == nil || session.SupplementReady == nil {
 		return
+	}
+	if grace <= 0 {
+		grace = d.cfg.RunLeaseGrace
 	}
 	if grace <= 0 {
 		return
 	}
+
+	consecutiveFailures := 0
 	for {
 		select {
-		case <-ctx.Done():
+		case <-agentCtx.Done():
 			return
 		case <-time.After(slice):
 		}
-		nonce := generateRunLeaseNonce()
-		notice := fmt.Sprintf("Your %s time slice is up. If you need more time to finish, run `multica task extend --nonce %s --reason \"<progress + next step>\"` within %s to unlock another %s (unlimited extensions). Otherwise finish and wrap up now.", slice, nonce, grace, slice)
-		res, err := session.Supplement(ctx, notice, "steer")
-		if err != nil || res == nil {
-			taskLog.Info("run lease: notice was not delivered; enforcement disabled", "task", taskID, "error", err)
-			lease.clearNotice()
-			return
+
+		// Wait for supplement to target a live turn.
+		for session.SupplementReady != nil && !session.SupplementReady() {
+			select {
+			case <-agentCtx.Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
 		}
-		// Grace starts only after confirmed delivery.
+
+		nonce := generateRunLeaseNonce()
+		lease.setPendingNonce(nonce)
+		notice := fmt.Sprintf("Your %s time slice is up. If you need more time to finish, run `multica task extend --nonce %s --reason \\\"<progress + next step>\\\"` within %s to unlock another %s (unlimited extensions). Otherwise finish and wrap up now.", slice, nonce, grace, slice)
+
+		res, err := session.Supplement(agentCtx, notice, "steer")
+		if err != nil || res == nil {
+			consecutiveFailures++
+			lease.clearNotice()
+			taskLog.Info("run lease: notice was not delivered; will retry", "task", taskID, "error", err, "failures", consecutiveFailures)
+			if consecutiveFailures >= 2 {
+				lease.markExpired()
+				taskLog.Warn("run lease expired without extension", "task", taskID)
+				cancel()
+				return
+			}
+			continue
+		}
+
+		// Grace starts only when SupplementResult.Done reports nil.
+		if res.Done != nil {
+			select {
+			case derr := <-res.Done:
+				if derr != nil {
+					consecutiveFailures++
+					lease.clearNotice()
+					taskLog.Info("run lease: notice delivery failed; will retry", "task", taskID, "error", derr, "failures", consecutiveFailures)
+					if consecutiveFailures >= 2 {
+						lease.markExpired()
+						taskLog.Warn("run lease expired without extension", "task", taskID)
+						cancel()
+						return
+					}
+					continue
+				}
+			case <-agentCtx.Done():
+				return
+			}
+		}
+
+		consecutiveFailures = 0
 		lease.issueNotice(nonce, grace)
+
 		select {
 		case <-lease.renewedSignaled():
 			lease.clearNotice()
@@ -212,7 +268,7 @@ func (d *Daemon) runLeaseSupervisor(ctx context.Context, agentCtx context.Contex
 			taskLog.Warn("run lease expired without extension", "task", taskID)
 			cancel()
 			return
-		case <-ctx.Done():
+		case <-agentCtx.Done():
 			return
 		}
 	}
@@ -234,7 +290,3 @@ func generateRunLeaseNonce() string {
 	}
 	return "ext-" + hex.EncodeToString(buf)
 }
-
-// stringTrimSpace is a tiny helper to avoid importing strings in this file's
-// hot path? Keep using strings; imported below.
-
