@@ -246,7 +246,7 @@ func (s *TaskService) staleStampHasCapacity(ctx context.Context, agent db.Agent,
 			return false
 		}
 		rt, rerr := s.Queries.GetAgentRuntime(ctx, member.RuntimeID)
-		if rerr != nil || !isRuntimeClaimable(rt) {
+		if rerr != nil || !isRuntimeClaimable(rt) || s.daemonFull(ctx, rt, task.ID) {
 			return false
 		}
 		// M-958: a warm row may use the member's resume_concurrency burst,
@@ -268,7 +268,7 @@ func (s *TaskService) staleStampHasCapacity(ctx context.Context, agent db.Agent,
 		return false
 	}
 	rt, rerr := s.Queries.GetAgentRuntime(ctx, tier.RuntimeID)
-	if rerr != nil || !isRuntimeClaimable(rt) {
+	if rerr != nil || !isRuntimeClaimable(rt) || s.daemonFull(ctx, rt, task.ID) {
 		return false
 	}
 	// M-1009: same self-exclusion as the member path above.

@@ -44,6 +44,19 @@ func applyClaimStampMMX(body map[string]any, instanceID string, alive []string) 
 	}
 }
 
+// registerSlotsMMX is the daemon's execution slot count (M-1190), published by
+// Daemon.initInstanceMMX for the same reason as the claim stamp.
+var registerSlotsMMX atomic.Int64
+
+// stampRegisterBodyMMX adds the slot count to a registration body, so the
+// server can route tier runs away from a full daemon.
+func stampRegisterBodyMMX(body map[string]any) map[string]any {
+	if n := registerSlotsMMX.Load(); n > 0 {
+		body["max_concurrent_tasks"] = n
+	}
+	return body
+}
+
 // SetInstanceID records this process's ephemeral instance id; it must be
 // called before registration/claim traffic.
 func (c *Client) SetInstanceID(id string) { c.instanceID = id }
