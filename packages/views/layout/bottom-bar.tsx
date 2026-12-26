@@ -14,6 +14,7 @@ import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility"
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
 import { useChatTabsInHeader } from "../tabs/chat-tabs";
+import { RuntimeQuotaStatus, useRuntimeQuotaVisible } from "../runtimes/components/bottom-bar-quota";
 import { useAppShell } from "./app-shell-context";
 import { useTeamAgentStatus } from "./panels/team-status";
 
@@ -114,6 +115,7 @@ export function AppBottomBar() {
   const { pathname } = useNavigation();
   const chatPath = useWorkspacePaths().chat();
   const trialVisible = useTrialStatusVisible(wsId);
+  const quotaVisible = useRuntimeQuotaVisible(wsId);
   const { stuck } = useTeamAgentStatus(wsId);
   // Chat and team status are about agents, and the trial about billing, none
   // of which a guest (MUL-9420) has access to.
@@ -127,7 +129,7 @@ export function AppBottomBar() {
     !chatInHeader &&
     floatingChatEnabled &&
     !isFloatingChatRouteSuppressed(pathname, chatPath);
-  if (!showChat && !trialVisible && stuck.length === 0) return null;
+  if (!showChat && !trialVisible && stuck.length === 0 && !quotaVisible) return null;
 
   return (
     <footer
@@ -141,6 +143,7 @@ export function AppBottomBar() {
       <div className="flex min-w-0 items-center gap-1">
         {!guest && <TrialStatus wsId={wsId} />}
         {!guest && <TeamStatus wsId={wsId} />}
+        {!guest && <RuntimeQuotaStatus wsId={wsId} />}
       </div>
       {!guest && showChat && <ChatBar />}
     </footer>

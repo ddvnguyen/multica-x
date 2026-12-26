@@ -64,6 +64,15 @@ export type ContentSize = typeof FOLLOW_UI | (typeof CONTENT_SIZES)[number];
 export const CONTENT_LEADINGS = ["compact", "default", "relaxed"] as const;
 export type ContentLeading = (typeof CONTENT_LEADINGS)[number];
 
+export const CONTENT_WIDTHS = ["standard", "wide", "full"] as const;
+export type ContentWidth = (typeof CONTENT_WIDTHS)[number];
+
+/** Cycles reading width: standard → wide → full → standard. */
+export function nextContentWidth(current: ContentWidth): ContentWidth {
+  const index = CONTENT_WIDTHS.indexOf(current);
+  return CONTENT_WIDTHS[(index + 1) % CONTENT_WIDTHS.length] ?? "standard";
+}
+
 export const DENSITIES = ["compact", "default", "comfortable"] as const;
 export type Density = (typeof DENSITIES)[number];
 
@@ -88,6 +97,7 @@ export interface AppearancePreferences {
   contentSize: ContentSize;
   contentLeading: ContentLeading;
   codeFont: CodeFont;
+  contentWidth: ContentWidth;
   density: Density;
   /** Percentage zoom of the whole app shell (100 = normal). */
   uiScale: UiScale;
@@ -106,6 +116,7 @@ export const DEFAULT_APPEARANCE: AppearancePreferences = {
   contentSize: FOLLOW_UI,
   contentLeading: "default",
   codeFont: "geist",
+  contentWidth: "standard",
   density: "default",
   uiScale: DEFAULT_UI_SCALE,
   reduceMotion: false,
@@ -181,6 +192,7 @@ export function sanitizeAppearance(stored: unknown): AppearancePreferences {
     contentSize: pick("contentSize", (v): v is ContentSize => isFollow(v) || oneOf(CONTENT_SIZES)(v)),
     contentLeading: pick("contentLeading", oneOf(CONTENT_LEADINGS)),
     codeFont: pick("codeFont", oneOf(CODE_FONTS)),
+    contentWidth: pick("contentWidth", oneOf(CONTENT_WIDTHS)),
     density: pick("density", oneOf(DENSITIES)),
     uiScale: pick("uiScale", oneOf(UI_SCALES)),
     reduceMotion: pick("reduceMotion", (v): v is boolean => typeof v === "boolean"),
@@ -232,6 +244,12 @@ const DENSITY_VARIABLES = {
   "--board-card-gap": ["0.375rem", "0.75rem"],
   "--nav-item-height": ["1.75rem", "2.25rem"],
   "--nav-item-padding-y": ["0.25rem", "0.5rem"],
+  "--detail-page-padding-y": ["1.25rem", "2.5rem"],
+  "--detail-section-gap": ["1.25rem", "2.5rem"],
+  "--chat-message-padding-y": ["0.25rem", "0.75rem"],
+  "--comment-card-padding-x": ["0.75rem", "1.25rem"],
+  "--comment-card-padding-y": ["0.5rem", "1rem"],
+  "--comment-body-indent": ["0px", "2rem"],
 } as const satisfies Record<string, readonly [compact: string, comfortable: string]>;
 
 function densityVariables(density: Density): Record<string, string | null> {
@@ -239,6 +257,23 @@ function densityVariables(density: Density): Record<string, string | null> {
     Object.entries(DENSITY_VARIABLES).map(([name, [compact, comfortable]]) => [
       name,
       density === "compact" ? compact : density === "comfortable" ? comfortable : null,
+    ]),
+  );
+}
+
+/** What each reading width sets; Standard leaves the theme's or stylesheet's defaults. */
+const CONTENT_WIDTH_VARIABLES = {
+  "--content-max-width": ["clamp(66rem, 86cqi, 84rem)", "100%"],
+  "--object-page-max-width": ["64rem", "100%"],
+  "--reading-gutter-compact": ["1.5rem", "0.75rem"],
+  "--reading-gutter-desktop": ["2rem", "1rem"],
+} as const satisfies Record<string, readonly [wide: string, full: string]>;
+
+function contentWidthVariables(width: ContentWidth): Record<string, string | null> {
+  return Object.fromEntries(
+    Object.entries(CONTENT_WIDTH_VARIABLES).map(([name, [wide, full]]) => [
+      name,
+      width === "wide" ? wide : width === "full" ? full : null,
     ]),
   );
 }
@@ -272,6 +307,7 @@ export function appearanceRootVariables(
     "--content-leading-cjk": leading?.[1] ?? null,
     "--ui-scale":
       prefs.uiScale === DEFAULT_UI_SCALE ? null : String(prefs.uiScale),
+    ...contentWidthVariables(prefs.contentWidth),
     ...densityVariables(prefs.density),
   };
 }
@@ -393,6 +429,7 @@ export function selectAppearance(state: AppearanceState): AppearancePreferences 
     contentSize: state.contentSize,
     contentLeading: state.contentLeading,
     codeFont: state.codeFont,
+    contentWidth: state.contentWidth,
     density: state.density,
     uiScale: state.uiScale,
     reduceMotion: state.reduceMotion,

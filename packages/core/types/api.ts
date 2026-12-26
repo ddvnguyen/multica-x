@@ -28,6 +28,8 @@ export interface CreateIssueRequest {
   /** ID-keyed custom-property values validated and persisted atomically with
    * the issue. */
   properties?: IssuePropertyValues;
+  /** Create and assign the issue without starting an agent/squad run. */
+  suppress_run?: boolean;
 }
 
 export interface CreateCommentSubIssueManualRequest {
@@ -787,6 +789,7 @@ export interface ListMcpCallLogsParams {
   client?: string;
   comment_id?: string;
   before?: string;
+  include_clients?: boolean;
   limit?: number;
 }
 

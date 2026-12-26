@@ -113,6 +113,7 @@ function DialogContent({
             className
           )}
           {...props}
+          data-modal-surface=""
         >
           {children}
           {showCloseButton && (

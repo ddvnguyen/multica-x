@@ -67,6 +67,7 @@ type IssueStatusData struct {
 	Name        string `json:"name"`
 	Category    string `json:"category"`
 	Description string `json:"description,omitempty"`
+	ParksAgent  bool   `json:"parks_agent,omitempty"`
 }
 
 // ProjectWorkflowData mirrors the claim payload's project workflow (MUL-7420).
@@ -175,27 +176,29 @@ type Task struct {
 	// the built-in-only form. IssueStatusesOmitted is the cap overflow count.
 	IssueStatuses        []IssueStatusData `json:"issue_statuses,omitempty"`
 	IssueStatusesOmitted int               `json:"issue_statuses_omitted,omitempty"`
+	ParkedStatusKeys     *[]string         `json:"parked_status_keys,omitempty"`
 	// MachineStatus is the scoped host/lane machine status for this run
 	// (M-832). Absent on older servers or when assembly failed: the daemon
 	// then omits the part. Mirror field: internal/handler/agent.go.
-	MachineStatus      *TaskMachineStatusData `json:"machine_status,omitempty"`
-	ProjectWorkflow    *ProjectWorkflowData   `json:"project_workflow,omitempty"`
-	DecisionRecords    []DecisionRecordData   `json:"decision_records,omitempty"`
-	ThreadName         string                 `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
-	Agent              *AgentData             `json:"agent,omitempty"`
-	ModelOverride      string                 `json:"model_override,omitempty"`     // claim-time snapshot of the agent's persistent OpenClaw model override
-	ConnectedApps      []ConnectedAppData     `json:"connected_apps,omitempty"`     // per-run app capabilities mounted through runtime MCP overlays
-	AppsGatewayToken   string                 `json:"apps_gateway_token,omitempty"` // task-scoped run token minted for daemon-managed CLI app auth sidecars
-	Repos              []RepoData             `json:"repos,omitempty"`
-	ProjectID          string                 `json:"project_id,omitempty"`           // active project for this task, when present
-	ProjectTitle       string                 `json:"project_title,omitempty"`        // human-readable project title for context injection
-	ProjectDescription string                 `json:"project_description,omitempty"`  // durable project-level context injected into the brief
-	ProjectArchived    bool                   `json:"project_archived,omitempty"`     // project is archived; the brief says so
-	ProjectResources   []ProjectResourceData  `json:"project_resources,omitempty"`    // project-scoped resources to expose to the agent
-	IsLeaderTask       bool                   `json:"is_leader_task,omitempty"`       // true when executing in the squad-leader coordinator role
-	LeaderRoleResolved bool                   `json:"leader_role_resolved,omitempty"` // server capability: IsLeaderTask/SquadID authoritatively answer "is this a leader run". Absent on servers predating it — those before #4951 never sent is_leader_task at all, later ones send it without this guarantee — so taskIsSquadLeader falls back to the briefing marker for both (MUL-5811)
-	DocsEnabled        bool                   `json:"docs_enabled,omitempty"`         // the server's docs_v1 flag. Absent on servers predating it, which reads as false: the brief leaves out the `multica doc` and mention://doc lines
-	PriorSessionID     string                 `json:"prior_session_id,omitempty"`     // Claude session ID from a previous task on this issue
+	MachineStatus         *TaskMachineStatusData `json:"machine_status,omitempty"`
+	ProjectWorkflow       *ProjectWorkflowData   `json:"project_workflow,omitempty"`
+	DecisionRecords       []DecisionRecordData   `json:"decision_records,omitempty"`
+	ThreadName            string                 `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
+	Agent                 *AgentData             `json:"agent,omitempty"`
+	ModelOverride         string                 `json:"model_override,omitempty"`     // claim-time snapshot of the agent's persistent OpenClaw model override
+	ConnectedApps         []ConnectedAppData     `json:"connected_apps,omitempty"`     // per-run app capabilities mounted through runtime MCP overlays
+	AppsGatewayToken      string                 `json:"apps_gateway_token,omitempty"` // task-scoped run token minted for daemon-managed CLI app auth sidecars
+	Repos                 []RepoData             `json:"repos,omitempty"`
+	ProjectID             string                 `json:"project_id,omitempty"`              // active project for this task, when present
+	ProjectTitle          string                 `json:"project_title,omitempty"`           // human-readable project title for context injection
+	ProjectDescription    string                 `json:"project_description,omitempty"`     // durable project-level context injected into the brief
+	ProjectArchived       bool                   `json:"project_archived,omitempty"`        // project is archived; the brief says so
+	ProjectResources      []ProjectResourceData  `json:"project_resources,omitempty"`       // project-scoped resources to expose to the agent
+	IsLeaderTask          bool                   `json:"is_leader_task,omitempty"`          // true when executing in the squad-leader coordinator role
+	LeaderRoleResolved    bool                   `json:"leader_role_resolved,omitempty"`    // server capability: IsLeaderTask/SquadID authoritatively answer "is this a leader run". Absent on servers predating it — those before #4951 never sent is_leader_task at all, later ones send it without this guarantee — so taskIsSquadLeader falls back to the briefing marker for both (MUL-5811)
+	DocsEnabled           bool                   `json:"docs_enabled,omitempty"`            // whether the server serves Docs; current servers always send true. Absent on servers predating it, or false where an older server's docs_v1 flag was off: the brief leaves out the `multica doc` and mention://doc lines
+	AgentQuestionsEnabled bool                   `json:"agent_questions_enabled,omitempty"` // whether the server takes agent questions (MUL-7067); current servers always send true. Absent on older servers, or false where an older server's agent_questions flag was off: the brief leaves out `multica issue question ask`
+	PriorSessionID        string                 `json:"prior_session_id,omitempty"`        // Claude session ID from a previous task on this issue
 	// PriorSessionEndedAt is when the run that PriorSessionID belongs to
 	// reached a terminal state (RFC3339, S3-B2/M-138). The seeded-session
 	// decision measures cache warmth from it: a session idle longer than the
@@ -475,6 +478,10 @@ type SkillData struct {
 	SizeBytes   int64           `json:"size_bytes,omitempty"`
 	Content     string          `json:"content"`
 	Files       []SkillFileData `json:"files,omitempty"`
+	// Ephemeral marks a skill mounted for this run only by a member's $skill
+	// selection. It is installed like any other skill but never listed in the
+	// runtime brief (MUL-5377); the per-turn prompt names it instead.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 // SkillFileData represents a supporting file within a skill.
@@ -494,6 +501,9 @@ type SkillRefData struct {
 	SizeBytes   int64              `json:"size_bytes"`
 	FileCount   int                `json:"file_count"`
 	Files       []SkillFileRefData `json:"files,omitempty"`
+	// Ephemeral has the same meaning as SkillData.Ephemeral. It belongs to
+	// this task's claim, never to the cached bundle, which other tasks share.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 type SkillFileRefData struct {
@@ -540,6 +550,9 @@ type TaskResult struct {
 	// it ended. Sent on a failure so the tier layer can tell a wasted silent
 	// stop (no tool call, no output) from a hang after real work (M-887).
 	OutputBytes int64 `json:"-"`
+	// ProcessCleanupCheck is set when this daemon keeps checking the leftover
+	// processes of a cleanup_unconfirmed run (process_cleanup_watch.go).
+	ProcessCleanupCheck bool `json:"-"`
 	// SessionRolloutMissing is set when the daemon withheld this task's Codex
 	// session because its rollout was not in the store (MUL-5305). Forwarded to
 	// the terminal report so the server clears the resume pointer and flags the

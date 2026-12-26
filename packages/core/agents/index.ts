@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./role-type";
 export * from "./draft";
+export * from "./slash-skills";
 export * from "./stored-draft";
 export * from "./manual-draft-store";
 export * from "./builder-protocol";

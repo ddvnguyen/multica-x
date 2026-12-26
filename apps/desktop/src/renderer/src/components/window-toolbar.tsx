@@ -28,9 +28,14 @@ import {
 } from "@multica/views/layout";
 import { ActionShortcutKeycaps } from "@multica/views/common/shortcut-keycaps";
 import { useT } from "@multica/views/i18n";
-import { useWindowChrome } from "../hooks/use-window-chrome";
+import {
+  TRAFFIC_LIGHT_CLEARANCE,
+  WINDOW_TOOLBAR_CLEARANCE,
+  useWindowChrome,
+} from "../hooks/use-window-chrome";
 import { useTabHistory } from "@multica/views/tabs";
 import { browsingHistoryKeyForUrl } from "@multica/core/tabs";
+import { useUpdatePromptSafe } from "./update-notification";
 
 // Controls sit left-aligned just past the macOS traffic lights, which end
 // around x=76 with trafficLightPosition { x: 16 }. The clearance covers that
@@ -180,6 +185,7 @@ export function WindowToolbar() {
   const { t } = useT("layout");
   const { toolbarLeadingInset, toolbarWidth } = useWindowChrome();
   const shell = useAppShell();
+  const { isDeferred: hasDeferredUpdate } = useUpdatePromptSafe();
   const {
     canGoBack,
     canGoForward,
@@ -360,19 +366,28 @@ export function WindowToolbar() {
             <span className="text-muted-foreground">{t(($) => $.window.hold_for_history)}</span>
           </TooltipContent>
         </Tooltip>
-        <SidebarTrigger
-          className="size-7 text-faint-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-          shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
-          onClick={
-            shell
-              ? (event) => {
-                  event.preventDefault();
-                  shell.toggleNav();
-                }
-              : undefined
-          }
-          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-        />
+        <span className="relative inline-flex">
+          <SidebarTrigger
+            className="size-7 text-faint-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+            shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
+            onClick={
+              shell
+                ? (event) => {
+                    event.preventDefault();
+                    shell.toggleNav();
+                  }
+                : undefined
+            }
+            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+          />
+          {hasDeferredUpdate && (
+            <span
+              aria-hidden="true"
+              data-slot="compact-update-ready-dot"
+              className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-success ring-2 ring-app-shell md:hidden"
+            />
+          )}
+        </span>
       </div>
 
       <DropdownMenu

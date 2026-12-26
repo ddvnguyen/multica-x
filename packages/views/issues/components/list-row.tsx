@@ -44,6 +44,7 @@ import { LabelChip } from "../../labels/label-chip";
 import { CustomStatusChip } from "./custom-status-chip";
 import { IssueBlockedMarker } from "./issue-blockers";
 import { IssueDuplicateOfMarker } from "./issue-duplicates";
+import { IssueParkedMarker } from "./issue-standby-banner";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
 import { LatestRunTierBadge } from "./latest-run-tier-badge";
 import { IssuePullRequestChips, useIssuePullRequestSummaries } from "./pull-request-chips";
@@ -381,6 +382,7 @@ function ListRowContent({
           {/* Keep custom names visible when this row appears outside a status section. */}
           <CustomStatusChip status={issue.status} className="shrink-0" />
           <IssueBlockedMarker issue={issue} className="relative z-10" />
+          <IssueParkedMarker issue={issue} className="relative z-10" />
           <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
           {isSubIssue && (
             <span

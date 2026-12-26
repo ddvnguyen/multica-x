@@ -464,6 +464,7 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 			false, // workflowHandoff
 			false, // wasCorrected
 			failoverOverride,
+			nil,
 		)
 	} else {
 		replacement, err = s.enqueueIssueTaskWithCommentPlanAndOverride(
@@ -482,6 +483,7 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 			failoverOverride,
 			extraContext,
 			false, // workflowHandoff: tier failover is not a workflow handoff
+			nil,
 		)
 	}
 	if err != nil {

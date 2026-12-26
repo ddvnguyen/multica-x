@@ -75,13 +75,24 @@
       "in_review": "納品済み、レビュー待ち。オートパイロットの実行を完了します。",
       "blocked": "外部依存でブロック中。",
       "done": "完了。",
-      "cancelled": "見送り。"
+      "cancelled": "見送り。",
+      "backlog_auto_start": "未着手。エージェントまたはスクワッドを割り当てるとすぐに開始します。"
     },
     "pr_auto_complete_badge": "PR のマージで自動設定",
     "built_in_locked": "組み込みステータスはシステムの動作に使われるため、編集やアーカイブはできません。並び順は変更できます。",
     "builtin_badge": "組み込み",
     "workflow_usage_other": "{{count}} 件のワークフローで使用中",
-    "workflow_usage_none": "ワークフローで未使用"
+    "workflow_usage_none": "ワークフローで未使用",
+    "auto_start_column": "自動開始",
+    "auto_start_label": "エージェントを自動開始",
+    "auto_start_on_hint": "エージェントやスクワッドの割り当て後すぐに実行を開始します。",
+    "auto_start_off_hint": "保留状態。エージェントやスクワッドを割り当てても自動開始しません。",
+    "auto_start_safety_note": "変更は今後の割り当てやステータス変更にのみ適用され、既存タスクは開始されません。",
+    "auto_start_locked_todo": "ワークフローの既定開始ステータスのため常に自動開始します。",
+    "auto_start_locked_builtin": "組み込みステータスは既定の実行動作を維持します。",
+    "auto_start_locked_terminal": "完了・キャンセル状態ではエージェントを実行しません。",
+    "auto_start_toggle_aria": "{{name}} のエージェント自動開始を切り替え",
+    "auto_start_update_failed": "自動開始設定の更新に失敗しました"
   },
   "quick_actions": {
     "title": "クイックアクション",
@@ -241,6 +252,10 @@
         "label": "右サイドバーを切り替え",
         "description": "右サイドバーのあるページで使用できます。"
       },
+      "cyclePageWidth": {
+        "label": "ページ幅を切り替え",
+        "description": "詳細ページの本文幅を標準・ワイド・全幅の順に切り替えます。"
+      },
       "toggleChat": {
         "label": "チャットウィンドウを切り替え",
         "description": "フローティングチャットを開閉します。開いたときは入力欄にフォーカスします。"
@@ -256,6 +271,10 @@
       "archiveInboxItem": {
         "label": "通知をアーカイブ",
         "description": "開いているインボックス通知をアーカイブします。アーカイブ表示中はアーカイブを解除します。"
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "完了にしてアーカイブ",
+        "description": "開いている受信トレイ通知の課題を完了にしてアーカイブします。"
       },
       "unsubscribeArchiveInboxItem": {
         "label": "購読解除してアーカイブ",
@@ -1270,6 +1289,12 @@
       "signin_again": "再度ログイン",
       "external_description_before": "このデバイスのデーモンはアプリの外部（WSL2 など）で実行されているため、アプリから起動や停止はできません。その環境で次を実行してください：",
       "external_description_after": "。",
+      "codex_hooks": "Codex のユーザーフックを継承",
+      "codex_hooks_description": "他のメンバーからの依頼を含むすべての Codex タスクで、承認済みのローカルコマンドが実行されることがあります。この端末で利用できるスクリプトが必要です。",
+      "codex_hooks_pending": "保存しました。タスクの終了後にデーモンを再起動して適用してください。",
+      "codex_hooks_override": "次の環境変数で管理されています",
+      "codex_hooks_external": "デーモンの実行端末で設定し、再起動してください。",
+      "codex_hooks_unavailable": "設定を利用できません。デーモンのバージョンとプロファイルを確認してください。",
       "auto_start_title": "起動時に自動開始",
       "auto_start_description": "Multica Desktop の起動時にローカルデーモンを自動起動します",
       "auto_stop_title": "終了時に自動停止",
@@ -1303,6 +1328,7 @@
       "restarting": "デーモンを再起動しています",
       "restarting_description": "ランタイムは数秒後にオンラインへ戻ります。",
       "view_logs": "ログを表示",
+      "start_local": "ローカルデーモンを起動",
       "managed_externally": "アプリ外で管理されています",
       "restart": "再起動",
       "stop": "停止",
@@ -2302,5 +2328,191 @@
     "ceiling_placeholder": "Model default",
     "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
     "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
+  },
+  "appearance": {
+    "reset": "デフォルトに戻す",
+    "color": {
+      "title": "カラー"
+    },
+    "mode": {
+      "title": "モード",
+      "light": "ライト",
+      "dark": "ダーク",
+      "system": "システム"
+    },
+    "theme": {
+      "title": "テーマ",
+      "description": "アプリ全体の色、枠線、影、角丸。",
+      "default": "デフォルト",
+      "pop": "ポップ",
+      "built_in": "組み込み",
+      "installed": "インストール済み",
+      "remove": "{{name}} を削除",
+      "safe_mode": "セーフモード：このウィンドウを閉じるまでテーマを停止しています。",
+      "safe_mode_exit": "テーマを戻す",
+      "folder": "テーマフォルダ",
+      "folder_problems": "テーマフォルダ内の一部のテーマがチェックを通りません。修正して保存してください。それまでは最後に通ったバージョンを使います。"
+    },
+    "import": {
+      "button": "テーマを読み込む",
+      "from_zip": "テーマファイル（.zip）",
+      "from_folder": "テーマフォルダ",
+      "storage_full": "このデバイスにテーマを保存する空き容量がありません。ほかのテーマを削除してからもう一度お試しください。",
+      "confirm_title": "「{{name}}」をインストールしますか？",
+      "warning": "テーマはダイアログや警告を含むすべての画面の見た目を変えられます。信頼できる作者のテーマだけをインストールしてください。",
+      "author": "作者",
+      "version": "バージョン",
+      "replaces": "{{to}}（{{from}} を置き換え）",
+      "includes": "内容",
+      "cancel": "キャンセル",
+      "confirm": "インストールして使う",
+      "error_title": "このテーマをインストールできません",
+      "error_description": "何も変更していません。テーマファイルに次の問題があります：",
+      "close": "閉じる",
+      "has_options_other": "オプション {{count}} 個",
+      "has_assets_other": "フォント・画像 {{count}} 個",
+      "beta": "ベータ",
+      "beta_note": "カスタムテーマはベータ版です。テーマが使う変数やマニフェストは変わることがあり、テーマの更新が必要になる場合があります。"
+    },
+    "store": {
+      "manage": "管理",
+      "title": "テーマ",
+      "description": "インストールしたテーマと、コミュニティが作ったテーマです。",
+      "description_local": "インストールしたテーマです。",
+      "search": "テーマを検索",
+      "installed_only": "インストール済みのみ表示",
+      "showing_other": "{{count}} 個のテーマを表示中",
+      "installed": "インストール済み",
+      "loading": "テーマを読み込み中",
+      "error": "テーマストアを読み込めませんでした。しばらくしてからもう一度お試しください。",
+      "retry": "再試行",
+      "none_installed": "インストール済みのテーマはまだありません。",
+      "no_results": "「{{query}}」に一致するテーマはありません。",
+      "by": "作者：{{author}}",
+      "downloads_other": "{{downloads}} 回ダウンロード",
+      "source": "GitHub で {{repo}} を見る",
+      "no_preview": "プレビューなし",
+      "screenshot_alt": "{{name}}（{{mode}}モード）",
+      "install": "インストール",
+      "installing": "インストール中…",
+      "use": "使う",
+      "in_use": "使用中",
+      "update": "{{version}} に更新",
+      "remove": "削除",
+      "taken": "同じ ID のテーマがインストール済みです",
+      "installed_toast": "「{{name}}」をインストールしました。",
+      "updated": "「{{name}}」を {{version}} に更新しました。",
+      "install_failed": "「{{name}}」をインストールできませんでした",
+      "warning": "テーマはダイアログや警告を含むすべてのページのスタイルを変更できます。ストアのテーマは自動でチェックされますが、コミュニティが作成したものです。"
+    },
+    "updates": {
+      "title": "ストアのテーマ",
+      "description_other": "ストアのテーマを {{count}} 個インストールしています。",
+      "check": "アップデートを確認",
+      "checking": "確認中…",
+      "up_to_date": "ストアのテーマはすべて最新です。",
+      "update_all": "すべてアップデート ({{count}})"
+    },
+    "own": {
+      "title": "自分で作る",
+      "description": "チャットやタスクで任意のエージェントに作ってもらうか、.zip またはフォルダからテーマを読み込むか、現在のテーマのコピーから始めます。"
+    },
+    "tools": {
+      "duplicate": "「{{name}}」を複製して新しいテーマにする",
+      "open_folder": "テーマフォルダを開く",
+      "guide": "テーマの作り方",
+      "duplicated_web": "{{file}} をダウンロードしました。展開して theme.css を編集し、フォルダを読み込んでください。",
+      "duplicated_desktop": "テーマフォルダに「{{name}}」を作成しました。theme.css を保存するとすぐに反映されます。",
+      "duplicate_failed": "複製を作成できませんでした：{{error}}"
+    },
+    "theme_options": {
+      "title": "テーマのオプション",
+      "description": "{{name}} が提供しています。",
+      "reset": "オプションをリセット"
+    },
+    "ui_text": {
+      "title": "インターフェースの文字",
+      "description": "メニュー、ボタン、リスト、サイドバー、見出し。"
+    },
+    "latin_font": {
+      "title": "欧文フォント"
+    },
+    "ui_font": {
+      "inter": "デフォルト",
+      "system": "システム",
+      "serif": "セリフ",
+      "mono": "等幅"
+    },
+    "cjk_font": {
+      "title": "和文フォント",
+      "description": "漢字の字形。仮名とハングルもこれに従います。",
+      "sans": "ゴシック",
+      "serif": "明朝",
+      "kai": "楷書",
+      "built_in": "標準",
+      "local": "このデバイス",
+      "load_local": "このデバイスのフォントを表示…",
+      "loading": "フォントを探しています…",
+      "none": "このデバイスに漢字を含むフォントはありません。",
+      "load_failed": "このデバイスのフォントを読み込めませんでした。",
+      "sample": "永和九年 いろは"
+    },
+    "follow_ui": "インターフェースと同じ",
+    "theme_font": "テーマのフォント",
+    "font_size": {
+      "title": "文字サイズ",
+      "description": "文字だけを拡大します。余白とレイアウトは変わりません。",
+      "value": "{{size}} px",
+      "default": "{{size}} px · デフォルト"
+    },
+    "content_text": {
+      "title": "本文の文字",
+      "description": "課題の説明、コメント、チャット、ドキュメントの本文。",
+      "sample": "説明やコメントはじっくり読むものなので、読みやすい書体にできます。リストやボタンはコンパクトなままです。"
+    },
+    "code_font": {
+      "title": "コードフォント",
+      "description": "コードブロック、インラインコード、ログ。",
+      "geist": "デフォルト",
+      "jetbrains": "合字",
+      "system": "システム等幅"
+    },
+    "content_size": {
+      "title": "文字サイズ",
+      "description": "本文だけ。初期設定ではインターフェースと同じです。",
+      "follow": "インターフェースの文字サイズに合わせる"
+    },
+    "content_leading": {
+      "title": "行の高さ",
+      "compact": "詰める",
+      "default": "標準",
+      "relaxed": "ゆったり"
+    },
+    "layout": {
+      "title": "レイアウトとアクセシビリティ"
+    },
+    "content_width": {
+      "title": "ページ幅",
+      "description": "タスク、ドキュメント、チャット、詳細ページの本文幅。狭いペインでは余白を自動で調整します。",
+      "standard": "標準",
+      "wide": "ワイド",
+      "full": "全幅",
+      "switched_toast": "ページ幅：{{width}}"
+    },
+    "density": {
+      "title": "表示密度",
+      "description": "リスト・検索・サイドバーの行の高さ、ボードと詳細ページの余白。",
+      "compact": "コンパクト",
+      "default": "標準",
+      "comfortable": "ゆったり"
+    },
+    "reduce_motion": {
+      "title": "視差効果を減らす",
+      "description": "アニメーションとトランジションをオフにします。オフでもシステム設定は適用されます。"
+    },
+    "high_contrast": {
+      "title": "コントラストを上げる",
+      "description": "補助テキストを濃く、枠線をはっきりさせます。"
+    }
   }
 }

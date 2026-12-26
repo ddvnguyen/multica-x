@@ -75,14 +75,25 @@
       "in_review": "Entregue, aguardando revisão humana. Finaliza a execução da automação.",
       "blocked": "Parada por uma dependência externa.",
       "done": "Concluída.",
-      "cancelled": "Decidido não fazer."
+      "cancelled": "Decidido não fazer.",
+      "backlog_auto_start": "Não iniciado. Atribuir um agente ou squad inicia o trabalho imediatamente."
     },
     "pr_auto_complete_badge": "Definido ao mesclar PRs",
     "built_in_locked": "Os status internos controlam o comportamento do sistema, portanto não podem ser editados nem arquivados. Você ainda pode reordená-los.",
     "builtin_badge": "Interno",
     "workflow_usage_one": "Usado em {{count}} fluxo de trabalho",
     "workflow_usage_other": "Usado em {{count}} fluxos de trabalho",
-    "workflow_usage_none": "Em nenhum fluxo de trabalho"
+    "workflow_usage_none": "Em nenhum fluxo de trabalho",
+    "auto_start_column": "Início auto",
+    "auto_start_label": "Iniciar agentes automaticamente",
+    "auto_start_on_hint": "Atribuir um agente ou squad inicia uma execução imediatamente.",
+    "auto_start_off_hint": "Pausado. Atribuir um agente ou squad aqui não inicia automaticamente.",
+    "auto_start_safety_note": "Aplica-se apenas a atribuições e mudanças de status futuras. Tarefas existentes não são disparadas.",
+    "auto_start_locked_todo": "Status inicial padrão do fluxo; sempre inicia automaticamente.",
+    "auto_start_locked_builtin": "Status integrados mantêm o comportamento padrão.",
+    "auto_start_locked_terminal": "Status finais nunca iniciam execuções.",
+    "auto_start_toggle_aria": "Início automático de agentes para {{name}}",
+    "auto_start_update_failed": "Falha ao atualizar o início automático"
   },
   "quick_actions": {
     "title": "Ações rápidas",
@@ -242,6 +253,10 @@
         "label": "Alternar barra lateral direita",
         "description": "Disponível em páginas com barra lateral direita."
       },
+      "cyclePageWidth": {
+        "label": "Alternar largura da página",
+        "description": "Alterna a largura de leitura entre Padrão, Larga e Total."
+      },
       "toggleChat": {
         "label": "Alternar janela de chat",
         "description": "Abrir ou fechar a janela de chat flutuante. Ao abrir, o foco vai para o campo de mensagem."
@@ -257,6 +272,10 @@
       "archiveInboxItem": {
         "label": "Arquivar notificação",
         "description": "Arquivar a notificação aberta na Caixa de entrada ou restaurá-la ao visualizar os arquivados."
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "Marcar como concluído e arquivar",
+        "description": "Marca o item da notificação aberta como concluído e o arquiva."
       },
       "unsubscribeArchiveInboxItem": {
         "label": "Cancelar inscrição e arquivar",
@@ -1276,6 +1295,12 @@
       "signin_again": "Entrar novamente",
       "external_description_before": "O daemon deste dispositivo é executado fora do aplicativo — por exemplo, dentro do WSL2 —, portanto o aplicativo não pode iniciá-lo nem pará-lo. Inicie ou pare-o nesse ambiente com",
       "external_description_after": ".",
+      "codex_hooks": "Herdar hooks do usuário do Codex",
+      "codex_hooks_description": "Todas as tarefas do Codex neste daemon, inclusive as de outros membros, podem executar comandos locais autorizados. Os scripts devem estar disponíveis nesta máquina.",
+      "codex_hooks_pending": "Salvo. Reinicie o daemon quando estiver ocioso para aplicar.",
+      "codex_hooks_override": "Gerenciado pela variável de ambiente",
+      "codex_hooks_external": "Configure e reinicie o daemon na máquina em que ele é executado.",
+      "codex_hooks_unavailable": "Configuração indisponível. Verifique a versão e o perfil do daemon.",
       "auto_start_title": "Iniciar automaticamente ao abrir",
       "auto_start_description": "Iniciar o daemon automaticamente quando o Desktop for aberto.",
       "auto_stop_title": "Parar automaticamente ao sair",
@@ -1342,7 +1367,8 @@
       "waiting_logs": "Aguardando logs...",
       "reconnect_failed": "Não foi possível reconectar o daemon",
       "try_again_moment": "Tente novamente em instantes.",
-      "try_again": "Tente novamente."
+      "try_again": "Tente novamente.",
+      "start_local": "Iniciar daemon local"
     },
     "errors": {
       "not_found_title": "Esta página não existe",
@@ -2318,5 +2344,196 @@
     "ceiling_placeholder": "Model default",
     "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
     "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
+  },
+  "appearance": {
+    "reset": "Restaurar padrões",
+    "color": {
+      "title": "Cor"
+    },
+    "mode": {
+      "title": "Modo",
+      "light": "Claro",
+      "dark": "Escuro",
+      "system": "Sistema"
+    },
+    "theme": {
+      "title": "Tema",
+      "description": "Cores, bordas, sombras e cantos em todo o aplicativo.",
+      "default": "Padrão",
+      "pop": "Pop",
+      "built_in": "Integrado",
+      "installed": "Instalado",
+      "remove": "Remover {{name}}",
+      "safe_mode": "Modo de segurança: seu tema está pausado até você fechar esta janela.",
+      "safe_mode_exit": "Usar meu tema",
+      "folder": "Pasta de temas",
+      "folder_problems": "Alguns temas na pasta de temas não passaram nas verificações. Corrija-os e salve; a última versão válida continua em uso."
+    },
+    "import": {
+      "button": "Importar tema",
+      "from_zip": "Arquivo de tema (.zip)",
+      "from_folder": "Pasta de tema",
+      "storage_full": "Não há espaço suficiente neste dispositivo para salvar o tema. Remova outro tema e tente novamente.",
+      "confirm_title": "Instalar “{{name}}”?",
+      "warning": "Um tema pode alterar o estilo de todas as páginas, incluindo caixas de diálogo e avisos. Instale temas apenas de pessoas em quem você confia.",
+      "author": "Autor",
+      "version": "Versão",
+      "replaces": "{{to}} (substitui {{from}})",
+      "includes": "Inclui",
+      "cancel": "Cancelar",
+      "confirm": "Instalar e usar",
+      "error_title": "Não foi possível instalar este tema",
+      "error_description": "Nada foi alterado. O arquivo de tema tem os seguintes problemas:",
+      "close": "Fechar",
+      "has_options_one": "{{count}} opção",
+      "has_options_other": "{{count}} opções",
+      "has_assets_one": "{{count}} fonte ou imagem",
+      "has_assets_other": "{{count}} fontes e imagens",
+      "beta": "Beta",
+      "beta_note": "Temas personalizados estão em beta. As variáveis e o manifesto usados por um tema podem mudar, e o tema pode precisar de atualização."
+    },
+    "store": {
+      "manage": "Gerenciar",
+      "title": "Temas",
+      "description": "Os temas que você instalou e os temas criados pela comunidade.",
+      "description_local": "Os temas que você instalou.",
+      "search": "Buscar temas",
+      "installed_only": "Mostrar apenas instalados",
+      "showing_one": "Exibindo {{count}} tema",
+      "showing_other": "Exibindo {{count}} temas",
+      "installed": "Instalado",
+      "loading": "Carregando temas",
+      "error": "Não foi possível carregar a loja de temas. Tente novamente em instantes.",
+      "retry": "Tentar novamente",
+      "none_installed": "Nenhum tema instalado ainda.",
+      "no_results": "Nenhum tema corresponde a “{{query}}”.",
+      "by": "por {{author}}",
+      "downloads_one": "{{downloads}} download",
+      "downloads_other": "{{downloads}} downloads",
+      "source": "{{repo}} no GitHub",
+      "no_preview": "Sem pré-visualização",
+      "screenshot_alt": "{{name}} no modo {{mode}}",
+      "install": "Instalar",
+      "installing": "Instalando...",
+      "use": "Usar",
+      "in_use": "Em uso",
+      "update": "Atualizar para {{version}}",
+      "remove": "Remover",
+      "taken": "Já existe um tema instalado com este ID",
+      "installed_toast": "“{{name}}” instalado.",
+      "updated": "“{{name}}” atualizado para {{version}}.",
+      "install_failed": "Não foi possível instalar “{{name}}”",
+      "warning": "Temas podem alterar o estilo de todas as páginas, incluindo caixas de diálogo e avisos. Os temas da loja são verificados automaticamente, mas são criados pela comunidade."
+    },
+    "updates": {
+      "title": "Temas da loja",
+      "description_one": "Você tem {{count}} tema da loja.",
+      "description_other": "Você tem {{count}} temas da loja.",
+      "check": "Verificar atualizações",
+      "checking": "Verificando...",
+      "up_to_date": "Seus temas da loja estão atualizados.",
+      "update_all": "Atualizar todos ({{count}})"
+    },
+    "own": {
+      "title": "Crie o seu",
+      "description": "Peça a qualquer agente para criar um em um chat ou tarefa, importe um tema em .zip ou pasta, ou comece a partir de uma cópia do tema atual."
+    },
+    "tools": {
+      "duplicate": "Duplicar “{{name}}” como novo tema",
+      "open_folder": "Abrir pasta de temas",
+      "guide": "Como criar um tema",
+      "duplicated_web": "{{file}} baixado. Descompacte o arquivo, edite theme.css e importe a pasta.",
+      "duplicated_desktop": "“{{name}}” criado na pasta de temas. As edições em theme.css são aplicadas ao salvar.",
+      "duplicate_failed": "Não foi possível criar a cópia: {{error}}"
+    },
+    "theme_options": {
+      "title": "Opções do tema",
+      "description": "Fornecidas por {{name}}.",
+      "reset": "Redefinir opções"
+    },
+    "ui_text": {
+      "title": "Texto da interface",
+      "description": "Menus, botões, listas, barra lateral e títulos."
+    },
+    "latin_font": {
+      "title": "Fonte latina"
+    },
+    "ui_font": {
+      "inter": "Padrão",
+      "system": "Sistema",
+      "serif": "Com serifa",
+      "mono": "Monoespaçada"
+    },
+    "cjk_font": {
+      "title": "Fonte CJK",
+      "description": "Caracteres chineses; japonês e coreano seguem esta escolha.",
+      "sans": "Sem serifa",
+      "serif": "Com serifa",
+      "kai": "Kai",
+      "built_in": "Integrada",
+      "local": "Neste dispositivo",
+      "load_local": "Mostrar fontes deste dispositivo...",
+      "loading": "Procurando fontes...",
+      "none": "Nenhuma fonte com caracteres chineses neste dispositivo.",
+      "load_failed": "Não foi possível ler as fontes deste dispositivo.",
+      "sample": "永和九年 汉字"
+    },
+    "follow_ui": "Igual à interface",
+    "theme_font": "Fonte do tema",
+    "font_size": {
+      "title": "Tamanho da fonte",
+      "description": "Redimensiona apenas o texto. O espaçamento e o layout permanecem iguais.",
+      "value": "{{size}} px",
+      "default": "{{size}} px · Padrão"
+    },
+    "content_text": {
+      "title": "Texto de conteúdo",
+      "description": "Descrições de tarefas, comentários, chat e documentos.",
+      "sample": "Descrições e comentários são lidos na íntegra, por isso podem usar uma fonte voltada para leitura enquanto listas e botões permanecem compactos."
+    },
+    "code_font": {
+      "title": "Fonte de código",
+      "description": "Blocos de código, código em linha e logs.",
+      "geist": "Padrão",
+      "jetbrains": "Ligaduras",
+      "system": "Monoespaçada do sistema"
+    },
+    "content_size": {
+      "title": "Tamanho da fonte",
+      "description": "Apenas texto de conteúdo. Segue o tamanho da interface por padrão.",
+      "follow": "Seguir tamanho da interface"
+    },
+    "content_leading": {
+      "title": "Altura da linha",
+      "compact": "Compacta",
+      "default": "Padrão",
+      "relaxed": "Ampla"
+    },
+    "layout": {
+      "title": "Layout e acessibilidade"
+    },
+    "content_width": {
+      "title": "Largura da página",
+      "description": "Largura de leitura em tarefas, documentos, chat e páginas de detalhes. Ajusta automaticamente em painéis estreitos.",
+      "standard": "Padrão",
+      "wide": "Larga",
+      "full": "Total",
+      "switched_toast": "Largura da página: {{width}}"
+    },
+    "density": {
+      "title": "Densidade",
+      "description": "Altura das linhas em listas, busca e barra lateral, além do espaçamento em quadros e páginas de detalhes.",
+      "compact": "Compacta",
+      "default": "Padrão",
+      "comfortable": "Confortável"
+    },
+    "reduce_motion": {
+      "title": "Reduzir movimento",
+      "description": "Desativa animações e transições. Quando desativado, a configuração do seu sistema continua valendo."
+    },
+    "high_contrast": {
+      "title": "Aumentar contraste",
+      "description": "Texto secundário mais escuro e bordas mais marcadas."
+    }
   }
 }

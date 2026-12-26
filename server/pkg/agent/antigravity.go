@@ -486,6 +486,20 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 	}
 
+	mcpDir, mcpNotice, err := b.prepareAntigravityMcp(opts)
+	if err != nil {
+		return nil, err
+	}
+	// Execute owns the MCP directory until the process is running; the reader
+	// goroutine then takes it over, so agy can read it until it exits.
+	releaseMcpDir := func() { removeAntigravityMcpDir(mcpDir) }
+	defer func() {
+		if releaseMcpDir != nil {
+			releaseMcpDir()
+		}
+	}()
+	opts.antigravityMcpDir = mcpDir
+
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
 
@@ -496,36 +510,11 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	}
 	logPath := logFile.Name()
 	_ = logFile.Close()
-	// Deliver the run's MCP servers (moct, ask/plan, plugin-hook remotes) as a
-	// per-run workspace plugin: agy never reads ExecOptions.McpConfig. The
-	// plugin lives under the task workdir, never the shared user config, so
-	// the run's task token leaves no trace after cleanup. A write failure
-	// warns and continues without tools rather than failing the task.
-	var mcpPluginDir string
-	if opts.Cwd != "" {
-		// Replace our own stale copy from a crashed run before writing the
-		// new one — also when there is no managed config or the new config
-		// translates to nothing (servers the plugin cannot carry): a stale
-		// token-bearing copy must not survive into a run that no longer
-		// needs it. A foreign dir is left alone by remove's ownership gate.
-		_ = removeAntigravityMcpPlugin(filepath.Join(opts.Cwd, ".agents", "plugins", antigravityMcpPluginName))
-	}
-	if hasManagedMcpConfig(opts.McpConfig) {
-		if opts.Cwd == "" {
-			cancel()
-			_ = os.Remove(logPath)
-			return nil, fmt.Errorf("agy managed MCP config requires a working directory")
-		}
-		if dir, err := writeAntigravityMcpPlugin(opts.Cwd, opts.McpConfig, b.cfg.Logger); err != nil {
-			b.cfg.Logger.Warn("agy MCP plugin unavailable; running without task tools", "error", err)
-		} else {
-			mcpPluginDir = dir
-		}
-	}
 
 	if opts.SkillInvocation != nil {
 		prompt = opts.SkillInvocation.antigravityPrompt(supportsAntigravitySlashSkills(runCtx, b.cfg, execPath, opts))
 	}
+	prompt += mcpNotice
 
 	allowSettings := supportsAntigravitySessionSettings(runCtx, b.cfg, execPath, opts)
 	args := buildAntigravityArgs(prompt, logPath, timeout, opts, allowSettings, b.cfg.Logger)
@@ -543,7 +532,6 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	if err != nil {
 		cancel()
 		_ = os.Remove(logPath)
-		_ = removeAntigravityMcpPlugin(mcpPluginDir)
 		return nil, fmt.Errorf("agy stdout pipe: %w", err)
 	}
 
@@ -565,11 +553,11 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		supplements.close()
 		cancel()
 		_ = os.Remove(logPath)
-		_ = removeAntigravityMcpPlugin(mcpPluginDir)
 		return nil, fmt.Errorf("start agy: %w", err)
 	}
 
 	b.cfg.Logger.Info("agy started", "pid", cmd.Process.Pid, "cwd", opts.Cwd, "model", opts.Model)
+	releaseMcpDir = nil
 
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
@@ -584,9 +572,6 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		defer close(msgCh)
 		defer close(resCh)
 		defer os.Remove(logPath)
-		// Backstop for early returns above; the normal path removes the
-		// plugin explicitly before sending the result.
-		defer func() { _ = removeAntigravityMcpPlugin(mcpPluginDir) }()
 		defer supplements.close()
 
 		startTime := time.Now()
@@ -756,8 +741,10 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		waitErr := cmd.Wait()
 		releaseProcessGroup(cmd)
 		// Remove the managed hooks before the result is reported, so a
-		// follow-up run never observes them.
+		// follow-up run never observes them. The MCP directory goes too: it
+		// holds credentials and agy has exited.
 		supplements.close()
+		removeAntigravityMcpDir(mcpDir)
 		duration := time.Since(startTime)
 
 		sessionID := streamSessionID
@@ -816,6 +803,16 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			// that marker, the daemon records a failed turn as a blank success.
 			finalStatus = "failed"
 			finalError = fmt.Sprintf("agy provider error: %s", providerErr)
+		}
+		if (finalStatus == "timeout" || finalStatus == "failed") &&
+			len(turn.steps) == 0 && !mayHaveModelWork && antigravityProviderError(logPath) == "" {
+			// Print mode waits up to five minutes for MCP servers before the
+			// turn starts, in silence. When the turn never started, name the
+			// server that held it up. A server that was slow but connected
+			// says nothing about a failure later in the turn.
+			if waiting := antigravityMcpStillConnecting(logPath); waiting != "" {
+				finalError += "; " + waiting
+			}
 		}
 		if finalError != "" {
 			finalError = withAgentStderr(finalError, "agy", stderrBuf.Tail())
@@ -899,10 +896,6 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 				})
 			}
 		}
-		// Remove the token-bearing plugin before the result is sent: a
-		// consumer that acts on Result immediately after receive must never
-		// observe the plugin still on disk.
-		_ = removeAntigravityMcpPlugin(mcpPluginDir)
 		var quotaRefusedModel string
 		if finalStatus == "failed" && antigravityResultStatus(streamResultStatus) == "failed" &&
 			!turn.invalid && !mayHaveModelWork && scanner.Err() == nil && finalOutput == "" && len(usageByModel) == 0 &&
@@ -1296,7 +1289,7 @@ func supportsAntigravitySessionSettings(ctx context.Context, cfg Config, executa
 //
 //	agy -p <prompt> --dangerously-skip-permissions [--model <catalog id>]
 //	    --print-timeout <duration> --log-file <tmp>
-//	    [--conversation <id>] [--add-dir <cwd>]
+//	    [--conversation <id>] [--add-dir <cwd>] [--add-dir <mcp dir>]
 //
 // agy 1.0.6 added a `--model` flag (MUL-3125), so opts.Model is now wired
 // through when set. The value is the catalog identifier parseAntigravityModels
@@ -1334,6 +1327,10 @@ func buildAntigravityArgs(prompt, logPath string, timeout time.Duration, opts Ex
 	}
 	if opts.Cwd != "" {
 		args = append(args, "--add-dir", filepath.Clean(opts.Cwd))
+	}
+	if opts.antigravityMcpDir != "" {
+		// agy loads .agents/mcp_config.json from every --add-dir directory.
+		args = append(args, "--add-dir", opts.antigravityMcpDir)
 	}
 	args = append(args, filterCustomArgs(opts.ExtraArgs, antigravityBlockedArgs, logger)...)
 	customBlocked := antigravityBlockedArgs

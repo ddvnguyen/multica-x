@@ -143,6 +143,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "appearance",
+        anchor: "content-width",
+        title: t(($) => $.appearance.content_width.title),
+        description: t(($) => $.appearance.content_width.description),
+      },
+      {
+        tab: "appearance",
         anchor: "density",
         title: tMoct(($) => $.settings.appearance.density.title),
         description: tMoct(($) => $.settings.appearance.density.description),

@@ -61,7 +61,8 @@
     "source_clawhub": "ClawHub から",
     "source_skills_sh": "Skills.sh から",
     "source_github": "GitHub から",
-    "by_creator": "{{name}}"
+    "by_creator": "{{name}}",
+    "restricted_tooltip": "特定のメンバーのみ閲覧できます"
   },
   "actions": {
     "row_menu": "操作",
@@ -278,6 +279,30 @@
       "aria": "スキルのセクション",
       "overview": "概要",
       "files_other": "ファイル {{count}}"
+    },
+    "no_access": {
+      "title": "このスキルにアクセスできません",
+      "hint": "作成者またはワークスペースの管理者に追加を依頼してください。"
+    },
+    "access": {
+      "title": "アクセス",
+      "group_label": "このスキルを閲覧できるユーザー",
+      "choice": {
+        "workspace": "全員",
+        "members": "特定のメンバー"
+      },
+      "label": {
+        "workspace": "ワークスペースの全員",
+        "members": "特定のメンバー"
+      },
+      "picker_title": "閲覧できるユーザー",
+      "members_empty": "作成者と管理者のみ",
+      "members_count_other": "{{count}} 人のメンバー",
+      "edit": "編集",
+      "members_note": "作成者とワークスペースの管理者はいつでも閲覧できます。エージェントは引き続き使用します。",
+      "toast_updated": "アクセスを{{access}}に設定しました",
+      "toast_failed": "アクセスを更新できませんでした",
+      "toast_disabled": "このサーバーでは、スキルを閲覧できるユーザーを制限できません。"
     }
   },
   "create": {

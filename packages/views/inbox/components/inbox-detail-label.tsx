@@ -52,6 +52,7 @@ export function useTypeLabels(): Record<InboxItemType, string> {
     memory_pending: tMoct(($) => $.inbox.types.memory_pending),
     owner_return_digest: tMoct(($) => $.inbox.types.owner_return_digest),
     app_action_requested: t(($) => $.types.app_action_requested),
+    agent_question: t(($) => $.types.agent_question),
     app_action_reminder: t(($) => $.types.app_action_reminder),
     app_connect_requested: t(($) => $.types.app_connect_requested),
     app_action_result: t(($) => $.types.app_action_result),

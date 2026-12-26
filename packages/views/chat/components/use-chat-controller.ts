@@ -21,6 +21,7 @@ import {
   useAgentPresenceDetail,
   useWorkspaceAgentAvailability,
 } from "@multica/core/agents";
+import { isSlashPickableSkill } from "@multica/core/agents/slash-skills";
 import {
   chatSessionsOptions,
   chatMessagesPageOptions,
@@ -28,6 +29,7 @@ import {
   chatKeys,
   isTaskMessageTaskId,
   sortChatSessions,
+  usePendingChatTurnPolling,
 } from "@multica/core/chat/queries";
 import {
   useCreateChatSession,
@@ -243,6 +245,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       ? CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX - olderMessageCount
       : 0;
   const pendingTaskId = pendingTask?.task_id ?? null;
+  usePendingChatTurnPolling(wsId, activeSessionId ?? "", isActive ? pendingTaskId : null);
   // A Stop pressed while a send still waits for its server task id. The intent
   // belongs to that one send: it acts on it once accepted, and a send that
   // fails or is replaced simply drops it, so it can never cancel a later send.
@@ -395,9 +398,7 @@ export function useChatController(opts?: { isActive?: boolean }) {
       ? sessionAgent
       : null
     : activeAgent;
-  const slashSkills = (slashSkillAgent?.skills ?? []).filter(
-    (skill) => skill.enabled !== false,
-  );
+  const slashSkills = (slashSkillAgent?.skills ?? []).filter(isSlashPickableSkill);
 
   const agentAvailability = useWorkspaceAgentAvailability();
   const noAgent = agentAvailability === "none";

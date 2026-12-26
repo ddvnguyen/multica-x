@@ -75,13 +75,24 @@
       "in_review": "已交付，等待人工审核。会结束自动化运行。",
       "blocked": "被外部依赖阻塞。",
       "done": "已完成。",
-      "cancelled": "决定不做。"
+      "cancelled": "决定不做。",
+      "backlog_auto_start": "未开始。指派智能体或小队后会立即开始处理。"
     },
     "pr_auto_complete_badge": "PR 合并后自动进入",
     "built_in_locked": "内置状态驱动系统行为，不能编辑或归档，但可以调整顺序。",
     "builtin_badge": "内置",
     "workflow_usage_other": "{{count}} 个工作流在用",
-    "workflow_usage_none": "未被工作流使用"
+    "workflow_usage_none": "未被工作流使用",
+    "auto_start_column": "自动触发",
+    "auto_start_label": "自动触发智能体",
+    "auto_start_on_hint": "指派智能体或小队后会立即开始处理。",
+    "auto_start_off_hint": "暂存状态。指派智能体或小队不会自动开始。",
+    "auto_start_safety_note": "仅对后续指派与状态流转生效，不会批量触发已有任务。",
+    "auto_start_locked_todo": "工作流默认入口状态，始终自动触发。",
+    "auto_start_locked_builtin": "内置状态保持默认执行规则。",
+    "auto_start_locked_terminal": "终态永不触发智能体。",
+    "auto_start_toggle_aria": "为 {{name}} 开启智能体自动触发",
+    "auto_start_update_failed": "更新自动触发设置失败"
   },
   "quick_actions": {
     "title": "快捷操作",
@@ -241,6 +252,10 @@
         "label": "显示或隐藏右侧边栏",
         "description": "仅在有右侧边栏的页面可用。"
       },
+      "cyclePageWidth": {
+        "label": "切换页面宽度",
+        "description": "在标准、宽屏和铺满之间循环切换阅读页面宽度。"
+      },
       "toggleChat": {
         "label": "显示或隐藏聊天窗",
         "description": "打开或关闭悬浮聊天窗，打开时自动聚焦输入框。"
@@ -256,6 +271,10 @@
       "archiveInboxItem": {
         "label": "归档通知",
         "description": "归档当前打开的收件箱通知；在归档列表中则取消归档。"
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "标为完成并归档",
+        "description": "将当前打开通知对应的任务设为已完成，并归档进入下一条。"
       },
       "unsubscribeArchiveInboxItem": {
         "label": "取消订阅并归档",
@@ -1270,6 +1289,12 @@
       "signin_again": "重新登录",
       "external_description_before": "此设备的守护进程在应用之外运行（例如 WSL2 中），因此应用无法启动或停止它。请在相应环境中运行",
       "external_description_after": "。",
+      "codex_hooks": "继承 Codex 用户级 Hooks",
+      "codex_hooks_description": "此守护进程上的所有 Codex 任务都可能触发已授权的本地命令，包括其他成员发起的任务。脚本必须在本机可用。",
+      "codex_hooks_pending": "已保存，待守护进程空闲后重启生效。",
+      "codex_hooks_override": "由环境变量管理",
+      "codex_hooks_external": "请在守护进程所在机器上配置并重启。",
+      "codex_hooks_unavailable": "设置不可用，请检查守护进程版本和配置档案。",
       "auto_start_title": "启动应用时自动运行",
       "auto_start_description": "打开桌面端时自动启动守护进程。",
       "auto_stop_title": "退出应用时自动停止",
@@ -1303,6 +1328,7 @@
       "restarting": "正在重启守护进程",
       "restarting_description": "运行时将在几秒后恢复在线。",
       "view_logs": "查看日志",
+      "start_local": "启动本地守护进程",
       "managed_externally": "由应用外部管理",
       "restart": "重启",
       "stop": "停止",
@@ -2302,5 +2328,191 @@
     "ceiling_placeholder": "Model default",
     "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
     "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
+  },
+  "appearance": {
+    "reset": "恢复默认",
+    "color": {
+      "title": "颜色"
+    },
+    "mode": {
+      "title": "模式",
+      "light": "浅色",
+      "dark": "深色",
+      "system": "跟随系统"
+    },
+    "theme": {
+      "title": "主题",
+      "description": "全局的颜色、边框、阴影和圆角。",
+      "default": "默认",
+      "pop": "波普",
+      "built_in": "内置",
+      "installed": "已安装",
+      "remove": "移除 {{name}}",
+      "safe_mode": "安全模式：关闭这个窗口之前，你的主题暂停生效。",
+      "safe_mode_exit": "恢复我的主题",
+      "folder": "主题文件夹",
+      "folder_problems": "主题文件夹里有主题没通过检查。修改后保存即可；在此之前继续使用最后一个通过检查的版本。"
+    },
+    "import": {
+      "button": "导入主题",
+      "from_zip": "主题文件（.zip）",
+      "from_folder": "主题文件夹",
+      "storage_full": "这台设备的存储空间不够保存这个主题。移除别的主题后再试。",
+      "confirm_title": "安装\"{{name}}\"？",
+      "warning": "主题可以改变每个页面的样式，包括弹窗和警告。只安装你信任的人做的主题。",
+      "author": "作者",
+      "version": "版本",
+      "replaces": "{{to}}（替换 {{from}}）",
+      "includes": "包含",
+      "cancel": "取消",
+      "confirm": "安装并使用",
+      "error_title": "无法安装这个主题",
+      "error_description": "没有做任何改动。主题文件有以下问题：",
+      "close": "关闭",
+      "has_options_other": "{{count}} 个选项",
+      "has_assets_other": "{{count}} 个字体和图片",
+      "beta": "Beta",
+      "beta_note": "自定义主题处于 Beta 阶段。主题用到的变量和清单可能会变，主题可能需要更新。"
+    },
+    "store": {
+      "manage": "管理",
+      "title": "主题",
+      "description": "你安装的主题，以及社区制作的主题。",
+      "description_local": "你安装的主题。",
+      "search": "搜索主题",
+      "installed_only": "只看已安装",
+      "showing_other": "共 {{count}} 个主题",
+      "installed": "已安装",
+      "loading": "正在加载主题",
+      "error": "无法加载主题商店，请稍后重试。",
+      "retry": "重试",
+      "none_installed": "还没有安装任何主题。",
+      "no_results": "没有与\"{{query}}\"匹配的主题。",
+      "by": "作者：{{author}}",
+      "downloads_other": "{{downloads}} 次下载",
+      "source": "在 GitHub 上查看 {{repo}}",
+      "no_preview": "暂无预览",
+      "screenshot_alt": "{{name}}（{{mode}}模式）",
+      "install": "安装",
+      "installing": "正在安装...",
+      "use": "使用",
+      "in_use": "使用中",
+      "update": "更新到 {{version}}",
+      "remove": "移除",
+      "taken": "已安装同 ID 的主题",
+      "installed_toast": "已安装\"{{name}}\"。",
+      "updated": "已将\"{{name}}\"更新到 {{version}}。",
+      "install_failed": "无法安装\"{{name}}\"",
+      "warning": "主题可以改变每个页面的样式，包括对话框和警告。商店主题会经过自动检查，但均由社区制作。"
+    },
+    "updates": {
+      "title": "商店主题",
+      "description_other": "你从商店安装了 {{count}} 个主题。",
+      "check": "检查更新",
+      "checking": "正在检查...",
+      "up_to_date": "商店主题都是最新版本。",
+      "update_all": "全部更新（{{count}}）"
+    },
+    "own": {
+      "title": "制作自己的主题",
+      "description": "在对话或任务里让任意智能体帮你做一个，从 .zip 或文件夹导入主题，或从当前主题的副本开始。"
+    },
+    "tools": {
+      "duplicate": "复制\"{{name}}\"为新主题",
+      "open_folder": "打开主题文件夹",
+      "guide": "如何制作主题",
+      "duplicated_web": "已下载 {{file}}。解压后编辑 theme.css，再导入这个文件夹。",
+      "duplicated_desktop": "已在主题文件夹中创建\"{{name}}\"。保存 theme.css 后改动立即生效。",
+      "duplicate_failed": "无法创建副本：{{error}}"
+    },
+    "theme_options": {
+      "title": "主题选项",
+      "description": "由 {{name}} 提供。",
+      "reset": "恢复主题默认"
+    },
+    "ui_text": {
+      "title": "界面文字",
+      "description": "菜单、按钮、列表、侧边栏和标题。"
+    },
+    "latin_font": {
+      "title": "西文字体"
+    },
+    "ui_font": {
+      "inter": "默认",
+      "system": "系统",
+      "serif": "衬线",
+      "mono": "等宽"
+    },
+    "cjk_font": {
+      "title": "中文字体",
+      "description": "汉字字形；日文、韩文跟着这里走。",
+      "sans": "黑体",
+      "serif": "宋体",
+      "kai": "楷体",
+      "built_in": "内置",
+      "local": "本机字体",
+      "load_local": "显示本机字体...",
+      "loading": "正在查找字体...",
+      "none": "这台设备上没有含汉字的字体。",
+      "load_failed": "无法读取本机字体。",
+      "sample": "永和九年，岁在癸丑"
+    },
+    "follow_ui": "跟随界面",
+    "theme_font": "主题字体",
+    "font_size": {
+      "title": "字号",
+      "description": "只调整文字大小，间距和布局不变。",
+      "value": "{{size}} px",
+      "default": "{{size}} px · 默认"
+    },
+    "content_text": {
+      "title": "内容文字",
+      "description": "任务描述、评论、对话和文档里的正文。",
+      "sample": "描述和评论需要整段阅读，可以换成更适合阅读的字体；列表和按钮仍然保持紧凑。"
+    },
+    "code_font": {
+      "title": "代码字体",
+      "description": "代码块、行内代码和日志。",
+      "geist": "默认",
+      "jetbrains": "连字",
+      "system": "系统等宽"
+    },
+    "content_size": {
+      "title": "字号",
+      "description": "只改内容文字，默认跟随界面。",
+      "follow": "跟随界面字号"
+    },
+    "content_leading": {
+      "title": "行高",
+      "compact": "紧凑",
+      "default": "标准",
+      "relaxed": "宽松"
+    },
+    "layout": {
+      "title": "布局与辅助功能"
+    },
+    "content_width": {
+      "title": "页面宽度",
+      "description": "任务、文档、对话与对象详情页的内容宽度；窄分屏下自动收紧留白。",
+      "standard": "标准",
+      "wide": "宽屏",
+      "full": "铺满",
+      "switched_toast": "页面宽度：{{width}}"
+    },
+    "density": {
+      "title": "信息密度",
+      "description": "列表、搜索结果和侧边栏的行高，以及看板与详情页的间距。",
+      "compact": "紧凑",
+      "default": "标准",
+      "comfortable": "宽松"
+    },
+    "reduce_motion": {
+      "title": "减少动态效果",
+      "description": "关闭动画和过渡效果。未开启此选项时，仍遵循系统设置。"
+    },
+    "high_contrast": {
+      "title": "提高对比度",
+      "description": "次要文字更深，边框更明显。"
+    }
   }
 }

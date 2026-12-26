@@ -68,6 +68,7 @@ const TYPE_KEY: Record<InboxItemType, string> = {
   project_owner_joined: "type.project_owner_joined",
   owner_return_digest: "type.owner_return_digest",
   app_action_requested: "type.app_action_requested",
+  agent_question: "type.agent_question",
   app_action_reminder: "type.app_action_reminder",
   app_connect_requested: "type.app_connect_requested",
   app_action_result: "type.app_action_result",

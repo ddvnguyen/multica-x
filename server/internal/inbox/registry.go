@@ -65,13 +65,12 @@ var typeGroups = map[string]string{
 	"project_owner_joined":          "",
 	// The agent is stopped until the person answers these.
 	"app_action_requested":  "",
+	// An agent asked this person a question on an issue (MUL-7067) or parked
+	// on an ask/plan card and ended its turn waiting for the answer.
+	"agent_question":        "",
 	"app_action_reminder":   "",
 	"app_connect_requested": "",
-	// Fork ask/plan rows: the agent is stopped until a person answers.
-	// Always delivered, matching the pre-sync CreateIfEligible path which
-	// never consulted mute preferences for these blocking states.
-	"agent_question": "",
-	"plan_review":    "",
+	"plan_review":           "",
 	// M-570: a pending memory record waits for a human decision the same way
 	// a parked run does — muting must not hide it.
 	"memory_pending":      "",
