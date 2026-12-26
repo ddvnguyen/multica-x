@@ -292,6 +292,55 @@ func syncModelTiers(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourceWS, t
 		slog.Warn("sync tiers: list target failed", "error", err)
 		return err
 	}
+	// Pre-pass: free up names for swapped renames among managed copies so that
+	// two source tiers swapping names can converge. Build the set of managed
+	// copies that are being renamed, then rename any colliding copy to a temp
+	// name only when the blocker itself is moving. A temp name must never
+	// survive a sync: it is dropped below if its target is held by a tier that
+	// is not moving.
+	movers := map[string]string{} // target tier id -> wanted source name
+	for _, t := range tgtTiers {
+		if !t.SourceTierID.Valid {
+			continue
+		}
+		for _, st := range srcTiers {
+			if st.ID.String() != t.SourceTierID.String() {
+				continue
+			}
+			if strings.EqualFold(st.Name, t.Name) {
+				continue
+			}
+			movers[t.ID.String()] = st.Name
+		}
+	}
+	// drop moves whose target name is held by a tier that is not moving
+	for changed := true; changed; {
+		changed = false
+		for id, want := range movers {
+			for _, t := range tgtTiers {
+				if _, moving := movers[t.ID.String()]; moving {
+					continue
+				}
+				if strings.EqualFold(t.Name, want) {
+					delete(movers, id)
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	for i := range tgtTiers {
+		t := &tgtTiers[i]
+		if _, ok := movers[t.ID.String()]; !ok {
+			continue
+		}
+		tmp := t.Name + "__tmp__" + t.ID.String()[:8]
+		if _, err := tx.Exec(ctx, `UPDATE model_tier SET name = $1, updated_at = now() WHERE id = $2`, tmp, t.ID); err != nil {
+			return err
+		}
+		t.Name = tmp
+	}
+
 	tgtBySource := map[string]db.ModelTier{}
 	tgtByName := map[string]db.ModelTier{}
 	for _, t := range tgtTiers {
@@ -322,7 +371,7 @@ func syncModelTiers(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourceWS, t
 					slog.Warn("sync tiers: rename collision, keeping old name", "name", st.Name)
 				}
 			}
-			needs := existing.Name != st.Name || existing.Idx != st.Idx ||
+			needs := existing.Name != effName || existing.Idx != st.Idx ||
 				existing.Provider != st.Provider || existing.Model != st.Model ||
 				existing.Enabled != st.Enabled || existing.ManualOnly != st.ManualOnly ||
 				existing.AutoPick != st.AutoPick || existing.CtxMaxTokens != st.CtxMaxTokens ||
