@@ -48,10 +48,16 @@ func putRuntimeOnDaemon(t *testing.T, f *tierFailoverFixture, rtID, daemon, prov
 }
 
 // daemonSlotFixture gives tier A and tier B one two-slot member each, so member
-// quota alone never fills them.
+// quota alone never fills them. It drops the stale-move fixture's blocker run so
+// that each test decides what occupies a daemon.
 func daemonSlotFixture(t *testing.T) (*tierFailoverFixture, string) {
 	t.Helper()
 	f := staleMoveFixture(t, nil)
+	if _, err := f.pool.Exec(context.Background(),
+		`UPDATE agent_task_queue SET status = 'cancelled' WHERE agent_id = $1 AND status = 'running'`,
+		f.agent.ID); err != nil {
+		t.Fatalf("clear blocker run: %v", err)
+	}
 	return f, fmt.Sprintf("m1190-slots-%d", time.Now().UnixNano())
 }
 
