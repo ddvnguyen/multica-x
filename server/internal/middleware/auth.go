@@ -266,10 +266,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				if at.AdminScope {
 					r.Header.Set("X-Actor-Scope", "admin")
 				}
-				// M-1195: honour an Owner-requested mark only when the token has
-				// the switch on and its creator is still a workspace owner.
-				actingFor := agentTokenActingFor(r, queries, at, userID)
-				r = applyAgentTokenActingContext(r, actingFor, at)
+				r = applyAgentTokenActingContext(r, agentTokenActingFor(r, queries, at, userID), at)
 				go queries.UpdateAgentTokenLastUsed(context.Background(), at.ID)
 				next.ServeHTTP(w, r)
 				return

@@ -47,9 +47,6 @@ var (
 	// inherits an implementing Agent's privileges.
 	errRoleAccessDenied = errors.New("role is not accessible to this member")
 )
-
-// ErrRoleAccessDenied is the exported sentinel for callers that need to map
-// a refused Role pick to a wire reason (M-1195).
 var ErrRoleAccessDenied = errRoleAccessDenied
 
 // roleTierCandidates loads the Role's auto-pickable tiers from the M-497

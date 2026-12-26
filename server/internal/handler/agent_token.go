@@ -50,9 +50,7 @@ type AgentTokenResponse struct {
 	Revoked     bool    `json:"revoked"`
 	// AdminScope marks a token explicitly minted for MMX config admin
 	// (M-1145): the guarded config routes admit it with an audit entry.
-	AdminScope bool `json:"admin_scope"`
-	// ActForCreator lets a mag_ request carrying X-MMX-Owner-Request: 1 act
-	// for the token's creator (the workspace owner) for invocation/attribution.
+	AdminScope    bool    `json:"admin_scope"`
 	ActForCreator bool    `json:"act_for_creator"`
 	IssuerName    *string `json:"issuer_name,omitempty"`
 	IssuerEmail   *string `json:"issuer_email,omitempty"`
@@ -151,16 +149,8 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if req.ActForCreator {
-		// Only a workspace owner can grant the act-for-creator switch.
-		member, ok := h.workspaceMember(w, r, workspaceID)
-		if !ok {
-			return
-		}
-		if member.Role != "owner" {
-			writeError(w, http.StatusForbidden, "only the workspace owner can mint an act-for-creator agent token")
-			return
-		}
+	if !h.allowActForCreator(w, r, workspaceID, req.ActForCreator) {
+		return
 	}
 
 	// Default lifetime when not requested: 30 days. Never non-expiring.
