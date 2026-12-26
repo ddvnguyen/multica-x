@@ -125,8 +125,6 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 			// fixed in #4313.
 			r.Header.Del("X-Agent-ID")
 			r.Header.Del("X-Task-ID")
-			// X-MMX-Acting-For-User-ID is server-set only: a client may send
-			// X-MMX-Owner-Request, but never the resolved acting user.
 			r.Header.Del("X-MMX-Acting-For-User-ID")
 
 			tokenString, fromCookie := extractToken(r)
@@ -514,8 +512,6 @@ func MCPAuthWithPublicURL(queries *db.Queries, patCache *auth.PATCache, publicAP
 			r.Header.Del("X-Actor-Scope")
 			r.Header.Del("X-Agent-ID")
 			r.Header.Del("X-Task-ID")
-			// X-MMX-Acting-For-User-ID is server-set only: a client may send
-			// X-MMX-Owner-Request, but never the resolved acting user.
 			r.Header.Del("X-MMX-Acting-For-User-ID")
 			r.Header.Del("X-User-ID")
 			r.Header.Del("X-User-Email")
