@@ -38,10 +38,14 @@ const (
 )
 
 // Config constructs a Client. BaseURL is required (e.g. http://127.0.0.1:8110).
+// Token is the optional bearer credential moct-be binds to this caller
+// (MOCT_TEAM_TOKEN, M-1167). Empty sends no Authorization header: reads still
+// work and mutations answer 401.
 type Config struct {
 	BaseURL    string
 	Timeout    time.Duration
 	HTTPClient *http.Client
+	Token      string
 }
 
 // Client is a thin, concurrency-safe client for the moct-be team-memory HTTP
@@ -49,6 +53,7 @@ type Config struct {
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
+	token      string
 }
 
 // NewClient validates the base URL once so a misconfigured lane fails at
@@ -67,7 +72,7 @@ func NewClient(cfg Config) (*Client, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: timeout}
 	}
-	return &Client{baseURL: base, httpClient: httpClient}, nil
+	return &Client{baseURL: base, httpClient: httpClient, token: strings.TrimSpace(cfg.Token)}, nil
 }
 
 // --- read scope -----------------------------------------------------------
@@ -140,6 +145,7 @@ func (c *Client) Inject(ctx context.Context, p InjectParams) (*Injection, error)
 	}
 	return &out, nil
 }
+
 // Presence fetches workspace-level Owner presence from moct-be. Returns
 // Presence whose State is "online" when any Owner client has heartbeated
 // within the last 150 seconds. Non-fatal on error per docs/moct-seam.md.
@@ -302,6 +308,99 @@ func (c *Client) Retract(ctx context.Context, p RetractParams) (*Record, error) 
 	return &out, nil
 }
 
+// ApproveParams approves one pending record (moct-be POST .../approve). Only
+// an orchestrator or human may approve; a worker is refused. BaseVersion is
+// the optimistic-concurrency guard.
+type ApproveParams struct {
+	ID          string
+	BaseVersion int
+	Reason      string
+	WorkspaceID string
+	Actor       Actor
+}
+
+// Approve approves one pending record and returns the updated record.
+func (c *Client) Approve(ctx context.Context, p ApproveParams) (*Record, error) {
+	if p.ID == "" {
+		return nil, errors.New("moct: approve needs a record id")
+	}
+	if p.WorkspaceID == "" {
+		return nil, errors.New("moct: approve needs a workspace id")
+	}
+	body := map[string]any{
+		"baseVersion": p.BaseVersion,
+		"actor":       p.Actor,
+	}
+	if p.Reason != "" {
+		body["reason"] = p.Reason
+	}
+	var out Record
+	query := url.Values{"workspaceId": {p.WorkspaceID}}
+	if err := c.do(ctx, http.MethodPost, teamPath+"/memory/"+p.ID+"/approve", query, body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PatchParams edits one record (moct-be PATCH /memory/{id}). Only fields the
+// caller sets (non-nil / provided) are sent. Type and home/scope are not
+// editable by this verb; use widen/supersede for those.
+type PatchParams struct {
+	ID          string
+	BaseVersion int
+	Reason      string
+	WorkspaceID string
+	Actor       Actor
+	Title       *string
+	Body        *string
+	Attrs       map[string]any
+	Pinned      *bool
+	Priority    *int
+	HasTitle    bool
+	HasBody     bool
+	HasAttrs    bool
+	HasPinned   bool
+	HasPriority bool
+}
+
+// Patch edits one record and returns the updated record.
+func (c *Client) Patch(ctx context.Context, p PatchParams) (*Record, error) {
+	if p.ID == "" {
+		return nil, errors.New("moct: patch needs a record id")
+	}
+	if p.WorkspaceID == "" {
+		return nil, errors.New("moct: patch needs a workspace id")
+	}
+	body := map[string]any{
+		"baseVersion": p.BaseVersion,
+		"actor":       p.Actor,
+	}
+	if p.HasTitle && p.Title != nil {
+		body["title"] = *p.Title
+	}
+	if p.HasBody && p.Body != nil {
+		body["body"] = *p.Body
+	}
+	if p.HasAttrs {
+		body["attrs"] = p.Attrs
+	}
+	if p.HasPinned && p.Pinned != nil {
+		body["pinned"] = *p.Pinned
+	}
+	if p.HasPriority && p.Priority != nil {
+		body["priority"] = *p.Priority
+	}
+	if p.Reason != "" {
+		body["reason"] = p.Reason
+	}
+	var out Record
+	query := url.Values{"workspaceId": {p.WorkspaceID}}
+	if err := c.do(ctx, http.MethodPatch, teamPath+"/memory/"+p.ID, query, body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // --- transport ------------------------------------------------------------
 
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body, out any) error {
@@ -326,6 +425,11 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	// M-1167: moct-be derives the writer's actor from this bearer credential;
+	// no token means reads still work and writes answer 401.
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 
 	resp, err := c.httpClient.Do(req)

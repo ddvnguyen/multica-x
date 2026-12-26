@@ -101,7 +101,7 @@ func (s *TaskService) resolveFallbackTierForWorkspace(ctx context.Context, works
 	}
 	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, tiers)
 	now := time.Now()
-	av, ok := firstTierMemberWithCapacity(ctx, s.Queries, tiers, membersByTier, runtimes, now)
+	av, ok := firstTierMemberWithCapacity(ctx, s.FeatureFlags, s.Queries, tiers, membersByTier, runtimes, now)
 	if !ok {
 		return none, false
 	}
@@ -209,6 +209,9 @@ func (s *TaskService) tierCapacityDetails(ctx context.Context, workspaceID pgtyp
 // earliest member cooldown, a missing runtime, or a full/offline runtime.
 func (s *TaskService) tierUnavailableReason(ctx context.Context, tier db.ModelTier, now time.Time) string {
 	members, err := s.Queries.ListEnabledModelTierMembersByTier(ctx, tier.ID)
+	if err == nil {
+		s.overlayMachineCooldownForTierMMX(ctx, &tier, members)
+	}
 	if err != nil || len(members) == 0 {
 		if tierCoolingDown(tier.CooldownUntil, now) {
 			return "cooling until " + formatTierDeadline(tier.CooldownUntil.Time)

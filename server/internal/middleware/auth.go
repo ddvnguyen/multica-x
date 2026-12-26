@@ -106,6 +106,10 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 			// to convince a downstream handler that its request came
 			// from a non-task-token path.
 			r.Header.Del("X-Actor-Source")
+			// X-Actor-Scope is server-set for the same reason (M-1145): only
+			// the mag_ branch below re-sets it, from the token row's
+			// admin_scope, so a client cannot claim admin scope.
+			r.Header.Del("X-Actor-Scope")
 
 			// Agent identity is server-set for exactly the same reason,
 			// and the rest of the codebase already assumes it (see
@@ -255,6 +259,12 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				r.Header.Set("X-Agent-ID", uuidToString(at.AgentID))
 				r.Header.Set("X-Workspace-ID", targetWorkspaceID)
 				r.Header.Set("X-Actor-Source", "agent_token")
+				// An admin-scoped token (minted by the workspace owner, M-1145)
+				// carries X-Actor-Scope: admin; the trusted-agent guards admit
+				// it with an audit log line. Ordinary tokens never get it.
+				if at.AdminScope {
+					r.Header.Set("X-Actor-Scope", "admin")
+				}
 				go queries.UpdateAgentTokenLastUsed(context.Background(), at.ID)
 				next.ServeHTTP(w, r)
 				return
@@ -494,6 +504,7 @@ func MCPAuthWithPublicURL(queries *db.Queries, patCache *auth.PATCache, publicAP
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.Header.Del("X-Actor-Source")
+			r.Header.Del("X-Actor-Scope")
 			r.Header.Del("X-Agent-ID")
 			r.Header.Del("X-Task-ID")
 			r.Header.Del("X-User-ID")

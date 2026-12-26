@@ -90,7 +90,7 @@ func TestM1089ChatFailoverInheritsInput(t *testing.T) {
 	failed := createRunningChatTierTask(t, f, chatSessionID, explicitInputID)
 
 	if _, _, err := f.svc.failTaskWithTransition(ctx, failed.ID, protocol.TaskFailRequest{
-		Error:              tierFailoverQuotaMsg,
+		Error:              tierFailoverQuotaMsg(),
 		FailureReason:      taskfailure.ReasonAgentProviderQuotaLimit.String(),
 		NoToolCallsStarted: true,
 		OutputBytes:        0,
@@ -121,7 +121,7 @@ func TestM1089ChatFailoverNullInputUsesOwnerID(t *testing.T) {
 	failed := createRunningChatTierTask(t, f, chatSessionID, pgtype.UUID{})
 
 	if _, _, err := f.svc.failTaskWithTransition(ctx, failed.ID, protocol.TaskFailRequest{
-		Error:              tierFailoverQuotaMsg,
+		Error:              tierFailoverQuotaMsg(),
 		FailureReason:      taskfailure.ReasonAgentProviderQuotaLimit.String(),
 		NoToolCallsStarted: true,
 		OutputBytes:        0,
@@ -149,7 +149,7 @@ func TestM1089ChatFailoverNonZeroOutputDoesNotFailOver(t *testing.T) {
 	failed := createRunningChatTierTask(t, f, chatSessionID, pgtype.UUID{})
 
 	if _, _, err := f.svc.failTaskWithTransition(ctx, failed.ID, protocol.TaskFailRequest{
-		Error:              tierFailoverQuotaMsg,
+		Error:              tierFailoverQuotaMsg(),
 		FailureReason:      taskfailure.ReasonAgentProviderQuotaLimit.String(),
 		NoToolCallsStarted: false,
 		OutputBytes:        42,

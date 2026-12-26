@@ -63,6 +63,47 @@ Absent means ON, end to end: the switch only ever subtracts, and upgrading a
 deployment must not strip memory from every workspace that never touched it. The
 `moct` MCP tools are not affected — that is the agent's deliberate pull.
 
+## Team credentials (M-1167)
+
+moct-be derives the writer's actor from the request credential, never from the
+request body (`src/surfaces/http/team-auth.ts` in `moct`). Reads stay open
+(`GET ...`, plus the POST read routes `POST /team/v1/memory/get`,
+`/memory/inject`, `/rule-feed`, `/usage`, `/versions`, `/presence`); every
+mutation in the allowlist (`POST /memory`, `PUT /memory/settings`,
+`PATCH /memory/:id`, `POST /memory/:id/{widen,approve,retract,restore,purge}`,
+`POST /team/v1/presence/heartbeat`) needs `Authorization: Bearer <token>` bound
+to the actor it claims. A missing or unknown bearer answers `401
+{ok:false,code:"UNAUTHORIZED"}`; a non-human bearer on a human-only verb
+(settings, approve of a team-scoped rule, restore, purge) answers `403
+HUMAN_ONLY`, and a presence heartbeat takes `actorRef`/`isOwner` from the
+credential, so an agent cannot claim owner presence. The registry is
+fail-closed: unset, empty or unreadable credentials answer 401 on every
+mutation while reads keep working.
+
+| Process | Variable | Shape |
+|---|---|---|
+| moct-be | `MOCT_TEAM_TOKENS`, or `MOCT_TEAM_TOKENS_FILE` naming a 0600 file (wins when set) | `{"<raw token>":{"kind":"human"\|"member","id":"multica:user:<uuid>"\|"multica:agent:<uuid>","isOwner":true?}}` |
+| multica-be | `MOCT_HUMAN_TOKENS`, or `MOCT_HUMAN_TOKENS_FILE` (0600 file) | `{"multica:user:<uuid>":"<raw token>"}` — the human token the proxy attaches to the five human write routes (create, approve, retract, purge, presence heartbeat) |
+| daemon | `MOCT_AGENT_TOKENS`, or `MOCT_AGENT_TOKENS_FILE` (0600 file), parsed once at startup | `{"multica:agent:<uuid>":"<raw token>"}` — injected into a run's `moct` MCP env as `MOCT_TEAM_TOKEN` only for the run's own agent |
+| moct-mcp | `MOCT_TEAM_TOKEN` | the run's own bearer token; absent, reads work and writes answer 401 with an actionable tool error |
+
+Tokens are at least 32 characters with no whitespace; only a `human` entry may
+set `isOwner:true`. Out-path 3 (the browser proxy) refuses the five human write
+routes for an unprovisioned member, a machine credential (task token, MCP
+token, agent token) and answers `403` without calling moct-be; reads forward
+without a credential. The proxy's `MOCT_HUMAN_TOKENS` map is per deployment:
+multica-be attaches the member's token, and moct-be resolves it back to the
+actor, so the two share one trust boundary.
+
+On lane z the canonical store is `$LANE_ROOT/data/moct-team-tokens.json`
+(0600, never committed, `MOCT_TOKEN_SOURCE_FILE`). `deploy/dsh-z/deploy.sh`
+derives the two id -> token views from it (`deploy/dsh-z/moct-token-files.mjs`)
+and the env files carry only the `*_FILE` paths (`MOCT_TEAM_TOKENS_FILE` in
+`moct-z/env`, `MOCT_HUMAN_TOKENS_FILE` in `multica-be/env`,
+`MOCT_AGENT_TOKENS_FILE` in `multica-daemon-z.env`), never JSON — systemd
+`EnvironmentFile` quoting is fragile. A missing store writes empty maps and
+every mutation fails closed until an operator provisions it.
+
 ## Out-path 1 — pre-run inject
 
 On claim, the daemon calls (`moctInjectPrompt` in
@@ -106,6 +147,7 @@ run cannot read or write outside its own scope:
 | `MOCT_READ_EXPERT_ID` | `multica:agent:…` (optional) — widen reads to a Role's knowledge scope; writes stay attributed to `MOCT_EXPERT_ID` and may not target the Role's expert home. Unset keeps the single-expert seam. Live since M-542: the daemon sets it from the claim's `moct_read_expert_id` whenever the run's Agent implements a Role, and the pre-run inject merges a labeled read-only Role section with the Agent's own (budget split). |
 | `MOCT_TASK_REF` | `multica:issue:…` |
 | `MOCT_CHANNEL_REF` | `multica:project:…` (optional) |
+| `MOCT_TEAM_TOKEN` | the run's own bearer token (M-1167), injected only when the daemon's `MOCT_AGENT_TOKENS` map names `MOCT_EXPERT_ID`; absent, reads still work and `memory_note` answers 401 with a tool error naming `MOCT_TEAM_TOKEN` |
 
 | Tool | Client method | Endpoint |
 |---|---|---|
@@ -157,6 +199,12 @@ approve and retract. The shared UI hides those decision controls for members;
 the server remains authoritative. The backend's closed allow-list covers
 memory listing, record reads, versions, usage, approval and retraction. A
 record from another workspace is never exposed through an identifier lookup.
+For the five human write routes (create, approve, retract, purge, presence
+heartbeat) the proxy attaches the member's `MOCT_HUMAN_TOKENS` credential
+instead of the caller's own (M-1167); a machine credential (task token, MCP
+token, agent token) is refused with 403, and a member with no provisioned
+human token is refused with 403 without calling moct-be. Reads forward with no
+credential.
 
 The shared page keeps the original filters and client-side agent narrowing.
 It sends `baseVersion` with each decision, displays server refusals, and reloads

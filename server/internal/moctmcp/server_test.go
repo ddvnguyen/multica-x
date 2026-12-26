@@ -593,3 +593,93 @@ func TestOwnerPresenceServerError(t *testing.T) {
 		t.Errorf("error text should mention owner_presence, got %v", result.Content)
 	}
 }
+
+func TestNewMemoryToolsPresent(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {})
+	frames := drive(t, client, testScope(),
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if len(frames) != 2 {
+		t.Fatalf("got %d frames", len(frames))
+	}
+	var result struct {
+		Tools []struct {
+			Name        string         `json:"name"`
+			Annotations map[string]any `json:"annotations"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(frames[1].Result, &result); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	names := map[string]bool{}
+	for _, tool := range result.Tools {
+		names[tool.Name] = true
+	}
+	for _, want := range []string{"memory_approve", "memory_reject", "memory_retract", "memory_update", "memory_stats", "context_preview"} {
+		if !names[want] {
+			t.Errorf("missing tool %s", want)
+		}
+	}
+}
+
+func TestMemoryRejectRefusesNonPending(t *testing.T) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"records": []map[string]any{{"id": "mem_1", "status": "active", "version": 3}}, "missing": []string{}})
+	}
+	client := testClient(t, handler)
+	frames := drive(t, client, testScope(),
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_reject","arguments":{"ids":["mem_1"],"baseVersions":[3]}}}`)
+	if len(frames) != 2 {
+		t.Fatalf("got %d frames", len(frames))
+	}
+	text := toolText(t, frames[1])
+	if !strings.Contains(text, "not pending") {
+		t.Fatalf("expected not pending error, got %s", text)
+	}
+}
+
+// M-1167: a write refused by moct-be with 401 surfaces as an isError tool
+// result with an actionable hint, and the server stays alive for the next call.
+func TestMemoryNoteUnauthorizedIsActionableToolError(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/team/v1/memory" && r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"ok":false,"code":"UNAUTHORIZED","error":"missing or invalid team credential"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"records":[],"missing":[]}`)
+	})
+	frames := drive(t, client, testScope(),
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_note","arguments":{"type":"rule","title":"t","body":"b","attrs":{"level":"must"},"home":{"kind":"team","ref":"`+testWorkspaceRef+`"}}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_get","arguments":{"ids":["mem_1"]}}}`,
+	)
+	if len(frames) != 2 {
+		t.Fatalf("frames = %d, want 2", len(frames))
+	}
+	var result struct {
+		IsError bool `json:"isError"`
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(frames[0].Result, &result); err != nil {
+		t.Fatalf("decode tool result: %v", err)
+	}
+	if !result.IsError || len(result.Content) == 0 {
+		t.Fatalf("401 must be an isError tool result: %s", frames[0].Result)
+	}
+	text := result.Content[0].Text
+	if !strings.Contains(text, "MOCT_TEAM_TOKEN") || !strings.Contains(text, "reads still work") {
+		t.Fatalf("401 hint is not actionable: %q", text)
+	}
+	if strings.Contains(text, testExpertRef) {
+		t.Fatalf("401 hint must not echo the agent ref: %q", text)
+	}
+	if frames[1].Error != nil {
+		t.Fatalf("server stopped serving after 401: %+v", frames[1].Error)
+	}
+}

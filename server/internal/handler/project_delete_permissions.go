@@ -11,8 +11,14 @@ import (
 // Agent requests never inherit their token user's role or agent ownership.
 func (h *Handler) requireProjectDeletion(w http.ResponseWriter, r *http.Request, project db.Project) bool {
 	if isMachineCredentialActor(r) && r.Header.Get("X-Actor-Source") != "task_token" {
-		writeError(w, http.StatusForbidden, "project deletion requires a human or a bound agent identity")
-		return false
+		// M-1145: an admin-scoped mag_ token (minted by the workspace owner)
+		// may administer workspace configuration, including deleting a
+		// project, with an audit entry.
+		if !adminScopedAgentToken(r) {
+			writeError(w, http.StatusForbidden, "project deletion requires a human or a bound agent identity")
+			return false
+		}
+		auditAdminScopedAction(r)
 	}
 	wsID := uuidToString(project.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), wsID)

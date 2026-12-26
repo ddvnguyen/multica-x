@@ -48,6 +48,9 @@ type AgentTokenResponse struct {
 	LastUsedAt  *string `json:"last_used_at"`
 	CreatedAt   string  `json:"created_at"`
 	Revoked     bool    `json:"revoked"`
+	// AdminScope marks a token explicitly minted for MMX config admin
+	// (M-1145): the guarded config routes admit it with an audit entry.
+	AdminScope  bool    `json:"admin_scope"`
 	IssuerName  *string `json:"issuer_name,omitempty"`
 	IssuerEmail *string `json:"issuer_email,omitempty"`
 }
@@ -60,9 +63,15 @@ type CreateAgentTokenResponse struct {
 
 // CreateAgentTokenRequest is the create body. AgentID comes from the URL;
 // the token always belongs to that agent.
+//
+// Scope is empty for a normal worker token, or "admin" for an admin-scoped
+// token (M-1145) that may call the workspace config routes guarded by
+// AllowTrustedHumanTriggeredAgent / requireTrustedAgentWrite. Admin scope is
+// minted only by a workspace owner; every guarded action is audited.
 type CreateAgentTokenRequest struct {
 	Name          string `json:"name"`
 	ExpiresInDays *int   `json:"expires_in_days"`
+	Scope         string `json:"scope"`
 }
 
 // CreateAgentToken mints an agent API token bound to the agent in the URL.
@@ -118,6 +127,27 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	scope := strings.ToLower(strings.TrimSpace(req.Scope))
+	if scope != "" && scope != "admin" {
+		writeError(w, http.StatusBadRequest, `scope must be "admin" or omitted`)
+		return
+	}
+	adminScope := scope == "admin"
+	if adminScope {
+		// Admin scope reaches routes ordinary mag_ tokens cannot; only a
+		// workspace owner can grant it, and the row records that choice so
+		// the audit log can name the token. canManageAgent above lets a
+		// workspace admin mint worker tokens, not this one.
+		member, ok := h.workspaceMember(w, r, workspaceID)
+		if !ok {
+			return
+		}
+		if member.Role != "owner" {
+			writeError(w, http.StatusForbidden, "only the workspace owner can mint an admin-scoped agent token")
+			return
+		}
+	}
+
 	// Default lifetime when not requested: 30 days. Never non-expiring.
 	days := 30
 	if req.ExpiresInDays != nil {
@@ -153,6 +183,7 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 			Time:  time.Now().Add(time.Duration(days) * 24 * time.Hour),
 			Valid: true,
 		},
+		AdminScope: adminScope,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create token")
@@ -254,6 +285,7 @@ func agentTokenToResponse(tok db.AgentToken, issuer issuerInfo) AgentTokenRespon
 		LastUsedAt:  timestampToPtr(tok.LastUsedAt),
 		CreatedAt:   timestampToString(tok.CreatedAt),
 		Revoked:     tok.Revoked,
+		AdminScope:  tok.AdminScope,
 	}
 	if issuer.name != "" {
 		resp.IssuerName = &issuer.name

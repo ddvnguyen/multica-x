@@ -234,6 +234,16 @@ function TierRow({
               {t(($) => $.tiers.auto_pick_badge_manual)}
             </Badge>
           )}
+          {autoPick && (tier.quality == null || tier.cost == null) && (
+            <Badge
+              variant="outline"
+              className="text-warning"
+              data-testid={`tier-unrated-${tier.id}`}
+              title={t(($) => $.tiers.unrated_hint)}
+            >
+              {t(($) => $.tiers.unrated_badge)}
+            </Badge>
+          )}
           {(tier.roles ?? []).length === 0 && (
             <Badge variant="secondary">
               {t(($) => $.tiers.unconfigured_badge)}

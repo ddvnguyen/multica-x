@@ -1,6 +1,6 @@
 -- name: CreateAgentToken :one
-INSERT INTO agent_token (workspace_id, agent_id, user_id, name, token_hash, token_prefix, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO agent_token (workspace_id, agent_id, user_id, name, token_hash, token_prefix, expires_at, admin_scope)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
 -- name: GetAgentTokenByHash :one

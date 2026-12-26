@@ -23,11 +23,17 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/util"
+
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 // warmBurstActive mirrors the claim fence: a warm row keeps its extra slots
@@ -67,8 +73,8 @@ func TierMemberFreeSlots(memberSlots, resumeConcurrency int32, memberRunning, ru
 // stamped backlog makes burst enqueues spill to the next free tier (or park
 // when all tiers are reserved). Claim-time checks stay active-only so a
 // queued row never blocks its own claim.
-func MemberFreeSlots(ctx context.Context, q *db.Queries, member db.ModelTierMember, rt db.AgentRuntime) (int64, error) {
-	return MemberFreeSlotsForKind(ctx, q, member, rt, false)
+func MemberFreeSlots(ctx context.Context, flags *featureflag.Service, q *db.Queries, member db.ModelTierMember, rt db.AgentRuntime) (int64, error) {
+	return MemberFreeSlotsForKind(ctx, flags, q, member, rt, false)
 }
 
 // MemberFreeSlotsForKind is MemberFreeSlots with the M-958 warm-resume flag.
@@ -76,7 +82,7 @@ func MemberFreeSlots(ctx context.Context, q *db.Queries, member db.ModelTierMemb
 // session may additionally use the member's resume_concurrency burst, while
 // the runtime host cap stays the hard ceiling for both. The claim-time SQL
 // fence applies the same distinction (TierMemberTaskOverCapacity).
-func MemberFreeSlotsForKind(ctx context.Context, q *db.Queries, member db.ModelTierMember, rt db.AgentRuntime, isWarmResume bool) (int64, error) {
+func MemberFreeSlotsForKind(ctx context.Context, flags *featureflag.Service, q *db.Queries, member db.ModelTierMember, rt db.AgentRuntime, isWarmResume bool) (int64, error) {
 	memberCommitted, err := committedMemberCount(ctx, q, member.ID)
 	if err != nil {
 		return 0, err
@@ -89,7 +95,7 @@ func MemberFreeSlotsForKind(ctx context.Context, q *db.Queries, member db.ModelT
 	if isWarmResume {
 		burst = member.ResumeConcurrency
 	}
-	return TierMemberFreeSlots(member.ProviderSlots, burst, memberCommitted, runtimeCommitted, rt.MaxConcurrentTasks), nil
+	return capFreeByMachineRuntime(ctx, flags, q, rt, pgtype.UUID{}, TierMemberFreeSlots(member.ProviderSlots, burst, memberCommitted, runtimeCommitted, rt.MaxConcurrentTasks))
 }
 
 // MemberFreeSlotsForKindExcluding is MemberFreeSlotsForKind with one queued
@@ -99,9 +105,9 @@ func MemberFreeSlotsForKind(ctx context.Context, q *db.Queries, member db.ModelT
 // reads as full (M-1009). The excluded row is queued by construction, so
 // only the queued counts change. An invalid excludeID is exactly
 // MemberFreeSlotsForKind.
-func MemberFreeSlotsForKindExcluding(ctx context.Context, q *db.Queries, member db.ModelTierMember, rt db.AgentRuntime, isWarmResume bool, excludeID pgtype.UUID) (int64, error) {
+func MemberFreeSlotsForKindExcluding(ctx context.Context, flags *featureflag.Service, q *db.Queries, member db.ModelTierMember, rt db.AgentRuntime, isWarmResume bool, excludeID pgtype.UUID) (int64, error) {
 	if !excludeID.Valid {
-		return MemberFreeSlotsForKind(ctx, q, member, rt, isWarmResume)
+		return MemberFreeSlotsForKind(ctx, flags, q, member, rt, isWarmResume)
 	}
 	memberCommitted, err := committedMemberCountExcluding(ctx, q, member.ID, excludeID)
 	if err != nil {
@@ -115,16 +121,16 @@ func MemberFreeSlotsForKindExcluding(ctx context.Context, q *db.Queries, member 
 	if isWarmResume {
 		burst = member.ResumeConcurrency
 	}
-	return TierMemberFreeSlots(member.ProviderSlots, burst, memberCommitted, runtimeCommitted, rt.MaxConcurrentTasks), nil
+	return capFreeByMachineRuntime(ctx, flags, q, rt, excludeID, TierMemberFreeSlots(member.ProviderSlots, burst, memberCommitted, runtimeCommitted, rt.MaxConcurrentTasks))
 }
 
 // LegacyTierFreeSlotsExcluding is LegacyTierFreeSlots with one queued row
 // dropped from the committed counts, for the same stale-sweep self-count
 // reason as MemberFreeSlotsForKindExcluding. An invalid excludeID is
 // exactly LegacyTierFreeSlots.
-func LegacyTierFreeSlotsExcluding(ctx context.Context, q *db.Queries, tier db.ModelTier, rt db.AgentRuntime, excludeID pgtype.UUID) (int64, error) {
+func LegacyTierFreeSlotsExcluding(ctx context.Context, flags *featureflag.Service, q *db.Queries, tier db.ModelTier, rt db.AgentRuntime, excludeID pgtype.UUID) (int64, error) {
 	if !excludeID.Valid {
-		return LegacyTierFreeSlots(ctx, q, tier, rt)
+		return LegacyTierFreeSlots(ctx, flags, q, tier, rt)
 	}
 	committed, err := committedLegacyTierCountExcluding(ctx, q, tier.ID, excludeID)
 	if err != nil {
@@ -134,12 +140,12 @@ func LegacyTierFreeSlotsExcluding(ctx context.Context, q *db.Queries, tier db.Mo
 	if err != nil {
 		return 0, err
 	}
-	return TierMemberFreeSlots(tier.ProviderSlots, 0, committed, runtimeCommitted, rt.MaxConcurrentTasks), nil
+	return capFreeByMachineRuntime(ctx, flags, q, rt, excludeID, TierMemberFreeSlots(tier.ProviderSlots, 0, committed, runtimeCommitted, rt.MaxConcurrentTasks))
 }
 
 // LegacyTierFreeSlots is MemberFreeSlots for a pre-M481 tier with no member
 // rows: those tasks carry only tier_id, so capacity counts on the tier stamp.
-func LegacyTierFreeSlots(ctx context.Context, q *db.Queries, tier db.ModelTier, rt db.AgentRuntime) (int64, error) {
+func LegacyTierFreeSlots(ctx context.Context, flags *featureflag.Service, q *db.Queries, tier db.ModelTier, rt db.AgentRuntime) (int64, error) {
 	committed, err := committedLegacyTierCount(ctx, q, tier.ID)
 	if err != nil {
 		return 0, err
@@ -148,7 +154,7 @@ func LegacyTierFreeSlots(ctx context.Context, q *db.Queries, tier db.ModelTier, 
 	if err != nil {
 		return 0, err
 	}
-	return TierMemberFreeSlots(tier.ProviderSlots, 0, committed, runtimeCommitted, rt.MaxConcurrentTasks), nil
+	return capFreeByMachineRuntime(ctx, flags, q, rt, pgtype.UUID{}, TierMemberFreeSlots(tier.ProviderSlots, 0, committed, runtimeCommitted, rt.MaxConcurrentTasks))
 }
 
 // committedMemberCount is active runs plus queued non-parked rows stamped on
@@ -250,4 +256,83 @@ func committedRuntimeCountExcluding(ctx context.Context, q *db.Queries, rt db.Ag
 		return 0, err
 	}
 	return active + queued, nil
+}
+
+// capFreeByMachineRuntime applies the owner + daemon + runtime_key machine cap
+// (machine_runtime_limit) to a free-slot count from TierMemberFreeSlots. The
+// runtime's max_concurrent_tasks only counts rows on that one agent_runtime,
+// but the machine cap is shared by every workspace and every agent (tiered or
+// not) on the same daemon and provider/profile key. Without it the resolver
+// reported free slots on a machine that claim-time enforcement then refused,
+// and the task queued behind the cap (M-1190). excludeID drops one queued row
+// for the stale-stamp sweep (M-1009). A runtime with no configured machine
+// limit is unbounded here.
+func capFreeByMachineRuntime(ctx context.Context, flags *featureflag.Service, q *db.Queries, rt db.AgentRuntime, excludeID pgtype.UUID, free int64) (int64, error) {
+	if free <= 0 {
+		return free, nil
+	}
+	// The machine cap follows the shared MMX config flag (default on). When the
+	// flag is off, resolver routing falls back to the runtime-only formula.
+	if !featureflags.MmxSharedConfigEnabled(ctx, flags) {
+		return free, nil
+	}
+	machineFree, bounded, err := machineRuntimeFreeSlots(ctx, q, rt, excludeID)
+	if err != nil {
+		return 0, err
+	}
+	if bounded && machineFree < free {
+		return machineFree, nil
+	}
+	return free, nil
+}
+
+// machineRuntimeFreeSlots returns the slots left under the machine cap that
+// covers rt, counting active and queued (non-parked) rows of every workspace
+// and every agent on the same owner + daemon + runtime_key. bounded is false
+// when rt has no owner/daemon identity or no machine_runtime_limit row.
+// The claim-time check (checkMachineRuntimeLimitMMX) stays active-only; this
+// read is advisory for routing and must not block a queued row's own claim.
+func machineRuntimeFreeSlots(ctx context.Context, q *db.Queries, rt db.AgentRuntime, excludeID pgtype.UUID) (int64, bool, error) {
+	if q == nil || !rt.ID.Valid {
+		return 0, false, nil
+	}
+	target, err := q.GetMMXMachineRuntimeTarget(ctx, rt.ID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	if !target.OwnerID.Valid || !target.DaemonID.Valid || target.RuntimeKey == "" {
+		return 0, false, nil
+	}
+	limit, err := q.GetMMXMachineRuntimeLimit(ctx, db.GetMMXMachineRuntimeLimitParams{
+		OwnerID:    util.UUIDToString(target.OwnerID),
+		DaemonID:   target.DaemonID.String,
+		RuntimeKey: target.RuntimeKey,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	active, err := q.CountMMXActiveTasksByMachineRuntime(ctx, db.CountMMXActiveTasksByMachineRuntimeParams{
+		OwnerID:    target.OwnerID,
+		DaemonID:   target.DaemonID,
+		RuntimeKey: target.RuntimeKey,
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	queued, err := q.CountMMXQueuedTasksByMachineRuntime(ctx, db.CountMMXQueuedTasksByMachineRuntimeParams{
+		ExcludeID:  excludeID,
+		OwnerID:    target.OwnerID,
+		DaemonID:   target.DaemonID,
+		RuntimeKey: target.RuntimeKey,
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	return int64(limit) - active - queued, true, nil
 }

@@ -25,6 +25,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
+	"regexp"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/daemon/initctx"
@@ -361,14 +363,80 @@ func moctOneLine(s string, max int) string {
 	return s
 }
 
+// M-1167: per-agent MOCT bearer credentials.
+//
+// MOCT_AGENT_TOKENS is a JSON object mapping an agent ref
+// ("multica:agent:<uuid>") to the raw bearer token moct-be binds to that
+// agent in its own MOCT_TEAM_TOKENS registry:
+//
+//	{"multica:agent:<uuid>": "<32+-char token>"}
+//
+// MOCT_AGENT_TOKENS_FILE names a 0600 file holding that JSON; when set it is
+// the only source, so raw JSON never has to survive a systemd EnvironmentFile
+// line. The map is parsed once at daemon startup (Config.MoctAgentTokens) and
+// handed to moctMCPConfig, which adds MOCT_TEAM_TOKEN only for the run's own
+// ExpertID. An unmapped agent gets no token: reads still work, writes answer
+// 401 and surface as a tool error. No token or agent id is ever logged.
+const (
+	moctAgentTokensEnv     = "MOCT_AGENT_TOKENS"
+	moctAgentTokensFileEnv = "MOCT_AGENT_TOKENS_FILE"
+	moctMinTokenLength     = 32
+)
+
+var moctAgentRefPattern = regexp.MustCompile(`^multica:agent:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// loadMoctAgentTokens prefers the 0600 file when its path is set; a set but
+// unreadable file fails closed instead of falling back to inline env.
+func loadMoctAgentTokens(file, inline string) map[string]string {
+	if path := strings.TrimSpace(file); path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			slog.Warn("moct: MOCT_AGENT_TOKENS_FILE is not readable; agent memory writes will answer 401 until provisioned")
+			return map[string]string{}
+		}
+		return parseMoctAgentTokens(string(data))
+	}
+	return parseMoctAgentTokens(inline)
+}
+
+// parseMoctAgentTokens decodes the agent credential registry. Malformed
+// entries are ignored with one warning that names no token and no agent id.
+func parseMoctAgentTokens(raw string) map[string]string {
+	out := map[string]string{}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return out
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+		slog.Warn("moct: ignoring MOCT_AGENT_TOKENS: not a valid JSON object")
+		return out
+	}
+	rejected := 0
+	for ref, value := range parsed {
+		token, ok := value.(string)
+		if !ok || !moctAgentRefPattern.MatchString(ref) || len(token) < moctMinTokenLength || strings.ContainsAny(token, " \t\r\n") {
+			rejected++
+			continue
+		}
+		out[ref] = token
+	}
+	if rejected > 0 {
+		slog.Warn("moct: ignoring malformed MOCT_AGENT_TOKENS entries", "count", rejected)
+	}
+	return out
+}
+
 // moctMCPConfig builds the MCP overlay entry that gives a run the `moct`
 // tools, or ok=false when the seam must stay out of this run's config: the
 // seam is off, the task carries no identity, this host's moct-be URL does not
 // parse, or the running multica binary cannot be located.
 //
 // Refs travel as ENV, never as tool arguments (docs/moct-seam.md): the tool
-// schemas then cannot even express a request outside this run's scope.
-func moctMCPConfig(baseURL string, task Task) (json.RawMessage, bool) {
+// schemas then cannot even express a request outside this run's scope. The
+// run's own agent credential (agentTokens keyed by ExpertID) travels as
+// MOCT_TEAM_TOKEN when provisioned; absent, reads still work and writes 401.
+func moctMCPConfig(baseURL string, task Task, agentTokens map[string]string) (json.RawMessage, bool) {
 	if strings.TrimSpace(baseURL) == "" {
 		return nil, false
 	}
@@ -404,6 +472,10 @@ func moctMCPConfig(baseURL string, task Task) (json.RawMessage, bool) {
 	// aimed at another expert home before it reaches moct-be.
 	if readExpert := moctReadExpert(task); readExpert != "" {
 		env["MOCT_READ_EXPERT_ID"] = readExpert
+	}
+	// M-1167: the run's own agent credential, keyed by its write identity.
+	if token := strings.TrimSpace(agentTokens[params.ExpertID]); token != "" {
+		env["MOCT_TEAM_TOKEN"] = token
 	}
 	raw, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
 		moctMemoryServerName: map[string]any{

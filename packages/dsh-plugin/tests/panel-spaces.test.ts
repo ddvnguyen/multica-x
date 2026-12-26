@@ -22,6 +22,8 @@ function route(view: IslandRoute["view"]): IslandRoute {
       return BOARD_ROUTE;
     case "issue":
       return { view: "issue", issueId: "MUL-1" };
+    case "project":
+      return { view: "project", projectId: "project-1" };
     case "agents":
       return { view: "agents" };
     case "agent":
@@ -46,9 +48,10 @@ function route(view: IslandRoute["view"]): IslandRoute {
 }
 
 describe("panelSpaceForRoute", () => {
-  it("shows the Work panel on the board, an issue and the inbox", () => {
+  it("shows the Work panel on the board, an issue, a project and the inbox", () => {
     expect(panelSpaceForRoute("demo", route("board"))).toBe("work");
     expect(panelSpaceForRoute("demo", route("issue"))).toBe("work");
+    expect(panelSpaceForRoute("demo", route("project"))).toBe("work");
     expect(panelSpaceForRoute("demo", route("inbox"))).toBe("work");
   });
 

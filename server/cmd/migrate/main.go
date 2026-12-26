@@ -141,6 +141,8 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
 	"982_mmx_thread_project_unique_idx":                         "mmx_thread_project_unique_idx",
+	"984_runtime_profile_source_profile_index":                  "idx_runtime_profile_source_profile",
+	"990_workspace_config_link_source_idx":                      "idx_workspace_config_link_source",
 	"981_mmx_thread_workspace_unique_idx":                       "mmx_thread_workspace_unique_idx",
 	"978_mmx_chat_warm_affinity_idx":                            "idx_agent_task_queue_chat_session_terminal",
 	"977_agent_access_grant_audit_lookup_idx":                   "idx_agent_access_grant_audit_lookup",

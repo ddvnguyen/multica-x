@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { createIslandStorage } from "../src/client/storage";
-import { createTabsStore } from "../src/client/tabs";
+import { createTabsStore, familyOfUrl } from "../src/client/tabs";
 
 function memoryBacking() {
   const values = new Map<string, string>();
@@ -156,5 +156,19 @@ describe("per-workspace tabs (M-1035)", () => {
     expect(store.getState().tabs.map((tab) => tab.url)).toEqual(["/demo/agents"]);
     expect(backing.getItem("multica.dsh.tabs.v1.demo")).not.toBeNull();
     expect(backing.getItem("multica.dsh.tabs.v1")).toBeNull();
+  });
+});
+
+describe("project routes (M-1165)", () => {
+  it("belongs to the issues family and reuses the main tab", () => {
+    expect(familyOfUrl("/demo/projects/project-1")).toBe("issues");
+    const storage = createIslandStorage(memoryBacking() as any);
+    const store = createTabsStore(storage, "demo");
+    const first = store.getState().openOrFocus("/demo/issues");
+    const second = store.getState().openOrFocus("/demo/projects/project-1");
+    expect(second).toBe(first);
+    expect(store.getState().tabs.map((tab) => tab.url)).toEqual([
+      "/demo/projects/project-1",
+    ]);
   });
 });

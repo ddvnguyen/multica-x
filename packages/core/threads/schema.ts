@@ -18,3 +18,7 @@ export const MmxThreadSchema = z.object({
   can_manage: z.boolean().catch(false),
 });
 export type MmxThread = z.infer<typeof MmxThreadSchema>;
+
+export const MmxThreadListSchema = z.object({
+  threads: z.array(MmxThreadSchema).catch([]),
+});

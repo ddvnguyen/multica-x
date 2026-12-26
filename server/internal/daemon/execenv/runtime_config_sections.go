@@ -508,7 +508,7 @@ func writeShellSafety(b *strings.Builder, kind taskKind) {
 	if kind == kindQuickCreate {
 		return
 	}
-	b.WriteString("Commits use the user's configured Git identity; keep it unless asked. For a requested override in a managed checkout use `git config --worktree user.name` / `user.email` — plain or `--local` config can leak into a shared cache; never change the global identity.\n\n")
+	b.WriteString("Commits use the Git identity already set for this run; keep it unless asked. When `GIT_AUTHOR_NAME` / `GIT_COMMITTER_NAME` are set they outrank every config scope. For runs without them, use `git config --worktree user.name` / `user.email` for an override — plain or `--local` config can leak into a shared cache; never change the global identity.\n\n")
 	b.WriteString("A `## Managed Git Identity` block in the per-turn message overrides this rule.\n\n")
 	// refs/stash belongs to the shared repository cache, not to a worktree, so
 	// every agent checkout of one repo pushes and pops the same list (MUL-8989:
@@ -1174,13 +1174,13 @@ func writeAskPlanRuleForProvider(b *strings.Builder, kind taskKind, provider str
 		// M-1080: runtimes without MCP can still post the same native card
 		// through the CLI shim; the fallback below stays for a missing CLI.
 		if reason := agent.TaskMCPUnsupportedReason(provider); reason != "" {
-			fmt.Fprintf(b, "This runtime cannot carry the native `ask` / `plan` tools (%s), so they are not in your tool list. When the `multica` CLI is available, ask instead with `multica issue question ask <issue-id> --file <questions.json>` from the task workdir (`multica issue question ask --help` has the JSON shape and limits); the posted card ends your turn and the answer starts the next run. Do not ask in free text: set the issue to `blocked` (or `wait_for_decision` where your workflow has it) and post ONE comment that names the missing tool and states the question. Stop.\n\n", reason)
+			fmt.Fprintf(b, "This runtime cannot carry the native `ask` / `plan` tools (%s), so they are not in your tool list. When the `multica` CLI is available, ask instead with `multica issue question ask <issue-id> --file <questions.json>` from the task workdir (`multica issue question ask --help` has the JSON shape and limits), or propose a plan with `multica issue plan create|write|submit <issue-id> --file <plan.json>` (`multica issue plan --help` has the JSON shape and limits); the posted card ends your turn and the answer starts the next run. Do not ask in free text: set the issue to `blocked` (or `wait_for_decision` where your workflow has it) and post ONE comment that names the missing tool and states the question. Stop.\n\n", reason)
 		} else {
-			b.WriteString("This runtime cannot carry the native `ask` / `plan` tools, so they are not in your tool list. When the `multica` CLI is available, ask instead with `multica issue question ask <issue-id> --file <questions.json>` from the task workdir (`multica issue question ask --help` has the JSON shape and limits); the posted card ends your turn and the answer starts the next run. Do not ask in free text: set the issue to `blocked` (or `wait_for_decision` where your workflow has it) and post ONE comment that names the missing tool and states the question. Stop.\n\n")
+			b.WriteString("This runtime cannot carry the native `ask` / `plan` tools, so they are not in your tool list. When the `multica` CLI is available, ask instead with `multica issue question ask <issue-id> --file <questions.json>` from the task workdir (`multica issue question ask --help` has the JSON shape and limits), or propose a plan with `multica issue plan create|write|submit <issue-id> --file <plan.json>` (`multica issue plan --help` has the JSON shape and limits); the posted card ends your turn and the answer starts the next run. Do not ask in free text: set the issue to `blocked` (or `wait_for_decision` where your workflow has it) and post ONE comment that names the missing tool and states the question. Stop.\n\n")
 		}
 		return
 	}
-	b.WriteString("If `ask` / `plan` is not in your tool list (runtime cannot call it, task has no issue), use `multica issue question ask <issue-id> --file <questions.json>` from the task workdir if the `multica` CLI is available; the posted card ends your turn and the answer starts the next run. Otherwise do not ask in free text: set the issue to `blocked` (or `wait_for_decision` where your workflow has it) and post ONE comment that names the missing tool and states the question. Stop.\n\n")
+	b.WriteString("If `ask` / `plan` is not in your tool list (runtime cannot call it, task has no issue), use `multica issue question ask <issue-id> --file <questions.json>` or `multica issue plan create|write|submit <issue-id> --file <plan.json>` from the task workdir if the `multica` CLI is available; the posted card ends your turn and the answer starts the next run. Otherwise do not ask in free text: set the issue to `blocked` (or `wait_for_decision` where your workflow has it) and post ONE comment that names the missing tool and states the question. Stop.\n\n")
 }
 
 // writeTurnEndContract emits the turn-end hard rule (M-256, 2026-11-16): a

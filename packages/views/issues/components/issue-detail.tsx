@@ -199,6 +199,7 @@ import {
   useSubIssuesCollapseStore,
   useSubIssueDisplayStore,
   useTimelineDisplayStore,
+  useThreadTimelineDisplayStore,
   SUB_ISSUE_ROW_PROPERTY_KEYS,
   type SubIssueRowProperties,
   type SubIssueRowPropertyKey,
@@ -250,6 +251,7 @@ import { useJumpToLatest } from "../hooks/use-jump-to-latest";
 import { useNewCommentsWhileAway } from "../hooks/use-new-comments-while-away";
 import { useInPageFind } from "../hooks/use-in-page-find";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
+import { useThreadLanding } from "../../threads/use-thread-landing";
 import { FindBar } from "./find-bar";
 import {
   AnimatedRightSidebar,
@@ -465,9 +467,13 @@ export { groupSubIssuesByStage, epicStageSummary };
 // visible exactly where the cost is paid.
 type MoctT = ReturnType<typeof useT<"moct">>["t"];
 
-function TimelineOrderToggle({ tMoct }: { tMoct: MoctT }) {
-  const order = useTimelineDisplayStore((s) => s.order);
-  const toggleOrder = useTimelineDisplayStore((s) => s.toggleOrder);
+function TimelineOrderToggle({ tMoct, isThread = false }: { tMoct: MoctT; isThread?: boolean }) {
+  const issueOrder = useTimelineDisplayStore((s) => s.order);
+  const issueToggle = useTimelineDisplayStore((s) => s.toggleOrder);
+  const threadOrder = useThreadTimelineDisplayStore((s) => s.order);
+  const threadToggle = useThreadTimelineDisplayStore((s) => s.toggleOrder);
+  const order = isThread ? threadOrder : issueOrder;
+  const toggleOrder = isThread ? threadToggle : issueToggle;
   const newestFirst = order === "newest-first";
   return (
     <button
@@ -1888,8 +1894,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return { discussionCount: discussion, processEventCount: processEvents };
   }, [allItems]);
   const showTimelineFilter = discussionCount > 0 && processEventCount > 0;
-  const effectiveTimelineFilter: TimelineFilter =
-    !showTimelineFilter ? "all" : timelineFilter;
+  // Threads are a chat-like surface: they never show the Activity stream,
+  // so force the comments-only filter there regardless of the (hidden) tabs.
+  const effectiveTimelineFilter: TimelineFilter = isThread
+    ? "comments"
+    : !showTimelineFilter
+      ? "all"
+      : timelineFilter;
   const activityTabCount = processEventCount + activityCommentEntries.length;
   const filteredItems = useMemo<TimelineItem[]>(() => {
     if (effectiveTimelineFilter === "all") return allItems;
@@ -1911,7 +1922,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // coalescing, thread nesting and every id-based lookup keep working on the
   // same rows, just in the opposite page order. The activity stream keeps its
   // own most-recent-first order.
-  const timelineNewestFirst = useTimelineDisplayStore((s) => s.order === "newest-first");
+  const issueTimelineNewestFirst = useTimelineDisplayStore((s) => s.order === "newest-first");
+  const threadTimelineNewestFirst = useThreadTimelineDisplayStore((s) => s.order === "newest-first");
+  const timelineNewestFirst = isThread ? threadTimelineNewestFirst : issueTimelineNewestFirst;
   const items = useMemo<TimelineItem[]>(
     () => timelineNewestFirst && effectiveTimelineFilter !== "activity" ? [...filteredItems].reverse() : filteredItems,
     [filteredItems, timelineNewestFirst, effectiveTimelineFilter],
@@ -1958,6 +1971,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // the whole history to search its DOM blocked the page for seconds.
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const virtualTimelineRef = useRef<HTMLDivElement>(null);
+  useThreadLanding({ enabled: isThread && !linkedCommentId, issueId: id, items, newestFirst: timelineNewestFirst, ready: !!scrollContainerEl && !timelineLoading, virtuosoRef });
   const collapsedThreadIds = useCommentCollapseStore((s) => s.collapsedByIssue[id] ?? EMPTY_COLLAPSED_IDS);
   const findUnits = useMemo(() => {
     let built: TimelineFindUnit[] | null = null;
@@ -4019,6 +4033,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 who else has it open, then which agent is working. Each chip
                 hides itself when there is nothing to say; the hairline before
                 the actions shows only while one of them does. */}
+            {/* Reading order lives in the header bar (Threads and issue page
+                alike), apart from the Activity section title. */}
+            <TimelineOrderToggle tMoct={tMoct2} isThread={isThread} />
             {!guest && (
               <div className="flex items-center gap-1 empty:hidden after:ml-1 after:h-4 after:w-px after:bg-border">
                 {descLive && (
@@ -4528,7 +4545,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           )}
 
           {/* Sub-issues — Linear-style */}
-          {childIssues.length === 0 && !guest && (
+          {childIssues.length === 0 && !guest && !isThread && (
             <div className="mt-6 max-md:mt-4">
               <button
                 type="button"
@@ -4677,15 +4694,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               arrived from the inbox notification meets it before the run. */}
           {mmxAskPlanEnabled && <AskPlanPanel issueId={id} />}
 
-          <div className="my-8 max-md:my-4 border-t" />
+          {!isThread && <div className="my-8 max-md:my-4 border-t" />}
 
           {/* Activity / Comments */}
           <div data-mc="issue-activity" data-comment-images={commentImageLayout}>
+            {!isThread && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1">
-                <h2 className="text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
-                <TimelineOrderToggle tMoct={tMoct2} />
-                {showTimelineFilter && (
+                {!isThread && (
+                  <h2 className="text-title-sm font-semibold">{t(($) => $.detail.activity_section)}</h2>
+                )}
+                {!isThread && showTimelineFilter && (
                   <div
                     role="tablist"
                     aria-label={t(($) => $.timeline.filter_label)}
@@ -4856,6 +4875,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 )}
               </div>
             </div>
+            )}
 
             <PinnedComments comments={pinnedComments} onJump={jumpToPinnedComment} />
 

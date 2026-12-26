@@ -257,6 +257,16 @@ var (
 
 const modelCacheRefreshTimeout = 30 * time.Second
 
+// modelDiscoveryTimeout bounds the *initial* discovery call — the one a task
+// startup blocks on. Background stale-while-revalidate refreshes keep their own
+// modelCacheRefreshTimeout budget instead. Without it every provider whose CLI
+// wedges (M-1154: a dsh profile hung before its handshake) parked task startup
+// forever, and the daemon's 30s liveness watchdog never fired because the task
+// had no session yet. Providers that already self-bound with an inner deadline
+// at or below this one are unaffected; a provider that ignores cancellation
+// still relies on its own process-tree kill (see discoverDshModels).
+const modelDiscoveryTimeout = 30 * time.Second
+
 // ListModels returns the models supported by the given agent provider.
 // For providers with a known static catalog it returns the baked-in
 // list; for providers with a CLI discovery mechanism (claude, codex,
@@ -812,8 +822,16 @@ func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context
 	}
 	modelCacheMu.Unlock()
 
-	catalog, err := fn(ctx)
+	// Bound the initial discovery (M-1154): without this deadline a wedged
+	// provider CLI parked task startup forever — nothing else was watching.
+	// The background refresh path above already carries its own budget.
+	discoveryCtx, cancelDiscovery := context.WithTimeout(ctx, modelDiscoveryTimeout)
+	defer cancelDiscovery()
+	catalog, err := fn(discoveryCtx)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("model discovery exceeded %s: %w", modelDiscoveryTimeout, err)
+		}
 		return Catalog{}, err
 	}
 
@@ -881,7 +899,9 @@ func discoveryCacheKey(providerType string, runtimeCmd Command) string {
 // flows).
 func claudeStaticModels() []Model {
 	return []Model{
+		{ID: "claude-opus-5-6", Label: "Claude Opus 5.6", Provider: "anthropic"},
 		{ID: "claude-opus-5-5", Label: "Claude Opus 5.5", Provider: "anthropic"},
+		{ID: "claude-sonnet-5-6", Label: "Claude Sonnet 5.6", Provider: "anthropic"},
 		{ID: "claude-sonnet-5", Label: "Claude Sonnet 5", Provider: "anthropic"},
 		{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Provider: "anthropic", Default: true},
 		{ID: "claude-fable-5-1", Label: "Claude Fable 5.1", Provider: "anthropic"},

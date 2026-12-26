@@ -39,6 +39,8 @@ import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
+import { A2uiActionProvider } from "../rich-content/a2ui/action-context";
+import { dispatchChatA2uiAction } from "./lib/a2ui-actions";
 import { useChatAnnotations } from "./components/use-chat-annotations";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
 import { OfflineBanner } from "./components/offline-banner";
@@ -449,6 +451,9 @@ export function ChatPage() {
       {c.showSkeleton ? (
         <ChatMessageSkeleton />
       ) : c.hasMessages ? (
+        <A2uiActionProvider
+          onAction={(action) => { dispatchChatA2uiAction(action, { disabled: !!c.pendingTaskId || c.isSessionArchived || c.isAgentArchived || c.isAgentAccessRevoked || !c.isAgentRunnable || c.noAgent, send: c.handleSend }); }}
+        >
         <ChatMessageList
           key={c.activeSessionId}
           revealKey={c.activeSessionId}
@@ -482,6 +487,7 @@ export function ChatPage() {
           annotations={annotations}
           wakeups={wakeups}
         />
+        </A2uiActionProvider>
       ) : (
         <div
           key={c.activeSessionId ?? "new"}

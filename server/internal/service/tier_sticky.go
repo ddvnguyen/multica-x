@@ -176,7 +176,7 @@ func (s *TaskService) boundTierResolution(
 		}
 	}
 
-	free, err := MemberFreeSlotsForKind(ctx, s.Queries, *member, runtime, warm)
+	free, err := MemberFreeSlotsForKind(ctx, s.FeatureFlags, s.Queries, *member, runtime, warm)
 	if err != nil {
 		return none, false
 	}
@@ -192,7 +192,7 @@ func (s *TaskService) boundTierResolution(
 			if !ok {
 				continue
 			}
-			sibFree, ferr := MemberFreeSlotsForKind(ctx, s.Queries, m, rt, false)
+			sibFree, ferr := MemberFreeSlotsForKind(ctx, s.FeatureFlags, s.Queries, m, rt, false)
 			if ferr != nil || sibFree <= 0 {
 				continue
 			}
@@ -249,7 +249,7 @@ func (s *TaskService) boundLegacyResolution(
 			break
 		}
 	}
-	free, err := LegacyTierFreeSlots(ctx, s.Queries, tier, rt)
+	free, err := LegacyTierFreeSlots(ctx, s.FeatureFlags, s.Queries, tier, rt)
 	if err != nil {
 		return tierResolution{}, false
 	}

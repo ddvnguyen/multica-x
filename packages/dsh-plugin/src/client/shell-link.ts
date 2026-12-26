@@ -81,7 +81,7 @@ export type FolderReason =
   | "no-folder";
 
 export interface FolderSelectionInput {
-  /** The header picker's project, or `null` for "All projects". */
+  /** The project named by the route, or `null` when the route names none. */
   projectId: string | null;
   /** The projects the picked id is resolved against. */
   projects: readonly { id: string }[] | undefined;
@@ -105,13 +105,13 @@ export interface FolderSelectionInput {
 /**
  * The folder the side-panel toggle addresses right now.
  *
- * The order is the reader's own context, most specific first: the project they
- * picked, the project the issue on screen belongs to, the single project the
- * board/list filter names, then the host's "All projects" default.
+ * The order is the reader's own context, most specific first: the project the
+ * route is showing, the project the issue on screen belongs to, the single
+ * project the board/list filter names, then the host's default folder.
  *
- * A picked project is explicit intent, so a picked project without a folder is
+ * A project named by the route is explicit intent, so one without a folder is
  * reported as such rather than silently replaced by another rung — the header
- * would otherwise open a folder that contradicts its own picker. The two
+ * would otherwise open a folder that contradicts the page on screen. The two
  * derived rungs are context, not intent: when their project has no folder the
  * chain keeps going, and if nothing resolves the missing-folder copy names the
  * project that had no folder.

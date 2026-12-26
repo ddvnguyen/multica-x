@@ -320,6 +320,25 @@ func (h *Handler) contextSummaryPut(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) contextSummaryDelete(w http.ResponseWriter, r *http.Request) {
+	ws, ok := h.workspaceIDFromURL(w, r)
+	if !ok {
+		return
+	}
+	_, scopeID, ok := contextSummaryScope(w, r)
+	if !ok {
+		return
+	}
+	if !h.requireContextSummaryWriter(w, r, ws) || !h.requireContextSummaryIssue(w, r, ws, scopeID) {
+		return
+	}
+	if err := deleteMmxContextSummaryForIssue(r.Context(), h.Queries, ws, scopeID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete context summary")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) contextSummaryFacts(r *http.Request, ws pgtype.UUID, issueID pgtype.UUID) []string {
 	facts := []string{}
 	issue, err := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: ws})
@@ -456,4 +475,5 @@ func (h *Handler) RegisterContextSummaryRoutes(r chi.Router) {
 	r.With(h.RequireMmxContextSummary).Get("/mmx/context-summaries/candidates", h.contextSummaryCandidates)
 	r.With(h.RequireMmxContextSummary).Get("/mmx/context-summaries/{scope_type}/{scope_id}", h.contextSummaryGet)
 	r.With(h.RequireMmxContextSummary).Put("/mmx/context-summaries/{scope_type}/{scope_id}", h.contextSummaryPut)
+	r.With(h.RequireMmxContextSummary).Delete("/mmx/context-summaries/{scope_type}/{scope_id}", h.contextSummaryDelete)
 }

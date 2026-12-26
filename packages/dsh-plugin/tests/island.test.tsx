@@ -237,6 +237,50 @@ function stubBackend(
     if (url.startsWith(`${moctApi}/team/v1/memory/mem_1/versions`)) {
       return json({ versions: [] });
     }
+    if (url.startsWith("/multica/api/issues/table/groups")) {
+      const issues = options.issues ?? [];
+      return json({
+        query_fingerprint: "fp",
+        total: issues.length,
+        groups:
+          issues.length === 0
+            ? []
+            : [
+                {
+                  key: "todo",
+                  value: { kind: "status", status: "todo" },
+                  count: issues.length,
+                },
+              ],
+        next_cursor: null,
+      });
+    }
+    if (url.startsWith("/multica/api/issues/table/rows")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        group_key?: string | null;
+      };
+      const issues = options.issues ?? [];
+      const rows = issues.map((issue) => ({ issue, direct_child_count: 0 }));
+      return json({
+        query_fingerprint: "fp",
+        group_key: body.group_key ?? null,
+        parent_id: null,
+        total: rows.length,
+        rows,
+        branch_total: rows.length,
+        next_cursor: null,
+      });
+    }
+    if (url.startsWith("/multica/api/issues/table/facets")) {
+      const issues = options.issues ?? [];
+      return json({
+        query_fingerprint: "fp",
+        total: issues.length,
+        facets: [
+          { kind: "status", values: [{ key: "todo", count: issues.length }] },
+        ],
+      });
+    }
     if (url.startsWith("/multica/api/issues/grouped")) {
       return json({
         groups: [
@@ -729,6 +773,59 @@ describe("mountIsland", () => {
       expect(document.querySelector("style[data-multica-styles]")).toBeNull();
     });
   }
+
+  // M-1165: the Work panel's project rows push `/<slug>/projects/<id>`, which
+  // the island used to refuse. The click must now open that project's issues,
+  // keep the Work panel beside them, and never read the old picker's stored
+  // scope.
+  it("opens a sidebar project as that project's issues", async () => {
+    const PROJECT = {
+      id: "project-1",
+      workspace_id: "ws-1",
+      title: "Launch plan",
+      description: "",
+      status: "in_progress",
+      icon: null,
+      color: "#6b7280",
+      lead_type: null,
+      lead_id: null,
+      issue_count: 1,
+      done_count: 0,
+      visibility: "workspace",
+      archived_at: null,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    // A scope the removed header picker persisted: it must have no effect.
+    localStorage.setItem("multica.dsh.project.v1.demo", "project-old");
+    localStorage.setItem("multica.dsh.project.v1", "project-old");
+    const backend = stubBackend({
+      projects: [PROJECT],
+      issues: [{ ...ISSUE, project_id: PROJECT.id }],
+    });
+    const host = hostElement();
+    act(() =>
+      mountIsland(host, {
+        initialRoute: { view: "project", projectId: PROJECT.id },
+      }),
+    );
+
+    await settle(() => {
+      const text = host.shadowRoot?.textContent ?? "";
+      expect(text).toContain(ISSUE.title);
+      expect(text).not.toContain("Connecting to Multica");
+    });
+    expect(host.shadowRoot?.querySelector("[data-island-space-panel='work']")).not.toBeNull();
+    expect(host.shadowRoot?.querySelector("[data-project-picker]")).toBeNull();
+    // The issue query the page sent is scoped to the clicked project, never to
+    // the old stored scope.
+    const rowBodies = backend.mock.calls
+      .filter(([input]) => String(input).includes("/issues/table/rows"))
+      .map(([, init]) => String(init?.body ?? "{}"));
+    expect(rowBodies.some((body) => body.includes(`"project_id":"${PROJECT.id}"`))).toBe(true);
+    expect(rowBodies.some((body) => body.includes("project-old"))).toBe(false);
+    localStorage.clear();
+  }, 20000);
 
   // M-349: the Runtimes settings tab lists the workspace's machines, and a
   // row click pushes `/<slug>/runtimes/<machine>` — which the island used to

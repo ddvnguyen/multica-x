@@ -254,7 +254,7 @@ func (s *TaskService) staleStampHasCapacity(ctx context.Context, agent db.Agent,
 		// from the committed counts — it is queued, so without the
 		// exclusion it counts against its own stamp and an idle
 		// provider_slots=1 member falsely reads as having no capacity.
-		free, ferr := MemberFreeSlotsForKindExcluding(ctx, s.Queries, member, rt, warmBurstActive(task, now), task.ID)
+		free, ferr := MemberFreeSlotsForKindExcluding(ctx, s.FeatureFlags, s.Queries, member, rt, warmBurstActive(task, now), task.ID)
 		return ferr == nil && free > 0
 	}
 	tier, err := s.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
@@ -272,7 +272,7 @@ func (s *TaskService) staleStampHasCapacity(ctx context.Context, agent db.Agent,
 		return false
 	}
 	// M-1009: same self-exclusion as the member path above.
-	free, ferr := LegacyTierFreeSlotsExcluding(ctx, s.Queries, tier, rt, task.ID)
+	free, ferr := LegacyTierFreeSlotsExcluding(ctx, s.FeatureFlags, s.Queries, tier, rt, task.ID)
 	return ferr == nil && free > 0
 }
 

@@ -9587,7 +9587,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// Never fatal. The seam is off (no MOCT_BASE_URL), the binary cannot
 		// be located or the base URL does not parse — all skip the entry with
 		// a warning; the task runs with whatever MCP servers it already had.
-		if moctConfig, ok := moctMCPConfig(d.cfg.MoctBaseURL, task); !ok {
+		if moctConfig, ok := moctMCPConfig(d.cfg.MoctBaseURL, task, d.cfg.MoctAgentTokens); !ok {
 			if strings.TrimSpace(d.cfg.MoctBaseURL) != "" {
 				taskLog.Warn("moct: MCP server not added; running without memory tools")
 			}
@@ -10800,16 +10800,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 		// Engine version pin (M-223): the version picked on the runtime page
 		// rides the same pending poll as the account requests, so the pin map
-		// is current even without a pending action. Layered UNDER custom_env
-		// so a runtime profile's own FREEBUFF_APP_VERSION wins.
-		if v := freebuffEngineVersion(task.RuntimeID); v != "" {
-			if _, ok := agentCustomEnv[agent.FreebuffEnvAppVersion]; !ok {
-				if agentCustomEnv == nil {
-					agentCustomEnv = map[string]string{}
-				}
-				agentCustomEnv[agent.FreebuffEnvAppVersion] = v
-			}
-		}
+		// is current even without a pending action. The runtime pin is
+		// authoritative and overrides a per-agent FREEBUFF_APP_VERSION so task
+		// runs resolve the same bundle model discovery enumerated.
+		agentCustomEnv = applyFreebuffEnginePin(agentCustomEnv, task.RuntimeID)
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
 	// M-940 S1: scrub GitHub credential env vars AFTER custom_env layering so an
@@ -11373,58 +11367,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	stopUsageFlush := d.startUsageFlush(ctx, task.ID, &liveUsage, taskLog)
 	defer stopUsageFlush()
-	// M-774: emit step-level telemetry for each agent execution step.
-	// Buffer telemetry in a channel, drain in a dedicated goroutine with a
-	// per-request context so the final events survive run cancellation. On
-	// shutdown, signal the goroutine to drain and wait briefly.
-	telemetryCh := make(chan StepTelemetryData, 64)
-	telemetryDone := make(chan struct{})
-	// stepTelemetryUnsupported latches when the server answers 404: it
-	// predates the step-telemetry route, so further posts would only spam
-	// the log once per step. Guarded by the drain goroutine alone — the
-	// producer only sends into telemetryCh.
-	stepTelemetryUnsupported := false
-	go func() {
-		defer close(telemetryDone)
-		for data := range telemetryCh {
-			if stepTelemetryUnsupported {
-				continue
-			}
-			reqCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			if err := d.client.ReportStepTelemetry(reqCtx, task.ID, data); err != nil {
-				if isStepTelemetryUnsupported(err) {
-					stepTelemetryUnsupported = true
-					taskLog.Debug("step telemetry unsupported by server, skipping further posts")
-				} else {
-					taskLog.Debug("step telemetry report failed", "error", err)
-				}
-			}
-			cancel()
-		}
-	}()
-	execOpts.OnStepTelemetry = func(telemetry agent.StepTelemetry) {
-		data := StepTelemetryData{
-			StepIndex:     telemetry.StepIndex,
-			EventKind:     telemetry.EventKind,
-			Model:         telemetry.Model,
-			InputTokens:   telemetry.Usage.InputTokens,
-			OutputTokens:  telemetry.Usage.OutputTokens,
-			CacheRead:     telemetry.Usage.CacheReadTokens,
-			CacheWrite:    telemetry.Usage.CacheWriteTokens,
-			DurationMs:    telemetry.DurationMs,
-			ContextTokens: telemetry.ContextTokens,
-			Metadata:      telemetry.Metadata,
-		}
-		select {
-		case telemetryCh <- data:
-		default:
-			// Channel full: drop this telemetry event (best-effort).
-		}
-	}
-	defer func() {
-		close(telemetryCh)
-		<-telemetryDone
-	}()
+	observeStepTelemetry, stopStepTelemetry := d.startStepTelemetry(task.ID, taskLog); execOpts.OnStepTelemetry = observeStepTelemetry; defer stopStepTelemetry()
 
 	// MUL-9427: forward the account's rate-limit state the CLI reports, so the
 	// runtime pages show how much of the plan's windows is left.
@@ -13669,7 +13612,7 @@ func isBlockedEnvKey(key string) bool {
 		return true
 	}
 	switch upper {
-	case "HOME", "PATH", "USER", "SHELL", "TERM", "TMPDIR", "TMP", "TEMP", "CODEX_HOME", "REASONIX_STATE_HOME", "CURSOR_DATA_DIR", execenv.CursorMcpAuthSourceEnv, "OPENCLAW_CONFIG_PATH", "OPENCLAW_INCLUDE_ROOTS", freebuffDesktopLaunchIDEnv, "GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL":
+	case "HOME", "PATH", "USER", "SHELL", "TERM", "TMPDIR", "TMP", "TEMP", "CODEX_HOME", "REASONIX_STATE_HOME", "CURSOR_DATA_DIR", execenv.CursorMcpAuthSourceEnv, "OPENCLAW_CONFIG_PATH", "OPENCLAW_INCLUDE_ROOTS", freebuffDesktopLaunchIDEnv, "GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL":
 		return true
 	}
 	return false

@@ -107,6 +107,17 @@ source "$LANE_RUNTIME_ENV"
 MULTICA_Z_DATABASE_URL="${MULTICA_Z_DSN_TEMPLATE/PASSWORD/$MULTICA_Z_DB_PASSWORD}"
 
 # ---------------------------------------------------------------------------
+# Phase 1b — MOCT credential files (M-1167)
+# ---------------------------------------------------------------------------
+# The canonical identity-token store ($MOCT_TOKEN_SOURCE_FILE, 0600, never
+# committed) is provisioned once on the lane. Derive the two id -> token views
+# the other processes read; the env files written below carry only the
+# *_FILE paths (dsh-z.env), so a deploy never quotes JSON inside a systemd
+# EnvironmentFile line. Missing store = empty maps + warning (fail closed).
+log "phase 1b: moct credential files"
+emit_moct_token_files
+
+# ---------------------------------------------------------------------------
 # Phase 2 — Postgres role + database (additive, idempotent)
 # ---------------------------------------------------------------------------
 log "phase 2: postgres role/db $MULTICA_Z_DB_ROLE/$MULTICA_Z_DB_NAME on :$MULTICA_Z_DB_PORT"
@@ -229,6 +240,12 @@ umask 077
   if [ -n "${LANE_MOCT_BASE_URL:-}" ]; then
     echo "MOCT_BASE_URL=$LANE_MOCT_BASE_URL"
   fi
+  # M-1167: human memory-write credentials (0600 JSON map of
+  # multica:user:<uuid> -> bearer token, derived in phase 1b). The proxy
+  # attaches a member's human token to the five human write routes; with no
+  # file the server refuses those writes with 403 and logs one warning, so the
+  # path is emitted unconditionally (fail closed).
+  echo "MOCT_HUMAN_TOKENS_FILE=$MOCT_HUMAN_TOKENS_FILE"
 } > "$LANE_ROOT/multica-be/env"
 umask 022
 grep -q '^FF_AGENT_ROLE_TYPE=' "$LANE_ROOT/multica-be/env" \
@@ -237,6 +254,8 @@ if [ -n "${LANE_MOCT_BASE_URL:-}" ]; then
   grep -q "^MOCT_BASE_URL=$LANE_MOCT_BASE_URL$" "$LANE_ROOT/multica-be/env" \
     || die "MOCT_BASE_URL missing from regenerated server env"
 fi
+grep -q "^MOCT_HUMAN_TOKENS_FILE=$MOCT_HUMAN_TOKENS_FILE$" "$LANE_ROOT/multica-be/env" \
+  || die "MOCT_HUMAN_TOKENS_FILE missing from regenerated server env"
 
 # ---------------------------------------------------------------------------
 # Phase 4 — migrations
@@ -290,6 +309,9 @@ umask 077
   echo "FLEET_DB_PATH=$MOCT_Z_DB_PATH"
   echo "MCP_ORCH_STATE_DIR=$MOCT_Z_STATE_DIR"
   echo "MOCT_BACKUP_DIR=$MOCT_Z_BACKUP_DIR"
+  # M-1167: team credential registry (0600 JSON, token -> actor). Reads stay
+  # open; mutations need a bearer bound to the actor they claim.
+  echo "MOCT_TEAM_TOKENS_FILE=$MOCT_TOKEN_SOURCE_FILE"
 } > "$MOCT_Z_ROOT/env"
 umask 022
 
@@ -333,6 +355,7 @@ umask 077
   if [ -n "${LANE_AGENT_DEFAULT_MODEL:-}" ]; then
     echo "LANE_AGENT_DEFAULT_MODEL=$LANE_AGENT_DEFAULT_MODEL"
   fi
+  emit_moct_daemon_env
   emit_lane_credential_refs
 } > "$LANE_ROOT/data/multica-daemon-z.env"
 umask 022
@@ -452,9 +475,9 @@ umask 077
   fi
   # MOCT seam (M-101, docs/moct-seam.md): non-empty enables the pre-run
   # inject and the `moct` MCP overlay for this daemon; empty keeps it off.
-  if [ -n "${LANE_MOCT_BASE_URL:-}" ]; then
-    echo "MOCT_BASE_URL=$LANE_MOCT_BASE_URL"
-  fi
+  # M-1167: the same helper emits MOCT_AGENT_TOKENS_FILE (the 0600 id -> token
+  # map the daemon reads at startup and hands to a run's moct MCP env).
+  emit_moct_daemon_env
   # Lane credentials (M-103): the OpenCode Go account key the dsh run
   # profile authenticates with — without it every lane run dies at
   # MISSING_CREDENTIAL before any model call.

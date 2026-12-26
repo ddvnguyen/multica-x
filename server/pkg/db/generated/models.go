@@ -413,6 +413,7 @@ type AgentToken struct {
 	Revoked     bool               `json:"revoked"`
 	LastUsedAt  pgtype.Timestamptz `json:"last_used_at"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	AdminScope  bool               `json:"admin_scope"`
 }
 
 type AppActionRequest struct {
@@ -1931,6 +1932,15 @@ type LarkUserBinding struct {
 	BoundAt        pgtype.Timestamptz `json:"bound_at"`
 }
 
+type MachineRuntimeLimit struct {
+	OwnerID       string             `json:"owner_id"`
+	DaemonID      string             `json:"daemon_id"`
+	RuntimeKey    string             `json:"runtime_key"`
+	MaxConcurrent int32              `json:"max_concurrent"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
 type MaintenanceJob struct {
 	ID             pgtype.UUID        `json:"id"`
 	JobType        string             `json:"job_type"`
@@ -2125,6 +2135,7 @@ type ModelTier struct {
 	CostModel             string             `json:"cost_model"`
 	CostConfig            []byte             `json:"cost_config"`
 	FirstOutputTimeoutSec pgtype.Int4        `json:"first_output_timeout_sec"`
+	SourceTierID          pgtype.UUID        `json:"source_tier_id"`
 }
 
 type ModelTierMember struct {
@@ -2445,20 +2456,22 @@ type RemoteAppOauthClient struct {
 }
 
 type RuntimeProfile struct {
-	ID             pgtype.UUID        `json:"id"`
-	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
-	DisplayName    string             `json:"display_name"`
-	ProtocolFamily string             `json:"protocol_family"`
-	CommandName    string             `json:"command_name"`
-	Description    pgtype.Text        `json:"description"`
-	FixedArgs      []byte             `json:"fixed_args"`
-	Visibility     string             `json:"visibility"`
-	CreatedBy      pgtype.UUID        `json:"created_by"`
-	Enabled        bool               `json:"enabled"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
-	RuntimeType    string             `json:"runtime_type"`
-	DaemonID       pgtype.Text        `json:"daemon_id"`
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	DisplayName     string             `json:"display_name"`
+	ProtocolFamily  string             `json:"protocol_family"`
+	CommandName     string             `json:"command_name"`
+	Description     pgtype.Text        `json:"description"`
+	FixedArgs       []byte             `json:"fixed_args"`
+	Visibility      string             `json:"visibility"`
+	CreatedBy       pgtype.UUID        `json:"created_by"`
+	Enabled         bool               `json:"enabled"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+	RuntimeType     string             `json:"runtime_type"`
+	DaemonID        pgtype.Text        `json:"daemon_id"`
+	SourceProfileID pgtype.UUID        `json:"source_profile_id"`
+	IsSharedCopy    bool               `json:"is_shared_copy"`
 }
 
 type RuntimeRateLimit struct {
@@ -2773,11 +2786,12 @@ type ThemeStoreDownload struct {
 }
 
 type TierRole struct {
-	ID          pgtype.UUID        `json:"id"`
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Key         string             `json:"key"`
-	Position    int32              `json:"position"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	ID           pgtype.UUID        `json:"id"`
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	Key          string             `json:"key"`
+	Position     int32              `json:"position"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	SourceRoleID pgtype.UUID        `json:"source_role_id"`
 }
 
 type TierSessionLease struct {
@@ -3041,6 +3055,13 @@ type WorkspaceComposioConnection struct {
 	LastUsedAt         pgtype.Timestamptz `json:"last_used_at"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
+type WorkspaceConfigLink struct {
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	SourceWorkspaceID pgtype.UUID        `json:"source_workspace_id"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 }
 
 type WorkspaceInvitation struct {

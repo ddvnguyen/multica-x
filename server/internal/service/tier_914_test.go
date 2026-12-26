@@ -159,7 +159,7 @@ func TestM914_SharedCooldownAndStrikeEscalation(t *testing.T) {
 	}
 
 	// A refusal naming a precise reset arms that instant and ends the streak.
-	if err := armTierCooldownInTx(ctx, qq, task, quota, tierFailoverQuotaMsg, false); err != nil {
+	if err := armTierCooldownInTx(ctx, qq, task, quota, tierFailoverQuotaMsg(), false); err != nil {
 		t.Fatalf("arm parsed reset: %v", err)
 	}
 	until3, strikes3 := readCooldown(t, m1.ID)

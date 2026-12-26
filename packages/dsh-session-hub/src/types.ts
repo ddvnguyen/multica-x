@@ -11,8 +11,14 @@ export interface Config {
   maxBodyBytes?: number
 }
 
+/** How a message event joins the DSH surface; DSH refuses to append one without it. */
+export interface SurfaceFields {
+  surfaceOp?: 'append' | { op: 'replace'; startSeq: number; endSeq: number }
+  sourceEventSeqs?: number[]
+}
+
 /** One event as forwarded by a worker runtime spool. */
-export interface IngestEventInput {
+export interface IngestEventInput extends SurfaceFields {
   type: string
   /** Remote sequence assigned by the worker's DSH. Used only for dedupe. */
   seq: number
@@ -61,7 +67,7 @@ export class HubError extends Error {
 
 /** Minimum DSH 0.3.0 surface used by the hub. */
 export interface SessionLike {
-  append(type: string, data: unknown): { seq: number; time: number }
+  append(type: string, data: unknown, surface?: SurfaceFields): { seq: number; time: number }
 }
 
 export interface SessionStoreLike {
@@ -78,8 +84,22 @@ export interface ReadonlyDataLike {
 
 export interface SessionDataLike {
   create(id: string, meta?: { cwd?: string }): Promise<SessionDataLike>
+  /** Store events the live session holds that were never published. */
+  flush(): Promise<void>
   open(id: string, options: { mode: 'write' | 'read' }): Promise<SessionDataLike & ReadonlyDataLike>
   readonlyView(): ReadonlyDataLike
+}
+
+/** A write handle on a stored log, from `sessionPersistence`. */
+export interface HandleLike {
+  read(): Promise<{ events: readonly { type: string }[] }>
+  append(events: readonly unknown[]): Promise<void>
+  flush(): Promise<void>
+  close(): Promise<void>
+}
+
+export interface PersistenceLike {
+  open(id: string, access: 'write'): Promise<HandleLike>
 }
 
 export interface DshContextLike {
@@ -107,7 +127,14 @@ export function parseIngestBody(value: unknown): IngestRequest {
     if (typeof event.seq !== 'number' || !Number.isInteger(event.seq) || event.seq < 0) {
       throw new HubError(400, 'event.seq must be a non-negative integer')
     }
-    events.push({ type: event.type, seq: event.seq, data: event.data })
+    events.push({
+      type: event.type,
+      seq: event.seq,
+      data: event.data,
+      // DSH validates these shapes itself when the event is appended.
+      ...(event.surfaceOp === undefined ? {} : { surfaceOp: event.surfaceOp as SurfaceFields['surfaceOp'] }),
+      ...(Array.isArray(event.sourceEventSeqs) ? { sourceEventSeqs: event.sourceEventSeqs as number[] } : {}),
+    })
   }
   const cwd = typeof body.cwd === 'string' ? body.cwd : undefined
   return { cwd, events }

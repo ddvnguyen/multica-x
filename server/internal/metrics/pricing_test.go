@@ -745,6 +745,19 @@ func TestPriceForModelAliasAnthropicSonnetAndHaiku55(t *testing.T) {
 		},
 		{
 			aliases: []string{
+				"claude-sonnet-5-6",
+				"claude-sonnet-5.6",
+				"anthropic/claude-sonnet-5-6",
+				"anthropic:claude-sonnet-5.6",
+				"claude-sonnet-5-6[1m]",
+				"claude-sonnet-5-6-20261001",
+				"claude-sonnet-5-6-2026-10-01[1m]",
+				"claude-sonnet-5-6-latest",
+			},
+			want: ModelPrice{Provider: "anthropic", Model: "claude-sonnet-5-6", InputPerM: 2, CacheReadPerM: 0.1, CacheWritePerM: 2.5, OutputPerM: 10},
+		},
+		{
+			aliases: []string{
 				"claude-haiku-5-5",
 				"claude-haiku-5.5",
 				"anthropic/claude-haiku-5-5",
@@ -771,8 +784,6 @@ func TestPriceForModelAliasAnthropicSonnetAndHaiku55(t *testing.T) {
 
 func TestPriceForModelAliasAnthropicSonnetAndHaikuUnknownVariants(t *testing.T) {
 	for _, model := range []string{
-		"claude-sonnet-5-6",
-		"claude-sonnet-5.6",
 		"claude-sonnet-5-55",
 		"claude-haiku-5-6",
 		"claude-haiku-5.6",
@@ -798,12 +809,18 @@ func TestPriceForModelAliasAnthropicOpus55(t *testing.T) {
 	// ($0.20). An Opus 5 alias that did not stop at the version would swallow
 	// the `-5` suffix and bill 5.5 at Opus 5's 5/25 tier, so every spelling
 	// below must land on the Opus 5.5 row specifically.
+	opus56 := ModelPrice{Provider: "anthropic", Model: "claude-opus-5-6", InputPerM: 4, CacheReadPerM: 0.2, CacheWritePerM: 5, OutputPerM: 20}
 	opus55 := ModelPrice{Provider: "anthropic", Model: "claude-opus-5-5", InputPerM: 4, CacheReadPerM: 0.2, CacheWritePerM: 5, OutputPerM: 20}
 	opus5 := ModelPrice{Provider: "anthropic", Model: "claude-opus-5", InputPerM: 5, CacheReadPerM: 0.5, CacheWritePerM: 6.25, OutputPerM: 25}
 	cases := []struct {
 		model string
 		want  ModelPrice
 	}{
+		// Opus 5.6 prices the same as Opus 5.5 but resolves to its own SKU.
+		{model: "claude-opus-5-6", want: opus56},
+		{model: "claude-opus-5.6", want: opus56},
+		{model: "claude-opus-5-6[1m]", want: opus56},
+		{model: "claude-opus-5-6-latest", want: opus56},
 		{model: "claude-opus-5-5", want: opus55},
 		{model: "anthropic/claude-opus-5-5", want: opus55},
 		{model: "anthropic:claude-opus-5-5", want: opus55},
@@ -837,7 +854,6 @@ func TestPriceForModelAliasAnthropicOpus55(t *testing.T) {
 	// frontend's exact-key lookup.
 	for _, model := range []string{
 		"claude-opus-5-1",
-		"claude-opus-5.6",
 		"claude-opus-5-55",
 		"claude-opus-5-5x",
 		"claude-opus-5-5-latest-preview",

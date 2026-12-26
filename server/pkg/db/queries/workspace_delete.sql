@@ -717,6 +717,9 @@ deleted_lark_binding_tokens AS (
 ),
 deleted_mmx_threads AS (
     DELETE FROM mmx_thread WHERE workspace_id = $1
+),
+deleted_workspace_config_links AS (
+    DELETE FROM workspace_config_link WHERE workspace_id = $1 OR source_workspace_id = $1
 )
 -- Keep the two-system cleanup ledger until object storage has been settled.
 -- Moving every row out of pending also prevents a concurrent media bind from

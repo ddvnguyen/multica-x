@@ -480,6 +480,21 @@ JOIN autopilot a ON a.id = ar.autopilot_id
 WHERE a.workspace_id = sqlc.arg('workspace_id')
   AND ar.id = ANY(sqlc.arg('run_ids')::uuid[]);
 
+-- name: HasQueuedTaskForEarlierAutopilotRun :one
+-- Whether any run of this autopilot still has its agent task in the queued
+-- (unclaimed) state. One EXISTS instead of list-then-lookup-per-run: the
+-- admission gate runs on every dispatch, and the old form was one query per
+-- recent run. Only queued tasks block — a running task never blocks the next
+-- tick (a slow tick still gets its turn), and terminal or skipped runs do not.
+SELECT EXISTS (
+    SELECT 1
+    FROM autopilot_run run
+    JOIN agent_task_queue task ON task.autopilot_run_id = run.id
+    WHERE run.autopilot_id = $1
+      AND task.status = 'queued'
+      AND run.created_at > now() - interval '1 day'
+) AS has_queued;
+
 -- name: ListAutopilotRuns :many
 SELECT * FROM autopilot_run
 WHERE autopilot_id = $1
