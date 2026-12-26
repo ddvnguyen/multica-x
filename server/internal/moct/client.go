@@ -38,10 +38,14 @@ const (
 )
 
 // Config constructs a Client. BaseURL is required (e.g. http://127.0.0.1:8110).
+// Token is the optional bearer credential moct-be binds to this caller
+// (MOCT_TEAM_TOKEN, M-1167). Empty sends no Authorization header: reads still
+// work and mutations answer 401.
 type Config struct {
 	BaseURL    string
 	Timeout    time.Duration
 	HTTPClient *http.Client
+	Token      string
 }
 
 // Client is a thin, concurrency-safe client for the moct-be team-memory HTTP
@@ -49,6 +53,7 @@ type Config struct {
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
+	token      string
 }
 
 // NewClient validates the base URL once so a misconfigured lane fails at
@@ -67,7 +72,7 @@ func NewClient(cfg Config) (*Client, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: timeout}
 	}
-	return &Client{baseURL: base, httpClient: httpClient}, nil
+	return &Client{baseURL: base, httpClient: httpClient, token: strings.TrimSpace(cfg.Token)}, nil
 }
 
 // --- read scope -----------------------------------------------------------
@@ -140,6 +145,7 @@ func (c *Client) Inject(ctx context.Context, p InjectParams) (*Injection, error)
 	}
 	return &out, nil
 }
+
 // Presence fetches workspace-level Owner presence from moct-be. Returns
 // Presence whose State is "online" when any Owner client has heartbeated
 // within the last 150 seconds. Non-fatal on error per docs/moct-seam.md.
@@ -419,6 +425,11 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	// M-1167: moct-be derives the writer's actor from this bearer credential;
+	// no token means reads still work and writes answer 401.
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 
 	resp, err := c.httpClient.Do(req)

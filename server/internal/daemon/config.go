@@ -259,6 +259,12 @@ type Config struct {
 	// URL: moct-be is reached on the daemon host's loopback, which the server
 	// cannot know (docs/moct-seam.md).
 	MoctBaseURL string
+	// MoctAgentTokens maps an agent ref ("multica:agent:<uuid>") to the bearer
+	// token moct-be binds to that agent (M-1167). Parsed once at startup from
+	// MOCT_AGENT_TOKENS_FILE (preferred, a 0600 file) or MOCT_AGENT_TOKENS.
+	// Empty means no agent has a write credential: memory reads still work and
+	// writes answer 401.
+	MoctAgentTokens map[string]string
 
 	// PowerContextBaseURL is the base URL of this host's PowerContext server
 	// (docs/powercontext-seam.md). Empty — the default — switches the seam off
@@ -841,6 +847,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// names a DIFFERENT backend, and the same value is handed to the `moct-mcp`
 	// stdio server as MOCT_BASE_URL — one name, no translation. Empty = off.
 	moctBaseURL := strings.TrimSpace(os.Getenv("MOCT_BASE_URL"))
+	// M-1167: per-agent bearer credentials, parsed once here at startup (not
+	// per task in moctMCPConfig) so a malformed registry warns once and every
+	// run reads the same map.
+	moctAgentTokens := loadMoctAgentTokens(os.Getenv(moctAgentTokensFileEnv), os.Getenv(moctAgentTokensEnv))
 
 	// PowerContext seam (docs/powercontext-seam.md). The second implementation
 	// of the same memory seam: one switch, same rule as MOCT_BASE_URL — empty
@@ -948,6 +958,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		QwenpawArgs:                     qwenpawArgs,
 		ProfileCommandOverrides:         profileCommandOverrides,
 		MoctBaseURL:                     moctBaseURL,
+		MoctAgentTokens:                 moctAgentTokens,
 		PowerContextBaseURL:             powerContextBaseURL,
 		PowerContextToken:               powerContextToken,
 		MemoryShadow:                    memoryShadow,

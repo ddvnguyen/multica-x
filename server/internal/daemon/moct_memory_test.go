@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -309,7 +311,7 @@ func TestMoctMCPConfigShape(t *testing.T) {
 	t.Cleanup(func() { resolveSelfExecutable = originalResolve })
 	resolveSelfExecutable = func() (string, error) { return "/usr/local/bin/multica", nil }
 
-	raw, ok := moctMCPConfig("http://127.0.0.1:8310", moctTestTask())
+	raw, ok := moctMCPConfig("http://127.0.0.1:8310", moctTestTask(), nil)
 	if !ok {
 		t.Fatal("expected an MCP config")
 	}
@@ -354,7 +356,7 @@ func TestMoctMCPConfigOmitsChannelRefWithoutProject(t *testing.T) {
 
 	task := moctTestTask()
 	task.ProjectID = ""
-	raw, ok := moctMCPConfig("http://127.0.0.1:8310", task)
+	raw, ok := moctMCPConfig("http://127.0.0.1:8310", task, nil)
 	if !ok {
 		t.Fatal("expected an MCP config")
 	}
@@ -380,7 +382,7 @@ func TestMoctMCPConfigSkipsWhenSeamUnusable(t *testing.T) {
 	}
 	for name, tc := range cases {
 		resolveSelfExecutable = tc.resolve
-		if raw, ok := moctMCPConfig(tc.baseURL, tc.task); ok {
+		if raw, ok := moctMCPConfig(tc.baseURL, tc.task, nil); ok {
 			t.Errorf("%s: expected no MCP config, got %s", name, raw)
 		}
 	}
@@ -394,7 +396,7 @@ func TestMoctMCPConfigMergesByName(t *testing.T) {
 	t.Cleanup(func() { resolveSelfExecutable = originalResolve })
 	resolveSelfExecutable = func() (string, error) { return "/usr/local/bin/multica", nil }
 
-	moctConfig, ok := moctMCPConfig("http://127.0.0.1:8310", moctTestTask())
+	moctConfig, ok := moctMCPConfig("http://127.0.0.1:8310", moctTestTask(), nil)
 	if !ok {
 		t.Fatal("expected an MCP config")
 	}
@@ -738,7 +740,7 @@ func TestMoctMCPConfigReadExpertEnv(t *testing.T) {
 	t.Cleanup(func() { resolveSelfExecutable = originalResolve })
 	resolveSelfExecutable = func() (string, error) { return "/usr/local/bin/multica", nil }
 
-	raw, ok := moctMCPConfig("http://127.0.0.1:8310", moctTestTask())
+	raw, ok := moctMCPConfig("http://127.0.0.1:8310", moctTestTask(), nil)
 	if !ok {
 		t.Fatal("expected an MCP config")
 	}
@@ -749,7 +751,7 @@ func TestMoctMCPConfigReadExpertEnv(t *testing.T) {
 	task := moctTestTask()
 	readExpert := "multica:agent:55555555-5555-4555-8555-555555555555"
 	task.MoctReadExpertID = &readExpert
-	raw, ok = moctMCPConfig("http://127.0.0.1:8310", task)
+	raw, ok = moctMCPConfig("http://127.0.0.1:8310", task, nil)
 	if !ok {
 		t.Fatal("expected an MCP config")
 	}
@@ -767,5 +769,88 @@ func TestMoctMCPConfigReadExpertEnv(t *testing.T) {
 	}
 	if env["MOCT_EXPERT_ID"] != "multica:agent:"+moctTestAgentID {
 		t.Errorf("writes must stay attributed to the run agent: %q", env["MOCT_EXPERT_ID"])
+	}
+}
+
+// M-1167: the run's own agent token travels as MOCT_TEAM_TOKEN, keyed by the
+// write identity (ExpertID). An unmapped agent gets no token env at all, so
+// reads still work and writes answer 401.
+func TestMoctMCPConfigInjectsAgentToken(t *testing.T) {
+	originalResolve := resolveSelfExecutable
+	t.Cleanup(func() { resolveSelfExecutable = originalResolve })
+	resolveSelfExecutable = func() (string, error) { return "/usr/local/bin/multica", nil }
+
+	expertRef := "multica:agent:" + moctTestAgentID
+	token := "agent-token-0123456789abcdef0123456789"
+	raw, ok := moctMCPConfig("http://127.0.0.1:8310", moctTestTask(), map[string]string{expertRef: token})
+	if !ok {
+		t.Fatal("expected an MCP config")
+	}
+	var parsed struct {
+		MCPServers map[string]struct {
+			Env map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if got := parsed.MCPServers["moct"].Env["MOCT_TEAM_TOKEN"]; got != token {
+		t.Fatalf("MOCT_TEAM_TOKEN = %q, want the mapped agent token", got)
+	}
+
+	// A token for another agent must not leak into this run's env.
+	other := map[string]string{"multica:agent:99999999-9999-4999-8999-999999999999": token}
+	raw, ok = moctMCPConfig("http://127.0.0.1:8310", moctTestTask(), other)
+	if !ok {
+		t.Fatal("expected an MCP config")
+	}
+	if strings.Contains(string(raw), "MOCT_TEAM_TOKEN") || strings.Contains(string(raw), token) {
+		t.Fatalf("unmapped agent got a token env: %s", raw)
+	}
+	raw, ok = moctMCPConfig("http://127.0.0.1:8310", moctTestTask(), nil)
+	if !ok || strings.Contains(string(raw), "MOCT_TEAM_TOKEN") {
+		t.Fatalf("nil map must omit MOCT_TEAM_TOKEN: %s", raw)
+	}
+}
+
+func TestParseMoctAgentTokens(t *testing.T) {
+	const (
+		agentA = "multica:agent:11111111-1111-4111-8111-111111111111"
+		token  = "agent-token-0123456789abcdef0123456789"
+	)
+	got := parseMoctAgentTokens(`{"` + agentA + `":"` + token + `"}`)
+	if len(got) != 1 || got[agentA] != token {
+		t.Fatalf("parsed = %v", got)
+	}
+	if len(parseMoctAgentTokens("")) != 0 || len(parseMoctAgentTokens("not json")) != 0 || len(parseMoctAgentTokens("[]")) != 0 {
+		t.Fatal("malformed registry must fail closed")
+	}
+	mixed := `{"` + agentA + `":"` + token + `","multica:agent:not-a-uuid":"x","multica:user:22222222-2222-4222-8222-222222222222":"` + token + `","multica:agent:33333333-3333-4333-8333-333333333333":"short"}`
+	got = parseMoctAgentTokens(mixed)
+	if len(got) != 1 || got[agentA] != token {
+		t.Fatalf("mixed parsed = %v, want only the valid entry", got)
+	}
+}
+
+func TestLoadMoctAgentTokensPrefersFileAndFailsClosed(t *testing.T) {
+	const (
+		agentA = "multica:agent:11111111-1111-4111-8111-111111111111"
+		agentB = "multica:agent:22222222-2222-4222-8222-222222222222"
+		token  = "agent-token-0123456789abcdef0123456789"
+	)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "agent-tokens.json")
+	if err := os.WriteFile(file, []byte(`{"`+agentA+`":"`+token+`"}`), 0o600); err != nil {
+		t.Fatalf("write registry: %v", err)
+	}
+	inline := `{"` + agentB + `":"` + token + `"}`
+	if got := loadMoctAgentTokens(file, inline); len(got) != 1 || got[agentA] != token {
+		t.Fatalf("file registry = %v, want file to win over inline env", got)
+	}
+	if got := loadMoctAgentTokens(filepath.Join(dir, "missing.json"), inline); len(got) != 0 {
+		t.Fatalf("missing file = %v, want fail closed", got)
+	}
+	if got := loadMoctAgentTokens("", inline); len(got) != 1 || got[agentB] != token {
+		t.Fatalf("inline registry = %v", got)
 	}
 }
