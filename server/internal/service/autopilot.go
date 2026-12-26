@@ -226,7 +226,7 @@ func (s *AutopilotService) AdmitAutopilotWebhookDelivery(
 	// Webhook admission has no member actor → the automation principal is this
 	// trigger's created_by (MUL-6951; see ResolveAutopilotTriggerPrincipal); the
 	// per-run reason code is not surfaced to a human here, so it is dropped.
-	if reason, _, skip := s.shouldSkipDispatch(ctx, autopilot, pgtype.UUID{}, triggerID); skip {
+	if reason, _, skip := s.shouldSkipDispatch(withAutopilotTickSource(ctx, "webhook"), autopilot, pgtype.UUID{}, triggerID); skip {
 		run, err := s.recordSkippedRun(
 			ctx,
 			autopilot,
@@ -611,7 +611,7 @@ func (s *AutopilotService) dispatchAutopilot(
 	idempotencyKey string,
 	metering autopilotRunMetering,
 ) (*db.AutopilotRun, dispatch.ReasonCode, error) {
-	if reason, code, skip := s.shouldSkipDispatch(ctx, autopilot, actorUserID, triggerID); skip {
+	if reason, code, skip := s.shouldSkipDispatch(withAutopilotTickSource(ctx, source), autopilot, actorUserID, triggerID); skip {
 		run, err := s.recordSkippedRun(ctx, autopilot, triggerID, source, payload, plannedAt, webhookDeliveryID, reason)
 		return run, code, err
 	}
@@ -1766,6 +1766,15 @@ func (s *AutopilotService) shouldSkipDispatch(ctx context.Context, ap db.Autopil
 			return "this dispatch resolved no authorizing human and carries no trigger to resolve one from", dispatch.ReasonInvocationNotAllowed, true
 		}
 		return "this trigger's owner lacks access to the private assignee agent, or the trigger records no owner", dispatch.ReasonInvocationNotAllowed, true
+	}
+
+	// M-1194: a scheduled tick of a run_only autopilot must not pile up behind
+	// a task that has not been claimed yet — at most one tick waits. The check
+	// is a fork-owned hook in autopilot_mmx.go that reads the dispatch source
+	// from ctx; manual and webhook dispatches keep their existing behaviour
+	// (a running task never blocks).
+	if s.mmScheduledTickQueuedBlocked(ctx, ap) {
+		return "an earlier run of this autopilot still has a queued task", dispatch.ReasonAlreadyActive, true
 	}
 	return "", "", false
 }
