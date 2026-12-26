@@ -226,7 +226,7 @@ func (s *AutopilotService) AdmitAutopilotWebhookDelivery(
 	// Webhook admission has no member actor → the automation principal is this
 	// trigger's created_by (MUL-6951; see ResolveAutopilotTriggerPrincipal); the
 	// per-run reason code is not surfaced to a human here, so it is dropped.
-	if reason, _, skip := s.shouldSkipDispatch(ctx, autopilot, pgtype.UUID{}, triggerID, "webhook"); skip {
+	if reason, _, skip := s.shouldSkipDispatch(withAutopilotTickSource(ctx, "webhook"), autopilot, pgtype.UUID{}, triggerID); skip {
 		run, err := s.recordSkippedRun(
 			ctx,
 			autopilot,
@@ -611,7 +611,7 @@ func (s *AutopilotService) dispatchAutopilot(
 	idempotencyKey string,
 	metering autopilotRunMetering,
 ) (*db.AutopilotRun, dispatch.ReasonCode, error) {
-	if reason, code, skip := s.shouldSkipDispatch(ctx, autopilot, actorUserID, triggerID, source); skip {
+	if reason, code, skip := s.shouldSkipDispatch(withAutopilotTickSource(ctx, source), autopilot, actorUserID, triggerID); skip {
 		run, err := s.recordSkippedRun(ctx, autopilot, triggerID, source, payload, plannedAt, webhookDeliveryID, reason)
 		return run, code, err
 	}
@@ -1680,7 +1680,7 @@ func (s *AutopilotService) failRun(ctx context.Context, runID pgtype.UUID, reaso
 //     scheduled run. Migration 096 removed the agent FK on autopilot, so an
 //     agent assignee being missing is now a real condition the gate must
 //     handle (previously cascade-deleted).
-func (s *AutopilotService) shouldSkipDispatch(ctx context.Context, ap db.Autopilot, actorUserID, triggerID pgtype.UUID, source string) (string, dispatch.ReasonCode, bool) {
+func (s *AutopilotService) shouldSkipDispatch(ctx context.Context, ap db.Autopilot, actorUserID, triggerID pgtype.UUID) (string, dispatch.ReasonCode, bool) {
 	if !ap.AssigneeID.Valid {
 		return "autopilot has no assignee", dispatch.ReasonTargetUnavailable, true
 	}
@@ -1770,9 +1770,10 @@ func (s *AutopilotService) shouldSkipDispatch(ctx context.Context, ap db.Autopil
 
 	// M-1194: a scheduled tick of a run_only autopilot must not pile up behind
 	// a task that has not been claimed yet — at most one tick waits. The check
-	// and its data access live in autopilot_queued_check.go; manual and webhook
-	// dispatches keep their existing behaviour (a running task never blocks).
-	if s.scheduledTickQueuedBlocked(ctx, ap, source) {
+	// is a fork-owned hook in autopilot_mmx.go that reads the dispatch source
+	// from ctx; manual and webhook dispatches keep their existing behaviour
+	// (a running task never blocks).
+	if s.mmScheduledTickQueuedBlocked(ctx, ap) {
 		return "an earlier run of this autopilot still has a queued task", dispatch.ReasonAlreadyActive, true
 	}
 	return "", "", false

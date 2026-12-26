@@ -13,9 +13,6 @@ import (
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
-// seedAutopilotWithTask creates a run_only autopilot whose assigned agent has
-// one task in the given state, and returns the autopilot. The task is created
-// directly so the test controls its status exactly.
 // qOwnerForAutopilot returns the member who owns the autopilot's workspace
 // (the fixture owner), the principal a manual dispatch resolves to.
 func qOwnerForAutopilot(ctx context.Context, pool *pgxpool.Pool, autopilotID pgtype.UUID) (pgtype.UUID, error) {
@@ -31,7 +28,11 @@ func qOwnerForAutopilot(ctx context.Context, pool *pgxpool.Pool, autopilotID pgt
 	return owner, err
 }
 
-func seedAutopilotWithTask(t *testing.T, pool *pgxpool.Pool, taskStatus string) (db.Autopilot, pgtype.UUID) {
+// seedAutopilotWithTask creates a run_only autopilot whose assigned agent has
+// one task in the given state, and returns the autopilot, its schedule
+// trigger and the task. The task is created directly so the test controls
+// its status exactly.
+func seedAutopilotWithTask(t *testing.T, pool *pgxpool.Pool, taskStatus string) (db.Autopilot, pgtype.UUID, pgtype.UUID) {
 	t.Helper()
 	ctx := context.Background()
 	q := db.New(pool)
@@ -123,7 +124,7 @@ func seedAutopilotWithTask(t *testing.T, pool *pgxpool.Pool, taskStatus string) 
 			t.Fatalf("update task status affected %d rows, want 1", n)
 		}
 	}
-	return ap, trigger.ID
+	return ap, trigger.ID, task.ID
 }
 
 // TestScheduledTickQueuedBlocked covers the M-1194 admission behaviour through
@@ -136,8 +137,8 @@ func TestScheduledTickQueuedBlocked(t *testing.T) {
 	svc := &AutopilotService{Queries: db.New(pool)}
 
 	t.Run("queued earlier task blocks the scheduled tick", func(t *testing.T) {
-		ap, triggerID := seedAutopilotWithTask(t, pool, "queued")
-		reason, code, skip := svc.shouldSkipDispatch(ctx, ap, pgtype.UUID{}, triggerID, "schedule")
+		ap, triggerID, _ := seedAutopilotWithTask(t, pool, "queued")
+		reason, code, skip := svc.shouldSkipDispatch(withAutopilotTickSource(ctx, "schedule"), ap, pgtype.UUID{}, triggerID)
 		if !skip {
 			t.Fatalf("scheduled dispatch with a queued task should be skipped, got reason %q", reason)
 		}
@@ -150,15 +151,15 @@ func TestScheduledTickQueuedBlocked(t *testing.T) {
 	})
 
 	t.Run("running task does not block the scheduled tick", func(t *testing.T) {
-		ap, triggerID := seedAutopilotWithTask(t, pool, "running")
-		if _, _, skip := svc.shouldSkipDispatch(ctx, ap, pgtype.UUID{}, triggerID, "schedule"); skip {
+		ap, triggerID, _ := seedAutopilotWithTask(t, pool, "running")
+		if _, _, skip := svc.shouldSkipDispatch(withAutopilotTickSource(ctx, "schedule"), ap, pgtype.UUID{}, triggerID); skip {
 			t.Fatalf("scheduled dispatch with a running task should proceed")
 		}
 	})
 
 	t.Run("finished task does not block the scheduled tick", func(t *testing.T) {
-		ap, triggerID := seedAutopilotWithTask(t, pool, "completed")
-		if _, _, skip := svc.shouldSkipDispatch(ctx, ap, pgtype.UUID{}, triggerID, "schedule"); skip {
+		ap, triggerID, _ := seedAutopilotWithTask(t, pool, "completed")
+		if _, _, skip := svc.shouldSkipDispatch(withAutopilotTickSource(ctx, "schedule"), ap, pgtype.UUID{}, triggerID); skip {
 			t.Fatalf("scheduled dispatch with a finished task should proceed")
 		}
 	})
@@ -166,20 +167,34 @@ func TestScheduledTickQueuedBlocked(t *testing.T) {
 	t.Run("manual dispatch still dispatches with a queued task", func(t *testing.T) {
 		// The fixture owner is the member who created the autopilot and owns
 		// its agent, so it is a genuine clicker for the manual path.
-		ap, triggerID := seedAutopilotWithTask(t, pool, "queued")
+		ap, triggerID, _ := seedAutopilotWithTask(t, pool, "queued")
 		clicker, err := qOwnerForAutopilot(ctx, pool, ap.ID)
 		if err != nil {
 			t.Fatalf("resolve clicker: %v", err)
 		}
-		if _, _, skip := svc.shouldSkipDispatch(ctx, ap, clicker, triggerID, "manual"); skip {
+		if _, _, skip := svc.shouldSkipDispatch(withAutopilotTickSource(ctx, "manual"), ap, clicker, triggerID); skip {
 			t.Fatalf("manual dispatch with a queued task should still proceed")
 		}
 	})
 
 	t.Run("webhook dispatch still dispatches with a queued task", func(t *testing.T) {
-		ap, triggerID := seedAutopilotWithTask(t, pool, "queued")
-		if _, _, skip := svc.shouldSkipDispatch(ctx, ap, pgtype.UUID{}, triggerID, "webhook"); skip {
+		ap, triggerID, _ := seedAutopilotWithTask(t, pool, "queued")
+		if _, _, skip := svc.shouldSkipDispatch(withAutopilotTickSource(ctx, "webhook"), ap, pgtype.UUID{}, triggerID); skip {
 			t.Fatalf("webhook dispatch with a queued task should still proceed")
+		}
+	})
+
+	t.Run("queued retry of a failed task still blocks the scheduled tick", func(t *testing.T) {
+		// A failed parent task whose retry is still queued is exactly the
+		// backlog M-1194 guards against: the tick must not pile up behind it.
+		ap, triggerID, taskID := seedAutopilotWithTask(t, pool, "failed")
+		if _, err := svc.Queries.CreateRetryTask(ctx, db.CreateRetryTaskParams{
+			ID: taskID,
+		}); err != nil {
+			t.Fatalf("create retry task: %v", err)
+		}
+		if _, _, skip := svc.shouldSkipDispatch(withAutopilotTickSource(ctx, "schedule"), ap, pgtype.UUID{}, triggerID); !skip {
+			t.Fatalf("scheduled dispatch with a queued retry task should be skipped")
 		}
 	})
 }
