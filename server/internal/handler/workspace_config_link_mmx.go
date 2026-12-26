@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -47,7 +48,6 @@ func withSyncOptions(ctx context.Context, opts syncOptions) context.Context {
 // workspaceConfigLinkSource reports whether sourceWS is allowed to be a source:
 // it must not itself be linked (no chains).
 func workspaceConfigLinkSourceAllowed(ctx context.Context, h *Handler, sourceWS pgtype.UUID) bool {
-	// source must not itself be linked (no chains)
 	if _, err := h.Queries.GetWorkspaceConfigLink(ctx, sourceWS); err == nil {
 		return false
 	}
@@ -55,9 +55,7 @@ func workspaceConfigLinkSourceAllowed(ctx context.Context, h *Handler, sourceWS 
 }
 
 // translateRuntimeIDForWorkspace maps a runtime profile id from the source
-// workspace to the corresponding profile in the target workspace, using the
-// source_profile_id link created by S1. Returns an invalid UUID when no match
-// is found (the member is left unbound).
+// workspace to the corresponding profile in the target workspace.
 func translateRuntimeIDForWorkspace(ctx context.Context, qtx *db.Queries, sourceRuntimeID pgtype.UUID, targetWS pgtype.UUID) pgtype.UUID {
 	if !sourceRuntimeID.Valid {
 		return pgtype.UUID{}
@@ -71,7 +69,6 @@ func translateRuntimeIDForWorkspace(ctx context.Context, qtx *db.Queries, source
 			return p.ID
 		}
 	}
-	// Fallback: match by display name.
 	src, err := qtx.GetRuntimeProfile(ctx, sourceRuntimeID)
 	if err != nil {
 		return pgtype.UUID{}
@@ -85,9 +82,7 @@ func translateRuntimeIDForWorkspace(ctx context.Context, qtx *db.Queries, source
 }
 
 // translateAgentRuntime maps an agent_runtime id from the source workspace to
-// the corresponding runtime in the target workspace, matching by owner +
-// machine (daemon_id) + provider (and profile_id when set). Returns an
-// invalid UUID when no match is found (member left unbound).
+// the corresponding runtime in the target workspace.
 func translateAgentRuntime(ctx context.Context, qtx *db.Queries, sourceRuntimeID pgtype.UUID, targetWS pgtype.UUID) pgtype.UUID {
 	if !sourceRuntimeID.Valid {
 		return pgtype.UUID{}
@@ -124,9 +119,7 @@ func translateAgentRuntime(ctx context.Context, qtx *db.Queries, sourceRuntimeID
 	return pgtype.UUID{}
 }
 
-// syncTierRoleRegistry copies the source workspace's tier_role registry rows
-// into the target workspace. Idempotent. Name collisions are skipped by
-// default and adopted when opts requests it.
+// syncTierRoleRegistry copies the source workspace's tier_role registry rows.
 func syncTierRoleRegistry(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourceWS, targetWS pgtype.UUID, opts syncOptions) error {
 	srcRoles, err := qtx.ListTierRolesByWorkspace(ctx, sourceWS)
 	if err != nil {
@@ -148,17 +141,32 @@ func syncTierRoleRegistry(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourc
 	}
 	for _, sr := range srcRoles {
 		if existing, ok := tgtBySource[sr.ID.String()]; ok {
-			if existing.Key != sr.Key || existing.Position != sr.Position {
-				_, _ = tx.Exec(ctx, `UPDATE tier_role SET key = $1, position = $2 WHERE id = $3`, sr.Key, sr.Position, existing.ID)
+			newKey := sr.Key
+			if !strings.EqualFold(newKey, existing.Key) {
+				collision := false
+				for _, r := range tgtRoles {
+					if r.ID == existing.ID {
+						continue
+					}
+					if strings.EqualFold(r.Key, newKey) {
+						collision = true
+						break
+					}
+				}
+				if collision {
+					newKey = existing.Key
+					slog.Warn("sync tier roles: rename collision, keeping old key", "key", sr.Key)
+				}
+			}
+			if existing.Key != newKey || existing.Position != sr.Position {
+				_, _ = tx.Exec(ctx, `UPDATE tier_role SET key = $1, position = $2 WHERE id = $3`, newKey, sr.Position, existing.ID)
 			}
 			continue
 		}
 		if existing, ok := tgtByName[strings.ToLower(sr.Key)]; ok {
 			if !opts.AdoptRoles[strings.ToLower(sr.Key)] {
-				// skip by default
 				continue
 			}
-			// adopt: convert existing to managed copy
 			_, _ = tx.Exec(ctx, `UPDATE tier_role SET source_role_id = $1 WHERE id = $2`, sr.ID, existing.ID)
 			if existing.Position != sr.Position {
 				_, _ = tx.Exec(ctx, `UPDATE tier_role SET position = $1 WHERE id = $2`, sr.Position, existing.ID)
@@ -272,8 +280,7 @@ func syncTierRoleRowsForTier(ctx context.Context, qtx *db.Queries, tx pgx.Tx, so
 	}
 }
 
-// syncModelTiers copies the source workspace's model tiers (with members and
-// role rows) into the target workspace. Idempotent.
+// syncModelTiers copies the source workspace's model tiers.
 func syncModelTiers(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourceWS, targetWS pgtype.UUID, opts syncOptions) error {
 	srcTiers, err := qtx.ListModelTiers(ctx, sourceWS)
 	if err != nil {
@@ -298,6 +305,23 @@ func syncModelTiers(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourceWS, t
 		srcIDSet[st.ID.String()] = true
 		runtimeID := translateAgentRuntime(ctx, qtx, st.RuntimeID, targetWS)
 		if existing, ok := tgtBySource[st.ID.String()]; ok {
+			effName := st.Name
+			if !strings.EqualFold(effName, existing.Name) {
+				collision := false
+				for _, t := range tgtTiers {
+					if t.ID == existing.ID {
+						continue
+					}
+					if strings.EqualFold(t.Name, effName) {
+						collision = true
+						break
+					}
+				}
+				if collision {
+					effName = existing.Name
+					slog.Warn("sync tiers: rename collision, keeping old name", "name", st.Name)
+				}
+			}
 			needs := existing.Name != st.Name || existing.Idx != st.Idx ||
 				existing.Provider != st.Provider || existing.Model != st.Model ||
 				existing.Enabled != st.Enabled || existing.ManualOnly != st.ManualOnly ||
@@ -330,7 +354,7 @@ func syncModelTiers(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourceWS, t
 				    allow_fallback = $21, context_ceiling_tokens = $22, cost_model = $23,
 				    cost_config = $24, first_output_timeout_sec = $25, updated_at = now()
 				WHERE id = $26
-			`, st.Name, st.Idx, runtimeID, st.Provider, st.Model, st.ThinkingLevel,
+			`, effName, st.Idx, runtimeID, st.Provider, st.Model, st.ThinkingLevel,
 				st.ServiceTier, st.Cost, st.Quality, st.ProviderSlots, st.Enabled,
 				st.Roles, st.ManualOnly, st.QuotaKind, st.IsFree, st.AutoPick,
 				st.QuotaKinds, st.CtxMaxTokens, st.CompactAtPct, st.CustomArgs,
@@ -342,12 +366,9 @@ func syncModelTiers(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourceWS, t
 		}
 		if existing, ok := tgtByName[strings.ToLower(st.Name)]; ok {
 			if !opts.AdoptTiers[strings.ToLower(st.Name)] {
-				// skip by default
 				continue
 			}
-			// adopt: convert existing to managed copy
 			_, _ = tx.Exec(ctx, `UPDATE model_tier SET source_tier_id = $1, updated_at = now() WHERE id = $2`, st.ID, existing.ID)
-			// sync fields
 			_, _ = tx.Exec(ctx, `
 				UPDATE model_tier
 				SET name = $1, idx = $2, runtime_id = $3, provider = $4, model = $5,
@@ -368,7 +389,6 @@ func syncModelTiers(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourceWS, t
 			syncTierRoleRowsForTier(ctx, qtx, tx, st.ID, existing.ID, targetWS)
 			continue
 		}
-		// create copy
 		row, err := qtx.CreateModelTier(ctx, db.CreateModelTierParams{
 			WorkspaceID:           targetWS,
 			Name:                  st.Name,
@@ -405,7 +425,6 @@ func syncModelTiers(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourceWS, t
 		syncTierMembers(ctx, qtx, tx, st.ID, row.ID, targetWS)
 		syncTierRoleRowsForTier(ctx, qtx, tx, st.ID, row.ID, targetWS)
 	}
-	// disable copies whose source was deleted
 	for _, t := range tgtTiers {
 		if !t.SourceTierID.Valid {
 			continue
@@ -475,12 +494,9 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "cannot link a workspace to itself")
 		return
 	}
-	srcCaller, ok := h.requireWorkspaceRole(w, r, srcWS, "source workspace not found", "owner", "admin")
-	if !ok {
+	if _, ok := h.requireWorkspaceRole(w, r, srcWS, "source workspace not found", "owner", "admin"); !ok {
 		return
 	}
-	_ = srcCaller
-	// D6: caller must own runtimes in both workspaces.
 	if !callerOwnsRuntime(r, h, wsUUID, caller.UserID) || !callerOwnsRuntime(r, h, srcUUID, caller.UserID) {
 		writeError(w, http.StatusForbidden, "runtime ownership required")
 		return
@@ -489,8 +505,6 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusConflict, "source workspace is itself linked (no chains)")
 		return
 	}
-
-	// target must not already be a source for another workspace (no chains)
 	links, err := h.Queries.GetWorkspaceConfigLinkBySource(r.Context(), wsUUID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to link")
@@ -509,22 +523,34 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		opts.AdoptRoles[strings.ToLower(strings.TrimSpace(n))] = true
 	}
 
-	// detach old copies only if re-linking to a different source
-	if existing, err := h.Queries.GetWorkspaceConfigLink(r.Context(), wsUUID); err == nil {
-		if existing.SourceWorkspaceID == srcUUID {
-			// same source: just re-sync, do not detach
-			ctx := withSyncOptions(r.Context(), opts)
-			if err := syncWorkspaceConfigTx(ctx, h, srcUUID, wsUUID); err != nil {
-				writeError(w, http.StatusInternalServerError, "sync failed")
-				return
-			}
-			writeJSON(w, http.StatusOK, existing)
+	// same source: just re-sync, do not detach
+	if existing, err := h.Queries.GetWorkspaceConfigLink(r.Context(), wsUUID); err == nil && existing.SourceWorkspaceID == srcUUID {
+		ctx := withSyncOptions(r.Context(), opts)
+		if err := syncWorkspaceConfigTx(ctx, h, srcUUID, wsUUID); err != nil {
+			writeError(w, http.StatusInternalServerError, "sync failed")
 			return
 		}
-		detachCopies(r.Context(), h, existing.SourceWorkspaceID, wsUUID)
-		_, _ = h.Queries.DeleteWorkspaceConfigLink(r.Context(), wsUUID)
+		writeJSON(w, http.StatusOK, existing)
+		return
 	}
-	row, err := h.Queries.CreateWorkspaceConfigLink(r.Context(), db.CreateWorkspaceConfigLinkParams{
+
+	// Re-link in one transaction: detach, upsert link, sync.
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to link")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	if existing, err := qtx.GetWorkspaceConfigLink(r.Context(), wsUUID); err == nil {
+		detachCopies(r.Context(), h, tx, existing.SourceWorkspaceID, wsUUID)
+		if _, err := qtx.DeleteWorkspaceConfigLink(r.Context(), wsUUID); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to link")
+			return
+		}
+	}
+	row, err := qtx.CreateWorkspaceConfigLink(r.Context(), db.CreateWorkspaceConfigLinkParams{
 		WorkspaceID:       wsUUID,
 		SourceWorkspaceID: srcUUID,
 	})
@@ -532,11 +558,18 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "failed to link")
 		return
 	}
-	ctx := withSyncOptions(r.Context(), opts)
-	if err := syncWorkspaceConfigTx(ctx, h, srcUUID, wsUUID); err != nil {
-		// rollback link on sync failure (transactional: no partial link with 200)
-		_, _ = h.Queries.DeleteWorkspaceConfigLink(r.Context(), wsUUID)
+	if err := syncTierRoleRegistry(r.Context(), qtx, tx, srcUUID, wsUUID, opts); err != nil {
+		_, _ = qtx.DeleteWorkspaceConfigLink(r.Context(), wsUUID)
 		writeError(w, http.StatusInternalServerError, "sync failed")
+		return
+	}
+	if err := syncModelTiers(r.Context(), qtx, tx, srcUUID, wsUUID, opts); err != nil {
+		_, _ = qtx.DeleteWorkspaceConfigLink(r.Context(), wsUUID)
+		writeError(w, http.StatusInternalServerError, "sync failed")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to link")
 		return
 	}
 	writeJSON(w, http.StatusOK, row)
@@ -557,7 +590,7 @@ func (h *Handler) DeleteWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if existing, err := h.Queries.GetWorkspaceConfigLink(r.Context(), wsUUID); err == nil {
-		detachCopies(r.Context(), h, existing.SourceWorkspaceID, wsUUID)
+		detachCopies(r.Context(), h, nil, existing.SourceWorkspaceID, wsUUID)
 	}
 	_, _ = h.Queries.DeleteWorkspaceConfigLink(r.Context(), wsUUID)
 	w.WriteHeader(http.StatusNoContent)
@@ -592,7 +625,8 @@ func (h *Handler) PreviewWorkspaceConfigLink(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	workspaceID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found"); !ok {
+	caller, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin")
+	if !ok {
 		return
 	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
@@ -604,6 +638,13 @@ func (h *Handler) PreviewWorkspaceConfigLink(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	if _, ok := h.requireWorkspaceRole(w, r, srcWS, "source workspace not found", "owner", "admin"); !ok {
+		return
+	}
+	if !callerOwnsRuntime(r, h, wsUUID, caller.UserID) || !callerOwnsRuntime(r, h, srcUUID, caller.UserID) {
+		writeError(w, http.StatusForbidden, "runtime ownership required")
+		return
+	}
 	preview, err := previewWorkspaceConfig(r.Context(), h, srcUUID, wsUUID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "preview failed")
@@ -613,14 +654,14 @@ func (h *Handler) PreviewWorkspaceConfigLink(w http.ResponseWriter, r *http.Requ
 }
 
 type workspaceConfigPreviewRole struct {
-	Key      string `json:"key"`
-	Action   string `json:"action"` // create | skip | update
-	Adoptable bool  `json:"adoptable"`
+	Key       string `json:"key"`
+	Action    string `json:"action"`
+	Adoptable bool   `json:"adoptable"`
 }
 
 type workspaceConfigPreviewTier struct {
 	Name         string `json:"name"`
-	Action       string `json:"action"` // create | skip | update
+	Action       string `json:"action"`
 	Adoptable    bool   `json:"adoptable"`
 	RuntimeBound bool   `json:"runtime_bound"`
 }
@@ -677,11 +718,11 @@ func previewWorkspaceConfig(ctx context.Context, h *Handler, sourceWS, targetWS 
 		tgtTierByName[strings.ToLower(t.Name)] = t
 	}
 	for _, st := range srcTiers {
-		runtimeBound := false
-		if rt := translateAgentRuntime(ctx, h.Queries, st.RuntimeID, targetWS); rt.Valid {
-			runtimeBound = true
-		} else if !st.RuntimeID.Valid {
-			runtimeBound = true
+		runtimeBound := true
+		if st.RuntimeID.Valid {
+			if rt := translateAgentRuntime(ctx, h.Queries, st.RuntimeID, targetWS); !rt.Valid {
+				runtimeBound = false
+			}
 		}
 		if _, ok := tgtTierBySource[st.ID.String()]; ok {
 			out.Tiers = append(out.Tiers, workspaceConfigPreviewTier{Name: st.Name, Action: "update", Adoptable: false, RuntimeBound: runtimeBound})
@@ -724,27 +765,58 @@ func syncWorkspaceConfigTx(ctx context.Context, h *Handler, sourceWS, targetWS p
 	return syncWorkspaceConfig(ctx, h, sourceWS, targetWS)
 }
 
+// syncWorkspaceConfigOnDaemonRegister is the one-line hook called from
+// DaemonRegister for S3 config sync on registration.
+func syncWorkspaceConfigOnDaemonRegister(ctx context.Context, h *Handler, ws pgtype.UUID) {
+	if !featureflags.MmxSharedConfigEnabled(ctx, h.FeatureFlags) {
+		return
+	}
+	if link, err := h.Queries.GetWorkspaceConfigLink(ctx, ws); err == nil {
+		if err := syncWorkspaceConfig(ctx, h, link.SourceWorkspaceID, ws); err != nil {
+			slog.Warn("sync on registration failed", "error", err, "target", ws)
+		}
+	}
+	for _, target := range linkedWorkspacesForSource(ctx, h, ws) {
+		if err := syncWorkspaceConfig(ctx, h, ws, target); err != nil {
+			slog.Warn("sync on registration failed", "error", err, "source", ws, "target", target)
+		}
+	}
+}
+
+// StartWorkspaceConfigRepairLoop runs periodic repair of linked workspace configs.
+func StartWorkspaceConfigRepairLoop(ctx context.Context, h *Handler) {
+	ticker := time.NewTicker(10 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			RepairWorkspaceConfigLinks(ctx, h)
+		}
+	}
+}
+
 // RepairWorkspaceConfigLinks re-syncs every linked workspace (periodic repair).
 func RepairWorkspaceConfigLinks(ctx context.Context, h *Handler) {
 	if !featureflags.MmxSharedConfigEnabled(ctx, h.FeatureFlags) {
 		return
 	}
-	rows, err := h.Queries.GetWorkspaceConfigLinkBySource(ctx, pgtype.UUID{}) // placeholder, not valid
-	_ = rows
-	_ = err
-	// We need all links, not by source. Fall back to scanning via DB.
-	// Use a raw query.
 	r, err := h.DB.Query(ctx, `SELECT workspace_id, source_workspace_id FROM workspace_config_link`)
 	if err != nil {
+		slog.Warn("repair: list links failed", "error", err)
 		return
 	}
 	defer r.Close()
 	for r.Next() {
 		var ws, src pgtype.UUID
 		if err := r.Scan(&ws, &src); err != nil {
+			slog.Warn("repair: scan failed", "error", err)
 			continue
 		}
-		_ = syncWorkspaceConfig(ctx, h, src, ws)
+		if err := syncWorkspaceConfig(ctx, h, src, ws); err != nil {
+			slog.Warn("repair: sync failed", "error", err, "target", ws)
+		}
 	}
 }
 
@@ -761,9 +833,16 @@ func callerOwnsRuntime(r *http.Request, h *Handler, ws pgtype.UUID, userID pgtyp
 	return false
 }
 
-func detachCopies(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.UUID) {
-	_, _ = h.DB.Exec(ctx, `UPDATE model_tier SET source_tier_id = NULL, updated_at = now() WHERE workspace_id = $1 AND source_tier_id IS NOT NULL`, targetWS)
-	_, _ = h.DB.Exec(ctx, `UPDATE tier_role SET source_role_id = NULL WHERE workspace_id = $1 AND source_role_id IS NOT NULL`, targetWS)
+func detachCopies(ctx context.Context, h *Handler, tx pgx.Tx, sourceWS, targetWS pgtype.UUID) {
+	exec := func(sql string, args ...any) {
+		if tx != nil {
+			_, _ = tx.Exec(ctx, sql, args...)
+		} else {
+			_, _ = h.DB.Exec(ctx, sql, args...)
+		}
+	}
+	exec(`UPDATE model_tier SET source_tier_id = NULL, updated_at = now() WHERE workspace_id = $1 AND source_tier_id IS NOT NULL`, targetWS)
+	exec(`UPDATE tier_role SET source_role_id = NULL WHERE workspace_id = $1 AND source_role_id IS NOT NULL`, targetWS)
 }
 
 func stringSliceEqual(a, b []string) bool {

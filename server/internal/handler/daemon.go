@@ -29,7 +29,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -1229,15 +1228,9 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("daemon registered", "workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID, "runtimes_count", len(resp))
 
-	// S3 (M-1135): sync linked workspaces on runtime registration, so runtime
-	// ids can be translated and stale copies repaired.
-	if featureflags.MmxSharedConfigEnabled(r.Context(), h.FeatureFlags) {
-		wsUUID2 := parseUUID(req.WorkspaceID)
-		if link, err := h.Queries.GetWorkspaceConfigLink(r.Context(), wsUUID2); err == nil {
-			_ = syncWorkspaceConfig(r.Context(), h, link.SourceWorkspaceID, wsUUID2)
-		}
-		syncLinkedWorkspaces(r.Context(), h, wsUUID2)
-	}
+	// S3 (M-1135): sync linked workspaces on runtime registration.
+	wsUUID2 := parseUUID(req.WorkspaceID)
+	syncWorkspaceConfigOnDaemonRegister(r.Context(), h, wsUUID2)
 
 	// The event reaches every member of the workspace, so it only asks clients
 	// to refetch; the list endpoint applies runtime visibility.

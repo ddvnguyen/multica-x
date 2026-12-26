@@ -2155,6 +2155,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// S3 (M-1135): workspace config inheritance link.
 					r.Get("/config-link", h.GetWorkspaceConfigLink)
 					r.Get("/config-link/preview", h.PreviewWorkspaceConfigLink)
+					r.Get("/config-link/preview", h.PreviewWorkspaceConfigLink)
 					r.With(h.RequireMmxTiers).Get("/tiers/{tierId}/members", h.ListModelTierMembers)
 					r.Get("/presets", h.ListAgentPresets)
 					// Installed Plugins are member-visible so a member can
