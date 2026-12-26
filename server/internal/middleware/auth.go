@@ -125,6 +125,9 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 			// fixed in #4313.
 			r.Header.Del("X-Agent-ID")
 			r.Header.Del("X-Task-ID")
+			// X-MMX-Acting-For-User-ID is server-set only: a client may send
+			// X-MMX-Owner-Request, but never the resolved acting user.
+			r.Header.Del("X-MMX-Acting-For-User-ID")
 
 			tokenString, fromCookie := extractToken(r)
 			if tokenString == "" {
@@ -265,8 +268,27 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				if at.AdminScope {
 					r.Header.Set("X-Actor-Scope", "admin")
 				}
+				// M-1195: honour an Owner-requested mark only when the token has
+				// the switch on and its creator is still a workspace owner.
+				actingFor := ""
+				if at.ActForCreator && r.Header.Get("X-MMX-Owner-Request") == "1" {
+					member, merr := queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
+						UserID:      at.UserID,
+						WorkspaceID: at.WorkspaceID,
+					})
+					if merr == nil && member.Role == "owner" {
+						actingFor = userID
+					}
+				}
+				if actingFor != "" {
+					r.Header.Set("X-MMX-Acting-For-User-ID", actingFor)
+				}
 				go queries.UpdateAgentTokenLastUsed(context.Background(), at.ID)
-				next.ServeHTTP(w, r)
+				ctx := r.Context()
+				if actingFor != "" {
+					ctx = context.WithValue(ctx, actingForUserKey{}, actingFor)
+				}
+				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
 
@@ -507,6 +529,9 @@ func MCPAuthWithPublicURL(queries *db.Queries, patCache *auth.PATCache, publicAP
 			r.Header.Del("X-Actor-Scope")
 			r.Header.Del("X-Agent-ID")
 			r.Header.Del("X-Task-ID")
+			// X-MMX-Acting-For-User-ID is server-set only: a client may send
+			// X-MMX-Owner-Request, but never the resolved acting user.
+			r.Header.Del("X-MMX-Acting-For-User-ID")
 			r.Header.Del("X-User-ID")
 			r.Header.Del("X-User-Email")
 
@@ -630,4 +655,19 @@ func mcpResourceMetadataURL(publicAPIURL string, r *http.Request) string {
 		return "/.well-known/oauth-protected-resource" + reqPath
 	}
 	return origin + "/.well-known/oauth-protected-resource" + reqPath
+}
+
+// Acting-for-user context helpers (M-1195). The auth middleware sets these
+// when an approved mag_ token carries a valid Owner-request mark.
+type actingForUserKey struct{}
+
+func WithActingForUser(ctx context.Context, userID string) context.Context {
+	return context.WithValue(ctx, actingForUserKey{}, userID)
+}
+
+func ActingForUserIDFromContext(ctx context.Context) string {
+	if v, ok := ctx.Value(actingForUserKey{}).(string); ok {
+		return v
+	}
+	return ""
 }

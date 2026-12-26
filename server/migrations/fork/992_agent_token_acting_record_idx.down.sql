@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS agent_token_acting_record_token_idx;

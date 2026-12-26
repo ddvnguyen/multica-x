@@ -574,6 +574,16 @@ func (s *TaskService) resolveOriginatorForIssueTask(ctx context.Context, issue d
 // authorization is unaffected. agentAuthoredSource labels the agent-authored
 // trigger comment case (see attributionFromTriggerComment).
 func (s *TaskService) attributionForIssueTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, agentAuthoredSource attribution.Source, actorUserID pgtype.UUID) attribution.Result {
+	// M-1195: an approved mag_ token acting for its creator (Owner) threads
+	// that person in as the accountable human even though the immediate actor
+	// is an agent. The auth middleware records it on the request context.
+	if !actorUserID.Valid {
+		if id := middleware.ActingForUserIDFromContext(ctx); id != "" {
+			if u, err := util.ParseUUID(id); err == nil {
+				actorUserID = u
+			}
+		}
+	}
 	// A direct member action is the accountable human AND originator, ahead of any
 	// trigger comment, origin, or rule (MUL-4302 §4/§5). This covers assign/promote,
 	// a manual autopilot trigger, and a manual rerun — the last of which may INHERIT

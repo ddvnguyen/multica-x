@@ -2595,6 +2595,9 @@ func commentEnqueueFailureReason(err error) DispatchReasonCode {
 	if errors.Is(err, service.ErrExplicitTierUnavailable) {
 		return ReasonTierUnavailable
 	}
+	if errors.Is(err, service.ErrRoleAccessDenied) {
+		return ReasonInvocationNotAllowed
+	}
 	return ReasonInternalError
 }
 

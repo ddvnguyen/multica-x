@@ -48,6 +48,11 @@ var (
 	errRoleAccessDenied = errors.New("role is not accessible to this member")
 )
 
+// ErrRoleAccessDenied is the exported sentinel for callers that need to map
+// a refused Role pick to a wire reason (M-1195).
+var ErrRoleAccessDenied = errRoleAccessDenied
+
+
 // roleTierCandidates loads the Role's auto-pickable tiers from the M-497
 // role-keyed index and returns them ordered by that role's idx (then creation
 // order, then id for a stable tie-break). Eligibility reads the role row's
