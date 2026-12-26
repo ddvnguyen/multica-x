@@ -648,27 +648,3 @@ func mcpResourceMetadataURL(publicAPIURL string, r *http.Request) string {
 	}
 	return origin + "/.well-known/oauth-protected-resource" + reqPath
 }
-
-// Acting-for-user context helpers (M-1195). The auth middleware sets these
-// when an approved mag_ token carries a valid Owner-request mark.
-type actingForUserKey struct{}
-
-func WithActingForUser(ctx context.Context, userID string) context.Context {
-	return context.WithValue(ctx, actingForUserKey{}, userID)
-}
-
-func ActingForUserIDFromContext(ctx context.Context) string {
-	if v, ok := ctx.Value(actingForUserKey{}).(string); ok {
-		return v
-	}
-	return ""
-}
-
-type actingForTokenIDKey struct{}
-
-func ActingForTokenIDFromContext(ctx context.Context) string {
-	if v, ok := ctx.Value(actingForTokenIDKey{}).(string); ok {
-		return v
-	}
-	return ""
-}
