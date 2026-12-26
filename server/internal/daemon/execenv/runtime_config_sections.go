@@ -508,7 +508,7 @@ func writeShellSafety(b *strings.Builder, kind taskKind) {
 	if kind == kindQuickCreate {
 		return
 	}
-	b.WriteString("Commits use the user's configured Git identity; keep it unless asked. For a requested override in a managed checkout use `git config --worktree user.name` / `user.email` — plain or `--local` config can leak into a shared cache; never change the global identity.\n\n")
+	b.WriteString("Commits use the user's configured Git identity, or the per-run agent identity when agent GitHub identity is active (injected via `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL` and `GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL`); keep it unless asked. For a requested override in a managed checkout use `git config --worktree user.name` / `user.email` — plain or `--local` config can leak into a shared cache; never change the global identity.\n\n")
 	b.WriteString("A `## Managed Git Identity` block in the per-turn message overrides this rule.\n\n")
 	// refs/stash belongs to the shared repository cache, not to a worktree, so
 	// every agent checkout of one repo pushes and pops the same list (MUL-8989:

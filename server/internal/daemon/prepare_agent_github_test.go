@@ -56,6 +56,12 @@ func TestPrepareAgentGitHubIdentity_MintsAndWritesFiles(t *testing.T) {
 	if !strings.Contains(string(gitConfig), "Builder (mmx)") {
 		t.Fatalf("gitconfig missing author: %s", gitConfig)
 	}
+	if env["GIT_AUTHOR_NAME"] != "Builder (mmx)" || env["GIT_COMMITTER_NAME"] != "Builder (mmx)" {
+		t.Fatalf("missing git identity env: %#v", env)
+	}
+	if env["GIT_AUTHOR_EMAIL"] == "" || env["GIT_COMMITTER_EMAIL"] == "" {
+		t.Fatalf("missing git identity email: %#v", env)
+	}
 	hookPath := filepath.Join(tempDir, "agent-github", "git-hooks", "prepare-commit-msg")
 	hook, err := os.ReadFile(hookPath)
 	if err != nil {
@@ -88,5 +94,8 @@ func TestPrepareAgentGitHubIdentity_BrokerDown_NoHostsFile(t *testing.T) {
 	hostsPath := filepath.Join(tempDir, "agent-github", "gh-config", "hosts.yml")
 	if _, err := os.Stat(hostsPath); !os.IsNotExist(err) {
 		t.Fatalf("hosts.yml should not exist when broker down, stat err=%v", err)
+	}
+	if env["GIT_AUTHOR_NAME"] != "Builder (mmx)" || env["GIT_COMMITTER_NAME"] != "Builder (mmx)" {
+		t.Fatalf("missing git identity env when broker down: %#v", env)
 	}
 }
