@@ -12283,13 +12283,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		}
 	}()
 	defer func() {
-		if lease := d.runLeaseForTask(taskID); lease != nil && lease.isExpired() {
-			finalResult.Status = "lease_expired"
-			if finalResult.Error == "" {
-				finalResult.Error = "run lease expired without extension"
-			}
-			finalErr = nil
-		}
+		d.applyLeaseExpired(&finalResult, &finalErr, taskID)
 	}()
 	phaseRecorder := taskPhaseRecorderFromContext(ctx)
 	// Wrap the caller's ctx so the idle watchdog (below) can interrupt both

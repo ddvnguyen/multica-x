@@ -36,3 +36,16 @@ func (d *Daemon) startRunLeaseSupervisor(ctx context.Context, agentCtx context.C
 	}()
 	return done
 }
+
+
+// applyLeaseExpired rewrites the terminal result when the run's lease expired.
+// Fork-owned (M-1192).
+func (d *Daemon) applyLeaseExpired(finalResult *agent.Result, finalErr *error, taskID string) {
+	if lease := d.runLeaseForTask(taskID); lease != nil && lease.isExpired() {
+		finalResult.Status = "lease_expired"
+		if finalResult.Error == "" {
+			finalResult.Error = "run lease expired without extension"
+		}
+		*finalErr = nil
+	}
+}
