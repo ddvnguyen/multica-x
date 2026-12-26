@@ -53,6 +53,7 @@ const (
 	freebuffReadyTimeout     = 30 * time.Second
 	freebuffPollInterval     = time.Second
 	freebuffTurnStartTimeout = 90 * time.Second
+	freebuffModelCatalogWait = 10 * time.Second
 	freebuffStopGrace        = 5 * time.Second
 	freebuffDrainQuiet       = 150 * time.Millisecond
 )
@@ -346,6 +347,31 @@ func (b *freebuffBackend) run(ctx context.Context, c freebuffClient, prompt stri
 		}
 	}
 	if !resumed {
+		// The engine only accepts an opaque m-* model id once its server
+		// catalog has loaded (freebuffCatalog.refresh() is async at start).
+		// Creating the thread 195 ms after `listening` therefore raced the
+		// catalog and failed with HTTP 400 "invalid model". Wait (bounded)
+		// for the catalog first; if the requested model is not in it, fail
+		// naming both the model and the catalog instead of burning a turn.
+		if opts.Model != "" {
+			catalogCtx, cancel := context.WithTimeout(ctx, freebuffModelCatalogWait)
+			cat, err := c.ModelCatalog(catalogCtx)
+			cancel()
+			if err != nil {
+				return fail("failed", "freebuff model %q: catalog unavailable: %v", opts.Model, err)
+			}
+			found := false
+			ids := make([]string, 0, len(cat.Models))
+			for _, m := range cat.Models {
+				ids = append(ids, m.ID)
+				if m.ID == opts.Model {
+					found = true
+				}
+			}
+			if !found {
+				return fail("failed", "freebuff model %q not in catalog (%s)", opts.Model, strings.Join(ids, ", "))
+			}
+		}
 		t, err := c.CreateThreadWithModel(ctx, opts.Cwd, opts.Model)
 		if err != nil {
 			var apiErr *freebuffAPIError

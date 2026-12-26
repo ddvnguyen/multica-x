@@ -17,19 +17,22 @@ import (
 // starts a scripted turn: the events are delivered on the stream and the
 // thread snapshot flips from running to idle.
 type fakeFreebuff struct {
-	mu          sync.Mutex
-	authed      bool
-	threads     map[string]*freebuffrt.Thread
-	events      chan freebuffrt.Event
-	script      []string
-	outcome     string
-	stopped     bool
-	posted      string
-	createCwd   string
-	createModel string
-	eventsErr   error
-	createErr   error
-	holdTurn    bool
+	mu           sync.Mutex
+	authed       bool
+	threads      map[string]*freebuffrt.Thread
+	events       chan freebuffrt.Event
+	script       []string
+	outcome      string
+	stopped      bool
+	posted       string
+	createCwd    string
+	createModel  string
+	eventsErr    error
+	createErr    error
+	holdTurn     bool
+	catalog      freebuffrt.ModelCatalog
+	catalogErr   error
+	catalogDelay time.Duration
 }
 
 func newFakeFreebuff() *fakeFreebuff {
@@ -62,6 +65,29 @@ func (f *fakeFreebuff) CreateThreadWithModel(_ context.Context, cwd, model strin
 	t := &freebuffrt.Thread{ID: "t1", TurnState: "idle", Model: modelPtr}
 	f.threads[t.ID] = t
 	return *t, nil
+}
+
+func (f *fakeFreebuff) ModelCatalog(ctx context.Context) (freebuffrt.ModelCatalog, error) {
+	if f.catalogDelay > 0 {
+		select {
+		case <-time.After(f.catalogDelay):
+		case <-ctx.Done():
+			return freebuffrt.ModelCatalog{}, ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.catalogErr != nil {
+		return freebuffrt.ModelCatalog{}, f.catalogErr
+	}
+	if len(f.catalog.Models) == 0 && f.catalog.Models == nil {
+		// Default catalog covers the model ids used by the existing tests so
+		// the pre-create catalog gate does not reject them.
+		return freebuffrt.ModelCatalog{Models: []freebuffrt.ModelCatalogEntry{
+			{ID: "luna"}, {ID: "solar"}, {ID: "m"}, {ID: ""},
+		}}, nil
+	}
+	return f.catalog, nil
 }
 
 func (f *fakeFreebuff) GetThread(_ context.Context, id string) (freebuffrt.Thread, error) {
