@@ -140,10 +140,14 @@ wins on collision).
 - **System instruction (M-199):** references `CODEBUDDY.md` only, never
   `AGENTS.md`.
 - **Slot handling (M-1197):** when a Freebuff session slot is held by another
-  thread ("slot-taken"), the bridge calls `POST /api/thread/<own tid>/freebuff/take-slot`
-  (Freebuff's "Use it here") and retries, but only when no other Desktop thread
-  in the account state is currently `running` — a takeover can never cut a live
-  run. Otherwise it keeps the existing retry/fail path. Thread reuse is keyed by
+  thread ("slot-taken"), the bridge checks the desktop live via
+  `GET /api/projects` for any thread other than its own with
+  `turnState === "running"` — this sees concurrent runs, the Desktop lane and UI
+  tabs, not just the startup state file. Only when none is running does it call
+  `POST /api/thread/<own tid>/freebuff/take-slot` (Freebuff's "Use it here")
+  and retry; a failed `/api/projects` read is treated as "running" (fail
+  closed), so a takeover can never cut a live run. Otherwise it keeps the
+  existing retry/fail path. Thread reuse is keyed by
   `(FREEBUFF_DESKTOP_SCOPE, model)`: each conversation gets its own thread and
   project directory (`HOME_DIR/scopes/<scope>`); legacy per-model state is
   retired. Missing `FREEBUFF_DESKTOP_SCOPE` fails closed (no reuse).
