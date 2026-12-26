@@ -248,7 +248,7 @@ jobs:
   frontend-typecheck:
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.light_runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 30
     env:
       # Pin turbo's filesystem cache somewhere actions/cache can address.
@@ -268,7 +268,7 @@ jobs:
           # Hosted jobs round-trip the pnpm store through actions/cache. On
           # self-hosted the store persists on the runner disk, so the tarball
           # round-trip is pure overhead and is skipped.
-          cache: ${{ needs.changes.outputs.light_self_hosted != 'true' && 'pnpm' || '' }}
+          cache: ${{ needs.changes.outputs.self_hosted != 'true' && 'pnpm' || '' }}
 
       # Self-hosted runners share one warm pnpm store and one turbo cache on
       # the runner disk. An unreviewed dependency change (new lockfile entry)
@@ -276,7 +276,7 @@ jobs:
       # instead.
       - name: Configure cache directories
         env:
-          SELF_HOSTED: ${{ needs.changes.outputs.light_self_hosted }}
+          SELF_HOSTED: ${{ needs.changes.outputs.self_hosted }}
           UNREVIEWED_DEPS: ${{ needs.changes.outputs.unreviewed_deps }}
         run: |
           if [ "$SELF_HOSTED" != "true" ]; then
@@ -312,7 +312,7 @@ jobs:
       # GitHub scopes caches by branch: a PR reads main's entries (so unchanged
       # tasks hit on the first push) and writes its own (so re-pushes hit too).
       - name: Restore turbo cache
-        if: needs.changes.outputs.light_self_hosted != 'true'
+        if: needs.changes.outputs.self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .turbo/cache
@@ -2012,7 +2012,7 @@ jobs:
   script-checks:
     needs: changes
     if: ${{ needs.changes.outputs.scripts == 'true' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.light_runner) }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

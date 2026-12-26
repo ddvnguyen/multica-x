@@ -64,7 +64,7 @@ ssh flip5-server-03 'tail -f /mnt/workspace/runners/2/runner.log'
 Two self-hosted pools share the allowlist/fork guard in `scripts/ci-scope.mjs`:
 
 - **`CI_RUNNER`** (`self-hosted,linux,mmx`): container-capable x64 pool on `server-01`. `mmx` label → `container_capable: true` (may run `mmx-firewall`). Build/quality/container jobs use `needs.changes.outputs.runner`.
-- **`CI_RUNNER_LIGHT`** (`self-hosted,linux,mmx-light`): non-container ARM64 pool on the phones (`flip5-runner-1/2` on `server-03`, `mmx-s2-1` on `server-02`). Chosen by `scripts/ci-scope-light.mjs` for lint/typecheck/docs/script jobs (`frontend-lint`, `frontend-typecheck`, `vscode-extension`, `docs-test`, `script-checks`); `frontend-test` and `frontend-views-test` stay on the container-capable `mmx` pool. Labels are validated to never include `mmx`; malformed values fail closed to `ubuntu-latest`. When the variable is unset, light jobs keep using `CI_RUNNER`.
+- **`CI_RUNNER_LIGHT`** (`self-hosted,linux,mmx-light`): non-container ARM64 pool on the phones (`flip5-runner-1/2` on `server-03`, `mmx-s2-1` on `server-02`). Chosen by `scripts/ci-scope-light.mjs` for lint/docs jobs (`frontend-lint`, `vscode-extension`, `docs-test`); `frontend-typecheck` runs on the container-capable `mmx` pool (OOM on ARM64), `script-checks` runs on `ubuntu-latest` (needs Docker), and `frontend-test`/`frontend-views-test` stay on the container-capable `mmx` pool. Labels are validated to never include `mmx`; malformed values fail closed to `ubuntu-latest`. When the variable is unset, light jobs keep using `CI_RUNNER`.
 - **Unreviewed deps in PR** → per-run scratch cache directories on self-hosted runners.
 
 ## References

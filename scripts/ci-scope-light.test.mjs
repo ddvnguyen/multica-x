@@ -97,7 +97,7 @@ const headings = [...jobSource.matchAll(/^  ([\w-]+):$/gm)];
 const jobs = Object.fromEntries(headings.map((match, index) => [
   match[1], jobSource.slice(match.index, headings[index + 1]?.index),
 ]));
-const lightJobs = ["frontend-lint", "frontend-typecheck", "vscode-extension"];
+const lightJobs = ["frontend-lint", "vscode-extension"];
 
 test("changes job emits light runner outputs from the runner step", () => {
   assert.match(jobs.changes, /^      light_runner: \$\{\{ steps\.runner\.outputs\.light_runner \}\}$/m);
@@ -120,10 +120,9 @@ test("lint and unit jobs use the light runner and light cache flags", () => {
   }
 });
 
-test("docs and script jobs use the light runner", () => {
-  for (const job of ["docs-test", "script-checks"]) {
-    assert.match(jobs[job], /^    runs-on: \$\{\{ fromJSON\(needs\.changes\.outputs\.light_runner\) \}\}$/m, job);
-  }
+test("docs job uses the light runner and script-checks uses ubuntu-latest", () => {
+  assert.match(jobs["docs-test"], /^    runs-on: \$\{\{ fromJSON\(needs\.changes\.outputs\.light_runner\) \}\}$/m);
+  assert.match(jobs["script-checks"], /^    runs-on: ubuntu-latest$/m);
 });
 
 test("container and build jobs stay on the main mmx runner", () => {
