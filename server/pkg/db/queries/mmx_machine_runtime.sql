@@ -89,6 +89,25 @@ WHERE queued.status = 'queued'
       END
   )::text = sqlc.arg('runtime_key')::text;
 
+-- name: CountMMXCommittedTasksByDaemon :one
+-- Rows that hold, or will take, one of a daemon's execution slots: dispatched
+-- and running, plus queued non-parked, across every workspace and runtime the
+-- daemon serves. waiting_local_directory rows are left out because the daemon
+-- releases the slot while they wait. NULL exclude_id counts every queued row.
+SELECT count(*)
+FROM agent_task_queue task
+JOIN agent_runtime r ON r.id = task.runtime_id
+WHERE r.owner_id = sqlc.arg('owner_id')
+  AND r.daemon_id = sqlc.arg('daemon_id')
+  AND (
+      task.status IN ('dispatched', 'running')
+      OR (
+          task.status = 'queued'
+          AND NOT task.tier_parked
+          AND (sqlc.narg('exclude_id')::uuid IS NULL OR task.id <> sqlc.narg('exclude_id')::uuid)
+      )
+  );
+
 -- name: ListMMXMachineRuntimeIDs :many
 SELECT r.id
 FROM agent_runtime r

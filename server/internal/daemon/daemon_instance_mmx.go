@@ -19,6 +19,8 @@ func (d *Daemon) initInstanceMMX() {
 	d.instanceID = uuid.NewString()
 	d.client.SetInstanceID(d.instanceID)
 	setClaimInstanceStampMMX(d.instanceID, nil)
+	// M-1190: registration reports how many runs this daemon executes at once.
+	registerSlotsMMX.Store(int64(d.cfg.MaxConcurrentTasks))
 }
 
 // capturePeerInstanceMMX reports the predecessor generation as alive only

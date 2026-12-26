@@ -1649,6 +1649,7 @@ type RegisterResponse struct {
 
 func (c *Client) Register(ctx context.Context, req map[string]any) (*RegisterResponse, error) {
 	var resp RegisterResponse
+	req = stampRegisterBodyMMX(req)
 	if err := c.postJSON(ctx, "/api/daemon/register", req, &resp); err != nil {
 		return nil, err
 	}

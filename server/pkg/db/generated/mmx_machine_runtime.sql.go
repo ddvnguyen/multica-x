@@ -154,6 +154,39 @@ func (q *Queries) CountMMXActiveTasksByMachineRuntime(ctx context.Context, arg C
 	return count, err
 }
 
+const countMMXCommittedTasksByDaemon = `-- name: CountMMXCommittedTasksByDaemon :one
+SELECT count(*)
+FROM agent_task_queue task
+JOIN agent_runtime r ON r.id = task.runtime_id
+WHERE r.owner_id = $1
+  AND r.daemon_id = $2
+  AND (
+      task.status IN ('dispatched', 'running')
+      OR (
+          task.status = 'queued'
+          AND NOT task.tier_parked
+          AND ($3::uuid IS NULL OR task.id <> $3::uuid)
+      )
+  )
+`
+
+type CountMMXCommittedTasksByDaemonParams struct {
+	OwnerID   pgtype.UUID `json:"owner_id"`
+	DaemonID  pgtype.Text `json:"daemon_id"`
+	ExcludeID pgtype.UUID `json:"exclude_id"`
+}
+
+// Rows that hold, or will take, one of a daemon's execution slots: dispatched
+// and running, plus queued non-parked, across every workspace and runtime the
+// daemon serves. waiting_local_directory rows are left out because the daemon
+// releases the slot while they wait. NULL exclude_id counts every queued row.
+func (q *Queries) CountMMXCommittedTasksByDaemon(ctx context.Context, arg CountMMXCommittedTasksByDaemonParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countMMXCommittedTasksByDaemon, arg.OwnerID, arg.DaemonID, arg.ExcludeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countMMXMachineRuntimeWorkspaces = `-- name: CountMMXMachineRuntimeWorkspaces :one
 SELECT count(DISTINCT r.workspace_id)
 FROM agent_runtime r
