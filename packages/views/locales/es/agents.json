@@ -989,6 +989,7 @@
       "runtime_cli_timeout": "La CLI del runtime local agotó el tiempo",
       "environment_prepare_failed": "No se ha podido preparar el entorno de ejecución",
       "runtime_access_denied": "Este agente no puede ejecutarse en su runtime privado, así que no pudo responder. Haz el runtime público, o reenlaza/copia el agente a un runtime que su propietario pueda usar.",
+      "lease_expired_no_extension": "Run stopped after its 30-minute lease expired without an extension",
       "invalid_task_identity": "Discrepancia de identidad de la ejecución",
       "agent_error_provider_auth_or_access": "Falló la autenticación con el proveedor",
       "agent_error_provider_quota_limit": "Cuota del proveedor agotada",
@@ -1015,8 +1016,7 @@
       "agent_error": "Error de ejecución del agente",
       "codex_semantic_inactivity": "Codex dejó de avanzar",
       "manual": "Cancelada por el usuario",
-      "user_cancelled": "Cancelada por el usuario",
-      "lease_expired_no_extension": "Run stopped after its 30-minute lease expired without an extension"
+      "user_cancelled": "Cancelada por el usuario"
     }
   },
   "last_active": {

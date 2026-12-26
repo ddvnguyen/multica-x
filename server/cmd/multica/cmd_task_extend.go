@@ -25,7 +25,7 @@ var (
 
 var taskExtendCmd = &cobra.Command{
 	Use:   "extend",
-	Short: "Extend the current run's 30-minute lease",
+	Short: "Extend the current run's time lease",
 	RunE:  runTaskExtend,
 }
 
@@ -33,6 +33,7 @@ func init() {
 	taskExtendCmd.Flags().StringVar(&taskExtendNonce, "nonce", "", "nonce from the time-up notice")
 	taskExtendCmd.Flags().StringVar(&taskExtendReason, "reason", "", "progress and next step")
 	taskCmd.AddCommand(taskExtendCmd)
+	// Registered here rather than in main.go to keep the fork out of upstream files.
 	taskCmd.GroupID = groupCore
 	rootCmd.AddCommand(taskCmd)
 }

@@ -3673,6 +3673,60 @@ func repoIdentity(rawURL string) string {
 
 var scpLikeURL = regexp.MustCompile(`^(?:[^@\s/]+@)?([^:\s/]+):(.+)$`)
 
+// opencodeMCPCallRE matches an opencode CodeMode MCP call inside an
+// `execute` code block: "await tools.<server>.<tool>({…})".
+var opencodeMCPCallRE = regexp.MustCompile(`tools\.(\w+)\.(\w+)\s*\(`)
+
+// opencodeMCPNamesInCommand extracts MCP tool names from an opencode
+// CodeMode `execute` code string. OpenCode CodeMode calls MCP tools as
+// "await tools.<server>.<tool>({…})". This function returns the unique
+// "<server>.<tool>" names found in the code, in first-seen order.
+func opencodeMCPNamesInCommand(code string) []string {
+	if code == "" {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var result []string
+	for _, m := range opencodeMCPCallRE.FindAllStringSubmatch(code, -1) {
+		name := m[1] + "." + m[2]
+		if _, dup := seen[name]; !dup {
+			seen[name] = struct{}{}
+			result = append(result, name)
+		}
+	}
+	return result
+}
+
+// executeCodeFromInput returns the code an opencode `execute` tool call runs.
+// OpenCode 2.x CodeMode sends it as `code`; older/other shapes use
+// `command`, so accept that as a fallback.
+func executeCodeFromInput(input map[string]any) string {
+	if input == nil {
+		return ""
+	}
+	if code, ok := input["code"].(string); ok {
+		return code
+	}
+	if cmd, ok := input["command"].(string); ok {
+		return cmd
+	}
+	return ""
+}
+
+// toolUseLogLine renders the daemon log line for one tool call. MCP calls made
+// from inside opencode's `execute` are otherwise invisible (logged as plain
+// `execute`), so name them as countable `mcp=<server>.<tool>` tokens.
+func toolUseLogLine(n int32, tool string, input map[string]any) string {
+	line := fmt.Sprintf("tool #%d: %s", n, tool)
+	if tool != "execute" {
+		return line
+	}
+	if names := opencodeMCPNamesInCommand(executeCodeFromInput(input)); len(names) > 0 {
+		line += " mcp=" + strings.Join(names, ",")
+	}
+	return line
+}
+
 // resolveWorkspaceRepoURL returns the registered URL to use for cache and
 // checkout operations. Exact matches take precedence across both sources;
 // aliases prefer workspace bindings, then task repositories.
@@ -9093,34 +9147,6 @@ func qualifyTaskModel(
 	return qualified
 }
 
-// freebuffDesktopDiscoveryEnv copies the run's Freebuff Desktop account knobs
-// onto the model-discovery command. The wrapper's `--list-models --json`
-// enumerates ONE account — the one FREEBUFF_DESKTOP_URL points at — while the
-// bare command would enumerate whichever desktop happens to be the default on
-// this host. Carrying the run's env is what makes the stale-model guard check
-// the catalog the run will actually launch against (M-634).
-//
-// These travel on agent.Command.Env, never through os.Setenv: the daemon's
-// process env is shared by every concurrent task, and Command.cacheKey folds
-// Env into the discovery key so two desktops keep separate catalogs. Keys are
-// sorted so repeated runs with the same account share one cache entry.
-// FREEBUFF_DESKTOP_SCOPE is excluded: it is per-task transcript identity, not
-// account selection, and would fragment the cache on every run.
-func freebuffDesktopDiscoveryEnv(runEnv map[string]string, cmd agent.Command) agent.Command {
-	keys := make([]string, 0, 3)
-	for key := range runEnv {
-		switch key {
-		case "FREEBUFF_DESKTOP_URL", "FREEBUFF_DESKTOP_CREDENTIAL_REF", freebuffDesktopLaunchIDEnv:
-			keys = append(keys, key)
-		}
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		cmd = cmd.WithEnv(key + "=" + runEnv[key])
-	}
-	return cmd
-}
-
 func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot int, taskLog *slog.Logger) (taskResult TaskResult, returnErr error) {
 	phaseRecorder := taskPhaseRecorderFromContext(ctx)
 	phaseRecorder.Mark(taskPhasePrepareStarted)
@@ -11218,8 +11244,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		WorkDir:     env.WorkDir,
 	})
 	defer d.clearActiveRepoCheckoutTask(agentToken)
-	d.registerRunLease(agentToken, newRunLease(task.ID))
-	defer d.clearRunLease(agentToken)
 	defer d.environments.trackTask(env.RootDir, localenv.Task{
 		TaskID: task.ID, IssueID: task.IssueID, WorkspaceID: task.WorkspaceID,
 	})()
@@ -11268,7 +11292,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Shared across the resume-retry below so the retry's transcript rows
 	// keep ascending seq values for the same task.
 	var msgSeq atomic.Int32
-	d.setRunLeaseMsgSeq(task.ID, &msgSeq)
 	// M-102: a dsh task under MESSAGE_SINK=dsh owns its transcript in the dsh
 	// session store — transcript frames are not reported (the server's
 	// drain-path gate drops them anyway, so this side only saves the bytes),
@@ -11335,7 +11358,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 
 	// A later repair or fresh-session turn cannot certify the original prompt.
 	noToolCallsStarted := result.NoToolCallsStarted && tools == 0
-	if shouldRetryWithFreshSession(result, task.PriorSessionID, tools, provider) && result.Status != "lease_expired" {
+	if shouldRetryWithFreshSession(result, task.PriorSessionID, tools, provider) {
 		noToolCallsStarted = false
 		firstResult := result
 		firstUsage := result.Usage
@@ -11730,8 +11753,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			EnvRoot:   env.RootDir,
 			Usage:     usageEntries,
 		}, nil
-	case "lease_expired":
-		return leaseExpiredTaskResult(result, env.WorkDir, env.RootDir, usageEntries), nil
+	case runLeaseExpiredStatus:
+		return runLeaseExpiredResult(result, env.WorkDir, env.RootDir, usageEntries), nil
 	default:
 		errMsg := result.Error
 		if errMsg == "" {
@@ -12219,14 +12242,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// stay tied to the parent ctx and our cancellation could only abort
 	// drain, leaving the subprocess running.
 	agentCtx, agentCancel := context.WithCancel(ctx)
-	var leaseSupervisorDone chan struct{}
-	defer d.applyLeaseExpired(&finalResult, &finalErr, taskID)
-	defer func() {
-		agentCancel()
-		if leaseSupervisorDone != nil {
-			<-leaseSupervisorDone
-		}
-	}()
+	defer agentCancel()
 
 	// The silence budgets the watchdog below will apply are computed before
 	// Execute so the backend receives them on the same ExecOptions: a run that
@@ -12268,6 +12284,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	}
 	opts.FirstOutputWatchdog = silentRunBound
 
+	backend = d.leaseBackend(backend, taskID, msgSeq, taskLog) // M-1192 renewable run lease
 	session, err := backend.Execute(agentCtx, prompt, opts)
 	if err != nil {
 		// One provider-agnostic boundary for launches: every backend's
@@ -12303,8 +12320,6 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			<-supplementsDone
 		}()
 	}
-
-	leaseSupervisorDone = d.startRunLeaseSupervisor(ctx, agentCtx, agentCancel, opts, session, taskID, taskLog)
 
 	// Bound the drain loop only when there is a wall-clock cap. With a positive
 	// opts.Timeout, give the drain a slightly longer deadline than the backend
@@ -12654,6 +12669,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					flushFirstVisible()
 				case agent.MessageToolResult:
+					d.runLeaseForTask(taskID).toolReturned(msg.CallID)
 					// Decrement only when the count would stay >= 0. A stray
 					// tool_result with no matching tool_use (backend bug or
 					// reconnect mid-stream) shouldn't push the counter
@@ -12726,6 +12742,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					flushFirstVisible()
 				case agent.MessageQuestion:
+					d.runLeaseForTask(taskID).asked(msg.CallID)
 					// Ask/plan parity (M-109): the backend is parked on this
 					// question. Surface it as a durable transcript row —
 					// the member answers by commenting on the issue, and

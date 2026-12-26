@@ -1244,6 +1244,9 @@ func dshSupplement(state *dshRunState, instruction, mode string, ctx context.Con
 	state.mu.Lock()
 	if state.pendingCallID != "" {
 		state.mu.Unlock()
+		if mode == SupplementModeNotice {
+			return nil, errors.New("dsh run is waiting on a question")
+		}
 		err := answerDshQuestion(state, instruction)
 		done := make(chan error, 1)
 		done <- err

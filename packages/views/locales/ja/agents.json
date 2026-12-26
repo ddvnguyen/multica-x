@@ -843,6 +843,7 @@
       "runtime_cli_timeout": "ローカルランタイム CLI がタイムアウトしました",
       "environment_prepare_failed": "実行環境を準備できませんでした",
       "runtime_access_denied": "このエージェントはプライベートランタイムで実行できないため、返信できませんでした。ランタイムを公開にするか、所有者が利用できるランタイムへエージェントを再設定/コピーしてください。",
+      "lease_expired_no_extension": "Run stopped after its 30-minute lease expired without an extension",
       "invalid_task_identity": "実行のエージェント情報が一致しません",
       "agent_error_provider_auth_or_access": "プロバイダーの認証に失敗しました",
       "agent_error_provider_quota_limit": "プロバイダーのクォータを使い切りました",
@@ -869,8 +870,7 @@
       "agent_error": "エージェント実行エラー",
       "codex_semantic_inactivity": "Codex の処理が進まなくなりました",
       "manual": "ユーザーがキャンセルしました",
-      "user_cancelled": "ユーザーがキャンセルしました",
-      "lease_expired_no_extension": "Run stopped after its 30-minute lease expired without an extension"
+      "user_cancelled": "ユーザーがキャンセルしました"
     }
   },
   "last_active": {

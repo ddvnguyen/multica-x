@@ -234,12 +234,6 @@ const (
 	// only repeat an isolation failure.
 	ReasonInvalidTaskIdentity Reason = "invalid_task_identity"
 
-	// ReasonLeaseExpiredNoExtension: a run's soft 30-minute lease elapsed and
-	// the grace window expired without a successful `multica task extend`.
-	// Non-retryable and resume-safe: the run stopped itself, so re-running
-	// would just repeat the same decayed execution.
-	ReasonLeaseExpiredNoExtension Reason = "lease_expired_no_extension"
-
 	// ReasonRuntimeAccessDenied: the daemon refused a claimed task because
 	// a private runtime does not authorize the task's agent — the runtime
 	// owner and the agent owner differ, a private owned runtime was paired
@@ -376,7 +370,6 @@ var allReasons = []Reason{
 	ReasonLocalDirectoryMissing,
 	ReasonInvalidTaskIdentity,
 	ReasonRuntimeAccessDenied,
-	ReasonLeaseExpiredNoExtension,
 
 	// Agent process side: provider errors.
 	ReasonAgentProviderAuthOrAccess,
