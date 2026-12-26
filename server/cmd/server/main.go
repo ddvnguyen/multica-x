@@ -808,6 +808,20 @@ func main() {
 		liveness = handler.NewRedisLivenessStore(storeRedis)
 	}
 
+	// S3 (M-1135): periodic repair of linked workspace configs.
+	go func() {
+		ticker := time.NewTicker(10 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-sweepCtx.Done():
+				return
+			case <-ticker.C:
+				handler.RepairWorkspaceConfigLinks(sweepCtx, h)
+			}
+		}
+	}()
+
 	// Start background sweeper to mark stale runtimes as offline.
 	runtimeReconnectGrace := envDuration("MULTICA_RUNTIME_RECONNECT_GRACE", defaultRuntimeReconnectGrace)
 	if runtimeReconnectGrace < minimumRuntimeReconnectGrace {
