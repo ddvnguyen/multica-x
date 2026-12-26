@@ -292,6 +292,56 @@ func syncModelTiers(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourceWS, t
 		slog.Warn("sync tiers: list target failed", "error", err)
 		return err
 	}
+	// Pre-pass: free up names for swapped renames among managed copies so that
+	// two source tiers swapping names can converge.
+	for _, st := range srcTiers {
+		existing, ok := func() (db.ModelTier, bool) {
+			for _, t := range tgtTiers {
+				if t.SourceTierID.Valid && t.SourceTierID.String() == st.ID.String() {
+					return t, true
+				}
+			}
+			return db.ModelTier{}, false
+		}()
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(existing.Name, st.Name) {
+			continue
+		}
+		for i := range tgtTiers {
+			t := &tgtTiers[i]
+			if t.ID == existing.ID {
+				continue
+			}
+			if !strings.EqualFold(t.Name, st.Name) {
+				continue
+			}
+			// blocker found; rename it to a temp name only if it is a
+			// managed copy whose own source tier is being renamed (so it
+			// will move). Otherwise (local tier, or a copy whose source is
+			// not renamed) leave it in place: the colliding managed copy
+			// keeps its old name instead of a temp name.
+			if !t.SourceTierID.Valid {
+				continue
+			}
+			blockerRenamed := false
+			for _, st2 := range srcTiers {
+				if !t.SourceTierID.Valid || t.SourceTierID.String() != st2.ID.String() {
+					continue
+				}
+				if !strings.EqualFold(t.Name, st2.Name) {
+					blockerRenamed = true
+				}
+			}
+			if !blockerRenamed {
+				continue
+			}
+			tmp := t.Name + "__tmp__" + t.ID.String()[:8]
+			_, _ = tx.Exec(ctx, `UPDATE model_tier SET name = $1, updated_at = now() WHERE id = $2`, tmp, t.ID)
+			t.Name = tmp
+		}
+	}
 	tgtBySource := map[string]db.ModelTier{}
 	tgtByName := map[string]db.ModelTier{}
 	for _, t := range tgtTiers {
@@ -322,7 +372,7 @@ func syncModelTiers(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourceWS, t
 					slog.Warn("sync tiers: rename collision, keeping old name", "name", st.Name)
 				}
 			}
-			needs := existing.Name != st.Name || existing.Idx != st.Idx ||
+			needs := existing.Name != effName || existing.Idx != st.Idx ||
 				existing.Provider != st.Provider || existing.Model != st.Model ||
 				existing.Enabled != st.Enabled || existing.ManualOnly != st.ManualOnly ||
 				existing.AutoPick != st.AutoPick || existing.CtxMaxTokens != st.CtxMaxTokens ||
