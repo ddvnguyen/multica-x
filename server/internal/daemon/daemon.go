@@ -12383,7 +12383,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	}
 
 	if d.cfg.RunLeaseSlice > 0 {
-		leaseSupervisorDone = d.startRunLeaseSupervisor(ctx, agentCtx, agentCancel, session, taskID, taskLog)
+		leaseSupervisorDone = d.startRunLeaseSupervisor(ctx, agentCtx, agentCancel, opts, session, taskID, taskLog)
 	}
 
 	// Bound the drain loop only when there is a wall-clock cap. With a positive

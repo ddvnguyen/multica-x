@@ -20,12 +20,13 @@ import (
 type runLease struct {
 	taskID string
 
-	mu           sync.Mutex
-	nonceHash    string // hash of the currently issued (or in-flight) nonce
-	graceExpires time.Time
-	extensions   int
-	expired      bool
-	renewed      chan struct{}
+	mu            sync.Mutex
+	nonceHash     string // hash of the currently issued (or in-flight) nonce
+	graceExpires  time.Time
+	extensions     int
+	expired       bool
+	earlyExtended bool // an extend was accepted before grace started
+	renewed       chan struct{}
 
 	msgSeq *atomic.Int32
 }
@@ -41,6 +42,7 @@ func (l *runLease) issueNotice(nonce string, grace time.Duration) {
 	l.nonceHash = hex.EncodeToString(sum[:])
 	l.graceExpires = time.Now().Add(grace)
 	l.renewed = make(chan struct{}, 1)
+	l.earlyExtended = false
 }
 
 // setPendingNonce records a nonce that has been generated for a notice that
@@ -54,6 +56,7 @@ func (l *runLease) setPendingNonce(nonce string) {
 	if l.renewed == nil {
 		l.renewed = make(chan struct{}, 1)
 	}
+	l.earlyExtended = false
 }
 
 func (l *runLease) clearNotice() {
@@ -91,11 +94,13 @@ func (l *runLease) acceptExtension(nonce, reason string) (bool, int, string) {
 	l.nonceHash = ""
 	l.graceExpires = time.Time{}
 	l.extensions++
+	if early {
+		l.earlyExtended = true
+	}
 	select {
 	case l.renewed <- struct{}{}:
 	default:
 	}
-	_ = early
 	return true, 200, ""
 }
 
@@ -111,6 +116,33 @@ func (l *runLease) markExpired() {
 	l.expired = true
 	l.nonceHash = ""
 	l.graceExpires = time.Time{}
+}
+
+// expireIfUnanswered expires the lease only if the current nonce is still
+// unanswered. Returns true if it expired (caller should cancel), false if an
+// extend already landed in the meantime.
+func (l *runLease) expireIfUnanswered() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.nonceHash == "" {
+		return false
+	}
+	l.expired = true
+	l.nonceHash = ""
+	l.graceExpires = time.Time{}
+	return true
+}
+
+// consumeEarlyExtension reports whether an extend was accepted before grace
+// started, clearing the flag.
+func (l *runLease) consumeEarlyExtension() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.earlyExtended {
+		return false
+	}
+	l.earlyExtended = false
+	return true
 }
 
 func (l *runLease) setMsgSeq(seq *atomic.Int32) {
@@ -201,6 +233,7 @@ func (d *Daemon) runLeaseSupervisor(ctx context.Context, agentCtx context.Contex
 	}
 
 	consecutiveFailures := 0
+	deliveredAny := false
 	for {
 		select {
 		case <-agentCtx.Done():
@@ -219,13 +252,17 @@ func (d *Daemon) runLeaseSupervisor(ctx context.Context, agentCtx context.Contex
 
 		nonce := generateRunLeaseNonce()
 		lease.setPendingNonce(nonce)
-		notice := fmt.Sprintf("Your %s time slice is up. If you need more time to finish, run `multica task extend --nonce %s --reason \\\"<progress + next step>\\\"` within %s to unlock another %s (unlimited extensions). Otherwise finish and wrap up now.", slice, nonce, grace, slice)
+		notice := fmt.Sprintf("Your %s time slice is up. If you need more time to finish, run `multica task extend --nonce %s --reason \"<progress + next step>\"` within %s to unlock another %s (unlimited extensions). Otherwise finish and wrap up now.", slice, nonce, grace, slice)
 
 		res, err := session.Supplement(agentCtx, notice, "steer")
 		if err != nil || res == nil {
 			consecutiveFailures++
 			lease.clearNotice()
 			taskLog.Info("run lease: notice was not delivered; will retry", "task", taskID, "error", err, "failures", consecutiveFailures)
+			if !deliveredAny {
+				taskLog.Info("run lease: notice never delivered; enforcement disabled", "task", taskID)
+				return
+			}
 			if consecutiveFailures >= 2 {
 				lease.markExpired()
 				taskLog.Warn("run lease expired without extension", "task", taskID)
@@ -243,6 +280,10 @@ func (d *Daemon) runLeaseSupervisor(ctx context.Context, agentCtx context.Contex
 					consecutiveFailures++
 					lease.clearNotice()
 					taskLog.Info("run lease: notice delivery failed; will retry", "task", taskID, "error", derr, "failures", consecutiveFailures)
+					if !deliveredAny {
+						taskLog.Info("run lease: notice never delivered; enforcement disabled", "task", taskID)
+						return
+					}
 					if consecutiveFailures >= 2 {
 						lease.markExpired()
 						taskLog.Warn("run lease expired without extension", "task", taskID)
@@ -257,6 +298,11 @@ func (d *Daemon) runLeaseSupervisor(ctx context.Context, agentCtx context.Contex
 		}
 
 		consecutiveFailures = 0
+		deliveredAny = true
+		if lease.consumeEarlyExtension() {
+			lease.clearNotice()
+			continue
+		}
 		lease.issueNotice(nonce, grace)
 
 		select {
@@ -264,10 +310,13 @@ func (d *Daemon) runLeaseSupervisor(ctx context.Context, agentCtx context.Contex
 			lease.clearNotice()
 			continue
 		case <-time.After(grace):
-			lease.markExpired()
-			taskLog.Warn("run lease expired without extension", "task", taskID)
-			cancel()
-			return
+			if lease.expireIfUnanswered() {
+				taskLog.Warn("run lease expired without extension", "task", taskID)
+				cancel()
+				return
+			}
+			lease.clearNotice()
+			continue
 		case <-agentCtx.Done():
 			return
 		}

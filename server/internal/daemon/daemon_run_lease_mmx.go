@@ -12,8 +12,12 @@ import (
 // is closed when the supervisor exits (nil when no supervisor was started), so
 // the caller can join it before returning. Fork-owned (M-1192): keeps the
 // launch logic out of the upstream daemon.go file for the ratchet check.
-func (d *Daemon) startRunLeaseSupervisor(ctx context.Context, agentCtx context.Context, agentCancel context.CancelFunc, session *agent.Session, taskID string, taskLog *slog.Logger) chan struct{} {
+func (d *Daemon) startRunLeaseSupervisor(ctx context.Context, agentCtx context.Context, agentCancel context.CancelFunc, opts agent.ExecOptions, session *agent.Session, taskID string, taskLog *slog.Logger) chan struct{} {
 	if d.cfg.RunLeaseSlice <= 0 {
+		return nil
+	}
+	if !opts.EnableTaskSupplement {
+		taskLog.Info("run lease: task supplement not negotiated; enforcement disabled", "task", taskID)
 		return nil
 	}
 	lease := d.runLeaseForTask(taskID)

@@ -35,12 +35,6 @@ const (
 	// never killed merely for running long (MUL-3064). Operators who want a
 	// hard ceiling for cost/resource control can set MULTICA_AGENT_TIMEOUT.
 	DefaultAgentTimeout                   = 0
-	// DefaultRunLeaseSlice is the soft time slice a run gets before the
-	// harness issues a time-up notice and asks it to extend or finish.
-	DefaultRunLeaseSlice = 30 * time.Minute
-	// DefaultRunLeaseGrace is how long a run has to answer the time-up notice
-	// with `multica task extend` before the harness stops it.
-	DefaultRunLeaseGrace = 2 * time.Minute
 	DefaultCodexSemanticInactivityTimeout = 10 * time.Minute
 	DefaultCodexHandshakeTimeout          = 30 * time.Second
 	DefaultCodexTurnInterruptTimeout      = 2 * time.Second
