@@ -120,23 +120,23 @@ function InheritanceBody() {
   return (
     <div className="space-y-6">
       <div>
-        <h3 className="text-lg font-medium">{t(($) => $.inheritance.title)}</h3>
-        <p className="text-sm text-muted-foreground">
+        <h3 className="text-title-sm font-medium">{t(($) => $.inheritance.title)}</h3>
+        <p className="text-body text-muted-foreground">
           {t(($) => $.inheritance.description)}
         </p>
       </div>
 
       {linkQuery.isError ? (
-        <div className="text-sm text-destructive">{t(($) => $.inheritance.load_failed)}</div>
+        <div className="text-body text-destructive">{t(($) => $.inheritance.load_failed)}</div>
       ) : link ? (
         <div className="space-y-3">
-          <p className="text-sm">
+          <p className="text-body">
             {t(($) => $.inheritance.linked_to, {
               name: sourceName ?? link.source_workspace_id,
             })}
           </p>
           {unlinkMutation.isError && (
-            <div className="text-sm text-destructive">
+            <div className="text-body text-destructive">
               {t(($) => $.inheritance.unlink_failed)}
             </div>
           )}
@@ -187,16 +187,16 @@ function InheritanceBody() {
                 {t(($) => $.inheritance.preview)}
               </Button>
               {previewMutation.isError && (
-                <div className="text-sm text-destructive">
+                <div className="text-body text-destructive">
                   {t(($) => $.inheritance.preview_failed)}
                 </div>
               )}
 
               {preview && (
-                <div className="space-y-3 rounded border p-3">
+                <div className="space-y-3 rounded-md border p-3">
                   <div>
                     <h4 className="font-medium">{t(($) => $.inheritance.roles)}</h4>
-                    <ul className="text-sm">
+                    <ul className="text-body">
                       {preview.roles.map((r) => (
                         <li key={r.key} className="flex items-center gap-2">
                           <span>
@@ -221,7 +221,7 @@ function InheritanceBody() {
                   </div>
                   <div>
                     <h4 className="font-medium">{t(($) => $.inheritance.tiers)}</h4>
-                    <ul className="text-sm">
+                    <ul className="text-body">
                       {preview.tiers.map((tier) => (
                         <li key={tier.name} className="flex items-center gap-2">
                           <span>
@@ -248,7 +248,7 @@ function InheritanceBody() {
                     </ul>
                   </div>
                   {linkMutation.isError && (
-                    <div className="text-sm text-destructive">
+                    <div className="text-body text-destructive">
                       {t(($) => $.inheritance.link_failed)}
                     </div>
                   )}

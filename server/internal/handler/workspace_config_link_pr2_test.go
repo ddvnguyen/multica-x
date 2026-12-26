@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestWorkspaceConfigLink_PreviewAuthz(t *testing.T) {
@@ -184,12 +186,22 @@ func TestWorkspaceConfigLink_ReLinkKeepsOldOnFailure(t *testing.T) {
 
 	// Make the sync step fail mid-transaction (after detach/link) so the handler
 	// must roll back and preserve the old link and its copies.
-	dbfx.Exec(t, `CREATE OR REPLACE FUNCTION boom_relink() RETURNS trigger AS $$ BEGIN IF NEW.name = 'boom-tier' THEN RAISE EXCEPTION 'boom'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql`)
-	dbfx.Exec(t, `DROP TRIGGER IF EXISTS boom_relink_trg ON model_tier`)
-	dbfx.Exec(t, `CREATE TRIGGER boom_relink_trg BEFORE INSERT ON model_tier FOR EACH ROW EXECUTE FUNCTION boom_relink()`)
+	if err := testutil.ExecDDL(ctx, testPool, `CREATE OR REPLACE FUNCTION boom_relink() RETURNS trigger AS $$ BEGIN IF NEW.name = 'boom-tier' THEN RAISE EXCEPTION 'boom'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql`); err != nil {
+		t.Fatalf("create boom_relink: %v", err)
+	}
+	if err := testutil.ExecDDL(ctx, testPool, `DROP TRIGGER IF EXISTS boom_relink_trg ON model_tier`); err != nil {
+		t.Fatalf("drop boom_relink_trg: %v", err)
+	}
+	if err := testutil.ExecDDL(ctx, testPool, `CREATE TRIGGER boom_relink_trg BEFORE INSERT ON model_tier FOR EACH ROW EXECUTE FUNCTION boom_relink()`); err != nil {
+		t.Fatalf("create boom_relink_trg: %v", err)
+	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DROP TRIGGER IF EXISTS boom_relink_trg ON model_tier`)
-		testPool.Exec(ctx, `DROP FUNCTION IF EXISTS boom_relink()`)
+		if err := testutil.ExecDDL(ctx, testPool, `DROP TRIGGER IF EXISTS boom_relink_trg ON model_tier`); err != nil {
+			t.Fatalf("cleanup drop boom_relink_trg: %v", err)
+		}
+		if err := testutil.ExecDDL(ctx, testPool, `DROP FUNCTION IF EXISTS boom_relink()`); err != nil {
+			t.Fatalf("cleanup drop boom_relink: %v", err)
+		}
 	})
 
 	w = httptest.NewRecorder()
