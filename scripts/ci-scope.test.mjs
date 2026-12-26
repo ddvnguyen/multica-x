@@ -30,6 +30,8 @@ for (const [name, files, selected] of [
   ["cloud page", ["apps/web/features/landing/site/cloud-page.tsx"], ["frontend", "quality", "docs", "e2e"]],
   ["landing demo copy", ["apps/web/features/landing/i18n/demo-en.ts"], ["frontend", "quality", "e2e"]],
   ["mobile UI", ["apps/mobile/app/index.tsx"], ["quality"]],
+  ["desktop main process", ["apps/desktop/src/main/index.ts"], ["quality"]],
+  ["desktop renderer scanned by views tests", ["apps/desktop/src/renderer/src/App.tsx"], ["frontend", "quality"]],
   ["collaboration service", ["apps/collab/src/documents.ts"], ["frontend", "quality"]],
   ["migration only", ["server/migrations/999_example.up.sql"], ["backend", "sqlc", "e2e"]],
   ["agent process code", ["server/pkg/agent/cursor_background.go"], ["backend", "runtime", "e2e"]],
@@ -418,6 +420,18 @@ test("docs run their test suite on one runner and are never built", () => {
       assert.match(run, /--filter='!@multica\/docs'/, `${job} builds docs`);
     }
   }
+});
+
+test("CI excludes Electron desktop from frontend turbo tasks", () => {
+  let checked = 0;
+  for (const [job, source] of Object.entries(jobs)) {
+    for (const [run] of source.matchAll(/^\s*run:[^\n]*turbo (?:typecheck|lint|build|test)[^\n]*/gm)) {
+      if (job === "frontend-views-test") continue;
+      checked++;
+      assert.match(run, /--filter='!@multica\/desktop'/, `${job} includes @multica/desktop`);
+    }
+  }
+  assert.ok(checked >= 4, `expected at least 4 frontend turbo commands, checked ${checked}`);
 });
 
 test("the CLI writes real Actions outputs and exits nonzero on a failed gate", (t) => {

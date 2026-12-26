@@ -328,10 +328,10 @@ jobs:
           key: turbo-typecheck-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
           restore-keys: |
             turbo-typecheck-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
-      # Mobile is excluded from every root turbo invocation (see root
-      # package.json scripts); keep these filters in sync with them.
+      # Mobile and desktop are excluded from CI (web-app focus); keep mobile
+      # excluded in root package.json scripts too.
       - name: Type check
-        run: pnpm exec turbo typecheck --filter='!@multica/docs' --filter='!@multica/mobile'
+        run: pnpm exec turbo typecheck --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/desktop'
   frontend-lint:
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
@@ -407,7 +407,7 @@ jobs:
           restore-keys: |
             turbo-lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
       - name: Lint
-        run: pnpm exec turbo lint --filter='!@multica/docs' --filter='!@multica/mobile'
+        run: pnpm exec turbo lint --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/desktop'
 
       # M-155: one string per build. The stamp comes from the head commit's
       # committer time (--from-git), so the same SHA always yields the same
@@ -574,7 +574,7 @@ jobs:
         # STANDALONE=true (job env above) makes apps/web emit the same
         # standalone output Dockerfile.web ships, so the web-dist artifact
         # below is what production runs.
-        run: pnpm exec turbo build --filter='!@multica/docs' --filter='!@multica/mobile'
+        run: pnpm exec turbo build --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/desktop'
 
       - name: Check frontend quality
         uses: ./.github/actions/frontend-quality
@@ -681,12 +681,12 @@ jobs:
         if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
         run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
 
-      - name: Test web, core, and desktop
+      - name: Test web, core, and packages
         # Same filter rationale as frontend-build. Type errors are not this
         # job's responsibility -- frontend-typecheck owns the `typecheck` task.
         # `test` reaches dependency sources through the hash-only
         # `^cache-inputs` edge (see turbo.json), so no `tsc` runs here.
-        run: pnpm exec turbo test --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/views' --concurrency=2
+        run: pnpm exec turbo test --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/desktop' --filter='!@multica/views' --concurrency=2
 
   # Split views across four runners (M-161): cost is per file (fresh jsdom),
   # so sharding divides it almost linearly across runners.
