@@ -395,15 +395,15 @@ func (c *Client) ModelCatalog(ctx context.Context, wantModel string) (ModelCatal
 		last = out
 		haveLast = true
 	}
-	if err := sc.Err(); err != nil {
-		return ModelCatalog{}, err
-	}
 	if wantModel != "" && haveLast {
 		ids := make([]string, 0, len(last.Models))
 		for _, m := range last.Models {
 			ids = append(ids, m.ID)
 		}
 		return ModelCatalog{}, fmt.Errorf("freebuff model %q not in catalog (%s)", wantModel, strings.Join(ids, ", "))
+	}
+	if err := sc.Err(); err != nil {
+		return ModelCatalog{}, err
 	}
 	return ModelCatalog{}, errors.New("freebuff model catalog unavailable: the event stream closed without publishing one")
 }
