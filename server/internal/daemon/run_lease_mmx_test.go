@@ -302,3 +302,96 @@ func TestExecuteAndDrainAppliesRunLease(t *testing.T) {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 }
+
+// (a) A tool running at delivery that returns after more than grace gets the full window.
+func TestRunLeaseToolAtDeliveryGetsFullGraceWindow(t *testing.T) {
+	setLease(t, "20ms", "200ms")
+	d, b := leaseTestDaemon(t), newLeaseTestBackend()
+	b.supplement = func() (*agent.SupplementResult, error) {
+		d.runLeaseForTask("task-1").toolStarted()
+		return nil, nil
+	}
+	session := startLeased(t, d, b, true)
+
+	nonce := nextNotice(t, b)
+	time.Sleep(300 * time.Millisecond) // longer than grace while the tool is running
+	select {
+	case <-b.stopped:
+		t.Fatal("run stopped while tool was running at delivery")
+	default:
+	}
+	d.runLeaseForTask("task-1").toolReturned("c1")
+	time.Sleep(100 * time.Millisecond) // inside the full 200ms grace window
+	if code := extend(d, "tok", nonce, "finished long tool"); code != http.StatusOK {
+		t.Fatalf("extend within full window after tool return: %d", code)
+	}
+	if got := finishAndRead(t, b, session).Status; got != "completed" {
+		t.Fatalf("status = %q", got)
+	}
+}
+
+// (b) A tool that starts inside the window and returns after its original end keeps the unused time.
+func TestRunLeaseToolInsideWindowKeepsUnusedTime(t *testing.T) {
+	setLease(t, "20ms", "400ms")
+	d, b := leaseTestDaemon(t), newLeaseTestBackend()
+	session := startLeased(t, d, b, true)
+
+	nextNotice(t, b)
+	time.Sleep(200 * time.Millisecond) // consume half the grace window (~200ms unused)
+	d.runLeaseForTask("task-1").toolStarted()
+	time.Sleep(300 * time.Millisecond) // past the original 400ms window end
+	select {
+	case <-b.stopped:
+		t.Fatal("run stopped while tool was running")
+	default:
+	}
+	returnedAt := time.Now()
+	d.runLeaseForTask("task-1").toolReturned("c1")
+	time.Sleep(80 * time.Millisecond) // well inside the unused ~200ms
+	select {
+	case <-b.stopped:
+		t.Fatal("run stopped immediately after tool returned instead of keeping unused grace time")
+	default:
+	}
+	if got := readResult(t, session).Status; got != runLeaseExpiredStatus {
+		t.Fatalf("status = %q", got)
+	}
+	if elapsed := time.Since(returnedAt); elapsed >= 350*time.Millisecond {
+		t.Fatalf("grace window appears to have reset to full 400ms: expired %v after tool return", elapsed)
+	}
+}
+
+// (c) Repeated short tools with no extend still expire.
+func TestRunLeaseRepeatedShortToolsStillExpire(t *testing.T) {
+	setLease(t, "20ms", "150ms")
+	d, b := leaseTestDaemon(t), newLeaseTestBackend()
+	session := startLeased(t, d, b, true)
+
+	nextNotice(t, b)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		lease := d.runLeaseForTask("task-1")
+		for {
+			select {
+			case <-b.stopped:
+				return
+			default:
+			}
+			lease.toolStarted()
+			time.Sleep(15 * time.Millisecond)
+			lease.toolReturned("c")
+			time.Sleep(25 * time.Millisecond)
+		}
+	}()
+
+	select {
+	case result := <-session.Result:
+		if result.Status != runLeaseExpiredStatus {
+			t.Fatalf("status = %q", result.Status)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("repeated short tools prevented the lease from expiring")
+	}
+	<-done
+}
