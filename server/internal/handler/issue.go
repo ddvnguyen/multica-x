@@ -4932,9 +4932,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote, override)
-	if resp.RunOutcome != nil && (resp.RunOutcome.Status == DispatchQueued || resp.RunOutcome.Status == DispatchCoalesced) {
-		h.recordAgentTokenActing(r.Context(), workspaceID, uuidToString(issue.ID), "")
-	}
+	h.recordUpdateIssueAgentTokenActing(r.Context(), workspaceID, uuidToString(issue.ID), resp.RunOutcome)
 	if handoff != nil {
 		h.followHandoffStep(r.Context(), prevIssue, issue)
 	}

@@ -248,11 +248,7 @@ func (h *Handler) invokeOriginatorFromRequest(r *http.Request, actorType, actorI
 		return actorID
 	}
 	if actorType == "agent" {
-		// M-1195: an approved mag_ token acting for its creator (Owner) uses
-		// that person as the originator for invocation checks.
-		if u := actingOriginatorFromRequest(r); u != "" {
-			return u
-		}
+		if u := actingOriginatorFromRequest(r); u != "" { return u }
 		if taskIDHeader := r.Header.Get("X-Task-ID"); taskIDHeader != "" {
 			if taskUUID, err := util.ParseUUID(taskIDHeader); err == nil {
 				if task, err := h.Queries.GetAgentTask(r.Context(), taskUUID); err == nil {

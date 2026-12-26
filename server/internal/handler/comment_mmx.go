@@ -2,6 +2,12 @@
 package handler
 
 import (
+	"errors"
+
+	"github.com/multica-ai/multica/server/internal/service"
+)
+
+import (
 	"context"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -20,4 +26,12 @@ func (h *Handler) recordCommentAgentTokenActing(ctx context.Context, issue db.Is
 	if queued {
 		h.recordAgentTokenActing(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), uuidToString(comment.ID))
 	}
+}
+
+
+func roleAccessDeniedReason(err error) DispatchReasonCode {
+	if errors.Is(err, service.ErrRoleAccessDenied) {
+		return ReasonInvocationNotAllowed
+	}
+	return ""
 }
