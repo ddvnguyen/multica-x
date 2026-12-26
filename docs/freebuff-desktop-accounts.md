@@ -140,16 +140,19 @@ wins on collision).
 - **System instruction (M-199):** references `CODEBUDDY.md` only, never
   `AGENTS.md`.
 - **Slot handling (M-1197):** when a Freebuff session slot is held by another
-  thread ("slot-taken"), the bridge checks the desktop live via
-  `GET /api/projects` for any thread other than its own with
-  `turnState === "running"` — this sees concurrent runs, the Desktop lane and UI
-  tabs, not just the startup state file. Only when none is running does it call
+  thread ("slot-taken"), the bridge reads the desktop's `GET /api/events`
+  replay for any thread other than its own with `turnState === "running"` (or
+  `willContinue`) — the replay covers every loaded project, unlike
+  `GET /api/projects` which lists only the 8 most recent projects (a resumed or
+  long-running thread drops off that list and would read idle). The replay ends
+  with an `appearance` event; a stream that ends before it, a non-OK response
+  or any error is treated as "running" (fail closed), so a takeover can never
+  cut a live run. Only when no other thread is running does the bridge call
   `POST /api/thread/<own tid>/freebuff/take-slot` (Freebuff's "Use it here")
-  and retry; a failed `/api/projects` read is treated as "running" (fail
-  closed), so a takeover can never cut a live run. Otherwise it keeps the
-  existing retry/fail path. Thread reuse is keyed by
-  `(FREEBUFF_DESKTOP_SCOPE, model)`: each conversation gets its own thread and
-  project directory (`HOME_DIR/scopes/<scope>`); legacy per-model state is
+  and retry; otherwise it keeps the existing retry/fail path. Thread reuse is
+  keyed by `(FREEBUFF_DESKTOP_SCOPE, model)`: each conversation gets its own
+  thread and project directory (`HOME_DIR/scopes/<scope>`); legacy per-model
+  state is
   retired. Missing `FREEBUFF_DESKTOP_SCOPE` fails closed (no reuse).
 - Fork PR: https://github.com/ddvnguyen/freebuff/pull/1 (the `proxy.ts` hunks
   in it are the upstream sync that main was behind on, not bridge changes).
