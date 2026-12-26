@@ -51,6 +51,7 @@ type runLease struct {
 	extensions int
 	expired    bool
 	question   string // call ID of a question waiting on a person, "" when none
+	tools      int    // in-flight tool calls observed between ToolUse and ToolResult
 
 	msgSeq *atomic.Int32
 }
@@ -73,8 +74,9 @@ func (l *runLease) withdraw() {
 	l.nonce = ""
 }
 
-// asked, toolReturned and humanReplied track a run parked on a person. They are
-// nil-safe: most runs have no lease.
+// asked, toolStarted, toolReturned and humanReplied track a run parked on a
+// person or waiting on an in-flight tool call. They are nil-safe: most runs
+// have no lease.
 func (l *runLease) asked(callID string) {
 	if l == nil {
 		return
@@ -82,6 +84,15 @@ func (l *runLease) asked(callID string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.question = callID
+}
+
+func (l *runLease) toolStarted() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.tools++
 }
 
 func (l *runLease) toolReturned(callID string) {
@@ -93,6 +104,15 @@ func (l *runLease) toolReturned(callID string) {
 	if callID == l.question {
 		l.question = ""
 	}
+	if l.tools > 0 {
+		l.tools--
+	}
+}
+
+func (l *runLease) toolRunning() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.tools > 0
 }
 
 func (l *runLease) humanReplied() {
@@ -130,12 +150,12 @@ func (l *runLease) accept(nonce, reason string) (status, extensions int, msg str
 }
 
 // expire ends the lease only if the current nonce is still unanswered and the
-// run is not waiting on a person. It and accept share the lock, so an accepted
-// extend can never lose to the timer.
+// run is not waiting on a person or an in-flight tool call. It and accept share
+// the lock, so an accepted extend can never lose to the timer.
 func (l *runLease) expire() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.nonce == "" {
+	if l.nonce == "" || l.tools > 0 {
 		return false
 	}
 	l.nonce = ""
@@ -313,20 +333,56 @@ func superviseRunLease(ctx context.Context, session *agent.Session, lease *runLe
 			}
 		}
 
-		// The grace window starts at delivery.
-		select {
-		case <-ctx.Done():
-			return false
-		case <-answered:
-			continue
-		case <-time.After(grace):
-		}
-		// A run that already handed over its result has finished.
-		if len(session.Result) > 0 {
-			return false
-		}
-		if lease.expire() {
-			return true
+		// The grace window starts at delivery. Do not expire while a tool is
+		// running; once it returns, grant a full new grace window while keeping
+		// the notice open for an answer.
+		renewed := false
+		for {
+			timer := time.NewTimer(grace)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return false
+			case <-answered:
+				timer.Stop()
+				renewed = true
+			case <-timer.C:
+			}
+			if renewed {
+				break
+			}
+			// A run that already handed over its result has finished.
+			if len(session.Result) > 0 {
+				return false
+			}
+			if lease.toolRunning() {
+				for lease.toolRunning() {
+					poll := time.NewTimer(min(time.Second, grace))
+					select {
+					case <-ctx.Done():
+						poll.Stop()
+						return false
+					case <-answered:
+						poll.Stop()
+						renewed = true
+					case <-poll.C:
+					}
+					if renewed {
+						break
+					}
+				}
+				if renewed {
+					break
+				}
+				continue
+			}
+			if lease.expire() {
+				return true
+			}
+			if lease.toolRunning() {
+				continue
+			}
+			break
 		}
 	}
 }

@@ -12640,6 +12640,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						}()
 					}
 				case agent.MessageToolUse:
+					d.runLeaseForTask(taskID).toolStarted()
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
 					taskLog.Info(toolUseLogLine(n, msg.Tool, msg.Input))
