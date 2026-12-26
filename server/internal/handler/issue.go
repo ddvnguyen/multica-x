@@ -4033,19 +4033,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.PRAutoCompleteDisabled {
 		h.recordPRAutoCompleteActivity(r.Context(), issue, creatorType, actualCreatorID, true)
 	}
-	targetType := "agent"
-	if assigneeType.Valid && assigneeType.String == "squad" {
-		targetType = "squad"
-	}
-	if res.AssignedTaskID.Valid && assigneeType.Valid && (assigneeType.String == "agent" || assigneeType.String == "squad") {
-		resp.RunOutcome = &IssueRunOutcome{
-			TargetType: targetType,
-			TargetID:   uuidToString(assigneeID),
-			Status:     DispatchQueued,
-			ReasonCode: ReasonQueued,
-		}
-		h.recordAgentTokenActing(r.Context(), workspaceID, uuidToString(issue.ID), "")
-	}
+	h.applyCreateIssueRunOutcome(&resp, res, assigneeType, assigneeID, workspaceID, uuidToString(issue.ID), r)
 	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
 }
 

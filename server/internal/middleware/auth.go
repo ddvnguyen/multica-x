@@ -271,16 +271,9 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				// M-1195: honour an Owner-requested mark only when the token has
 				// the switch on and its creator is still a workspace owner.
 				actingFor := agentTokenActingFor(r, queries, at, userID)
-				if actingFor != "" {
-					r.Header.Set("X-MMX-Acting-For-User-ID", actingFor)
-				}
+				r = applyAgentTokenActingContext(r, actingFor, at)
 				go queries.UpdateAgentTokenLastUsed(context.Background(), at.ID)
-				ctx := r.Context()
-				if actingFor != "" {
-					ctx = context.WithValue(ctx, actingForUserKey{}, actingFor)
-					ctx = context.WithValue(ctx, actingForTokenIDKey{}, uuidToString(at.ID))
-				}
-				next.ServeHTTP(w, r.WithContext(ctx))
+				next.ServeHTTP(w, r)
 				return
 			}
 
