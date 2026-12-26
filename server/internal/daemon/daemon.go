@@ -12383,20 +12383,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	}
 
 	if d.cfg.RunLeaseSlice > 0 {
-		if lease := d.runLeaseForTask(taskID); lease != nil {
-			if session.Supplement != nil && session.SupplementReady != nil {
-				leaseSupervisorDone = make(chan struct{})
-				done := leaseSupervisorDone
-				go func() {
-					defer close(done)
-					d.runLeaseSupervisor(ctx, agentCtx, agentCancel, session, taskID, lease, taskLog)
-				}()
-			} else {
-				taskLog.Info("run lease: notice delivery not installed; enforcement disabled", "task", taskID)
-			}
-		} else {
-			taskLog.Info("run lease: no lease registered; enforcement disabled", "task", taskID)
-		}
+		leaseSupervisorDone = d.startRunLeaseSupervisor(ctx, agentCtx, agentCancel, session, taskID, taskLog)
 	}
 
 	// Bound the drain loop only when there is a wall-clock cap. With a positive
