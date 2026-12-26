@@ -2578,6 +2578,30 @@ func commentBlockedTargetOutcomes(targets []commentMentionTarget) []CommentTrigg
 	return blocked
 }
 
+// commentEnqueueFailureReason types an enqueue error that reached the response
+// (MUL-4525 §2). The admission gate (canInvokeAgent / archived / runtime) already
+// ran during resolution, so a failure here is either a fail-closed attribution
+// refusal (attribution_blocked, typed via errors.Is) or a rare race /
+// infrastructure error that stays an unclassified internal error rather than
+// leaking the raw message.
+func commentEnqueueFailureReason(err error) DispatchReasonCode {
+	if errors.Is(err, service.ErrAttributionFailClosed) {
+		return ReasonAttributionBlocked
+	}
+	if errors.Is(err, service.ErrProjectAccessDenied) {
+		return ReasonProjectAccessBlocked
+	}
+	// M-359: explicit `@agent#tier` that names nothing usable is a sender
+	// error (blocked, fix the name), not infrastructure noise.
+	if errors.Is(err, service.ErrExplicitTierUnavailable) {
+		return ReasonTierUnavailable
+	}
+	if errors.Is(err, service.ErrRoleAccessDenied) {
+		return ReasonInvocationNotAllowed
+	}
+	return ReasonInternalError
+}
+
 // hasActiveTaskForIssueAndAgent reports whether the (issue, agent) pair has any
 // non-terminal task whose completion will drive completion reconciliation. It
 // returns the query error rather than swallowing it (MUL-4525, Elon round 4):
