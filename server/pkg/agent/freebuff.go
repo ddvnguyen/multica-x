@@ -355,7 +355,7 @@ func (b *freebuffBackend) run(ctx context.Context, c freebuffClient, prompt stri
 		// naming both the model and the catalog instead of burning a turn.
 		if opts.Model != "" {
 			catalogCtx, cancel := context.WithTimeout(ctx, freebuffModelCatalogWait)
-			cat, err := c.ModelCatalog(catalogCtx)
+			cat, err := c.ModelCatalog(catalogCtx, opts.Model)
 			cancel()
 			if err != nil {
 				return fail("failed", "freebuff model %q: catalog unavailable: %v", opts.Model, err)

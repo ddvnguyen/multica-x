@@ -314,13 +314,18 @@ type freebuffSnapshot struct {
 
 // ModelCatalog returns the picker catalog of the account signed in on this
 // orchestrator. There is no plain-GET endpoint for it: the orchestrator
-// publishes it as the first `state` event of GET /api/events
-// (snapshot.freebuff.models), so one short read of that stream collects it.
-// The function returns as soon as a state event carries a model list.
+// publishes it as `state` events of GET /api/events
+// (snapshot.freebuff.models), so a read of that stream collects it.
 //
-// An error means the orchestrator or its event stream is unusable. Whether
-// the account is signed in is the caller's check (AuthStatus), not this read.
-func (c *Client) ModelCatalog(ctx context.Context) (ModelCatalog, error) {
+// When wantModel is non-empty, the read keeps going until a state event
+// publishes a list that contains wantModel: engine 0.0.190 first publishes a
+// non-empty static list and only later replaces it with the loaded catalog,
+// so the first list is not enough. The caller's ctx is the deadline.
+//
+// An error means the orchestrator or its event stream is unusable, or, when
+// wantModel is set, that it never appeared. Whether the account is signed in
+// is the caller's check (AuthStatus), not this read.
+func (c *Client) ModelCatalog(ctx context.Context, wantModel string) (ModelCatalog, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/events", nil)
 	if err != nil {
 		return ModelCatalog{}, err
@@ -344,6 +349,8 @@ func (c *Client) ModelCatalog(ctx context.Context) (ModelCatalog, error) {
 
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 0, 64*1024), 16<<20)
+	var last ModelCatalog
+	haveLast := false
 	for sc.Scan() {
 		payload, ok := strings.CutPrefix(sc.Text(), "data:")
 		if !ok {
@@ -377,10 +384,26 @@ func (c *Client) ModelCatalog(ctx context.Context) (ModelCatalog, error) {
 			}
 			out.Models = append(out.Models, m)
 		}
-		return out, nil
+		if wantModel == "" {
+			return out, nil
+		}
+		for _, m := range out.Models {
+			if m.ID == wantModel {
+				return out, nil
+			}
+		}
+		last = out
+		haveLast = true
 	}
 	if err := sc.Err(); err != nil {
 		return ModelCatalog{}, err
+	}
+	if wantModel != "" && haveLast {
+		ids := make([]string, 0, len(last.Models))
+		for _, m := range last.Models {
+			ids = append(ids, m.ID)
+		}
+		return ModelCatalog{}, fmt.Errorf("freebuff model %q not in catalog (%s)", wantModel, strings.Join(ids, ", "))
 	}
 	return ModelCatalog{}, errors.New("freebuff model catalog unavailable: the event stream closed without publishing one")
 }

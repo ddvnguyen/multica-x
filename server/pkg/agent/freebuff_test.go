@@ -67,7 +67,7 @@ func (f *fakeFreebuff) CreateThreadWithModel(_ context.Context, cwd, model strin
 	return *t, nil
 }
 
-func (f *fakeFreebuff) ModelCatalog(ctx context.Context) (freebuffrt.ModelCatalog, error) {
+func (f *fakeFreebuff) ModelCatalog(ctx context.Context, wantModel string) (freebuffrt.ModelCatalog, error) {
 	if f.catalogDelay > 0 {
 		select {
 		case <-time.After(f.catalogDelay):
