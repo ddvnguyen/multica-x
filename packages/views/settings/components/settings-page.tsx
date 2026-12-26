@@ -60,7 +60,6 @@ import { PluginsTab } from "./plugins-tab";
 import { McpTab } from "./mcp-tab";
 import { MulticaMcpTab } from "./multica-mcp-tab";
 import { TiersTab } from "./tiers-tab";
-import { InheritanceTab } from "./inheritance-tab";
 import { BillingTab } from "./billing-tab";
 import {
   SETTINGS_ANCHOR_ATTR,
@@ -204,7 +203,6 @@ export function SettingsPage({
     BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
     false,
   );
-  const inheritanceEnabled = useFeatureEnabled("mmx_shared_config", false);
   const voiceInputAvailable = localVoiceAPI() !== undefined;
   const entry = (
     value: string,
@@ -333,17 +331,6 @@ export function SettingsPage({
               wide: true,
               adminOnly: true,
             }),
-            ...(inheritanceEnabled
-              ? [
-                  entry(
-                    "inheritance",
-                    "Inherit agents and tiers",
-                    Layers,
-                    <InheritanceTab />,
-                    { wide: true, adminOnly: true },
-                  ),
-                ]
-              : []),
             ...(pluginsEnabled
               ? [
                   entry("plugins", t(($) => $.page.tabs.plugins), Blocks, <PluginsTab />, {

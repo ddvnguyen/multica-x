@@ -13,7 +13,7 @@ import {
 } from "@multica/ui/components/ui/select";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useFeatureEnabled } from "@multica/core/config";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
 
 interface LinkRow {
@@ -53,14 +53,16 @@ export function InheritanceTab() {
     queryFn: async () => {
       try {
         return (await api.request(`/api/workspaces/${wsId}/config-link`)) as LinkRow;
-      } catch {
-        return null;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
       }
     },
     enabled: wsId !== "" && enabled,
   });
 
   const [sourceId, setSourceId] = useState("");
+  const sourceName = (workspacesQuery.data ?? []).find((w) => w.id === link?.source_workspace_id)?.name;
   const [preview, setPreview] = useState<Preview | null>(null);
   const [adoptTiers, setAdoptTiers] = useState<string[]>([]);
   const [adoptRoles, setAdoptRoles] = useState<string[]>([]);
@@ -117,11 +119,17 @@ export function InheritanceTab() {
         </p>
       </div>
 
-      {link ? (
+      {linkQuery.isError ? (
+        <div className="text-sm text-destructive">Failed to load link.</div>
+      ) : link ? (
         <div className="space-y-3">
           <p className="text-sm">
-            Linked to source workspace <code>{link.source_workspace_id}</code>.
+            Linked to source workspace{" "}
+            <strong>{sourceName ?? link.source_workspace_id}</strong>.
           </p>
+          {unlinkMutation.isError && (
+            <div className="text-sm text-destructive">Unlink failed.</div>
+          )}
           <Button variant="destructive" onClick={() => unlinkMutation.mutate()} disabled={unlinkMutation.isPending}>
             Unlink
           </Button>
@@ -133,7 +141,12 @@ export function InheritanceTab() {
             <Select
               items={workspaces.map((w) => ({ value: w.id, label: w.name }))}
               value={sourceId}
-              onValueChange={(v) => setSourceId(v ?? "")}
+              onValueChange={(v) => {
+                setSourceId(v ?? "");
+                setPreview(null);
+                setAdoptTiers([]);
+                setAdoptRoles([]);
+              }}
             >
               <SelectTrigger>
                 <SelectValue placeholder="Select source…" />
@@ -153,6 +166,9 @@ export function InheritanceTab() {
           >
             Preview
           </Button>
+          {previewMutation.isError && (
+            <div className="text-sm text-destructive">Preview failed.</div>
+          )}
 
           {preview && (
             <div className="space-y-3 rounded border p-3">
@@ -204,6 +220,9 @@ export function InheritanceTab() {
                   ))}
                 </ul>
               </div>
+              {linkMutation.isError && (
+                <div className="text-sm text-destructive">Link failed.</div>
+              )}
               <Button onClick={() => linkMutation.mutate()} disabled={linkMutation.isPending}>
                 Link
               </Button>

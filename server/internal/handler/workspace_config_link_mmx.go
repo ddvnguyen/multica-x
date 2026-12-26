@@ -317,8 +317,24 @@ func syncModelTiers(ctx context.Context, qtx *db.Queries, tx pgx.Tx, sourceWS, t
 			if !strings.EqualFold(t.Name, st.Name) {
 				continue
 			}
-			// blocker found; rename it to a temp name if it is managed
+			// blocker found; rename it to a temp name only if it is a
+			// managed copy whose own source tier is being renamed (so it
+			// will move). Otherwise (local tier, or a copy whose source is
+			// not renamed) leave it in place: the colliding managed copy
+			// keeps its old name instead of a temp name.
 			if !t.SourceTierID.Valid {
+				continue
+			}
+			blockerRenamed := false
+			for _, st2 := range srcTiers {
+				if !t.SourceTierID.Valid || t.SourceTierID.String() != st2.ID.String() {
+					continue
+				}
+				if !strings.EqualFold(t.Name, st2.Name) {
+					blockerRenamed = true
+				}
+			}
+			if !blockerRenamed {
 				continue
 			}
 			tmp := t.Name + "__tmp__" + t.ID.String()[:8]

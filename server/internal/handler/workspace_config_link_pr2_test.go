@@ -160,14 +160,19 @@ func TestWorkspaceConfigLink_ReLinkKeepsOldOnFailure(t *testing.T) {
 	owner := newLinkTestUser(t)
 	src1 := newLinkWorkspace(t, owner, "owner")
 	src2 := newLinkWorkspace(t, owner, "owner")
+	src3 := newLinkWorkspace(t, owner, "owner")
 	tgt := newLinkWorkspace(t, owner, "owner")
 
 	dbfx.Exec(t, `INSERT INTO model_tier (workspace_id, name, idx, provider, model, enabled) VALUES ($1, 't1', 0, 'p', 'm', true)`, src1)
 
-	dbfx.Exec(t, `INSERT INTO agent_runtime (workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES ($1,'rl','rl','local','codebuddy','online','x','{}'::jsonb,now(),'private',$2)`, src1, owner)
-	dbfx.Exec(t, `INSERT INTO agent_runtime (workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES ($1,'rl','rl','local','codebuddy','online','x','{}'::jsonb,now(),'private',$2)`, tgt, owner)
-	dbfx.Exec(t, `INSERT INTO agent_runtime (workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES ($1,'rl','rl','local','codebuddy','online','x','{}'::jsonb,now(),'private',$2)`, src2, owner)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE daemon_id='rl'`) })
+	dbfx.Exec(t, `INSERT INTO agent_runtime (workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES ($1,'rl2','rl2','local','codebuddy','online','x','{}'::jsonb,now(),'private',$2)`, src1, owner)
+	dbfx.Exec(t, `INSERT INTO agent_runtime (workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES ($1,'rl2','rl2','local','codebuddy','online','x','{}'::jsonb,now(),'private',$2)`, tgt, owner)
+	dbfx.Exec(t, `INSERT INTO agent_runtime (workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES ($1,'rl2','rl2','local','codebuddy','online','x','{}'::jsonb,now(),'private',$2)`, src2, owner)
+	dbfx.Exec(t, `INSERT INTO agent_runtime (workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES ($1,'rl2','rl2','local','codebuddy','online','x','{}'::jsonb,now(),'private',$2)`, src3, owner)
+	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE daemon_id='rl2'`) })
+
+	// make src2 itself linked to src3 (no chains) so re-linking tgt->src2 fails
+	dbfx.Exec(t, `INSERT INTO workspace_config_link (workspace_id, source_workspace_id) VALUES ($1, $2)`, src2, src3)
 
 	w := httptest.NewRecorder()
 	testHandler.CreateWorkspaceConfigLink(w, withURLParam(newRequestAs(owner, "POST", "/x", map[string]any{"source_workspace_id": src1}), "id", tgt))
@@ -175,13 +180,21 @@ func TestWorkspaceConfigLink_ReLinkKeepsOldOnFailure(t *testing.T) {
 		t.Fatalf("initial link: %d %s", w.Code, w.Body.String())
 	}
 
-	// re-link to src2 which is fine; should succeed
+	// snapshot old link + copies
+	var oldSrc string
+	testPool.QueryRow(ctx, `SELECT source_workspace_id FROM workspace_config_link WHERE workspace_id = $1`, tgt).Scan(&oldSrc)
+
+	// attempt re-link to src2 (itself linked) -> 409
 	w = httptest.NewRecorder()
 	testHandler.CreateWorkspaceConfigLink(w, withURLParam(newRequestAs(owner, "POST", "/x", map[string]any{"source_workspace_id": src2}), "id", tgt))
-	if w.Code != http.StatusOK {
-		t.Fatalf("relink: %d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusConflict {
+		t.Fatalf("expected 409, got %d %s", w.Code, w.Body.String())
 	}
-	// old link replaced
-	row, _ := testHandler.Queries.GetWorkspaceConfigLink(ctx, parseUUID(tgt))
-	_ = row
+
+	// old link survives
+	var newSrc string
+	testPool.QueryRow(ctx, `SELECT source_workspace_id FROM workspace_config_link WHERE workspace_id = $1`, tgt).Scan(&newSrc)
+	if newSrc != oldSrc {
+		t.Fatalf("old link not preserved: %s vs %s", newSrc, oldSrc)
+	}
 }
