@@ -568,3 +568,53 @@ func TestPresenceRejectsEmptyWorkspaceRef(t *testing.T) {
 		t.Fatal("Presence with empty ref: nil error, want refusal")
 	}
 }
+
+// M-1167: a configured token travels as a bearer on every request; an empty
+// token sends no Authorization header at all (reads still work).
+func TestClientSendsBearerOnlyWhenTokenIsSet(t *testing.T) {
+	var gotAuth []string
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		_, _ = io.WriteString(w, `{"entries":[],"omitted":0,"duplicates":0,"conflicts":0,"tokens":0,"layerTokens":0}`)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(handler))
+	defer srv.Close()
+	token := "agent-token-0123456789abcdef0123456789"
+	c, err := NewClient(Config{BaseURL: srv.URL, Token: token})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	if _, err := c.Inject(context.Background(), InjectParams{WorkspaceID: testWorkspace, ExpertID: testExpert}); err != nil {
+		t.Fatalf("Inject: %v", err)
+	}
+	if len(gotAuth) != 1 || gotAuth[0] != "Bearer "+token {
+		t.Fatalf("Authorization = %v, want Bearer token", gotAuth)
+	}
+	gotAuth = nil
+	plain := newTestClient(t, handler)
+	if _, err := plain.Inject(context.Background(), InjectParams{WorkspaceID: testWorkspace, ExpertID: testExpert}); err != nil {
+		t.Fatalf("Inject without token: %v", err)
+	}
+	if len(gotAuth) != 1 || gotAuth[0] != "" {
+		t.Fatalf("Authorization without token = %v, want empty", gotAuth)
+	}
+}
+
+// M-1167: moct-be answers 401 UNAUTHORIZED for a write without a valid team
+// credential; the client surfaces it as an APIError with the code intact.
+func TestClientSurfacesUnauthorizedEnvelope(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"ok":false,"code":"UNAUTHORIZED","error":"missing or invalid team credential"}`)
+	})
+	_, err := c.Note(context.Background(), NoteParams{
+		Type: "rule", Title: "t", Body: "b",
+		Home:        Home{Kind: "team", Ref: testWorkspace},
+		WorkspaceID: testWorkspace,
+		Actor:       Actor{Kind: "member", ID: testExpert},
+	})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized || apiErr.Code != "UNAUTHORIZED" {
+		t.Fatalf("Note error = %v, want 401 UNAUTHORIZED APIError", err)
+	}
+}

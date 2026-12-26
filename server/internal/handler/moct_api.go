@@ -16,19 +16,23 @@ import (
 
 // ProxyMoct forwards the closed MOCT read/approval allow-list after resolving
 // the caller's workspace membership. Scope and actor values are never accepted
-// from the browser. Create and purge are human-only on top of owner/admin:
-// agent task tokens bind X-User-ID to the runtime owner's user, so a member
-// check alone would let an agent file human-authored notes that skip the
-// approval gate — the machine credential is refused even when the agent's
-// owner is an admin (M-570). moct-be itself reserves purge for the human,
-// and delete must stay deliberate.
+// from the browser. Every human write — create, approve, retract, purge and the
+// owner presence heartbeat — is human-only on top of owner/admin: agent task
+// tokens bind X-User-ID to the runtime owner's user, so a member check alone
+// would let an agent file human-authored notes or approve/retract records that
+// skip the approval gate. The machine credential is refused even when the
+// agent's owner is an admin (M-570 create/purge/heartbeat, M-1167 approve and
+// retract too). The proxy then attaches the caller's human bearer credential
+// from MOCT_HUMAN_TOKENS so moct-be derives the actor from the credential
+// instead of the request body (M-1167).
 func (h *Handler) ProxyMoct(w http.ResponseWriter, r *http.Request) {
 	workspaceID := chi.URLParam(r, "id")
 	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
 	if !ok {
 		return
 	}
-	if isMachineCredentialActor(r) && (isMoctPurgeRequest(r) || isMoctCreateRequest(r) || isMoctHeartbeatRequest(r)) {
+	machine := isMachineCredentialActor(r)
+	if machine && isMoctHumanWriteRequest(r) {
 		writeError(w, http.StatusForbidden, "memory writes and owner presence heartbeats need a human member with owner or admin role")
 		return
 	}
@@ -37,6 +41,7 @@ func (h *Handler) ProxyMoct(w http.ResponseWriter, r *http.Request) {
 		ActorID:     uuidToString(member.UserID),
 		Admin:       isWorkspaceAdmin(member),
 		IsOwner:     member.Role == "owner",
+		Machine:     machine,
 	}
 	identity.AgentInWorkspace = func(ctx context.Context, agentID string) (bool, error) {
 		_, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: parseUUID(agentID), WorkspaceID: parseUUID(workspaceID)})
@@ -63,7 +68,7 @@ func (h *Handler) ProxyMoct(w http.ResponseWriter, r *http.Request) {
 	if len(rest) >= len(prefix) {
 		rest = rest[len(prefix):]
 	}
-	moctapi.New(os.Getenv("MOCT_BASE_URL")).WithAllowedOrigins(moctAllowedOrigins()).Serve(w, r, identity, rest)
+	moctapi.New(os.Getenv("MOCT_BASE_URL")).WithAllowedOrigins(moctAllowedOrigins()).WithHumanTokens(moctHumanTokens()).Serve(w, r, identity, rest)
 }
 
 // moctAllowedOrigins mirrors allowedOrigins in cmd/server (CORS_ALLOWED_ORIGINS
@@ -93,16 +98,17 @@ func moctAllowedOrigins() []string {
 	return origins
 }
 
-// isMoctPurgeRequest reports whether r targets the memory purge route. The
+// isMoctRecordVerbRequest reports whether r targets POST
+// /team/v1/memory/{id}/{verb} for one of the human-only record verbs. The
 // match mirrors moctapi.match so the human-only gate cannot drift from the
 // route it guards.
-func isMoctPurgeRequest(r *http.Request) bool {
+func isMoctRecordVerbRequest(r *http.Request, verb string) bool {
 	if r.Method != http.MethodPost {
 		return false
 	}
 	segments := splitMoctPath(r.URL.Path)
 	for i := 0; i+4 < len(segments); i++ {
-		if segments[i] == "team" && segments[i+1] == "v1" && segments[i+2] == "memory" && segments[i+4] == "purge" {
+		if segments[i] == "team" && segments[i+1] == "v1" && segments[i+2] == "memory" && segments[i+4] == verb {
 			id := segments[i+3]
 			if len(id) >= 1 && len(id) <= 64 {
 				ok := true
@@ -119,6 +125,21 @@ func isMoctPurgeRequest(r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// isMoctPurgeRequest reports whether r targets the memory purge route.
+func isMoctPurgeRequest(r *http.Request) bool {
+	return isMoctRecordVerbRequest(r, "purge")
+}
+
+// isMoctApproveRequest reports whether r targets the memory approve route.
+func isMoctApproveRequest(r *http.Request) bool {
+	return isMoctRecordVerbRequest(r, "approve")
+}
+
+// isMoctRetractRequest reports whether r targets the memory retract route.
+func isMoctRetractRequest(r *http.Request) bool {
+	return isMoctRecordVerbRequest(r, "retract")
 }
 
 // isMoctCreateRequest reports whether r targets the memory create route. The
@@ -151,6 +172,12 @@ func isMoctHeartbeatRequest(r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// isMoctHumanWriteRequest reports whether r targets one of the five MOCT human
+// write routes (M-1167). Read routes — including POST /memory/get — stay open.
+func isMoctHumanWriteRequest(r *http.Request) bool {
+	return isMoctCreateRequest(r) || isMoctApproveRequest(r) || isMoctRetractRequest(r) || isMoctPurgeRequest(r) || isMoctHeartbeatRequest(r)
 }
 
 func splitMoctPath(p string) []string {
