@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"os"
 	"regexp"
@@ -487,14 +488,23 @@ func (s *TaskService) resolveAgentTierForConversation(ctx context.Context, agent
 		}
 		return false
 	}
-	if res, ok := s.boundTierResolution(ctx, agent, issueID, override, eligible, membersByTier, runtimes, required, now, difficulty, minDiffOf, memberOf); ok {
+	// M-1190: a tier whose daemon can start the run beats one that would queue.
+	if res, ok := s.preferFreeDaemon(ctx, runtimes, func(pool map[string]db.AgentRuntime, openOnly bool) (tierResolution, bool) {
+		// The bound step may add its own runtime to the map it is given, so it
+		// gets a copy and, in the free-daemon pass, its pick is checked.
+		if res, ok := s.boundTierResolution(ctx, agent, issueID, override, eligible, membersByTier, maps.Clone(pool), required, now, difficulty, minDiffOf, memberOf); ok &&
+			(!openOnly || res.isWarmResume || !s.runtimeDaemonFull(ctx, res.runtimeID)) {
+			return res, true
+		}
+		if av, ok := firstTierMemberWithCapacity(ctx, s.FeatureFlags, s.Queries, qualifyingTiers(eligible, required), membersByTier, pool, now); ok {
+			return tierResolutionForMember(av, false, !av.tier.Quality.Valid), true
+		}
+		if av, ok := fallbackTierMember(ctx, s.FeatureFlags, s.Queries, eligible, membersByTier, pool, required, now, idxOf, costOf); ok {
+			return tierResolutionForMember(av, true, !av.tier.Quality.Valid), true
+		}
+		return none, false
+	}); ok {
 		return res, nil
-	}
-	if res, ok := firstTierMemberWithCapacity(ctx, s.FeatureFlags, s.Queries, qualifyingTiers(eligible, required), membersByTier, runtimes, now); ok {
-		return tierResolutionForMember(res, false, !res.tier.Quality.Valid), nil
-	}
-	if res, ok := fallbackTierMember(ctx, s.FeatureFlags, s.Queries, eligible, membersByTier, runtimes, required, now, idxOf, costOf); ok {
-		return tierResolutionForMember(res, true, !res.tier.Quality.Valid), nil
 	}
 	return none, errNoTierCapacity
 }
