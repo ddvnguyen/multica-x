@@ -2026,6 +2026,15 @@ jobs:
       - name: Test check script
         run: bash scripts/check.test.sh
 
+      - name: Test containment manifest and rollback sandbox
+        run: bash scripts/containment/manifest.test.sh
+
+      - name: Test containment netns plan
+        run: bash scripts/containment/netns.test.sh
+
+      - name: Test phase-1 containment rehearsal
+        run: bash scripts/containment/rehearse.test.sh
+
       - name: Test worktree database cleanup
         run: bash scripts/worktree-db.test.sh
 
