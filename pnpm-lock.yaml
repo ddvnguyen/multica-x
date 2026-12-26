@@ -261,6 +261,9 @@ patchedDependencies:
   micromark-extension-gfm-autolink-literal@2.1.0:
     hash: 20676bd882c25278e01dfb34676096201fab3bc6682ec1a65f62c021d84889c6
     path: patches/micromark-extension-gfm-autolink-literal@2.1.0.patch
+  react-virtuoso@4.18.7:
+    hash: c04504bb927af85208f3a30f45edf07bb8439fc5c4dbd5f493ef889e69ce7333
+    path: patches/react-virtuoso@4.18.7.patch
 
 importers:
 
@@ -1562,7 +1565,7 @@ importers:
         version: 4.7.5(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       react-virtuoso:
         specifier: 'catalog:'
-        version: 4.18.7(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+        version: 4.18.7(patch_hash=c04504bb927af85208f3a30f45edf07bb8439fc5c4dbd5f493ef889e69ce7333)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       read-excel-file:
         specifier: ^9.3.28
         version: 9.3.28
@@ -16231,7 +16234,9 @@ snapshots:
       metro-runtime: 0.84.6
     transitivePeerDependencies:
       - '@babel/core'
+      - bufferutil
       - supports-color
+      - utf-8-validate
 
   '@react-native/normalize-colors@0.74.89': {}
 
@@ -24005,7 +24010,7 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.2.14
 
-  react-virtuoso@4.18.7(react-dom@19.2.3(react@19.2.3))(react@19.2.3):
+  react-virtuoso@4.18.7(patch_hash=c04504bb927af85208f3a30f45edf07bb8439fc5c4dbd5f493ef889e69ce7333)(react-dom@19.2.3(react@19.2.3))(react@19.2.3):
     dependencies:
       react: 19.2.3
       react-dom: 19.2.3(react@19.2.3)
