@@ -47,6 +47,7 @@ var (
 	// inherits an implementing Agent's privileges.
 	errRoleAccessDenied = errors.New("role is not accessible to this member")
 )
+var ErrRoleAccessDenied = errRoleAccessDenied
 
 // roleTierCandidates loads the Role's auto-pickable tiers from the M-497
 // role-keyed index and returns them ordered by that role's idx (then creation

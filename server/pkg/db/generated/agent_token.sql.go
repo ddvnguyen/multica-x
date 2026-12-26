@@ -12,20 +12,21 @@ import (
 )
 
 const createAgentToken = `-- name: CreateAgentToken :one
-INSERT INTO agent_token (workspace_id, agent_id, user_id, name, token_hash, token_prefix, expires_at, admin_scope)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, workspace_id, agent_id, user_id, name, token_hash, token_prefix, expires_at, revoked, last_used_at, created_at, admin_scope
+INSERT INTO agent_token (workspace_id, agent_id, user_id, name, token_hash, token_prefix, expires_at, admin_scope, act_for_creator)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, workspace_id, agent_id, user_id, name, token_hash, token_prefix, expires_at, revoked, last_used_at, created_at, admin_scope, act_for_creator
 `
 
 type CreateAgentTokenParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	AgentID     pgtype.UUID        `json:"agent_id"`
-	UserID      pgtype.UUID        `json:"user_id"`
-	Name        string             `json:"name"`
-	TokenHash   string             `json:"token_hash"`
-	TokenPrefix string             `json:"token_prefix"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
-	AdminScope  bool               `json:"admin_scope"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	AgentID       pgtype.UUID        `json:"agent_id"`
+	UserID        pgtype.UUID        `json:"user_id"`
+	Name          string             `json:"name"`
+	TokenHash     string             `json:"token_hash"`
+	TokenPrefix   string             `json:"token_prefix"`
+	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
+	AdminScope    bool               `json:"admin_scope"`
+	ActForCreator bool               `json:"act_for_creator"`
 }
 
 func (q *Queries) CreateAgentToken(ctx context.Context, arg CreateAgentTokenParams) (AgentToken, error) {
@@ -38,6 +39,7 @@ func (q *Queries) CreateAgentToken(ctx context.Context, arg CreateAgentTokenPara
 		arg.TokenPrefix,
 		arg.ExpiresAt,
 		arg.AdminScope,
+		arg.ActForCreator,
 	)
 	var i AgentToken
 	err := row.Scan(
@@ -53,12 +55,13 @@ func (q *Queries) CreateAgentToken(ctx context.Context, arg CreateAgentTokenPara
 		&i.LastUsedAt,
 		&i.CreatedAt,
 		&i.AdminScope,
+		&i.ActForCreator,
 	)
 	return i, err
 }
 
 const getAgentTokenByHash = `-- name: GetAgentTokenByHash :one
-SELECT id, workspace_id, agent_id, user_id, name, token_hash, token_prefix, expires_at, revoked, last_used_at, created_at, admin_scope FROM agent_token
+SELECT id, workspace_id, agent_id, user_id, name, token_hash, token_prefix, expires_at, revoked, last_used_at, created_at, admin_scope, act_for_creator FROM agent_token
 WHERE token_hash = $1
   AND revoked = FALSE
   AND expires_at > now()
@@ -82,12 +85,13 @@ func (q *Queries) GetAgentTokenByHash(ctx context.Context, tokenHash string) (Ag
 		&i.LastUsedAt,
 		&i.CreatedAt,
 		&i.AdminScope,
+		&i.ActForCreator,
 	)
 	return i, err
 }
 
 const listAgentTokensByAgent = `-- name: ListAgentTokensByAgent :many
-SELECT id, workspace_id, agent_id, user_id, name, token_hash, token_prefix, expires_at, revoked, last_used_at, created_at, admin_scope FROM agent_token
+SELECT id, workspace_id, agent_id, user_id, name, token_hash, token_prefix, expires_at, revoked, last_used_at, created_at, admin_scope, act_for_creator FROM agent_token
 WHERE agent_id = $1
 ORDER BY created_at DESC
 `
@@ -114,6 +118,7 @@ func (q *Queries) ListAgentTokensByAgent(ctx context.Context, agentID pgtype.UUI
 			&i.LastUsedAt,
 			&i.CreatedAt,
 			&i.AdminScope,
+			&i.ActForCreator,
 		); err != nil {
 			return nil, err
 		}

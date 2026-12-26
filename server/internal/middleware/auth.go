@@ -125,6 +125,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 			// fixed in #4313.
 			r.Header.Del("X-Agent-ID")
 			r.Header.Del("X-Task-ID")
+			r.Header.Del("X-MMX-Acting-For-User-ID")
 
 			tokenString, fromCookie := extractToken(r)
 			if tokenString == "" {
@@ -265,6 +266,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				if at.AdminScope {
 					r.Header.Set("X-Actor-Scope", "admin")
 				}
+				r = applyAgentTokenActingContext(r, agentTokenActingFor(r, queries, at, userID), at)
 				go queries.UpdateAgentTokenLastUsed(context.Background(), at.ID)
 				next.ServeHTTP(w, r)
 				return
@@ -507,6 +509,7 @@ func MCPAuthWithPublicURL(queries *db.Queries, patCache *auth.PATCache, publicAP
 			r.Header.Del("X-Actor-Scope")
 			r.Header.Del("X-Agent-ID")
 			r.Header.Del("X-Task-ID")
+			r.Header.Del("X-MMX-Acting-For-User-ID")
 			r.Header.Del("X-User-ID")
 			r.Header.Del("X-User-Email")
 

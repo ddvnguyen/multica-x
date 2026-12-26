@@ -2169,6 +2169,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// success instead of a silent no-op (MUL-4525 §2).
 	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
 	resp.TriggerOutcomes = outcomes
+	h.recordCommentAgentTokenActing(r.Context(), issue, comment, outcomes)
 	if unrouted && delegatedFromTaskID.Valid {
 		// A self-scheduled wakeup also carries a source task. Only hint
 		// when we can confirm another agent delegated this work.
@@ -2594,6 +2595,9 @@ func commentEnqueueFailureReason(err error) DispatchReasonCode {
 	// error (blocked, fix the name), not infrastructure noise.
 	if errors.Is(err, service.ErrExplicitTierUnavailable) {
 		return ReasonTierUnavailable
+	}
+	if r := roleAccessDeniedReason(err); r != "" {
+		return r
 	}
 	return ReasonInternalError
 }
