@@ -29,3 +29,11 @@ func roleAccessDeniedOrDefault(err error, fallback DispatchReasonCode) DispatchR
 	}
 	return fallback
 }
+
+// commentEnqueueResultKey is the agent+tier slot a trigger executes in
+// (M-359): the same key the resolver dedups on, so multi-tier mentions of
+// one agent fan out to their own runs and outcomes. A tier-less trigger keys
+// as "agentID:" (empty tier suffix).
+func commentEnqueueResultKey(trigger commentAgentTrigger) string {
+	return uuidToString(trigger.Agent.ID) + ":" + uuidToString(trigger.TierID)
+}

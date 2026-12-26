@@ -2526,14 +2526,6 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 // own status. A target whose executing agent has no enqueue result — because the
 // composer suppressed (unchecked) it — yields no outcome, since the user opted
 // out deliberately.
-// commentEnqueueResultKey is the agent+tier slot a trigger executes in
-// (M-359): the same key the resolver dedups on, so multi-tier mentions of
-// one agent fan out to their own runs and outcomes. A tier-less trigger keys
-// as "agentID:" (empty tier suffix).
-func commentEnqueueResultKey(trigger commentAgentTrigger) string {
-	return uuidToString(trigger.Agent.ID) + ":" + uuidToString(trigger.TierID)
-}
-
 func commentTriggerOutcomes(targets []commentMentionTarget, enqueued map[string]commentEnqueueResult) []CommentTriggerOutcome {
 	if len(targets) == 0 {
 		return nil
