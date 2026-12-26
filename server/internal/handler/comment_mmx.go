@@ -48,4 +48,3 @@ func commentEnqueueFailureReason(err error) DispatchReasonCode {
 	}
 	return ReasonInternalError
 }
-
