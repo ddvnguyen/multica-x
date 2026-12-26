@@ -270,16 +270,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				}
 				// M-1195: honour an Owner-requested mark only when the token has
 				// the switch on and its creator is still a workspace owner.
-				actingFor := ""
-				if at.ActForCreator && r.Header.Get("X-MMX-Owner-Request") == "1" {
-					member, merr := queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
-						UserID:      at.UserID,
-						WorkspaceID: at.WorkspaceID,
-					})
-					if merr == nil && member.Role == "owner" {
-						actingFor = userID
-					}
-				}
+				actingFor := agentTokenActingFor(r, queries, at, userID)
 				if actingFor != "" {
 					r.Header.Set("X-MMX-Acting-For-User-ID", actingFor)
 				}
@@ -287,6 +278,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				ctx := r.Context()
 				if actingFor != "" {
 					ctx = context.WithValue(ctx, actingForUserKey{}, actingFor)
+					ctx = context.WithValue(ctx, actingForTokenIDKey{}, uuidToString(at.ID))
 				}
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
@@ -667,6 +659,15 @@ func WithActingForUser(ctx context.Context, userID string) context.Context {
 
 func ActingForUserIDFromContext(ctx context.Context) string {
 	if v, ok := ctx.Value(actingForUserKey{}).(string); ok {
+		return v
+	}
+	return ""
+}
+
+type actingForTokenIDKey struct{}
+
+func ActingForTokenIDFromContext(ctx context.Context) string {
+	if v, ok := ctx.Value(actingForTokenIDKey{}).(string); ok {
 		return v
 	}
 	return ""

@@ -50,12 +50,12 @@ type AgentTokenResponse struct {
 	Revoked     bool    `json:"revoked"`
 	// AdminScope marks a token explicitly minted for MMX config admin
 	// (M-1145): the guarded config routes admit it with an audit entry.
-	AdminScope  bool    `json:"admin_scope"`
+	AdminScope bool `json:"admin_scope"`
 	// ActForCreator lets a mag_ request carrying X-MMX-Owner-Request: 1 act
 	// for the token's creator (the workspace owner) for invocation/attribution.
 	ActForCreator bool    `json:"act_for_creator"`
-	IssuerName  *string `json:"issuer_name,omitempty"`
-	IssuerEmail *string `json:"issuer_email,omitempty"`
+	IssuerName    *string `json:"issuer_name,omitempty"`
+	IssuerEmail   *string `json:"issuer_email,omitempty"`
 }
 
 // CreateAgentTokenResponse carries the plaintext token exactly once.
@@ -198,8 +198,8 @@ func (h *Handler) CreateAgentToken(w http.ResponseWriter, r *http.Request) {
 			Time:  time.Now().Add(time.Duration(days) * 24 * time.Hour),
 			Valid: true,
 		},
-		AdminScope:     adminScope,
-		ActForCreator:  req.ActForCreator,
+		AdminScope:    adminScope,
+		ActForCreator: req.ActForCreator,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create token")
@@ -293,16 +293,16 @@ func (h *Handler) RevokeAgentToken(w http.ResponseWriter, r *http.Request) {
 
 func agentTokenToResponse(tok db.AgentToken, issuer issuerInfo) AgentTokenResponse {
 	resp := AgentTokenResponse{
-		ID:          uuidToString(tok.ID),
-		AgentID:     uuidToString(tok.AgentID),
-		Name:        tok.Name,
-		TokenPrefix: tok.TokenPrefix,
-		ExpiresAt:   timestampToPtr(tok.ExpiresAt),
-		LastUsedAt:  timestampToPtr(tok.LastUsedAt),
-		CreatedAt:   timestampToString(tok.CreatedAt),
-		Revoked:     tok.Revoked,
-		AdminScope:     tok.AdminScope,
-		ActForCreator:  tok.ActForCreator,
+		ID:            uuidToString(tok.ID),
+		AgentID:       uuidToString(tok.AgentID),
+		Name:          tok.Name,
+		TokenPrefix:   tok.TokenPrefix,
+		ExpiresAt:     timestampToPtr(tok.ExpiresAt),
+		LastUsedAt:    timestampToPtr(tok.LastUsedAt),
+		CreatedAt:     timestampToString(tok.CreatedAt),
+		Revoked:       tok.Revoked,
+		AdminScope:    tok.AdminScope,
+		ActForCreator: tok.ActForCreator,
 	}
 	if issuer.name != "" {
 		resp.IssuerName = &issuer.name

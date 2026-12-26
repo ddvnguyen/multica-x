@@ -2169,6 +2169,16 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// success instead of a silent no-op (MUL-4525 §2).
 	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
 	resp.TriggerOutcomes = outcomes
+	queued := false
+	for _, o := range outcomes {
+		if o.Status == DispatchQueued || o.Status == DispatchCoalesced {
+			queued = true
+			break
+		}
+	}
+	if queued {
+		h.recordAgentTokenActing(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), uuidToString(comment.ID))
+	}
 	if unrouted && delegatedFromTaskID.Valid {
 		// A self-scheduled wakeup also carries a source task. Only hint
 		// when we can confirm another agent delegated this work.
