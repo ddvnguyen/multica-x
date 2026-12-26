@@ -11367,9 +11367,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	stopUsageFlush := d.startUsageFlush(ctx, task.ID, &liveUsage, taskLog)
 	defer stopUsageFlush()
-	observeStepTelemetry, stopStepTelemetry := d.startStepTelemetry(task.ID, taskLog)
-	execOpts.OnStepTelemetry = observeStepTelemetry
-	defer stopStepTelemetry()
+	observeStepTelemetry, stopStepTelemetry := d.startStepTelemetry(task.ID, taskLog); execOpts.OnStepTelemetry = observeStepTelemetry; defer stopStepTelemetry()
 
 	// MUL-9427: forward the account's rate-limit state the CLI reports, so the
 	// runtime pages show how much of the plan's windows is left.
