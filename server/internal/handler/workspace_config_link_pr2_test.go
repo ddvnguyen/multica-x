@@ -1,0 +1,108 @@
+package handler
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestWorkspaceConfigLink_PreviewAuthz(t *testing.T) {
+	ctx := context.Background()
+	owner := newLinkTestUser(t)
+	outsider := newLinkTestUser(t)
+	src := newLinkWorkspace(t, owner, "owner")
+	tgt := newLinkWorkspace(t, outsider, "member")
+	dbfx.Exec(t, `INSERT INTO model_tier (workspace_id, name, idx, provider, model, enabled) VALUES ($1, 'secret-tier', 0, 'p', 'm', true)`, src)
+
+	w := httptest.NewRecorder()
+	testHandler.PreviewWorkspaceConfigLink(w, withURLParam(newRequestAs(outsider, "GET", "/x?source="+src, nil), "id", tgt))
+	if w.Code != http.StatusForbidden && w.Code != http.StatusNotFound {
+		t.Fatalf("expected authz failure, got %d %s", w.Code, w.Body.String())
+	}
+	_ = ctx
+}
+
+func TestWorkspaceConfigLink_Adopt(t *testing.T) {
+	ctx := context.Background()
+	owner := newLinkTestUser(t)
+	src := newLinkWorkspace(t, owner, "owner")
+	tgt := newLinkWorkspace(t, owner, "owner")
+
+	var srcTierID string
+	testPool.QueryRow(ctx, `INSERT INTO model_tier (workspace_id, name, idx, provider, model, enabled) VALUES ($1, 'fast', 0, 'p', 'm', true) RETURNING id`, src).Scan(&srcTierID)
+
+	// target already has a local tier with same name
+	var tgtTierID string
+	testPool.QueryRow(ctx, `INSERT INTO model_tier (workspace_id, name, idx, provider, model, enabled) VALUES ($1, 'fast', 0, 'p2', 'm2', true) RETURNING id`, tgt).Scan(&tgtTierID)
+
+	dbfx.Exec(t, `INSERT INTO agent_runtime (workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES ($1,'adoptm','adoptm','local','codebuddy','online','x','{}'::jsonb,now(),'private',$2)`, src, owner)
+	dbfx.Exec(t, `INSERT INTO agent_runtime (workspace_id,daemon_id,name,runtime_mode,provider,status,device_info,metadata,last_seen_at,visibility,owner_id) VALUES ($1,'adoptm','adoptm','local','codebuddy','online','x','{}'::jsonb,now(),'private',$2)`, tgt, owner)
+	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE daemon_id='adoptm'`) })
+
+	w := httptest.NewRecorder()
+	testHandler.CreateWorkspaceConfigLink(w, withURLParam(newRequestAs(owner, "POST", "/x", map[string]any{
+		"source_workspace_id": src,
+		"adopt_tiers":        []string{"fast"},
+	}), "id", tgt))
+	if w.Code != http.StatusOK {
+		t.Fatalf("link: %d %s", w.Code, w.Body.String())
+	}
+
+	var srcCol *string
+	testPool.QueryRow(ctx, `SELECT source_tier_id FROM model_tier WHERE id = $1`, tgtTierID).Scan(&srcCol)
+	if srcCol == nil || *srcCol != srcTierID {
+		t.Fatalf("adopt did not set source_tier_id: %v (want %s)", srcCol, srcTierID)
+	}
+}
+
+func TestWorkspaceConfigLink_CollisionNoAbort(t *testing.T) {
+	ctx := context.Background()
+	owner := newLinkTestUser(t)
+	src := newLinkWorkspace(t, owner, "owner")
+	tgt := newLinkWorkspace(t, owner, "owner")
+
+	dbfx.Exec(t, `INSERT INTO model_tier (workspace_id, name, idx, provider, model, enabled) VALUES ($1, 'fast', 0, 'p', 'm', true)`, src)
+	dbfx.Exec(t, `INSERT INTO model_tier (workspace_id, name, idx, provider, model, enabled) VALUES ($1, 'mine', 5, 'p', 'm', true)`, tgt)
+
+	srcUUID := parseUUID(src)
+	tgtUUID := parseUUID(tgt)
+	dbfx.Exec(t, `INSERT INTO workspace_config_link (workspace_id, source_workspace_id) VALUES ($1, $2)`, tgt, src)
+
+	dbfx.Exec(t, `UPDATE model_tier SET name = 'mine' WHERE workspace_id = $1 AND name = 'fast'`, src)
+	dbfx.Exec(t, `INSERT INTO model_tier (workspace_id, name, idx, provider, model, enabled) VALUES ($1, 'unrelated', 1, 'p', 'm', true)`, src)
+
+	if err := syncWorkspaceConfig(ctx, testHandler, srcUUID, tgtUUID); err != nil {
+		t.Fatalf("sync failed on collision: %v", err)
+	}
+	var n int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM model_tier WHERE workspace_id = $1 AND name = 'unrelated'`, tgt).Scan(&n)
+	if n != 1 {
+		t.Fatalf("unrelated not copied: %d", n)
+	}
+}
+
+func TestWorkspaceConfigLink_Repair(t *testing.T) {
+	ctx := context.Background()
+	owner := newLinkTestUser(t)
+	src := newLinkWorkspace(t, owner, "owner")
+	tgt := newLinkWorkspace(t, owner, "owner")
+
+	dbfx.Exec(t, `INSERT INTO model_tier (workspace_id, name, idx, provider, model, enabled) VALUES ($1, 'fast', 0, 'p', 'm', true)`, src)
+	srcUUID := parseUUID(src)
+	tgtUUID := parseUUID(tgt)
+	dbfx.Exec(t, `INSERT INTO workspace_config_link (workspace_id, source_workspace_id) VALUES ($1, $2)`, tgt, src)
+
+	// remove copy to simulate drift
+	testPool.Exec(ctx, `DELETE FROM model_tier WHERE workspace_id = $1`, tgt)
+
+	RepairWorkspaceConfigLinks(ctx, testHandler)
+
+	var n int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM model_tier WHERE workspace_id = $1 AND name = 'fast'`, tgt).Scan(&n)
+	if n != 1 {
+		t.Fatalf("repair did not restore copy: %d", n)
+	}
+	_ = srcUUID
+	_ = tgtUUID
+}

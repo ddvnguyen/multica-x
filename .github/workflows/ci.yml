@@ -47,6 +47,8 @@ jobs:
       full: ${{ steps.decide.outputs.full }}
       runner: ${{ steps.runner.outputs.runner }}
       self_hosted: ${{ steps.runner.outputs.self_hosted }}
+      light_runner: ${{ steps.runner.outputs.light_runner }}
+      light_self_hosted: ${{ steps.runner.outputs.light_self_hosted }}
       container_capable: ${{ steps.runner.outputs.container_capable }}
       unreviewed_deps: ${{ steps.runner.outputs.unreviewed_deps }}
     steps:
@@ -79,7 +81,7 @@ jobs:
       - name: Test CI selection and repository tooling
         # scripts/check-image-budget.test.mjs is upstream's: the fork removed the
         # image-budget lane in M-161 (#53), so that file does not exist here.
-        run: node --test scripts/ci-scope.test.mjs scripts/pr-shots.test.mjs
+        run: node --test scripts/ci-scope.test.mjs scripts/ci-scope-light.test.mjs scripts/pr-shots.test.mjs
 
       - name: Test the MMX version stamp script
         run: node --test scripts/mmx-version.test.mjs
@@ -90,8 +92,7 @@ jobs:
       - name: Check the fork upstream diff ratchet
         # M-965 (S3): the modified-upstream-file and changed-line counts may
         # not grow above the recorded baseline (docs/moct-x/FORK-MODULES.md).
-        # Fetch only the upstream release commit the baseline is recorded
-        # against; the PR checkout already carries the head tree.
+        # Fetch only the baseline's upstream commit; the checkout has the head tree.
         run: |
           git fetch --no-tags --depth=1 origin c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b
           node scripts/check-mmx-diff-ratchet.mjs
@@ -139,9 +140,10 @@ jobs:
           ACTOR: ${{ github.actor }}
           ALLOWLIST: ${{ vars.MMX_CI_ALLOWLIST }}
           CI_RUNNER: ${{ vars.CI_RUNNER }}
+          CI_RUNNER_LIGHT: ${{ vars.CI_RUNNER_LIGHT }}
           DEPS_CHANGED: ${{ steps.deps.outputs.deps }}
           REVIEW_DECISION: ${{ github.event.pull_request.review_decision }}
-        run: node scripts/ci-scope.mjs runner
+        run: node scripts/ci-scope.mjs runner && node scripts/ci-scope-light.mjs
 
   # Container-isolation proof (M-164): every job step runs inside a rootless
   # podman container. This job proves (a) the container cannot reach host
@@ -324,7 +326,7 @@ jobs:
   frontend-lint:
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.light_runner) }}
     timeout-minutes: 30
     env:
       # Pin turbo's filesystem cache somewhere actions/cache can address.
@@ -344,7 +346,7 @@ jobs:
           # Hosted jobs round-trip the pnpm store through actions/cache. On
           # self-hosted the store persists on the runner disk, so the tarball
           # round-trip is pure overhead and is skipped.
-          cache: ${{ needs.changes.outputs.self_hosted != 'true' && 'pnpm' || '' }}
+          cache: ${{ needs.changes.outputs.light_self_hosted != 'true' && 'pnpm' || '' }}
 
       # Self-hosted runners share one warm pnpm store and one turbo cache on
       # the runner disk. An unreviewed dependency change (new lockfile entry)
@@ -352,7 +354,7 @@ jobs:
       # instead.
       - name: Configure cache directories
         env:
-          SELF_HOSTED: ${{ needs.changes.outputs.self_hosted }}
+          SELF_HOSTED: ${{ needs.changes.outputs.light_self_hosted }}
           UNREVIEWED_DEPS: ${{ needs.changes.outputs.unreviewed_deps }}
         run: |
           if [ "$SELF_HOSTED" != "true" ]; then
@@ -388,7 +390,7 @@ jobs:
       # GitHub scopes caches by branch: a PR reads main's entries (so unchanged
       # tasks hit on the first push) and writes its own (so re-pushes hit too).
       - name: Restore turbo cache
-        if: needs.changes.outputs.self_hosted != 'true'
+        if: needs.changes.outputs.light_self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .turbo/cache
@@ -752,7 +754,7 @@ jobs:
   vscode-extension:
     needs: changes
     if: ${{ needs.changes.outputs.frontend == 'true' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.light_runner) }}
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -765,11 +767,11 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-          cache: ${{ needs.changes.outputs.self_hosted != 'true' && 'pnpm' || '' }}
+          cache: ${{ needs.changes.outputs.light_self_hosted != 'true' && 'pnpm' || '' }}
 
       - name: Configure cache directories
         env:
-          SELF_HOSTED: ${{ needs.changes.outputs.self_hosted }}
+          SELF_HOSTED: ${{ needs.changes.outputs.light_self_hosted }}
           UNREVIEWED_DEPS: ${{ needs.changes.outputs.unreviewed_deps }}
         run: |
           if [ "$SELF_HOSTED" != "true" ]; then
@@ -808,7 +810,7 @@ jobs:
   docs-test:
     needs: changes
     if: ${{ needs.changes.outputs.docs == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.light_runner) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -971,7 +973,7 @@ jobs:
           -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE"
           -e CI -e DATABASE_URL -e PORT -e FRONTEND_ORIGIN -e PLAYWRIGHT_BASE_URL -e MULTICA_DEV_VERIFICATION_CODE
           "$IMAGE"
-          node_modules/.bin/playwright test e2e/guest.spec.ts e2e/inbox-section-header-locales.spec.ts e2e/app-rail-labels-locales.spec.ts e2e/issue-sidebar-settings.spec.ts e2e/project-mobile-header.spec.ts
+          node_modules/.bin/playwright test e2e/guest.spec.ts e2e/inbox-section-header-locales.spec.ts e2e/app-rail-labels-locales.spec.ts e2e/issue-sidebar-settings.spec.ts e2e/project-mobile-header.spec.ts e2e/issue-thread-zoom.spec.ts
 
       - name: Upload logs and Playwright results
         if: ${{ failure() }}

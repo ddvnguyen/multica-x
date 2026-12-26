@@ -75,6 +75,19 @@ Helpers: `featureflags.MmxTiersEnabled`, `MmxSessionPolicyEnabled`,
 - Hooked upstream paths: `server/internal/daemon/daemon.go` (tier capacity
   wiring), `server/internal/service/task.go` (tier-aware dispatch).
 
+### run lease (M-1192, no feature flag)
+- Backend: `server/internal/daemon/run_lease_mmx.go`,
+  `server/cmd/multica/cmd_task_extend.go`,
+  `server/pkg/taskfailure/failure_mmx.go`,
+  `server/pkg/agent/supplement_mmx.go`.
+- Hooked upstream paths: `server/internal/daemon/daemon.go` (backend wrap,
+  question tracking, expired outcome), `health.go` (`/task/extend` route),
+  `server/pkg/agent/dsh.go` (a notice never answers a pending question).
+- Env: `MULTICA_RUN_LEASE_SLICE` (default `30m`, `0` disables),
+  `MULTICA_RUN_LEASE_GRACE` (default `2m`).
+- Enforced only where a run takes additional messages. OpenCode, CodeBuddy and
+  Freebuff runs are not enforced.
+
 ### mmx_session_policy
 - Backend: `server/internal/handler/session_policy.go`,
   `session_policy_db_test.go`, `session_policy_test.go`, `session.go`,

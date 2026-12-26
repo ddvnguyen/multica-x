@@ -10,6 +10,16 @@ case "$MODE" in
   *) echo "usage: $0 [--dry-run|--apply|--rollback]" >&2; exit 2 ;;
 esac
 
+# M-1142: the S4 migration is unsafe as merged. Keep --dry-run as a preview,
+# but refuse to change anything: --apply misses the mmx-agent daemon units,
+# leaves lane-z units disabled without replacements, and its rollback chmods
+# symlink targets. Re-enable only once the M-1142 fix lands.
+refuse_apply() {
+  printf '[containment] ERROR: --apply is disabled (M-1142): the S4 migration is unsafe as merged. No changes were made.\n' >&2
+  printf '[containment] Do not run it on this host. Preview only: %s --dry-run (see docs/containment.md, M-1142).\n' "$0" >&2
+  exit 1
+}
+
 AGENT_USER="mmx-agent"
 OPS_USER="mmx-ops"
 SHARED_GROUP="mmx-run"
@@ -219,6 +229,6 @@ rollback() {
 
 case "$MODE" in
   --dry-run) dry_run ;;
-  --apply)   apply ;;
+  --apply)   refuse_apply ;;
   --rollback) rollback ;;
 esac

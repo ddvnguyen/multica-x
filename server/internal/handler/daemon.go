@@ -1228,6 +1228,10 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("daemon registered", "workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID, "runtimes_count", len(resp))
 
+	// S3 (M-1135): sync linked workspaces on runtime registration.
+	wsUUID2 := parseUUID(req.WorkspaceID)
+	syncWorkspaceConfigOnDaemonRegister(r.Context(), h, wsUUID2)
+
 	// The event reaches every member of the workspace, so it only asks clients
 	// to refetch; the list endpoint applies runtime visibility.
 	h.PublishRuntimeRefresh(req.WorkspaceID, "system", "", "register")

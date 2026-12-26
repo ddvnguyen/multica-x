@@ -808,6 +808,9 @@ func main() {
 		liveness = handler.NewRedisLivenessStore(storeRedis)
 	}
 
+	// S3 (M-1135): periodic repair of linked workspace configs.
+	go handler.StartWorkspaceConfigRepairLoop(sweepCtx, h)
+
 	// Start background sweeper to mark stale runtimes as offline.
 	runtimeReconnectGrace := envDuration("MULTICA_RUNTIME_RECONNECT_GRACE", defaultRuntimeReconnectGrace)
 	if runtimeReconnectGrace < minimumRuntimeReconnectGrace {

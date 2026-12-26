@@ -145,7 +145,7 @@ func TestAskPlanMCPConfigMergesAlongsideMoct(t *testing.T) {
 	if err != nil {
 		t.Fatalf("merge ask/plan: %v", err)
 	}
-	moctConfig, ok := moctMCPConfig("http://127.0.0.1:8310", moctTestTask())
+	moctConfig, ok := moctMCPConfig("http://127.0.0.1:8310", moctTestTask(), nil)
 	if !ok {
 		t.Fatal("expected the moct MCP config")
 	}

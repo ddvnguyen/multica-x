@@ -9147,34 +9147,6 @@ func qualifyTaskModel(
 	return qualified
 }
 
-// freebuffDesktopDiscoveryEnv copies the run's Freebuff Desktop account knobs
-// onto the model-discovery command. The wrapper's `--list-models --json`
-// enumerates ONE account — the one FREEBUFF_DESKTOP_URL points at — while the
-// bare command would enumerate whichever desktop happens to be the default on
-// this host. Carrying the run's env is what makes the stale-model guard check
-// the catalog the run will actually launch against (M-634).
-//
-// These travel on agent.Command.Env, never through os.Setenv: the daemon's
-// process env is shared by every concurrent task, and Command.cacheKey folds
-// Env into the discovery key so two desktops keep separate catalogs. Keys are
-// sorted so repeated runs with the same account share one cache entry.
-// FREEBUFF_DESKTOP_SCOPE is excluded: it is per-task transcript identity, not
-// account selection, and would fragment the cache on every run.
-func freebuffDesktopDiscoveryEnv(runEnv map[string]string, cmd agent.Command) agent.Command {
-	keys := make([]string, 0, 3)
-	for key := range runEnv {
-		switch key {
-		case "FREEBUFF_DESKTOP_URL", "FREEBUFF_DESKTOP_CREDENTIAL_REF", freebuffDesktopLaunchIDEnv:
-			keys = append(keys, key)
-		}
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		cmd = cmd.WithEnv(key + "=" + runEnv[key])
-	}
-	return cmd
-}
-
 func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot int, taskLog *slog.Logger) (taskResult TaskResult, returnErr error) {
 	phaseRecorder := taskPhaseRecorderFromContext(ctx)
 	phaseRecorder.Mark(taskPhasePrepareStarted)
@@ -9587,7 +9559,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// Never fatal. The seam is off (no MOCT_BASE_URL), the binary cannot
 		// be located or the base URL does not parse — all skip the entry with
 		// a warning; the task runs with whatever MCP servers it already had.
-		if moctConfig, ok := moctMCPConfig(d.cfg.MoctBaseURL, task); !ok {
+		if moctConfig, ok := moctMCPConfig(d.cfg.MoctBaseURL, task, d.cfg.MoctAgentTokens); !ok {
 			if strings.TrimSpace(d.cfg.MoctBaseURL) != "" {
 				taskLog.Warn("moct: MCP server not added; running without memory tools")
 			}
@@ -11781,6 +11753,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			EnvRoot:   env.RootDir,
 			Usage:     usageEntries,
 		}, nil
+	case runLeaseExpiredStatus:
+		return runLeaseExpiredResult(result, env.WorkDir, env.RootDir, usageEntries), nil
 	default:
 		errMsg := result.Error
 		if errMsg == "" {
@@ -12310,6 +12284,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	}
 	opts.FirstOutputWatchdog = silentRunBound
 
+	backend = d.leaseBackend(backend, taskID, msgSeq, taskLog) // M-1192 renewable run lease
 	session, err := backend.Execute(agentCtx, prompt, opts)
 	if err != nil {
 		// One provider-agnostic boundary for launches: every backend's
@@ -12665,6 +12640,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						}()
 					}
 				case agent.MessageToolUse:
+					d.runLeaseForTask(taskID).toolStarted()
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
 					taskLog.Info(toolUseLogLine(n, msg.Tool, msg.Input))
@@ -12694,6 +12670,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					flushFirstVisible()
 				case agent.MessageToolResult:
+					d.runLeaseForTask(taskID).toolReturned(msg.CallID)
 					// Decrement only when the count would stay >= 0. A stray
 					// tool_result with no matching tool_use (backend bug or
 					// reconnect mid-stream) shouldn't push the counter
@@ -12766,6 +12743,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					flushFirstVisible()
 				case agent.MessageQuestion:
+					d.runLeaseForTask(taskID).asked(msg.CallID)
 					// Ask/plan parity (M-109): the backend is parked on this
 					// question. Surface it as a durable transcript row —
 					// the member answers by commenting on the issue, and
