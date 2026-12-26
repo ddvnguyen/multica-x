@@ -18,8 +18,10 @@ import (
 
 // syncOptions carries per-sync decisions such as adopt-on-collision (D5).
 type syncOptions struct {
-	AdoptTiers map[string]bool
-	AdoptRoles map[string]bool
+	AdoptTiers  map[string]bool
+	AdoptRoles  map[string]bool
+	AdoptAgents map[string]bool
+	AdoptSkills map[string]bool
 }
 
 type syncOptionsKey struct{}
@@ -32,6 +34,12 @@ func syncOptionsFromContext(ctx context.Context) syncOptions {
 	if v.AdoptRoles == nil {
 		v.AdoptRoles = map[string]bool{}
 	}
+	if v.AdoptAgents == nil {
+		v.AdoptAgents = map[string]bool{}
+	}
+	if v.AdoptSkills == nil {
+		v.AdoptSkills = map[string]bool{}
+	}
 	return v
 }
 
@@ -41,6 +49,12 @@ func withSyncOptions(ctx context.Context, opts syncOptions) context.Context {
 	}
 	if opts.AdoptRoles == nil {
 		opts.AdoptRoles = map[string]bool{}
+	}
+	if opts.AdoptAgents == nil {
+		opts.AdoptAgents = map[string]bool{}
+	}
+	if opts.AdoptSkills == nil {
+		opts.AdoptSkills = map[string]bool{}
 	}
 	return context.WithValue(ctx, syncOptionsKey{}, opts)
 }
@@ -507,6 +521,9 @@ func syncWorkspaceConfigWithOptions(ctx context.Context, h *Handler, sourceWS, t
 	if err := syncModelTiers(ctx, qtx, tx, sourceWS, targetWS, opts); err != nil {
 		return err
 	}
+	if err := syncWorkspaceConfigAssets(ctx, qtx, tx, sourceWS, targetWS, opts); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 
@@ -529,6 +546,8 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		SourceWorkspaceID string   `json:"source_workspace_id"`
 		AdoptTiers        []string `json:"adopt_tiers"`
 		AdoptRoles        []string `json:"adopt_roles"`
+		AdoptAgents       []string `json:"adopt_agents"`
+		AdoptSkills       []string `json:"adopt_skills"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -564,12 +583,18 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	opts := syncOptions{AdoptTiers: map[string]bool{}, AdoptRoles: map[string]bool{}}
+	opts := syncOptions{AdoptTiers: map[string]bool{}, AdoptRoles: map[string]bool{}, AdoptAgents: map[string]bool{}, AdoptSkills: map[string]bool{}}
 	for _, n := range in.AdoptTiers {
 		opts.AdoptTiers[strings.ToLower(strings.TrimSpace(n))] = true
 	}
 	for _, n := range in.AdoptRoles {
 		opts.AdoptRoles[strings.ToLower(strings.TrimSpace(n))] = true
+	}
+	for _, n := range in.AdoptAgents {
+		opts.AdoptAgents[strings.ToLower(strings.TrimSpace(n))] = true
+	}
+	for _, n := range in.AdoptSkills {
+		opts.AdoptSkills[strings.ToLower(strings.TrimSpace(n))] = true
 	}
 
 	// same source: just re-sync, do not detach
@@ -613,6 +638,11 @@ func (h *Handler) CreateWorkspaceConfigLink(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := syncModelTiers(r.Context(), qtx, tx, srcUUID, wsUUID, opts); err != nil {
+		_, _ = qtx.DeleteWorkspaceConfigLink(r.Context(), wsUUID)
+		writeError(w, http.StatusInternalServerError, "sync failed")
+		return
+	}
+	if err := syncWorkspaceConfigAssets(r.Context(), qtx, tx, srcUUID, wsUUID, opts); err != nil {
 		_, _ = qtx.DeleteWorkspaceConfigLink(r.Context(), wsUUID)
 		writeError(w, http.StatusInternalServerError, "sync failed")
 		return
@@ -715,13 +745,29 @@ type workspaceConfigPreviewTier struct {
 	RuntimeBound bool   `json:"runtime_bound"`
 }
 
+type workspaceConfigPreviewSkill struct {
+	Name      string `json:"name"`
+	Action    string `json:"action"`
+	Adoptable bool   `json:"adoptable"`
+}
+
+type workspaceConfigPreviewAgent struct {
+	Name         string `json:"name"`
+	Action       string `json:"action"`
+	Adoptable    bool   `json:"adoptable"`
+	RuntimeBound bool   `json:"runtime_bound"`
+	NeedsSetup   bool   `json:"needs_setup"`
+}
+
 type workspaceConfigPreview struct {
-	Roles []workspaceConfigPreviewRole `json:"roles"`
-	Tiers []workspaceConfigPreviewTier `json:"tiers"`
+	Roles  []workspaceConfigPreviewRole  `json:"roles"`
+	Tiers  []workspaceConfigPreviewTier  `json:"tiers"`
+	Skills []workspaceConfigPreviewSkill `json:"skills"`
+	Agents []workspaceConfigPreviewAgent `json:"agents"`
 }
 
 func previewWorkspaceConfig(ctx context.Context, h *Handler, sourceWS, targetWS pgtype.UUID) (workspaceConfigPreview, error) {
-	out := workspaceConfigPreview{Roles: []workspaceConfigPreviewRole{}, Tiers: []workspaceConfigPreviewTier{}}
+	out := workspaceConfigPreview{Roles: []workspaceConfigPreviewRole{}, Tiers: []workspaceConfigPreviewTier{}, Skills: []workspaceConfigPreviewSkill{}, Agents: []workspaceConfigPreviewAgent{}}
 	srcRoles, err := h.Queries.ListTierRolesByWorkspace(ctx, sourceWS)
 	if err != nil {
 		return out, err
@@ -783,6 +829,12 @@ func previewWorkspaceConfig(ctx context.Context, h *Handler, sourceWS, targetWS 
 		}
 		out.Tiers = append(out.Tiers, workspaceConfigPreviewTier{Name: st.Name, Action: "create", Adoptable: false, RuntimeBound: runtimeBound})
 	}
+	skills, agents, err := previewWorkspaceConfigAssets(ctx, h, sourceWS, targetWS)
+	if err != nil {
+		return out, err
+	}
+	out.Skills = skills
+	out.Agents = agents
 	return out, nil
 }
 
@@ -892,6 +944,7 @@ func detachCopies(ctx context.Context, h *Handler, tx pgx.Tx, sourceWS, targetWS
 	}
 	exec(`UPDATE model_tier SET source_tier_id = NULL, updated_at = now() WHERE workspace_id = $1 AND source_tier_id IS NOT NULL`, targetWS)
 	exec(`UPDATE tier_role SET source_role_id = NULL WHERE workspace_id = $1 AND source_role_id IS NOT NULL`, targetWS)
+	exec(`DELETE FROM workspace_config_copy WHERE workspace_id = $1`, targetWS)
 }
 
 func stringSliceEqual(a, b []string) bool {
