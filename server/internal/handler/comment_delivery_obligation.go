@@ -299,7 +299,8 @@ func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation
 	case err != nil || target.ArchivedAt.Valid:
 		// A removed or archived target cannot run this input later either.
 		reason = ReasonTargetUnavailable
-	case !target.RuntimeID.Valid:
+	// MMX tier agents and Roles get their runtime from the tier at enqueue.
+	case !target.RuntimeID.Valid && !target.UseTiers && target.Subtype != "role":
 		reason = ReasonAgentRuntimeRequired
 	default:
 		reader, reads := h.commentDeliveryReader()
