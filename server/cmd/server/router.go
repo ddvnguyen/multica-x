@@ -2095,6 +2095,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Use(middleware.Auth(queries, patCache, cloudPATVerifier, cfSigner))
 		r.Use(apiRateLimiter.Middleware)
 		r.Use(middleware.RefreshCloudFrontCookies(cfSigner))
+		r.Use(h.RequireMmxManagedCopyGuard)
 
 		// Plugin Action API. Called by the HOST PAGE on the signed-in user's
 		// session after a surface asks for something over the postMessage

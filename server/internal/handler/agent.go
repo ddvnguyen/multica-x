@@ -177,6 +177,7 @@ type AgentResponse struct {
 	ToolDetailsVisibility    string                 `json:"tool_details_visibility"`
 	AllowHumanTriggeredAdmin bool                   `json:"allow_human_triggered_admin"`
 	AllowCrossWorkspace      bool                   `json:"allow_cross_workspace"`
+	NeedsSetup               bool                   `json:"needs_setup,omitempty"`
 	OwnerID                  *string                `json:"owner_id"`
 	Skills                   []AgentSkillSummary    `json:"skills"`
 	DisabledRuntimeSkills    []DisabledRuntimeSkill `json:"disabled_runtime_skills"`
@@ -1802,6 +1803,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		agentIDs = append(agentIDs, a.ID)
 	}
 	tiersByAgent := h.tierIDsByAgent(r.Context(), agentIDs)
+	needsSetupByAgent := h.mmxNeedsSetupByAgent(r.Context(), agentIDs)
 	visible := make([]AgentResponse, 0, len(agents))
 	for _, a := range agents {
 		targets := targetsByAgent[uuidToString(a.ID)]
@@ -1811,6 +1813,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		resp := h.agentToResponse(a)
+		resp.NeedsSetup = needsSetupByAgent[resp.ID]
 		if tids, ok := tiersByAgent[resp.ID]; ok {
 			resp.TierIDs = tids
 		}
@@ -3910,6 +3913,7 @@ func (h *Handler) tierIDsByAgent(ctx context.Context, agentIDs []pgtype.UUID) ma
 // (M-351). Deleted tiers simply stop appearing in ListAgentTiers, so the UI
 // can render a still-selected-but-gone id as "unavailable".
 func (h *Handler) enrichAgentResponseWithTiers(ctx context.Context, resp *AgentResponse, agentID pgtype.UUID) error {
+	resp.NeedsSetup = h.mmxAgentNeedsSetup(ctx, agentID)
 	ids, err := h.Queries.ListAgentTierIDs(ctx, agentID)
 	if err != nil {
 		return err

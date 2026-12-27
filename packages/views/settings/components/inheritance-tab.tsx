@@ -37,9 +37,25 @@ interface PreviewTier {
   runtime_bound: boolean;
 }
 
+interface PreviewSkill {
+  name: string;
+  action: string;
+  adoptable: boolean;
+}
+
+interface PreviewAgent {
+  name: string;
+  action: string;
+  adoptable: boolean;
+  runtime_bound: boolean;
+  needs_setup: boolean;
+}
+
 interface Preview {
   roles: PreviewRole[];
   tiers: PreviewTier[];
+  skills?: PreviewSkill[];
+  agents?: PreviewAgent[];
 }
 
 export function InheritanceTab() {
@@ -79,6 +95,8 @@ function InheritanceBody() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [adoptTiers, setAdoptTiers] = useState<string[]>([]);
   const [adoptRoles, setAdoptRoles] = useState<string[]>([]);
+  const [adoptAgents, setAdoptAgents] = useState<string[]>([]);
+  const [adoptSkills, setAdoptSkills] = useState<string[]>([]);
 
   const previewMutation = useMutation({
     mutationFn: async (src: string) => {
@@ -98,6 +116,8 @@ function InheritanceBody() {
           source_workspace_id: sourceId,
           adopt_tiers: adoptTiers,
           adopt_roles: adoptRoles,
+          adopt_agents: adoptAgents,
+          adopt_skills: adoptSkills,
         }),
       });
     },
@@ -164,6 +184,8 @@ function InheritanceBody() {
                     setPreview(null);
                     setAdoptTiers([]);
                     setAdoptRoles([]);
+                    setAdoptAgents([]);
+                    setAdoptSkills([]);
                     previewMutation.reset();
                     linkMutation.reset();
                   }}
@@ -237,6 +259,62 @@ function InheritanceBody() {
                                     checked
                                       ? [...prev, tier.name]
                                       : prev.filter((x) => x !== tier.name),
+                                  );
+                                }}
+                              />
+                              <span>{t(($) => $.inheritance.adopt)}</span>
+                            </label>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div>
+                    <h4 className="font-medium">{t(($) => $.inheritance.skills)}</h4>
+                    <ul className="text-body">
+                      {(preview.skills ?? []).map((skill) => (
+                        <li key={skill.name} className="flex items-center gap-2">
+                          <span>
+                            {skill.name}: {skill.action}
+                          </span>
+                          {skill.adoptable && (
+                            <label className="ml-2 flex items-center gap-1">
+                              <Checkbox
+                                checked={adoptSkills.includes(skill.name)}
+                                onCheckedChange={(checked) => {
+                                  setAdoptSkills((prev) =>
+                                    checked
+                                      ? [...prev, skill.name]
+                                      : prev.filter((x) => x !== skill.name),
+                                  );
+                                }}
+                              />
+                              <span>{t(($) => $.inheritance.adopt)}</span>
+                            </label>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div>
+                    <h4 className="font-medium">{t(($) => $.inheritance.agents)}</h4>
+                    <ul className="text-body">
+                      {(preview.agents ?? []).map((agent) => (
+                        <li key={agent.name} className="flex items-center gap-2">
+                          <span>
+                            {agent.name}: {agent.action}{" "}
+                            {agent.runtime_bound ? "" : t(($) => $.inheritance.no_runtime)}{" "}
+                            {agent.needs_setup ? t(($) => $.inheritance.needs_setup) : ""}
+                          </span>
+                          {agent.adoptable && (
+                            <label className="ml-2 flex items-center gap-1">
+                              <Checkbox
+                                checked={adoptAgents.includes(agent.name)}
+                                onCheckedChange={(checked) => {
+                                  setAdoptAgents((prev) =>
+                                    checked
+                                      ? [...prev, agent.name]
+                                      : prev.filter((x) => x !== agent.name),
                                   );
                                 }}
                               />

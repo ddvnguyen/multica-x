@@ -1177,6 +1177,9 @@
     "tiers": "Tiers",
     "no_runtime": "(no runtime)",
     "adopt": "adopt",
-    "link": "Link"
+    "link": "Link",
+    "skills": "Skills",
+    "agents": "Agents",
+    "needs_setup": "needs setup"
   }
 }

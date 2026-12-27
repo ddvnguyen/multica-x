@@ -3320,6 +3320,7 @@ type WorkspaceConfigLink struct {
 	SourceWorkspaceID pgtype.UUID        `json:"source_workspace_id"`
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+	Copies            []byte             `json:"copies"`
 }
 
 type WorkspaceInvitation struct {

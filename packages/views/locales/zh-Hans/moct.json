@@ -923,6 +923,9 @@
     "tiers": "层级",
     "no_runtime": "（无运行时）",
     "adopt": "采用",
-    "link": "Link"
+    "link": "Link",
+    "skills": "技能",
+    "agents": "代理",
+    "needs_setup": "需要配置"
   }
 }
