@@ -8157,8 +8157,14 @@ func (q *Queries) ListChatFinalizeDeferredExpired(ctx context.Context, arg ListC
 
 const listClaimCandidateAgents = `-- name: ListClaimCandidateAgents :many
 SELECT a.id AS agent_id, r.id AS runtime_id
-FROM agent a
-JOIN agent_runtime r ON r.id = a.runtime_id
+FROM (
+    SELECT id AS agent_id, runtime_id FROM agent WHERE runtime_id = ANY($1::uuid[])
+    UNION
+    SELECT agent_id, runtime_id FROM agent_task_queue
+    WHERE status = 'queued' AND tier_id IS NOT NULL AND runtime_id = ANY($1::uuid[])
+) pair
+JOIN agent a ON a.id = pair.agent_id
+JOIN agent_runtime r ON r.id = pair.runtime_id
 JOIN LATERAL (
     SELECT 1
     FROM agent_task_queue atq

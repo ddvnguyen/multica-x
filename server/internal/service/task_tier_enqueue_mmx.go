@@ -118,9 +118,9 @@ func (s *TaskService) SendDirectChatMessageWithTier(
 	uploaderType string,
 	uploaderID pgtype.UUID,
 	override TierTriggerOverride,
-	steer ...bool,
+	mode ChatSendMode,
 ) (*DirectChatSendResult, error) {
-	return s.sendDirectChatMessageWithOverride(ctx, session, agent, initiatorUserID, content, attachmentIDs, uploaderType, uploaderID, nil, override, ChatSendMode{Steer: len(steer) > 0 && steer[0]})
+	return s.sendDirectChatMessageWithOverride(ctx, session, agent, initiatorUserID, content, attachmentIDs, uploaderType, uploaderID, nil, override, mode)
 }
 
 // coalesceRapidDuplicateIssueEnqueue implements M-989 rapid-duplicate

@@ -1072,7 +1072,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	if submissionID.Valid {
 		sent, err = h.TaskService.SendDirectChatMessageWithSubmissionAndTier(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), submissionID, override, req.ChatSendMode)
 	} else {
-		sent, err = h.TaskService.SendDirectChatMessageWithTier(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), override, req.Steer)
+		sent, err = h.TaskService.SendDirectChatMessageWithTier(r.Context(), session, agent, parseUUID(userID), req.Content, attachmentIDs, actorType, parseUUID(actorID), override, req.ChatSendMode)
 	}
 	if err != nil {
 		switch {

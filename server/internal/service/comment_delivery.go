@@ -68,7 +68,8 @@ func acceptedCommentAgentRunnable(agent db.Agent) error {
 	if agent.ArchivedAt.Valid {
 		return ErrAgentArchived
 	}
-	if !agent.RuntimeID.Valid {
+	// MMX tier agents and Roles get their runtime from the tier at enqueue.
+	if !agent.RuntimeID.Valid && !agent.UseTiers && agent.Subtype != "role" {
 		return ErrAgentNoRuntime
 	}
 	return nil
