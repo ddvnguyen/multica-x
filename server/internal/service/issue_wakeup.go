@@ -678,8 +678,9 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		return out, err
 	}
 	s.publishWakeupActivities(activities...)
-	if len(activities) == 0 {
-		// An edit writes no timeline entry.
+	if len(activities) == 0 || existingID.Valid {
+		// An edit always tells clients to read the rules again; the fork also
+		// gives it a timeline entry.
 		s.publishWakeupChanged(out.WorkspaceID, out.IssueID)
 	}
 	return out, nil

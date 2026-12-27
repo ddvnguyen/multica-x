@@ -295,6 +295,9 @@ func wakeupManualTriggerActor(evidence wakeupEvidence) (string, string) {
 // joined wakeup, or timeout/condition wake), in which case its completion posts
 // no fallback comment.
 func HasWakeupCheckin(task db.AgentTaskQueue) bool {
+	if hasTaskCheckinMMX(task) {
+		return true
+	}
 	var ctx struct {
 		WakeupID string `json:"wakeup_id"`
 		Checkin  *struct {

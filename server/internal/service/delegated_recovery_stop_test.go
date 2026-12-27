@@ -41,6 +41,21 @@ func (f *delegatedFailureFixture) failWorker(t *testing.T, svc *TaskService, rea
 	return id
 }
 
+// seedStopRuleFixture is seedDelegatedFailureFixture past the fork's
+// suppression of a first infra-class failure (M-995): with one suppression
+// already on the issue, every failure here reaches the upstream stop rules.
+func seedStopRuleFixture(t *testing.T) (*delegatedFailureFixture, *TaskService) {
+	t.Helper()
+	f, svc := seedDelegatedFailureFixture(t)
+	if _, err := f.pool.Exec(t.Context(), `
+		INSERT INTO comment (workspace_id, issue_id, author_type, author_id, content, type, source_task_id, recovery_settled_at)
+		VALUES ($1, $2, 'system', '00000000-0000-0000-0000-000000000000', $3, $4, gen_random_uuid(), now())`,
+		f.workspaceID, f.issueID, delegatedFailureInfraSuppressionPrefix+"earlier); infra-class, not woken", delegatedFailureRecoveryCommentType); err != nil {
+		t.Fatalf("seed earlier suppression: %v", err)
+	}
+	return f, svc
+}
+
 // requireWoken asserts the failure woke the coordinator once, then finishes
 // that recovery run and makes it the source of the next delegation.
 func (f *delegatedFailureFixture) requireWoken(t *testing.T, failedID pgtype.UUID) {
@@ -122,7 +137,7 @@ func (f *delegatedFailureFixture) requireStopped(t *testing.T, svc *TaskService,
 func TestDelegatedRecoveryStopsOnSecondFailureAfterProviderRefusal(t *testing.T) {
 	for _, reason := range []string{quotaFailure, authFailure} {
 		t.Run(reason, func(t *testing.T) {
-			f, svc := seedDelegatedFailureFixture(t)
+			f, svc := seedStopRuleFixture(t)
 			original := f.sourceTask
 			// The first refusal still reaches the coordinator, which may pick
 			// another member.
@@ -154,7 +169,7 @@ func TestDelegatedRecoveryStopsOnSecondFailureAfterProviderRefusal(t *testing.T)
 func TestDelegatedRecoveryStopsOnThirdFailure(t *testing.T) {
 	for _, reason := range []string{capacityFailure, processFailure} {
 		t.Run(reason, func(t *testing.T) {
-			f, svc := seedDelegatedFailureFixture(t)
+			f, svc := seedStopRuleFixture(t)
 			f.requireWoken(t, f.failWorker(t, svc, reason))
 			f.requireWoken(t, f.failWorker(t, svc, reason))
 			f.requireStopped(t, svc, f.failWorker(t, svc, reason), "failed 3 times")
@@ -176,7 +191,7 @@ func TestDelegatedRecoveryStopNoticeStaysInOriginalDiscussion(t *testing.T) {
 		{name: "nested_legacy_signals", nested: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, svc := seedDelegatedFailureFixture(t)
+			f, svc := seedStopRuleFixture(t)
 			want := f.sourceTrigger
 			if tc.assigned {
 				want = ""
@@ -211,14 +226,14 @@ func TestDelegatedRecoveryStopNoticeStaysInOriginalDiscussion(t *testing.T) {
 // The coordinator gets its one wakeup for a refusal even when an unrelated
 // failure came first.
 func TestDelegatedRecoveryWakesOnFirstRefusalAfterOtherFailure(t *testing.T) {
-	f, svc := seedDelegatedFailureFixture(t)
+	f, svc := seedStopRuleFixture(t)
 	f.requireWoken(t, f.failWorker(t, svc, processFailure))
 	f.requireWoken(t, f.failWorker(t, svc, quotaFailure))
 	f.requireStopped(t, svc, f.failWorker(t, svc, processFailure), "quota or access")
 }
 
 func TestDelegatedRecoveryCountsEachWorkerAcrossTheChain(t *testing.T) {
-	f, svc := seedDelegatedFailureFixture(t)
+	f, svc := seedStopRuleFixture(t)
 	first, firstIssue := f.worker, f.workerIssue
 	var second string
 	if err := f.pool.QueryRow(t.Context(), `
@@ -243,7 +258,7 @@ func TestDelegatedRecoveryCountsEachWorkerAcrossTheChain(t *testing.T) {
 // On the coordinator's own issue the task:failed event that follows the hook
 // alerts subscribers, so the stop must not add a second alert.
 func TestDelegatedRecoveryStopOnSameIssueLeavesAlertToFailureEvent(t *testing.T) {
-	f, svc := seedDelegatedFailureFixture(t)
+	f, svc := seedStopRuleFixture(t)
 	f.workerIssue = f.issueID
 	f.requireWoken(t, f.failWorker(t, svc, quotaFailure))
 	failedID := f.failWorker(t, svc, quotaFailure)
@@ -257,7 +272,7 @@ func TestDelegatedRecoveryStopOnSameIssueLeavesAlertToFailureEvent(t *testing.T)
 // failure event, so stopping it later must post the notice and send the alert,
 // once, however many callers replay it.
 func TestDelegatedRecoveryStopsPendingSignalWithNoticeAndAlert(t *testing.T) {
-	f, svc := seedDelegatedFailureFixture(t)
+	f, svc := seedStopRuleFixture(t)
 	ctx := t.Context()
 	f.workerIssue = f.issueID
 	f.requireWoken(t, f.failWorker(t, svc, quotaFailure))
@@ -295,7 +310,7 @@ func TestFailTaskHourlySubscriptionLimitStopsRecoveryLoop(t *testing.T) {
 	const raw = "claude exited with error: exit status 1\nYou've hit your 5-hour limit · resets 2pm (UTC)"
 	for _, reported := range []string{"", string(taskfailure.ReasonAgentUnknown), processFailure} {
 		t.Run("reported_"+reported, func(t *testing.T) {
-			f, svc := seedDelegatedFailureFixture(t)
+			f, svc := seedStopRuleFixture(t)
 			fail := func() pgtype.UUID {
 				id := f.insertWorkerTask(t, "running", "comment", 1, 2)
 				failed, err := svc.FailTask(t.Context(), id, raw, "", "", "", reported, false, "", "")

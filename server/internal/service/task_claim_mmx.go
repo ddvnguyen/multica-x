@@ -207,17 +207,22 @@ func (s *TaskService) runTierFailoverOnFailure(
 			slog.Warn("chat failover fallback: release onboarding kickoff failed",
 				"task_id", util.UUIDToString(task.ID), "error", rerr)
 		}
-		if _, cerr := createAssistantChatMessage(ctx, s.Queries, db.CreateChatMessageParams{
-			ID:            dbid.NewV7(),
-			ChatSessionID: task.ChatSessionID,
-			Role:          "assistant",
-			Content:       redact.Text(errMsg),
-			TaskID:        task.ID,
-			FailureReason: pgtype.Text{String: failureReason, Valid: failureReason != ""},
-			ElapsedMs:     computeChatElapsedMs(*task),
-		}); cerr != nil {
-			slog.Warn("chat failover fallback: write chat failure outcome failed",
-				"task_id", util.UUIDToString(task.ID), "error", cerr)
+		if !IsProjectKickoffTask(*task) {
+			msg, cerr := createAssistantChatMessage(ctx, s.Queries, db.CreateChatMessageParams{
+				ID:            dbid.NewV7(),
+				ChatSessionID: task.ChatSessionID,
+				Role:          "assistant",
+				Content:       redact.Text(errMsg),
+				TaskID:        task.ID,
+				FailureReason: pgtype.Text{String: failureReason, Valid: failureReason != ""},
+				ElapsedMs:     computeChatElapsedMs(*task),
+			})
+			if cerr != nil {
+				slog.Warn("chat failover fallback: write chat failure outcome failed",
+					"task_id", util.UUIDToString(task.ID), "error", cerr)
+			} else if cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID); err == nil && cs.IsProjectMain {
+				s.publishProjectChatActivity(ctx, cs, msg.ID)
+			}
 		}
 	}
 	return failedOver

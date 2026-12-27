@@ -6851,7 +6851,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// held, then reanchor the next direct head. Otherwise the successor could
 		// be claimed between the status flip and this row, placing its user input
 		// before the failure it follows.
-		if t.ChatSessionID.Valid && retried == nil {
+		// M-1089 3b: a tiered chat turn that may fail over keeps its failure
+		// message and kickoff for runTierFailoverOnFailure to settle.
+		if t.ChatSessionID.Valid && retried == nil && !tierFailoverEligible(t, failureReason, false, idleWatchdogWasted, zeroOutput) {
 			// This turn is dead, so anything it owned has to move on. An adopted
 			// onboarding kickoff would otherwise stay bound to a task that will
 			// never run again: the next turn would reach Mika with no onboarding
