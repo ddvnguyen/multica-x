@@ -551,6 +551,7 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 		Allow:   []string{fx.WorkspaceID},
 	})
 	flagProvider.Set(featureflags.MmxContextSummary, featureflag.Rule{Default: true})
+	flagProvider.Set(featureflags.MmxThreads, featureflag.Rule{Default: true})
 	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{
 		FeatureFlags: featureflag.NewService(flagProvider),
 	})

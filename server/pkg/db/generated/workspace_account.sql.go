@@ -111,9 +111,12 @@ func (q *Queries) DeleteWorkspaceAccount(ctx context.Context, id pgtype.UUID) er
 }
 
 const demoteAgentsOnAccountDelete = `-- name: DemoteAgentsOnAccountDelete :exec
+WITH released_tasks AS (
+    UPDATE agent_task_queue SET account_id = NULL WHERE agent_task_queue.account_id = $1
+)
 UPDATE agent
 SET account_mode = 'default', account_id = NULL, updated_at = now()
-WHERE account_id = $1
+WHERE agent.account_id = $1
 `
 
 func (q *Queries) DemoteAgentsOnAccountDelete(ctx context.Context, accountID pgtype.UUID) error {

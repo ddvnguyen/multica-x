@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/cli"
@@ -32,7 +33,8 @@ func TestIssueWakeupCLIShowsWhyTheAgentCannotBeRun(t *testing.T) {
 			if want == "" {
 				want = cli.FormatError(&cli.HTTPError{StatusCode: http.StatusForbidden}, false)
 			}
-			if got := cli.FormatError(explainWakeupRefusal(err), false); got != want {
+			// A refused request also names its status and request id.
+			if got := cli.FormatError(explainWakeupRefusal(err), false); !strings.HasPrefix(got, want+" (HTTP 403, request_id=") {
 				t.Fatalf("message=%q want=%q", got, want)
 			}
 		})

@@ -31,6 +31,7 @@ func TestAPIRequestID(t *testing.T) {
 	defer srv.Close()
 
 	client := NewAPIClient(srv.URL, "ws", "mat_test")
+	client.HTTPClient.Transport = nil // the fork retries a GET 503 (M-916); this counts requests
 	headers := map[string]string{"x-request-ID": callerID}
 	seen := map[string]bool{}
 	for _, status := range []int{200, 401, 403, 404, 429, 500, 503, 599, 600} {
@@ -121,6 +122,7 @@ func TestDownloadRequestID(t *testing.T) {
 	}))
 	defer api.Close()
 	client := NewAPIClient(api.URL, "", "")
+	client.HTTPClient.Transport = nil // the fork retries a GET 503 (M-916); this counts requests
 	client.HTTPClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		req.Header.Set("X-Request-ID", "redirect-override")
 		return nil
