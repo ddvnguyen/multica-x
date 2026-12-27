@@ -508,7 +508,7 @@ func syncMMXAgentInvocationTarget(ctx context.Context, tx pgx.Tx, sourceAgentID,
 func createMMXAgent(ctx context.Context, tx pgx.Tx, targetWS pgtype.UUID, src mmxAgentRow, d mmxAgentDesired) (pgtype.UUID, error) {
 	// The query takes the workspace write fence (see LockWorkspaceForDelete).
 	// A copy starts with no environment, arguments, MCP config or account.
-	created, err := db.New(tx).CreateAgent(ctx, db.CreateAgentParams{
+	created, err := db.New(tx).CreateAgent(ctx, withEmptyAgentSecrets(db.CreateAgentParams{
 		WorkspaceID:              targetWS,
 		Name:                     d.Name,
 		Description:              d.Description,
@@ -520,8 +520,6 @@ func createMMXAgent(ctx context.Context, tx pgx.Tx, targetWS pgtype.UUID, src mm
 		MaxConcurrentTasks:       d.MaxConcurrentTasks,
 		OwnerID:                  d.OwnerID,
 		Instructions:             d.Instructions,
-		CustomEnv:                []byte("{}"),
-		CustomArgs:               []byte("[]"),
 		Model:                    d.Model,
 		ThinkingLevel:            d.ThinkingLevel,
 		ServiceTier:              d.ServiceTier,
@@ -532,7 +530,7 @@ func createMMXAgent(ctx context.Context, tx pgx.Tx, targetWS pgtype.UUID, src mm
 		UseTiers:                 pgtype.Bool{Bool: d.UseTiers, Valid: true},
 		Subtype:                  d.Subtype,
 		TierRole:                 d.TierRole,
-	})
+	}))
 	if err != nil {
 		return pgtype.UUID{}, err
 	}

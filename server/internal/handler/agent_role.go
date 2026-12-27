@@ -231,3 +231,11 @@ func (h *Handler) createRoleAgent(
 	redactAgentResponseForActor(&resp, r, actorType)
 	writeJSON(w, http.StatusCreated, resp)
 }
+
+// withEmptyAgentSecrets starts a new agent with no environment or arguments,
+// stored as the placeholders the codec writes for empty values. It lives here
+// because only listed files may set secret columns (see agentsecret).
+func withEmptyAgentSecrets(p db.CreateAgentParams) db.CreateAgentParams {
+	p.CustomEnv, p.CustomArgs = agentEnvPlaceholder, agentArgsPlaceholder
+	return p
+}
