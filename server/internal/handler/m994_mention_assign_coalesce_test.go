@@ -184,13 +184,20 @@ func TestM994MemberActorDoesNotCoalesce(t *testing.T) {
 	f := m994Setup(t, 994005)
 	dbfx.Task(t, f.targetID, testutil.Cols{"issue_id": f.issueID, "runtime_id": f.targetRuntimeID})
 	mention := m994Comment(t, f, "member mention", "")
-	trigger := commentAgentTrigger{Agent: db.Agent{ID: util.MustParseUUID(f.targetID)}, Source: commentTriggerSourceMentionAgent}
-	status, _, err := testHandler.enqueueSingleCommentTriggerWithOutcome(context.Background(), f.issue, db.CommentDeliveryObligation{CommentID: util.MustParseUUID(mention)}, trigger)
+	agent, err := testHandler.Queries.GetAgent(context.Background(), util.MustParseUUID(f.targetID))
 	if err != nil {
-		t.Fatalf("enqueue mention trigger: %v", err)
+		t.Fatalf("load target agent: %v", err)
 	}
-	if status == DispatchCoalesced {
-		t.Fatalf("member actor must not coalesce, got %s", status)
+	comment, err := testHandler.Queries.GetComment(context.Background(), util.MustParseUUID(mention))
+	if err != nil {
+		t.Fatalf("load mention: %v", err)
+	}
+	// Enqueue the way CreateComment does: accepted input is persisted first.
+	status, reason := testHandler.resolveCommentTriggerEnqueue(context.Background(), f.issue,
+		commentAgentTrigger{Agent: agent, Source: commentTriggerSourceMentionAgent},
+		commentDeliverySource{Comment: comment, ActorType: comment.AuthorType, ActorID: uuidToString(comment.AuthorID), OriginatorUserID: uuidToString(comment.AuthorID)})
+	if status != DispatchQueued {
+		t.Fatalf("member actor must queue its own run, got %s (%s)", status, reason)
 	}
 	if got := m994QueuedCount(t, f); got != 2 {
 		t.Fatalf("queued tasks for member actor = %d, want 2", got)

@@ -49,6 +49,11 @@ func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
 	if err := testPool.QueryRow(ctx, `SELECT pg_get_viewdef('public.effective_issue_blocker'::regclass)`).Scan(&view); err != nil {
 		t.Fatal(err)
 	}
+	// The fork's blocker queries close through this function (M-1007).
+	var closes string
+	if err := testPool.QueryRow(ctx, `SELECT replace(pg_get_functiondef('public.issue_status_closes_barrier(uuid,text,text)'::regprocedure), 'public.', '')`).Scan(&closes); err != nil {
+		t.Fatal(err)
+	}
 	schema := fmt.Sprintf("issue_blocker_plan_%d", time.Now().UnixNano())
 	if _, err := testPool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
@@ -101,7 +106,10 @@ func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
 		`INSERT INTO issue_status SELECT md5('ws-' || w)::uuid, 'shipped', 'done' FROM generate_series(1, 20) w`,
 		`INSERT INTO project SELECT md5('project-' || w)::uuid, md5('ws-' || w)::uuid, 'private' FROM generate_series(1, 20) w`,
 		`CREATE VIEW effective_issue_blocker AS ` + view,
-		`ANALYZE issue, issue_blocker, issue_status, project`,
+		`CREATE TABLE workspace (id UUID PRIMARY KEY, settings JSONB NOT NULL DEFAULT '{}')`,
+		`INSERT INTO workspace (id) SELECT md5('ws-' || w)::uuid FROM generate_series(1, 20) w`,
+		closes,
+		`ANALYZE issue, issue_blocker, issue_status, project, workspace`,
 	} {
 		if _, err := conn.Exec(ctx, statement); err != nil {
 			t.Fatalf("fixture: %v\n%s", err, statement)

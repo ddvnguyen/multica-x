@@ -351,6 +351,7 @@ func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, m
 	if err != nil {
 		return err
 	}
+	changed := in.Instruction != w.Instruction
 	var activity wakeupActivity
 	if !source.Valid {
 		w.Instruction = in.Instruction
@@ -362,10 +363,7 @@ func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, m
 		return err
 	}
 	s.publishWakeupActivities(activity)
-	if err = tx.Commit(ctx); err != nil {
-		return err
-	}
-	if in.Instruction != w.Instruction {
+	if changed {
 		s.publishWakeupChanged(w.WorkspaceID, w.IssueID)
 	}
 	return nil

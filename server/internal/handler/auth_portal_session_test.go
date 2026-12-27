@@ -47,8 +47,8 @@ func (r *portalSessionUserRow) Scan(dest ...interface{}) error {
 	if r.err != nil {
 		return r.err
 	}
-	if len(dest) != 23 {
-		return fmt.Errorf("portalSessionUserRow: got %d destinations, want 23", len(dest))
+	if len(dest) != 24 {
+		return fmt.Errorf("portalSessionUserRow: got %d destinations, want 24", len(dest))
 	}
 	setters := []func() error{
 		func() error {
@@ -233,6 +233,14 @@ func (r *portalSessionUserRow) Scan(dest ...interface{}) error {
 				return fmt.Errorf("dest[22] is %T, want *pgtype.Text", dest[22])
 			}
 			*v = r.user.GitEmail
+			return nil
+		},
+		func() error {
+			v, ok := dest[23].(*pgtype.Timestamptz)
+			if !ok {
+				return fmt.Errorf("dest[23] is %T, want *pgtype.Timestamptz", dest[23])
+			}
+			*v = r.user.LayoutTourSeenAt
 			return nil
 		},
 	}
