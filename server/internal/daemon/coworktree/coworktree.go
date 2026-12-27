@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -215,6 +216,7 @@ func (s *Seam) Add(ctx context.Context, gitRoot, worktreePath string, addArgs []
 	if !donated {
 		dir = gitRoot
 	}
+	branch := newBranch(ctx, gitRoot, addArgs, env)
 	out, err := s.runner(ctx, bin, dir, append([]string{"add"}, addArgs...), GitEnv(env))
 	if err == nil && donated {
 		if cfgErr := resetWorktreeConfig(gitRoot, worktreePath); cfgErr != nil {
@@ -229,12 +231,41 @@ func (s *Seam) Add(ctx context.Context, gitRoot, worktreePath string, addArgs []
 	// problem, so remove what the shim provably left — a path whose .git
 	// points at another repository belongs to someone else and is kept.
 	slog.Warn("git-coworktree failed, using git worktree add", "path", worktreePath, "error", err, "output", strings.TrimSpace(string(out)))
-	removePartialCheckout(gitRoot, worktreePath)
+	// Cleanup must run even when the failure was ctx being cancelled.
+	cleanup := context.WithoutCancel(ctx)
+	removePartialCheckout(commonDir(cleanup, gitRoot, env), worktreePath)
+	if branch != "" && branchExists(cleanup, gitRoot, branch, env) {
+		// The shim created it, and stock "add -b" refuses an existing branch.
+		if out, err := gitIn(cleanup, gitRoot, env, "branch", "-D", branch); err != nil {
+			slog.Warn("delete branch left by git-coworktree", "branch", branch, "error", err, "output", strings.TrimSpace(string(out)))
+		}
+	}
 	if stockErr := stock(); stockErr != nil {
 		return ResultStock, fmt.Errorf("git-coworktree failed (%v), and git worktree add failed too: %w",
 			strings.TrimSpace(string(out)), stockErr)
 	}
 	return ResultStock, nil
+}
+
+// newBranch returns the branch "-b" asks the add to create, or "" when there
+// is none or it already exists: only a branch this call creates may be deleted.
+func newBranch(ctx context.Context, gitRoot string, addArgs []string, env []string) string {
+	i := slices.Index(addArgs, "-b")
+	if i < 0 || i+1 >= len(addArgs) || branchExists(ctx, gitRoot, addArgs[i+1], env) {
+		return ""
+	}
+	return addArgs[i+1]
+}
+
+func branchExists(ctx context.Context, gitRoot, branch string, env []string) bool {
+	_, err := gitIn(ctx, gitRoot, env, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil
+}
+
+func gitIn(ctx context.Context, gitRoot string, env []string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", gitRoot}, args...)...)
+	cmd.Env = GitEnv(env)
+	return cmd.CombinedOutput()
 }
 
 // resolve finds the binary for this Seam's mode, memoising PATH lookups.
@@ -286,10 +317,20 @@ func (s *Seam) reflinkOK(worktreePath string) bool {
 	return ok
 }
 
+// commonDir returns the repository directory that holds gitRoot's worktree
+// registrations: gitRoot itself when bare, its .git otherwise.
+func commonDir(ctx context.Context, gitRoot string, env []string) string {
+	out, err := gitIn(ctx, gitRoot, env, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return gitRoot
+	}
+	return resolveUnder(gitRoot, strings.TrimSpace(string(out)))
+}
+
 // removePartialCheckout removes a failed shim attempt's leftovers: the
 // checkout directory when its registration proves it belongs to this repo,
 // and that registration. Mirrors repocache.removePartialWorktree.
-func removePartialCheckout(gitRoot, worktreePath string) {
+func removePartialCheckout(gitDir, worktreePath string) {
 	adminDir, ok := worktreeAdminDir(worktreePath)
 	if !ok {
 		// No registration file: the shim may still have written plain files.
@@ -300,7 +341,7 @@ func removePartialCheckout(gitRoot, worktreePath string) {
 		_ = os.RemoveAll(worktreePath)
 		return
 	}
-	if samePath(filepath.Dir(adminDir), filepath.Join(gitRoot, "worktrees")) {
+	if samePath(filepath.Dir(adminDir), filepath.Join(gitDir, "worktrees")) {
 		if owner, ok := worktreeRegistrationOwner(adminDir); ok && samePath(owner, worktreePath) {
 			_ = os.RemoveAll(worktreePath)
 			_ = os.RemoveAll(adminDir)

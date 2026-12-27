@@ -3,7 +3,9 @@ package coworktree
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -193,6 +195,37 @@ func TestSeamShimFailureFallsBackToStockAndCleansUp(t *testing.T) {
 	}
 	if len(runner.calls) != 1 {
 		t.Fatalf("runner calls = %d, want 1", len(runner.calls))
+	}
+}
+
+func TestSeamShimFailureAfterBranchCreationFallsBackToStock(t *testing.T) {
+	root := t.TempDir()
+	repo, wt := filepath.Join(root, "repo"), filepath.Join(root, "wt")
+	git := func(args ...string) error {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %v: %w: %s", args, err, out)
+		}
+		return nil
+	}
+	for _, args := range [][]string{{"init", "-q", repo}, {"-C", repo, "commit", "-q", "--allow-empty", "-m", "base"}} {
+		if err := git(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addArgs := []string{"-b", "agent/y", wt, "HEAD"}
+	add := func() error { return git(append([]string{"-C", repo, "worktree", "add"}, addArgs...)...) }
+	runner := func(context.Context, string, string, []string, []string) ([]byte, error) {
+		if err := add(); err != nil {
+			t.Fatal(err)
+		}
+		return []byte("hook failed"), errors.New("exit status 1")
+	}
+	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: writeFakeBinary(t, root, "#!/bin/sh\n")}, runner).
+		WithReflinkProbe(func(string) bool { return true })
+	result, err := seam.Add(context.Background(), repo, wt, addArgs, nil, add)
+	if err != nil || result != ResultStock {
+		t.Fatalf("Add = %q, %v; want stock success", result, err)
 	}
 }
 
