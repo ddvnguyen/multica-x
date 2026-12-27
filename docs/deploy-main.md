@@ -11,6 +11,26 @@ rebuild wipes the container root disk. Daemons on other
 hosts are updated separately. The sections below that describe
 `deploy-main.sh` apply to the old server-00 stack only.
 
+### Deploy from Komodo
+
+`scripts/komodo-deploy-server01.sh <sha> [dry_run]` is the same release without
+GitHub Actions: green-CI gate, image build, `deploy-server01.sh`, then the
+`production` tag. It dry-runs unless `dry_run` is `0`. A dry run needs images
+already built for that commit.
+
+One-time setup:
+
+1. On server-00, as the Periphery user:
+   `git clone https://github.com/ddvnguyen/multica-x /mnt/workspace/komodo/multica-x`.
+   That user needs `gh` with push access, SSH to `cachyos-server-01`, and
+   `podman`, `node`, `jq` and `zstd`.
+2. In Komodo, add Action `multica-deploy`, built like `dsh-lane-deploy`, with
+   arguments `sha` and `dry_run` (default `1`). Reject anything but 40 hex
+   characters and `0`/`1` before putting them in this server-00 command:
+   `cd /mnt/workspace/komodo/multica-x && git fetch -q origin multica-moct && git checkout -q --detach origin/multica-moct && bash scripts/komodo-deploy-server01.sh <sha> <dry_run>`
+
+Rollback: run it with the previous commit. The database is not restored.
+
 `deploy-main.yml` manually builds (or uses staged) backend and web images, then
 deploys them with `scripts/deploy-main.sh`. The deploy job runs on a dedicated
 host runner because it must control Podman and `systemctl --user`; never run it

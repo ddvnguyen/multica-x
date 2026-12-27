@@ -19,6 +19,10 @@ SSH=(ssh -o BatchMode=yes "$HOST")
 log() { echo "[deploy-server01] $*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
 
+# One deploy at a time, whether GitHub or Komodo started it.
+exec 9>"${MULTICA_DEPLOY_LOCK:-/mnt/workspace/multica-server01-deploy.lock}"
+flock -n 9 || die "another deploy is running"
+
 for image in "$BACKEND_REPO:$TAG" "$WEB_REPO:$TAG"; do
   [ "$(podman image inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' "$image")" = "$COMMIT" ] \
     || die "$image is missing or not built from $COMMIT"
