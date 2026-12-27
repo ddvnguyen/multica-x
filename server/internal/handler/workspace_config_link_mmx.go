@@ -944,7 +944,6 @@ func detachCopies(ctx context.Context, h *Handler, tx pgx.Tx, sourceWS, targetWS
 	}
 	exec(`UPDATE model_tier SET source_tier_id = NULL, updated_at = now() WHERE workspace_id = $1 AND source_tier_id IS NOT NULL`, targetWS)
 	exec(`UPDATE tier_role SET source_role_id = NULL WHERE workspace_id = $1 AND source_role_id IS NOT NULL`, targetWS)
-	exec(`DELETE FROM workspace_config_copy WHERE workspace_id = $1`, targetWS)
 }
 
 func stringSliceEqual(a, b []string) bool {

@@ -22,7 +22,7 @@ import (
 )
 
 // S4 (M-1135): linked workspaces inherit skills and agents as read-only copies
-// carrying a source id (workspace_config_copy). Secrets (agent env, MCP config,
+// mapped by source id in workspace_config_link.copies. Secrets (agent env, MCP config,
 // custom args, runtime gateway config) are never copied and a later sync never
 // overwrites local values. Runtime ids are translated by owner + machine +
 // provider / source profile; missing translations leave the copy unbound and
@@ -40,36 +40,43 @@ type mmxRowQuerier interface {
 }
 
 func loadMMXCopyMap(ctx context.Context, q mmxRowQuerier, ws pgtype.UUID, kind string) (map[string]string, map[string]string, error) {
-	rows, err := q.Query(ctx, `SELECT source_id::text, target_id::text FROM workspace_config_copy WHERE workspace_id = $1 AND kind = $2`, ws, kind)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
 	srcToTgt := map[string]string{}
 	tgtToSrc := map[string]string{}
-	for rows.Next() {
-		var src, tgt string
-		if err := rows.Scan(&src, &tgt); err != nil {
-			return nil, nil, err
+	var raw []byte
+	err := q.QueryRow(ctx, `SELECT COALESCE(copies->$2, '{}'::jsonb) FROM workspace_config_link WHERE workspace_id = $1`, ws, kind).Scan(&raw)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return srcToTgt, tgtToSrc, nil
 		}
-		srcToTgt[src] = tgt
+		return nil, nil, err
+	}
+	if err := json.Unmarshal(raw, &srcToTgt); err != nil {
+		return nil, nil, err
+	}
+	for src, tgt := range srcToTgt {
 		tgtToSrc[tgt] = src
 	}
-	return srcToTgt, tgtToSrc, rows.Err()
+	return srcToTgt, tgtToSrc, nil
 }
 
 func upsertMMXCopy(ctx context.Context, q mmxRowQuerier, ws pgtype.UUID, kind string, sourceID, targetID pgtype.UUID) error {
 	_, err := q.Exec(ctx, `
-		INSERT INTO workspace_config_copy (workspace_id, kind, source_id, target_id)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (workspace_id, kind, source_id)
-		DO UPDATE SET target_id = EXCLUDED.target_id
-	`, ws, kind, sourceID, targetID)
+		UPDATE workspace_config_link
+		SET copies = jsonb_set(
+			jsonb_set(COALESCE(copies, '{}'::jsonb), ARRAY[$2::text], COALESCE(copies->$2, '{}'::jsonb), true),
+			ARRAY[$2::text, $3::text], to_jsonb($4::text), true
+		), updated_at = now()
+		WHERE workspace_id = $1
+	`, ws, kind, sourceID.String(), targetID.String())
 	return err
 }
 
 func deleteMMXCopyBySourceText(ctx context.Context, q mmxRowQuerier, ws pgtype.UUID, kind, sourceID string) error {
-	_, err := q.Exec(ctx, `DELETE FROM workspace_config_copy WHERE workspace_id = $1 AND kind = $2 AND source_id = $3::uuid`, ws, kind, sourceID)
+	_, err := q.Exec(ctx, `
+		UPDATE workspace_config_link
+		SET copies = copies #- ARRAY[$2::text, $3::text], updated_at = now()
+		WHERE workspace_id = $1 AND copies->$2 ? $3
+	`, ws, kind, sourceID)
 	return err
 }
 
@@ -1169,26 +1176,21 @@ func (h *Handler) RequireMmxManagedCopyGuard(next http.Handler) http.Handler {
 			return
 		}
 		var sourceName string
-		err := h.DB.QueryRow(r.Context(), `
+		table := "agent"
+		if kind == mmxCopyKindSkill {
+			table = "skill"
+		}
+		query := `
 			SELECT ws.name
-			FROM workspace_config_copy c
-			JOIN workspace_config_link l ON l.workspace_id = c.workspace_id
+			FROM ` + table + ` t
+			JOIN workspace_config_link l ON l.workspace_id = t.workspace_id
 			JOIN workspace ws ON ws.id = l.source_workspace_id
-			WHERE c.kind = $1 AND c.target_id = $2::uuid
-			  AND (
-				($1 = 'agent' AND EXISTS (
-					SELECT 1 FROM agent t
-					JOIN agent s ON s.id = c.source_id AND s.workspace_id = l.source_workspace_id
-					WHERE t.id = c.target_id AND t.workspace_id = l.workspace_id
-				))
-				OR ($1 = 'skill' AND EXISTS (
-					SELECT 1 FROM skill t
-					JOIN skill s ON s.id = c.source_id AND s.workspace_id = l.source_workspace_id
-					WHERE t.id = c.target_id AND t.workspace_id = l.workspace_id
-				))
-			  )
+			JOIN LATERAL jsonb_each_text(COALESCE(l.copies->'` + kind + `', '{}'::jsonb)) e(src, tgt) ON e.tgt = t.id::text
+			JOIN ` + table + ` s ON s.id = e.src::uuid AND s.workspace_id = l.source_workspace_id
+			WHERE t.id = $1::uuid
 			LIMIT 1
-		`, kind, id).Scan(&sourceName)
+		`
+		err := h.DB.QueryRow(r.Context(), query, id).Scan(&sourceName)
 		if err == nil {
 			writeError(w, http.StatusConflict, "managed by "+sourceName)
 			return
@@ -1212,12 +1214,12 @@ func (h *Handler) mmxNeedsSetupByAgent(ctx context.Context, ids []pgtype.UUID) m
 		strs = append(strs, id.String())
 	}
 	rows, err := h.DB.Query(ctx, `
-		SELECT c.target_id::text
-		FROM workspace_config_copy c
-		JOIN agent t ON t.id = c.target_id
-		JOIN agent s ON s.id = c.source_id
-		JOIN workspace_config_link l ON l.workspace_id = c.workspace_id AND l.source_workspace_id = s.workspace_id
-		WHERE c.kind = 'agent' AND c.target_id::text = ANY($1)
+		SELECT t.id::text
+		FROM agent t
+		JOIN workspace_config_link l ON l.workspace_id = t.workspace_id
+		JOIN LATERAL jsonb_each_text(COALESCE(l.copies->'agent', '{}'::jsonb)) e(src, tgt) ON e.tgt = t.id::text
+		JOIN agent s ON s.id = e.src::uuid AND s.workspace_id = l.source_workspace_id
+		WHERE t.id::text = ANY($1)
 		  AND (COALESCE(s.custom_env, '{}'::jsonb) <> '{}'::jsonb
 		       OR s.custom_env_sealed IS NOT NULL
 		       OR s.mcp_config IS NOT NULL
@@ -1289,11 +1291,11 @@ func (h *Handler) mmxAgentNeedsSetup(ctx context.Context, agentID pgtype.UUID) b
 			 AND t.custom_env_sealed IS NULL
 			 AND t.mcp_config IS NULL
 			 AND t.mcp_config_sealed IS NULL)
-		FROM workspace_config_copy c
-		JOIN agent t ON t.id = c.target_id
-		JOIN agent s ON s.id = c.source_id
-		JOIN workspace_config_link l ON l.workspace_id = c.workspace_id AND l.source_workspace_id = s.workspace_id
-		WHERE c.kind = 'agent' AND c.target_id = $1
+		FROM agent t
+		JOIN workspace_config_link l ON l.workspace_id = t.workspace_id
+		JOIN LATERAL jsonb_each_text(COALESCE(l.copies->'agent', '{}'::jsonb)) e(src, tgt) ON e.tgt = t.id::text
+		JOIN agent s ON s.id = e.src::uuid AND s.workspace_id = l.source_workspace_id
+		WHERE t.id = $1
 		LIMIT 1
 	`, agentID).Scan(&needs)
 	if err != nil {

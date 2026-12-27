@@ -137,9 +137,9 @@ func TestWorkspaceConfigLink_SkillsAndAgentsSync(t *testing.T) {
 	if err := testPool.QueryRow(ctx, `SELECT content FROM skill_file WHERE skill_id = $1 AND path = 'notes.txt'`, tgtSkill).Scan(&fileContent); err != nil || fileContent != "hello" {
 		t.Fatalf("skill file not copied: %v %q", err, fileContent)
 	}
-	var skillSource string
-	if err := testPool.QueryRow(ctx, `SELECT source_id FROM workspace_config_copy WHERE workspace_id = $1 AND kind = 'skill' AND target_id = $2`, tgt, tgtSkill).Scan(&skillSource); err != nil || skillSource != srcSkill {
-		t.Fatalf("skill copy mapping wrong: %v %s", err, skillSource)
+	var skillTarget string
+	if err := testPool.QueryRow(ctx, `SELECT copies->'skill'->>$2 FROM workspace_config_link WHERE workspace_id = $1`, tgt, srcSkill).Scan(&skillTarget); err != nil || skillTarget != tgtSkill {
+		t.Fatalf("skill copy mapping wrong: %v %s", err, skillTarget)
 	}
 
 	var tgtAgent, copyRT string
@@ -161,9 +161,9 @@ func TestWorkspaceConfigLink_SkillsAndAgentsSync(t *testing.T) {
 	if customEnv != "{}" || mcpConfig != nil {
 		t.Fatalf("secrets copied: env=%s mcp=%v", customEnv, mcpConfig)
 	}
-	var agentSource string
-	if err := testPool.QueryRow(ctx, `SELECT source_id FROM workspace_config_copy WHERE workspace_id = $1 AND kind = 'agent' AND target_id = $2`, tgt, tgtAgent).Scan(&agentSource); err != nil || agentSource != srcAgent {
-		t.Fatalf("agent copy mapping wrong: %v %s", err, agentSource)
+	var agentTarget string
+	if err := testPool.QueryRow(ctx, `SELECT copies->'agent'->>$2 FROM workspace_config_link WHERE workspace_id = $1`, tgt, srcAgent).Scan(&agentTarget); err != nil || agentTarget != tgtAgent {
+		t.Fatalf("agent copy mapping wrong: %v %s", err, agentTarget)
 	}
 
 	// agent_tier + agent_skill + load mode are mapped to the copies.
@@ -439,7 +439,7 @@ func TestWorkspaceConfigLink_PreviewActionsAndAdopt(t *testing.T) {
 		t.Fatalf("history lost after adopt: %v %s", err, issueAssignee)
 	}
 	var adoptedMapping string
-	if err := testPool.QueryRow(ctx, `SELECT source_id FROM workspace_config_copy WHERE workspace_id = $1 AND kind = 'agent' AND target_id = $2`, tgt, tgtAdoptAgent).Scan(&adoptedMapping); err != nil || adoptedMapping != srcAdoptAgent {
+	if err := testPool.QueryRow(ctx, `SELECT copies->'agent'->>$2 FROM workspace_config_link WHERE workspace_id = $1`, tgt, srcAdoptAgent).Scan(&adoptedMapping); err != nil || adoptedMapping != tgtAdoptAgent {
 		t.Fatalf("adopt mapping wrong: %v %s", err, adoptedMapping)
 	}
 
@@ -449,7 +449,7 @@ func TestWorkspaceConfigLink_PreviewActionsAndAdopt(t *testing.T) {
 		t.Fatalf("adopted skill not updated: %v %q", err, adoptedSkillContent)
 	}
 	var skillMapping string
-	if err := testPool.QueryRow(ctx, `SELECT source_id FROM workspace_config_copy WHERE workspace_id = $1 AND kind = 'skill' AND target_id = $2`, tgt, tgtAdoptSkill).Scan(&skillMapping); err != nil || skillMapping != srcAdoptSkill {
+	if err := testPool.QueryRow(ctx, `SELECT copies->'skill'->>$2 FROM workspace_config_link WHERE workspace_id = $1`, tgt, srcAdoptSkill).Scan(&skillMapping); err != nil || skillMapping != tgtAdoptSkill {
 		t.Fatalf("adopted skill mapping wrong: %v %s", err, skillMapping)
 	}
 
@@ -595,7 +595,7 @@ func TestWorkspaceConfigLink_CopyReadOnlyAndUnlink(t *testing.T) {
 		t.Fatalf("unlink: %d %s", w.Code, w.Body.String())
 	}
 	var mappingCount int
-	testPool.QueryRow(ctx, `SELECT count(*) FROM workspace_config_copy WHERE workspace_id = $1`, tgt).Scan(&mappingCount)
+	testPool.QueryRow(ctx, `SELECT count(*) FROM workspace_config_link WHERE workspace_id = $1`, tgt).Scan(&mappingCount)
 	if mappingCount != 0 {
 		t.Fatalf("unlink left %d copy mappings", mappingCount)
 	}

@@ -15,7 +15,7 @@ const createWorkspaceConfigLink = `-- name: CreateWorkspaceConfigLink :one
 INSERT INTO workspace_config_link (workspace_id, source_workspace_id)
 VALUES ($1, $2)
 ON CONFLICT (workspace_id) DO UPDATE SET source_workspace_id = EXCLUDED.source_workspace_id, updated_at = now()
-RETURNING workspace_id, source_workspace_id, created_at, updated_at
+RETURNING workspace_id, source_workspace_id, created_at, updated_at, copies
 `
 
 type CreateWorkspaceConfigLinkParams struct {
@@ -31,6 +31,7 @@ func (q *Queries) CreateWorkspaceConfigLink(ctx context.Context, arg CreateWorks
 		&i.SourceWorkspaceID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Copies,
 	)
 	return i, err
 }
@@ -50,7 +51,7 @@ func (q *Queries) DeleteWorkspaceConfigLink(ctx context.Context, workspaceID pgt
 
 const getWorkspaceConfigLink = `-- name: GetWorkspaceConfigLink :one
 
-SELECT workspace_id, source_workspace_id, created_at, updated_at FROM workspace_config_link
+SELECT workspace_id, source_workspace_id, created_at, updated_at, copies FROM workspace_config_link
 WHERE workspace_id = $1
 `
 
@@ -64,12 +65,13 @@ func (q *Queries) GetWorkspaceConfigLink(ctx context.Context, workspaceID pgtype
 		&i.SourceWorkspaceID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Copies,
 	)
 	return i, err
 }
 
 const getWorkspaceConfigLinkBySource = `-- name: GetWorkspaceConfigLinkBySource :many
-SELECT workspace_id, source_workspace_id, created_at, updated_at FROM workspace_config_link
+SELECT workspace_id, source_workspace_id, created_at, updated_at, copies FROM workspace_config_link
 WHERE source_workspace_id = $1
 `
 
@@ -87,6 +89,7 @@ func (q *Queries) GetWorkspaceConfigLinkBySource(ctx context.Context, sourceWork
 			&i.SourceWorkspaceID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Copies,
 		); err != nil {
 			return nil, err
 		}

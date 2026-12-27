@@ -234,7 +234,6 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"workspace_invitation":               workspaceDelete,
 	"workspace_share_link":               workspaceDelete,
 	"workspace_config_link":              workspaceDelete,
-	"workspace_config_copy":              workspaceDelete,
 
 	"machine_runtime_limit": workspaceDeleteKeep, // M-1135 S2: machine-level limit keyed by owner+machine+runtime; shared across workspaces.
 }
