@@ -501,6 +501,9 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	if !wakeupTargetAllowed(ctx, q, agent) {
 		return out, ErrWakeupTargetNotAllowed
 	}
+	if err := s.mmxWakeupCreatorAllowed(ctx, q, workspace, member, source); err != nil {
+		return out, err
+	}
 	if err = s.authorize(ctx, q, issue.WorkspaceID, member, agent); err != nil {
 		return out, err
 	}
