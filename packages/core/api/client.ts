@@ -1,5 +1,3 @@
-import { DecisionDetailSchema, DecisionResponseReceiptSchema, DecisionsPageSchema, type DecisionDetail, type DecisionResponseReceipt, type DecisionsPage, type DecisionsParams } from "../decisions/schema";
-import { z, type ZodType } from "zod";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
 import type {
@@ -42,6 +40,7 @@ import type {
   UpdateDocRequest,
   CreateDocFolderRequest,
 } from "../types/doc";
+import type { ZodType } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
 import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, IssueWaitingSummaryRow, PausedWakeup, SystemWakeup, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
 import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue-wakeup";
@@ -66,7 +65,6 @@ import type {
   SearchProjectsResponse,
   SearchIndexManifest,
   SearchIndexSnapshotPage,
-  Question,
   SearchIndexChanges,
   UpdateMeRequest,
   CreateMemberRequest,
@@ -100,9 +98,6 @@ import type {
   WorkspaceWorkingAgentType,
   AgentRuntime,
   RuntimeProfile,
-  WorkspaceAccount,
-  CreateWorkspaceAccountRequest,
-  UpdateWorkspaceAccountRequest,
   CreateRuntimeProfileRequest,
   UpdateRuntimeProfileRequest,
   InboxItem,
@@ -122,13 +117,6 @@ import type {
   Workspace,
   WorkspaceRepo,
   WorkspaceMcpServer,
-  ModelTier,
-  ModelTierInput,
-  ModelTierMember,
-  ModelTierMemberInput,
-  TierRole,
-  RoleCompositionPreview,
-  AgentPreset,
   MemberWithUser,
   User,
   Skill,
@@ -149,8 +137,6 @@ import type {
   ListMcpCallLogsResponse,
   McpOAuthGrant,
   RuntimeUsage,
-  FreebuffAccount,
-  FreebuffAccounts,
   RuntimeUsageByAgent,
   DashboardUsageDaily,
   DashboardUsageByAgent,
@@ -169,11 +155,6 @@ import type {
   TimelineEntry,
   TaskMessagePayload,
   TaskContextReceiptResponse,
-  TaskInsightsResponse,
-  TaskMemoryReport,
-  MemoryCompareChoice,
-  MemoryCompareMark,
-  WorkspaceMemoryComparison,
   TaskUsage,
   TaskTranscriptPurge,
   RuntimeRateLimitsResponse,
@@ -382,20 +363,6 @@ import type {
 } from "../types";
 import type { OnboardingCompletionPath } from "../onboarding/types";
 import type { SessionPolicy } from "../types";
-import type { AgentAnswerDraft } from "../issues/agent-question";
-import {
-  EMPTY_ISSUE_ASK_PLAN,
-  EMPTY_AGENT_PLAN,
-  type AgentPlan,
-  type AskPlanQuestionCard,
-  type IssueAskPlan,
-  type PlanComment,
-  type PlanCommentBody,
-  type PlanRevisionRead,
-  type PlanSectionVersion,
-  type PlanSectionWriteBody,
-  type PlanVerdictBody,
-} from "../issues/ask-plan";
 import type {
   CreateFeedbackResponse,
   FeedbackContext,
@@ -405,11 +372,6 @@ import type {
 } from "../feedback/types";
 import type { HostContextPayload } from "../feedback/host";
 import type { ReportLogBuffer } from "../feedback/report-buffer";
-import type {
-  CloudRuntimeNode,
-  CreateCloudRuntimeNodeRequest,
-  ListCloudRuntimeNodesParams,
-} from "../runtimes/cloud-runtime";
 import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
@@ -419,12 +381,8 @@ import { ApiError, errorCode } from "./errors";
 import {
   RuntimeProfileSchema,
   RuntimeProfileListSchema,
-  WorkspaceAccountSchema,
-  WorkspaceAccountListSchema,
   AgentTaskListSchema,
   AgentTaskPageSchema,
-  QuestionListSchema,
-  QuestionSchema,
   AgentActivityBucketListSchema,
   WorkspaceWorkingAgentListSchema,
   AttachmentListSchema,
@@ -454,10 +412,6 @@ import {
   AgentAvatarSuggestionSchema,
   EMPTY_AGENT_BUILDER_SESSION_LIST,
   agentBuilderRuntimeSwitchFallback,
-  CloudRuntimeNodeListSchema,
-  CloudRuntimeNodeSchema,
-  EMPTY_CLOUD_RUNTIME_NODE_LIST,
-  EMPTY_CLOUD_RUNTIME_NODE,
   DashboardAgentRunTimeListSchema,
   DashboardSquadRunTimeListSchema,
   DashboardRunTimeDailyListSchema,
@@ -533,8 +487,6 @@ import {
   ListWebhookDeliveriesResponseSchema,
   RuntimeUsageByAgentListSchema,
   RuntimeUsageListSchema,
-  FreebuffAccountSchema,
-  FreebuffAccountsSchema,
   RuntimeRateLimitsResponseSchema,
   WorkspaceRuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
@@ -570,10 +522,6 @@ import {
   SubscribersListSchema,
   TaskMessageListSchema,
   TaskContextReceiptResponseSchema,
-  TaskInsightsResponseSchema,
-  TaskMemoryReportSchema,
-  MemoryCompareMarkSchema,
-  WorkspaceMemoryComparisonSchema,
   TaskUsageResponseSchema,
   TaskTranscriptPurgeSchema,
   EMPTY_TASK_TRANSCRIPT_PURGE,
@@ -713,7 +661,6 @@ import {
   EMPTY_LIST_QUICK_ACTIONS_RESPONSE,
   AnswerCommentQuestionResponseSchema,
   CommentSchema,
-  IssueDecisionRecordsSchema,
   EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE,
   EMPTY_COMMENT,
   EMPTY_ISSUE_PROPERTY,
@@ -772,17 +719,6 @@ import {
   PluginPreviewSchema,
   WorkspaceMcpServerListSchema,
   WorkspaceMcpServerSchema,
-  ModelTierListSchema,
-  ModelTierMemberListSchema,
-  ModelTierMemberSchema,
-  ModelTierSchema,
-  TierRoleListSchema,
-  RoleCompositionPreviewSchema,
-  EMPTY_ROLE_COMPOSITION_PREVIEW,
-  EMPTY_MODEL_TIER_MEMBER,
-  AgentPresetSchema,
-  AgentPresetListSchema,
-  EMPTY_MODEL_TIER,
   ShareLinkSchema,
   ShareLinkListResponseSchema,
   ShareLinkInfoSchema,
@@ -790,10 +726,6 @@ import {
   EMPTY_SHARE_LINK,
   EMPTY_SHARE_LINK_INFO,
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
-  AgentPlanSchema,
-  IssueAskPlanSchema,
-  PlanRevisionReadSchema,
-  PlanSectionHistorySchema,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
   ListMcpCallLogsResponseSchema,
@@ -804,16 +736,7 @@ import {
   type IssueViewPreference,
   type CreateIssueViewRequest,
 } from "./schemas";
-
-const EMPTY_WORKSPACE_ACCOUNT: WorkspaceAccount = {
-  id: "",
-  workspaceId: "",
-  provider: "freebuff-desktop",
-  label: "",
-  enabled: false,
-  createdAt: "",
-  updatedAt: "",
-};
+import { attachMmxApi, type MmxApiMethods } from "./mmx";
 
 /** Identifies the calling client to the server.
  *  Sent on every HTTP request as X-Client-Platform / X-Client-Version /
@@ -1229,7 +1152,7 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
   }
 }
 
-export class ApiClient {
+class ApiClientBase {
   private parseDoc(raw: unknown, endpoint: string): Doc {
     const doc = parseWithFallback<Doc | null>(raw, DocSchema, null, {
       endpoint,
@@ -1718,35 +1641,6 @@ export class ApiClient {
       return undefined as T;
     }
     return res.json() as Promise<T>;
-  }
-
-  async listDecisions(workspaceId: string, params: DecisionsParams = {}): Promise<DecisionsPage> {
-    const query = new URLSearchParams();
-    if (params.state) query.set("state", params.state);
-    if (params.project_id) query.set("project_id", params.project_id);
-    if (params.cursor) query.set("cursor", params.cursor);
-    if (params.limit !== undefined) query.set("limit", String(params.limit));
-    const raw = await this.fetch<unknown>(`/api/workspaces/${encodeURIComponent(workspaceId)}/decisions?${query}`);
-    const parsed = parseWithFallback<DecisionsPage | null>(raw, DecisionsPageSchema, null, { endpoint: "GET /api/workspaces/:id/decisions" });
-    if (!parsed) throw new Error("Invalid Decisions response");
-    return parsed;
-  }
-
-  async getDecisionDetail(workspaceId: string, kind: string, sourceId: string): Promise<DecisionDetail> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${encodeURIComponent(workspaceId)}/decisions/${encodeURIComponent(kind)}/${encodeURIComponent(sourceId)}`);
-    const parsed = parseWithFallback<DecisionDetail | null>(raw, DecisionDetailSchema, null, { endpoint: "GET /api/workspaces/:id/decisions/:kind/:sourceId" });
-    if (!parsed) throw new Error("Invalid Decision detail response");
-    return parsed;
-  }
-
-  async respondDecision(issueId: string, body: { client_request_id: string; expected_issue_revision: number; decision: string; rationale?: string; next_status: string }): Promise<DecisionResponseReceipt> {
-    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(issueId)}/decision-response`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    const parsed = parseWithFallback<DecisionResponseReceipt | null>(raw, DecisionResponseReceiptSchema, null, { endpoint: "POST /api/issues/:id/decision-response" });
-    if (!parsed) throw new Error("Invalid Decision response receipt");
-    return parsed;
   }
 
   /**
@@ -2934,13 +2828,6 @@ export class ApiClient {
     });
   }
 
-  async listIssueDecisionRecords(issueId: string): Promise<import("../types").IssueDecisionRecord[]> {
-    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/decision-records`);
-    return parseWithFallback(raw, IssueDecisionRecordsSchema, [], {
-      endpoint: "GET /api/issues/:id/decision-records",
-    });
-  }
-
   async createComment(
     issueId: string,
     content: string,
@@ -4068,48 +3955,6 @@ export class ApiClient {
     );
   }
 
-  async listWorkspaceAccounts(workspaceId: string): Promise<WorkspaceAccount[]> {
-    const res = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/accounts`,
-    );
-    return parseWithFallback(res, WorkspaceAccountListSchema, { accounts: [] }, {
-      endpoint: "listWorkspaceAccounts",
-    }).accounts;
-  }
-
-  async createWorkspaceAccount(
-    workspaceId: string,
-    body: CreateWorkspaceAccountRequest,
-  ): Promise<WorkspaceAccount> {
-    const response = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/accounts`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    return parseWithFallback(response, WorkspaceAccountSchema, EMPTY_WORKSPACE_ACCOUNT, {
-      endpoint: "createWorkspaceAccount",
-    });
-  }
-
-  async updateWorkspaceAccount(
-    workspaceId: string,
-    accountId: string,
-    patch: UpdateWorkspaceAccountRequest,
-  ): Promise<WorkspaceAccount> {
-    const response = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/accounts/${accountId}`,
-      { method: "PATCH", body: JSON.stringify(patch) },
-    );
-    return parseWithFallback(response, WorkspaceAccountSchema, EMPTY_WORKSPACE_ACCOUNT, {
-      endpoint: "updateWorkspaceAccount",
-    });
-  }
-
-  async deleteWorkspaceAccount(workspaceId: string, accountId: string): Promise<void> {
-    await this.fetch(`/api/workspaces/${workspaceId}/accounts/${accountId}`, {
-      method: "DELETE",
-    });
-  }
-
   async getRuntimeRateLimits(runtimeId: string): Promise<RuntimeRateLimitsResponse> {
     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/rate-limits`);
     return parseWithFallback<RuntimeRateLimitsResponse>(
@@ -4164,82 +4009,6 @@ export class ApiClient {
       [],
       { endpoint: "GET /api/runtimes/:id/usage/by-agent" },
     );
-  }
-
-  // The Freebuff accounts a runtime holds, with the state of each sign-in.
-  async getFreebuffAccounts(runtimeId: string): Promise<FreebuffAccounts> {
-    const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/freebuff`);
-    return parseWithFallback<FreebuffAccounts>(raw, FreebuffAccountsSchema, { accounts: [] }, {
-      endpoint: "GET /api/runtimes/:id/freebuff",
-    });
-  }
-
-  // Adds an account. The daemon starts its sign-in; the link to open arrives
-  // in the account list, not here.
-  async addFreebuffAccount(runtimeId: string): Promise<FreebuffAccount> {
-    const raw = await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/freebuff/accounts`,
-      { method: "POST" },
-    );
-    return parseWithFallback<FreebuffAccount>(raw, FreebuffAccountSchema, { id: "", state: "" }, {
-      endpoint: "POST /api/runtimes/:id/freebuff/accounts",
-    });
-  }
-
-  async removeFreebuffAccount(runtimeId: string, accountId: string): Promise<void> {
-    await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/freebuff/accounts/${accountId}`,
-      { method: "DELETE" },
-    );
-  }
-
-  // Asks the daemon for a new sign-in link for an account that is signed out
-  // or whose link ran out.
-  async retryFreebuffAccountLogin(runtimeId: string, accountId: string): Promise<void> {
-    await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/freebuff/accounts/${accountId}/login`,
-      { method: "POST" },
-    );
-  }
-
-  /**
-   * Pin which account a freebuff-desktop runtime's `account_mode = default`
-   * agents fall back to (M-203). An empty id clears the pin. The pin rides on
-   * the runtime's Freebuff block, so the runtime query is what to refetch.
-   */
-  async setFreebuffDesktopDefaultAccount(
-    runtimeId: string,
-    accountId: string,
-  ): Promise<{ default_account_id: string }> {
-    return this.fetch<{ default_account_id: string }>(
-      `/api/runtimes/${runtimeId}/freebuff-desktop/default`,
-      { method: "POST", body: JSON.stringify({ account_id: accountId }) },
-    );
-  }
-
-  async setFreebuffDefaultAccount(runtimeId: string, accountId: string): Promise<FreebuffAccounts> {
-    const raw = await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/freebuff/accounts/${accountId}/default`,
-      { method: "POST" },
-    );
-    return parseWithFallback<FreebuffAccounts>(raw, FreebuffAccountsSchema, { accounts: [] }, {
-      endpoint: "POST /api/runtimes/:id/freebuff/accounts/:id/default",
-    });
-  }
-
-  // Pins the orchestrator bundle version tasks run on. An empty version
-  // clears the pin. The daemon applies it on the next run, not one in flight.
-  async setFreebuffEngineVersion(runtimeId: string, version: string): Promise<FreebuffAccounts> {
-    const raw = await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/freebuff/engine-version`,
-      {
-        method: "POST",
-        body: JSON.stringify({ version }),
-      },
-    );
-    return parseWithFallback<FreebuffAccounts>(raw, FreebuffAccountsSchema, { accounts: [] }, {
-      endpoint: "POST /api/runtimes/:id/freebuff/engine-version",
-    });
   }
 
   // Workspace dashboard — six rollups for `/{slug}/usage`. Each accepts an
@@ -4465,49 +4234,6 @@ export class ApiClient {
     );
   }
 
-  async listCloudRuntimeNodes(
-    params?: ListCloudRuntimeNodesParams,
-  ): Promise<CloudRuntimeNode[]> {
-    const search = new URLSearchParams();
-    if (params?.limit !== undefined) search.set("limit", String(params.limit));
-    if (params?.offset !== undefined) search.set("offset", String(params.offset));
-    const query = search.toString();
-    const raw = await this.fetch<unknown>(
-      `/api/cloud-runtime/nodes${query ? `?${query}` : ""}`,
-    );
-    return parseWithFallback(
-      raw,
-      CloudRuntimeNodeListSchema,
-      EMPTY_CLOUD_RUNTIME_NODE_LIST,
-      { endpoint: "GET /api/cloud-runtime/nodes" },
-    );
-  }
-
-  async createCloudRuntimeNode(
-    data: CreateCloudRuntimeNodeRequest,
-  ): Promise<CloudRuntimeNode> {
-    const res = await this.fetchRaw("/api/cloud-runtime/nodes", {
-      method: "POST",
-      body: JSON.stringify(data),
-      extraHeaders: { "Content-Type": "application/json" },
-    });
-    const raw = await res.json() as unknown;
-    return parseWithFallback(
-      raw,
-      CloudRuntimeNodeSchema,
-      EMPTY_CLOUD_RUNTIME_NODE,
-      { endpoint: "POST /api/cloud-runtime/nodes" },
-    );
-  }
-
-  async deleteCloudRuntimeNode(instanceId: string): Promise<void> {
-    await this.fetchRaw("/api/cloud-runtime/nodes", {
-      method: "DELETE",
-      body: JSON.stringify({ instance_id: instanceId }),
-      extraHeaders: { "Content-Type": "application/json" },
-    });
-  }
-
   async initiateListLocalSkills(
     runtimeId: string,
   ): Promise<RuntimeLocalSkillListRequest> {
@@ -4643,70 +4369,6 @@ export class ApiClient {
     );
   }
 
-  async getTaskInsights(taskId: string): Promise<TaskInsightsResponse> {
-    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/insights`);
-    return parseWithFallback<TaskInsightsResponse>(
-      raw,
-      TaskInsightsResponseSchema,
-      { fidelity: "tier1_estimated", telemetry: [], summary: { total_steps: 0, total_input_tokens: 0, total_output_tokens: 0, total_cache_read_tokens: 0, total_cache_write_tokens: 0, max_context_tokens: 0, models_used: [], compaction_count: 0 } },
-      { endpoint: "GET /api/tasks/:id/insights" },
-    );
-  }
-
-  async getIssueTaskMemoryReport(issueId: string, taskId: string): Promise<TaskMemoryReport> {
-    const raw = await this.fetch<unknown>(
-      `/api/issues/${issueId}/tasks/${taskId}/memory-report`,
-    );
-    return parseWithFallback<TaskMemoryReport>(raw, TaskMemoryReportSchema, {
-      task_id: taskId,
-      workspace_id: "",
-      memory: null,
-    }, { endpoint: "GET /api/issues/:id/tasks/:taskId/memory-report" });
-  }
-
-  /**
-   * M-616: record which memory block this run's reader found more useful.
-   * Members and agents can both vote; the server re-reads the run's own
-   * measurements rather than trusting any numbers sent here.
-   *
-   * The workspace must be explicit: authHeaders() stamps the ambient route
-   * slug, which another tab can change between rendering the panel and this
-   * POST. Without a scope the server answers "workspace_id is required" and
-   * the vote never lands (M-625).
-   */
-  async setIssueTaskMemoryMark(
-    issueId: string,
-    taskId: string,
-    choice: MemoryCompareChoice,
-    workspaceId: string,
-  ): Promise<MemoryCompareMark> {
-    const raw = await this.fetch<unknown>(
-      `/api/issues/${issueId}/tasks/${taskId}/memory-mark`,
-      {
-        method: "POST",
-        body: JSON.stringify({ choice }),
-        headers: workspaceHeader({ workspaceId }),
-      },
-    );
-    return parseWithFallback<MemoryCompareMark>(raw, MemoryCompareMarkSchema, {
-      task_id: taskId, choice, marked_by_type: "", primary_bytes: 0,
-      primary_latency_ms: 0, shadow_bytes: 0, shadow_latency_ms: 0, marked_at: "",
-    }, { endpoint: "POST /api/issues/:id/tasks/:taskId/memory-mark" });
-  }
-
-  async getWorkspaceMemoryComparison(workspaceId: string): Promise<WorkspaceMemoryComparison> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/memory-comparison`,
-    );
-    return parseWithFallback<WorkspaceMemoryComparison>(raw, WorkspaceMemoryComparisonSchema, {
-      workspace_id: workspaceId, marked: 0,
-      votes: { moct: 0, powercontext: 0, neither: 0 },
-      preference_pct: { moct: 0, powercontext: 0, neither: 0 },
-      backends: [],
-    }, { endpoint: "GET /api/workspaces/:id/memory-comparison" });
-
-  }
-
   async getTaskUsage(taskId: string): Promise<TaskUsage[]> {
     const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/usage`);
     return parseWithFallback<{ usage: TaskUsage[] }>(
@@ -4725,81 +4387,6 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(`/api/issues/${issueId}/task-runs${query}`);
     return parseWithFallback<AgentTask[]>(raw, AgentTaskListSchema, [], {
       endpoint: "GET /api/issues/:id/task-runs",
-    });
-  }
-
-  /**
-   * Questions asked on an issue. Defaults to the open ones: the card exists to
-   * unblock a waiting run, and a settled question has nothing to answer.
-   */
-  async listIssueQuestions(issueId: string, status?: "open" | "answered" | "expired"): Promise<Question[]> {
-    const query = status ? `?status=${status}` : "";
-    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/questions${query}`);
-    return parseWithFallback<Question[]>(raw, QuestionListSchema, [], {
-      endpoint: "GET /api/issues/:id/questions",
-    });
-  }
-
-  /**
-   * Answers one question. The answer is the option label, the comma-joined
-   * labels of a multi-select question, or free text — one string, because that
-   * is how the waiting tool reads it.
-   */
-  async answerQuestion(questionId: string, answer: string): Promise<Question> {
-    const raw = await this.fetch<unknown>(`/api/questions/${questionId}/answer`, {
-      method: "POST",
-      body: JSON.stringify({ answer }),
-    });
-    const question = parseWithFallback<Question | null>(raw, QuestionSchema, null, {
-      endpoint: "POST /api/questions/:id/answer",
-    });
-    if (!question) throw new Error("Invalid question answer response");
-    return question;
-  }
-
-  /**
-   * Add one message to one exact running turn.
-   *
-   * Unlike a comment this needs no mention or assignee to route it: the turn
-   * is named, so the server binds the comment to it and the daemon delivers it
-   * as additional input. That is what a parked question is answered with — a
-   * reply that has to reach the turn that asked, not start another one.
-   */
-  async createTaskSupplement(
-    issueId: string,
-    taskId: string,
-    content: string,
-    clientRequestId: string,
-    mode?: "steer" | "queue",
-  ): Promise<Comment> {
-    return this.fetch(`/api/issues/${issueId}/tasks/${taskId}/supplements`, {
-      method: "POST",
-      body: JSON.stringify({
-        content,
-        client_request_id: clientRequestId,
-        ...(mode ? { mode } : {}),
-      }),
-    });
-  }
-
-  /**
-   * Answer one native ask by the exact transcript sequence it asked at.
-   *
-   * The supplement endpoint above takes any message for a run; this one names
-   * the question, so the server can refuse a stale tab or a second window
-   * instead of steering a second answer into a turn that moved on. The reply
-   * is the answer comment, receipt included, exactly like a supplement's.
-   */
-  async answerNativeQuestion(
-    issueId: string,
-    taskId: string,
-    questionSeq: number,
-    content: string,
-    clientRequestId: string,
-  ): Promise<Comment> {
-    return this.fetch(`/api/issues/${issueId}/tasks/${taskId}/question-answers`, {
-      method: "POST",
-      body: JSON.stringify({ question_seq: questionSeq, content, client_request_id: clientRequestId }),
     });
   }
 
@@ -5069,118 +4656,6 @@ export class ApiClient {
     return this.fetch("/api/inbox/archive-completed", { method: "POST" });
   }
 
-  // S1-A1 (M-118) ask/plan — the island's side of a parked exchange (M-120).
-  // All three are workspace-scoped human routes: the server gates the two
-  // writes behind RequireHumanActor, so a task token can never answer its own
-  // card or verdict its own plan.
-  async getIssueAskPlan(workspaceId: string, issueId: string): Promise<IssueAskPlan> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/issues/${issueId}/ask-plan`,
-    );
-    return parseWithFallback(raw, IssueAskPlanSchema, EMPTY_ISSUE_ASK_PLAN, {
-      endpoint: "GET /api/workspaces/{id}/issues/{id}/ask-plan",
-    });
-  }
-
-  // One answer per question, in question order; the server answers 409
-  // `card_closed` / `run_already_queued`, which the panel surfaces as the
-  // ApiError message rather than a toast.
-  async answerQuestionCard(
-    workspaceId: string,
-    cardId: string,
-    answers: readonly AgentAnswerDraft[],
-  ): Promise<{ card: AskPlanQuestionCard; resume_task: string }> {
-    return this.fetch(`/api/workspaces/${workspaceId}/question-cards/${cardId}/answer`, {
-      method: "POST",
-      body: JSON.stringify({ answers }),
-    });
-  }	async reviewPlan(
-		workspaceId: string,
-		planId: string,
-		verdict: PlanVerdictBody,
-	): Promise<{ plan: AgentPlan; resume_task: string }> {
-		return this.fetch(`/api/workspaces/${workspaceId}/plans/${planId}/verdict`, {
-			method: "POST",
-			body: JSON.stringify(verdict),
-		});
-	}
-
-	// M-275: the plan page's passage comments, resolve, section edit and
-	// section history. Commenting, resolving and editing are human-only on the
-	// server (RequireHumanActor); every write is fenced by the plan revision the
-	// page rendered, and a stale fence answers 409 `stale_plan_revision` with
-	// the current revision so the caller can re-read instead of retrying blind.
-	async addPlanComment(
-		workspaceId: string,
-		planId: string,
-		comment: PlanCommentBody,
-	): Promise<{ comment: PlanComment }> {
-		return this.fetch(`/api/workspaces/${workspaceId}/plans/${planId}/comments`, {
-			method: "POST",
-			body: JSON.stringify(comment),
-		});
-	}
-
-	async resolvePlanComment(
-		workspaceId: string,
-		planId: string,
-		commentId: string,
-	): Promise<{ comment: PlanComment }> {
-		return this.fetch(
-			`/api/workspaces/${workspaceId}/plans/${planId}/comments/${commentId}/resolve`,
-			{ method: "POST" },
-		);
-	}
-
-	async writePlanSection(
-		workspaceId: string,
-		planId: string,
-		sectionId: string,
-		body: PlanSectionWriteBody,
-	): Promise<AgentPlan> {
-		const raw = await this.fetch<unknown>(
-			`/api/workspaces/${workspaceId}/plans/${planId}/sections/${encodeURIComponent(sectionId)}`,
-			{ method: "PUT", body: JSON.stringify(body) },
-		);
-		return parseWithFallback(raw, AgentPlanSchema, EMPTY_AGENT_PLAN, {
-			endpoint: "PUT /api/workspaces/{id}/plans/{id}/sections/{id}",
-		});
-	}
-
-	async listPlanSectionVersions(
-		workspaceId: string,
-		planId: string,
-		sectionId: string,
-	): Promise<{ section_id: string; revision: number; versions: PlanSectionVersion[] }> {
-		const raw = await this.fetch<unknown>(
-			`/api/workspaces/${workspaceId}/plans/${planId}/sections/${encodeURIComponent(sectionId)}/history`,
-		);
-		return parseWithFallback(
-			raw,
-			PlanSectionHistorySchema,
-			{ section_id: sectionId, revision: 0, versions: [] },
-			{ endpoint: "GET /api/workspaces/{id}/plans/{id}/sections/{id}/history" },
-		);
-	}
-
-	// M-348: one older plan revision, read-only. A 404 (unknown revision)
-	// throws through so the panel can report it instead of rendering blind.
-	async getPlanRevision(
-		workspaceId: string,
-		planId: string,
-		revision: number,
-	): Promise<PlanRevisionRead> {
-		const raw = await this.fetch<unknown>(
-			`/api/workspaces/${workspaceId}/plans/${planId}/revisions/${revision}`,
-		);
-		return parseWithFallback(
-			raw,
-			PlanRevisionReadSchema,
-			{ plan_id: planId, revision, current: 0, status: "", sections: [] },
-			{ endpoint: "GET /api/workspaces/{id}/plans/{id}/revisions/{revision}" },
-		);
-	}
-
   // Notification preferences
   //
   // `workspaceSlug` overrides the default `X-Workspace-Slug` header (which
@@ -5376,288 +4851,6 @@ export class ApiClient {
       `/api/workspaces/${workspaceId}/mcp-servers/${encodeURIComponent(serverId)}`,
       { method: "DELETE" },
     );
-  }
-
-  /** The workspace's model tiers. With role, only that role's list in role order. Member-visible. */
-  async listModelTiers(workspaceId: string, role?: string): Promise<ModelTier[]> {
-    const path = role
-      ? `/api/workspaces/${workspaceId}/tiers?role=${encodeURIComponent(role)}`
-      : `/api/workspaces/${workspaceId}/tiers`;
-    const raw = await this.fetch<unknown>(path);
-    const parsed = parseWithFallback<{ tiers: ModelTier[] } | null>(raw, z.object({ tiers: ModelTierListSchema }), null, {
-      endpoint: "GET /api/workspaces/{id}/tiers",
-    });
-    if (!parsed) throw new Error("Invalid tiers response");
-    return parsed.tiers;
-  }
-
-  /**
-   * The workspace's role registry in tab order (M-497). Member-visible.
-   * Also carries the workspace-scoped `agent_role_type` boolean (M-517):
-   * the UI gates its Role surfaces on that value, evaluated with the
-   * workspace attached. Older backends omit it — treat undefined as false.
-   */
-  async listTierRoles(workspaceId: string): Promise<{ roles: TierRole[]; agentRoleType: boolean }> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/tiers/roles`);
-    const parsed = parseWithFallback<{ roles: TierRole[]; agent_role_type?: boolean } | null>(
-      raw,
-      z.object({ roles: TierRoleListSchema, agent_role_type: z.boolean().optional() }),
-      null,
-      { endpoint: "GET /api/workspaces/{id}/tiers/roles" },
-    );
-    if (!parsed) throw new Error("Invalid tier roles response");
-    return { roles: parsed.roles, agentRoleType: parsed.agent_role_type === true };
-  }
-
-  /**
-   * Registers a workspace role (admin, M-543). Roles are free workspace-defined
-   * slugs; every response is the registry in tab order.
-   */
-  async createTierRole(workspaceId: string, key: string): Promise<TierRole[]> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/tiers/roles`, {
-      method: "POST",
-      body: JSON.stringify({ key }),
-    });
-    const parsed = parseWithFallback<{ roles: TierRole[] } | null>(
-      raw,
-      z.object({ roles: TierRoleListSchema }),
-      null,
-      { endpoint: "POST /api/workspaces/{id}/tiers/roles" },
-    );
-    if (!parsed) throw new Error("Invalid tier roles response");
-    return parsed.roles;
-  }
-
-  /**
-   * Renames a registry key (admin, M-543). Tiers carrying the old key move with
-   * it, so their tab keeps every tier it had.
-   */
-  async renameTierRole(workspaceId: string, key: string, newKey: string): Promise<TierRole[]> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/roles/${encodeURIComponent(key)}`,
-      { method: "PUT", body: JSON.stringify({ key: newKey }) },
-    );
-    const parsed = parseWithFallback<{ roles: TierRole[] } | null>(
-      raw,
-      z.object({ roles: TierRoleListSchema }),
-      null,
-      { endpoint: "PUT /api/workspaces/{id}/tiers/roles/{roleKey}" },
-    );
-    if (!parsed) throw new Error("Invalid tier roles response");
-    return parsed.roles;
-  }
-
-  /**
-   * Removes a registry key (admin, M-543). The server refuses (`role_in_use`)
-   * while a tier still carries it, so an admin moves those tiers first.
-   */
-  async deleteTierRole(workspaceId: string, key: string): Promise<TierRole[]> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/roles/${encodeURIComponent(key)}`,
-      { method: "DELETE" },
-    );
-    const parsed = parseWithFallback<{ roles: TierRole[] } | null>(
-      raw,
-      z.object({ roles: TierRoleListSchema }),
-      null,
-      { endpoint: "DELETE /api/workspaces/{id}/tiers/roles/{roleKey}" },
-    );
-    if (!parsed) throw new Error("Invalid tier roles response");
-    return parsed.roles;
-  }
-
-  /**
-   * Read-only inherited view for an Agent implementing a Role (M-499 slice 4):
-   * Role instructions first, the Agent's own additions after, and the union
-   * of both agents' enabled skills. Human-actor only; 403 when the flag is
-   * off or the caller cannot see the Role.
-   */
-  async previewRoleComposition(agentId: string): Promise<RoleCompositionPreview> {
-    const raw = await this.fetch<unknown>(`/api/agents/${agentId}/role-preview`);
-    return parseWithFallback(raw, RoleCompositionPreviewSchema, EMPTY_ROLE_COMPOSITION_PREVIEW, {
-      endpoint: "GET /api/agents/{id}/role-preview",
-    });
-  }
-
-  /** Presets are workspace-scoped and return an empty list while the workspace flag is off. */
-  async listAgentPresets(workspaceId: string): Promise<AgentPreset[]> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/presets`);
-    const parsed = parseWithFallback<{ presets: AgentPreset[] } | null>(raw, z.object({ presets: AgentPresetListSchema }), null, {
-      endpoint: "GET /api/workspaces/{id}/presets",
-    });
-    if (!parsed) throw new Error("Invalid presets response");
-    return parsed.presets;
-  }
-
-  async createAgentPreset(workspaceId: string, input: { name: string; agent_id: string; tier_id: string }): Promise<AgentPreset> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/presets`, { method: "POST", body: JSON.stringify(input) });
-    return parseWithFallback(raw, AgentPresetSchema, { id: "", workspace_id: workspaceId, name: "", agent_id: "", agent_name: "", tier_id: "", tier_name: "", tier_enabled: false }, {
-      endpoint: "POST /api/workspaces/{id}/presets",
-    });
-  }
-
-  async updateAgentPreset(workspaceId: string, presetId: string, input: { name: string; agent_id: string; tier_id: string }): Promise<AgentPreset> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/presets/${encodeURIComponent(presetId)}`, { method: "PUT", body: JSON.stringify(input) });
-    return parseWithFallback(raw, AgentPresetSchema, { id: presetId, workspace_id: workspaceId, name: "", agent_id: "", agent_name: "", tier_id: "", tier_name: "", tier_enabled: false }, {
-      endpoint: "PUT /api/workspaces/{id}/presets/{presetId}",
-    });
-  }
-
-  async deleteAgentPreset(workspaceId: string, presetId: string): Promise<void> {
-    await this.fetch<unknown>(`/api/workspaces/${workspaceId}/presets/${encodeURIComponent(presetId)}`, { method: "DELETE" });
-  }
-
-  /** Adds a tier (admin). */
-  async createModelTier(workspaceId: string, input: ModelTierInput): Promise<ModelTier> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/tiers`, {
-      method: "POST",
-      body: JSON.stringify(input),
-    });
-    return parseWithFallback(raw, ModelTierSchema, EMPTY_MODEL_TIER, {
-      endpoint: "POST /api/workspaces/{id}/tiers",
-    });
-  }
-
-  /** Edits a tier (admin). Omitted fields keep their value. */
-  async updateModelTier(
-    workspaceId: string,
-    tierId: string,
-    input: ModelTierInput,
-  ): Promise<ModelTier> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}`,
-      { method: "PUT", body: JSON.stringify(input) },
-    );
-    return parseWithFallback(raw, ModelTierSchema, EMPTY_MODEL_TIER, {
-      endpoint: "PUT /api/workspaces/{id}/tiers/{tierId}",
-    });
-  }
-
-  /** Removes a tier (admin). */
-  async deleteModelTier(workspaceId: string, tierId: string): Promise<void> {
-    await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}`,
-      { method: "DELETE" },
-    );
-  }
-
-  /** Replaces the tier order (admin). Position in ids becomes the new idx; with role, only that role's list. */
-  async reorderModelTiers(workspaceId: string, ids: string[], role?: string): Promise<ModelTier[]> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/tiers/reorder`, {
-      method: "PUT",
-      body: JSON.stringify(role ? { ids, role } : { ids }),
-    });
-    const parsed = parseWithFallback<{ tiers: ModelTier[] } | null>(raw, z.object({ tiers: ModelTierListSchema }), null, {
-      endpoint: "PUT /api/workspaces/{id}/tiers/reorder",
-    });
-    if (!parsed) throw new Error("Invalid tiers response");
-    return parsed.tiers;
-  }
-
-  /**
-   * One tier's members in pick order (M-481). Member-visible, like the tier
-   * list itself.
-   */
-  async listModelTierMembers(
-    workspaceId: string,
-    tierId: string,
-  ): Promise<ModelTierMember[]> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/members`,
-    );
-    const parsed = parseWithFallback<{ members: ModelTierMember[] } | null>(
-      raw,
-      z.object({ members: ModelTierMemberListSchema }),
-      null,
-      { endpoint: "GET /api/workspaces/{id}/tiers/{tierId}/members" },
-    );
-    if (!parsed) throw new Error("Invalid tier members response");
-    return parsed.members;
-  }
-
-  /** Appends or inserts one member (admin). */
-  async createModelTierMember(
-    workspaceId: string,
-    tierId: string,
-    input: ModelTierMemberInput,
-  ): Promise<ModelTierMember> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/members`,
-      { method: "POST", body: JSON.stringify(input) },
-    );
-    return parseWithFallback(raw, ModelTierMemberSchema, EMPTY_MODEL_TIER_MEMBER, {
-      endpoint: "POST /api/workspaces/{id}/tiers/{tierId}/members",
-    });
-  }
-
-  /** Edits one member (admin). Omitted fields keep their value. */
-  async updateModelTierMember(
-    workspaceId: string,
-    tierId: string,
-    memberId: string,
-    input: ModelTierMemberInput,
-  ): Promise<ModelTierMember> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/members/${encodeURIComponent(memberId)}`,
-      { method: "PUT", body: JSON.stringify(input) },
-    );
-    return parseWithFallback(raw, ModelTierMemberSchema, EMPTY_MODEL_TIER_MEMBER, {
-      endpoint: "PUT /api/workspaces/{id}/tiers/{tierId}/members/{memberId}",
-    });
-  }
-
-  async deleteModelTierMember(
-    workspaceId: string,
-    tierId: string,
-    memberId: string,
-  ): Promise<void> {
-    await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/members/${encodeURIComponent(memberId)}`,
-      { method: "DELETE" },
-    );
-  }
-
-  /** Replaces a tier's member order (admin). Position in ids is the new order. */
-  async reorderModelTierMembers(
-    workspaceId: string,
-    tierId: string,
-    ids: string[],
-  ): Promise<ModelTierMember[]> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/members/reorder`,
-      { method: "PUT", body: JSON.stringify({ ids }) },
-    );
-    const parsed = parseWithFallback<{ members: ModelTierMember[] } | null>(
-      raw,
-      z.object({ members: ModelTierMemberListSchema }),
-      null,
-      { endpoint: "PUT /api/workspaces/{id}/tiers/{tierId}/members/reorder" },
-    );
-    if (!parsed) throw new Error("Invalid tier members response");
-    return parsed.members;
-  }
-
-  /**
-   * Explicit "clear cooldown / re-check now" (M-772, admin). Drops the armed
-   * provider cooldown on the tier and all its members; the next dispatch is
-   * the probe. Returns both rows so callers refresh from the server's answer.
-   */
-  async clearModelTierCooldown(
-    workspaceId: string,
-    tierId: string,
-  ): Promise<{ tier: ModelTier; members: ModelTierMember[] }> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/clear-cooldown`,
-      { method: "POST" },
-    );
-    const parsed = parseWithFallback<{ tier: ModelTier; members: ModelTierMember[] } | null>(
-      raw,
-      z.object({ tier: ModelTierSchema, members: ModelTierMemberListSchema }),
-      null,
-      { endpoint: "POST /api/workspaces/{id}/tiers/{tierId}/clear-cooldown" },
-    );
-    if (!parsed) throw new Error("Invalid clear cooldown response");
-    return parsed;
   }
 
   /** The workspace MCP servers assigned to this agent, with their toggles. */
@@ -8756,3 +7949,6 @@ export class ApiClient {
     );
   }
 }
+
+export const ApiClient = attachMmxApi(ApiClientBase);
+export type ApiClient = ApiClientBase & MmxApiMethods;
