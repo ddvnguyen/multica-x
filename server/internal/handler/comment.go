@@ -2517,7 +2517,7 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 		}
 		return DispatchCoalesced, ReasonCoalesced
 	}
-	if coverage.Planned {
+	if coverage.Planned && h.commentPlannedInTierSlotMMX(ctx, issue.ID, trigger.Agent.ID, triggerCommentID, trigger.TierID) {
 		return DispatchDeferred, ReasonDeferred
 	}
 	return h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
