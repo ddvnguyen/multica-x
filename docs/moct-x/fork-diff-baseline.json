@@ -2,6 +2,6 @@
   "upstream_base": "62f74502cde24882c5cced6ee8d96310112c1274",
   "upstream_tag": "v0.17.4",
   "modified_files": 1045,
-  "changed_lines": 71033,
-  "note": "Post-Tier-3 v0.17.4 baseline (-7,198 changed lines vs pre-Tier-3 v0.17.4 baseline 78231; +1 file from pruning deleted workflows in actions.lock). Lower when future seam extractions shrink the fork diff; never raise."
+  "changed_lines": 71222,
+  "note": "Recorded at v0.17.4 after merging multica-moct: +165 lines for its newer fork changes and +24 for restored hooks (was 71033; multica-moct recorded 73123 at v0.16.1). Lower when a seam extraction shrinks the fork diff; never raise."
 }
