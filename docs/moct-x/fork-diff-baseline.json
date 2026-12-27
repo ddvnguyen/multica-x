@@ -2,6 +2,6 @@
   "upstream_base": "62f74502cde24882c5cced6ee8d96310112c1274",
   "upstream_tag": "v0.17.4",
   "modified_files": 1049,
-  "changed_lines": 71227,
+  "changed_lines": 71229,
   "note": "Recorded at v0.17.4 after merging multica-moct and fixing CI on the sync branch (was 71033 lines; multica-moct recorded 73123 at v0.16.1). Above the first v0.17.4 count because tier claiming, the delivery-replay reader, the comment route, the rail spec and the delete-plan fixture needed changes in upstream files. Lower when a seam extraction shrinks the fork diff; do not raise after the sync merges."
 }
