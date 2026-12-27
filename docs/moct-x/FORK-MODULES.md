@@ -76,6 +76,7 @@ Helpers: `featureflags.MmxTiersEnabled`, `MmxSessionPolicyEnabled`,
   - `server/pkg/db/queries/mmx_agent.sql` (+ regenerated `mmx_agent.sql.go`)
   - `server/internal/service/task_tier_enqueue_mmx.go` & `task_claim_mmx.go`
   - `server/internal/daemon/daemon_watchdog_mmx.go`, `daemon_session_mmx.go`, & `daemon_env_mmx.go`
+  - `server/internal/handler/daemon_mmx.go` & `agent_mmx.go` (M-1225: daemon/agent claim, session-policy, tier/role and account fork hooks extracted out of upstream `daemon.go` / `agent.go`)
   - `packages/core/api/mmx/` (`schemas.ts`, `tiers.ts`, `ask-plan.ts`, `decisions.ts`, `memory.ts`, `runtimes.ts`, `transport.ts`, `index.ts`)
   - `packages/views/issues/components/mmx/` (`issue-detail-slots.tsx`, `use-issue-detail-mmx.ts`, `comment-card-mmx.tsx`, `mmx-flags.test.tsx`): honors `MMX_TIERS_FLAG`, `MMX_ASK_PLAN_FLAG`, and `MMX_DECISIONS_FLAG` off-state hiding and skips off-module queries while preserving default-ON behavior.
 
