@@ -15,7 +15,7 @@ import {
 } from "@multica/core/issues/ask-plan";
 import { useT } from "../../i18n";
 import { A2uiActionProvider } from "../../rich-content/a2ui/action-context";
-import { AgentQuestionCard } from "./agent-question-card";
+import { AgentQuestionCard } from "./mmx/mmx-question-card";
 import { askAnswersFromA2uiAction } from "./a2ui-issue-actions";
 import { PlanReviewPanel } from "./plan-review-panel";
 

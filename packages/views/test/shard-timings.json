@@ -410,7 +410,7 @@
     "issues/comment-write-error.test.ts": 127,
     "issues/components/active-task-order.test.ts": 22,
     "issues/components/activity-text.test.ts": 190,
-    "issues/components/agent-question-card.test.tsx": 512,
+    "issues/components/mmx/mmx-question-card.test.tsx": 512,
     "issues/components/agent-run-comment-memo.test.tsx": 883,
     "issues/components/annotation-composer.test.tsx": 858,
     "issues/components/annotation-reply-interactions.test.tsx": 6178,
