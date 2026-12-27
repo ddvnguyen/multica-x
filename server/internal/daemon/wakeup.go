@@ -317,7 +317,7 @@ func (d *Daemon) sendWSHeartbeats(ctx context.Context, runtimeIDs []string, writ
 		if ctx.Err() != nil {
 			return
 		}
-		payload := protocol.DaemonHeartbeatRequestPayload{RuntimeID: rid, SupportsBatchImport: true, SupportsQueuedUpdate: true}
+		payload := protocol.DaemonHeartbeatRequestPayload{RestartInstance: d.restartInstance(), RuntimeID: rid, SupportsBatchImport: true, SupportsQueuedUpdate: true}
 		if hs := d.cachedHostStats(); hs != nil {
 			payload.DiskFreeGB = hs.DiskFreeGB
 			payload.DiskUsedPct = hs.DiskUsedPct

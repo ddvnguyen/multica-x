@@ -223,7 +223,7 @@ func StartFreebuffOrchestrator(ctx context.Context, cfg Config, profileDir strin
 	}()
 	go func() {
 		defer close(o.done)
-		_ = cmd.Wait()
+		_ = waitOwnedProcessTree(cmd)
 	}()
 
 	select {

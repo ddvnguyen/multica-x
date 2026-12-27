@@ -9,11 +9,13 @@ import {
   openWorkspaceInNewWindow,
   otherWindowWorkspaces,
 } from "./workspace-windows";
-import { parseIssueWindowPath } from "../../../shared/issue-window";
 import {
   routeDesktopContentLinkPath as routeSharedContentLinkPath,
   routeIssueDeepLinkPath as routeSharedIssueDeepLinkPath,
 } from "@multica/views/tabs";
+import {
+  parseIssueWindowPath,
+} from "../../../shared/entity-window";
 
 function requireRuntimeAppUrl(scope: string): string {
   const runtimeConfig = window.desktopAPI.runtimeConfig;
@@ -126,6 +128,11 @@ export function DesktopNavigationProvider({
       openWorkspaceInNewWindow,
       workspacesInOtherWindows: () => [...otherWindowWorkspaces()],
       openIssueInNewWindow: (path: string, title: string) => {
+        if (!parseIssueWindowPath(path)) return;
+        if (typeof window.desktopAPI.openEntityWindow === "function") {
+          void window.desktopAPI.openEntityWindow({ path, title });
+          return;
+        }
         void window.desktopAPI.openIssueWindow({ path, title });
       },
       parseIssueWindowPath: (path: string) => parseIssueWindowPath(path),

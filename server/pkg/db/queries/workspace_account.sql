@@ -46,9 +46,12 @@ WHERE id=$1 AND runtime_id=$2 AND daemon_account_id IS NOT NULL
 RETURNING *;
 
 -- name: DemoteAgentsOnAccountDelete :exec
+WITH released_tasks AS (
+    UPDATE agent_task_queue SET account_id = NULL WHERE agent_task_queue.account_id = $1
+)
 UPDATE agent
 SET account_mode = 'default', account_id = NULL, updated_at = now()
-WHERE account_id = $1;
+WHERE agent.account_id = $1;
 -- name: ListAccountsForDispatch :many
 -- The enabled accounts of one provider, least busy first. "Busy" is the number
 -- of dispatched/running tasks holding the account; ties break on the account

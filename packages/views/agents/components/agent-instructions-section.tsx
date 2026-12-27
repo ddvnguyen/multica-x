@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Pencil, X } from "@multica/ui/icons";
-import type { Agent } from "@multica/core/types";
+import type { AgentDetail } from "@multica/core/types";
 import {
   isRoleAgent,
   useAgentRoleTypeEnabled,
@@ -19,6 +19,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@multica/ui/components/ui/alert-dialog";
+import { Button } from "@multica/ui/components/ui/button";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { AppLink } from "../../navigation";
 import { ReadonlyContent } from "../../editor/readonly-content";
@@ -60,13 +62,24 @@ function writeCollapsed(agentId: string, collapsed: boolean): void {
  * collapses behind its title (chevron + aria-expanded, same affordance as
  * the properties panel), remembered per agent, default expanded. An Agent
  * implementing a Role also shows what it inherits above its own additions.
+ *
+ * The prompt is not part of the agent list, so this takes the agent as read on
+ * its own and shows nothing editable until that read has answered: an editor
+ * opened on a prompt that is merely not loaded yet would save over the real
+ * one.
  */
 export function AgentInstructionsSection({
   agent,
+  loadFailed = false,
+  onRetry,
   canEdit,
   onUpdate,
 }: {
-  agent: Agent;
+  /** `null` until the agent's own record has loaded. */
+  agent: AgentDetail | null;
+  /** That load failed, so there is no prompt to wait for. */
+  loadFailed?: boolean;
+  onRetry?: () => void;
   canEdit: boolean;
   onUpdate: (id: string, data: Record<string, unknown>) => Promise<void>;
 }) {
@@ -80,24 +93,25 @@ export function AgentInstructionsSection({
   const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
+    if (!agent) return;
     setCollapsed(readCollapsed(agent.id));
     setEditing(false);
     setDirty(false);
     // Reset only when moving to another agent; a cache update from the form
     // must not erase a newer local draft while an autosave is in flight.
-  }, [agent.id]);
+  }, [agent?.id]);
 
   const toggleCollapsed = () => {
     setCollapsed((previous) => {
       const next = !previous;
-      writeCollapsed(agent.id, next);
+      if (agent) writeCollapsed(agent.id, next);
       return next;
     });
   };
 
   const startEditing = () => {
     setCollapsed(false);
-    writeCollapsed(agent.id, false);
+    if (agent) writeCollapsed(agent.id, false);
     setEditing(true);
   };
 
@@ -108,14 +122,14 @@ export function AgentInstructionsSection({
 
   const wsId = useCurrentWorkspace()?.id ?? "";
   const roleTypeEnabled = useAgentRoleTypeEnabled(wsId);
-  const showingRole = roleTypeEnabled && isRoleAgent(agent);
+  const showingRole = !!agent && roleTypeEnabled && isRoleAgent(agent);
   const inheritedRoleId =
-    roleTypeEnabled && !isRoleAgent(agent) ? (agent.implements_role_id ?? null) : null;
+    agent && roleTypeEnabled && !isRoleAgent(agent) ? (agent.implements_role_id ?? null) : null;
 
   const title = showingRole
     ? tMoct(($) => $.agents.sections.instructions_role_title)
     : t(($) => $.tabs.instructions);
-  const ownInstructions = agent.instructions ?? "";
+  const ownInstructions = agent?.instructions ?? "";
 
   return (
     <ObjectSection
@@ -137,7 +151,7 @@ export function AgentInstructionsSection({
         </button>
       }
       action={
-        !canEdit ? null : editing ? (
+        !agent || !canEdit ? null : editing ? (
           <ObjectSectionAction
             icon={X}
             onClick={() => (dirty ? setConfirmDiscard(true) : stopEditing())}
@@ -151,7 +165,26 @@ export function AgentInstructionsSection({
         )
       }
     >
-      {collapsed ? null : (
+      {collapsed ? null : !agent ? (
+        loadFailed ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3">
+            <p className="text-body text-muted-foreground">
+              {t(($) => $.detail.load_failed_default)}
+            </p>
+            {onRetry ? (
+              <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+                {t(($) => $.detail.try_again)}
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <div className="space-y-2" aria-busy="true" data-testid="agent-instructions-loading">
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-4 w-4/5" />
+            <Skeleton className="h-4 w-3/5" />
+          </div>
+        )
+      ) : (
         <>
           {showingRole ? (
             <p className="text-body text-muted-foreground">
@@ -161,10 +194,8 @@ export function AgentInstructionsSection({
           {editing ? (
             <InstructionsTab
               agent={agent}
-              onSave={async (updates) => {
-                await onUpdate(agent.id, updates);
-                stopEditing();
-              }}
+              onSave={(updates) => onUpdate(agent.id, updates)}
+              onSaved={stopEditing}
               onDirtyChange={setDirty}
             />
           ) : showingRole && !ownInstructions.trim() ? (

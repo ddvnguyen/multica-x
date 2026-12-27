@@ -124,7 +124,7 @@ var (
 	knownWebhookRateLimitGates = map[string]string{
 		"absolute_ip":       "absolute_ip",
 		"bad_credential_ip": "bad_credential_ip",
-		"worker_trigger":    "worker_trigger",
+		"trigger_queue":     "trigger_queue",
 		"other":             "other",
 	}
 
@@ -497,6 +497,7 @@ var (
 		"free":     "free",
 		"pro":      "pro",
 		"business": "business",
+		"scale":    "scale",
 		"none":     "none",
 		"other":    "other",
 	}

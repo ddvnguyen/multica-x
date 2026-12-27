@@ -1,0 +1,341 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/redact"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
+)
+
+// Fork-only claim, completion, failure, cooldown, failover, and correction
+// helpers extracted from task.go (Tier 3 seam). Behavior and lock order
+// (MUL-9501) are unchanged.
+
+// taskTranscriptIsSessionOwned reports whether the task's transcript lives in
+// an external session store rather than in task_message rows (M-102): a dsh
+// runtime whose session pointer the daemon pinned mid-run. One runtime lookup
+// on a rare path (task cancellation finalization).
+func taskTranscriptIsSessionOwned(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueue) bool {
+	if !task.RuntimeID.Valid || !task.SessionID.Valid || strings.TrimSpace(task.SessionID.String) == "" {
+		return false
+	}
+	rt, err := qtx.GetAgentRuntime(ctx, task.RuntimeID)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(rt.Provider), "dsh")
+}
+
+// enforceClaimTierCapacityInTx implements the M-887/M-1009 per-member (or
+// legacy tier) provider_slots backstop inside the claim transaction. Returns
+// requeued=true (with outcome set to "tier_no_capacity") when the claimed row
+// exceeded capacity and was requeued; returns a non-nil error (with outcome set)
+// on DB failure.
+func enforceClaimTierCapacityInTx(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueue) (requeued bool, outcome string, err error) {
+	if task.TierMemberID.Valid {
+		over, overErr := qtx.TierMemberTaskOverCapacity(ctx, task.ID)
+		if overErr != nil {
+			return false, "error_tier_capacity", fmt.Errorf("check member capacity: %w", overErr)
+		}
+		if over {
+			if _, rqErr := qtx.RequeueAgentTaskAfterClaimFailure(ctx, db.RequeueAgentTaskAfterClaimFailureParams{
+				TaskID:       task.ID,
+				RuntimeID:    task.RuntimeID,
+				DispatchedAt: task.DispatchedAt,
+			}); rqErr != nil {
+				return false, "error_tier_requeue", fmt.Errorf("requeue over-capacity member task: %w", rqErr)
+			}
+			return true, "tier_no_capacity", nil
+		}
+	} else if task.TierID.Valid {
+		over, overErr := qtx.TierTaskOverCapacity(ctx, task.ID)
+		if overErr != nil {
+			return false, "error_tier_capacity", fmt.Errorf("check tier capacity: %w", overErr)
+		}
+		if over {
+			if _, rqErr := qtx.RequeueAgentTaskAfterClaimFailure(ctx, db.RequeueAgentTaskAfterClaimFailureParams{
+				TaskID:       task.ID,
+				RuntimeID:    task.RuntimeID,
+				DispatchedAt: task.DispatchedAt,
+			}); rqErr != nil {
+				return false, "error_tier_requeue", fmt.Errorf("requeue over-capacity tier task: %w", rqErr)
+			}
+			return true, "tier_no_capacity", nil
+		}
+	}
+	return false, "", nil
+}
+
+// recordTierCompletionInTx resets consecutive idle/quota strikes (M-887/M-914)
+// and touches the hour_quota lease ledger (M-959) inside the completion tx.
+func recordTierCompletionInTx(ctx context.Context, qtx *db.Queries, t db.AgentTaskQueue, sessionID string) error {
+	if t.TierMemberID.Valid {
+		if err := qtx.ResetModelTierMemberIdleStrikes(ctx, t.TierMemberID); err != nil {
+			return fmt.Errorf("reset member idle strikes: %w", err)
+		}
+		if err := qtx.ResetModelTierMemberQuotaStrikes(ctx, t.TierMemberID); err != nil {
+			return fmt.Errorf("reset member quota strikes: %w", err)
+		}
+	}
+	_ = touchHourQuotaLease(ctx, qtx, t, sessionID)
+	return nil
+}
+
+// FailTaskWithReport is the FailTaskWithTransition entry point for a daemon's
+// terminal report. It carries the positive NoToolCallsStarted evidence the
+// auto-retry guard needs: when the turn cannot be certified tool-free, a Trae
+// prompt-stream disconnect stays non-retryable because restoring the session
+// replays history and the next prompt can execute the same tool again.
+func (s *TaskService) FailTaskWithReport(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest) (*db.AgentTaskQueue, bool, error) {
+	return s.failTaskWithTransition(ctx, taskID, report, nil)
+}
+
+// recordTierFailureInTx updates the hour_quota lease ledger (M-959/M-1015) and
+// arms member/tier cooldowns (M-481/M-695/M-887/M-914/M-918/M-1079) inside the
+// failure transaction. Returns cooled=true when a cooldown was armed so the
+// caller can broadcast after commit.
+func recordTierFailureInTx(
+	ctx context.Context,
+	qtx *db.Queries,
+	t db.AgentTaskQueue,
+	sessionID string,
+	failureReason string,
+	errMsg string,
+	preSessionFailure bool,
+	wantRetry bool,
+	noToolCallsStarted bool,
+	outputBytes int64,
+	idleWatchdogWasted bool,
+) (cooled bool, policyRetryPending bool, zeroOutput bool, err error) {
+	if preSessionFailure {
+		_ = rollbackHourQuotaLeaseForTask(ctx, qtx, t)
+	} else {
+		_ = touchHourQuotaLease(ctx, qtx, t, sessionID)
+	}
+
+	policyRetryPending = failureReason == taskfailure.ReasonPromptPolicyRefused.String() && wantRetry
+	zeroOutput = noToolCallsStarted && outputBytes <= 0
+	if (tierCooldownReasons[failureReason] || selectionRefusalCooldown(failureReason, zeroOutput)) && !policyRetryPending {
+		if err := armTierCooldownInTx(ctx, qtx, t, failureReason, errMsg, zeroOutput); err != nil {
+			return false, policyRetryPending, zeroOutput, err
+		}
+		return true, policyRetryPending, zeroOutput, nil
+	}
+	if idleWatchdogWasted {
+		localTier, lerr := isLocalTierInTx(ctx, qtx, t.TierID)
+		if lerr != nil {
+			return false, policyRetryPending, zeroOutput, lerr
+		}
+		if !localTier {
+			window := tierIdleWatchdogCooldown(1)
+			if t.TierMemberID.Valid {
+				strikes, err := qtx.IncrementModelTierMemberIdleStrikes(ctx, t.TierMemberID)
+				if err != nil {
+					return false, policyRetryPending, zeroOutput, fmt.Errorf("count idle watchdog strike: %w", err)
+				}
+				window = tierIdleWatchdogCooldown(strikes)
+				until := pgtype.Timestamptz{Time: time.Now().Add(window), Valid: true}
+				if err := qtx.SetModelTierMemberCooldown(ctx, db.SetModelTierMemberCooldownParams{
+					ID:            t.TierMemberID,
+					CooldownUntil: until,
+				}); err != nil {
+					return false, policyRetryPending, zeroOutput, fmt.Errorf("arm member cooldown: %w", err)
+				}
+				if err := propagateTierMemberCooldown(ctx, qtx, t.TierMemberID, until); err != nil {
+					return false, policyRetryPending, zeroOutput, err
+				}
+			} else if t.TierID.Valid {
+				if err := qtx.SetModelTierCooldown(ctx, db.SetModelTierCooldownParams{
+					ID:            t.TierID,
+					CooldownUntil: pgtype.Timestamptz{Time: time.Now().Add(window), Valid: true},
+				}); err != nil {
+					return false, policyRetryPending, zeroOutput, fmt.Errorf("arm tier cooldown: %w", err)
+				}
+			}
+			return true, policyRetryPending, zeroOutput, nil
+		}
+	}
+	return false, policyRetryPending, zeroOutput, nil
+}
+
+// runTierFailoverOnFailure implements M-914/M-1089/M-1100 post-commit tier
+// failover (and deferred chat failure surfacing when no replacement can be
+// enqueued). Mutates task.Context when superseded by a replacement.
+func (s *TaskService) runTierFailoverOnFailure(
+	ctx context.Context,
+	task *db.AgentTaskQueue,
+	retried *db.AgentTaskQueue,
+	failureReason string,
+	errMsg string,
+	sessionID string,
+	report protocol.TaskFailRequest,
+	idleWatchdogWasted bool,
+	noToolCallsStarted bool,
+) bool {
+	zeroOutput := noToolCallsStarted && report.OutputBytes <= 0
+	failedOver := false
+	chatFailoverDeferred := task.ChatSessionID.Valid && retried == nil &&
+		tierFailoverEligible(*task, failureReason, false, idleWatchdogWasted, zeroOutput)
+	if tierFailoverEligible(*task, failureReason, retried != nil, idleWatchdogWasted, zeroOutput) {
+		ev := turnInterruptedEvidence{SessionID: sessionID, UnfinishedToolCalls: report.UnfinishedToolCalls, ZeroOutput: zeroOutput}
+		var replacementID string
+		var ok bool
+		if task.AutopilotRunID.Valid {
+			replacementID, ok = s.failoverAutopilotTierRun(ctx, *task, failureReason, ev)
+		} else if task.ChatSessionID.Valid {
+			replacementID, ok = s.failoverChatTierRun(ctx, *task, failureReason, ev)
+		} else {
+			replacementID, ok = s.failoverTierRun(ctx, *task, failureReason, ev)
+		}
+		if ok {
+			failedOver = true
+			task.Context = withFailoverSuperseded(task.Context, replacementID)
+		}
+	}
+	if chatFailoverDeferred && !failedOver {
+		if rerr := s.Queries.ReleaseOnboardingKickoffFromTask(ctx, chatInputOwnerID(*task)); rerr != nil {
+			slog.Warn("chat failover fallback: release onboarding kickoff failed",
+				"task_id", util.UUIDToString(task.ID), "error", rerr)
+		}
+		if !IsProjectKickoffTask(*task) {
+			msg, cerr := createAssistantChatMessage(ctx, s.Queries, db.CreateChatMessageParams{
+				ID:            dbid.NewV7(),
+				ChatSessionID: task.ChatSessionID,
+				Role:          "assistant",
+				Content:       redact.Text(errMsg),
+				TaskID:        task.ID,
+				FailureReason: pgtype.Text{String: failureReason, Valid: failureReason != ""},
+				ElapsedMs:     computeChatElapsedMs(*task),
+			})
+			if cerr != nil {
+				slog.Warn("chat failover fallback: write chat failure outcome failed",
+					"task_id", util.UUIDToString(task.ID), "error", cerr)
+			} else if cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID); err == nil && cs.IsProjectMain {
+				s.publishProjectChatActivity(ctx, cs, msg.ID)
+			}
+		}
+	}
+	return failedOver
+}
+
+// WasCorrectedTask reports whether a run starts from a correction (M-604):
+// the enqueue stamped context.was_corrected. Read at claim time, so no
+// enqueue signature carries the knowledge and no extra claim query is needed.
+func WasCorrectedTask(task db.AgentTaskQueue) bool {
+	var context struct {
+		Corrected bool `json:"was_corrected"`
+	}
+	return json.Unmarshal(task.Context, &context) == nil && context.Corrected
+}
+
+// ReconciliationNoteTask returns the failover reconciliation note stamped
+// into this task's context by an interrupted predecessor turn (M-1100),
+// or "" for ordinary runs. The claim path forwards it to the daemon,
+// whose prompt renders it so the replacement verifies the state of the
+// unfinished tool calls before repeating side effects.
+func ReconciliationNoteTask(task db.AgentTaskQueue) string {
+	var context struct {
+		Note string `json:"reconciliation_note"`
+	}
+	if json.Unmarshal(task.Context, &context) != nil {
+		return ""
+	}
+	return context.Note
+}
+
+// statusChangeDetails is the from/to of an issue status_changed activity.
+type statusChangeDetails struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// commentWasCorrection reports whether a member comment starts a correction
+// run (M-604 trigger 4): the comment is member-authored, and the card's
+// latest terminal run failed or the card was just sent back. Agent and
+// system comments (worker chatter, stage-cascade wakes) never count, and a
+// member comment on a healthy card is discussion, not correction. Any lookup
+// failure reads as "not a correction" — the flag is a hint, never a gate.
+func (s *TaskService) commentWasCorrection(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID) bool {
+	if s == nil || s.Queries == nil {
+		return false
+	}
+	comment, err := s.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+		ID:          triggerCommentID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil || comment.AuthorType != "member" {
+		return false
+	}
+	if status, err := s.Queries.GetLatestTerminalTaskStatusForIssue(ctx, issue.ID); err == nil && status == "failed" {
+		return true
+	}
+	raw, err := s.Queries.GetLatestStatusChangeDetails(ctx, issue.ID)
+	if err != nil || len(raw) == 0 {
+		return false
+	}
+	var details statusChangeDetails
+	if err := json.Unmarshal(raw, &details); err != nil {
+		return false
+	}
+	return s.isBackStepCorrection(ctx, details.From, issue)
+}
+
+// armSweeperTierCooldownsInTx implements M-853 sweeper/startup-recovery
+// cooldown arming inside terminateTasksInTx.
+func armSweeperTierCooldownsInTx(ctx context.Context, qtx *db.Queries, failed []db.AgentTaskQueue) error {
+	for _, task := range failed {
+		if task.Status != "failed" {
+			continue
+		}
+		if err := armTierCooldownInTx(ctx, qtx, task, task.FailureReason.String, task.Error.String, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// propagateSweeperCooldownsAfterCommitMMX carries the cooldowns armed above to
+// the other workspaces sharing the machine, once the failing transaction has
+// committed.
+func (s *TaskService) propagateSweeperCooldownsAfterCommitMMX(ctx context.Context, tasks []db.AgentTaskQueue) {
+	var cooled []db.AgentTaskQueue
+	for _, task := range tasks {
+		if task.Status == "failed" {
+			cooled = append(cooled, task)
+		}
+	}
+	s.propagateMachineCooldownAfterCommitMMX(ctx, cooled)
+}
+
+// trySweeperTierFailover implements M-914/M-853 tier failover for sweeper-failed
+// tasks in HandleFailedTasks.
+func (s *TaskService) trySweeperTierFailover(ctx context.Context, t db.AgentTaskQueue, failureReason string, retryPending bool) bool {
+	if retryPending || !tierFailoverEligible(t, failureReason, false, false, false) {
+		return false
+	}
+	ev := turnInterruptedEvidence{SessionID: t.SessionID.String}
+	_, ok := s.failoverTierRun(ctx, t, failureReason, ev)
+	return ok
+}
+
+// failedTaskFailure extracts the persisted failure_reason/error pair used by
+// the quota backoff gates (M-989).
+func failedTaskFailure(failed db.AgentTaskQueue) (reason, errMsg string) {
+	if failed.FailureReason.Valid {
+		reason = failed.FailureReason.String
+	}
+	if failed.Error.Valid {
+		errMsg = failed.Error.String
+	}
+	return reason, errMsg
+}

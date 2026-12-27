@@ -18,6 +18,7 @@ import { AgentsPage } from "./agents-page";
 // state on those queries.
 
 const mocks = vi.hoisted(() => ({
+  v1Enabled: false,
   agents: [] as Agent[],
   agentsLoading: false,
   roleTypeEnabled: false,
@@ -32,7 +33,7 @@ const mocks = vi.hoisted(() => ({
     loading: false,
   },
   viewState: {
-    scope: "all",
+    scope: "all" as string | null,
     sortField: "lastActive" as string,
     sortDirection: "desc" as string,
     hiddenColumns: ["created"] as string[],
@@ -90,6 +91,12 @@ vi.mock("@tanstack/react-virtual", () => ({
     getTotalSize: () => count * 64,
   }),
 }));
+
+vi.mock("../../layout/app-shell-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../layout/app-shell-context")>()),
+  useAppShell: () => (mocks.v1Enabled ? { v1Enabled: true } : null),
+}));
+vi.mock("../../layout/v1-section-tabs", () => ({ V1AgentsDirectoryTabs: () => null }));
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
@@ -188,7 +195,6 @@ const BASE_AGENT: Agent = {
   runtime_id: "runtime-1",
   name: "Base Agent",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "cloud",
   runtime_config: {},
@@ -266,6 +272,7 @@ beforeEach(() => {
   mocks.runCountsPending = false;
   mocks.activity = { byAgent: new Map(), loading: false };
   mocks.presence = { byAgent: new Map(), loading: false };
+  mocks.v1Enabled = false;
   mocks.viewState.scope = "all";
   mocks.viewState.sortField = "lastActive";
   mocks.viewState.sortDirection = "desc";
@@ -303,6 +310,18 @@ describe("AgentsPage Agent Type (M-567)", () => {
     expect(screen.getAllByText("Role").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("engineer")).toBeInTheDocument();
     expect(screen.queryByText("Needs a runtime")).toBeNull();
+  });
+});
+
+describe("AgentsPage default scope", () => {
+  it.each([
+    [true, "All agents"],
+    [false, "My agents"],
+  ])("opens on the layout's default until a scope is picked (1.0: %s)", (v1Enabled, title) => {
+    mocks.viewState.scope = null;
+    mocks.v1Enabled = v1Enabled;
+    renderPage();
+    expect(screen.getByRole("heading", { level: 1, name: title })).toBeInTheDocument();
   });
 });
 

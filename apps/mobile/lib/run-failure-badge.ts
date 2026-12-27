@@ -26,6 +26,7 @@ export const FAILURE_BADGE_REASONS = new Set([
   "tier_exhausted",
   "runtime_offline",
   "runtime_access_revoked",
+  "project_access_revoked",
   "runtime_recovery",
   "timeout",
   "iteration_limit",

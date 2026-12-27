@@ -28,7 +28,10 @@ export function IssuePropertyPills({
   isDuplicate,
 }: {
   issue: Issue;
-  onUpdate: (updates: Partial<UpdateIssueRequest>) => void;
+  onUpdate: (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => void;
   onMarkDuplicate?: () => void;
   isDuplicate?: boolean;
 }) {
@@ -79,7 +82,7 @@ export function IssuePropertyPills({
         triggerRender={<PillButton />}
         align="start"
       />
-      <LabelPicker issueId={issue.id} triggerRender={<PillButton />} align="start" />
+      <LabelPicker issueId={issue.id} issue={issue} triggerRender={<PillButton />} align="start" />
     </div>
   );
 }

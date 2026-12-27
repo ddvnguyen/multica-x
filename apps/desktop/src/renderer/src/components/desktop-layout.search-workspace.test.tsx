@@ -107,7 +107,10 @@ function jsonResponse(payload: unknown): Response {
 function fetchFixture(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   const path = new URL(url, baseUrl).pathname;
-  const workspace = new Headers(init?.headers).get("x-workspace-slug") ?? "";
+  const hdrs = new Headers(init?.headers);
+  const slugHeader = hdrs.get("x-workspace-slug") ?? "";
+  const idHeader = hdrs.get("x-workspace-id") ?? "";
+  const workspace = slugHeader || workspaces.find((ws) => ws.id === idHeader)?.slug || "";
   requests.push({ path, workspace });
   const payload = payloadFor(path, workspace);
   if (holdQuery !== null && workspace === "synthetic-a" && path.endsWith("/search")

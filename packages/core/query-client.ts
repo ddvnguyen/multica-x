@@ -1,5 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { inboxQueryRetry, inboxQueryRetryDelay } from "./inbox/retry";
+import { trackOutdatedIssueQueries } from "./issues/outdated-child-lists";
+import { isProjectRefused } from "./projects/retry";
 import { setWorkspaceSlugLookup } from "./paths/workspace-slugs";
 import { workspaceKeys } from "./workspace/queries";
 import type { Workspace } from "./types";
@@ -15,18 +17,17 @@ function httpStatusOf(error: unknown): number | null {
  * Whether a failed query deserves another attempt (M-373).
  *
  * A 4xx is the server's answer, not a transport failure: the credential is
- * dead (401), the caller may not do that (403/404), or the input is wrong
- * (400/422). Replaying it doubles the failed-request count behind the red
- * chip without ever changing the answer — 401 already ends the session
- * through the ApiClient's `onUnauthorized` hook, and every other 4xx needs
- * the user (or the code) to change something first. Only 5xx and transport
- * failures retry, once.
+ * dead (401), the caller may not do that (403/404), the input is wrong
+ * (400/422), or the server said when to come back (429 Retry-After). Only 5xx
+ * and transport failures retry, once.
  */
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
   const status = httpStatusOf(error);
   if (status !== null && status >= 400 && status < 500) return false;
   return failureCount < 1;
 }
+
+export const defaultQueryRetry = shouldRetryQuery;
 
 export function createQueryClient(): QueryClient {
   const client = new QueryClient({
@@ -51,6 +52,13 @@ export function createQueryClient(): QueryClient {
     retry: inboxQueryRetry,
     retryDelay: (failureCount, error) => inboxQueryRetryDelay(failureCount, error),
   });
+  // A refused project stays refused a second later. Asking again only delays
+  // the "not found" page, and a retry failing for another reason would hide
+  // the refusal behind an error that looks temporary.
+  client.setQueryDefaults(["projects"], {
+    retry: (failureCount, error) => !isProjectRefused(error) && defaultQueryRetry(failureCount, error),
+  });
+  trackOutdatedIssueQueries(client);
   return client;
 }
 

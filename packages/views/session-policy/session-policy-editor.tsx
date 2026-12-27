@@ -261,7 +261,7 @@ function FieldShell({
 }) {
   const { t } = useT("runtimes");
   return (
-    <div className="flex flex-col gap-1.5 px-3 py-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+    <div className="flex flex-col gap-1.5 px-3 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
       <div className="min-w-0 sm:w-1/2">
         <div className="text-caption font-medium">{label}</div>
         <p className="text-micro text-muted-foreground">{hint}</p>

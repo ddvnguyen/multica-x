@@ -227,7 +227,7 @@ function SourceBody({
         return (
           <ReadOnlyPlan plan={parsed.plan}>
             {parsed.review !== null && (
-              <section className="mt-4 rounded-md border px-3 py-2.5">
+              <section className="mt-4 rounded-md border px-3 py-2">
                 <p className="text-caption font-medium text-foreground">
                   {t(($) => $.detail.review_title)}
                 </p>
@@ -346,7 +346,7 @@ function SourceBody({
                 <p className="text-caption font-medium text-foreground">
                   {t(($) => $.detail.rationale_title)}
                 </p>
-                <div className="rounded-md border px-3 py-2.5">
+                <div className="rounded-md border px-3 py-2">
                   <ReadonlyContent content={parsed.response.rationale} />
                 </div>
               </>
@@ -368,7 +368,7 @@ function SourceBody({
             {t(($) => $.detail.status_hint)}
           </p>
           {parsed.description.trim() !== "" && (
-            <div className="rounded-md border px-3 py-2.5">
+            <div className="rounded-md border px-3 py-2">
               <ReadonlyContent content={parsed.description} />
             </div>
           )}
@@ -475,7 +475,7 @@ function ReadOnlyPlan({
         ))}
       </div>
       {threads.length > 0 && (
-        <section className="mt-4 rounded-md border px-3 py-2.5">
+        <section className="mt-4 rounded-md border px-3 py-2">
           <p className="text-caption font-medium text-foreground">
             {t(($) => $.detail.plan_comments)}
           </p>

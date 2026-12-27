@@ -19,10 +19,19 @@ import (
 // Mention represents a parsed @mention from markdown content.
 type Mention struct {
 	Type string // "member", "agent", "squad", "issue", or "all"
-	ID   string // user_id, agent_id, issue_id, or "all"
+	ID string // user_id, agent_id, issue_id, or "all"; a UUID is in its canonical lowercase form
 	// Label is the visible mention text without the "@" prefix (M-359: the
 	// `@agent#tier` suffix rides the label so the wire stays stable).
 	Label string
+}
+
+// MentionOccurrence records one canonical mention link in markdown content
+// along with its exact byte range [Start, End) and raw markdown slice.
+type MentionOccurrence struct {
+	Mention
+	Start int
+	End   int
+	Raw   string
 }
 
 // MentionRe matches [@Label](mention://type/id) or [Label](mention://issue/id) in markdown.
@@ -51,6 +60,33 @@ func (m Mention) IsMentionAll() bool {
 // Each link must also use MentionRe's canonical inline source form and have
 // visible label text. Reference links and other Markdown link forms are inert.
 func ParseMentions(content string) []Mention {
+	occurrences := ParseMentionOccurrences(content)
+	if len(occurrences) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(occurrences))
+	result := make([]Mention, 0, len(occurrences))
+	for _, occ := range occurrences {
+		// M-359: dedup key is type + id + tier slot. `@a#x` vs `@a#y`
+		// and plain `@a` vs `@a#x` are distinct triggers and must each
+		// run; only the identical mention dedups.
+		_, tier, _ := SplitTierSuffix(occ.Label)
+		key := occ.Type + ":" + occ.ID + ":" + tier
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		result = append(result, occ.Mention)
+	}
+	return result
+}
+
+// ParseMentionOccurrences extracts every canonical mention link in markdown
+// content in source order with its exact byte range [Start, End). Unlike a
+// line-level regex scan, CommonMark AST parsing isolates each link span so
+// earlier brackets or Markdown links on the same line (e.g. `[Web]` or
+// `[PR #1](https://...)`) never shift a mention's Start offset.
+func ParseMentionOccurrences(content string) []MentionOccurrence {
 	source := []byte(content)
 	links := &mentionLinkParser{InlineParser: parser.NewLinkParser(), spans: make(map[*ast.Link]text.Segment)}
 	inlineParsers := parser.DefaultInlineParsers()
@@ -65,8 +101,7 @@ func ParseMentions(content string) []Mention {
 		parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
 	)
 	doc := markdown.Parse(text.NewReader(source))
-	seen := make(map[string]int)
-	var result []Mention
+	var result []MentionOccurrence
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -78,23 +113,42 @@ func ParseMentions(content string) []Mention {
 		if !ok {
 			return ast.WalkContinue, nil
 		}
-		mention, ok := parseMentionLink(link, links.spans[link], source)
+		span := links.spans[link]
+		mention, ok := parseMentionLink(link, span, source)
 		if !ok {
 			return ast.WalkContinue, nil
 		}
-		// M-359: dedup key is type + id + tier slot. `@a#x` vs `@a#y`
-		// and plain `@a` vs `@a#x` are distinct triggers and must each
-		// run; only the identical mention dedups.
-		_, tier, _ := SplitTierSuffix(mention.Label)
-		key := mention.Type + ":" + mention.ID + ":" + tier
-		if _, dup := seen[key]; dup {
-			return ast.WalkContinue, nil
-		}
-		seen[key] = len(result)
-		result = append(result, mention)
+		result = append(result, MentionOccurrence{
+			Mention: mention,
+			Start:   span.Start,
+			End:     span.Stop,
+			Raw:     string(span.Value(source)),
+		})
 		return ast.WalkContinue, nil
 	})
 	return result
+}
+
+// PlainMentions replaces every mention that would notify or start someone
+// (member, agent, squad, all) with its bare @label. Issue links stay links.
+func PlainMentions(content string) string {
+	if !strings.Contains(content, "](mention://") {
+		return content
+	}
+	var b strings.Builder
+	last := 0
+	for _, occ := range ParseMentionOccurrences(content) {
+		if occ.Type == "issue" || occ.Start < last {
+			continue
+		}
+		label := strings.TrimPrefix(occ.Raw, "[")
+		label = label[:strings.LastIndex(label, "](mention://")]
+		b.WriteString(content[last:occ.Start])
+		b.WriteString("@" + strings.TrimPrefix(label, "@"))
+		last = occ.End
+	}
+	b.WriteString(content[last:])
+	return b.String()
 }
 
 // Goldmark links expose their start, but not their end. Record the span while
@@ -130,6 +184,11 @@ func parseMentionLink(link *ast.Link, span text.Segment, source []byte) (Mention
 	mention := Mention{Type: string(raw[m[4]:m[5]]), ID: string(raw[m[6]:m[7]])}
 	if string(link.Destination) != "mention://"+mention.Type+"/"+mention.ID {
 		return Mention{}, false
+	}
+	// Callers compare and deduplicate IDs as strings, against IDs read from the
+	// database too, so every spelling of one UUID has to come out the same.
+	if id, err := ParseUUID(mention.ID); err == nil {
+		mention.ID = UUIDToString(id)
 	}
 
 	var label strings.Builder

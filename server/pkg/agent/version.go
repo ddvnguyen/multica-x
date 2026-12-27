@@ -145,6 +145,9 @@ func SupportsTaskSupplement(provider, version string) bool {
 		// into the running ACP turn (queued, then injected at the next
 		// tool/message boundary of the same session/prompt).
 		minimum = "2.33.0"
+	case "opencode":
+		// 2.2.7 is the oldest verified build advertising _session/steering.
+		minimum = "2.2.7"
 	case "antigravity":
 		// 1.4.8 is the oldest agy verified to append PreInvocation injectSteps
 		// userMessage entries to the running turn and to report each as a
@@ -236,6 +239,12 @@ func SupportsTaskMCP(provider, version string, builtinRuntime bool) bool {
 	// ignores McpConfig cannot silently drop the run's tools.
 	if !IsSupportedType(provider) && !IsBuiltinRuntime(provider) {
 		return false
+	}
+	// Antigravity loads managed MCP via --add-dir/.agents/mcp_config.json only
+	// from agy 1.5.31+; older or unversioned builtin binaries fail launch if
+	// handed a managed config, so strip task overlays gracefully.
+	if family == "antigravity" && builtinRuntime {
+		return antigravitySupportsManagedMcp(Config{CLIVersion: version, BuiltinRuntime: true})
 	}
 	// omp (oh-my-pi) keeps its own project mcp.json and never loads the pi
 	// MCP extension — preparePiMcpExtension returns early for it — so the

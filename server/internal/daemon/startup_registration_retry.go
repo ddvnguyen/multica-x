@@ -170,7 +170,9 @@ var boundedStartupRetryDelay = func(attempt int) time.Duration {
 
 // startupRetrySleep is the cancellation-aware sleep between retries, kept as a
 // var so tests can make the wait instant without changing the backoff policy.
-var startupRetrySleep = retrySleep
+var startupRetrySleep = func(ctx context.Context, d time.Duration) error {
+	return retrySleep(ctx, d)
+}
 
 // syncWorkspacesForStartup runs the initial sync and rides out backend outages
 // without exiting the process. Health stays "starting" (d.ready is still
@@ -179,7 +181,7 @@ var startupRetrySleep = retrySleep
 // Run fails visibly, exactly as before this retry existed.
 func (d *Daemon) syncWorkspacesForStartup(ctx context.Context) error {
 	for attempt := 1; ; attempt++ {
-		err := d.syncWorkspacesFromAPI(ctx, false)
+		err := d.syncWorkspaces(ctx, false, d.listStartupWorkspaces)
 		if err == nil || d.startupMayProceedWithoutRuntimes(err) {
 			return err
 		}

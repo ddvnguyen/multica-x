@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/selfexec"
@@ -50,8 +51,9 @@ func searchRoots() []string {
 }
 
 // Files returns migration files for the given direction ("up" or "down") in
-// apply order: upstream files first, then fork files. A "down" run reverses the
-// whole list, so rollback stays the exact inverse of apply.
+// apply order: upstream files first (numeric SortFiles), then fork files
+// (numeric SortFiles). A "down" run reverses the combined slice in place so
+// rollback stays the exact inverse of apply.
 func Files(direction string) ([]string, error) {
 	dir, err := ResolveDir()
 	if err != nil {
@@ -74,13 +76,53 @@ func filesInDir(dir, direction string) ([]string, error) {
 		return nil, err
 	}
 
-	sort.Strings(files)
-	sort.Strings(forkFiles)
+	SortFiles(files, "up")
+	SortFiles(forkFiles, "up")
 	all := append(files, forkFiles...)
 	if direction == "down" {
-		sort.Sort(sort.Reverse(sort.StringSlice(all)))
+		for i, j := 0, len(all)-1; i < j; i, j = i+1, j-1 {
+			all[i], all[j] = all[j], all[i]
+		}
 	}
 	return all, nil
+}
+
+// SortFiles puts migration files in apply order: by numeric prefix, then by
+// name for the historical files that share a prefix, and reversed for "down".
+//
+// Sorting the names as strings put every three-digit file in numeric order
+// only because they all have the same width: "1000_x" sorts before "100_x",
+// so a fresh database would apply migration 1000 before most of the tables it
+// changes exist. Files without a numeric prefix go last.
+func SortFiles(files []string, direction string) {
+	sort.SliceStable(files, func(i, j int) bool {
+		if direction == "down" {
+			return migrationFileLess(files[j], files[i])
+		}
+		return migrationFileLess(files[i], files[j])
+	})
+}
+
+func migrationFileLess(a, b string) bool {
+	aBase, bBase := filepath.Base(a), filepath.Base(b)
+	aNumber, aOK := numericPrefix(aBase)
+	bNumber, bOK := numericPrefix(bBase)
+	switch {
+	case aOK && bOK && aNumber != bNumber:
+		return aNumber < bNumber
+	case aOK != bOK:
+		return aOK
+	}
+	return aBase < bBase
+}
+
+func numericPrefix(base string) (int, bool) {
+	prefix, _, ok := strings.Cut(base, "_")
+	if !ok {
+		return 0, false
+	}
+	number, err := strconv.Atoi(prefix)
+	return number, err == nil
 }
 
 // AllVersions returns every "up" migration version found on disk, in apply

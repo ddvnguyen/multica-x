@@ -157,7 +157,7 @@ function SteerableRun({
               const wantsOther = event.metaKey || event.ctrlKey;
               void submit(queueSupported && !wantsOther ? "queue" : "steer");
             }}
-            className="max-h-40 min-h-16 w-full resize-none rounded-md border border-border bg-transparent px-2 py-1.5 text-caption outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            className="max-h-40 min-h-16 w-full resize-none rounded-md border border-border bg-transparent px-2 py-1.5 text-caption outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
           />
           <div className="flex items-center justify-end gap-1">
             {queueSupported && (

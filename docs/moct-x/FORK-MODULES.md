@@ -6,15 +6,26 @@ every change touching a hooked upstream path as `adopt / ignore / later`
 in the PR body. A change that grows the modified-upstream-file or
 changed-line count above the recorded baseline fails the CI ratchet.
 
+## 3-Tier Fork Boundary Rule
+
+Every fork feature or customization must land in the lowest-coupling tier that can support it:
+
+1. **Tier 1 — DSH Cordis plugins (`packages/dsh-plugin/`):** Self-contained runtime/UI capabilities isolated behind `src/fork.ts` and `src/client/island.css` (enforced by the `dsh-plugin` provenance lint gate).
+2. **Tier 2 — Platform SDK & MCP (`packages/plugin-sdk/`, `server/internal/{askplanmcp,moctmcp}/`, `packages/dsh-session-hub/`):** Out-of-process tools and SDK plugins speaking documented HTTP/MCP contracts with zero edits to upstream core files.
+3. **Tier 3 — Compile-time `*_mmx` seams (`*_mmx.go`, `server/pkg/db/queries/mmx_*.sql`, `packages/core/api/mmx/`, `packages/views/issues/components/mmx/`):** Features that must integrate inside upstream call paths live in fork-owned sibling files wired via minimal 1–3 line hooks in the upstream file, gated by `MMX_*` feature flags where applicable.
+
 ## CI diff ratchet
 
 `scripts/check-mmx-diff-ratchet.mjs` runs in the `changes` job of
-`.github/workflows/ci.yml` on every PR/push. It fetches upstream `v0.16.1`
-(`c0409c266`), counts upstream files that differ from it and the added +
-deleted lines in those files, and fails when either count exceeds the
-recorded baseline in `docs/moct-x/fork-diff-baseline.json`. Fork-only new
-files are ignored. After an upstream sync or a seam extraction that shrinks
-the diff, lower the baseline with `node
+`.github/workflows/ci.yml` on every PR/push. It compares HEAD against upstream
+`v0.17.4` (`62f74502cde24882c5cced6ee8d96310112c1274`), counts upstream files
+that differ from it and the added + deleted lines in those files, and fails
+when either count exceeds the recorded baseline in
+`docs/moct-x/fork-diff-baseline.json` (currently `1045` files / `71033` lines
+after the `v0.17.4` sync, web-only CI cleanup, and Tier-3 seam extractions —
+down `-7,198` changed lines from the pre-Tier-3 `v0.17.4` baseline of `78231`).
+Fork-only new files are ignored. After an upstream sync or a seam extraction
+that shrinks the diff, lower the baseline with `node
 scripts/check-mmx-diff-ratchet.mjs --write-baseline`. Raising the baseline is
 allowed only for an Architect-approved bug fix that has no fork-only seam,
 and the approval must be recorded in the PR.
@@ -57,11 +68,16 @@ Helpers: `featureflags.MmxTiersEnabled`, `MmxSessionPolicyEnabled`,
   (`EvaluateFrontendPublicFlags` overrides), and the `MMX_*_FLAG`
   constants are exported from `@multica/core/feature-flags`.
 - CI diff ratchet: active in the `changes` job (see below).
-- Tier-aware dispatch fallback in `server/internal/service/task.go` is now
+- Tier-aware dispatch fallback in `server/internal/service/task.go` is
   implemented (M-965 S3 part 4): `applyTierResolutionWithOverride`
   returns upstream dispatch (no tier stamp) when `mmx_tiers` is off.
-- Still pending in S3: UI hiding in the hot files (`issue-detail.tsx`,
-  `comment-card.tsx`, tier pick), and the hot-file seam extraction.
+- Hot-file seam extraction & UI off-state flag hiding are complete
+  (`v0.17.4` Tier-3 wave):
+  - `server/pkg/db/queries/mmx_agent.sql` (+ regenerated `mmx_agent.sql.go`)
+  - `server/internal/service/task_tier_enqueue_mmx.go` & `task_claim_mmx.go`
+  - `server/internal/daemon/daemon_watchdog_mmx.go`, `daemon_session_mmx.go`, & `daemon_env_mmx.go`
+  - `packages/core/api/mmx/` (`schemas.ts`, `tiers.ts`, `ask-plan.ts`, `decisions.ts`, `memory.ts`, `runtimes.ts`, `transport.ts`, `index.ts`)
+  - `packages/views/issues/components/mmx/` (`issue-detail-slots.tsx`, `use-issue-detail-mmx.ts`, `comment-card-mmx.tsx`, `mmx-flags.test.tsx`): honors `MMX_TIERS_FLAG`, `MMX_ASK_PLAN_FLAG`, and `MMX_DECISIONS_FLAG` off-state hiding and skips off-module queries while preserving default-ON behavior.
 
 ## Module -> files / hooked upstream paths
 
@@ -121,12 +137,12 @@ Helpers: `featureflags.MmxTiersEnabled`, `MmxSessionPolicyEnabled`,
 - `server/internal/daemon/execenv/`
 - `server/internal/daemon/initctx/`
 
-## Hot-file merge seams (target: extract to `*_mmx.go` / `queries/mmx_*.sql` / `packages/core/api/mmx/`)
-- `server/internal/daemon/daemon.go`
-- `server/internal/service/task.go`
-- `packages/views/issues/issue-detail.tsx`
-- `packages/core/api/client.ts` + `schemas.ts`
-- `packages/views/issues/comment-card.tsx`
+## Hot-file merge seams (extracted to `*_mmx.go` / `queries/mmx_*.sql` / `packages/core/api/mmx/` / `packages/views/issues/components/mmx/`)
+- `server/pkg/db/queries/agent.sql` -> `server/pkg/db/queries/mmx_agent.sql`
+- `server/internal/daemon/daemon.go` -> `daemon_{watchdog,session,env}_mmx.go`
+- `server/internal/service/task.go` -> `task_{tier_enqueue,claim}_mmx.go`
+- `packages/core/api/client.ts` + `schemas.ts` -> `packages/core/api/mmx/*`
+- `packages/views/issues/components/issue-detail.tsx` + `comment-card.tsx` -> `packages/views/issues/components/mmx/*`
 
 ## Legacy bloat audit (report only)
 

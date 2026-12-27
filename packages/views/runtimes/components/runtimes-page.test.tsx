@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -90,7 +90,6 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     runtime_id: "rt-claude",
     name: "Test Agent",
     description: "",
-    instructions: "",
     avatar_url: null,
     runtime_mode: "local",
     runtime_config: {},
@@ -416,5 +415,56 @@ describe("RuntimesPage", () => {
       ).toHaveTextContent(connection.configured ? "2" : "1");
       unmount();
     }
+  });
+  it("leaves archived agents out of the agent counts", () => {
+    const qoderRuntime = makeRuntime({
+      id: "rt-qoder",
+      daemon_id: "qoder-managed-ws-test",
+      name: "Qoder Cloud Agents",
+      provider: "qoder_cloud",
+      runtime_mode: "cloud",
+      device_info: "",
+    });
+    const archived = { archived_at: new Date(NOW).toISOString(), archived_by: "user-1" };
+    renderPage({
+      runtimes: [makeRuntime(), qoderRuntime],
+      agents: [
+        makeAgent({ id: "a-active" }),
+        makeAgent({ id: "a-archived", ...archived }),
+        makeAgent({ id: "q-active", runtime_id: "rt-qoder" }),
+        makeAgent({ id: "q-archived", runtime_id: "rt-qoder", ...archived }),
+      ],
+      connection: qoder({ configured: true, enabled: true, status: "online" }),
+    });
+
+    const machineRow = screen.getByRole("row", { name: /dev-machine\.local/ });
+    expect(within(machineRow).getAllByRole("gridcell")[2]).toHaveTextContent(/^1$/);
+    const qoderRow = screen.getByRole("row", { name: /Qoder Cloud Agents/ });
+    expect(within(qoderRow).getAllByRole("gridcell")[2]).toHaveTextContent(/^1$/);
+  });
+
+  it("collapses and expands Machines and Cloud services groups independently", async () => {
+    renderPage();
+
+    const machinesToggle = screen.getByRole("button", { name: /Machines/ });
+    const cloudToggle = screen.getByRole("button", { name: /Cloud services/ });
+    expect(machinesToggle).toHaveAttribute("aria-expanded", "true");
+    expect(cloudToggle).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(machinesToggle);
+    expect(machinesToggle).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(screen.queryByText("dev-machine.local")).not.toBeInTheDocument());
+    expect(screen.getByText("Qoder Cloud Agents")).toBeInTheDocument();
+
+    fireEvent.click(cloudToggle);
+    expect(cloudToggle).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(screen.queryByText("Qoder Cloud Agents")).not.toBeInTheDocument());
+
+    fireEvent.click(machinesToggle);
+    fireEvent.click(cloudToggle);
+    expect(machinesToggle).toHaveAttribute("aria-expanded", "true");
+    expect(cloudToggle).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("dev-machine.local")).toBeInTheDocument();
+    expect(await screen.findByText("Qoder Cloud Agents")).toBeInTheDocument();
   });
 });

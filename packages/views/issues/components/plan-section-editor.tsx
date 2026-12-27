@@ -64,7 +64,7 @@ export function PlanSectionEditor({
   return (
     <form
       data-plan-section-editor={section.sectionId}
-      className="rounded-md border border-border bg-background px-3 py-2.5"
+      className="rounded-md border border-border bg-background px-3 py-2"
       onKeyDown={onKey}
       onSubmit={(event) => {
         event.preventDefault();

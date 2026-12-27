@@ -16,8 +16,14 @@
 -- Returns rows affected so the caller only broadcasts subscriber:added when an
 -- active subscription actually changed. Publishing unconditionally made the
 -- frontend insert a subscriber the DB had refused to write.
+--
+-- Every insert into issue_subscriber takes the FOR KEY SHARE lock on the issue
+-- that the issue_subscriber.issue_id foreign key used to take (MUL-11573): a
+-- subscription written while the issue is being deleted waits for the delete
+-- and then writes nothing.
 INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason)
-VALUES ($1, $2, $3, $4)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO UPDATE
 SET reason = EXCLUDED.reason
 WHERE issue_subscriber.unsubscribed_at IS NULL
@@ -106,6 +112,7 @@ WHERE NOT EXISTS (
       AND s.unsubscribed_at IS NOT NULL
       AND (a.is_root OR s.opt_out_scope = 'subtree')
 )
+  AND EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO UPDATE
 SET reason = EXCLUDED.reason
 WHERE issue_subscriber.unsubscribed_at IS NULL
@@ -153,7 +160,8 @@ WHERE s.issue_id = i.id
 -- their own earlier unsubscribe, which is the one thing that should bring them
 -- back.
 INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason)
-VALUES ($1, $2, $3, $4)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id)
 DO UPDATE SET unsubscribed_at = NULL, opt_out_scope = NULL, reason = EXCLUDED.reason;
 
@@ -186,6 +194,7 @@ WHERE i.id = sqlc.arg(issue_id)
   AND sqlc.arg(user_type)::text = 'member'
   AND ps.user_id = sqlc.arg(user_id)
   AND NOT EXISTS (SELECT 1 FROM retired)
+  AND EXISTS (SELECT 1 FROM issue locked WHERE locked.id = sqlc.arg(issue_id) FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO NOTHING;
 
 -- name: UndoIssueUnsubscribe :one
@@ -263,7 +272,8 @@ retire_descendants AS (
 ),
 retire_root AS (
     INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason, unsubscribed_at, opt_out_scope)
-    VALUES ($1, $2, $3, 'manual', now(), 'subtree')
+    SELECT $1, $2, $3, 'manual', now(), 'subtree'
+    WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
     ON CONFLICT (issue_id, user_type, user_id)
     DO UPDATE SET unsubscribed_at = now(), opt_out_scope = 'subtree'
     RETURNING issue_id
@@ -370,9 +380,25 @@ SELECT EXISTS(
 -- the caller, but a hop's agent never was. The two aggregates are computed
 -- over the same walk (depth > 0), so subscription behaviour, which reads only
 -- the first two columns, is unchanged.
+--
+-- ISSUE WAKEUPS (MUL-11905). A run started by a wakeup somebody registered is
+-- labelled trigger_owner like an autopilot's, and its delegated_from_task_id is
+-- the run that registered the wakeup, or NULL when a member did it directly.
+-- through_wakeups continues the walk past such a run; without it the walk stops
+-- there and reports trigger_owner. root_member_wakeup is true when the root is a
+-- wakeup a member registered. A platform rule (child_done, blockers_done) also
+-- writes issue_wakeup evidence, but its label comes from the issue's own
+-- provenance: on an autopilot's issue that is a real trigger_owner, told apart
+-- only by context.wakeup_system.
+-- An agent that sets its next wakeup every time it wakes adds a hop per wake, so
+-- hourly polling outgrows 32 within two days; this walk stops at 1000 instead.
 WITH RECURSIVE lineage AS (
     SELECT atq.id, atq.originator_user_id, atq.originator_source, atq.delegated_from_task_id,
-           a.allow_human_triggered_admin, a.allow_cross_workspace, 0 AS depth
+           a.allow_human_triggered_admin, a.allow_cross_workspace,
+           (atq.originator_source = 'trigger_owner'
+            AND atq.trigger_evidence_kind = 'issue_wakeup'
+            AND atq.context->>'wakeup_system' IS NULL) AS registered_wakeup,
+           0 AS depth
     FROM agent_task_queue atq
     JOIN agent a ON a.id = atq.agent_id
     WHERE atq.id = sqlc.arg(origin_task_id) AND a.workspace_id = sqlc.arg(workspace_id)
@@ -382,16 +408,21 @@ WITH RECURSIVE lineage AS (
     SELECT parent.id, parent.originator_user_id, parent.originator_source,
            parent.delegated_from_task_id,
            parent_agent.allow_human_triggered_admin, parent_agent.allow_cross_workspace,
+           (parent.originator_source = 'trigger_owner'
+            AND parent.trigger_evidence_kind = 'issue_wakeup'
+            AND parent.context->>'wakeup_system' IS NULL),
            child.depth + 1
     FROM lineage child
     JOIN agent_task_queue parent ON parent.id = child.delegated_from_task_id
     JOIN agent parent_agent ON parent_agent.id = parent.agent_id
-    WHERE child.originator_source IN ('delegation', 'comment_source')
+    WHERE (child.originator_source IN ('delegation', 'comment_source')
+           OR (sqlc.arg(through_wakeups)::bool AND child.registered_wakeup))
       AND parent_agent.workspace_id = sqlc.arg(workspace_id)
-      AND child.depth < 32
+      AND child.depth < CASE WHEN sqlc.arg(through_wakeups)::bool THEN 1000 ELSE 32 END
 ),
 chain_root AS (
-    SELECT originator_source FROM lineage ORDER BY depth DESC LIMIT 1
+    SELECT originator_source, registered_wakeup, delegated_from_task_id
+    FROM lineage ORDER BY depth DESC LIMIT 1
 )
 SELECT origin.originator_user_id,
        chain_root.originator_source AS root_source,
@@ -402,7 +433,8 @@ SELECT origin.originator_user_id,
        NOT EXISTS (
            SELECT 1 FROM lineage delegator
            WHERE delegator.depth > 0 AND NOT delegator.allow_cross_workspace
-       ) AS delegators_all_cross
+       ) AS delegators_all_cross,
+       COALESCE(chain_root.registered_wakeup AND chain_root.delegated_from_task_id IS NULL, false)::bool AS root_member_wakeup
 FROM lineage origin
 CROSS JOIN chain_root
 WHERE origin.depth = 0;

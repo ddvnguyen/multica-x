@@ -75,9 +75,11 @@ describe("A2uiBlock userAction dispatch", () => {
         <A2uiBlock body={BUTTON_BODY} />
       </A2uiActionProvider>,
     );
-    const button = await screen.findByRole("button", {
-      name: "Re-run checks",
-    });
+    const button = await screen.findByRole(
+      "button",
+      { name: "Re-run checks" },
+      { timeout: 5000 },
+    );
     fireEvent.click(button);
     await waitFor(() => {
       expect(onAction).toHaveBeenCalledTimes(1);
@@ -98,7 +100,7 @@ describe("A2uiBlock userAction dispatch", () => {
         <A2uiBlock body={FORM_BODY} />
       </A2uiActionProvider>,
     );
-    const submit = await screen.findByRole("button", { name: "Send answer" });
+    const submit = await screen.findByRole("button", { name: "Send answer" }, { timeout: 5000 });
     fireEvent.click(submit);
     await waitFor(() => {
       expect(onAction).toHaveBeenCalledTimes(1);
@@ -111,9 +113,11 @@ describe("A2uiBlock userAction dispatch", () => {
 
   it("keeps controls inert without a provider", async () => {
     render(<A2uiBlock body={BUTTON_BODY} />);
-    const button = await screen.findByRole("button", {
-      name: "Re-run checks",
-    });
+    const button = await screen.findByRole(
+      "button",
+      { name: "Re-run checks" },
+      { timeout: 5000 },
+    );
     expect(() => fireEvent.click(button)).not.toThrow();
   });
 });

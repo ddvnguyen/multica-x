@@ -1,8 +1,8 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"runtime"
 
@@ -68,6 +68,7 @@ func init() {
 	quickActionCmd.GroupID = groupCore
 	viewCmd.GroupID = groupCore
 	agentCmd.GroupID = groupCore
+	appCmd.GroupID = groupCore
 	autopilotCmd.GroupID = groupCore
 	workspaceCmd.GroupID = groupCore
 	repoCmd.GroupID = groupCore
@@ -108,6 +109,8 @@ func init() {
 	rootCmd.AddCommand(quickActionCmd)
 	rootCmd.AddCommand(viewCmd)
 	rootCmd.AddCommand(agentCmd)
+	rootCmd.AddCommand(appCmd)
+	rootCmd.AddCommand(ghCmd)
 	rootCmd.AddCommand(autopilotCmd)
 	rootCmd.AddCommand(workspaceCmd)
 	rootCmd.AddCommand(repoCmd)
@@ -153,7 +156,7 @@ func main() {
 		os.Exit(1)
 	}
 	if len(os.Args) == 2 && os.Args[1] == execenv.PreparationHelperArg {
-		logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+		logger := execenv.NewPreparationHelperLogger(os.Stderr)
 		if err := execenv.RunPreparationHelper(os.Stdin, os.Stdout, logger); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -168,9 +171,16 @@ func main() {
 		agent.RunAntigravityHookRelay(os.Stdin, os.Stdout, os.Getenv)
 		return
 	}
+	if len(os.Args) >= 3 && os.Args[1] == agent.GHRelayHelperArg {
+		os.Exit(agent.RunGHRelay(os.Args[2:]))
+	}
 	cli.CleanupStaleUpdateArtifacts()
 	askplanmcp.SetReportVersion(version)
 	if err := rootCmd.Execute(); err != nil {
+		var childExit *childExitError
+		if errors.As(err, &childExit) {
+			os.Exit(childExit.code)
+		}
 		if err != errSilent {
 			fmt.Fprintln(os.Stderr, cli.FormatError(explainWakeupRefusal(err), debugFlag))
 		}

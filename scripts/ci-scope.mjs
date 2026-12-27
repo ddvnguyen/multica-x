@@ -1,23 +1,48 @@
 #!/usr/bin/env node
 // Path filtering and aggregate gates share this fail-closed decision contract.
+import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync } from "node:fs";
+import { matchesGlob } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const filters = JSON.parse(
   readFileSync(new URL("../.github/ci-paths.json", import.meta.url), "utf8"),
 );
 
-export function decideScopes(event, filtered) {
+// Non-server paths (daemon, CLI, backfill tools, testutil) excluded from
+// PR-side browser E2E once Merge Queue guards main. Verified against
+// `go list -deps ./cmd/server ./cmd/migrate` by server/internal/extension/e2e_scope_test.go.
+export const e2ePrExcludes = JSON.parse(
+  readFileSync(new URL("../.github/ci-e2e-exclude.json", import.meta.url), "utf8"),
+);
+
+export function decideScopes(event, filtered, changedFiles = null) {
   const full = event === "schedule" || event === "workflow_dispatch";
-  if (!full && event !== "push" && event !== "pull_request") {
+  const allScopes = full || event === "merge_group";
+  if (!allScopes && event !== "push" && event !== "pull_request") {
     throw new Error(`Unsupported CI event: ${event}`);
   }
   const outputs = { full: String(full) };
   for (const scope of Object.keys(filters)) {
-    if (!full && filtered[scope] !== "true" && filtered[scope] !== "false") {
+    if (!allScopes && filtered[scope] !== "true" && filtered[scope] !== "false") {
       throw new Error(`Missing or invalid path-filter result: ${scope}`);
     }
-    outputs[scope] = full ? "true" : filtered[scope];
+    outputs[scope] = allScopes ? "true" : filtered[scope];
+  }
+  // Narrow PR-side E2E only when we have the exact PR file list and every
+  // changed file matching `e2e` lives under an excluded non-server directory.
+  // Any missing/empty list fails closed to `filtered.e2e`. Merge queue and
+  // main pushes always keep the full `e2e` filter.
+  if (event === "pull_request" && outputs.e2e === "true" && Array.isArray(changedFiles) && changedFiles.length > 0) {
+    const remaining = changedFiles.filter(
+      (file) => !e2ePrExcludes.some((pattern) => matchesGlob(file, pattern)),
+    );
+    const triggersE2E = remaining.some(
+      (file) => filters.e2e.some((pattern) => matchesGlob(file, pattern)),
+    );
+    if (!triggersE2E) {
+      outputs.e2e = "false";
+    }
   }
   // A push to main/multica-moct is a merged SHA that M-151 deploys from, and
   // deploy downloads the CI artifacts instead of rebuilding (M-161). Every
@@ -74,6 +99,19 @@ export function decideRunner({ event, headRepo, repository, actor, allowlist, ci
   return { runner, self_hosted: String(eligible), unreviewed_deps: String(unreviewedDeps), container_capable: String(containerCapable) };
 }
 
+function readPullRequestChangedFiles() {
+  try {
+    const out = execFileSync("git", ["diff", "--name-only", "HEAD^1", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const files = out.split("\n").map((line) => line.trim()).filter(Boolean);
+    return files.length > 0 ? files : null;
+  } catch {
+    return null;
+  }
+}
+
 export function checkGate(needs, jobScopes) {
   if (needs.changes?.result !== "success") {
     throw new Error("Path filtering did not succeed");
@@ -127,7 +165,12 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   try {
     switch (process.argv[2]) {
       case "decide": {
-        const outputs = decideScopes(process.env.EVENT_NAME, JSON.parse(process.env.FILTER_RESULTS));
+        const changedFiles = process.env.EVENT_NAME === "pull_request" ? readPullRequestChangedFiles() : null;
+        const outputs = decideScopes(
+          process.env.EVENT_NAME,
+          JSON.parse(process.env.FILTER_RESULTS),
+          changedFiles,
+        );
         appendFileSync(process.env.GITHUB_OUTPUT,
           Object.entries(outputs).map(([key, value]) => `${key}=${value}\n`).join(""));
         break;

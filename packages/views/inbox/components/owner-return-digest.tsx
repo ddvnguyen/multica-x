@@ -100,7 +100,7 @@ function WaitCard({ card }: { card: DigestCard }) {
   return (
     <li
       data-testid="digest-wait-card"
-      className="min-w-0 rounded-md border border-border bg-muted/30 px-3 py-2.5"
+      className="min-w-0 rounded-md border border-border bg-muted/30 px-3 py-2"
     >
       <QuestionList
         questions={card.questions}
@@ -122,7 +122,7 @@ function OpenPlan({ plan }: { plan: AgentPlan }) {
   return (
     <li
       data-testid="digest-open-plan"
-      className="min-w-0 rounded-md border border-border bg-muted/30 px-3 py-2.5"
+      className="min-w-0 rounded-md border border-border bg-muted/30 px-3 py-2"
     >
       <IssueLink
         issueId={plan.issue_id}
@@ -182,7 +182,7 @@ function AutoDefaultCard({
   return (
     <li
       data-testid="digest-auto-default-card"
-      className="min-w-0 rounded-md border border-border bg-muted/30 px-3 py-2.5"
+      className="min-w-0 rounded-md border border-border bg-muted/30 px-3 py-2"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <IssueLink
@@ -283,7 +283,7 @@ export function OwnerReturnDigest({ workspaceId }: { workspaceId: string }) {
   }
   if (query.isError) {
     return (
-      <div data-testid="digest-error" role="alert" className="mt-4 min-w-0 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2.5">
+      <div data-testid="digest-error" role="alert" className="mt-4 min-w-0 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2">
         <p className="flex items-center gap-1.5 text-body text-destructive">
           <AlertCircle aria-hidden className="size-4" />
           {tMoct(($) => $.inbox.digest.load_failed)}

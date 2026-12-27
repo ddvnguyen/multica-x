@@ -257,7 +257,7 @@ export function StatusEditorDialog({
                   <button
                     type="button"
                     aria-label={t(($) => $.issue_statuses.editor.color)}
-                    className="flex h-9 items-center gap-2.5 rounded-md border border-surface-border px-2.5 transition-colors hover:bg-surface-hover"
+                    className="flex h-9 items-center gap-2 rounded-md border border-surface-border px-2 transition-colors hover:bg-surface-hover"
                   >
                     <StatusIcon
                       status={status?.key ?? ""}
