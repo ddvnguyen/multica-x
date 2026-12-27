@@ -1,7 +1,7 @@
 {
   "upstream_base": "62f74502cde24882c5cced6ee8d96310112c1274",
   "upstream_tag": "v0.17.4",
-  "modified_files": 1044,
-  "changed_lines": 78231,
-  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it."
+  "modified_files": 1045,
+  "changed_lines": 71033,
+  "note": "Post-Tier-3 v0.17.4 baseline (-7,198 changed lines vs pre-Tier-3 v0.17.4 baseline 78231; +1 file from pruning deleted workflows in actions.lock). Lower when future seam extractions shrink the fork diff; never raise."
 }

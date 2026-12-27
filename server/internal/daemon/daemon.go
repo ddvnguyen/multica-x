@@ -2549,7 +2549,6 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.taskWakeupLoop(ctx, taskWakeups)
 	go d.heartbeatLoop(ctx)
 	go d.rateLimitProbeLoop(ctx)
-	go d.trash.Start(ctx)
 	go d.gcLoop(ctx)
 	go d.diskSizeReportLoop(ctx)
 	if d.trash != nil {
