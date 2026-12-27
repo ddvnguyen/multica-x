@@ -905,5 +905,23 @@
       "owner_return_digest": "Owner returned",
       "plan_review": "计划等待审批"
     }
+  },
+  "inheritance": {
+    "title": "从…继承代理与层级",
+    "description": "将此工作区关联到源工作区，以继承其层级角色和层级。",
+    "source_workspace": "源工作区",
+    "select_source": "选择源…",
+    "preview": "预览",
+    "linked_to": "已关联到源工作区 {{name}}。",
+    "unlink": "取消关联",
+    "unlink_failed": "取消关联失败。",
+    "preview_failed": "预览失败。",
+    "link_failed": "关联失败。",
+    "load_failed": "加载关联失败。",
+    "roles": "角色",
+    "tiers": "层级",
+    "no_runtime": "（无运行时）",
+    "adopt": "采用",
+    "link": "Link"
   }
 }

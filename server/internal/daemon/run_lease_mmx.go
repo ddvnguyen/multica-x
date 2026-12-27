@@ -45,13 +45,14 @@ const (
 
 // runLease is the state of one turn's lease.
 type runLease struct {
-	mu         sync.Mutex
-	nonce      string        // unanswered nonce, "" when none
-	answered   chan struct{} // closed when the current nonce is answered
-	extensions int
-	expired    bool
-	question   string // call ID of a question waiting on a person, "" when none
-	tools      int    // in-flight tool calls observed between ToolUse and ToolResult
+	mu           sync.Mutex
+	nonce        string        // unanswered nonce, "" when none
+	answered     chan struct{} // closed when the current nonce is answered
+	extensions   int
+	expired      bool
+	question     string        // call ID of a question waiting on a person, "" when none
+	tools        int           // in-flight tool calls observed between ToolUse and ToolResult
+	toolsChanged chan struct{} // closed whenever tools transitions between 0 and >0
 
 	msgSeq *atomic.Int32
 }
@@ -93,6 +94,10 @@ func (l *runLease) toolStarted() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.tools++
+	if l.tools == 1 && l.toolsChanged != nil {
+		close(l.toolsChanged)
+		l.toolsChanged = nil
+	}
 }
 
 func (l *runLease) toolReturned(callID string) {
@@ -106,6 +111,10 @@ func (l *runLease) toolReturned(callID string) {
 	}
 	if l.tools > 0 {
 		l.tools--
+		if l.tools == 0 && l.toolsChanged != nil {
+			close(l.toolsChanged)
+			l.toolsChanged = nil
+		}
 	}
 }
 
@@ -113,6 +122,17 @@ func (l *runLease) toolRunning() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.tools > 0
+}
+
+// toolState reports whether a tool is currently running and returns a channel
+// that closes the next time tools transitions between idle (0) and running (>0).
+func (l *runLease) toolState() (running bool, changed <-chan struct{}) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.toolsChanged == nil {
+		l.toolsChanged = make(chan struct{})
+	}
+	return l.tools > 0, l.toolsChanged
 }
 
 func (l *runLease) humanReplied() {
@@ -333,12 +353,43 @@ func superviseRunLease(ctx context.Context, session *agent.Session, lease *runLe
 			}
 		}
 
-		// The grace window starts at delivery. Do not expire while a tool is
-		// running; once it returns, grant a full new grace window while keeping
-		// the notice open for an answer.
+		// The grace window is a single budget that runs only while no tool is
+		// running. It pauses during tools (including one that started at or
+		// just before delivery) and is never reset.
+		remaining := grace
 		renewed := false
 		for {
-			timer := time.NewTimer(grace)
+			running, changed := lease.toolState()
+			if running {
+				select {
+				case <-ctx.Done():
+					return false
+				case <-answered:
+					renewed = true
+				case <-changed:
+					continue
+				}
+				if renewed {
+					break
+				}
+			}
+
+			if remaining <= 0 {
+				// A run that already handed over its result has finished.
+				if len(session.Result) > 0 {
+					return false
+				}
+				if lease.expire() {
+					return true
+				}
+				if lease.toolRunning() {
+					continue
+				}
+				break
+			}
+
+			start := time.Now()
+			timer := time.NewTimer(remaining)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -346,43 +397,19 @@ func superviseRunLease(ctx context.Context, session *agent.Session, lease *runLe
 			case <-answered:
 				timer.Stop()
 				renewed = true
+			case <-changed:
+				timer.Stop()
+				remaining -= time.Since(start)
+				if remaining < 0 {
+					remaining = 0
+				}
+				continue
 			case <-timer.C:
+				remaining = 0
 			}
 			if renewed {
 				break
 			}
-			// A run that already handed over its result has finished.
-			if len(session.Result) > 0 {
-				return false
-			}
-			if lease.toolRunning() {
-				for lease.toolRunning() {
-					poll := time.NewTimer(min(time.Second, grace))
-					select {
-					case <-ctx.Done():
-						poll.Stop()
-						return false
-					case <-answered:
-						poll.Stop()
-						renewed = true
-					case <-poll.C:
-					}
-					if renewed {
-						break
-					}
-				}
-				if renewed {
-					break
-				}
-				continue
-			}
-			if lease.expire() {
-				return true
-			}
-			if lease.toolRunning() {
-				continue
-			}
-			break
 		}
 	}
 }
