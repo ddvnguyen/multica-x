@@ -11,7 +11,7 @@
  * for Issue/Comment and ChatMessageList for the three Chat rows — so a
  * regression that reintroduces a Chat-only renderer fails here.
  */
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { beforeAll, describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
@@ -952,6 +952,12 @@ describe("A2UI parity across surfaces", () => {
     }),
     "```",
   ].join("\n");
+
+  // The block loads the renderer through import() on first use. Transforming
+  // it can outlast waitFor's default on a loaded CI shard, so load it up front.
+  beforeAll(async () => {
+    await import("./a2ui/a2ui-surface");
+  }, 60_000);
 
   async function expectA2uiRendered(container: HTMLElement) {
     await waitFor(() => {
