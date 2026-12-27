@@ -318,6 +318,19 @@ func (s *TaskService) failoverTierRun(ctx context.Context, failed db.AgentTaskQu
 	} else if failed.TierID.Valid {
 		excludeTierIDs[util.UUIDToString(failed.TierID)] = true
 	}
+	// M-1244: a prompt-policy refusal is a property of the Freebuff
+	// provider, not of one tier. After the 3-attempt budget is spent, drop
+	// every member that lives on a Freebuff Desktop runtime so failover
+	// cannot land on another *[freebuff] tier on the same runtime.
+	if failureReason == taskfailure.ReasonPromptPolicyRefused.String() {
+		fbTiers, fbMembers := s.freebuffFailoverExclusions(ctx, agent)
+		for id := range fbTiers {
+			excludeTierIDs[id] = true
+		}
+		for id := range fbMembers {
+			excludeMemberIDs[id] = true
+		}
+	}
 	exclusions := TierTriggerOverride{
 		ExcludeTierIDs:   excludeTierIDs,
 		ExcludeMemberIDs: excludeMemberIDs,
@@ -789,6 +802,17 @@ func (s *TaskService) failoverAutopilotTierRun(ctx context.Context, failed db.Ag
 	} else if failed.TierID.Valid {
 		excludeTierIDs[util.UUIDToString(failed.TierID)] = true
 	}
+	if failureReason == taskfailure.ReasonPromptPolicyRefused.String() {
+		if ag, aerr := s.Queries.GetAgent(ctx, failed.AgentID); aerr == nil {
+			fbTiers, fbMembers := s.freebuffFailoverExclusions(ctx, ag)
+			for id := range fbTiers {
+				excludeTierIDs[id] = true
+			}
+			for id := range fbMembers {
+				excludeMemberIDs[id] = true
+			}
+		}
+	}
 	override := TierTriggerOverride{
 		SkipWarmAffinity: true,
 		SkipEnqueueDedup: true,
@@ -868,6 +892,17 @@ func (s *TaskService) failoverChatTierRun(ctx context.Context, failed db.AgentTa
 		excludeMemberIDs[util.UUIDToString(failed.TierMemberID)] = true
 	} else if failed.TierID.Valid {
 		excludeTierIDs[util.UUIDToString(failed.TierID)] = true
+	}
+	if failureReason == taskfailure.ReasonPromptPolicyRefused.String() {
+		if ag, aerr := s.Queries.GetAgent(ctx, failed.AgentID); aerr == nil {
+			fbTiers, fbMembers := s.freebuffFailoverExclusions(ctx, ag)
+			for id := range fbTiers {
+				excludeTierIDs[id] = true
+			}
+			for id := range fbMembers {
+				excludeMemberIDs[id] = true
+			}
+		}
 	}
 	override := TierTriggerOverride{
 		SkipWarmAffinity: true,
@@ -951,4 +986,121 @@ func failoverInheritedWakeupContext(failed db.AgentTaskQueue) (string, []byte) {
 		return "", nil
 	}
 	return failed.HandoffNote.String, raw
+}
+
+// isFreebuffRuntime reports whether a runtime record denotes a Freebuff
+// Desktop runtime. Freebuff Desktop runs on the codebuddy provider, so the
+// provider alone is not enough; the name (or a freebuff block in metadata)
+// is the signal. Never key on provider == "freebuff" (that is the legacy CLI
+// provider, a different runtime family).
+func isFreebuffRuntime(rt db.AgentRuntime) bool {
+	if strings.Contains(strings.ToLower(rt.Name), "freebuff") {
+		return true
+	}
+	if rt.CustomName.Valid && strings.Contains(strings.ToLower(rt.CustomName.String), "freebuff") {
+		return true
+	}
+	if len(rt.Metadata) > 0 {
+		var m map[string]any
+		if err := json.Unmarshal(rt.Metadata, &m); err == nil {
+			if v, ok := m["freebuff"]; ok && v != nil {
+				if b, ok := v.(bool); ok {
+					if b {
+						return true
+					}
+				} else {
+					return true
+				}
+			}
+		}
+		if strings.Contains(strings.ToLower(string(rt.Metadata)), "freebuff") {
+			return true
+		}
+	}
+	return false
+}
+
+// freebuffFailoverExclusions enumerates every tier/member that lives on a
+// Freebuff Desktop runtime for the agent, so a prompt-policy refusal can
+// exclude the whole Freebuff family at once (M-1244).
+func (s *TaskService) freebuffFailoverExclusions(ctx context.Context, agent db.Agent) (map[string]bool, map[string]bool) {
+	tierIDs := map[string]bool{}
+	memberIDs := map[string]bool{}
+	var candidates []db.ModelTier
+	if roleRunEnabled(ctx, s, agent) {
+		roleKey := ""
+		if agent.TierRole.Valid {
+			roleKey = normalizeTierRole(agent.TierRole.String)
+		}
+		if !tierRoleKeyPattern.MatchString(roleKey) {
+			return tierIDs, memberIDs
+		}
+		tiers, _, _, err := s.roleTierCandidates(ctx, agent.WorkspaceID, roleKey)
+		if err != nil {
+			return tierIDs, memberIDs
+		}
+		candidates = tiers
+	} else {
+		if !agent.UseTiers {
+			return tierIDs, memberIDs
+		}
+		role := tierAgentRole(agent)
+		selections, err := s.Queries.ListAgentTiersForRole(ctx, db.ListAgentTiersForRoleParams{
+			AgentID: agent.ID,
+			Role:    role,
+		})
+		if err != nil {
+			return tierIDs, memberIDs
+		}
+		roleConfig := s.tierRoleConfig(ctx, selections, role)
+		for _, sel := range selections {
+			if !sel.Enabled || sel.ManualOnly {
+				continue
+			}
+			if role == "" {
+				if !sel.AutoPick {
+					continue
+				}
+			} else if setting, ok := roleConfig[util.UUIDToString(sel.ID)]; !ok || !setting.autoPick {
+				continue
+			}
+			candidates = append(candidates, sel)
+		}
+	}
+	if len(candidates) == 0 {
+		return tierIDs, memberIDs
+	}
+	membersByTier, runtimes := s.batchTierMembersAndRuntimes(ctx, candidates)
+	for _, t := range candidates {
+		tid := util.UUIDToString(t.ID)
+		members, batched := membersByTier[tid]
+		if batched && len(members) > 0 {
+			allFree := true
+			hasFree := false
+			for _, m := range members {
+				memberFree := false
+				if m.RuntimeID.Valid {
+					if rt, ok := runtimes[util.UUIDToString(m.RuntimeID)]; ok && isFreebuffRuntime(rt) {
+						memberFree = true
+					}
+				}
+				if memberFree {
+					hasFree = true
+					memberIDs[util.UUIDToString(m.ID)] = true
+				} else {
+					allFree = false
+				}
+			}
+			if allFree && hasFree {
+				tierIDs[tid] = true
+			}
+		} else {
+			if t.RuntimeID.Valid {
+				if rt, ok := runtimes[util.UUIDToString(t.RuntimeID)]; ok && isFreebuffRuntime(rt) {
+					tierIDs[tid] = true
+				}
+			}
+		}
+	}
+	return tierIDs, memberIDs
 }
