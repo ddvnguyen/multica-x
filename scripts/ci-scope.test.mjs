@@ -30,7 +30,7 @@ for (const [name, files, selected] of [
   ["cloud page", ["apps/web/features/landing/site/cloud-page.tsx"], ["frontend", "quality", "docs", "e2e"]],
   ["landing demo copy", ["apps/web/features/landing/i18n/demo-en.ts"], ["frontend", "quality", "e2e"]],
   ["mobile UI", ["apps/mobile/app/index.tsx"], ["quality"]],
-  ["desktop main process", ["apps/desktop/src/main/index.ts"], ["quality"]],
+  ["desktop main process scanned by web tests", ["apps/desktop/src/main/index.ts"], ["frontend", "quality"]],
   ["desktop renderer scanned by views tests", ["apps/desktop/src/renderer/src/App.tsx"], ["frontend", "quality"]],
   ["collaboration service", ["apps/collab/src/documents.ts"], ["frontend", "quality"]],
   ["migration only", ["server/migrations/999_example.up.sql"], ["backend", "sqlc", "e2e"]],

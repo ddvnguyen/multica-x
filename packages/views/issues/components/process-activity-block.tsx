@@ -741,7 +741,7 @@ export function ActivityStreamBlock({
       {orderedRows.length > 0 && (
         <div
           className={cn(
-            "relative flex flex-col gap-2.5",
+            "relative flex flex-col gap-2",
             showSpine &&
               "before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border",
           )}
@@ -807,7 +807,7 @@ export function ActivityStreamBlock({
                   </span>
                 </button>
                 <PanelDisclosure open={expanded}>
-                  <div className="relative ml-4 flex flex-col gap-2.5 before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border">
+                  <div className="relative ml-4 flex flex-col gap-2 before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border">
                     {row.runs.map((run) => (
                       <InlineCommentRun
                         key={run.task.id}

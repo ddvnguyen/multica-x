@@ -3,6 +3,8 @@
     ".github/actions/frontend-quality/**",
     "apps/web/**",
     "apps/desktop/src/renderer/**",
+    "apps/desktop/src/**/*.{ts,tsx,css}",
+    "apps/desktop/eslint.config.mjs",
     "apps/collab/**",
     "packages/**",
     "server/internal/handler/testdata/quick_action_bodies.json",

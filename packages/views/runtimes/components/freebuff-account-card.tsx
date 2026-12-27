@@ -121,7 +121,7 @@ export function FreebuffAccountCard({ runtime }: { runtime: AgentRuntime }) {
 
   return (
     <div className="rounded-lg border">
-      <div className="flex items-center justify-between border-b px-4 py-2.5">
+      <div className="flex items-center justify-between border-b px-4 py-2">
         <span className="text-caption font-semibold">
           {t(($) => $.freebuff.title)}
         </span>
@@ -182,7 +182,7 @@ function FreebuffEngineRow({
   if (versions.length === 0) return null;
 
   return (
-    <div className="flex items-center justify-between gap-3 border-b px-4 py-2.5">
+    <div className="flex items-center justify-between gap-3 border-b px-4 py-2">
       <span className="text-caption font-medium">
         {t(($) => $.freebuff.engine_title)}
       </span>
@@ -405,7 +405,7 @@ function FreebuffStatusDetails({ account }: { account: FreebuffAccount }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-start gap-2.5">
+      <div className="flex items-start gap-2">
         <Timer className="mt-0.5 h-4 w-4 shrink-0 text-faint-foreground" />
         <div className="min-w-0 flex-1">
           <div className="text-caption font-medium">{t(($) => $.freebuff.session_title)}</div>
@@ -419,7 +419,7 @@ function FreebuffStatusDetails({ account }: { account: FreebuffAccount }) {
         </div>
       </div>
 
-      <div className="flex items-start gap-2.5">
+      <div className="flex items-start gap-2">
         <Wallet className="mt-0.5 h-4 w-4 shrink-0 text-faint-foreground" />
         <div className="min-w-0 flex-1">
           <div className="text-caption font-medium">{t(($) => $.freebuff.credit_title)}</div>

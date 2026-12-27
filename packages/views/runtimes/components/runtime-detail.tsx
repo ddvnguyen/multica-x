@@ -505,7 +505,7 @@ function RuntimeProperties({
       </ObjectPanelSection>
       <MachineRuntimeLimitField runtime={runtime} canEdit={canEditVisibility} />
       <ObjectPanelSection title={t(($) => $.session_policy.title)}>
-        <div className="px-3 py-2.5">
+        <div className="px-3 py-2">
           <SessionPolicyEditor
             level={runtime.session_policy ?? null}
             inherited={null}

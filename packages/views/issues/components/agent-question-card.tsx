@@ -218,7 +218,7 @@ export function AgentQuestionCard({
     <section
       aria-label={plan ? tMoct(($) => $.issues.agent_question.plan_title) : tMoct(($) => $.issues.agent_question.ask_title)}
       data-agent-question={plan ? "plan" : "ask"}
-      className="mt-2 min-w-0 rounded-md border border-border bg-muted/40 px-3 py-2.5"
+      className="mt-2 min-w-0 rounded-md border border-border bg-muted/40 px-3 py-2"
     >
       <p className="flex items-center gap-1.5 text-caption font-medium text-foreground">
         {plan
@@ -344,7 +344,7 @@ export function AgentQuestionCard({
         })}
       </div>
 
-      <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2">
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         {error !== null ? (
           <span role="alert" className="mr-auto text-caption text-destructive">{error}</span>
         ) : (
