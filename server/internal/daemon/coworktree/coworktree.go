@@ -20,6 +20,7 @@ package coworktree
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -248,10 +249,11 @@ func (s *Seam) Add(ctx context.Context, gitRoot, worktreePath string, addArgs []
 }
 
 // newBranch returns the branch "-b" asks the add to create, or "" when there
-// is none or it already exists: only a branch this call creates may be deleted.
+// is none or it is not known to be absent: only a branch this call creates
+// may be deleted.
 func newBranch(ctx context.Context, gitRoot string, addArgs []string, env []string) string {
 	i := slices.Index(addArgs, "-b")
-	if i < 0 || i+1 >= len(addArgs) || branchExists(ctx, gitRoot, addArgs[i+1], env) {
+	if i < 0 || i+1 >= len(addArgs) || !branchAbsent(ctx, gitRoot, addArgs[i+1], env) {
 		return ""
 	}
 	return addArgs[i+1]
@@ -260,6 +262,14 @@ func newBranch(ctx context.Context, gitRoot string, addArgs []string, env []stri
 func branchExists(ctx context.Context, gitRoot, branch string, env []string) bool {
 	_, err := gitIn(ctx, gitRoot, env, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	return err == nil
+}
+
+// branchAbsent is true only when show-ref says so (exit status 1). A cancelled
+// or unrunnable probe proves nothing, and deleting on it could drop commits.
+func branchAbsent(ctx context.Context, gitRoot, branch string, env []string) bool {
+	_, err := gitIn(ctx, gitRoot, env, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 1
 }
 
 func gitIn(ctx context.Context, gitRoot string, env []string, args ...string) ([]byte, error) {
