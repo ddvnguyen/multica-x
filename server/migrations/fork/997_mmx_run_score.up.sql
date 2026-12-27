@@ -32,7 +32,7 @@ CREATE TABLE mmx_run_score (
     cost_model               TEXT NOT NULL DEFAULT '',
     cost_per_complexity      DOUBLE PRECISION NOT NULL DEFAULT 0,
     init_context_tokens      BIGINT NOT NULL DEFAULT 0,
-    init_budget_ok           BOOLEAN NOT NULL DEFAULT true,
+    init_budget_ok           BOOLEAN NOT NULL DEFAULT false,
     context_peak_pct         DOUBLE PRECISION NOT NULL DEFAULT 0,
 
     -- turns & depth
@@ -77,9 +77,3 @@ CREATE TABLE mmx_run_score (
     created_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at               TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
-CREATE INDEX mmx_run_score_task_idx ON mmx_run_score (task_id);
-CREATE INDEX mmx_run_score_issue_idx ON mmx_run_score (issue_id);
-CREATE INDEX mmx_run_score_workspace_idx ON mmx_run_score (workspace_id);
-CREATE INDEX mmx_run_score_complexity_idx ON mmx_run_score (complexity_tier);
-CREATE INDEX mmx_run_score_created_idx ON mmx_run_score (created_at);

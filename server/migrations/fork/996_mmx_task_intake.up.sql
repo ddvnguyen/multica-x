@@ -18,6 +18,3 @@ CREATE TABLE mmx_task_intake (
     created_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at               TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
-CREATE INDEX mmx_task_intake_issue_idx ON mmx_task_intake (issue_id);
-CREATE INDEX mmx_task_intake_tier_idx ON mmx_task_intake (complexity_tier);

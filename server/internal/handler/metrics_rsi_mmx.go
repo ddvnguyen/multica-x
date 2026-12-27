@@ -31,8 +31,19 @@ type intakeRequest struct {
 }
 
 func (h *Handler) getMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
+	wsID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace_id")
+	if !ok {
+		return
+	}
 	issueID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "issueId"), "issue_id")
 	if !ok {
+		return
+	}
+	if !h.requireIssueIDVisible(w, r, uuidToString(wsID), issueID, http.StatusNotFound, "intake not found") {
+		return
+	}
+	if _, err := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: wsID}); err != nil {
+		writeError(w, http.StatusNotFound, "intake not found")
 		return
 	}
 	row, err := h.Queries.GetMmxTaskIntakeByIssue(r.Context(), issueID)
@@ -58,8 +69,25 @@ func (h *Handler) getMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
+	wsID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace_id")
+	if !ok {
+		return
+	}
 	issueID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "issueId"), "issue_id")
 	if !ok {
+		return
+	}
+	if !h.requireIssueIDVisible(w, r, uuidToString(wsID), issueID, http.StatusNotFound, "intake not found") {
+		return
+	}
+	if _, err := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: wsID}); err != nil {
+		writeError(w, http.StatusNotFound, "intake not found")
+		return
+	}
+	// Refuse changes once an intake is locked, so agents cannot inflate
+	// complexity/budgets after the fact.
+	if existing, err := h.Queries.GetMmxTaskIntakeByIssue(r.Context(), issueID); err == nil && existing.LockedAt.Valid {
+		writeError(w, http.StatusConflict, "intake is locked")
 		return
 	}
 	var req intakeRequest

@@ -51,6 +51,7 @@ func init() {
 	issueIntakeCmd.Flags().String("layer", "", "Scope layer")
 	issueIntakeCmd.Flags().String("output", "table", "Output format")
 
+	metricsCmd.GroupID = groupCore
 	metricsCmd.AddCommand(metricsRsiRollupCmd)
 	metricsCmd.AddCommand(metricsRunScoresCmd)
 	rootCmd.AddCommand(metricsCmd)

@@ -166,8 +166,8 @@ LIMIT sqlc.arg('limit_count')::int;
 -- name: RsiRollup :one
 SELECT
     count(*)::bigint AS total_runs,
-    COALESCE(avg(raw_score), 0)::double precision AS avg_raw_score,
-    COALESCE(avg(model_adj_score), 0)::double precision AS avg_model_adj,
+    COALESCE(avg(raw_score) FILTER (WHERE NOT infra_failure), 0)::double precision AS avg_raw_score,
+    COALESCE(avg(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::double precision AS avg_model_adj,
     count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
     count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs
 FROM mmx_run_score
