@@ -198,13 +198,22 @@ func updateMMXSkillIfChanged(ctx context.Context, tx pgx.Tx, existing, src mmxSk
 }
 
 func createMMXSkill(ctx context.Context, tx pgx.Tx, targetWS pgtype.UUID, src mmxSkillRow) (pgtype.UUID, error) {
-	var id pgtype.UUID
-	err := tx.QueryRow(ctx, `
-		INSERT INTO skill (workspace_id, name, description, content, config, created_by, revision)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id
-	`, targetWS, src.Name, src.Description, src.Content, normalizeMMXJSON(src.Config), src.CreatedBy, src.Revision).Scan(&id)
-	return id, err
+	// The query takes the workspace write fence (see LockWorkspaceForDelete).
+	created, err := db.New(tx).CreateSkill(ctx, db.CreateSkillParams{
+		WorkspaceID: targetWS,
+		Name:        src.Name,
+		Description: src.Description,
+		Content:     src.Content,
+		Config:      normalizeMMXJSON(src.Config),
+		CreatedBy:   src.CreatedBy,
+		Visibility:  "workspace",
+		VisibleTo:   []pgtype.UUID{},
+	})
+	if err != nil {
+		return pgtype.UUID{}, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE skill SET revision = $2 WHERE id = $1`, created.ID, src.Revision)
+	return created.ID, err
 }
 
 func syncWorkspaceConfigSkills(ctx context.Context, tx pgx.Tx, sourceWS, targetWS pgtype.UUID, opts syncOptions) error {
@@ -497,28 +506,41 @@ func syncMMXAgentInvocationTarget(ctx context.Context, tx pgx.Tx, sourceAgentID,
 }
 
 func createMMXAgent(ctx context.Context, tx pgx.Tx, targetWS pgtype.UUID, src mmxAgentRow, d mmxAgentDesired) (pgtype.UUID, error) {
-	var id pgtype.UUID
-	err := tx.QueryRow(ctx, `
-		INSERT INTO agent (
-			workspace_id, name, avatar_url, description, instructions, runtime_mode, runtime_id,
-			max_concurrent_tasks, model, thinking_level, service_tier, tool_details_visibility,
-			conversation_starters, composio_toolkit_allowlist, disabled_runtime_skills,
-			use_tiers, role, subtype, tier_role, implements_role_id, visibility, permission_mode, owner_id
-		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7,
-			$8, $9, $10, $11, $12,
-			$13, $14, $15,
-			$16, $17, $18, $19, NULL, $20, $21, $22
-		)
-		RETURNING id
-	`,
-		targetWS, d.Name, d.AvatarURL, d.Description, d.Instructions, d.RuntimeMode, d.RuntimeID,
-		d.MaxConcurrentTasks, d.Model, d.ThinkingLevel, d.ServiceTier, d.ToolDetailsVisibility,
-		normalizeMMXArrayBytes(d.ConversationStarters), normalizeMMXStringSlice(d.ComposioToolkitAllowlist),
-		normalizeMMXArrayBytes(d.DisabledRuntimeSkills),
-		d.UseTiers, d.Role, d.Subtype, d.TierRole, d.Visibility, d.PermissionMode, d.OwnerID,
-	).Scan(&id)
+	// The query takes the workspace write fence (see LockWorkspaceForDelete).
+	// A copy starts with no environment, arguments, MCP config or account.
+	created, err := db.New(tx).CreateAgent(ctx, db.CreateAgentParams{
+		WorkspaceID:              targetWS,
+		Name:                     d.Name,
+		Description:              d.Description,
+		AvatarUrl:                d.AvatarURL,
+		RuntimeMode:              d.RuntimeMode,
+		RuntimeConfig:            []byte("{}"),
+		RuntimeID:                d.RuntimeID,
+		Visibility:               d.Visibility,
+		MaxConcurrentTasks:       d.MaxConcurrentTasks,
+		OwnerID:                  d.OwnerID,
+		Instructions:             d.Instructions,
+		CustomEnv:                []byte("{}"),
+		CustomArgs:               []byte("[]"),
+		Model:                    d.Model,
+		ThinkingLevel:            d.ThinkingLevel,
+		ServiceTier:              d.ServiceTier,
+		ConversationStarters:     normalizeMMXArrayBytes(d.ConversationStarters),
+		ComposioToolkitAllowlist: normalizeMMXStringSlice(d.ComposioToolkitAllowlist),
+		PermissionMode:           d.PermissionMode,
+		AccountMode:              "default",
+		UseTiers:                 pgtype.Bool{Bool: d.UseTiers, Valid: true},
+		Subtype:                  d.Subtype,
+		TierRole:                 d.TierRole,
+	})
 	if err != nil {
+		return pgtype.UUID{}, err
+	}
+	id := created.ID
+	if _, err := tx.Exec(ctx, `
+		UPDATE agent SET tool_details_visibility = $2, disabled_runtime_skills = $3, role = $4
+		WHERE id = $1
+	`, id, d.ToolDetailsVisibility, normalizeMMXArrayBytes(d.DisabledRuntimeSkills), d.Role); err != nil {
 		return id, err
 	}
 	if err := syncMMXAgentInvocationTarget(ctx, tx, src.ID, id, targetWS, d.PermissionMode); err != nil {
