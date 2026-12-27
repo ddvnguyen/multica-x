@@ -11,6 +11,51 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteMmxRunScoresByIssue = `-- name: DeleteMmxRunScoresByIssue :exec
+DELETE FROM mmx_run_score WHERE issue_id = $1
+`
+
+func (q *Queries) DeleteMmxRunScoresByIssue(ctx context.Context, issueID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMmxRunScoresByIssue, issueID)
+	return err
+}
+
+const deleteMmxRunScoresByWorkspace = `-- name: DeleteMmxRunScoresByWorkspace :exec
+DELETE FROM mmx_run_score WHERE workspace_id = $1
+`
+
+func (q *Queries) DeleteMmxRunScoresByWorkspace(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMmxRunScoresByWorkspace, workspaceID)
+	return err
+}
+
+const deleteMmxTaskIntakeByIssue = `-- name: DeleteMmxTaskIntakeByIssue :exec
+DELETE FROM mmx_task_intake WHERE issue_id = $1
+`
+
+func (q *Queries) DeleteMmxTaskIntakeByIssue(ctx context.Context, issueID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMmxTaskIntakeByIssue, issueID)
+	return err
+}
+
+const deleteMmxTaskIntakesByIssueIDs = `-- name: DeleteMmxTaskIntakesByIssueIDs :exec
+DELETE FROM mmx_task_intake WHERE issue_id = ANY($1::uuid[])
+`
+
+func (q *Queries) DeleteMmxTaskIntakesByIssueIDs(ctx context.Context, dollar_1 []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMmxTaskIntakesByIssueIDs, dollar_1)
+	return err
+}
+
+const deleteMmxTaskIntakesByWorkspace = `-- name: DeleteMmxTaskIntakesByWorkspace :exec
+DELETE FROM mmx_task_intake WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1)
+`
+
+func (q *Queries) DeleteMmxTaskIntakesByWorkspace(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteMmxTaskIntakesByWorkspace, workspaceID)
+	return err
+}
+
 const getMmxRunScoreByTask = `-- name: GetMmxRunScoreByTask :one
 SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, tier_id,
     model_id, model_quality, warm_session, complexity_tier,
@@ -256,8 +301,9 @@ func (q *Queries) ListMmxRunScores(ctx context.Context, arg ListMmxRunScoresPara
 	return items, nil
 }
 
-const rsiRollup = `-- name: RsiRollup :one
+const rsiRollup = `-- name: RsiRollup :many
 SELECT
+    complexity_tier,
     count(*)::bigint AS total_runs,
     COALESCE(avg(raw_score) FILTER (WHERE NOT infra_failure), 0)::double precision AS avg_raw_score,
     COALESCE(avg(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::double precision AS avg_model_adj,
@@ -266,6 +312,8 @@ SELECT
 FROM mmx_run_score
 WHERE workspace_id = $1
   AND created_at >= $2
+GROUP BY complexity_tier
+ORDER BY complexity_tier
 `
 
 type RsiRollupParams struct {
@@ -274,24 +322,39 @@ type RsiRollupParams struct {
 }
 
 type RsiRollupRow struct {
-	TotalRuns     int64   `json:"total_runs"`
-	AvgRawScore   float64 `json:"avg_raw_score"`
-	AvgModelAdj   float64 `json:"avg_model_adj"`
-	InfraFailures int64   `json:"infra_failures"`
-	AgentRuns     int64   `json:"agent_runs"`
+	ComplexityTier string  `json:"complexity_tier"`
+	TotalRuns      int64   `json:"total_runs"`
+	AvgRawScore    float64 `json:"avg_raw_score"`
+	AvgModelAdj    float64 `json:"avg_model_adj"`
+	InfraFailures  int64   `json:"infra_failures"`
+	AgentRuns      int64   `json:"agent_runs"`
 }
 
-func (q *Queries) RsiRollup(ctx context.Context, arg RsiRollupParams) (RsiRollupRow, error) {
-	row := q.db.QueryRow(ctx, rsiRollup, arg.WorkspaceID, arg.CreatedAt)
-	var i RsiRollupRow
-	err := row.Scan(
-		&i.TotalRuns,
-		&i.AvgRawScore,
-		&i.AvgModelAdj,
-		&i.InfraFailures,
-		&i.AgentRuns,
-	)
-	return i, err
+func (q *Queries) RsiRollup(ctx context.Context, arg RsiRollupParams) ([]RsiRollupRow, error) {
+	rows, err := q.db.Query(ctx, rsiRollup, arg.WorkspaceID, arg.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RsiRollupRow{}
+	for rows.Next() {
+		var i RsiRollupRow
+		if err := rows.Scan(
+			&i.ComplexityTier,
+			&i.TotalRuns,
+			&i.AvgRawScore,
+			&i.AvgModelAdj,
+			&i.InfraFailures,
+			&i.AgentRuns,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const skillToolUsage = `-- name: SkillToolUsage :many

@@ -11,17 +11,18 @@ import (
 // (and/or derived server-side) for one finished run. Accumulated in memory
 // during the run and flushed once at completion.
 type RunScoreInput struct {
-	TaskID         string
-	IssueID        string
-	WorkspaceID    string
-	AgentID        string
-	AgentRole      string
-	RuntimeID      string
-	TierID         string
-	ModelID        string
-	ModelQuality   string
-	WarmSession    bool
-	ComplexityTier string
+	TaskID          string
+	IssueID         string
+	WorkspaceID     string
+	AgentID         string
+	AgentRole       string
+	RuntimeID       string
+	TierID          string
+	ModelID         string
+	ModelQuality    string
+	ModelQualityNum float64 // numeric Q_m from model_tier.quality; 0 means unknown
+	WarmSession     bool
+	ComplexityTier  string
 
 	QueueWaitSec         float64
 	WallClockSec         float64
@@ -145,7 +146,7 @@ func ScoreRun(in RunScoreInput) (raw, expected, lift, modelAdj int, fit string) 
 	expectedByTier := map[string]int{"C1": 80, "C2": 75, "C3": 70, "C4": 65, "C5": 60}
 	exp, ok := expectedByTier[in.ComplexityTier]
 	if !ok {
-		exp = 70
+		exp = 0
 	}
 	expected = exp
 
@@ -176,8 +177,13 @@ func ScoreRun(in RunScoreInput) (raw, expected, lift, modelAdj int, fit string) 
 	raw = score
 
 	// retro adjustment capped [-30,+10] applied by caller; here just clamp raw.
-	lift = raw - expected
-	modelAdj = 70 + lift
+	if expected == 0 {
+		lift = 0
+		modelAdj = raw
+	} else {
+		lift = raw - expected
+		modelAdj = 70 + lift
+	}
 	if modelAdj < 0 {
 		modelAdj = 0
 	}
@@ -187,13 +193,17 @@ func ScoreRun(in RunScoreInput) (raw, expected, lift, modelAdj int, fit string) 
 
 	// model fit
 	fit = "good_fit"
-	if in.ModelQuality != "" {
-		// over-provisioned if cheap model scored high; heuristic.
-		if raw >= 85 && (in.ModelQuality == "haiku5.5" || in.ModelQuality == "flint-1.1[freebuff]") {
+	q := in.ModelQualityNum
+	if q <= 0 {
+		// unknown quality: do not guess fit
+		fit = "unknown"
+	} else {
+		if raw >= 85 && q < 60 {
 			fit = "over_provisioned"
-		}
-		if raw < 60 {
+		} else if raw < 60 && q >= 75 {
 			fit = "under_provisioned"
+		} else {
+			fit = "good_fit"
 		}
 	}
 	return
@@ -207,6 +217,20 @@ func RetroAdjust(current, delta int) int {
 	}
 	if v > 10 {
 		v = 10
+	}
+	return v
+}
+
+// RetroApply keeps the base (raw) score separate from the retro adjustment:
+// the base is never mutated by retro; the final is base + clamped adjustment.
+// adjustment must already be clamped via RetroAdjust before calling.
+func RetroApply(baseScore, adjustment int) int {
+	v := baseScore + adjustment
+	if v < 0 {
+		v = 0
+	}
+	if v > 100 {
+		v = 100
 	}
 	return v
 }

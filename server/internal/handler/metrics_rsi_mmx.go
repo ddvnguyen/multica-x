@@ -143,17 +143,41 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			since = t
 		}
 	}
-	row, err := h.Queries.RsiRollup(r.Context(), db.RsiRollupParams{WorkspaceID: wsID, CreatedAt: pgtype.Timestamptz{Time: since, Valid: true}})
+	rows, err := h.Queries.RsiRollup(r.Context(), db.RsiRollupParams{WorkspaceID: wsID, CreatedAt: pgtype.Timestamptz{Time: since, Valid: true}})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "rollup failed")
 		return
 	}
+	var totalRuns, infraFailures, agentRuns int64
+	var rawSum, adjSum float64
+	buckets := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		totalRuns += row.TotalRuns
+		infraFailures += row.InfraFailures
+		agentRuns += row.AgentRuns
+		rawSum += row.AvgRawScore * float64(row.TotalRuns)
+		adjSum += row.AvgModelAdj * float64(row.TotalRuns)
+		buckets = append(buckets, map[string]any{
+			"complexity_tier": row.ComplexityTier,
+			"total_runs":      row.TotalRuns,
+			"avg_raw_score":   row.AvgRawScore,
+			"avg_model_adj":   row.AvgModelAdj,
+			"infra_failures":  row.InfraFailures,
+			"agent_runs":      row.AgentRuns,
+		})
+	}
+	avgRaw, avgAdj := 0.0, 0.0
+	if totalRuns > 0 {
+		avgRaw = rawSum / float64(totalRuns)
+		avgAdj = adjSum / float64(totalRuns)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"total_runs":     row.TotalRuns,
-		"avg_raw_score":  row.AvgRawScore,
-		"avg_model_adj":  row.AvgModelAdj,
-		"infra_failures": row.InfraFailures,
-		"agent_runs":     row.AgentRuns,
+		"total_runs":     totalRuns,
+		"avg_raw_score":  avgRaw,
+		"avg_model_adj":  avgAdj,
+		"infra_failures": infraFailures,
+		"agent_runs":     agentRuns,
+		"by_complexity":  buckets,
 		"since":          since.Format(time.RFC3339),
 	})
 }
@@ -255,9 +279,27 @@ func (h *Handler) skillToolUsage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "usage failed")
 		return
 	}
-	out := make([]map[string]any, 0, len(rows))
+	out := make([]map[string]any, 0, len(rows)+2)
 	for _, row := range rows {
 		out = append(out, map[string]any{"kind": row.Kind, "name": row.Name, "runs": row.Runs})
+	}
+	// Also surface skill injection/load aggregates so the endpoint is not
+	// tool-only. Per-skill names are not stored in mmx_run_score yet.
+	scores, err := h.Queries.ListMmxRunScores(r.Context(), db.ListMmxRunScoresParams{WorkspaceID: wsID, LimitCount: 1000})
+	if err == nil {
+		var injectedRuns, loadedRuns int64
+		for _, sc := range scores {
+			if sc.SkillsInjected > 0 {
+				injectedRuns++
+			}
+			if sc.SkillsLoaded > 0 {
+				loadedRuns++
+			}
+		}
+		out = append(out,
+			map[string]any{"kind": "skill", "name": "skills_injected", "runs": injectedRuns},
+			map[string]any{"kind": "skill", "name": "skills_loaded", "runs": loadedRuns},
+		)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"usage": out})
 }

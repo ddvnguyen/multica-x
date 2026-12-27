@@ -163,8 +163,9 @@ WHERE workspace_id = $1
 ORDER BY created_at DESC
 LIMIT sqlc.arg('limit_count')::int;
 
--- name: RsiRollup :one
+-- name: RsiRollup :many
 SELECT
+    complexity_tier,
     count(*)::bigint AS total_runs,
     COALESCE(avg(raw_score) FILTER (WHERE NOT infra_failure), 0)::double precision AS avg_raw_score,
     COALESCE(avg(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::double precision AS avg_model_adj,
@@ -172,7 +173,9 @@ SELECT
     count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs
 FROM mmx_run_score
 WHERE workspace_id = $1
-  AND created_at >= $2;
+  AND created_at >= $2
+GROUP BY complexity_tier
+ORDER BY complexity_tier;
 
 -- name: SkillToolUsage :many
 SELECT
@@ -184,3 +187,18 @@ WHERE workspace_id = $1
 GROUP BY 1, 2
 ORDER BY runs DESC
 LIMIT 50;
+
+-- name: DeleteMmxRunScoresByWorkspace :exec
+DELETE FROM mmx_run_score WHERE workspace_id = $1;
+
+-- name: DeleteMmxTaskIntakesByIssueIDs :exec
+DELETE FROM mmx_task_intake WHERE issue_id = ANY($1::uuid[]);
+
+-- name: DeleteMmxRunScoresByIssue :exec
+DELETE FROM mmx_run_score WHERE issue_id = $1;
+
+-- name: DeleteMmxTaskIntakeByIssue :exec
+DELETE FROM mmx_task_intake WHERE issue_id = $1;
+
+-- name: DeleteMmxTaskIntakesByWorkspace :exec
+DELETE FROM mmx_task_intake WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1);

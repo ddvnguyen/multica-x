@@ -54,7 +54,7 @@ func TestComputeIntakeDeterministic(t *testing.T) {
 }
 
 func TestScoreRunPure(t *testing.T) {
-	in := RunScoreInput{ComplexityTier: "C3", ModelQuality: "sonnet-5.6[engineer]", IdentityScore: 80, CIFirstPass: true}
+	in := RunScoreInput{ComplexityTier: "C3", ModelQuality: "sonnet-5.6[engineer]", ModelQualityNum: 80, IdentityScore: 80, CIFirstPass: true}
 	raw, exp, lift, adj, fit := ScoreRun(in)
 	if raw < 0 || raw > 100 {
 		t.Fatalf("raw out of range: %d", raw)
@@ -71,6 +71,36 @@ func TestScoreRunPure(t *testing.T) {
 	if fit == "" {
 		t.Fatal("empty fit")
 	}
+	if fit != "good_fit" {
+		t.Fatalf("expected good_fit for high quality + mid score, got %s", fit)
+	}
+}
+
+func TestScoreRunUnknownQualityAndTier(t *testing.T) {
+	// Unknown numeric quality => fit must not guess.
+	raw, exp, lift, adj, fit := ScoreRun(RunScoreInput{ComplexityTier: "C3"})
+	if fit != "unknown" {
+		t.Fatalf("expected unknown fit when quality missing, got %s", fit)
+	}
+	if exp != 70 {
+		t.Fatalf("C3 expected should be 70, got %d", exp)
+	}
+	if lift != raw-exp {
+		t.Fatalf("lift mismatch: %d", lift)
+	}
+	_ = adj
+
+	// Unknown tier => no guessed expected/lift.
+	raw2, exp2, lift2, adj2, fit2 := ScoreRun(RunScoreInput{ComplexityTier: "", ModelQualityNum: 90})
+	if exp2 != 0 || lift2 != 0 {
+		t.Fatalf("unknown tier should not guess expected/lift: exp=%d lift=%d", exp2, lift2)
+	}
+	if adj2 != raw2 {
+		t.Fatalf("unknown tier adj should equal raw: adj=%d raw=%d", adj2, raw2)
+	}
+	if fit2 != "good_fit" && fit2 != "under_provisioned" && fit2 != "over_provisioned" {
+		t.Fatalf("numeric quality should produce a real fit, got %s", fit2)
+	}
 }
 
 func TestRetroAdjustClamp(t *testing.T) {
@@ -82,6 +112,23 @@ func TestRetroAdjustClamp(t *testing.T) {
 	}
 	if v := RetroAdjust(5, -2); v != 3 {
 		t.Fatalf("normal: %d", v)
+	}
+}
+
+func TestRetroApplyKeepsBaseSeparate(t *testing.T) {
+	base := 72
+	adj := RetroAdjust(0, 5)
+	final := RetroApply(base, adj)
+	if final != base+adj {
+		t.Fatalf("final should be base+adj: got %d want %d", final, base+adj)
+	}
+	// Re-applying the same adjustment must not double-count: base unchanged.
+	if RetroApply(base, adj) != final {
+		t.Fatal("retro apply not idempotent for identical inputs")
+	}
+	// Base score itself is never mutated by retro.
+	if base != 72 {
+		t.Fatal("base score mutated")
 	}
 }
 
