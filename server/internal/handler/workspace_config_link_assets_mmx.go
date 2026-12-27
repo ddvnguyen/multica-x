@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -389,7 +390,6 @@ type mmxAgentDesired struct {
 	Role                     pgtype.Text
 	Subtype                  string
 	TierRole                 pgtype.Text
-	ImplementsRoleID         pgtype.UUID
 	Visibility               string
 	PermissionMode           string
 	OwnerID                  pgtype.UUID
@@ -428,28 +428,9 @@ func mmxAgentMatches(row mmxAgentRow, d mmxAgentDesired) bool {
 		row.Role == d.Role &&
 		row.Subtype == d.Subtype &&
 		row.TierRole == d.TierRole &&
-		row.ImplementsRoleID == d.ImplementsRoleID &&
 		row.Visibility == d.Visibility &&
 		row.PermissionMode == d.PermissionMode &&
 		row.OwnerID == d.OwnerID
-}
-
-func loadMMXRoleTranslation(ctx context.Context, q mmxRowQuerier, targetWS pgtype.UUID) (map[string]pgtype.UUID, error) {
-	rows, err := q.Query(ctx, `SELECT source_role_id::text, id FROM tier_role WHERE workspace_id = $1 AND source_role_id IS NOT NULL`, targetWS)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]pgtype.UUID{}
-	for rows.Next() {
-		var src string
-		var id pgtype.UUID
-		if err := rows.Scan(&src, &id); err != nil {
-			return nil, err
-		}
-		out[src] = id
-	}
-	return out, rows.Err()
 }
 
 type mmxOwnerResolver struct {
@@ -527,7 +508,7 @@ func createMMXAgent(ctx context.Context, tx pgx.Tx, targetWS pgtype.UUID, src mm
 			$1, $2, $3, $4, $5, $6, $7,
 			$8, $9, $10, $11, $12,
 			$13, $14, $15,
-			$16, $17, $18, $19, $20, $21, $22, $23
+			$16, $17, $18, $19, NULL, $20, $21, $22
 		)
 		RETURNING id
 	`,
@@ -535,7 +516,7 @@ func createMMXAgent(ctx context.Context, tx pgx.Tx, targetWS pgtype.UUID, src mm
 		d.MaxConcurrentTasks, d.Model, d.ThinkingLevel, d.ServiceTier, d.ToolDetailsVisibility,
 		normalizeMMXArrayBytes(d.ConversationStarters), normalizeMMXStringSlice(d.ComposioToolkitAllowlist),
 		normalizeMMXArrayBytes(d.DisabledRuntimeSkills),
-		d.UseTiers, d.Role, d.Subtype, d.TierRole, d.ImplementsRoleID, d.Visibility, d.PermissionMode, d.OwnerID,
+		d.UseTiers, d.Role, d.Subtype, d.TierRole, d.Visibility, d.PermissionMode, d.OwnerID,
 	).Scan(&id)
 	if err != nil {
 		return id, err
@@ -553,16 +534,16 @@ func updateMMXAgent(ctx context.Context, tx pgx.Tx, targetAgentID pgtype.UUID, d
 			runtime_mode = $5, runtime_id = $6, max_concurrent_tasks = $7,
 			model = $8, thinking_level = $9, service_tier = $10, tool_details_visibility = $11,
 			conversation_starters = $12, composio_toolkit_allowlist = $13, disabled_runtime_skills = $14,
-			use_tiers = $15, role = $16, subtype = $17, tier_role = $18, implements_role_id = $19,
-			visibility = $20, permission_mode = $21, owner_id = $22, updated_at = now()
-		WHERE id = $23
+			use_tiers = $15, role = $16, subtype = $17, tier_role = $18,
+			visibility = $19, permission_mode = $20, owner_id = $21, updated_at = now()
+		WHERE id = $22
 	`,
 		d.Name, d.AvatarURL, d.Description, d.Instructions,
 		d.RuntimeMode, d.RuntimeID, d.MaxConcurrentTasks,
 		d.Model, d.ThinkingLevel, d.ServiceTier, d.ToolDetailsVisibility,
 		normalizeMMXArrayBytes(d.ConversationStarters), normalizeMMXStringSlice(d.ComposioToolkitAllowlist),
 		normalizeMMXArrayBytes(d.DisabledRuntimeSkills),
-		d.UseTiers, d.Role, d.Subtype, d.TierRole, d.ImplementsRoleID,
+		d.UseTiers, d.Role, d.Subtype, d.TierRole,
 		d.Visibility, d.PermissionMode, d.OwnerID, targetAgentID,
 	)
 	return err
@@ -598,10 +579,6 @@ func syncWorkspaceAgents(ctx context.Context, qtx *db.Queries, tx pgx.Tx, source
 			delete(tgtToSrc, tgtID)
 		}
 	}
-	roleMap, err := loadMMXRoleTranslation(ctx, tx, targetWS)
-	if err != nil {
-		return err
-	}
 	owners, err := loadMMXOwnerResolver(ctx, tx, targetWS)
 	if err != nil {
 		return err
@@ -611,12 +588,6 @@ func syncWorkspaceAgents(ctx context.Context, qtx *db.Queries, tx pgx.Tx, source
 		srcIDs[s.ID.String()] = true
 		resolvedOwner := owners.resolve(s.OwnerID)
 		translatedRuntime := translateAgentRuntime(ctx, qtx, s.RuntimeID, targetWS)
-		translatedRole := pgtype.UUID{}
-		if s.ImplementsRoleID.Valid {
-			if id, ok := roleMap[s.ImplementsRoleID.String()]; ok {
-				translatedRole = id
-			}
-		}
 		baseDesired := func(name string, owner pgtype.UUID) mmxAgentDesired {
 			return mmxAgentDesired{
 				Name:                     name,
@@ -637,7 +608,6 @@ func syncWorkspaceAgents(ctx context.Context, qtx *db.Queries, tx pgx.Tx, source
 				Role:                     s.Role,
 				Subtype:                  s.Subtype,
 				TierRole:                 s.TierRole,
-				ImplementsRoleID:         translatedRole,
 				Visibility:               s.Visibility,
 				PermissionMode:           s.PermissionMode,
 				OwnerID:                  owner,
@@ -655,7 +625,12 @@ func syncWorkspaceAgents(ctx context.Context, qtx *db.Queries, tx pgx.Tx, source
 			}
 			if existing.ArchivedAt.Valid {
 				if _, err := tx.Exec(ctx, `UPDATE agent SET archived_at = NULL, archived_by = NULL, updated_at = now() WHERE id = $1`, existing.ID); err != nil {
-					return err
+					var pgErr *pgconn.PgError
+					if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+						slog.Warn("sync agents: cannot unarchive copy, name in use", "agent", s.Name, "error", err)
+					} else {
+						return err
+					}
 				}
 			}
 			effName := s.Name
@@ -738,6 +713,38 @@ func syncWorkspaceAgents(ctx context.Context, qtx *db.Queries, tx pgx.Tx, source
 			}
 		}
 	}
+
+	// Translate implements_role_id (Role links) through the agent copy map in
+	// a pass after all agents are mapped: a Role agent can be newer than its
+	// implementer. A skipped (same-name) Role is bound to the target's
+	// same-named role agent.
+	srcAgentByID := map[string]mmxAgentRow{}
+	for _, s := range src {
+		srcAgentByID[s.ID.String()] = s
+	}
+	for srcAgentID, tgtAgentIDStr := range srcToTgt {
+		srcAg, ok := srcAgentByID[srcAgentID]
+		if !ok {
+			continue
+		}
+		tgtRole := pgtype.UUID{}
+		if srcAg.ImplementsRoleID.Valid {
+			roleSrcID := srcAg.ImplementsRoleID.String()
+			if mapped, ok := srcToTgt[roleSrcID]; ok {
+				tgtRole = parseUUID(mapped)
+			} else if roleSrc, ok := srcAgentByID[roleSrcID]; ok {
+				for _, t := range tgt {
+					if !t.ArchivedAt.Valid && strings.EqualFold(t.Name, roleSrc.Name) && t.Subtype == "role" {
+						tgtRole = t.ID
+						break
+					}
+				}
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE agent SET implements_role_id = $1, updated_at = now() WHERE id = $2`, tgtRole, parseUUID(tgtAgentIDStr)); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -772,9 +779,61 @@ func syncWorkspaceAgentAssociations(ctx context.Context, tx pgx.Tx, sourceWS, ta
 	if err := tierRows.Err(); err != nil {
 		return err
 	}
+	// source tier id -> name, and target tier name -> id (for skipped/same-name
+	// tiers that are not in the copy map).
+	srcTierName := map[string]string{}
+	srcTierRows, err := tx.Query(ctx, `SELECT id::text, name FROM model_tier WHERE workspace_id = $1`, sourceWS)
+	if err != nil {
+		return err
+	}
+	for srcTierRows.Next() {
+		var id, name string
+		if err := srcTierRows.Scan(&id, &name); err != nil {
+			srcTierRows.Close()
+			return err
+		}
+		srcTierName[id] = name
+	}
+	srcTierRows.Close()
+	if err := srcTierRows.Err(); err != nil {
+		return err
+	}
+	tgtTierByName := map[string]string{}
+	tgtTierRows, err := tx.Query(ctx, `SELECT id::text, name FROM model_tier WHERE workspace_id = $1`, targetWS)
+	if err != nil {
+		return err
+	}
+	for tgtTierRows.Next() {
+		var id, name string
+		if err := tgtTierRows.Scan(&id, &name); err != nil {
+			tgtTierRows.Close()
+			return err
+		}
+		tgtTierByName[strings.ToLower(name)] = id
+	}
+	tgtTierRows.Close()
+	if err := tgtTierRows.Err(); err != nil {
+		return err
+	}
 	skillSrcToTgt, _, err := loadMMXCopyMap(ctx, tx, targetWS, mmxCopyKindSkill)
 	if err != nil {
 		return err
+	}
+	srcSkillsList, err := listMMXSkills(ctx, tx, sourceWS)
+	if err != nil {
+		return err
+	}
+	tgtSkillsList, err := listMMXSkills(ctx, tx, targetWS)
+	if err != nil {
+		return err
+	}
+	srcSkillName := map[string]string{}
+	for _, s := range srcSkillsList {
+		srcSkillName[s.ID.String()] = s.Name
+	}
+	tgtSkillByName := map[string]string{}
+	for _, s := range tgtSkillsList {
+		tgtSkillByName[strings.ToLower(s.Name)] = s.ID.String()
 	}
 	for srcAgentID, tgtAgentIDStr := range agentSrcToTgt {
 		tgtAgentID := parseUUID(tgtAgentIDStr)
@@ -794,6 +853,11 @@ func syncWorkspaceAgentAssociations(ctx context.Context, tx pgx.Tx, sourceWS, ta
 			}
 			if tgtTier, ok := tierSrcToTgt[srcTier]; ok {
 				desiredTiers[tgtTier.String()] = tgtTier
+			} else if name, ok := srcTierName[srcTier]; ok {
+				if tgtID, ok := tgtTierByName[strings.ToLower(name)]; ok {
+					tid := parseUUID(tgtID)
+					desiredTiers[tid.String()] = tid
+				}
 			}
 		}
 		rows.Close()
@@ -853,6 +917,11 @@ func syncWorkspaceAgentAssociations(ctx context.Context, tx pgx.Tx, sourceWS, ta
 			if tgtSkillStr, ok := skillSrcToTgt[srcSkill]; ok {
 				tgtSkill := parseUUID(tgtSkillStr)
 				desiredSkills[tgtSkill.String()] = srcSkillLink{tgtSkill: tgtSkill, enabled: enabled}
+			} else if name, ok := srcSkillName[srcSkill]; ok {
+				if tgtSkillStr, ok := tgtSkillByName[strings.ToLower(name)]; ok {
+					tgtSkill := parseUUID(tgtSkillStr)
+					desiredSkills[tgtSkill.String()] = srcSkillLink{tgtSkill: tgtSkill, enabled: enabled}
+				}
 			}
 		}
 		rows.Close()
@@ -914,6 +983,10 @@ func syncWorkspaceAgentAssociations(ctx context.Context, tx pgx.Tx, sourceWS, ta
 			}
 			if tgtSkill, ok := skillSrcToTgt[srcSkill]; ok {
 				loadModes[tgtSkill] = mode
+			} else if name, ok := srcSkillName[srcSkill]; ok {
+				if tgtSkill, ok := tgtSkillByName[strings.ToLower(name)]; ok {
+					loadModes[tgtSkill] = mode
+				}
 			}
 		}
 		rows.Close()
@@ -1175,11 +1248,25 @@ func (h *Handler) RequireMmxManagedCopyGuard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Skip non-UUID ids (e.g. /api/skills/import) so we do not log a
+		// warning on every call and do not attempt a uuid cast.
+		parsedID, err := util.ParseUUID(id)
+		if err != nil {
+			next.ServeHTTP(w, r)
+			return
+		}
 		var sourceName string
 		table := "agent"
 		if kind == mmxCopyKindSkill {
 			table = "skill"
 		}
+		// Require membership of the copy's workspace before revealing the
+		// source workspace name, so a caller who only knows a copy UUID cannot
+		// learn the source workspace name.
+		uidStr := requestUserID(r)
+		uid, uidErr := util.ParseUUID(uidStr)
+		hasUser := uidStr != "" && uidErr == nil
+
 		query := `
 			SELECT ws.name
 			FROM ` + table + ` t
@@ -1188,9 +1275,14 @@ func (h *Handler) RequireMmxManagedCopyGuard(next http.Handler) http.Handler {
 			JOIN LATERAL jsonb_each_text(COALESCE(l.copies->'` + kind + `', '{}'::jsonb)) e(src, tgt) ON e.tgt = t.id::text
 			JOIN ` + table + ` s ON s.id = e.src::uuid AND s.workspace_id = l.source_workspace_id
 			WHERE t.id = $1::uuid
-			LIMIT 1
 		`
-		err := h.DB.QueryRow(r.Context(), query, id).Scan(&sourceName)
+		args := []any{parsedID}
+		if hasUser {
+			query += ` AND EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = t.workspace_id AND m.user_id = $2::uuid)`
+			args = append(args, uid)
+		}
+		query += ` LIMIT 1`
+		err = h.DB.QueryRow(r.Context(), query, args...).Scan(&sourceName)
 		if err == nil {
 			writeError(w, http.StatusConflict, "managed by "+sourceName)
 			return
