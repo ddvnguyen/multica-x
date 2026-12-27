@@ -16,7 +16,9 @@ rebinding, verification) is a later PR.
    `bun`, `claude`, `opencode`, `codebuddy`, `agy` and `pi` under `/opt/mmx/bin`.
    Node CLI entrypoints (`codebuddy`, `pi`) are staged with their package roots
    under `/opt/mmx/lib` and a small `node` wrapper, so they do not depend on
-   the Owner's home.
+   the Owner's home. Binaries and package trees are read as the Owner (never
+   as root), and `/opt/mmx` and `/opt/mmx/bin` are `0755` so `mmx-agent` can
+   traverse them.
 3. Copies **only named credential/config files** from the Owner's home into
    `/home/mmx-agent` (`0600`), never whole directory trees. Files are read as
    the Owner (`runuser -u ddv -- cat`), never as root, and symlinks in the

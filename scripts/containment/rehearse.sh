@@ -209,6 +209,15 @@ read_owner_file() {
   fi
 }
 
+owner_head2() {
+  local src="$1"
+  if [ "$(id -u)" -eq 0 ]; then
+    runuser -u "$OWNER_USER" -- head -c2 -- "$src" 2>/dev/null || true
+  else
+    head -c2 -- "$src" 2>/dev/null || true
+  fi
+}
+
 copy_creds_for() {
   local runtime="$1"; shift
   local pattern src dst rel count=0 skipped=0 tmp
@@ -267,13 +276,25 @@ copy_creds_for() {
 }
 
 stage_binary() {
-  local tool="$1" src="$2" tmp="$STAGE_BIN/.$tool.rehearse.$$"
-  cp -L -- "$src" "$tmp"
+  local tool="$1" src="$2" real tmp="$STAGE_BIN/.$tool.rehearse.$$"
+  real="$(readlink -f -- "$src" 2>/dev/null || true)"
+  if [ -z "$real" ] || [ ! -f "$real" ]; then
+    STAGE_NOTE="cannot resolve $src to a regular file"
+    return 1
+  fi
+  rm -f -- "$tmp"
+  ( umask 077; : > "$tmp" )
+  if ! read_owner_file "$real" "$tmp"; then
+    rm -f -- "$tmp"
+    STAGE_NOTE="cannot read $real as $OWNER_USER"
+    return 1
+  fi
   chown root:root "$tmp"
   chmod 0755 "$tmp"
   mv -f -- "$tmp" "$STAGE_BIN/$tool"
   printf '%s\n' "$STAGE_BIN/$tool" >> "$STAGED_LIST"
   STAGED_RESULTS="${STAGED_RESULTS}${tool}: staged from $src"$'\n'
+  return 0
 }
 
 # stage_node_package TOOL SRC
@@ -301,7 +322,23 @@ stage_node_package() {
   chmod 0755 "$STAGE_LIB"
   tmp="$STAGE_LIB/.$tool.rehearse.$$"
   rm -rf -- "$tmp"
-  cp -a -- "$pkg" "$tmp"
+  mkdir -- "$tmp"
+  chmod 0700 "$tmp"
+  local tar_rc=0
+  # Read the package tree as the Owner, never as root: a planted symlink in
+  # the Owner's home must not publish a root-only file under /opt/mmx/lib.
+  if [ "$(id -u)" -eq 0 ]; then
+    runuser -u "$OWNER_USER" -- tar -C "$pkg" -cf - . \
+      | tar -C "$tmp" -xf - --no-same-owner --no-same-permissions || tar_rc=$?
+  else
+    tar -C "$pkg" -cf - . \
+      | tar -C "$tmp" -xf - --no-same-owner --no-same-permissions || tar_rc=$?
+  fi
+  if [ "$tar_rc" -ne 0 ]; then
+    rm -rf -- "$tmp"
+    STAGE_NOTE="cannot read package $pkg as $OWNER_USER"
+    return 1
+  fi
   chown -R -h root:root "$tmp"
   find "$tmp" ! -type l -exec chmod go-w {} +
   mv -- "$tmp" "$dest"
@@ -323,11 +360,13 @@ stage_tools() {
   local tool src real rc
   local -a tools=(node multica gh caddy bun claude opencode codebuddy agy pi)
   local dir
-  for dir in "$STAGE_BIN" "$(dirname "$STAGE_BIN")"; do
-    if [ ! -d "$dir" ]; then mkdir -p "$dir"; fi
+  for dir in "$(dirname "$STAGE_BIN")" "$STAGE_BIN"; do
+    install -d -m 755 -- "$dir"
+    if [ "$(id -u)" -eq 0 ]; then
+      chown root:root "$dir"
+    fi
+    chmod 0755 "$dir"
   done
-  chown root:root "$STAGE_BIN"
-  chmod 0755 "$STAGE_BIN"
   for tool in "${tools[@]}"; do
     if [ -e "$STAGE_BIN/$tool" ]; then
       STAGED_RESULTS="${STAGED_RESULTS}${tool}: already present (left untouched)"$'\n'
@@ -342,7 +381,8 @@ stage_tools() {
       STAGED_RESULTS="${STAGED_RESULTS}${tool}: SKIPPED (resolved target is not a readable file: $src)"$'\n'
       continue
     fi
-    if [ "$(head -c2 -- "$real" 2>/dev/null || true)" = "#!" ]; then
+    STAGE_NOTE=""
+    if [ "$(owner_head2 "$real")" = "#!" ]; then
       rc=0
       stage_node_package "$tool" "$src" || rc=$?
       if [ "$rc" -eq 0 ]; then
@@ -351,7 +391,9 @@ stage_tools() {
         STAGED_RESULTS="${STAGED_RESULTS}${tool}: SKIPPED (${STAGE_NOTE})"$'\n'
       fi
     else
-      stage_binary "$tool" "$src"
+      if ! stage_binary "$tool" "$src"; then
+        STAGED_RESULTS="${STAGED_RESULTS}${tool}: SKIPPED (${STAGE_NOTE:-staging failed})"$'\n'
+      fi
     fi
   done
 }
@@ -425,13 +467,15 @@ apply() {
   # State and path lists live only in a root-owned 0700 directory: agent runs
   # (user ddv) must never be able to write a path that root later removes.
   containment_ensure_root_owned_dir "$PHASE1_ROOT"
-  umask 077
-  : > "$STAGED_LIST"
-  : > "$STAGED_TREES"
-  : > "$COPIED_LIST"
+  # Keep umask 077 scoped to the state/list files: stage_tools must create
+  # /opt/mmx and /opt/mmx/lib traversable (0755) for mmx-agent.
+  (
+    umask 077
+    : > "$STAGED_LIST"
+    : > "$STAGED_TREES"
+    : > "$COPIED_LIST"
+  )
   chmod 600 "$STAGED_LIST" "$STAGED_TREES" "$COPIED_LIST"
-  STAGE_LIB="$(dirname "$STAGE_BIN")/lib"
-  STAGED_TREES="$PHASE1_ROOT/staged-trees.txt"
   write_state
 
   local failures=0
@@ -545,11 +589,12 @@ apply() {
     ensure_agent_dir "$AGENT_HOME/.multica"
     ensure_agent_dir "$AGENT_HOME/.multica/profiles"
     ensure_agent_dir "$cfg_dir"
-    umask 077
-    printf '{"server_url":"%s","app_url":"%s","workspace_id":"%s","token":"%s"}\n' \
-      "$PHASE1_SERVER_URL" "${PHASE1_APP_URL:-$PHASE1_SERVER_URL}" "$PHASE1_WORKSPACE_ID" "$token" \
-      > "$cfg_dir/config.json"
-    umask 077
+    (
+      umask 077
+      printf '{"server_url":"%s","app_url":"%s","workspace_id":"%s","token":"%s"}\n' \
+        "$PHASE1_SERVER_URL" "${PHASE1_APP_URL:-$PHASE1_SERVER_URL}" "$PHASE1_WORKSPACE_ID" "$token" \
+        > "$cfg_dir/config.json"
+    )
     chown "$AGENT_USER:$AGENT_USER" "$cfg_dir/config.json"
     chmod 600 "$cfg_dir/config.json"
     printf '%s\n' "$cfg_dir/config.json" >> "$COPIED_LIST"

@@ -154,4 +154,123 @@ fi
 ) || fail "planted symlink test failed"
 pass "planted symlink in owner home is refused; real credential copied via owner read"
 
+# Tool staging must never copy owner paths as root: binaries are read through
+# read_owner_file and package trees through runuser tar.
+if grep -Fq 'cp -L --' "$SCRIPT"; then
+  fail "stage_binary still copies owner paths as root with cp -L"
+fi
+grep -Fq 'read_owner_file "$real" "$tmp"' "$SCRIPT" \
+  || fail "stage_binary must read the owner binary via read_owner_file"
+if grep -Fq 'cp -a -- "$pkg"' "$SCRIPT"; then
+  fail "stage_node_package still copies owner package tree as root with cp -a"
+fi
+grep -Fq 'runuser -u "$OWNER_USER" -- tar -C "$pkg" -cf - .' "$SCRIPT" \
+  || fail "stage_node_package must read the owner package tree via runuser tar"
+grep -Fq 'tar -C "$tmp" -xf - --no-same-owner --no-same-permissions' "$SCRIPT" \
+  || fail "stage_node_package extraction flags missing"
+pass "tool staging reads owner binaries and package trees as the owner"
+
+# Exercise stage_tools under umask 077 with a simulated root that delegates
+# reads to a runuser which refuses the secret targets (the Owner cannot read
+# them), and with a stubbed chown (the unprivileged test cannot chown root).
+(
+  PHASE1_LIB_ONLY=1
+  export PHASE1_LIB_ONLY
+  # shellcheck source=/dev/null
+  . "$SCRIPT"
+  chown() { return 0; }
+  id() { if [ "${1:-}" = "-u" ]; then echo 0; else command id "$@"; fi; }
+  owner_tool_dirs() { printf '%s\n' "$OWNER_HOME/.local/bin"; }
+  OWNER_USER="owner"
+  OWNER_HOME="$TMP/stage-owner"
+  AGENT_HOME="$TMP/stage-agent"
+  PHASE1_ROOT="$TMP/stage-state"
+  STAGE_BIN="$TMP/stage-opt/mmx/bin"
+  STAGE_LIB="$TMP/stage-opt/mmx/lib"
+  STAGED_LIST="$TMP/stage-staged-tools.txt"
+  STAGED_TREES="$TMP/stage-staged-trees.txt"
+  COPIED_LIST="$TMP/stage-copied.txt"
+  : > "$STAGED_LIST"
+  : > "$STAGED_TREES"
+  : > "$COPIED_LIST"
+  STAGED_RESULTS=""
+  mkdir -m 755 -p "$TMP/stage-opt" "$OWNER_HOME/.local/bin" \
+    "$TMP/secret-tree/bin" "$TMP/normal-pkg/bin" "$TMP/fakebin"
+  chmod 0700 "$TMP/stage-opt/mmx" 2>/dev/null || mkdir -m 700 -p "$TMP/stage-opt/mmx"
+  printf 'SECRET-BINARY' > "$TMP/root-secret"
+  chmod 600 "$TMP/root-secret"
+  ln -s "$TMP/root-secret" "$OWNER_HOME/.local/bin/gh"
+  printf '#!/bin/sh\necho ok\n' > "$TMP/secret-tree/bin/multica.js"
+  printf '{"name":"secret-tree"}\n' > "$TMP/secret-tree/package.json"
+  chmod 755 "$TMP/secret-tree/bin/multica.js"
+  ln -s "$TMP/secret-tree/bin/multica.js" "$OWNER_HOME/.local/bin/multica"
+  printf 'CADDY-BINARY' > "$OWNER_HOME/.local/bin/caddy"
+  printf '#!/bin/sh\necho ok\n' > "$TMP/normal-pkg/bin/opencode.js"
+  printf '{"name":"normal-pkg"}\n' > "$TMP/normal-pkg/package.json"
+  chmod 755 "$TMP/normal-pkg/bin/opencode.js"
+  ln -s "$TMP/normal-pkg/bin/opencode.js" "$OWNER_HOME/.local/bin/opencode"
+  cat > "$TMP/fakebin/runuser" <<'EOF'
+#!/bin/bash
+# Fake runuser: refuse root-only targets, run anything else as the caller.
+shift 3
+case "$*" in
+  "cat -- "*root-secret|"tar -C "*secret-tree*)
+    echo "fake runuser: permission denied" >&2; exit 1 ;;
+esac
+exec "$@"
+EOF
+  chmod 755 "$TMP/fakebin/runuser"
+  PATH="$TMP/fakebin:$PATH"
+  old_umask="$(umask)"
+  umask 077
+  stage_tools 2>"$TMP/stage-tools.err" || { cat "$TMP/stage-tools.err" >&2; echo "FAIL: stage_tools failed" >&2; exit 1; }
+  umask "$old_umask"
+  [ -d "$STAGE_BIN" ] || { echo "FAIL: stage_tools did not create STAGE_BIN" >&2; exit 1; }
+  # Both a pre-existing 0700 parent and a freshly created one must be 0755.
+  [ "$(stat -c '%a' "$TMP/stage-opt/mmx")" = 755 ] || {
+    echo "FAIL: pre-existing 0700 staged parent still $(stat -c '%a' "$TMP/stage-opt/mmx")" >&2; exit 1;
+  }
+  [ "$(stat -c '%a' "$STAGE_BIN")" = 755 ] || { echo "FAIL: STAGE_BIN is not 0755" >&2; exit 1; }
+  [ "$(stat -c '%a' "$STAGE_LIB")" = 755 ] || { echo "FAIL: STAGE_LIB is not 0755" >&2; exit 1; }
+  [ -x "$STAGE_BIN/caddy" ] || { echo "FAIL: owner binary caddy not staged executable" >&2; exit 1; }
+  [ "$(cat "$STAGE_BIN/caddy")" = "CADDY-BINARY" ] || { echo "FAIL: caddy content changed" >&2; exit 1; }
+  [ -f "$STAGE_LIB/opencode/package.json" ] || { echo "FAIL: owner package opencode not staged" >&2; exit 1; }
+  [ -x "$STAGE_BIN/opencode" ] || { echo "FAIL: opencode wrapper not executable" >&2; exit 1; }
+  [ "$(sed -n '2p' "$STAGE_BIN/opencode")" = "exec \"$STAGE_BIN/node\" \"$STAGE_LIB/opencode/bin/opencode.js\" \"\$@\"" ] || {
+    echo "FAIL: opencode wrapper target wrong: $(sed -n '2p' "$STAGE_BIN/opencode")" >&2; exit 1;
+  }
+  if [ -e "$STAGE_BIN/gh" ] || [ -e "$STAGE_LIB/multica" ] || [ -e "$STAGE_BIN/multica" ]; then
+    echo "FAIL: secret owner symlink target was staged" >&2; exit 1
+  fi
+  if grep -R -Fq 'SECRET-BINARY' "$TMP/stage-opt" 2>/dev/null; then
+    echo "FAIL: root-only secret leaked into staged tools" >&2; exit 1
+  fi
+  printf '%s' "$STAGED_RESULTS" | grep -Fq 'gh: SKIPPED' || {
+    echo "FAIL: refused binary not reported: $STAGED_RESULTS" >&2; exit 1;
+  }
+  printf '%s' "$STAGED_RESULTS" | grep -Fq 'multica: SKIPPED' || {
+    echo "FAIL: refused package not reported: $STAGED_RESULTS" >&2; exit 1;
+  }
+  grep -Fq "$STAGE_BIN/caddy" "$STAGED_LIST" || { echo "FAIL: caddy missing from STAGED_LIST" >&2; exit 1; }
+  grep -Fq "$STAGE_LIB/opencode" "$STAGED_TREES" || { echo "FAIL: opencode missing from STAGED_TREES" >&2; exit 1; }
+
+  # Fresh staged parent created under umask 077 must also be traversable.
+  mkdir -m 755 -p "$TMP/stage-opt2"
+  STAGE_BIN="$TMP/stage-opt2/mmx/bin"
+  STAGE_LIB="$TMP/stage-opt2/mmx/lib"
+  : > "$STAGED_LIST"
+  : > "$STAGED_TREES"
+  STAGED_RESULTS=""
+  old_umask="$(umask)"
+  umask 077
+  stage_tools 2>"$TMP/stage-tools2.err" || { cat "$TMP/stage-tools2.err" >&2; echo "FAIL: stage_tools (fresh dir) failed" >&2; exit 1; }
+  umask "$old_umask"
+  for d in "$TMP/stage-opt2/mmx" "$STAGE_BIN" "$STAGE_LIB"; do
+    [ "$(stat -c '%a' "$d")" = 755 ] || {
+      echo "FAIL: fresh staged dir $d mode $(stat -c '%a' "$d"), expected 0755" >&2; exit 1;
+    }
+  done
+) || fail "owner-read tool staging test failed"
+pass "tool staging reads owner paths as the owner, refuses secret targets, and keeps staged dirs traversable"
+
 echo "ALL REHEARSE TESTS PASSED"
