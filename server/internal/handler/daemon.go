@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -904,7 +903,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 	if len(req.FailedProfiles) > 0 {
 		hasLocalRuntime = true
 	}
-	if !h.secondDaemonAllowed() && !isQoderManagedDaemonID(req.DaemonID) && hasLocalRuntime && len(req.LegacyDaemonIDs) == 0 {
+	if !h.secondDaemonAllowed() && !isQoderManagedDaemonID(req.DaemonID) && hasLocalRuntime {
 		daemonRows, err := qtx.ListRuntimeOwnersByDaemon(r.Context(), db.ListRuntimeOwnersByDaemonParams{
 			WorkspaceID: wsUUID,
 			DaemonID:    strToText(req.DaemonID),
@@ -934,6 +933,19 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 					if devicePart(rt.DeviceInfo) != newDevice {
+						continue
+					}
+					// A registration that names this online daemon among its
+					// legacy identities is an identity migration of that same
+					// host, not a second daemon: let it through.
+					isLegacyMigration := false
+					for _, legacy := range req.LegacyDaemonIDs {
+						if strings.EqualFold(strings.TrimSpace(legacy), strings.TrimSpace(rt.DaemonID.String)) {
+							isLegacyMigration = true
+							break
+						}
+					}
+					if isLegacyMigration {
 						continue
 					}
 					slog.Warn("register: refused second daemon on same host",
@@ -9335,20 +9347,5 @@ func devicePart(info string) string {
 // secondDaemonAllowed reports whether the operator opted into allowing more
 // than one daemon per host in this workspace. Defaults to false.
 func (h *Handler) secondDaemonAllowed() bool {
-	if h.cfg.AllowSecondDaemonOnHost || h.cfg.AllowDuplicateDaemonOnHost || h.cfg.AllowMultipleDaemonsPerHost {
-		return true
-	}
-	for _, key := range []string{
-		"MULTICA_ALLOW_SECOND_DAEMON_ON_HOST",
-		"MULTICA_ALLOW_DUPLICATE_DAEMON_ON_HOST",
-		"MULTICA_ALLOW_MULTIPLE_DAEMONS_PER_HOST",
-		"ALLOW_SECOND_DAEMON_ON_HOST",
-		"ALLOW_DUPLICATE_DAEMON_ON_HOST",
-	} {
-		v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
-		if v == "1" || v == "true" || v == "yes" || v == "on" {
-			return true
-		}
-	}
-	return false
+	return h.cfg.AllowSecondDaemonOnHost
 }
