@@ -888,6 +888,78 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// One daemon per host (Owner directive 2026-12-27): refuse to create a
+	// second daemon on a host that already has an online daemon in this
+	// workspace, unless the operator opted in. Managed/cloud runtimes are
+	// exempt (they are not tied to a single host), and a re-registration of
+	// an existing daemon_id is always allowed.
+	hasLocalRuntime := false
+	for _, rt := range req.Runtimes {
+		if rt.RuntimeMode == "local" {
+			hasLocalRuntime = true
+			break
+		}
+	}
+	if len(req.FailedProfiles) > 0 {
+		hasLocalRuntime = true
+	}
+	if !h.secondDaemonAllowed() && !isQoderManagedDaemonID(req.DaemonID) && hasLocalRuntime {
+		daemonRows, err := qtx.ListRuntimeOwnersByDaemon(r.Context(), db.ListRuntimeOwnersByDaemonParams{
+			WorkspaceID: wsUUID,
+			DaemonID:    strToText(req.DaemonID),
+		})
+		if err != nil {
+			slog.Warn("register: daemon row lookup failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to register runtime")
+			return
+		}
+		if len(daemonRows) == 0 {
+			allRuntimes, err := qtx.ListAgentRuntimes(r.Context(), wsUUID)
+			if err != nil {
+				slog.Warn("register: runtime list failed", append(logger.RequestAttrs(r), "error", err)...)
+				writeError(w, http.StatusInternalServerError, "failed to register runtime")
+				return
+			}
+			newDevice := devicePart(req.DeviceName)
+			if newDevice != "" {
+				for _, rt := range allRuntimes {
+					if rt.DaemonID.String == req.DaemonID {
+						continue
+					}
+					if rt.RuntimeMode != "local" {
+						continue
+					}
+					if rt.Status != "online" {
+						continue
+					}
+					if devicePart(rt.DeviceInfo) != newDevice {
+						continue
+					}
+					// A registration that names this online daemon among its
+					// legacy identities is an identity migration of that same
+					// host, not a second daemon: let it through.
+					isLegacyMigration := false
+					for _, legacy := range req.LegacyDaemonIDs {
+						if strings.EqualFold(strings.TrimSpace(legacy), strings.TrimSpace(rt.DaemonID.String)) {
+							isLegacyMigration = true
+							break
+						}
+					}
+					if isLegacyMigration {
+						continue
+					}
+					slog.Warn("register: refused second daemon on same host",
+						"workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID,
+						"existing_daemon_id", rt.DaemonID.String, "device", newDevice)
+					writeError(w, http.StatusConflict, fmt.Sprintf(
+						"a daemon on this host is already registered in this workspace (daemon_id=%s); add the runtime to that daemon instead of registering a new one",
+						rt.DaemonID.String))
+					return
+				}
+			}
+		}
+	}
+
 	resp := make([]AgentRuntimeResponse, 0, len(req.Runtimes))
 	for _, runtime := range req.Runtimes {
 		provider := normalizeProvider(runtime.Type)
@@ -9259,4 +9331,21 @@ func gcTimePtr(ts pgtype.Timestamptz) *time.Time {
 	}
 	t := ts.Time
 	return &t
+}
+
+// devicePart extracts the host/device component from a stored device_info
+// value, which is formatted as "<device>" or "<device> · <version>". Only the
+// device part participates in the one-daemon-per-host comparison.
+func devicePart(info string) string {
+	info = strings.TrimSpace(info)
+	if i := strings.Index(info, " · "); i >= 0 {
+		return strings.TrimSpace(info[:i])
+	}
+	return info
+}
+
+// secondDaemonAllowed reports whether the operator opted into allowing more
+// than one daemon per host in this workspace. Defaults to false.
+func (h *Handler) secondDaemonAllowed() bool {
+	return h.cfg.AllowSecondDaemonOnHost
 }
