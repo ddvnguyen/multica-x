@@ -186,7 +186,7 @@ func registerAs(userID, daemonID string, legacyIDs ...string) *http.Request {
 	body := map[string]any{
 		"workspace_id": testWorkspaceID,
 		"daemon_id":    daemonID,
-		"device_name":  "ownership-test",
+		"device_name":  daemonID,
 		"runtimes":     []map[string]any{{"name": "claude", "type": "claude", "version": "test", "status": "online"}},
 	}
 	if len(legacyIDs) > 0 {
