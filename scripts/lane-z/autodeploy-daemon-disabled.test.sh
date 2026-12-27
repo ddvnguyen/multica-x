@@ -127,7 +127,7 @@ if ! unit_is_masked "$MULTICA_DAEMON_Z_UNIT"; then
   echo "expected masked unit before render-path check" >&2; exit 1
 fi
 # guarded render helper must leave the mask symlink intact
-render_daemon_unit "$REPO_ROOT/deploy/dsh-z/units/multica-daemon-z.service" "$MULTICA_DAEMON_Z_UNIT" \
+render_lane_daemon_unit "$REPO_ROOT/deploy/dsh-z/units/multica-daemon-z.service" "$MULTICA_DAEMON_Z_UNIT" \
   "LANE_HOME=$LANE_HOME" "RELEASE_DIR=$LANE_ROOT/multica-be" "DAEMON_ENV=$LANE_ROOT/data/multica-daemon-z.env"
 test -L "$UNIT_DIR/$MULTICA_DAEMON_Z_UNIT"
 test "$(readlink -f "$UNIT_DIR/$MULTICA_DAEMON_Z_UNIT")" = "/dev/null"

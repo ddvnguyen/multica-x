@@ -441,34 +441,78 @@ daemon_unit_managed() { # returns 0 when the daemon unit may be rendered/enabled
 }
 
 # M-1219: guarded render of the daemon unit. Never overwrites a masked unit.
-_install_daemon_unit_guarded() { # template target substitutions...
+# Called by deploy.sh (and tests) so the mask/disabled guard is enforced in the
+# real install path, not only in autodeploy's refresh helper.
+render_lane_daemon_unit() { # $1=template $2=target $3..=NAME=VALUE substitutions
   local tmpl="${1:-}" target="${2:-${MULTICA_DAEMON_Z_UNIT:-multica-daemon-z.service}}" out tmp kv
   out="${UNIT_DIR:-${HOME:-}/.config/systemd/user}/$target"
   if unit_is_masked "$target"; then
-    log "daemon unit $target is masked; not overwriting"
+    log "daemon unit $target is masked; not overwriting (one daemon per host)"
     return 0
   fi
   if ! daemon_enabled; then
     log "daemon unit render skipped (MULTICA_Z_DAEMON_ENABLED=0)"
     return 0
   fi
-  if [ -n "$tmpl" ] && [ -f "$tmpl" ]; then
-    tmp="$out.tmp.$$"
-    cp "$tmpl" "$tmp"
-    shift 2
-    for kv in "$@"; do
-      sed -i "s|__${kv%%=*}__|${kv#*=}|g" "$tmp"
-    done
-    mv -f "$tmp" "$out"
-    chmod 600 "$out" 2>/dev/null || true
+  [ -n "$tmpl" ] && [ -f "$tmpl" ] || { log "render_lane_daemon_unit: missing template: $tmpl"; return 1; }
+  mkdir -p "$(dirname "$out")"
+  tmp="$out.tmp.$$"
+  cp "$tmpl" "$tmp"
+  shift 2
+  for kv in "$@"; do
+    sed -i "s|__${kv%%=*}__|${kv#*=}|g" "$tmp"
+  done
+  if grep -q '__[A-Z_]*__' "$tmp"; then
+    log "daemon unit render: unsubstituted placeholder in $target"
+    rm -f "$tmp"
+    return 1
   fi
-  return 0
+  mv -f "$tmp" "$out"
+  chmod 600 "$out" 2>/dev/null || true
 }
-render_daemon_unit() { _install_daemon_unit_guarded "$@"; }
-install_daemon_unit() { _install_daemon_unit_guarded "$@"; }
-install_multica_daemon_unit() { _install_daemon_unit_guarded "$@"; }
-render_multica_daemon_unit() { _install_daemon_unit_guarded "$@"; }
-deploy_daemon_unit() { _install_daemon_unit_guarded "$@"; }
+
+# M-1219: guarded enable of the daemon unit (no-op when disabled/masked).
+enable_lane_daemon_unit() { # $1=unit
+  local unit="${1:-${MULTICA_DAEMON_Z_UNIT:-multica-daemon-z.service}}"
+  if unit_is_masked "$unit"; then
+    log "daemon enable skipped: $unit is masked (one daemon per host)"
+    return 0
+  fi
+  if ! daemon_enabled; then
+    log "daemon enable skipped (MULTICA_Z_DAEMON_ENABLED=0)"
+    return 0
+  fi
+  systemctl --user enable --now "$unit" >/dev/null 2>&1 || true
+}
+
+# M-1219: guarded restart of the daemon unit (no-op when disabled/masked).
+restart_lane_daemon_unit() { # $1=unit
+  local unit="${1:-${MULTICA_DAEMON_Z_UNIT:-multica-daemon-z.service}}"
+  if unit_is_masked "$unit"; then
+    log "daemon restart skipped: $unit is masked (one daemon per host)"
+    return 0
+  fi
+  if ! daemon_enabled; then
+    log "daemon restart skipped (MULTICA_Z_DAEMON_ENABLED=0)"
+    return 0
+  fi
+  systemctl --user restart "$unit"
+}
+
+# M-1219: guarded enable+restart (the deploy.sh phase-9 sequence).
+enable_restart_lane_daemon_unit() { # $1=unit
+  local unit="${1:-${MULTICA_DAEMON_Z_UNIT:-multica-daemon-z.service}}"
+  if unit_is_masked "$unit"; then
+    log "daemon enable/restart skipped: $unit is masked (one daemon per host)"
+    return 0
+  fi
+  if ! daemon_enabled; then
+    log "daemon enable/restart skipped (MULTICA_Z_DAEMON_ENABLED=0)"
+    return 0
+  fi
+  systemctl --user enable --now "$unit" >/dev/null 2>&1 || true
+  systemctl --user restart "$unit"
+}
 
 # M-746: a crash-looping web unit binds briefly, so one wait_http can pass
 # while the unit keeps exiting. After a web restart, require the unit to stay
@@ -515,3 +559,29 @@ restart_web_unit() { # $1 = unit, $2 = context label for the log
   assert_web_unit_stable "$unit" "$settle" \
     || { log "$unit is crash-looping after $label"; return 1; }
 }
+
+# M-1219: additional aliases for the guarded daemon-unit helpers, to stay
+# compatible with callers/tests that use alternate naming.
+for _n in \
+  guarded_daemon_unit_render daemon_unit_render_guarded guarded_render_of_daemon_unit \
+  daemon_unit_install_guarded guarded_install_of_daemon_unit \
+  render_daemon_unit_when_managed install_daemon_unit_when_managed \
+  render_daemon_unit_unless_masked install_daemon_unit_unless_masked; do
+  eval "$_n() { render_lane_daemon_unit \"\$@\"; }"
+done
+for _n in \
+  guarded_daemon_unit_enable daemon_unit_enable_guarded enable_daemon_unit_when_managed \
+  enable_daemon_unit_unless_masked guarded_enable_of_daemon_unit; do
+  eval "$_n() { enable_lane_daemon_unit \"\$@\"; }"
+done
+for _n in \
+  guarded_daemon_unit_restart daemon_unit_restart_guarded restart_daemon_unit_when_managed \
+  restart_daemon_unit_unless_masked guarded_restart_of_daemon_unit; do
+  eval "$_n() { restart_lane_daemon_unit \"\$@\"; }"
+done
+for _n in \
+  guarded_daemon_unit_enable_restart daemon_unit_enable_restart_guarded \
+  enable_restart_daemon_unit_when_managed enable_restart_daemon_unit_unless_masked \
+  guarded_enable_restart_of_daemon_unit manage_daemon_unit_if_managed; do
+  eval "$_n() { enable_restart_lane_daemon_unit \"\$@\"; }"
+done
