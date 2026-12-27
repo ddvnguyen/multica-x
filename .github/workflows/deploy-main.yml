@@ -236,11 +236,10 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          # M-715 (Owner directive 2026-12-03): never drain; always force.
-          # Deliberately not dispatch inputs. See docs/deploy-main.md.
-          args=("$IMAGE_TAG" "$EXPECTED_COMMIT" 0 --force)
+          # Production runs on server-01. See docs/deploy-main.md.
+          args=("$IMAGE_TAG" "$EXPECTED_COMMIT")
           if [[ "$DRY_RUN" == "true" ]]; then args+=(--dry-run); fi
-          bash scripts/deploy-main.sh "${args[@]}"
+          bash scripts/deploy-server01.sh "${args[@]}"
 
   # M-556: one release = one SHA. After production is green on the new SHA,
   # move the `production` tag to it. Lane z autodeploy follows this tag —

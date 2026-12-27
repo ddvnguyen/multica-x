@@ -1,5 +1,16 @@
 # Main stack deploy
 
+## Production is on server-01 (2026-12-27)
+
+The workflow builds on server-00 and then runs
+`scripts/deploy-server01.sh <tag> <sha> [--dry-run]`, which imports the images
+on server-01, backs up the database, rebuilds `app-live` and `web-live`, checks
+health, and rebuilds the previous images if a check fails. It first refuses
+(dry run included) unless uploads are in S3 or on an attached disk, because a
+rebuild wipes the container root disk. Daemons on other
+hosts are updated separately. The sections below that describe
+`deploy-main.sh` apply to the old server-00 stack only.
+
 `deploy-main.yml` manually builds (or uses staged) backend and web images, then
 deploys them with `scripts/deploy-main.sh`. The deploy job runs on a dedicated
 host runner because it must control Podman and `systemctl --user`; never run it
