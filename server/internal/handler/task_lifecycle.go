@@ -335,6 +335,7 @@ func (h *Handler) rerunIssue(w http.ResponseWriter, r *http.Request, issue db.Is
 		return
 	}
 	h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID, actedAt)
+	h.recordAgentTokenActing(r.Context(), workspaceID, uuidToString(issue.ID), "")
 	freshStr := "false"
 	if fresh {
 		freshStr = "true"

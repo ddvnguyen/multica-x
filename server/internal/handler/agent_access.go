@@ -259,7 +259,7 @@ func (h *Handler) invokeOriginatorFromRequest(r *http.Request, actorType, actorI
 			}
 		}
 	}
-	return ""
+	return actingOriginatorFromRequest(r)
 }
 
 // requestRepresentsUser reports whether a request may reach data private to

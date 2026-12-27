@@ -2803,7 +2803,6 @@ ORDER BY
 		}
 	}
 	h.hydrateIssueRunStampPtrs(ctx, wsUUID, flat)
-
 	writeJSON(w, http.StatusOK, GroupedIssuesResponse{Groups: groups, CreatedByUserID: r.URL.Query().Get("created_by_user_id")})
 }
 
@@ -2873,7 +2872,6 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	// list / board / inbox, so a reload or view switch never shows a different
 	// tier (or none).
 	h.hydrateIssueRunStampPtrs(r.Context(), issue.WorkspaceID, []*IssueResponse{&resp})
-
 	if writeQueryCancellation(w, r, r.Context().Err()) {
 		return
 	}
@@ -4180,7 +4178,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.PRAutoCompleteDisabled {
 		h.recordPRAutoCompleteActivity(r.Context(), issue, creatorType, actualCreatorID, true)
 	}
-	resp.RunOutcome = h.createIssueRunOutcome(r, issue, res.AssignedTaskID, req.SuppressRun, creatorType, actualCreatorID, workspaceID)
+	h.applyCreateIssueRunOutcome(&resp, res, req.SuppressRun, creatorType, actualCreatorID, r)
 	h.processChildEvents(r.Context(), issue.ParentIssueID)
 	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
 }
@@ -4581,7 +4579,6 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "thread issues cannot be modified")
 		return
 	}
-
 	// Read body as raw bytes so we can detect which fields were explicitly sent.
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -5166,7 +5163,6 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// M-999: the update response carries the same bound-identity tier stamp as
 	// the list / detail responses, so an optimistic row update never drops it.
 	h.hydrateIssueRunStampPtrs(r.Context(), issue.WorkspaceID, []*IssueResponse{&resp})
-
 	// The broadcast reaches every member; the caller's own copy names the
 	// original only when the caller can see it.
 	if resp.DuplicateOf != nil {
@@ -5849,7 +5845,6 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			skip(issueID, identifier, "thread_issue", "thread issues cannot be modified")
 			continue
 		}
-
 		params := db.UpdateIssueParams{
 			SourceTaskID:  h.wakeupSourceTaskID(r),
 			ID:            prevIssue.ID,
@@ -6336,7 +6331,6 @@ func (h *Handler) BatchDeleteIssues(w http.ResponseWriter, r *http.Request) {
 			results = append(results, batchIssueResult{IssueID: issueID, Outcome: batchOutcomeSkipped, Code: "thread_issue", Message: "thread issues cannot be deleted"})
 			continue
 		}
-
 		issues = append(issues, issue)
 		excludedIDs = append(excludedIDs, issue.ID)
 		outcome := batchOutcomeDeleted

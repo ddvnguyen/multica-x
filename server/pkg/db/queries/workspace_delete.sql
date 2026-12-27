@@ -395,6 +395,7 @@ deleted_agent_github_token_audits AS (
 -- broker audit rows. A workspace deleted while an agent still holds a live
 -- token must remove the token too, or it stays revocable-by-hash after its
 -- workspace is gone. Without this row the row lingers until its own expiry.
+deleted_agent_token_acting_records AS (DELETE FROM agent_token_acting_record WHERE workspace_id = $1),
 deleted_agent_tokens AS (
     DELETE FROM agent_token WHERE workspace_id = $1
 ),
