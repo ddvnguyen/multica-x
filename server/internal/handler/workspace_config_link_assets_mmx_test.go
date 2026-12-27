@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -785,5 +786,220 @@ func TestWorkspaceConfigLink_FlagOffSkipsCopyAndGuard(t *testing.T) {
 	testPool.QueryRow(ctx, `SELECT count(*) FROM skill WHERE workspace_id = $1 AND name = 'off-skill'`, tgt).Scan(&n)
 	if n != 0 {
 		t.Fatalf("sync copied with flag off: %d", n)
+	}
+}
+
+func TestWorkspaceConfigLink_RolePlusImplementer(t *testing.T) {
+	ctx := context.Background()
+	owner := newLinkTestUser(t)
+	src := newLinkWorkspace(t, owner, "owner")
+	tgt := newLinkWorkspace(t, owner, "owner")
+
+	var srcRole string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent (workspace_id, name, description, runtime_mode, visibility, permission_mode,
+			max_concurrent_tasks, owner_id, subtype, tier_role)
+		VALUES ($1, 'src-role', 'src-role description', 'local', 'workspace', 'private', 1, $2, 'role', 'engineer')
+		RETURNING id
+	`, src, owner).Scan(&srcRole); err != nil {
+		t.Fatalf("insert source role: %v", err)
+	}
+	srcImpl := linkInsertAgent(t, src, "src-impl", linkAgentOpts{OwnerID: owner, Visibility: "workspace"})
+	if _, err := testPool.Exec(ctx, `UPDATE agent SET implements_role_id = $1 WHERE id = $2`, srcRole, srcImpl); err != nil {
+		t.Fatalf("set implements_role_id: %v", err)
+	}
+
+	dbfx.Exec(t, `INSERT INTO workspace_config_link (workspace_id, source_workspace_id) VALUES ($1, $2)`, tgt, src)
+	if err := syncWorkspaceConfig(ctx, testHandler, parseUUID(src), parseUUID(tgt)); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	var tgtRole, tgtImpl string
+	if err := testPool.QueryRow(ctx, `SELECT id FROM agent WHERE workspace_id = $1 AND name = 'src-role'`, tgt).Scan(&tgtRole); err != nil {
+		t.Fatalf("target role missing: %v", err)
+	}
+	if err := testPool.QueryRow(ctx, `SELECT id FROM agent WHERE workspace_id = $1 AND name = 'src-impl'`, tgt).Scan(&tgtImpl); err != nil {
+		t.Fatalf("target implementer missing: %v", err)
+	}
+	var implRole pgtype.UUID
+	if err := testPool.QueryRow(ctx, `SELECT implements_role_id FROM agent WHERE id = $1`, tgtImpl).Scan(&implRole); err != nil {
+		t.Fatalf("scan implements_role_id: %v", err)
+	}
+	if !implRole.Valid || implRole.String() != tgtRole {
+		t.Fatalf("implementer role link = %v, want %s", implRole, tgtRole)
+	}
+
+	// Skipped role: a same-named role already in target keeps its id and the
+	// implementer binds to it.
+	src2 := newLinkWorkspace(t, owner, "owner")
+	tgt2 := newLinkWorkspace(t, owner, "owner")
+	var srcRole2 string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent (workspace_id, name, description, runtime_mode, visibility, permission_mode,
+			max_concurrent_tasks, owner_id, subtype, tier_role)
+		VALUES ($1, 'shared-role', 'd', 'local', 'workspace', 'private', 1, $2, 'role', 'engineer')
+		RETURNING id
+	`, src2, owner).Scan(&srcRole2); err != nil {
+		t.Fatal(err)
+	}
+	srcImpl2 := linkInsertAgent(t, src2, "impl2", linkAgentOpts{OwnerID: owner, Visibility: "workspace"})
+	if _, err := testPool.Exec(ctx, `UPDATE agent SET implements_role_id = $1 WHERE id = $2`, srcRole2, srcImpl2); err != nil {
+		t.Fatal(err)
+	}
+	// pre-existing target role with the same name (skip case)
+	var tgtRole2 string
+	if err := testPool.QueryRow(ctx, `
+		INSERT INTO agent (workspace_id, name, description, runtime_mode, visibility, permission_mode,
+			max_concurrent_tasks, owner_id, subtype, tier_role)
+		VALUES ($1, 'shared-role', 'd', 'local', 'workspace', 'private', 1, $2, 'role', 'engineer')
+		RETURNING id
+	`, tgt2, owner).Scan(&tgtRole2); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Exec(t, `INSERT INTO workspace_config_link (workspace_id, source_workspace_id) VALUES ($1, $2)`, tgt2, src2)
+	if err := syncWorkspaceConfig(ctx, testHandler, parseUUID(src2), parseUUID(tgt2)); err != nil {
+		t.Fatalf("sync2: %v", err)
+	}
+	var tgtImpl2 string
+	if err := testPool.QueryRow(ctx, `SELECT id FROM agent WHERE workspace_id = $1 AND name = 'impl2'`, tgt2).Scan(&tgtImpl2); err != nil {
+		t.Fatalf("target impl2 missing: %v", err)
+	}
+	var implRole2 pgtype.UUID
+	if err := testPool.QueryRow(ctx, `SELECT implements_role_id FROM agent WHERE id = $1`, tgtImpl2).Scan(&implRole2); err != nil {
+		t.Fatal(err)
+	}
+	if !implRole2.Valid || implRole2.String() != tgtRole2 {
+		t.Fatalf("skipped-role link = %v, want %s", implRole2, tgtRole2)
+	}
+}
+
+func TestWorkspaceConfigLink_SameNameTierSkillAtSkip(t *testing.T) {
+	ctx := context.Background()
+	owner := newLinkTestUser(t)
+
+	// --- new agent case ---
+	src := newLinkWorkspace(t, owner, "owner")
+	tgt := newLinkWorkspace(t, owner, "owner")
+
+	srcRT := linkInsertRuntime(t, src, owner, "sn-new", "codebuddy")
+	_ = linkInsertRuntime(t, tgt, owner, "sn-new", "codebuddy")
+
+	// same-named tier and skill in target (skip scenario, not copied)
+	var tgtTier, tgtSkill string
+	if err := testPool.QueryRow(ctx, `INSERT INTO model_tier (workspace_id, name, idx, provider, model, enabled) VALUES ($1,'fast',0,'p','m',true) RETURNING id`, tgt).Scan(&tgtTier); err != nil {
+		t.Fatal(err)
+	}
+	tgtSkill = linkInsertSkill(t, tgt, "planner", "target content", nil)
+
+	// source side
+	var srcTier string
+	if err := testPool.QueryRow(ctx, `INSERT INTO model_tier (workspace_id, name, idx, provider, model, enabled) VALUES ($1,'fast',0,'p','m',true) RETURNING id`, src).Scan(&srcTier); err != nil {
+		t.Fatal(err)
+	}
+	srcSkill := linkInsertSkill(t, src, "planner", "source content", nil)
+	srcAgent := linkInsertAgent(t, src, "worker", linkAgentOpts{RuntimeID: srcRT, OwnerID: owner, Visibility: "workspace", UseTiers: true})
+	dbfx.Exec(t, `INSERT INTO agent_tier (agent_id, tier_id) VALUES ($1, $2)`, srcAgent, srcTier)
+	dbfx.Exec(t, `INSERT INTO agent_skill (agent_id, skill_id, enabled) VALUES ($1, $2, true)`, srcAgent, srcSkill)
+
+	dbfx.Exec(t, `INSERT INTO workspace_config_link (workspace_id, source_workspace_id) VALUES ($1, $2)`, tgt, src)
+	if err := syncWorkspaceConfig(ctx, testHandler, parseUUID(src), parseUUID(tgt)); err != nil {
+		t.Fatalf("sync new: %v", err)
+	}
+	var newAgent string
+	if err := testPool.QueryRow(ctx, `SELECT id FROM agent WHERE workspace_id = $1 AND name = 'worker'`, tgt).Scan(&newAgent); err != nil {
+		t.Fatalf("new agent missing: %v", err)
+	}
+	// tier bound to target's same-named tier
+	var tierCount int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM agent_tier WHERE agent_id = $1 AND tier_id = $2`, newAgent, tgtTier).Scan(&tierCount)
+	if tierCount != 1 {
+		t.Fatalf("new agent missing same-name tier binding: %d", tierCount)
+	}
+	var skillCount int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM agent_skill WHERE agent_id = $1 AND skill_id = $2`, newAgent, tgtSkill).Scan(&skillCount)
+	if skillCount != 1 {
+		t.Fatalf("new agent missing same-name skill binding: %d", skillCount)
+	}
+
+	// --- adopted agent case ---
+	src2 := newLinkWorkspace(t, owner, "owner")
+	tgt2 := newLinkWorkspace(t, owner, "owner")
+	srcRT2 := linkInsertRuntime(t, src2, owner, "sn-adopt", "codebuddy")
+	tgtRT2 := linkInsertRuntime(t, tgt2, owner, "sn-adopt", "codebuddy")
+
+	var tgtTier2, tgtSkill2 string
+	if err := testPool.QueryRow(ctx, `INSERT INTO model_tier (workspace_id, name, idx, provider, model, enabled) VALUES ($1,'fast',0,'p','m',true) RETURNING id`, tgt2).Scan(&tgtTier2); err != nil {
+		t.Fatal(err)
+	}
+	tgtSkill2 = linkInsertSkill(t, tgt2, "planner", "target content", nil)
+	// pre-existing target agent (adopt)
+	tgtAgent2 := linkInsertAgent(t, tgt2, "worker", linkAgentOpts{RuntimeID: tgtRT2, OwnerID: owner, Visibility: "workspace", UseTiers: true})
+
+	var srcTier2 string
+	if err := testPool.QueryRow(ctx, `INSERT INTO model_tier (workspace_id, name, idx, provider, model, enabled) VALUES ($1,'fast',0,'p','m',true) RETURNING id`, src2).Scan(&srcTier2); err != nil {
+		t.Fatal(err)
+	}
+	srcSkill2 := linkInsertSkill(t, src2, "planner", "source content", nil)
+	srcAgent2 := linkInsertAgent(t, src2, "worker", linkAgentOpts{RuntimeID: srcRT2, OwnerID: owner, Visibility: "workspace", UseTiers: true})
+	dbfx.Exec(t, `INSERT INTO agent_tier (agent_id, tier_id) VALUES ($1, $2)`, srcAgent2, srcTier2)
+	dbfx.Exec(t, `INSERT INTO agent_skill (agent_id, skill_id, enabled) VALUES ($1, $2, true)`, srcAgent2, srcSkill2)
+
+	dbfx.Exec(t, `INSERT INTO workspace_config_link (workspace_id, source_workspace_id) VALUES ($1, $2)`, tgt2, src2)
+	opts := syncOptions{AdoptAgents: map[string]bool{"worker": true}, AdoptSkills: map[string]bool{"planner": true}}
+	if err := syncWorkspaceConfigWithOptions(ctx, testHandler, parseUUID(src2), parseUUID(tgt2), opts); err != nil {
+		t.Fatalf("sync adopt: %v", err)
+	}
+	// adopted agent keeps id and gains same-name tier/skill binding
+	var tierCount2 int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM agent_tier WHERE agent_id = $1 AND tier_id = $2`, tgtAgent2, tgtTier2).Scan(&tierCount2)
+	if tierCount2 != 1 {
+		t.Fatalf("adopted agent missing same-name tier binding: %d", tierCount2)
+	}
+	var skillCount2 int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM agent_skill WHERE agent_id = $1 AND skill_id = $2`, tgtAgent2, tgtSkill2).Scan(&skillCount2)
+	if skillCount2 != 1 {
+		t.Fatalf("adopted agent missing same-name skill binding: %d", skillCount2)
+	}
+}
+
+func TestWorkspaceConfigLink_UnarchiveNameTakenStillCommits(t *testing.T) {
+	ctx := context.Background()
+	owner := newLinkTestUser(t)
+	src := newLinkWorkspace(t, owner, "owner")
+	tgt := newLinkWorkspace(t, owner, "owner")
+
+	srcAgent := linkInsertAgent(t, src, "worker", linkAgentOpts{OwnerID: owner, Visibility: "workspace"})
+	dbfx.Exec(t, `INSERT INTO workspace_config_link (workspace_id, source_workspace_id) VALUES ($1, $2)`, tgt, src)
+	if err := syncWorkspaceConfig(ctx, testHandler, parseUUID(src), parseUUID(tgt)); err != nil {
+		t.Fatalf("initial sync: %v", err)
+	}
+
+	// Archive source -> copy archived.
+	if _, err := testPool.Exec(ctx, `UPDATE agent SET archived_at = now() WHERE id = $1`, srcAgent); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncWorkspaceConfig(ctx, testHandler, parseUUID(src), parseUUID(tgt)); err != nil {
+		t.Fatalf("archive sync: %v", err)
+	}
+
+	// Another active agent in target holds the copy's name.
+	linkInsertAgent(t, tgt, "worker", linkAgentOpts{OwnerID: owner, Visibility: "workspace"})
+
+	// Restore source.
+	if _, err := testPool.Exec(ctx, `UPDATE agent SET archived_at = NULL WHERE id = $1`, srcAgent); err != nil {
+		t.Fatal(err)
+	}
+	// Add a skill to verify the rest of the sync commits.
+	linkInsertSkill(t, src, "unarchive-skill", "content", nil)
+
+	if err := syncWorkspaceConfig(ctx, testHandler, parseUUID(src), parseUUID(tgt)); err != nil {
+		t.Fatalf("restore sync should not fail: %v", err)
+	}
+	var n int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM skill WHERE workspace_id = $1 AND name = 'unarchive-skill'`, tgt).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("rest of sync did not commit: skill count=%d", n)
 	}
 }

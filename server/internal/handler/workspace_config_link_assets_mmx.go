@@ -624,11 +624,21 @@ func syncWorkspaceAgents(ctx context.Context, qtx *db.Queries, tx pgx.Tx, source
 				continue
 			}
 			if existing.ArchivedAt.Valid {
-				if _, err := tx.Exec(ctx, `UPDATE agent SET archived_at = NULL, archived_by = NULL, updated_at = now() WHERE id = $1`, existing.ID); err != nil {
+				sp, spErr := tx.Begin(ctx)
+				if spErr != nil {
+					return spErr
+				}
+				_, err := sp.Exec(ctx, `UPDATE agent SET archived_at = NULL, archived_by = NULL, updated_at = now() WHERE id = $1`, existing.ID)
+				if err != nil {
+					_ = sp.Rollback(ctx)
 					var pgErr *pgconn.PgError
 					if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 						slog.Warn("sync agents: cannot unarchive copy, name in use", "agent", s.Name, "error", err)
 					} else {
+						return err
+					}
+				} else {
+					if err := sp.Commit(ctx); err != nil {
 						return err
 					}
 				}
@@ -1265,8 +1275,10 @@ func (h *Handler) RequireMmxManagedCopyGuard(next http.Handler) http.Handler {
 		// learn the source workspace name.
 		uidStr := requestUserID(r)
 		uid, uidErr := util.ParseUUID(uidStr)
-		hasUser := uidStr != "" && uidErr == nil
-
+		if uidStr == "" || uidErr != nil {
+			next.ServeHTTP(w, r)
+			return
+		}
 		query := `
 			SELECT ws.name
 			FROM ` + table + ` t
@@ -1277,10 +1289,8 @@ func (h *Handler) RequireMmxManagedCopyGuard(next http.Handler) http.Handler {
 			WHERE t.id = $1::uuid
 		`
 		args := []any{parsedID}
-		if hasUser {
-			query += ` AND EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = t.workspace_id AND m.user_id = $2::uuid)`
-			args = append(args, uid)
-		}
+		query += ` AND EXISTS (SELECT 1 FROM member m WHERE m.workspace_id = t.workspace_id AND m.user_id = $2::uuid)`
+		args = append(args, uid)
 		query += ` LIMIT 1`
 		err = h.DB.QueryRow(r.Context(), query, args...).Scan(&sourceName)
 		if err == nil {
