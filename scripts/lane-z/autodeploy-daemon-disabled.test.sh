@@ -152,4 +152,43 @@ refresh_lane_daemon_after_deploy "$TARGET_SHA"
 assert_restarted
 test ! -f "$(daemon_refresh_pending_file)"
 
+# Case 4: enable_restart_lane_daemon_unit (default disabled) -> no enable/restart.
+: > "$calls"
+rm -f "$UNIT_DIR/$MULTICA_DAEMON_Z_UNIT"
+unset MULTICA_Z_DAEMON_ENABLED
+test ! -e "$UNIT_DIR/$MULTICA_DAEMON_Z_UNIT"
+enable_restart_lane_daemon_unit "$MULTICA_DAEMON_Z_UNIT"
+if grep -q 'systemctl --user enable' "$calls"; then
+  echo "expected no daemon enable, got:" >&2; cat "$calls" >&2; exit 1
+fi
+if grep -q 'systemctl --user restart multica-daemon-z.service' "$calls"; then
+  echo "expected no daemon restart, got:" >&2; cat "$calls" >&2; exit 1
+fi
+
+# Case 5: masked -> no enable/restart, mask stays /dev/null.
+: > "$calls"
+ln -sfn /dev/null "$UNIT_DIR/$MULTICA_DAEMON_Z_UNIT"
+export MULTICA_Z_DAEMON_ENABLED=1
+enable_restart_lane_daemon_unit "$MULTICA_DAEMON_Z_UNIT"
+if grep -q 'systemctl --user enable' "$calls"; then
+  echo "expected no daemon enable on masked unit, got:" >&2; cat "$calls" >&2; exit 1
+fi
+if grep -q 'systemctl --user restart multica-daemon-z.service' "$calls"; then
+  echo "expected no daemon restart on masked unit, got:" >&2; cat "$calls" >&2; exit 1
+fi
+test -L "$UNIT_DIR/$MULTICA_DAEMON_Z_UNIT"
+test "$(readlink -f "$UNIT_DIR/$MULTICA_DAEMON_Z_UNIT")" = "/dev/null"
+
+# Case 6: enabled -> both enable and restart happen.
+: > "$calls"
+rm -f "$UNIT_DIR/$MULTICA_DAEMON_Z_UNIT"
+export MULTICA_Z_DAEMON_ENABLED=1
+enable_restart_lane_daemon_unit "$MULTICA_DAEMON_Z_UNIT"
+if ! grep -q 'systemctl --user enable' "$calls"; then
+  echo "expected daemon enable, got:" >&2; cat "$calls" >&2; exit 1
+fi
+if ! grep -q 'systemctl --user restart multica-daemon-z.service' "$calls"; then
+  echo "expected daemon restart, got:" >&2; cat "$calls" >&2; exit 1
+fi
+
 printf 'autodeploy daemon disabled/masked tests passed\n'

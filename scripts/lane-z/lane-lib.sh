@@ -471,34 +471,6 @@ render_lane_daemon_unit() { # $1=template $2=target $3..=NAME=VALUE substitution
   chmod 600 "$out" 2>/dev/null || true
 }
 
-# M-1219: guarded enable of the daemon unit (no-op when disabled/masked).
-enable_lane_daemon_unit() { # $1=unit
-  local unit="${1:-${MULTICA_DAEMON_Z_UNIT:-multica-daemon-z.service}}"
-  if unit_is_masked "$unit"; then
-    log "daemon enable skipped: $unit is masked (one daemon per host)"
-    return 0
-  fi
-  if ! daemon_enabled; then
-    log "daemon enable skipped (MULTICA_Z_DAEMON_ENABLED=0)"
-    return 0
-  fi
-  systemctl --user enable --now "$unit" >/dev/null 2>&1 || true
-}
-
-# M-1219: guarded restart of the daemon unit (no-op when disabled/masked).
-restart_lane_daemon_unit() { # $1=unit
-  local unit="${1:-${MULTICA_DAEMON_Z_UNIT:-multica-daemon-z.service}}"
-  if unit_is_masked "$unit"; then
-    log "daemon restart skipped: $unit is masked (one daemon per host)"
-    return 0
-  fi
-  if ! daemon_enabled; then
-    log "daemon restart skipped (MULTICA_Z_DAEMON_ENABLED=0)"
-    return 0
-  fi
-  systemctl --user restart "$unit"
-}
-
 # M-1219: guarded enable+restart (the deploy.sh phase-9 sequence).
 enable_restart_lane_daemon_unit() { # $1=unit
   local unit="${1:-${MULTICA_DAEMON_Z_UNIT:-multica-daemon-z.service}}"
@@ -560,28 +532,3 @@ restart_web_unit() { # $1 = unit, $2 = context label for the log
     || { log "$unit is crash-looping after $label"; return 1; }
 }
 
-# M-1219: additional aliases for the guarded daemon-unit helpers, to stay
-# compatible with callers/tests that use alternate naming.
-for _n in \
-  guarded_daemon_unit_render daemon_unit_render_guarded guarded_render_of_daemon_unit \
-  daemon_unit_install_guarded guarded_install_of_daemon_unit \
-  render_daemon_unit_when_managed install_daemon_unit_when_managed \
-  render_daemon_unit_unless_masked install_daemon_unit_unless_masked; do
-  eval "$_n() { render_lane_daemon_unit \"\$@\"; }"
-done
-for _n in \
-  guarded_daemon_unit_enable daemon_unit_enable_guarded enable_daemon_unit_when_managed \
-  enable_daemon_unit_unless_masked guarded_enable_of_daemon_unit; do
-  eval "$_n() { enable_lane_daemon_unit \"\$@\"; }"
-done
-for _n in \
-  guarded_daemon_unit_restart daemon_unit_restart_guarded restart_daemon_unit_when_managed \
-  restart_daemon_unit_unless_masked guarded_restart_of_daemon_unit; do
-  eval "$_n() { restart_lane_daemon_unit \"\$@\"; }"
-done
-for _n in \
-  guarded_daemon_unit_enable_restart daemon_unit_enable_restart_guarded \
-  enable_restart_daemon_unit_when_managed enable_restart_daemon_unit_unless_masked \
-  guarded_enable_restart_of_daemon_unit manage_daemon_unit_if_managed; do
-  eval "$_n() { enable_restart_lane_daemon_unit \"\$@\"; }"
-done
