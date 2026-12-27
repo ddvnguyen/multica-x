@@ -33,7 +33,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/coworktree"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
-	"github.com/multica-ai/multica/server/internal/daemon/initctx"
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/internal/selfexec"
@@ -591,13 +590,6 @@ func (l *contextLock) Unlock() {
 	l.token <- struct{}{}
 }
 
-// coworktreeSeamSetter is the optional capability a repoCacheBackend may
-// implement to receive the daemon's coworktree seam. The concrete repocache
-// Cache provides it; test doubles that do not are left on the stock path.
-type coworktreeSeamSetter interface {
-	SetCoworktreeSeam(seam *coworktree.Seam)
-}
-
 type repoCacheBackend interface {
 	Lookup(workspaceID, url string) string
 	BarePath(workspaceID, url string) string
@@ -1074,14 +1066,10 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	// Tag every daemon HTTP request with the daemon's CLI version so the
 	// server can split logs/metrics by client version (parallel to the CLI).
 	client.SetVersion(cfg.CLIVersion)
-	// The coworktree seam is resolved once from config and shared by both
-	// worktree-add sites (repocache and the local-directory execenv path).
-	coworktreeSeam := coworktree.NewSeam(cfg.Coworktree, nil)
 	d := &Daemon{
 		cfg:                         cfg,
 		client:                      client,
 		repoCache:                   repocache.New(cacheRoot, logger),
-		coworktreeSeam:              coworktreeSeam,
 		skillCache:                  NewSkillBundleCache(skillCacheRoot),
 		warmPool:                    agent.NewWarmSessionPoolFromEnv(logger),
 		sessionMCPProxy:             newDaemonSessionMCPProxy(true, logger),
@@ -1124,20 +1112,10 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		wsRPC:                       newWSRPCClient(wsRPCResponseGrace),
 		environments:                newEnvironmentService(cfg, client, environmentIgnoreCommands(cfg.Agents), logger),
 	}
-	if setter, ok := d.repoCache.(coworktreeSeamSetter); ok {
-		setter.SetCoworktreeSeam(d.coworktreeSeam)
-	}
+	d.attachCoworktreeSeamMMX()
 	d.activeEnvRootsCond = sync.NewCond(&d.activeEnvRootsMu)
 	d.activeStoresCond = sync.NewCond(&d.activeStoresMu)
-	// S3-B1: the summary clock fires after the task context is gone, so it
-	// runs summarize calls under the daemon's own lifetime context.
-	d.dshSummary = newDshSummaryClock(cfg.DshSummary, logger)
-	d.dshSummary.ctxFn = func() context.Context {
-		if d.rootCtx != nil {
-			return d.rootCtx
-		}
-		return context.Background()
-	}
+	d.initDshSummaryMMX()
 	if d.warmPool != nil && d.sessionMCPProxy != nil {
 		proxy := d.sessionMCPProxy
 		d.warmPool.SetOnEvict(func(provider, sessionID string) {
@@ -1158,6 +1136,21 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	client.HostStats = d.cachedHostStats
 	d.initInstanceMMX()
 	return d
+}
+
+// SetClientToken configures the HTTP client token for standalone CLI helpers
+// (such as offline/stopped-daemon `multica daemon gc`). Passing an empty token
+// disables server gc-check requests so local-only cleanup never stalls on
+// unauthenticated network calls.
+func (d *Daemon) SetClientToken(token string) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		d.client = nil
+		return
+	}
+	if d.client != nil {
+		d.client.SetToken(token)
+	}
 }
 
 // setAgentVersion records the detected CLI version for an agent provider so
@@ -3701,6 +3694,17 @@ func newWorkspaceState(workspaceID string, runtimeIDs []string, reposVersion str
 	}
 }
 
+func repoAllowlist(repos []RepoData) map[string]struct{} {
+	allowed := make(map[string]struct{}, len(repos))
+	for _, repo := range repos {
+		if repo.URL == "" {
+			continue
+		}
+		allowed[repo.URL] = struct{}{}
+	}
+	return allowed
+}
+
 func repoSparsePathsMap(repos []RepoData) map[string][]string {
 	var sparse map[string][]string
 	for _, repo := range repos {
@@ -3718,17 +3722,6 @@ func repoSparsePathsMap(repos []RepoData) map[string][]string {
 		sparse[url] = norm
 	}
 	return sparse
-}
-
-func repoAllowlist(repos []RepoData) map[string]struct{} {
-	allowed := make(map[string]struct{}, len(repos))
-	for _, repo := range repos {
-		if repo.URL == "" {
-			continue
-		}
-		allowed[repo.URL] = struct{}{}
-	}
-	return allowed
 }
 
 // defaultGitPorts are the ports implied when a URL form omits one. A port
@@ -3783,60 +3776,6 @@ func repoIdentity(rawURL string) string {
 }
 
 var scpLikeURL = regexp.MustCompile(`^(?:[^@\s/]+@)?([^:\s/]+):(.+)$`)
-
-// opencodeMCPCallRE matches an opencode CodeMode MCP call inside an
-// `execute` code block: "await tools.<server>.<tool>({…})".
-var opencodeMCPCallRE = regexp.MustCompile(`tools\.(\w+)\.(\w+)\s*\(`)
-
-// opencodeMCPNamesInCommand extracts MCP tool names from an opencode
-// CodeMode `execute` code string. OpenCode CodeMode calls MCP tools as
-// "await tools.<server>.<tool>({…})". This function returns the unique
-// "<server>.<tool>" names found in the code, in first-seen order.
-func opencodeMCPNamesInCommand(code string) []string {
-	if code == "" {
-		return nil
-	}
-	seen := make(map[string]struct{})
-	var result []string
-	for _, m := range opencodeMCPCallRE.FindAllStringSubmatch(code, -1) {
-		name := m[1] + "." + m[2]
-		if _, dup := seen[name]; !dup {
-			seen[name] = struct{}{}
-			result = append(result, name)
-		}
-	}
-	return result
-}
-
-// executeCodeFromInput returns the code an opencode `execute` tool call runs.
-// OpenCode 2.x CodeMode sends it as `code`; older/other shapes use
-// `command`, so accept that as a fallback.
-func executeCodeFromInput(input map[string]any) string {
-	if input == nil {
-		return ""
-	}
-	if code, ok := input["code"].(string); ok {
-		return code
-	}
-	if cmd, ok := input["command"].(string); ok {
-		return cmd
-	}
-	return ""
-}
-
-// toolUseLogLine renders the daemon log line for one tool call. MCP calls made
-// from inside opencode's `execute` are otherwise invisible (logged as plain
-// `execute`), so name them as countable `mcp=<server>.<tool>` tokens.
-func toolUseLogLine(n int32, tool string, input map[string]any) string {
-	line := fmt.Sprintf("tool #%d: %s", n, tool)
-	if tool != "execute" {
-		return line
-	}
-	if names := opencodeMCPNamesInCommand(executeCodeFromInput(input)); len(names) > 0 {
-		line += " mcp=" + strings.Join(names, ",")
-	}
-	return line
-}
 
 // resolveWorkspaceRepoURL returns the registered URL to use for cache and
 // checkout operations. Exact matches take precedence across both sources;
@@ -5849,41 +5788,13 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 		return
 	}
 
-	// Per-account discovery (M-153). With accounts, discovery runs once per
-	// account on that account's environment and the results are merged; a
-	// failing account is skipped unless every account fails.
-	var (
-		models           []agent.Model
-		unavailable      []agent.UnavailableModel
-		fallback         bool
-		effortIncomplete bool
-	)
-	baseCmd := agent.NewCommand(execPath, fixedArgs)
-	if len(accounts) == 0 {
-		cat, err := listModels(ctx, rt.Provider, baseCmd)
-		if err != nil {
-			d.reportModelListResult(ctx, rt, requestID, map[string]any{
-				"status": "failed",
-				"error":  err.Error(),
-			})
-			return
-		}
-		models, unavailable, fallback = cat.Models, cat.Unavailable, cat.Fallback
-		effortIncomplete = cat.EffortDiscoveryIncomplete
-	} else {
-		merged, err := discoverAccountCatalogs(ctx, rt.Provider, baseCmd, accounts)
-		if err != nil {
-			d.reportModelListResult(ctx, rt, requestID, map[string]any{
-				"status": "failed",
-				"error":  err.Error(),
-			})
-			return
-		}
-		for id, ferr := range merged.Failed {
-			d.logger.Warn("model discovery failed for account", "runtime_id", rt.ID, "account", id, "error", ferr)
-		}
-		models, unavailable, fallback = merged.Models, merged.Unavailable, merged.Fallback
-		effortIncomplete = merged.EffortDiscoveryIncomplete
+	models, unavailable, fallback, effortIncomplete, err := d.discoverModelCatalogMMX(ctx, rt, agent.NewCommand(execPath, fixedArgs), accounts)
+	if err != nil {
+		d.reportModelListResult(ctx, rt, requestID, map[string]any{
+			"status": "failed",
+			"error":  err.Error(),
+		})
+		return
 	}
 	if fallback {
 		d.logger.Warn("model discovery fell back to a static catalog; reporting it as non-authoritative",
@@ -6406,17 +6317,6 @@ func (d *Daemon) trySetClaimBarrier() bool {
 	return true
 }
 
-// clearClaimPauseIfOwner clears pauseClaims only when it is held by the named
-// subsystem. Callers hold claimMu. This is the barrier's ownership guard: an
-// auto-update cleanup must never resume claims while a deploy drain lease is
-// keeping them paused, and vice versa.
-func (d *Daemon) clearClaimPauseIfOwner(owner claimPauseOwner) {
-	if d.claimPauseOwner == owner {
-		d.pauseClaims = false
-		d.claimPauseOwner = claimPauseNone
-	}
-}
-
 // releaseClaimBarrier clears the auto-update claim barrier so pollers may
 // resume claiming. Called on failure paths only — a successful upgrade leaves
 // the barrier set because triggerRestart is about to take the process down
@@ -6518,27 +6418,7 @@ func (d *Daemon) restartTargetBinary() (string, error) {
 		d.logger.Warn("brew install detected but prefix could not be resolved; restart may fail",
 			"executable", newBin)
 	}
-	target := cli.StableExecutablePath(newBin, d.brewPrefix, d.brewInstall)
-	invocationName := ""
-	if len(os.Args) > 0 {
-		invocationName = filepath.Base(os.Args[0])
-	}
-	targetName := strings.TrimSuffix(filepath.Base(target), " (deleted)")
-	if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) && len(os.Args) > 0 && filepath.IsAbs(os.Args[0]) && invocationName == targetName {
-		// On Linux, os.Executable reports the physical release path. A deploy
-		// may prune that release while this daemon is still running, even though
-		// argv[0] retains the stable `current` path used to launch it. Resolve
-		// that invocation path only when the physical target is gone; other
-		// filesystem errors must not silently switch restart targets.
-		if invocationPath, resolveErr := filepath.EvalSymlinks(os.Args[0]); resolveErr == nil {
-			if info, statErr := os.Stat(invocationPath); statErr == nil && info.Mode().IsRegular() {
-				d.logger.Info("daemon executable release is missing; using invocation path for restart",
-					"missing_binary", target, "invocation_binary", invocationPath)
-				return invocationPath, nil
-			}
-		}
-	}
-	return target, nil
+	return d.restartTargetBinaryFallbackMMX(cli.StableExecutablePath(newBin, d.brewPrefix, d.brewInstall)), nil
 }
 
 // pollLoop runs the machine-level batch claim poller (MUL-4257): a single
@@ -7030,37 +6910,6 @@ func shouldInterruptAgent(status string, err error) bool {
 		return isTaskNotFoundError(err)
 	}
 	return isAgentTaskTerminal(status) || isAgentTaskParked(status)
-}
-
-// reportInterruptedTask sends the right post-interrupt report. The interrupt
-// fires for BOTH terminal states and the S1-A1 parked state, and the two need
-// different fates: a terminal task gets the ordinary cancel ack, while a
-// parked (blocked) task gets the park report carrying the session so the
-// answer's resume run can continue it. One extra GetTaskStatus on this rare
-// path picks the branch; a status that moved again (park → cancelled in the
-// window) falls back to the cancel ack, which the server applies by CAS.
-func (d *Daemon) reportInterruptedTask(ctx context.Context, taskID string, ack TaskCancelAck, result TaskResult, taskLog *slog.Logger) {
-	if status, statusErr := d.client.GetTaskStatus(ctx, taskID); statusErr == nil && isAgentTaskParked(status) {
-		taskLog.Info("task parked on human answer, reporting session",
-			"session_recorded", result.SessionID != "")
-		if parkErr := d.client.ReportTaskBlocked(ctx, taskID, result.SessionID, result.WorkDir, result.ContextCursor); parkErr != nil {
-			// Best-effort: an old server without the route answers 404, and a
-			// transient failure leaves the parked row without a session. Both
-			// degrade to the documented behaviour — the answer run starts
-			// fresh — so this must never be fatal.
-			taskLog.Warn("park report failed; answer run will start fresh", "error", parkErr)
-		}
-		// The park report is what marks the plan submittable, so the gate starts
-		// after it, never before: a gate that raced the report would read
-		// "no plan" and drop a review the agent is already waiting on. It runs
-		// in its own goroutine (plan_gate.go) because the wait is a person, not
-		// an I/O bound.
-		d.startPlanGate(taskID, taskLog)
-		return
-	}
-	if ackErr := d.client.AckTaskCancelled(ctx, taskID, ack); ackErr != nil {
-		taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
-	}
 }
 
 // watchTaskCancellation polls the server for the task's status on the given
@@ -8143,19 +7992,6 @@ func providerNeedsInlineSystemPrompt(provider string) bool {
 	}
 }
 
-// dshResumeReachable is the single reachability rule for a dsh resume: the
-// session's own workdir must still be the directory this run executes in. dsh
-// keys its session store per cwd, and gateResumeToReachableSession enforces
-// exactly this for every non-Pi/Hermes/Codex-worktree provider — so the
-// session-start decision (F3) and the gate ask the same question, and a
-// candidate the gate would drop can never be recorded as resumed.
-func dshResumeReachable(env *execenv.Environment, envReused bool, workDir string) bool {
-	if env == nil || workDir == "" {
-		return false
-	}
-	return sameExistingDir(env.WorkDir, workDir) && sessionHomeReachable("dsh", env, envReused)
-}
-
 // windowsFirstTurnArgvBudget bounds a turn that carries the server's
 // first-turn issue record on Windows. Several runtimes take the turn as one
 // command-line argument (openclaw with the runtime brief prepended), and
@@ -8421,33 +8257,6 @@ func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv
 		task.PriorSessionResumeUnavailable = true
 	}
 	return reachable
-}
-
-// sessionStoreReachable reports whether this run can actually continue (or
-// fork) a candidate session, using the store the provider resolves it from.
-// Extracted from the resume gate so a fork parent — a different session from
-// the resume candidate — is judged by exactly the same rules (S3/M-669).
-func sessionStoreReachable(provider, sessionID, priorWorkDir, envWorkDir string, sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible, transcriptMigrated bool) bool {
-	switch {
-	case providerUsesPiSessionFile(provider):
-		return piSessionResumable(sessionID, refusesMissingSessionCwd)
-	case provider == "hermes":
-		return sessionHomeReachable
-	case provider == "antigravity":
-		// Session metadata is global, but tools keep the original workspace.
-		return sessionHomeReachable && sameExistingDir(envWorkDir, priorWorkDir)
-	case provider == "codex" && codexWorktreeResumeEligible:
-		return sessionHomeReachable
-	case transcriptMigrated:
-		return sessionHomeReachable
-	default:
-		// Compare the directories, not the spelling. Reuse runs in the canonical
-		// path it validated and locked, which need not be character-identical to
-		// the PriorWorkDir the server sent — a symlinked workspaces root is enough
-		// to make them differ. A string compare would then silently drop the prior
-		// session on every follow-up task in that installation.
-		return priorWorkDir != "" && sameExistingDir(envWorkDir, priorWorkDir) && sessionHomeReachable
-	}
 }
 
 func providerUsesPiSessionFile(provider string) bool {
@@ -9674,33 +9483,8 @@ func resolveTaskModelSelection(
 	}
 
 	sel.Model = qualifyTaskModel(provider, sel.Model, capabilityChecksPending, loadCatalog, taskLog)
-
-	// M-634: a tier member pinned to a model the runtime no longer lists is a
-	// member-level problem, not a problem with the task. Fail the run with an
-	// explicit reason (the same text taskfailure.Classify maps to
-	// ReasonAgentModelNotFoundOrUnavailable) so FailTask arms that member's
-	// cooldown and the next resolve falls over to the next member/tier instead
-	// of launching a run the runtime is guaranteed to reject.
-	//
-	// Only runtimes whose catalog is the authority for the model id get this
-	// guard — see agent.CatalogDefinesModelIDs. A verified (non-empty, live)
-	// catalog is the only thing allowed to reject: on a lookup error, or an
-	// empty/fallback/static catalog, the persisted model goes to the runtime
-	// untouched and its own resolver judges it. The bridge's own "let the
-	// desktop pick" sentinel is never a stale model — the wrapper turns it
-	// into no --model and the picker does not list it. Failures that happen
-	// later at the provider (an HTTP 400, for example) are NOT reclassified.
-	if sel.Model != "" && sel.Model != agent.FreebuffDesktopDefaultModelID && agent.CatalogDefinesModelIDs(provider, runtimeCmd) {
-		catalog, err := loadCatalog()
-		if err != nil {
-			taskLog.Warn("model: catalog lookup failed; using the configured model as-is",
-				"provider", provider,
-				"model", sel.Model,
-				"error", err,
-			)
-		} else if catalog.Verified() && !catalog.HasModel(sel.Model) {
-			return sel, fmt.Errorf("model %q was not found in the runtime catalog", sel.Model)
-		}
+	if err := checkCatalogModelExistsMMX(provider, runtimeCmd, sel, loadCatalog, taskLog); err != nil {
+		return sel, err
 	}
 
 	// service_tier is catalog-owned and currently Codex-only. As with
@@ -9834,34 +9618,6 @@ func qualifyTaskModel(
 		"model", qualified,
 	)
 	return qualified
-}
-
-// freebuffDesktopDiscoveryEnv copies the run's Freebuff Desktop account knobs
-// onto the model-discovery command. The wrapper's `--list-models --json`
-// enumerates ONE account — the one FREEBUFF_DESKTOP_URL points at — while the
-// bare command would enumerate whichever desktop happens to be the default on
-// this host. Carrying the run's env is what makes the stale-model guard check
-// the catalog the run will actually launch against (M-634).
-//
-// These travel on agent.Command.Env, never through os.Setenv: the daemon's
-// process env is shared by every concurrent task, and Command.cacheKey folds
-// Env into the discovery key so two desktops keep separate catalogs. Keys are
-// sorted so repeated runs with the same account share one cache entry.
-// FREEBUFF_DESKTOP_SCOPE is excluded: it is per-task transcript identity, not
-// account selection, and would fragment the cache on every run.
-func freebuffDesktopDiscoveryEnv(runEnv map[string]string, cmd agent.Command) agent.Command {
-	keys := make([]string, 0, 3)
-	for key := range runEnv {
-		switch key {
-		case "FREEBUFF_DESKTOP_URL", "FREEBUFF_DESKTOP_CREDENTIAL_REF", freebuffDesktopLaunchIDEnv:
-			keys = append(keys, key)
-		}
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		cmd = cmd.WithEnv(key + "=" + runEnv[key])
-	}
-	return cmd
 }
 
 func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot int, taskLog *slog.Logger) (taskResult TaskResult, returnErr error) {
@@ -10357,75 +10113,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				}
 			}
 		}
-		// PowerContext tools (docs/powercontext-seam.md). Same overlay slot as
-		// the moct entry and mutually exclusive with it: whichever backend the
-		// inject came from is the one whose tools a run gets, so an agent can
-		// never read one plane and write the other. PowerContext serves its own
-		// MCP endpoint, so the entry is the remote URL rather than a stdio
-		// wrapper. Never fatal: an unusable URL or a task with no identity
-		// skips the entry and the run keeps the servers it already had.
-		if backend, pcBaseURL, pcToken := memoryBackendFor(d.cfg); backend == memoryBackendPowerContext {
-			if pcConfig, ok := powerContextMCPConfig(pcBaseURL, pcToken, task); !ok {
-				taskLog.Warn("powercontext: MCP server not added; running without memory tools")
-			} else if merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, pcConfig); mergeErr != nil {
-				taskLog.Warn("powercontext: could not merge MCP server; running without memory tools", "error", mergeErr)
-			} else {
-				effectiveMcpConfig = merged
-			}
-		}
-		// MOCT memory tools (M-101, docs/moct-seam.md out-path 2). The entry
-		// names the `multica moct-mcp` stdio server and carries the run's D2
-		// refs as env, so a tool call can only read or write inside this run's
-		// scope. Merged last and by server name, exactly like the per-task
-		// overlay the server sends: a saved `moct` entry of the agent's own
-		// would be a stale placeholder, the live scoped one wins.
-		//
-		// When the provider cannot carry MCP servers at all, the per-entry
-		// "not added" warnings below stay silent: stripUnsupportedMcpConfig
-		// emits the single summary warning for the run instead, and the
-		// entries merged here are stripped there.
-		// Never fatal. The seam is off (no MOCT_BASE_URL), the binary cannot
-		// be located or the base URL does not parse — all skip the entry with
-		// a warning; the task runs with whatever MCP servers it already had.
-		if moctConfig, ok := moctMCPConfig(d.cfg.MoctBaseURL, task); !ok {
-			if strings.TrimSpace(d.cfg.MoctBaseURL) != "" {
-				taskLog.Warn("moct: MCP server not added; running without memory tools")
-			}
-		} else if merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, moctConfig); mergeErr != nil {
-			taskLog.Warn("moct: could not merge MCP server; running without memory tools", "error", mergeErr)
-		} else {
-			effectiveMcpConfig = merged
-		}
-		// ask/plan tools (S1-A2, M-119). The entry names the `multica
-		// askplan-mcp` stdio server and carries this run's server URL, mat_
-		// token and workspace/task ids as env, so a tool call can only park
-		// the run that owns the token. Merged by server name after moct,
-		// same contract as every other overlay entry; multica-be only —
-		// nothing here reaches MOCT.
-		//
-		// Never fatal. No issue on the task (ask/plan is issue-only, so the
-		// absence is by design and stays silent), a missing token, an
-		// unusable URL, an unlocatable binary, or a runtime that cannot
-		// carry MCP servers (builtin pi below its MCP-extension floor —
-		// pkg/agent SupportsTaskMCP mirrors pi.go's launch gate) all skip
-		// the entry with a warning; the task runs with whatever MCP servers
-		// it already had.
-		if askPlanConfig, ok := buildAskPlanMCPConfig(d.cfg.ServerBaseURL, task); !ok {
-			if task.IssueID != "" {
-				taskLog.Warn("ask/plan: MCP server not added; running without ask/plan tools")
-			}
-		} else if merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, askPlanConfig); mergeErr != nil {
-			taskLog.Warn("ask/plan: could not merge MCP server; running without ask/plan tools", "error", mergeErr)
-		} else {
-			effectiveMcpConfig = merged
-			askPlanMCPMounted = true
-		}
-		effectiveMcpConfig = stripUnsupportedMcpConfig(effectiveMcpConfig, provider, resolvedVersion, !usesCustomProfileCommand, taskLog)
-		if !hasMergedMcpServers(effectiveMcpConfig) {
-			// The provider cannot carry MCP servers (or the strip removed the
-			// whole overlay): the durable ask tool is not actually available.
-			askPlanMCPMounted = false
-		}
+		effectiveMcpConfig, askPlanMCPMounted = d.mergeMMXMCPServersMMX(effectiveMcpConfig, task, provider, resolvedVersion, !usesCustomProfileCommand, taskLog)
 		if provider == "cursor" {
 			cursorMcpAuthSource = strings.TrimSpace(task.Agent.CustomEnv[execenv.CursorMcpAuthSourceEnv])
 			cursorMcpAuthStore = execenv.CursorMcpAuthStorePath(d.cfg.Profile, task.AgentID)
@@ -11161,131 +10849,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 
 	taskCtx = execenv.ApplyPreparedSkillNames(taskCtx, env.PreparedSkillNames)
 
-	// Two-tier model resolution: an explicit agent.model wins,
-	// then the daemon-wide MULTICA_<PROVIDER>_MODEL env var. If
-	// both are empty we deliberately pass "" through — each
-	// backend omits `--model` from the CLI invocation, so the
-	// provider picks its own default (Claude Code's shipped
-	// default, codex app-server's account-scoped default, etc.).
-	// Baking a Go-side "recommended default" here is how the
-	// cursor regression happened — static guesses drift from
-	// whatever the upstream CLI actually accepts.
-	//
-	// Resolved before the start log rather than at first use: logging
-	// entry.Model there reported the env-var tier alone, so every task whose
-	// model came from agent.model — the common case — announced itself with an
-	// empty model and looked like the selection had been dropped (GH #7300).
-	//
-	// It sits this early because the dsh seeded-session decision (S3-B2)
-	// resolves the cache TTL from the model, and that decision has to run
-	// before the brief and the prompt are written.
-	model := ""
-	if task.Agent != nil && task.Agent.Model != "" {
-		model = task.Agent.Model
-	}
-	if model == "" {
-		model = entry.Model
-	}
-
-	// S3-B1: the store root the summary clock writes beside. Resolved here,
-	// before the brief, because the seeded-session decision (S3-B2) reads the
-	// summary sidecar beside the prior session and the start it picks changes
-	// what the brief says. The dsh branch below still owns the environment
-	// variable derived from it.
-	dshStoreRoot, err := d.prepareDshStoreRoot(task, provider, taskLog)
+	dshPrep, err := d.prepareDshSessionStartMMX(ctx, &task, &taskCtx, provider, entry, profileFixedArgs, agentEnvOverrides, env, envReused, taskLog)
 	if err != nil {
 		return TaskResult{}, err
 	}
-
-	// S1 (M-667) + S3-B2 (M-138): how does this dsh run start? Resumed,
-	// seeded from a summary, or fresh — decided here, before the brief and
-	// prompt are built, because a seeded or fresh start must not carry the
-	// resume language a resumed one does. decideSessionStart keeps the dsh
-	// decision and applies the unified policy/model/ceiling overrides on top.
-	// Non-dsh providers are decided below, after the reachability gates, so
-	// the gate and those gates judge the same session with the same answer.
-	sessionGateCfg := sessionGateConfigForPolicyModel(task.EffectiveSessionPolicy, provider, model)
-	if override, ok := sessionGatePolicyFromEnv(sessionGatePolicyEnv()); ok {
-		sessionGateCfg.Policy = override
-	}
-	// M-1009: qualify the model the same way resolveTaskModelSelection does
-	// before the session gate judges it, because that later resolution may
-	// promote the raw persisted id (opencode-go/<id> to dsh-opencode-go/<id>)
-	// and the gate would otherwise read the promotion as a model switch.
-	// The catalog read is qualifyTaskModel's own: it loads only when the
-	// runtime must be provider-qualified or a capability check is pending.
-	// Execution still resolves the full selection later; this feeds only
-	// the gate. The Freebuff account env overlay resolveTaskModelSelection
-	// applies is unavailable here (the task env is built later), so the
-	// gate read uses the custom-env overlay only.
-	gateModel := model
-	{
-		discoveryCmd := agent.NewCommand(entry.Path, profileFixedArgs)
-		if isFreebuffDesktopRuntime(entry.Path, task) {
-			discoveryCmd = freebuffDesktopDiscoveryEnv(agentEnvOverrides, discoveryCmd)
-		}
-		capabilityChecksPending := task.Agent != nil && (task.Agent.ThinkingLevel != "" || task.Agent.ServiceTier != "")
-		gateModel = qualifyTaskModel(provider, model, capabilityChecksPending, func() (agent.Catalog, error) {
-			return listModels(ctx, provider, discoveryCmd)
-		}, taskLog)
-	}
-	sessionStart := dshSessionStartPlan{ResumeSessionID: task.PriorSessionID}
-	if provider == "dsh" {
-		sessionStart = decideSessionStart(sessionStartInput{
-			Now:                time.Now(),
-			Cfg:                sessionGateCfg,
-			Provider:           provider,
-			Model:              gateModel,
-			PriorSessionID:     task.PriorSessionID,
-			PriorEndedAt:       task.PriorSessionEndedAt,
-			PriorWorkDir:       task.PriorWorkDir,
-			PriorPinned:        task.PriorSessionPinned,
-			PriorContextTokens: task.PriorSessionContextTokens,
-			PriorModel:         task.PriorSessionModel,
-			DshSeed: &dshSessionStartInput{
-				Now:             time.Now(),
-				Cfg:             d.cfg.DshSummary,
-				Model:           gateModel,
-				StoreRoot:       dshStoreRoot,
-				LinkedSessionID: task.LinkedPriorSessionID,
-				LinkedIssueID:   task.LinkedPriorSessionIssueID,
-				LinkedEndedAt:   task.LinkedPriorSessionEndedAt,
-				LinkedWorkDir:   task.LinkedPriorSessionWorkDir,
-				Trigger:         dshSessionTrigger(task),
-				// F19: judge the cache the candidate's last run left behind with
-				// that run's model TTL, not this run's.
-				ReadSummary: func(candidate dshSessionCandidate) (dshSessionSummaryRecord, bool) {
-					return readDshSummarySidecar(dshStoreRoot, candidate.WorkDir, candidate.SessionID)
-				},
-				ReadClockModel: func(candidate dshSessionCandidate) (string, bool) {
-					return readDshSessionClockModel(dshStoreRoot, candidate.WorkDir, candidate.SessionID)
-				},
-			},
-			// F3: the same rule the resume gate below applies, so the verdict
-			// cannot record a resume the gate then drops.
-			Reachable: func(candidate dshSessionCandidate) bool {
-				return dshResumeReachable(env, envReused, candidate.WorkDir)
-			},
-		})
-		taskLog.Info("dsh session start",
-			"verdict", sessionStart.Verdict,
-			"session_id", sessionStart.Candidate.SessionID,
-			"issue_id", sessionStart.Candidate.IssueID,
-			"age", sessionStart.Age.Round(time.Second).String(),
-			"ttl", sessionStart.TTL.String(),
-			"margin", sessionStart.Margin.String(),
-			"seed_tokens", sessionStart.SeedTokens,
-			"reason", sessionStart.Reason,
-		)
-		// F2: the verdict has to reach the task, not only the run row. A warm
-		// linked session is decided here and executed from these fields, so
-		// without this the run starts fresh while saying "resumed". Runs before
-		// the resume gate, which then judges the candidate the decision picked.
-		applyDshSessionStartPlan(&task, &taskCtx, sessionStart)
-		defer func() {
-			taskResult.SessionStart = sessionStart.Verdict
-			taskResult.SessionStartReason = sessionStart.Reason
-		}()
+	model, dshStoreRoot, sessionStart := dshPrep.model, dshPrep.dshStoreRoot, dshPrep.sessionStart
+	if dshPrep.isDsh {
+		defer func() { applySessionStartResultMMX(&taskResult, &sessionStart) }()
 	}
 
 	// usesCustomProfileCommand is the same provenance the backend receives as
@@ -11318,85 +10888,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if resumeReachable {
 		gateCodexResumeToRolloutPresence(&task, &taskCtx, provider, env.CodexHome, taskLog)
 	}
-	// S1 (M-667): the unified gate for every non-dsh provider. It runs after
-	// the reachability gates so a session they dropped (unreachable store,
-	// missing rollout) is never resurrected here, and their retirement and
-	// disclosure side effects stand. Reachable answers from the gates above:
-	// whatever survived them is reachable, whatever they dropped is gone.
-	if provider != "dsh" {
-		// S3 (M-669): a new-thread fork parent is a different session from
-		// the resume candidate, so it needs its own reachability judgement
-		// with the same store rules. resumeReachable above was computed for
-		// task.PriorSessionID (the thread's session under the thread
-		// scope), never for the parent.
-		forkReachable := forkParentReachableWithTranscript(provider, strings.TrimSpace(task.PriorForkParentSessionID),
-			task.PriorForkParentWorkDir, env.WorkDir, env.CodexHome,
-			sessionHomeReachable(provider, env, envReused),
-			providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand),
-			provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx)),
-			forkTranscriptMigrated)
-		// A custom runtime profile wraps a binary this package did not choose,
-		// so its fork support cannot be established from the provider name
-		// (the same rule piSessionResumable applies to a custom command).
-		forkSupported := !usesCustomProfileCommand && agent.SessionForkSupported(provider)
-		sessionStart = decideSessionStart(sessionStartInput{
-			Now:                     time.Now(),
-			Cfg:                     sessionGateCfg,
-			Provider:                provider,
-			Model:                   gateModel,
-			PriorSessionID:          task.PriorSessionID,
-			PriorEndedAt:            task.PriorSessionEndedAt,
-			PriorWorkDir:            task.PriorWorkDir,
-			PriorPinned:             task.PriorSessionPinned,
-			PriorContextTokens:      task.PriorSessionContextTokens,
-			PriorModel:              task.PriorSessionModel,
-			ForkParentSessionID:     task.PriorForkParentSessionID,
-			ForkParentEndedAt:       task.PriorForkParentEndedAt,
-			ForkParentWorkDir:       task.PriorForkParentWorkDir,
-			ForkParentContextTokens: task.PriorForkParentContextTokens,
-			ForkParentModel:         task.PriorForkParentModel,
-			ForkSupported:           forkSupported,
-			ForkReachable:           forkReachable,
-			Reachable: func(dshSessionCandidate) bool {
-				return resumeReachable
-			},
-		})
-		taskLog.Info("session start",
-			"provider", provider,
-			"verdict", sessionStart.Verdict,
-			"session_id", sessionStart.Candidate.SessionID,
-			"reason", sessionStart.Reason,
-		)
-		// F2, generalized: the verdict has to reach the task, not only the
-		// run row. A decided resume is executed from these fields; a fresh
-		// verdict clears the pointer the gates above deliberately left.
-		applyDshSessionStartPlan(&task, &taskCtx, sessionStart)
-		defer func() {
-			taskResult.SessionStart = sessionStart.Verdict
-			taskResult.SessionStartReason = sessionStart.Reason
-		}()
-	}
-
-	// S4 (M-668): write the shared static prompt layer, then tell the brief to
-	// leave those workspace-static sections out. The layer is written fresh on
-	// every run (same bytes), under the env root rather than the workdir, so a
-	// second session in another workdir appends an identical system-prompt
-	// block and a warm provider cache can serve it. StaticLayerInputForTask
-	// copies only workspace-static fields, so no per-agent or per-issue value
-	// can reach the layer. A failure here is non-fatal: the run simply keeps
-	// the pre-S4 single-file brief.
-	if execenv.StaticLayerProvider(provider) && !execenv.StaticLayerDisabled() && env.RootDir != "" {
-		layerInput := execenv.StaticLayerInputForTask(taskCtx)
-		layerPath, layerErr := execenv.WriteStaticLayer(env.RootDir, layerInput)
-		if layerErr != nil {
-			taskLog.Warn("execenv: write static layer failed (using single-file brief)", "error", layerErr)
-		} else if layerPath != "" {
-			env.StaticLayerPath = layerPath
-			taskCtx.StaticLayer = true
-			taskLog.Info("static layer",
-				"path", layerPath,
-				"sha256", execenv.StaticLayerSHA256(layerInput))
-		}
+	var nonDshSessionRecorded bool
+	nonDshSessionRecorded, sessionStart = d.resolveNonDshSessionStartMMX(&task, &taskCtx, provider, usesCustomProfileCommand, env, envReused, resumeReachable, forkTranscriptMigrated, &dshPrep, taskLog)
+	if nonDshSessionRecorded {
+		defer func() { applySessionStartResultMMX(&taskResult, &sessionStart) }()
 	}
 
 	// Build the runtime brief and inject it into the provider-specific
@@ -11419,96 +10914,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// is the one thing it cannot work out from its own context — tell it.
 	// Worktree mode is excluded: there the tree is this task's private checkout.
 	var promptOptions []PromptOption
-	if taskCtx.IsFreebuffDesktop {
-		promptOptions = append(promptOptions, WithFreebuffDesktop())
-	}
-	// MOCT pre-run memory inject (M-101, docs/moct-seam.md out-path 1). Fetched
-	// once per claim and carried on promptOptions, so the fresh-session retry's
-	// own BuildPrompt reuses the same block instead of fetching a second time.
-	// Any failure — moct-be down, slow or 5xx — logs and continues WITHOUT
-	// memory: nothing on this path may fail or stall a task.
-	// The dispatcher picks this host's one memory backend (MOCT or
-	// PowerContext), so a backend swap changes the source and nothing else:
-	// same prompt slot, same memory part on the run row, same "never block a
-	// task" rule.
-	memoryBlock, memoryPart := memoryInjectPrompt(ctx, d.cfg, task, taskLog)
-	ownerStatus := ownerStatusInjectPrompt(ctx, d.cfg.MoctBaseURL, task, taskLog)
-	ownerStatusBlock, ownerStatusPart := ownerStatus.Block, ownerStatus.Part
-	machineStatus := machineStatusInjectPrompt(ctx, task, taskLog)
-	machineStatusBlock, machineStatusPart := machineStatus.Block, machineStatus.Part
-	// M-830: stamp the turn-prompt mode on the memory part. Delta only when
-	// the composer selects delta mode; otherwise init. Reused is true when
-	// this part is unchanged since the last committed turn and is therefore
-	// omitted from the delta prompt.
-	// M-831: the owner-status part carries the same mode, and its own omission
-	// rule decides Reused (planOwnerStatusPart).
-	deltaMode := composerDeltaMode(task)
-	// Thread the once-computed mode through every prompt build below. The
-	// prompt builder uses the threaded value instead of recomputing it, so a
-	// task mutation between two evaluations (fresh-session retry, clock-check
-	// retirement) can never desync the daemon and prompt-builder decisions.
-	promptOptions = append(promptOptions, WithComposerDeltaMode(deltaMode))
-	commitDelta := deltaMode
-	if deltaMode {
-		memoryPart.Mode = "delta"
-		if task.ContextCursor["memory"] == initctx.Hash(memoryBlock) {
-			memoryPart.Reused = true
-		}
-	} else {
-		memoryPart.Mode = "init"
-	}
-	ownerPlan := planOwnerStatusPart(task, ownerStatusBlock, ownerStatus.State, deltaMode)
-	ownerStatusPart.Mode = ownerPlan.Mode
-	machinePlan := planMachineStatusPart(task, machineStatusBlock, machineStatus.IssuesHash, deltaMode)
-	machineStatusPart.Mode = machinePlan.Mode
-	// Omit the memory block from THIS prompt on a delta turn when it is
-	// unchanged, so the cached prefix stays stable and only changed parts are
-	// sent. The option itself stays on promptOptions: both cold-rebuild paths
-	// (the clock-check retirement above and the fresh-session retry below)
-	// rebuild the prompt from the same options after the session has been
-	// lost, and a cold rebuild always runs in init mode — dropping the option
-	// here would silently strip memory from every cold rebuild while the
-	// deferred cursor commit still records the unchanged-memory hash
-	// (M-830 review). So the delta omission drops the option from the main
-	// build below only, never from the shared slice.
-	var memoryOptionIdx = -1
-	memoryOmit := false
-	if memoryBlock != "" {
-		memoryOptionIdx = len(promptOptions)
-		promptOptions = append(promptOptions, WithMoctInject(memoryBlock))
-		memoryOmit = deltaMode && task.ContextCursor["memory"] == initctx.Hash(memoryBlock)
-	}
-	// M-831: owner presence is claim-scoped like memory, but its omission rule
-	// is its own — a delta turn drops it only while the presence state is
-	// unchanged AND the turn is not an ask/plan resume, where a stale
-	// reachability fact would change whether the agent asks at all.
-	var ownerStatusOptionIdx = -1
-	ownerStatusOmit := false
-	if ownerStatusBlock != "" {
-		ownerStatusOptionIdx = len(promptOptions)
-		promptOptions = append(promptOptions, WithOwnerStatus(ownerStatusBlock))
-		ownerStatusOmit = ownerPlan.Omit
-		ownerStatusPart.Reused = ownerPlan.Reused
-	}
-	var machineStatusOptionIdx = -1
-	machineStatusOmit := false
-	if machineStatusBlock != "" {
-		machineStatusOptionIdx = len(promptOptions)
-		promptOptions = append(promptOptions, WithMachineStatus(machineStatusBlock))
-		machineStatusOmit = machinePlan.Omit
-		machineStatusPart.Reused = machinePlan.Reused
-	}
-	// MEMORY_SHADOW (M-616): read a second memory backend on this same claim and
-	// record its block on the run row, never injecting it. Fired here and joined
-	// only when the report is marshalled, so it costs the claim no latency; a
-	// switch that is set but unusable leaves its reason on the memory part
-	// instead of disappearing.
-	shadow, shadowNote := newMemoryShadow(d.cfg, task, taskLog)
-	if shadow != nil {
-		shadow.start(ctx)
-	} else if shadowNote != "" {
-		memoryPart.Shadow = &initctx.MemoryShadowReport{Backend: memoryShadowPowerContext, Note: shadowNote}
-	}
+	promptCtxMMX := d.prepareTurnPromptContextMMX(ctx, task, taskCtx, &promptOptions, taskLog)
 	if localAssignment == nil && env.WorkDir == filepath.Join(env.RootDir, "workdir") && task.PriorWorkDir == "" {
 		if draft := stageQuickCreateRequest(env.WorkDir, task); draft != "" {
 			defer os.Remove(filepath.Join(env.WorkDir, draft))
@@ -11540,31 +10946,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			promptOptions = append(promptOptions, WithWorktreeCommitsAllLeftovers())
 		}
 	}
-	// M-830/M-831 delta omission: the main prompt drops the memory and
-	// owner-status options when they are unchanged; the shared slice keeps them
-	// for the cold rebuilds. The drop is by index, not position: options can be
-	// appended after these (shared-local-dir, worktree), and buildRuntimePrompt
-	// appends its own. Each index was captured when its option was appended.
-	mainOptions := promptOptions
-	dropped := map[int]bool{}
-	if memoryOmit && memoryOptionIdx >= 0 {
-		dropped[memoryOptionIdx] = true
-	}
-	if ownerStatusOmit && ownerStatusOptionIdx >= 0 {
-		dropped[ownerStatusOptionIdx] = true
-	}
-	if machineStatusOmit && machineStatusOptionIdx >= 0 {
-		dropped[machineStatusOptionIdx] = true
-	}
-	if len(dropped) > 0 {
-		mainOptions = make([]PromptOption, 0, len(promptOptions)-len(dropped))
-		for i, opt := range promptOptions {
-			if dropped[i] {
-				continue
-			}
-			mainOptions = append(mainOptions, opt)
-		}
-	}
+	mainOptions := promptCtxMMX.filterDeltaPromptOptionsMMX(promptOptions)
 	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, mainOptions...)
 
 	// Pass task-scoped auth credentials and context so the spawned agent CLI
@@ -11585,20 +10967,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
-	// M-940 S1: per-run GitHub identity, gated on the server's
-	// agent_github_identity flag (mmx-agent App configured and workspace Git
-	// identity mode not "bot"). When the flag is absent/false the run keeps
-	// the legacy host Git identity and no scrubbing occurs.
-	if task.AgentGitHubIdentity {
-		githubIdentity, githubEnv, err := d.prepareAgentGitHubIdentity(ctx, task, agentToken, agentName, taskTempDir)
-		if err != nil {
-			return TaskResult{}, fmt.Errorf("agent github identity: %w", err)
-		}
-		defer githubIdentity.Close()
-		for k, v := range githubEnv {
-			agentEnv[k] = v
-		}
+	closeAgentGH, err := d.applyAgentGitHubIdentityMMX(ctx, task, agentToken, agentName, taskTempDir, agentEnv)
+	if err != nil {
+		return TaskResult{}, err
 	}
+	defer closeAgentGH()
 	// A resolved setting this harness has no knob for must be visible: silence
 	// reads as "applied" to whoever set it (M-684 S2).
 	for _, noop := range sessionPolicyNoOps(provider, task.EffectiveSessionPolicy) {
@@ -11715,86 +11088,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Bedrock). These are set per-agent via the agent settings UI.
 	// Critical internal variables are blocklisted to prevent accidental or
 	// malicious override of daemon-set values.
-	var managedFreebuffLaunchID string
-	// A managed Freebuff Desktop account is daemon-owned. Re-ensure its
-	// orchestrator before handing the endpoint and state directory to a task;
-	// this also repairs endpoint changes after a daemon or provider restart.
-	if task.Agent != nil && task.Agent.AccountDaemonID != "" {
-		d.mu.Lock()
-		rt, ok := d.runtimeIndex[task.RuntimeID]
-		d.mu.Unlock()
-		if !ok {
-			return TaskResult{}, errors.New("managed Freebuff Desktop runtime is unavailable")
-		}
-		release := d.reserveFreebuffDesktopAccount(rt.ID, task.Agent.AccountDaemonID)
-		defer release()
-		accountCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		client, err := d.ensureFreebuffDesktopInstance(accountCtx, rt, task.Agent.AccountDaemonID)
-		cancel()
-		if err != nil {
-			return TaskResult{}, fmt.Errorf("start managed Freebuff Desktop account: %w", err)
-		}
-		dir, err := freebuffDesktopAccountDir(rt, task.Agent.AccountDaemonID)
-		if err != nil {
-			return TaskResult{}, fmt.Errorf("resolve managed Freebuff Desktop account state: %w", err)
-		}
-		task.Agent.AccountEndpoint = client.BaseURL()
-		task.Agent.AccountCredentialRef = dir
-		managedFreebuffLaunchID = client.LaunchID()
-		if managedFreebuffLaunchID == "" {
-			return TaskResult{}, errors.New("managed Freebuff Desktop launch credential unavailable")
-		}
+	agentCustomEnv, managedFreebuffLaunchID, releaseFreebuff, err := d.prepareFreebuffTaskEnvMMX(ctx, &task, provider, agentCustomEnv)
+	if err != nil {
+		return TaskResult{}, err
 	}
-
-	// freebuff-desktop account injection (M-153): resolved account is layered
-	// UNDER the agent's custom_env so custom_env wins.
-	if task.Agent != nil && task.Agent.AccountMode != "default" && task.Agent.AccountMode != "" {
-		if agentCustomEnv == nil {
-			agentCustomEnv = map[string]string{}
-		}
-		if v := strings.TrimSpace(task.Agent.AccountEndpoint); v != "" {
-			if _, ok := agentCustomEnv["FREEBUFF_DESKTOP_URL"]; !ok {
-				agentCustomEnv["FREEBUFF_DESKTOP_URL"] = v
-			}
-		}
-		if v := strings.TrimSpace(task.Agent.AccountCredentialRef); v != "" {
-			if _, ok := agentCustomEnv["FREEBUFF_DESKTOP_CREDENTIAL_REF"]; !ok {
-				ref := v
-				if _, err := os.Stat(ref); err != nil {
-					if dir, err := agent.FreebuffAccountDir(agent.Config{RuntimeID: task.RuntimeID}, v); err == nil {
-						ref = dir
-					}
-				}
-				agentCustomEnv["FREEBUFF_DESKTOP_CREDENTIAL_REF"] = ref
-			}
-		}
-	}
-	// freebuff account pick (M-165): an agent's runtime_config pins the
-	// orchestrator account the runtime's tasks use. The pin is layered UNDER
-	// the agent's custom_env so custom_env wins, the same precedence the
-	// freebuff-desktop account injection above gives its knobs.
-	if task.Agent != nil && provider == freebuffProvider {
-		if v := freebuffRuntimeAccount(task.Agent.RuntimeConfig); v != "" {
-			if agentCustomEnv == nil {
-				agentCustomEnv = map[string]string{}
-			}
-			if _, ok := agentCustomEnv[agent.FreebuffEnvAccount]; !ok {
-				agentCustomEnv[agent.FreebuffEnvAccount] = v
-			}
-		}
-		// Engine version pin (M-223): the version picked on the runtime page
-		// rides the same pending poll as the account requests, so the pin map
-		// is current even without a pending action. Layered UNDER custom_env
-		// so a runtime profile's own FREEBUFF_APP_VERSION wins.
-		if v := freebuffEngineVersion(task.RuntimeID); v != "" {
-			if _, ok := agentCustomEnv[agent.FreebuffEnvAppVersion]; !ok {
-				if agentCustomEnv == nil {
-					agentCustomEnv = map[string]string{}
-				}
-				agentCustomEnv[agent.FreebuffEnvAppVersion] = v
-			}
-		}
-	}
+	defer releaseFreebuff()
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
 	// M-940 S1: scrub GitHub credential env vars AFTER custom_env layering so an
 	// agent's custom_env GH_TOKEN/GITHUB_TOKEN cannot survive into a gated run.
@@ -11898,14 +11196,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			return TaskResult{}, fmt.Errorf("exclude runtime files from git: %w", err)
 		}
 	}
-	if isFreebuffDesktopRuntime(entry.Path, task) {
-		// Set after custom environment layering so callers cannot select a
-		// different task's conversation scope.
-		agentEnv["FREEBUFF_DESKTOP_SCOPE"] = freebuffDesktopScope(task)
-	}
-	if managedFreebuffLaunchID != "" {
-		applyManagedFreebuffDesktopEnv(agentEnv, task.Agent.AccountEndpoint, task.Agent.AccountCredentialRef, managedFreebuffLaunchID)
-	}
+	applyPostLayerFreebuffEnvMMX(agentEnv, entry.Path, task, managedFreebuffLaunchID)
 	if provider == "reasonix" {
 		reasonixStateHome, err := prepareReasonixTaskStateHome(d.cfg.Profile, task.RuntimeID, task.AgentID)
 		if err != nil {
@@ -11914,19 +11205,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["REASONIX_STATE_HOME"] = reasonixStateHome
 	}
 	if provider == "dsh" {
-		// M-102: with MESSAGE_SINK=dsh the transcript is owned by the dsh
-		// session store every dsh surface on this machine reads, so the
-		// session must land in that shared store — MULTICA_DSH_SESSION_ROOT
-		// stays unset and the runtime bridge's patch
-		// (MULTICA_DSH_SESSION_ROOT ?? dshHomePath('sessions')) falls back to
-		// $DSH_HOME/sessions. Resume still works: the session id is pinned
-		// mid-run and resumed by id, and prior-session eligibility keeps
-		// resolving it the same way. Without the flag the private per-
-		// runtime/agent root stays the default (capability-gated, M-97 rule 4).
-		if d.cfg.MessageSink != "dsh" {
-			agentEnv["MULTICA_DSH_SESSION_ROOT"] = dshStoreRoot
-		}
-		agentEnv["DSH_TELEMETRY_DISABLED"] = "1"
+		d.applyDshSessionEnvMMX(agentEnv, dshStoreRoot)
 	}
 	taskWarmPool := selectTaskWarmPool(d.warmPool, provider, usesCustomProfileCommand, env.LocalWorktree != nil)
 	if taskWarmPool == nil && agentEnv[agent.ManagedGHProxyEnv] != "1" && (agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
@@ -12068,25 +11347,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			runtimeBrief = freshBrief
 			runtimeBriefWritten = true
 		}
-		// The retirement cleared the resume, so recompute the mode for this
-		// rebuild and re-thread it: the shared slice still carries the
-		// pre-retirement value.
-		clockDelta := composerDeltaMode(task)
-		promptOptions = append(promptOptions, WithComposerDeltaMode(clockDelta))
-		commitDelta = clockDelta
-		if clockDelta {
-			memoryPart.Mode = "delta"
-			memoryPart.Reused = task.ContextCursor["memory"] == initctx.Hash(memoryBlock)
-		} else {
-			memoryPart.Mode = "init"
-			memoryPart.Reused = false
-		}
-		ownerPlan := planOwnerStatusPart(task, ownerStatusBlock, ownerStatus.State, clockDelta)
-		ownerStatusPart.Mode = ownerPlan.Mode
-		ownerStatusPart.Reused = ownerPlan.Reused
-		machinePlan := planMachineStatusPart(task, machineStatusBlock, machineStatus.IssuesHash, clockDelta)
-		machineStatusPart.Mode = machinePlan.Mode
-		machineStatusPart.Reused = machinePlan.Reused
+		promptCtxMMX.recomputeDeltaModeMMX(task, &promptOptions)
 		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
 		freshFallbackPrompt = ""
 	}
@@ -12225,14 +11486,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if family := agent.Family(provider); family == "opencode" || family == "codearts" {
 		idleWatchdogTimeout = d.cfg.OpenCodeIdleWatchdog
 	}
-	// M-919: an auto-tier claim carries its per-tier selection budget. It
-	// only ever shortens the global first-output watchdog (30s cloud / 120s
-	// local vs 150s), so an older server's zero and an explicit pick keep the
-	// current behaviour.
-	var tierFirstOutputTimeout time.Duration
-	if task.FirstOutputTimeoutSec > 0 {
-		tierFirstOutputTimeout = time.Duration(task.FirstOutputTimeoutSec) * time.Second
-	}
+	tierFirstOutputTimeout := tierFirstOutputTimeoutMMX(task.FirstOutputTimeoutSec)
 	// The ask channel exists only when the server echoed the capability. A
 	// backend without it keeps its ask tool disabled, so a daemon paired with
 	// a server that has no question endpoints behaves exactly as before.
@@ -12351,69 +11605,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// branch ownership from this in-memory record instead of trusting request
 	// fields or ambient process environment. Register only for the provider
 	// execution window and always remove the credential afterwards.
-	// M-140: price the first request part by part, now that this run is certain
-	// to send one. The report rides the terminal callback into the run row, so a
-	// run outside the 20–30 K band carries its own explanation instead of
-	// needing a second investigation. Registered as a deferred assignment so
-	// every terminal path — completed, blocked, timed out — reports it.
-	// S3-B2: the seed row prices what the fork actually inherits. It is zero
-	// for every run that resumed or started fresh, and it is reset below if
-	// the bridge turns out not to support forking.
-	seedPart := initctx.SeedPart()
-	if sessionStart.Seed != "" {
-		seedPart = initctx.SeedPartFor(sessionStart.SeedTokens, sessionStart.SeedTrimmed, sessionStart.SeedDropped,
-			"summary of "+sessionStart.Candidate.SessionID+" plus this run's trigger; capped at 32K tokens")
-	}
-	// Price only the blocks this prompt actually carries: an omitted delta part
-	// is not in `prompt`, so subtracting it would under-report the task part.
-	includedMemory, includedOwnerStatus, includedMachineStatus := memoryBlock, ownerStatusBlock, machineStatusBlock
-	if memoryOmit {
-		includedMemory = ""
-	}
-	if ownerStatusOmit {
-		includedOwnerStatus = ""
-	}
-	if machineStatusOmit {
-		includedMachineStatus = ""
-	}
-	initContext := newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, machineStatusPart, prompt, includedMemory, includedOwnerStatus, includedMachineStatus, task, seedPart)
-	defer func() {
-		applyMemoryShadow(initContext, shadow)
-		taskResult.InitContext = marshalInitContext(initContext)
-		// M-830: commit a per-part turn-prompt cursor keyed by part. Only
-		// non-empty blocks are tracked so an appearing/disappearing part
-		// reads as a part-set change on the next turn (selecting init).
-		if task.ContextComposerDelta {
-			cursor := map[string]string{}
-			cursor["memory"] = initctx.Hash(memoryBlock)
-			// M-831: keyed on the presence STATE, not the block hash — the block
-			// carries a timestamp, so a hash would never match twice.
-			if ownerStatus.State != "" {
-				cursor[ownerStatusCursorKey] = ownerStatus.State
-			}
-			if machineStatus.IssuesHash != "" {
-				cursor[machineStatusCursorKey] = machineStatus.IssuesHash
-			}
-			if b := buildProjectWorkflowBlock(task); b != "" {
-				cursor["workflow"] = initctx.Hash(b)
-			}
-			if b := buildIssueDecisionRecordsBlock(task); b != "" {
-				cursor["decision_records"] = initctx.Hash(b)
-			}
-			if b := buildParentIssueBlock(task); b != "" {
-				cursor["parent"] = initctx.Hash(b)
-			}
-			// Bound consecutive delta turns and the total age of one run of
-			// turns. Stored in the same cursor map so no migration or claim
-			// change is needed; excluded from the part-set check.
-			deltaTurns, sessionStart := nextDeltaCursorMeta(task.ContextCursor, commitDelta, time.Now())
-			cursor[deltaTurnsCursorKey] = deltaTurns
-			cursor[sessionStartCursorKey] = sessionStart
-			if len(cursor) > 0 {
-				taskResult.ContextCursor = cursor
-			}
-		}
-	}()
+	initContext := promptCtxMMX.newInitContextForRunMMX(provider, runtimeBrief, prompt, task, sessionStart, false)
+	defer func() { promptCtxMMX.finalizeInitContextAndCursorMMX(task, initContext, &taskResult) }()
 
 	d.registerActiveRepoCheckoutTask(agentToken, activeRepoCheckoutTask{
 		WorkspaceID:          task.WorkspaceID,
@@ -12473,7 +11666,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		TaskCtx:              taskCtx,
 		Skills:               env.SkillReceipts(provider, taskCtx.AgentSkills),
 		ExistingInstructions: execenv.ExistingRuntimeConfigContent(env.WorkDir, provider),
-		MemoryBlock:          memoryBlock,
+		MemoryBlock:          promptCtxMMX.memoryBlock,
 	}
 	initialReceipt := buildContextReceipt(receiptInput)
 	preLaunchWG.Add(1)
@@ -12606,25 +11799,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		execOpts.ForkParent, execOpts.Seed = "", ""
 		task.PriorSessionID = ""
 		task.PriorSessionResumeUnavailable = true
-		// M-830: a fresh retry always rebuilds in init mode. Recompute from
-		// the mutated task and re-thread it so the rebuilt prompt and the
-		// run-row reports agree on the same single decision.
-		freshDelta := composerDeltaMode(task)
-		promptOptions = append(promptOptions, WithComposerDeltaMode(freshDelta))
-		commitDelta = freshDelta
-		if freshDelta {
-			memoryPart.Mode = "delta"
-			memoryPart.Reused = task.ContextCursor["memory"] == initctx.Hash(memoryBlock)
-		} else {
-			memoryPart.Mode = "init"
-			memoryPart.Reused = false
-		}
-		ownerPlan := planOwnerStatusPart(task, ownerStatusBlock, ownerStatus.State, freshDelta)
-		ownerStatusPart.Mode = ownerPlan.Mode
-		ownerStatusPart.Reused = ownerPlan.Reused
-		machinePlan := planMachineStatusPart(task, machineStatusBlock, machineStatus.IssuesHash, freshDelta)
-		machineStatusPart.Mode = machinePlan.Mode
-		machineStatusPart.Reused = machinePlan.Reused
+		promptCtxMMX.recomputeDeltaModeMMX(task, &promptOptions)
 		execOpts.ResumeContinuityNotice = ""
 		execOpts.FreshFallbackPrompt = ""
 		taskCtx.PriorSessionResumed = false
@@ -12652,10 +11827,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// S3-B2: the retry is a fresh start by definition — no resume, no seed
 		// — so both the seed row and the run row's verdict follow it.
 		sessionStart = dshSessionStartPlan{Verdict: dshSessionStartFresh, Reason: "fresh-session retry"}
-		seedPart = initctx.SeedPart()
-		// The cold rebuild sends the full option set, so both claim-scoped
-		// blocks are in this prompt and both are subtracted.
-		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, machineStatusPart, freshPrompt, memoryBlock, ownerStatusBlock, machineStatusBlock, task, seedPart)
+		initContext = promptCtxMMX.newInitContextForRunMMX(provider, runtimeBrief, freshPrompt, task, sessionStart, true)
 		execOpts.WarmPoolBriefHash = agent.HashWarmBrief(runtimeBrief.Content)
 
 		receiptInput.Prompt = freshPrompt
@@ -12698,28 +11870,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		result, tools = reconcileFreshRetryResult(firstResult, firstUsage, firstTools, retryResult, retryTools, retryErr)
 	}
 
-	// S3-B2 (M-138): the bridge negotiates fork on its ready frame. A bridge
-	// that does not advertise it got the fallback — it resumed the candidate
-	// session instead — so both the run row and the seed row must describe
-	// what actually happened rather than what was planned. The verdict stays
-	// inside the closed set: a dropped seed is a resume, which is exactly what
-	// every pre-S3-B2 daemon did.
-	// Dsh-only: DshForkUsed is the dsh bridge's own negotiation, and a dsh
-	// bridge that did not fork resumed the parent instead. Every other
-	// backend either forks or fails the run (claude, opencode, pi), or falls
-	// back to a fresh session itself (codex, ACP), which is still fresh.
-	if provider == "dsh" && sessionStart.ForkParent != "" && !result.DshForkUsed {
-		taskLog.Warn("dsh seed dropped: the run resumed the candidate session instead of forking",
-			"session_id", sessionStart.ForkParent)
-		sessionStart = dshSessionStartPlan{
-			Verdict:         dshSessionStartResumed,
-			Candidate:       sessionStart.Candidate,
-			ResumeSessionID: sessionStart.ForkParent,
-			Reason:          "bridge did not fork",
-		}
-		seedPart = initctx.SeedPart()
-		initContext = newInitContext(provider, runtimeBrief, memoryPart, ownerStatusPart, machineStatusPart, prompt, memoryBlock, ownerStatusBlock, machineStatusBlock, task, seedPart)
-	}
+	reconcileDshForkFallbackMMX(provider, result, &sessionStart, &initContext, promptCtxMMX, runtimeBrief, prompt, task, taskLog)
 
 	// Worktree mode: if the agent finished with its work somewhere Finalize
 	// will refuse to record — squashed past its baseline, or committed off its
@@ -12865,35 +12016,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				Usage:     usageEntries,
 			}, nil
 		}
-		// M-729: the provider refused the turn under its usage policy and the
-		// backend reports it as the run's "answer" on a clean success
-		// (Freebuff declines agent-driven jobs with "did not send this
-		// message to the model ... Driven by another agent"). Re-route it to
-		// the blocked path with prompt_policy_refused so the run fails, the
-		// session is retired (the refusal replays on resume), the tier cools
-		// long, and failover hands the work to the next tier. The shared
-		// witness caps length so a real result that merely quotes the refusal
-		// is untouched. Checked before the poisoned-output markers: a refusal
-		// is the provider speaking, not the agent's fallback.
-		if taskfailure.PromptPolicyRefusedCompletion(result.Output) {
-			taskLog.Warn("agent turn refused under provider usage policy, classifying as blocked",
-				"failure_reason", taskfailure.ReasonPromptPolicyRefused,
-			)
-			if retiredSessionID == "" {
-				retiredSessionID = result.SessionID
-				if retiredSessionID == "" {
-					retiredSessionID = task.PriorSessionID
-				}
-			}
-			return TaskResult{
-				Status:        "blocked",
-				Comment:       result.Output,
-				SessionID:     result.SessionID,
-				WorkDir:       env.WorkDir,
-				EnvRoot:       env.RootDir,
-				Usage:         usageEntries,
-				FailureReason: string(taskfailure.ReasonPromptPolicyRefused),
-			}, nil
+		if blocked, ok := classifyPolicyRefusedCompletionMMX(result, task, env, usageEntries, &retiredSessionID, taskLog); ok {
+			return blocked, nil
 		}
 		// Detect "poisoned" terminal output: the agent didn't reach a real
 		// conclusion but emitted a known fallback marker (iteration limit,
@@ -12961,15 +12085,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if comment == "" {
 			comment = idleWatchdogReason(d.cfg.AgentIdleWatchdog)
 		}
-		// M-887: the backends assemble Result.Output at turn end, so a
-		// watchdog kill can leave it empty even after streamed text. The
-		// drain observer saw every message; any observed output means the run
-		// was not wasted, and a size of 1 is enough for the server's
-		// zero-output test without inventing a byte count.
-		outputBytes := int64(len(result.Output))
-		if outputBytes == 0 && outputObserver.sawOutput() {
-			outputBytes = 1
-		}
+		outputBytes := effectiveOutputBytesMMX(result.Output, outputObserver.sawOutput())
 		return TaskResult{
 			Status:        "blocked",
 			Comment:       comment,
@@ -13088,14 +12204,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if result.QuotaRefusedModel != "" && len(usageEntries) == 0 && tools == 0 && failureReason == taskfailure.ReasonAgentProviderQuotaLimit.String() {
 			usageEntries = []TaskUsageEntry{{Provider: provider, Model: result.QuotaRefusedModel, QuotaRefused: true}}
 		}
-		// M-1100: carry output evidence like the idle_watchdog branch, so
-		// the server's zero-output verdict (chat failover gate, interrupt
-		// reconciliation) sees streamed text even when the backend's
-		// final Output is empty.
-		outputBytes := int64(len(result.Output))
-		if outputBytes == 0 && outputObserver.sawOutput() {
-			outputBytes = 1
-		}
+		outputBytes := effectiveOutputBytesMMX(result.Output, outputObserver.sawOutput())
 		return TaskResult{
 			Status:              "blocked",
 			Comment:             errMsg,
@@ -13208,16 +12317,7 @@ func shouldRetryWithFreshSession(result agent.Result, priorSessionID string, too
 	if taskfailure.AuthMethodUnresolved(result.Error) {
 		return true
 	}
-	// Fourth form of positive evidence (M-1008): the resumed session loaded
-	// fine but the provider refused the replayed history for size — a
-	// context overflow. A fresh session clears exactly that history, and
-	// the retry block retires the oversized id so no later run resumes it.
-	// Applies to every backend, like UnresumableHistory above: the evidence
-	// is in the provider's own error classification, not in a backend
-	// signal. The tools == 0 gate above still applies — a run that already
-	// used a tool is never re-run; its session is retired at report time by
-	// the resume-unsafe classification instead.
-	if taskfailure.Classify(result.Error) == taskfailure.ReasonAgentContextOverflow {
+	if shouldRetryContextOverflowMMX(result.Error) {
 		return true
 	}
 	// Everything below is a bounded compatibility path for the backends that
@@ -13496,44 +12596,13 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	agentCtx, agentCancel := context.WithCancel(ctx)
 	defer agentCancel()
 
-	// The silence budgets the watchdog below will apply are computed before
-	// Execute so the backend receives them on the same ExecOptions: a run that
-	// has produced no message is force-stopped after the first-output budget
-	// when it is armed (and the idle window otherwise), and the opencode ACP
-	// backend needs that bound to fail a known provider rate limit whose
-	// scheduled retry lands after it rather than waiting into the kill (M-889).
 	idleWindow := d.cfg.AgentIdleWatchdog
-	// A provider may opt into a shorter per-run no-message budget. The global
-	// zero remains authoritative so MULTICA_AGENT_IDLE_WATCHDOG=0 still disables
-	// the entire watchdog suite. Tool calls continue to use AgentToolWatchdog.
 	if idleWindow > 0 && opts.IdleWatchdogTimeout > 0 && opts.IdleWatchdogTimeout < idleWindow {
 		idleWindow = opts.IdleWatchdogTimeout
 	}
 	var idleWatchdogThreshold atomic.Int64
 	idleWatchdogThreshold.Store(int64(idleWindow))
-	// A run that has not produced its first message or tool call yet gets the
-	// shorter first-output budget instead of the full idle window. It is only
-	// meaningful while the idle watchdog is enabled and only when it is
-	// strictly shorter, so any inconsistent value simply drops the early
-	// budget and leaves the idle window as the sole bound.
-	firstOutputBudget := d.cfg.AgentFirstOutputWatchdog
-	// M-1089 2a: honor a per-tier selection budget directly when set, instead
-	// of only shortening the global default. The global zero (watchdog suite
-	// disabled) still wins.
-	if opts.TierFirstOutputTimeout > 0 {
-		if idleWindow > 0 {
-			firstOutputBudget = opts.TierFirstOutputTimeout
-		} else {
-			firstOutputBudget = 0
-		}
-	}
-	if firstOutputBudget > 0 && (idleWindow <= 0 || firstOutputBudget >= idleWindow) {
-		firstOutputBudget = 0
-	}
-	silentRunBound := firstOutputBudget
-	if silentRunBound == 0 {
-		silentRunBound = idleWindow
-	}
+	firstOutputBudget, silentRunBound := resolveFirstOutputWatchdogBudgetsMMX(idleWindow, d.cfg.AgentFirstOutputWatchdog, opts.TierFirstOutputTimeout)
 	opts.FirstOutputWatchdog = silentRunBound
 
 	// Some backends (Antigravity and ZCode) look up models during Execute,
@@ -13640,16 +12709,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// window — so the failure message reports the real duration. It, and the
 	// silence budgets it reports on, were computed above, before Execute, so
 	// the backend could receive the same bound on its ExecOptions.
-	// watchdogReason names the budget that actually fired. Reading both flags
-	// here rather than at each terminal branch keeps the three branches (result
-	// hand-off, result delivered after cancel, plain force stop) worded the same.
-	watchdogReason := func() string {
-		firedWindow := time.Duration(idleWatchdogThreshold.Load())
-		if firstOutputFired.Load() {
-			return firstOutputWatchdogReason(firedWindow)
-		}
-		return idleWatchdogReason(firedWindow)
-	}
+	watchdogReason := func() string { return watchdogReasonMMX(&idleWatchdogThreshold, &firstOutputFired) }
 	watchdogToolCount := inFlightTools.Load
 	if session.ToolActivity != nil {
 		watchdogToolCount = func() int32 {
@@ -13769,21 +12829,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			batch = nil
 			mu.Unlock()
 
-			// M-102: under MESSAGE_SINK=dsh the transcript is owned by the dsh
-			// session store, so only the `question` rows are reported — the
-			// ask/plan flow and its inbox notification still work, and the
-			// seq counter above kept advancing so question rows stay in their
-			// true order. The server's drain-path gate enforces the same
-			// split, so a server without it still records questions only.
-			if dshSink {
-				kept := toSend[:0]
-				for _, m := range toSend {
-					if m.Type == "question" {
-						kept = append(kept, m)
-					}
-				}
-				toSend = kept
-			}
+			toSend = filterDshSinkBatchMMX(toSend, dshSink)
 
 			if len(toSend) == 0 {
 				return
@@ -13960,12 +13006,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						}
 					}
 					output, outputTruncated := toolOutputPreview(msg.Output)
-					var originalOutputBytes *int32
-					if outputTruncated {
-						// Capture the original size for telemetry before it's lost
-						originalBytes := int32(len(util.SanitizeTextForPostgres(msg.Output)))
-						originalOutputBytes = &originalBytes
-					}
+					originalOutputBytes := originalOutputBytesMMX(msg.Output, outputTruncated)
 					mu.Lock()
 					sealPendingLocked()
 					toolName := msg.Tool
@@ -14017,31 +13058,9 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					flushFirstVisible()
 				case agent.MessageQuestion:
-					// Ask/plan parity (M-109): the backend is parked on this
-					// question. Surface it as a durable transcript row —
-					// the member answers by commenting on the issue, and
-					// the steered reply reaches the backend via the
-					// supplement loop. The row carries both halves: the
-					// rendering in Content for every reader, and the
-					// structured questions in Input for the client's card
-					// and for the server's ask notification.
-					//
-					// `question` is an additive type at the task-message
-					// boundary: a client that predates it parses the row as
-					// `text` (its schema's fallback) and renders the same
-					// line it renders today, so installed clients keep
-					// reading the question rather than dropping the row.
-					taskLog.Info("agent question parked", "call_id", msg.CallID)
 					mu.Lock()
 					sealPendingLocked()
-					s := msgSeq.Add(1)
-					batch = append(batch, TaskMessageData{
-						Seq:       int(s),
-						Type:      "question",
-						Content:   msg.Content,
-						Input:     redact.InputMap(msg.Input),
-						CreatedAt: observedAt,
-					})
+					batch = append(batch, questionTaskMessageMMX(msgSeq, msg, observedAt, taskLog))
 					mu.Unlock()
 					flushFirstVisible()
 				}
@@ -14265,15 +13284,6 @@ func idleWatchdogReason(window time.Duration) string {
 	return fmt.Sprintf("agent produced no new messages for %s and message queue was empty; force-stopped by idle watchdog", window)
 }
 
-// firstOutputWatchdogReason is the M-769 counterpart for a run that never
-// produced anything at all. Kept distinct from idleWatchdogReason because the
-// two answer different questions for whoever reads the failed run: "it went
-// silent mid-work" versus "it never started". The failure_reason stays
-// idle_watchdog in both cases so retry policy does not change with wording.
-func firstOutputWatchdogReason(window time.Duration) string {
-	return fmt.Sprintf("agent produced no first message and no tool call within %s; force-stopped by first-output watchdog", window)
-}
-
 // idleWatchdogTickInterval picks how often the idle watchdog re-checks the
 // silence budget. Half the window is the base rate, capped at
 // idleWatchdogMaxTick so a run is force-stopped within window + tick rather
@@ -14372,8 +13382,6 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 	if firstOutput > 0 && firstOutput < tickWindow {
 		tickWindow = firstOutput
 	}
-	ticker := time.NewTicker(idleWatchdogTickInterval(tickWindow))
-	defer ticker.Stop()
 	interval := idleWatchdogTickInterval(tickWindow)
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
@@ -14462,19 +13470,7 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 				return
 			}
 			// No "task" field here: taskLog already carries the full id.
-			if firstOutputTripped {
-				taskLog.Warn("first-output watchdog firing: no message and no tool call, force-stopping run",
-					"idle_for", idleFor.Round(time.Second).String(),
-					"threshold", threshold.String(),
-				)
-				firedFirstOutput.Store(true)
-			} else {
-				taskLog.Warn("idle watchdog firing: no agent activity, force-stopping run",
-					"idle_for", idleFor.Round(time.Second).String(),
-					"threshold", threshold.String(),
-					"tool_in_flight", toolInFlight,
-				)
-			}
+			logWatchdogFiredMMX(taskLog, firstOutputTripped, toolInFlight, idleFor, threshold, firedFirstOutput)
 			firedThreshold.Store(int64(threshold))
 			fired.Store(true)
 			cancel()
@@ -14619,6 +13615,21 @@ func (d *Daemon) isActiveEnvRoot(envRoot string) bool {
 	defer d.activeEnvRootsMu.Unlock()
 	d.ensureActiveEnvRootStateLocked()
 	return d.activeEnvRoots[key] > 0
+}
+
+func (d *Daemon) snapshotActiveEnvRoots() []string {
+	d.activeEnvRootsMu.Lock()
+	defer d.activeEnvRootsMu.Unlock()
+	if len(d.activeEnvRoots) == 0 {
+		return nil
+	}
+	roots := make([]string, 0, len(d.activeEnvRoots))
+	for key, count := range d.activeEnvRoots {
+		if count > 0 {
+			roots = append(roots, key)
+		}
+	}
+	return roots
 }
 
 func (d *Daemon) ensureActiveEnvRootStateLocked() {
@@ -15267,43 +14278,4 @@ func defaultArgsForProvider(cfg Config, provider string) []string {
 		return nil
 	}
 	return append([]string(nil), args...)
-}
-
-func appendUniqueStr(slice []string, v string) []string {
-	if v == "" {
-		return slice
-	}
-	for _, s := range slice {
-		if s == v {
-			return slice
-		}
-	}
-	return append(slice, v)
-}
-
-func (d *Daemon) snapshotActiveEnvRoots() []string {
-	d.activeEnvRootsMu.Lock()
-	defer d.activeEnvRootsMu.Unlock()
-	if len(d.activeEnvRoots) == 0 {
-		return nil
-	}
-	roots := make([]string, 0, len(d.activeEnvRoots))
-	for key, count := range d.activeEnvRoots {
-		if count > 0 {
-			roots = append(roots, key)
-		}
-	}
-	return roots
-}
-
-// SetClientToken configures the HTTP client token for standalone CLI helpers.
-func (d *Daemon) SetClientToken(token string) {
-	token = strings.TrimSpace(token)
-	if token == "" {
-		d.client = nil
-		return
-	}
-	if d.client != nil {
-		d.client.SetToken(token)
-	}
 }
