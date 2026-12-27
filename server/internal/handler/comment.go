@@ -2169,6 +2169,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// success instead of a silent no-op (MUL-4525 §2).
 	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
 	resp.TriggerOutcomes = outcomes
+	h.recordCommentAgentTokenActing(r.Context(), issue, comment, outcomes)
 	if unrouted && delegatedFromTaskID.Valid {
 		// A self-scheduled wakeup also carries a source task. Only hint
 		// when we can confirm another agent delegated this work.
@@ -2525,14 +2526,6 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 // own status. A target whose executing agent has no enqueue result — because the
 // composer suppressed (unchecked) it — yields no outcome, since the user opted
 // out deliberately.
-// commentEnqueueResultKey is the agent+tier slot a trigger executes in
-// (M-359): the same key the resolver dedups on, so multi-tier mentions of
-// one agent fan out to their own runs and outcomes. A tier-less trigger keys
-// as "agentID:" (empty tier suffix).
-func commentEnqueueResultKey(trigger commentAgentTrigger) string {
-	return uuidToString(trigger.Agent.ID) + ":" + uuidToString(trigger.TierID)
-}
-
 func commentTriggerOutcomes(targets []commentMentionTarget, enqueued map[string]commentEnqueueResult) []CommentTriggerOutcome {
 	if len(targets) == 0 {
 		return nil
@@ -2595,7 +2588,7 @@ func commentEnqueueFailureReason(err error) DispatchReasonCode {
 	if errors.Is(err, service.ErrExplicitTierUnavailable) {
 		return ReasonTierUnavailable
 	}
-	return ReasonInternalError
+	return roleAccessDeniedOrDefault(err, ReasonInternalError)
 }
 
 // hasActiveTaskForIssueAndAgent reports whether the (issue, agent) pair has any

@@ -491,6 +491,7 @@ deleted_agent_access_grant_audits AS (
 deleted_agent_github_token_audits AS (
     DELETE FROM agent_github_token_audit WHERE workspace_id = $1
 ),
+deleted_agent_token_acting_records AS (DELETE FROM agent_token_acting_record WHERE workspace_id = $1),
 deleted_agent_tokens AS (
     DELETE FROM agent_token WHERE workspace_id = $1
 ),
