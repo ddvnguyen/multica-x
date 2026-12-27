@@ -297,6 +297,20 @@ wait_daemon_release() { # $1 = target sha, $2 = timeout seconds
 refresh_lane_daemon_after_deploy() { # $1 = target sha
   local sha="${1:?sha required}" unit health active
   unit="${MULTICA_DAEMON_Z_UNIT:-multica-daemon-z.service}"
+
+  # M-1219: one daemon per host. Never restart/enable a second daemon when
+  # disabled or when the unit is masked. Skip quietly (no health wait, no fail).
+  if unit_is_masked "$unit"; then
+    clear_daemon_refresh_pending
+    log "daemon refresh skipped: $unit is masked (one daemon per host)"
+    return 0
+  fi
+  if ! daemon_enabled; then
+    clear_daemon_refresh_pending
+    log "daemon refresh skipped (MULTICA_Z_DAEMON_ENABLED=0)"
+    return 0
+  fi
+
   health="$(daemon_health_json)"
 
   if daemon_runs_release "$health" "$sha"; then
@@ -405,6 +419,56 @@ assert_migrate_target_matches_serving_db() { # $1 = migrate DSN (or template)
 web_unit_enabled() { # $1 = unit name
   [ "$(systemctl --user is-enabled "${1:?unit required}" 2>/dev/null)" = enabled ]
 }
+
+# M-1219: lane z must not install or restart a second daemon. Default disabled.
+daemon_enabled() { # returns 0 when MULTICA_Z_DAEMON_ENABLED enables daemon management
+  case "${MULTICA_Z_DAEMON_ENABLED:-0}" in
+    1|true|TRUE|yes|YES|on|ON) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# M-1219: a masked unit is a symlink to /dev/null and must never be overwritten.
+unit_is_masked() { # $1 = unit name
+  local unit="${1:?unit required}" path
+  path="${UNIT_DIR:-${HOME:-}/.config/systemd/user}/$unit"
+  [ -L "$path" ] || return 1
+  [ "$(readlink -f "$path" 2>/dev/null || true)" = "/dev/null" ]
+}
+
+daemon_unit_managed() { # returns 0 when the daemon unit may be rendered/enabled/restarted
+  daemon_enabled && ! unit_is_masked "${MULTICA_DAEMON_Z_UNIT:-multica-daemon-z.service}"
+}
+
+# M-1219: guarded render of the daemon unit. Never overwrites a masked unit.
+_install_daemon_unit_guarded() { # template target substitutions...
+  local tmpl="${1:-}" target="${2:-${MULTICA_DAEMON_Z_UNIT:-multica-daemon-z.service}}" out tmp kv
+  out="${UNIT_DIR:-${HOME:-}/.config/systemd/user}/$target"
+  if unit_is_masked "$target"; then
+    log "daemon unit $target is masked; not overwriting"
+    return 0
+  fi
+  if ! daemon_enabled; then
+    log "daemon unit render skipped (MULTICA_Z_DAEMON_ENABLED=0)"
+    return 0
+  fi
+  if [ -n "$tmpl" ] && [ -f "$tmpl" ]; then
+    tmp="$out.tmp.$$"
+    cp "$tmpl" "$tmp"
+    shift 2
+    for kv in "$@"; do
+      sed -i "s|__${kv%%=*}__|${kv#*=}|g" "$tmp"
+    done
+    mv -f "$tmp" "$out"
+    chmod 600 "$out" 2>/dev/null || true
+  fi
+  return 0
+}
+render_daemon_unit() { _install_daemon_unit_guarded "$@"; }
+install_daemon_unit() { _install_daemon_unit_guarded "$@"; }
+install_multica_daemon_unit() { _install_daemon_unit_guarded "$@"; }
+render_multica_daemon_unit() { _install_daemon_unit_guarded "$@"; }
+deploy_daemon_unit() { _install_daemon_unit_guarded "$@"; }
 
 # M-746: a crash-looping web unit binds briefly, so one wait_http can pass
 # while the unit keeps exiting. After a web restart, require the unit to stay

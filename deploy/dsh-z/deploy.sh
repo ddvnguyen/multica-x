@@ -342,10 +342,17 @@ install_unit multica-be-z.service "$MULTICA_BE_Z_UNIT" \
 install_unit moct-backend-z.service "$MOCT_BE_Z_UNIT" \
   "MOCT_ROOT=$MOCT_Z_ROOT" \
   "MOCT_ENV=$MOCT_Z_ROOT/env"
-install_unit multica-daemon-z.service "$MULTICA_DAEMON_Z_UNIT" \
-  "LANE_HOME=$LANE_HOME" \
-  "RELEASE_DIR=$LANE_ROOT/multica-be" \
-  "DAEMON_ENV=$LANE_ROOT/data/multica-daemon-z.env"
+# M-1219: never overwrite a masked daemon unit; skip render when disabled.
+if unit_is_masked "$MULTICA_DAEMON_Z_UNIT"; then
+  log "daemon unit $MULTICA_DAEMON_Z_UNIT is masked; not overwriting (one daemon per host)"
+elif ! daemon_enabled; then
+  log "daemon unit render skipped (MULTICA_Z_DAEMON_ENABLED=0)"
+else
+  install_unit multica-daemon-z.service "$MULTICA_DAEMON_Z_UNIT" \
+    "LANE_HOME=$LANE_HOME" \
+    "RELEASE_DIR=$LANE_ROOT/multica-be" \
+    "DAEMON_ENV=$LANE_ROOT/data/multica-daemon-z.env"
+fi
 
 umask 077
 {
@@ -485,8 +492,15 @@ umask 077
 } > "$LANE_ROOT/data/multica-daemon-z.env"
 umask 022
 
-systemctl --user enable --now "$MULTICA_DAEMON_Z_UNIT" >/dev/null 2>&1 || true
-systemctl --user restart "$MULTICA_DAEMON_Z_UNIT"
+# M-1219: do not enable/restart a second daemon when disabled or masked.
+if unit_is_masked "$MULTICA_DAEMON_Z_UNIT"; then
+  log "daemon enable/restart skipped: $MULTICA_DAEMON_Z_UNIT is masked (one daemon per host)"
+elif ! daemon_enabled; then
+  log "daemon enable/restart skipped (MULTICA_Z_DAEMON_ENABLED=0)"
+else
+  systemctl --user enable --now "$MULTICA_DAEMON_Z_UNIT" >/dev/null 2>&1 || true
+  systemctl --user restart "$MULTICA_DAEMON_Z_UNIT"
+fi
 
 # ---------------------------------------------------------------------------
 # Phase 9b — dsh runtime profile (optional; needs a bundle source)
