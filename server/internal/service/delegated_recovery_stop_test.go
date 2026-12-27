@@ -282,7 +282,9 @@ func TestDelegatedRecoveryStopsPendingSignalWithNoticeAndAlert(t *testing.T) {
 	f.workerIssue = f.issueID
 	f.requireWoken(t, f.failWorker(t, svc, quotaFailure))
 	failedID := f.insertFailure(t, quotaFailure)
-	target, created, err := svc.ensureDelegatedFailureRecoveryComment(ctx, failedID)
+	// Unfiltered: the fork's sweeper no longer creates a signal for an
+	// infra-class failure, and this one stands for a signal left before that.
+	target, created, err := svc.ensureDelegatedFailureRecoveryCommentFiltered(ctx, failedID, false)
 	if err != nil || target == nil || !created {
 		t.Fatalf("seed pending signal: created=%v err=%v", created, err)
 	}
