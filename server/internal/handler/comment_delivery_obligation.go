@@ -233,7 +233,8 @@ func (r commentDeliveryReadRows) Err() error {
 func (h *Handler) commentDeliveryReader() (*Handler, *commentDeliveryReads) {
 	reads := &commentDeliveryReads{dbExecutor: h.DB}
 	q := db.New(reads)
-	return &Handler{Queries: q, TaskService: &service.TaskService{Queries: q}, Metrics: h.Metrics}, reads
+	// MMX routing (tier presets, aliases) reads through DB, not only Queries.
+	return &Handler{Queries: q, DB: reads, FeatureFlags: h.FeatureFlags, TaskService: &service.TaskService{Queries: q, FeatureFlags: h.TaskService.FeatureFlags}, Metrics: h.Metrics}, reads
 }
 
 func commentDeliveryInputMatches(obligation db.CommentDeliveryObligation, comment db.Comment) bool {
