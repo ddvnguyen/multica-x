@@ -2,7 +2,7 @@ package main
 
 func init() {
 	const (
-		version = "992_agent_token_acting_record_idx"
+		version = "993_agent_token_acting_record_idx"
 		index   = "agent_token_acting_record_token_idx"
 	)
 	concurrentIndexCleanups[version] = index
