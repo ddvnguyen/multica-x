@@ -3,7 +3,9 @@ package coworktree
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -196,6 +198,60 @@ func TestSeamShimFailureFallsBackToStockAndCleansUp(t *testing.T) {
 	}
 }
 
+func TestSeamShimFailureAfterBranchCreationFallsBackToStock(t *testing.T) {
+	root := t.TempDir()
+	repo, wt := filepath.Join(root, "repo"), filepath.Join(root, "wt")
+	git := func(args ...string) error {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %v: %w: %s", args, err, out)
+		}
+		return nil
+	}
+	for _, args := range [][]string{{"init", "-q", repo}, {"-C", repo, "commit", "-q", "--allow-empty", "-m", "base"}} {
+		if err := git(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addArgs := []string{"-b", "agent/y", wt, "HEAD"}
+	add := func() error { return git(append([]string{"-C", repo, "worktree", "add"}, addArgs...)...) }
+	runner := func(context.Context, string, string, []string, []string) ([]byte, error) {
+		if err := add(); err != nil {
+			t.Fatal(err)
+		}
+		return []byte("hook failed"), errors.New("exit status 1")
+	}
+	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: writeFakeBinary(t, root, "#!/bin/sh\n")}, runner).
+		WithReflinkProbe(func(string) bool { return true })
+	result, err := seam.Add(context.Background(), repo, wt, addArgs, nil, add)
+	if err != nil || result != ResultStock {
+		t.Fatalf("Add = %q, %v; want stock success", result, err)
+	}
+}
+
+func TestSeamCancelledProbeKeepsExistingBranch(t *testing.T) {
+	root := t.TempDir()
+	repo, wt := filepath.Join(root, "repo"), filepath.Join(root, "wt")
+	for _, args := range [][]string{
+		{"init", "-q", repo},
+		{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base"},
+		{"-C", repo, "branch", "keep"},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	runner := &recordingRunner{err: context.Canceled}
+	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: writeFakeBinary(t, root, "#!/bin/sh\n")}, runner.fn()).
+		WithReflinkProbe(func(string) bool { return true })
+	_, _ = seam.Add(ctx, repo, wt, []string{"-b", "keep", wt, "HEAD"}, nil, func() error { return ctx.Err() })
+	if out, err := exec.Command("git", "-C", repo, "show-ref", "--verify", "refs/heads/keep").CombinedOutput(); err != nil {
+		t.Fatalf("existing branch was deleted: %s", out)
+	}
+}
+
 func TestSeamShimFailureAndStockFailurePropagates(t *testing.T) {
 	dir := t.TempDir()
 	bin := writeFakeBinary(t, dir, "#!/bin/sh\nexit 3\n")
@@ -230,6 +286,9 @@ func TestSeamRunnerReceivesGitRootAsDir(t *testing.T) {
 	wtPath := filepath.Join(dir, "wt")
 	if _, err := seam.Add(context.Background(), dir, wtPath, []string{"-b", "x", wtPath, "HEAD"}, nil, func() error { return nil }); err != nil {
 		t.Fatalf("Add: %v", err)
+	}
+	if want := bin + " add -b x " + wtPath + " HEAD"; runner.calls[0] != want {
+		t.Fatalf("shim args = %q, want %q", runner.calls[0], want)
 	}
 	if runner.dirSeen != dir {
 		t.Fatalf("runner dir = %q, want git root %q", runner.dirSeen, dir)
