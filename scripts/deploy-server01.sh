@@ -25,6 +25,22 @@ for image in "$BACKEND_REPO:$TAG" "$WEB_REPO:$TAG"; do
 done
 "${SSH[@]}" 'for i in app-live web-live data; do incus info "$i" >/dev/null || exit 1; done' \
   || die "server-01 instances are not reachable"
+# A rebuild wipes app-live's root disk. Refuse (also in a dry run) unless the
+# running backend keeps uploads in S3 or on an attached disk.
+"${SSH[@]}" 'incus exec app-live -- sh -s' <<'REMOTE' || die "cannot show that uploads survive a rebuild of app-live; nothing changed"
+for p in /proc/[0-9]*; do
+  env=$(tr '\0' '\n' 2>/dev/null < "$p/environ") || continue
+  echo "$env" | grep -q '^DATABASE_URL=' || continue
+  echo "$env" | grep -q '^S3_BUCKET=.' && exit 0
+  dir=$(echo "$env" | sed -n 's/^LOCAL_UPLOAD_DIR=//p')
+  dir=$(cd "$p/cwd" && readlink -f "${dir:-./data/uploads}") || exit 1
+  echo "uploads directory: $dir" >&2
+  awk -v d="$dir/" '$5 != "/" && index(d, $5 "/") == 1 { found = 1 } END { exit !found }' /proc/self/mountinfo
+  exit
+done
+echo "no running backend found" >&2
+exit 1
+REMOTE
 log "plan: import $TAG on $HOST, back up the database, rebuild app-live and web-live, verify; rebuild the previous images on failure"
 if [ "$DRY_RUN" = 1 ]; then log "dry run: nothing changed"; exit 0; fi
 

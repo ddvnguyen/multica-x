@@ -5,7 +5,9 @@
 The workflow builds on server-00 and then runs
 `scripts/deploy-server01.sh <tag> <sha> [--dry-run]`, which imports the images
 on server-01, backs up the database, rebuilds `app-live` and `web-live`, checks
-health, and rebuilds the previous images if a check fails. Daemons on other
+health, and rebuilds the previous images if a check fails. It first refuses
+(dry run included) unless uploads are in S3 or on an attached disk, because a
+rebuild wipes the container root disk. Daemons on other
 hosts are updated separately. The sections below that describe
 `deploy-main.sh` apply to the old server-00 stack only.
 
