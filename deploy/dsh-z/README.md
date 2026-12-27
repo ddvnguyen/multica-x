@@ -28,6 +28,17 @@ into the server env file; with the committed default `127.0.0.1`, multica-be z
 ends up bound to `127.0.0.1:$MULTICA_BE_Z_PORT` — verify with
 `ss -ltnp | grep 4390` after a rerun.
 
+## Daemon management (one daemon per host)
+
+Lane z does **not** run its own `multica` daemon by default (Owner directive,
+M-1219): the host already runs one daemon, and a second one would register a
+new `daemon_id`. `deploy/dsh-z/dsh-z.env` carries `MULTICA_Z_DAEMON_ENABLED`
+(default `0`); with it `0` (or when `multica-daemon-z.service` is masked),
+deploy/autodeploy/rollback skip rendering, enabling and restarting that unit
+and never wait on daemon health, logging one line instead. A masked unit
+(symlink to `/dev/null`) is never overwritten, whatever the setting. Set it to
+`1` only if this lane is explicitly meant to run its own daemon.
+
 ## Topology
 
 | Piece | What runs | Port | Where |
