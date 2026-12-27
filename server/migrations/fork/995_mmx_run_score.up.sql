@@ -83,4 +83,3 @@ CREATE INDEX mmx_run_score_issue_idx ON mmx_run_score (issue_id);
 CREATE INDEX mmx_run_score_workspace_idx ON mmx_run_score (workspace_id);
 CREATE INDEX mmx_run_score_complexity_idx ON mmx_run_score (complexity_tier);
 CREATE INDEX mmx_run_score_created_idx ON mmx_run_score (created_at);
-EOF

@@ -21,4 +21,3 @@ CREATE TABLE mmx_task_intake (
 
 CREATE INDEX mmx_task_intake_issue_idx ON mmx_task_intake (issue_id);
 CREATE INDEX mmx_task_intake_tier_idx ON mmx_task_intake (complexity_tier);
-EOF
