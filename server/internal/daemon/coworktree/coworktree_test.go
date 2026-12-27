@@ -231,6 +231,9 @@ func TestSeamRunnerReceivesGitRootAsDir(t *testing.T) {
 	if _, err := seam.Add(context.Background(), dir, wtPath, []string{"-b", "x", wtPath, "HEAD"}, nil, func() error { return nil }); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
+	if want := bin + " add -b x " + wtPath + " HEAD"; runner.calls[0] != want {
+		t.Fatalf("shim args = %q, want %q", runner.calls[0], want)
+	}
 	if runner.dirSeen != dir {
 		t.Fatalf("runner dir = %q, want git root %q", runner.dirSeen, dir)
 	}

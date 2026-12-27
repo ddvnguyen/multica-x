@@ -21,6 +21,7 @@ package coworktree
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -144,6 +145,8 @@ type Seam struct {
 	settings Settings
 	runner   Runner
 	probe    ReflinkProbe
+	// sameDevice reports whether two paths share a filesystem.
+	sameDevice func(a, b string) bool
 
 	binOnce sync.Once
 	binPath string
@@ -157,7 +160,7 @@ func NewSeam(settings Settings, runner Runner) *Seam {
 	if runner == nil {
 		runner = DefaultRunner
 	}
-	return &Seam{settings: settings, runner: runner, probe: probeReflink}
+	return &Seam{settings: settings, runner: runner, probe: probeReflink, sameDevice: sameDevice}
 }
 
 // WithReflinkProbe overrides the capability probe. Tests use it to exercise
@@ -190,7 +193,7 @@ const (
 
 // Add creates one worktree. addArgs is the argument list AFTER "worktree
 // add" of the stock command — e.g. {"-b", "agent/x", path, "HEAD"} — and the
-// shim receives the identical arguments (verified against v0.1.1). The stock
+// shim receives "add" followed by the identical arguments. The stock
 // path runs "git -C <gitRoot> worktree add <addArgs...>" via stock.
 //
 // The shim is tried only when the flag allows it, the binary resolves, and
@@ -208,7 +211,16 @@ func (s *Seam) Add(ctx context.Context, gitRoot, worktreePath string, addArgs []
 	if !s.reflinkOK(worktreePath) {
 		return ResultStock, stock()
 	}
-	out, err := s.runner(ctx, bin, gitRoot, addArgs, GitEnv(env))
+	dir, donated := s.donorFor(gitRoot, worktreePath, addArgs)
+	if !donated {
+		dir = gitRoot
+	}
+	out, err := s.runner(ctx, bin, dir, append([]string{"add"}, addArgs...), GitEnv(env))
+	if err == nil && donated {
+		if cfgErr := resetWorktreeConfig(gitRoot, worktreePath); cfgErr != nil {
+			err, out = cfgErr, []byte(cfgErr.Error())
+		}
+	}
 	if err == nil {
 		return ResultCow, nil
 	}
@@ -216,6 +228,7 @@ func (s *Seam) Add(ctx context.Context, gitRoot, worktreePath string, addArgs []
 	// Stock add would then fail with "already exists", masking the real
 	// problem, so remove what the shim provably left — a path whose .git
 	// points at another repository belongs to someone else and is kept.
+	slog.Warn("git-coworktree failed, using git worktree add", "path", worktreePath, "error", err, "output", strings.TrimSpace(string(out)))
 	removePartialCheckout(gitRoot, worktreePath)
 	if stockErr := stock(); stockErr != nil {
 		return ResultStock, fmt.Errorf("git-coworktree failed (%v), and git worktree add failed too: %w",

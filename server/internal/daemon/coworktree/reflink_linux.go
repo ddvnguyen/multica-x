@@ -5,6 +5,7 @@ package coworktree
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -51,3 +52,9 @@ func probeReflink(dir string) bool {
 
 // ReflinkSupported is the exported probe for diagnostics and tests.
 func ReflinkSupported(dir string) bool { return probeReflink(dir) }
+
+// sameDevice reports whether a and b exist on the same filesystem.
+func sameDevice(a, b string) bool {
+	var sa, sb syscall.Stat_t
+	return syscall.Stat(a, &sa) == nil && syscall.Stat(b, &sb) == nil && sa.Dev == sb.Dev
+}
