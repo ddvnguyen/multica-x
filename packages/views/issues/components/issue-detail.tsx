@@ -6,8 +6,8 @@ import {
   issueBehavesAsAny,
   issueStatusCategory,
 } from "@multica/core/issues";
-import { IssueAppRequests } from "../../common/app-requests";
 import { IssueFlowCard } from "../../workflows/issue-flow-card";
+import { IssueAppRequests } from "../../common/app-requests";
 import { useStatusLabel } from "../utils/status-label";
 import { latestSquadHandoffRound, type ActivityT } from "./activity-text";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -17,18 +17,12 @@ import { Badge } from "@multica/ui/components/ui/badge";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso";
 import { useDefaultLayout } from "react-resizable-panels";
-import {
-  getHostGroupResizeBehavior,
-  useHostStorage,
-} from "@multica/ui/components/ui/host-storage";
 import { AppLink, useBackOrReplace } from "../../navigation";
 import { IssueRelationsSection } from "./issue-blockers";
 import { IssueDuplicateBanner, isDuplicateIssue } from "./issue-duplicates";
 import { IssueStandbyBanner } from "./issue-standby-banner";
-import { OpenQuestionsSection } from "./open-questions-section";
 import {
   AlertTriangle,
-  ArrowUpDown,
   CalendarClock,
   FolderKanban,
   CalendarDays,
@@ -55,13 +49,7 @@ import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from "@multica/ui/components/ui/resizable";
 import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
-import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
-import {
-  hasRoomForSidebar,
-  useHasRoomForSidebar,
-  useIsMobile,
-  useMobileBreakpoint,
-} from "@multica/ui/hooks/use-mobile";
+import { useIsMobile, useMobileBreakpoint } from "@multica/ui/hooks/use-mobile";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useDocCollab, type DocCollaborator } from "../../docs/components/use-doc-collab";
 import { composerFocusFor } from "./composer-focus";
@@ -92,15 +80,11 @@ import { ComposerDock, JumpToLatestButton } from "./composer-dock";
 import { InboxIssueActions, IssueBarActions } from "./inbox-issue-actions";
 import type { IssueBarContainer } from "./issue-bar-container";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
-import { uiScaleFactor, useAppearanceStore, useReducedMotion } from "@multica/core/appearance";
-import {
-  scaleKeyboardForZoom,
-  useVisualViewportKeyboard,
-} from "../../chat/components/use-visual-viewport-keyboard";
+import { useReducedMotion } from "@multica/core/appearance";
 import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
 import { PropertyIcon } from "../../common/property-icon";
-import type { Attachment, InboxItem, Issue, IssueDecisionRecord, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
+import type { Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { selectPinnedComments } from "@multica/core/issues/pinned-comments";
@@ -130,8 +114,8 @@ import {
 } from "../actions/issue-undo";
 import { LabelChip } from "../../labels/label-chip";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
-import { IssueProjectPicker } from "../../projects/components/issue-project-picker";
 import { SubIssuesAgentWorkingChip } from "./sub-issues-agent-working-chip";
+import { IssueProjectPicker } from "../../projects/components/issue-project-picker";
 import { IssuePropertyPills } from "./issue-property-pills";
 import { LocalDirectoryHint } from "../../projects/components/local-directory-hint";
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
@@ -172,7 +156,6 @@ import { collectThreadParticipants, deriveThreadResolution } from "./thread-util
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
 import { IssuePresenceHeaderChip } from "./issue-presence-header-chip";
 import { ExecutionLogSection } from "./execution-log-section";
-import { AskPlanPanel } from "./ask-plan-panel";
 import { WakeupsSection } from "./wakeups-section";
 import { useWakeupText } from "./wakeup-presentation";
 import { QuickActionsSection } from "./quick-actions-section";
@@ -181,12 +164,7 @@ import { PullRequestsSection } from "./pull-requests-section";
 import { IssueEnvironmentsSection } from "./issue-environments-section";
 import { useGitHubSettings } from "@multica/core/github";
 import { useFeatureEnabled } from "@multica/core/config";
-import {
-  MMX_ASK_PLAN_FLAG,
-  MMX_DECISIONS_FLAG,
-  MMX_TIERS_FLAG,
-  PLUGINS_V1_FLAG,
-} from "@multica/core/feature-flags";
+import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
 import { DeliverablesSection } from "./deliverables/deliverables-section";
 import { IssueAppsSection } from "./issue-apps-section";
 import { DeliverablesOverview } from "./deliverables/deliverables-overview";
@@ -215,10 +193,10 @@ import {
   issueWorkflowListOptions,
   useProjectWorkflow,
 } from "@multica/core/issue-workflows";
-import { useChatStore, useRecentContextStore } from "@multica/core/chat";
+import { useRecentContextStore } from "@multica/core/chat";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useModalStore } from "@multica/core/modals";
-import { issueListOptions, issueDetailOptions, issueIdentifierOptions, issueDecisionRecordsOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
+import { issueListOptions, issueDetailOptions, issueIdentifierOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions, projectListOptions } from "@multica/core/projects/queries";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { propertyListOptions } from "@multica/core/properties";
@@ -243,8 +221,6 @@ import {
   useResolvedExpandStore,
   useSubIssuesCollapseStore,
   useSubIssueDisplayStore,
-  useTimelineDisplayStore,
-  useThreadTimelineDisplayStore,
   SUB_ISSUE_ROW_PROPERTY_KEYS,
   type SubIssueRowProperties,
   type SubIssueRowPropertyKey,
@@ -281,6 +257,7 @@ import {
 } from "../../platform";
 import { cn } from "@multica/ui/lib/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { CollectionPageState } from "../../layout/collection-page";
 import { PAGE_GUTTER, usePageHeaderTitleBar } from "../../layout/page-header";
 import { ISSUE_READING_GUTTER, READING_COLUMN } from "../../layout/reading-column";
@@ -311,7 +288,24 @@ import { useJumpToLatest } from "../hooks/use-jump-to-latest";
 import { useNewCommentsWhileAway } from "../hooks/use-new-comments-while-away";
 import { useInPageFind } from "../hooks/use-in-page-find";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
-import { useThreadLanding } from "../../threads/use-thread-landing";
+import {
+  IssueDetailMmxAskPlanSlot,
+  IssueDetailMmxDecisionsSection,
+  IssueDetailMmxEpicStrip,
+  IssueDetailMmxOpenQuestionsSlot,
+  IssueDetailMmxOrderToggle,
+} from "./mmx/issue-detail-slots";
+import {
+  getMmxDesktopSidebarInitialOpen,
+  uiScaleFactor,
+  useHostStorage,
+  useIssueDetailMmxHost,
+  useIssueDetailMmxKeyboard,
+  useIssueDetailMmxSidebarSync,
+  useIssueDetailMmxTierProps,
+  useIssueDetailMmxTimelineOrder,
+  useThreadLanding,
+} from "./mmx/use-issue-detail-mmx";
 import { FindBar } from "./find-bar";
 import {
   AnimatedRightSidebar,
@@ -458,11 +452,6 @@ function shortDate(date: string | null, locale: string): string {
   return formatDateOnly(date, { month: "short", day: "numeric" }, locale);
 }
 
-/**
- * The issue a duplicate-mark activity (MUL-7349) names, when it can still be
- * opened. A mark removed because its original was deleted has nowhere to
- * link, so it renders as plain text.
- */
 // Helpers
 
 // Stable reference for threads with no replies. Inline `[]` would create a
@@ -522,33 +511,6 @@ function isOptionalPropSet(
 import { groupSubIssuesByStage, epicStageSummary } from "./epic-stage";
 export { groupSubIssuesByStage, epicStageSummary };
 
-// Reading-order toggle for the Activity timeline: oldest-first (default,
-// long-standing behaviour) vs newest-first for long-running issues where the
-// latest entry is what matters. Sits in the Activity section header so it is
-// visible exactly where the cost is paid.
-type MoctT = ReturnType<typeof useT<"moct">>["t"];
-
-function TimelineOrderToggle({ tMoct, isThread = false }: { tMoct: MoctT; isThread?: boolean }) {
-  const issueOrder = useTimelineDisplayStore((s) => s.order);
-  const issueToggle = useTimelineDisplayStore((s) => s.toggleOrder);
-  const threadOrder = useThreadTimelineDisplayStore((s) => s.order);
-  const threadToggle = useThreadTimelineDisplayStore((s) => s.toggleOrder);
-  const order = isThread ? threadOrder : issueOrder;
-  const toggleOrder = isThread ? threadToggle : issueToggle;
-  const newestFirst = order === "newest-first";
-  return (
-    <button
-      type="button"
-      onClick={toggleOrder}
-      aria-pressed={newestFirst}
-      title={tMoct(($) => $.issues.timeline.order_toggle_hint)}
-      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-    >
-      <ArrowUpDown className="h-4 w-4" />
-      <span className="sr-only">{tMoct(($) => newestFirst ? $.issues.timeline.order_newest_first : $.issues.timeline.order_oldest_first)}</span>
-    </button>
-  );
-}
 const EMPTY_COLLAPSED_IDS: string[] = [];
 
 // Flat per-item shape consumed by <Virtuoso>. Virtuoso needs a flat array
@@ -702,7 +664,7 @@ function ResolvedToggleReveal({
   return <div ref={ref} id={domId} className={className}>{children}</div>;
 }
 
-function TimelineSkeleton({ count = 2 }: { count?: number }) {
+function TimelineSkeleton({ count = 2 }: { count?: number } = {}) {
   return (
     <div data-slot="timeline-skeleton" className="mt-4 flex flex-col gap-3">
       {Array.from({ length: count }).map((_, i) => (
@@ -757,9 +719,9 @@ export const SubIssueRow = memo(function SubIssueRow({
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
-  const wsId = useWorkspaceId();
-  const qc = useOptionalQueryClient();
   const paths = useWorkspacePaths();
+  const qc = useOptionalQueryClient();
+  const wsId = useWorkspaceId();
   const updateIssue = useUpdateIssue();
   const openModal = useModalStore((s) => s.open);
   const { selectedIds, toggle: toggleSelected } = useIssueSurfaceSelection();
@@ -1457,7 +1419,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // peek-like host stays single-column.
   const allowPeekSidebar = isDialog && dialogWide;
   const { t } = useT("issues");
-  const { t: tMoct2 } = useT("moct");
   const { t: tCommon } = useT("common");
   const locale = useLocale();
   const timeAgo = useTimeAgo();
@@ -1512,7 +1473,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // editor already strips `blob:` before serializing and binds ids on the
   // later save). It still needs the failure toast, or a failed upload just
   // erases its own placeholder and the file disappears unexplained.
-  const hostStorage = useHostStorage();
+  const { hostStorage, sidebarGroupResizeBehavior } = useIssueDetailMmxHost();
   const {
     uploadWithToast,
     storageRefusal: descStorageRefusal,
@@ -1520,25 +1481,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   } = useEditorUpload({ inlineStorageNotice: true });
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: layoutId,
-    // A host on a shared origin (the dsh island) keeps the layout in its own
-    // namespaced store; `undefined` keeps the library's `localStorage` default.
     storage: hostStorage,
   });
-  // The dsh shell animates its rail width after the issue panel mounts. Keep
-  // the remembered proportions while that host-owned group grows; preserving
-  // pixels would rewrite the saved ratio at each animation step. Web and
-  // desktop retain their existing pixel-sized sidebar behavior.
-  const sidebarGroupResizeBehavior = getHostGroupResizeBehavior(hostStorage);
   const isMobile = useIsMobile();
-  // Below `lg` the properties pane costs the reading column too much (a phone
-  // in landscape would read a 400px column). The saved layout therefore only
-  // opens it where there is room; the header toggle still works at every width.
-  const roomForSidebar = useHasRoomForSidebar();
   const savedSidebarOpen = getAnimatedRightSidebarInitialOpen(
     defaultSidebarOpen,
     defaultLayout,
   );
-  const desktopSidebarInitialOpen = savedSidebarOpen && hasRoomForSidebar();
+  const desktopSidebarInitialOpen = getMmxDesktopSidebarInitialOpen(savedSidebarOpen);
   const {
     open: desktopSidebarOpen,
     defaultOpen: sidebarDefaultOpen,
@@ -1547,51 +1497,21 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     contentRef: sidebarContentRef,
     handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(desktopSidebarInitialOpen);
-  const setDesktopSidebarOpen = useCallback(
-    (nextOpen: boolean) => {
-      const panel = sidebarRef.current;
-      if (!panel) return;
-      if (panel.isCollapsed() === nextOpen) toggleDesktopSidebar();
-    },
-    [sidebarRef, toggleDesktopSidebar],
-  );
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-  // Follow the width: crossing below `lg` closes the pane, coming back into
-  // room restores the saved layout. A manual toggle between crossings is left
-  // alone — only the crossing itself changes the pane.
-  const roomForSidebarRef = useRef(roomForSidebar);
-  useEffect(() => {
-    if (roomForSidebarRef.current === roomForSidebar) return;
-    roomForSidebarRef.current = roomForSidebar;
-    const next = roomForSidebar && savedSidebarOpen;
-    if (next !== desktopSidebarOpen) setDesktopSidebarOpen(next);
-  }, [
-    roomForSidebar,
+  useIssueDetailMmxSidebarSync({
     savedSidebarOpen,
+    allowPeekSidebar,
     desktopSidebarOpen,
-    setDesktopSidebarOpen,
-  ]);
+    sidebarRef,
+    toggleDesktopSidebar,
+  });
 
   useEffect(() => {
     if (isMobile) {
       setMobileSidebarOpen(false);
     }
   }, [isMobile]);
-  // M-920: when the dialog flips from Default to Wide, `allowPeekSidebar`
-  // becomes true but the IssueDetail instance (keyed on issueId) does not
-  // remount, so `desktopSidebarOpen` would stay at its initial `false` and the
-  // ResizablePanel would mount at defaultSize=0. Edge-trigger on the
-  // false -> true transition only, so a manual collapse in Wide mode is not
-  // snapped back open.
-  const allowPeekSidebarRef = useRef(allowPeekSidebar);
-  useEffect(() => {
-    const wasAllowed = allowPeekSidebarRef.current;
-    allowPeekSidebarRef.current = allowPeekSidebar;
-    if (allowPeekSidebar && !wasAllowed) {
-      setDesktopSidebarOpen(true);
-    }
-  }, [allowPeekSidebar, setDesktopSidebarOpen]);
   // The sidebar's sections, with their queries and single-use plugin launch
   // tokens, wait until it is first open on this issue and stay mounted after
   // that. `isMobile` is still false in a phone's first render, where the
@@ -1684,9 +1604,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const [pullRequestsOpen, setPullRequestsOpen] = useState(true);
   const githubSettings = useGitHubSettings();
   const pluginsEnabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
-  const mmxTiersEnabled = useFeatureEnabled(MMX_TIERS_FLAG, true);
-  const mmxAskPlanEnabled = useFeatureEnabled(MMX_ASK_PLAN_FLAG, true);
-  const mmxDecisionsEnabled = useFeatureEnabled(MMX_DECISIONS_FLAG, true);
 
   // Per-issue, per-session set of optional properties currently visible in
   // the sidebar Properties section. Seeded on issue switch with whichever
@@ -1932,68 +1849,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // User preference: pin the bottom comment bar to the scroll viewport. Applies
   // at every width; the phone launcher clearance lives with the placement below.
   const stickyComposer = useStickyComposer();
-  const floatingChatEnabled = useChatStore((s) => s.floatingChatEnabled);
-  // A focused thread reply sits inside the timeline, not in the bottom
-  // composer. While the soft keyboard is up, the pinned composer yields to it
-  // so the focused box sits just above the keyboard; focusing the composer
-  // instead keeps it pinned and flush on the keyboard. Both offsets come from
-  // the shared visual-viewport hook, divided by the app shell's UI scale the
-  // same way the chat page and window do it. Memoised: at a scale other than
-  // 100% the conversion builds a new object, which would re-run the scroll
-  // effect below on every render.
-  const rawKeyboard = useVisualViewportKeyboard();
-  const uiScale = useAppearanceStore((s) => s.uiScale);
-  const keyboard = useMemo(
-    () => scaleKeyboardForZoom(rawKeyboard, uiScale),
-    [rawKeyboard, uiScale],
-  );
-  // The editable that owns focus, kept as an element: moving from the composer
-  // to a thread reply keeps the keyboard and its geometry unchanged, so the
-  // scroll below needs the focus target itself as its trigger.
-  const [focusedEditable, setFocusedEditable] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    const sync = () => {
-      const active = document.activeElement;
-      const editable =
-        active instanceof HTMLElement &&
-        (active.isContentEditable ||
-          active.tagName === "TEXTAREA" ||
-          active.tagName === "INPUT")
-          ? active
-          : null;
-      setFocusedEditable((prev) => (prev === editable ? prev : editable));
-    };
-    document.addEventListener("focusin", sync);
-    document.addEventListener("focusout", sync);
-    sync();
-    return () => {
-      document.removeEventListener("focusin", sync);
-      document.removeEventListener("focusout", sync);
-    };
-  }, []);
-  const focusInComposer = !!focusedEditable && !!composerRef.current?.contains(focusedEditable);
-  const pinnedComposerHidden = stickyComposer && keyboard !== null && !focusInComposer;
-  // Scroll a reply box that took focus above the keyboard. The composer path
-  // needs nothing here: it is pinned to the visible bottom by its own styles.
-  // Runs after the frame that hides the pinned composer, so the measurement is
-  // of the layout the reader now sees.
-  useEffect(() => {
-    if (!keyboard || !rawKeyboard || !focusedEditable) return;
-    if (composerRef.current?.contains(focusedEditable)) return;
-    const container = scrollContainerEl;
-    if (!container) return;
-    const frame = requestAnimationFrame(() => {
-      // Rects are viewport px whatever the shell's zoom, so the occlusion (also
-      // viewport px) applies directly; only the scrollTop write is shell-local.
-      const visibleBottom =
-        container.getBoundingClientRect().bottom - rawKeyboard.occludedBottom;
-      const bottom = focusedEditable.getBoundingClientRect().bottom;
-      if (bottom > visibleBottom) {
-        container.scrollTop += (bottom - visibleBottom + 12) / uiScaleFactor();
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [keyboard, rawKeyboard, focusedEditable, scrollContainerEl]);
+  const { floatingChatEnabled, pinnedComposerHidden, composerStickyStyle } =
+    useIssueDetailMmxKeyboard({ stickyComposer, composerRef, scrollContainerEl });
   // Read by the image rules in editor/styles/attachment.css; under
   // "thumbnails" the timeline's images also load the server's thumbnails.
   const commentImageLayout = useCommentComposerStore((s) => s.imageLayout);
@@ -2146,8 +2003,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
   });
   const { data: issue = null, isLoading: issueLoading, refetch: refetchIssue } = issueQuery;
-  const decisionRecordsQuery = useQuery(issueDecisionRecordsOptions(wsId, issue?.id ?? ""));
-  const decisionRecords = decisionRecordsQuery.data ?? [];
+  const { lockedTierProps, assigneeTierProps } = useIssueDetailMmxTierProps(issue);
   // The title, with the status and assignee under it when the sidebar is off
   // screen. Once it has scrolled away the header takes over from it.
   const titleBlockRef = useRef<HTMLDivElement | null>(null);
@@ -2618,31 +2474,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }));
   }, [allItems, effectiveTimelineFilter, activityCommentEntries]);
 
-  // Newest-first reverses the top-level presentation only: grouping,
-  // coalescing, thread nesting and every id-based lookup keep working on the
-  // same rows, just in the opposite page order. The activity stream keeps its
-  // own most-recent-first order.
-  const issueTimelineNewestFirst = useTimelineDisplayStore((s) => s.order === "newest-first");
-  const threadTimelineNewestFirst = useThreadTimelineDisplayStore((s) => s.order === "newest-first");
-  const timelineNewestFirst = isThread ? threadTimelineNewestFirst : issueTimelineNewestFirst;
-  const items = useMemo<TimelineItem[]>(
-    () => timelineNewestFirst && effectiveTimelineFilter !== "activity" ? [...filteredItems].reverse() : filteredItems,
-    [filteredItems, timelineNewestFirst, effectiveTimelineFilter],
-  );
-  // Toggling the reading order re-anchors the viewport on the latest entry:
-  // newest-first puts it at the top, oldest-first at the bottom. Without
-  // this, a stored offset from the other geometry restores mid-list and the
-  // toggle looks like it lost the user's place. Mount-skipped: the initial
-  // value only feeds Virtuoso's initialScrollTop / the flat restore path.
-  const prevNewestFirstRef = useRef(timelineNewestFirst);
-  useEffect(() => {
-    if (prevNewestFirstRef.current === timelineNewestFirst) return;
-    prevNewestFirstRef.current = timelineNewestFirst;
-    const el = scrollContainerEl;
-    // jsdom has no Element.scrollTo; the toggle path is a no-op there.
-    if (!el || typeof el.scrollTo !== "function") return;
-    el.scrollTo({ top: timelineNewestFirst ? 0 : el.scrollHeight, behavior: "auto" });
-  }, [timelineNewestFirst, scrollContainerEl]);
+  const { timelineNewestFirst, items } = useIssueDetailMmxTimelineOrder({
+    isThread,
+    effectiveTimelineFilter,
+    filteredItems,
+    scrollContainerEl,
+  });
 
   // A quiet run can live in an All group, a single Activity row or a shared
   // quiet stretch. From Comments, jumps switch to All before scrolling.
@@ -4401,16 +4238,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {locked(<StatusPicker status={issue.status} onUpdate={handleUpdateField} align="start" projectId={issue.project_id} issue={issue} />)}
           </PropRow>
           <PropRow interactive={false} label={t(($) => $.detail.prop_assignee)}>
-            {locked(
-              <AssigneePicker
-                assigneeType={issue.assignee_type}
-                assigneeId={issue.assignee_id}
-                onUpdate={handleUpdateField}
-                align="start"
-                tierId={issue.latest_run?.tier_id ?? undefined}
-                tierName={issue.latest_run?.tier_name ?? undefined}
-              />,
-            )}
+            {locked(<AssigneePicker assigneeType={issue.assignee_type} assigneeId={issue.assignee_id} onUpdate={handleUpdateField} align="start" {...lockedTierProps} />)}
           </PropRow>
           <PropRow interactive={false} label={t(($) => $.detail.prop_priority)}>
             {locked(<PriorityPicker priority={issue.priority} onUpdate={handleUpdateField} align="start" />)}
@@ -4449,15 +4277,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             />
           </PropRow>
           <PropRow label={t(($) => $.detail.prop_assignee)}>
-            <AssigneePicker
-              assigneeType={issue.assignee_type}
-              assigneeId={issue.assignee_id}
-              onUpdate={handleUpdateField}
-              align="start"
-              tierPick={mmxTiersEnabled}
-              tierId={mmxTiersEnabled ? (issue.latest_run?.tier_id ?? undefined) : undefined}
-              tierName={mmxTiersEnabled ? (issue.latest_run?.tier_name ?? undefined) : undefined}
-            />
+            <AssigneePicker assigneeType={issue.assignee_type} assigneeId={issue.assignee_id} onUpdate={handleUpdateField} align="start" {...assigneeTierProps} />
           </PropRow>
           {visibleOptionalProps.has("project") && (
             <PropRow label={t(($) => $.detail.prop_project)}>
@@ -4570,9 +4390,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       />
     ),
     plugins: <PluginPanelSection issueId={issue.id} />,
-    // Open questions — a run parked on a decision, so this sits high in the
-    // sidebar and disappears once answered.
-    open_questions: <OpenQuestionsSection issueId={issue.id} />,
+    open_questions: <IssueDetailMmxOpenQuestionsSlot issueId={issue.id} />,
     // Blockers, the issues this one blocks, and duplicates (MUL-10050).
     relations: <IssueRelationsSection issue={issue} siblings={parentChildIssues} onUpdate={handleUpdateField} />,
     // Pull requests — unavailable when the workspace disables the PR sidebar
@@ -5015,9 +4833,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 who else has it open, then which agent is working. Each chip
                 hides itself when there is nothing to say; the hairline before
                 the actions shows only while one of them does. */}
-            {/* Reading order lives in the header bar (Threads and issue page
-                alike), apart from the Activity section title. */}
-            <TimelineOrderToggle tMoct={tMoct2} isThread={isThread} />
+            <IssueDetailMmxOrderToggle isThread={isThread} />
             {!guest && (
               <div className="flex items-center gap-1 empty:hidden after:mx-1 after:h-4 after:w-px after:bg-border">
                 {descLive && (
@@ -5032,33 +4848,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <IssueAgentHeaderChip issueId={id} onJumpToRun={jumpToRun} handoffRound={handoffRound} />
               </div>
             )}
-            {/* Epic stage strip: shown whenever the issue has children.
-                Clicking jumps to the sub-issues section. When children are
-                staged, the title and inline suffix break the total down
-                per stage (numbers only, so no new locale keys). */}
-            {childIssues.length > 0 && (() => {
-              const stageSummary = epicStageSummary(childIssues);
-              return (
-                <button
-                  type="button"
-                  onClick={jumpToSubIssues}
-                  title={stageSummary ?? t(($) => $.detail.sub_issues_label)}
-                  aria-label={t(($) => $.detail.sub_issues_label)}
-                  // eslint-disable-next-line no-restricted-syntax -- epic progress count pill button, mirrors the sub-issues section header count pill
-                  className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5 transition-colors hover:bg-muted"
-                >
-                  <ProgressRing done={doneChildCount} total={childIssues.length} size={11} />
-                  <span className="text-micro text-muted-foreground tabular-nums font-medium">
-                    {doneChildCount}/{childIssues.length}
-                  </span>
-                  {stageSummary && (
-                    <span className="max-w-48 truncate text-micro text-muted-foreground tabular-nums">
-                      {stageSummary}
-                    </span>
-                  )}
-                </button>
-              );
-            })()}
+            <IssueDetailMmxEpicStrip childIssues={childIssues} doneChildCount={doneChildCount} onJumpToSubIssues={jumpToSubIssues} />
             <AnimatePresence initial={false}>
               {showHeaderMeta && (
                 <motion.div
@@ -5429,46 +5219,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
           </div>
 
-          {!isThread && mmxDecisionsEnabled && (
-          <section className="mt-6 max-md:mt-4" aria-labelledby="owner-decisions-heading">
-            <h2 id="owner-decisions-heading" className="mb-2 text-label font-semibold text-foreground">
-              {tMoct2(($) => $.issues.detail.owner_decisions)}
-            </h2>
-            {decisionRecordsQuery.isLoading ? (
-              <p className="text-label text-muted-foreground">{tMoct2(($) => $.issues.detail.owner_decisions_loading)}</p>
-            ) : decisionRecordsQuery.isError ? (
-              <div className="flex items-center gap-2 text-label text-muted-foreground">
-                <span>{tMoct2(($) => $.issues.detail.owner_decisions_failed)}</span>
-                <Button size="sm" variant="outline" onClick={() => void decisionRecordsQuery.refetch()}>
-                  {tMoct2(($) => $.issues.detail.owner_decisions_retry)}
-                </Button>
-              </div>
-            ) : decisionRecords.length === 0 ? (
-              <p className="text-label text-muted-foreground">{tMoct2(($) => $.issues.detail.owner_decisions_empty)}</p>
-            ) : (
-              <ul className="space-y-2">
-                {decisionRecords.map((record: IssueDecisionRecord) => {
-                  const replacement = record.superseded_by_id
-                    ? decisionRecords.find((candidate) => candidate.id === record.superseded_by_id)
-                    : undefined;
-                  return (
-                    <li key={record.id} className={cn("rounded-md border border-border px-3 py-2", replacement && "opacity-50")}>
-                      {record.scope === "project" && <span className="text-micro text-muted-foreground">{tMoct2(($) => $.issues.detail.owner_decisions_project)}</span>}
-                      {record.problem && <p className="text-label text-muted-foreground"><a href={`#comment-${record.problem_comment_id ?? record.comment_id}`} onClick={(event) => { event.preventDefault(); jumpToMinimapTarget(record.problem_comment_id ?? record.comment_id); }} className="hover:underline">{record.problem}</a></p>}
-                      <p className="text-body font-medium text-foreground"><span aria-hidden="true">→ </span><a href={`#comment-${record.comment_id}`} onClick={(event) => { event.preventDefault(); jumpToMinimapTarget(record.comment_id); }} className="hover:underline">{record.decided}</a></p>
-                      {record.rationale && <p className="mt-1 whitespace-pre-wrap text-label text-muted-foreground">{record.rationale}</p>}
-                      {replacement && (
-                        <p className="mt-1 text-micro text-muted-foreground">
-                          {tMoct2(($) => $.issues.detail.owner_decisions_superseded, { decision: replacement.decided })}
-                        </p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-          )}
+          <IssueDetailMmxDecisionsSection issueId={issue.id} hidden={isThread} onJumpToComment={jumpToMinimapTarget} />
 
           {/* Sub-issues — Linear-style */}
           {!isThread && resolvingSubIssues && (expectedChildren.total > 0 ? (
@@ -5648,11 +5399,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             );
           })()}
 
-          {/* Open ask/plan (S1-A1 / M-120). Neither state has a transcript row
-              of its own — the card and the plan are their own tables — so the
-              timeline cannot carry them. It sits above Activity so a member who
-              arrived from the inbox notification meets it before the run. */}
-          {mmxAskPlanEnabled && <AskPlanPanel issueId={id} />}
+          <IssueDetailMmxAskPlanSlot issueId={id} />
 
           {!isThread && <div className="my-[var(--detail-section-gap,2rem)] max-md:my-4 border-t" />}
 
@@ -6004,11 +5751,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               pinnedComposerHidden && "hidden",
               stickyComposer && (isPeek ? "-mb-5" : "md:-mb-[var(--detail-page-padding-y,var(--space-xl,2rem))]"),
             )}
-            style={
-              stickyComposer && keyboard && focusInComposer
-                ? { bottom: `${keyboard.occludedBottom}px` }
-                : undefined
-            }
+            style={composerStickyStyle}
           >
             {/* key={id}: web's /issues/[id] route doesn't remount on
                 issueId change, so without an explicit key the editor

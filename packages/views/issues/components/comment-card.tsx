@@ -35,8 +35,6 @@ import { QuickEmojiPicker } from "@multica/ui/components/common/quick-emoji-pick
 import { cn } from "@multica/ui/lib/utils";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useActorName } from "@multica/core/workspace/hooks";
-import { useQuery } from "@tanstack/react-query";
-import { issueTasksOptions } from "@multica/core/issues/queries";
 import { useLocale, useTimeAgo } from "../../i18n";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { ContentEditor, ReadonlyContent, type ContentEditorRef, useFileDropZone, FileDropOverlay, Attachment as AttachmentRenderer, AttachmentDownloadProvider, useUploadGate, useComposerSubmit } from "../../editor";
@@ -60,8 +58,7 @@ import {
   type SquadHandoffMeta,
 } from "@multica/core/issues/agent-handoff-fold";
 import { commentSupplementReceipts, isSupplementInFlight } from "@multica/core/issues/run-steering";
-import { useConfigStore, useFeatureEnabled } from "@multica/core/config";
-import { MMX_ASK_PLAN_FLAG } from "@multica/core/feature-flags";
+import { useConfigStore } from "@multica/core/config";
 import {
   orderStandaloneAttachments,
   selectStandaloneAttachments,
@@ -85,9 +82,6 @@ import { CommentsFoldBar } from "./resolved-thread-bar";
 import { HandoffFoldGroup } from "./handoff-fold-bar";
 import { deriveThreadResolution } from "./thread-utils";
 import { RevisionConflictCompare } from "./revision-conflict-compare";
-import { ThreadAskCards } from "./ask-plan-panel";
-import { A2uiActionProvider } from "../../rich-content/a2ui/action-context";
-import { prefillCommentA2uiDraft } from "./a2ui-issue-actions";
 import { CommentRunLogButton, InlineCommentRun, PlacedInlineCommentRun, useInlineCommentRunState, type InlineCommentRunState } from "./inline-comment-run";
 import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type CommentRun, type CommentRunLog, type ThreadRunSlot } from "./comment-runs";
 import { descriptionPreview } from "./description-preview";
@@ -103,7 +97,7 @@ import { useAttachmentVersions } from "./deliverables/attachment-versions";
 import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
-import { TierBadge } from "./tier-badge";
+import { CommentMmxAskSlot, CommentMmxCardProvider, CommentMmxTierBadge } from "./mmx/comment-card-mmx";
 import { CommentReplyActions } from "./comment-reply-actions";
 import { getSecretScanningExtension } from "../../extensions";
 
@@ -396,51 +390,6 @@ function retryableAgentFailureComment(entry: TimelineEntry): entry is TimelineEn
     typeof entry.source_task_id === "string" &&
     entry.source_task_id.length > 0
   );
-}
-
-/**
- * The run behind a comment, used to suffix the author's name with its tier
- * (M-660). Reads the same issue-tasks cache WakeupSourceChip and the
- * execution log use, so a comment header costs no extra request.
- */
-function useSourceRunTask(issueId: string, taskId?: string | null): AgentTask | undefined {
-  const select = useCallback(
-    (tasks: AgentTask[]) => (taskId ? tasks.find((task) => task.id === taskId) : undefined),
-    [taskId],
-  );
-  const { data } = useQuery({ ...issueTasksOptions(issueId), enabled: Boolean(taskId), select });
-  return data;
-}
-
-/**
- * Comment headers render `{{AgentName}}[tier]` for an Agent run (M-660). The
- * stored `actor_name` stays the bare author name — the suffix is display-only
- * and is derived from the run looked up by `source_task_id`.
- *
- * M-683: the comment also carries a read-time tier/model stamp, so a
- * newly-arrived comment names its run before `issueTasksOptions` resolves.
- */
-function useCommentAuthorName(entry: TimelineEntry): string {
-  const { getActorName } = useActorName();
-  const baseName = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
-  // M-756 gap 6: the TierBadge now carries the tier/model info beside the
-  // name, so the `[tier]` suffix is no longer appended to the author name.
-  return baseName;
-}
-
-/**
- * The tier/model stamp shown next to an agent comment header. Prefers the
- * read-time fields on the entry (present even on a cold client) and falls
- * back to the cached run, mirroring useCommentAuthorName (M-683).
- */
-function useCommentRunStamp(issueId: string, entry: TimelineEntry) {
-  const sourceTask = useSourceRunTask(issueId, entry.source_task_id);
-  return {
-    tierId: entry.source_tier_id ?? sourceTask?.tier_id ?? undefined,
-    tierName: entry.source_tier_name ?? sourceTask?.tier_name ?? undefined,
-    modelOverride: entry.source_model_override ?? sourceTask?.model_override ?? undefined,
-    runtimeId: entry.source_runtime_id ?? sourceTask?.runtime_id ?? undefined,
-  };
 }
 
 function TaskCommentRetryButton({
@@ -972,7 +921,8 @@ function useCommentMenuGroups({
       onSelect: () => onCreateSubIssue(entry.id),
     });
   }
-  const share: RowActionItem[] = [{
+  const share: RowActionItem[] = [];
+  share.push({
     key: "copy",
     icon: <Copy className="h-3.5 w-3.5" />,
     label: t(($) => $.comment.copy_action),
@@ -981,7 +931,7 @@ function useCommentMenuGroups({
         if (ok) toast.success(t(($) => $.comment.copied_toast));
       });
     },
-  }];
+  });
   if (onCopyLink) {
     share.push({ key: "copy-link", icon: <Link2 className="h-3.5 w-3.5" />, label: t(($) => $.comment.copy_link_action), onSelect: () => onCopyLink(entry.id) });
   }
@@ -1188,9 +1138,6 @@ function CommentRowImpl({
   const locale = useLocale();
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
-  const authorName = useCommentAuthorName(entry);
-  const runStamp = useCommentRunStamp(issueId, entry);
-  const mmxAskPlanEnabled = useFeatureEnabled(MMX_ASK_PLAN_FLAG, true);
   const [isFoldableBody, setIsFoldableBody] = useState(false);
   const autoFoldEnabled = useCommentComposerStore((s) => s.autoFoldLongComments);
   const isBodyExpanded = useCommentBodyFoldStore((s) => s.expandedIds.has(entry.id));
@@ -1230,12 +1177,12 @@ function CommentRowImpl({
     resolve: onResolveToggle && (isResolution
       ? { icon: <RotateCcw className="h-3.5 w-3.5" />, label: t(($) => $.comment.resolve.unresolve_action), onSelect: () => onResolveToggle(entry.id, false) }
       : { icon: <CheckCircle2 className="h-3.5 w-3.5" />, label: t(($) => $.comment.resolve.resolve_with_comment_action), onSelect: () => onResolveToggle(entry.id, true) }),
+    onPinToggle,
     onStartEdit: () => setEditing(true),
     onReply: onFocusReply && afterClose.schedule(onFocusReply),
     onAddReaction: afterClose.schedule(() => setReactionOpen(true)),
     onCopyLink,
     onCreateSubIssue,
-    onPinToggle,
     onDelete: () => setConfirmDelete(true),
   });
   const scopeRef = useCommentScope(entry, editing || isOptimisticEntry ? null : menuGroups, onCreateSubIssue);
@@ -1281,11 +1228,9 @@ function CommentRowImpl({
           showStatusDot
         />
         <span className="cursor-pointer text-body font-medium">
-          {authorName}
+          {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
         </span>
-        {entry.actor_type === "agent" && (runStamp.tierId || runStamp.modelOverride) && (
-          <TierBadge {...runStamp} />
-        )}
+        <CommentMmxTierBadge issueId={issueId} entry={entry} />
         <Tooltip>
           <TooltipTrigger
             render={
@@ -1402,7 +1347,7 @@ function CommentRowImpl({
             className={REPLY_BODY_INSET}
           >
             <div tabIndex={currentUserId ? 0 : undefined} role="group"
-              aria-label={t(($) => $.reply.annotations.source_label, { name: authorName })}
+              aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
               data-comment-content={entry.id} data-find-unit={entry.id} className="text-body leading-relaxed text-foreground">
               <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
             </div>
@@ -1439,10 +1384,7 @@ function CommentRowImpl({
           />
         </>
       )}
-      <div className={REPLY_BODY_INSET}>
-        {runMetadata}
-        {mmxAskPlanEnabled && <ThreadAskCards issueId={issueId} commentId={entry.id} />}
-      </div>
+      <div className={REPLY_BODY_INSET}>{runMetadata}<CommentMmxAskSlot issueId={issueId} commentId={entry.id} /></div>
       {!editing && !isOptimisticEntry && <ReactionBar
         reactions={reactions}
         showPicker={false}
@@ -1619,9 +1561,6 @@ function CommentCardImpl({
   const locale = useLocale();
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
-  const rootAuthorName = useCommentAuthorName(entry);
-  const rootRunStamp = useCommentRunStamp(issueId, entry);
-  const mmxAskPlanEnabled = useFeatureEnabled(MMX_ASK_PLAN_FLAG, true);
   // A reply marked as the resolution stays visible when other replies fold.
   // Root resolutions are handled above the card in issue detail.
   const resolution = deriveThreadResolution(entry, replies);
@@ -1716,12 +1655,12 @@ function CommentCardImpl({
     resolve: onResolveToggle && (entry.resolved_at
       ? { icon: <RotateCcw className="h-3.5 w-3.5" />, label: t(($) => $.comment.resolve.unresolve_thread_action), onSelect: () => onResolveToggle(entry.id, false) }
       : { icon: <CheckCircle2 className="h-3.5 w-3.5" />, label: t(($) => $.comment.resolve.resolve_thread_action), onSelect: () => onResolveToggle(entry.id, true) }),
+    onPinToggle,
     onStartEdit: () => setEditing(true),
     onReply: currentUserId ? afterClose.schedule(focusReply) : undefined,
     onAddReaction: afterClose.schedule(() => setReactionOpen(true)),
     onCopyLink,
     onCreateSubIssue,
-    onPinToggle,
     onDelete: () => setConfirmDelete(true),
   });
   const rootScopeRef = useCommentScope(entry, !open || isDeletedComment(entry) || editing || isOptimisticEntry ? null : menuGroups, onCreateSubIssue);
@@ -1782,16 +1721,6 @@ function CommentCardImpl({
     }
     return byComment;
   }, [earlierLogs, entry.id, noticeRun, replyFolded, runs, runViewState]);
-
-  const renderInlineRuns = (commentId: string) => {
-    const inline = runsByComment.get(commentId)?.inline;
-    // A parked ask whose run answered this comment sits in this thread (M-285).
-    if (!mmxAskPlanEnabled) return inline;
-    return [
-      ...(inline ?? []),
-      <ThreadAskCards key="ask-cards" issueId={issueId} commentId={commentId} />,
-    ];
-  };
 
   // A run slot renders the run's latest comment, or its activity until it
   // posts one.
@@ -2001,7 +1930,7 @@ function CommentCardImpl({
     open && !onCollapseResolved && !(replyResolutionId != null && threadExpanded);
 
   return (
-    <A2uiActionProvider onAction={(action) => prefillCommentA2uiDraft(issueId, entry.id, action)}>
+    <CommentMmxCardProvider issueId={issueId} rootCommentId={entry.id}>
     {/* overflow-clip (not -hidden) clips the rounded corners WITHOUT creating a
         scroll container, so the sticky collapse affordances below resolve to the
         timeline's scroll parent instead of this card. See PR #3623. */}
@@ -2088,11 +2017,9 @@ function CommentCardImpl({
                     showStatusDot
                   />
                   <span className="shrink-0 cursor-pointer text-body font-medium">
-                    {rootAuthorName}
+                    {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
                   </span>
-                  {entry.actor_type === "agent" && (rootRunStamp.tierId || rootRunStamp.modelOverride) && (
-                    <TierBadge {...rootRunStamp} />
-                  )}
+                  <CommentMmxTierBadge issueId={issueId} entry={entry} />
                   <Tooltip>
                     <TooltipTrigger
                       render={
@@ -2244,7 +2171,7 @@ function CommentCardImpl({
                   className={ROOT_BODY_INDENT}
                 >
                   <div tabIndex={currentUserId ? 0 : undefined} role="group"
-                    aria-label={t(($) => $.reply.annotations.source_label, { name: rootAuthorName })}
+                    aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
                     data-comment-content={entry.id} data-find-unit={entry.id} className="text-body leading-relaxed text-foreground">
                     <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
                   </div>
@@ -2281,7 +2208,7 @@ function CommentCardImpl({
                 />
               </>
             )}
-            {open && <div className={ROOT_BODY_INDENT}>{renderInlineRuns(entry.id)}</div>}
+            {open && <div className={ROOT_BODY_INDENT}>{runsByComment.get(entry.id)?.inline}<CommentMmxAskSlot issueId={issueId} commentId={entry.id} /></div>}
             {!editing && !isOptimisticEntry && <ReactionBar
               reactions={reactions}
               showPicker={false}
@@ -2399,7 +2326,7 @@ function CommentCardImpl({
           </>
         )}
     </Card>
-    </A2uiActionProvider>
+    </CommentMmxCardProvider>
   );
 }
 
