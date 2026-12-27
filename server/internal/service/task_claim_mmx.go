@@ -202,6 +202,32 @@ func (s *TaskService) runTierFailoverOnFailure(
 			task.Context = withFailoverSuperseded(task.Context, replacementID)
 		}
 	}
+	// M-1244: a terminal prompt-policy refusal on a Freebuff runtime must not
+	// leave the card runnable on the same Freebuff runtime. When no
+	// non-Freebuff tier could take over, block the issue instead of letting
+	// the next sweep/trigger re-run it.
+	if !failedOver && failureReason == taskfailure.ReasonPromptPolicyRefused.String() && task.IssueID.Valid {
+		freebuff := false
+		if task.RuntimeID.Valid {
+			if rt, rerr := s.Queries.GetAgentRuntime(ctx, task.RuntimeID); rerr == nil {
+				freebuff = isFreebuffRuntime(rt)
+			}
+		}
+		if freebuff {
+			if issue, ierr := s.Queries.GetIssue(ctx, task.IssueID); ierr == nil {
+				if _, uerr := s.Queries.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
+					ID:           task.IssueID,
+					Status:       "blocked",
+					WorkspaceID:  issue.WorkspaceID,
+					SourceTaskID: task.ID,
+				}); uerr != nil {
+					slog.Warn("tier failover: block issue on terminal freebuff refusal failed",
+						"task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID), "error", uerr)
+				}
+			}
+		}
+	}
+
 	if chatFailoverDeferred && !failedOver {
 		if rerr := s.Queries.ReleaseOnboardingKickoffFromTask(ctx, chatInputOwnerID(*task)); rerr != nil {
 			slog.Warn("chat failover fallback: release onboarding kickoff failed",
