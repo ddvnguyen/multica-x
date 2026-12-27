@@ -12,18 +12,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "$SCRIPT_DIR/lib.sh"
 
-MODE="${1:-}"
-case "$MODE" in
-  --dry-run|--apply|--undo|--status) ;;
-  *) echo "usage: $0 [--dry-run|--apply|--undo|--status]" >&2; exit 2 ;;
-esac
-
 AGENT_USER="${AGENT_USER:-mmx-agent}"
 OPS_USER="${OPS_USER:-mmx-ops}"
 SHARED_GROUP="${SHARED_GROUP:-mmx-run}"
 OWNER_USER="${SUDO_USER:-ddv}"
 OWNER_HOME="${OWNER_HOME:-/home/$OWNER_USER}"
-PHASE1_ROOT="${PHASE1_ROOT:-/mnt/workspace/containment/phase1}"
+PHASE1_ROOT="${PHASE1_ROOT:-/var/lib/mmx-containment}"
 STAGE_BIN="${STAGE_BIN:-/opt/mmx/bin}"
 STAGE_LIB="$(dirname "$STAGE_BIN")/lib"
 AGENT_HOME="${AGENT_HOME:-/home/$AGENT_USER}"
@@ -45,7 +39,10 @@ ADDED_GROUP_MEMBERS=""
 UNIT_INSTALLED=0
 
 write_state() {
-  cat > "$STATE_FILE" <<EOF
+  local tmp="$STATE_FILE.tmp.$$"
+  (
+    umask 077
+    cat > "$tmp" <<EOF
 CREATED_GROUP=$CREATED_GROUP
 CREATED_AGENT_USER=$CREATED_AGENT_USER
 CREATED_OPS_USER=$CREATED_OPS_USER
@@ -61,6 +58,70 @@ AGENT_HOME=$AGENT_HOME
 NETNS=$NETNS
 NETNS_DIR=$NETNS_DIR
 EOF
+    chmod 600 "$tmp"
+  )
+  mv -fT -- "$tmp" "$STATE_FILE"
+}
+
+# state_load FILE
+# Parse the key=value state without sourcing it (no code execution), then
+# validate every value and path before undo or status uses it.
+state_load() {
+  local file="$1" line val key p
+  containment_require_root_owned_file "$file"
+  CREATED_GROUP=0
+  CREATED_AGENT_USER=0
+  CREATED_OPS_USER=0
+  ADDED_GROUP_MEMBERS=""
+  UNIT_INSTALLED=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      CREATED_GROUP=*) CREATED_GROUP="${line#*=}" ;;
+      CREATED_AGENT_USER=*) CREATED_AGENT_USER="${line#*=}" ;;
+      CREATED_OPS_USER=*) CREATED_OPS_USER="${line#*=}" ;;
+      ADDED_GROUP_MEMBERS=*)
+        val="${line#*=}"
+        val="${val#\"}"
+        val="${val%\"}"
+        ADDED_GROUP_MEMBERS="$val"
+        ;;
+      UNIT_INSTALLED=*) UNIT_INSTALLED="${line#*=}" ;;
+      AGENT_USER=*) AGENT_USER="${line#*=}" ;;
+      OPS_USER=*) OPS_USER="${line#*=}" ;;
+      SHARED_GROUP=*) SHARED_GROUP="${line#*=}" ;;
+      OWNER_USER=*) OWNER_USER="${line#*=}" ;;
+      PHASE1_ROOT=*) PHASE1_ROOT="${line#*=}" ;;
+      STAGE_BIN=*) STAGE_BIN="${line#*=}" ;;
+      AGENT_HOME=*) AGENT_HOME="${line#*=}" ;;
+      NETNS=*) NETNS="${line#*=}" ;;
+      NETNS_DIR=*) NETNS_DIR="${line#*=}" ;;
+      '') ;;
+      *) containment_die "unrecognized line in state file $file: $line" ;;
+    esac
+  done < "$file"
+
+  for key in CREATED_GROUP CREATED_AGENT_USER CREATED_OPS_USER UNIT_INSTALLED; do
+    case "${!key}" in
+      0|1) ;;
+      *) containment_die "invalid $key value in state file: ${!key}" ;;
+    esac
+  done
+  for key in AGENT_USER OPS_USER SHARED_GROUP OWNER_USER; do
+    case "${!key}" in
+      ''|*[!a-z0-9_-]*) containment_die "invalid $key in state file: ${!key}" ;;
+    esac
+  done
+  case "$NETNS" in
+    ''|*[!A-Za-z0-9_.-]*) containment_die "invalid NETNS in state file: $NETNS" ;;
+  esac
+  for p in "$PHASE1_ROOT" "$STAGE_BIN" "$AGENT_HOME" "$NETNS_DIR"; do
+    containment_valid_abs_path "$p" || containment_die "invalid path in state file: $p"
+  done
+  for p in $ADDED_GROUP_MEMBERS; do
+    case "$p" in
+      *[!a-z0-9_-]*) containment_die "invalid member in state file: $p" ;;
+    esac
+  done
 }
 
 owner_tool_dirs() {
@@ -83,33 +144,123 @@ find_owner_tool() {
   return 1
 }
 
+# ensure_agent_dir DIR
+# Create DIR (strictly below AGENT_HOME) with the service user as owner.
+# Refuses symlinks at any component and any pre-existing component not owned
+# by AGENT_USER, so a planted link in the agent's home cannot redirect a root
+# copy. In the unprivileged test harness (PHASE1_LIB_ONLY=1) ownership checks
+# are skipped and the directories are created as the current user.
 ensure_agent_dir() {
-  local dir="$1"
-  # install -d creates the missing chain with the service user as owner.
-  install -d -m 700 -o "$AGENT_USER" -g "$AGENT_USER" "$dir"
+  local dir="$1" rel comp cur="$AGENT_HOME"
+  local -a parts
+  case "$dir" in
+    "$AGENT_HOME"|"$AGENT_HOME"/*) ;;
+    *) containment_die "refusing credential dir outside $AGENT_HOME: $dir" ;;
+  esac
+  if [ -L "$AGENT_HOME" ]; then
+    containment_die "refusing symlink agent home: $AGENT_HOME"
+  fi
+  if [ ! -e "$AGENT_HOME" ]; then
+    if [ "$(id -u)" -eq 0 ]; then
+      install -d -m 700 -o "$AGENT_USER" -g "$AGENT_USER" "$AGENT_HOME"
+    else
+      mkdir -p -m 700 "$AGENT_HOME"
+    fi
+  fi
+  if [ "$(id -u)" -eq 0 ]; then
+    [ -d "$AGENT_HOME" ] || containment_die "agent home is not a directory: $AGENT_HOME"
+    [ "$(stat -c '%U' -- "$AGENT_HOME")" = "$AGENT_USER" ] \
+      || containment_die "agent home $AGENT_HOME is not owned by $AGENT_USER"
+  fi
+  rel="${dir#"$AGENT_HOME"}"
+  IFS='/' read -r -a parts <<< "$rel"
+  for comp in "${parts[@]}"; do
+    [ -n "$comp" ] || continue
+    cur="$cur/$comp"
+    if [ -L "$cur" ]; then
+      containment_die "refusing symlink in credential destination path: $cur"
+    fi
+    if [ -e "$cur" ]; then
+      [ -d "$cur" ] || containment_die "credential destination component is not a directory: $cur"
+      if [ "$(id -u)" -eq 0 ]; then
+        [ "$(stat -c '%U' -- "$cur")" = "$AGENT_USER" ] \
+          || containment_die "credential destination dir $cur is not owned by $AGENT_USER"
+        chmod 700 "$cur"
+      fi
+    else
+      if [ "$(id -u)" -eq 0 ]; then
+        install -d -m 700 -o "$AGENT_USER" -g "$AGENT_USER" "$cur"
+      else
+        mkdir -m 700 "$cur"
+      fi
+    fi
+  done
+}
+
+# read_owner_file SRC DST
+# Read the Owner's own file as the Owner, never as root: a symlink planted in
+# /home/ddv then cannot hand a root-only file to mmx-agent.
+read_owner_file() {
+  local src="$1" dst="$2"
+  if [ "$(id -u)" -eq 0 ]; then
+    runuser -u "$OWNER_USER" -- cat -- "$src" > "$dst"
+  else
+    cat -- "$src" > "$dst"
+  fi
 }
 
 copy_creds_for() {
   local runtime="$1"; shift
-  local pattern src dst rel count=0 skipped=0
+  local pattern src dst rel count=0 skipped=0 tmp
   for pattern in "$@"; do
     for src in $pattern; do
-      [ -e "$src" ] || [ -L "$src" ] || continue
-      if [ -d "$src" ] && [ ! -L "$src" ]; then
+      if [ -L "$src" ]; then
+        skipped=$((skipped + 1))
+        containment_log "credential path is a symlink; refusing to follow: $src"
+        continue
+      fi
+      [ -e "$src" ] || continue
+      if [ -d "$src" ]; then
         skipped=$((skipped + 1))
         containment_log "credential path is a directory; refusing to copy the tree: $src"
         continue
       fi
+      if [ ! -f "$src" ]; then
+        skipped=$((skipped + 1))
+        containment_log "credential path is not a regular file; refusing: $src"
+        continue
+      fi
+      case "$src" in
+        "$OWNER_HOME"/*) ;;
+        *)
+          skipped=$((skipped + 1))
+          containment_log "credential path is outside $OWNER_HOME; refusing: $src"
+          continue
+          ;;
+      esac
       rel="${src#"$OWNER_HOME"/}"
       dst="$AGENT_HOME/$rel"
       ensure_agent_dir "$(dirname "$dst")"
-      install -m 600 -o "$AGENT_USER" -g "$AGENT_USER" "$src" "$dst"
+      tmp="$(mktemp -- "$(dirname "$dst")/.mmx-copy.XXXXXX")"
+      chmod 600 "$tmp"
+      if ! read_owner_file "$src" "$tmp"; then
+        rm -f -- "$tmp"
+        skipped=$((skipped + 1))
+        containment_log "cannot read $src as $OWNER_USER; refusing to copy"
+        continue
+      fi
+      if [ "$(id -u)" -eq 0 ]; then
+        chown "$AGENT_USER:$AGENT_USER" "$tmp"
+      fi
+      chmod 600 "$tmp"
+      # Atomic replace: never writes through a symlink at the destination.
+      mv -fT -- "$tmp" "$dst"
       printf '%s\n' "$dst" >> "$COPIED_LIST"
       count=$((count + 1))
     done
   done
   if [ "$skipped" -gt 0 ]; then
-    CRED_RESULTS="${CRED_RESULTS}${runtime}: ${count} file(s), ${skipped} directory path(s) refused"$'\n'
+    CRED_RESULTS="${CRED_RESULTS}${runtime}: ${count} file(s), ${skipped} path(s) refused"$'\n'
   else
     CRED_RESULTS="${CRED_RESULTS}${runtime}: ${count} file(s)"$'\n'
   fi
@@ -234,7 +385,7 @@ runtime probes:   claude non-interactive prompt inside $NETNS as $AGENT_USER;
                   other staged runtimes: availability (--version) only
 push/PR test:     NOT RUN (M-988: GitHub App not created; S1 blocked)
 report:           $REPORT_FILE
-state:            $STATE_FILE
+state:            $STATE_FILE (root-owned 0700 dir $PHASE1_ROOT)
 undo:             $0 --undo
 EOF
   echo "-- network namespace --"
@@ -264,13 +415,21 @@ wait_daemon_registered() {
 
 apply() {
   containment_require_root
-  if [ -f "$STATE_FILE" ]; then
+  if [ -f "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
     containment_die "phase 1 already applied (state: $STATE_FILE); run $0 --undo first"
   fi
-  mkdir -p "$PHASE1_ROOT"
+  local check_path
+  for check_path in "$PHASE1_ROOT" "$STAGE_BIN" "$AGENT_HOME" "$NETNS_DIR"; do
+    containment_valid_abs_path "$check_path" || containment_die "invalid path: $check_path"
+  done
+  # State and path lists live only in a root-owned 0700 directory: agent runs
+  # (user ddv) must never be able to write a path that root later removes.
+  containment_ensure_root_owned_dir "$PHASE1_ROOT"
+  umask 077
   : > "$STAGED_LIST"
   : > "$STAGED_TREES"
   : > "$COPIED_LIST"
+  chmod 600 "$STAGED_LIST" "$STAGED_TREES" "$COPIED_LIST"
   STAGE_LIB="$(dirname "$STAGE_BIN")/lib"
   STAGED_TREES="$PHASE1_ROOT/staged-trees.txt"
   write_state
@@ -390,7 +549,7 @@ apply() {
     printf '{"server_url":"%s","app_url":"%s","workspace_id":"%s","token":"%s"}\n' \
       "$PHASE1_SERVER_URL" "${PHASE1_APP_URL:-$PHASE1_SERVER_URL}" "$PHASE1_WORKSPACE_ID" "$token" \
       > "$cfg_dir/config.json"
-    umask 022
+    umask 077
     chown "$AGENT_USER:$AGENT_USER" "$cfg_dir/config.json"
     chmod 600 "$cfg_dir/config.json"
     printf '%s\n' "$cfg_dir/config.json" >> "$COPIED_LIST"
@@ -540,11 +699,40 @@ EOF
   containment_log "phase-1 rehearsal complete; inspect $REPORT_FILE, then run $0 --undo to reverse"
 }
 
+# undo_remove_listed LIST MODE(file|tree) ALLOWED_DIR...
+# Every path must be a plain absolute path strictly inside one of the allowed
+# roots; the list itself must be a root-owned regular file.
+undo_remove_listed() {
+  local list="$1" mode="$2"; shift 2
+  [ -e "$list" ] || return 0
+  containment_require_root_owned_file "$list"
+  local p root ok
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    containment_valid_abs_path "$p" || containment_die "refusing unsafe path in $list: $p"
+    ok=0
+    for root in "$@"; do
+      if containment_path_under "$p" "$root"; then ok=1; break; fi
+    done
+    [ "$ok" = "1" ] || containment_die "refusing path outside allowed roots in $list: $p"
+    if [ "$mode" = "tree" ]; then
+      rm -rf -- "$p"
+    else
+      rm -f -- "$p"
+    fi
+  done < "$list"
+}
+
 undo() {
   containment_require_root
+  containment_require_root_owned_dir "$PHASE1_ROOT"
   [ -f "$STATE_FILE" ] || containment_die "no phase-1 state at $STATE_FILE"
-  # shellcheck source=/dev/null
-  . "$STATE_FILE"
+  containment_require_root_owned_file "$STATE_FILE"
+  local invoked_root="${PHASE1_ROOT%/}"
+  # Parse the state file (never source it) and validate every value/path.
+  state_load "$STATE_FILE"
+  [ "${PHASE1_ROOT%/}" = "$invoked_root" ] \
+    || containment_die "state file names another root (${PHASE1_ROOT}); refusing"
   # Paths follow the state file in case the invoker's environment differs.
   STAGED_LIST="$PHASE1_ROOT/staged-tools.txt"
   STAGED_TREES="$PHASE1_ROOT/staged-trees.txt"
@@ -563,21 +751,11 @@ undo() {
     STAGE_BIN="$STAGE_BIN" NETNS="$NETNS" NETNS_DIR="$NETNS_DIR" \
     bash "$SCRIPT_DIR/netns.sh" --down || true
 
-  if [ -f "$COPIED_LIST" ]; then
-    while IFS= read -r p; do
-      [ -n "$p" ] && rm -f -- "$p"
-    done < "$COPIED_LIST"
-    containment_log "removed copied credential/config files"
-  fi
-  if [ -f "$STAGED_TREES" ]; then
-    while IFS= read -r p; do
-      [ -n "$p" ] && rm -rf -- "$p"
-    done < "$STAGED_TREES"
-  fi
-  if [ -f "$STAGED_LIST" ]; then
-    while IFS= read -r p; do
-      [ -n "$p" ] && rm -f -- "$p"
-    done < "$STAGED_LIST"
+  undo_remove_listed "$COPIED_LIST" file "$AGENT_HOME"
+  containment_log "removed copied credential/config files"
+  undo_remove_listed "$STAGED_TREES" tree "$STAGE_LIB"
+  if [ -e "$STAGED_LIST" ]; then
+    undo_remove_listed "$STAGED_LIST" file "$STAGE_BIN" "$STAGE_LIB"
     rmdir "$STAGE_LIB" 2>/dev/null || true
     rmdir "$STAGE_BIN" 2>/dev/null || true
     rmdir "$(dirname "$STAGE_BIN")" 2>/dev/null || true
@@ -600,14 +778,25 @@ undo() {
       gpasswd -d "$u" "$SHARED_GROUP" >/dev/null 2>&1 || true
     done
   fi
-  rm -rf "$PHASE1_ROOT"
+  containment_require_root_owned_dir "$PHASE1_ROOT"
+  rm -rf -- "$PHASE1_ROOT"
   containment_log "phase-1 undo complete; report removed with $PHASE1_ROOT (copy it before --undo if needed)"
 }
 
 status() {
-  if [ -f "$STATE_FILE" ]; then
+  if [ -e "$PHASE1_ROOT" ] || [ -L "$PHASE1_ROOT" ]; then
+    containment_require_root_owned_dir "$PHASE1_ROOT"
+  fi
+  if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
+    containment_require_root_owned_file "$STATE_FILE"
     echo "== phase-1 state ($STATE_FILE) =="
-    cat "$STATE_FILE"
+    state_load "$STATE_FILE"
+    printf 'CREATED_GROUP=%s\nCREATED_AGENT_USER=%s\nCREATED_OPS_USER=%s\n' \
+      "$CREATED_GROUP" "$CREATED_AGENT_USER" "$CREATED_OPS_USER"
+    printf 'UNIT_INSTALLED=%s\nAGENT_USER=%s\nOPS_USER=%s\nSHARED_GROUP=%s\nOWNER_USER=%s\n' \
+      "$UNIT_INSTALLED" "$AGENT_USER" "$OPS_USER" "$SHARED_GROUP" "$OWNER_USER"
+    printf 'PHASE1_ROOT=%s\nSTAGE_BIN=%s\nAGENT_HOME=%s\nNETNS=%s\nNETNS_DIR=%s\n' \
+      "$PHASE1_ROOT" "$STAGE_BIN" "$AGENT_HOME" "$NETNS" "$NETNS_DIR"
   else
     echo "no phase-1 state at $STATE_FILE"
   fi
@@ -619,6 +808,18 @@ status() {
   if [ -f "$REPORT_FILE" ]; then echo "report: $REPORT_FILE"; else echo "report: absent"; fi
   if [ -f "$UNIT_PATH" ]; then echo "unit $UNIT_NAME: installed"; else echo "unit $UNIT_NAME: absent"; fi
 }
+
+# PHASE1_LIB_ONLY=1 lets the unprivileged test suite source the helper
+# functions without running the CLI dispatcher.
+if [ "${PHASE1_LIB_ONLY:-0}" = "1" ]; then
+  return 0 2>/dev/null || exit 0
+fi
+
+MODE="${1:-}"
+case "$MODE" in
+  --dry-run|--apply|--undo|--status) ;;
+  *) echo "usage: $0 [--dry-run|--apply|--undo|--status]" >&2; exit 2 ;;
+esac
 
 case "$MODE" in
   --dry-run) dry_run ;;

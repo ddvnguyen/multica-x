@@ -18,7 +18,7 @@ NETNS="${NETNS:-mmx-agent}"
 VETH_HOST="${VETH_HOST:-mmx-ag0}"
 VETH_NS="${VETH_NS:-mmx-ag1}"
 NS_DIR="${NETNS_DIR:-/etc/netns/$NETNS}"
-PHASE1_ROOT="${PHASE1_ROOT:-/mnt/workspace/containment/phase1}"
+PHASE1_ROOT="${PHASE1_ROOT:-/var/lib/mmx-containment}"
 STATE_DIR="$PHASE1_ROOT/netns"
 HOST_IP="${HOST_IP:-10.88.0.2}"
 NS_IP="${NS_IP:-10.88.0.1}"
@@ -85,6 +85,11 @@ table inet mmx_guard {
     iifname "$VETH_HOST" tcp dport $ports accept
     iifname "$VETH_HOST" drop
   }
+  chain forward {
+    type filter hook forward priority -10; policy accept;
+    iifname "$VETH_HOST" oifname "virbr*" drop
+    iifname "$VETH_HOST" oifname "podman*" drop
+  }
 }
 table ip mmx_nat {
   chain postrouting {
@@ -111,7 +116,9 @@ egress:           remote hosts (public internet and remote tailnet/LAN
 blocked examples: 127.0.0.1:8097 (code-server), 127.0.0.1:3181 (dsh-x),
                   127.0.0.1:4320 (Freebuff Desktop), host ports other than
                   the allowlist
-state dir:        $STATE_DIR
+forwarded:        dropped from $VETH_HOST to virbr* (VM network 192.168.122.0/24)
+                  and podman* bridges, even when routed via the host
+state dir:        $STATE_DIR (root-owned 0700 under $PHASE1_ROOT)
 EOF
   echo "-- nftables rules --"
   render_nft
@@ -140,7 +147,8 @@ up() {
   command -v nft >/dev/null 2>&1 || containment_die "nftables (nft) is not installed"
   [ "$(sysctl -n net.ipv4.ip_forward 2>/dev/null || echo 0)" = "1" ] \
     || containment_die "net.ipv4.ip_forward is not 1; enable forwarding before creating $NETNS"
-  mkdir -p "$STATE_DIR"
+  containment_ensure_root_owned_dir "$PHASE1_ROOT"
+  containment_ensure_root_owned_dir "$STATE_DIR"
 
   if netns_exists; then
     containment_log "netns $NETNS already exists; re-applying nftables rules"
@@ -160,13 +168,18 @@ up() {
   servs="$(dns_servers "$RESOLV_SRC")"
   [ -n "$servs" ] || containment_die "no usable non-loopback nameserver in $RESOLV_SRC or /etc/resolv.conf"
   mkdir -p "$NS_DIR"
-  if [ -f "$NS_DIR/resolv.conf" ] && [ ! -f "$STATE_DIR/resolv.state" ]; then
-    cp -p "$NS_DIR/resolv.conf" "$STATE_DIR/resolv.bak"
-    echo restore > "$STATE_DIR/resolv.state"
-  elif [ ! -f "$STATE_DIR/resolv.state" ]; then
-    echo created > "$STATE_DIR/resolv.state"
-  fi
+  ( umask 077
+    if [ -f "$NS_DIR/resolv.conf" ] && [ ! -f "$STATE_DIR/resolv.state" ]; then
+      cp -p "$NS_DIR/resolv.conf" "$STATE_DIR/resolv.bak"
+      echo restore > "$STATE_DIR/resolv.state"
+    elif [ ! -f "$STATE_DIR/resolv.state" ]; then
+      echo created > "$STATE_DIR/resolv.state"
+    fi
+    chmod 600 "$STATE_DIR/resolv.state" 2>/dev/null || true
+    chmod 600 "$STATE_DIR/resolv.bak" 2>/dev/null || true
+  )
   : > "$NS_DIR/resolv.conf"
+  chmod 0644 "$NS_DIR/resolv.conf"
   local s
   for s in $servs; do printf 'nameserver %s\n' "$s" >> "$NS_DIR/resolv.conf"; done
 
@@ -179,6 +192,13 @@ up() {
 
 down() {
   containment_require_root
+  # Never trust state in a directory the agent user could have written.
+  if [ -e "$PHASE1_ROOT" ] || [ -L "$PHASE1_ROOT" ]; then
+    containment_require_root_owned_dir "$PHASE1_ROOT"
+  fi
+  if [ -e "$STATE_DIR" ] || [ -L "$STATE_DIR" ]; then
+    containment_require_root_owned_dir "$STATE_DIR"
+  fi
   if command -v ip >/dev/null 2>&1; then
     if netns_exists; then ip netns del "$NETNS" || true; fi
     if ip link show "$VETH_HOST" >/dev/null 2>&1; then ip link del "$VETH_HOST" || true; fi
@@ -299,6 +319,20 @@ check() {
   else
     echo "WARN: could not determine host LAN IP; allowlist probe skipped"
   fi
+
+  echo "== forwarded VM/podman networks must be unreachable from the veth =="
+  local fwd_table fwd_pat
+  fwd_table="$(nft list table inet mmx_guard 2>/dev/null || true)"
+  for fwd_pat in \
+    "iifname \"$VETH_HOST\" oifname \"virbr*\" drop" \
+    "iifname \"$VETH_HOST\" oifname \"podman*\" drop"; do
+    if printf '%s\n' "$fwd_table" | grep -Fq -- "$fwd_pat"; then
+      echo "PASS: forward drop active: $fwd_pat"
+    else
+      echo "FAIL: forward drop missing from table inet mmx_guard: $fwd_pat"
+      fail=$((fail + 1))
+    fi
+  done
 
   echo "== negative controls (host services must be unreachable) =="
   local targets="${NETNS_BLOCK_TARGETS:-127.0.0.1:8097 127.0.0.1:3181 127.0.0.1:4320 $HOST_IP:8097 $HOST_IP:3181 $HOST_IP:4320}"

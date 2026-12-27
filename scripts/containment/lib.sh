@@ -9,6 +9,77 @@ containment_require_root() {
   [ "$(id -u)" -eq 0 ] || containment_die "must run as root (Owner step)"
 }
 
+# containment_valid_abs_path PATH
+# True for a plain absolute path without traversal or shell/control characters.
+containment_valid_abs_path() {
+  local p="$1"
+  [ -n "$p" ] || return 1
+  [ "$p" != "/" ] || return 1
+  case "$p" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  case "$p" in
+    *..*|*$'\n'*|*$'\r'*|*$'\t'*|*' '*|*'"'*|*"'"*) return 1 ;;
+  esac
+  return 0
+}
+
+# containment_path_under PATH DIR
+# True when PATH is strictly below DIR (both plain absolute paths).
+containment_path_under() {
+  local p="$1" d="${2%/}"
+  [ -n "$d" ] || return 1
+  [ "$p" != "$d" ] || return 1
+  case "$p" in
+    "$d"/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# containment_require_root_owned_dir DIR
+# State and list directories must be real root-owned 0700 directories: agent
+# runs (user ddv) can write /mnt/workspace, so nothing root trusts may live in
+# a directory they own.
+containment_require_root_owned_dir() {
+  local dir="$1" uid mode
+  [ -e "$dir" ] || containment_die "state dir $dir does not exist"
+  [ -L "$dir" ] && containment_die "state dir $dir is a symlink; refusing"
+  [ -d "$dir" ] || containment_die "state dir $dir is not a directory"
+  uid="$(stat -c '%u' -- "$dir")"
+  mode="$(stat -c '%a' -- "$dir")"
+  [ "$uid" = "0" ] || containment_die "state dir $dir is not root-owned (uid $uid); refusing"
+  [ "$mode" = "700" ] || containment_die "state dir $dir is mode $mode, not 700; refusing"
+}
+
+# containment_ensure_root_owned_dir DIR
+# Creates DIR as root:root 0700 when missing, refuses any existing non-root or
+# non-0700 directory (including a symlink).
+containment_ensure_root_owned_dir() {
+  local dir="$1"
+  if [ -e "$dir" ] || [ -L "$dir" ]; then
+    containment_require_root_owned_dir "$dir"
+  else
+    install -d -m 700 -o root -g root -- "$dir"
+    containment_require_root_owned_dir "$dir"
+  fi
+}
+
+# containment_require_root_owned_file FILE
+# State and list files must be regular root-owned files, never symlinks, not
+# readable or writable by group/other (mode 0600/0400).
+containment_require_root_owned_file() {
+  local f="$1" uid mode mode_num
+  [ -e "$f" ] || containment_die "state file $f does not exist"
+  [ -L "$f" ] && containment_die "state file $f is a symlink; refusing"
+  [ -f "$f" ] || containment_die "state file $f is not a regular file"
+  uid="$(stat -c '%u' -- "$f")"
+  mode="$(stat -c '%a' -- "$f")"
+  [ "$uid" = "0" ] || containment_die "state file $f is not root-owned (uid $uid); refusing"
+  mode_num=$((8#$mode))
+  [ $((mode_num & 077)) -eq 0 ] || containment_die "state file $f is mode $mode; refusing group/other access"
+}
+
 # manifest_record_path MANIFEST PATH...
 #
 # Record each path with lstat (symlinks are never followed) as a tab-separated

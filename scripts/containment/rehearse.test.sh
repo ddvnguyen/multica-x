@@ -77,4 +77,81 @@ grep -Fq 'STAGE_LIB' "$SCRIPT" || fail "stage lib path missing"
 grep -Fq 'BindReadOnlyPaths=$resolv_src:$resolv_dest' "$SCRIPT" || fail "unit must bind its own resolv.conf"
 pass "node packages and namespace resolv.conf are handled"
 
+# State and path lists live only under the root-owned 0700 state dir, never
+# under /mnt/workspace (which ddv-writable agent runs control).
+out="$(bash "$SCRIPT" --dry-run 2>&1)"
+echo "$out" | grep -Fq '/var/lib/mmx-containment' || fail "dry-run must default the state dir to /var/lib/mmx-containment"
+if echo "$out" | grep -Fq '/mnt/workspace/containment'; then
+  fail "dry-run still points state at ddv-writable /mnt/workspace/containment"
+fi
+grep -Fq 'PHASE1_ROOT="${PHASE1_ROOT:-/var/lib/mmx-containment}"' "$SCRIPT" || fail "default PHASE1_ROOT changed"
+if grep -Fq '. "$STATE_FILE"' "$SCRIPT" || grep -Fq '. $STATE_FILE' "$SCRIPT"; then
+  fail "rehearse.sh must parse the state file, never source it"
+fi
+grep -Fq 'state_load()' "$SCRIPT" || fail "state parser missing"
+grep -Fq 'containment_require_root_owned_dir "$PHASE1_ROOT"' "$SCRIPT" || fail "state dir ownership check missing"
+grep -Fq 'containment_require_root_owned_file "$STATE_FILE"' "$SCRIPT" || fail "state file ownership check missing"
+if grep -Fq 'mkdir -p "$PHASE1_ROOT"' "$SCRIPT"; then
+  fail "apply must create the state dir as root-owned 0700, not mkdir -p"
+fi
+pass "state and lists are confined to a root-owned 0700 dir and parsed"
+
+# lib.sh refuses a state dir that is not root-owned (this sandbox dir is
+# owned by the test user, not root).
+mkdir -p "$TMP/not-root-owned"
+if out="$(bash -c '. "$1"; containment_require_root_owned_dir "$2"' _ \
+    "$REPO_ROOT/scripts/containment/lib.sh" "$TMP/not-root-owned" 2>&1)"; then
+  fail "non-root-owned state dir was accepted"
+fi
+echo "$out" | grep -q "not root-owned" || fail "refusal did not name ownership: $out"
+pass "non-root-owned state dir is refused"
+
+# Root copy must not follow a symlink planted in the Owner's home: the copy
+# reads as the owner and refuses symlink sources outright. Source the helper
+# functions unprivileged (PHASE1_LIB_ONLY=1) and exercise them directly.
+grep -Fq 'runuser -u "$OWNER_USER" -- cat -- "$src"' "$SCRIPT" \
+  || fail "copy must read owner files as the owner via runuser cat"
+if grep -Fq 'install -m 600' "$SCRIPT"; then
+  fail "copy still uses install on owner paths (follows symlinks)"
+fi
+(
+  PHASE1_LIB_ONLY=1
+  export PHASE1_LIB_ONLY
+  # shellcheck source=/dev/null
+  . "$SCRIPT"
+  U="$(id -un)"
+  OWNER_USER="$U"
+  AGENT_USER="$U"
+  OWNER_HOME="$TMP/owner"
+  AGENT_HOME="$TMP/agent"
+  PHASE1_ROOT="$TMP/state"
+  STAGE_BIN="$TMP/opt/bin"
+  STAGE_LIB="$TMP/opt/lib"
+  COPIED_LIST="$TMP/copied-files.txt"
+  : > "$COPIED_LIST"
+  mkdir -p "$OWNER_HOME/.claude"
+  printf 'real-credential' > "$OWNER_HOME/.claude/.credentials.json"
+  printf 'TOP-SECRET-OUTSIDE' > "$TMP/outside-secret"
+  chmod 600 "$TMP/outside-secret"
+  ln -s "$TMP/outside-secret" "$OWNER_HOME/.claude.json"
+  CRED_RESULTS=""
+  copy_creds_for claude \
+    "$OWNER_HOME/.claude/.credentials.json" \
+    "$OWNER_HOME/.claude.json"
+  [ -f "$AGENT_HOME/.claude/.credentials.json" ] || { echo "FAIL: real credential not copied" >&2; exit 1; }
+  [ "$(cat "$AGENT_HOME/.claude/.credentials.json")" = "real-credential" ] || { echo "FAIL: real credential content changed" >&2; exit 1; }
+  [ "$(stat -c '%a' "$AGENT_HOME/.claude/.credentials.json")" = "600" ] || { echo "FAIL: copied credential mode is not 600" >&2; exit 1; }
+  if [ -e "$AGENT_HOME/.claude.json" ] || [ -L "$AGENT_HOME/.claude.json" ]; then
+    echo "FAIL: planted symlink was copied to the agent home" >&2; exit 1
+  fi
+  if grep -R -Fq 'TOP-SECRET-OUTSIDE' "$AGENT_HOME" 2>/dev/null; then
+    echo "FAIL: root-only target content leaked into the agent home" >&2; exit 1
+  fi
+  printf '%s' "$CRED_RESULTS" | grep -q '1 file(s), 1 path(s) refused' \
+    || { echo "FAIL: refused symlink not reported: $CRED_RESULTS" >&2; exit 1; }
+  grep -Fq "$AGENT_HOME/.claude/.credentials.json" "$COPIED_LIST" || { echo "FAIL: copied list missing real file" >&2; exit 1; }
+  if grep -Fq '.claude.json' "$COPIED_LIST"; then echo "FAIL: refused symlink recorded in copied list" >&2; exit 1; fi
+) || fail "planted symlink test failed"
+pass "planted symlink in owner home is refused; real credential copied via owner read"
+
 echo "ALL REHEARSE TESTS PASSED"

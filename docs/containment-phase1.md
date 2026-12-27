@@ -18,7 +18,10 @@ rebinding, verification) is a later PR.
    under `/opt/mmx/lib` and a small `node` wrapper, so they do not depend on
    the Owner's home.
 3. Copies **only named credential/config files** from the Owner's home into
-   `/home/mmx-agent` (`0600`), never whole directory trees:
+   `/home/mmx-agent` (`0600`), never whole directory trees. Files are read as
+   the Owner (`runuser -u ddv -- cat`), never as root, and symlinks in the
+   Owner's home are refused, so a planted link cannot hand a root-only file to
+   `mmx-agent`:
    - Claude: `.claude/.credentials.json`, `.claude.json`
    - OpenCode: `.local/share/opencode/auth.json`, `.config/opencode/opencode.jsonc`
    - Codebuddy: `.codebuddy/settings.json`, `user-state.json`, `.mcp.json`
@@ -35,10 +38,12 @@ rebinding, verification) is a later PR.
    private loopback, veth to the host, own `resolv.conf`, and host-side
    nftables default-deny for traffic from the veth to **any host address**
    except the TCP allowlist (`PHASE1_ALLOW_PORTS`, default `3701 3702 8310` —
-   local Multica web/API and MOCT). Remote egress is forwarded and masqueraded.
-   Because the veth is default-denied and loopback is private, host listeners
-   such as code-server `:8097`, dsh-x `:3181` and Freebuff Desktop `:4320` are
-   unreachable from the namespace.
+   local Multica web/API and MOCT). Remote egress is forwarded and masqueraded,
+   except forwarded traffic from the veth to `virbr*` (the VM network
+   `192.168.122.0/24`) and `podman*` bridges, which is dropped in the `forward`
+   chain. Because the veth is default-denied and loopback is private, host
+   listeners such as code-server `:8097`, dsh-x `:3181` and Freebuff Desktop
+   `:4320` are unreachable from the namespace.
 5. Installs and starts one throwaway system unit `mmx-phase1-daemon.service`
    (`User=mmx-agent`, `NetworkNamespacePath=/run/netns/mmx-agent`, with the
    namespace's `resolv.conf` bind-mounted over the host resolver file) when a
@@ -52,7 +57,11 @@ rebinding, verification) is a later PR.
    on loopback, veth, LAN and tailnet addresses) must fail. It then runs a
    Claude non-interactive probe and `--version` probes for the other staged
    runtimes.
-7. Writes `/mnt/workspace/containment/phase1/report.txt`.
+7. Writes `/var/lib/mmx-containment/report.txt`. State, rollback path lists
+   and netns state live only in the root-owned `0700` directory
+   `/var/lib/mmx-containment` (never `/mnt/workspace`, which `ddv` and agent
+   runs can write); `--undo` refuses a state dir or file that is not root-owned
+   and parses the state instead of sourcing it.
 
 ## Prerequisites
 
@@ -82,8 +91,8 @@ rebinding, verification) is a later PR.
 
 ```bash
 scripts/containment/rehearse.sh --dry-run    # plan only, no changes
-sudo PHASE1_ROOT=/mnt/workspace/containment/phase1 scripts/containment/rehearse.sh --apply
-scripts/containment/rehearse.sh --status     # state, netns presence, report path
+sudo scripts/containment/rehearse.sh --apply # state defaults to /var/lib/mmx-containment
+sudo scripts/containment/rehearse.sh --status # state, netns presence, report path
 # read the report, copy it if you want to keep it
 sudo scripts/containment/rehearse.sh --undo  # stops/removes the unit, netns, staged/copied files, users it created
 ```
