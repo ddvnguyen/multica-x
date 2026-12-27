@@ -2,6 +2,6 @@
   "upstream_base": "62f74502cde24882c5cced6ee8d96310112c1274",
   "upstream_tag": "v0.17.4",
   "modified_files": 1056,
-  "changed_lines": 71348,
-  "note": "Recorded at v0.17.4 after merging multica-moct and fixing CI on the sync branch (was 71033 lines; multica-moct recorded 73123 at v0.16.1). Above the first v0.17.4 count because tier claiming, the delivery-replay reader, the comment route, the rail spec and the delete-plan fixture needed changes in upstream files. Raised by 7 before merge for the hooks of #702 (M-1137 S4) in agent.go, handler.go, router.go and models.go. Lower when a seam extraction shrinks the fork diff; do not raise after the sync merges."
+  "changed_lines": 71340,
+  "note": "Recorded at v0.17.4 after merging multica-moct and fixing CI on the sync branch (was 71033 lines; multica-moct recorded 73123 at v0.16.1). Above the first v0.17.4 count because tier claiming, the delivery-replay reader, the comment route, the rail spec and the delete-plan fixture needed changes in upstream files. Trimmed 8 lines (from 71348) by condensing fork comments in issue-detail.tsx so the #702 hook lines stay within the 71341 ceiling without raising the baseline. Lower when a seam extraction shrinks the fork diff; do not raise after the sync merges."
 }
