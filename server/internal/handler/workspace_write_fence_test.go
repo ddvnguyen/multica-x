@@ -44,6 +44,8 @@ var workspaceFenceExemptions = map[string]string{
 	// comments, and issues are themselves fenced, so no issue can appear.
 	"CreateComment":        "issue row lock",
 	"CreateTaskSupplement": "issue row lock",
+	// The fork's native-question answer locks the issue the same way.
+	"CreateNativeQuestionAnswer": "issue row lock",
 }
 
 var (

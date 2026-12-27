@@ -355,7 +355,9 @@ func TestWorkspaceSettingsRefreshNextRunOnlyWhenQuietHoursChange(t *testing.T) {
 	save(map[string]any{service.WorkspaceSettingAutomationQuietHours: quiet(true, "09:00")})
 	assertNextRuns("quiet hours end moved", inheriting, endsAtUTC(1))
 
-	save(map[string]any{})
+	// The fork merges settings (M-1007), so a key is removed with null, as the
+	// web app sends it.
+	save(map[string]any{service.WorkspaceSettingAutomationQuietHours: nil})
 	assertNextRuns("quiet hours removed", map[string]string{"shanghai schedule": inheriting["shanghai schedule"]}, endsAtUTC(18))
 	assertNextRuns("after every change", unrelated, isUntouched)
 }

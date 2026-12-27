@@ -90,7 +90,7 @@ WITH locked_task AS MATERIALIZED (
     SELECT t.id, i.workspace_id, i.id, c.id, @author_id,
            @client_request_id,
            'pending',
-           @mode
+           COALESCE(NULLIF(@mode::text, ''), 'steer')
     FROM locked_task t
     JOIN touched_issue i ON i.id = t.issue_id
     JOIN inserted_comment c ON c.issue_id = i.id

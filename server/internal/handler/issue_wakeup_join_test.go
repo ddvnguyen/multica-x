@@ -52,6 +52,21 @@ func commentOn(t *testing.T, issueID, content, agentID, taskID string) {
 	}
 }
 
+// replyOnOwnRoot posts as commentOn does, under the agent's latest root: the
+// fork's repeat-root guard (M-305) refuses a second top-level comment from a
+// later run while nothing else changed.
+func replyOnOwnRoot(t *testing.T, issueID, content, agentID, taskID string) {
+	t.Helper()
+	var root string
+	dbfx.QueryRow(t, `SELECT id::text FROM comment WHERE issue_id = $1 AND author_id = $2 AND parent_id IS NULL ORDER BY created_at DESC, id DESC LIMIT 1`, issueID, agentID).Scan(&root)
+	req := withURLParam(newRequest("POST", "/api/issues/"+issueID+"/comments", map[string]any{"content": content, "parent_id": root}), "id", issueID)
+	w := httptest.NewRecorder()
+	testHandler.CreateComment(w, actAsRun(req, agentID, taskID))
+	if w.Code != http.StatusCreated && w.Code != http.StatusOK {
+		t.Fatalf("reply: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func wakeupRunsOf(t *testing.T, wakeupID string) int {
 	t.Helper()
 	return dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE context->>'wakeup_id' = $1`, wakeupID)
@@ -785,7 +800,7 @@ func TestWakeupJoinedContinuousChainNotDuplicatedOnPreStartRetry(t *testing.T) {
 			})
 			_ = claimWithJoined(t, followUpID)
 			startRun(t, followUpID)
-			commentOn(t, issueID, "Follow-up reply from B", agent, followUpID)
+			replyOnOwnRoot(t, issueID, "Follow-up reply from B", agent, followUpID)
 			out2, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Done."})
 			if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(followUpID), out2, "", "", "", false, "", ""); err != nil {
 				t.Fatal(err)
@@ -1322,7 +1337,7 @@ func TestWakeupJoinedLegacyUpgradeContinuousChainNotDuplicated(t *testing.T) {
 			})
 			_ = claimWithJoined(t, followUpID)
 			startRun(t, followUpID)
-			commentOn(t, issueID, "B follow-up comment", agent, followUpID)
+			replyOnOwnRoot(t, issueID, "B follow-up comment", agent, followUpID)
 			out2, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Follow-up done."})
 			if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(followUpID), out2, "", "", "", false, "", ""); err != nil {
 				t.Fatal(err)

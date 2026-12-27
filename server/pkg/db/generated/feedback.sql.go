@@ -86,7 +86,11 @@ func (q *Queries) CreateFeedback(ctx context.Context, arg CreateFeedbackParams) 
 
 const createFeedbackWithScreenshot = `-- name: CreateFeedbackWithScreenshot :one
 INSERT INTO feedback (user_id, workspace_id, message, metadata, type, severity, screenshot_path, purge_after)
-VALUES ($1, $4, $2, $3, $5, $6, $7, $8)
+VALUES (
+    $1,
+    (SELECT workspace.id FROM workspace WHERE workspace.id = $4 FOR KEY SHARE),
+    $2, $3, $5, $6, $7, $8
+)
 RETURNING id, user_id, workspace_id, message, metadata, created_at, type, severity, status, issue_id, triaged_at, screenshot_path, purge_after
 `
 
