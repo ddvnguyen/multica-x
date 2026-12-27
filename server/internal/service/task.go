@@ -7955,6 +7955,7 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 	}); err != nil {
 		return nil, err
 	}
+	s.propagateSweeperCooldownsAfterCommitMMX(ctx, failed)
 	s.PublishChatSupplementSettlement(ctx, chatSupplements)
 	return failed, nil
 }

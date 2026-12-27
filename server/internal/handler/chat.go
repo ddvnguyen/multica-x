@@ -2790,6 +2790,7 @@ func (h *Handler) buildChatMessageResponses(ctx context.Context, workspaceID str
 		}
 		resp[i] = item
 	}
+	h.hydrateChatMessageRunTiers(ctx, workspaceID, resp) // MMX: tier badge data
 	return resp
 }
 

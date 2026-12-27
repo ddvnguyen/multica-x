@@ -289,6 +289,9 @@ func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 	// timeline attribution must remain readable after they leave. Hydrate only
 	// the member ids already present in this authorised issue response; lookup
 	// failure is display-only and must not make the timeline unavailable.
+	// Name the run behind each agent comment so its header can show the tier
+	// and model without waiting for the issue-task cache (M-683).
+	h.hydrateTimelineRunTiers(ctx, uuidToString(issue.WorkspaceID), entries)
 	h.hydrateTimelineMemberActors(ctx, entries)
 	if entries == nil {
 		entries = []TimelineEntry{}

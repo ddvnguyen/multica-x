@@ -4042,21 +4042,30 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// this binary instead of being copied into their row at creation. Skipped
 	// on quick-create (MUL-11485) so filing stays neutral and fast.
 	if !isQuickCreateClaim && agent.SystemKey.String == service.MikaSystemKey {
-		resp.Agent.Instructions = service.ComposeMikaInstructions(agent.Name, agent.Instructions)
+		resp.Agent.Instructions = service.ComposeMikaInstructions(agent.Name, agentInstructions)
 	}
+	// M-1071: count only workspace skills so the deferred pointer below does
+	// not treat product built-ins as part of the workspace catalog.
+	mmxHydratedSkills := 0
 	if !isQuickCreateClaim {
 		if useSkillRefs {
-			_, skillRefs, err := h.TaskService.LoadAgentSkillBundles(r.Context(), task.AgentID, agent.SystemKey.String, legacySkillRedirects)
+			_, skillRefs, err := h.TaskService.LoadComposedSkillBundles(r.Context(), composition, agent, agent.SystemKey.String, legacySkillRedirects)
 			if err != nil {
 				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
+			}
+			for _, ref := range skillRefs {
+				if ref.Source == skillbundle.SourceWorkspace {
+					mmxHydratedSkills++
+				}
 			}
 			agentSkillCount = len(skillRefs)
 			resp.Agent.SkillRefs = skillRefs
 		} else {
-			skills, err := h.TaskService.LoadAgentSkills(r.Context(), task.AgentID)
+			skills, err := h.TaskService.LoadComposedSkills(r.Context(), composition, agent)
 			if err != nil {
 				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
 			}
+			mmxHydratedSkills = len(skills)
 			agentSkillCount = len(skills)
 			builtinSkills := h.TaskService.BuiltinSkills(agent.SystemKey.String, legacySkillRedirects)
 			builtinSkillCount = len(builtinSkills)
@@ -4067,8 +4076,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// M-1071: a one-line, constant-size cue so deferred skills stay discoverable
 	// without hydrating their frontmatter into this run. Appended after the
 	// Mika composition so it cannot be overwritten by a later layer.
-	if hint := h.TaskService.MmxDeferredSkillHint(r.Context(), agent.WorkspaceID, agentSkillCount); hint != "" {
-		resp.Agent.Instructions += "\n\n" + hint
+	// Quick-create carries no skills (MUL-11485), so it gets no pointer either.
+	if !isQuickCreateClaim {
+		if hint := h.TaskService.MmxDeferredSkillHint(r.Context(), agent.WorkspaceID, mmxHydratedSkills); hint != "" {
+			resp.Agent.Instructions += "\n\n" + hint
+		}
 	}
 	if !claimResponseAgentIdentityMatches(resp) {
 		responseAgentID := ""
@@ -5497,6 +5509,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// M-940 S1: gate the per-run mmx-agent GitHub identity on the App being
 		// configured and the workspace not using the managed bot identity.
 		resp.AgentGitHubIdentity = agentGitHubIdentityEnabled(h.MMXAgent.Enabled(), resp.AgentGitIdentityMode)
+		applyClaimMemoryScopeMMX(&resp, ws, composition)
 		// M-832: scoped machine status assembly (best-effort).
 		resp.MachineStatus = h.assembleTaskMachineStatus(r.Context(), runtime, ws, h.cfg.ServerVersion, h.cfg.ServerCommit)
 	} else {

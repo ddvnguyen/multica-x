@@ -299,6 +299,19 @@ func armSweeperTierCooldownsInTx(ctx context.Context, qtx *db.Queries, failed []
 	return nil
 }
 
+// propagateSweeperCooldownsAfterCommitMMX carries the cooldowns armed above to
+// the other workspaces sharing the machine, once the failing transaction has
+// committed.
+func (s *TaskService) propagateSweeperCooldownsAfterCommitMMX(ctx context.Context, tasks []db.AgentTaskQueue) {
+	var cooled []db.AgentTaskQueue
+	for _, task := range tasks {
+		if task.Status == "failed" {
+			cooled = append(cooled, task)
+		}
+	}
+	s.propagateMachineCooldownAfterCommitMMX(ctx, cooled)
+}
+
 // trySweeperTierFailover implements M-914/M-853 tier failover for sweeper-failed
 // tasks in HandleFailedTasks.
 func (s *TaskService) trySweeperTierFailover(ctx context.Context, t db.AgentTaskQueue, failureReason string, retryPending bool) bool {
