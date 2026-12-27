@@ -1,0 +1,153 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/multica-ai/multica/server/internal/cli"
+)
+
+var metricsCmd = &cobra.Command{
+	Use:   "metrics",
+	Short: "MMX metrics",
+}
+
+var metricsRsiRollupCmd = &cobra.Command{
+	Use:   "rsi-rollup",
+	Short: "Show RSI rollup",
+	RunE:  runMetricsRsiRollup,
+}
+
+var metricsRunScoresCmd = &cobra.Command{
+	Use:   "run-scores",
+	Short: "List run scores",
+	RunE:  runMetricsRunScores,
+}
+
+var issueIntakeCmd = &cobra.Command{
+	Use:   "intake <issue-id>",
+	Short: "Set task intake for an issue",
+	Args:  cobra.ExactArgs(1),
+	RunE:  runIssueIntake,
+}
+
+func init() {
+	metricsRsiRollupCmd.Flags().String("since", "", "Since RFC3339")
+	metricsRsiRollupCmd.Flags().String("output", "table", "Output format")
+	metricsRunScoresCmd.Flags().Int("limit", 50, "Limit")
+	metricsRunScoresCmd.Flags().String("issue-id", "", "Issue ID filter")
+	metricsRunScoresCmd.Flags().String("role", "", "Role filter")
+	metricsRunScoresCmd.Flags().String("complexity", "", "Complexity filter")
+	metricsRunScoresCmd.Flags().Bool("summary-only", true, "Summary only")
+	metricsRunScoresCmd.Flags().String("output", "table", "Output format")
+	issueIntakeCmd.Flags().Int("complexity", 0, "Complexity 1-5")
+	issueIntakeCmd.Flags().Int("est-files", 0, "Estimated files")
+	issueIntakeCmd.Flags().Int("ac-count", 0, "AC count")
+	issueIntakeCmd.Flags().String("layer", "", "Scope layer")
+	issueIntakeCmd.Flags().String("output", "table", "Output format")
+
+	metricsCmd.AddCommand(metricsRsiRollupCmd)
+	metricsCmd.AddCommand(metricsRunScoresCmd)
+	rootCmd.AddCommand(metricsCmd)
+	issueCmd.AddCommand(issueIntakeCmd)
+}
+
+func runMetricsRsiRollup(cmd *cobra.Command, args []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	if client.WorkspaceID == "" {
+		return fmt.Errorf("workspace id required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cli.AtLeastAPITimeout(60*time.Second))
+	defer cancel()
+	path := fmt.Sprintf("/api/workspaces/%s/metrics/rsi-rollup", client.WorkspaceID)
+	if v, _ := cmd.Flags().GetString("since"); v != "" {
+		path += "?since=" + v
+	}
+	var out map[string]any
+	if err := client.GetJSON(ctx, path, &out); err != nil {
+		return err
+	}
+	output, _ := cmd.Flags().GetString("output")
+	if output == "json" {
+		return cli.PrintJSON(os.Stdout, out)
+	}
+	fmt.Printf("total_runs=%v avg_raw=%v avg_adj=%v infra=%v agent=%v\n", out["total_runs"], out["avg_raw_score"], out["avg_model_adj"], out["infra_failures"], out["agent_runs"])
+	return nil
+}
+
+func runMetricsRunScores(cmd *cobra.Command, args []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	if client.WorkspaceID == "" {
+		return fmt.Errorf("workspace id required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cli.AtLeastAPITimeout(60*time.Second))
+	defer cancel()
+	limit, _ := cmd.Flags().GetInt("limit")
+	summaryOnly, _ := cmd.Flags().GetBool("summary-only")
+	path := fmt.Sprintf("/api/workspaces/%s/metrics/run-scores?limit=%d&summary_only=%t", client.WorkspaceID, limit, summaryOnly)
+	if v, _ := cmd.Flags().GetString("issue-id"); v != "" {
+		path += "&issue_id=" + v
+	}
+	if v, _ := cmd.Flags().GetString("role"); v != "" {
+		path += "&role=" + v
+	}
+	if v, _ := cmd.Flags().GetString("complexity"); v != "" {
+		path += "&complexity=" + v
+	}
+	var out map[string]any
+	if err := client.GetJSON(ctx, path, &out); err != nil {
+		return err
+	}
+	output, _ := cmd.Flags().GetString("output")
+	if output == "json" {
+		return cli.PrintJSON(os.Stdout, out)
+	}
+	b, _ := json.MarshalIndent(out, "", "  ")
+	fmt.Println(string(b))
+	return nil
+}
+
+func runIssueIntake(cmd *cobra.Command, args []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	if client.WorkspaceID == "" {
+		return fmt.Errorf("workspace id required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cli.AtLeastAPITimeout(60*time.Second))
+	defer cancel()
+	complexity, _ := cmd.Flags().GetInt("complexity")
+	estFiles, _ := cmd.Flags().GetInt("est-files")
+	acCount, _ := cmd.Flags().GetInt("ac-count")
+	layer, _ := cmd.Flags().GetString("layer")
+	body := map[string]any{
+		"complexity":      complexity,
+		"scope_est_files": estFiles,
+		"scope_ac_count":  acCount,
+		"scope_layer":     layer,
+	}
+	path := fmt.Sprintf("/api/workspaces/%s/issues/%s/intake", client.WorkspaceID, args[0])
+	// Actually intake route is /api/workspaces/{ws}/issues/{issueId}/intake? Check router: routes registered on workspace router with /issues/{issueId}/intake
+	var out map[string]any
+	if err := client.PutJSON(ctx, path, body, &out); err != nil {
+		return err
+	}
+	output, _ := cmd.Flags().GetString("output")
+	if output == "json" {
+		return cli.PrintJSON(os.Stdout, out)
+	}
+	fmt.Printf("ok: %v\n", out)
+	return nil
+}

@@ -1,7 +1,7 @@
 -- M-1240: per-run telemetry & scoring row. Own-table rule: no FKs.
 CREATE TABLE mmx_run_score (
     id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    task_id                  UUID NOT NULL,
+    task_id                  UUID NOT NULL UNIQUE,
     issue_id                 UUID,
     workspace_id             UUID NOT NULL,
     agent_id                 UUID,

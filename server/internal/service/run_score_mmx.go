@@ -11,81 +11,81 @@ import (
 // (and/or derived server-side) for one finished run. Accumulated in memory
 // during the run and flushed once at completion.
 type RunScoreInput struct {
-	TaskID                string
-	IssueID               string
-	WorkspaceID           string
-	AgentID               string
-	AgentRole             string
-	RuntimeID             string
-	TierID                string
-	ModelID               string
-	ModelQuality          string
-	WarmSession           bool
-	ComplexityTier        string
+	TaskID         string
+	IssueID        string
+	WorkspaceID    string
+	AgentID        string
+	AgentRole      string
+	RuntimeID      string
+	TierID         string
+	ModelID        string
+	ModelQuality   string
+	WarmSession    bool
+	ComplexityTier string
 
-	QueueWaitSec           float64
-	WallClockSec          float64
-	ActiveWorktimeSec     float64
-	TimeToFirstOutputSec  float64
-	WorktimeRatio         float64
-	LeaseExtensions       int
+	QueueWaitSec         float64
+	WallClockSec         float64
+	ActiveWorktimeSec    float64
+	TimeToFirstOutputSec float64
+	WorktimeRatio        float64
+	LeaseExtensions      int
 
-	InputTokens           int64
-	OutputTokens          int64
-	CacheReadTokens       int64
-	CacheWriteTokens      int64
-	EffectiveTokens       int64
-	CostUSDEst            float64
-	CostModel             string
-	InitContextTokens     int64
-	InitBudgetOK          bool
-	ContextPeakPct        float64
+	InputTokens       int64
+	OutputTokens      int64
+	CacheReadTokens   int64
+	CacheWriteTokens  int64
+	EffectiveTokens   int64
+	CostUSDEst        float64
+	CostModel         string
+	InitContextTokens int64
+	InitBudgetOK      bool
+	ContextPeakPct    float64
 
-	TurnsCount            int
-	StepsCount            int
-	CompactionCount       int
-	SubagentSpawns        int
+	TurnsCount      int
+	StepsCount      int
+	CompactionCount int
+	SubagentSpawns  int
 
-	ToolsUsedJSON         string
-	MCPServersUsed        []string
-	TotalToolCalls        int
-	ToolErrorCount        int
-	ToolErrorRate         float64
-	RepeatToolLoops       int
+	ToolsUsedJSON   string
+	MCPServersUsed  []string
+	TotalToolCalls  int
+	ToolErrorCount  int
+	ToolErrorRate   float64
+	RepeatToolLoops int
 
-	SkillsInjected        int
-	SkillsLoaded          int
+	SkillsInjected int
+	SkillsLoaded   int
 
-	IdentityBehaviorJSON  string
-	IdentityScore         int
+	IdentityBehaviorJSON string
+	IdentityScore        int
 
-	OutcomeClass          string
-	InfraFailure          bool
-	CIFirstPass           bool
-	ACEvidenceRatio       float64
-	TestsExecutedRatio    float64
-	HandoffsCount         int
-	RetroAdjustment       int
+	OutcomeClass       string
+	InfraFailure       bool
+	CIFirstPass        bool
+	ACEvidenceRatio    float64
+	TestsExecutedRatio float64
+	HandoffsCount      int
+	RetroAdjustment    int
 
 	// Trivial fast-path hint.
-	FastPath              bool
+	FastPath bool
 }
 
 // TaskIntake is the locked intake record computed on issue -> in_progress.
 type TaskIntake struct {
-	IssueID            string
-	ComplexityTier     string
-	ComplexityScore    float64
-	ScopeRepos         []string
-	ScopeLayer         string
-	ScopeACCount       int
-	ScopeEstFiles      int
+	IssueID             string
+	ComplexityTier      string
+	ComplexityScore     float64
+	ScopeRepos          []string
+	ScopeLayer          string
+	ScopeACCount        int
+	ScopeEstFiles       int
 	ExpectedWorktimeMin float64
-	ExpectedEffTokens  int64
-	ExpectedTurns      int
-	ExpectedHandoffs   int
-	LockedAt           string
-	Source             string
+	ExpectedEffTokens   int64
+	ExpectedTurns       int
+	ExpectedHandoffs    int
+	LockedAt            string
+	Source              string
 }
 
 // ComputeIntake deterministically derives scope/complexity/expected budgets
@@ -214,6 +214,42 @@ func RetroAdjust(current, delta int) int {
 // IsMmxRunScoringEnabled is a convenience guard.
 func IsMmxRunScoringEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return featureflags.MmxRunScoringEnabled(ctx, flags)
+}
+
+// IntakeForTier builds a TaskIntake for an explicitly given tier, using the
+// tier rubric budgets and the provided scope fields. Pure Go, no LLM.
+func IntakeForTier(tier, issueID, layer string, acCount, estFiles int, repos []string) TaskIntake {
+	turns, handoffs, worktime, effTokens := 6, 1, 20.0, int64(8000)
+	switch tier {
+	case "C1":
+		turns, handoffs, worktime, effTokens = 2, 0, 5, 1500
+	case "C2":
+		turns, handoffs, worktime, effTokens = 3, 0, 10, 3000
+	case "C3":
+		turns, handoffs, worktime, effTokens = 6, 1, 20, 8000
+	case "C4":
+		turns, handoffs, worktime, effTokens = 10, 2, 40, 16000
+	case "C5":
+		turns, handoffs, worktime, effTokens = 16, 3, 60, 32000
+	}
+	score := float64(acCount)*1.5 + float64(estFiles)*0.5
+	if repos == nil {
+		repos = []string{}
+	}
+	return TaskIntake{
+		IssueID:             issueID,
+		ComplexityTier:      tier,
+		ComplexityScore:     score,
+		ScopeRepos:          repos,
+		ScopeLayer:          layer,
+		ScopeACCount:        acCount,
+		ScopeEstFiles:       estFiles,
+		ExpectedWorktimeMin: worktime,
+		ExpectedEffTokens:   effTokens,
+		ExpectedTurns:       turns,
+		ExpectedHandoffs:    handoffs,
+		Source:              "manual",
+	}
 }
 
 // MmxRunScoringService is the fork-only service holder. DB writes are

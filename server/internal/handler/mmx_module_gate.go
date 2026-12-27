@@ -57,3 +57,8 @@ func (h *Handler) RequireMmxSessionPolicy(next http.Handler) http.Handler {
 func (h *Handler) mmxSessionPolicyEnabled(ctx context.Context) bool {
 	return featureflags.MmxSessionPolicyEnabled(ctx, h.FeatureFlags)
 }
+
+// RequireMmxRunScoring gates the mmx_run_scoring routes.
+func (h *Handler) RequireMmxRunScoring(next http.Handler) http.Handler {
+	return h.mmxModuleGate(featureflags.MmxRunScoringEnabled, next)
+}

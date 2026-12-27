@@ -1,0 +1,186 @@
+-- name: UpsertMmxTaskIntake :one
+INSERT INTO mmx_task_intake (
+    issue_id, complexity_tier, complexity_score, scope_repos, scope_layer,
+    scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens,
+    expected_turns, expected_handoffs, locked_at, source
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+)
+ON CONFLICT (issue_id) DO UPDATE SET
+    complexity_tier = EXCLUDED.complexity_tier,
+    complexity_score = EXCLUDED.complexity_score,
+    scope_repos = EXCLUDED.scope_repos,
+    scope_layer = EXCLUDED.scope_layer,
+    scope_ac_count = EXCLUDED.scope_ac_count,
+    scope_est_files = EXCLUDED.scope_est_files,
+    expected_worktime_min = EXCLUDED.expected_worktime_min,
+    expected_eff_tokens = EXCLUDED.expected_eff_tokens,
+    expected_turns = EXCLUDED.expected_turns,
+    expected_handoffs = EXCLUDED.expected_handoffs,
+    locked_at = COALESCE(mmx_task_intake.locked_at, EXCLUDED.locked_at),
+    source = EXCLUDED.source,
+    updated_at = now()
+RETURNING id, issue_id, complexity_tier, complexity_score, scope_repos, scope_layer,
+    scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens,
+    expected_turns, expected_handoffs, locked_at, source, created_at, updated_at;
+
+-- name: GetMmxTaskIntakeByIssue :one
+SELECT id, issue_id, complexity_tier, complexity_score, scope_repos, scope_layer,
+    scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens,
+    expected_turns, expected_handoffs, locked_at, source, created_at, updated_at
+FROM mmx_task_intake
+WHERE issue_id = $1;
+
+-- name: UpsertMmxRunScore :one
+INSERT INTO mmx_run_score (
+    task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, tier_id,
+    model_id, model_quality, warm_session, complexity_tier,
+    queue_wait_sec, wall_clock_sec, active_worktime_sec, time_to_first_output_sec,
+    worktime_ratio, lease_extensions_count,
+    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_hit_ratio,
+    effective_tokens, cost_usd_est, cost_model, cost_per_complexity, init_context_tokens,
+    init_budget_ok, context_peak_pct,
+    turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
+    tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
+    repeat_tool_loops,
+    skills_injected, skills_loaded, skill_utilization_ratio,
+    identity_behavior_json, identity_score,
+    outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
+    handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
+    model_adj_score, model_fit, fast_path
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+    $12, $13, $14, $15, $16, $17,
+    $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29,
+    $30, $31, $32, $33, $34,
+    $35, $36, $37, $38, $39, $40,
+    $41, $42, $43,
+    $44, $45,
+    $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58
+)
+ON CONFLICT (task_id) DO UPDATE SET
+    issue_id = EXCLUDED.issue_id,
+    workspace_id = EXCLUDED.workspace_id,
+    agent_id = EXCLUDED.agent_id,
+    agent_role = EXCLUDED.agent_role,
+    runtime_id = EXCLUDED.runtime_id,
+    tier_id = EXCLUDED.tier_id,
+    model_id = EXCLUDED.model_id,
+    model_quality = EXCLUDED.model_quality,
+    warm_session = EXCLUDED.warm_session,
+    complexity_tier = EXCLUDED.complexity_tier,
+    queue_wait_sec = EXCLUDED.queue_wait_sec,
+    wall_clock_sec = EXCLUDED.wall_clock_sec,
+    active_worktime_sec = EXCLUDED.active_worktime_sec,
+    time_to_first_output_sec = EXCLUDED.time_to_first_output_sec,
+    worktime_ratio = EXCLUDED.worktime_ratio,
+    lease_extensions_count = EXCLUDED.lease_extensions_count,
+    input_tokens = EXCLUDED.input_tokens,
+    output_tokens = EXCLUDED.output_tokens,
+    cache_read_tokens = EXCLUDED.cache_read_tokens,
+    cache_write_tokens = EXCLUDED.cache_write_tokens,
+    cache_hit_ratio = EXCLUDED.cache_hit_ratio,
+    effective_tokens = EXCLUDED.effective_tokens,
+    cost_usd_est = EXCLUDED.cost_usd_est,
+    cost_model = EXCLUDED.cost_model,
+    cost_per_complexity = EXCLUDED.cost_per_complexity,
+    init_context_tokens = EXCLUDED.init_context_tokens,
+    init_budget_ok = EXCLUDED.init_budget_ok,
+    context_peak_pct = EXCLUDED.context_peak_pct,
+    turns_count = EXCLUDED.turns_count,
+    steps_count = EXCLUDED.steps_count,
+    turns_ratio = EXCLUDED.turns_ratio,
+    compaction_count = EXCLUDED.compaction_count,
+    subagent_spawns = EXCLUDED.subagent_spawns,
+    tools_used_json = EXCLUDED.tools_used_json,
+    mcp_servers_used = EXCLUDED.mcp_servers_used,
+    total_tool_calls = EXCLUDED.total_tool_calls,
+    tool_error_count = EXCLUDED.tool_error_count,
+    tool_error_rate = EXCLUDED.tool_error_rate,
+    repeat_tool_loops = EXCLUDED.repeat_tool_loops,
+    skills_injected = EXCLUDED.skills_injected,
+    skills_loaded = EXCLUDED.skills_loaded,
+    skill_utilization_ratio = EXCLUDED.skill_utilization_ratio,
+    identity_behavior_json = EXCLUDED.identity_behavior_json,
+    identity_score = EXCLUDED.identity_score,
+    outcome_class = EXCLUDED.outcome_class,
+    infra_failure = EXCLUDED.infra_failure,
+    ci_first_pass = EXCLUDED.ci_first_pass,
+    ac_evidence_ratio = EXCLUDED.ac_evidence_ratio,
+    tests_executed_ratio = EXCLUDED.tests_executed_ratio,
+    handoffs_count = EXCLUDED.handoffs_count,
+    retro_adjustment = EXCLUDED.retro_adjustment,
+    raw_score = EXCLUDED.raw_score,
+    expected_score = EXCLUDED.expected_score,
+    harness_lift = EXCLUDED.harness_lift,
+    model_adj_score = EXCLUDED.model_adj_score,
+    model_fit = EXCLUDED.model_fit,
+    fast_path = EXCLUDED.fast_path,
+    updated_at = now()
+RETURNING id;
+
+-- name: GetMmxRunScoreByTask :one
+SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, tier_id,
+    model_id, model_quality, warm_session, complexity_tier,
+    queue_wait_sec, wall_clock_sec, active_worktime_sec, time_to_first_output_sec,
+    worktime_ratio, lease_extensions_count,
+    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_hit_ratio,
+    effective_tokens, cost_usd_est, cost_model, cost_per_complexity, init_context_tokens,
+    init_budget_ok, context_peak_pct,
+    turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
+    tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
+    repeat_tool_loops,
+    skills_injected, skills_loaded, skill_utilization_ratio,
+    identity_behavior_json, identity_score,
+    outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
+    handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
+    model_adj_score, model_fit, fast_path, created_at, updated_at
+FROM mmx_run_score
+WHERE task_id = $1;
+
+-- name: ListMmxRunScores :many
+SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, tier_id,
+    model_id, model_quality, warm_session, complexity_tier,
+    queue_wait_sec, wall_clock_sec, active_worktime_sec, time_to_first_output_sec,
+    worktime_ratio, lease_extensions_count,
+    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_hit_ratio,
+    effective_tokens, cost_usd_est, cost_model, cost_per_complexity, init_context_tokens,
+    init_budget_ok, context_peak_pct,
+    turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
+    tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
+    repeat_tool_loops,
+    skills_injected, skills_loaded, skill_utilization_ratio,
+    identity_behavior_json, identity_score,
+    outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
+    handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
+    model_adj_score, model_fit, fast_path, created_at, updated_at
+FROM mmx_run_score
+WHERE workspace_id = $1
+  AND (sqlc.narg('issue_id')::uuid IS NULL OR issue_id = sqlc.narg('issue_id')::uuid)
+  AND (sqlc.narg('agent_role')::text IS NULL OR agent_role = sqlc.narg('agent_role')::text)
+  AND (sqlc.narg('complexity_tier')::text IS NULL OR complexity_tier = sqlc.narg('complexity_tier')::text)
+  AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since')::timestamptz)
+ORDER BY created_at DESC
+LIMIT sqlc.arg('limit_count')::int;
+
+-- name: RsiRollup :one
+SELECT
+    count(*)::bigint AS total_runs,
+    COALESCE(avg(raw_score), 0)::double precision AS avg_raw_score,
+    COALESCE(avg(model_adj_score), 0)::double precision AS avg_model_adj,
+    count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
+    count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs
+FROM mmx_run_score
+WHERE workspace_id = $1
+  AND created_at >= $2;
+
+-- name: SkillToolUsage :many
+SELECT
+    'tool'::text AS kind,
+    (jsonb_object_keys(tools_used_json)) AS name,
+    count(*)::bigint AS runs
+FROM mmx_run_score
+WHERE workspace_id = $1
+GROUP BY 1, 2
+ORDER BY runs DESC
+LIMIT 50;
