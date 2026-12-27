@@ -29,6 +29,10 @@ const (
 	delegatedFailureInfraEscapeAfter = 1
 )
 
+// delegatedQuotaBackoffMMX holds a recovery wake while the failed run waits
+// out a provider quota (M-989). The upstream stop-rule tests turn it off.
+var delegatedQuotaBackoffMMX = providerQuotaBlockedUntil
+
 // delegatedFailureInfraIssue resolves the issue that owns the failed task's
 // recovery signal. A zero Issue means nothing can be commented on; callers
 // still suppress the wake because there is no coordinator to wake either.

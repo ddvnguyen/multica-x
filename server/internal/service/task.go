@@ -8695,7 +8695,7 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 	if target.failed.CompletedAt.Valid {
 		failedAt = target.failed.CompletedAt.Time
 	}
-	if _, blocked := providerQuotaBlockedUntil(failedReason, failedErr, failedAt, time.Now()); blocked {
+	if _, blocked := delegatedQuotaBackoffMMX(failedReason, failedErr, failedAt, time.Now()); blocked {
 		slog.Info("delegated failure recovery deferred for provider quota backoff",
 			"failed_task_id", util.UUIDToString(target.failed.ID),
 			"coordinator_agent_id", util.UUIDToString(target.agent.ID),

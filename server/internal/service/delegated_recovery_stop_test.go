@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -41,12 +42,16 @@ func (f *delegatedFailureFixture) failWorker(t *testing.T, svc *TaskService, rea
 	return id
 }
 
-// seedStopRuleFixture is seedDelegatedFailureFixture past the fork's
-// suppression of a first infra-class failure (M-995): with one suppression
-// already on the issue, every failure here reaches the upstream stop rules.
+// seedStopRuleFixture is seedDelegatedFailureFixture past the fork's two
+// holds on a coordinator wake, so every failure here reaches the upstream stop
+// rules: one infra-class suppression is already on the issue (M-995), and the
+// provider quota backoff (M-989) is off.
 func seedStopRuleFixture(t *testing.T) (*delegatedFailureFixture, *TaskService) {
 	t.Helper()
 	f, svc := seedDelegatedFailureFixture(t)
+	backoff := delegatedQuotaBackoffMMX
+	delegatedQuotaBackoffMMX = func(string, string, time.Time, time.Time) (time.Time, bool) { return time.Time{}, false }
+	t.Cleanup(func() { delegatedQuotaBackoffMMX = backoff })
 	if _, err := f.pool.Exec(t.Context(), `
 		INSERT INTO comment (workspace_id, issue_id, author_type, author_id, content, type, source_task_id, recovery_settled_at)
 		VALUES ($1, $2, 'system', '00000000-0000-0000-0000-000000000000', $3, $4, gen_random_uuid(), now())`,

@@ -47,6 +47,7 @@ func TestWorkspaceTeardownIndexMigrationsAndPlans(t *testing.T) {
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			user_id UUID NOT NULL,
 			workspace_id UUID,
+			issue_id UUID,
 			message TEXT NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 		)`,

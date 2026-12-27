@@ -131,7 +131,7 @@ deleted_daemon_tokens AS (
 ),
 detached_feedback AS (
     UPDATE feedback
-    SET workspace_id = NULL
+    SET workspace_id = NULL, issue_id = NULL
     WHERE feedback.workspace_id = $1
 ),
 detached_client_usage AS (
@@ -142,6 +142,10 @@ detached_client_usage AS (
 deleted_share_links AS (
     DELETE FROM workspace_share_link
     WHERE workspace_share_link.workspace_id = $1
+),
+deleted_workspace_accounts AS (
+    DELETE FROM workspace_account
+    WHERE workspace_account.workspace_id = $1
 ),
 deleted_moct_pending AS (
     DELETE FROM moct_pending_notified
