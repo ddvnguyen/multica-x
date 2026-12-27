@@ -554,10 +554,6 @@ jobs:
           restore-keys: |
             turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
 
-      - name: Enable Turbo run summary for main cache pruning
-        if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
-        run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
-
       # turbo's build outputs leave out .next/cache, so on a turbo miss `next
       # build` used to start cold and finish last, after every typecheck and
       # lint. Read the Next.js cache e2e publishes from main (same app, same
@@ -677,10 +673,6 @@ jobs:
           restore-keys: |
             turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
 
-      - name: Enable Turbo run summary for main cache pruning
-        if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
-        run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
-
       - name: Test web, core, and packages
         # Same filter rationale as frontend-build. Type errors are not this
         # job's responsibility -- frontend-typecheck owns the `typecheck` task.
@@ -758,8 +750,7 @@ jobs:
       # Each shard has its own prefix so concurrent jobs never race to save the
       # same immutable cache key. Turbo also includes the passthrough `--shard`
       # argument in the task hash, while dependency sources still flow through
-      # turbo.json's hash-only `^cache-inputs` edge. Only main pushes save,
-      # after pruning stale entries (see frontend-build).
+      # turbo.json's hash-only `^cache-inputs` edge.
       - name: Restore turbo cache
         if: needs.changes.outputs.self_hosted != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -768,10 +759,6 @@ jobs:
           key: turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
           restore-keys: |
             turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
-
-      - name: Enable Turbo run summary for main cache pruning
-        if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
-        run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
 
       - name: Test views shard ${{ matrix.index }}/${{ matrix.total }}
         run: pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }} --testTimeout=15000
