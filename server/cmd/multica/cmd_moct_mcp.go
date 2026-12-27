@@ -25,6 +25,10 @@ const (
 	moctReadExpertIDEnv = "MOCT_READ_EXPERT_ID"
 	moctTaskRefEnv      = "MOCT_TASK_REF"
 	moctChannelRefEnv   = "MOCT_CHANNEL_REF"
+	// MOCT_TEAM_TOKEN is the run's own bearer credential for moct-be writes
+	// (M-1167). Optional: unset leaves reads working and makes writes fail
+	// with a clear 401 tool error.
+	moctTeamTokenEnv = "MOCT_TEAM_TOKEN"
 )
 
 var moctMCPCmd = &cobra.Command{
@@ -43,8 +47,9 @@ Machine-facing. The Multica daemon starts this inside a task and mounts it as
 the "moct" MCP server; it is not meant to be run by hand. It takes no
 arguments and speaks JSON-RPC on stdin/stdout, so everything it needs arrives
 as environment the daemon sets: MOCT_BASE_URL, MOCT_WORKSPACE_ID,
-MOCT_EXPERT_ID, MOCT_TASK_REF and MOCT_CHANNEL_REF. moct-be stays the only
-writer to the memory store — this is a pure HTTP client in front of it.
+MOCT_EXPERT_ID, MOCT_TASK_REF, MOCT_CHANNEL_REF and (when the agent is
+provisioned) MOCT_TEAM_TOKEN. moct-be stays the only writer to the memory
+store — this is a pure HTTP client in front of it.
 
 A moct-be that is down, unconfigured or unparseable makes every tool call
 answer with a tool error while this process stays alive: a memory backend must
@@ -66,12 +71,16 @@ func runMoctMCP(cmd *cobra.Command, _ []string) error {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	baseURL := strings.TrimSpace(os.Getenv(moctBaseURLEnv))
+	teamToken := strings.TrimSpace(os.Getenv(moctTeamTokenEnv))
+	if baseURL != "" && teamToken == "" {
+		logger.Warn("moct-mcp: " + moctTeamTokenEnv + " is not set; memory reads work, memory writes will fail with 401")
+	}
 	var client *moct.Client
 	switch {
 	case baseURL == "":
 		logger.Warn("moct-mcp: " + moctBaseURLEnv + " is not set; every tool call will fail")
 	default:
-		c, err := moct.NewClient(moct.Config{BaseURL: baseURL})
+		c, err := moct.NewClient(moct.Config{BaseURL: baseURL, Token: teamToken})
 		if err != nil {
 			// Serve anyway. Exiting would fail the session that spawned us.
 			logger.Warn("moct-mcp: "+moctBaseURLEnv+" is not usable; every tool call will fail",

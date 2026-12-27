@@ -437,6 +437,7 @@ type DaemonRegisterRequest struct {
 	CLIVersion      string                            `json:"cli_version"` // multica CLI version
 	LaunchedBy      string                            `json:"launched_by"` // "desktop" when spawned by the Electron app
 	CLITools        map[string]protocol.CLIToolStatus `json:"cli_tools,omitempty"`
+	DaemonSlots     int                               `json:"max_concurrent_tasks"` // M-1190
 	Runtimes        []struct {
 		Name        string `json:"name"`
 		RuntimeMode string `json:"runtime_mode,omitempty"`
@@ -922,6 +923,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		if cleanTools := sanitizeCLIToolsMap(req.CLITools); len(cleanTools) > 0 {
 			metaMap["cli_tools"] = cleanTools
 		}
+		stampDaemonSlotsMMX(metaMap, req.DaemonSlots)
 		metadata, _ := json.Marshal(metaMap)
 
 		var registered db.AgentRuntime
@@ -1234,6 +1236,10 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("daemon registered", "workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID, "runtimes_count", len(resp))
+
+	// S3 (M-1135): sync linked workspaces on runtime registration.
+	wsUUID2 := parseUUID(req.WorkspaceID)
+	syncWorkspaceConfigOnDaemonRegister(r.Context(), h, wsUUID2)
 
 	// The event reaches every member of the workspace, so it only asks clients
 	// to refetch; the list endpoint applies runtime visibility.

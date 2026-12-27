@@ -12112,6 +12112,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			EnvRoot:   env.RootDir,
 			Usage:     usageEntries,
 		}, nil
+	case runLeaseExpiredStatus:
+		return runLeaseExpiredResult(result, env.WorkDir, env.RootDir, usageEntries), nil
 	default:
 		errMsg := result.Error
 		if errMsg == "" {
@@ -12607,6 +12609,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// Some backends (Antigravity and ZCode) look up models during Execute,
 	// including on retries that bypass the initial model selection.
 	agentCtx = agent.WithModelDiscoveryLifecycle(agentCtx, d.daemonLifecycleCtx())
+	backend = d.leaseBackend(backend, taskID, msgSeq, taskLog) // M-1192 renewable run lease
 	session, err := backend.Execute(agentCtx, prompt, opts)
 	if err != nil {
 		// One provider-agnostic boundary for launches: every backend's
@@ -12961,6 +12964,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						}()
 					}
 				case agent.MessageToolUse:
+					d.runLeaseForTask(taskID).toolStarted()
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
 					taskLog.Info(toolUseLogLine(n, msg.Tool, msg.Input))
@@ -12990,6 +12994,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					flushFirstVisible()
 				case agent.MessageToolResult:
+					d.runLeaseForTask(taskID).toolReturned(msg.CallID)
 					// Decrement only when the count would stay >= 0. A stray
 					// tool_result with no matching tool_use (backend bug or
 					// reconnect mid-stream) shouldn't push the counter
@@ -13057,6 +13062,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					flushFirstVisible()
 				case agent.MessageQuestion:
+					d.runLeaseForTask(taskID).asked(msg.CallID)
 					mu.Lock()
 					sealPendingLocked()
 					batch = append(batch, questionTaskMessageMMX(msgSeq, msg, observedAt, taskLog))
@@ -13909,7 +13915,7 @@ func isBlockedEnvKey(key string) bool {
 		return true
 	}
 	switch upper {
-	case "HOME", "PATH", "USER", "SHELL", "TERM", "TMPDIR", "TMP", "TEMP", "CODEX_HOME", "REASONIX_STATE_HOME", "CURSOR_DATA_DIR", execenv.CursorMcpAuthSourceEnv, "OPENCLAW_CONFIG_PATH", "OPENCLAW_INCLUDE_ROOTS", freebuffDesktopLaunchIDEnv, "GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL":
+	case "HOME", "PATH", "USER", "SHELL", "TERM", "TMPDIR", "TMP", "TEMP", "CODEX_HOME", "REASONIX_STATE_HOME", "CURSOR_DATA_DIR", execenv.CursorMcpAuthSourceEnv, "OPENCLAW_CONFIG_PATH", "OPENCLAW_INCLUDE_ROOTS", freebuffDesktopLaunchIDEnv, "GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL":
 		return true
 	}
 	return false

@@ -159,7 +159,7 @@ func discoverFreebuffCatalogs(
 			out.Failed[accountID] = errAccountSignedOut
 			continue
 		}
-		cat, err := client.ModelCatalog(startCtx)
+		cat, err := client.ModelCatalog(startCtx, "")
 		stop()
 		cancel()
 		if err != nil {

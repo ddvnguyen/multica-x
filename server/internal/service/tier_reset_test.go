@@ -68,6 +68,26 @@ func TestTierResetAt(t *testing.T) {
 			ok:   true,
 		},
 		{
+			// M-1183: Freebuff's daily-hours quota refusal states its return
+			// with "come back in" instead of "resets in".
+			name: "freebuff hours come back in minutes",
+			msg:  "⚠️ An hour of DeepSeek V4.1 Flash uses 2 hours and you have 0 hours. Today's hours come back in 47 minutes. Turn on auto top-up to keep going: https://freebuff.com/freebucks. Upgrade to Plus for 40 hours a day. https://freebuff.com/plans (provider returned error)",
+			want: now.Add(47 * time.Minute),
+			ok:   true,
+		},
+		{
+			name: "freebuff hours come back in hours and minutes",
+			msg:  "Today's hours come back in 5h 8m",
+			want: now.Add(5*time.Hour + 8*time.Minute),
+			ok:   true,
+		},
+		{
+			name: "freebuff hours come back in hours",
+			msg:  "Today's hours come back in 2 hours",
+			want: now.Add(2 * time.Hour),
+			ok:   true,
+		},
+		{
 			// The shape a Codebuddy quota 429 carries (M-887): an ISO wall
 			// clock with an explicit UTC offset. 21:23:19 at UTC+8 is
 			// 13:23:19 UTC.
@@ -262,6 +282,23 @@ func TestTierCooldownUntilRetryAfter(t *testing.T) {
 	}
 	want := now.Add(82940 * time.Second)
 	if got := tierCooldownUntil(taskfailure.ReasonAgentProviderQuotaLimit.String(), msg, now); !got.Equal(want) {
+		t.Fatalf("cooldown = %s, want %s", got.UTC(), want.UTC())
+	}
+}
+
+// M-1183: the end-to-end path for Freebuff's daily-hours refusal: it must be
+// classified as a provider quota wall (not provider_server_error from its
+// "(provider returned error)" wrapper), and the member must cool until the
+// stated "hours come back in" instant.
+func TestTierCooldownUntilFreebuffZeroHours(t *testing.T) {
+	now := time.Date(2026, 12, 25, 16, 33, 15, 0, time.UTC)
+	msg := "freebuff turn ended with outcome error: ⚠️ An hour of DeepSeek V4.1 Flash uses 2 hours and you have 0 hours. Today's hours come back in 5h 8m. Turn on auto top-up to keep going: https://freebuff.com/freebucks. Upgrade to Plus for 40 hours a day. https://freebuff.com/plans (provider returned error); codebuddy stderr: freebuff rejected the prompt, resend 1/5 in 11813ms: freebuff turn ended with outcome error: ⚠️ An hour of DeepSeek V4.1 Flash uses 2 hours and you have 0 hours. Today's hours come back in 5h 10m."
+	reason := taskfailure.Classify(msg)
+	if reason != taskfailure.ReasonAgentProviderQuotaLimit {
+		t.Fatalf("classified as %s, want provider_quota_limit", reason)
+	}
+	want := now.Add(5*time.Hour + 8*time.Minute)
+	if got := tierCooldownUntil(reason.String(), msg, now); !got.Equal(want) {
 		t.Fatalf("cooldown = %s, want %s", got.UTC(), want.UTC())
 	}
 }

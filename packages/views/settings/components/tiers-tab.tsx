@@ -76,6 +76,7 @@ import type {
   TierRole,
 } from "@multica/core/types";
 import { useT } from "../../i18n";
+import { InheritanceTab } from "./inheritance-tab";
 import { RuntimePicker } from "../../agents/components/inspector/runtime-picker";
 import { ModelPicker } from "../../agents/components/inspector/model-picker";
 import { ThinkingPicker } from "../../agents/components/inspector/thinking-picker";
@@ -858,6 +859,7 @@ export function TiersTab() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <InheritanceTab />
     </SettingsTab>
   );
 }

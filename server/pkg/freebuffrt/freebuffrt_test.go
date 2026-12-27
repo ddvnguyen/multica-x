@@ -222,7 +222,7 @@ func TestModelCatalogReadsTheFirstStateEvent(t *testing.T) {
 		_, _ = w.Write([]byte(`data: {"type":"other"}` + "\n\n"))
 		_, _ = w.Write([]byte(`data: {"type":"state","snapshot":{"freebuff":{"models":[{"id":"luna","displayName":"Luna 2"},{"id":""},{"id":"solar","displayName":"Solar Pro","tagline":"free tier"}],"recommendedModels":["luna"]}}}` + "\n\n"))
 	})
-	cat, err := c.ModelCatalog(context.Background())
+	cat, err := c.ModelCatalog(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestModelCatalogErrorsWithoutAPublishedCatalog(t *testing.T) {
 		w.Header().Set("content-type", "text/event-stream")
 		_, _ = w.Write([]byte(`data: {"type":"state","snapshot":{"freebuff":{}}}` + "\n\n"))
 	})
-	if _, err := c.ModelCatalog(context.Background()); err == nil {
+	if _, err := c.ModelCatalog(context.Background(), ""); err == nil {
 		t.Fatal("want an error when no state event publishes models")
 	}
 }
@@ -254,7 +254,7 @@ func TestModelCatalogSurfacesAPIError(t *testing.T) {
 	c := fakeOrchestrator(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"no stream for you"}`, http.StatusForbidden)
 	})
-	_, err := c.ModelCatalog(context.Background())
+	_, err := c.ModelCatalog(context.Background(), "")
 	apiErr, ok := err.(*APIError)
 	if !ok || apiErr.Status != http.StatusForbidden {
 		t.Fatalf("want APIError 403, got %#v", err)

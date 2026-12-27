@@ -38,12 +38,18 @@ type Identity struct {
 	// workspace (M-542). Used only to contain null-workspace Role knowledge:
 	// nil keeps the legacy allowance everywhere.
 	RoleInWorkspace func(context.Context, string) (bool, error)
+	// Machine is true when the caller authenticated with a machine credential
+	// (task token, MCP token, agent token) rather than a person's session
+	// (M-1167). A machine identity never receives a human bearer credential,
+	// even when the machine acts on behalf of a human owner.
+	Machine bool
 }
 
 type Proxy struct {
 	baseURL        string
 	client         *http.Client
 	allowedOrigins []string
+	humanTokens    map[string]string
 }
 
 func New(baseURL string) *Proxy {
@@ -71,6 +77,38 @@ func (p *Proxy) WithAllowedOrigins(origins []string) *Proxy {
 		}
 	}
 	return p
+}
+
+// WithHumanTokens registers the human credential each member ref
+// ("multica:user:<uuid>") may present to moct-be for human write routes
+// (M-1167). moct-be derives the actor from that bearer token; the proxy never
+// forwards a token for reads, and an admin without an entry is refused before
+// any upstream call. Empty/nil means no member is provisioned (writes 403).
+func (p *Proxy) WithHumanTokens(tokens map[string]string) *Proxy {
+	if len(tokens) == 0 {
+		return p
+	}
+	if p.humanTokens == nil {
+		p.humanTokens = make(map[string]string, len(tokens))
+	}
+	for ref, token := range tokens {
+		if strings.TrimSpace(ref) != "" && strings.TrimSpace(token) != "" {
+			p.humanTokens[ref] = strings.TrimSpace(token)
+		}
+	}
+	return p
+}
+
+// humanWriteKind reports whether a route kind mutates state as the human and
+// therefore needs the caller's human credential (M-1167). Reads — including
+// the POST read routes list/get/usage/versions/presence_get — stay open.
+func humanWriteKind(kind string) bool {
+	switch kind {
+	case "create", "approve", "retract", "purge", "presence_heartbeat":
+		return true
+	default:
+		return false
+	}
 }
 
 // originAllowed reports whether a request's Origin header may reach the
@@ -130,6 +168,22 @@ func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, identity Identity,
 	if route.kind == "status" {
 		p.status(w, r)
 		return
+	}
+	// M-1167: human write routes carry the caller's human bearer credential so
+	// moct-be derives the actor from it. A machine credential is refused here
+	// as well as in the handler, and an admin whose member has no provisioned
+	// credential is refused before any upstream call (no existence oracle).
+	humanToken := ""
+	if humanWriteKind(route.kind) {
+		if identity.Machine {
+			writeError(w, http.StatusForbidden, "memory writes and owner presence heartbeats need a human member with owner or admin role")
+			return
+		}
+		humanToken = p.humanTokens["multica:user:"+identity.ActorID]
+		if humanToken == "" {
+			writeError(w, http.StatusForbidden, "MOCT human credential is not provisioned for this member")
+			return
+		}
 	}
 	query := url.Values{}
 	query.Set("workspaceId", "multica:ws:"+identity.WorkspaceID)
@@ -429,7 +483,7 @@ func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, identity Identity,
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	p.relay(w, r, method, target, body)
+	p.relay(w, r, method, target, body, humanToken)
 }
 
 // validRuleLevel reports whether attrs carries the level moct-be requires on
@@ -546,7 +600,7 @@ func (p *Proxy) expert(ctx context.Context, identity Identity, requested string,
 func (p *Proxy) lookup(ctx context.Context, identity Identity, id string) (bool, string, error) {
 	q := url.Values{"workspaceId": {"multica:ws:" + identity.WorkspaceID}, "expertId": {"multica:user:" + identity.ActorID}, "all": {"1"}}
 	body, _ := json.Marshal(map[string][]string{"ids": {id}})
-	resp, err := p.request(ctx, http.MethodPost, "/team/v1/memory/get?"+q.Encode(), body)
+	resp, err := p.request(ctx, http.MethodPost, "/team/v1/memory/get?"+q.Encode(), body, "")
 	if err != nil {
 		return false, "", err
 	}
@@ -604,7 +658,7 @@ func (p *Proxy) lookup(ctx context.Context, identity Identity, id string) (bool,
 }
 
 func (p *Proxy) status(w http.ResponseWriter, r *http.Request) {
-	resp, err := p.request(r.Context(), http.MethodGet, "/team/v1/health", nil)
+	resp, err := p.request(r.Context(), http.MethodGet, "/team/v1/health", nil, "")
 	reachable := err == nil && resp.StatusCode != 504
 	schema := any(nil)
 	ok := false
@@ -625,8 +679,8 @@ func (p *Proxy) status(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"ok": ok, "schema": schema, "reachable": reachable})
 }
-func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, method, path string, body []byte) {
-	resp, err := p.request(r.Context(), method, path, body)
+func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, method, path string, body []byte, bearer string) {
+	resp, err := p.request(r.Context(), method, path, body, bearer)
 	if err != nil {
 		writeError(w, 502, "moct-be is unreachable")
 		return
@@ -647,7 +701,7 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, method, path strin
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(data)
 }
-func (p *Proxy) request(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+func (p *Proxy) request(ctx context.Context, method, path string, body []byte, bearer string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, p.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -655,6 +709,11 @@ func (p *Proxy) request(ctx context.Context, method, path string, body []byte) (
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	// Only human write relays pass a bearer; reads, lookup and health never
+	// carry a credential (M-1167).
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	return p.client.Do(req)
 }

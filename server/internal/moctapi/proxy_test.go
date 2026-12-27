@@ -27,8 +27,10 @@ func TestAllowlistedRoutesForwardScopedRequests(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			gotPath := ""
+			gotAuth := map[string]string{}
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				gotPath = r.URL.Path
+				gotAuth[r.URL.Path] = r.Header.Get("Authorization")
 				// M-546: single-record routes are scoped by workspace — the
 				// relay carries the same scope the lookup gate just proved.
 				if strings.HasPrefix(r.URL.Path, "/team/v1/memory/mem_") {
@@ -52,7 +54,7 @@ func TestAllowlistedRoutesForwardScopedRequests(t *testing.T) {
 				_, _ = io.WriteString(w, `{"ok":true}`)
 			}))
 			defer backend.Close()
-			proxy := New(backend.URL)
+			proxy := New(backend.URL).WithHumanTokens(map[string]string{"multica:user:user-a": testHumanToken})
 			req := httptest.NewRequest(tc.method, "http://app.test"+tc.path, strings.NewReader(tc.body))
 			if tc.method == "POST" {
 				req.Header.Set("Content-Type", "application/json")
@@ -64,6 +66,32 @@ func TestAllowlistedRoutesForwardScopedRequests(t *testing.T) {
 			}
 			if gotPath != tc.upstreamPath {
 				t.Fatalf("upstream path = %q, want %q", gotPath, tc.upstreamPath)
+			}
+			// M-1167: only human write relays carry the bearer; every read
+			// path (list, get, usage, versions) and the lookup stay open and
+			// send no credential.
+			wantAuth := ""
+			switch tc.name {
+			case "create", "approve", "retract", "purge":
+				wantAuth = "Bearer " + testHumanToken
+			}
+			if tc.name == "create" {
+				if gotAuth["/team/v1/memory"] != wantAuth {
+					t.Errorf("create Authorization = %q, want %q", gotAuth["/team/v1/memory"], wantAuth)
+				}
+			} else if tc.name == "get" {
+				if gotAuth["/team/v1/memory/get"] != wantAuth {
+					t.Errorf("get Authorization = %q, want none", gotAuth["/team/v1/memory/get"])
+				}
+			} else {
+				if gotAuth[tc.upstreamPath] != wantAuth {
+					t.Errorf("%s Authorization = %q, want %q", tc.name, gotAuth[tc.upstreamPath], wantAuth)
+				}
+				if tc.name == "approve" || tc.name == "retract" || tc.name == "purge" {
+					if gotAuth["/team/v1/memory/get"] != "" {
+						t.Errorf("%s lookup carried Authorization %q, want none", tc.name, gotAuth["/team/v1/memory/get"])
+					}
+				}
 			}
 		})
 	}
@@ -112,7 +140,7 @@ func TestApproveRequiresAdminAndRejectsForeignWorkspaceRecord(t *testing.T) {
 			req := httptest.NewRequest("POST", "http://app.test/team/v1/memory/mem_1/approve", strings.NewReader(`{"baseVersion":1}`))
 			req.Header.Set("Content-Type", "application/json")
 			res := httptest.NewRecorder()
-			New(backend.URL).Serve(res, req, Identity{WorkspaceID: "ws-a", ActorID: "user-a", Admin: tc.admin}, "/team/v1/memory/mem_1/approve")
+			New(backend.URL).WithHumanTokens(map[string]string{"multica:user:user-a": testHumanToken}).Serve(res, req, Identity{WorkspaceID: "ws-a", ActorID: "user-a", Admin: tc.admin}, "/team/v1/memory/mem_1/approve")
 			if res.Code != tc.want {
 				t.Fatalf("status = %d body %s, want %d", res.Code, res.Body.String(), tc.want)
 			}
@@ -137,7 +165,7 @@ func TestCreateNoteNeedsAdminAndAuthorsScope(t *testing.T) {
 		_, _ = io.WriteString(w, `{"record":{"id":"mem_9","status":"active"}}`)
 	}))
 	defer backend.Close()
-	proxy := New(backend.URL)
+	proxy := New(backend.URL).WithHumanTokens(map[string]string{"multica:user:user-a": testHumanToken})
 	request := func(admin bool, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("POST", "http://app.test/team/v1/memory", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -213,7 +241,7 @@ func TestPurgeNeedsAdminAndOwnWorkspace(t *testing.T) {
 			req := httptest.NewRequest("POST", "http://app.test/team/v1/memory/mem_1/purge", strings.NewReader(`{}`))
 			req.Header.Set("Content-Type", "application/json")
 			res := httptest.NewRecorder()
-			New(backend.URL).Serve(res, req, Identity{WorkspaceID: "ws-a", ActorID: "user-a", Admin: tc.admin}, "/team/v1/memory/mem_1/purge")
+			New(backend.URL).WithHumanTokens(map[string]string{"multica:user:user-a": testHumanToken}).Serve(res, req, Identity{WorkspaceID: "ws-a", ActorID: "user-a", Admin: tc.admin}, "/team/v1/memory/mem_1/purge")
 			if res.Code != tc.want {
 				t.Fatalf("status = %d body %s, want %d", res.Code, res.Body.String(), tc.want)
 			}
@@ -230,7 +258,7 @@ func TestMoctSecretEnvelopeRelaysByteForByte(t *testing.T) {
 		_, _ = io.WriteString(w, `{"ok":false,"code":"SECRET_DETECTED","error":"content looks like a credential"}`)
 	}))
 	defer backend.Close()
-	proxy := New(backend.URL)
+	proxy := New(backend.URL).WithHumanTokens(map[string]string{"multica:user:user-a": testHumanToken})
 	// A rule on the team home with its level is the allowed shape that reaches
 	// moct-be: the proxy validates the home, then relays the backend's answer.
 	body := `{"type":"rule","title":"t","body":"b","homeKind":"team","homeRef":"multica:ws:ws-a","attrs":{"level":"must"}}`
@@ -343,7 +371,7 @@ func TestVersionsContainsNullWorkspaceRoleKnowledge(t *testing.T) {
 func TestPresenceHeartbeatRoute(t *testing.T) {
 	tests := []struct {
 		name, body string
-		wantCode  int
+		wantCode   int
 	}{
 		{
 			name:     "valid body with isOwner true stamps server-side fields",
@@ -393,7 +421,7 @@ func TestPresenceHeartbeatRoute(t *testing.T) {
 				_, _ = io.WriteString(w, `{"ok":true}`)
 			}))
 			defer backend.Close()
-			proxy := New(backend.URL)
+			proxy := New(backend.URL).WithHumanTokens(map[string]string{"multica:user:user-a": testHumanToken})
 			req := httptest.NewRequest("POST", "http://app.test/team/v1/presence/heartbeat",
 				strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
@@ -521,5 +549,127 @@ func TestPresenceGetRoute(t *testing.T) {
 	}
 	if ws := gotQuery.Get("workspaceId"); ws != "multica:ws:ws-a" {
 		t.Errorf("workspaceId query = %q, want multica:ws:ws-a", ws)
+	}
+}
+
+const testHumanToken = "human-token-0123456789abcdef0123456789"
+
+// M-1167: an admin whose human credential is not provisioned gets a host 403
+// and no upstream call at all — no lookup, no relay, no existence oracle.
+func TestUnprovisionedMemberRefusedWithoutUpstreamCall(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path, body string
+	}{
+		{"create", "POST", "/team/v1/memory", `{"type":"rule","title":"t","body":"b","attrs":{"level":"must"}}`},
+		{"approve", "POST", "/team/v1/memory/mem_1/approve", `{"baseVersion":1}`},
+		{"retract", "POST", "/team/v1/memory/mem_1/retract", `{"baseVersion":1}`},
+		{"purge", "POST", "/team/v1/memory/mem_1/purge", `{}`},
+		{"heartbeat", "POST", "/team/v1/presence/heartbeat", `{"clientId":"c","surface":"web"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstreamCalls := 0
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				upstreamCalls++
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			defer backend.Close()
+			// Another member's token is provisioned; user-a's is not.
+			proxy := New(backend.URL).WithHumanTokens(map[string]string{"multica:user:someone-else": testHumanToken})
+			req := httptest.NewRequest(tc.method, "http://app.test"+tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			res := httptest.NewRecorder()
+			proxy.Serve(res, req, Identity{WorkspaceID: "ws-a", ActorID: "user-a", Admin: true, IsOwner: true}, tc.path)
+			if res.Code != http.StatusForbidden {
+				t.Fatalf("status = %d body %s, want 403", res.Code, res.Body.String())
+			}
+			if !strings.Contains(res.Body.String(), "MOCT human credential is not provisioned for this member") {
+				t.Fatalf("body = %s", res.Body.String())
+			}
+			if upstreamCalls != 0 {
+				t.Fatalf("upstream calls = %d, want 0", upstreamCalls)
+			}
+		})
+	}
+}
+
+// M-1167: a machine credential never receives a human token, even when the
+// caller's member ref is provisioned — approve and retract included (M-570
+// only covered create/purge/heartbeat).
+func TestMachineIdentityNeverGetsHumanToken(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path, body string
+	}{
+		{"create", "POST", "/team/v1/memory", `{"type":"rule","title":"t","body":"b","attrs":{"level":"must"}}`},
+		{"approve", "POST", "/team/v1/memory/mem_1/approve", `{"baseVersion":1}`},
+		{"retract", "POST", "/team/v1/memory/mem_1/retract", `{"baseVersion":1}`},
+		{"purge", "POST", "/team/v1/memory/mem_1/purge", `{}`},
+		{"heartbeat", "POST", "/team/v1/presence/heartbeat", `{"clientId":"c","surface":"web"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstreamCalls := 0
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				upstreamCalls++
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			defer backend.Close()
+			proxy := New(backend.URL).WithHumanTokens(map[string]string{"multica:user:user-a": testHumanToken})
+			req := httptest.NewRequest(tc.method, "http://app.test"+tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			res := httptest.NewRecorder()
+			proxy.Serve(res, req, Identity{WorkspaceID: "ws-a", ActorID: "user-a", Admin: true, IsOwner: true, Machine: true}, tc.path)
+			if res.Code != http.StatusForbidden {
+				t.Fatalf("status = %d body %s, want 403", res.Code, res.Body.String())
+			}
+			if upstreamCalls != 0 {
+				t.Fatalf("upstream calls = %d, want 0", upstreamCalls)
+			}
+		})
+	}
+}
+
+// M-1167: the machine gate must not close read paths. A Machine identity
+// still reaches list/get/usage/versions/presence_get/status, and none of those
+// upstream requests carries an Authorization header.
+func TestMachineIdentityReadsStayOpenWithoutCredential(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path, body string
+	}{
+		{"list", "GET", "/team/v1/memory", ""},
+		{"get", "POST", "/team/v1/memory/get", `{"ids":["mem_1"]}`},
+		{"usage", "GET", "/team/v1/memory/usage", ""},
+		{"versions", "GET", "/team/v1/memory/mem_1/versions", ""},
+		{"presence", "GET", "/team/v1/presence", ""},
+		{"status", "GET", "/status", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sawAuth bool
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "" {
+					sawAuth = true
+				}
+				switch r.URL.Path {
+				case "/team/v1/memory/get":
+					_, _ = io.WriteString(w, `{"records":[{"id":"mem_1","workspaceId":"multica:ws:ws-a"}]}`)
+				case "/team/v1/health":
+					_, _ = io.WriteString(w, `{"ok":true,"schema":9}`)
+				default:
+					_, _ = io.WriteString(w, `{"ok":true}`)
+				}
+			}))
+			defer backend.Close()
+			proxy := New(backend.URL).WithHumanTokens(map[string]string{"multica:user:user-a": testHumanToken})
+			req := httptest.NewRequest(tc.method, "http://app.test"+tc.path, strings.NewReader(tc.body))
+			if tc.method == "POST" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			res := httptest.NewRecorder()
+			proxy.Serve(res, req, Identity{WorkspaceID: "ws-a", ActorID: "user-a", Admin: true, Machine: true}, tc.path)
+			if res.Code != http.StatusOK {
+				t.Fatalf("status = %d body %s, want 200", res.Code, res.Body.String())
+			}
+			if sawAuth {
+				t.Fatal("a read path sent an Authorization header")
+			}
+		})
 	}
 }

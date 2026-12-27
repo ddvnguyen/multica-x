@@ -107,6 +107,7 @@ setup_scenario "$DSH_RUNTIME_ROOT"
 export MULTICA_WORKSPACES_ROOT=/mnt/workspace/multica_workspaces
 export MULTICA_DSH_PATH=/opt/dsh-wrapper
 export MOCT_BASE_URL=http://127.0.0.1:8310
+export MOCT_AGENT_TOKENS_FILE=/mnt/workspace/clouds/dsh-z/data/moct-agent-tokens.json
 export TMPDIR=/mnt/workspace/tmp
 
 # Dry run first: validates and prints the plan, writes nothing, calls nothing.
@@ -140,6 +141,7 @@ assert_contains "$env_file" "MULTICA_DAEMON_PREDECESSOR_ADDR=127.0.0.1:29997"
 assert_contains "$env_file" "MULTICA_WORKSPACES_ROOT=/mnt/workspace/multica_workspaces"
 assert_contains "$env_file" "MULTICA_DSH_PATH=/opt/dsh-wrapper"
 assert_contains "$env_file" "MOCT_BASE_URL=http://127.0.0.1:8310"
+assert_contains "$env_file" "MOCT_AGENT_TOKENS_FILE=/mnt/workspace/clouds/dsh-z/data/moct-agent-tokens.json"
 assert_contains "$env_file" "TMPDIR=/mnt/workspace/tmp"
 assert_contains "$env_file" "PATH="
 assert_not_contains "$env_file" "MULTICA_DAEMON_HEALTH_PORT"

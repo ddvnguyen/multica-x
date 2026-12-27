@@ -125,16 +125,24 @@ func (d *Daemon) prepareAgentGitHubIdentity(ctx context.Context, task Task, agen
 		}
 	}
 
-	gitConfig := renderAgentGitConfig(agentGitHubAuthorName(agentName), email, hooksDir, helperPath, hostGitCAInfo())
+	commitAuthor := agentGitHubAuthorName(agentName)
+	gitConfig := renderAgentGitConfig(commitAuthor, email, hooksDir, helperPath, hostGitCAInfo())
 	if err := writeFileAtomic(gitConfigPath, []byte(gitConfig), 0o600); err != nil {
 		identity.Close()
 		return nil, nil, fmt.Errorf("write agent git config: %w", err)
 	}
 
 	env := map[string]string{
-		"GH_CONFIG_DIR":       ghConfigDir,
-		"GIT_CONFIG_GLOBAL":   gitConfigPath,
-		"GIT_TERMINAL_PROMPT": "0",
+		"GH_CONFIG_DIR":        ghConfigDir,
+		"GIT_CONFIG_GLOBAL":    gitConfigPath,
+		"GIT_TERMINAL_PROMPT":  "0",
+		// Env vars outrank every git config scope (including the worktree config
+		// that `multica repo checkout` seeds from the daemon host's identity),
+		// so commits in managed checkouts are authored/committed as the agent.
+		"GIT_AUTHOR_NAME":      commitAuthor,
+		"GIT_AUTHOR_EMAIL":     email,
+		"GIT_COMMITTER_NAME":   commitAuthor,
+		"GIT_COMMITTER_EMAIL":  email,
 	}
 	return identity, env, nil
 }

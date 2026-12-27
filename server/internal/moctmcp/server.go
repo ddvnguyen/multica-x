@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/moct"
@@ -258,8 +259,22 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *rp
 func toolError(err error) map[string]any {
 	return map[string]any{
 		"isError": true,
-		"content": []map[string]any{{"type": "text", "text": err.Error()}},
+		"content": []map[string]any{{"type": "text", "text": hintAuthRefusal(err).Error()}},
 	}
+}
+
+// hintAuthRefusal appends an actionable hint to a moct-be 401 (M-1167): the
+// write had no or an invalid team credential, which is a provisioning problem
+// the agent cannot fix by retrying, while reads keep working.
+func hintAuthRefusal(err error) error {
+	var apiErr *moct.APIError
+	if !errors.As(err, &apiErr) {
+		return err
+	}
+	if apiErr.StatusCode == http.StatusUnauthorized || apiErr.Code == "UNAUTHORIZED" {
+		return fmt.Errorf("%w (moct-be refused this request: missing or invalid team credential; MOCT_TEAM_TOKEN is not provisioned for this agent. Memory reads still work.)", err)
+	}
+	return err
 }
 
 // notConfigured is the per-call failure for a server started without a usable
@@ -763,10 +778,10 @@ func (s *Server) stats(ctx context.Context, args json.RawMessage) (any, error) {
 		cursor = sr.NextCursor
 	}
 	return map[string]any{
-		"total":          total,
-		"by_status":      byStatus,
-		"by_type":        byType,
-		"by_home":        byHome,
+		"total":            total,
+		"by_status":        byStatus,
+		"by_type":          byType,
+		"by_home":          byHome,
 		"tokens_by_status": tokensByStatus,
 	}, nil
 }

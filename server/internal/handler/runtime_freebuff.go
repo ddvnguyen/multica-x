@@ -178,8 +178,10 @@ type freebuffReport struct {
 	// account missing from it is gone from the daemon's machine.
 	Complete bool `json:"complete"`
 	// Versions is the full list of orchestrator bundles in the daemon's
-	// version store. Always replaced wholesale: the daemon owns the list.
-	Versions []FreebuffVersion `json:"versions,omitempty"`
+	// version store. Replaced wholesale when present; an absent list (an
+	// older daemon, or one without FREEBUFF_RUNTIME_DIR) must not wipe the
+	// runtime's installed versions or clear a valid engine pin.
+	Versions *[]FreebuffVersion `json:"versions,omitempty"`
 }
 
 func validFreebuffReportedState(state string) bool {
@@ -251,19 +253,21 @@ func applyFreebuffReport(block *FreebuffBlock, report freebuffReport, now time.T
 	}
 	t := now
 	block.UpdatedAt = &t
-	block.InstalledVersions = report.Versions
-	if block.EngineVersion != "" {
-		// The pin must point at a bundle the daemon still has; a report that
-		// no longer lists it would otherwise leave tasks failing to resolve.
-		installed := false
-		for _, v := range report.Versions {
-			if v.Version == block.EngineVersion {
-				installed = true
-				break
+	if report.Versions != nil {
+		block.InstalledVersions = *report.Versions
+		if block.EngineVersion != "" {
+			// The pin must point at a bundle the daemon still has; a report that
+			// no longer lists it would otherwise leave tasks failing to resolve.
+			installed := false
+			for _, v := range *report.Versions {
+				if v.Version == block.EngineVersion {
+					installed = true
+					break
+				}
 			}
-		}
-		if !installed {
-			block.EngineVersion = ""
+			if !installed {
+				block.EngineVersion = ""
+			}
 		}
 	}
 	block.fixDefault()

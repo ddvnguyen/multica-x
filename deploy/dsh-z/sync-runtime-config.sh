@@ -31,7 +31,12 @@ source "$LANE_RUNTIME_ENV"
 # shellcheck source=credential-refs.sh
 . "$SCRIPT_DIR/credential-refs.sh"
 
+command -v node >/dev/null 2>&1 || { echo "missing dependency: node" >&2; exit 1; }
 mkdir -p "$LANE_ROOT/data" "$LANE_HOME/.dsh"
+
+# M-1167: keep the derived MOCT credential files in step with the canonical
+# token store before the daemon env points at them.
+emit_moct_token_files
 
 # Optional subscription-store sync (DeepSeek, M-145): no-op until a key/store exists.
 SUB_STORE=""
@@ -59,9 +64,7 @@ umask 077
   if [ -n "${DSH_Z_DSH_BIN:-}" ] && [ -x "$DSH_Z_DSH_BIN" ]; then
     echo "MULTICA_DSH_PATH=$DSH_Z_DSH_BIN"
   fi
-  if [ -n "${LANE_MOCT_BASE_URL:-}" ]; then
-    echo "MOCT_BASE_URL=$LANE_MOCT_BASE_URL"
-  fi
+  emit_moct_daemon_env
   emit_lane_credential_refs
 } > "$TMP"
 chmod 600 "$TMP"
@@ -72,6 +75,7 @@ umask 022
 echo "sync: daemon env written -> $DAEMON_ENV"
 echo "sync: mode=$(stat -c '%a' "$DAEMON_ENV")"
 grep -q '^DSH_HOME=' "$DAEMON_ENV" && echo "sync: DSH_HOME present" || { echo "sync: DSH_HOME MISSING" >&2; exit 1; }
+grep -q '^MOCT_AGENT_TOKENS_FILE=' "$DAEMON_ENV" && echo "sync: MOCT_AGENT_TOKENS_FILE present" || { echo "sync: MOCT_AGENT_TOKENS_FILE MISSING" >&2; exit 1; }
 MANIFEST="$LANE_HOME/.dsh/profiles/multica/package.json"
 if [ -f "$MANIFEST" ] && grep -q '@multica-ai/dsh-runtime' "$MANIFEST"; then
   echo "sync: profile manifest resolves (@multica-ai/dsh-runtime)"

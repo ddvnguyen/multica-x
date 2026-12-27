@@ -10,6 +10,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,24 @@ import (
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
-const tierFailoverQuotaMsg = "You've hit your weekly limit · resets 5am (Asia/Ho_Chi_Minh)"
+func tierFailoverQuotaMsg() string {
+	loc, err := time.LoadLocation("Asia/Ho_Chi_Minh")
+	if err != nil {
+		loc = time.FixedZone("UTC+7", 7*60*60)
+	}
+	// Two hours from now, rounded up to the next whole hour, so the parsed
+	// reset is always comfortably in the future regardless of when the test runs.
+	reset := time.Now().In(loc).Add(2 * time.Hour).Truncate(time.Hour).Add(time.Hour)
+	hour := reset.Hour() % 12
+	if hour == 0 {
+		hour = 12
+	}
+	ampm := "am"
+	if reset.Hour() >= 12 {
+		ampm = "pm"
+	}
+	return fmt.Sprintf("You've hit your weekly limit · resets %d%s (Asia/Ho_Chi_Minh)", hour, ampm)
+}
 
 // tierFailoverFixture is a workspace with two auto-pick tiers (idx 0 on rtA, idx
 // 1 on rtB) and an agent that selects both, plus one assigned issue.
@@ -196,7 +214,7 @@ func TestTierFailover_QuotaOnTierZeroRunsOnTierOne(t *testing.T) {
 		t.Fatalf("precondition: first run on tier %s, want idx-0 tier %s", got, f.tierA)
 	}
 	f.runTask(t, first.ID)
-	f.failTask(t, first.ID, tierFailoverQuotaMsg, taskfailure.ReasonAgentProviderQuotaLimit.String())
+	f.failTask(t, first.ID, tierFailoverQuotaMsg(), taskfailure.ReasonAgentProviderQuotaLimit.String())
 
 	queued := f.queuedTasks(t)
 	if len(queued) != 1 {
@@ -242,7 +260,7 @@ func TestTierFailover_ExplicitPickDoesNotFailOver(t *testing.T) {
 		t.Fatal("precondition: an explicit pick must stamp tier_explicit")
 	}
 	f.runTask(t, first.ID)
-	f.failTask(t, first.ID, tierFailoverQuotaMsg, taskfailure.ReasonAgentProviderQuotaLimit.String())
+	f.failTask(t, first.ID, tierFailoverQuotaMsg(), taskfailure.ReasonAgentProviderQuotaLimit.String())
 
 	if queued := f.queuedTasks(t); len(queued) != 0 {
 		t.Fatalf("explicit pick produced %d replacement run(s), want none", len(queued))
@@ -274,7 +292,7 @@ func TestTierFailover_PlainAgentDoesNotFailOver(t *testing.T) {
 		t.Fatalf("precondition: a plain agent run carries no tier, got %s", util.UUIDToString(first.TierID))
 	}
 	f.runTask(t, first.ID)
-	if _, err := f.svc.FailTask(ctx, first.ID, tierFailoverQuotaMsg, "", "", "",
+	if _, err := f.svc.FailTask(ctx, first.ID, tierFailoverQuotaMsg(), "", "", "",
 		taskfailure.ReasonAgentProviderQuotaLimit.String(), false, "", ""); err != nil {
 		t.Fatalf("FailTask plain agent: %v", err)
 	}
@@ -310,7 +328,7 @@ func TestTierFailover_NoEligibleMemberDoesNotEnqueue(t *testing.T) {
 	}
 
 	f.runTask(t, first.ID)
-	f.failTask(t, first.ID, tierFailoverQuotaMsg, taskfailure.ReasonAgentProviderQuotaLimit.String())
+	f.failTask(t, first.ID, tierFailoverQuotaMsg(), taskfailure.ReasonAgentProviderQuotaLimit.String())
 
 	if queued := f.queuedTasks(t); len(queued) != 0 {
 		t.Fatalf("no-eligible-member produced %d run(s), want none", len(queued))
@@ -359,7 +377,7 @@ func TestTierFailover_ChainTerminates(t *testing.T) {
 		t.Fatalf("enqueue: %v", err)
 	}
 	f.runTask(t, first.ID)
-	f.failTask(t, first.ID, tierFailoverQuotaMsg, taskfailure.ReasonAgentProviderQuotaLimit.String())
+	f.failTask(t, first.ID, tierFailoverQuotaMsg(), taskfailure.ReasonAgentProviderQuotaLimit.String())
 
 	queued := f.queuedTasks(t)
 	if len(queued) != 1 {
@@ -367,7 +385,7 @@ func TestTierFailover_ChainTerminates(t *testing.T) {
 	}
 	second := queued[0]
 	f.runTask(t, second.ID)
-	f.failTask(t, second.ID, tierFailoverQuotaMsg, taskfailure.ReasonAgentProviderQuotaLimit.String())
+	f.failTask(t, second.ID, tierFailoverQuotaMsg(), taskfailure.ReasonAgentProviderQuotaLimit.String())
 
 	if queued := f.queuedTasks(t); len(queued) != 0 {
 		t.Fatalf("the chain produced %d further run(s) after every member cooled, want none", len(queued))
@@ -486,7 +504,7 @@ func TestTierFailover_WakeupReplacementKeepsInstruction(t *testing.T) {
 		t.Fatal("precondition: a disabled wakeup must no longer authorize its run")
 	}
 
-	f.failTask(t, first.ID, tierFailoverQuotaMsg, taskfailure.ReasonAgentProviderQuotaLimit.String())
+	f.failTask(t, first.ID, tierFailoverQuotaMsg(), taskfailure.ReasonAgentProviderQuotaLimit.String())
 
 	queued := f.queuedTasks(t)
 	if len(queued) != 1 {

@@ -112,6 +112,32 @@ func TestApplyFreebuffReport_CompleteReportDropsVanishedAndRemovedAccounts(t *te
 	}
 }
 
+func TestApplyFreebuffReport_OmittedVersionsKeepInstalledAndEnginePin(t *testing.T) {
+	b := &FreebuffBlock{
+		Accounts:          []FreebuffAccount{{ID: "a1", State: FreebuffAccountConnected}},
+		EngineVersion:     "0.0.190",
+		InstalledVersions: []FreebuffVersion{{Version: "0.0.190"}, {Version: "0.0.196"}},
+	}
+	// A report that does not carry versions (an older daemon, or one without
+	// FREEBUFF_RUNTIME_DIR) cannot speak for the version store, so it must
+	// leave the installed list and the engine pin alone.
+	applyFreebuffReport(b, freebuffReport{Accounts: []freebuffReportedAccount{{
+		ID: "a1", State: FreebuffAccountConnected,
+	}}}, time.Now())
+	if b.EngineVersion != "0.0.190" || len(b.InstalledVersions) != 2 {
+		t.Fatalf("omitted versions wiped the store or pin: engine=%q versions=%#v", b.EngineVersion, b.InstalledVersions)
+	}
+	// A report that lists the store without the pinned bundle clears the pin.
+	versions := []FreebuffVersion{{Version: "0.0.196"}}
+	applyFreebuffReport(b, freebuffReport{
+		Accounts: []freebuffReportedAccount{{ID: "a1", State: FreebuffAccountConnected}},
+		Versions: &versions,
+	}, time.Now())
+	if b.EngineVersion != "" || len(b.InstalledVersions) != 1 || b.InstalledVersions[0].Version != "0.0.196" {
+		t.Fatalf("version report not applied: engine=%q versions=%#v", b.EngineVersion, b.InstalledVersions)
+	}
+}
+
 func TestApplyFreebuffReport_IgnoresReportsForAnAccountBeingRemoved(t *testing.T) {
 	b := &FreebuffBlock{Accounts: []FreebuffAccount{{ID: "a1", State: FreebuffAccountRemoving}}}
 	applyFreebuffReport(b, freebuffReport{Accounts: []freebuffReportedAccount{

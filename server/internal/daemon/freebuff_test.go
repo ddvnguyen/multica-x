@@ -118,7 +118,7 @@ func (f *fakeAccount) StartLogin(context.Context) (freebuffrt.LoginStart, error)
 	return f.login, f.loginErr
 }
 
-func (f *fakeAccount) ModelCatalog(context.Context) (freebuffrt.ModelCatalog, error) {
+func (f *fakeAccount) ModelCatalog(_ context.Context, _ string) (freebuffrt.ModelCatalog, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.catalogErr != nil {

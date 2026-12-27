@@ -922,5 +922,23 @@
       "owner_return_digest": "Owner returned",
       "plan_review": "Plan à valider"
     }
+  },
+  "inheritance": {
+    "title": "Inherit agents and tiers from…",
+    "description": "Link this workspace to a source workspace to inherit its tier roles and tiers.",
+    "source_workspace": "Source workspace",
+    "select_source": "Select source…",
+    "preview": "Preview",
+    "linked_to": "Linked to source workspace {{name}}.",
+    "unlink": "Unlink",
+    "unlink_failed": "Unlink failed.",
+    "preview_failed": "Preview failed.",
+    "link_failed": "Link failed.",
+    "load_failed": "Failed to load link.",
+    "roles": "Roles",
+    "tiers": "Tiers",
+    "no_runtime": "(no runtime)",
+    "adopt": "adopt",
+    "link": "Link"
   }
 }
