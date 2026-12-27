@@ -893,6 +893,7 @@ func (h *Handler) publish(eventType, workspaceID, actorType, actorID string, pay
 		ActorID:     actorID,
 		Payload:     payload,
 	})
+	h.mmxAfterPublish(eventType, workspaceID, payload)
 }
 
 func (h *Handler) notifyDaemonWorkspacesChanged(userIDs ...string) {
