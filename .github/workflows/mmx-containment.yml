@@ -1,0 +1,42 @@
+name: MMX containment
+
+# Fork-owned checks for scripts/containment (M-1142). Kept in their own
+# workflow so the upstream ci.yml diff does not grow (fork-diff ratchet).
+on:
+  pull_request:
+    branches: [main, multica-moct, integration]
+    paths:
+      - "scripts/containment/**"
+      - ".github/workflows/mmx-containment.yml"
+  push:
+    branches: [main, multica-moct, integration]
+    paths:
+      - "scripts/containment/**"
+      - ".github/workflows/mmx-containment.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  containment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Test containment migration guard
+        run: bash scripts/containment/migrate.test.sh
+
+      - name: Test containment manifest and rollback sandbox
+        run: bash scripts/containment/manifest.test.sh
+
+      - name: Test containment netns plan
+        run: bash scripts/containment/netns.test.sh
+
+      - name: Test phase-1 containment rehearsal
+        run: bash scripts/containment/rehearse.test.sh
