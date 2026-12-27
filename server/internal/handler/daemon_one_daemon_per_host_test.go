@@ -185,10 +185,12 @@ func TestDaemonRegister_OtherWorkspaceUnaffected(t *testing.T) {
 	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, otherWorkspaceID) })
 
 	// existing online runtime in OTHER workspace, same device
-	testPool.Exec(ctx, `
+	if _, err := testPool.Exec(ctx, `
 		INSERT INTO agent_runtime (workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, owner_id, last_seen_at)
 		VALUES ($1, 'other-daemon', 'existing', 'local', 'claude', 'online', 'shared-dev', '{}'::jsonb, $2, now())
-	`, otherWorkspaceID, testUserID)
+	`, otherWorkspaceID, testUserID); err != nil {
+		t.Fatalf("insert runtime: %v", err)
+	}
 
 	// registering in testWorkspace with same device should succeed (other workspace unaffected)
 	req := newOwnerDaemonRequest("POST", "/api/daemon/register", map[string]any{
