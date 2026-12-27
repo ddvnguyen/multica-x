@@ -35,6 +35,9 @@ const (
 	// MmxSharedConfig gates sharing custom runtimes across workspaces on one
 	// machine (M-1135 S1). Default on.
 	MmxSharedConfig = "mmx_shared_config"
+	// MmxRunScoring gates the MMX per-run telemetry & scoring surface
+	// (mmx_task_intake + mmx_run_score, M-1240). Default OFF during canary.
+	MmxRunScoring = "mmx_run_scoring"
 )
 
 func MmxTiersEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -80,6 +83,15 @@ func MmxThreadsEnabled(ctx context.Context, flags *featureflag.Service) bool {
 		return false
 	}
 	return flags.IsEnabled(ctx, MmxThreads, false)
+}
+
+// MmxRunScoringEnabled gates the MMX per-run telemetry & scoring surface.
+// Defaults OFF: scoring is a new data plane and must be opted into.
+func MmxRunScoringEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	if flags == nil {
+		return false
+	}
+	return flags.IsEnabled(ctx, MmxRunScoring, false)
 }
 
 func MmxSkillTieredLoadingEnabled(ctx context.Context, flags *featureflag.Service) bool {
