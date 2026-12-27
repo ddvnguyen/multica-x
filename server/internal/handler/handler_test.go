@@ -108,7 +108,7 @@ func TestMain(m *testing.M) {
 	// they're asserting. Tests that exercise rate limiting deliberately
 	// swap in a tight limiter with t.Cleanup; this generous default keeps
 	// the rest of the suite hermetic.
-	testHandler.WebhookRateLimiter = NewMemoryWebhookRateLimiter(WebhookRateLimit{Limit: 1_000_000, Window: time.Minute})
+	testHandler.WebhookDispatchScheduler = NewMemoryWebhookDispatchScheduler(WebhookDispatchSchedule{})
 	testHandler.WebhookIPRateLimiter = NewMemoryWebhookIPRateLimiter(WebhookRateLimit{Limit: 1_000_000, Window: time.Minute})
 	testHandler.WebhookAbsoluteIPRateLimiter = NewMemoryWebhookAbsoluteIPRateLimiter(WebhookRateLimit{Limit: 1_000_000, Window: time.Minute})
 	testHandler.InvitationRateLimiters = NewMemoryInvitationRateLimiters(InvitationRateLimits{
@@ -227,9 +227,11 @@ func cleanupHandlerTestFixture(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, handlerTestWorkspaceSlug); err != nil {
+	}
+	if _, err := pool.Exec(ctx, testutil.DeleteWorkspaceBySlug, handlerTestWorkspaceSlug); err != nil {
 		return err
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, handlerTestEmail); err != nil {
+	if _, err := pool.Exec(ctx, testutil.DeleteUserByEmail, handlerTestEmail); err != nil {
 		return err
 	}
 	return nil
@@ -306,7 +308,7 @@ func createHandlerTestAgent(t *testing.T, name string, mcpConfig []byte) string 
 	`, agentID, testWorkspaceID)
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 
 	return agentID
@@ -854,7 +856,7 @@ func TestCreateIssueRejectsActiveDuplicate(t *testing.T) {
 	defer func() {
 		for _, id := range []string{duplicateID, issueID, parentID} {
 			if id != "" {
-				testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, id)
+				testPool.Exec(ctx, testutil.DeleteIssueByID, id)
 			}
 		}
 		if projectID != "" {
@@ -943,7 +945,7 @@ func TestCreateIssueAllowsDuplicateAfterCancelled(t *testing.T) {
 	defer func() {
 		for _, id := range []string{secondID, firstID} {
 			if id != "" {
-				testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, id)
+				testPool.Exec(ctx, testutil.DeleteIssueByID, id)
 			}
 		}
 	}()
@@ -976,7 +978,7 @@ func TestCreateIssueAllowsDuplicateAfterDone(t *testing.T) {
 	defer func() {
 		for _, id := range []string{secondID, firstID} {
 			if id != "" {
-				testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, id)
+				testPool.Exec(ctx, testutil.DeleteIssueByID, id)
 			}
 		}
 	}()
@@ -1008,9 +1010,9 @@ func TestTriggerAutopilotAllowsActiveDuplicateIssue(t *testing.T) {
 	var autopilotID string
 	defer func() {
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
-		testPool.Exec(ctx, `DELETE FROM issue WHERE workspace_id = $1 AND title = $2`, testWorkspaceID, title)
+		testPool.Exec(ctx, testutil.DeleteIssuesWhere(`workspace_id = $1 AND title = $2`), testWorkspaceID, title)
 	}()
 
 	var agentID string
@@ -1066,9 +1068,9 @@ func TestScheduledAutopilotAllowsActiveDuplicateIssue(t *testing.T) {
 	var autopilotID string
 	defer func() {
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
-		testPool.Exec(ctx, `DELETE FROM issue WHERE workspace_id = $1 AND title = $2`, testWorkspaceID, title)
+		testPool.Exec(ctx, testutil.DeleteIssuesWhere(`workspace_id = $1 AND title = $2`), testWorkspaceID, title)
 	}()
 
 	var agentID string
@@ -1144,10 +1146,10 @@ func TestAutopilotCreatedIssueCreatorIsAssigneeAgent(t *testing.T) {
 	var autopilotID, issueID string
 	defer func() {
 		if issueID != "" {
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 		}
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
 	}()
 
@@ -1223,10 +1225,10 @@ func TestAutopilotCreateIssueAssociatesConfiguredProject(t *testing.T) {
 	var autopilotID, issueID, projectID string
 	defer func() {
 		if issueID != "" {
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 		}
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
 		if projectID != "" {
 			testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, projectID)
@@ -1288,10 +1290,10 @@ func TestAutopilotDispatchUsesCurrentProjectBinding(t *testing.T) {
 	var autopilotID, issueID, projectAID, projectBID string
 	defer func() {
 		if issueID != "" {
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 		}
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
 		if projectAID != "" {
 			testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, projectAID)
@@ -1364,7 +1366,7 @@ func TestUpdateAutopilotCanSetAndClearProject(t *testing.T) {
 	var autopilotID, projectID string
 	defer func() {
 		if autopilotID != "" {
-			testPool.Exec(ctx, `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+			testPool.Exec(ctx, testutil.DeleteAutopilotByID, autopilotID)
 		}
 		if projectID != "" {
 			testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, projectID)
@@ -2279,7 +2281,7 @@ func TestCreateAgentMcpConfigNullStoresSQLNull(t *testing.T) {
 	var created AgentResponse
 	w.JSON(&created)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, created.ID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, created.ID)
 	})
 
 	assertJSONEqual(t, created.McpConfig, `null`)
@@ -2310,7 +2312,7 @@ func TestCreateWorkspaceUsesRequestedSlug(t *testing.T) {
 	ctx := context.Background()
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 	})
 
 	req := newRequest("POST", "/api/workspaces", map[string]string{
@@ -2331,7 +2333,7 @@ func TestCreateWorkspaceSlugConflictReturnsConflict(t *testing.T) {
 	retriedSlug := handlerTestWorkspaceSlug + "-2"
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, retriedSlug)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, retriedSlug)
 	})
 
 	req := newRequest("POST", "/api/workspaces", map[string]string{
@@ -2453,11 +2455,11 @@ func TestVerifyCode(t *testing.T) {
 			workspaces, listErr := testHandler.Queries.ListWorkspaces(ctx, user.ID)
 			if listErr == nil {
 				for _, workspace := range workspaces {
-					_ = testHandler.Queries.DeleteWorkspace(ctx, workspace.ID)
+					testPool.Exec(ctx, testutil.DeleteWorkspaceByID, workspace.ID)
 				}
 			}
 		}
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
 	// Send code first
@@ -2555,7 +2557,7 @@ func TestVerifyCodeAcceptsConfiguredDevCodeOutsideProduction(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
 	createVerificationCodeForTest(t, email, "123456")
@@ -2688,7 +2690,7 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
 		testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
 	// Send code
@@ -2769,8 +2771,8 @@ func TestResolveActor(t *testing.T) {
 	}
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteTaskByID, taskID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	})
 
 	tests := []struct {
@@ -2933,7 +2935,7 @@ func TestBacklogToTodoTriggersAgent(t *testing.T) {
 	}
 
 	// Cleanup
-	testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, created.ID)
+	testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), created.ID)
 	cleanupReq := newRequest("DELETE", "/api/issues/"+created.ID, nil)
 	cleanupReq = withURLParam(cleanupReq, "id", created.ID)
 	testHandler.DeleteIssue(httptest.NewRecorder(), cleanupReq)
@@ -2968,8 +2970,8 @@ func TestBacklogToTodoByAgentTriggersDifferentAssignee(t *testing.T) {
 	var created IssueResponse
 	json.NewDecoder(w.Body).Decode(&created)
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	// Parent agent promotes backlog → todo on behalf of the X-Task it is
@@ -3019,8 +3021,8 @@ func TestBacklogToTodoByAgentSameIssueDoesNotSelfTrigger(t *testing.T) {
 	var created IssueResponse
 	json.NewDecoder(w.Body).Decode(&created)
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	// Task bound to the SAME issue being promoted — true self-loop.
@@ -3067,8 +3069,8 @@ func TestBacklogToTodoByAgentSameAgentDifferentIssue(t *testing.T) {
 	var step1 IssueResponse
 	json.NewDecoder(w.Body).Decode(&step1)
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, step1.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, step1.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), step1.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, step1.ID)
 	})
 
 	// Step 2 issue — backlog, also assigned to the same agent.
@@ -3082,8 +3084,8 @@ func TestBacklogToTodoByAgentSameAgentDifferentIssue(t *testing.T) {
 	var step2 IssueResponse
 	json.NewDecoder(w.Body).Decode(&step2)
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, step2.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, step2.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), step2.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, step2.ID)
 	})
 
 	// Task is running on step1 — promoting step2 is NOT a self-loop.
@@ -3128,8 +3130,8 @@ func TestBacklogToTodoByAgentSameIssueOtherAssigneeEnqueues(t *testing.T) {
 	var created IssueResponse
 	json.NewDecoder(w.Body).Decode(&created)
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	// The coordinator's run is bound to the same issue it promotes.
@@ -3319,8 +3321,8 @@ func TestBatchBacklogToTodoByAgentTriggersAssignee(t *testing.T) {
 	var created IssueResponse
 	json.NewDecoder(w.Body).Decode(&created)
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	// Drive the batch endpoint with the same agent identity headers.
@@ -3370,8 +3372,8 @@ func TestBacklogToTodoByAgentTriggersSquadLeader(t *testing.T) {
 	var created IssueResponse
 	json.NewDecoder(w.Body).Decode(&created)
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	// Driver agent (not the leader, task is on no specific issue) promotes
@@ -3435,9 +3437,9 @@ func TestRootMentionOwnerRoutesMemberReplyButNotAgentReply(t *testing.T) {
 	issueID := issue.ID
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(ctx, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	})
 
 	// Helper: count queued tasks for a given agent on this issue.
@@ -3551,9 +3553,9 @@ func TestMemberReplyToAgentRootDoesNotInheritParentMentions(t *testing.T) {
 	issueID := issue.ID
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(ctx, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	})
 
 	countTasks := func(agentID string) int {
@@ -3638,9 +3640,9 @@ func TestNestedMemberReplyUsesDirectParentForMentionInheritance(t *testing.T) {
 		"number":        number,
 	})
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	countQueued := func(agentID string) int {
@@ -3719,9 +3721,9 @@ func TestNestedMemberReplyUnderMemberSkipsAssigneeFallback(t *testing.T) {
 		"number":        number,
 	})
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	countAssigneeQueued := func() int {
@@ -3788,9 +3790,9 @@ func TestAgentExplicitMentionStillTriggers(t *testing.T) {
 	issueID := issue.ID
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(ctx, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	})
 
 	countTasks := func(agentID string) int {

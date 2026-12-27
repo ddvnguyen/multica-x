@@ -6,6 +6,13 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: "jsdom",
+    pool: "vmThreads",
+    vmMemoryLimit: "512MB",
+    server: {
+      deps: {
+        inline: [/@a2ui\//, /@lit/, /^lit(\/|$)/],
+      },
+    },
     globals: true,
     setupFiles: ["./test/setup.ts"],
     include: ["**/*.test.{ts,tsx}"],

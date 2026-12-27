@@ -147,7 +147,7 @@ func dispatchBlockedFallbackMessage(code DispatchReasonCode) string {
 	case ReasonBlockedByIssue:
 		return "the issue is waiting on open blockers; the run starts once they finish"
 	case ReasonProjectAccessBlocked:
-		return "the agent's owner is not a member of this private project"
+		return "the person this run acts for or the agent's owner cannot access this project"
 	case ReasonTierUnavailable:
 		return "the selected tier is unknown, disabled, or not available to this agent"
 	case ReasonTierWaitingCapacity:

@@ -20,6 +20,7 @@ func TestTaskSupplementVersionGate(t *testing.T) {
 		{"kiro", "kiro-cli 2.33.0", true}, {"kiro", "2.34.1", true}, {"kiro", "kiro-cli 2.32.9", false},
 		{"hermes", "0.22.3", true}, {"hermes", "0.22.5", true}, {"hermes", "0.22.2", false}, {"hermes", "", false},
 		{"mcode", "0.7.4", true}, {"mcode", "0.7.6", true}, {"mcode", "0.7.3", false}, {"mcode", "", false},
+		{"opencode", "opencode v2.2.7", true}, {"opencode", "2.2.6", false}, {"opencode", "1.19.4", false}, {"opencode", "", false},
 		{"codex", "", false}, {"claude", "dev", false}, {"kimi", "9.0.0", false},
 	} {
 		if got := SupportsTaskSupplement(tc.provider, tc.version); got != tc.want {
@@ -53,9 +54,11 @@ func TestTaskMCPVersionGate(t *testing.T) {
 		{"dsh", "0.2.1", true, true},
 		{"codex", "", true, true},
 		{"claude", "2.1.109", true, true},
-		{"antigravity", "", true, true},  // per-run workspace plugin
-		{"antigravity", "", false, true}, // same plugin for custom profiles
-		{"freebuff", "", true, false},    // shared user config only
+		{"antigravity", "1.5.31", true, true},  // --add-dir managed MCP from agy 1.5.31+
+		{"antigravity", "1.5.30", true, false}, // below antigravityMcpMinVersion
+		{"antigravity", "", true, false},       // unversioned builtin cannot verify floor
+		{"antigravity", "", false, true},       // custom profile: no floor
+		{"freebuff", "", true, false},          // shared user config only
 		{"freebuff", "", false, false},
 		{"copilot", "", true, false},
 		{"muse", "", true, false},

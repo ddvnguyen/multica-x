@@ -430,7 +430,8 @@
       "sub_issues_show_less": "Collapse",
       "sub_issues_show_more_one": "Show {{count}} more",
       "sub_issues_show_more_other": "Show {{count}} more",
-      "unpin_tooltip": "Unpin from sidebar"
+      "unpin_tooltip": "Unpin from sidebar",
+      "add_property_action": "Add property"
     },
     "dialog": {
       "close": "Close",

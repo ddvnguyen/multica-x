@@ -778,16 +778,6 @@ func (h *Handler) SetProjectInteractions(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, h.projectInteractionsResponse(r, updated))
 }
 
-// projectResponseWithCounts is the project wire shape a broadcast carries. The
-// counts are part of it because a client replaces the project it holds with the
-// event payload; sending zeros would blank a row the reader is looking at.
-func (h *Handler) projectResponseWithCounts(r *http.Request, project db.Project) ProjectResponse {
-	resp := projectToResponse(project)
-	h.fillProjectIssueStats(r.Context(), &resp, project)
-	resp.ResourceCount = h.loadProjectResourceCount(r.Context(), project.ID)
-	return resp
-}
-
 // projectInteractionsResponse is the project's effective wait: its own override
 // when it has one, otherwise the workspace default. One resolver with the
 // sweeper (M-131 amendment 1), so the panel can never show a number the sweep

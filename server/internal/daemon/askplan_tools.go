@@ -48,6 +48,11 @@ func askQuestionChannelCapable(provider string, askPlanMCPMounted bool) bool {
 	return agent.SupportsAsk(provider) && !askPlanMCPMounted
 }
 
+// buildAskPlanMCPConfig is the hook daemon.runTask uses so tests isolating
+// unrelated MCP overlays or warm-process reuse can suppress ask/plan injection
+// without disabling resolveSelfExecutable (which MULTICA_CLI_PATH also needs).
+var buildAskPlanMCPConfig = askPlanMCPConfig
+
 // askPlanMCPConfig builds the MCP overlay entry that gives a run the ask and
 // plan tools, or ok=false when the entry must stay out of this run's config.
 func askPlanMCPConfig(serverBaseURL string, task Task) (json.RawMessage, bool) {

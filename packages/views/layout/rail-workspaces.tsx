@@ -2,7 +2,8 @@
 
 import { useMemo, useState, type MouseEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AppWindow, Check, Link2, Mail, Pin, PinOff, Plus, Settings, UserPlus } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
+import { AppWindow, Check, ChevronDown, Link2, Mail, Pin, Plus, Settings, SlidersHorizontal, UserPlus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
 import type { api } from "@multica/core/api";
@@ -138,7 +139,7 @@ function PinButton({ pinned, unread, onToggle }: { pinned: boolean; unread: bool
         onClick={(event) => { event.preventDefault(); event.stopPropagation(); onToggle(); }}
         onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); }}
       >
-        <Pin className={cn("size-4", pinned && "fill-current")} />
+        <PinToggleIcon pinned={pinned} className="size-4" />
       </button>
     </TooltipHint>
   );
@@ -165,7 +166,15 @@ function OtherWindowMarker() {
  * items or an invitation waits; the current workspace's unread shows on the
  * Inbox space instead.
  */
-export function RailWorkspaces() {
+export function RailWorkspaces({
+  variant = "tile",
+  className,
+  onCustomizeSidebar,
+}: {
+  variant?: "tile" | "row";
+  className?: string;
+  onCustomizeSidebar?: () => void;
+} = {}) {
   const { t } = useT("layout");
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
@@ -204,7 +213,13 @@ export function RailWorkspaces() {
 
   return (
     <>
-      {tileMenu.menu.point && <WorkspaceTileMenu workspace={current} state={tileMenu} />}
+      {tileMenu.menu.point && (
+        <WorkspaceTileMenu
+          workspace={current}
+          state={tileMenu}
+          onCustomizeSidebar={onCustomizeSidebar}
+        />
+      )}
       <DropdownMenu
         onOpenChange={(open) => {
           if (open && workspacesInOtherWindows) {
@@ -212,25 +227,64 @@ export function RailWorkspaces() {
           }
         }}
       >
-        <TooltipHint label={current.name} side="right">
+        {variant === "row" ? (
           <DropdownMenuTrigger
             aria-label={label}
+            title={current.name}
             onContextMenu={tileMenu.openAtPointer}
-            className="relative inline-flex size-[34px] shrink-0 cursor-pointer items-center justify-center rounded-[var(--avatar-radius,var(--radius-lg))] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <WorkspaceAvatar
-              name={current.name}
-              avatarUrl={current.avatar_url}
-              radius="lg"
-              className="h-[34px] w-[34px] border-surface-border bg-surface-raised text-body text-foreground shadow-surface"
-            />
-            {(otherUnread || invitations.length > 0) && (
-              <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />
+            className={cn(
+              "relative flex h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-nav-item px-1.5 text-left outline-none transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
+              className,
             )}
-            {!guest && <OwnerPresenceMark presence={ownerPresence} />}
+          >
+            <span className="relative inline-flex shrink-0">
+              <WorkspaceAvatar
+                name={current.name}
+                avatarUrl={current.avatar_url}
+                size="sm"
+                radius="md"
+                className="border-surface-border bg-surface-raised text-foreground"
+              />
+              {(otherUnread || invitations.length > 0) && (
+                <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />
+              )}
+              {!guest && <OwnerPresenceMark presence={ownerPresence} />}
+            </span>
+            <span className="min-w-0 truncate text-body font-medium text-foreground">
+              {current.name}
+            </span>
+            <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-faint-foreground" />
           </DropdownMenuTrigger>
-        </TooltipHint>
-        <DropdownMenuContent side="right" align="start" sideOffset={10} className="w-64">
+        ) : (
+          <TooltipHint label={current.name} side="right">
+            <DropdownMenuTrigger
+              aria-label={label}
+              onContextMenu={tileMenu.openAtPointer}
+              className={cn(
+                "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[var(--avatar-radius,var(--radius-md))] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
+                className,
+              )}
+            >
+              <WorkspaceAvatar
+                name={current.name}
+                avatarUrl={current.avatar_url}
+                size="md"
+                radius="md"
+                className="border-surface-border bg-surface-raised text-foreground"
+              />
+              {(otherUnread || invitations.length > 0) && (
+                <UnreadDot className="absolute -top-0.5 -right-0.5 ring-2 ring-app-shell" />
+              )}
+              {!guest && <OwnerPresenceMark presence={ownerPresence} />}
+            </DropdownMenuTrigger>
+          </TooltipHint>
+        )}
+        <DropdownMenuContent
+          side={variant === "row" ? "bottom" : "right"}
+          align="start"
+          sideOffset={variant === "row" ? 6 : 10}
+          className="w-64"
+        >
           <DropdownMenuGroup className="max-h-80 overflow-y-auto">
             <DropdownMenuLabel className="text-caption text-muted-foreground">
               {t(($) => $.sidebar.workspaces_label)}
@@ -277,6 +331,17 @@ export function RailWorkspaces() {
               );
             })}
           </DropdownMenuGroup>
+          {onCustomizeSidebar && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuItem onClick={onCustomizeSidebar}>
+                  <SlidersHorizontal />
+                  {t(($) => $.v1.customize_sidebar)}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </>
+          )}
           {invitations.length > 0 && (
             <>
               <DropdownMenuSeparator />
@@ -289,7 +354,9 @@ export function RailWorkspaces() {
                   <span className="text-caption text-muted-foreground tabular-nums">
                     {invitations.length}
                   </span>
-                  <UnreadDot />
+                  <span className="flex size-5 shrink-0 items-center justify-center">
+                    <UnreadDot />
+                  </span>
                 </DropdownMenuItem>
               </DropdownMenuGroup>
             </>
@@ -314,9 +381,11 @@ export function RailWorkspaces() {
 function WorkspaceTileMenu({
   workspace,
   state,
+  onCustomizeSidebar,
 }: {
   workspace: Workspace;
   state: ReturnType<typeof useRowMenu>;
+  onCustomizeSidebar?: () => void;
 }) {
   const { t } = useT("layout");
   const { push, getShareableUrl } = useNavigation();
@@ -349,7 +418,7 @@ function WorkspaceTileMenu({
         </div>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => setPinned.mutate({ workspaceId: workspace.id, pinned: !pinned })}>
-          {pinned ? <PinOff /> : <Pin />}
+          <PinToggleIcon pinned={pinned} className="size-4" />
           {pinned ? t(($) => $.rail.unpin_workspace) : t(($) => $.rail.pin_workspace)}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -361,6 +430,12 @@ function WorkspaceTileMenu({
           <Settings />
           {t(($) => $.rail.workspace_settings)}
         </DropdownMenuItem>
+        {onCustomizeSidebar && (
+          <DropdownMenuItem onClick={onCustomizeSidebar}>
+            <SlidersHorizontal />
+            {t(($) => $.v1.customize_sidebar)}
+          </DropdownMenuItem>
+        )}
         {isAdmin && (
           <DropdownMenuItem onClick={() => push(`${settings}?tab=members&invite=1`)}>
             <UserPlus />

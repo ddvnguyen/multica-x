@@ -11,28 +11,49 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 	t.Parallel()
 	issue := TaskContextForEnv{IssueID: "11111111-2222-3333-4444-555555555555", AgentID: "agent-1", AgentName: "Eve"}
 
+	// MMX uses mmx_ask_plan (`## Asking a human`) as the single source of truth
+	// for structured questions, so upstream's `### Asking for a decision` brief
+	// block and command line stay gated off even when AgentQuestionsEnabled=true.
 	for _, provider := range []string{"claude", "codex"} {
-		off := buildMetaSkillContent(provider, issue)
-		if strings.Contains(off, "multica issue question ask") || strings.Contains(off, askQuestionSectionHeading) {
-			t.Fatalf("%s: brief mentions questions although the server did not offer them", provider)
-		}
-
-		on := issue
-		on.AgentQuestionsEnabled = true
-		brief := buildMetaSkillContent(provider, on)
-		for _, want := range []string{
-			askQuestionCommandLine,
-			askQuestionSectionHeading,
-			"A posted question IS your reply for that thread",
-			"it replaces the `blocked` route",
-		} {
-			if !strings.Contains(brief, want) {
-				t.Errorf("%s: brief missing %q", provider, want)
+		for _, enabled := range []bool{false, true} {
+			ctx := issue
+			ctx.AgentQuestionsEnabled = enabled
+			brief := buildMetaSkillContent(provider, ctx)
+			if strings.Contains(brief, askQuestionCommandLine) || strings.Contains(brief, askQuestionSectionHeading) {
+				t.Fatalf("%s enabled=%v: brief unexpectedly included upstream question-card guidance", provider, enabled)
+			}
+			if !strings.Contains(brief, "## Asking a human") {
+				t.Errorf("%s enabled=%v: brief missing fork Asking a human section", provider, enabled)
 			}
 		}
-		// The section follows the issue workflow it amends.
-		if strings.Index(brief, "\n"+askQuestionSectionHeading+"\n") < strings.Index(brief, "4. **Post your final results as a comment") {
-			t.Errorf("%s: question guidance must come after workflow step 4", provider)
+	}
+}
+
+// In MMX, upstream question-card brief guidance stays gated off in favor of
+// `## Asking a human`, so `## Output` keeps the comment-only attachment rule.
+func TestBriefOutputDeliversFilesOnTheCardToo(t *testing.T) {
+	t.Parallel()
+	const commentOnly = "pass `--attachment <path>` to `multica issue comment add`"
+	fileLine := func(brief string) string {
+		_, output, _ := strings.Cut(brief, "\n## Output\n")
+		_, line, _ := strings.Cut(output, "**Delivering files here:**")
+		line, _, _ = strings.Cut(line, "\n")
+		return line
+	}
+	for _, provider := range []string{"claude", "codex"} {
+		for _, leader := range []bool{false, true} {
+			for _, enabled := range []bool{false, true} {
+				ctx := TaskContextForEnv{
+					IssueID:               "11111111-2222-3333-4444-555555555555",
+					AgentID:               "agent-1",
+					AgentName:             "Eve",
+					IsSquadLeader:         leader,
+					AgentQuestionsEnabled: enabled,
+				}
+				if line := fileLine(buildMetaSkillContent(provider, ctx)); !strings.Contains(line, commentOnly) {
+					t.Errorf("%s leader=%v enabled=%v: Output must send files with the comment, got %q", provider, leader, enabled, line)
+				}
+			}
 		}
 	}
 }

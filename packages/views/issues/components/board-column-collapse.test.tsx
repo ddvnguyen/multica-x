@@ -112,6 +112,7 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
     entryOf: (key: string) => CATALOG[key],
     colorOf: (key: string) => CATALOG[key]?.is_system ? null : CATALOG[key]?.color ?? null,
     iconOf: () => null,
+    isParked: () => false,
     inCategory: () => [],
     isLoaded: true,
     isPending: false,

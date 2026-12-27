@@ -22,6 +22,11 @@ func TestRunTaskClaudeAppsOverlay(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script agent fixture is POSIX-only")
 	}
+	// Isolate Connected Apps overlay behavior from fork M-119's issue-only
+	// askplan-mcp stdio injection (tested separately in askplan_tools_test.go).
+	origBuild := buildAskPlanMCPConfig
+	t.Cleanup(func() { buildAskPlanMCPConfig = origBuild })
+	buildAskPlanMCPConfig = func(string, Task) (json.RawMessage, bool) { return nil, false }
 	home := t.TempDir()
 	redirectTestHome(t, home)
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"local":{"command":"example"}}}`), 0o600); err != nil {

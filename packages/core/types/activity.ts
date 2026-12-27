@@ -1,7 +1,7 @@
-import type { AgentQuestionFields, CommentAuthorType, CommentSupplementReceipt, Reaction } from "./comment";
+import type { AgentQuestionFields, CommentAuthorType, CommentReplyActionFields, CommentSupplementReceipt, Reaction } from "./comment";
 import type { Attachment } from "./attachment";
 
-export interface TimelineEntry extends AgentQuestionFields {
+export interface TimelineEntry extends AgentQuestionFields, CommentReplyActionFields {
   type: "activity" | "comment";
   id: string;
   actor_type: string;
@@ -41,6 +41,8 @@ export interface TimelineEntry extends AgentQuestionFields {
   source_tier_name?: string | null;
   source_model_override?: string | null;
   source_runtime_id?: string | null;
+  /** Server-authoritative flag for default folding of intermediate agent-to-agent handoffs (MUL-11552). */
+  handoff_foldable?: boolean;
   /** Every running turn this comment steered, one receipt per run. */
   supplements?: CommentSupplementReceipt[];
   /** Mirrors the first receipt; servers that predate `supplements` send only these. */

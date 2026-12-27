@@ -281,7 +281,8 @@
       "section_details": "詳細",
       "sub_issues_show_less": "折りたたむ",
       "sub_issues_show_more_other": "さらに {{count}} 件表示",
-      "unpin_tooltip": "サイドバーのピン留めを解除"
+      "unpin_tooltip": "サイドバーのピン留めを解除",
+      "add_property_action": "プロパティを追加"
     },
     "dialog": {
       "close": "閉じる",

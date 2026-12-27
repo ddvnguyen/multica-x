@@ -53,7 +53,7 @@ func runCleanupEvidence(t *testing.T, backend agent.Backend) (*processCleanupEvi
 	d.cfg.AgentIdleWatchdog, d.cfg.AgentToolWatchdog = 50*time.Millisecond, 50*time.Millisecond
 	evidence := &processCleanupEvidence{}
 	ctx := withProcessCleanupEvidence(context.Background(), evidence)
-	result, _, err := d.executeAndDrain(ctx, backend, "test", agent.ExecOptions{}, slog.Default(), "cleanup", "", new(atomic.Int32))
+	result, _, err := d.executeAndDrain(ctx, backend, "test", agent.ExecOptions{}, slog.Default(), "cleanup", "", new(atomic.Int32), false)
 	if err != nil || result.Status != "cleanup_unconfirmed" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}

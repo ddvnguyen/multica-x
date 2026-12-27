@@ -2041,6 +2041,7 @@ func TestLoadConfig_SharedCachePathsRequireExplicitEnv(t *testing.T) {
 	}
 	if got := goEnv["GOTMPDIR"]; got != "/task/tmp" {
 		t.Fatalf("GOTMPDIR = %q, want /task/tmp", got)
+	}
 }
 
 func TestLoadConfig_CodexInheritUserHooks(t *testing.T) {

@@ -32,6 +32,7 @@ SELECT
     i.project_id AS issue_project_id,
     cs.workspace_id AS chat_session_workspace_id,
     cs.creator_id AS chat_session_creator_id,
+    (CASE WHEN NOT cs.is_project_channel THEN cs.creator_id END)::uuid AS chat_session_owner_id,
     rt.provider AS runtime_provider,
     rt.workspace_id AS runtime_workspace_id,
     rt.daemon_id AS runtime_daemon_id,
@@ -55,7 +56,7 @@ LEFT JOIN agent AS a ON a.id = t.agent_id
 WHERE t.id = $1;
 
 -- name: CreateTaskMessages :many
--- Batch variant of CreateTaskMessage: persists a whole daemon-reported batch in
+-- The only writer of task_message: persists a whole daemon-reported batch in
 -- ONE statement — therefore one round trip and, more importantly, one commit
 -- instead of one per message. The commit, not the insert, is what this
 -- statement spends its time on; the round trip is a bonus.
@@ -87,8 +88,8 @@ WHERE t.id = $1;
 --
 -- NULLIF is what makes per-row NULL expressible through a non-nullable []string
 -- (the Go type sqlc gives a text[] parameter): it reproduces, exactly, the
--- `pgtype.Text{Valid: x != ""}` mapping the single-row query carries — empty
--- string means SQL NULL. input is passed as text and cast here for the same
+-- `pgtype.Text{Valid: x != ""}` mapping of the single-row insert this
+-- replaced — empty string means SQL NULL. input is passed as text and cast here for the same
 -- reason; it is the one column that genuinely has to be parsed as JSON, because
 -- it is a jsonb column. created_at also rides this transport so an older daemon
 -- can omit its event time and keep the database-time fallback. output_truncated
@@ -129,9 +130,10 @@ WITH async_commit AS (
     -- batch and a purge (MarkTaskTranscriptPurged, PurgeChatSessionTaskContent,
     -- which update this row before deleting its log) take turns: a batch
     -- that started first commits before the purge's delete looks, and one
-    -- that waits re-reads the row and finds it purged. The foreign key
-    -- already locks this row for every inserted message; this is one lock
-    -- per batch on top.
+    -- that waits re-reads the row and finds it purged. It is also the lock the
+    -- dropped task_id foreign key took for every inserted message (MUL-11577):
+    -- it conflicts with deleting the task (DeleteTaskBatch), so a batch for a
+    -- task being deleted waits and then writes nothing.
     SELECT t.id FROM agent_task_queue AS t
     WHERE t.id = sqlc.arg('task_id')::uuid
       AND t.transcript_purged_at IS NULL

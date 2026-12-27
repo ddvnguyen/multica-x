@@ -126,7 +126,7 @@ func TestM994AssignThenMentionCoalesces(t *testing.T) {
 	}
 	mention := m994Comment(t, f, "assign then mention", f.actorID)
 	trigger := commentAgentTrigger{Agent: db.Agent{ID: util.MustParseUUID(f.targetID)}, Source: commentTriggerSourceMentionAgent}
-	status, _, err := testHandler.enqueueSingleCommentTriggerWithOutcome(ctx, f.issue, util.MustParseUUID(mention), trigger)
+	status, _, err := testHandler.enqueueSingleCommentTriggerWithOutcome(ctx, f.issue, db.CommentDeliveryObligation{CommentID: util.MustParseUUID(mention)}, trigger)
 	if err != nil {
 		t.Fatalf("enqueue mention trigger: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestM994MemberActorDoesNotCoalesce(t *testing.T) {
 	dbfx.Task(t, f.targetID, testutil.Cols{"issue_id": f.issueID, "runtime_id": f.targetRuntimeID})
 	mention := m994Comment(t, f, "member mention", "")
 	trigger := commentAgentTrigger{Agent: db.Agent{ID: util.MustParseUUID(f.targetID)}, Source: commentTriggerSourceMentionAgent}
-	status, _, err := testHandler.enqueueSingleCommentTriggerWithOutcome(context.Background(), f.issue, util.MustParseUUID(mention), trigger)
+	status, _, err := testHandler.enqueueSingleCommentTriggerWithOutcome(context.Background(), f.issue, db.CommentDeliveryObligation{CommentID: util.MustParseUUID(mention)}, trigger)
 	if err != nil {
 		t.Fatalf("enqueue mention trigger: %v", err)
 	}

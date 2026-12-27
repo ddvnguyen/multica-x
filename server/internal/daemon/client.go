@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -98,9 +99,10 @@ func isRuntimeNotFoundError(err error) bool {
 
 // Client handles HTTP communication with the Multica server daemon API.
 type Client struct {
-	baseURL string
-	token   string
-	client  *http.Client
+	restartInstance func() *protocol.RestartInstance
+	baseURL         string
+	token           string
+	client          *http.Client
 
 	// bundleClient downloads skill bundles. Unlike client it carries no fixed
 	// Timeout: bundles can be large and slow on jittery links, so the caller
@@ -137,11 +139,21 @@ type Client struct {
 func NewClient(baseURL string) *Client {
 	return &Client{
 		baseURL:      baseURL,
-		client:       &http.Client{Timeout: 30 * time.Second, Transport: httptransport.CloneDefault()},
-		bundleClient: &http.Client{Transport: httptransport.CloneDefault()},
+		client:       &http.Client{Timeout: 30 * time.Second, Transport: newAPITransport()},
+		bundleClient: &http.Client{Transport: newAPITransport()},
 		platform:     "daemon",
 		os:           normalizeGOOS(runtime.GOOS),
 	}
+}
+
+// newAPITransport clones the default transport and adds any extra trust roots
+// from MULTICA_CA_BUNDLE / SSL_CERT_FILE (see httptransport.RootCAs).
+func newAPITransport() http.RoundTripper {
+	rt := httptransport.CloneDefault()
+	if t, ok := rt.(*http.Transport); ok {
+		httptransport.ApplyRootCAs(t)
+	}
+	return rt
 }
 
 // CloseIdleConnections drops pooled daemon HTTP connections. The
@@ -229,6 +241,7 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityDocCommentV1,
 		protocol.DaemonCapabilityLarkCLIAutoInstallV1,
 		protocol.DaemonCapabilityGithubStarV1,
+		protocol.DaemonCapabilityFirstTurnIssueV1,
 	}
 }
 
@@ -556,7 +569,8 @@ var errStartClaimRejected = errors.New("task start claim rejected")
 // fail closed without requiring a synchronized deployment.
 type TaskStartCapabilities struct {
 	TaskSupplement bool
-	Questions      bool
+	Questions         bool
+	ProgressPublished bool
 }
 
 func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...string) (TaskStartCapabilities, error) {
@@ -573,6 +587,7 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 			SupplementCapability     string `json:"supplement_capability"`
 			QuestionCapability       string `json:"question_capability"`
 			ProcessCleanupCapability string `json:"process_cleanup_capability"`
+			StartProgressPublished   bool   `json:"start_progress_published"`
 		}
 		// Empty acknowledgements start the task without negotiating supplements.
 		// Invalid JSON fails without retrying; transport read failures can retry.
@@ -584,6 +599,7 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 		negotiated = TaskStartCapabilities{
 			TaskSupplement: response.SupplementCapability == protocol.DaemonCapabilityTaskSupplementV1,
 			Questions:      response.QuestionCapability == protocol.DaemonCapabilityQuestionsV1,
+			ProgressPublished: response.StartProgressPublished,
 		}
 		if slices.Contains(capabilities, protocol.DaemonCapabilityMuseAppProcessCleanupV1) && response.ProcessCleanupCapability != protocol.DaemonCapabilityMuseAppProcessCleanupV1 {
 			return fmt.Errorf("%w: Muse app requires server support for remote execution cleanup; upgrade the Multica server before using this runtime", errInvalidResponseBody)
@@ -1090,6 +1106,13 @@ type (
 // HeartbeatBatchResponse aliases the wire type of the batch HTTP heartbeat.
 type HeartbeatBatchResponse = protocol.DaemonHeartbeatBatchResponse
 
+func (c *Client) heartbeatInstance() *protocol.RestartInstance {
+	if c.restartInstance == nil {
+		return nil
+	}
+	return c.restartInstance()
+}
+
 // SendHeartbeat sends the single-runtime HTTP heartbeat. reason
 // (protocol.HeartbeatReason*) says why HTTP is used; a server that predates
 // the field ignores it.
@@ -1118,6 +1141,9 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*
 			}
 		}
 	}
+	if inst := c.heartbeatInstance(); inst != nil {
+		body["restart_instance"] = inst
+	}
 	if reason != "" {
 		body["reason"] = reason
 	}
@@ -1140,6 +1166,7 @@ var errHeartbeatBatchUnsupported = errors.New("server does not accept batch hear
 func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, reason string) (*HeartbeatBatchResponse, error) {
 	var resp HeartbeatBatchResponse
 	err := c.postJSON(ctx, "/api/daemon/heartbeat", protocol.DaemonHeartbeatBatchRequest{
+		RestartInstance:      c.heartbeatInstance(),
 		RuntimeIDs:           runtimeIDs,
 		Reason:               reason,
 		SupportsBatchImport:  true,
@@ -1290,8 +1317,9 @@ func (c *Client) RenewToken(ctx context.Context) (*RenewTokenResponse, error) {
 
 // ListWorkspaces fetches the minimal workspace membership set used by the
 // daemon. New servers expose a daemon-specific endpoint with ETag support;
-// when an installed daemon talks to an older server, the first 404 switches
-// this process to the legacy full-workspace endpoint for compatibility.
+// when an installed daemon talks to an older server, the first 404 that the
+// legacy full-workspace endpoint can stand in for switches this process to it.
+// A proxy without a backend answers 404 to both, which must not switch it.
 func (c *Client) ListWorkspaces(ctx context.Context) ([]WorkspaceInfo, error) {
 	c.workspaceMu.Lock()
 	defer c.workspaceMu.Unlock()
@@ -1321,11 +1349,15 @@ func (c *Client) ListWorkspaces(ctx context.Context) ([]WorkspaceInfo, error) {
 
 	if resp.StatusCode == http.StatusNotFound {
 		_, _ = io.Copy(io.Discard, resp.Body)
+		workspaces, err := c.listLegacyWorkspaces(ctx)
+		if err != nil {
+			return nil, err
+		}
 		c.legacyWorkspaceEndpointEnabled = true
 		c.workspaceETag = ""
 		c.workspaceCache = nil
 		c.workspaceCacheValid = false
-		return c.listLegacyWorkspaces(ctx)
+		return workspaces, nil
 	}
 	if resp.StatusCode == http.StatusNotModified {
 		if !c.workspaceCacheValid {
@@ -1725,6 +1757,139 @@ func (c *Client) GetWorkspaceRepos(ctx context.Context, workspaceID string) (*Wo
 		return nil, err
 	}
 	return &resp, nil
+}
+
+// GitHubRepoTokenResponse mirrors POST /api/daemon/workspaces/{workspaceId}/github/repo-token.
+type GitHubRepoTokenResponse struct {
+	Managed            bool   `json:"managed"`
+	PermissionsMissing bool   `json:"permissions_missing,omitempty"`
+	Token              string `json:"token,omitempty"`
+	BotLogin           string `json:"bot_login,omitempty"`
+	BotEmail           string `json:"bot_email,omitempty"`
+	Owner              string `json:"owner,omitempty"`
+	Repo               string `json:"repo,omitempty"`
+}
+
+// IssueGitHubRepoToken requests a short-lived single-repository GitHub App
+// installation token for Managed Bot Git identity. Older servers that predate
+// the endpoint return 404/405, which degrades cleanly to Managed=false.
+func (c *Client) IssueGitHubRepoToken(ctx context.Context, workspaceID, repoURL string) (*GitHubRepoTokenResponse, error) {
+	return c.IssueGitHubReposToken(ctx, workspaceID, []string{repoURL})
+}
+
+// IssueGitHubReposToken requests a short-lived GitHub App installation token
+// scoped to one or more repositories sharing the same workspace installation.
+func (c *Client) IssueGitHubReposToken(ctx context.Context, workspaceID string, repoURLs []string) (*GitHubRepoTokenResponse, error) {
+	var resp GitHubRepoTokenResponse
+	body := map[string]any{}
+	if len(repoURLs) == 1 {
+		body["repo_url"] = repoURLs[0]
+	} else {
+		body["repo_urls"] = repoURLs
+	}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/workspaces/%s/github/repo-token", workspaceID), body, &resp)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+			return &GitHubRepoTokenResponse{Managed: false}, nil
+		}
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// SyncGitHubPRCheckRun mirrors one check run or commit status inside a
+// daemon-synced local GitHub PR snapshot.
+type SyncGitHubPRCheckRun struct {
+	Name            string `json:"name"`
+	Status          string `json:"status"`
+	Conclusion      string `json:"conclusion,omitempty"`
+	DetailsURL      string `json:"details_url,omitempty"`
+	IsStatusContext bool   `json:"is_status_context,omitempty"`
+}
+
+// SyncGitHubPRItem mirrors POST /api/daemon/workspaces/{workspaceId}/github/sync-prs.
+type SyncGitHubPRItem struct {
+	RepoOwner         string                 `json:"repo_owner"`
+	RepoName          string                 `json:"repo_name"`
+	Number            int32                  `json:"number"`
+	Title             string                 `json:"title"`
+	Body              string                 `json:"body,omitempty"`
+	State             string                 `json:"state"`
+	Draft             bool                   `json:"draft,omitempty"`
+	Merged            bool                   `json:"merged,omitempty"`
+	HTMLURL           string                 `json:"html_url"`
+	Branch            string                 `json:"branch,omitempty"`
+	AuthorLogin       string                 `json:"author_login,omitempty"`
+	AuthorAvatarURL   string                 `json:"author_avatar_url,omitempty"`
+	CreatedAt         string                 `json:"created_at,omitempty"`
+	UpdatedAt         string                 `json:"updated_at,omitempty"`
+	MergedAt          string                 `json:"merged_at,omitempty"`
+	ClosedAt          string                 `json:"closed_at,omitempty"`
+	HeadSHA           string                 `json:"head_sha,omitempty"`
+	Additions         int32                  `json:"additions,omitempty"`
+	Deletions         int32                  `json:"deletions,omitempty"`
+	ChangedFiles      int32                  `json:"changed_files,omitempty"`
+	Mergeable         string                 `json:"mergeable,omitempty"`
+	MergeStateStatus  string                 `json:"merge_state_status,omitempty"`
+	ChecksRollupState string                 `json:"checks_rollup_state,omitempty"`
+	CheckRuns         []SyncGitHubPRCheckRun `json:"check_runs,omitempty"`
+}
+
+// LocalGitHubPRItem mirrors GET /api/daemon/workspaces/{workspaceId}/github/local-prs.
+type LocalGitHubPRItem struct {
+	RepoOwner string `json:"repo_owner"`
+	RepoName  string `json:"repo_name"`
+	Number    int32  `json:"number"`
+	HeadSHA   string `json:"head_sha,omitempty"`
+}
+
+func (c *Client) ListDaemonLocalGitHubPRs(ctx context.Context, workspaceID, afterOwner, afterRepo string, afterNumber int32, limit int) ([]LocalGitHubPRItem, error) {
+	var resp struct {
+		PullRequests []LocalGitHubPRItem `json:"pull_requests"`
+	}
+	q := url.Values{}
+	if afterOwner != "" {
+		q.Set("after_owner", afterOwner)
+	}
+	if afterRepo != "" {
+		q.Set("after_repo", afterRepo)
+	}
+	if afterNumber > 0 {
+		q.Set("after_number", strconv.Itoa(int(afterNumber)))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := fmt.Sprintf("/api/daemon/workspaces/%s/github/local-prs", workspaceID)
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	err := c.getJSON(ctx, path, &resp)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return resp.PullRequests, nil
+}
+
+func (c *Client) SyncDaemonGitHubPRs(ctx context.Context, workspaceID string, items []SyncGitHubPRItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	body := map[string]any{"pull_requests": items}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/workspaces/%s/github/sync-prs", workspaceID), body, nil)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // RuntimeProfile mirrors the server's workspace custom runtime profile

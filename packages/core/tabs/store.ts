@@ -287,6 +287,10 @@ interface TabStore {
   tabAttention: { tabId: string; sequence: number } | null;
   /** Drop the attention signal, unless a newer one has replaced it. */
   clearTabAttention: (sequence: number) => void;
+  /** Recently closed tabs per workspace, most recently closed last (in-memory). */
+  closedTabs: Record<string, Array<{ url: string; title: string }>>;
+  /** Pop and reopen the most recently closed tab in the active workspace. */
+  reopenClosedTab: () => string | null;
 
   /**
    * Switch to a workspace.
@@ -931,11 +935,28 @@ function findTabLocation(
   return null;
 }
 
+const MAX_CLOSED_TABS_PER_WORKSPACE = 20;
+
+function appendClosedTabs(
+  closedTabs: Record<string, Array<{ url: string; title: string }>>,
+  slug: string,
+  entries: readonly { url: string; title: string }[],
+): Record<string, Array<{ url: string; title: string }>> {
+  if (entries.length === 0) return closedTabs;
+  const prev = closedTabs[slug] ?? [];
+  const next = [...prev, ...entries].slice(-MAX_CLOSED_TABS_PER_WORKSPACE);
+  return { ...closedTabs, [slug]: next };
+}
+
 function buildCloseOtherTabsResult(
   byWorkspace: Record<string, WorkspaceTabGroup>,
   tabId: string,
   scope: "others" | "right" = "others",
-): Record<string, WorkspaceTabGroup> | null {
+): {
+  byWorkspace: Record<string, WorkspaceTabGroup>;
+  slug: string;
+  closed: Array<{ url: string; title: string }>;
+} | null {
   const hit = findTabLocation(byWorkspace, tabId);
   if (!hit) return null;
   const { slug, group, index } = hit;
@@ -951,8 +972,12 @@ function buildCloseOtherTabsResult(
     : group.activeTabId;
 
   return {
-    ...byWorkspace,
-    [slug]: reconcileGroup(group, nextTabs, nextActiveTabId),
+    byWorkspace: {
+      ...byWorkspace,
+      [slug]: reconcileGroup(group, nextTabs, nextActiveTabId),
+    },
+    slug,
+    closed: closingTabs.map((tab) => ({ url: tab.url, title: tab.title })),
   };
 }
 
@@ -968,9 +993,31 @@ export const useTabStore = create<TabStore>()(
     (set, get) => ({
       activeWorkspaceSlug: null,
       byWorkspace: {},
+      closedTabs: {},
       mountGeneration: 0,
       windowHistory: EMPTY_WINDOW_HISTORY,
       tabAttention: null,
+
+      reopenClosedTab() {
+        const { activeWorkspaceSlug, closedTabs, openTab } = get();
+        if (!activeWorkspaceSlug) return null;
+        const stack = closedTabs[activeWorkspaceSlug];
+        if (!stack || stack.length === 0) return null;
+        const entry = stack[stack.length - 1]!;
+        const remaining = stack.slice(0, -1);
+        set({
+          closedTabs:
+            remaining.length > 0
+              ? { ...closedTabs, [activeWorkspaceSlug]: remaining }
+              : Object.fromEntries(
+                  Object.entries(closedTabs).filter(
+                    ([slug]) => slug !== activeWorkspaceSlug,
+                  ),
+                ),
+        });
+        const id = openTab(entry.url, entry.title, { activate: true });
+        return id || null;
+      },
 
       switchWorkspace(slug, openPath) {
         // Defensive no-op if slug is empty/invalid — callers like the
@@ -1218,10 +1265,11 @@ export const useTabStore = create<TabStore>()(
       },
 
       closeTab(tabId) {
-        const { byWorkspace } = get();
+        const { byWorkspace, closedTabs } = get();
         const hit = findTabLocation(byWorkspace, tabId);
         if (!hit) return;
         const { slug, group, index } = hit;
+        const closing = group.tabs[index];
 
         if (group.tabs.length === 1) {
           // Last tab in this workspace — reseed a default so the workspace
@@ -1239,6 +1287,9 @@ export const useTabStore = create<TabStore>()(
               ...byWorkspace,
               [slug]: nextGroup,
             },
+            closedTabs: closing
+              ? appendClosedTabs(closedTabs, slug, [{ url: closing.url, title: closing.title }])
+              : closedTabs,
           });
           return;
         }
@@ -1254,21 +1305,30 @@ export const useTabStore = create<TabStore>()(
             ...byWorkspace,
             [slug]: reconcileGroup(group, nextTabs, nextActiveTabId),
           },
+          closedTabs: closing
+            ? appendClosedTabs(closedTabs, slug, [{ url: closing.url, title: closing.title }])
+            : closedTabs,
         });
       },
 
       closeOtherTabs(tabId) {
-        const { byWorkspace } = get();
+        const { byWorkspace, closedTabs } = get();
         const next = buildCloseOtherTabsResult(byWorkspace, tabId);
         if (!next) return;
-        set({ byWorkspace: next });
+        set({
+          byWorkspace: next.byWorkspace,
+          closedTabs: appendClosedTabs(closedTabs, next.slug, next.closed),
+        });
       },
 
       closeTabsToRight(tabId) {
-        const { byWorkspace } = get();
+        const { byWorkspace, closedTabs } = get();
         const next = buildCloseOtherTabsResult(byWorkspace, tabId, "right");
         if (!next) return;
-        set({ byWorkspace: next });
+        set({
+          byWorkspace: next.byWorkspace,
+          closedTabs: appendClosedTabs(closedTabs, next.slug, next.closed),
+        });
       },
 
       setActiveTab(tabId) {

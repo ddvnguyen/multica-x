@@ -105,6 +105,9 @@
     },
     "runs_timeline": {
       "detail_session_start_reason": "Session start reason"
+    },
+    "detail": {
+      "add_property_action": "Adicionar propriedade"
     }
   },
   "settings": {

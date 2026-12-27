@@ -88,6 +88,7 @@ export function IssuePropertiesSection({
   maxStage?: number;
 }) {
   const { t } = useT("issues");
+  const { t: tMoct } = useT("moct");
   const wsId = useWorkspaceId();
   const actions = useIssueActions(issue);
   const handleUpdateField = actions.updateField;
@@ -232,7 +233,7 @@ export function IssuePropertiesSection({
           className="-mx-2 flex items-center gap-1.5 rounded-md px-2 py-1 text-label text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
         >
           <Plus className="h-3 w-3 shrink-0" />
-          <span>{t(($) => $.detail.add_property_action)}</span>
+          <span>{tMoct(($) => $.issues.detail.add_property_action)}</span>
         </PopoverTrigger>
         {/* Each option leads with the icon the resulting picker uses, so the
             list reads as a preview of what will show up above. 388px is the

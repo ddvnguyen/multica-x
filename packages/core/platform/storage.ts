@@ -72,9 +72,6 @@ export const defaultStorage: StorageAdapter = {
   keys: () => {
     if (backing !== null) return backing.keys?.() ?? browserKeys();
     return browserKeys();
-    if (typeof window === "undefined") return [];
-    return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
-      .filter((key): key is string => key !== null);
   },
 };
 
@@ -106,16 +103,15 @@ function windowStore(): StorageAdapter {
     };
     return absent;
   }
-  const store = window.localStorage;
   windowStoreAdapter = {
-    getItem: (k) => store.getItem(k),
+    getItem: (k) => window.localStorage.getItem(k),
     setItem: (k, v) => {
-      store.setItem(k, v);
+      window.localStorage.setItem(k, v);
     },
     removeItem: (k) => {
-      store.removeItem(k);
+      window.localStorage.removeItem(k);
     },
-    keys: () => Object.keys(store),
+    keys: () => Object.keys(window.localStorage),
   };
   return windowStoreAdapter;
 }

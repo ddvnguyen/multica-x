@@ -97,25 +97,11 @@ vi.mock("../pages/auth-recovery", () => ({
   ),
 }));
 
-vi.mock("../platform/issue-window-navigation", async () => {
-  const { NavigationProvider } = await import("@multica/views/navigation");
-  const adapter = {
-    push: vi.fn(),
-    replace: vi.fn(),
-    back: vi.fn(),
-    pathname: "/acme/issues/123",
-    searchParams: new URLSearchParams(),
-    hash: "",
-    getShareableUrl: (path: string) => path,
-  };
-  return {
-    IssueWindowNavigationProvider: ({
-      children,
-    }: {
-      children: React.ReactNode;
-    }) => <NavigationProvider value={adapter}>{children}</NavigationProvider>,
-  };
-});
+vi.mock("../platform/entity-window-navigation", () => ({
+  EntityWindowNavigationProvider: ({ children }: { children: React.ReactNode }) => (
+    <>{children}</>
+  ),
+}));
 
 import { IssueWindow } from "./issue-window";
 

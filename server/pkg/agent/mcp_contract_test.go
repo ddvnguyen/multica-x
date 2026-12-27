@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +11,10 @@ import (
 	"testing"
 	"time"
 )
+
+func testAntigravityMcpLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(&strings.Builder{}, nil))
+}
 
 // TestSupportedProvidersCarryMcpConfig is the M-659 contract: every provider
 // for which SupportsTaskMCP is true must prove it through a fake CLI that a
@@ -42,7 +47,7 @@ func TestSupportedProvidersCarryMcpConfig(t *testing.T) {
 				"#!/bin/sh\n"+
 					`plugdir=""; prev=""`+"\n"+
 					`for a in "$@"; do`+"\n"+
-					`  if [ "$prev" = "--add-dir" ]; then plugdir="$a/.agents/plugins/multica-run"; fi`+"\n"+
+					`  if [ "$prev" = "--add-dir" ]; then plugdir="$a/.agents"; fi`+"\n"+
 					`  prev="$a"`+"\n"+
 					`done`+"\n"+
 					`cp "$plugdir/mcp_config.json" "`+capture+`"`+"\n"+

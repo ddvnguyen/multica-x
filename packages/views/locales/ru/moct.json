@@ -132,7 +132,8 @@
       "sub_issues_show_more_many": "Показать ещё {{count}}",
       "sub_issues_show_more_one": "Показать ещё {{count}}",
       "sub_issues_show_more_other": "Показать ещё {{count}}",
-      "unpin_tooltip": "Открепить от боковой панели"
+      "unpin_tooltip": "Открепить от боковой панели",
+      "add_property_action": "Добавить свойство"
     },
     "dialog": {
       "close": "Закрыть",

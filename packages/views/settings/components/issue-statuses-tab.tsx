@@ -54,6 +54,7 @@ import {
 import {
   useArchiveIssueStatus,
   useReorderIssueStatuses,
+  useUpdateIssueStatus,
 } from "@multica/core/issue-statuses/mutations";
 import { ALL_STATUSES } from "@multica/core/issues/config";
 import type {

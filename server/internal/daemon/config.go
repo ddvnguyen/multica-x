@@ -96,6 +96,9 @@ const (
 	DefaultGCOrphanTTL                          = 72 * time.Hour          // 3 days — orphans with no meta (crashes, pre-GC leftovers)
 	DefaultGCArtifactTTL                        = 12 * time.Hour          // 12h — drop regenerable artifacts once a task has been completed this long
 	DefaultGCMaxBytes                     int64 = 50 * 1024 * 1024 * 1024 // 50 GiB — soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (0 disables)
+	DefaultGCGoCacheMaxBytes              int64 = 20 * 1024 * 1024 * 1024 // 20 GiB — size cap of the Go build cache tasks share (0 leaves tasks on the user's own GOCACHE)
+	DefaultGCDiskLowWatermark             int64 = 30 * 1024 * 1024 * 1024 // 30 GiB — free space below which a GC cycle runs at once instead of on the next tick (0 disables)
+	DefaultGCDiskCriticalWatermark        int64 = 5 * 1024 * 1024 * 1024  // 5 GiB — free space below which no new task is claimed (0 disables)
 	DefaultGCCodexSessionTTL                    = 14 * 24 * time.Hour     // 14 days — reclaim per-issue Codex session stores untouched this long
 	DefaultGCHermesMemoryTTL                    = 90 * 24 * time.Hour     // 90 days — reclaim per-agent Hermes memory stores untouched this long (long: reclaiming these is visible amnesia, and they are a few markdown files)
 	DefaultGCHermesSessionTTL                   = 14 * 24 * time.Hour     // 14 days — reclaim per-conversation Hermes session stores untouched this long (matches Codex: these hold transcripts, and losing an idle one restarts the thread rather than the agent's notes)
@@ -162,7 +165,8 @@ type Config struct {
 	RuntimeName     string
 	CLIVersion      string                // multica CLI version (e.g. "0.1.13")
 	CLICommit       string                // full build revision embedded in the running CLI; empty/unknown if unavailable
-	LaunchedBy      string                // "desktop" when spawned by the Electron app, empty for standalone
+	LaunchedBy       string // "desktop" when spawned by the Electron app, empty for standalone
+	HandoffSuccessor bool   // started by a daemon that restarted itself; startup then waits out server outages instead of exiting
 	Profile         string                // profile name (empty = default)
 	Agents          map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, museapp (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
 	Providers       []string
@@ -189,7 +193,11 @@ type Config struct {
 	// private per-runtime session root and the legacy task_message transcript.
 	MessageSink                    string           // MESSAGE_SINK, only "dsh" recognized
 	DshSummary                     DshSummaryConfig // dsh prompt-cache summary clock (S3-B1); every value is env-tunable, see dsh_summary.go
-	HealthPort                     int              // local HTTP port for health checks (default: 19514)
+	HealthPort                 int   // local HTTP port for health checks (default: 19514)
+	GCGoCacheMaxBytes          int64
+	GCDiskLowWatermark         int64
+	GCDiskCriticalWatermark    int64
+	GCDiskCriticalWatermarkSet bool  // GCDiskCriticalWatermark was set by the user, so it applies as is whatever the volume's size
 	DrainControlFile               string           // 0600 drain-control credential file; empty = <profile dir>/daemon-drain.json (tests set a throwaway path)
 	MaxConcurrentTasks             int              // max tasks running in parallel (default: 20)
 	GCEnabled                      bool             // enable periodic workspace garbage collection (default: true)
@@ -772,6 +780,18 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	gcGoCacheMaxBytes, err := bytesFromEnv("MULTICA_GC_GO_CACHE_MAX_BYTES", DefaultGCGoCacheMaxBytes)
+	if err != nil {
+		return Config{}, err
+	}
+	gcDiskLowWatermark, err := bytesFromEnv("MULTICA_GC_DISK_LOW_WATERMARK", DefaultGCDiskLowWatermark)
+	if err != nil {
+		return Config{}, err
+	}
+	gcDiskCriticalWatermark, err := bytesFromEnv("MULTICA_GC_DISK_CRITICAL_WATERMARK", DefaultGCDiskCriticalWatermark)
+	if err != nil {
+		return Config{}, err
+	}
 	gcCodexSessionTTL, err := durationFromEnv("MULTICA_GC_CODEX_SESSION_TTL", DefaultGCCodexSessionTTL)
 	if err != nil {
 		return Config{}, err
@@ -918,6 +938,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCArtifactTTL:                   gcArtifactTTL,
 		GCArtifactPatterns:              gcArtifactPatterns,
 		GCMaxBytes:                      gcMaxBytes,
+		GCGoCacheMaxBytes:               gcGoCacheMaxBytes,
+		GCDiskLowWatermark:              gcDiskLowWatermark,
+		GCDiskCriticalWatermark:         gcDiskCriticalWatermark,
+		GCDiskCriticalWatermarkSet:      strings.TrimSpace(os.Getenv("MULTICA_GC_DISK_CRITICAL_WATERMARK")) != "",
 		GCRepoTTL:                       gcRepoTTL,
 		GCRepoMaintenanceEnabled:        gcRepoMaintenanceEnabled,
 		GCRepoMaintenancePruneAge:       gcRepoMaintenancePruneAge,

@@ -286,7 +286,8 @@
       "sub_issues_show_less": "Réduire",
       "sub_issues_show_more_one": "Afficher {{count}} de plus",
       "sub_issues_show_more_other": "Afficher {{count}} de plus",
-      "unpin_tooltip": "Détacher de la barre latérale"
+      "unpin_tooltip": "Détacher de la barre latérale",
+      "add_property_action": "Ajouter une propriété"
     },
     "dialog": {
       "close": "Fermer",

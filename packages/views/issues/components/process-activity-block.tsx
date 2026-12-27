@@ -405,6 +405,7 @@ export interface ProcessActivityBlockProps extends ProcessRowRenderContext {
   events: readonly ProcessEvent[];
   newestFirst?: boolean;
   isTrailing: boolean;
+  preserveExpanded?: boolean;
   manuallyExpanded: boolean;
   manuallyCollapsed: boolean;
   showOlder: boolean;
@@ -423,6 +424,7 @@ export function ProcessActivityBlock({
   events,
   newestFirst = false,
   isTrailing,
+  preserveExpanded = false,
   manuallyExpanded,
   manuallyCollapsed,
   showOlder,
@@ -443,6 +445,7 @@ export function ProcessActivityBlock({
   const display = resolveProcessGroupDisplay({
     events,
     isTrailing,
+    preserveExpanded,
     manuallyExpanded,
     manuallyCollapsed,
     showOlder,
@@ -521,8 +524,8 @@ export function ProcessActivityBlock({
 
   const visibleEvents = newestFirst ? [...display.visibleEvents].reverse() : display.visibleEvents;
   const showSpine = visibleEvents.length >= 2;
-  const indentList = display.showHeader && display.expanded;
-  const showOlderButton = display.expanded && display.hiddenOlderCount > 0 ? (
+  const indentList = display.showHeader;
+  const showOlderButton = display.hiddenOlderCount > 0 ? (
     <button
       type="button"
       onClick={onToggleShowOlder}
@@ -533,41 +536,14 @@ export function ProcessActivityBlock({
     </button>
   ) : null;
 
-  return (
-    <div
-      className={cn("pb-3 px-4 max-md:px-3", display.expanded && "flex flex-col gap-2")}
-      data-process-group
-      data-quiet-run-fold={summary.allQuietRuns ? "" : undefined}
-    >
-      {display.showHeader && (
-        <button
-          type="button"
-          aria-expanded={display.expanded}
-          onClick={() => onToggle(display.expanded)}
-          className="-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ChevronRight
-            className={cn(
-              "h-3 w-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
-              display.expanded && "rotate-90",
-            )}
-          />
-          <SummaryActorStack actors={summary.actors} />
-          <span className="min-w-0 flex-1 truncate">{renderSummaryLabel()}</span>
-          {timeSpan && (
-            <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
-              {timeSpan}
-            </span>
-          )}
-        </button>
-      )}
-
+  const eventBody = (
+    <>
       {!newestFirst && showOlderButton}
 
-      {display.expanded && visibleEvents.length > 0 && (
+      {visibleEvents.length > 0 && (
         <div
           className={cn(
-            "relative flex flex-col gap-2.5",
+            "relative flex flex-col gap-2",
             indentList && "ml-4",
             showSpine &&
               "before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border",
@@ -597,6 +573,48 @@ export function ProcessActivityBlock({
       )}
 
       {newestFirst && showOlderButton}
+    </>
+  );
+
+  return (
+    <div
+      className={cn(
+        "pb-3 px-4 max-md:px-3",
+        !display.showHeader && display.expanded && "flex flex-col gap-2",
+      )}
+      data-process-group
+      data-quiet-run-fold={summary.allQuietRuns ? "" : undefined}
+    >
+      {display.showHeader && (
+        <button
+          type="button"
+          aria-expanded={display.expanded}
+          onClick={() => onToggle(display.expanded)}
+          className="-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChevronRight
+            className={cn(
+              "h-3 w-3 shrink-0 text-faint-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+              display.expanded && "rotate-90",
+            )}
+          />
+          <SummaryActorStack actors={summary.actors} />
+          <span className="min-w-0 flex-1 truncate">{renderSummaryLabel()}</span>
+          {timeSpan && (
+            <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
+              {timeSpan}
+            </span>
+          )}
+        </button>
+      )}
+
+      {display.showHeader ? (
+        <PanelDisclosure open={display.expanded}>
+          <div className="flex flex-col gap-2 pt-2">{eventBody}</div>
+        </PanelDisclosure>
+      ) : (
+        display.expanded && eventBody
+      )}
     </div>
   );
 }
@@ -839,7 +857,7 @@ export function ActivityStreamItem({
         className={cn(
           "relative flex flex-col before:pointer-events-none before:absolute before:left-[7.5px] before:w-px before:bg-surface-border",
           first ? "before:top-2.5" : "before:top-0",
-          last ? "before:bottom-2.5" : "pb-2.5 before:bottom-0",
+          last ? "before:bottom-2.5" : "pb-3 before:bottom-0",
         )}
       >
         {row.kind === "event" ? (
@@ -908,7 +926,7 @@ function QuietRunStretch({
         </span>
       </button>
       <PanelDisclosure open={expanded}>
-        <div className="relative ml-4 flex flex-col gap-2.5 before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border">
+        <div className="relative ml-4 flex flex-col gap-2 before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border">
           {row.runs.map((run) => (
             <InlineCommentRun
               key={run.task.id}

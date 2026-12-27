@@ -327,7 +327,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, optimistic = false, onOpt
       {...dropZoneProps}
       {...focusProps}
       className={cn(
-        "relative flex flex-col rounded-lg bg-card ring-1 transition-shadow",
+        "relative flex flex-col rounded-xl bg-card ring-1 transition-shadow",
         focused ? "ring-foreground/25" : "ring-border",
       )}
       ref={voice.rootRef}
@@ -336,7 +336,7 @@ function CommentInput({ issueId, onSubmit, onAccepted, optimistic = false, onOpt
       {attachmentsBlockSteer && <div className="px-3 pt-2">
         <SteerAttachmentNotice />
       </div>}
-      {annotations.length > 0 && <div className="px-3 pt-2">
+      {annotations.length > 0 && <div className="px-3 pt-3">
         <ReplyAnnotations draftKey={draftKey} annotations={annotations} disabled={submitting}
           onEditAnnotation={onEditAnnotation} />
       </div>}
@@ -419,7 +419,12 @@ function CommentInput({ issueId, onSubmit, onAccepted, optimistic = false, onOpt
       <VoiceSetupDialog voice={voice} />
       <VoiceErrorRow voice={voice} className="mx-2 mb-1" />
       {storageRefusal && (
-        <StorageLimitNotice refusal={storageRefusal} onDismiss={dismissStorageRefusal} className="mx-2 mb-1" />
+        <StorageLimitNotice
+          refusal={storageRefusal}
+          onDismiss={dismissStorageRefusal}
+          onRetry={(file) => lazy.uploadOrQueue([file])}
+          className="mx-2 mb-1"
+        />
       )}
       {expanded && <ComposerToolbar
         className="px-1.5 pb-1 animate-in fade-in slide-in-from-top-1 duration-150"

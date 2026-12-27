@@ -11,7 +11,8 @@ import {
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { toast } from "sonner";
-import { X, Plus, Pin, PinOff, ListX, ListEnd, AppWindow, Link2 } from "@multica/ui/icons";
+import { X, Plus, ListX, ListEnd, AppWindow, ExternalLink, Link2 } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useNavigation } from "@multica/views/navigation";
 import {
@@ -157,14 +158,20 @@ export interface TabBarHostCapabilities {
    */
   onTabActivate?: (url: string) => void;
   /**
-   * Desktop only: validate an issue-detail URL for a dedicated window and
-   * return its canonical path. Undefined on hosts without detached windows
-   * (web) — the "open as window" context-menu entry hides.
+   * Desktop only: validate an issue or doc URL for a dedicated window and
+   * return its canonical path and entity kind. Undefined on hosts without
+   * detached windows (web) — the "open as window" context-menu entry hides.
    */
+  parseEntityWindowPath?: (
+    url: string,
+  ) => { kind: "issue" | "doc"; path: string } | null;
+  /** Desktop only: open a validated issue or doc path in its own window. */
+  openEntityWindow?: (request: { path: string; title: string }) => void;
+  /** @deprecated Prefer parseEntityWindowPath. */
   parseIssueWindowPath?: (
     url: string,
   ) => { path: string; workspaceSlug: string; issueId: string } | null;
-  /** Desktop only: open a validated issue path in its own window. */
+  /** @deprecated Prefer openEntityWindow. */
   openIssueWindow?: (request: { path: string; title: string }) => void;
 }
 
@@ -183,6 +190,8 @@ interface SortableTabItemProps {
   shouldReduceMotion: boolean;
   /** Narrower tabs whose issue tabs read as their identifier (M-413). */
   compact: boolean;
+  /** V1 desktop top bar chrome. */
+  v1?: boolean;
   host: TabBarHostCapabilities;
   prefetch?: (url: string) => void;
 }
@@ -219,6 +228,7 @@ function SortableTabItemView({
   isNew,
   shouldReduceMotion,
   compact,
+  v1,
   host,
   prefetch,
   chatState,
@@ -226,6 +236,7 @@ function SortableTabItemView({
   const { t } = useT("settings");
   const { t: chatT } = useT("chat");
   const setActiveTab = useTabStore((s) => s.setActiveTab);
+  const addTab = useTabStore((s) => s.addTab);
   const closeTab = useTabStore((s) => s.closeTab);
   const closeOtherTabs = useTabStore((s) => s.closeOtherTabs);
   const closeTabsToRight = useTabStore((s) => s.closeTabsToRight);
@@ -235,7 +246,12 @@ function SortableTabItemView({
   const rememberIssueIdentity = useTabStore((s) => s.rememberIssueIdentity);
   const tabAttention = useTabStore((s) => s.tabAttention);
   const clearTabAttention = useTabStore((s) => s.clearTabAttention);
-  const issueWindowPath = host.parseIssueWindowPath?.(tab.url) ?? null;
+  const entityWindowPath =
+    host.parseEntityWindowPath?.(tab.url) ??
+    (() => {
+      const issuePath = host.parseIssueWindowPath?.(tab.url);
+      return issuePath ? { kind: "issue" as const, path: issuePath.path } : null;
+    })();
   // The tab's leading visual and title are derived live from its URL and the
   // query cache — a resource's own icon/status/avatar and its real title,
   // updated as the cache updates. `tab.title` is only a persisted first-frame
@@ -246,6 +262,7 @@ function SortableTabItemView({
     : t(($) => $.desktop.tab_bar.pin);
   const closeLabel = t(($) => $.desktop.tab_bar.close);
   const closeOthersLabel = t(($) => $.desktop.tab_bar.close_others);
+  const openTabLabel = t(($) => $.desktop.tab_bar.open_tab);
   const openWindowLabel = t(($) => $.desktop.tab_bar.open_window);
   const tabName = tab.pinned
     ? t(($) => $.desktop.tab_bar.pinned_name, { title })
@@ -349,9 +366,21 @@ function SortableTabItemView({
     });
   };
 
+  const handleOpenInNewTab = () => {
+    if (entityWindowPath?.kind !== "doc") return;
+    const tabId = addTab(tab.url, title);
+    if (tabId) setActiveTab(tabId);
+  };
+
   const handleOpenAsWindow = () => {
-    if (!issueWindowPath || !host.openIssueWindow) return;
-    host.openIssueWindow({ path: issueWindowPath.path, title });
+    if (!entityWindowPath) return;
+    if (host.openEntityWindow) {
+      host.openEntityWindow({ path: entityWindowPath.path, title });
+      return;
+    }
+    if (entityWindowPath.kind === "issue" && host.openIssueWindow) {
+      host.openIssueWindow({ path: entityWindowPath.path, title });
+    }
   };
 
   // Pinned tabs keep their full title (RFC §3 D1v-ii FINAL). The only visual
@@ -422,7 +451,7 @@ function SortableTabItemView({
         title={pinLabel}
         className="hidden size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors group-hover:flex group-active:flex hover:bg-muted-foreground/20 hover:text-foreground"
       >
-        {tab.pinned ? <PinOff className="size-2.5" /> : <Pin className="size-2.5" />}
+        <PinToggleIcon pinned={Boolean(tab.pinned)} className="size-2.5" />
       </span>
       {showCloseButton && (
         <span
@@ -450,7 +479,11 @@ function SortableTabItemView({
       data-chat-tab-state={
         chatState ? (chatState.running ? "running" : chatState.unread ? "unread" : "idle") : undefined
       }
-      className={cn("h-full min-w-0", compact ? "w-40 min-w-24" : "w-56 min-w-32", isActive && "z-10")}
+      className={cn(
+        "h-full min-w-0",
+        compact ? "w-40 min-w-24" : v1 ? "w-[230px] min-w-[134px] pr-1.5" : "w-56 min-w-32",
+        isActive && "z-10",
+      )}
     >
       <motion.div
         className="group/tab relative size-full"
@@ -473,22 +506,37 @@ function SortableTabItemView({
             the content card's own material so it reads as the card's tab
             without having to join it. */}
         <span
-          aria-hidden            className={cn(
-              "pointer-events-none absolute inset-x-0 rounded-lg transition-colors",
-              compact ? "inset-y-1" : "inset-y-1.5",
-              isActive
-                ? "bg-page-canvas shadow-surface ring-1 ring-surface-border"
-                : "bg-page-canvas/50 group-hover/tab:bg-page-canvas/80",
-              isDragging && "opacity-60",
-            )}
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute inset-x-0 rounded-lg transition-colors",
+            compact ? "inset-y-1" : "inset-y-1.5",
+            isActive
+              ? v1 === true
+                ? "bg-page-canvas shadow-surface ring-hairline ring-page-border"
+                : v1 === false
+                  ? "bg-sidebar-accent"
+                  : "bg-page-canvas shadow-surface ring-1 ring-surface-border"
+              : v1 === true
+                ? "bg-page-canvas/55 group-hover/tab:bg-page-canvas/85"
+                : v1 === false
+                  ? "bg-transparent group-hover/tab:bg-sidebar-accent/55"
+                  : "bg-page-canvas/50 group-hover/tab:bg-page-canvas/80",
+            isDragging && "opacity-60",
+          )}
         />
         <ContextMenu>
           <TooltipHint label={tab.pinned ? tabName : undefined} side="bottom">
             <ContextMenuTrigger render={tabButton} />
           </TooltipHint>
           <ContextMenuContent>
-            {issueWindowPath && (
+            {entityWindowPath && (
               <>
+                {entityWindowPath.kind === "doc" && (
+                  <ContextMenuItem onClick={handleOpenInNewTab}>
+                    <ExternalLink />
+                    {openTabLabel}
+                  </ContextMenuItem>
+                )}
                 <ContextMenuItem onClick={handleOpenAsWindow}>
                   <AppWindow />
                   {openWindowLabel}
@@ -497,17 +545,8 @@ function SortableTabItemView({
               </>
             )}
             <ContextMenuItem onClick={() => togglePin(tab.id)}>
-              {tab.pinned ? (
-                <>
-                  <PinOff />
-                  {pinLabel}
-                </>
-              ) : (
-                <>
-                  <Pin />
-                  {pinLabel}
-                </>
-              )}
+              <PinToggleIcon pinned={Boolean(tab.pinned)} />
+              {pinLabel}
             </ContextMenuItem>
             <ContextMenuItem onClick={handleCopyLink}>
               <Link2 />
@@ -652,6 +691,7 @@ function NewTabButton() {
 export function TabBar({
   host = {},
   compact = false,
+  v1,
 }: {
   host?: TabBarHostCapabilities;
   /**
@@ -659,6 +699,8 @@ export function TabBar({
    * identifier, and the open chats as tabs beside the page tabs.
    */
   compact?: boolean;
+  /** V1 desktop top bar chrome. */
+  v1?: boolean;
 } = {}) {
   const group = useActiveGroup();
   const { prefetch } = useNavigation();
@@ -797,6 +839,7 @@ export function TabBar({
                     host={host}
                     prefetch={handlePrefetch}
                     compact={compact}
+                    v1={v1}
                     isActive={tab.id === activeTabId}
                     isOnly={tabs.length === 1}
                     canCloseOthers={tabs.some(

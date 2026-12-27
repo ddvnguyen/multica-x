@@ -4,6 +4,8 @@ export type { Issue, IssueStatus, BuiltInIssueStatus, IssuePriority, IssueAssign
   IssueUnread,
   IssueLatestRunStamp,
   IssueRunFailoverFrom,
+  IssueTreeNode,
+  IssueTreeResponse,
 } from "./issue";
 export type {
   IssueStatusCategory,
@@ -33,6 +35,7 @@ export type {
 } from "./issue-workflow";
 export type {
   Agent,
+  AgentDetail,
   AgentConversationStarter,
   AgentStatus,
   AgentRuntimeMode,
@@ -97,6 +100,7 @@ export type {
   Skill,
   SkillSummary,
   SkillVisibility,
+  AgentSkillRef,
   AgentSkillSummary,
   DisabledRuntimeSkill,
   SetAgentRuntimeSkillEnabledRequest,
@@ -165,6 +169,21 @@ export type {
   AccountDeletionErrorCode,
 } from "./account-deletion";
 export type {
+  TwoFactorMethod,
+  TwoFactorCodeMethod,
+  TwoFactorChallenge,
+  TwoFactorVerification,
+  TwoFactorSetupAuthorization,
+  TwoFactorStatus,
+  TwoFactorPasskey,
+  TwoFactorTotpSetup,
+  TwoFactorErrorCode,
+  PasskeyCeremony,
+  PasskeyCredentialJSON,
+  PasskeyRegistration,
+  PasskeySignInAnswer,
+} from "./two-factor";
+export type {
   PluginInstallation,
   PluginConfigField,
   PluginConfigFieldType,
@@ -187,9 +206,9 @@ export type {
   PluginInvocation,
   PluginMCPTool,
 } from "./plugin";
-export type { InboxItem, InboxSeverity, InboxItemType, InboxWorkspaceUnread, ArchivedInboxPage, ArchivedInboxFacets, SnoozedInboxIssue } from "./inbox";
+export type { InboxItem, InboxSeverity, InboxItemType, InboxWorkspaceUnread, InboxUnarchiveResult, ArchivedInboxPage, ArchivedInboxFacets, SnoozedInboxIssue } from "./inbox";
 export type { AutoArchiveKey, NotificationGroupKey, NotificationGroupValue, NotificationPreferences, NotificationPreferenceResponse, OthersIssuesValue } from "./notification-preference";
-export type { AgentQuestion, AgentQuestionAnswer, AgentQuestionAnswerItem, AgentQuestionFields, AgentQuestionItem, AgentQuestionOption, Comment, CommentType, CommentAuthorType, CommentSupplementReceipt, CommentSupplementStatus, CommentTriggerPreview, CommentTriggerPreviewAgent, CommentTriggerSource, CommentTriggerOutcome, CommentTriggerStatus, Reaction } from "./comment";
+export type { AgentQuestion, AgentQuestionAnnotation, AgentQuestionAnswer, AgentQuestionAnswerItem, AgentQuestionFields, AgentQuestionItem, AgentQuestionOption, Comment, CommentReplyAction, CommentReplyActionFields, CommentType, CommentAuthorType, CommentSupplementReceipt, CommentSupplementStatus, CommentTriggerPreview, CommentTriggerPreviewAgent, CommentTriggerSource, CommentTriggerOutcome, CommentTriggerStatus, Reaction } from "./comment";
 export type { IssueDecisionRecord } from "./issue-decision-record";
 export type { Label, LabelResourceType, CreateLabelRequest, UpdateLabelRequest, ListLabelsResponse, IssueLabelsResponse, ResourceLabelsResponse } from "./label";
 export type { IssueProperty, IssuePropertyType, ScalarIssuePropertyType, ListIssuePropertyType, IssuePropertyOption, IssuePropertyConfig, IssuePropertyValue, IssuePropertyValues, CreatePropertyRequest, UpdatePropertyRequest, ListPropertiesResponse, IssuePropertiesResponse, IssuePropertyActorKind, IssuePropertyActorRef, PropertyFilterOp, PropertyOperatorFilter, PropertyFilterValue } from "./property";
@@ -233,7 +252,9 @@ export type {
   ChatMessagesPage,
   ChatPendingTask,
   ChatQueuedTask,
+  ChatSendOptions,
   PrioritizeQueuedChatTaskResponse,
+  ReorderQueuedChatTasksResponse,
   PendingChatTaskItem,
   PendingChatTasksResponse,
   HasPendingChatTasksResponse,
@@ -242,6 +263,7 @@ export type {
   CancelledChatMessage,
   CancelTaskResponse,
   ChatDraftRestore,
+  ChatQuotedMessage,
   ChatDraftRestoresResponse,
   ChatWakeup,
   ChatWakeupKind,
@@ -255,11 +277,10 @@ export type {
   ProjectVisibility,
   ProjectMember,
   ProjectProgress,
-  ProjectProgressAssignee,
-  ProjectProgressPoint,
-  ProjectProgressForecast,
-  ProjectProgressDetail,
-  ProjectProgressLabel,
+  CheckinDailyTime,
+  CheckinQuietHours,
+  ProjectCheckinStatus,
+  CompactProjectChatResponse,
   ProjectActivityEntry,
   ProjectActivityPage,
   ListProjectMembersResponse,
@@ -268,6 +289,7 @@ export type {
   ProjectPriority,
   CreateProjectRequest,
   UpdateProjectRequest,
+  EditProjectDescriptionRequest,
   ListProjectsResponse,
   ArchiveProjectResponse,
   ProjectResource,
@@ -399,6 +421,7 @@ export type {
 } from "./telegram";
 export type {
   Autopilot,
+  AutopilotSchedule,
   AutopilotStatus,
   AutopilotExecutionMode,
   AutopilotAssigneeType,
@@ -449,6 +472,12 @@ export type {
   SquadHandoffMode,
   SquadBrief,
   SquadBriefsResponse,
+  SquadExportSummary,
+  SquadExportMember,
+  SquadExportSkill,
+  SquadExportPreview,
+  ExportSquadRequest,
+  ExportSquadResult,
 } from "./squad";
 export { SQUAD_HANDOFF_ROUND_LIMIT, SQUAD_HANDOFF_DAILY_LIMIT } from "./squad";
 export type {
@@ -490,6 +519,7 @@ export type {
   WorkspaceAutopilotAddonCheckoutStatus,
   WorkspaceAutopilotAddonCheckout,
   WorkspacePlanChangeHold,
+  WorkspaceScheduledPlanChange,
   WorkspaceTrial,
   WorkspaceTrialState,
   CreateWorkspaceSubscriptionCheckoutRequest,
@@ -510,11 +540,14 @@ export type {
   WorkspaceFeatureLimits,
   MemberLimit,
   GuestLimit,
+  StorageCleanupOption,
+  StorageCleanupPreview,
+  StorageCleanupResult,
   StorageUsage,
   AppCallUsage,
   AppCallMemberUsage,
 } from "./billing";
-export type { IssueWakeup, IssueWakeupInput, SystemWakeup, WorkspaceSystemWakeup, WakeupPreview, IssueWakeupSummaryRow, WakeupCondition, WakeupPausedReason, WakeupRun, PausedWakeup, WakeupSource } from "./issue-wakeup";
+export type { IssueWakeup, IssueWakeupInput, SystemWakeup, WorkspaceSystemWakeup, WakeupPreview, IssueWakeupSummaryRow, IssueWaitingSource, IssueWaitingSummaryRow, WakeupCondition, WakeupPausedReason, WakeupRun, PausedWakeup, WakeupSource } from "./issue-wakeup";
 
 export type { Question, QuestionOption, QuestionStatus } from "./question";
 

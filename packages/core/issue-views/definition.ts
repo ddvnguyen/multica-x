@@ -52,6 +52,7 @@ export function issueViewDefinitionFromState(state: IssueViewState): IssueViewDe
       listShowSelectBox: state.listShowSelectBox,
       viewMode: state.viewMode,
       grouping: state.grouping,
+      listGrouping: state.listGrouping,
       sortBy: state.sortBy,
       sortDirection: state.sortDirection,
       cardProperties: state.cardProperties,
