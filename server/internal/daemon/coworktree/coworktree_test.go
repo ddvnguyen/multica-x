@@ -229,6 +229,29 @@ func TestSeamShimFailureAfterBranchCreationFallsBackToStock(t *testing.T) {
 	}
 }
 
+func TestSeamCancelledProbeKeepsExistingBranch(t *testing.T) {
+	root := t.TempDir()
+	repo, wt := filepath.Join(root, "repo"), filepath.Join(root, "wt")
+	for _, args := range [][]string{
+		{"init", "-q", repo},
+		{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "base"},
+		{"-C", repo, "branch", "keep"},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	runner := &recordingRunner{err: context.Canceled}
+	seam := NewSeam(Settings{Mode: ModePath, BinaryPath: writeFakeBinary(t, root, "#!/bin/sh\n")}, runner.fn()).
+		WithReflinkProbe(func(string) bool { return true })
+	_, _ = seam.Add(ctx, repo, wt, []string{"-b", "keep", wt, "HEAD"}, nil, func() error { return ctx.Err() })
+	if out, err := exec.Command("git", "-C", repo, "show-ref", "--verify", "refs/heads/keep").CombinedOutput(); err != nil {
+		t.Fatalf("existing branch was deleted: %s", out)
+	}
+}
+
 func TestSeamShimFailureAndStockFailurePropagates(t *testing.T) {
 	dir := t.TempDir()
 	bin := writeFakeBinary(t, dir, "#!/bin/sh\nexit 3\n")
