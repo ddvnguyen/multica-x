@@ -505,9 +505,7 @@ function isOptionalPropSet(
   }
 }
 
-// Epic helpers live in ./epic-stage (pure, UI-free so node tests can import
-// them without pulling the whole detail view). Re-exported here so existing
-// imports keep working.
+// Epic helpers live in ./epic-stage (pure, UI-free); re-exported here.
 import { groupSubIssuesByStage, epicStageSummary } from "./epic-stage";
 export { groupSubIssuesByStage, epicStageSummary };
 
@@ -1412,8 +1410,7 @@ export function IssueDetailSkeleton({
 export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = true, layoutId = ISSUE_DETAIL_LAYOUT_ID, highlightCommentId: linkedCommentId, highlightRequestToken: linkedRequestToken, highlightRequestPending = false, onHighlightLanded, highlightAppRequestId, leadingAction, variant = "page", threadHeader, trailingActions, dialogWide = false, readsInbox = true, openDeliverable, onDeliverableLinkDone }: IssueDetailProps) {
   const isDialog = variant === "dialog";
   const isThread = variant === "thread";
-  // Threads render single-column like a peek (no properties sidebar), but
-  // keep the minimap rail below.
+  // Threads render single-column like a peek, keeping the minimap rail.
   const isPeek = variant === "peek" || isDialog || isThread;
   // M-920: the Wide dialog keeps the desktop properties sidebar; every other
   // peek-like host stays single-column.
@@ -1912,11 +1909,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // versa). Not persisted, matches the resolved-thread behaviour above.
   const [expandedActivityIds, setExpandedActivityIds] = useState<Set<string>>(() => new Set());
   const [collapsedActivityIds, setCollapsedActivityIds] = useState<Set<string>>(() => new Set());
-  // Block IDs where the user has explicitly chosen to also reveal the older
-  // (pre-last-8) entries within the trailing block. Kept independent of the
-  // expanded/collapsed sets so collapsing then re-expanding preserves the
-  // "show all" choice, and so the choice survives the block losing its
-  // trailing position when a new comment lands after it.
+  // Block IDs where the user explicitly reveals older (pre-last-8) entries;
+  // kept apart from the expand/collapse sets so a later comment landing on
+  // the block keeps the "show all" choice.
   const [showOlderActivityIds, setShowOlderActivityIds] = useState<Set<string>>(() => new Set());
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all");
   const cancelActiveLandingRef = useRef<(() => void) | null>(null);
@@ -2044,10 +2039,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useMarkIssueReadWhileViewing(wsId, issue?.id ?? "");
   useMarkIssueInboxReadWhileViewing(wsId, issue?.id ?? "", readsInbox);
   const descriptionSourceId = `description:${id}`;
-  // Autopilot-created issues fold their description behind a disclosure block
-  // by default. Keep expansion state local (so toggling it never mutates
-  // Yjs/DB); reset when navigating between issues and auto-expand when a
-  // description annotation draft exists or Cmd+F / annotation click targets it.
+  // Autopilot-created issues fold their description by default (local state,
+  // never Yjs/DB); reset on issue change, auto-expand for drafts/Cmd+F.
   const [autopilotDescExpanded, setAutopilotDescExpanded] = useState(false);
   const [autopilotDescInstantReveal, setAutopilotDescInstantReveal] = useState(false);
   useEffect(() => {
@@ -2450,8 +2443,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return { discussionCount: discussion, processEventCount: processEvents };
   }, [ungroupedItems]);
   const showTimelineFilter = discussionCount > 0 && processEventCount > 0;
-  // Threads are a chat-like surface: they never show the Activity stream,
-  // so force the comments-only filter there regardless of the (hidden) tabs.
+  // Threads never show the Activity stream, so force comments-only there.
   const effectiveTimelineFilter: TimelineFilter = isThread
     ? "comments"
     : !showTimelineFilter
