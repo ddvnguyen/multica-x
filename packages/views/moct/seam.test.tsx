@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { callJson } from "./seam";
 

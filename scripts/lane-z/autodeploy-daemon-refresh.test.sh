@@ -11,8 +11,12 @@ trap 'rm -rf "$SANDBOX"' EXIT
 
 export LANE_ROOT="$SANDBOX/lane"
 export LANE_HOME="$SANDBOX/home"
+export HOME="$SANDBOX/home"
+export UNIT_DIR="$SANDBOX/home/.config/systemd/user"
+mkdir -p "$UNIT_DIR"
 export MULTICA_Z_PROFILE=z
 export MULTICA_DAEMON_Z_UNIT=multica-daemon-z.service
+export MULTICA_Z_DAEMON_ENABLED=1
 mkdir -p "$LANE_ROOT/multica-be/current/bin" "$LANE_ROOT/data" "$LANE_HOME"
 
 TARGET_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

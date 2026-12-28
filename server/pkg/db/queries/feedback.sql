@@ -1,6 +1,14 @@
 -- name: CreateFeedback :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete) without making
+-- it a condition: feedback outlives its workspace, which teardown detaches
+-- (DeleteWorkspaceAdministration), so feedback naming a workspace that is gone
+-- is kept with no workspace, as if it had been written just before.
 INSERT INTO feedback (user_id, workspace_id, message, metadata, type, severity)
-VALUES ($1, sqlc.narg(workspace_id), $2, $3, sqlc.narg('type'), sqlc.narg('severity'))
+VALUES (
+    $1,
+    (SELECT workspace.id FROM workspace WHERE workspace.id = sqlc.narg(workspace_id) FOR KEY SHARE),
+    $2, $3, sqlc.narg('type'), sqlc.narg('severity')
+)
 RETURNING *;
 
 -- name: CreateFeedbackWithScreenshot :one
@@ -8,7 +16,11 @@ RETURNING *;
 -- object path and the retention deadline (created+60d, or triaged_at+3d once
 -- the linked card leaves triage).
 INSERT INTO feedback (user_id, workspace_id, message, metadata, type, severity, screenshot_path, purge_after)
-VALUES ($1, sqlc.narg(workspace_id), $2, $3, sqlc.narg('type'), sqlc.narg('severity'), sqlc.narg('screenshot_path'), sqlc.narg('purge_after'))
+VALUES (
+    $1,
+    (SELECT workspace.id FROM workspace WHERE workspace.id = sqlc.narg(workspace_id) FOR KEY SHARE),
+    $2, $3, sqlc.narg('type'), sqlc.narg('severity'), sqlc.narg('screenshot_path'), sqlc.narg('purge_after')
+)
 RETURNING *;
 
 -- name: GetFeedback :one

@@ -791,7 +791,7 @@ export function PlanReviewPanel({
       aria-label={plan.title}
       data-agent-plan={plan.status}
       data-plan-review={plan.id}
-      className="rounded-md border border-border bg-muted/40 px-3 py-2.5"
+      className="rounded-md border border-border bg-muted/40 px-3 py-2"
     >
       <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
         <p className="flex min-w-0 items-center gap-1.5 text-caption font-medium text-foreground">
@@ -1067,7 +1067,7 @@ export function PlanReviewPanel({
       )}
       {/* M-348: the thread list sits below the plan, closed by default, so it
           never narrows the reading column. */}
-      <div className="mt-2.5 border-t border-border pt-2">
+      <div className="mt-2 border-t border-border pt-2">
         <button
           type="button"
           aria-expanded={commentsOpen}
@@ -1123,7 +1123,7 @@ export function PlanReviewPanel({
         // An older revision shows no verdict row and no draft line: the
         // banner above is its whole status.
         viewingOld !== true && (
-          <p className="mt-2.5 text-caption text-muted-foreground">
+          <p className="mt-2 text-caption text-muted-foreground">
             {plan.status === "changes_requested"
               ? tMoct(($) => $.issues.ask_plan.plan_changes_requested)
               : tMoct(($) => $.issues.ask_plan.plan_draft)}
@@ -1203,7 +1203,7 @@ export function PlanReviewPanel({
             </p>
           )}
 
-          <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2">
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
             {error === null && <AskSubmitHint id={`${planDraftKey}-submit`} />}
             <Button
               size="xs"

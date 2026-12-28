@@ -286,7 +286,8 @@
       "sub_issues_show_less": "Contraer",
       "sub_issues_show_more_one": "Mostrar {{count}} más",
       "sub_issues_show_more_other": "Mostrar {{count}} más",
-      "unpin_tooltip": "Dejar de fijar de la barra lateral"
+      "unpin_tooltip": "Dejar de fijar de la barra lateral",
+      "add_property_action": "Añadir propiedad"
     },
     "dialog": {
       "close": "Cerrar",

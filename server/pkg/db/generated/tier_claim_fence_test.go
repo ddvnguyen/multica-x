@@ -15,9 +15,8 @@ import (
 // DB in CI through the claim path.
 func TestClaimFence_TierCarveOutPresent(t *testing.T) {
 	queued := map[string]string{
-		"ClaimAgentTask":                      claimAgentTask,
-		"ListQueuedClaimCandidatesByRuntime":  listQueuedClaimCandidatesByRuntime,
-		"ListQueuedClaimCandidatesByRuntimes": listQueuedClaimCandidatesByRuntimes,
+		"ClaimAgentTask":                     claimAgentTask,
+		"ListQueuedClaimCandidatesByRuntime": listQueuedClaimCandidatesByRuntime,
 	}
 	for name, sql := range queued {
 		if !strings.Contains(sql, "atq.tier_id IS NOT NULL") {

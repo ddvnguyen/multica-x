@@ -14,6 +14,7 @@ vi.mock("../onboarding", () => ({ SourceBackfillModal: () => null }));
 vi.mock("../billing/trial-notices", () => ({ WorkspaceTrialNotices: () => null }));
 vi.mock("./app-shell-context", () => ({
   AppShellProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  useV1DocsTreeVisible: () => false,
 }));
 vi.mock("./app-rail", () => ({ AppRail: () => <nav data-testid="rail" /> }));
 vi.mock("./bottom-bar", () => ({ AppBottomBar: () => <footer data-testid="bottom-bar" /> }));
@@ -27,6 +28,15 @@ vi.mock("./workspace-presence-prefetch", () => ({ WorkspacePresencePrefetch: () 
 vi.mock("./global-shortcuts", () => ({ GlobalShortcuts: () => null }));
 vi.mock("@multica/ui/components/ui/sidebar", () => ({
   SidebarProvider: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("./preference-save-failure-toast", () => ({
+  PreferenceSaveFailureToast: () => null,
+}));
+vi.mock("../projects/components/project-chat-activity", () => ({
+  ProjectActivityProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => null,
 }));
 
 describe("DashboardLayout", () => {

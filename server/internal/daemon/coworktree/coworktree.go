@@ -20,10 +20,13 @@ package coworktree
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -144,6 +147,8 @@ type Seam struct {
 	settings Settings
 	runner   Runner
 	probe    ReflinkProbe
+	// sameDevice reports whether two paths share a filesystem.
+	sameDevice func(a, b string) bool
 
 	binOnce sync.Once
 	binPath string
@@ -157,7 +162,7 @@ func NewSeam(settings Settings, runner Runner) *Seam {
 	if runner == nil {
 		runner = DefaultRunner
 	}
-	return &Seam{settings: settings, runner: runner, probe: probeReflink}
+	return &Seam{settings: settings, runner: runner, probe: probeReflink, sameDevice: sameDevice}
 }
 
 // WithReflinkProbe overrides the capability probe. Tests use it to exercise
@@ -190,7 +195,7 @@ const (
 
 // Add creates one worktree. addArgs is the argument list AFTER "worktree
 // add" of the stock command — e.g. {"-b", "agent/x", path, "HEAD"} — and the
-// shim receives the identical arguments (verified against v0.1.1). The stock
+// shim receives "add" followed by the identical arguments. The stock
 // path runs "git -C <gitRoot> worktree add <addArgs...>" via stock.
 //
 // The shim is tried only when the flag allows it, the binary resolves, and
@@ -208,7 +213,17 @@ func (s *Seam) Add(ctx context.Context, gitRoot, worktreePath string, addArgs []
 	if !s.reflinkOK(worktreePath) {
 		return ResultStock, stock()
 	}
-	out, err := s.runner(ctx, bin, gitRoot, addArgs, GitEnv(env))
+	dir, donated := s.donorFor(gitRoot, worktreePath, addArgs)
+	if !donated {
+		dir = gitRoot
+	}
+	branch := newBranch(ctx, gitRoot, addArgs, env)
+	out, err := s.runner(ctx, bin, dir, append([]string{"add"}, addArgs...), GitEnv(env))
+	if err == nil && donated {
+		if cfgErr := resetWorktreeConfig(gitRoot, worktreePath); cfgErr != nil {
+			err, out = cfgErr, []byte(cfgErr.Error())
+		}
+	}
 	if err == nil {
 		return ResultCow, nil
 	}
@@ -216,12 +231,51 @@ func (s *Seam) Add(ctx context.Context, gitRoot, worktreePath string, addArgs []
 	// Stock add would then fail with "already exists", masking the real
 	// problem, so remove what the shim provably left — a path whose .git
 	// points at another repository belongs to someone else and is kept.
-	removePartialCheckout(gitRoot, worktreePath)
+	slog.Warn("git-coworktree failed, using git worktree add", "path", worktreePath, "error", err, "output", strings.TrimSpace(string(out)))
+	// Cleanup must run even when the failure was ctx being cancelled.
+	cleanup := context.WithoutCancel(ctx)
+	removePartialCheckout(commonDir(cleanup, gitRoot, env), worktreePath)
+	if branch != "" && branchExists(cleanup, gitRoot, branch, env) {
+		// The shim created it, and stock "add -b" refuses an existing branch.
+		if out, err := gitIn(cleanup, gitRoot, env, "branch", "-D", branch); err != nil {
+			slog.Warn("delete branch left by git-coworktree", "branch", branch, "error", err, "output", strings.TrimSpace(string(out)))
+		}
+	}
 	if stockErr := stock(); stockErr != nil {
 		return ResultStock, fmt.Errorf("git-coworktree failed (%v), and git worktree add failed too: %w",
 			strings.TrimSpace(string(out)), stockErr)
 	}
 	return ResultStock, nil
+}
+
+// newBranch returns the branch "-b" asks the add to create, or "" when there
+// is none or it is not known to be absent: only a branch this call creates
+// may be deleted.
+func newBranch(ctx context.Context, gitRoot string, addArgs []string, env []string) string {
+	i := slices.Index(addArgs, "-b")
+	if i < 0 || i+1 >= len(addArgs) || !branchAbsent(ctx, gitRoot, addArgs[i+1], env) {
+		return ""
+	}
+	return addArgs[i+1]
+}
+
+func branchExists(ctx context.Context, gitRoot, branch string, env []string) bool {
+	_, err := gitIn(ctx, gitRoot, env, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil
+}
+
+// branchAbsent is true only when show-ref says so (exit status 1). A cancelled
+// or unrunnable probe proves nothing, and deleting on it could drop commits.
+func branchAbsent(ctx context.Context, gitRoot, branch string, env []string) bool {
+	_, err := gitIn(ctx, gitRoot, env, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 1
+}
+
+func gitIn(ctx context.Context, gitRoot string, env []string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", gitRoot}, args...)...)
+	cmd.Env = GitEnv(env)
+	return cmd.CombinedOutput()
 }
 
 // resolve finds the binary for this Seam's mode, memoising PATH lookups.
@@ -273,10 +327,20 @@ func (s *Seam) reflinkOK(worktreePath string) bool {
 	return ok
 }
 
+// commonDir returns the repository directory that holds gitRoot's worktree
+// registrations: gitRoot itself when bare, its .git otherwise.
+func commonDir(ctx context.Context, gitRoot string, env []string) string {
+	out, err := gitIn(ctx, gitRoot, env, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return gitRoot
+	}
+	return resolveUnder(gitRoot, strings.TrimSpace(string(out)))
+}
+
 // removePartialCheckout removes a failed shim attempt's leftovers: the
 // checkout directory when its registration proves it belongs to this repo,
 // and that registration. Mirrors repocache.removePartialWorktree.
-func removePartialCheckout(gitRoot, worktreePath string) {
+func removePartialCheckout(gitDir, worktreePath string) {
 	adminDir, ok := worktreeAdminDir(worktreePath)
 	if !ok {
 		// No registration file: the shim may still have written plain files.
@@ -287,7 +351,7 @@ func removePartialCheckout(gitRoot, worktreePath string) {
 		_ = os.RemoveAll(worktreePath)
 		return
 	}
-	if samePath(filepath.Dir(adminDir), filepath.Join(gitRoot, "worktrees")) {
+	if samePath(filepath.Dir(adminDir), filepath.Join(gitDir, "worktrees")) {
 		if owner, ok := worktreeRegistrationOwner(adminDir); ok && samePath(owner, worktreePath) {
 			_ = os.RemoveAll(worktreePath)
 			_ = os.RemoveAll(adminDir)

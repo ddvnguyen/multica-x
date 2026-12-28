@@ -192,6 +192,7 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 	if reason == ReasonBlockedByIssue && !suppressRun {
 		h.noteTriggerFailure(r.Context(), issue, issueRunBlockedByIssueNotice, pgtype.UUID{})
 	}
+	h.recordUpdateIssueAgentTokenActing(r.Context(), workspaceID, uuidToString(issue.ID), status)
 	return &IssueRunOutcome{
 		TargetType: issue.AssigneeType.String,
 		TargetID:   uuidToString(issue.AssigneeID),

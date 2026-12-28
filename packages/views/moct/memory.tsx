@@ -851,7 +851,7 @@ function RecordDetail({
               <Status value="This record has no body" />
             </SettingsRow>
           ) : (
-            <div className="px-4 py-3.5">
+            <div className="px-4 py-3">
               <pre
                 data-memory-body
                 className="whitespace-pre-wrap break-words font-sans text-body text-foreground"

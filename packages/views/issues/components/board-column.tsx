@@ -22,6 +22,7 @@ import type {
   Project,
 } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -126,6 +127,7 @@ export const BoardColumn = memo(function BoardColumn({
   childProgressMap,
   projectMap,
   totalCount,
+  isLoading = false,
   footer,
   projectId,
   onCreateIssue,
@@ -139,10 +141,12 @@ export const BoardColumn = memo(function BoardColumn({
   childProgressMap?: Map<string, ChildProgress>;
   projectMap?: Map<string, Project>;
   totalCount?: number;
+  isLoading?: boolean;
   footer?: ReactNode;
   /** When set, the per-column "+" pre-fills the project on the create form. */
   projectId?: string;
-  onCreateIssue?: (defaults: IssueCreateDefaults) => void;
+  /** null while the viewer's role resolves; undefined when creation is not offered. */
+  onCreateIssue?: ((defaults: IssueCreateDefaults) => void) | null;
   sortLabel?: string | null;
   /** Collapse this column into a slim strip. */
   onCollapse?: () => void;
@@ -232,7 +236,7 @@ export const BoardColumn = memo(function BoardColumn({
         childProgress={childProgressMap?.get(issue.id)}
         project={
           issue.project_id && issue.project_id !== projectId
-            ? projectMap?.get(issue.project_id)
+            ? (projectMap ? projectMap.get(issue.project_id) : null)
             : undefined
         }
         disableSorting={!!sortLabel}
@@ -279,7 +283,7 @@ export const BoardColumn = memo(function BoardColumn({
           </motion.div>
         )}
       </AnimatePresence>
-      <div className="mb-2 flex items-center justify-between gap-2 px-1.5">
+      <div className="mb-2 flex min-h-7 items-center justify-between gap-2 px-1.5">
         <BoardGroupHeading group={group} count={totalCount ?? issueIds.length} />
 
         {/* Right: step handler + collapse + add + menu */}
@@ -305,7 +309,8 @@ export const BoardColumn = memo(function BoardColumn({
               header per column and almost none of these menus/tooltips are
               ever opened — eagerly mounting them dominated surface mount
               cost (DeferredPopup / DeferredTooltip). */}
-          {status && (
+          {/* "+" sits to its right, so wait until that slot is settled. */}
+          {status && onCreateIssue !== null && (
             <DeferredPopup
               ariaHasPopup="menu"
               tooltip={tMoct(($) => $.issues.board.column_actions)}
@@ -512,11 +517,26 @@ export const BoardColumn = memo(function BoardColumn({
             </SortableContext>
           ) : (
             <>
-              {issueIds.length === 0 && (
+              {issueIds.length === 0 && isLoading && (totalCount ?? 0) > 0 ? (
+                <div data-slot="board-column-loading" aria-busy="true" className="pointer-events-none">
+                  {Array.from({ length: Math.min(totalCount ?? 1, 3) }).map((_, index) => (
+                    <div key={index} className={index === 0 ? undefined : "pt-[var(--board-card-gap,var(--space-xs,0.5rem))]"}>
+                      <div className="rounded-lg border-[0.5px] border-surface-border bg-surface p-3">
+                        <div className="flex h-4 items-center">
+                          <Skeleton className="h-3 w-14" />
+                        </div>
+                        <div className="mt-1 flex h-5 items-center">
+                          <Skeleton className="h-3.5 w-4/5" />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : issueIds.length === 0 ? (
                 <p className="py-8 text-center text-caption text-muted-foreground">
                   {t(($) => $.board.empty_column)}
                 </p>
-              )}
+              ) : null}
               {footer}
             </>
           )}

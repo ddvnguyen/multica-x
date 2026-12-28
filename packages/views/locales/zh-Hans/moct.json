@@ -277,7 +277,8 @@
       "section_details": "详情",
       "sub_issues_show_less": "收起",
       "sub_issues_show_more_other": "再显示 {{count}} 条",
-      "unpin_tooltip": "从侧边栏取消固定"
+      "unpin_tooltip": "从侧边栏取消固定",
+      "add_property_action": "添加属性"
     },
     "dialog": {
       "close": "关闭",

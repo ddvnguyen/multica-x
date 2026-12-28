@@ -575,6 +575,11 @@ if [ "$(release_sha)" = "$SHA" ]; then
   # M-301: a previous deploy may have deferred the daemon refresh because a
   # task was running. Complete it now (no interruption) so the daemon advances
   # to the deployed release without a manual restart.
+  # M-1219: skip entirely when disabled or masked (no health wait, no fail).
+  if ! daemon_unit_managed; then
+    log "daemon refresh skipped (disabled or masked; one daemon per host)"
+    exit 0
+  fi
   if daemon_runs_release "$(daemon_health_json)" "$SHA" && [ ! -f "$(daemon_refresh_pending_file)" ]; then
     log "daemon z already running ${SHA:0:9}; nothing to do"
     exit 0
@@ -782,12 +787,17 @@ step "daemon-refresh"
 # active on the deployed build. Safe: never interrupts an active task (defers
 # and retries). A deferral is not a deploy failure — the lane backend is healthy
 # and the daemon's auto-reload/M-232 recovery handles the eventual restart.
-if ! refresh_lane_daemon_after_deploy "$SHA"; then
-  health="$(daemon_health_json)"
-  if daemon_is_idle "$health"; then
-    fail "daemon refresh did not reach ${SHA:0:9} after restart"
+# M-1219: one daemon per host — skip when disabled or masked (no health wait/fail).
+if ! daemon_unit_managed; then
+  log "daemon refresh skipped (disabled or masked; one daemon per host)"
+else
+  if ! refresh_lane_daemon_after_deploy "$SHA"; then
+    health="$(daemon_health_json)"
+    if daemon_is_idle "$health"; then
+      fail "daemon refresh did not reach ${SHA:0:9} after restart"
+    fi
+    log "daemon refresh deferred (busy); deploy remains healthy, will retry next tick"
   fi
-  log "daemon refresh deferred (busy); deploy remains healthy, will retry next tick"
 fi
 
 # pnpm can replace the published sidebar-right package during profile repair.

@@ -7,14 +7,12 @@ import { defaultStorage } from "../../platform/storage";
 /** The issue sidebar's sections, in their default order. */
 export const ISSUE_SIDEBAR_SECTIONS = [
   "properties",
+  // Fork-owned: the ask/plan questions a run is parked on. Kept high in the
+  // default order so open decisions stay visible right below properties.
+  "open_questions",
   "quick_actions",
   "wakeups",
   "plugins",
-  "parent",
-  // Fork-owned: the ask/plan questions a run is parked on. Kept high in the
-  // default order, right under the parent card.
-  "open_questions",
-  "duplicates",
   "relations",
   "pull_requests",
   "environments",

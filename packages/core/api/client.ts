@@ -1,7 +1,16 @@
-import { DecisionDetailSchema, DecisionResponseReceiptSchema, DecisionsPageSchema, type DecisionDetail, type DecisionResponseReceipt, type DecisionsPage, type DecisionsParams } from "../decisions/schema";
-import { z, type ZodType } from "zod";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
+import type {
+  PasskeyCeremony,
+  PasskeyCredentialJSON,
+  PasskeyRegistration,
+  PasskeySignInAnswer,
+  TwoFactorPasskey,
+  TwoFactorSetupAuthorization,
+  TwoFactorStatus,
+  TwoFactorTotpSetup,
+  TwoFactorVerification,
+} from "../types/two-factor";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
 import {
   DocSchema,
@@ -31,10 +40,11 @@ import type {
   UpdateDocRequest,
   CreateDocFolderRequest,
 } from "../types/doc";
+import type { ZodType } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
-import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, PausedWakeup, SystemWakeup, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
+import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, IssueWaitingSummaryRow, PausedWakeup, SystemWakeup, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
 import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue-wakeup";
-import { WorkspaceWakeupPageSchema, IssueWakeupSchema, IssueWakeupSummaryRowSchema, PausedWakeupSchema, SystemWakeupSchema, WakeupRunSchema, WorkspaceSystemWakeupSchema } from "./schemas";
+import { WorkspaceWakeupPageSchema, IssueWakeupSchema, IssueWakeupSummaryRowSchema, IssueWaitingSummaryRowSchema, PausedWakeupSchema, SystemWakeupSchema, WakeupRunSchema, WorkspaceSystemWakeupSchema } from "./schemas";
 import { archivedInboxQuery, type ArchivedInboxFilters } from "../inbox/filters";
 import type { ArchivedInboxPage, ArchivedInboxFacets } from "../types/inbox";
 import { parseQoderConnection, parseQoderCatalog, type QoderInput } from "../runtimes/qoder-schema";
@@ -49,12 +59,12 @@ import type {
   BatchIssuePropertyOps,
   BatchUpdateIssuesResponse,
   IssueDuplicates,
+  IssueTreeResponse,
   ListIssuesResponse,
   SearchIssuesResponse,
   SearchProjectsResponse,
   SearchIndexManifest,
   SearchIndexSnapshotPage,
-  Question,
   SearchIndexChanges,
   UpdateMeRequest,
   CreateMemberRequest,
@@ -67,6 +77,7 @@ import type {
   IssueTableRowsRequest,
   IssueTableRowsResponse,
   Agent,
+  AgentDetail,
   MikaBootstrapResponse,
   CreateAgentRequest,
   AgentBuilderRuntimeSwitch,
@@ -87,16 +98,16 @@ import type {
   WorkspaceWorkingAgentType,
   AgentRuntime,
   RuntimeProfile,
-  WorkspaceAccount,
-  CreateWorkspaceAccountRequest,
-  UpdateWorkspaceAccountRequest,
   CreateRuntimeProfileRequest,
   UpdateRuntimeProfileRequest,
   InboxItem,
   InboxWorkspaceUnread,
+  InboxUnarchiveResult,
   SnoozedInboxIssue,
   IssueSubscriber,
   IssueUnread,
+  AgentQuestionAnnotation,
+  AgentQuestionAnswerItem,
   Comment,
   CommentTriggerPreview,
   IssueTriggerPreview,
@@ -106,13 +117,6 @@ import type {
   Workspace,
   WorkspaceRepo,
   WorkspaceMcpServer,
-  ModelTier,
-  ModelTierInput,
-  ModelTierMember,
-  ModelTierMemberInput,
-  TierRole,
-  RoleCompositionPreview,
-  AgentPreset,
   MemberWithUser,
   User,
   Skill,
@@ -133,8 +137,6 @@ import type {
   ListMcpCallLogsResponse,
   McpOAuthGrant,
   RuntimeUsage,
-  FreebuffAccount,
-  FreebuffAccounts,
   RuntimeUsageByAgent,
   DashboardUsageDaily,
   DashboardUsageByAgent,
@@ -153,14 +155,10 @@ import type {
   TimelineEntry,
   TaskMessagePayload,
   TaskContextReceiptResponse,
-  TaskInsightsResponse,
-  TaskMemoryReport,
-  MemoryCompareChoice,
-  MemoryCompareMark,
-  WorkspaceMemoryComparison,
   TaskUsage,
   TaskTranscriptPurge,
   RuntimeRateLimitsResponse,
+  WorkspaceRuntimeRateLimitsResponse,
   Attachment,
   ChatSession,
   ChatPinnedAgent,
@@ -170,18 +168,23 @@ import type {
   ChatWakeup,
   ChatWakeupTiming,
   ChatPendingTask,
+  ChatQueuedTask,
   PrioritizeQueuedChatTaskResponse,
+  ReorderQueuedChatTasksResponse,
   PendingChatTasksResponse,
   HasPendingChatTasksResponse,
+  ChatSendOptions,
   SendChatMessageResponse,
   StartMikaOnboardingResponse,
   CancelTaskResponse,
   Project,
   ArchiveProjectResponse,
-  ProjectProgressDetail,
+  ProjectCheckinStatus,
+  CompactProjectChatResponse,
   ProjectActivityPage,
   CreateProjectRequest,
   UpdateProjectRequest,
+  EditProjectDescriptionRequest,
   ListProjectsResponse,
   ListProjectMembersResponse,
   ListPrivateProjectsResponse,
@@ -313,6 +316,9 @@ import type {
   RegisterTelegramRequest,
   RedeemTelegramBindingTokenResponse,
   Squad,
+  SquadExportPreview,
+  ExportSquadRequest,
+  ExportSquadResult,
   SquadMember,
   SquadMemberStatusListResponse,
   SquadBriefsResponse,
@@ -334,6 +340,8 @@ import type {
   WorkspaceFeatures,
   MemberLimit,
   GuestLimit,
+  StorageCleanupPreview,
+  StorageCleanupResult,
   StorageUsage,
   AppCallUsage,
   CreateWorkspaceSubscriptionCheckoutRequest,
@@ -355,20 +363,6 @@ import type {
 } from "../types";
 import type { OnboardingCompletionPath } from "../onboarding/types";
 import type { SessionPolicy } from "../types";
-import type { AgentAnswerDraft } from "../issues/agent-question";
-import {
-  EMPTY_ISSUE_ASK_PLAN,
-  EMPTY_AGENT_PLAN,
-  type AgentPlan,
-  type AskPlanQuestionCard,
-  type IssueAskPlan,
-  type PlanComment,
-  type PlanCommentBody,
-  type PlanRevisionRead,
-  type PlanSectionVersion,
-  type PlanSectionWriteBody,
-  type PlanVerdictBody,
-} from "../issues/ask-plan";
 import type {
   CreateFeedbackResponse,
   FeedbackContext,
@@ -378,27 +372,19 @@ import type {
 } from "../feedback/types";
 import type { HostContextPayload } from "../feedback/host";
 import type { ReportLogBuffer } from "../feedback/report-buffer";
-import type {
-  CloudRuntimeNode,
-  CreateCloudRuntimeNodeRequest,
-  ListCloudRuntimeNodesParams,
-} from "../runtimes/cloud-runtime";
 import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
-import { getCurrentSlug } from "../platform/workspace-storage";
+import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
 import { parseWithFallback } from "./schema";
 import { getApiRequestObserver } from "./request-observer";
 import { ApiError, errorCode } from "./errors";
 import {
   RuntimeProfileSchema,
   RuntimeProfileListSchema,
-  WorkspaceAccountSchema,
-  WorkspaceAccountListSchema,
   AgentTaskListSchema,
   AgentTaskPageSchema,
-  QuestionListSchema,
-  QuestionSchema,
   AgentActivityBucketListSchema,
+  WorkspaceWorkingAgentListSchema,
   AttachmentListSchema,
   AttachmentResponseSchema,
   CancelTaskResponseSchema,
@@ -407,11 +393,14 @@ import {
   ChatMessageListSchema,
   ChatMessagesPageSchema,
   ChatPendingTaskSchema,
+  ChatQueuedTaskSchema,
   ChatSessionListSchema,
   PrioritizeQueuedChatTaskResponseSchema,
+  ReorderQueuedChatTasksResponseSchema,
   SendChatMessageResponseSchema,
   StartMikaOnboardingResponseSchema,
   ChildIssuesResponseSchema,
+  IssueTreeResponseSchema,
   IssueDuplicatesResponseSchema,
   ChildIssueProgressResponseSchema,
   CommentsListSchema,
@@ -423,10 +412,6 @@ import {
   AgentAvatarSuggestionSchema,
   EMPTY_AGENT_BUILDER_SESSION_LIST,
   agentBuilderRuntimeSwitchFallback,
-  CloudRuntimeNodeListSchema,
-  CloudRuntimeNodeSchema,
-  EMPTY_CLOUD_RUNTIME_NODE_LIST,
-  EMPTY_CLOUD_RUNTIME_NODE,
   DashboardAgentRunTimeListSchema,
   DashboardSquadRunTimeListSchema,
   DashboardRunTimeDailyListSchema,
@@ -440,8 +425,10 @@ import {
   EMPTY_ATTACHMENT,
   EMPTY_CHAT_MESSAGE_LIST,
   EMPTY_CHAT_PENDING_TASK,
+  EMPTY_CHAT_QUEUED_TASK,
   EMPTY_CHAT_SESSION_LIST,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
+  EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
   EMPTY_AGENT_BUILDER_SESSION,
   EMPTY_ISSUE_TABLE_FACETS_RESPONSE,
   EMPTY_ISSUE_TABLE_GROUPS_RESPONSE,
@@ -456,6 +443,16 @@ import {
   EMPTY_USER,
   AccountDeletionPreflightSchema,
   EMPTY_ACCOUNT_DELETION_PREFLIGHT,
+  PasskeyCeremonySchema,
+  PasskeyRegistrationSchema,
+  TwoFactorLoginResponseSchema,
+  TwoFactorNewRecoveryCodesSchema,
+  TwoFactorPasskeySchema,
+  TwoFactorRecoveryCodesSchema,
+  TwoFactorStatusSchema,
+  TwoFactorTotpSetupSchema,
+  TWO_FACTOR_TURNED_OFF,
+  TWO_FACTOR_UNAVAILABLE,
   EMPTY_LIST_WEBHOOK_DELIVERIES_RESPONSE,
   EMPTY_WEBHOOK_DELIVERY,
   AppConfigSchema,
@@ -490,17 +487,20 @@ import {
   ListWebhookDeliveriesResponseSchema,
   RuntimeUsageByAgentListSchema,
   RuntimeUsageListSchema,
-  FreebuffAccountSchema,
-  FreebuffAccountsSchema,
   RuntimeRateLimitsResponseSchema,
+  WorkspaceRuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
   ActiveRuntimeUpdateResponseSchema,
+  RuntimeRestartSchema,
+  type RuntimeRestart,
   SearchIssuesResponseSchema,
   ProjectSchema,
   ArchiveProjectResponseSchema,
-  ProjectProgressDetailSchema,
-  EMPTY_PROJECT_PROGRESS_DETAIL,
+  ProjectCheckinStatusSchema,
+  CompactProjectChatResponseSchema,
   ProjectActivityPageSchema,
+  ProjectChatActivitySchema,
+  type ProjectChatActivity,
   EMPTY_PROJECT_ACTIVITY_PAGE,
   ListProjectMembersResponseSchema,
   ListPrivateProjectsResponseSchema,
@@ -517,13 +517,11 @@ import {
   SquadMemberStatusListResponseSchema,
   SquadBriefsResponseSchema,
   EMPTY_SQUAD_BRIEFS,
+  SquadExportPreviewSchema,
+  EMPTY_SQUAD_EXPORT_PREVIEW,
   SubscribersListSchema,
   TaskMessageListSchema,
   TaskContextReceiptResponseSchema,
-  TaskInsightsResponseSchema,
-  TaskMemoryReportSchema,
-  MemoryCompareMarkSchema,
-  WorkspaceMemoryComparisonSchema,
   TaskUsageResponseSchema,
   TaskTranscriptPurgeSchema,
   EMPTY_TASK_TRANSCRIPT_PURGE,
@@ -549,6 +547,8 @@ import {
   WorkspaceFeaturesSchema,
   MemberLimitSchema,
   GuestLimitSchema,
+  StorageCleanupPreviewSchema,
+  StorageCleanupResultSchema,
   StorageUsageSchema,
   AppCallUsageSchema,
   CreateWorkspaceSubscriptionCheckoutResponseSchema,
@@ -625,8 +625,9 @@ import {
   EMPTY_ISSUE_UNREAD_PAGE,
   SubscribedIssueIdsSchema,
   InvolvedSquadIdsSchema,
-  IssueInboxReadSchema,
+  InboxReadSchema,
   InboxDeleteSchema,
+  InboxUnarchiveSchema,
   InboxItemListSchema,
   SnoozedInboxListSchema,
   SnoozeInboxIssueSchema,
@@ -658,8 +659,9 @@ import {
   ListQuickActionsResponseSchema,
   EMPTY_QUICK_ACTION,
   EMPTY_LIST_QUICK_ACTIONS_RESPONSE,
+  AnswerCommentQuestionResponseSchema,
   CommentSchema,
-  IssueDecisionRecordsSchema,
+  EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE,
   EMPTY_COMMENT,
   EMPTY_ISSUE_PROPERTY,
   EMPTY_LIST_PROPERTIES_RESPONSE,
@@ -717,17 +719,6 @@ import {
   PluginPreviewSchema,
   WorkspaceMcpServerListSchema,
   WorkspaceMcpServerSchema,
-  ModelTierListSchema,
-  ModelTierMemberListSchema,
-  ModelTierMemberSchema,
-  ModelTierSchema,
-  TierRoleListSchema,
-  RoleCompositionPreviewSchema,
-  EMPTY_ROLE_COMPOSITION_PREVIEW,
-  EMPTY_MODEL_TIER_MEMBER,
-  AgentPresetSchema,
-  AgentPresetListSchema,
-  EMPTY_MODEL_TIER,
   ShareLinkSchema,
   ShareLinkListResponseSchema,
   ShareLinkInfoSchema,
@@ -735,28 +726,17 @@ import {
   EMPTY_SHARE_LINK,
   EMPTY_SHARE_LINK_INFO,
   EMPTY_JOIN_SHARE_LINK_RESPONSE,
-  AgentPlanSchema,
-  IssueAskPlanSchema,
-  PlanRevisionReadSchema,
-  PlanSectionHistorySchema,
   WorkspaceListItemSchema,
   WorkspacePinnedSchema,
   ListMcpCallLogsResponseSchema,
   McpOAuthGrantListSchema,
+  GithubStarCheckResponseSchema,
+  GithubStarActionResponseSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
 } from "./schemas";
-
-const EMPTY_WORKSPACE_ACCOUNT: WorkspaceAccount = {
-  id: "",
-  workspaceId: "",
-  provider: "freebuff-desktop",
-  label: "",
-  enabled: false,
-  createdAt: "",
-  updatedAt: "",
-};
+import { attachMmxApi, type MmxApiMethods } from "./mmx";
 
 /** Identifies the calling client to the server.
  *  Sent on every HTTP request as X-Client-Platform / X-Client-Version /
@@ -1007,6 +987,16 @@ function skillFromImportResult(raw: unknown, endpoint: string): Skill {
 }
 
 /**
+ * A single skill has no safe empty shape: an id-less skill would render as an
+ * editable page whose Save targets no skill. Fail the call instead.
+ */
+function requireSkill(raw: unknown, endpoint: string): Skill {
+  const skill = parseWithFallback<Skill | null>(raw, SkillSchema, null, { endpoint });
+  if (!skill) throw new Error(`${endpoint} returned a malformed skill`);
+  return skill;
+}
+
+/**
  * Advertised in X-Client-Capabilities so the server knows this client can
  * recover a cancelled prompt from the durable draft-restore row (#5219).
  * Must stay in sync with protocol.AppCapabilityChatDraftRestoreV1.
@@ -1020,6 +1010,15 @@ export const CHAT_DRAFT_RESTORE_CAPABILITY = "chat-draft-restore-v1";
  * protocol.AppCapabilityWorkspaceGuestsV1.
  */
 export const WORKSPACE_GUESTS_CAPABILITY = "workspace-guests-v1";
+
+/**
+ * Advertised in X-Client-Capabilities on the agent list: this client reads an
+ * agent's instructions and skill descriptions from `getAgent`, so the list may
+ * leave them out. Without it the server keeps sending them to web and desktop,
+ * because builds released before this render a list row as the agent's page.
+ * Must stay in sync with protocol.AppCapabilityAgentListSummaryV1.
+ */
+export const AGENT_LIST_SUMMARY_CAPABILITY = "agent-list-summary-v1";
 
 /**
  * Body shared by both unsubscribe endpoints: an omitted target means "the
@@ -1048,8 +1047,11 @@ function subscriberTarget(
  */
 type WorkspaceScope = string | { workspaceId: string };
 
-/** `readOnly` marks a POST that changes nothing on the server. */
-type ApiRequestInit = RequestInit & { readOnly?: boolean };
+/**
+ * `readOnly` marks a POST that changes nothing on the server. `failUnanswered`
+ * is for a save that others wait behind; see `answerOrTimeout`.
+ */
+type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
 
 function workspaceHeader(
   scope?: WorkspaceScope,
@@ -1082,6 +1084,12 @@ const CSRF_HEADER = "X-CSRF-Token";
 const CSRF_COOKIE = "multica_csrf";
 const SESSION_CSRF_COOKIE = "multica_csrf_session";
 
+// The body that authorizes adding a two-step verification method: the
+// emailed code while it is off, a second step while it is on.
+function twoFactorSetupBody(authorization: TwoFactorSetupAuthorization) {
+  return "emailCode" in authorization ? { email_code: authorization.emailCode } : authorization;
+}
+
 /**
  * Whether a request body can be sent a second time. Strings and multipart
  * forms can; a stream cannot, and silently replaying a half-consumed one
@@ -1096,7 +1104,55 @@ function isReplayableBody(body: BodyInit | null | undefined): boolean {
   return false;
 }
 
-export class ApiClient {
+// The browser cancels requests still in flight when their page goes away. A
+// save sent from a `pagehide` handler has to be `keepalive` to arrive.
+let pageClosing = false;
+if (typeof window !== "undefined") {
+  // All that Safari fires when it closes one of several tabs. The page may also
+  // stay, as it does for a link to a download, and only then does the timer run.
+  window.addEventListener("beforeunload", () => {
+    pageClosing = true;
+    setTimeout(() => { pageClosing = false; }, 0);
+  }, { capture: true });
+  window.addEventListener("pagehide", () => { pageClosing = true; }, { capture: true });
+  window.addEventListener("pageshow", () => { pageClosing = false; }, { capture: true });
+}
+
+// Browsers cap the bodies of all keepalive requests in flight at 64 KiB
+// together, and fail the request that goes over. One that does not fit goes
+// out as an ordinary request. Module-level because every client shares the cap.
+const KEEPALIVE_BODY_LIMIT = 64 * 1024;
+let keepaliveBytesInFlight = 0;
+
+/** Bytes taken from the keepalive allowance; 0 means send it as usual. */
+function takeKeepaliveBytes(body: BodyInit | null | undefined): number {
+  if (!pageClosing || typeof body !== "string") return 0;
+  const bytes = new TextEncoder().encode(body).length;
+  if (keepaliveBytesInFlight + bytes > KEEPALIVE_BODY_LIMIT) return 0;
+  keepaliveBytesInFlight += bytes;
+  return bytes;
+}
+
+const KEEPALIVE_ANSWER_TIMEOUT_MS = 10_000;
+
+/**
+ * Safari delivers a save sent on `beforeunload`, but when the page then stays it
+ * never tells it how that went. Fails it as a lost connection does, so that
+ * whatever waits for this save can go on. The request itself is not cancelled.
+ */
+async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TypeError("No answer")), KEEPALIVE_ANSWER_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([request, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+class ApiClientBase {
   private parseDoc(raw: unknown, endpoint: string): Doc {
     const doc = parseWithFallback<Doc | null>(raw, DocSchema, null, {
       endpoint,
@@ -1151,6 +1207,8 @@ export class ApiClient {
           base_revision: baseRevision,
           action_ref: actionRef,
         }),
+        // The text is saved one save at a time. A title on its own is not.
+        failUnanswered: data.content !== undefined,
       }),
       "PATCH /api/docs/{id}",
     );
@@ -1390,7 +1448,13 @@ export class ApiClient {
     const token = this.getToken();
     if (token) headers["Authorization"] = `Bearer ${token}`;
     const slug = getCurrentSlug();
-    if (slug) headers["X-Workspace-Slug"] = slug;
+    if (slug) {
+      headers["X-Workspace-Slug"] = slug;
+      // The server counts a request against a workspace's rate limit by this
+      // id; the slug still decides which workspace the request acts on.
+      const wsId = getCurrentWsId();
+      if (wsId) headers["X-Workspace-ID"] = wsId;
+    }
     const csrf = this.readCsrfValue();
     if (csrf) headers[CSRF_HEADER] = csrf;
     const id = this.options.identity;
@@ -1472,12 +1536,23 @@ export class ApiClient {
     // Rebuilt per attempt rather than captured once: authHeaders() reads the
     // CSRF cookie at call time, and the retry below exists precisely because
     // that cookie may have just been replaced.
-    const buildHeaders = (): Record<string, string> => ({
-      "X-Request-ID": rid,
-      ...this.authHeaders(),
-      ...(init?.extraHeaders ?? {}),
-      ...((init?.headers as Record<string, string>) ?? {}),
-    });
+    const buildHeaders = (): Record<string, string> => {
+      const callHeaders: Record<string, string> = {
+        ...(init?.extraHeaders ?? {}),
+        ...((init?.headers as Record<string, string>) ?? {}),
+      };
+      const headers: Record<string, string> = {
+        "X-Request-ID": rid,
+        ...this.authHeaders(),
+        ...callHeaders,
+      };
+      // A per-call slug names another workspace: drop the ambient id rather
+      // than send one that contradicts it.
+      if ("X-Workspace-Slug" in callHeaders && !("X-Workspace-ID" in callHeaders)) {
+        delete headers["X-Workspace-ID"];
+      }
+      return headers;
+    };
 
     // Captured before the request so a late 401 can be matched against the
     // credential it actually used, not whatever is current when it lands.
@@ -1492,14 +1567,17 @@ export class ApiClient {
       body: typeof init?.body === "string" ? init.body : null,
     });
 
-    const { readOnly: _readOnly, ...requestInit } = init ?? {};
+    const { readOnly: _readOnly, failUnanswered, ...requestInit } = init ?? {};
     const send = async () => {
+      const keepaliveBytes = takeKeepaliveBytes(init?.body);
       try {
-        return await fetch(`${this.baseUrl}${path}`, {
+        const request = fetch(`${this.baseUrl}${path}`, {
           ...requestInit,
           headers: buildHeaders(),
           credentials: "include",
+          ...(keepaliveBytes > 0 ? { keepalive: true } : {}),
         });
+        return await (failUnanswered && keepaliveBytes > 0 ? answerOrTimeout(request) : request);
       } catch (err) {
         observer?.onEnd({
           requestId: rid,
@@ -1507,6 +1585,8 @@ export class ApiClient {
           error: err instanceof Error && err.name === "AbortError" ? "aborted" : String(err),
         });
         throw err;
+      } finally {
+        keepaliveBytesInFlight -= keepaliveBytes;
       }
     };
 
@@ -1563,35 +1643,6 @@ export class ApiClient {
     return res.json() as Promise<T>;
   }
 
-  async listDecisions(workspaceId: string, params: DecisionsParams = {}): Promise<DecisionsPage> {
-    const query = new URLSearchParams();
-    if (params.state) query.set("state", params.state);
-    if (params.project_id) query.set("project_id", params.project_id);
-    if (params.cursor) query.set("cursor", params.cursor);
-    if (params.limit !== undefined) query.set("limit", String(params.limit));
-    const raw = await this.fetch<unknown>(`/api/workspaces/${encodeURIComponent(workspaceId)}/decisions?${query}`);
-    const parsed = parseWithFallback<DecisionsPage | null>(raw, DecisionsPageSchema, null, { endpoint: "GET /api/workspaces/:id/decisions" });
-    if (!parsed) throw new Error("Invalid Decisions response");
-    return parsed;
-  }
-
-  async getDecisionDetail(workspaceId: string, kind: string, sourceId: string): Promise<DecisionDetail> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${encodeURIComponent(workspaceId)}/decisions/${encodeURIComponent(kind)}/${encodeURIComponent(sourceId)}`);
-    const parsed = parseWithFallback<DecisionDetail | null>(raw, DecisionDetailSchema, null, { endpoint: "GET /api/workspaces/:id/decisions/:kind/:sourceId" });
-    if (!parsed) throw new Error("Invalid Decision detail response");
-    return parsed;
-  }
-
-  async respondDecision(issueId: string, body: { client_request_id: string; expected_issue_revision: number; decision: string; rationale?: string; next_status: string }): Promise<DecisionResponseReceipt> {
-    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(issueId)}/decision-response`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    const parsed = parseWithFallback<DecisionResponseReceipt | null>(raw, DecisionResponseReceiptSchema, null, { endpoint: "POST /api/issues/:id/decision-response" });
-    if (!parsed) throw new Error("Invalid Decision response receipt");
-    return parsed;
-  }
-
   /**
    * A JSON request to an endpoint this client has no method for, with the
    * same auth, workspace scoping and errors. For packages that own their
@@ -1621,6 +1672,71 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify({ code, redirect_uri: redirectUri }),
     });
+  }
+
+  /**
+   * The second step of sign-in, for an account with two-step verification on
+   * (MUL-11964). `challenge` comes from the 403 `two_factor_required` that
+   * `verifyCode` / `googleLogin` reject with (see `parseTwoFactorRequired`).
+   * Resolves with the same session as the first step would have. Rejects with
+   * 400 `invalid_code`, 400 `passkey_failed`, 400
+   * `two_factor_challenge_expired` (start sign-in again) or 429
+   * `two_factor_locked`. An answer that is not a session is an error too:
+   * nobody is signed in as an empty user.
+   */
+  async verifyTwoFactorLogin(data: { challenge: string } & TwoFactorVerification): Promise<LoginResponse> {
+    const raw = await this.fetch<unknown>("/auth/two-factor", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return this.parseSession(raw);
+  }
+
+  /** A sign-in answer that is not a session is an error: nobody is signed in as an empty user. */
+  private parseSession(raw: unknown): LoginResponse {
+    const parsed = TwoFactorLoginResponseSchema.safeParse(raw);
+    if (!parsed.success || !parsed.data.user.id) {
+      throw new Error("Invalid sign-in response");
+    }
+    return parsed.data as LoginResponse;
+  }
+
+  /**
+   * Starts signing in with a passkey alone, from the sign-in page: no account
+   * is named, the browser offers the passkeys the device holds for this site.
+   * Offer it only when the server's config says `passkey_sign_in_available`.
+   * Rejects with 403 `passkeys_not_available`.
+   */
+  async beginPasskeyLogin(): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>("/auth/passkey/begin", { method: "POST" });
+    return this.parsePasskeyCeremony(raw);
+  }
+
+  /**
+   * Signs in the account the answering passkey belongs to. There is no second
+   * step. Rejects with 400 `passkey_failed` whatever was wrong with the
+   * answer, including a passkey the server no longer knows.
+   */
+  async completePasskeyLogin(answer: PasskeySignInAnswer): Promise<LoginResponse> {
+    const raw = await this.fetch<unknown>("/auth/passkey/finish", {
+      method: "POST",
+      body: JSON.stringify(answer),
+    });
+    return this.parseSession(raw);
+  }
+
+  /**
+   * Starts a passkey ceremony for a sign-in waiting on its second step. The
+   * browser's answer goes to `verifyTwoFactorLogin` as a passkey proof.
+   * Rejects with 400 `two_factor_challenge_expired`, 403
+   * `passkeys_not_available` or 409 `passkey_not_registered`.
+   */
+  async beginTwoFactorLoginPasskey(challenge: string): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>("/auth/two-factor/passkey", {
+      method: "POST",
+      body: JSON.stringify({ challenge }),
+    });
+    return this.parsePasskeyCeremony(raw);
   }
 
   async logout(): Promise<void> {
@@ -1760,6 +1876,13 @@ export class ApiClient {
     });
   }
 
+  async markLayoutTourSeen(): Promise<User> {
+    const raw = await this.fetch<unknown>("/api/me/layout-tour/seen", { method: "POST" });
+    return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+      endpoint: "POST /api/me/layout-tour/seen",
+    });
+  }
+
   /** Rejects with 409 when the server decides the prompt is not due. */
   async claimStarPromptShowing(): Promise<User> {
     const raw = await this.fetch<unknown>("/api/me/star-prompt/claim", { method: "POST" });
@@ -1773,6 +1896,41 @@ export class ApiClient {
     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
       endpoint: "POST /api/me/star-prompt/starred",
     });
+  }
+
+  async dismissStarPrompt(): Promise<User> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/dismiss", { method: "POST" });
+    return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+      endpoint: "POST /api/me/star-prompt/dismiss",
+    });
+  }
+
+  async checkGithubStarViaDaemon(): Promise<{
+    status: "starred" | "not_starred" | "unavailable";
+    probe_token?: string;
+  }> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/github-star/check", {
+      method: "POST",
+    });
+    return parseWithFallback(
+      raw,
+      GithubStarCheckResponseSchema,
+      { status: "unavailable" },
+      { endpoint: "POST /api/me/star-prompt/github-star/check" },
+    );
+  }
+
+  async starGithubRepoViaDaemon(probeToken: string): Promise<{ ok: boolean }> {
+    const raw = await this.fetch<unknown>("/api/me/star-prompt/github-star/star", {
+      method: "POST",
+      body: JSON.stringify({ probe_token: probeToken }),
+    });
+    return parseWithFallback(
+      raw,
+      GithubStarActionResponseSchema,
+      { ok: false },
+      { endpoint: "POST /api/me/star-prompt/github-star/star" },
+    );
   }
 
   // Account deletion (MUL-10578). Session-only on the server: a personal
@@ -1815,6 +1973,207 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(data),
     });
+  }
+
+  // Two-step verification settings (MUL-11964). Session-only on the server: a
+  // personal access token or an agent task token is refused with 403.
+
+  /**
+   * Whether two-step verification is offered and on. A server without the
+   * feature answers 404, which reads the same as one that has it off.
+   */
+  async getTwoFactorStatus(): Promise<TwoFactorStatus> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>("/api/me/two-factor");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return TWO_FACTOR_UNAVAILABLE;
+      throw err;
+    }
+    return parseWithFallback(raw, TwoFactorStatusSchema, TWO_FACTOR_UNAVAILABLE, {
+      endpoint: "GET /api/me/two-factor",
+    });
+  }
+
+  /**
+   * Emails the code that starts turning two-step verification on. Rejects
+   * with 429 within a minute of the last one, or 409
+   * `two_factor_already_enabled`.
+   */
+  async sendTwoFactorEmailCode(): Promise<void> {
+    await this.fetch<unknown>("/api/me/two-factor/email-code", { method: "POST" });
+  }
+
+  /**
+   * Starts authenticator setup and resolves with the secret to scan. Nothing
+   * changes yet: `confirmTwoFactorTotp` finishes it. It takes the emailed
+   * code while two-step verification is off, a second step while it is on.
+   * Rejects with 400 `invalid_code`, 400 `passkey_failed`, 409
+   * `two_factor_already_enabled` (an authenticator app is already set up) or
+   * 429.
+   */
+  async setupTwoFactorTotp(authorization: TwoFactorSetupAuthorization): Promise<TwoFactorTotpSetup> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/totp/setup", {
+      method: "POST",
+      body: JSON.stringify(twoFactorSetupBody(authorization)),
+    });
+    const parsed = TwoFactorTotpSetupSchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid two-step verification setup response");
+    return parsed.data as TwoFactorTotpSetup;
+  }
+
+  /**
+   * Finishes authenticator setup with a code from the app that scanned the
+   * secret. Resolves with the recovery codes when that turned two-step
+   * verification on (the server shows them only this once), and with an
+   * empty list when the app was added to an account that already had it on.
+   * Rejects with 400 `invalid_code` or 400 `two_factor_setup_expired` (start
+   * setup again).
+   */
+  async confirmTwoFactorTotp(code: string): Promise<string[]> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/totp/confirm", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+    const parsed = TwoFactorNewRecoveryCodesSchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid recovery codes response");
+    return parsed.data.recovery_codes;
+  }
+
+  /**
+   * Removes the authenticator app from an account that keeps a passkey.
+   * Resolves with the status after the change, or null when the answer cannot
+   * be read (it is removed either way). Rejects with 409
+   * `two_factor_last_method` or like `regenerateTwoFactorRecoveryCodes`.
+   */
+  async removeTwoFactorTotp(proof: TwoFactorVerification): Promise<TwoFactorStatus | null> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/totp/remove", {
+      method: "POST",
+      body: JSON.stringify(proof),
+    });
+    return this.parseTwoFactorStatusAfterChange(raw);
+  }
+
+  /**
+   * Starts adding a passkey. `options` goes to the browser; its answer goes
+   * to `finishTwoFactorPasskeyRegistration`. It takes the emailed code while
+   * two-step verification is off, a second step while it is on. Rejects with
+   * 400 `invalid_code`, 400 `passkey_failed`, 403 `passkeys_not_available`,
+   * 409 `passkey_limit_reached` or 429.
+   */
+  async beginTwoFactorPasskeyRegistration(
+    authorization: TwoFactorSetupAuthorization,
+  ): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/passkeys/register/begin", {
+      method: "POST",
+      body: JSON.stringify(twoFactorSetupBody(authorization)),
+    });
+    return this.parsePasskeyCeremony(raw);
+  }
+
+  /**
+   * Stores the passkey the browser created. `recovery_codes` is not empty
+   * only when this turned two-step verification on; the server shows them
+   * only this once. Rejects with 400 `passkey_failed`, 400
+   * `two_factor_setup_expired` (start again), 409
+   * `passkey_already_registered` or 409 `passkey_limit_reached`.
+   */
+  async finishTwoFactorPasskeyRegistration(data: {
+    ceremony: string;
+    credential: PasskeyCredentialJSON;
+    name?: string;
+  }): Promise<PasskeyRegistration> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/passkeys/register/finish", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    const parsed = PasskeyRegistrationSchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid passkey response");
+    return parsed.data as PasskeyRegistration;
+  }
+
+  /**
+   * Starts a passkey ceremony whose answer proves the second step for a
+   * settings change. Rejects with 409 `passkey_not_registered`.
+   */
+  async beginTwoFactorPasskeyVerification(): Promise<PasskeyCeremony> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/passkeys/verify/begin", {
+      method: "POST",
+    });
+    return this.parsePasskeyCeremony(raw);
+  }
+
+  /** Renames a passkey. Rejects with 404 when it is gone. */
+  async renameTwoFactorPasskey(id: string, name: string): Promise<TwoFactorPasskey> {
+    const raw = await this.fetch<unknown>(`/api/me/two-factor/passkeys/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    });
+    const parsed = TwoFactorPasskeySchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid passkey response");
+    return parsed.data as TwoFactorPasskey;
+  }
+
+  /**
+   * Removes a passkey. Resolves and rejects like `removeTwoFactorTotp`, and
+   * with 404 when the passkey is gone.
+   */
+  async removeTwoFactorPasskey(
+    id: string,
+    proof: TwoFactorVerification,
+  ): Promise<TwoFactorStatus | null> {
+    const raw = await this.fetch<unknown>(
+      `/api/me/two-factor/passkeys/${encodeURIComponent(id)}/remove`,
+      { method: "POST", body: JSON.stringify(proof) },
+    );
+    return this.parseTwoFactorStatusAfterChange(raw);
+  }
+
+  /**
+   * Replaces the recovery codes; the old ones stop working. Rejects with 400
+   * `invalid_code`, 400 `passkey_failed`, 409 `two_factor_not_enabled` or 429
+   * `two_factor_locked`.
+   */
+  async regenerateTwoFactorRecoveryCodes(data: TwoFactorVerification): Promise<string[]> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/recovery-codes", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    // The codes are shown once and cannot be asked for again, so a list that
+    // cannot be read is an error to act on, not an empty list to show.
+    const parsed = TwoFactorRecoveryCodesSchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid recovery codes response");
+    return parsed.data.recovery_codes;
+  }
+
+  /**
+   * Turns two-step verification off. A 2xx means it is off, so that is what
+   * an unreadable answer falls back to. Rejects like
+   * `regenerateTwoFactorRecoveryCodes`.
+   */
+  async disableTwoFactor(data: TwoFactorVerification): Promise<TwoFactorStatus> {
+    const raw = await this.fetch<unknown>("/api/me/two-factor/disable", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, TwoFactorStatusSchema, TWO_FACTOR_TURNED_OFF, {
+      endpoint: "POST /api/me/two-factor/disable",
+    });
+  }
+
+  // A ceremony that cannot be read is an error: there is nothing to hand to
+  // the browser.
+  private parsePasskeyCeremony(raw: unknown): PasskeyCeremony {
+    const parsed = PasskeyCeremonySchema.safeParse(raw);
+    if (!parsed.success) throw new Error("Invalid passkey response");
+    return parsed.data as PasskeyCeremony;
+  }
+
+  // The change happened; a status that cannot be read is fetched again by the
+  // caller instead of being guessed here.
+  private parseTwoFactorStatusAfterChange(raw: unknown): TwoFactorStatus | null {
+    const parsed = TwoFactorStatusSchema.safeParse(raw);
+    return parsed.success ? (parsed.data as TwoFactorStatus) : null;
   }
 
   async updateMe(data: UpdateMeRequest): Promise<User> {
@@ -1886,7 +2245,6 @@ export class ApiClient {
     if (params?.properties && Object.keys(params.properties).length > 0) {
       search.set("properties", JSON.stringify(params.properties));
     }
-    if (params?.open_only) search.set("open_only", "true");
     if (params?.scheduled) search.set("scheduled", "true");
     if (params?.date_field) search.set("date_field", params.date_field);
     if (params?.date_start) search.set("date_start", params.date_start);
@@ -1966,11 +2324,18 @@ export class ApiClient {
     );
   }
 
-  async searchIssues(params: { q: string; limit?: number; offset?: number; include_closed?: boolean; signal?: AbortSignal }): Promise<SearchIssuesResponse> {
+  /**
+   * `allow_partial` accepts title and description matches when the comments
+   * cannot be searched in time; without it that search fails with a 503. Only
+   * set it where `comments_incomplete` is shown, or where comment matches do
+   * not matter.
+   */
+  async searchIssues(params: { q: string; limit?: number; offset?: number; include_closed?: boolean; allow_partial?: boolean; signal?: AbortSignal }): Promise<SearchIssuesResponse> {
     const search = new URLSearchParams({ q: params.q });
     if (params.limit !== undefined) search.set("limit", String(params.limit));
     if (params.offset !== undefined) search.set("offset", String(params.offset));
     if (params.include_closed) search.set("include_closed", "true");
+    if (params.allow_partial) search.set("allow_partial", "true");
     const raw = await this.fetch<unknown>(
       `/api/issues/search?${search}`,
       params.signal ? { signal: params.signal } : undefined,
@@ -2076,8 +2441,26 @@ export class ApiClient {
     return parsed;
   }
 
+  async listIssueWaitingSummaries(): Promise<IssueWaitingSummaryRow[] | null> {
+    try {
+      const raw = await this.fetch<unknown>("/api/issue-waiting-summaries");
+      const parsed = parseWithFallback<IssueWaitingSummaryRow[] | null>(raw, IssueWaitingSummaryRowSchema.array(), null, { endpoint: "GET /api/issue-waiting-summaries" });
+      if (!parsed) throw new Error("Could not load waiting summaries");
+      return parsed;
+    } catch (err) {
+      // Rolling-deploy compatibility: older servers do not expose this route yet.
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
   async enableIssueWakeup(issueId: string, wakeupId: string, input: { revision: number; at?: string; rearm?: boolean }): Promise<void> {
     await this.fetch(`/api/issues/${encodeURIComponent(issueId)}/wakeups/${encodeURIComponent(wakeupId)}/enable`, { method: "POST", body: JSON.stringify(input) });
+  }
+
+  /** Undoes a cancel the person just made; the server refuses it later on. */
+  async restoreIssueWakeup(issueId: string, wakeupId: string, input: { revision: number }): Promise<void> {
+    await this.fetch(`/api/issues/${encodeURIComponent(issueId)}/wakeups/${encodeURIComponent(wakeupId)}/restore`, { method: "POST", body: JSON.stringify(input) });
   }
 
   async editIssueWakeupInstruction(issueId: string, wakeupId: string, input: { instruction: string; expected_instruction: string; revision: number }): Promise<void> {
@@ -2134,11 +2517,17 @@ export class ApiClient {
     await this.fetch(`/api/issues/${encodeURIComponent(issueId)}/wakeups/${encodeURIComponent(wakeupId)}/disable`, { method: "POST" });
   }
 
-  async getIssue(id: string, options?: { signal?: AbortSignal }): Promise<Issue> {
-    const raw = await this.fetch<unknown>(
-      `/api/issues/${encodeURIComponent(id)}`,
-      options?.signal ? { signal: options.signal } : undefined,
-    );
+  // `workspace` pins the read to the workspace its cache entry belongs to, so a
+  // request issued or retried after a workspace switch cannot be answered by
+  // another workspace.
+  async getIssue(
+    id: string,
+    options?: { signal?: AbortSignal; workspace?: WorkspaceScope },
+  ): Promise<Issue> {
+    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(id)}?include=sub_issue_layout`, {
+      signal: options?.signal,
+      headers: workspaceHeader(options?.workspace),
+    });
     const issue = parseWithFallback<Issue | null>(raw, IssueSchema, null, {
       endpoint: "GET /api/issues/:id",
     });
@@ -2351,6 +2740,28 @@ export class ApiClient {
     });
   }
 
+  async getIssueTree(
+    id: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<IssueTreeResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/issues/${encodeURIComponent(id)}/tree`,
+      options?.signal ? { signal: options.signal } : undefined,
+    );
+    const tree = parseWithFallback<IssueTreeResponse | null>(
+      raw,
+      IssueTreeResponseSchema,
+      null,
+      {
+        endpoint: "GET /api/issues/:id/tree",
+      },
+    );
+    if (!tree) {
+      throw new Error("GET /api/issues/:id/tree returned a malformed response");
+    }
+    return tree;
+  }
+
   /** Batched variant — returns children for multiple parents in one request.
    *  Avoids an N-request fan-out in Swimlane (one per visible parent lane).
    *  parentIds must be non-empty; pass a sorted, deduplicated list so the
@@ -2417,13 +2828,6 @@ export class ApiClient {
     });
   }
 
-  async listIssueDecisionRecords(issueId: string): Promise<import("../types").IssueDecisionRecord[]> {
-    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/decision-records`);
-    return parseWithFallback(raw, IssueDecisionRecordsSchema, [], {
-      endpoint: "GET /api/issues/:id/decision-records",
-    });
-  }
-
   async createComment(
     issueId: string,
     content: string,
@@ -2432,9 +2836,19 @@ export class ApiClient {
     attachmentIds?: string[],
     suppressAgentIds?: string[],
     steerTaskIds?: string[],
+    /**
+     * Optional Idempotency-Key (GH #12953 / #8221). Reused on retry so a
+     * timed-out POST that already committed cannot create a duplicate.
+     */
+    idempotencyKey?: string,
   ): Promise<Comment> {
     return this.fetch(`/api/issues/${issueId}/comments`, {
       method: "POST",
+      // Passed via headers (not extraHeaders): this.fetch overwrites
+      // extraHeaders with Content-Type only.
+      ...(idempotencyKey
+        ? { headers: { "Idempotency-Key": idempotencyKey } }
+        : {}),
       body: JSON.stringify({
         content,
         type: type ?? "comment",
@@ -2489,6 +2903,38 @@ export class ApiClient {
     );
     return parseWithFallback(raw, TimelineEntriesSchema, EMPTY_TIMELINE_ENTRIES, {
       endpoint: "GET /api/issues/:id/timeline",
+    });
+  }
+
+  /**
+   * Answer an agent question card (MUL-7067). The server records the first
+   * valid answer and posts it as the member's reply under the question; a
+   * question that was already answered rejects with 409.
+   */
+  async answerCommentQuestion(
+    commentId: string,
+    answers: AgentQuestionAnswerItem[],
+    note?: string,
+    annotations?: AgentQuestionAnnotation[],
+  ): Promise<{ question: Comment; answer: Comment; agent_started: boolean }> {
+    const raw = await this.fetch<unknown>(`/api/comments/${commentId}/question-answer`, {
+      method: "POST",
+      body: JSON.stringify({ answers, ...(annotations?.length ? { annotations } : {}), ...(note ? { note } : {}) }),
+    });
+    return parseWithFallback(raw, AnswerCommentQuestionResponseSchema, EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE, {
+      endpoint: "POST /api/comments/:id/question-answer",
+    });
+  }
+
+  /**
+   * Dismiss an agent question card without answering it (MUL-11760). The
+   * server answers with the question, now closed; nothing is posted and no
+   * agent starts. A question that already closed rejects with 409.
+   */
+  async dismissCommentQuestion(commentId: string): Promise<Comment> {
+    const raw = await this.fetch<unknown>(`/api/comments/${commentId}/question-dismiss`, { method: "POST" });
+    return parseWithFallback(raw, CommentSchema, EMPTY_COMMENT, {
+      endpoint: "POST /api/comments/:id/question-dismiss",
     });
   }
 
@@ -2629,11 +3075,11 @@ export class ApiClient {
     if (params?.workspace_id) search.set("workspace_id", params.workspace_id);
     if (params?.include_archived) search.set("include_archived", "true");
     return this.fetch(`/api/agents?${search}`, {
-      headers: params?.workspace_id ? workspaceHeader({ workspaceId: params.workspace_id }) : undefined,
+      headers: { "X-Client-Capabilities": AGENT_LIST_SUMMARY_CAPABILITY, ...(params?.workspace_id ? workspaceHeader({ workspaceId: params.workspace_id }) : {}) },
     });
   }
 
-  async getAgent(id: string): Promise<Agent> {
+  async getAgent(id: string): Promise<AgentDetail> {
     return this.fetch(`/api/agents/${id}`);
   }
 
@@ -2654,7 +3100,7 @@ export class ApiClient {
     }
   }
 
-  async createAgent(data: CreateAgentRequest): Promise<Agent> {
+  async createAgent(data: CreateAgentRequest): Promise<AgentDetail> {
     assertAgentConversationStartersWriteSupported(data);
     return this.fetch("/api/agents", {
       method: "POST",
@@ -2770,7 +3216,7 @@ export class ApiClient {
     );
   }
 
-  async updateAgent(id: string, data: UpdateAgentRequest): Promise<Agent> {
+  async updateAgent(id: string, data: UpdateAgentRequest): Promise<AgentDetail> {
     assertAgentConversationStartersWriteSupported(data);
     return this.fetch(`/api/agents/${id}`, {
       method: "PUT",
@@ -2778,7 +3224,7 @@ export class ApiClient {
     });
   }
 
-  async archiveAgent(id: string): Promise<Agent> {
+  async archiveAgent(id: string): Promise<AgentDetail> {
     return this.fetch(`/api/agents/${id}/archive`, { method: "POST" });
   }
 
@@ -2822,7 +3268,7 @@ export class ApiClient {
     });
   }
 
-  async restoreAgent(id: string): Promise<Agent> {
+  async restoreAgent(id: string): Promise<AgentDetail> {
     return this.fetch(`/api/agents/${id}/restore`, { method: "POST" });
   }
 
@@ -3074,6 +3520,43 @@ export class ApiClient {
     );
   }
 
+  // What a storage cleanup would delete (MUL-11338): attachments older than
+  // `olderThanDays` on issues that are done or closed. Admin only.
+  // Pins what a cleanup of each age would delete, and reports it.
+  async previewStorageCleanup(
+    workspaceId: string,
+    olderThanDays: readonly number[],
+  ): Promise<StorageCleanupPreview> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/storage-cleanup/preview`, {
+      method: "POST",
+      body: JSON.stringify({ older_than_days: olderThanDays }),
+    });
+    return parseWithFallback<StorageCleanupPreview>(
+      raw,
+      StorageCleanupPreviewSchema,
+      { previewId: "", options: [] },
+      { endpoint: "POST /api/workspaces/:id/storage-cleanup/preview" },
+    );
+  }
+
+  // Deletes, from what a preview pinned for one of its ages, as much as one
+  // request gets through; `hasMore` asks the caller to call again.
+  async runStorageCleanup(
+    workspaceId: string,
+    run: { previewId: string; olderThanDays: number },
+  ): Promise<StorageCleanupResult> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/storage-cleanup`, {
+      method: "POST",
+      body: JSON.stringify({ preview_id: run.previewId, older_than_days: run.olderThanDays }),
+    });
+    return parseWithFallback<StorageCleanupResult>(
+      raw,
+      StorageCleanupResultSchema,
+      { deletedCount: 0, freedBytes: 0, hasMore: false, remainingCount: 0 },
+      { endpoint: "POST /api/workspaces/:id/storage-cleanup" },
+    );
+  }
+
   // The plan's monthly app call limit (MUL-10047). A response that cannot be
   // read falls back to no limit: the gateway still checks every call.
   async getAppCallUsage(workspaceId: string): Promise<AppCallUsage> {
@@ -3107,6 +3590,9 @@ export class ApiClient {
           plan: data.plan,
           interval: data.interval,
           idempotency_key: data.idempotencyKey,
+          ...(data.expectedStorageBytes
+            ? { expected_storage_bytes: data.expectedStorageBytes }
+            : {}),
           ...(data.additionalSeats
             ? { additional_seats: data.additionalSeats }
             : {}),
@@ -3201,7 +3687,9 @@ export class ApiClient {
       "/api/cloud-subscriptions/plan-changes/preview",
       {
         method: "POST",
-        body: JSON.stringify({ plan: data.plan }),
+        // This client shows effective_at and echoes it, so Cloud may quote a
+        // downgrade for the end of the paid period.
+        body: JSON.stringify({ plan: data.plan, accept_period_end: true }),
         extraHeaders: { "Content-Type": "application/json" },
       },
     );
@@ -3226,6 +3714,7 @@ export class ApiClient {
         accepted_proration_amount: data.acceptedProrationAmount,
         currency: data.currency,
         idempotency_key: data.idempotencyKey,
+        ...(data.effectiveAt ? { effective_at: data.effectiveAt } : {}),
       }),
       extraHeaders: {
         "Content-Type": "application/json",
@@ -3241,12 +3730,21 @@ export class ApiClient {
     );
   }
 
+  async cancelScheduledWorkspacePlanChange(): Promise<void> {
+    await this.fetchRaw("/api/cloud-subscriptions/plan-changes/scheduled", {
+      method: "DELETE",
+    });
+  }
+
   // Starts the Business trial of a workspace that predates automatic trials.
   // Cloud answers with the summary, trial included; a workspace that cannot
   // start one (already had one, has paid) throws ApiError 409
-  // `trial_unavailable`.
-  async startWorkspaceTrial(): Promise<WorkspaceSubscriptionSummary | null> {
-    const res = await this.fetchRaw("/api/cloud-subscriptions/trial", { method: "POST" });
+  // `trial_unavailable`. `triggerSource` names the surface the trial was
+  // started from, for the server's trial_started event. It travels as a query
+  // parameter: a custom header would need a CORS preflight allowance.
+  async startWorkspaceTrial(triggerSource?: string): Promise<WorkspaceSubscriptionSummary | null> {
+    const query = triggerSource ? `?${new URLSearchParams({ trigger_source: triggerSource })}` : "";
+    const res = await this.fetchRaw(`/api/cloud-subscriptions/trial${query}`, { method: "POST" });
     const raw = (await res.json()) as unknown;
     return parseWithFallback<WorkspaceSubscriptionSummary | null>(
       raw,
@@ -3457,48 +3955,6 @@ export class ApiClient {
     );
   }
 
-  async listWorkspaceAccounts(workspaceId: string): Promise<WorkspaceAccount[]> {
-    const res = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/accounts`,
-    );
-    return parseWithFallback(res, WorkspaceAccountListSchema, { accounts: [] }, {
-      endpoint: "listWorkspaceAccounts",
-    }).accounts;
-  }
-
-  async createWorkspaceAccount(
-    workspaceId: string,
-    body: CreateWorkspaceAccountRequest,
-  ): Promise<WorkspaceAccount> {
-    const response = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/accounts`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    return parseWithFallback(response, WorkspaceAccountSchema, EMPTY_WORKSPACE_ACCOUNT, {
-      endpoint: "createWorkspaceAccount",
-    });
-  }
-
-  async updateWorkspaceAccount(
-    workspaceId: string,
-    accountId: string,
-    patch: UpdateWorkspaceAccountRequest,
-  ): Promise<WorkspaceAccount> {
-    const response = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/accounts/${accountId}`,
-      { method: "PATCH", body: JSON.stringify(patch) },
-    );
-    return parseWithFallback(response, WorkspaceAccountSchema, EMPTY_WORKSPACE_ACCOUNT, {
-      endpoint: "updateWorkspaceAccount",
-    });
-  }
-
-  async deleteWorkspaceAccount(workspaceId: string, accountId: string): Promise<void> {
-    await this.fetch(`/api/workspaces/${workspaceId}/accounts/${accountId}`, {
-      method: "DELETE",
-    });
-  }
-
   async getRuntimeRateLimits(runtimeId: string): Promise<RuntimeRateLimitsResponse> {
     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/rate-limits`);
     return parseWithFallback<RuntimeRateLimitsResponse>(
@@ -3506,6 +3962,16 @@ export class ApiClient {
       RuntimeRateLimitsResponseSchema,
       { rate_limits: null },
       { endpoint: "GET /api/runtimes/:id/rate-limits" },
+    );
+  }
+
+  async listRuntimeRateLimits(): Promise<WorkspaceRuntimeRateLimitsResponse> {
+    const raw = await this.fetch<unknown>("/api/runtimes/rate-limits");
+    return parseWithFallback<WorkspaceRuntimeRateLimitsResponse>(
+      raw,
+      WorkspaceRuntimeRateLimitsResponseSchema,
+      { rate_limits: {} },
+      { endpoint: "GET /api/runtimes/rate-limits" },
     );
   }
 
@@ -3543,82 +4009,6 @@ export class ApiClient {
       [],
       { endpoint: "GET /api/runtimes/:id/usage/by-agent" },
     );
-  }
-
-  // The Freebuff accounts a runtime holds, with the state of each sign-in.
-  async getFreebuffAccounts(runtimeId: string): Promise<FreebuffAccounts> {
-    const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/freebuff`);
-    return parseWithFallback<FreebuffAccounts>(raw, FreebuffAccountsSchema, { accounts: [] }, {
-      endpoint: "GET /api/runtimes/:id/freebuff",
-    });
-  }
-
-  // Adds an account. The daemon starts its sign-in; the link to open arrives
-  // in the account list, not here.
-  async addFreebuffAccount(runtimeId: string): Promise<FreebuffAccount> {
-    const raw = await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/freebuff/accounts`,
-      { method: "POST" },
-    );
-    return parseWithFallback<FreebuffAccount>(raw, FreebuffAccountSchema, { id: "", state: "" }, {
-      endpoint: "POST /api/runtimes/:id/freebuff/accounts",
-    });
-  }
-
-  async removeFreebuffAccount(runtimeId: string, accountId: string): Promise<void> {
-    await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/freebuff/accounts/${accountId}`,
-      { method: "DELETE" },
-    );
-  }
-
-  // Asks the daemon for a new sign-in link for an account that is signed out
-  // or whose link ran out.
-  async retryFreebuffAccountLogin(runtimeId: string, accountId: string): Promise<void> {
-    await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/freebuff/accounts/${accountId}/login`,
-      { method: "POST" },
-    );
-  }
-
-  /**
-   * Pin which account a freebuff-desktop runtime's `account_mode = default`
-   * agents fall back to (M-203). An empty id clears the pin. The pin rides on
-   * the runtime's Freebuff block, so the runtime query is what to refetch.
-   */
-  async setFreebuffDesktopDefaultAccount(
-    runtimeId: string,
-    accountId: string,
-  ): Promise<{ default_account_id: string }> {
-    return this.fetch<{ default_account_id: string }>(
-      `/api/runtimes/${runtimeId}/freebuff-desktop/default`,
-      { method: "POST", body: JSON.stringify({ account_id: accountId }) },
-    );
-  }
-
-  async setFreebuffDefaultAccount(runtimeId: string, accountId: string): Promise<FreebuffAccounts> {
-    const raw = await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/freebuff/accounts/${accountId}/default`,
-      { method: "POST" },
-    );
-    return parseWithFallback<FreebuffAccounts>(raw, FreebuffAccountsSchema, { accounts: [] }, {
-      endpoint: "POST /api/runtimes/:id/freebuff/accounts/:id/default",
-    });
-  }
-
-  // Pins the orchestrator bundle version tasks run on. An empty version
-  // clears the pin. The daemon applies it on the next run, not one in flight.
-  async setFreebuffEngineVersion(runtimeId: string, version: string): Promise<FreebuffAccounts> {
-    const raw = await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/freebuff/engine-version`,
-      {
-        method: "POST",
-        body: JSON.stringify({ version }),
-      },
-    );
-    return parseWithFallback<FreebuffAccounts>(raw, FreebuffAccountsSchema, { accounts: [] }, {
-      endpoint: "POST /api/runtimes/:id/freebuff/engine-version",
-    });
   }
 
   // Workspace dashboard — six rollups for `/{slug}/usage`. Each accepts an
@@ -3732,6 +4122,22 @@ export class ApiClient {
     );
   }
 
+  async runtimeRestart(
+    runtimeId: string,
+    action?: { instance_id: string; previous_id: string } | { cancel: string },
+  ): Promise<RuntimeRestart | null> {
+    const cancel = action && "cancel" in action
+      ? "/" + encodeURIComponent(action.cancel) + "/cancel"
+      : "";
+    const raw = await this.fetch<unknown>(
+      "/api/runtimes/" + encodeURIComponent(runtimeId) + "/restart" + cancel,
+      action ? { method: "POST", body: cancel ? undefined : JSON.stringify(action) } : undefined,
+    );
+    return parseWithFallback<RuntimeRestart | null>(raw, RuntimeRestartSchema, null, {
+      endpoint: "/api/runtimes/:id/restart",
+    });
+  }
+
   // queue_when_busy: a busy daemon holds the update and installs it once
   // idle, instead of failing it; this UI can show and cancel the queue.
   async initiateUpdate(
@@ -3828,49 +4234,6 @@ export class ApiClient {
     );
   }
 
-  async listCloudRuntimeNodes(
-    params?: ListCloudRuntimeNodesParams,
-  ): Promise<CloudRuntimeNode[]> {
-    const search = new URLSearchParams();
-    if (params?.limit !== undefined) search.set("limit", String(params.limit));
-    if (params?.offset !== undefined) search.set("offset", String(params.offset));
-    const query = search.toString();
-    const raw = await this.fetch<unknown>(
-      `/api/cloud-runtime/nodes${query ? `?${query}` : ""}`,
-    );
-    return parseWithFallback(
-      raw,
-      CloudRuntimeNodeListSchema,
-      EMPTY_CLOUD_RUNTIME_NODE_LIST,
-      { endpoint: "GET /api/cloud-runtime/nodes" },
-    );
-  }
-
-  async createCloudRuntimeNode(
-    data: CreateCloudRuntimeNodeRequest,
-  ): Promise<CloudRuntimeNode> {
-    const res = await this.fetchRaw("/api/cloud-runtime/nodes", {
-      method: "POST",
-      body: JSON.stringify(data),
-      extraHeaders: { "Content-Type": "application/json" },
-    });
-    const raw = await res.json() as unknown;
-    return parseWithFallback(
-      raw,
-      CloudRuntimeNodeSchema,
-      EMPTY_CLOUD_RUNTIME_NODE,
-      { endpoint: "POST /api/cloud-runtime/nodes" },
-    );
-  }
-
-  async deleteCloudRuntimeNode(instanceId: string): Promise<void> {
-    await this.fetchRaw("/api/cloud-runtime/nodes", {
-      method: "DELETE",
-      body: JSON.stringify({ instance_id: instanceId }),
-      extraHeaders: { "Content-Type": "application/json" },
-    });
-  }
-
   async initiateListLocalSkills(
     runtimeId: string,
   ): Promise<RuntimeLocalSkillListRequest> {
@@ -3927,7 +4290,10 @@ export class ApiClient {
   // derivation; one fetch backs every per-agent presence read in the app.
   // Workspace is resolved server-side from the X-Workspace-Slug header.
   async getAgentTaskSnapshot(): Promise<AgentTask[]> {
-    return this.fetch(`/api/agent-task-snapshot`);
+    const raw = await this.fetch<unknown>(`/api/agent-task-snapshot`);
+    return parseWithFallback<AgentTask[]>(raw, AgentTaskListSchema, [], {
+      endpoint: "GET /api/agent-task-snapshot",
+    });
   }
 
   // Independent workspace-level projection. Unlike the task snapshot, this
@@ -3936,12 +4302,14 @@ export class ApiClient {
   // issue work, the authenticated member's My Issues relation.
   // `parentIssueId` narrows the projection to that issue's direct children,
   // which is how the sub-issue header on issue detail reads the same source
-  // as the Issues list header. The server rejects combining it with `scope`,
-  // so callers pass one or the other.
+  // as the Issues list header. `projectId` narrows it to one project's issues
+  // for the Project workbench running-agents pill. The server rejects
+  // combining scope, parent, or project, so callers pass at most one.
   async getWorkspaceWorkingAgents(
     type?: WorkspaceWorkingAgentType,
     mineRelation?: WorkspaceWorkingAgentMineRelation,
     parentIssueId?: string,
+    projectId?: string,
   ): Promise<WorkspaceWorkingAgent[]> {
     const search = new URLSearchParams();
     if (type) search.set("type", type);
@@ -3950,9 +4318,14 @@ export class ApiClient {
       search.set("relation", mineRelation);
     } else if (parentIssueId) {
       search.set("parent", parentIssueId);
+    } else if (projectId) {
+      search.set("project", projectId);
     }
     const query = search.toString();
-    return this.fetch(`/api/working-agents${query ? `?${query}` : ""}`);
+    const raw = await this.fetch<unknown>(`/api/working-agents${query ? `?${query}` : ""}`);
+    return parseWithFallback<WorkspaceWorkingAgent[]>(raw, WorkspaceWorkingAgentListSchema, [], {
+      endpoint: "GET /api/working-agents",
+    });
   }
 
   // Per-agent daily activity for the last 30 days, anchored on
@@ -3996,70 +4369,6 @@ export class ApiClient {
     );
   }
 
-  async getTaskInsights(taskId: string): Promise<TaskInsightsResponse> {
-    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/insights`);
-    return parseWithFallback<TaskInsightsResponse>(
-      raw,
-      TaskInsightsResponseSchema,
-      { fidelity: "tier1_estimated", telemetry: [], summary: { total_steps: 0, total_input_tokens: 0, total_output_tokens: 0, total_cache_read_tokens: 0, total_cache_write_tokens: 0, max_context_tokens: 0, models_used: [], compaction_count: 0 } },
-      { endpoint: "GET /api/tasks/:id/insights" },
-    );
-  }
-
-  async getIssueTaskMemoryReport(issueId: string, taskId: string): Promise<TaskMemoryReport> {
-    const raw = await this.fetch<unknown>(
-      `/api/issues/${issueId}/tasks/${taskId}/memory-report`,
-    );
-    return parseWithFallback<TaskMemoryReport>(raw, TaskMemoryReportSchema, {
-      task_id: taskId,
-      workspace_id: "",
-      memory: null,
-    }, { endpoint: "GET /api/issues/:id/tasks/:taskId/memory-report" });
-  }
-
-  /**
-   * M-616: record which memory block this run's reader found more useful.
-   * Members and agents can both vote; the server re-reads the run's own
-   * measurements rather than trusting any numbers sent here.
-   *
-   * The workspace must be explicit: authHeaders() stamps the ambient route
-   * slug, which another tab can change between rendering the panel and this
-   * POST. Without a scope the server answers "workspace_id is required" and
-   * the vote never lands (M-625).
-   */
-  async setIssueTaskMemoryMark(
-    issueId: string,
-    taskId: string,
-    choice: MemoryCompareChoice,
-    workspaceId: string,
-  ): Promise<MemoryCompareMark> {
-    const raw = await this.fetch<unknown>(
-      `/api/issues/${issueId}/tasks/${taskId}/memory-mark`,
-      {
-        method: "POST",
-        body: JSON.stringify({ choice }),
-        headers: workspaceHeader({ workspaceId }),
-      },
-    );
-    return parseWithFallback<MemoryCompareMark>(raw, MemoryCompareMarkSchema, {
-      task_id: taskId, choice, marked_by_type: "", primary_bytes: 0,
-      primary_latency_ms: 0, shadow_bytes: 0, shadow_latency_ms: 0, marked_at: "",
-    }, { endpoint: "POST /api/issues/:id/tasks/:taskId/memory-mark" });
-  }
-
-  async getWorkspaceMemoryComparison(workspaceId: string): Promise<WorkspaceMemoryComparison> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/memory-comparison`,
-    );
-    return parseWithFallback<WorkspaceMemoryComparison>(raw, WorkspaceMemoryComparisonSchema, {
-      workspace_id: workspaceId, marked: 0,
-      votes: { moct: 0, powercontext: 0, neither: 0 },
-      preference_pct: { moct: 0, powercontext: 0, neither: 0 },
-      backends: [],
-    }, { endpoint: "GET /api/workspaces/:id/memory-comparison" });
-
-  }
-
   async getTaskUsage(taskId: string): Promise<TaskUsage[]> {
     const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/usage`);
     return parseWithFallback<{ usage: TaskUsage[] }>(
@@ -4078,81 +4387,6 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(`/api/issues/${issueId}/task-runs${query}`);
     return parseWithFallback<AgentTask[]>(raw, AgentTaskListSchema, [], {
       endpoint: "GET /api/issues/:id/task-runs",
-    });
-  }
-
-  /**
-   * Questions asked on an issue. Defaults to the open ones: the card exists to
-   * unblock a waiting run, and a settled question has nothing to answer.
-   */
-  async listIssueQuestions(issueId: string, status?: "open" | "answered" | "expired"): Promise<Question[]> {
-    const query = status ? `?status=${status}` : "";
-    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/questions${query}`);
-    return parseWithFallback<Question[]>(raw, QuestionListSchema, [], {
-      endpoint: "GET /api/issues/:id/questions",
-    });
-  }
-
-  /**
-   * Answers one question. The answer is the option label, the comma-joined
-   * labels of a multi-select question, or free text — one string, because that
-   * is how the waiting tool reads it.
-   */
-  async answerQuestion(questionId: string, answer: string): Promise<Question> {
-    const raw = await this.fetch<unknown>(`/api/questions/${questionId}/answer`, {
-      method: "POST",
-      body: JSON.stringify({ answer }),
-    });
-    const question = parseWithFallback<Question | null>(raw, QuestionSchema, null, {
-      endpoint: "POST /api/questions/:id/answer",
-    });
-    if (!question) throw new Error("Invalid question answer response");
-    return question;
-  }
-
-  /**
-   * Add one message to one exact running turn.
-   *
-   * Unlike a comment this needs no mention or assignee to route it: the turn
-   * is named, so the server binds the comment to it and the daemon delivers it
-   * as additional input. That is what a parked question is answered with — a
-   * reply that has to reach the turn that asked, not start another one.
-   */
-  async createTaskSupplement(
-    issueId: string,
-    taskId: string,
-    content: string,
-    clientRequestId: string,
-    mode?: "steer" | "queue",
-  ): Promise<Comment> {
-    return this.fetch(`/api/issues/${issueId}/tasks/${taskId}/supplements`, {
-      method: "POST",
-      body: JSON.stringify({
-        content,
-        client_request_id: clientRequestId,
-        ...(mode ? { mode } : {}),
-      }),
-    });
-  }
-
-  /**
-   * Answer one native ask by the exact transcript sequence it asked at.
-   *
-   * The supplement endpoint above takes any message for a run; this one names
-   * the question, so the server can refuse a stale tab or a second window
-   * instead of steering a second answer into a turn that moved on. The reply
-   * is the answer comment, receipt included, exactly like a supplement's.
-   */
-  async answerNativeQuestion(
-    issueId: string,
-    taskId: string,
-    questionSeq: number,
-    content: string,
-    clientRequestId: string,
-  ): Promise<Comment> {
-    return this.fetch(`/api/issues/${issueId}/tasks/${taskId}/question-answers`, {
-      method: "POST",
-      body: JSON.stringify({ question_seq: questionSeq, content, client_request_id: clientRequestId }),
     });
   }
 
@@ -4237,15 +4471,24 @@ export class ApiClient {
   }
 
   // Inbox
-  async listInbox(signal?: AbortSignal): Promise<InboxItem[]> {
-    const raw = await this.fetch<unknown>("/api/inbox", { signal });
+  async listInbox(signal?: AbortSignal, options?: { fresh?: boolean }): Promise<InboxItem[]> {
+    const url = options?.fresh ? "/api/inbox?fresh=1" : "/api/inbox";
+    const raw = await this.fetch<unknown>(url, { signal });
     return parseWithFallback(raw, InboxItemListSchema, EMPTY_INBOX_ITEMS, {
       endpoint: "GET /api/inbox",
     });
   }
 
-  async markInboxRead(id: string): Promise<InboxItem> {
-    return this.fetch(`/api/inbox/${id}/read`, { method: "POST" });
+  /**
+   * Reads a notification and every other unread active one on its issue.
+   * `count` is how many rows the server read, or `null` when the response did
+   * not say; see {@link markIssueInboxRead}.
+   */
+  async markInboxRead(id: string): Promise<{ count: number | null }> {
+    const raw = await this.fetch<unknown>(`/api/inbox/${id}/read`, { method: "POST" });
+    return parseWithFallback<{ count: number | null }>(raw, InboxReadSchema, { count: null }, {
+      endpoint: "POST /api/inbox/{id}/read",
+    });
   }
 
   async markInboxUnread(id: string): Promise<InboxItem> {
@@ -4268,12 +4511,13 @@ export class ApiClient {
   }
 
   async listArchivedInboxPage(filters: ArchivedInboxFilters, options: {
-    cursor?: string | null; groupId?: string; signal?: AbortSignal;
+    cursor?: string | null; groupId?: string; signal?: AbortSignal; fresh?: boolean;
   } = {}): Promise<ArchivedInboxPage> {
     const params = this.archivedInboxParams(filters);
     params.set("limit", "50");
     if (options.cursor) params.set("cursor", options.cursor);
     if (options.groupId) params.set("group_id", options.groupId);
+    if (options.fresh) params.set("fresh", "1");
     const raw = await this.fetch<unknown>(`/api/inbox/archived/page?${params}`, { signal: options.signal });
     const page = parseWithFallback<ArchivedInboxPage | null>(raw, ArchivedInboxPageSchema, null, {
       endpoint: "GET /api/inbox/archived/page",
@@ -4291,8 +4535,11 @@ export class ApiClient {
     return facets;
   }
 
-  async unarchiveInbox(id: string): Promise<InboxItem> {
-    return this.fetch(`/api/inbox/${id}/unarchive`, { method: "POST" });
+  async unarchiveInbox(id: string): Promise<InboxUnarchiveResult> {
+    const raw = await this.fetch<unknown>(`/api/inbox/${id}/unarchive`, { method: "POST" });
+    return parseWithFallback<InboxUnarchiveResult>(raw, InboxUnarchiveSchema, { archived: false, count: null }, {
+      endpoint: "POST /api/inbox/{id}/unarchive",
+    });
   }
 
   // The viewer's snoozed issues, soonest back first (MUL-9333).
@@ -4372,8 +4619,9 @@ export class ApiClient {
   // to that has unread inbox items. Backs the workspace-switcher dot for
   // OTHER workspaces. Schema-guarded so a contract drift hides the dot rather
   // than crashing the sidebar.
-  async getInboxUnreadSummary(signal?: AbortSignal): Promise<InboxWorkspaceUnread[]> {
-    const raw = await this.fetch<unknown>("/api/inbox/unread-summary", { signal });
+  async getInboxUnreadSummary(signal?: AbortSignal, options?: { fresh?: boolean }): Promise<InboxWorkspaceUnread[]> {
+    const url = options?.fresh ? "/api/inbox/unread-summary?fresh=1" : "/api/inbox/unread-summary";
+    const raw = await this.fetch<unknown>(url, { signal });
     return parseWithFallback(raw, InboxUnreadSummarySchema, EMPTY_INBOX_UNREAD_SUMMARY, {
       endpoint: "GET /api/inbox/unread-summary",
     });
@@ -4391,7 +4639,7 @@ export class ApiClient {
    */
   async markIssueInboxRead(issueId: string): Promise<{ count: number | null }> {
     const raw = await this.fetch<unknown>(`/api/inbox/issues/${issueId}/read`, { method: "POST" });
-    return parseWithFallback<{ count: number | null }>(raw, IssueInboxReadSchema, { count: null }, {
+    return parseWithFallback<{ count: number | null }>(raw, InboxReadSchema, { count: null }, {
       endpoint: "POST /api/inbox/issues/{id}/read",
     });
   }
@@ -4407,118 +4655,6 @@ export class ApiClient {
   async archiveCompletedInbox(): Promise<{ count: number }> {
     return this.fetch("/api/inbox/archive-completed", { method: "POST" });
   }
-
-  // S1-A1 (M-118) ask/plan — the island's side of a parked exchange (M-120).
-  // All three are workspace-scoped human routes: the server gates the two
-  // writes behind RequireHumanActor, so a task token can never answer its own
-  // card or verdict its own plan.
-  async getIssueAskPlan(workspaceId: string, issueId: string): Promise<IssueAskPlan> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/issues/${issueId}/ask-plan`,
-    );
-    return parseWithFallback(raw, IssueAskPlanSchema, EMPTY_ISSUE_ASK_PLAN, {
-      endpoint: "GET /api/workspaces/{id}/issues/{id}/ask-plan",
-    });
-  }
-
-  // One answer per question, in question order; the server answers 409
-  // `card_closed` / `run_already_queued`, which the panel surfaces as the
-  // ApiError message rather than a toast.
-  async answerQuestionCard(
-    workspaceId: string,
-    cardId: string,
-    answers: readonly AgentAnswerDraft[],
-  ): Promise<{ card: AskPlanQuestionCard; resume_task: string }> {
-    return this.fetch(`/api/workspaces/${workspaceId}/question-cards/${cardId}/answer`, {
-      method: "POST",
-      body: JSON.stringify({ answers }),
-    });
-  }	async reviewPlan(
-		workspaceId: string,
-		planId: string,
-		verdict: PlanVerdictBody,
-	): Promise<{ plan: AgentPlan; resume_task: string }> {
-		return this.fetch(`/api/workspaces/${workspaceId}/plans/${planId}/verdict`, {
-			method: "POST",
-			body: JSON.stringify(verdict),
-		});
-	}
-
-	// M-275: the plan page's passage comments, resolve, section edit and
-	// section history. Commenting, resolving and editing are human-only on the
-	// server (RequireHumanActor); every write is fenced by the plan revision the
-	// page rendered, and a stale fence answers 409 `stale_plan_revision` with
-	// the current revision so the caller can re-read instead of retrying blind.
-	async addPlanComment(
-		workspaceId: string,
-		planId: string,
-		comment: PlanCommentBody,
-	): Promise<{ comment: PlanComment }> {
-		return this.fetch(`/api/workspaces/${workspaceId}/plans/${planId}/comments`, {
-			method: "POST",
-			body: JSON.stringify(comment),
-		});
-	}
-
-	async resolvePlanComment(
-		workspaceId: string,
-		planId: string,
-		commentId: string,
-	): Promise<{ comment: PlanComment }> {
-		return this.fetch(
-			`/api/workspaces/${workspaceId}/plans/${planId}/comments/${commentId}/resolve`,
-			{ method: "POST" },
-		);
-	}
-
-	async writePlanSection(
-		workspaceId: string,
-		planId: string,
-		sectionId: string,
-		body: PlanSectionWriteBody,
-	): Promise<AgentPlan> {
-		const raw = await this.fetch<unknown>(
-			`/api/workspaces/${workspaceId}/plans/${planId}/sections/${encodeURIComponent(sectionId)}`,
-			{ method: "PUT", body: JSON.stringify(body) },
-		);
-		return parseWithFallback(raw, AgentPlanSchema, EMPTY_AGENT_PLAN, {
-			endpoint: "PUT /api/workspaces/{id}/plans/{id}/sections/{id}",
-		});
-	}
-
-	async listPlanSectionVersions(
-		workspaceId: string,
-		planId: string,
-		sectionId: string,
-	): Promise<{ section_id: string; revision: number; versions: PlanSectionVersion[] }> {
-		const raw = await this.fetch<unknown>(
-			`/api/workspaces/${workspaceId}/plans/${planId}/sections/${encodeURIComponent(sectionId)}/history`,
-		);
-		return parseWithFallback(
-			raw,
-			PlanSectionHistorySchema,
-			{ section_id: sectionId, revision: 0, versions: [] },
-			{ endpoint: "GET /api/workspaces/{id}/plans/{id}/sections/{id}/history" },
-		);
-	}
-
-	// M-348: one older plan revision, read-only. A 404 (unknown revision)
-	// throws through so the panel can report it instead of rendering blind.
-	async getPlanRevision(
-		workspaceId: string,
-		planId: string,
-		revision: number,
-	): Promise<PlanRevisionRead> {
-		const raw = await this.fetch<unknown>(
-			`/api/workspaces/${workspaceId}/plans/${planId}/revisions/${revision}`,
-		);
-		return parseWithFallback(
-			raw,
-			PlanRevisionReadSchema,
-			{ plan_id: planId, revision, current: 0, status: "", sections: [] },
-			{ endpoint: "GET /api/workspaces/{id}/plans/{id}/revisions/{revision}" },
-		);
-	}
 
   // Notification preferences
   //
@@ -4715,288 +4851,6 @@ export class ApiClient {
       `/api/workspaces/${workspaceId}/mcp-servers/${encodeURIComponent(serverId)}`,
       { method: "DELETE" },
     );
-  }
-
-  /** The workspace's model tiers. With role, only that role's list in role order. Member-visible. */
-  async listModelTiers(workspaceId: string, role?: string): Promise<ModelTier[]> {
-    const path = role
-      ? `/api/workspaces/${workspaceId}/tiers?role=${encodeURIComponent(role)}`
-      : `/api/workspaces/${workspaceId}/tiers`;
-    const raw = await this.fetch<unknown>(path);
-    const parsed = parseWithFallback<{ tiers: ModelTier[] } | null>(raw, z.object({ tiers: ModelTierListSchema }), null, {
-      endpoint: "GET /api/workspaces/{id}/tiers",
-    });
-    if (!parsed) throw new Error("Invalid tiers response");
-    return parsed.tiers;
-  }
-
-  /**
-   * The workspace's role registry in tab order (M-497). Member-visible.
-   * Also carries the workspace-scoped `agent_role_type` boolean (M-517):
-   * the UI gates its Role surfaces on that value, evaluated with the
-   * workspace attached. Older backends omit it — treat undefined as false.
-   */
-  async listTierRoles(workspaceId: string): Promise<{ roles: TierRole[]; agentRoleType: boolean }> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/tiers/roles`);
-    const parsed = parseWithFallback<{ roles: TierRole[]; agent_role_type?: boolean } | null>(
-      raw,
-      z.object({ roles: TierRoleListSchema, agent_role_type: z.boolean().optional() }),
-      null,
-      { endpoint: "GET /api/workspaces/{id}/tiers/roles" },
-    );
-    if (!parsed) throw new Error("Invalid tier roles response");
-    return { roles: parsed.roles, agentRoleType: parsed.agent_role_type === true };
-  }
-
-  /**
-   * Registers a workspace role (admin, M-543). Roles are free workspace-defined
-   * slugs; every response is the registry in tab order.
-   */
-  async createTierRole(workspaceId: string, key: string): Promise<TierRole[]> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/tiers/roles`, {
-      method: "POST",
-      body: JSON.stringify({ key }),
-    });
-    const parsed = parseWithFallback<{ roles: TierRole[] } | null>(
-      raw,
-      z.object({ roles: TierRoleListSchema }),
-      null,
-      { endpoint: "POST /api/workspaces/{id}/tiers/roles" },
-    );
-    if (!parsed) throw new Error("Invalid tier roles response");
-    return parsed.roles;
-  }
-
-  /**
-   * Renames a registry key (admin, M-543). Tiers carrying the old key move with
-   * it, so their tab keeps every tier it had.
-   */
-  async renameTierRole(workspaceId: string, key: string, newKey: string): Promise<TierRole[]> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/roles/${encodeURIComponent(key)}`,
-      { method: "PUT", body: JSON.stringify({ key: newKey }) },
-    );
-    const parsed = parseWithFallback<{ roles: TierRole[] } | null>(
-      raw,
-      z.object({ roles: TierRoleListSchema }),
-      null,
-      { endpoint: "PUT /api/workspaces/{id}/tiers/roles/{roleKey}" },
-    );
-    if (!parsed) throw new Error("Invalid tier roles response");
-    return parsed.roles;
-  }
-
-  /**
-   * Removes a registry key (admin, M-543). The server refuses (`role_in_use`)
-   * while a tier still carries it, so an admin moves those tiers first.
-   */
-  async deleteTierRole(workspaceId: string, key: string): Promise<TierRole[]> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/roles/${encodeURIComponent(key)}`,
-      { method: "DELETE" },
-    );
-    const parsed = parseWithFallback<{ roles: TierRole[] } | null>(
-      raw,
-      z.object({ roles: TierRoleListSchema }),
-      null,
-      { endpoint: "DELETE /api/workspaces/{id}/tiers/roles/{roleKey}" },
-    );
-    if (!parsed) throw new Error("Invalid tier roles response");
-    return parsed.roles;
-  }
-
-  /**
-   * Read-only inherited view for an Agent implementing a Role (M-499 slice 4):
-   * Role instructions first, the Agent's own additions after, and the union
-   * of both agents' enabled skills. Human-actor only; 403 when the flag is
-   * off or the caller cannot see the Role.
-   */
-  async previewRoleComposition(agentId: string): Promise<RoleCompositionPreview> {
-    const raw = await this.fetch<unknown>(`/api/agents/${agentId}/role-preview`);
-    return parseWithFallback(raw, RoleCompositionPreviewSchema, EMPTY_ROLE_COMPOSITION_PREVIEW, {
-      endpoint: "GET /api/agents/{id}/role-preview",
-    });
-  }
-
-  /** Presets are workspace-scoped and return an empty list while the workspace flag is off. */
-  async listAgentPresets(workspaceId: string): Promise<AgentPreset[]> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/presets`);
-    const parsed = parseWithFallback<{ presets: AgentPreset[] } | null>(raw, z.object({ presets: AgentPresetListSchema }), null, {
-      endpoint: "GET /api/workspaces/{id}/presets",
-    });
-    if (!parsed) throw new Error("Invalid presets response");
-    return parsed.presets;
-  }
-
-  async createAgentPreset(workspaceId: string, input: { name: string; agent_id: string; tier_id: string }): Promise<AgentPreset> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/presets`, { method: "POST", body: JSON.stringify(input) });
-    return parseWithFallback(raw, AgentPresetSchema, { id: "", workspace_id: workspaceId, name: "", agent_id: "", agent_name: "", tier_id: "", tier_name: "", tier_enabled: false }, {
-      endpoint: "POST /api/workspaces/{id}/presets",
-    });
-  }
-
-  async updateAgentPreset(workspaceId: string, presetId: string, input: { name: string; agent_id: string; tier_id: string }): Promise<AgentPreset> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/presets/${encodeURIComponent(presetId)}`, { method: "PUT", body: JSON.stringify(input) });
-    return parseWithFallback(raw, AgentPresetSchema, { id: presetId, workspace_id: workspaceId, name: "", agent_id: "", agent_name: "", tier_id: "", tier_name: "", tier_enabled: false }, {
-      endpoint: "PUT /api/workspaces/{id}/presets/{presetId}",
-    });
-  }
-
-  async deleteAgentPreset(workspaceId: string, presetId: string): Promise<void> {
-    await this.fetch<unknown>(`/api/workspaces/${workspaceId}/presets/${encodeURIComponent(presetId)}`, { method: "DELETE" });
-  }
-
-  /** Adds a tier (admin). */
-  async createModelTier(workspaceId: string, input: ModelTierInput): Promise<ModelTier> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/tiers`, {
-      method: "POST",
-      body: JSON.stringify(input),
-    });
-    return parseWithFallback(raw, ModelTierSchema, EMPTY_MODEL_TIER, {
-      endpoint: "POST /api/workspaces/{id}/tiers",
-    });
-  }
-
-  /** Edits a tier (admin). Omitted fields keep their value. */
-  async updateModelTier(
-    workspaceId: string,
-    tierId: string,
-    input: ModelTierInput,
-  ): Promise<ModelTier> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}`,
-      { method: "PUT", body: JSON.stringify(input) },
-    );
-    return parseWithFallback(raw, ModelTierSchema, EMPTY_MODEL_TIER, {
-      endpoint: "PUT /api/workspaces/{id}/tiers/{tierId}",
-    });
-  }
-
-  /** Removes a tier (admin). */
-  async deleteModelTier(workspaceId: string, tierId: string): Promise<void> {
-    await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}`,
-      { method: "DELETE" },
-    );
-  }
-
-  /** Replaces the tier order (admin). Position in ids becomes the new idx; with role, only that role's list. */
-  async reorderModelTiers(workspaceId: string, ids: string[], role?: string): Promise<ModelTier[]> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/tiers/reorder`, {
-      method: "PUT",
-      body: JSON.stringify(role ? { ids, role } : { ids }),
-    });
-    const parsed = parseWithFallback<{ tiers: ModelTier[] } | null>(raw, z.object({ tiers: ModelTierListSchema }), null, {
-      endpoint: "PUT /api/workspaces/{id}/tiers/reorder",
-    });
-    if (!parsed) throw new Error("Invalid tiers response");
-    return parsed.tiers;
-  }
-
-  /**
-   * One tier's members in pick order (M-481). Member-visible, like the tier
-   * list itself.
-   */
-  async listModelTierMembers(
-    workspaceId: string,
-    tierId: string,
-  ): Promise<ModelTierMember[]> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/members`,
-    );
-    const parsed = parseWithFallback<{ members: ModelTierMember[] } | null>(
-      raw,
-      z.object({ members: ModelTierMemberListSchema }),
-      null,
-      { endpoint: "GET /api/workspaces/{id}/tiers/{tierId}/members" },
-    );
-    if (!parsed) throw new Error("Invalid tier members response");
-    return parsed.members;
-  }
-
-  /** Appends or inserts one member (admin). */
-  async createModelTierMember(
-    workspaceId: string,
-    tierId: string,
-    input: ModelTierMemberInput,
-  ): Promise<ModelTierMember> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/members`,
-      { method: "POST", body: JSON.stringify(input) },
-    );
-    return parseWithFallback(raw, ModelTierMemberSchema, EMPTY_MODEL_TIER_MEMBER, {
-      endpoint: "POST /api/workspaces/{id}/tiers/{tierId}/members",
-    });
-  }
-
-  /** Edits one member (admin). Omitted fields keep their value. */
-  async updateModelTierMember(
-    workspaceId: string,
-    tierId: string,
-    memberId: string,
-    input: ModelTierMemberInput,
-  ): Promise<ModelTierMember> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/members/${encodeURIComponent(memberId)}`,
-      { method: "PUT", body: JSON.stringify(input) },
-    );
-    return parseWithFallback(raw, ModelTierMemberSchema, EMPTY_MODEL_TIER_MEMBER, {
-      endpoint: "PUT /api/workspaces/{id}/tiers/{tierId}/members/{memberId}",
-    });
-  }
-
-  async deleteModelTierMember(
-    workspaceId: string,
-    tierId: string,
-    memberId: string,
-  ): Promise<void> {
-    await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/members/${encodeURIComponent(memberId)}`,
-      { method: "DELETE" },
-    );
-  }
-
-  /** Replaces a tier's member order (admin). Position in ids is the new order. */
-  async reorderModelTierMembers(
-    workspaceId: string,
-    tierId: string,
-    ids: string[],
-  ): Promise<ModelTierMember[]> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/members/reorder`,
-      { method: "PUT", body: JSON.stringify({ ids }) },
-    );
-    const parsed = parseWithFallback<{ members: ModelTierMember[] } | null>(
-      raw,
-      z.object({ members: ModelTierMemberListSchema }),
-      null,
-      { endpoint: "PUT /api/workspaces/{id}/tiers/{tierId}/members/reorder" },
-    );
-    if (!parsed) throw new Error("Invalid tier members response");
-    return parsed.members;
-  }
-
-  /**
-   * Explicit "clear cooldown / re-check now" (M-772, admin). Drops the armed
-   * provider cooldown on the tier and all its members; the next dispatch is
-   * the probe. Returns both rows so callers refresh from the server's answer.
-   */
-  async clearModelTierCooldown(
-    workspaceId: string,
-    tierId: string,
-  ): Promise<{ tier: ModelTier; members: ModelTierMember[] }> {
-    const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/tiers/${encodeURIComponent(tierId)}/clear-cooldown`,
-      { method: "POST" },
-    );
-    const parsed = parseWithFallback<{ tier: ModelTier; members: ModelTierMember[] } | null>(
-      raw,
-      z.object({ tier: ModelTierSchema, members: ModelTierMemberListSchema }),
-      null,
-      { endpoint: "POST /api/workspaces/{id}/tiers/{tierId}/clear-cooldown" },
-    );
-    if (!parsed) throw new Error("Invalid clear cooldown response");
-    return parsed;
   }
 
   /** The workspace MCP servers assigned to this agent, with their toggles. */
@@ -5382,7 +5236,8 @@ export class ApiClient {
   }
 
   async getSkill(id: string): Promise<Skill> {
-    return this.fetch(`/api/skills/${id}`);
+    const raw = await this.fetch<unknown>(`/api/skills/${id}`);
+    return requireSkill(raw, "GET /api/skills/:id");
   }
 
   async createSkill(data: CreateSkillRequest): Promise<Skill> {
@@ -5393,10 +5248,11 @@ export class ApiClient {
   }
 
   async updateSkill(id: string, data: UpdateSkillRequest): Promise<Skill> {
-    return this.fetch(`/api/skills/${id}`, {
+    const raw = await this.fetch<unknown>(`/api/skills/${id}`, {
       method: "PUT",
       body: JSON.stringify(data),
     });
+    return requireSkill(raw, "PUT /api/skills/:id");
   }
 
   async deleteSkill(id: string): Promise<void> {
@@ -5590,6 +5446,7 @@ export class ApiClient {
     if (params?.client) query.set("client", params.client);
     if (params?.comment_id) query.set("comment_id", params.comment_id);
     if (params?.before) query.set("before", params.before);
+    if (params?.include_clients === false) query.set("include_clients", "false");
     if (params?.limit) query.set("limit", String(params.limit));
     const qs = query.toString();
     const path = qs ? `/api/mcp/logs?${qs}` : "/api/mcp/logs";
@@ -5790,21 +5647,33 @@ export class ApiClient {
     sessionId: string,
     content: string,
     attachmentIds?: string[],
-    tierOrOptions?: { tier_id?: string; runtime_id?: string; model?: string; queue?: boolean; workspace?: WorkspaceScope },
-    options?: { queue?: boolean; workspace?: WorkspaceScope },
+    tierOrOptions?: ChatSendOptions & { tier_id?: string; runtime_id?: string; model?: string; queue?: boolean; workspace?: WorkspaceScope },
+    options?: ChatSendOptions & { queue?: boolean; workspace?: WorkspaceScope },
   ): Promise<SendChatMessageResponse> {
     // Both call shapes coexist: fork callers pass (tier, options), upstream
     // callers pass a single options object in the tier slot.
     const tier = tierOrOptions && ("tier_id" in tierOrOptions || "runtime_id" in tierOrOptions || "model" in tierOrOptions) ? tierOrOptions : undefined;
-    const effectiveOptions = options ?? (tierOrOptions && ("queue" in tierOrOptions || "workspace" in tierOrOptions) ? tierOrOptions : undefined);
+    const effectiveOptions =
+      options ??
+      (tierOrOptions &&
+      ("queue" in tierOrOptions ||
+        "workspace" in tierOrOptions ||
+        "preserveOrder" in tierOrOptions ||
+        "quotedMessage" in tierOrOptions)
+        ? tierOrOptions
+        : undefined);
     const body: {
       content: string;
       steer: boolean;
+      preserve_order?: boolean;
       attachment_ids?: string[];
       tier_id?: string;
       runtime_id?: string;
       model?: string;
+      quoted_message_id?: string;
     } = { content, steer: effectiveOptions?.queue !== true };
+    if (effectiveOptions?.preserveOrder) body.preserve_order = true;
+    if (effectiveOptions?.quotedMessage) body.quoted_message_id = effectiveOptions.quotedMessage.id;
     if (attachmentIds && attachmentIds.length > 0) {
       body.attachment_ids = attachmentIds;
     }
@@ -5869,6 +5738,45 @@ export class ApiClient {
     );
   }
 
+  async reorderQueuedChatTasks(
+    sessionId: string,
+    taskIds: string[],
+  ): Promise<ReorderQueuedChatTasksResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/chat/sessions/${sessionId}/queued-tasks/reorder`,
+      {
+        method: "POST",
+        body: JSON.stringify({ task_ids: taskIds }),
+      },
+    );
+    return parseWithFallback(
+      raw,
+      ReorderQueuedChatTasksResponseSchema,
+      EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
+      { endpoint: "POST /api/chat/sessions/:id/queued-tasks/reorder" },
+    );
+  }
+
+  async updateQueuedChatTask(
+    sessionId: string,
+    taskId: string,
+    content: string,
+  ): Promise<ChatQueuedTask> {
+    const raw = await this.fetch<unknown>(
+      `/api/chat/sessions/${sessionId}/queued-tasks/${taskId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ content }),
+      },
+    );
+    return parseWithFallback(
+      raw,
+      ChatQueuedTaskSchema,
+      EMPTY_CHAT_QUEUED_TASK,
+      { endpoint: "PATCH /api/chat/sessions/:id/queued-tasks/:taskId" },
+    );
+  }
+
   async clearQueuedChatTasks(sessionId: string): Promise<void> {
     await this.fetch(`/api/chat/sessions/${sessionId}/queued-tasks`, {
       method: "DELETE",
@@ -5929,8 +5837,21 @@ export class ApiClient {
     });
   }
 
+  /** Undoes a cancel the person just made; the server refuses it later on. */
+  async restoreChatWakeup(sessionId: string, wakeupId: string): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${sessionId}/wakeups/${wakeupId}/restore`, {
+      method: "POST",
+    });
+  }
+
   async retryChatWakeup(sessionId: string, wakeupId: string): Promise<void> {
     await this.fetch(`/api/chat/sessions/${sessionId}/wakeups/${wakeupId}/retry`, {
+      method: "POST",
+    });
+  }
+
+  async fireChatWakeup(sessionId: string, wakeupId: string): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${sessionId}/wakeups/${wakeupId}/fire`, {
       method: "POST",
     });
   }
@@ -5954,6 +5875,19 @@ export class ApiClient {
 
   async hasAnyPendingChatTasks(workspace?: WorkspaceScope): Promise<HasPendingChatTasksResponse> {
     return this.fetch(`/api/chat/pending-tasks/has-any`, { headers: workspaceHeader(workspace) });
+  }
+
+  async projectChatActivity(workspace: WorkspaceScope, session?: string): Promise<ProjectChatActivity[]> {
+    const query = session ? `?session=${encodeURIComponent(session)}` : "";
+    const raw = await this.fetch<unknown>("/api/chat/project-activity" + query, { headers: workspaceHeader(workspace) });
+    return parseWithFallback(raw, ProjectChatActivitySchema, [], { endpoint: "GET /api/chat/project-activity" });
+  }
+
+  async readProjectReply(workspaceId: string, session: string, message: string): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${encodeURIComponent(session)}/read?through=${encodeURIComponent(message)}`, {
+      method: "POST",
+      headers: workspaceHeader({ workspaceId }),
+    });
   }
 
   async markChatSessionRead(sessionId: string): Promise<void> {
@@ -6023,7 +5957,8 @@ export class ApiClient {
     });
   }
 
-  // Fetches the raw bytes of a text-previewable attachment.
+  // Fetches the text of a text-previewable attachment. The server converts
+  // UTF-16 files with a byte order mark to UTF-8 and sends other bytes as is.
   //
   // The endpoint sidesteps CloudFront CORS (not configured on the CDN) and
   // bypasses Content-Disposition: attachment for the `text/*` family, both
@@ -6143,16 +6078,29 @@ export class ApiClient {
     });
   }
 
-  async getProject(id: string): Promise<Project> {
-    const raw = await this.fetch<unknown>(`/api/projects/${id}`);
+  async getProject(id: string, workspace?: WorkspaceScope): Promise<Project> {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}`, {
+      headers: workspaceHeader(workspace),
+    });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "GET /api/projects/:id" });
   }
 
-  async getProjectProgress(id: string): Promise<ProjectProgressDetail> {
-    const raw = await this.fetch<unknown>(`/api/projects/${id}/progress`);
-    return parseWithFallback(raw, ProjectProgressDetailSchema, EMPTY_PROJECT_PROGRESS_DETAIL, {
-      endpoint: "GET /api/projects/:id/progress",
-    });
+  async getProjectCheckin(id: string): Promise<ProjectCheckinStatus> {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/checkin`);
+    return parseWithFallback<ProjectCheckinStatus>(raw, ProjectCheckinStatusSchema,
+      { status: "unknown", manual: false, overdue: false }, { endpoint: "GET /api/projects/:id/checkin" });
+  }
+
+  async runProjectCheckin(id: string): Promise<ProjectCheckinStatus> {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/checkin/run`, { method: "POST" });
+    return parseWithFallback<ProjectCheckinStatus>(raw, ProjectCheckinStatusSchema,
+      { status: "unknown", manual: false, overdue: false }, { endpoint: "POST /api/projects/:id/checkin/run" });
+  }
+
+  async compactProjectChat(id: string): Promise<CompactProjectChatResponse> {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/chat/compact`, { method: "POST" });
+    return parseWithFallback<CompactProjectChatResponse>(raw, CompactProjectChatResponseSchema,
+      { compacted: false, already_compact: false, summary_updated: false }, { endpoint: "POST /api/projects/:id/chat/compact" });
   }
 
   async listProjectActivity(
@@ -6183,6 +6131,14 @@ export class ApiClient {
       body: JSON.stringify(data),
     });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "PUT /api/projects/:id" });
+  }
+
+  async editProjectDescription(id: string, data: EditProjectDescriptionRequest): Promise<Project> {
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/description/edits`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "POST /api/projects/:id/description/edits" });
   }
 
   async deleteProject(id: string): Promise<void> {
@@ -6790,6 +6746,7 @@ export class ApiClient {
       scope_type: string;
       scope_id?: string | null;
       prefs: Record<string, unknown>;
+      changed_keys?: string[];
     },
     workspaceSlug?: string,
   ): Promise<IssueViewPreference> {
@@ -6853,7 +6810,7 @@ export class ApiClient {
     }) as Squad;
   }
 
-  async createSquad(data: { name: string; description?: string; leader_id: string; avatar_url?: string }): Promise<Squad> {
+  async createSquad(data: { name: string; description?: string; instructions?: string; handoff_mode?: SquadHandoffMode; leader_id: string; avatar_url?: string }): Promise<Squad> {
     const raw = await this.fetch<unknown>("/api/squads", { method: "POST", body: JSON.stringify(data) });
     return parseWithFallback(raw, SquadSchema, EMPTY_SQUAD, {
       endpoint: "POST /api/squads",
@@ -6907,6 +6864,51 @@ export class ApiClient {
     }) as SquadBriefsResponse;
   }
 
+  async getSquadExportPreview(squadId: string): Promise<SquadExportPreview> {
+    const raw = await this.fetch<unknown>(`/api/squads/${squadId}/export-preview`);
+    return parseWithFallback(raw, SquadExportPreviewSchema, EMPTY_SQUAD_EXPORT_PREVIEW, {
+      endpoint: "GET /api/squads/:id/export-preview",
+    }) as SquadExportPreview;
+  }
+
+  async exportSquad(squadId: string, body?: ExportSquadRequest): Promise<ExportSquadResult> {
+    const rid = createRequestId();
+    const start = Date.now();
+    this.logger.info(`→ POST /api/squads/${squadId}/export`, { rid });
+
+    const credentialUsed = this.getToken();
+    const res = await fetch(`${this.baseUrl}/api/squads/${squadId}/export`, {
+      method: "POST",
+      headers: {
+        ...this.authHeaders(),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body ?? {}),
+      credentials: "include",
+    });
+
+    if (!res.ok) {
+      if (res.status === 401) this.handleUnauthorized(credentialUsed);
+      const { message, body: errBody } = await this.parseErrorBody(res, `Export failed: ${res.status}`);
+      this.logger.error(`← ${res.status} /api/squads/${squadId}/export`, {
+        rid,
+        duration: `${Date.now() - start}ms`,
+        error: message,
+      });
+      throw new ApiError(message, res.status, res.statusText, errBody);
+    }
+
+    const disposition = res.headers.get("content-disposition") ?? "";
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const filename = match?.[1]?.trim() || "squad.squad";
+    const blob = await res.blob();
+    this.logger.info(`← ${res.status} /api/squads/${squadId}/export`, {
+      rid,
+      duration: `${Date.now() - start}ms`,
+    });
+    return { blob, filename };
+  }
+
   // Autopilots
   async listAutopilots(params?: { status?: string }): Promise<ListAutopilotsResponse> {
     const search = new URLSearchParams();
@@ -6958,13 +6960,14 @@ export class ApiClient {
     });
   }
 
-  async triggerAutopilot(id: string): Promise<AutopilotRun> {
+  /** Requests with the same key start one run; the later ones get that run back. */
+  async triggerAutopilot(id: string, idempotencyKey = createSafeId()): Promise<AutopilotRun> {
     // Manual "run now" usually returns a run, including downstream admission
     // failures. Quota rejection is the exception and returns 429. The UI
     // handles both paths without presenting a false-success toast.
     const raw = await this.fetch<unknown>(`/api/autopilots/${id}/trigger`, {
       method: "POST",
-      headers: { "Idempotency-Key": createSafeId() },
+      headers: { "Idempotency-Key": idempotencyKey },
     });
     return parseWithFallback(raw, AutopilotRunSchema, FALLBACK_AUTOPILOT_RUN, {
       endpoint: "POST /api/autopilots/:id/trigger",
@@ -7110,10 +7113,16 @@ export class ApiClient {
   // GitHub integration
   async getGitHubConnectURL(
     workspaceId: string,
-    options?: { desktop?: boolean },
+    options?: { desktop?: boolean; mode?: "existing" | "install" },
   ): Promise<GitHubConnectResponse> {
+    const params = new URLSearchParams();
+    if (options?.desktop) params.set("desktop", "1");
+    if (options?.mode === "existing" || options?.mode === "install") {
+      params.set("mode", options.mode);
+    }
+    const qs = params.toString();
     const raw = await this.fetch<unknown>(
-      `/api/workspaces/${workspaceId}/github/connect${options?.desktop ? "?desktop=1" : ""}`,
+      `/api/workspaces/${workspaceId}/github/connect${qs ? `?${qs}` : ""}`,
     );
     return parseWithFallback(
       raw,
@@ -7940,3 +7949,6 @@ export class ApiClient {
     );
   }
 }
+
+export const ApiClient = attachMmxApi(ApiClientBase);
+export type ApiClient = ApiClientBase & MmxApiMethods;

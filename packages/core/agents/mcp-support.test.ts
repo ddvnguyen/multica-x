@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { providerSupportsMcpConfig } from "./mcp-support";
+import {
+  providerRuntimeMcpWinsNameClash,
+  providerSupportsMcpConfig,
+} from "./mcp-support";
 
 describe("providerSupportsMcpConfig", () => {
   it("accepts a provider whose runtime consumes mcp_config", () => {
@@ -10,10 +13,10 @@ describe("providerSupportsMcpConfig", () => {
     // opencode receives MCP through OPENCODE_CONFIG_CONTENT on its private
     // per-run server (--standalone).
     expect(providerSupportsMcpConfig("opencode")).toBe(true);
-  });
-  it("rejects providers whose runtime ignores mcp_config", () => {
     // antigravity carries the config through its per-run workspace plugin.
     expect(providerSupportsMcpConfig("antigravity")).toBe(true);
+  });
+  it("rejects providers whose runtime ignores mcp_config", () => {
     expect(providerSupportsMcpConfig("freebuff")).toBe(false);
     expect(providerSupportsMcpConfig("copilot")).toBe(false);
     expect(providerSupportsMcpConfig("droid")).toBe(false);
@@ -28,5 +31,13 @@ describe("providerSupportsMcpConfig", () => {
     expect(providerSupportsMcpConfig("definitely-not-a-backend")).toBe(false);
     expect(providerSupportsMcpConfig(undefined)).toBe(false);
     expect(providerSupportsMcpConfig(null)).toBe(false);
+  });
+});
+
+describe("providerRuntimeMcpWinsNameClash", () => {
+  it("is true only for Antigravity", () => {
+    expect(providerRuntimeMcpWinsNameClash("antigravity")).toBe(true);
+    expect(providerRuntimeMcpWinsNameClash("claude")).toBe(false);
+    expect(providerRuntimeMcpWinsNameClash(undefined)).toBe(false);
   });
 });

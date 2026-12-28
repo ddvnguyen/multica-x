@@ -26,7 +26,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/entitlement"
-	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -35,7 +34,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
 	"github.com/multica-ai/multica/server/pkg/sessionpolicy"
@@ -419,34 +417,7 @@ type TaskIssueStatusData struct {
 	Name        string `json:"name"`
 	Category    string `json:"category"`
 	Description string `json:"description,omitempty"`
-}
-
-// TaskMachineStatusData is the scoped host/lane machine status delivered at
-// claim time (M-832): only this task's own runtime/host plus active
-// workspace-level alerts. No full-fleet dump.
-type TaskMachineStatusData struct {
-	RuntimeID     string                   `json:"runtime_id,omitempty"`
-	Name          string                   `json:"name,omitempty"`
-	Status        string                   `json:"status,omitempty"`
-	LastSeenAt    string                   `json:"last_seen_at,omitempty"`
-	DiskFreeGB    *float64                 `json:"disk_free_gb,omitempty"`
-	DiskUsedPct   *float64                 `json:"disk_used_pct,omitempty"`
-	DiskMount     string                   `json:"disk_mount,omitempty"`
-	Load1         *float64                 `json:"load1,omitempty"`
-	MemAvailGB    *float64                 `json:"mem_avail_gb,omitempty"`
-	ServerVersion string                   `json:"server_version,omitempty"`
-	ServerCommit  string                   `json:"server_commit,omitempty"`
-	Issues        []TaskMachineStatusIssue `json:"issues,omitempty"`
-}
-
-// TaskMachineStatusIssue is one active workspace-level alert.
-type TaskMachineStatusIssue struct {
-	Kind       string   `json:"kind"`
-	RuntimeID  string   `json:"runtime_id,omitempty"`
-	DaemonID   string   `json:"daemon_id,omitempty"`
-	DiskMount  string   `json:"disk_mount,omitempty"`
-	DiskFreeGB *float64 `json:"disk_free_gb,omitempty"`
-	Reason     string   `json:"reason,omitempty"`
+	ParksAgent  bool   `json:"parks_agent,omitempty"`
 }
 
 // TaskProjectWorkflowData is the workflow of the project a task's issue
@@ -461,17 +432,6 @@ type TaskProjectWorkflowData struct {
 	StatusMap bool `json:"status_map,omitempty"`
 	// stepMoved selects the server-side leader briefing without changing the wire.
 	stepMoved bool
-}
-
-// TaskDecisionRecordData is the current Owner-authored decision context for
-// an issue task. It mirrors the CLI's current decision read response.
-type TaskDecisionRecordData struct {
-	ID         string `json:"id"`
-	Problem    string `json:"problem"`
-	Decided    string `json:"decided"`
-	Rationale  string `json:"rationale"`
-	Scope      string `json:"scope"`
-	OwnerQuote string `json:"owner_quote,omitempty"`
 }
 
 // ClaimParentIssue points a sub-issue's run at its parent issue, where the
@@ -493,29 +453,9 @@ type TaskCancellationActor struct {
 	Name string `json:"name,omitempty"`
 }
 
-// TaskClaimFence explains why a queued run has not been claimed (M-769).
-//
-// ClaimAgentTask serializes per (issue, agent): a queued task stays unclaimable
-// while another task of the same agent on the same issue is
-// dispatched/running/waiting_local_directory. Without this, a blocked queue is
-// indistinguishable from a scheduler miss — the M-767 symptom was a queued run
-// with "free" role-route slots and nothing naming the run in front of it.
-//
-// Present only on queued runs that are actually fenced; absence means no
-// sibling run is blocking (the claim just has not been attempted yet, or the
-// block is a different fence such as capacity or runtime liveness).
-// Advisory display metadata: it never gates a claim.
-type TaskClaimFence struct {
-	BlockedByRunID string `json:"blocked_by_run_id"`
-	// BlockedByStatus is the blocking run's status, so a reader can tell a
-	// normally-working run from one that has been sitting in dispatched.
-	BlockedByStatus string `json:"blocked_by_status"`
-	// QueuedForSeconds is how long the run has been queued when the response
-	// is built, so a caller does not have to subtract created_at itself.
-	QueuedForSeconds int64 `json:"queued_for_seconds"`
-}
-
 type AgentTaskResponse struct {
+	// Internal receipt data from the same comment rows used to build the payload.
+	deliveredCommentRevisions map[string]int64
 	// Restricted marks a run on an issue in a private project the caller
 	// cannot see (MUL-8472): only identity, status, timing and usage remain.
 	Restricted bool `json:"restricted,omitempty"`
@@ -591,30 +531,37 @@ type AgentTaskResponse struct {
 	// (M-832). Best-effort: assembly failure degrades to nil and never blocks
 	// the claim. Mirror field: internal/daemon/types.go.
 	MachineStatus *TaskMachineStatusData `json:"machine_status,omitempty"`
+	// ParkedStatusKeys lists active status keys in this workspace configured
+	// with parks_agent=true (MUL-11419). Non-nil empty slice means no status
+	// parks agents (e.g. new workspaces where backlog auto-starts); nil means
+	// an older server that did not send this field (legacy backlog parking).
+	ParkedStatusKeys *[]string `json:"parked_status_keys,omitempty"`
 	// ProjectWorkflow is the issue's project workflow, when it has one other
 	// than the Default (MUL-7420). Absent keeps the brief unchanged.
-	ProjectWorkflow    *TaskProjectWorkflowData `json:"project_workflow,omitempty"`
-	DecisionRecords    []TaskDecisionRecordData `json:"decision_records,omitempty"`
-	ContextSummary     *ContextSummaryPayload   `json:"context_summary,omitempty"`
-	ThreadName         string                   `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
-	Status             string                   `json:"status"`
-	Priority           int32                    `json:"priority"`
-	DispatchedAt       *string                  `json:"dispatched_at"`
-	StartedAt          *string                  `json:"started_at"`
-	CompletedAt        *string                  `json:"completed_at"`
-	TranscriptPurgedAt *string                  `json:"transcript_purged_at,omitempty"`
-	TranscriptPurgedBy string                   `json:"transcript_purged_by,omitempty"`
-	Result             any                      `json:"result"`
-	Error              *string                  `json:"error"`
-	FailureReason      string                   `json:"failure_reason,omitempty"` // see TaskService.MaybeRetryFailedTask
-	Attempt            int32                    `json:"attempt"`
-	MaxAttempts        int32                    `json:"max_attempts"`
-	ParentTaskID       *string                  `json:"parent_task_id,omitempty"`
-	IsLeaderTask       bool                     `json:"is_leader_task,omitempty"`
-	LeaderRoleResolved bool                     `json:"leader_role_resolved,omitempty"` // claim-only capability, always true here: IsLeaderTask/SquadID authoritatively answer "is this a leader run", so the daemon must not infer the role from briefing text. Servers predating it make no such promise — before #4951 they sent no is_leader_task at all, after it they sent the flag without guaranteeing a briefing — so a daemon seeing no capability keeps the legacy inference. Never rendered into a prompt; see daemon.taskIsSquadLeader (MUL-5811). Mirror field: internal/daemon/types.go, same JSON name
-	DocsEnabled        bool                     `json:"docs_enabled,omitempty"`         // always true: this server serves Docs. The daemon writes the `multica doc` and mention://doc lines into the agent brief only when true, so agents of an older server that gated Docs are not pointed at an API that answers 403. Mirror field: internal/daemon/types.go, same JSON name
-	Agent              *TaskAgentData           `json:"agent,omitempty"`
-	ConnectedApps      []ConnectedAppData       `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
+	DecisionRecords       []TaskDecisionRecordData `json:"decision_records,omitempty"`
+	ProjectWorkflow       *TaskProjectWorkflowData `json:"project_workflow,omitempty"`
+	ContextSummary        *ContextSummaryPayload   `json:"context_summary,omitempty"`
+	ThreadName            string                   `json:"thread_name,omitempty"` // semantic title for provider-native session/thread history
+	Status                string                   `json:"status"`
+	Priority              int32                    `json:"priority"`
+	DispatchedAt          *string                  `json:"dispatched_at"`
+	StartedAt             *string                  `json:"started_at"`
+	CompletedAt           *string                  `json:"completed_at"`
+	TranscriptPurgedAt    *string                  `json:"transcript_purged_at,omitempty"`
+	TranscriptPurgedBy    string                   `json:"transcript_purged_by,omitempty"`
+	Result                any                      `json:"result"`
+	Error                 *string                  `json:"error"`
+	FailureReason         string                   `json:"failure_reason,omitempty"` // see TaskService.MaybeRetryFailedTask
+	Attempt               int32                    `json:"attempt"`
+	MaxAttempts           int32                    `json:"max_attempts"`
+	ParentTaskID          *string                  `json:"parent_task_id,omitempty"`
+	IsLeaderTask          bool                     `json:"is_leader_task,omitempty"`
+	LeaderRoleResolved    bool                     `json:"leader_role_resolved,omitempty"`    // claim-only capability, always true here: IsLeaderTask/SquadID authoritatively answer "is this a leader run", so the daemon must not infer the role from briefing text. Servers predating it make no such promise — before #4951 they sent no is_leader_task at all, after it they sent the flag without guaranteeing a briefing — so a daemon seeing no capability keeps the legacy inference. Never rendered into a prompt; see daemon.taskIsSquadLeader (MUL-5811). Mirror field: internal/daemon/types.go, same JSON name
+	DocsEnabled           bool                     `json:"docs_enabled,omitempty"`            // always true: this server serves Docs. The daemon writes the `multica doc` and mention://doc lines into the agent brief only when true, so agents of an older server that gated Docs are not pointed at an API that answers 403. Mirror field: internal/daemon/types.go, same JSON name
+	AgentQuestionsEnabled bool                     `json:"agent_questions_enabled,omitempty"` // always true: the agent can ask a structured question with `multica issue question ask` (MUL-7067). The daemon writes that guidance into the brief only when true, so agents of an older server are never pointed at a request it would reject. Mirror field: internal/daemon/types.go, same JSON name
+	ReplyActionsEnabled   bool                     `json:"reply_actions_enabled,omitempty"`   // always true: the agent can attach built-in one-click actions via `multica issue comment add --action` (MUL-11939). Mirror field: internal/daemon/types.go, same JSON name
+	Agent                 *TaskAgentData           `json:"agent,omitempty"`
+	ConnectedApps         []ConnectedAppData       `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
 	// AppsGatewayToken is minted at claim time only when a connected CLI app
 	// (Provider == "multica_cli") needs a daemon-managed local auth sidecar.
 	AppsGatewayToken   string                `json:"apps_gateway_token,omitempty"`
@@ -709,7 +656,8 @@ type AgentTaskResponse struct {
 	// claims, not this payload. UI run names use it when a run carries no
 	// tier name (M-660). Mirrors internal/daemon/types.go with the same JSON
 	// name; empty for other providers.
-	ModelOverride string `json:"model_override,omitempty"`
+	IsProjectMainChat bool   `json:"is_project_main_chat,omitempty"`
+	ModelOverride     string `json:"model_override,omitempty"`
 	// PriorSessionResumeUnavailable is set when a more recent Codex session was
 	// withheld because its rollout was missing (MUL-5305); PriorSessionID (if
 	// any) is then an older fallback, and the daemon surfaces the continuity gap
@@ -764,6 +712,11 @@ type AgentTaskResponse struct {
 
 	ProcessCleanupCapability string `json:"process_cleanup_capability,omitempty"`
 
+	// StartProgressPublished is set only on the start response. It tells the
+	// daemon that the server published the run's start milestone, so the daemon
+	// must not report it. Absent on older servers, which rely on that report.
+	StartProgressPublished bool `json:"start_progress_published,omitempty"`
+
 	// MUL-8218: set only when the trigger comment was edited AFTER the run
 	// whose session this claim resumes had started, so that session's history
 	// may still hold an earlier version of the text. EditedAt is RFC3339;
@@ -789,11 +742,19 @@ type AgentTaskResponse struct {
 	// old server — and a daemon must then keep telling the agent to read the
 	// issue. An empty IssueChangedFields is only "unchanged" alongside this
 	// flag; on its own it is indistinguishable from "nobody looked" (MUL-7344).
-	IssueStateDeltaKnown     bool                 `json:"issue_state_delta_known,omitempty"`
-	IssueChangedFields       []string             `json:"issue_changed_fields,omitempty"`        // subset of title,description in that order; empty alongside IssueStateDeltaKnown means unchanged. Fields outside that set (status, assignee, priority, labels, parent, due date, stage, project, metadata) are NOT compared and must never be reported as checked. Status and assignee are out because IssueStatus / IssueAssigneeType / IssueAssigneeID ship their current values on every claim, so no comparison is needed to learn them; priority is out because it does not change what the agent does
-	IssueStatus              string               `json:"issue_status,omitempty"`                // the issue's status key at claim time. Sent whether or not the delta is known: the agent needs it to decide workflow step 3 ("already in progress?") without a read
-	IssueAssigneeType        string               `json:"issue_assignee_type,omitempty"`         // "agent", "member" or "squad" at claim time; empty when unassigned. With IssueAssigneeID, lets the agent tell "mine" from "someone else's" without a read
-	IssueAssigneeID          string               `json:"issue_assignee_id,omitempty"`           // assignee UUID at claim time; empty when unassigned
+	IssueStateDeltaKnown bool     `json:"issue_state_delta_known,omitempty"`
+	IssueChangedFields   []string `json:"issue_changed_fields,omitempty"` // subset of title,description in that order; empty alongside IssueStateDeltaKnown means unchanged. Fields outside that set (status, assignee, priority, labels, parent, due date, stage, project, metadata) are NOT compared and must never be reported as checked. Status and assignee are out because IssueStatus / IssueAssigneeType / IssueAssigneeID ship their current values on every claim, so no comparison is needed to learn them; priority is out because it does not change what the agent does
+	IssueStatus          string   `json:"issue_status,omitempty"`         // the issue's status key at claim time. Sent whether or not the delta is known: the agent needs it to decide workflow step 3 ("already in progress?") without a read
+	IssueAssigneeType    string   `json:"issue_assignee_type,omitempty"`  // "agent", "member" or "squad" at claim time; empty when unassigned. With IssueAssigneeID, lets the agent tell "mine" from "someone else's" without a read
+	IssueAssigneeID      string   `json:"issue_assignee_id,omitempty"`    // assignee UUID at claim time; empty when unassigned
+	// FirstTurnIssue answers workflow steps 1 and 2 for a run that starts
+	// cold on an issue (MUL-11514): it is the issue record as this run's agent
+	// would read it with `multica issue get <id> --compact --output json`, and
+	// it is sent only when the issue has no comments at all, so its presence
+	// is also the comment scan's (empty) answer. Absent whenever either could
+	// not be established; the daemon then hands over the reads as before.
+	// Claimed only by daemons advertising first-turn-issue-v1.
+	FirstTurnIssue           json.RawMessage      `json:"first_turn_issue,omitempty"`
 	ChatSessionID            string               `json:"chat_session_id,omitempty"`             // non-empty for chat tasks
 	ChatChannelType          string               `json:"chat_channel_type,omitempty"`           // "slack" when the chat session is backed by an IM channel; empty for a web-only chat. Makes the agent channel-aware (read history from the channel, not Multica)
 	ChatChannelDeliversFiles bool                 `json:"chat_channel_delivers_files,omitempty"` // server capability: THIS deployment can put a file the agent produced into THIS conversation — the adapter goes back for the bound attachment AND object storage exists to go back to. Absent/false on a server predating it, which is the safe reading: the agent is told to describe its file in words. Never inferred daemon-side from chat_channel_type; see handler.Handler.channelDeliversFiles
@@ -939,6 +900,7 @@ type AgentTaskResponse struct {
 	ClaimFence *TaskClaimFence `json:"claim_fence,omitempty"`
 	// Agent Git identity fields (MUL-10855). Omitted on legacy payloads and safe
 	// for older daemons to ignore.
+	RuntimeMode          string `json:"runtime_mode,omitempty"`
 	RuntimeOwnerID       string `json:"runtime_owner_id,omitempty"`
 	AccountableUserID    string `json:"accountable_user_id,omitempty"`
 	InitiatorGitHubLogin string `json:"initiator_github_login,omitempty"`
@@ -977,6 +939,10 @@ type TaskAttribution struct {
 	DelegatedFromTaskID string        `json:"delegated_from_task_id,omitempty"`
 	RetryOfTaskID       string        `json:"retry_of_task_id,omitempty"`
 	RerunOfTaskID       string        `json:"rerun_of_task_id,omitempty"`
+	// RequestedAt is when the caller asked for the work an agent handoff, an
+	// automatic retry or a wakeup now continues. Only the workspace task snapshot sets it, on the
+	// caller's own active runs.
+	RequestedAt string `json:"requested_at,omitempty"`
 }
 
 // AttributionUser is a departed-member-safe user ref, resolved from the global user
@@ -1203,7 +1169,8 @@ type TaskAgentData struct {
 // Dispatch only begins preparation, so a fallback cancelled before StartTask
 // is still unused. Keep started fallbacks and ordinary cancellations visible,
 // and retain the underlying scheduling records for audit.
-// Keep this predicate in sync with ListAgentTasks in pkg/db/queries/agent.sql.
+// Keep this predicate in sync with ListAgentTasks and GetWorkspaceAgentRunCounts
+// in pkg/db/queries/agent.sql.
 func visibleTaskHistory(tasks []db.AgentTaskQueue) []db.AgentTaskQueue {
 	return slices.DeleteFunc(tasks, func(task db.AgentTaskQueue) bool {
 		return task.EscalationForTaskID.Valid &&
@@ -1223,28 +1190,6 @@ func effectiveTaskSquadID(t db.AgentTaskQueue) pgtype.UUID {
 		return t.UsageSquadID
 	}
 	return t.SquadID
-}
-
-// FailoverHop is one superseded attempt of an auto-tier failover chain
-// (M-919): which run, on which tier member, and why it was left behind. It
-// mirrors service.failoverChainHop on the wire.
-type FailoverHop struct {
-	TaskID    string `json:"task_id,omitempty"`
-	TierID    string `json:"tier_id,omitempty"`
-	TierName  string `json:"tier_name,omitempty"`
-	RuntimeID string `json:"runtime_id,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	Attempt   int    `json:"attempt,omitempty"`
-}
-
-// taskFailoverContext is the chain metadata stored in a task's prompt context.
-type taskFailoverContext struct {
-	RootTaskID   string        `json:"failover_root_task_id"`
-	OfTaskID     string        `json:"failover_of_task_id"`
-	SupersededBy string        `json:"failover_superseded_by_task_id"`
-	Attempt      int           `json:"failover_attempt"`
-	From         *FailoverHop  `json:"failover_from"`
-	History      []FailoverHop `json:"failover_history"`
 }
 
 func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
@@ -1279,34 +1224,16 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 	if t.BranchName.Valid {
 		branchName = t.BranchName.String
 	}
-	modelOverride := ""
-	if t.ModelOverride.Valid {
-		modelOverride = t.ModelOverride.String
-	}
-	sessionID := ""
-	if t.SessionID.Valid {
-		sessionID = t.SessionID.String
-	}
 	var wakeupContext struct {
 		ID         string `json:"wakeup_id"`
 		SystemRule string `json:"wakeup_system"`
 	}
 	_ = json.Unmarshal(t.Context, &wakeupContext)
-	var failover taskFailoverContext
-	_ = json.Unmarshal(t.Context, &failover)
-	failoverMaxAttempts := 0
-	if failover.Attempt > 0 {
-		failoverMaxAttempts = service.TierFailoverMaxAttempts()
-	}
 	handoffNote := ""
 	if t.HandoffNote.Valid {
 		handoffNote = t.HandoffNote.String
 	}
-	triggerEvidenceKind := ""
-	if t.TriggerEvidenceKind.Valid {
-		triggerEvidenceKind = t.TriggerEvidenceKind.String
-	}
-	return AgentTaskResponse{
+	resp := AgentTaskResponse{
 		// Task-scoped provenance must not transfer through copied retry context.
 		CancelledByCommentChange: t.Status == "cancelled" && cancellation.TaskID != "" && cancellation.TaskID == taskIDStr,
 		ReassignedToTaskID: func() string {
@@ -1349,15 +1276,11 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		CoalescedCommentIDs:    uuidsToStrings(t.CoalescedCommentIds),
 		DeliveredCommentIDs:    uuidStringsOrEmpty(t.DeliveredCommentIds),
 		TriggerSummary:         textToPtr(t.TriggerSummary),
-		HandoffNote:            handoffNote,
-		TriggerEvidenceKind:    triggerEvidenceKind,
-		WasCorrected:           service.WasCorrectedTask(t),
-		ReconciliationNote:     service.ReconciliationNoteTask(t),
+		HandoffNote:            service.EffectiveWakeupHandoffNote(handoffNote, t.Context),
 		WakeupID:               wakeupContext.ID,
 		WakeupSystemRule:       wakeupContext.SystemRule,
 		WakeupJoined:           service.JoinedWakeupNotes(t.Context),
 		WorkDir:                workDir,
-		SessionID:              sessionID,
 		RelativeWorkDir:        relativeWorkDir(workDir, workspaceID, uuidToString(t.ID)),
 		DurableWorkDir:         durableWorkDir,
 		RelativeDurableWorkDir: relativeWorkDir(durableWorkDir, "", ""),
@@ -1372,71 +1295,10 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		// Attribution labels + evidence + lineage + raw user ids (pure). Names are
 		// hydrated separately on user-facing surfaces (MUL-4302 §9).
 		Attribution: taskAttributionBase(t),
-		// M-359 run record: which tier stamped this run, whether the sender
-		// pinned it (explicit) or the resolver picked it (auto), and whether
-		// it is parked waiting on that tier's capacity. TierName is filled by
-		// the list handlers in one batch query (M-660); the single-row claim
-		// paths leave it empty because they do not render a name.
-		TierID:       uuidToString(t.TierID),
-		TierMemberID: uuidToString(t.TierMemberID),
-		TierExplicit: t.TierExplicit,
-		TierParked:   t.TierParked,
-		// The run's stamped model. UI surfaces use it as the suffix when a
-		// run carries no tier (or its tier was deleted); the daemon claim
-		// path overwrites it with the OpenClaw fallback when unstamped.
-		ModelOverride:              modelOverride,
-		TierQualityFallback:        t.TierQualityFallback,
-		TierQualityUnverified:      t.TierQualityUnverified,
-		FailoverRootTaskID:         failover.RootTaskID,
-		FailoverOfTaskID:           failover.OfTaskID,
-		FailoverSupersededByTaskID: failover.SupersededBy,
-		FailoverAttempt:            failover.Attempt,
-		FailoverMaxAttempts:        failoverMaxAttempts,
-		FailoverFrom:               failover.From,
-		FailoverHistory:            failover.History,
 	}
+	mmxApplyTaskToResponseExtras(&resp, t)
+	return resp
 }
-
-// tierNameIndex maps a workspace tier catalog to id -> name for the batch
-// hydration of AgentTaskResponse.TierName (M-660). Kept separate so the
-// mapping is testable without a database.
-func tierNameIndex(tiers []db.ModelTier) map[string]string {
-	names := make(map[string]string, len(tiers))
-	for _, tier := range tiers {
-		names[uuidToString(tier.ID)] = tier.Name
-	}
-	return names
-}
-
-// hydrateTaskTierNames fills TierName on a page of run responses from the
-// workspace tier catalog. One query per page, and none at all when no row
-// carries a tier — list endpoints must never query per row (M-660).
-func (h *Handler) hydrateTaskTierNames(ctx context.Context, workspaceID string, resp []AgentTaskResponse) {
-	needed := false
-	for _, row := range resp {
-		if row.TierID != "" {
-			needed = true
-			break
-		}
-	}
-	if !needed || workspaceID == "" {
-		return
-	}
-	tiers, err := h.Queries.ListModelTiers(ctx, parseUUID(workspaceID))
-	if err != nil {
-		// A missing name is cosmetic: the UI falls back to the cached tier,
-		// the model override, or the id prefix. Never fail the run list.
-		slog.Warn("hydrate task tier names failed", "workspace_id", workspaceID, "error", err)
-		return
-	}
-	names := tierNameIndex(tiers)
-	for i := range resp {
-		if resp[i].TierID != "" {
-			resp[i].TierName = names[resp[i].TierID]
-		}
-	}
-}
-
 func taskCancellationActorToResponse(t db.AgentTaskQueue) *TaskCancellationActor {
 	if t.Status != "cancelled" || !t.CancelledByType.Valid || t.CancelledByType.String == "" {
 		return nil
@@ -1708,7 +1570,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 				names = append(names, guestAgentView(h.agentToResponse(a)))
 			}
 		}
-		writeJSON(w, http.StatusOK, names)
+		writeAgentList(w, r, names)
 		return
 	}
 	runtimeAvailabilityByID, err := h.loadAgentRuntimeAvailability(r.Context(), agents, workspaceID, userID, member.Role, time.Now())
@@ -1730,15 +1592,16 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
 	}
+	skillViewer, err := h.skillViewerFor(r, parseUUID(workspaceID))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
+		return
+	}
 	skillMap := map[string][]AgentSkillSummary{}
 	for _, row := range skillRows {
 		agentID := uuidToString(row.AgentID)
-		skillMap[agentID] = append(skillMap[agentID], AgentSkillSummary{
-			ID:          uuidToString(row.ID),
-			Name:        row.Name,
-			Description: row.Description,
-			Enabled:     row.Enabled,
-		})
+		access := skillAccessOfSummary(row.ID, row.CreatedBy, row.Visibility, row.VisibleTo)
+		skillMap[agentID] = append(skillMap[agentID], agentSkillSummaryFor(skillViewer, access, row.Name, row.Description, row.Enabled))
 	}
 
 	// mcp_config still uses the workspace-level always-redact setting and
@@ -1824,7 +1687,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		visible = append(visible, resp)
 	}
 
-	writeJSON(w, http.StatusOK, visible)
+	writeAgentList(w, r, visible)
 }
 
 func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
@@ -1876,7 +1739,7 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 	// AgentSkillSummary only needs id/name/description, and reading large
 	// SKILL.md bodies just to discard them is the exact regression we fixed
 	// in #2174.
-	if err := h.attachAgentSkills(r.Context(), &resp, agent.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, agent.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
 	}
@@ -2053,12 +1916,8 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	subtype := req.Subtype
-	if subtype == "" {
-		subtype = "agent"
-	}
-	if subtype != "agent" && subtype != "role" {
-		writeError(w, http.StatusBadRequest, "subtype must be agent or role")
+	subtype, ok := mmxCreateAgentSubtype(w, req.Subtype)
+	if !ok {
 		return
 	}
 
@@ -2099,34 +1958,9 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The Role subtype and its fields only exist behind the workspace flag.
-	// Deny every request that tries to use them while the flag is off rather
-	// than silently dropping the fields.
-	if hasField(rawFields, "subtype") || hasField(rawFields, "tier_role") || hasField(rawFields, "implements_role_id") {
-		if !featureflags.AgentRoleTypeEnabledForWorkspace(r.Context(), h.FeatureFlags, workspaceID) {
-			writeError(w, http.StatusForbidden, "agent role type is not enabled for this workspace")
-			return
-		}
-	}
-	if subtype == "role" {
-		h.createRoleAgent(w, r, req, rawFields, wsUUID, workspaceID, ownerID, conversationStarters)
+	implementsRoleID, ok := h.mmxPrepareCreateAgentRole(w, r, req, rawFields, subtype, wsUUID, workspaceID, ownerID, conversationStarters)
+	if !ok {
 		return
-	}
-	// A model-free Role has no implements_role link, and tier_role is a
-	// Role-only setting enforced by the database CHECK as well.
-	if req.TierRole != "" {
-		writeError(w, http.StatusBadRequest, "tier_role is only valid on a Role")
-		return
-	}
-	var implementsRoleID pgtype.UUID
-	if req.ImplementsRoleID != "" {
-		if !h.requireRoleManager(w, r, workspaceID) {
-			return
-		}
-		implementsRoleID, ok = h.resolveImplementableRole(w, r, workspaceID, ownerID, req.ImplementsRoleID)
-		if !ok {
-			return
-		}
 	}
 
 	// Resolve invocation permission (MUL-3963). permission_mode is
@@ -2282,13 +2116,21 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	for _, skillID := range skillUUIDs {
-		if _, err := h.Queries.GetSkillInWorkspace(r.Context(), db.GetSkillInWorkspaceParams{
-			ID:          skillID,
-			WorkspaceID: wsUUID,
-		}); err != nil {
-			writeError(w, http.StatusBadRequest, "skill does not belong to this workspace")
+	if len(skillUUIDs) > 0 {
+		viewer, err := h.skillViewerFor(r, wsUUID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve skill access")
 			return
+		}
+		for _, skillID := range skillUUIDs {
+			skill, err := h.Queries.GetSkillInWorkspace(r.Context(), db.GetSkillInWorkspaceParams{
+				ID:          skillID,
+				WorkspaceID: wsUUID,
+			})
+			if err != nil || !viewer.canViewSkill(skillAccessOf(skill)) {
+				writeError(w, http.StatusBadRequest, "skill does not belong to this workspace")
+				return
+			}
 		}
 	}
 
@@ -2335,20 +2177,8 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Account selection (M-153).
-	accountSel, err := normalizeAccountSelection(true, req.AccountMode, true, req.AccountID, accountModeDefault, pgtype.UUID{})
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if status, msg := h.validateAgentAccount(r.Context(), wsUUID, runtime, accountSel); status != 0 {
-		writeError(w, status, msg)
-		return
-	}
-	// Freebuff account pick in runtime_config (M-165). Validated against the
-	// runtime the agent is being created on.
-	if status, msg := validateFreebuffAccountPick(runtime, rc); status != 0 {
-		writeError(w, status, msg)
+	accountSel, ok := h.mmxResolveCreateAgentAccount(w, r, wsUUID, runtime, req, rc)
+	if !ok {
 		return
 	}
 
@@ -2424,7 +2254,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := h.agentToResponse(created)
-	if err := h.attachAgentSkills(r.Context(), &resp, created.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, created.ID); err != nil {
 		slog.Warn("create agent: load skills for response failed", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(created.ID))...)
 	}
 	if err := h.enrichAgentResponseWithTargets(r.Context(), &resp, created.ID); err != nil {
@@ -2603,6 +2433,9 @@ func canViewAgentSecrets(agent db.Agent, userID string, memberRole string) bool 
 // broadcast copy.
 func broadcastAgentResponse(resp AgentResponse) AgentResponse {
 	out := resp
+	// Every member receives the broadcast, so members-only skills show only
+	// their names.
+	out.Skills = publicAgentSkills(resp.Skills)
 	redactMcpConfig(&out)
 	redactComposioToolkitAllowlist(&out)
 	// Belt-and-suspenders: agentToResponse already masks gateway.token on
@@ -2820,92 +2653,16 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Role subtype fields are gated by the workspace flag. Deny their use
-	// while it is off instead of silently ignoring a requested link or tier.
-	var shouldClearImplementsRole, shouldClearTierRole bool
-	if hasField(rawFields, "subtype") || hasField(rawFields, "implements_role_id") || hasField(rawFields, "tier_role") {
-		if !featureflags.AgentRoleTypeEnabledForWorkspace(r.Context(), h.FeatureFlags, uuidToString(existing.WorkspaceID)) {
-			writeError(w, http.StatusForbidden, "agent role type is not enabled for this workspace")
-			return
-		}
-	}
-	// M-567: subtype is now a guarded conversion rather than an immutable
-	// field. Validate the target value here; the stateful guards (live tasks
-	// and Role dependents) run inside the update transaction below so nothing
-	// can enqueue between the check and the write. A same-type value is an
-	// accepted no-op.
-	targetSubtype := existing.Subtype
-	subtypeChange := false
-	if req.Subtype != nil {
-		if *req.Subtype != "agent" && *req.Subtype != "role" {
-			writeError(w, http.StatusBadRequest, "subtype must be agent or role")
-			return
-		}
-		targetSubtype = *req.Subtype
-		subtypeChange = targetSubtype != existing.Subtype
-	}
-	// Tri-state handling keys off raw field presence: a JSON null decodes to
-	// a nil pointer but still means "clear the column".
-	var tierRoleValue, implementsRoleValue string
-	if hasField(rawFields, "tier_role") {
-		if targetSubtype != "role" {
-			writeError(w, http.StatusBadRequest, "tier_role is only valid on a Role")
-			return
-		}
-		if isExplicitClear(rawFields, "tier_role") {
-			shouldClearTierRole = true
-		} else if req.TierRole == nil {
-			writeError(w, http.StatusBadRequest, "tier_role must be a string or null")
-			return
-		} else if err := validateAgentTierRole(*req.TierRole); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		} else {
-			tierRoleValue = *req.TierRole
-		}
-	}
-	if hasField(rawFields, "implements_role_id") {
-		if isExplicitClear(rawFields, "implements_role_id") {
-			shouldClearImplementsRole = true
-		} else {
-			// The target subtype matters here: a Role cannot implement a
-			// Role, but a Role converting back to an Agent may link one.
-			if targetSubtype == "role" {
-				writeError(w, http.StatusBadRequest, "a Role cannot implement another Role")
-				return
-			}
-			if req.ImplementsRoleID == nil {
-				writeError(w, http.StatusBadRequest, "implements_role_id must be a Role id or null")
-				return
-			}
-			if !h.requireRoleManager(w, r, uuidToString(existing.WorkspaceID)) {
-				return
-			}
-			implementsRoleValue = *req.ImplementsRoleID
-		}
+	roleUpdate, ok := h.mmxParseAgentRoleUpdate(w, r, existing, req, rawFields)
+	if !ok {
+		return
 	}
 
 	params := db.UpdateAgentParams{
 		ID: existing.ID,
 	}
-	if req.AllowHumanTriggeredAdmin != nil {
-		params.AllowHumanTriggeredAdmin = pgtype.Bool{Bool: *req.AllowHumanTriggeredAdmin, Valid: true}
-	}
-	if req.AllowCrossWorkspace != nil {
-		params.AllowCrossWorkspace = pgtype.Bool{Bool: *req.AllowCrossWorkspace, Valid: true}
-	}
-	if tierRoleValue != "" {
-		params.TierRole = pgtype.Text{String: tierRoleValue, Valid: true}
-	}
-	if implementsRoleValue != "" {
-		roleUUID, ok := h.resolveImplementableRole(w, r, uuidToString(existing.WorkspaceID), requestUserID(r), implementsRoleValue)
-		if !ok {
-			return
-		}
-		params.ImplementsRoleID = roleUUID
-	}
-	if req.Subtype != nil {
-		params.Subtype = pgtype.Text{String: *req.Subtype, Valid: true}
+	if !h.mmxApplyAgentRoleUpdateParams(w, r, existing, req, roleUpdate, &params) {
+		return
 	}
 	if req.ToolDetailsVisibility != nil {
 		if !validToolDetailsVisibility(*req.ToolDetailsVisibility) {
@@ -3413,71 +3170,9 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Account selection (M-153). Mode and id are applied together after the
-	// main update (SetAgentAccount), so the consistency CHECK never sees half.
-	accountChanged := req.AccountMode != nil || req.AccountID != nil
-	var accountSel agentAccountSelection
-	if accountChanged {
-		modeVal, idVal := "", ""
-		if req.AccountMode != nil {
-			modeVal = *req.AccountMode
-		}
-		if req.AccountID != nil {
-			idVal = *req.AccountID
-		}
-		var selErr error
-		accountSel, selErr = normalizeAccountSelection(
-			req.AccountMode != nil, modeVal, req.AccountID != nil, idVal,
-			existing.AccountMode, existing.AccountID,
-		)
-		if selErr != nil {
-			writeError(w, http.StatusBadRequest, selErr.Error())
-			return
-		}
-	} else {
-		accountSel = agentAccountSelection{Mode: existing.AccountMode, ID: existing.AccountID}
-	}
-	// A runtime change must not leave a non-default account on a runtime that
-	// cannot honour it, so validate whenever either side moved.
-	if accountChanged || req.RuntimeID != nil {
-		targetRuntime, rtErr := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{
-			ID: targetRuntimeID, WorkspaceID: existing.WorkspaceID,
-		})
-		if rtErr != nil {
-			writeError(w, http.StatusBadRequest, "invalid runtime_id")
-			return
-		}
-		if status, msg := h.validateAgentAccount(r.Context(), existing.WorkspaceID, targetRuntime, accountSel); status != 0 {
-			writeError(w, status, msg)
-			return
-		}
-	}
-
-	// Freebuff account pick in runtime_config (M-165). Validated against the
-	// runtime that will be in force after this update; moving an agent to a
-	// runtime that cannot honour the pick strips it from the stored config,
-	// the same reset rule the freebuff-desktop account columns follow.
-	freebuffPickRC := existing.RuntimeConfig
-	if params.RuntimeConfig != nil {
-		freebuffPickRC = params.RuntimeConfig
-	}
-	if pick := freebuffAccountPickFromRuntimeConfig(freebuffPickRC); pick.HasPick {
-		effRuntime, rtErr := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{
-			ID: targetRuntimeID, WorkspaceID: existing.WorkspaceID,
-		})
-		if rtErr != nil {
-			writeError(w, http.StatusBadRequest, "invalid runtime_id")
-			return
-		}
-		if status, msg := validateFreebuffAccountPick(effRuntime, freebuffPickRC); status != 0 {
-			writeError(w, status, msg)
-			return
-		}
-		if effRuntime.Provider != FreebuffProvider {
-			if stripped, changed := stripFreebuffAccountPick(freebuffPickRC); changed {
-				params.RuntimeConfig = stripped
-			}
-		}
+	accountChanged, accountSel, ok := h.mmxResolveUpdateAccountSelection(w, r, existing, req, targetRuntimeID, &params)
+	if !ok {
+		return
 	}
 
 	// composio_toolkit_allowlist handling (MUL-3869). Tri-state semantics
@@ -3533,7 +3228,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	// Set when queued/deferred rows were re-stamped, so the new runtime's daemon
 	// is woken after commit instead of waiting out its empty-claim cache.
 	var pendingMovedTo pgtype.UUID
-	if req.RuntimeID != nil || subtypeChange {
+	if req.RuntimeID != nil || roleUpdate.subtypeChange {
 		updateTx, err = h.TxStarter.Begin(r.Context())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to start agent update transaction")
@@ -3596,73 +3291,8 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		if subtypeChange {
-			// FOR UPDATE conflicts with the enqueue path's FOR KEY SHARE, so
-			// the active-task count below cannot go stale before the write.
-			locked, err := updateQueries.GetAgentForUpdate(r.Context(), existing.ID)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "failed to lock agent")
-				return
-			}
-			if locked.Subtype != existing.Subtype {
-				writeError(w, http.StatusConflict, "the agent type changed while this request was in flight; retry")
-				return
-			}
-			activeTasks, err := updateQueries.CountActiveTasksForAgent(r.Context(), existing.ID)
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "failed to count active agent tasks")
-				return
-			}
-			if activeTasks > 0 {
-				writeError(w, http.StatusConflict, "wait for runs to finish before changing the agent type")
-				return
-			}
-			if targetSubtype == "agent" {
-				dependents, err := updateQueries.ListAgentsImplementingRole(r.Context(), db.ListAgentsImplementingRoleParams{
-					RoleID:         existing.ID,
-					ExcludeAgentID: existing.ID,
-				})
-				if err != nil {
-					writeError(w, http.StatusInternalServerError, "failed to load Role dependents")
-					return
-				}
-				if len(dependents) > 0 {
-					names := make([]string, 0, len(dependents))
-					for _, dependent := range dependents {
-						names = append(names, dependent.Name)
-					}
-					writeError(w, http.StatusConflict, fmt.Sprintf("%d agents implement this Role; unlink them first: %s", len(dependents), strings.Join(names, ", ")))
-					return
-				}
-			} else if locked.ImplementsRoleID.Valid {
-				// The new Role cannot itself implement a Role. Clear the link
-				// inside the transaction: the agent_implements_role_check
-				// constraint is evaluated by the UPDATE below, so a post-commit
-				// clear would be too late. The UI's confirm text spells this
-				// out before the user submits.
-				if _, err := updateQueries.ClearAgentImplementsRole(r.Context(), existing.ID); err != nil {
-					writeError(w, http.StatusInternalServerError, "failed to clear the Role link")
-					return
-				}
-			}
-			// Exactly one activity row per conversion, in the same tx.
-			details, _ := json.Marshal(map[string]any{
-				"agent_id":     uuidToString(existing.ID),
-				"agent_name":   existing.Name,
-				"from_subtype": existing.Subtype,
-				"to_subtype":   targetSubtype,
-			})
-			if _, err := updateQueries.CreateActivity(r.Context(), db.CreateActivityParams{
-				ID:          dbid.NewV7(),
-				WorkspaceID: existing.WorkspaceID,
-				IssueID:     pgtype.UUID{}, // agent type changes are not tied to an issue
-				ActorType:   pgtype.Text{String: actorType, Valid: true},
-				ActorID:     parseUUID(actorID),
-				Action:      "agent_type_changed",
-				Details:     details,
-			}); err != nil {
-				slog.Warn("agent type change activity write failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
-				writeError(w, http.StatusInternalServerError, "failed to record agent type change")
+		if roleUpdate.subtypeChange {
+			if !h.mmxApplySubtypeChange(w, r, updateQueries, existing, roleUpdate.targetSubtype, actorType, actorID, id) {
 				return
 			}
 		}
@@ -3694,24 +3324,8 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			h.TaskService.NotifyRuntimeMayHaveWork(pendingMovedTo)
 		}
 	}
-	// M-351: persist the tier selection after the row update. Delete-then-
-	// insert keeps partial writes impossible without a tx, and every id was
-	// validated against this workspace above.
-	if req.TierIDs != nil {
-		if _, err := h.Queries.SetAgentTiers(r.Context(), existing.ID); err != nil {
-			slog.Warn("update agent: set tier selection failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
-			writeError(w, http.StatusInternalServerError, "failed to update agent tier selection")
-			return
-		}
-		for _, tu := range validatedTierIDs {
-			if _, err := h.Queries.AddAgentTier(r.Context(), db.AddAgentTierParams{
-				AgentID: existing.ID, TierID: tu,
-			}); err != nil {
-				slog.Warn("update agent: add tier selection failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
-				writeError(w, http.StatusInternalServerError, "failed to update agent tier selection")
-				return
-			}
-		}
+	if !h.mmxPersistAgentTierSelection(w, r, existing.ID, id, validatedTierIDs, req.TierIDs) {
+		return
 	}
 	// A cap change can make the agent's queued work claimable right away
 	// (#10455). Nudge its runtime now that the write is visible, as a runtime
@@ -3757,21 +3371,8 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if shouldClearImplementsRole {
-		updated, err = h.Queries.ClearAgentImplementsRole(r.Context(), updated.ID)
-		if err != nil {
-			slog.Warn("clear agent implements_role_id failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
-			writeError(w, http.StatusInternalServerError, "failed to clear implements_role_id")
-			return
-		}
-	}
-	if shouldClearTierRole {
-		updated, err = h.Queries.ClearAgentTierRole(r.Context(), updated.ID)
-		if err != nil {
-			slog.Warn("clear agent tier_role failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
-			writeError(w, http.StatusInternalServerError, "failed to clear tier_role")
-			return
-		}
+	if updated, ok = h.mmxClearAgentRoleFields(w, r, updated, id, roleUpdate); !ok {
+		return
 	}
 	if shouldClearComposioAllowlist {
 		updated, err = h.Queries.ClearAgentComposioToolkitAllowlist(r.Context(), updated.ID)
@@ -3781,17 +3382,8 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if accountChanged {
-		updated, err = h.Queries.SetAgentAccount(r.Context(), db.SetAgentAccountParams{
-			ID:          updated.ID,
-			AccountMode: accountSel.Mode,
-			AccountID:   accountSel.ID,
-		})
-		if err != nil {
-			slog.Warn("set agent account failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
-			writeError(w, http.StatusInternalServerError, "failed to update agent account")
-			return
-		}
+	if updated, ok = h.mmxApplyAgentAccount(w, r, updated, id, accountChanged, accountSel); !ok {
+		return
 	}
 
 	if shouldClearComposioAllowlist || params.ComposioToolkitAllowlist != nil {
@@ -3830,12 +3422,12 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	// response (and the broadcast that mirrors it) in sync with reality.
 	// Without this, callers see "skills": [] after every metadata-only
 	// update and assume their bindings were cleared — see #3459.
-	if err := h.attachAgentSkills(r.Context(), &resp, updated.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, updated.ID); err != nil {
 		slog.Warn("load agent skills after update failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
 	}
-	slog.Info("agent updated", append(logger.RequestAttrs(r), "agent_id", id, "workspace_id", uuidToString(updated.WorkspaceID), "subtype_change", subtypeChange)...)
+	slog.Info("agent updated", append(logger.RequestAttrs(r), "agent_id", id, "workspace_id", uuidToString(updated.WorkspaceID), "subtype_change", roleUpdate.subtypeChange)...)
 	h.publish(protocol.EventAgentStatus, uuidToString(updated.WorkspaceID), actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
 	// Workspace admins / non-owner members pass canManageAgent for legitimate
 	// admin actions (e.g. bulk reassigning agents off a leaving member's
@@ -3848,61 +3440,27 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// tierIDsByAgent batch-loads tier selections for a list of agents in one
-// query per agent (the join is tiny; N+1 is bounded by page size and matches
-// the existing invocation-targets pattern for small lists).
-func (h *Handler) tierIDsByAgent(ctx context.Context, agentIDs []pgtype.UUID) map[string][]string {
-	out := make(map[string][]string, len(agentIDs))
-	for _, aid := range agentIDs {
-		ids, err := h.Queries.ListAgentTierIDs(ctx, aid)
-		if err != nil {
-			continue
-		}
-		strs := make([]string, 0, len(ids))
-		for _, tid := range ids {
-			strs = append(strs, uuidToString(tid))
-		}
-		out[uuidToString(aid)] = strs
-	}
-	return out
-}
-
-// enrichAgentResponseWithTiers fills resp.TierIDs from the agent_tier join
-// (M-351). Deleted tiers simply stop appearing in ListAgentTiers, so the UI
-// can render a still-selected-but-gone id as "unavailable".
-func (h *Handler) enrichAgentResponseWithTiers(ctx context.Context, resp *AgentResponse, agentID pgtype.UUID) error {
-	resp.NeedsSetup = h.mmxAgentNeedsSetup(ctx, agentID)
-	ids, err := h.Queries.ListAgentTierIDs(ctx, agentID)
-	if err != nil {
-		return err
-	}
-	resp.TierIDs = make([]string, 0, len(ids))
-	for _, tid := range ids {
-		resp.TierIDs = append(resp.TierIDs, uuidToString(tid))
-	}
-	return nil
-}
-
 // attachAgentSkills populates resp.Skills from the agent_skill junction
-// table for the given agent. agentToResponse zeros the field; mutation
-// handlers that don't refresh it would otherwise serve a misleading
+// table for the given agent, as the request may see them (see
+// agentSkillSummaryFor). agentToResponse zeros the field;
+// mutation handlers that don't refresh it would otherwise serve a misleading
 // empty array on every successful response (#3459).
-func (h *Handler) attachAgentSkills(ctx context.Context, resp *AgentResponse, agentID pgtype.UUID) error {
-	skills, err := h.Queries.ListAgentSkillSummaries(ctx, agentID)
+func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentID pgtype.UUID) error {
+	skills, err := h.Queries.ListAgentSkillSummaries(r.Context(), agentID)
 	if err != nil {
 		return err
 	}
 	if len(skills) == 0 {
 		return nil
 	}
+	viewer, err := h.skillViewerFor(r, parseUUID(resp.WorkspaceID))
+	if err != nil {
+		return err
+	}
 	out := make([]AgentSkillSummary, len(skills))
 	for i, s := range skills {
-		out[i] = AgentSkillSummary{
-			ID:          uuidToString(s.ID),
-			Name:        s.Name,
-			Description: s.Description,
-			Enabled:     s.Enabled,
-		}
+		access := skillAccessOfSummary(s.ID, s.CreatedBy, s.Visibility, s.VisibleTo)
+		out[i] = agentSkillSummaryFor(viewer, access, s.Name, s.Description, s.Enabled)
 	}
 	resp.Skills = out
 	return nil
@@ -4161,7 +3719,7 @@ func (h *Handler) ArchiveAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load agent tier selection")
 		return
 	}
-	if err := h.attachAgentSkills(r.Context(), &resp, archived.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, archived.ID); err != nil {
 		slog.Warn("load agent skills after archive failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
@@ -4206,7 +3764,7 @@ func (h *Handler) RestoreAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load agent tier selection")
 		return
 	}
-	if err := h.attachAgentSkills(r.Context(), &resp, restored.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, restored.ID); err != nil {
 		slog.Warn("load agent skills after restore failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
@@ -4312,8 +3870,8 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	// it reads the replica when one is configured; the access checks above and
 	// the redaction below still read primary. A lagging replica can show a run's
 	// previous state until the next task event refetches it.
-	tasks, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessAgentTasks, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+	rows, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessAgentTasks, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListAgentTasksRow, error) {
 			return q.ListAgentTasks(ctx, db.ListAgentTasksParams{
 				AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
 				PageLimit: int32(limit + 1),
@@ -4328,10 +3886,19 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nextCursor := ""
-	if len(tasks) > limit {
-		tasks = tasks[:limit]
-		last := tasks[len(tasks)-1]
+	if len(rows) > limit {
+		rows = rows[:limit]
+		last := rows[len(rows)-1]
 		nextCursor = transcriptCursor(last.CreatedAt.Time, last.ID)
+	}
+	// Run history does not return a run's final output: the query leaves result
+	// unread, so every row answers "result": null. One issue's runs, read
+	// through ListTasksByIssue, still carry it.
+	tasks := make([]db.AgentTaskQueue, len(rows))
+	for i, row := range rows {
+		// The conversion compiles only while the query names every column of
+		// the table, so a new column cannot silently go missing from history.
+		tasks[i] = db.AgentTaskQueue(row)
 	}
 	resp := make([]AgentTaskResponse, len(tasks))
 	var taskIDs []pgtype.UUID
@@ -4772,8 +4339,44 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 	h.hydrateTaskSupplementMetadata(r.Context(), r, parseUUID(workspaceID), kept, resp)
 	h.hydrateSnapshotIssueMetadata(r.Context(), workspaceID, resp)
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
+	h.hydrateSnapshotRequestTimes(r.Context(), h.privateViewerID(r), kept, resp)
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// hydrateSnapshotRequestTimes sets Attribution.RequestedAt on the viewer's own
+// active issue runs that they did not start themselves: an agent, a wakeup or
+// an automatic retry (which copies direct_human) did. The Inbox compares it
+// with a notification's time to tell whether the viewer asked for more work
+// after it. Limited to those runs because every client reads the snapshot often.
+// Best-effort: without it, the Inbox keeps the issue in Needs me.
+func (h *Handler) hydrateSnapshotRequestTimes(ctx context.Context, viewerID string, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
+	if viewerID == "" {
+		return
+	}
+	byID := make(map[string]*TaskAttribution)
+	var ids []pgtype.UUID
+	for i, t := range tasks {
+		if resp[i].Restricted || resp[i].Attribution == nil || !t.IssueID.Valid ||
+			t.Status == "completed" || t.Status == "failed" ||
+			(t.OriginatorSource.String == attribution.SourceDirectHuman.String() && !t.RetryOfTaskID.Valid) ||
+			uuidToString(t.OriginatorUserID) != viewerID {
+			continue
+		}
+		byID[uuidToString(t.ID)] = resp[i].Attribution
+		ids = append(ids, t.ID)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	rows, err := h.Queries.ListTaskRequestTimes(ctx, ids)
+	if err != nil {
+		slog.Warn("agent task snapshot: resolve request times failed", "error", err)
+		return
+	}
+	for _, row := range rows {
+		byID[uuidToString(row.TaskID)].RequestedAt = timestampToString(row.RequestedAt)
+	}
 }
 
 // hydrateSnapshotIssueMetadata populates issue_identifier and issue_title on

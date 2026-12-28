@@ -179,6 +179,7 @@ function makeGroupBranches(
     total: issues.length,
     isLoading: false,
     isRefreshing: false,
+    isTotalKnown: true,
     isError: false,
     hasMoreGroups: false,
     isLoadingMoreGroups: false,

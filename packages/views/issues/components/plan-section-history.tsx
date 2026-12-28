@@ -48,7 +48,7 @@ export function PlanSectionHistory({
     <section
       aria-label={tMoct(($) => $.issues.ask_plan.history_title, { heading })}
       data-plan-section-history={sectionId}
-      className="rounded-md border border-border px-3 py-2.5"
+      className="rounded-md border border-border px-3 py-2"
     >
       <div className="flex items-start justify-between gap-2">
         <p className="text-caption font-medium text-foreground">

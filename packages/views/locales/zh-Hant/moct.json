@@ -277,7 +277,8 @@
       "section_details": "詳情",
       "sub_issues_show_less": "收合",
       "sub_issues_show_more_other": "再顯示 {{count}} 筆",
-      "unpin_tooltip": "從側邊欄取消固定"
+      "unpin_tooltip": "從側邊欄取消固定",
+      "add_property_action": "新增屬性"
     },
     "dialog": {
       "close": "關閉",

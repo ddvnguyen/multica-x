@@ -3,7 +3,7 @@ package migrations
 import (
 	"path/filepath"
 	"reflect"
-	"sort"
+	"slices"
 	"testing"
 )
 
@@ -18,8 +18,8 @@ func TestFilesApplyUpstreamThenFork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sort.Strings(upstream)
-	sort.Strings(fork)
+	SortFiles(upstream, "up")
+	SortFiles(fork, "up")
 	if len(fork) == 0 {
 		t.Fatal("no fork migrations found; the fork directory must carry them")
 	}
@@ -34,7 +34,7 @@ func TestFilesApplyUpstreamThenFork(t *testing.T) {
 	}
 
 	wantDown := versionsOf(wantUp)
-	sort.Sort(sort.Reverse(sort.StringSlice(wantDown)))
+	slices.Reverse(wantDown)
 	gotDown, err := filesInDir(dir, "down")
 	if err != nil {
 		t.Fatal(err)

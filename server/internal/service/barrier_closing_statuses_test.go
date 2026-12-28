@@ -20,8 +20,8 @@ func childrenWithStatuses(settings []byte, stageByStatus map[string]int32, statu
 			category = issuestatus.CategoryStarted
 		}
 		ch := subIssue{
-			Closed:  issuestatus.StatusClosesBarrier(settings, status, category, "stage"),
-			Backlog: status == issuestatus.Backlog,
+			Closed: issuestatus.StatusClosesBarrier(settings, status, category, "stage"),
+			Parked: status == issuestatus.Backlog,
 		}
 		if stage, ok := stageByStatus[status]; ok {
 			ch.Stage = pgtype.Int4{Int32: stage, Valid: true}

@@ -395,3 +395,13 @@ func TestRunLeaseRepeatedShortToolsStillExpire(t *testing.T) {
 	}
 	<-done
 }
+
+func TestRunLeaseCannotExpireAfterTheResult(t *testing.T) {
+	lease := &runLease{}
+	lease.arm("ext-test")
+	lease.finish()
+
+	if lease.expire() || lease.isExpired() {
+		t.Fatal("lease expired after the turn handed over its result")
+	}
+}

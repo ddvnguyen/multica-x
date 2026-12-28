@@ -14,6 +14,7 @@ import { CircleDot, Loader2, RefreshCw } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
+import { CollapsedNavTrigger } from "../layout/page-header";
 import { DecisionDetail } from "./decision-detail";
 import { DecisionList } from "./decision-list";
 import type { DecisionState } from "./decision-presentation";
@@ -135,6 +136,7 @@ export function DecisionsPage({ projectId = null }: DecisionsPageProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+        <CollapsedNavTrigger />
         <CircleDot aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         <h1 className="truncate text-body font-medium">{t(($) => $.page.title)}</h1>
         <div

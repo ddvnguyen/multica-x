@@ -277,7 +277,8 @@
       "section_details": "세부 정보",
       "sub_issues_show_less": "접기",
       "sub_issues_show_more_other": "{{count}}개 더 보기",
-      "unpin_tooltip": "사이드바 고정 해제"
+      "unpin_tooltip": "사이드바 고정 해제",
+      "add_property_action": "속성 추가"
     },
     "dialog": {
       "close": "닫기",

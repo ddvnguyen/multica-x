@@ -113,7 +113,7 @@ export function MachinePropertiesPanel({
       </ObjectPanelSection>
       {runtime && (
         <ObjectPanelSection title={t(($) => $.session_policy.title)}>
-          <div className="px-3 py-2.5 space-y-2">
+          <div className="px-3 py-2 space-y-2">
             {machine.runtimes.length > 1 && (
               <select
                 aria-label={t(($) => $.detail.fact_runtime)}

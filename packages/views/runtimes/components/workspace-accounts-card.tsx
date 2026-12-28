@@ -118,7 +118,7 @@ export function WorkspaceAccountsCard({
 
   return (
     <div className="rounded-lg border">
-      <div className="border-b px-4 py-2.5">
+      <div className="border-b px-4 py-2">
         <span className="text-caption font-semibold">{t(($) => $.accounts.title)}</span>
         <p className="mt-0.5 text-caption text-muted-foreground">
           {t(($) => $.accounts.description)}
@@ -144,7 +144,7 @@ export function WorkspaceAccountsCard({
           accounts.map((account) => {
             const isRuntimeDefault = account.id === defaultAccountId;
             return (
-              <div key={account.id} className="flex flex-col gap-2 px-4 py-2.5">
+              <div key={account.id} className="flex flex-col gap-2 px-4 py-2">
                 <div className="flex items-center gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">

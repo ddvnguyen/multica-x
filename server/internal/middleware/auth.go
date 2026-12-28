@@ -265,6 +265,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cloudPAT *auth.CloudPATV
 				if at.AdminScope {
 					r.Header.Set("X-Actor-Scope", "admin")
 				}
+				r = applyAgentTokenActingContext(r, agentTokenActingFor(r, queries, at, userID), at)
 				go queries.UpdateAgentTokenLastUsed(context.Background(), at.ID)
 				next.ServeHTTP(w, r)
 				return

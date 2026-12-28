@@ -30,6 +30,8 @@ for (const [name, files, selected] of [
   ["cloud page", ["apps/web/features/landing/site/cloud-page.tsx"], ["frontend", "quality", "docs", "e2e"]],
   ["landing demo copy", ["apps/web/features/landing/i18n/demo-en.ts"], ["frontend", "quality", "e2e"]],
   ["mobile UI", ["apps/mobile/app/index.tsx"], ["quality"]],
+  ["desktop main process scanned by web tests", ["apps/desktop/src/main/index.ts"], ["frontend", "quality"]],
+  ["desktop renderer scanned by views tests", ["apps/desktop/src/renderer/src/App.tsx"], ["frontend", "quality"]],
   ["collaboration service", ["apps/collab/src/documents.ts"], ["frontend", "quality"]],
   ["migration only", ["server/migrations/999_example.up.sql"], ["backend", "sqlc", "e2e"]],
   ["agent process code", ["server/pkg/agent/cursor_background.go"], ["backend", "runtime", "e2e"]],
@@ -128,6 +130,51 @@ test("push publishes the web-dist artifact from the frontend-build job", () => {
   assert.match(block, /^        if: github\.event_name != 'pull_request'$/m);
 });
 
+test("merge_group selects every product scope while keeping full stress runs daily-only", () => {
+  const { full, quality_only, ...scopes } = decideScopes("merge_group", {});
+  assert.ok(Object.values(scopes).every((value) => value === "true"));
+  assert.equal(full, "false", "daily macOS stress suite and Turbo cache bypass stay on schedule/workflow_dispatch");
+  assert.equal(quality_only, "false", "the frontend build owns quality checks");
+});
+
+test("PR-side E2E skips excluded non-server directories while keeping server, daemonws, mixed PRs, and push/merge_group fail-closed", () => {
+  for (const files of [
+    ["server/internal/daemon/gc.go"],
+    ["server/internal/daemon/processtree/controller_unix.go"],
+    ["server/internal/cli/config.go"],
+    ["server/internal/testutil/ddl_guard_test.go"],
+    ["server/cmd/multica/cmd_auth.go"],
+    ["server/cmd/backfill_codex_usage_cache/main.go"],
+  ]) {
+    const filtered = filterFiles(files);
+    const pr = decideScopes("pull_request", filtered, files);
+    assert.equal(pr.e2e, "false", `PR touching only ${files.join(", ")} should skip E2E`);
+    assert.equal(pr.backend, "true", `PR touching ${files.join(", ")} still runs backend`);
+    // Missing diff list fails closed to filtered.e2e.
+    assert.equal(decideScopes("pull_request", filtered, null).e2e, "true");
+    assert.equal(decideScopes("pull_request", filtered, []).e2e, "true");
+    // Main pushes and merge_group never narrow E2E.
+    assert.equal(decideScopes("push", filtered, files).e2e, "true");
+    assert.equal(decideScopes("merge_group", {}, files).e2e, "true");
+  }
+
+  for (const files of [
+    ["server/internal/daemonws/hub.go"],
+    ["server/internal/handler/issue.go"],
+    ["server/pkg/agent/agent.go"],
+    ["server/internal/daemon/gc.go", "server/internal/handler/issue.go"],
+    ["server/internal/daemon/gc.go", "apps/web/app/page.tsx"],
+    [".github/ci-e2e-exclude.json"],
+  ]) {
+    const filtered = filterFiles(files);
+    assert.equal(
+      decideScopes("pull_request", filtered, files).e2e,
+      "true",
+      `PR touching ${files.join(", ")} must still run E2E`,
+    );
+  }
+});
+
 test("missing, malformed and unsupported filter results fail closed", () => {
   for (const value of [undefined, "", "unknown", true]) {
     assert.throws(() => decideScopes("push", { ...filterFiles([]), backend: value }), /backend/);
@@ -178,7 +225,7 @@ for (const gate of ["frontend", "backend"]) {
       const outputs = decideScopes("pull_request", filtered);
       checkGate(productionNeeds(gate, outputs), mapping);
     }
-    for (const event of ["schedule", "workflow_dispatch"]) {
+    for (const event of ["merge_group", "schedule", "workflow_dispatch"]) {
       checkGate(productionNeeds(gate, decideScopes(event, {})), mapping);
     }
   });
@@ -333,6 +380,22 @@ test("path-filtered workflows never cancel or supersede a main run", () => {
   }
 });
 
+test("merge-queue workflows listen for merge_group and keep migration sweeps off merge_group", () => {
+  for (const name of ["ci.yml", "migration-numbers.yml"]) {
+    const source = readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+    assert.match(source, /^  merge_group:$/m, `${name} must listen for merge_group`);
+  }
+  const migration = readFileSync(new URL("../.github/workflows/migration-numbers.yml", import.meta.url), "utf8");
+  assert.match(migration, /if: \$\{\{ github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' \}\}/);
+  assert.match(migration, /cancel-in-progress: \$\{\{ github\.event_name != 'merge_group' \}\}/);
+});
+
+test("full runs force Turbo execution instead of replaying cached frontend tasks", () => {
+  for (const job of ["frontend-build", "frontend-test", "frontend-views-test"]) {
+    assert.match(jobs[job], /^      TURBO_FORCE: \$\{\{ needs\.changes\.outputs\.full \}\}$/m, job);
+  }
+});
+
 test("quality checks have exactly one runner", () => {
   const invocation = "uses: ./.github/actions/frontend-quality";
   const owners = Object.entries(jobs).filter(([, source]) => source.includes(invocation)).map(([job]) => job);
@@ -357,6 +420,18 @@ test("docs run their test suite on one runner and are never built", () => {
       assert.match(run, /--filter='!@multica\/docs'/, `${job} builds docs`);
     }
   }
+});
+
+test("CI excludes Electron desktop from frontend turbo tasks", () => {
+  let checked = 0;
+  for (const [job, source] of Object.entries(jobs)) {
+    for (const [run] of source.matchAll(/^\s*run:[^\n]*turbo (?:typecheck|lint|build|test)[^\n]*/gm)) {
+      if (job === "frontend-views-test") continue;
+      checked++;
+      assert.match(run, /--filter='!@multica\/desktop'/, `${job} includes @multica/desktop`);
+    }
+  }
+  assert.ok(checked >= 4, `expected at least 4 frontend turbo commands, checked ${checked}`);
 });
 
 test("the CLI writes real Actions outputs and exits nonzero on a failed gate", (t) => {

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Agent, RoleCompositionPreview } from "@multica/core/types";
+import type { AgentDetail, RoleCompositionPreview } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { AgentInstructionsSection } from "./agent-instructions-section";
 
@@ -57,7 +57,7 @@ vi.mock("../../navigation", async (importOriginal) => ({
   useNavigation: () => ({}),
 }));
 
-function agent(overrides: Partial<Agent> = {}): Agent {
+function agent(overrides: Partial<AgentDetail> = {}): AgentDetail {
   return {
     id: "agent-1",
     workspace_id: "workspace-1",
@@ -65,7 +65,7 @@ function agent(overrides: Partial<Agent> = {}): Agent {
     description: "",
     instructions: "Be helpful.",
     ...overrides,
-  } as Agent;
+  } as AgentDetail;
 }
 
 function preview(overrides: Partial<RoleCompositionPreview> = {}): RoleCompositionPreview {
@@ -81,7 +81,7 @@ function preview(overrides: Partial<RoleCompositionPreview> = {}): RoleCompositi
   };
 }
 
-function renderSection(value: Agent) {
+function renderSection(value: AgentDetail) {
   const onUpdate = vi.fn(async () => {});
   const result = renderWithI18n(
     <AgentInstructionsSection agent={value} canEdit onUpdate={onUpdate} />,

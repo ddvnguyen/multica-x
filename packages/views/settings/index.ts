@@ -1,10 +1,26 @@
-export { SettingsPage, TierConfigPage } from "./components";
-export type { ExtraSettingsGroup, ExtraSettingsTab } from "./components";
 export {
+  SettingsPage,
+  TierConfigPage,
+  useDesktopDeviceSettingsTabs,
+} from "./components";
+export type {
+  DesktopDeviceSettingsTabMeta,
+  DesktopSettingsTabValue,
+  ExtraSettingsGroup,
+  ExtraSettingsTab,
+} from "./components";
+export {
+  SETTINGS_SEARCH_INPUT_CLASS,
   SettingsCard,
+  SettingsInfoNote,
+  SettingsInsetBlock,
   SettingsRow,
   SettingsSaveState,
   SettingsSection,
+  SettingsSkeleton,
+  SettingsSkeletonControl,
+  SettingsSkeletonRow,
+  SettingsSkeletonTextArea,
   SettingsTab,
   SettingsViewTabs,
 } from "./components/settings-layout";

@@ -891,7 +891,7 @@ describe("mountIsland", () => {
     expect(labels).toEqual(expect.arrayContaining(["Memory", "Connection"]));
     // Kept pages stay where the fork put them.
     expect(labels).toEqual(
-      expect.arrayContaining(["Profile", "Preferences", "MCP servers"]),
+      expect.arrayContaining(["Profile", "Preferences", "Shared MCP tools"]),
     );
     for (const hidden of [
       "Billing",

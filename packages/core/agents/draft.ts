@@ -2,6 +2,7 @@ import { qoderAgentId } from "./qoder-runtime-config";
 import { isRuntimeUsableForUser } from "../runtimes/access";
 import type {
   Agent,
+  AgentDetail,
   AgentInvocationTargetInput,
   AgentPermissionScope,
   AgentConversationStarter,
@@ -188,7 +189,7 @@ export function deriveDuplicateAccess(
  * the source `model` and silently persisted a cross-provider value.
  */
 export function buildDuplicateDraft(
-  source: Agent,
+  source: AgentDetail,
   options: {
     runtimes: RuntimeDevice[];
     currentUserId: string | null;
@@ -223,7 +224,9 @@ export function buildDuplicateDraft(
     model: keepsRuntime ? source.model ?? "" : "",
     thinkingLevel: keepsRuntime ? source.thinking_level ?? "" : "",
     serviceTier: keepsRuntime ? source.service_tier ?? "" : "",
-    skillIds: new Set(source.skills.map((skill) => skill.id)),
+    // A restricted skill can't be added to a new agent by someone who can't
+    // open it, so the copy leaves it out (see restrictedSkillsLeftOut).
+    skillIds: new Set(source.skills.filter((skill) => !skill.restricted).map((skill) => skill.id)),
     ...deriveDuplicateAccess(source, options.canAddInvocationMembers ?? true),
   };
 }
@@ -241,7 +244,7 @@ export function buildCreateAgentRequest(options: {
   runtimeProvider?: string;
   /** Creation-source attribution for the `agent_created` analytics event. */
   template?: string;
-  duplicateSource?: Agent | null;
+  duplicateSource?: AgentDetail | null;
 }): CreateAgentRequest {
   const { runtimeId, runtimeProvider, template, duplicateSource } = options;
   const qoder = runtimeProvider === QODER_PROVIDER;
@@ -324,4 +327,9 @@ export function buildCreateAgentRequest(options: {
     }
   }
   return request;
+}
+
+/** How many of an agent's skills a duplicate leaves out as restricted. */
+export function restrictedSkillsLeftOut(source: Pick<Agent, "skills">): number {
+  return source.skills.filter((skill) => skill.restricted).length;
 }
