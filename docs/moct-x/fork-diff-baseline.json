@@ -1,7 +1,7 @@
 {
   "upstream_base": "62f74502cde24882c5cced6ee8d96310112c1274",
   "upstream_tag": "v0.17.4",
-  "modified_files": 1057,
-  "changed_lines": 69810,
-  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it."
+  "modified_files": 1055,
+  "changed_lines": 69347,
+  "note": "Recorded at v0.17.4. Lowered by M-1226 (M-953 C1, Tier-3): fork agent-question-card.tsx/.test.tsx moved to mmx/mmx-question-card.tsx/.test.tsx and the upstream v0.17.4 files restored verbatim (-2 files, -2,106 lines); restored upstream question-annotations.ts so the unwired upstream card typechecks. Lower when a seam extraction shrinks the fork diff; never raise it."
 }

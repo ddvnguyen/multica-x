@@ -28,7 +28,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Flag, Loader2, RefreshCw } from "@multica/ui/icons";
 import { ReadonlyContent } from "../editor";
-import { AgentQuestionCard } from "../issues/components/agent-question-card";
+import { AgentQuestionCard } from "../issues/components/mmx/mmx-question-card";
 import { PlanReviewPanel } from "../issues/components/plan-review-panel";
 import { commentThreads, isPlanCommentResolved } from "../issues/utils/plan-doc";
 import { AppLink } from "../navigation";
