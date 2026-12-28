@@ -12,6 +12,9 @@ CREATE TABLE mmx_run_score (
     model_quality            TEXT NOT NULL DEFAULT '',
     warm_session             BOOLEAN NOT NULL DEFAULT false,
     complexity_tier          TEXT NOT NULL DEFAULT '',
+    init_hash                TEXT NOT NULL DEFAULT '',
+    context_manifest_json    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    digest_bypass_ok         BOOLEAN NOT NULL DEFAULT false,
 
     -- runtime (timerun)
     queue_wait_sec           DOUBLE PRECISION NOT NULL DEFAULT 0,

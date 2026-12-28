@@ -59,6 +59,7 @@ func (q *Queries) DeleteMmxTaskIntakesByWorkspace(ctx context.Context, workspace
 const getMmxRunScoreByTask = `-- name: GetMmxRunScoreByTask :one
 SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, tier_id,
     model_id, model_quality, warm_session, complexity_tier,
+    init_hash, context_manifest_json, digest_bypass_ok,
     queue_wait_sec, wall_clock_sec, active_worktime_sec, time_to_first_output_sec,
     worktime_ratio, lease_extensions_count,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_hit_ratio,
@@ -92,6 +93,9 @@ func (q *Queries) GetMmxRunScoreByTask(ctx context.Context, taskID pgtype.UUID) 
 		&i.ModelQuality,
 		&i.WarmSession,
 		&i.ComplexityTier,
+		&i.InitHash,
+		&i.ContextManifestJson,
+		&i.DigestBypassOk,
 		&i.QueueWaitSec,
 		&i.WallClockSec,
 		&i.ActiveWorktimeSec,
@@ -180,6 +184,7 @@ func (q *Queries) GetMmxTaskIntakeByIssue(ctx context.Context, issueID pgtype.UU
 const listMmxRunScores = `-- name: ListMmxRunScores :many
 SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, tier_id,
     model_id, model_quality, warm_session, complexity_tier,
+    init_hash, context_manifest_json, digest_bypass_ok,
     queue_wait_sec, wall_clock_sec, active_worktime_sec, time_to_first_output_sec,
     worktime_ratio, lease_extensions_count,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_hit_ratio,
@@ -241,6 +246,9 @@ func (q *Queries) ListMmxRunScores(ctx context.Context, arg ListMmxRunScoresPara
 			&i.ModelQuality,
 			&i.WarmSession,
 			&i.ComplexityTier,
+			&i.InitHash,
+			&i.ContextManifestJson,
+			&i.DigestBypassOk,
 			&i.QueueWaitSec,
 			&i.WallClockSec,
 			&i.ActiveWorktimeSec,
@@ -399,6 +407,7 @@ const upsertMmxRunScore = `-- name: UpsertMmxRunScore :one
 INSERT INTO mmx_run_score (
     task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, tier_id,
     model_id, model_quality, warm_session, complexity_tier,
+    init_hash, context_manifest_json, digest_bypass_ok,
     queue_wait_sec, wall_clock_sec, active_worktime_sec, time_to_first_output_sec,
     worktime_ratio, lease_extensions_count,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_hit_ratio,
@@ -414,13 +423,14 @@ INSERT INTO mmx_run_score (
     model_adj_score, model_fit, fast_path
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-    $12, $13, $14, $15, $16, $17,
-    $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29,
-    $30, $31, $32, $33, $34,
-    $35, $36, $37, $38, $39, $40,
-    $41, $42, $43,
-    $44, $45,
-    $46, $47, $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58
+    $12, $13, $14,
+    $15, $16, $17, $18, $19, $20,
+    $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32,
+    $33, $34, $35, $36, $37,
+    $38, $39, $40, $41, $42, $43,
+    $44, $45, $46,
+    $47, $48,
+    $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61
 )
 ON CONFLICT (task_id) DO UPDATE SET
     issue_id = EXCLUDED.issue_id,
@@ -433,6 +443,9 @@ ON CONFLICT (task_id) DO UPDATE SET
     model_quality = EXCLUDED.model_quality,
     warm_session = EXCLUDED.warm_session,
     complexity_tier = EXCLUDED.complexity_tier,
+    init_hash = EXCLUDED.init_hash,
+    context_manifest_json = EXCLUDED.context_manifest_json,
+    digest_bypass_ok = EXCLUDED.digest_bypass_ok,
     queue_wait_sec = EXCLUDED.queue_wait_sec,
     wall_clock_sec = EXCLUDED.wall_clock_sec,
     active_worktime_sec = EXCLUDED.active_worktime_sec,
@@ -496,6 +509,9 @@ type UpsertMmxRunScoreParams struct {
 	ModelQuality          string      `json:"model_quality"`
 	WarmSession           bool        `json:"warm_session"`
 	ComplexityTier        string      `json:"complexity_tier"`
+	InitHash              string      `json:"init_hash"`
+	ContextManifestJson   []byte      `json:"context_manifest_json"`
+	DigestBypassOk        bool        `json:"digest_bypass_ok"`
 	QueueWaitSec          float64     `json:"queue_wait_sec"`
 	WallClockSec          float64     `json:"wall_clock_sec"`
 	ActiveWorktimeSec     float64     `json:"active_worktime_sec"`
@@ -558,6 +574,9 @@ func (q *Queries) UpsertMmxRunScore(ctx context.Context, arg UpsertMmxRunScorePa
 		arg.ModelQuality,
 		arg.WarmSession,
 		arg.ComplexityTier,
+		arg.InitHash,
+		arg.ContextManifestJson,
+		arg.DigestBypassOk,
 		arg.QueueWaitSec,
 		arg.WallClockSec,
 		arg.ActiveWorktimeSec,

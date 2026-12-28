@@ -2188,6 +2188,9 @@ type MmxRunScore struct {
 	ModelQuality          string             `json:"model_quality"`
 	WarmSession           bool               `json:"warm_session"`
 	ComplexityTier        string             `json:"complexity_tier"`
+	InitHash              string             `json:"init_hash"`
+	ContextManifestJson   []byte             `json:"context_manifest_json"`
+	DigestBypassOk        bool               `json:"digest_bypass_ok"`
 	QueueWaitSec          float64            `json:"queue_wait_sec"`
 	WallClockSec          float64            `json:"wall_clock_sec"`
 	ActiveWorktimeSec     float64            `json:"active_worktime_sec"`
