@@ -3,7 +3,9 @@ package daemon
 // Soft, renewable run lease (M-1192). Fork-owned.
 //
 // A run gets a time slice (default 30m). When it is up, the daemon steers a
-// time-up notice with a fresh nonce into the live turn. Once the notice has been
+// time-up notice with a fresh nonce into the live turn, or, for a runtime that
+// takes no messages, interrupts it and resumes the session with the notice
+// (run_lease_checkpoint_mmx.go). Once the notice has been
 // delivered the agent has a grace window to run `multica task extend`; a
 // delivered notice that goes unanswered stops the run with
 // lease_expired_no_extension. A run that was never told is never stopped, and
@@ -50,6 +52,7 @@ type runLease struct {
 	answered     chan struct{} // closed when the current nonce is answered
 	extensions   int
 	expired      bool
+	finished     bool          // the turn handed over its result
 	question     string        // call ID of a question waiting on a person, "" when none
 	tools        int           // in-flight tool calls observed between ToolUse and ToolResult
 	toolsChanged chan struct{} // closed whenever tools transitions between 0 and >0
@@ -169,13 +172,21 @@ func (l *runLease) accept(nonce, reason string) (status, extensions int, msg str
 	return http.StatusOK, l.extensions, ""
 }
 
-// expire ends the lease only if the current nonce is still unanswered and the
-// run is not waiting on a person or an in-flight tool call. It and accept share
+// finish records that the turn handed over its result, so a grace window that
+// elapses afterwards cannot turn that result into an expiry.
+func (l *runLease) finish() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.finished = true
+}
+
+// expire ends the lease only if the turn is still running, the current nonce is
+// still unanswered and the run is not waiting on a person or an in-flight tool call. It and accept share
 // the lock, so an accepted extend can never lose to the timer.
 func (l *runLease) expire() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.nonce == "" || l.tools > 0 {
+	if l.finished || l.nonce == "" || l.tools > 0 {
 		return false
 	}
 	l.nonce = ""
@@ -242,27 +253,35 @@ func (d *Daemon) leaseBackend(inner agent.Backend, taskID string, msgSeq *atomic
 }
 
 func (b *runLeaseBackend) Execute(ctx context.Context, prompt string, opts agent.ExecOptions) (*agent.Session, error) {
-	// Enforce only where the notice can actually reach the agent.
 	slice, grace := runLeaseDurations(b.log)
-	if slice <= 0 || !opts.EnableTaskSupplement {
-		if slice > 0 {
-			b.log.Info("run lease: not enforced, this run takes no additional messages")
-		}
+	if slice <= 0 {
 		return b.inner.Execute(ctx, prompt, opts)
 	}
 
 	// runCtx is cancelled on expiry only; otherwise it ends with its parent,
 	// so finishing a turn never cuts short the backend's own cleanup.
 	runCtx, stopRun := context.WithCancel(ctx)
-	session, err := b.inner.Execute(runCtx, prompt, opts)
-	if err != nil || session == nil || session.Supplement == nil || session.SupplementReady == nil || session.Result == nil {
-		if session != nil && err == nil {
-			b.log.Info("run lease: not enforced, this backend cannot be sent a notice")
-			context.AfterFunc(ctx, stopRun)
-		} else {
-			stopRun()
-		}
+	turnCtx, stopTurn := context.WithCancel(runCtx)
+	context.AfterFunc(runCtx, stopTurn)
+	checkpoint := newCheckpointRun(b.inner, opts, b.log)
+	session, err := b.inner.Execute(turnCtx, prompt, checkpoint.turnOptions(""))
+	if err != nil || session == nil || session.Result == nil {
+		stopRun()
 		return session, err
+	}
+
+	// Steer the notice into the turn where the runtime takes messages;
+	// otherwise deliver it by interrupting and resuming the session.
+	steer := opts.EnableTaskSupplement && session.Supplement != nil && session.SupplementReady != nil
+	supervised := session
+	if !steer && opts.TaskToken == "" {
+		// Without a task credential the agent could not answer the notice.
+		b.log.Info("run lease: not enforced, this run has no task credential")
+		context.AfterFunc(ctx, stopRun)
+		return session, nil
+	}
+	if !steer {
+		supervised = checkpoint.session(runCtx, session, stopTurn)
 	}
 
 	lease := &runLease{msgSeq: b.msgSeq}
@@ -273,7 +292,7 @@ func (b *runLeaseBackend) Execute(ctx context.Context, prompt string, opts agent
 	supervisorDone := make(chan struct{})
 	go func() {
 		defer close(supervisorDone)
-		if superviseRunLease(superviseCtx, session, lease, slice, grace, b.log) {
+		if superviseRunLease(superviseCtx, supervised, lease, slice, grace, b.log) {
 			b.log.Warn("run lease expired without extension")
 			stopRun()
 		}
@@ -282,7 +301,8 @@ func (b *runLeaseBackend) Execute(ctx context.Context, prompt string, opts agent
 	out := make(chan agent.Result, 1)
 	go func() {
 		defer close(out)
-		result, ok := <-session.Result
+		result, ok := <-supervised.Result
+		lease.finish()
 		stopSupervisor()
 		<-supervisorDone
 		runLeases.CompareAndDelete(key, lease)
@@ -297,8 +317,13 @@ func (b *runLeaseBackend) Execute(ctx context.Context, prompt string, opts agent
 		out <- result
 	}()
 
-	leased := *session
+	leased := *supervised
 	leased.Result = out
+	if !steer {
+		// The daemon must not interrupt a turn to deliver its own messages.
+		leased.Supplement, leased.SupplementReady = nil, nil
+		return &leased, nil
+	}
 	leased.Supplement = func(ctx context.Context, text, mode string) (*agent.SupplementResult, error) {
 		// A person's message that lands answers a pending question.
 		res, err := session.Supplement(ctx, text, mode)

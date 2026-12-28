@@ -71,11 +71,9 @@ func opencodeSeparatesReasoning(cfg Config) bool {
 	return err == nil && version.Major == 1 && !version.lessThan(semver{Major: 1, Minor: 3, Patch: 16})
 }
 
-// opencodeCommandName returns the CLI this identity spawns when no executable
-// path was pinned. A built-in runtime identity can declare its own binary in
-// the descriptor; the protocol family keeps "opencode". A custom
-// runtime profile always arrives with cfg.ExecutablePath set, so this default
-// never overrides an operator's wrapper.
+// opencodeCommandName is the CLI spawned when no executable path was pinned: a
+// built-in runtime may declare its own, the family keeps "opencode". Custom
+// profiles always pin a path, so this never overrides an operator's wrapper.
 func opencodeCommandName(provider string) string {
 	if desc, ok := BuiltinRuntimeByID(provider); ok && desc.DefaultExecutable != "" {
 		return desc.DefaultExecutable
@@ -610,7 +608,7 @@ func (b *opencodeBackend) processEventsWithTelemetry(r io.Reader, ch chan<- Mess
 			stepHasContinuationTool = false
 			awaitingContinuation = false
 			stepProducedOutput = false
-			trySend(ch, Message{Type: MessageStatus, Status: "running"})
+			trySend(ch, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 		case "step_finish":
 			openStep = false
 			sawStepFinish = true
