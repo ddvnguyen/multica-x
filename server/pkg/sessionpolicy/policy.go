@@ -453,7 +453,7 @@ func (p Policy) Validate() error {
 		switch *p.Scope {
 		case ScopeIssue, ScopeThread, ScopeAutopilot:
 		default:
-			return fmt.Errorf("session scope %q is not one of issue, thread", *p.Scope)
+			return fmt.Errorf("session scope %q is not one of issue, thread, autopilot", *p.Scope)
 		}
 	}
 	if p.ResumeMaxIdleMinutes != nil && (*p.ResumeMaxIdleMinutes < 0 || *p.ResumeMaxIdleMinutes > maxSessionIdleMinutes) {
