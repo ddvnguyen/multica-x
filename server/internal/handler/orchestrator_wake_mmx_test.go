@@ -114,8 +114,8 @@ func TestOrchestratorWakeEndToEnd(t *testing.T) {
 	// Create a runtime and Orchestrator agent in the test workspace.
 	runtimeID := uuid.NewString()
 	if _, err := testPool.Exec(ctx, `
-		INSERT INTO agent_runtime (id, workspace_id, name, runtime_mode, provider, status, owner_id)
-		VALUES ($1, $2, 'Wake Test Runtime', 'local', 'claude', 'online', $3)
+		INSERT INTO agent_runtime (id, workspace_id, name, runtime_mode, provider, status, owner_id, daemon_id, visibility)
+		VALUES ($1, $2, 'Wake Test Runtime', 'local', 'claude', 'online', $3, 'wake-test-daemon', 'private')
 	`, runtimeID, wsID, testUserID); err != nil {
 		t.Fatalf("insert runtime: %v", err)
 	}
@@ -281,7 +281,17 @@ func TestOrchestratorWakeEndToEnd(t *testing.T) {
 		t.Fatalf("decode batch claim: %v", err)
 	}
 	if len(claimResp.Tasks) != 1 {
-		t.Fatalf("batch claim returned %d tasks, want 1 (%s)", len(claimResp.Tasks), claimRec.Body.String())
+		var tStatus, tFail, rtStatus, rtVis, agStatus string
+		var tCtx []byte
+		_ = testPool.QueryRow(ctx, `
+			SELECT atq.status, COALESCE(atq.failure_reason, ''), COALESCE(atq.context, '{}'::jsonb), r.status, r.visibility, a.status
+			FROM agent_task_queue atq
+			JOIN agent_runtime r ON r.id = atq.runtime_id
+			JOIN agent a ON a.id = atq.agent_id
+			WHERE atq.id = $1
+		`, firstTaskID).Scan(&tStatus, &tFail, &tCtx, &rtStatus, &rtVis, &agStatus)
+		t.Fatalf("batch claim returned %d tasks, want 1 (%s) [task=%s fail=%q ctx=%s rt=%s/%s agent=%s]",
+			len(claimResp.Tasks), claimRec.Body.String(), tStatus, tFail, string(tCtx), rtStatus, rtVis, agStatus)
 	}
 	claimed := claimResp.Tasks[0]
 	if claimed.ID != firstTaskID {
