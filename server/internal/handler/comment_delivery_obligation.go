@@ -159,11 +159,31 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 	if reads.err != nil {
 		return reads.err
 	}
+	// M-359: a comment can pick several tiers of one agent (or several
+	// agents). Obligations are one row per agent, but the input must reach
+	// every tier the pick names: only the first tier used to be dispatched
+	// here and the others sat idle until an unrelated event re-admitted them.
+	// Dispatch every claimed trigger; a tier blocked on capacity or refused
+	// keeps its own obligation until a later drain or receipt settles it, so
+	// a healthy tier must not gate the others.
+	dispatched := false
 	for _, trigger := range triggers {
-		if trigger.Agent.ID == obligation.AgentID {
-			h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
-			return nil
+		if trigger.Agent.ID != obligation.AgentID {
+			continue
 		}
+		dispatched = true
+		// A tier blocked on capacity or refusal keeps its obligation for the
+		// next drain, so an early blocker must not take the other tiers down.
+		status, reason := h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
+		slog.Info("replayed tier dispatch", "comment_id", uuidToString(obligation.CommentID),
+			"tier", trigger.TierName, "tier_id", uuidToString(trigger.TierID),
+			"status", string(status), "reason", string(reason))
+		if status == DispatchBlocked {
+			slog.Debug("replayed tier blocked", "comment_id", uuidToString(obligation.CommentID), "tier", trigger.TierName, "reason", reason)
+		}
+	}
+	if dispatched {
+		return nil
 	}
 	fallback := reader.replayAcceptedAgentFallback(ctx, issue, comment.Content, parent, obligation.ActorType, actorID, opts, uuidToString(obligation.AgentID))
 	if reads.err != nil {

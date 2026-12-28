@@ -1341,6 +1341,10 @@ export function IssueDetailSkeleton({
     storage: useHostStorage(),
   });
   const sidebarOpen = sidebar && getAnimatedRightSidebarInitialOpen(true, defaultLayout);
+  const savedSidebarPct =
+    typeof defaultLayout?.sidebar === "number" && defaultLayout.sidebar > 0
+      ? defaultLayout.sidebar
+      : null;
 
   return (
     <div className="flex flex-1 min-h-0 flex-col">
@@ -1385,18 +1389,20 @@ export function IssueDetailSkeleton({
             <Skeleton className="h-px w-full" />
             <div className="space-y-3">
               <Skeleton className="h-4 w-20" />
-              <div className="flex items-start gap-3">
-                <Skeleton className="h-8 w-8 shrink-0 rounded-full" />
-                <div className="flex-1 space-y-2">
-                  <Skeleton className="h-4 w-32" />
-                  <Skeleton className="h-16 w-full rounded-lg" />
-                </div>
-              </div>
+              <TimelineSkeleton count={1} />
             </div>
           </div>
         </div>
         {sidebarOpen && (
-          <div className="hidden md:block w-80 border-l p-4">
+          <div
+            data-slot="issue-detail-skeleton-sidebar"
+            style={
+              savedSidebarPct !== null
+                ? { width: `${savedSidebarPct}%`, minWidth: "260px", maxWidth: "420px" }
+                : undefined
+            }
+            className="hidden shrink-0 md:block w-80 border-l p-4"
+          >
             <IssueSidebarSkeletonRows />
           </div>
         )}
@@ -4658,6 +4664,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       onClick={onJumpToLatest}
       label={jumpToLatestLabel}
       count={newComments.ids.length}
+      animateEnter={jumpToLatest.animateEnter}
     />
   ) : null;
   // Status, assignee and quick actions, for as long as the sidebar that holds
@@ -5116,6 +5123,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     showBlockHandles={!isPeek}
                     onUpdate={saveDescriptionDraft}
                     onUploadFile={handleDescriptionUpload}
+                    debounceMs={1500}
                     // Closing the issue modal must save what the user last saw —
                     // without the flush, a paste followed by a quick close loses
                     // the image markdown and its attachment_ids bind (MUL-3254).

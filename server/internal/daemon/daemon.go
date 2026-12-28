@@ -11742,6 +11742,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	observeRateLimits, stopRateLimitFlush := d.startRateLimitFlush(ctx, task.ID, task.RuntimeID, taskLog)
 	execOpts.OnRateLimits = observeRateLimits
 	defer stopRateLimitFlush()
+	if provider == "codex" {
+		login := codexMcpLogin{
+			TaskCodexHome: env.CodexHome,
+			AuthHome:      codexMcpAuthHome,
+			Host:          d.cfg.DeviceName,
+			GOOS:          runtime.GOOS,
+			Log:           taskLog,
+		}
+		if !usesCustomProfileCommand {
+			login.Executable = entry.Path
+		}
+		execOpts.McpLoginNotice = login.notice
+	}
 	initialPriorSessionID := task.PriorSessionID
 	ledgerSettled := false
 	defer func() {
