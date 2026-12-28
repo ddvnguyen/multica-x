@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Issue } from "@multica/core/types";
-import { buildFlatRows, buildListTreeRows } from "./list-tree";
+import { buildFlatRows, buildListTreeRows, missingParentIds, withParents } from "./list-tree";
 
 function issue(id: string, parent: string | null = null): Issue {
   return {
@@ -56,5 +56,18 @@ describe("buildFlatRows", () => {
     const rows = buildFlatRows([issue("a"), issue("a1", "a")]);
     expect(ids(rows)).toEqual(["a", "a1"]);
     expect(rows.every((row) => row.depth === 0)).toBe(true);
+  });
+});
+
+describe("parents that are not on the loaded page", () => {
+  it("lists each missing parent once", () => {
+    expect(missingParentIds([issue("a1", "a"), issue("a2", "a"), issue("b")])).toEqual(["a"]);
+  });
+
+  it("puts a fetched parent before its first sub-issue so the family nests", () => {
+    const loaded = [issue("b"), issue("a1", "a"), issue("c"), issue("a2", "a")];
+    const rows = buildListTreeRows(withParents(loaded, [issue("a")]), new Set());
+    expect(ids(rows)).toEqual(["b", "a", "a1", "a2", "c"]);
+    expect(rows.map((row) => row.depth)).toEqual([0, 0, 1, 1, 0]);
   });
 });

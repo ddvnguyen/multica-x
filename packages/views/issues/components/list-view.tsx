@@ -39,6 +39,7 @@ import { useDragSettle } from "./use-drag-settle";
 import { createIssueDropAnimation, ISSUE_DRAG_OVERLAY_CLASS } from "./drag-drop-animation";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
 import { buildFlatRows, buildListTreeRows, type ListTreeRow } from "./list-tree";
+import { useTreeParents } from "./use-tree-parents";
 import {
   AnimatedListRow,
   AnimatedStatusGroup,
@@ -824,6 +825,7 @@ function GroupedListView({
   const flatContent = (
     <FlatIssueSection
       issues={issues}
+      visibleStatuses={orderedVisibleStatuses}
       related={listRelatedTasks}
       collapsedParents={collapsedParents}
       onToggleParent={toggleListParentCollapsed}
@@ -1395,6 +1397,7 @@ function StatusBranchSkeleton({
  */
 function FlatIssueSection({
   issues,
+  visibleStatuses,
   related,
   collapsedParents,
   onToggleParent,
@@ -1408,6 +1411,7 @@ function FlatIssueSection({
   rowHeight,
 }: {
   issues: Issue[];
+  visibleStatuses: readonly IssueStatus[];
   related: boolean;
   collapsedParents: ReadonlySet<string>;
   onToggleParent: (issueId: string) => void;
@@ -1422,11 +1426,12 @@ function FlatIssueSection({
   rowHeight: number | undefined;
 }) {
   const { t } = useT("issues");
+  const treeIssues = useTreeParents(issues, related, visibleStatuses);
   const rows = useMemo(
     () => related
-      ? buildListTreeRows(issues, collapsedParents)
+      ? buildListTreeRows(treeIssues, collapsedParents)
       : buildFlatRows(issues),
-    [issues, related, collapsedParents],
+    [issues, treeIssues, related, collapsedParents],
   );
   // M-920: publish the displayed (tree-aware) order so J/K follows the flat
   // list exactly as rendered — including nested sub-issues.

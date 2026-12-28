@@ -133,9 +133,6 @@ export const BoardCardContent = memo(function BoardCardContent({
   // Keeps the chip row from rendering an empty flex container when the status
   // chip is the only thing in it and it decides to render nothing.
   const showCustomStatus = useIsCustomStatus(issue.status);
-  // A child card carries a language-neutral parent pill (no new locale keys):
-  // the "Sub-issue of" string already exists for the accessible label.
-  const isSubIssue = issue.parent_issue_id != null;
 
   const showAssigneeName = showAssigneeSection && hasAssignee && !showStartDate && !showDueDate;
   const showUpdatedHint = showAssigneeName && !progress;
@@ -260,18 +257,9 @@ export const BoardCardContent = memo(function BoardCardContent({
       {/* Chip row: status + project + labels + PRs + custom property values.
           The status chip renders only for a CUSTOM status — the column header
           already names the category. (MUL-6243) */}
-      {(showCustomStatus || isSubIssue || showProject || showLabels || showPullRequests || cardCustomProperties.length > 0) && (
+      {(showCustomStatus || showProject || showLabels || showPullRequests || cardCustomProperties.length > 0) && (
         <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
           <CustomStatusChip status={issue.status} />
-          {isSubIssue && (
-            <span
-              title={t(($) => $.detail.sub_issue_of)}
-              aria-label={t(($) => $.detail.sub_issue_of)}
-              className="inline-flex items-center rounded-full bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground"
-            >
-              <span aria-hidden="true">{"↳"}</span>
-            </span>
-          )}
           {showProject && !project && <span aria-hidden className="h-[1lh] w-20 rounded-full bg-muted py-0.5 box-content text-micro" />}
           {showProject && project && (
             <span className="inline-flex items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground max-w-[160px]">
