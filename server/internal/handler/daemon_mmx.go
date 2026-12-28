@@ -439,6 +439,9 @@ func stampDshSessionURLs(rows []db.AgentTaskQueue, resp []AgentTaskResponse, dsh
 // M-1015: usage-less runs are only skipped for token_quota (where zero tokens
 // legitimately prices to zero); hour_quota and local_power still produce a
 // breakdown (Freebuff runs emit no task_usage rows).
+// M-1015: session_cost is still computed for usage-less hour_quota and
+// local_power runs (Freebuff emits no task_usage rows), so this must run
+// even when the usage query returned nothing.
 func (h *Handler) attachTaskSessionCosts(ctx context.Context, resp []AgentTaskResponse) {
 	if h.Queries == nil {
 		return
@@ -645,6 +648,11 @@ func (h *Handler) secondDaemonAllowed() bool {
 // ---- M-1225: seam helpers extracted from daemon.go ----
 
 func (h *Handler) mmxAdmitDaemonRegistration(w http.ResponseWriter, r *http.Request, qtx *db.Queries, req DaemonRegisterRequest, wsUUID pgtype.UUID) bool {
+	// One daemon per host (Owner directive 2026-12-27): refuse to create a
+	// second daemon on a host that already has an online daemon in this
+	// workspace, unless the operator opted in. Managed/cloud runtimes are
+	// exempt (they are not tied to a single host), and a re-registration of
+	// an existing daemon_id is always allowed.
 	hasLocalRuntime := false
 	for _, rt := range req.Runtimes {
 		if rt.RuntimeMode == "local" {
@@ -687,6 +695,9 @@ func (h *Handler) mmxAdmitDaemonRegistration(w http.ResponseWriter, r *http.Requ
 					if devicePart(rt.DeviceInfo) != newDevice {
 						continue
 					}
+					// A registration that names this online daemon among its
+					// legacy identities is an identity migration of that same
+					// host, not a second daemon: let it through.
 					isLegacyMigration := false
 					for _, legacy := range req.LegacyDaemonIDs {
 						if strings.EqualFold(strings.TrimSpace(legacy), strings.TrimSpace(rt.DaemonID.String)) {
@@ -717,11 +728,15 @@ func (h *Handler) mmxPendingModelList(ctx context.Context, pendingModel *ModelLi
 }
 
 func (h *Handler) mmxPersistHostTelemetryIfPresent(ctx context.Context, runtimeID string, req protocol.DaemonHeartbeatRequestPayload) {
+	// M-832: persist host telemetry (best-effort, throttled by caller cadence).
 	if req.DiskFreeGB != nil || req.DiskUsedPct != nil || req.Load1 != nil || req.MemAvailGB != nil {
 		h.persistHostTelemetry(ctx, runtimeID, req)
 	}
 }
 
+// Question channel: echo the offer back. Unlike supplements this is not
+// persisted — the daemon only needs the answer while it builds this run's
+// exec options, and a run whose daemon restarts is already over.
 func mmxApplyQuestionCapability(resp *AgentTaskResponse, capabilities []string) {
 	for _, c := range capabilities {
 		if c == protocol.DaemonCapabilityQuestionsV1 {
@@ -732,7 +747,9 @@ func mmxApplyQuestionCapability(resp *AgentTaskResponse, capabilities []string) 
 }
 
 func (h *Handler) mmxCleanupAgentTaskRun(ctx context.Context, taskID pgtype.UUID) {
+	// M-940 S2: revoke temporary web access grants at run end.
 	h.RevokeAgentAccessGrantsForTask(ctx, taskID)
+	// A completed run can never consume an answer.
 	h.expireQuestionsForTask(ctx, taskID)
 }
 
@@ -745,15 +762,30 @@ func mmxSetOriginalOutputBytes(payload *protocol.TaskMessagePayload, v pgtype.In
 func (h *Handler) mmxHydrateIssueTaskRows(ctx context.Context, scope string, issueID pgtype.UUID, workspaceID string, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
 	h.hydrateTaskTierNames(ctx, workspaceID, resp)
 	if scope != "subtree" {
+		// Only the single-issue read can be fenced by a sibling run of the same
+		// agent; the family/subtree reads are coordination views over several
+		// issues and would mislabel rows from different fences (M-769).
 		h.hydrateQueuedRunClaimFences(ctx, issueID, resp)
 	}
 	h.hydrateDshSessionURLs(ctx, tasks, resp)
 }
 
+// M-102: a dsh-runtime task under MESSAGE_SINK=dsh keeps its transcript in
+// the dsh session store, not the task_message table.
+// Render from the session when the store is configured and the session is
+// readable, appending this task's stored rows (its questions — the only
+// control-plane rows a sunk task writes) after the session stream, so the
+// parked-question card still has its row. The session read is anchored
+// after the highest row seq, keeping the stream append-only across reads:
+// `since` paging stays meaningful while a run is in flight. Any failure to
+// read the store (not configured, session not yet created, truncated read)
+// falls back to the plain rows below rather than failing the dialog.
 func (h *Handler) mmxWriteDshTranscript(w http.ResponseWriter, r *http.Request, task db.AgentTaskQueue, taskUUID pgtype.UUID, taskID, issueID string, messages []db.TaskMessage) bool {
 	if !h.dshOwnedTranscript(r.Context(), task) {
 		return false
 	}
+	// A `since` page can miss the earlier rows that prove this run reports
+	// its own transcript, so judge from the whole set.
 	rows := messages
 	if r.URL.Query().Get("since") != "" && !hasTranscriptRows(rows) {
 		if all, err := h.listTaskMessages(r.Context(), taskUUID); err == nil && hasTranscriptRows(all) {
@@ -763,6 +795,7 @@ func (h *Handler) mmxWriteDshTranscript(w http.ResponseWriter, r *http.Request, 
 	if hasTranscriptRows(rows) {
 		return false
 	}
+	// Fall through to the plain rows: the session would duplicate them.
 	if payloads, ok := h.dshTranscriptPayloads(r.Context(), task, taskID, issueID, messages); ok {
 		writeJSON(w, http.StatusOK, payloads)
 		return true
@@ -770,15 +803,25 @@ func (h *Handler) mmxWriteDshTranscript(w http.ResponseWriter, r *http.Request, 
 	return false
 }
 
+// M-351: tier-stamped tasks resolved their runtime at enqueue, so the
+// agent's current single runtime must not refuse delivery. Owner and
+// visibility checks below still run.
 func mmxClaimRuntimeMatchesAgent(agent db.Agent, task db.AgentTaskQueue) bool {
 	return agent.RuntimeID == task.RuntimeID || task.TierID.Valid
 }
 
 func (h *Handler) mmxApplyClaimFirstOutputTimeout(ctx context.Context, task *db.AgentTaskQueue, workspaceID string, resp *AgentTaskResponse) {
+	// M-919: an auto-tier claim carries its per-tier silence budget so the
+	// daemon can fail a silent/refusing tier in 30s (cloud) / 120s (local)
+	// instead of the global 150s, while explicit picks stay untouched.
 	resp.FirstOutputTimeoutSec = h.claimFirstOutputTimeoutSec(ctx, *task, workspaceID)
 }
 
 func (h *Handler) mmxApplyClaimPolicyAndRole(ctx context.Context, resp *AgentTaskResponse, task *db.AgentTaskQueue, runtime db.AgentRuntime, agent db.Agent) (service.RoleComposition, *claimBuildFailure) {
+	// S2 (M-684): resolve the session-management settings for this run once,
+	// server-side, so every daemon gets the same Agent > Runtime > built-ins
+	// answer and none of them re-implements the precedence. Sent on every
+	// claim; an older daemon ignores the field.
 	var claimTier *db.ModelTier
 	if task.TierID.Valid {
 		if tier, tierErr := h.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{ID: task.TierID, WorkspaceID: runtime.WorkspaceID}); tierErr == nil {
@@ -791,6 +834,11 @@ func (h *Handler) mmxApplyClaimPolicyAndRole(ctx context.Context, resp *AgentTas
 	if h.mmxSessionPolicyEnabled(ctx) {
 		resp.EffectiveSessionPolicy = resolveEffectiveSessionPolicy(runtime, agent, claimTier, task.ModelOverride.String)
 	}
+	// M-499 slice 3: an Agent that implements a Role inherits the Role's
+	// instructions and enabled skills. Resolve it once here so the instruction
+	// and skill paths below compose from the same, already-authorized Role.
+	// A missing/inaccessible Role is fatal: dispatch must never fall back to a
+	// Role-less payload that hashes and validates like a complete one.
 	composition, err := h.TaskService.ResolveRoleComposition(ctx, agent)
 	if err != nil {
 		slog.Error("daemon claim: implemented role unavailable; refusing dispatch",
@@ -806,6 +854,15 @@ func (h *Handler) mmxApplyClaimPolicyAndRole(ctx context.Context, resp *AgentTas
 }
 
 func (h *Handler) mmxResolveClaimAccount(ctx context.Context, task *db.AgentTaskQueue, runtime db.AgentRuntime, agent db.Agent) (string, string, claimAccount, *claimBuildFailure) {
+	// Resolve the workspace account for freebuff-desktop runtimes (M-153).
+	// Credentials stay on the daemon machine: only the endpoint and the
+	// credential_ref travel, never a secret. A `specific` account that is gone
+	// or disabled fails the task here instead of letting it run on whatever
+	// account the runtime defaults to; `any` picks the least busy account.
+	//
+	// `default` means "no account" unless the runtime pins one (M-203): then the
+	// agent falls back to the runtime's `default_account_id`, resolved with the
+	// same rules as `specific` (M-153) and failing just as closed.
 	accountMode := agent.AccountMode
 	if accountMode == "" {
 		accountMode = accountModeDefault
@@ -839,6 +896,8 @@ func (h *Handler) mmxResolveClaimAccount(ctx context.Context, task *db.AgentTask
 	accountID := ""
 	if hasAccount {
 		accountID = uuidToString(claimAcct.ID)
+		// Record the account on the queue row: it is the lease marker that
+		// makes concurrent claims see this account as busy.
 		if _, err := h.Queries.SetAgentTaskQueueAccount(ctx, db.SetAgentTaskQueueAccountParams{
 			ID: task.ID, AccountID: claimAcct.ID,
 		}); err != nil {
@@ -864,6 +923,13 @@ func (h *Handler) mmxApplyClaimTierStamp(ctx context.Context, task *db.AgentTask
 	if resp.Agent == nil {
 		return
 	}
+	// M-351: a tier-stamped task carries its enqueue-time model/thinking/
+	// service-tier selection on the row. The stamp wins over the agent
+	// columns: the agent is a position and its single runtime/model is only
+	// the fallback for use_tiers=false runs. Thinking/service overrides apply
+	// to every provider; ModelOverride keeps its existing openclaw-only wire
+	// meaning, falling back to the agent's persistent override when the task
+	// carries none.
 	if task.ModelOverride.Valid && task.ModelOverride.String != "" {
 		resp.Agent.Model = task.ModelOverride.String
 	}
@@ -873,6 +939,14 @@ func (h *Handler) mmxApplyClaimTierStamp(ctx context.Context, task *db.AgentTask
 	if task.ServiceTierOverride.Valid && task.ServiceTierOverride.String != "" {
 		resp.Agent.ServiceTier = task.ServiceTierOverride.String
 	}
+	// M-800: fold the resolved tier's custom_args after the agent's own
+	// args. Every stamp path (auto, explicit, role) records TierID, so a
+	// claim-time read covers them all and a tier edit lands on the next
+	// claim with nothing restarted. The save path already restricts
+	// custom_args to antigravity tiers; the claim runtime is re-checked
+	// here so a tier rebound to another provider never leaks --agent onto
+	// the wrong CLI. The daemon's per-provider filterCustomArgs still runs
+	// at launch, so a tier without custom_args launches exactly as today.
 	if task.TierID.Valid {
 		if tier, terr := h.Queries.GetModelTierInWorkspace(ctx, db.GetModelTierInWorkspaceParams{
 			ID:          task.TierID,
@@ -910,6 +984,10 @@ func mmxCountWorkspaceSkillRefs(refs []service.AgentSkillRefData) int {
 	return n
 }
 
+// M-1071: a one-line, constant-size cue so deferred skills stay discoverable
+// without hydrating their frontmatter into this run. Appended after the
+// Mika composition so it cannot be overwritten by a later layer.
+// Quick-create carries no skills (MUL-11485), so it gets no pointer either.
 func (h *Handler) mmxAppendDeferredSkillHint(ctx context.Context, resp *AgentTaskResponse, agent db.Agent, hydrated int, quickCreate bool) {
 	if quickCreate || resp.Agent == nil {
 		return
@@ -920,6 +998,8 @@ func (h *Handler) mmxAppendDeferredSkillHint(ctx context.Context, resp *AgentTas
 }
 
 func mmxApplyClaimIssueText(resp *AgentTaskResponse, issue db.Issue) {
+	// The title/description travel on the claim so a run with no trigger
+	// comment still has text for the pre-run memory recall query (M-625).
 	resp.IssueTitle = issue.Title
 	if issue.Description.Valid {
 		resp.IssueDescription = issue.Description.String
@@ -953,7 +1033,18 @@ func (h *Handler) mmxPopulateClaimDecisionRecords(ctx context.Context, resp *Age
 }
 
 func mmxApplyRerunPriorTelemetry(resp *AgentTaskResponse, src db.AgentTaskQueue) {
+	// A parked source (ask/plan) is the one rerun that continues the
+	// conversation the human just answered, and it is the one source
+	// with no terminal timestamp: blocked is not terminal, so there is
+	// no completed_at to date the session's end. Flag it so the dsh
+	// session-start decision resumes it rather than calling a warmth
+	// it cannot have (S1-A1/M-177).
 	resp.PriorSessionPinned = src.Status == "blocked"
+	// S1 (M-667): the gate judges this source's own telemetry,
+	// not the newest row's. A completed source stamped by a
+	// new daemon carries exact context/model; older sources
+	// fall back to the task's override (model) and unknown
+	// (context), which keeps pre-S1 behaviour.
 	resp.PriorSessionContextTokens, resp.PriorSessionModel = priorRunTelemetry(src.Result, src.ModelOverride)
 	if src.CompletedAt.Valid {
 		resp.PriorSessionEndedAt = src.CompletedAt.Time.UTC().Format(time.RFC3339)
@@ -970,14 +1061,37 @@ func mmxPriorSessionLookupParams(task *db.AgentTaskQueue, policy *sessionpolicy.
 	}
 }
 
+// Same rule as the rerun path: date the deltas from the run
+// this session belongs to. GetLastTaskSession skips poisoned
+// and retired sessions, so `prior` can be an older run than
+// the newest one on the issue; it also accepts failed and
+// cancelled rows, which keep the session resumable but prove
+// nothing about delivery (MUL-7344).
 func mmxApplyPriorTaskSession(resp *AgentTaskResponse, prior db.GetLastTaskSessionRow) {
+	// S3-B2 (M-138): the dsh seeded-session decision measures
+	// cache warmth from when this session's run ended, not from
+	// the new trigger — an issue can sit untouched for hours and
+	// its provider cache still expire. Unset on rows that never
+	// recorded a terminal timestamp, which reads as "age
+	// unknown" and can never be called warm.
 	if prior.TerminalAt.Valid {
 		resp.PriorSessionEndedAt = prior.TerminalAt.Time.UTC().Format(time.RFC3339)
 	}
+	// S1 (M-667): per-run telemetry for the unified session
+	// gate. Zero/empty reads as unknown (old daemons, failed
+	// rows); the gate then skips the ceiling/model checks and
+	// keeps pre-S1 behaviour for that row.
 	resp.PriorSessionContextTokens = prior.LastContextTokens
 	resp.PriorSessionModel = prior.PriorModel
 }
 
+// M-1009 follow-up: the keyed lookup above hides cross-runtime
+// sessions entirely, but PriorWorkDir has always been offered
+// best-effort regardless of runtime (the rerun-path contract; an
+// auto-retry after a runtime move continues in the parent's
+// workdir). When no same-runtime session exists, fall back to
+// the newest prior row for the workdir only — PriorSessionID
+// stays empty, so nothing resumes cross-runtime.
 func (h *Handler) mmxApplyPriorWorkDirFallback(ctx context.Context, task *db.AgentTaskQueue, policy *sessionpolicy.Policy, resp *AgentTaskResponse) {
 	if resp.PriorWorkDir != "" {
 		return
@@ -991,6 +1105,17 @@ func (h *Handler) mmxApplyPriorWorkDirFallback(ctx context.Context, task *db.Age
 	}
 }
 
+// S3 (M-669): under the thread scope a run on a NEW comment thread
+// forks the issue's own warm session instead of starting cold.
+// Resolved here, server-side, so the parent carries the same resume
+// guards as the thread lookup (GetLastTaskSession skips poisoned
+// and retired sessions) and the daemon only has to judge warmth.
+// The claim's PriorWorkDir also points at the parent's workdir when
+// nothing else set it: the fork needs the parent's cwd, and
+// PriorSessionID stays empty so the brief never claims a resume
+// this run does not have.
+// A task with no comment thread was already looked up issue-wide
+// above, so there is no separate parent to fetch.
 func (h *Handler) mmxApplyForkParentSession(ctx context.Context, task *db.AgentTaskQueue, resp *AgentTaskResponse) {
 	if !threadScopedSessionPolicy(resp.EffectiveSessionPolicy) || !task.CommentThreadID.Valid {
 		return
@@ -1013,6 +1138,10 @@ func (h *Handler) mmxApplyForkParentSession(ctx context.Context, task *db.AgentT
 	}
 }
 
+// S3-B2 (M-138): a dsh run with no resumable session on its own issue
+// is seeded from the newest terminal session on an explicitly linked
+// issue (parent or child) — GetLastTaskSession applies the resume
+// guards; the link is the whole rule, and a same-issue session wins.
 func (h *Handler) mmxApplyLinkedPriorSession(ctx context.Context, task *db.AgentTaskQueue, resp *AgentTaskResponse) {
 	if resp.PriorSessionID != "" || h.taskRuntimeProvider(ctx, task.RuntimeID) != "dsh" {
 		return
@@ -1026,6 +1155,11 @@ func (h *Handler) mmxApplyLinkedPriorSession(ctx context.Context, task *db.Agent
 }
 
 func (h *Handler) mmxHydrateClaimContextCursors(ctx context.Context, task *db.AgentTaskQueue, resp *AgentTaskResponse) {
+	// M-830: hydrate the committed turn-prompt cursor for a resumed session so
+	// the daemon can run in delta mode. Best-effort: a missing row or a DB
+	// error leaves the field nil, which the daemon reads as "no cursor" and
+	// selects init. Keyed by (workspace, provider, session); provider comes
+	// from the runtime that will execute this task.
 	if resp.PriorSessionID != "" && resp.WorkspaceID != "" {
 		provider := h.taskRuntimeProvider(ctx, task.RuntimeID)
 		if provider == "" {
@@ -1063,16 +1197,26 @@ func (h *Handler) mmxHydrateClaimContextCursors(ctx context.Context, task *db.Ag
 }
 
 func (h *Handler) mmxApplyClaimIdentityDefault(resp *AgentTaskResponse) {
+	// M-940 S1: default to fail-closed (identity on) when the App is enabled,
+	// so a failed workspace read at claim does not fall back to host identity.
 	resp.AgentGitHubIdentity = agentGitHubIdentityEnabled(h.MMXAgent.Enabled(), "")
 }
 
+// Fork M-830/M-831: workspace context already set above
 func (h *Handler) mmxApplyClaimWorkspace(ctx context.Context, resp *AgentTaskResponse, ws db.Workspace, runtime db.AgentRuntime, composition service.RoleComposition) {
+	// M-940 S1: gate the per-run mmx-agent GitHub identity on the App being
+	// configured and the workspace not using the managed bot identity.
 	resp.AgentGitHubIdentity = agentGitHubIdentityEnabled(h.MMXAgent.Enabled(), resp.AgentGitIdentityMode)
 	applyClaimMemoryScopeMMX(resp, ws, composition)
+	// M-832: scoped machine status assembly (best-effort).
 	resp.MachineStatus = h.assembleTaskMachineStatus(ctx, runtime, ws, h.cfg.ServerVersion, h.cfg.ServerCommit)
 }
 
 func (h *Handler) mmxLoadSkillComposition(w http.ResponseWriter, r *http.Request, task *db.AgentTaskQueue) (db.Agent, service.RoleComposition, bool) {
+	// M-499 slice 3: a Role-implementing Agent advertises the Role's skills in
+	// its claim refs, so the resolve path must authorize against the same
+	// composed set. A Role that disappeared after claim fails closed here
+	// instead of resolving to a partial, valid-looking bundle set.
 	taskAgent, err := h.Queries.GetAgent(r.Context(), task.AgentID)
 	if err != nil {
 		slog.Error("resolve skill bundles: load task agent failed",
@@ -1090,6 +1234,8 @@ func (h *Handler) mmxLoadSkillComposition(w http.ResponseWriter, r *http.Request
 	return taskAgent, composition, true
 }
 
+// M-359: scoped can hold several tier slots of one agent; the comment
+// is handled unless EVERY slot blocked.
 func mmxCommentDispatchHandled(enqueued map[string]commentEnqueueResult, scoped []commentAgentTrigger) (bool, DispatchReasonCode) {
 	handled := false
 	blockedReason := ReasonInternalError
@@ -1105,6 +1251,15 @@ func mmxCommentDispatchHandled(enqueued map[string]commentEnqueueResult, scoped 
 }
 
 func (h *Handler) mmxRoutePromptPolicyRefusal(w http.ResponseWriter, r *http.Request, taskID, workspaceID string, req TaskCompleteRequest) bool {
+	// M-729: same re-route for a provider usage-policy refusal (Freebuff
+	// declines agent-driven jobs with "did not send this message to the model
+	// ... Driven by another agent", reported as the run's "answer"). A
+	// current daemon classifies this before calling /complete; an old one
+	// would otherwise persist the refusal as the agent's reply AND keep the
+	// dead session as the resume pointer. req.RetiredSessionID stays as the
+	// caller sent it: a current daemon already retired the session, an old
+	// one sends nothing and the fail path below still records the
+	// resume-unsafe reason.
 	if !taskfailure.PromptPolicyRefusedCompletion(req.Output) {
 		return false
 	}
@@ -1125,6 +1280,10 @@ func (h *Handler) mmxRoutePromptPolicyRefusal(w http.ResponseWriter, r *http.Req
 	return true
 }
 
+// M-830: commit the turn-prompt cursor only on terminal completion, keyed
+// by (workspace, provider, session). Never at claim, so crashes and mid-run
+// retries never advance it past what the model saw. Best-effort: a failure
+// here only loses observability for the next resumed turn.
 func (h *Handler) mmxCommitSessionContextCursor(ctx context.Context, task *db.AgentTaskQueue, workspaceID, taskID string, req TaskCompleteRequest) {
 	if task == nil || req.SessionID == "" || len(req.ContextCursor) == 0 {
 		return
@@ -1151,6 +1310,8 @@ func (h *Handler) mmxCommitSessionContextCursor(ctx context.Context, task *db.Ag
 	}
 }
 
+// M-279: if the run ended cleanly without moving the issue or arming a
+// wakeup, queue one continuation run instead of leaving the card idle.
 func (h *Handler) mmxContinueUnfinishedStepReminder(ctx context.Context, task *db.AgentTaskQueue) string {
 	if task == nil {
 		return ""

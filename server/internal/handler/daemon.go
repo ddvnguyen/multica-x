@@ -7814,7 +7814,6 @@ func (h *Handler) hydrateTaskUsage(ctx context.Context, issueID pgtype.UUID, res
 
 	rows, err := h.Queries.ListIssueTaskUsage(ctx, issueID)
 	if err != nil {
-		h.attachTaskSessionCosts(ctx, resp)
 		return
 	}
 	if len(rows) == 0 {

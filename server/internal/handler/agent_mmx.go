@@ -424,6 +424,9 @@ func (h *Handler) mmxResolveUpdateAccountSelection(
 
 func mmxApplyTaskToResponseExtras(resp *AgentTaskResponse, t db.AgentTaskQueue) {
 	modelOverride := ""
+	// The run's stamped model. UI surfaces use it as the suffix when a
+	// run carries no tier (or its tier was deleted); the daemon claim
+	// path overwrites it with the OpenClaw fallback when unstamped.
 	if t.ModelOverride.Valid {
 		modelOverride = t.ModelOverride.String
 	}
@@ -445,6 +448,11 @@ func mmxApplyTaskToResponseExtras(resp *AgentTaskResponse, t db.AgentTaskQueue) 
 	resp.WasCorrected = service.WasCorrectedTask(t)
 	resp.ReconciliationNote = service.ReconciliationNoteTask(t)
 	resp.SessionID = sessionID
+	// M-359 run record: which tier stamped this run, whether the sender
+	// pinned it (explicit) or the resolver picked it (auto), and whether
+	// it is parked waiting on that tier's capacity. TierName is filled by
+	// the list handlers in one batch query (M-660); the single-row claim
+	// paths leave it empty because they do not render a name.
 	resp.TierID = uuidToString(t.TierID)
 	resp.TierMemberID = uuidToString(t.TierMemberID)
 	resp.TierExplicit = t.TierExplicit
@@ -468,6 +476,8 @@ func (h *Handler) mmxApplySubtypeChange(
 	existing db.Agent,
 	targetSubtype, actorType, actorID, id string,
 ) bool {
+	// the active-task count below cannot go stale before the write.
+	// FOR UPDATE conflicts with the enqueue path's FOR KEY SHARE, so
 	// the active-task count below cannot go stale before the write.
 	locked, err := q.GetAgentForUpdate(r.Context(), existing.ID)
 	if err != nil {
