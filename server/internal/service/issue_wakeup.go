@@ -509,23 +509,8 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		}
 		return out, err
 	}
-	if !wakeupTargetAllowed(ctx, q, agent) {
-		return out, ErrWakeupTargetNotAllowed
-	}
-	if err = s.authorize(ctx, q, issue.WorkspaceID, member, agent); err != nil {
+	if next, err = s.mmxCheckWakeupSave(ctx, tx, q, workspace, issue.WorkspaceID, member, source, agent, in.Kind, now, next); err != nil {
 		return out, err
-	}
-	// M-989: an at/after wakeup created for a quota-cooling target must not
-	// land inside the provider's reset window. Rewrite its fire time just past
-	// the reset; the firing is also re-checked at dispatch in case the wall is
-	// detected later.
-	if in.Kind == "at" && next.Valid {
-		if wall, blocked := agentLatestQuotaWall(ctx, tx, agent.ID, now); blocked {
-			resume := wall.Add(providerQuotaDeferMargin)
-			if resume.After(next.Time) {
-				next = pgtype.Timestamptz{Time: resume, Valid: true}
-			}
-		}
 	}
 	filterAgent, err := wakeupUUID(in.FilterAgentID)
 	if err != nil {
@@ -684,58 +669,6 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		s.publishWakeupChanged(out.WorkspaceID, out.IssueID)
 	}
 	return out, nil
-}
-
-// M-681: tier-stamp a Role's wakeup run. Plain Agents keep their own runtime
-// (zero stamp); a flag-on Role resolves its route through the same
-// single-decision-point the comment/assign enqueues use
-// (applyRoleTierResolution), authorized against the rule creator — the human
-// the wakeup's authority derives from. parked=true with queuedOnly=true means
-// "no tier had capacity": the row is written runtime-less so the restamp sweep
-// claims it when a slot frees. Any other error fails the dispatch open: the
-// receipt stays pending for the next pass rather than burning the rule's run
-// cap on a misconfigured Role.
-type wakeupTierStamp struct {
-	runtimeID         pgtype.UUID
-	modelOverride     pgtype.Text
-	thinkingLevel     pgtype.Text
-	serviceTier       pgtype.Text
-	tierID            pgtype.UUID
-	memberID          pgtype.UUID
-	parked            pgtype.Bool
-	tierExplicit      pgtype.Bool
-	qualityFallback   pgtype.Bool
-	qualityUnverified pgtype.Bool
-	// M-1014: the wakeup continues the previous turn on this Role tier, so
-	// it carries the same warm-resume stamp the mention/assign path writes.
-	isWarmResume  bool
-	warmWaitUntil pgtype.Timestamptz
-}
-
-func (s *IssueWakeupService) wakeupTierStampForAgent(ctx context.Context, agent db.Agent, issue db.Issue, requester pgtype.UUID, threadCommentID pgtype.UUID) (wakeupTierStamp, bool, error) {
-	var none wakeupTierStamp
-	if !roleRunEnabled(ctx, s.Tasks, agent) {
-		return none, false, nil
-	}
-	res, parked, queuedOnly, err := s.Tasks.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, issue.ID, issue.Properties, TierTriggerOverride{Requester: requester, ThreadCommentID: threadCommentID})
-	if err != nil {
-		return none, false, err
-	}
-	if queuedOnly {
-		return wakeupTierStamp{parked: parked}, true, nil
-	}
-	return wakeupTierStamp{
-		runtimeID:         res.runtimeID,
-		modelOverride:     res.modelOverride,
-		thinkingLevel:     res.thinkingLevel,
-		serviceTier:       res.serviceTier,
-		tierID:            res.tierID,
-		memberID:          res.memberID,
-		qualityFallback:   pgtype.Bool{Bool: res.qualityFallback, Valid: res.qualityFallback},
-		qualityUnverified: pgtype.Bool{Bool: res.qualityUnverified, Valid: res.qualityUnverified},
-		isWarmResume:      res.isWarmResume,
-		warmWaitUntil:     res.warmWaitUntil,
-	}, false, nil
 }
 
 // captureFinishedSource records the end of the run a rule waits for when that
@@ -1364,26 +1297,10 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		}
 		return note(wakeupActivityTimedOut, map[string]any{"woke": w.Kind == "event" && w.OnTimeout.String == "wake"})
 	}
-	// M-989: do not start a wakeup run into a provider quota wall. When the
-	// target's latest run died on a quota/rate limit whose reset is still in
-	// the future, keep pending receipts and push the rule past the reset; the
-	// wall is re-derived on each tick so no extra quota state is stored.
-	if agent.ID.Valid {
-		if wall, blocked := agentLatestQuotaWall(ctx, tx, agent.ID, now); blocked {
-			var hasPendingInput bool
-			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM issue_wakeup_receipt WHERE wakeup_id=$1 AND revision=$2 AND processed_at IS NULL)", w.ID, w.Revision).Scan(&hasPendingInput); err != nil {
-				return err
-			}
-			timeDue := (w.Kind != "event" || len(w.Condition) > 0) && w.NextFireAt.Valid && !w.NextFireAt.Time.After(now)
-			if hasPendingInput || timeDue {
-				resume := wall.Add(providerQuotaDeferMargin)
-				msg := pgtype.Text{String: "Wakeup deferred: target quota resets at " + wall.UTC().Format(time.RFC3339), Valid: true}
-				if err := q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: w.Enabled, NextFireAt: pgtype.Timestamptz{Time: resume, Valid: true}, LastError: msg}); err != nil {
-					return err
-				}
-				return commit()
-			}
-		}
+	if deferred, err := mmxDeferWakeupAtDispatch(ctx, tx, q, w, agent.ID, now); err != nil {
+		return err
+	} else if deferred {
+		return commit()
 	}
 	// Reaching the deadline ends the rule. Inputs captured before it still
 	// dispatch; an event rule may also wake the target once to handle the
@@ -1618,39 +1535,10 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			}
 			return commit()
 		}
-		// M-989 rapid-duplicate coalescing: a failure-evidence wake must not
-		// start a second run beside a non-wakeup run for the same (issue, agent)
-		// created inside the 120s window. A person's "wake now" is never dropped.
-		if !taskExists && !manual {
-			if activeID, _, nonWakeup, ok := recentActiveIssueTask(ctx, tx, issue.ID, w.AgentID, now); ok && nonWakeup {
-				failureEvidence := false
-				for _, r := range receipts {
-					if r.EventType == eventcontract.EventTaskFailed {
-						failureEvidence = true
-						break
-					}
-				}
-				if failureEvidence {
-					if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
-						return err
-					}
-					if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next}); err != nil {
-						return err
-					}
-					if timedOut {
-						if err = markTimedOut(); err != nil {
-							return err
-						}
-					}
-					details := wakeupTriggerDetails(db.AgentTaskQueue{}, receipts)
-					details["outcome"] = wakeupOutcomeMerged
-					details["task_id"] = util.UUIDToString(activeID)
-					if err = note(wakeupActivityTriggered, details); err != nil {
-						return err
-					}
-					return commit()
-				}
-			}
+		if coalesced, err := mmxCoalesceRapidFailureWake(ctx, tx, q, issue.ID, w, now, receipts, ids, taskExists, manual, enabled, next, timedOut, markTimedOut, note); err != nil {
+			return err
+		} else if coalesced {
+			return commit()
 		}
 	}
 	var chain []string
@@ -2021,21 +1909,3 @@ func (s *IssueWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQu
 	return s.authorizeRun(ctx, s.Tasks.Queries, issue, w.CreatedBy, agent)
 }
 
-// wakeupTargetAllowed reports whether an agent may be the target of an
-// issue_wakeup. Architect role agents (tier_role="architect") and agents
-// implementing such a role (e.g. Claude Arc) are never woken this way.
-func wakeupTargetAllowed(ctx context.Context, q *db.Queries, agent db.Agent) bool {
-	if agent.TierRole.Valid && agent.TierRole.String == "architect" {
-		return false
-	}
-	if agent.ImplementsRoleID.Valid && q != nil {
-		role, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
-			ID:          agent.ImplementsRoleID,
-			WorkspaceID: agent.WorkspaceID,
-		})
-		if err == nil && role.TierRole.Valid && role.TierRole.String == "architect" {
-			return false
-		}
-	}
-	return true
-}

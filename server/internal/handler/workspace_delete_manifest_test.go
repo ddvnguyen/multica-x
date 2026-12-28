@@ -153,6 +153,12 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"mmx_context_summary":                workspaceDelete, // M-1060: workspace-scoped context digest.
 	"mmx_thread":                         workspaceDelete, // M-1062: workspace-scoped thread index/policy rows.
 	"mmx_agent_skill_load_mode":          workspaceDelete, // M-1071: keyed by (agent_id, skill_id), workspace-owned through its agents and skills.
+	"mmx_autopilot_session_override":     workspaceDelete, // M-1208: workspace-scoped autopilot session policy override.
+	"mmx_autopilot_session_state":        workspaceDelete, // M-1208: workspace-scoped autopilot warm session state.
+	"mmx_orchestrator_config":            workspaceDelete, // M-1208: per-workspace Orchestrator wake config.
+	"mmx_orchestrator_wake_batch":        workspaceDelete, // M-1208: workspace-scoped coalesced Orchestrator wake items.
+	"mmx_orchestrator_wake_delivery":     workspaceDelete, // M-1208: workspace-scoped Orchestrator wake delivery receipts.
+	"mmx_orchestrator_wake_state":        workspaceDelete, // M-1208: per-workspace Orchestrator wake lock/state row.
 	"mcp_call_log":                       workspaceDelete,
 	"mcp_oauth_auth_code":                workspaceDelete,
 	"mcp_oauth_client":                   workspaceDeleteKeep, // Global OAuth DCR client registrations, not workspace-owned.

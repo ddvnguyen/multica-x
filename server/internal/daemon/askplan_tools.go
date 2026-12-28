@@ -56,7 +56,7 @@ var buildAskPlanMCPConfig = askPlanMCPConfig
 // askPlanMCPConfig builds the MCP overlay entry that gives a run the ask and
 // plan tools, or ok=false when the entry must stay out of this run's config.
 func askPlanMCPConfig(serverBaseURL string, task Task) (json.RawMessage, bool) {
-	if task.WorkspaceID == "" || task.IssueID == "" || task.ID == "" {
+	if task.WorkspaceID == "" || task.ID == "" || (task.IssueID == "" && task.WakeToolsMode != "orchestrator") {
 		return nil, false
 	}
 	token := strings.TrimSpace(task.AuthToken)
@@ -84,6 +84,12 @@ func askPlanMCPConfig(serverBaseURL string, task Task) (json.RawMessage, bool) {
 		"MULTICA_TOKEN":        token,
 		"MULTICA_WORKSPACE_ID": task.WorkspaceID,
 		"MULTICA_TASK_ID":      task.ID,
+	}
+	if task.WakeToolsMode != "" {
+		env["MULTICA_WAKE_TOOLS"] = task.WakeToolsMode
+	}
+	if task.IssueID == "" {
+		env["MULTICA_NO_ISSUE_TOOLS"] = "1"
 	}
 	raw, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
 		askPlanMCPServerName: map[string]any{
