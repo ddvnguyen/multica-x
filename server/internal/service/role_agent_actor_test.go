@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -133,5 +134,141 @@ func TestIssueRunTriggerDeclinesRoleWithoutAuthorizedRequester(t *testing.T) {
 				t.Fatalf("decline = %q, want %q", trigger.DeclineReason, tc.reason)
 			}
 		})
+	}
+}
+
+// shareRole sets a Role to public_to with one invocation target.
+func shareRole(t *testing.T, s *tier423Setup, role db.Agent, targetType, targetID string) db.Agent {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.pool.Exec(ctx, `UPDATE agent SET permission_mode='public_to' WHERE id=$1`, role.ID); err != nil {
+		t.Fatalf("share role: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, $2, $3)`, role.ID, targetType, targetID); err != nil {
+		t.Fatalf("add target: %v", err)
+	}
+	shared, err := s.qq.GetAgent(ctx, role.ID)
+	if err != nil {
+		t.Fatalf("reload role: %v", err)
+	}
+	return shared
+}
+
+// M-1247: the Role gate is the same verdict a regular Agent gets. No originator
+// (the invalid requester) is admitted only by a workspace target.
+func TestAuthorizeRoleForRunMatchesAgentInvocation(t *testing.T) {
+	s := tier423Fixture(t)
+	s.svc.FeatureFlags = roleFlagService(true, s.wsID)
+	ctx := context.Background()
+
+	member := func(name, role string) string {
+		id := s.fx.User(t, name, fmt.Sprintf("m1247-%s-%d@multica.test", name, time.Now().UnixNano()))
+		if role != "" {
+			s.fx.Member(t, s.wsID, id, role)
+		}
+		return id
+	}
+	plain, listed := member("plain", "member"), member("listed", "member")
+	guest, admin, departed := member("guest", "guest"), member("admin", "admin"), member("departed", "")
+
+	private := roleForPilotNoTiers(t, s, "m1247 private", "engineer")
+	workspace := shareRole(t, s, roleForPilotNoTiers(t, s, "m1247 workspace", "engineer"), "workspace", s.wsID)
+	scoped := shareRole(t, s, roleForPilotNoTiers(t, s, "m1247 scoped", "engineer"), "member", listed)
+
+	for _, tc := range []struct {
+		name                       string
+		requester                  string
+		private, workspace, scoped bool
+	}{
+		{name: "no originator", workspace: true},
+		{name: "role owner", requester: s.fx.UserID, private: true, workspace: true, scoped: true},
+		{name: "workspace admin", requester: admin, private: true, workspace: true, scoped: true},
+		{name: "plain member", requester: plain, workspace: true},
+		{name: "listed member", requester: listed, workspace: true, scoped: true},
+		{name: "guest", requester: guest},
+		{name: "departed member", requester: departed},
+	} {
+		var requester pgtype.UUID
+		if tc.requester != "" {
+			requester = util.MustParseUUID(tc.requester)
+		}
+		for _, role := range []struct {
+			agent db.Agent
+			want  bool
+		}{{private, tc.private}, {workspace, tc.workspace}, {scoped, tc.scoped}} {
+			err := s.svc.authorizeRoleForRun(ctx, role.agent, role.agent.WorkspaceID, requester)
+			if (err == nil) != role.want {
+				t.Errorf("%s on %s: err = %v, want allowed=%v", tc.name, role.agent.Name, err, role.want)
+			}
+		}
+	}
+}
+
+// M-1247: an unattributed pick gains nothing beyond the Role itself. A
+// manual-only tier is neither auto-picked nor accepted as an explicit pick.
+func TestUnattributedRolePickStaysOffManualOnlyTiers(t *testing.T) {
+	s := tier423Fixture(t)
+	s.svc.FeatureFlags = roleFlagService(true, s.wsID)
+	ctx := context.Background()
+	rt := s.runtime(t, "m1247 manual rt")
+	manual := s.tier(t, "m1247-manual-tier", 0, rt, []string{"engineer"}, true, i32(60))
+	role := shareRole(t, s, roleForPilotNoTiers(t, s, "m1247 manual role", "engineer"), "workspace", s.wsID)
+
+	res, _, queuedOnly, err := s.svc.applyRoleTierResolution(ctx, role, role.WorkspaceID, pgtype.UUID{}, nil, TierTriggerOverride{})
+	if err != nil || !queuedOnly || res.tierID.Valid {
+		t.Fatalf("auto pick = tier %s queuedOnly=%v err=%v, want a parked row with no tier", util.UUIDToString(res.tierID), queuedOnly, err)
+	}
+	if _, _, _, err := s.svc.applyRoleTierResolution(ctx, role, role.WorkspaceID, pgtype.UUID{}, nil, TierTriggerOverride{TierID: manual.ID}); !errors.Is(err, errUnknownTier) {
+		t.Fatalf("explicit manual-only pick err = %v, want errUnknownTier", err)
+	}
+}
+
+// M-1247: WillEnqueueRun and the restamp of a parked row reach the same verdict
+// as the enqueue for a run with no originator.
+func TestUnattributedRoleTriggerAndRestamp(t *testing.T) {
+	s := tier423Fixture(t)
+	s.svc.FeatureFlags = roleFlagService(true, s.wsID)
+	ctx := context.Background()
+	rt := s.runtime(t, "m1247 restamp rt")
+	tier := s.tier(t, "m1247-restamp-tier", 0, rt, []string{"engineer"}, false, i32(60))
+	role := shareRole(t, s, roleForPilotNoTiers(t, s, "m1247 restamp role", "engineer"), "workspace", s.wsID)
+
+	author := s.fx.Agent(t, "m1247 author", "")
+	issue, err := s.qq.GetIssue(ctx, util.MustParseUUID(s.fx.Issue(t, "m1247 restamp issue", testutil.Cols{
+		"assignee_type": "agent",
+		"assignee_id":   util.UUIDToString(role.ID),
+		"creator_type":  "agent",
+		"creator_id":    author,
+	})))
+	if err != nil {
+		t.Fatalf("load issue: %v", err)
+	}
+
+	issues := &IssueService{Queries: s.qq, TxStarter: s.pool, TaskService: s.svc}
+	in := IssueTriggerInput{Issue: issue, IsCreate: true, AssigneeChanged: true}
+	if trigger, ok := issues.WillEnqueueRun(ctx, in, IssueTriggerProbe{}); !ok {
+		t.Fatalf("will enqueue declined: %q", trigger.DeclineReason)
+	}
+
+	// Park the run (no claimable runtime), then free the tier and restamp.
+	if _, err := s.pool.Exec(ctx, `UPDATE agent_runtime SET status='offline' WHERE id=$1`, rt); err != nil {
+		t.Fatalf("offline runtime: %v", err)
+	}
+	task, err := s.svc.EnqueueTaskForIssueWithHandoff(ctx, issue, "", pgtype.UUID{})
+	if err != nil {
+		t.Fatalf("enqueue unattributed: %v", err)
+	}
+	if task.OriginatorUserID.Valid || task.RuntimeID.Valid {
+		t.Fatalf("want a parked row with no originator, got originator=%v runtime=%v", task.OriginatorUserID.Valid, task.RuntimeID.Valid)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE agent_runtime SET status='online' WHERE id=$1`, rt); err != nil {
+		t.Fatalf("online runtime: %v", err)
+	}
+	stamped, ok := s.svc.restampQueuedTierTask(ctx, task)
+	if !ok || util.UUIDToString(stamped.TierID) != util.UUIDToString(tier.ID) || !stamped.RuntimeID.Valid {
+		t.Fatalf("restamp ok=%v tier=%s", ok, util.UUIDToString(stamped.TierID))
+	}
+	if stamped.OriginatorUserID.Valid {
+		t.Fatal("restamp must not add an originator")
 	}
 }

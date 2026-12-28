@@ -52,6 +52,24 @@ if PHASE1_ALLOW_PORTS="70000" bash "$SCRIPT" --dry-run >/dev/null 2>&1; then
 fi
 pass "allowlist is configurable and validated"
 
+# published container ports are denied before DNAT, container bridges are dropped
+out="$(bash "$SCRIPT" --dry-run 2>&1)"
+echo "$out" | grep -Fq 'fib daddr type local tcp dport != { 3701, 3702, 8310 } drop' || fail "dry-run missing pre-DNAT drop"
+echo "$out" | grep -Fq 'iifname "mmx-ag0" oifname "br-*" drop' || fail "dry-run missing docker bridge forward drop"
+pass "published container ports and bridges are denied"
+
+# the listener probe must see real listeners, or every negative control is skipped
+eval "$(sed -n '/^host_listens_on()/,/^}/p' "$SCRIPT")"
+ss() { printf 'LISTEN 0 128 %s 0.0.0.0:*\n' 0.0.0.0:22 '*:4320' 192.168.7.99:8097 127.0.0.1:3181; }
+for t in "192.168.7.99 22" "127.0.0.1 22" "10.88.0.2 4320" "192.168.7.99 8097" "127.0.0.1 3181"; do
+  host_listens_on $t || fail "listener not detected: $t"
+done
+for t in "192.168.7.99 2" "192.168.7.99 3181" "127.0.0.1 8097"; do
+  if host_listens_on $t; then fail "false listener: $t"; fi
+done
+unset -f ss
+pass "host listener detection"
+
 # --up refuses to run without root
 if [ "$(id -u)" -ne 0 ]; then
   if out="$(PHASE1_ROOT="$TMP/phase1" bash "$SCRIPT" --up 2>&1)"; then

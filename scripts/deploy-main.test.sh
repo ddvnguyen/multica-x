@@ -451,13 +451,14 @@ assert grep -q '^MULTICA_IMAGE_TAG=old-tag$' "$STACK_DIR/.env"
 matching_tag="0.11.1-${EXPECTED_COMMIT:0:9}-26NOV29-1459"
 IMAGE_TAG="$matching_tag" bash "$SCRIPT" "$matching_tag" "$EXPECTED_COMMIT" 1 --dry-run >/dev/null 2>&1
 
-# M-715: production never drains and is always forced. The workflow must not
-# offer either knob and must call the script with exactly `0 --force`.
+# M-715: production never drains and has no force knob. Production runs on
+# server-01 (docs/deploy-main.md), whose script takes no drain or force argument.
 WORKFLOW="$REPO_ROOT/.github/workflows/deploy-main.yml"
 if grep -Eq 'drain_timeout_seconds|inputs\.force|^      force:' "$WORKFLOW"; then
   echo "deploy-main.yml must not expose drain or force inputs (M-715)" >&2; exit 1
 fi
-grep -qF 'args=("$IMAGE_TAG" "$EXPECTED_COMMIT" 0 --force)' "$WORKFLOW" || {
-  echo "deploy-main.yml must call deploy-main.sh with '0 --force' (M-715)" >&2; exit 1; }
+grep -qF 'args=("$IMAGE_TAG" "$EXPECTED_COMMIT")' "$WORKFLOW" &&
+  grep -qF 'bash scripts/deploy-server01.sh "${args[@]}"' "$WORKFLOW" || {
+  echo "deploy-main.yml must call deploy-server01.sh with the tag and commit only" >&2; exit 1; }
 
 printf 'deploy-main stub tests passed\n'

@@ -35,8 +35,9 @@ const (
 	PolicyForkOnNewThread    = "fork_on_new_thread"
 	PolicyAlwaysResume       = "always_resume"
 
-	ScopeIssue  = "issue"
-	ScopeThread = "thread"
+	ScopeIssue     = "issue"
+	ScopeThread    = "thread"
+	ScopeAutopilot = "autopilot"
 
 	CacheWriteProviderDefault = "provider_default"
 	CacheWrite5m              = "5m"
@@ -151,6 +152,13 @@ func ClaudeAutoCompactWindow(trigger int64) int64 { return trigger + ClaudeAutoC
 type Policy struct {
 	Policy *string `json:"policy,omitempty"`
 	Scope  *string `json:"scope,omitempty"`
+	// ContextPctRotate is the context-usage percentage (1..100) at which an
+	// autopilot session rotates to a fresh one. Only meaningful for
+	// scope=autopilot.
+	ContextPctRotate *int `json:"context_pct_rotate,omitempty"`
+	// MaxReuseTurns is the consecutive reuse count at which an autopilot
+	// session rotates to a fresh one.
+	MaxReuseTurns *int `json:"max_reuse_turns,omitempty"`
 	// ResumeMaxIdleMinutes is how long an idle session may be resumed. 0 means
 	// never resume unpinned. Independent of CacheWritePolicy.
 	ResumeMaxIdleMinutes *int `json:"resume_max_idle_minutes,omitempty"`
@@ -272,7 +280,8 @@ func ValidateAgentConfig(runtimeConfig []byte) error {
 func (p Policy) IsZero() bool {
 	return p.Policy == nil && p.Scope == nil && p.ResumeMaxIdleMinutes == nil &&
 		p.CacheWritePolicy == nil && p.ForkWhenWarm == nil && p.ForkMaxIdleMinutes == nil &&
-		p.ContextCeilingTokens == nil && p.AutoCompactTokens == nil
+		p.ContextCeilingTokens == nil && p.AutoCompactTokens == nil &&
+		p.ContextPctRotate == nil && p.MaxReuseTurns == nil
 }
 
 // Merge resolves the effective policy field by field: Agent > Runtime >
@@ -318,6 +327,12 @@ func (p Policy) over(base Policy) Policy {
 	if out.Scope == nil {
 		out.Scope = base.Scope
 	}
+	if out.ContextPctRotate == nil {
+		out.ContextPctRotate = base.ContextPctRotate
+	}
+	if out.MaxReuseTurns == nil {
+		out.MaxReuseTurns = base.MaxReuseTurns
+	}
 	if out.ResumeMaxIdleMinutes == nil {
 		out.ResumeMaxIdleMinutes = base.ResumeMaxIdleMinutes
 	}
@@ -358,6 +373,38 @@ func (p Policy) ResolvedForkMaxIdleMinutes() int {
 // written before S3 keeps resuming the issue's session.
 func (p Policy) ThreadScope() bool {
 	return p.Scope != nil && *p.Scope == ScopeThread
+}
+
+// AutopilotScope reports whether this policy reuses sessions across autopilot
+// ticks (M-1208).
+func (p Policy) AutopilotScope() bool {
+	return p.Scope != nil && *p.Scope == ScopeAutopilot
+}
+
+// ContextPctRotateResolved returns the context-usage percentage at which an
+// autopilot session rotates, defaulting to 50 when scope is autopilot and
+// unset, else 100 (no rotation by context).
+func (p Policy) ContextPctRotateResolved() int {
+	if p.ContextPctRotate != nil {
+		return *p.ContextPctRotate
+	}
+	if p.AutopilotScope() {
+		return 50
+	}
+	return 100
+}
+
+// MaxReuseTurnsResolved returns the consecutive reuse count at which an
+// autopilot session rotates, defaulting to 8 when scope is autopilot and
+// unset.
+func (p Policy) MaxReuseTurnsResolved() int {
+	if p.MaxReuseTurns != nil {
+		return *p.MaxReuseTurns
+	}
+	if p.AutopilotScope() {
+		return 8
+	}
+	return 0
 }
 
 // ForkMaxIdle is ResolvedForkMaxIdleMinutes as a duration, so the daemon's
@@ -404,9 +451,9 @@ func (p Policy) Validate() error {
 	}
 	if p.Scope != nil {
 		switch *p.Scope {
-		case ScopeIssue, ScopeThread:
+		case ScopeIssue, ScopeThread, ScopeAutopilot:
 		default:
-			return fmt.Errorf("session scope %q is not one of issue, thread", *p.Scope)
+			return fmt.Errorf("session scope %q is not one of issue, thread, autopilot", *p.Scope)
 		}
 	}
 	if p.ResumeMaxIdleMinutes != nil && (*p.ResumeMaxIdleMinutes < 0 || *p.ResumeMaxIdleMinutes > maxSessionIdleMinutes) {
@@ -427,6 +474,12 @@ func (p Policy) Validate() error {
 	}
 	if p.AutoCompactTokens != nil && (*p.AutoCompactTokens <= 0 || *p.AutoCompactTokens > maxSessionTokens) {
 		return fmt.Errorf("auto_compact_tokens %d is outside 1..%d", *p.AutoCompactTokens, maxSessionTokens)
+	}
+	if p.ContextPctRotate != nil && (*p.ContextPctRotate < 1 || *p.ContextPctRotate > 100) {
+		return fmt.Errorf("context_pct_rotate %d is outside 1..100", *p.ContextPctRotate)
+	}
+	if p.MaxReuseTurns != nil && (*p.MaxReuseTurns < 1 || *p.MaxReuseTurns > 100) {
+		return fmt.Errorf("max_reuse_turns %d is outside 1..100", *p.MaxReuseTurns)
 	}
 	// Compacting after the resume ceiling would keep resuming sessions that are
 	// already over it: the ceiling would never fire.

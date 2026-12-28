@@ -839,6 +839,9 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		if !task.IssueID.Valid && !task.ChatSessionID.Valid && h.mmxClaimOrchestratorWakeSupplement(w, r, task) {
+			return
+		}
 		h.claimTaskSupplement(w, r, task.ID, task.ChatSessionID.Valid && !task.IssueID.Valid, parseUUID(workspaceID), rendersAuthorType)
 		return
 	}
@@ -985,6 +988,9 @@ func (h *Handler) AckTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	}
 	if task.ChatSessionID.Valid && !task.IssueID.Valid {
 		h.ackChatTaskSupplement(w, r, task, commentID, req.Delivered)
+		return
+	}
+	if !task.IssueID.Valid && !task.ChatSessionID.Valid && h.mmxAckOrchestratorWakeSupplement(w, r, task, commentID, req.Delivered, req.Error) {
 		return
 	}
 	var row db.TaskSupplement

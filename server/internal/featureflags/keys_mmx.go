@@ -35,6 +35,9 @@ const (
 	// MmxSharedConfig gates sharing custom runtimes across workspaces on one
 	// machine (M-1135 S1). Default on.
 	MmxSharedConfig = "mmx_shared_config"
+	// MmxOrchestratorWake gates the batched Orchestrator wake tool surface
+	// (M-1208). Default OFF during canary.
+	MmxOrchestratorWake = "mmx_orchestrator_wake"
 )
 
 func MmxTiersEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -94,4 +97,11 @@ func MmxSharedConfigEnabled(ctx context.Context, flags *featureflag.Service) boo
 		return true
 	}
 	return flags.IsEnabled(ctx, MmxSharedConfig, true)
+}
+
+func MmxOrchestratorWakeEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	if flags == nil {
+		return false
+	}
+	return flags.IsEnabled(ctx, MmxOrchestratorWake, false)
 }

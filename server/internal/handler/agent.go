@@ -614,6 +614,12 @@ type AgentTaskResponse struct {
 	// servers predating S2, which makes an older daemon keep S1's built-ins.
 	// Mirror field: internal/daemon/types.go, same JSON name.
 	EffectiveSessionPolicy *sessionpolicy.Policy `json:"effective_session_policy,omitempty"`
+	// WakeToolsMode controls which M-1208 wake MCP tools the daemon exposes
+	// ("worker" | "orchestrator" | ""). Mirror field: internal/daemon/types.go.
+	WakeToolsMode string `json:"wake_tools_mode,omitempty"`
+	// OrchestratorWakeBatch carries the coalesced [ORCHESTRATOR WAKE BATCH]
+	// drained at claim time for Orchestrator runs (M-1208).
+	OrchestratorWakeBatch string `json:"orchestrator_wake_batch,omitempty"`
 	// LinkedPriorSession* carry the newest terminal dsh session on an issue
 	// explicitly linked to this one (its parent or a child), with the same
 	// resume guards GetLastTaskSession applies (S3-B2/M-138). Deterministic
