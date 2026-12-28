@@ -959,27 +959,6 @@ func (q *Queries) GetIssueWakeup(ctx context.Context, arg GetIssueWakeupParams) 
 	return i, err
 }
 
-const hasScheduledIssueWakeup = `-- name: HasScheduledIssueWakeup :one
-SELECT EXISTS(SELECT 1 FROM issue_wakeup
-WHERE workspace_id= $1 AND issue_id= $2 AND enabled AND disabled_at IS NULL
- AND system_rule IS NULL AND next_fire_at > now())
-`
-
-type HasScheduledIssueWakeupParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-}
-
-// A rule on the issue that will still fire on its own (at, every, cron or a
-// condition check), for any target. Platform rules do not count: they are not
-// a wait the run armed.
-func (q *Queries) HasScheduledIssueWakeup(ctx context.Context, arg HasScheduledIssueWakeupParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasScheduledIssueWakeup, arg.WorkspaceID, arg.IssueID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const listDueWakeups = `-- name: ListDueWakeups :many
 WITH due AS (
  SELECT id, updated_at FROM issue_wakeup
