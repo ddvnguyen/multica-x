@@ -2201,6 +2201,53 @@ type MmxContextSummary struct {
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
 
+type MmxOrchestratorConfig struct {
+	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
+	OrchestratorAgentID pgtype.UUID        `json:"orchestrator_agent_id"`
+	DefaultUrgency      string             `json:"default_urgency"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+}
+
+type MmxOrchestratorWakeBatch struct {
+	ID             pgtype.UUID        `json:"id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	IssueID        pgtype.UUID        `json:"issue_id"`
+	Kind           string             `json:"kind"`
+	Condition      string             `json:"condition"`
+	TargetAgentID  pgtype.UUID        `json:"target_agent_id"`
+	TimeoutMin     int32              `json:"timeout_min"`
+	Urgency        string             `json:"urgency"`
+	Note           string             `json:"note"`
+	Status         string             `json:"status"`
+	CoalesceCount  int32              `json:"coalesce_count"`
+	DeliveryID     pgtype.UUID        `json:"delivery_id"`
+	SourceAgentID  pgtype.UUID        `json:"source_agent_id"`
+	SourceTaskID   pgtype.UUID        `json:"source_task_id"`
+	NextEligibleAt pgtype.Timestamptz `json:"next_eligible_at"`
+	DeferReason    pgtype.Text        `json:"defer_reason"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type MmxOrchestratorWakeDelivery struct {
+	ID            pgtype.UUID        `json:"id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	Channel       string             `json:"channel"`
+	Status        string             `json:"status"`
+	PayloadText   string             `json:"payload_text"`
+	ItemIds       []pgtype.UUID      `json:"item_ids"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	DeliveredAt   pgtype.Timestamptz `json:"delivered_at"`
+	FailureReason pgtype.Text        `json:"failure_reason"`
+}
+
+type MmxOrchestratorWakeState struct {
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	ActiveQueuedTaskID pgtype.UUID        `json:"active_queued_task_id"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+}
+
 type MmxRunScore struct {
 	ID                    pgtype.UUID        `json:"id"`
 	TaskID                pgtype.UUID        `json:"task_id"`
@@ -2285,53 +2332,6 @@ type MmxTaskIntake struct {
 	Source              string             `json:"source"`
 	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
-}
-
-type MmxOrchestratorConfig struct {
-	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
-	OrchestratorAgentID pgtype.UUID        `json:"orchestrator_agent_id"`
-	DefaultUrgency      string             `json:"default_urgency"`
-	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
-}
-
-type MmxOrchestratorWakeBatch struct {
-	ID             pgtype.UUID        `json:"id"`
-	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
-	IssueID        pgtype.UUID        `json:"issue_id"`
-	Kind           string             `json:"kind"`
-	Condition      string             `json:"condition"`
-	TargetAgentID  pgtype.UUID        `json:"target_agent_id"`
-	TimeoutMin     int32              `json:"timeout_min"`
-	Urgency        string             `json:"urgency"`
-	Note           string             `json:"note"`
-	Status         string             `json:"status"`
-	CoalesceCount  int32              `json:"coalesce_count"`
-	DeliveryID     pgtype.UUID        `json:"delivery_id"`
-	SourceAgentID  pgtype.UUID        `json:"source_agent_id"`
-	SourceTaskID   pgtype.UUID        `json:"source_task_id"`
-	NextEligibleAt pgtype.Timestamptz `json:"next_eligible_at"`
-	DeferReason    pgtype.Text        `json:"defer_reason"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
-}
-
-type MmxOrchestratorWakeDelivery struct {
-	ID            pgtype.UUID        `json:"id"`
-	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
-	TaskID        pgtype.UUID        `json:"task_id"`
-	Channel       string             `json:"channel"`
-	Status        string             `json:"status"`
-	PayloadText   string             `json:"payload_text"`
-	ItemIds       []pgtype.UUID      `json:"item_ids"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	DeliveredAt   pgtype.Timestamptz `json:"delivered_at"`
-	FailureReason pgtype.Text        `json:"failure_reason"`
-}
-
-type MmxOrchestratorWakeState struct {
-	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
-	ActiveQueuedTaskID pgtype.UUID        `json:"active_queued_task_id"`
-	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
 type MmxThread struct {
