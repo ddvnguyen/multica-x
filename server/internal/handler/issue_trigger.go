@@ -23,8 +23,8 @@ const maxPreviewTriggerIssues = 500
 // issueRoleRequester names the human a Role pick on this write is authorized
 // against (M-597): a member acts as themselves, an agent or system principal as
 // the human originator resolved from its task — the same principal the write
-// boundary's invoke gate already used. Zero when none resolves, which declines
-// every Role exactly as the enqueue would.
+// boundary's invoke gate already used. Zero when none resolves, which admits
+// only a public_to workspace Role, exactly as the enqueue would (M-1247).
 func (h *Handler) issueRoleRequester(r *http.Request, actorType, actorID string) pgtype.UUID {
 	userID := actorID
 	if actorType != "member" {
