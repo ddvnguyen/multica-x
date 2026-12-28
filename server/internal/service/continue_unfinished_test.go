@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
@@ -513,5 +514,48 @@ func TestAgentReviewDeployStepIsCovered(t *testing.T) {
 	}
 	if d.Outcome != "queued" {
 		t.Fatalf("agent_review_deploy outcome = %q, want queued", d.Outcome)
+	}
+}
+
+func TestContinueUnfinishedSuppressedByScheduledWakeup(t *testing.T) {
+	future := time.Now().Add(96 * time.Hour)
+	for _, tc := range []struct {
+		name   string
+		update string // applied to the armed rule before the run ends
+		failed bool
+		want   string
+	}{
+		{name: "armed", want: "suppressed:waiting_wakeup"},
+		{name: "armed, failed run", failed: true, want: "suppressed:waiting_wakeup"},
+		{name: "disabled", update: "enabled=false,disabled_at=now()", want: "queued"},
+		{name: "fired", update: "enabled=false,next_fire_at=NULL", want: "queued"},
+		{name: "platform rule", update: "system_rule='child_done'", want: "queued"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, svc, issue, agent := continueFixture(t, "in_progress")
+			// Any target counts, not just the agent whose run ended.
+			other := f.privateAgentOwnedBy(t, f.UserID, "cont-waiter")
+			wakeSvc := &IssueWakeupService{Tasks: &TaskService{Queries: f.q, TxStarter: f.Pool, Bus: events.New()}}
+			w := wakeCreate(t, f, wakeSvc, issue, WakeupInput{AgentID: other, Kind: "at", At: &future, Instruction: "recheck"})
+			if tc.update != "" {
+				f.Exec(t, "UPDATE issue_wakeup SET "+tc.update+" WHERE id=$1", util.UUIDToString(w.ID))
+			}
+			task := continueCompletedRun(t, f, issue, agent, "in_progress", pgtype.UUID{}, pgtype.UUID{})
+
+			decide := svc.DecideContinueUnfinishedStep
+			if tc.failed {
+				decide = svc.DecideFailedIssueRun
+			}
+			if got := decide(context.Background(), task).Outcome; got != tc.want {
+				t.Fatalf("outcome = %q, want %q", got, tc.want)
+			}
+			wantPending := 0
+			if tc.want == "queued" {
+				wantPending = 1
+			}
+			if got := continuePendingCount(t, f, issue); got != wantPending {
+				t.Fatalf("pending tasks = %d, want %d", got, wantPending)
+			}
+		})
 	}
 }

@@ -191,6 +191,13 @@ func (s *TaskService) continueUnfinishedInTx(ctx context.Context, qtx *db.Querie
 	if len(wks) > 0 {
 		return "suppressed:waiting_wakeup", "", nil
 	}
+	// A wakeup that has not fired yet has no receipt, so the check above misses
+	// it. The card is waiting, not stalled: route nothing until it fires.
+	if scheduled, err := qtx.HasScheduledIssueWakeup(ctx, db.HasScheduledIssueWakeupParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err != nil {
+		return "", "", fmt.Errorf("scheduled wakeup check: %w", err)
+	} else if scheduled {
+		return "suppressed:waiting_wakeup", "", nil
+	}
 	if ok, err := continueSwitchOn(ctx, qtx, issue); err != nil {
 		return "", "", err
 	} else if !ok {
