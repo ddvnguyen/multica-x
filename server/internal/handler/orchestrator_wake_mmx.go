@@ -347,6 +347,17 @@ func (h *Handler) isOrchestratorAutopilotOrWakeTask(ctx context.Context, task *d
 	return false
 }
 
+// mmxResolveDirectWakeWorkspace populates resp.WorkspaceID for direct
+// mmx_orchestrator_wake tasks before the catch-all workspace mismatch gate.
+func (h *Handler) mmxResolveDirectWakeWorkspace(task *db.AgentTaskQueue, resp *AgentTaskResponse) {
+	if task == nil || resp == nil || resp.WorkspaceID != "" {
+		return
+	}
+	if wsID, ok := service.ParseOrchestratorWakeWorkspaceID(task.Context); ok {
+		resp.WorkspaceID = wsID
+	}
+}
+
 // mmxApplyOrchestratorClaim handles M-1208 claim-time work:
 //  1. Sets resp.WakeToolsMode (worker vs orchestrator) when mmx_orchestrator_wake is ON.
 //  2. Drains pending wake batch items for Orchestrator wake/run_only tasks.

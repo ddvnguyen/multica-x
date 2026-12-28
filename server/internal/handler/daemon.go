@@ -5108,6 +5108,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// "prove ownership, then hydrate" structural rather than per-branch
 	// discipline. This final call is the backstop for a task that reached here
 	// without any branch claiming it.
+	h.mmxResolveDirectWakeWorkspace(task, &resp)
 	if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, hasQuickCreate); failure != nil {
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 	}

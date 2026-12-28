@@ -298,8 +298,11 @@ func EnqueueOrchestratorWake(ctx context.Context, txStarter TxStarter, ws pgtype
 	`, ws).Scan(&activeQueuedTaskID); err != nil {
 		return res, err
 	}
+	if err := reconcileStaleDeliveringWakeItemsTx(ctx, tx, ws); err != nil {
+		return res, err
+	}
 
-	// Upsert deduped by (workspace_id, issue_id, condition) WHERE status IN ('pending','delivering').
+	// Upsert deduped by (workspace_id, issue_id, condition) WHERE status IN ('pending','delivering','deferred').
 	var itemID pgtype.UUID
 	var itemStatus, itemUrgency string
 	var coalesceCount int
@@ -310,7 +313,7 @@ func EnqueueOrchestratorWake(ctx context.Context, txStarter TxStarter, ws pgtype
 			source_agent_id, source_task_id, updated_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending',1,$9,$10,now())
 		ON CONFLICT (workspace_id, issue_id, condition)
-		WHERE status IN ('pending','delivering')
+		WHERE status IN ('pending','delivering','deferred')
 		DO UPDATE SET
 			kind = EXCLUDED.kind,
 			target_agent_id = COALESCE(EXCLUDED.target_agent_id, mmx_orchestrator_wake_batch.target_agent_id),
@@ -428,6 +431,28 @@ func EnqueueOrchestratorWake(ctx context.Context, txStarter TxStarter, ws pgtype
 		return res, err
 	}
 	return res, nil
+}
+
+func reconcileStaleDeliveringWakeItemsTx(ctx context.Context, tx pgx.Tx, ws pgtype.UUID) error {
+	_, err := tx.Exec(ctx, `
+		WITH stale AS (
+			UPDATE mmx_orchestrator_wake_delivery d
+			SET status = 'failed', failure_reason = COALESCE(d.failure_reason, 'task_ended')
+			WHERE d.workspace_id = $1
+			  AND d.status IN ('pending','delivering','delivered')
+			  AND EXISTS (
+			      SELECT 1 FROM agent_task_queue t
+			      WHERE t.id = d.task_id AND t.status IN ('failed','cancelled')
+			  )
+			RETURNING d.item_ids
+		)
+		UPDATE mmx_orchestrator_wake_batch b
+		SET status = 'pending', delivery_id = NULL, updated_at = now()
+		WHERE b.workspace_id = $1
+		  AND b.status = 'delivering'
+		  AND b.id IN (SELECT unnest(item_ids) FROM stale)
+	`, ws)
+	return err
 }
 
 func nullableUUID(u pgtype.UUID) any {
@@ -683,6 +708,9 @@ func DrainPendingWakeBatchForClaim(ctx context.Context, txStarter TxStarter, ws,
 		WHERE workspace_id = $1
 		FOR UPDATE
 	`, ws).Scan(&lockedTaskID); err != nil {
+		return "", err
+	}
+	if err := reconcileStaleDeliveringWakeItemsTx(ctx, tx, ws); err != nil {
 		return "", err
 	}
 
