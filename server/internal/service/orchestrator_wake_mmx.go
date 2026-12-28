@@ -664,8 +664,8 @@ func enqueueDirectOrchestratorWakeTaskTx(ctx context.Context, tx pgx.Tx, ws, orc
 		WorkspaceID: util.UUIDToString(ws),
 	})
 	err := tx.QueryRow(ctx, `
-		INSERT INTO agent_task_queue (agent_id, runtime_id, originator_user_id, priority, status, context)
-		VALUES ($1, $2, $3, 1, 'queued', $4)
+		INSERT INTO agent_task_queue (agent_id, runtime_id, originator_user_id, accountable_user_id, priority, status, context)
+		VALUES ($1, $2, $3, $3, 1, 'queued', $4)
 		RETURNING id, agent_id, runtime_id, status, priority, context, originator_user_id, created_at
 	`, orchAgentID, runtimeID, originatorID, ctxBytes).Scan(
 		&created.ID, &created.AgentID, &created.RuntimeID, &created.Status,

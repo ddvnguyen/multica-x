@@ -251,8 +251,8 @@ func TestOrchestratorWakeEndToEnd(t *testing.T) {
 	// 5. Worker task is forbidden from listing wake batch.
 	workerTaskID := uuid.NewString()
 	if _, err := testPool.Exec(ctx, `
-		INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, originator_user_id)
-		VALUES ($1, $2, $3, 'running', $4)
+		INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, originator_user_id, accountable_user_id)
+		VALUES ($1, $2, $3, 'running', $4, $4)
 	`, workerTaskID, workerAgentID, runtimeID, testUserID); err != nil {
 		t.Fatalf("insert worker task: %v", err)
 	}
