@@ -698,48 +698,6 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 // claims it when a slot frees. Any other error fails the dispatch open: the
 // receipt stays pending for the next pass rather than burning the rule's run
 // cap on a misconfigured Role.
-type wakeupTierStamp struct {
-	runtimeID         pgtype.UUID
-	modelOverride     pgtype.Text
-	thinkingLevel     pgtype.Text
-	serviceTier       pgtype.Text
-	tierID            pgtype.UUID
-	memberID          pgtype.UUID
-	parked            pgtype.Bool
-	tierExplicit      pgtype.Bool
-	qualityFallback   pgtype.Bool
-	qualityUnverified pgtype.Bool
-	// M-1014: the wakeup continues the previous turn on this Role tier, so
-	// it carries the same warm-resume stamp the mention/assign path writes.
-	isWarmResume  bool
-	warmWaitUntil pgtype.Timestamptz
-}
-
-func (s *IssueWakeupService) wakeupTierStampForAgent(ctx context.Context, agent db.Agent, issue db.Issue, requester pgtype.UUID, threadCommentID pgtype.UUID) (wakeupTierStamp, bool, error) {
-	var none wakeupTierStamp
-	if !roleRunEnabled(ctx, s.Tasks, agent) {
-		return none, false, nil
-	}
-	res, parked, queuedOnly, err := s.Tasks.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, issue.ID, issue.Properties, TierTriggerOverride{Requester: requester, ThreadCommentID: threadCommentID})
-	if err != nil {
-		return none, false, err
-	}
-	if queuedOnly {
-		return wakeupTierStamp{parked: parked}, true, nil
-	}
-	return wakeupTierStamp{
-		runtimeID:         res.runtimeID,
-		modelOverride:     res.modelOverride,
-		thinkingLevel:     res.thinkingLevel,
-		serviceTier:       res.serviceTier,
-		tierID:            res.tierID,
-		memberID:          res.memberID,
-		qualityFallback:   pgtype.Bool{Bool: res.qualityFallback, Valid: res.qualityFallback},
-		qualityUnverified: pgtype.Bool{Bool: res.qualityUnverified, Valid: res.qualityUnverified},
-		isWarmResume:      res.isWarmResume,
-		warmWaitUntil:     res.warmWaitUntil,
-	}, false, nil
-}
 
 // captureFinishedSource records the end of the run a rule waits for when that
 // run is already over, since no event will announce it again. target is the

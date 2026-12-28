@@ -1597,6 +1597,11 @@ func buildAutopilotPrompt(task Task) string {
 	// restated here: the brief's autopilot workflow section is its single
 	// emission point, and a second hand-maintained per-turn copy is exactly
 	// how the two surfaces drifted into conflict before (MUL-5696).
+	if strings.TrimSpace(task.OrchestratorWakeBatch) != "" {
+		b.WriteString("\n")
+		b.WriteString(task.OrchestratorWakeBatch)
+		b.WriteString("\n")
+	}
 	return b.String()
 }
 

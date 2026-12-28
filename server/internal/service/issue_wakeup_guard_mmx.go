@@ -103,3 +103,47 @@ func wakeupTargetAllowed(ctx context.Context, q *db.Queries, agent db.Agent) boo
 	}
 	return true
 }
+
+// wakeupTierStamp holds the tier-resolution stamp for a Role wakeup run (M-681).
+type wakeupTierStamp struct {
+	runtimeID         pgtype.UUID
+	modelOverride     pgtype.Text
+	thinkingLevel     pgtype.Text
+	serviceTier       pgtype.Text
+	tierID            pgtype.UUID
+	memberID          pgtype.UUID
+	parked            pgtype.Bool
+	tierExplicit      pgtype.Bool
+	qualityFallback   pgtype.Bool
+	qualityUnverified pgtype.Bool
+	// M-1014: the wakeup continues the previous turn on this Role tier, so
+	// it carries the same warm-resume stamp the mention/assign path writes.
+	isWarmResume  bool
+	warmWaitUntil pgtype.Timestamptz
+}
+
+func (s *IssueWakeupService) wakeupTierStampForAgent(ctx context.Context, agent db.Agent, issue db.Issue, requester pgtype.UUID, threadCommentID pgtype.UUID) (wakeupTierStamp, bool, error) {
+	var none wakeupTierStamp
+	if !roleRunEnabled(ctx, s.Tasks, agent) {
+		return none, false, nil
+	}
+	res, parked, queuedOnly, err := s.Tasks.applyRoleTierResolution(ctx, agent, agent.WorkspaceID, issue.ID, issue.Properties, TierTriggerOverride{Requester: requester, ThreadCommentID: threadCommentID})
+	if err != nil {
+		return none, false, err
+	}
+	if queuedOnly {
+		return wakeupTierStamp{parked: parked}, true, nil
+	}
+	return wakeupTierStamp{
+		runtimeID:         res.runtimeID,
+		modelOverride:     res.modelOverride,
+		thinkingLevel:     res.thinkingLevel,
+		serviceTier:       res.serviceTier,
+		tierID:            res.tierID,
+		memberID:          res.memberID,
+		qualityFallback:   pgtype.Bool{Bool: res.qualityFallback, Valid: res.qualityFallback},
+		qualityUnverified: pgtype.Bool{Bool: res.qualityUnverified, Valid: res.qualityUnverified},
+		isWarmResume:      res.isWarmResume,
+		warmWaitUntil:     res.warmWaitUntil,
+	}, false, nil
+}

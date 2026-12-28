@@ -302,6 +302,9 @@ func (h *Handler) requireOrchestratorOrOwner(w http.ResponseWriter, r *http.Requ
 }
 
 func requestTaskID(r *http.Request) string {
+	if v := strings.TrimSpace(r.Header.Get("X-Task-ID")); v != "" {
+		return v
+	}
 	return strings.TrimSpace(r.Header.Get("X-Multica-Task-ID"))
 }
 
