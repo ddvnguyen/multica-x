@@ -198,6 +198,21 @@ func (s *TaskService) continueUnfinishedInTx(ctx context.Context, qtx *db.Querie
 	} else if scheduled {
 		return "suppressed:waiting_wakeup", "", nil
 	}
+
+	// M-1247 §2: a run that opened an ask or plan card parked the issue on
+	// that card. The turn-end router must not auto-continue past it — the open
+	// card owns the next step. A prose-only exit with no open ask/plan is the
+	// incomplete turn this guard exists to catch.
+	if _, err := qtx.GetOpenAgentPlanByIssue(ctx, issue.ID); err == nil {
+		return "suppressed:open_ask_plan", "", nil
+	} else if !errorsIsNoRows(err) {
+		return "", "", fmt.Errorf("open plan check: %w", err)
+	}
+	if cards, err := qtx.ListOpenQuestionCardsByIssue(ctx, issue.ID); err != nil {
+		return "", "", fmt.Errorf("open question card check: %w", err)
+	} else if len(cards) > 0 {
+		return "suppressed:open_ask_plan", "", nil
+	}
 	if ok, err := continueSwitchOn(ctx, qtx, issue); err != nil {
 		return "", "", err
 	} else if !ok {
