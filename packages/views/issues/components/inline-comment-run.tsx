@@ -38,7 +38,7 @@ import { TaskStatusIcon } from "./task-status-icon";
 import { TierBadge } from "./tier-badge";
 import { useStatusLabel } from "./task-run-labels";
 import { commentRunOutput, isActiveCommentRun, showCommentRunInHeader, type CommentRun, type CommentRunLog } from "./comment-runs";
-import { AgentQuestionCard } from "./agent-question-card";
+import { AgentQuestionCard } from "./mmx/mmx-question-card";
 
 import { useRunAnimationVisibility, useRunDisclosureMotion } from "./use-run-comment-motion";
 
