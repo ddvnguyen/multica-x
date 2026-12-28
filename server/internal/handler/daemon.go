@@ -5532,6 +5532,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 			skillPayloadBytes = len(skillPayload)
 		}
 	}
+	h.mmxApplyOrchestratorClaim(r.Context(), task, &resp)
 	payloadBytes, _ = writeMeasuredJSON(w, http.StatusOK, map[string]any{"task": resp})
 }
 
@@ -5871,6 +5872,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	mmxApplyQuestionCapability(&resp, req.Capabilities)
+	h.mmxNegotiateOrchestratorSupplement(r.Context(), task, workspaceID, req.Capabilities, &resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -6796,6 +6798,7 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	h.mmxOnTaskEnded(r.Context(), task, workspaceID, "completed", "")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -6898,6 +6901,7 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		return
 	}
 	reminder := h.mmxFailedIssueRunReminder(r.Context(), task)
+	h.mmxOnTaskEnded(r.Context(), *task, workspaceID, "failed", req.Error)
 	h.TaskService.NotifyTaskFinishedAndRestampTiers(r.Context(), *task)
 
 	// Best-effort revoke of the mat_ task token minted at claim. Same
