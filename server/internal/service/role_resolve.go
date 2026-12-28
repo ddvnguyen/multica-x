@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/agentinvoke"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -43,7 +44,7 @@ var (
 	// archived, of the wrong subtype, in the wrong workspace, or behind a flag
 	// that is off. It is never masked by a fallback.
 	errRoleUnavailable = errors.New("role is unavailable")
-	// errRoleAccessDenied is the fail-closed outcome when the picking member
+	// errRoleAccessDenied is the fail-closed outcome when the picking principal
 	// cannot invoke the Role under the Role's own visibility rules. A Role never
 	// inherits an implementing Agent's privileges.
 	errRoleAccessDenied = errors.New("role is not accessible to this member")
@@ -210,33 +211,37 @@ func (s *TaskService) ValidateExplicitRoleTier(ctx context.Context, agent db.Age
 }
 
 // authorizeRoleForRun fails closed unless the Role is live, in the given
-// workspace, and the picking member may invoke it under the Role's OWN rules:
-// the owner, a workspace owner/admin, or a member on a public_to allow-list.
-// An invalid requester authorizes nobody — a Role pick is always a deliberate
-// member action. Implementing Agents are never consulted.
+// workspace, and the picking principal may invoke it under the Role's OWN
+// rules. Implementing Agents are never consulted.
+//
+// The verdict is agentinvoke.Allowed, the same one a regular Agent gets
+// (M-1247), so the queue write agrees with the write boundary:
+//   - a valid requester is the accountable human: the Role owner, or a
+//     non-guest member on a public_to allow-list. Workspace owners and admins
+//     keep their Role-level access on top of that.
+//   - an invalid requester is an agent or system trigger with no human behind
+//     it. Only a public_to Role with a workspace target admits it (MUL-3963);
+//     private and member-scoped Roles stay closed. It grants nothing more:
+//     manual-only tiers still need a workspace owner, and the run carries no
+//     originator, so no owner MCP overlay.
 func (s *TaskService) authorizeRoleForRun(ctx context.Context, role db.Agent, workspaceID, requester pgtype.UUID) error {
 	if role.Subtype != "role" || role.ArchivedAt.Valid ||
 		util.UUIDToString(role.WorkspaceID) != util.UUIDToString(workspaceID) ||
 		!featureflags.AgentRoleTypeEnabledForWorkspace(ctx, s.FeatureFlags, util.UUIDToString(role.WorkspaceID)) {
 		return errRoleUnavailable
 	}
-	if !requester.Valid {
-		return errRoleAccessDenied
-	}
-	if util.UUIDToString(role.OwnerID) == util.UUIDToString(requester) {
-		return nil
-	}
-	member, err := s.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
-		UserID: requester, WorkspaceID: role.WorkspaceID,
-	})
-	if err == nil && (member.Role == "owner" || member.Role == "admin") {
-		return nil
-	}
-	if role.PermissionMode == "public_to" {
-		targets, terr := s.Queries.ListAgentInvocationTargets(ctx, role.ID)
-		if terr == nil && memberHitsRoleTargets(targets, util.UUIDToString(requester)) {
+	actorType := "system"
+	if requester.Valid {
+		actorType = "member"
+		member, err := s.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+			UserID: requester, WorkspaceID: role.WorkspaceID,
+		})
+		if err == nil && (member.Role == "owner" || member.Role == "admin") {
 			return nil
 		}
+	}
+	if agentinvoke.Allowed(ctx, s.Queries, role, actorType, util.UUIDToString(requester), "", util.UUIDToString(role.WorkspaceID)) {
+		return nil
 	}
 	return errRoleAccessDenied
 }
@@ -246,30 +251,13 @@ func (s *TaskService) authorizeRoleForRun(ctx context.Context, role db.Agent, wo
 // memberActorUserID deliberately refuses to turn an agent id into an accountable
 // human — so the pick is judged by the resolved top-of-chain human originator,
 // exactly as invokeAgentDecision judges an agent-initiated invocation. When no
-// human resolves, the requester stays invalid and authorizeRoleForRun keeps
-// failing closed.
+// human resolves, the requester stays invalid and authorizeRoleForRun admits
+// only a public_to workspace Role (M-1247).
 func rolePickRequester(actorUserID, originatorUserID pgtype.UUID) pgtype.UUID {
 	if actorUserID.Valid {
 		return actorUserID
 	}
 	return originatorUserID
-}
-
-// memberHitsRoleTargets is the service-side twin of the handler's invocation
-// target predicate: a workspace target admits any member, a member target
-// admits the matching user, team targets are inert.
-func memberHitsRoleTargets(targets []db.AgentInvocationTarget, userID string) bool {
-	for _, target := range targets {
-		switch target.TargetType {
-		case "workspace":
-			return true
-		case "member":
-			if util.UUIDToString(target.TargetID) == userID {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // resolveRoleTier auto-resolves the Role's tier using the role-keyed candidate

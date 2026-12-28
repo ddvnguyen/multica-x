@@ -42,8 +42,9 @@ rebinding, verification) is a later PR.
    except the TCP allowlist (`PHASE1_ALLOW_PORTS`, default `3701 3702 8310` —
    local Multica web/API and MOCT). Remote egress is forwarded and masqueraded,
    except forwarded traffic from the veth to `virbr*` (the VM network
-   `192.168.122.0/24`) and `podman*` bridges, which is dropped in the `forward`
-   chain. Because the veth is default-denied and loopback is private, host
+   `192.168.122.0/24`) and podman, docker, lxd and incus bridges, which is
+   dropped in the `forward` chain. Non-allowlisted traffic to a host address is
+   dropped before DNAT, so published container ports are denied too. Because the veth is default-denied and loopback is private, host
    listeners such as code-server `:8097`, dsh-x `:3181` and Freebuff Desktop
    `:4320` are unreachable from the namespace.
 5. Installs and starts one throwaway system unit `mmx-phase1-daemon.service`

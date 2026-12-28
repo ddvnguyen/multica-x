@@ -201,8 +201,6 @@ function ListRowContent({
   const showStartDateSlot = !!storeProperties.startDate;
   const showDueDateSlot = !!storeProperties.dueDate;
   const showLabels = !!storeProperties.labels && labels.length > 0;
-  // Language-neutral parent pill for child rows (see board-card.tsx).
-  const isSubIssue = issue.parent_issue_id != null;
   const pullRequests = useIssuePullRequestSummaries(issue.id, storeProperties.pullRequests);
   const showPullRequests = !!storeProperties.pullRequests && pullRequests.length > 0;
 
@@ -619,15 +617,6 @@ function ListRowContent({
             <IssueBlockedMarker issue={issue} className="relative z-10 shrink-0" />
             <IssueParkedMarker issue={issue} className="relative z-10" />
             <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
-            {isSubIssue && (
-              <span
-                title={t(($) => $.detail.sub_issue_of)}
-                aria-label={t(($) => $.detail.sub_issue_of)}
-                className="inline-flex shrink-0 items-center rounded-full bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground"
-              >
-                <span aria-hidden="true">{"↳"}</span>
-              </span>
-            )}
             {showChildProgress && (
               <Badge variant="neutral" size="sm" className="gap-1 bg-muted/60">
                 <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />
