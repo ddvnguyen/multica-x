@@ -38,5 +38,8 @@ jobs:
       - name: Test containment netns plan
         run: bash scripts/containment/netns.test.sh
 
+      - name: Test netns isolation on a real kernel
+        run: sudo MMX_NETNS_LIVE=1 bash scripts/containment/netns.live.test.sh
+
       - name: Test phase-1 containment rehearsal
         run: bash scripts/containment/rehearse.test.sh
