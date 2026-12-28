@@ -50,6 +50,7 @@ type runLease struct {
 	answered     chan struct{} // closed when the current nonce is answered
 	extensions   int
 	expired      bool
+	finished     bool          // the turn handed over its result
 	question     string        // call ID of a question waiting on a person, "" when none
 	tools        int           // in-flight tool calls observed between ToolUse and ToolResult
 	toolsChanged chan struct{} // closed whenever tools transitions between 0 and >0
@@ -169,13 +170,21 @@ func (l *runLease) accept(nonce, reason string) (status, extensions int, msg str
 	return http.StatusOK, l.extensions, ""
 }
 
-// expire ends the lease only if the current nonce is still unanswered and the
-// run is not waiting on a person or an in-flight tool call. It and accept share
+// finish records that the turn handed over its result, so a grace window that
+// elapses afterwards cannot turn that result into an expiry.
+func (l *runLease) finish() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.finished = true
+}
+
+// expire ends the lease only if the turn is still running, the current nonce is
+// still unanswered and the run is not waiting on a person or an in-flight tool call. It and accept share
 // the lock, so an accepted extend can never lose to the timer.
 func (l *runLease) expire() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.nonce == "" || l.tools > 0 {
+	if l.finished || l.nonce == "" || l.tools > 0 {
 		return false
 	}
 	l.nonce = ""
@@ -283,6 +292,7 @@ func (b *runLeaseBackend) Execute(ctx context.Context, prompt string, opts agent
 	go func() {
 		defer close(out)
 		result, ok := <-session.Result
+		lease.finish()
 		stopSupervisor()
 		<-supervisorDone
 		runLeases.CompareAndDelete(key, lease)
