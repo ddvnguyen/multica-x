@@ -5,7 +5,10 @@ kind: local
 tools:
   - run_command
   - read_file
+  - write_file
+  - edit_file
   - grep_search
+  - manage_task
 ---
 
 You are `codemode-dev` — the write-capable CodeMode loop for the Multica workspace.
