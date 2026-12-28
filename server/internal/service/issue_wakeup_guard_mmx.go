@@ -3,11 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/eventcontract"
 )
 
 // ErrWakeupCreatorNotAllowed is returned when a non-Owner, non-Orchestrator
@@ -146,4 +149,90 @@ func (s *IssueWakeupService) wakeupTierStampForAgent(ctx context.Context, agent 
 		isWarmResume:      res.isWarmResume,
 		warmWaitUntil:     res.warmWaitUntil,
 	}, false, nil
+}
+
+// mmxDeferWakeupAtSave pushes an at/after wakeup fire time past the target
+// agent's active provider quota wall (M-989).
+func mmxDeferWakeupAtSave(ctx context.Context, tx pgx.Tx, kind string, agentID pgtype.UUID, now time.Time, next pgtype.Timestamptz) pgtype.Timestamptz {
+	if kind != "at" || !next.Valid {
+		return next
+	}
+	if wall, blocked := agentLatestQuotaWall(ctx, tx, agentID, now); blocked {
+		resume := wall.Add(providerQuotaDeferMargin)
+		if resume.After(next.Time) {
+			return pgtype.Timestamptz{Time: resume, Valid: true}
+		}
+	}
+	return next
+}
+
+// mmxDeferWakeupAtDispatch defers a wakeup run past the target agent's active
+// provider quota wall (M-989). Returns true when the wakeup was deferred.
+func mmxDeferWakeupAtDispatch(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup, agentID pgtype.UUID, now time.Time) (bool, error) {
+	if !agentID.Valid {
+		return false, nil
+	}
+	wall, blocked := agentLatestQuotaWall(ctx, tx, agentID, now)
+	if !blocked {
+		return false, nil
+	}
+	var hasPendingInput bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM issue_wakeup_receipt WHERE wakeup_id=$1 AND revision=$2 AND processed_at IS NULL)", w.ID, w.Revision).Scan(&hasPendingInput); err != nil {
+		return false, err
+	}
+	timeDue := (w.Kind != "event" || len(w.Condition) > 0) && w.NextFireAt.Valid && !w.NextFireAt.Time.After(now)
+	if !hasPendingInput && !timeDue {
+		return false, nil
+	}
+	resume := wall.Add(providerQuotaDeferMargin)
+	msg := pgtype.Text{String: "Wakeup deferred: target quota resets at " + wall.UTC().Format(time.RFC3339), Valid: true}
+	if err := q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: w.Enabled, NextFireAt: pgtype.Timestamptz{Time: resume, Valid: true}, LastError: msg}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// mmxCoalesceRapidFailureWake checks whether a failure-evidence wake should be
+// folded into a recent non-wakeup run for the same (issue, agent) (M-989).
+func mmxCoalesceRapidFailureWake(
+	ctx context.Context, tx pgx.Tx, q *db.Queries, issueID pgtype.UUID,
+	w db.IssueWakeup, now time.Time, receipts []db.IssueWakeupReceipt,
+	ids []pgtype.UUID, taskExists, manual, enabled bool, next pgtype.Timestamptz, timedOut bool,
+	markTimedOut func() error, note func(string, map[string]any) error,
+) (bool, error) {
+	if taskExists || manual {
+		return false, nil
+	}
+	activeID, _, nonWakeup, ok := recentActiveIssueTask(ctx, tx, issueID, w.AgentID, now)
+	if !ok || !nonWakeup {
+		return false, nil
+	}
+	failureEvidence := false
+	for _, r := range receipts {
+		if r.EventType == eventcontract.EventTaskFailed {
+			failureEvidence = true
+			break
+		}
+	}
+	if !failureEvidence {
+		return false, nil
+	}
+	if err := q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
+		return false, err
+	}
+	if err := q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next}); err != nil {
+		return false, err
+	}
+	if timedOut {
+		if err := markTimedOut(); err != nil {
+			return false, err
+		}
+	}
+	details := wakeupTriggerDetails(db.AgentTaskQueue{}, receipts)
+	details["outcome"] = wakeupOutcomeMerged
+	details["task_id"] = util.UUIDToString(activeID)
+	if err := note(wakeupActivityTriggered, details); err != nil {
+		return false, err
+	}
+	return true, nil
 }
