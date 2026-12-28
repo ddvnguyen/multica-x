@@ -671,16 +671,6 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	return out, nil
 }
 
-// M-681: tier-stamp a Role's wakeup run. Plain Agents keep their own runtime
-// (zero stamp); a flag-on Role resolves its route through the same
-// single-decision-point the comment/assign enqueues use
-// (applyRoleTierResolution), authorized against the rule creator — the human
-// the wakeup's authority derives from. parked=true with queuedOnly=true means
-// "no tier had capacity": the row is written runtime-less so the restamp sweep
-// claims it when a slot frees. Any other error fails the dispatch open: the
-// receipt stays pending for the next pass rather than burning the rule's run
-// cap on a misconfigured Role.
-
 // captureFinishedSource records the end of the run a rule waits for when that
 // run is already over, since no event will announce it again. target is the
 // locked filter run, or zero without a run filter.
