@@ -88,3 +88,39 @@ export function buildFlatRows(issues: readonly Issue[]): ListTreeRow[] {
     collapsed: false,
   }));
 }
+
+/** Parents that `issues` point at but do not contain, in first-reference order. */
+export function missingParentIds(issues: readonly Issue[]): string[] {
+  const loaded = new Set(issues.map((issue) => issue.id));
+  const missing = new Set<string>();
+  for (const issue of issues) {
+    const parentId = issue.parent_issue_id;
+    if (parentId && !loaded.has(parentId)) missing.add(parentId);
+  }
+  return [...missing];
+}
+
+/**
+ * Add each fetched parent just before its first sub-issue, so the tree places
+ * the family where that sub-issue sorted.
+ */
+export function withParents(
+  issues: readonly Issue[],
+  parents: readonly Issue[],
+): Issue[] {
+  const loaded = new Set(issues.map((issue) => issue.id));
+  const pending = new Map(
+    parents.filter((p) => !loaded.has(p.id)).map((p) => [p.id, p]),
+  );
+  const out: Issue[] = [];
+  const add = (issue: Issue) => {
+    const parent = pending.get(issue.parent_issue_id ?? "");
+    if (parent) {
+      pending.delete(parent.id);
+      add(parent);
+    }
+    out.push(issue);
+  };
+  for (const issue of issues) add(issue);
+  return out;
+}
