@@ -24,10 +24,11 @@ type tokenActingFixture struct {
 func tokenActingSetup(t *testing.T) tokenActingFixture {
 	t.Helper()
 	fix := setupRoleRun(t, 99, false)
-	// M-1195's Engineer Role is public_to the workspace; the Role rule still
-	// requires a real human behind the request, which is what these tests pin.
+	// A member-scoped Role: only a real human behind the request passes its
+	// rule, which is what these tests pin. A public_to workspace Role also
+	// admits unattributed agents (M-1247, TestActingTokenUnmarkedWorkspaceRole).
 	dbfx.Exec(t, `UPDATE agent SET permission_mode='public_to' WHERE id=$1`, fix.roleID)
-	dbfx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, 'workspace', $2) ON CONFLICT DO NOTHING`, fix.roleID, testWorkspaceID)
+	dbfx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, 'member', $2) ON CONFLICT DO NOTHING`, fix.roleID, testUserID)
 	agentID := createHandlerTestAgent(t, roleTestName("m1195-connector"), []byte(`{}`))
 	t.Cleanup(func() {
 		ctx := context.Background()
@@ -103,6 +104,17 @@ func (f tokenActingFixture) assign(t *testing.T, issueID, token string, mark boo
 	return resp.RunOutcome
 }
 
+// assignRefused is an assignment the Role's own rule rejects at the write
+// boundary.
+func (f tokenActingFixture) assignRefused(t *testing.T, issueID, token string, mark bool, extra map[string]string) {
+	t.Helper()
+	w := f.call(t, testHandler.UpdateIssue, "PUT", "/api/issues/"+issueID, issueID, token, mark,
+		map[string]any{"assignee_type": "agent", "assignee_id": f.role.roleID}, extra)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("assign = %d, want 403: %s", w.Code, w.Body.String())
+	}
+}
+
 func tokenActingTaskCount(t *testing.T, issueID, originator string) int {
 	t.Helper()
 	var n int
@@ -156,10 +168,7 @@ func TestActingTokenAssignRefused(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			issueID := f.agentIssue(t, nil)
-			out := f.assign(t, issueID, tc.token, tc.mark, tc.extra)
-			if out.Status != DispatchBlocked || out.ReasonCode != ReasonInvocationNotAllowed {
-				t.Errorf("run_outcome = %+v, want blocked/invocation_not_allowed", out)
-			}
+			f.assignRefused(t, issueID, tc.token, tc.mark, tc.extra)
 			if n := tokenActingTaskCount(t, issueID, ""); n != 0 {
 				t.Errorf("tasks = %d, want 0", n)
 			}
@@ -179,7 +188,7 @@ func TestActingTokenRefusedAfterCreatorLosesOwnerRole(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), `UPDATE member SET role='owner' WHERE workspace_id=$1 AND user_id=$2`, testWorkspaceID, testUserID)
 	})
-	f.assign(t, issueID, token, true, nil)
+	f.assignRefused(t, issueID, token, true, nil)
 	if n := tokenActingTaskCount(t, issueID, testUserID); n != 0 {
 		t.Fatalf("owner-attributed tasks = %d, want 0", n)
 	}
@@ -289,5 +298,29 @@ func TestActForCreatorMintNeedsOwner(t *testing.T) {
 	})
 	if code := mint(); code != http.StatusForbidden {
 		t.Fatalf("admin mint = %d, want 403", code)
+	}
+}
+
+// M-1247: a public_to workspace Role takes an unmarked mag_ token's assignment,
+// but the run stays unattributed: no originator (so no owner MCP overlay) and
+// no acting record.
+func TestActingTokenUnmarkedWorkspaceRole(t *testing.T) {
+	f := tokenActingSetup(t)
+	dbfx.Exec(t, `UPDATE agent_invocation_target SET target_type='workspace', target_id=$2 WHERE agent_id=$1`, f.role.roleID, testWorkspaceID)
+	issueID := f.agentIssue(t, nil)
+	out := f.assign(t, issueID, f.token(t, false), false, nil)
+	if out.Status != DispatchQueued {
+		t.Fatalf("run_outcome = %+v, want queued", out)
+	}
+	if n := tokenActingTaskCount(t, issueID, ""); n != 1 {
+		t.Fatalf("tasks = %d, want 1", n)
+	}
+	var unattributed bool
+	dbfx.QueryRow(t, `SELECT originator_user_id IS NULL FROM agent_task_queue WHERE issue_id=$1`, issueID).Scan(&unattributed)
+	if !unattributed {
+		t.Error("an unmarked token's run must carry no originator")
+	}
+	if n := tokenActingRecordCount(t, issueID); n != 0 {
+		t.Errorf("acting records = %d, want 0", n)
 	}
 }
