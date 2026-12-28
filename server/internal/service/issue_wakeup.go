@@ -512,7 +512,7 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	if !wakeupTargetAllowed(ctx, q, agent) {
 		return out, ErrWakeupTargetNotAllowed
 	}
-	if err := s.mmxWakeupCreatorAllowed(ctx, q, workspace, member, source); err != nil {
+	if err := s.mmxWakeupCreatorAllowed(ctx, tx, q, workspace, member, source); err != nil {
 		return out, err
 	}
 	if err = s.authorize(ctx, q, issue.WorkspaceID, member, agent); err != nil {
@@ -2024,21 +2024,3 @@ func (s *IssueWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQu
 	return s.authorizeRun(ctx, s.Tasks.Queries, issue, w.CreatedBy, agent)
 }
 
-// wakeupTargetAllowed reports whether an agent may be the target of an
-// issue_wakeup. Architect role agents (tier_role="architect") and agents
-// implementing such a role (e.g. Claude Arc) are never woken this way.
-func wakeupTargetAllowed(ctx context.Context, q *db.Queries, agent db.Agent) bool {
-	if agent.TierRole.Valid && agent.TierRole.String == "architect" {
-		return false
-	}
-	if agent.ImplementsRoleID.Valid && q != nil {
-		role, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
-			ID:          agent.ImplementsRoleID,
-			WorkspaceID: agent.WorkspaceID,
-		})
-		if err == nil && role.TierRole.Valid && role.TierRole.String == "architect" {
-			return false
-		}
-	}
-	return true
-}

@@ -34,10 +34,6 @@ CREATE TABLE IF NOT EXISTS mmx_orchestrator_wake_batch (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS mmx_orchestrator_wake_batch_dedupe_idx
-    ON mmx_orchestrator_wake_batch (workspace_id, issue_id, condition)
-    WHERE status IN ('pending','delivering');
-
 CREATE TABLE IF NOT EXISTS mmx_orchestrator_wake_delivery (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     workspace_id UUID NOT NULL,
@@ -50,6 +46,3 @@ CREATE TABLE IF NOT EXISTS mmx_orchestrator_wake_delivery (
     delivered_at TIMESTAMPTZ,
     failure_reason TEXT
 );
-
-CREATE INDEX IF NOT EXISTS mmx_orchestrator_wake_delivery_task_idx
-    ON mmx_orchestrator_wake_delivery (task_id, status) WHERE status = 'pending';

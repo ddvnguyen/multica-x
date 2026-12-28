@@ -99,7 +99,6 @@ func MmxSharedConfigEnabled(ctx context.Context, flags *featureflag.Service) boo
 	return flags.IsEnabled(ctx, MmxSharedConfig, true)
 }
 
-
 func MmxOrchestratorWakeEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	if flags == nil {
 		return false

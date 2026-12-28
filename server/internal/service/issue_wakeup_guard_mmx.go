@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -13,35 +14,36 @@ import (
 // caller tries to create an issue_wakeup. M-1208 L0 guard.
 var ErrWakeupCreatorNotAllowed = errors.New("worker agents cannot call issue_wakeup create; use the wake_orchestrator tool (or 'multica wake orchestrator') so waits are batched through Orchestrator")
 
-
 // isWorkspaceOrchestrator reports whether agentID is the workspace Orchestrator.
-func (s *IssueWakeupService) isWorkspaceOrchestrator(ctx context.Context, q *db.Queries, ws, agentID pgtype.UUID) bool {
+// Queries run through the caller's db.DBTX (tx inside IssueWakeupService.save)
+// and fail closed on any query error other than pgx.ErrNoRows.
+func isWorkspaceOrchestrator(ctx context.Context, dbtx db.DBTX, q *db.Queries, ws, agentID pgtype.UUID) (bool, error) {
 	if !agentID.Valid {
-		return false
-	}
-	agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: agentID, WorkspaceID: ws})
-	if err != nil {
-		return false
+		return false, nil
 	}
 	// Prefer explicit config row.
-	if tx, err := s.Tasks.TxStarter.Begin(ctx); err == nil {
-		defer tx.Rollback(ctx)
-		var cfgAgent pgtype.UUID
-		row := tx.QueryRow(ctx, "SELECT orchestrator_agent_id FROM mmx_orchestrator_config WHERE workspace_id=$1", ws)
-		if err := row.Scan(&cfgAgent); err == nil && cfgAgent.Valid {
-			return cfgAgent == agentID
+	var cfgAgent pgtype.UUID
+	err := dbtx.QueryRow(ctx, "SELECT orchestrator_agent_id FROM mmx_orchestrator_config WHERE workspace_id=$1", ws).Scan(&cfgAgent)
+	if err == nil {
+		return cfgAgent.Valid && cfgAgent == agentID, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	// Fallback: single named Orchestrator with human-triggered admin.
+	agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: agentID, WorkspaceID: ws})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
 		}
+		return false, err
 	}
-	// Fallback: named Orchestrator with human-triggered admin.
-	if agent.Name == "Orchestrator" && agent.AllowHumanTriggeredAdmin {
-		return true
-	}
-	return false
+	return agent.Name == "Orchestrator" && agent.AllowHumanTriggeredAdmin && !agent.ArchivedAt.Valid, nil
 }
 
 // mmxWakeupCreatorAllowed enforces the M-1208 L0 guard. It returns nil when
 // the caller is permitted. When feature flag is off, it is a no-op.
-func (s *IssueWakeupService) mmxWakeupCreatorAllowed(ctx context.Context, q *db.Queries, ws, member pgtype.UUID, source pgtype.UUID) error {
+func (s *IssueWakeupService) mmxWakeupCreatorAllowed(ctx context.Context, tx pgx.Tx, q *db.Queries, ws, member, source pgtype.UUID) error {
 	if !featureflags.MmxOrchestratorWakeEnabled(ctx, s.Tasks.FeatureFlags) {
 		return nil
 	}
@@ -54,7 +56,13 @@ func (s *IssueWakeupService) mmxWakeupCreatorAllowed(ctx context.Context, q *db.
 			UserID:      member,
 			WorkspaceID: ws,
 		})
-		if err != nil || m.Role != "owner" {
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrWakeupCreatorNotAllowed
+			}
+			return err
+		}
+		if m.Role != "owner" {
 			return ErrWakeupCreatorNotAllowed
 		}
 		return nil
@@ -62,10 +70,36 @@ func (s *IssueWakeupService) mmxWakeupCreatorAllowed(ctx context.Context, q *db.
 	// Agent task source.
 	task, err := q.GetAgentTask(ctx, source)
 	if err != nil {
-		return ErrWakeupCreatorNotAllowed
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrWakeupCreatorNotAllowed
+		}
+		return err
 	}
-	if s.isWorkspaceOrchestrator(ctx, q, ws, task.AgentID) {
+	ok, err := isWorkspaceOrchestrator(ctx, tx, q, ws, task.AgentID)
+	if err != nil {
+		return err
+	}
+	if ok {
 		return nil
 	}
 	return ErrWakeupCreatorNotAllowed
+}
+
+// wakeupTargetAllowed reports whether an agent may be the target of an
+// issue_wakeup. Architect role agents (tier_role="architect") and agents
+// implementing such a role (e.g. Claude Arc) are never woken this way.
+func wakeupTargetAllowed(ctx context.Context, q *db.Queries, agent db.Agent) bool {
+	if agent.TierRole.Valid && agent.TierRole.String == "architect" {
+		return false
+	}
+	if agent.ImplementsRoleID.Valid && q != nil {
+		role, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+			ID:          agent.ImplementsRoleID,
+			WorkspaceID: agent.WorkspaceID,
+		})
+		if err == nil && role.TierRole.Valid && role.TierRole.String == "architect" {
+			return false
+		}
+	}
+	return true
 }
