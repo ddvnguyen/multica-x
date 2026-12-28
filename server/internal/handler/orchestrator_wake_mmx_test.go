@@ -264,11 +264,11 @@ func TestOrchestratorWakeEndToEnd(t *testing.T) {
 
 	// 6. Claim through the real daemon batch claim handler: task must survive
 	// rejectClaimOnWorkspaceMismatch and carry WakeToolsMode + all 5 items.
-	claimBody, _ := json.Marshal(map[string]any{
+	claimBody := map[string]any{
 		"daemon_id":   "wake-test-daemon",
 		"runtime_ids": []string{runtimeID},
 		"max_tasks":   1,
-	})
+	}
 	claimRec := httptest.NewRecorder()
 	testHandler.ClaimTasksByRuntime(claimRec, newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/claim", claimBody))
 	if claimRec.Code != http.StatusOK {
