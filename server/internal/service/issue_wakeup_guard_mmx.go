@@ -166,6 +166,21 @@ func mmxDeferWakeupAtSave(ctx context.Context, tx pgx.Tx, kind string, agentID p
 	return next
 }
 
+// mmxCheckWakeupSave runs the target, creator (M-1208), authorization, and
+// quota-defer (M-989) checks for IssueWakeupService.save.
+func (s *IssueWakeupService) mmxCheckWakeupSave(ctx context.Context, tx pgx.Tx, q *db.Queries, workspace, issueWS, member, source pgtype.UUID, agent db.Agent, kind string, now time.Time, next pgtype.Timestamptz) (pgtype.Timestamptz, error) {
+	if !wakeupTargetAllowed(ctx, q, agent) {
+		return next, ErrWakeupTargetNotAllowed
+	}
+	if err := s.mmxWakeupCreatorAllowed(ctx, tx, q, workspace, member, source); err != nil {
+		return next, err
+	}
+	if err := s.authorize(ctx, q, issueWS, member, agent); err != nil {
+		return next, err
+	}
+	return mmxDeferWakeupAtSave(ctx, tx, kind, agent.ID, now, next), nil
+}
+
 // mmxDeferWakeupAtDispatch defers a wakeup run past the target agent's active
 // provider quota wall (M-989). Returns true when the wakeup was deferred.
 func mmxDeferWakeupAtDispatch(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup, agentID pgtype.UUID, now time.Time) (bool, error) {

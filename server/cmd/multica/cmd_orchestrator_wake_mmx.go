@@ -11,8 +11,9 @@ import (
 
 func init() {
 	wakeCmd := &cobra.Command{
-		Use:   "wake",
-		Short: "Send or manage coalesced Orchestrator wake requests (M-1208)",
+		Use:     "wake",
+		Short:   "Send or manage coalesced Orchestrator wake requests (M-1208)",
+		GroupID: groupCore,
 	}
 
 	var (

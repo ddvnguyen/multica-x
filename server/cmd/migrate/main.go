@@ -265,6 +265,8 @@ var concurrentIndexCleanups = map[string]string{
 	"937_task_step_telemetry_task_seq_index":                    "idx_task_step_telemetry_task_seq",
 	"931_task_memory_mark_workspace_index":                      "task_memory_mark_workspace_created_idx",
 	"929_jev_shadow_decision_point_created_index":               "jev_shadow_decision_point_created_idx",
+	"996_mmx_orchestrator_wake_batch_dedupe_idx":                "mmx_orchestrator_wake_batch_dedupe_idx",
+	"997_mmx_orchestrator_wake_delivery_task_idx":               "mmx_orchestrator_wake_delivery_task_idx",
 	"924_issue_decision_comment_decided_index":                  "issue_decision_record_comment_decided_idx",
 	"921_issue_decision_record_supersedes_index":                "issue_decision_record_supersedes_idx",
 	"920_issue_decision_record_issue_index":                     "issue_decision_record_issue_idx",

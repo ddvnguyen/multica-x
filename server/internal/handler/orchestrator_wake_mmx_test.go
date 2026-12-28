@@ -98,8 +98,8 @@ func TestOrchestratorWakeEndToEnd(t *testing.T) {
 	// Create an agent in the other workspace and an issue in the other workspace.
 	otherAgentID := uuid.NewString()
 	if _, err := testPool.Exec(ctx, `
-		INSERT INTO agent (id, workspace_id, name, runtime_config, status, max_concurrent_tasks)
-		VALUES ($1, $2, 'Other Agent', '{}', 'idle', 1)
+		INSERT INTO agent (id, workspace_id, name, runtime_mode, runtime_config, status, max_concurrent_tasks)
+		VALUES ($1, $2, 'Other Agent', 'local', '{}', 'idle', 1)
 	`, otherAgentID, otherWsID); err != nil {
 		t.Fatalf("insert other agent: %v", err)
 	}
@@ -121,15 +121,15 @@ func TestOrchestratorWakeEndToEnd(t *testing.T) {
 	}
 	orchAgentID := uuid.NewString()
 	if _, err := testPool.Exec(ctx, `
-		INSERT INTO agent (id, workspace_id, runtime_id, name, runtime_config, status, max_concurrent_tasks, allow_human_triggered_admin)
-		VALUES ($1, $2, $3, 'Wake Orchestrator', '{}', 'idle', 1, true)
+		INSERT INTO agent (id, workspace_id, runtime_id, name, runtime_mode, runtime_config, status, max_concurrent_tasks, allow_human_triggered_admin)
+		VALUES ($1, $2, $3, 'Wake Orchestrator', 'local', '{}', 'idle', 1, true)
 	`, orchAgentID, wsID, runtimeID); err != nil {
 		t.Fatalf("insert orchestrator agent: %v", err)
 	}
 	workerAgentID := uuid.NewString()
 	if _, err := testPool.Exec(ctx, `
-		INSERT INTO agent (id, workspace_id, runtime_id, name, runtime_config, status, max_concurrent_tasks)
-		VALUES ($1, $2, $3, 'Wake Worker', '{}', 'idle', 1)
+		INSERT INTO agent (id, workspace_id, runtime_id, name, runtime_mode, runtime_config, status, max_concurrent_tasks)
+		VALUES ($1, $2, $3, 'Wake Worker', 'local', '{}', 'idle', 1)
 	`, workerAgentID, wsID, runtimeID); err != nil {
 		t.Fatalf("insert worker agent: %v", err)
 	}
