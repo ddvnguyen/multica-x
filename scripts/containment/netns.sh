@@ -79,6 +79,12 @@ render_nft() {
   ports="$(port_set)"
   cat <<EOF
 table inet mmx_guard {
+  chain prerouting {
+    type filter hook prerouting priority -150; policy accept;
+    iifname "$VETH_HOST" ct state established,related accept
+    iifname "$VETH_HOST" fib daddr type local tcp dport != $ports drop
+    iifname "$VETH_HOST" fib daddr type local meta l4proto != tcp drop
+  }
   chain input {
     type filter hook input priority -10; policy accept;
     iifname "$VETH_HOST" ct state established,related accept
@@ -87,8 +93,13 @@ table inet mmx_guard {
   }
   chain forward {
     type filter hook forward priority -10; policy accept;
+    iifname "$VETH_HOST" ct status dnat accept
     iifname "$VETH_HOST" oifname "virbr*" drop
     iifname "$VETH_HOST" oifname "podman*" drop
+    iifname "$VETH_HOST" oifname "docker0" drop
+    iifname "$VETH_HOST" oifname "br-*" drop
+    iifname "$VETH_HOST" oifname "lxdbr*" drop
+    iifname "$VETH_HOST" oifname "incusbr*" drop
   }
 }
 table ip mmx_nat {
@@ -116,8 +127,10 @@ egress:           remote hosts (public internet and remote tailnet/LAN
 blocked examples: 127.0.0.1:8097 (code-server), 127.0.0.1:3181 (dsh-x),
                   127.0.0.1:4320 (Freebuff Desktop), host ports other than
                   the allowlist
-forwarded:        dropped from $VETH_HOST to virbr* (VM network 192.168.122.0/24)
-                  and podman* bridges, even when routed via the host
+forwarded:        dropped from $VETH_HOST to virbr* (VM network 192.168.122.0/24),
+                  podman, docker, lxd and incus bridges, even when routed via
+                  the host; host ports outside the allowlist are dropped before
+                  DNAT, so published container ports are denied too
 state dir:        $STATE_DIR (root-owned 0700 under $PHASE1_ROOT)
 EOF
   echo "-- nftables rules --"
@@ -250,12 +263,9 @@ host_lan_ip() {
 host_listens_on() {
   local addr="$1" port="$2" esc
   esc="$(printf '%s' "$addr" | sed 's/[.]/\\./g')"
-  ss -Hltn 2>/dev/null | awk '{print $4}' | grep -Eq "(^|[^0-9])$port\\$" || return 1
-  if [ "$addr" = "127.0.0.1" ]; then
-    ss -Hltn 2>/dev/null | awk '{print $4}' | grep -Eq "127\\.0\\.0\\.1:$port\\$"
-  else
-    ss -Hltn 2>/dev/null | awk '{print $4}' | grep -Eq "($esc|0\\.0\\.0\\.0|\\*):$port\\$"
-  fi
+  # No grep -q: an early exit would SIGPIPE ss and fail the pipeline.
+  ss -Hltn 2>/dev/null | awk '{print $4}' \
+    | grep -E "^($esc|0\\.0\\.0\\.0|\\*):${port}\$" >/dev/null
 }
 
 check() {
@@ -320,12 +330,16 @@ check() {
     echo "WARN: could not determine host LAN IP; allowlist probe skipped"
   fi
 
-  echo "== forwarded VM/podman networks must be unreachable from the veth =="
+  echo "== forwarded VM/container networks must be unreachable from the veth =="
   local fwd_table fwd_pat
   fwd_table="$(nft list table inet mmx_guard 2>/dev/null || true)"
   for fwd_pat in \
     "iifname \"$VETH_HOST\" oifname \"virbr*\" drop" \
-    "iifname \"$VETH_HOST\" oifname \"podman*\" drop"; do
+    "iifname \"$VETH_HOST\" oifname \"podman*\" drop" \
+    "iifname \"$VETH_HOST\" oifname \"docker0\" drop" \
+    "iifname \"$VETH_HOST\" oifname \"br-*\" drop" \
+    "iifname \"$VETH_HOST\" oifname \"lxdbr*\" drop" \
+    "iifname \"$VETH_HOST\" oifname \"incusbr*\" drop"; do
     if printf '%s\n' "$fwd_table" | grep -Fq -- "$fwd_pat"; then
       echo "PASS: forward drop active: $fwd_pat"
     else
