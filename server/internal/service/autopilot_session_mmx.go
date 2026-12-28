@@ -266,6 +266,13 @@ func UpsertAutopilotSessionOverride(ctx context.Context, dbtx db.DBTX, o Autopil
 	default:
 		return fmt.Errorf("invalid autopilot session override mode %q (want inherit, shared, or fresh)", o.Mode)
 	}
+	var exists bool
+	if err := dbtx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM autopilot WHERE id = $1 AND workspace_id = $2)`, o.AutopilotID, o.WorkspaceID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("%w: autopilot not found in workspace", ErrWakeInputInvalid)
+	}
 	_, err := dbtx.Exec(ctx, `
 		INSERT INTO mmx_autopilot_session_override (autopilot_id, workspace_id, mode, session_group, updated_at)
 		VALUES ($1, $2, $3, $4, now())

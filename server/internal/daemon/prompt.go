@@ -794,6 +794,9 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 	if task.AutopilotRunID != "" {
 		return buildAutopilotPrompt(task)
 	}
+	if task.WakeToolsMode == "orchestrator" && task.IssueID == "" {
+		return buildOrchestratorWakePrompt(task)
+	}
 	if task.QuickCreatePrompt != "" {
 		body := buildQuickCreatePrompt(task, isDesktop)
 		if opts.requestDraft != "" {

@@ -52,11 +52,21 @@ type OrchestratorWakeContext struct {
 
 // IsOrchestratorWakeTask reports whether task is a direct mmx_orchestrator_wake task.
 func IsOrchestratorWakeTask(taskContext []byte) bool {
+	_, ok := ParseOrchestratorWakeWorkspaceID(taskContext)
+	return ok
+}
+
+// ParseOrchestratorWakeWorkspaceID returns the workspace ID from a direct
+// mmx_orchestrator_wake task's context JSONB.
+func ParseOrchestratorWakeWorkspaceID(taskContext []byte) (string, bool) {
 	if len(taskContext) == 0 {
-		return false
+		return "", false
 	}
 	var ctx OrchestratorWakeContext
-	return json.Unmarshal(taskContext, &ctx) == nil && ctx.Type == OrchestratorWakeContextType
+	if json.Unmarshal(taskContext, &ctx) != nil || ctx.Type != OrchestratorWakeContextType {
+		return "", false
+	}
+	return strings.TrimSpace(ctx.WorkspaceID), strings.TrimSpace(ctx.WorkspaceID) != ""
 }
 
 // WakeOrchestratorInput is the validated input for EnqueueOrchestratorWake.
@@ -230,6 +240,13 @@ func UpsertOrchestratorConfig(ctx context.Context, dbtx db.DBTX, ws, agentID pgt
 	if defaultUrgency != WakeUrgencyNextTick && defaultUrgency != WakeUrgencyNow {
 		return fmt.Errorf("%w: default_urgency must be next_tick or now", ErrWakeInputInvalid)
 	}
+	var exists bool
+	if err := dbtx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent WHERE id = $1 AND workspace_id = $2 AND archived_at IS NULL)`, agentID, ws).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("%w: orchestrator_agent_id not found in workspace", ErrWakeInputInvalid)
+	}
 	_, err := dbtx.Exec(ctx, `
 		INSERT INTO mmx_orchestrator_config (workspace_id, orchestrator_agent_id, default_urgency, updated_at)
 		VALUES ($1, $2, $3, now())
@@ -303,6 +320,9 @@ func EnqueueOrchestratorWake(ctx context.Context, txStarter TxStarter, ws pgtype
 				ELSE 'next_tick'
 			END,
 			note = CASE WHEN EXCLUDED.note <> '' THEN EXCLUDED.note ELSE mmx_orchestrator_wake_batch.note END,
+			status = 'pending',
+			delivery_id = NULL,
+			next_eligible_at = NULL,
 			coalesce_count = mmx_orchestrator_wake_batch.coalesce_count + 1,
 			updated_at = now()
 		RETURNING id, status, urgency, coalesce_count
@@ -324,10 +344,13 @@ func EnqueueOrchestratorWake(ctx context.Context, txStarter TxStarter, ws pgtype
 		JOIN task_supplement_capability c ON c.task_id = t.id
 		WHERE t.agent_id = $1
 		  AND t.status = 'running'
+		  AND t.issue_id IS NULL
+		  AND t.chat_session_id IS NULL
+		  AND (t.autopilot_run_id IS NOT NULL OR t.context->>'type' = $2)
 		  AND c.capability = 'task-supplement-v1'
 		ORDER BY t.started_at DESC NULLS LAST
 		LIMIT 1
-	`, orchAgentID).Scan(&runningTaskID, &runningRuntimeID)
+	`, orchAgentID, OrchestratorWakeContextType).Scan(&runningTaskID, &runningRuntimeID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return res, err
 	}
@@ -422,8 +445,10 @@ func loadEligiblePendingWakeItemsTx(ctx context.Context, dbtx db.DBTX, ws pgtype
 		       created_at, updated_at
 		FROM mmx_orchestrator_wake_batch
 		WHERE workspace_id = $1
-		  AND status = 'pending'
-		  AND (next_eligible_at IS NULL OR next_eligible_at <= now())
+		  AND (
+		    (status = 'pending' AND (next_eligible_at IS NULL OR next_eligible_at <= now()))
+		    OR (status = 'deferred' AND next_eligible_at IS NOT NULL AND next_eligible_at <= now())
+		  )
 		ORDER BY CASE urgency WHEN 'now' THEN 0 ELSE 1 END, created_at ASC
 	`, ws)
 	if err != nil {
@@ -582,8 +607,32 @@ func mergeUUIDSlices(a, b []pgtype.UUID) []pgtype.UUID {
 func enqueueDirectOrchestratorWakeTaskTx(ctx context.Context, tx pgx.Tx, ws, orchAgentID, originatorID pgtype.UUID) (db.AgentTaskQueue, error) {
 	var created db.AgentTaskQueue
 	var runtimeID pgtype.UUID
-	if err := tx.QueryRow(ctx, `SELECT runtime_id FROM agent WHERE id = $1`, orchAgentID).Scan(&runtimeID); err != nil {
+	var subtype string
+	var tierRole pgtype.Text
+	if err := tx.QueryRow(ctx, `SELECT runtime_id, subtype, tier_role FROM agent WHERE id = $1`, orchAgentID).Scan(&runtimeID, &subtype, &tierRole); err != nil {
 		return created, err
+	}
+	if !runtimeID.Valid && subtype == "role" && tierRole.Valid && strings.TrimSpace(tierRole.String) != "" {
+		roleKey := strings.ToLower(strings.TrimSpace(tierRole.String))
+		err := tx.QueryRow(ctx, `
+			SELECT COALESCE(mtm.runtime_id, mt.runtime_id)
+			FROM model_tier_role mtr
+			JOIN model_tier mt ON mt.id = mtr.tier_id
+			LEFT JOIN model_tier_member mtm ON mtm.tier_id = mt.id AND mtm.runtime_id IS NOT NULL
+			WHERE mtr.workspace_id = $1
+			  AND mtr.role = $2
+			  AND mtr.auto_pick = true
+			  AND mt.enabled = true
+			  AND COALESCE(mtm.runtime_id, mt.runtime_id) IS NOT NULL
+			ORDER BY mtr.idx ASC, mtm.position ASC NULLS LAST
+			LIMIT 1
+		`, ws, roleKey).Scan(&runtimeID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return created, err
+		}
+	}
+	if !runtimeID.Valid {
+		return created, fmt.Errorf("%w: orchestrator agent has no runtime or resolvable tier member", ErrOrchestratorNotFound)
 	}
 	ctxBytes, _ := json.Marshal(OrchestratorWakeContext{
 		Type:        OrchestratorWakeContextType,
@@ -618,6 +667,24 @@ func DrainPendingWakeBatchForClaim(ctx context.Context, txStarter TxStarter, ws,
 		return "", err
 	}
 	defer tx.Rollback(ctx)
+
+	// Serialize drain with EnqueueOrchestratorWake using the per-workspace lock row.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO mmx_orchestrator_wake_state (workspace_id, updated_at)
+		VALUES ($1, now())
+		ON CONFLICT (workspace_id) DO NOTHING
+	`, ws); err != nil {
+		return "", err
+	}
+	var lockedTaskID pgtype.UUID
+	if err := tx.QueryRow(ctx, `
+		SELECT active_queued_task_id
+		FROM mmx_orchestrator_wake_state
+		WHERE workspace_id = $1
+		FOR UPDATE
+	`, ws).Scan(&lockedTaskID); err != nil {
+		return "", err
+	}
 
 	items, ids, err := loadEligiblePendingWakeItemsTx(ctx, tx, ws)
 	if err != nil {
@@ -740,23 +807,29 @@ func AckWakeSupplementDelivery(ctx context.Context, txStarter TxStarter, taskID,
 }
 
 // SettleWakeDeliveriesOnTaskEnd handles the terminal race where a task ends
-// with un-acked pending/delivering supplement deliveries: marks them failed
-// ('turn_ended'), reverts their delivering items to pending, and enqueues 1
-// coalesced wake run if any reverted item has urgency='now' and no Orchestrator
-// task is currently running/queued.
-func SettleWakeDeliveriesOnTaskEnd(ctx context.Context, txStarter TxStarter, ws, taskID, orchAgentID, originatorID pgtype.UUID) (*db.AgentTaskQueue, error) {
+// with un-acked pending/delivering deliveries: marks them failed ('turn_ended'),
+// reverts their delivering items to pending, and enqueues 1 coalesced wake run
+// if any reverted item has urgency='now' and no Orchestrator task is running/queued.
+// When succeeded is false (failed/cancelled), task_prompt deliveries are also reverted.
+func SettleWakeDeliveriesOnTaskEnd(ctx context.Context, txStarter TxStarter, ws, taskID, orchAgentID, originatorID pgtype.UUID, succeeded bool) (*db.AgentTaskQueue, error) {
 	tx, err := txStarter.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
 
+	channels := []string{"supplement"}
+	statuses := []string{"pending", "delivering"}
+	if !succeeded {
+		channels = []string{"supplement", "task_prompt"}
+		statuses = []string{"pending", "delivering", "delivered"}
+	}
 	rows, err := tx.Query(ctx, `
 		UPDATE mmx_orchestrator_wake_delivery
 		SET status = 'failed', failure_reason = 'turn_ended'
-		WHERE task_id = $1 AND channel = 'supplement' AND status IN ('pending','delivering')
+		WHERE task_id = $1 AND channel = ANY($2) AND status = ANY($3)
 		RETURNING item_ids
-	`, taskID)
+	`, taskID, channels, statuses)
 	if err != nil {
 		return nil, err
 	}

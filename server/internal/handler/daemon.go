@@ -2816,6 +2816,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		resp.AuthToken = tokenStr
 		resp.RemoteMCPDaemonToken = remoteMCPToken
 		resp.DeliveredCommentIDs = uuidStringsOrEmpty(receipt)
+		h.mmxApplyOrchestratorClaim(r.Context(), &task, &resp)
 		out = append(out, resp)
 	}
 
@@ -6143,6 +6144,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.mmxOnTaskEnded(r.Context(), *task, workspaceID, "completed", "")
 	h.emitIssueExecutedOnFirstCompletion(r, task)
 
 	// MUL-4195: guarantee at-least-once processing. If a member posted a
@@ -6798,7 +6800,6 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	h.mmxOnTaskEnded(r.Context(), task, workspaceID, "completed", "")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -7508,6 +7509,7 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("task cancelled by user", "task_id", taskID, "issue_id", uuidToString(task.IssueID))
 	h.mmxCleanupAgentTaskRun(r.Context(), task.ID)
+	h.mmxOnTaskEnded(r.Context(), *task, workspaceID, "cancelled", "")
 	if task.IssueID.Valid {
 		h.recordIssueActivity(r.Context(), issue.WorkspaceID, task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
 			"task_id":  uuidToString(task.ID),

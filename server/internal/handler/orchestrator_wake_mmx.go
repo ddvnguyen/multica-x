@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,10 +40,10 @@ type createOrchestratorWakeRequest struct {
 	Note        string `json:"note,omitempty"`
 }
 
-// CreateOrchestratorWake handles POST /api/workspaces/{workspaceId}/mmx/orchestrator-wake.
+// CreateOrchestratorWake handles POST /api/workspaces/{id}/mmx/orchestrator-wake.
 func (h *Handler) CreateOrchestratorWake(w http.ResponseWriter, r *http.Request) {
-	workspaceID := chi.URLParam(r, "workspaceId")
-	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspaceId")
+	workspaceID := chi.URLParam(r, "id")
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "id")
 	if !ok {
 		return
 	}
@@ -114,21 +115,42 @@ func (h *Handler) resolveWakeIssueID(ctx context.Context, ws pgtype.UUID, raw st
 	if raw == "" {
 		return pgtype.UUID{}, errors.New("issue is required")
 	}
-	if u, err := parseUUIDStrict(raw); err == nil {
-		return u, nil
-	}
 	var id pgtype.UUID
-	err := h.DB.QueryRow(ctx, `SELECT id FROM issue WHERE workspace_id = $1 AND identifier = $2 LIMIT 1`, ws, strings.ToUpper(raw)).Scan(&id)
+	if u, err := parseUUIDStrict(raw); err == nil {
+		err := h.DB.QueryRow(ctx, `SELECT id FROM issue WHERE id = $1 AND workspace_id = $2 LIMIT 1`, u, ws).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return pgtype.UUID{}, errors.New("issue not found in workspace")
+		}
+		return id, err
+	}
+	idx := strings.LastIndex(raw, "-")
+	if idx <= 0 || idx == len(raw)-1 {
+		return pgtype.UUID{}, errors.New("issue must be a UUID or PREFIX-NUMBER identifier")
+	}
+	prefix := strings.ToUpper(strings.TrimSpace(raw[:idx]))
+	num, err := strconv.Atoi(strings.TrimSpace(raw[idx+1:]))
+	if err != nil || num <= 0 {
+		return pgtype.UUID{}, errors.New("issue identifier number must be a positive integer")
+	}
+	err = h.DB.QueryRow(ctx, `
+		SELECT i.id
+		FROM issue i
+		JOIN workspace w ON w.id = i.workspace_id
+		WHERE i.workspace_id = $1
+		  AND UPPER(w.issue_prefix) = $2
+		  AND i.number = $3
+		LIMIT 1
+	`, ws, prefix, num).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return pgtype.UUID{}, errors.New("issue not found")
+		return pgtype.UUID{}, errors.New("issue not found in workspace")
 	}
 	return id, err
 }
 
-// ListOrchestratorWakeBatch handles GET /api/workspaces/{workspaceId}/mmx/orchestrator-wake/batch.
+// ListOrchestratorWakeBatch handles GET /api/workspaces/{id}/mmx/orchestrator-wake/batch.
 func (h *Handler) ListOrchestratorWakeBatch(w http.ResponseWriter, r *http.Request) {
-	workspaceID := chi.URLParam(r, "workspaceId")
-	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspaceId")
+	workspaceID := chi.URLParam(r, "id")
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "id")
 	if !ok {
 		return
 	}
@@ -157,10 +179,10 @@ type actionOrchestratorWakeBatchRequest struct {
 	Note         string   `json:"note,omitempty"`
 }
 
-// ActionOrchestratorWakeBatch handles POST /api/workspaces/{workspaceId}/mmx/orchestrator-wake/batch/{action}.
+// ActionOrchestratorWakeBatch handles POST /api/workspaces/{id}/mmx/orchestrator-wake/batch/{action}.
 func (h *Handler) ActionOrchestratorWakeBatch(w http.ResponseWriter, r *http.Request) {
-	workspaceID := chi.URLParam(r, "workspaceId")
-	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspaceId")
+	workspaceID := chi.URLParam(r, "id")
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "id")
 	if !ok {
 		return
 	}
@@ -199,10 +221,10 @@ type putOrchestratorConfigRequest struct {
 	DefaultUrgency      string `json:"default_urgency,omitempty"`
 }
 
-// PutOrchestratorConfig handles PUT /api/workspaces/{workspaceId}/mmx/orchestrator-config.
+// PutOrchestratorConfig handles PUT /api/workspaces/{id}/mmx/orchestrator-config.
 func (h *Handler) PutOrchestratorConfig(w http.ResponseWriter, r *http.Request) {
-	workspaceID := chi.URLParam(r, "workspaceId")
-	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspaceId")
+	workspaceID := chi.URLParam(r, "id")
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "id")
 	if !ok {
 		return
 	}
@@ -234,10 +256,10 @@ type putAutopilotSessionPolicyRequest struct {
 	SessionGroup string `json:"session_group,omitempty"`
 }
 
-// PutAutopilotSessionPolicy handles PUT /api/workspaces/{workspaceId}/mmx/autopilots/{autopilotId}/session-policy.
+// PutAutopilotSessionPolicy handles PUT /api/workspaces/{id}/mmx/autopilots/{autopilotId}/session-policy.
 func (h *Handler) PutAutopilotSessionPolicy(w http.ResponseWriter, r *http.Request) {
-	workspaceID := chi.URLParam(r, "workspaceId")
-	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspaceId")
+	workspaceID := chi.URLParam(r, "id")
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "id")
 	if !ok {
 		return
 	}
@@ -513,7 +535,7 @@ func (h *Handler) mmxOnTaskEnded(ctx context.Context, task db.AgentTaskQueue, wo
 	if h.mmxOrchestratorWakeEnabled(ctx) && !task.IssueID.Valid && !task.ChatSessionID.Valid {
 		if h.isOrchestratorAutopilotOrWakeTask(ctx, &task, wsUUID) {
 			orchID, _ := service.ResolveOrchestratorAgentID(ctx, h.DB, wsUUID)
-			created, err := service.SettleWakeDeliveriesOnTaskEnd(ctx, h.TxStarter, wsUUID, task.ID, orchID, task.OriginatorUserID)
+			created, err := service.SettleWakeDeliveriesOnTaskEnd(ctx, h.TxStarter, wsUUID, task.ID, orchID, task.OriginatorUserID, status == "completed")
 			if err != nil {
 				slog.Warn("settle wake deliveries on task end failed", "task_id", uuidToString(task.ID), "error", err)
 			} else if created != nil && h.TaskService != nil {
