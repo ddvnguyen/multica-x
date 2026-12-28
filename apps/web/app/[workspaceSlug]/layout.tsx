@@ -98,6 +98,8 @@ export default function WorkspaceLayout({
   }
 
   return (
-    <WorkspaceSlugProvider slug={workspaceSlug}>{children}</WorkspaceSlugProvider>
+    <WorkspaceSlugProvider slug={workspaceSlug}>
+      {children}
+    </WorkspaceSlugProvider>
   );
 }

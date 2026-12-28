@@ -155,9 +155,7 @@ func TestRunSquadBriefs(t *testing.T) {
 			},
 		})
 	})
-	newCmd := func() *cobra.Command {
-		return newSquadTestCmd("briefs", map[string]string{"agent": "", "output": "table"})
-	}
+	newCmd := func() *cobra.Command { return newSquadTestCmd("briefs", map[string]string{"agent": "", "output": "table"}) }
 
 	t.Run("table prints every agent", func(t *testing.T) {
 		out, err := captureStdout(t, func() error { return runSquadBriefs(newCmd(), []string{"squad-123"}) })

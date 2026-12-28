@@ -740,6 +740,7 @@ describe("IssuePeekHost docked", () => {
     expect(m3).not.toHaveAttribute("data-peeked");
   });
 });
+
 describe("IssuePeekHost adjacent prefetch", () => {
   beforeEach(() => {
     vi.useFakeTimers();
