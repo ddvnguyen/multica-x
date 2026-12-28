@@ -237,7 +237,7 @@ jobs:
         run: |
           set -euo pipefail
           # Production runs on server-01. See docs/deploy-main.md.
-          args=("$IMAGE_TAG" "$EXPECTED_COMMIT")
+          args=("$IMAGE_TAG" "$EXPECTED_COMMIT" 0 --force)
           if [[ "$DRY_RUN" == "true" ]]; then args+=(--dry-run); fi
           bash scripts/deploy-server01.sh "${args[@]}"
 
