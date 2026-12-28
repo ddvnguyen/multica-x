@@ -169,7 +169,7 @@ func (s *Server) handle(ctx context.Context, req request) (any, *rpcError) {
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return map[string]any{"tools": toolDescriptors()}, nil
+		return map[string]any{"tools": s.wakeAwareTools()}, nil
 	case "tools/call":
 		return s.callTool(ctx, req.Params)
 	default:
@@ -204,6 +204,10 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (any, *rp
 		text, err = s.plan(ctx, args)
 	case "report_issue":
 		text, err = s.report(ctx, args)
+	case "wake_orchestrator":
+		text, err = s.wakeOrchestrator(ctx, args)
+	case "orchestrator_wake_batch":
+		text, err = s.orchestratorWakeBatch(ctx, args)
 	default:
 		return nil, &rpcError{Code: -32602, Message: "unknown tool " + call.Name}
 	}

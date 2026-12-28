@@ -62,3 +62,13 @@ func (h *Handler) mmxSessionPolicyEnabled(ctx context.Context) bool {
 func (h *Handler) RequireMmxRunScoring(next http.Handler) http.Handler {
 	return h.mmxModuleGate(featureflags.MmxRunScoringEnabled, next)
 }
+
+// RequireMmxOrchestratorWake gates the batched Orchestrator wake routes
+// (mmx_orchestrator_wake, M-1208). Defaults OFF during canary.
+func (h *Handler) RequireMmxOrchestratorWake(next http.Handler) http.Handler {
+	return h.mmxModuleGate(featureflags.MmxOrchestratorWakeEnabled, next)
+}
+
+func (h *Handler) mmxOrchestratorWakeEnabled(ctx context.Context) bool {
+	return featureflags.MmxOrchestratorWakeEnabled(ctx, h.FeatureFlags)
+}

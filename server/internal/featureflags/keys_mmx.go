@@ -38,6 +38,9 @@ const (
 	// MmxRunScoring gates the MMX per-run telemetry & scoring surface
 	// (mmx_task_intake + mmx_run_score, M-1240). Default OFF during canary.
 	MmxRunScoring = "mmx_run_scoring"
+	// MmxOrchestratorWake gates the batched Orchestrator wake tool surface
+	// (M-1208). Default OFF during canary.
+	MmxOrchestratorWake = "mmx_orchestrator_wake"
 )
 
 func MmxTiersEnabled(ctx context.Context, flags *featureflag.Service) bool {
@@ -106,4 +109,11 @@ func MmxSharedConfigEnabled(ctx context.Context, flags *featureflag.Service) boo
 		return true
 	}
 	return flags.IsEnabled(ctx, MmxSharedConfig, true)
+}
+
+func MmxOrchestratorWakeEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	if flags == nil {
+		return false
+	}
+	return flags.IsEnabled(ctx, MmxOrchestratorWake, false)
 }

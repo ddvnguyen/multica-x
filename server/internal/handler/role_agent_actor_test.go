@@ -22,7 +22,7 @@ import (
 
 // m597AgentRun seeds an agent actor plus one running task of its own. The task's
 // originator is the human the agent acts for; "" leaves the run unattributed —
-// the schedule/webhook shape that must stay denied.
+// the schedule/webhook shape that only a public_to workspace Role admits.
 func m597AgentRun(t *testing.T, name, originator string) (agentID, taskID string) {
 	t.Helper()
 	agentID = createHandlerTestAgent(t, name, nil)
@@ -76,9 +76,9 @@ func TestAgentActorAssignToRoleQueuesRun(t *testing.T) {
 	}
 }
 
-// The same delegation from an unattributed run stays denied: with no human at
-// the top of the chain there is nobody to authorise, so the write is refused
-// and nothing is queued or reassigned.
+// The same delegation from an unattributed run stays denied for a private Role:
+// with no human at the top of the chain there is nobody to authorise, so the
+// write is refused and nothing is queued or reassigned.
 func TestAgentActorAssignToRoleWithoutOriginatorIsDenied(t *testing.T) {
 	fix := setupRoleRun(t, 1, true)
 	coordinator, sourceTask := m597AgentRun(t, roleTestName("M-597 unattributed coordinator"), "")
@@ -93,5 +93,67 @@ func TestAgentActorAssignToRoleWithoutOriginatorIsDenied(t *testing.T) {
 	dbfx.QueryRow(t, `SELECT COALESCE(assignee_id::text, '') FROM issue WHERE id = $1`, target).Scan(&assigneeID)
 	if assigneeID == fix.roleID {
 		t.Fatal("a refused Role assignment must not be written to the issue")
+	}
+}
+
+// m1247ShareRole opens the fixture's private Role to the whole workspace or to
+// one member.
+func m1247ShareRole(t *testing.T, roleID, targetType, targetID string) {
+	t.Helper()
+	dbfx.Exec(t, `UPDATE agent SET permission_mode='public_to' WHERE id=$1`, roleID)
+	dbfx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, $2, $3)`, roleID, targetType, targetID)
+}
+
+// M-1247: an unattributed agent can hand work to a public_to workspace Role, by
+// assignment and by @mention, just as it can to a regular Agent. The run keeps
+// no originator. A member-scoped Role stays closed to it.
+func TestUnattributedAgentRoleAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name, targetType, targetID string
+		allowed                    bool
+	}{
+		{name: "workspace Role", targetType: "workspace", targetID: testWorkspaceID, allowed: true},
+		{name: "member-scoped Role", targetType: "member", targetID: testUserID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fix := setupRoleRun(t, 99, true)
+			m1247ShareRole(t, fix.roleID, tc.targetType, tc.targetID)
+			coordinator, sourceTask := m597AgentRun(t, roleTestName("M-1247 coordinator"), "")
+			want := 0
+			if tc.allowed {
+				want = 1
+			}
+
+			// Agent-created issues carry no human anywhere in their provenance.
+			agentIssue := func(title string) string {
+				return dbfx.Issue(t, title+roleTestName(""), testutil.Cols{
+					"status": "todo", "creator_type": "agent", "creator_id": coordinator,
+				})
+			}
+
+			assigned := agentIssue("M-1247 assign ")
+			status := http.StatusForbidden
+			if tc.allowed {
+				status = http.StatusOK
+			}
+			m597AssignAsAgent(t, assigned, fix.roleID, coordinator, sourceTask).Want(status)
+
+			mentioned := agentIssue("M-1247 mention ")
+			req := agentRequest(http.MethodPost, "/api/issues/"+mentioned+"/comments", map[string]any{
+				"content": "[@Role](mention://agent/" + fix.roleID + ") please take this",
+			}, coordinator, sourceTask)
+			testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", mentioned)).Want(http.StatusCreated)
+
+			for way, issueID := range map[string]string{"assign": assigned, "mention": mentioned} {
+				if got := taskCountFor(t, issueID, fix.roleID); got != want {
+					t.Errorf("%s: tasks = %d, want %d", way, got, want)
+				}
+				var attributed int
+				dbfx.QueryRow(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND originator_user_id IS NOT NULL`, issueID).Scan(&attributed)
+				if attributed != 0 {
+					t.Errorf("%s: an unattributed hand-off must not gain an originator", way)
+				}
+			}
+		})
 	}
 }

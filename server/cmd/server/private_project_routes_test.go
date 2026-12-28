@@ -88,6 +88,8 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"questions/{id}":                 {why: "a task-token question answered by the running agent"},
 	"accounts/{accountId}":           {why: "a workspace model account"},
 	"decisions/{kind}":               {why: "a workspace decision category", value: func(*privateRouteFixture) string { return "status" }},
+	"batch/{action}":                 {why: "a fixed wake-batch action name (ack|defer|escalate), not an object inside a project", value: func(*privateRouteFixture) string { return "ack" }},
+	"autopilots/{autopilotId}":       {why: "workspace-owner-only MMX autopilot session policy override gated by mmx_orchestrator_wake (default off)"},
 	"revisions/{revision}":           {why: "a workspace plan revision number"},
 	"tiers/{tierId}":                 {why: "a workspace model tier"},
 	"roles/{roleKey}":                {why: "a workspace tier role key; the tiers using it are what a project could hide"},

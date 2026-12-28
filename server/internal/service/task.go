@@ -9797,6 +9797,9 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 	if qc, ok := s.parseQuickCreateContext(task); ok {
 		return TaskScope{WorkspaceID: qc.WorkspaceID}, nil
 	}
+	if wsID, ok := ParseOrchestratorWakeWorkspaceID(task.Context); ok {
+		return TaskScope{WorkspaceID: wsID}, nil
+	}
 	// Doc discussion runs carry their workspace in the context too, so a run
 	// cancelled by its doc's deletion still resolves. Resolve the doc's
 	// visibility so private (or deleted) doc transcripts stay member-private

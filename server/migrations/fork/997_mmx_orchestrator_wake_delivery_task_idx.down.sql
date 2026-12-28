@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS mmx_orchestrator_wake_delivery_task_idx;

@@ -2816,6 +2816,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		resp.AuthToken = tokenStr
 		resp.RemoteMCPDaemonToken = remoteMCPToken
 		resp.DeliveredCommentIDs = uuidStringsOrEmpty(receipt)
+		h.mmxApplyOrchestratorClaim(r.Context(), &task, &resp)
 		out = append(out, resp)
 	}
 
@@ -5107,6 +5108,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// "prove ownership, then hydrate" structural rather than per-branch
 	// discipline. This final call is the backstop for a task that reached here
 	// without any branch claiming it.
+	h.mmxResolveDirectWakeWorkspace(task, &resp)
 	if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, hasQuickCreate); failure != nil {
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 	}
@@ -5532,6 +5534,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 			skillPayloadBytes = len(skillPayload)
 		}
 	}
+	h.mmxApplyOrchestratorClaim(r.Context(), task, &resp)
 	payloadBytes, _ = writeMeasuredJSON(w, http.StatusOK, map[string]any{"task": resp})
 }
 
@@ -5871,6 +5874,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	mmxApplyQuestionCapability(&resp, req.Capabilities)
+	h.mmxNegotiateOrchestratorSupplement(r.Context(), task, workspaceID, req.Capabilities, &resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -6141,6 +6145,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.mmxOnTaskEnded(r.Context(), *task, workspaceID, "completed", "")
 	h.emitIssueExecutedOnFirstCompletion(r, task)
 
 	// MUL-4195: guarantee at-least-once processing. If a member posted a
@@ -6898,6 +6903,7 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		return
 	}
 	reminder := h.mmxFailedIssueRunReminder(r.Context(), task)
+	h.mmxOnTaskEnded(r.Context(), *task, workspaceID, "failed", req.Error)
 	h.TaskService.NotifyTaskFinishedAndRestampTiers(r.Context(), *task)
 
 	// Best-effort revoke of the mat_ task token minted at claim. Same
@@ -7504,6 +7510,7 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("task cancelled by user", "task_id", taskID, "issue_id", uuidToString(task.IssueID))
 	h.mmxCleanupAgentTaskRun(r.Context(), task.ID)
+	h.mmxOnTaskEnded(r.Context(), *task, workspaceID, "cancelled", "")
 	if task.IssueID.Valid {
 		h.recordIssueActivity(r.Context(), issue.WorkspaceID, task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
 			"task_id":  uuidToString(task.ID),
