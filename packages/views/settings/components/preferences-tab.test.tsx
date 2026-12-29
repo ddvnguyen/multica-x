@@ -15,6 +15,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
 import enAuth from "../../locales/en/auth.json";
 import enSettings from "../../locales/en/settings.json";
+import enMoct from "../../locales/en/moct.json";
 import { IssueOpeningCapabilityProvider } from "../../issues/surface/issue-opening-capability";
 
 const navigationState = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
@@ -114,7 +115,7 @@ import {
 } from "@multica/core/issues/stores/issue-create-settings-store";
 
 const TEST_RESOURCES = {
-  en: { common: enCommon, auth: enAuth, settings: enSettings },
+  en: { common: enCommon, auth: enAuth, settings: enSettings, moct: enMoct },
 };
 
 function I18nWrapper({ children }: { children: ReactNode }) {

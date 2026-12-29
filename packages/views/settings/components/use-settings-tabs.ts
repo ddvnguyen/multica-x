@@ -131,6 +131,7 @@ export function useVisibleSettingsTabs({
   tabByValue: ReadonlyMap<string, VisibleSettingsTab>;
 } {
   const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const workspace = useCurrentWorkspace();
   const workspaceName = workspace?.name ?? t(($) => $.page.workspace_fallback);
   const pluginsEnabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
@@ -262,7 +263,7 @@ export function useVisibleSettingsTabs({
               entry("mcp", t(($) => $.page.tabs.mcp), Server, {
                 adminOnly: true,
               }),
-              entry("tiers", t(($) => $.page.tabs.tiers), Layers, {
+              entry("tiers", tMoct(($) => $.settings.page.tabs.tiers), Layers, {
                 wide: true,
                 adminOnly: true,
               }),
@@ -319,6 +320,7 @@ export function useVisibleSettingsTabs({
     secretScanning,
     secretScanningLabel,
     t,
+    tMoct,
     voiceInputAvailable,
     workspaceName,
   ]);

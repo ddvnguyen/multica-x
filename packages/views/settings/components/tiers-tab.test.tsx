@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enSettings from "../../locales/en/settings.json";
+import enMoct from "../../locales/en/moct.json";
 import enAgents from "../../locales/en/agents.json";
 import enCommon from "../../locales/en/common.json";
 import enIssues from "../../locales/en/issues.json";
@@ -226,6 +227,7 @@ import { TiersTab } from "./tiers-tab";
 const TEST_RESOURCES = {
   en: {
     settings: enSettings,
+    moct: enMoct,
     agents: enAgents,
     common: enCommon,
     issues: enIssues,

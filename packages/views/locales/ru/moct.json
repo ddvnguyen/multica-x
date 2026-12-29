@@ -651,6 +651,32 @@
       "closes_barrier": "Закрывает барьеры этапов",
       "closes_barrier_hint": "Когда задача достигает этого статуса, подзадачи следующих этапов перестают ждать. Ручные блокировки закрываются только в Done или Cancelled. Изменение не обновляет существующие задачи; назначенные уведомления о блокировках проверяются при следующем запуске.",
       "closes_barrier_failed": "Не удалось сохранить настройку барьеров."
+    },
+    "issue": {
+      "opening": {
+        "dialog": "Диалог"
+      }
+    },
+    "properties": {
+      "create_form": {
+        "title": "Форма новой задачи",
+        "description": "Выберите, какие пользовательские свойства отображаются в ручной форме новой задачи, в каком порядке и какие обязательны.",
+        "empty": "Создайте свойство, чтобы настроить форму новой задачи.",
+        "show": "Показывать",
+        "required": "Обязательное",
+        "show_aria": "Показывать {{name}} в форме новой задачи",
+        "required_aria": "Сделать {{name}} обязательным в форме новой задачи",
+        "move_up": "Переместить {{name}} вверх",
+        "move_down": "Переместить {{name}} вниз",
+        "saved": "Форма новой задачи сохранена.",
+        "save_failed": "Не удалось сохранить форму новой задачи."
+      }
+    },
+    "tiers": {
+      "ceiling_label": "Resume ceiling (tokens)",
+      "ceiling_placeholder": "Model default",
+      "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
+      "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
     }
   },
   "inbox": {

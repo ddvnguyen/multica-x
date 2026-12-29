@@ -126,18 +126,18 @@ function TierMemberChip({
   member: ModelTierMember;
   tierId: string;
 }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const cooling = cooldownClock(member.cooldown_until);
   return (
     <span
       data-testid={`tier-member-${tierId}-${member.id}`}
       title={
         cooling
-          ? t(($) => $.tiers.member_cooling_until, { time: cooling })
+          ? t(($) => $.settings.tiers.member_cooling_until, { time: cooling })
           : [
               member.runtime_id
                 ? null
-                : t(($) => $.tiers.member_unbound),
+                : t(($) => $.settings.tiers.member_unbound),
               member.thinking_level || null,
               `×${member.provider_slots}`,
             ]
@@ -192,7 +192,7 @@ function TierRow({
   movePending: boolean;
   clearPending: boolean;
 }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const coolingUntil = cooldownClock(tier.cooldown_until);
   // The tier row mirrors one member; another member of the same tier can be
   // cooling alone, so the clear action must follow the members too (M-772).
@@ -216,23 +216,23 @@ function TierRow({
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="truncate font-medium">{tier.name}</span>
           {!tier.enabled && (
-            <Badge variant="secondary">{t(($) => $.tiers.disabled_badge)}</Badge>
+            <Badge variant="secondary">{t(($) => $.settings.tiers.disabled_badge)}</Badge>
           )}
           {autoPick ? (
             <Badge
               variant="outline"
               data-testid={`tier-auto-pick-${tier.id}`}
-              title={t(($) => $.tiers.auto_pick_hint)}
+              title={t(($) => $.settings.tiers.auto_pick_hint)}
             >
-              {t(($) => $.tiers.auto_pick_badge)}
+              {t(($) => $.settings.tiers.auto_pick_badge)}
             </Badge>
           ) : (
             <Badge
               variant="outline"
               data-testid={`tier-auto-pick-${tier.id}`}
-              title={t(($) => $.tiers.manual_hint)}
+              title={t(($) => $.settings.tiers.manual_hint)}
             >
-              {t(($) => $.tiers.auto_pick_badge_manual)}
+              {t(($) => $.settings.tiers.auto_pick_badge_manual)}
             </Badge>
           )}
           {autoPick && (tier.quality == null || tier.cost == null) && (
@@ -240,23 +240,23 @@ function TierRow({
               variant="outline"
               className="text-warning"
               data-testid={`tier-unrated-${tier.id}`}
-              title={t(($) => $.tiers.unrated_hint)}
+              title={t(($) => $.settings.tiers.unrated_hint)}
             >
-              {t(($) => $.tiers.unrated_badge)}
+              {t(($) => $.settings.tiers.unrated_badge)}
             </Badge>
           )}
           {(tier.roles ?? []).length === 0 && (
             <Badge variant="secondary">
-              {t(($) => $.tiers.unconfigured_badge)}
+              {t(($) => $.settings.tiers.unconfigured_badge)}
             </Badge>
           )}
           {coolingUntil && (
             <Badge
               variant="outline"
               data-testid={`tier-cooldown-${tier.id}`}
-              title={t(($) => $.tiers.cooling_down_hint)}
+              title={t(($) => $.settings.tiers.cooling_down_hint)}
             >
-              {t(($) => $.tiers.cooling_down_until, { time: coolingUntil })}
+              {t(($) => $.settings.tiers.cooling_down_until, { time: coolingUntil })}
             </Badge>
           )}
         </div>
@@ -281,7 +281,7 @@ function TierRow({
               data-testid={`tier-no-members-${tier.id}`}
               className="text-caption text-muted-foreground"
             >
-              {t(($) => $.tiers.members_empty)}
+              {t(($) => $.settings.tiers.members_empty)}
             </span>
           ) : (
             members.map((member) => (
@@ -301,7 +301,7 @@ function TierRow({
             size="sm"
             disabled={position === 0 || movePending}
             onClick={() => onMove(-1)}
-            aria-label={t(($) => $.tiers.move_up, { name: tier.name })}
+            aria-label={t(($) => $.settings.tiers.move_up, { name: tier.name })}
           >
             ↑
           </Button>
@@ -310,7 +310,7 @@ function TierRow({
             size="sm"
             disabled={position === total - 1 || movePending}
             onClick={() => onMove(1)}
-            aria-label={t(($) => $.tiers.move_down, { name: tier.name })}
+            aria-label={t(($) => $.settings.tiers.move_down, { name: tier.name })}
           >
             ↓
           </Button>
@@ -319,18 +319,18 @@ function TierRow({
               variant="ghost"
               size="sm"
               data-testid={`tier-clear-cooldown-${tier.id}`}
-              title={t(($) => $.tiers.clear_cooldown_hint)}
+              title={t(($) => $.settings.tiers.clear_cooldown_hint)}
               disabled={clearPending}
               onClick={onClearCooldown}
             >
-              {t(($) => $.tiers.clear_cooldown_action)}
+              {t(($) => $.settings.tiers.clear_cooldown_action)}
             </Button>
           )}
           <Button variant="ghost" size="sm" onClick={onEdit}>
-            {t(($) => $.tiers.edit_action)}
+            {t(($) => $.settings.tiers.edit_action)}
           </Button>
           <Button variant="ghost" size="sm" onClick={onDelete}>
-            {t(($) => $.tiers.remove_action)}
+            {t(($) => $.settings.tiers.remove_action)}
           </Button>
         </div>
       )}
@@ -370,7 +370,7 @@ function TierRolesDialog({
   roleLabel: (key: string) => string;
   onClose: () => void;
 }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const createRole = useCreateTierRole(wsId);
   const renameRole = useRenameTierRole(wsId);
   const deleteRole = useDeleteTierRole(wsId);
@@ -388,7 +388,7 @@ function TierRolesDialog({
     setKeyError("");
     const key = newKey.trim().toLowerCase();
     if (!TIER_ROLE_KEY_PATTERN.test(key)) {
-      setKeyError(t(($) => $.tiers.role_key_invalid));
+      setKeyError(t(($) => $.settings.tiers.role_key_invalid));
       return;
     }
     try {
@@ -397,8 +397,8 @@ function TierRolesDialog({
     } catch (e) {
       setKeyError(
         e instanceof ApiError && e.status === 409
-          ? t(($) => $.tiers.role_exists)
-          : t(($) => $.tiers.role_save_failed),
+          ? t(($) => $.settings.tiers.role_exists)
+          : t(($) => $.settings.tiers.role_save_failed),
       );
     }
   };
@@ -407,7 +407,7 @@ function TierRolesDialog({
     setError("");
     const next = renameValue.trim().toLowerCase();
     if (!TIER_ROLE_KEY_PATTERN.test(next)) {
-      setError(t(($) => $.tiers.role_key_invalid));
+      setError(t(($) => $.settings.tiers.role_key_invalid));
       return;
     }
     if (next === key) {
@@ -420,8 +420,8 @@ function TierRolesDialog({
     } catch (e) {
       setError(
         e instanceof ApiError && e.status === 409
-          ? t(($) => $.tiers.role_exists)
-          : t(($) => $.tiers.role_save_failed),
+          ? t(($) => $.settings.tiers.role_exists)
+          : t(($) => $.settings.tiers.role_save_failed),
       );
     }
   };
@@ -431,13 +431,13 @@ function TierRolesDialog({
     try {
       await deleteRole.mutateAsync(key);
       setDeleting(null);
-      toast.success(t(($) => $.tiers.role_deleted_toast));
+      toast.success(t(($) => $.settings.tiers.role_deleted_toast));
     } catch (e) {
       if (apiErrorCode(e) === "role_in_use") {
-        setError(t(($) => $.tiers.role_in_use));
+        setError(t(($) => $.settings.tiers.role_in_use));
         return;
       }
-      setError(t(($) => $.tiers.role_save_failed));
+      setError(t(($) => $.settings.tiers.role_save_failed));
     }
   };
 
@@ -445,15 +445,15 @@ function TierRolesDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent data-testid="tier-roles-dialog" className="sm:max-w-[520px]">
         <DialogHeader>
-          <DialogTitle>{t(($) => $.tiers.roles_dialog_title)}</DialogTitle>
+          <DialogTitle>{t(($) => $.settings.tiers.roles_dialog_title)}</DialogTitle>
         </DialogHeader>
         <p className="text-caption text-muted-foreground">
-          {t(($) => $.tiers.roles_dialog_description)}
+          {t(($) => $.settings.tiers.roles_dialog_description)}
         </p>
         <ul className="divide-y rounded-md border">
           {roles.length === 0 ? (
             <li className="px-3 py-3 text-body text-muted-foreground">
-              {t(($) => $.tiers.roles_empty)}
+              {t(($) => $.settings.tiers.roles_empty)}
             </li>
           ) : (
             roles.map((entry) => (
@@ -467,7 +467,7 @@ function TierRolesDialog({
                     <Input
                       autoFocus
                       value={renameValue}
-                      aria-label={t(($) => $.tiers.role_rename_input)}
+                      aria-label={t(($) => $.settings.tiers.role_rename_input)}
                       data-testid="tier-role-rename-input"
                       onChange={(e) => setRenameValue(e.target.value)}
                       onKeyDown={(e) => {
@@ -480,7 +480,7 @@ function TierRolesDialog({
                       disabled={pending}
                       onClick={() => void handleRename(entry.key)}
                     >
-                      {t(($) => $.tiers.role_save)}
+                      {t(($) => $.settings.tiers.role_save)}
                     </Button>
                     <Button
                       size="sm"
@@ -488,13 +488,13 @@ function TierRolesDialog({
                       disabled={pending}
                       onClick={() => setRenaming(null)}
                     >
-                      {t(($) => $.tiers.cancel)}
+                      {t(($) => $.settings.tiers.cancel)}
                     </Button>
                   </div>
                 ) : deleting === entry.key ? (
                   <div className="flex flex-1 items-center justify-between gap-2">
                     <p className="text-body">
-                      {t(($) => $.tiers.role_delete_confirm, {
+                      {t(($) => $.settings.tiers.role_delete_confirm, {
                         name: roleLabel(entry.key),
                       })}
                     </p>
@@ -506,7 +506,7 @@ function TierRolesDialog({
                         disabled={pending}
                         onClick={() => void handleDelete(entry.key)}
                       >
-                        {t(($) => $.tiers.remove_action)}
+                        {t(($) => $.settings.tiers.remove_action)}
                       </Button>
                       <Button
                         size="sm"
@@ -514,7 +514,7 @@ function TierRolesDialog({
                         disabled={pending}
                         onClick={() => setDeleting(null)}
                       >
-                        {t(($) => $.tiers.cancel)}
+                        {t(($) => $.settings.tiers.cancel)}
                       </Button>
                     </div>
                   </div>
@@ -532,7 +532,7 @@ function TierRolesDialog({
                       <Button
                         size="sm"
                         variant="ghost"
-                        aria-label={t(($) => $.tiers.role_rename, {
+                        aria-label={t(($) => $.settings.tiers.role_rename, {
                           name: roleLabel(entry.key),
                         })}
                         disabled={pending}
@@ -541,18 +541,18 @@ function TierRolesDialog({
                           setRenameValue(entry.key);
                         }}
                       >
-                        {t(($) => $.tiers.role_rename_action)}
+                        {t(($) => $.settings.tiers.role_rename_action)}
                       </Button>
                       <Button
                         size="sm"
                         variant="ghost"
-                        aria-label={t(($) => $.tiers.role_tag_remove, {
+                        aria-label={t(($) => $.settings.tiers.role_tag_remove, {
                           name: roleLabel(entry.key),
                         })}
                         disabled={pending}
                         onClick={() => setDeleting(entry.key)}
                       >
-                        {t(($) => $.tiers.remove_action)}
+                        {t(($) => $.settings.tiers.remove_action)}
                       </Button>
                     </div>
                   </>
@@ -563,12 +563,12 @@ function TierRolesDialog({
         </ul>
         <div className="flex items-end gap-2">
           <div className="flex-1 space-y-1.5">
-            <Label htmlFor="tier-role-new">{t(($) => $.tiers.role_add)}</Label>
+            <Label htmlFor="tier-role-new">{t(($) => $.settings.tiers.role_add)}</Label>
             <Input
               id="tier-role-new"
               data-testid="tier-role-new"
               value={newKey}
-              placeholder={t(($) => $.tiers.role_key_placeholder)}
+              placeholder={t(($) => $.settings.tiers.role_key_placeholder)}
               onChange={(e) => setNewKey(e.target.value)}
               onKeyDown={(e) => {
                 if (isImeComposing(e)) return;
@@ -580,13 +580,13 @@ function TierRolesDialog({
             )}
           </div>
           <Button disabled={pending} onClick={() => void handleCreate()}>
-            {t(($) => $.tiers.role_add)}
+            {t(($) => $.settings.tiers.role_add)}
           </Button>
         </div>
         {error && <p className="text-body text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
-            {t(($) => $.tiers.cancel)}
+            {t(($) => $.settings.tiers.cancel)}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -595,7 +595,7 @@ function TierRolesDialog({
 }
 
 export function TiersTab() {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const { role } = useCurrentMember(wsId);
@@ -615,9 +615,9 @@ export function TiersTab() {
     selectedRole && roles.includes(selectedRole) ? selectedRole : roles[0]!;
   const roleLabels = useMemo<Record<string, string>>(
     () => ({
-      architect: t(($) => $.tiers.role_architect),
-      management: t(($) => $.tiers.role_management),
-      engineer: t(($) => $.tiers.role_engineer),
+      architect: t(($) => $.settings.tiers.role_architect),
+      management: t(($) => $.settings.tiers.role_management),
+      engineer: t(($) => $.settings.tiers.role_engineer),
     }),
     [t],
   );
@@ -675,8 +675,8 @@ export function TiersTab() {
   // the cooldown on failure, which the toast copy makes explicit.
   const handleClearCooldown = (tier: ModelTier) => {
     clearCooldown.mutate(tier.id, {
-      onSuccess: () => toast.success(t(($) => $.tiers.cleared_toast)),
-      onError: () => toast.error(t(($) => $.tiers.clear_failed_toast)),
+      onSuccess: () => toast.success(t(($) => $.settings.tiers.cleared_toast)),
+      onError: () => toast.error(t(($) => $.settings.tiers.clear_failed_toast)),
     });
   };
 
@@ -693,17 +693,17 @@ export function TiersTab() {
     try {
       await reorderTiers.mutateAsync({ ids: next, role: activeRole });
     } catch {
-      toast.error(t(($) => $.tiers.reorder_failed_toast));
+      toast.error(t(($) => $.settings.tiers.reorder_failed_toast));
     }
   };
 
   return (
     <SettingsTab
-      title={t(($) => $.tiers.title)}
-      description={t(($) => $.tiers.description)}
+      title={t(($) => $.settings.tiers.title)}
+      description={t(($) => $.settings.tiers.description)}
       scope="workspace"
     >
-      <SettingsSection title={t(($) => $.tiers.list_title)}>
+      <SettingsSection title={t(($) => $.settings.tiers.list_title)}>
         <SettingsCard>
           {!canManage && <SettingsReadOnlyNotice wsId={wsId} />}
           <Tabs
@@ -713,7 +713,7 @@ export function TiersTab() {
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
               <TabsList
-                aria-label={t(($) => $.tiers.role_tabs_label)}
+                aria-label={t(($) => $.settings.tiers.role_tabs_label)}
                 data-testid="tier-role-tabs"
               >
                 {roles.map((entry) => (
@@ -733,10 +733,10 @@ export function TiersTab() {
                     data-testid="tier-manage-roles"
                     onClick={() => setRolesOpen(true)}
                   >
-                    {t(($) => $.tiers.manage_roles)}
+                    {t(($) => $.settings.tiers.manage_roles)}
                   </Button>
                   <Button onClick={() => openEditor(null)}>
-                    {t(($) => $.tiers.add_tier)}
+                    {t(($) => $.settings.tiers.add_tier)}
                   </Button>
                 </div>
               )}
@@ -744,17 +744,17 @@ export function TiersTab() {
             <TabsContent value={activeRole} className="min-h-0">
               {tiersQuery.isLoading ? (
                 <p className="px-4 py-6 text-body text-muted-foreground">
-                  {t(($) => $.tiers.loading)}
+                  {t(($) => $.settings.tiers.loading)}
                 </p>
               ) : tiers.length === 0 ? (
                 <div className="space-y-2 px-4 py-6">
                   <p className="font-medium">
-                    {t(($) => $.tiers.empty_role_title, {
+                    {t(($) => $.settings.tiers.empty_role_title, {
                       role: roleLabel(activeRole),
                     })}
                   </p>
                   <p className="text-body text-muted-foreground">
-                    {t(($) => $.tiers.empty_description)}
+                    {t(($) => $.settings.tiers.empty_description)}
                   </p>
                 </div>
               ) : (
@@ -828,33 +828,33 @@ export function TiersTab() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t(($) => $.tiers.delete_title)}
+              {t(($) => $.settings.tiers.delete_title)}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {deletingTier
-                ? t(($) => $.tiers.delete_description, {
+                ? t(($) => $.settings.tiers.delete_description, {
                     name: deletingTier.name,
                   })
                 : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t(($) => $.tiers.cancel)}</AlertDialogCancel>
+            <AlertDialogCancel>{t(($) => $.settings.tiers.cancel)}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 if (!deletingTier) return;
                 deleteTier.mutate(deletingTier.id, {
                   onSuccess: () => {
-                    toast.success(t(($) => $.tiers.removed_toast));
+                    toast.success(t(($) => $.settings.tiers.removed_toast));
                     setDeletingTier(null);
                   },
                   onError: () => {
-                    toast.error(t(($) => $.tiers.remove_failed_toast));
+                    toast.error(t(($) => $.settings.tiers.remove_failed_toast));
                   },
                 });
               }}
             >
-              {t(($) => $.tiers.delete_confirm)}
+              {t(($) => $.settings.tiers.delete_confirm)}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -976,7 +976,7 @@ function TierEditorDialog({
   updateMember: TierMemberUpdateMutation;
   deleteMember: TierMemberDeleteMutation;
 }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const [name, setName] = useState(tier?.name ?? "");
   const [cost, setCost] = useState(tier?.cost ?? "");
   const [quality, setQuality] = useState(
@@ -1206,14 +1206,14 @@ function TierEditorDialog({
     if (rows === null) return;
     const nextErrors: Record<string, string> = {};
     if (!/^[a-z0-9][a-z0-9._|()[\]-]*$/.test(name.trim()) || name.trim().length > 40)
-      nextErrors.name = t(($) => $.tiers.name_required);
+      nextErrors.name = t(($) => $.settings.tiers.name_required);
     if (!clearQuality && quality.trim() !== "") {
       const q = Number(quality);
       if (!Number.isInteger(q) || q < 0 || q > 100)
-        nextErrors.quality = t(($) => $.tiers.quality_invalid);
+        nextErrors.quality = t(($) => $.settings.tiers.quality_invalid);
     }
     if (cost.trim() !== "" && !Number.isFinite(Number(cost)))
-      nextErrors.cost = t(($) => $.tiers.cost_invalid);
+      nextErrors.cost = t(($) => $.settings.tiers.cost_invalid);
     // M-959: every filled cost-parameter must be a non-negative number;
     // the warm discount is a fraction.
     const costParams: Array<[string, string]> =
@@ -1226,21 +1226,21 @@ function TierEditorDialog({
       if (value.trim() === "") continue;
       const n = Number(value);
       if (!Number.isFinite(n) || n < 0 || (key === "warm" && n > 1))
-        nextErrors["cost-" + key] = t(($) => $.tiers.cost_invalid);
+        nextErrors["cost-" + key] = t(($) => $.settings.tiers.cost_invalid);
     }
     const ctx = Number(ctxMax);
     if (!Number.isInteger(ctx) || ctx < 1024 || ctx > 2000000)
-      nextErrors.ctx = t(($) => $.tiers.ctx_invalid);
+      nextErrors.ctx = t(($) => $.settings.tiers.ctx_invalid);
     const pct = Number(compactPct);
     if (!Number.isInteger(pct) || pct < 1 || pct > 100)
-      nextErrors.compact = t(($) => $.tiers.compact_invalid);
+      nextErrors.compact = t(($) => $.settings.tiers.compact_invalid);
     const ceilingValue = ceiling.trim() === "" ? null : Number(ceiling);
     if (
       ceilingValue !== null &&
       (!Number.isInteger(ceilingValue) || ceilingValue < 1024 || ceilingValue > 10000000)
     )
-      nextErrors.ceiling = t(($) => $.tiers.ceiling_invalid);
-    if (rows.length === 0) nextErrors.members = t(($) => $.tiers.members_empty);
+      nextErrors.ceiling = t(($) => $.settings.tiers.ceiling_invalid);
+    if (rows.length === 0) nextErrors.members = t(($) => $.settings.tiers.members_empty);
     rows.forEach((row, index) => {
       const selectedProvider = runtimes.find(
         (runtime) => runtime.id === row.runtimeId,
@@ -1250,16 +1250,16 @@ function TierEditorDialog({
         !row.model.trim() ||
         (!row.runtimeId && row.requiresRuntime)
       )
-        nextErrors[`member-${row.key}`] = t(($) => $.tiers.member_required);
+        nextErrors[`member-${row.key}`] = t(($) => $.settings.tiers.member_required);
       const rowSlots = Number(row.providerSlots);
       if (!Number.isInteger(rowSlots) || rowSlots < 1)
         nextErrors[`member-slots-${row.key}`] = t(
-          ($) => $.tiers.member_invalid_slots,
+          ($) => $.settings.tiers.member_invalid_slots,
         );
       const rowResume = Number(row.resumeConcurrency);
       if (!Number.isInteger(rowResume) || rowResume < 0)
         nextErrors[`member-resume-${row.key}`] = t(
-          ($) => $.tiers.member_invalid_resume,
+          ($) => $.settings.tiers.member_invalid_resume,
         );
       void index;
     });
@@ -1349,7 +1349,7 @@ function TierEditorDialog({
       if (tier) {
         await updateTier.mutateAsync({ tierId: tier.id, ...profile });
         await reconcileMembers(tier.id, rows, membersQuery.data ?? []);
-        toast.success(t(($) => $.tiers.updated_toast));
+        toast.success(t(($) => $.settings.tiers.updated_toast));
       } else {
         // The create endpoint still needs the profile's first model, and the
         // server backfills member 0 from it; the rest are added below.
@@ -1369,31 +1369,31 @@ function TierEditorDialog({
           provider_slots: costModel === "hour_quota" ? 1 : Number(first.providerSlots),
         });
         await reconcileMembers(created.id, rows.slice(1), [], 1);
-        toast.success(t(($) => $.tiers.added_toast));
+        toast.success(t(($) => $.settings.tiers.added_toast));
       }
       onSaved();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         setFieldErrors((prev) => ({
           ...prev,
-          name: t(($) => $.tiers.name_taken),
+          name: t(($) => $.settings.tiers.name_taken),
         }));
         return;
       }
       // M-826: surface the server's 4xx message (e.g. an antigravity-only
       // custom_args rejection) instead of always showing the generic toast.
-      setError(clientErrorMessage(e) ?? t(($) => $.tiers.save_failed_toast));
+      setError(clientErrorMessage(e) ?? t(($) => $.settings.tiers.save_failed_toast));
     }
   };
 
   const quotaOptions = [
-    { kind: "free_daily", label: t(($) => $.tiers.quota_free_daily) },
-    { kind: "free", label: t(($) => $.tiers.quota_free) },
-    { kind: "local", label: t(($) => $.tiers.quota_local) },
-    { kind: "quota_5_hours", label: t(($) => $.tiers.quota_5_hours) },
-    { kind: "quota_daily", label: t(($) => $.tiers.quota_daily) },
-    { kind: "quota_weekly", label: t(($) => $.tiers.quota_weekly) },
-    { kind: "quota_monthly", label: t(($) => $.tiers.quota_monthly) },
+    { kind: "free_daily", label: t(($) => $.settings.tiers.quota_free_daily) },
+    { kind: "free", label: t(($) => $.settings.tiers.quota_free) },
+    { kind: "local", label: t(($) => $.settings.tiers.quota_local) },
+    { kind: "quota_5_hours", label: t(($) => $.settings.tiers.quota_5_hours) },
+    { kind: "quota_daily", label: t(($) => $.settings.tiers.quota_daily) },
+    { kind: "quota_weekly", label: t(($) => $.settings.tiers.quota_weekly) },
+    { kind: "quota_monthly", label: t(($) => $.settings.tiers.quota_monthly) },
   ];
   const quotaLabel = (kind: string) =>
     quotaOptions.find((entry) => entry.kind === kind)?.label ?? kind;
@@ -1435,8 +1435,8 @@ function TierEditorDialog({
         <DialogHeader>
           <DialogTitle>
             {tier
-              ? t(($) => $.tiers.edit_title)
-              : t(($) => $.tiers.add_title)}
+              ? t(($) => $.settings.tiers.edit_title)
+              : t(($) => $.settings.tiers.add_title)}
           </DialogTitle>
         </DialogHeader>
         <div
@@ -1444,7 +1444,7 @@ function TierEditorDialog({
           className="-mx-1 min-h-0 space-y-5 overflow-y-auto px-1 pb-1"
         >
           <p className="text-caption text-muted-foreground">
-            {t(($) => $.tiers.editor_description)}
+            {t(($) => $.settings.tiers.editor_description)}
           </p>
 
           {/* M-498: Enabled sits at the top next to the name. Everything else
@@ -1453,13 +1453,13 @@ function TierEditorDialog({
               stay live. */}
           <div className="grid grid-cols-2 items-start gap-4 md:grid-cols-4">
             <div className="col-span-2 space-y-1.5 md:col-span-3">
-              <Label htmlFor="tier-name">{t(($) => $.tiers.name_label)}</Label>
+              <Label htmlFor="tier-name">{t(($) => $.settings.tiers.name_label)}</Label>
               <Input
                 id="tier-name"
                 value={name}
                 disabled={!enabled}
                 onChange={(e) => setName(e.target.value)}
-                placeholder={t(($) => $.tiers.name_placeholder)}
+                placeholder={t(($) => $.settings.tiers.name_placeholder)}
               />
               {fieldErrors.name && (
                 <p className="text-caption text-destructive">
@@ -1469,7 +1469,7 @@ function TierEditorDialog({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="tier-enabled">
-                {t(($) => $.tiers.enabled_label)}
+                {t(($) => $.settings.tiers.enabled_label)}
               </Label>
               <div className="flex h-9 items-center">
                 <Switch
@@ -1480,7 +1480,7 @@ function TierEditorDialog({
                 />
               </div>
               <p className="text-caption text-muted-foreground">
-                {t(($) => $.tiers.enabled_hint)}
+                {t(($) => $.settings.tiers.enabled_hint)}
               </p>
             </div>
           </div>
@@ -1492,13 +1492,13 @@ function TierEditorDialog({
           >
           <div className="grid gap-4 md:grid-cols-3">
             <div className="space-y-1.5">
-              <Label htmlFor="tier-cost">{t(($) => $.tiers.cost_label)}</Label>
+              <Label htmlFor="tier-cost">{t(($) => $.settings.tiers.cost_label)}</Label>
               <Input
                 id="tier-cost"
                 inputMode="decimal"
                 value={cost}
                 onChange={(e) => setCost(e.target.value)}
-                placeholder={t(($) => $.tiers.optional_placeholder)}
+                placeholder={t(($) => $.settings.tiers.optional_placeholder)}
               />
               {fieldErrors.cost && (
                 <p className="text-caption text-destructive">
@@ -1508,7 +1508,7 @@ function TierEditorDialog({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="tier-quality">
-                {t(($) => $.tiers.quality_label)}
+                {t(($) => $.settings.tiers.quality_label)}
               </Label>
               <Input
                 id="tier-quality"
@@ -1528,7 +1528,7 @@ function TierEditorDialog({
                     checked={clearQuality}
                     onCheckedChange={(v) => setClearQuality(v === true)}
                   />
-                  {t(($) => $.tiers.quality_clear)}
+                  {t(($) => $.settings.tiers.quality_clear)}
                 </label>
               )}
               {fieldErrors.quality && (
@@ -1539,13 +1539,13 @@ function TierEditorDialog({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="tier-service">
-                {t(($) => $.tiers.service_label)}
+                {t(($) => $.settings.tiers.service_label)}
               </Label>
               <Input
                 id="tier-service"
                 value={serviceTier}
                 onChange={(e) => setServiceTier(e.target.value)}
-                placeholder={t(($) => $.tiers.optional_placeholder)}
+                placeholder={t(($) => $.settings.tiers.optional_placeholder)}
               />
             </div>
           </div>
@@ -1554,7 +1554,7 @@ function TierEditorDialog({
           <div className="space-y-3" data-testid="tier-cost-model">
             <div className="space-y-1.5">
               <Label htmlFor="tier-cost-model-select">
-                {t(($) => $.tiers.cost_model_label)}
+                {t(($) => $.settings.tiers.cost_model_label)}
               </Label>
               <select
                 id="tier-cost-model-select"
@@ -1563,36 +1563,36 @@ function TierEditorDialog({
                 value={costModel}
                 onChange={(event) => setCostModel(event.target.value)}
               >
-                <option value="token_quota">{t(($) => $.tiers.cost_model_token)}</option>
-                <option value="hour_quota">{t(($) => $.tiers.cost_model_hour)}</option>
-                <option value="local_power">{t(($) => $.tiers.cost_model_local)}</option>
+                <option value="token_quota">{t(($) => $.settings.tiers.cost_model_token)}</option>
+                <option value="hour_quota">{t(($) => $.settings.tiers.cost_model_hour)}</option>
+                <option value="local_power">{t(($) => $.settings.tiers.cost_model_local)}</option>
               </select>
             </div>
             {costModel === "token_quota" && (
               <div className="grid gap-4 md:grid-cols-3">
-                {costField("tier-cost-input", t(($) => $.tiers.cost_input_per_1m), costInputPer1m, setCostInputPer1m, "3")}
-                {costField("tier-cost-output", t(($) => $.tiers.cost_output_per_1m), costOutputPer1m, setCostOutputPer1m, "15")}
-                {costField("tier-cost-cache-read", t(($) => $.tiers.cost_cache_read_per_1m), costCacheReadPer1m, setCostCacheReadPer1m, "0.30")}
-                {costField("tier-cost-cache-write", t(($) => $.tiers.cost_cache_write_per_1m), costCacheWritePer1m, setCostCacheWritePer1m, "3.75")}
-                {costField("tier-cost-warm-discount", t(($) => $.tiers.cost_warm_discount), costWarmDiscount, setCostWarmDiscount, "0.75")}
+                {costField("tier-cost-input", t(($) => $.settings.tiers.cost_input_per_1m), costInputPer1m, setCostInputPer1m, "3")}
+                {costField("tier-cost-output", t(($) => $.settings.tiers.cost_output_per_1m), costOutputPer1m, setCostOutputPer1m, "15")}
+                {costField("tier-cost-cache-read", t(($) => $.settings.tiers.cost_cache_read_per_1m), costCacheReadPer1m, setCostCacheReadPer1m, "0.30")}
+                {costField("tier-cost-cache-write", t(($) => $.settings.tiers.cost_cache_write_per_1m), costCacheWritePer1m, setCostCacheWritePer1m, "3.75")}
+                {costField("tier-cost-warm-discount", t(($) => $.settings.tiers.cost_warm_discount), costWarmDiscount, setCostWarmDiscount, "0.75")}
               </div>
             )}
             {costModel === "hour_quota" && (
               <div className="space-y-3">
                 <div className="grid gap-4 md:grid-cols-3">
-                  {costField("tier-cost-window", t(($) => $.tiers.cost_window_minutes), costWindowMinutes, setCostWindowMinutes, "60")}
-                  {costField("tier-cost-credit", t(($) => $.tiers.cost_credit_usd), costCreditUsd, setCostCreditUsd, "1.50")}
-                  {costField("tier-cost-min-remaining", t(($) => $.tiers.cost_min_remaining), costMinRemaining, setCostMinRemaining, "5")}
+                  {costField("tier-cost-window", t(($) => $.settings.tiers.cost_window_minutes), costWindowMinutes, setCostWindowMinutes, "60")}
+                  {costField("tier-cost-credit", t(($) => $.settings.tiers.cost_credit_usd), costCreditUsd, setCostCreditUsd, "1.50")}
+                  {costField("tier-cost-min-remaining", t(($) => $.settings.tiers.cost_min_remaining), costMinRemaining, setCostMinRemaining, "5")}
                 </div>
                 <p className="text-caption text-muted-foreground">
-                  {t(($) => $.tiers.cost_model_hour_hint)}
+                  {t(($) => $.settings.tiers.cost_model_hour_hint)}
                 </p>
               </div>
             )}
             {costModel === "local_power" && (
               <div className="grid gap-4 md:grid-cols-2">
-                {costField("tier-cost-watts", t(($) => $.tiers.cost_power_watts), costPowerWatts, setCostPowerWatts, "300")}
-                {costField("tier-cost-kwh", t(($) => $.tiers.cost_kwh_rate), costKwhRate, setCostKwhRate, "0.15")}
+                {costField("tier-cost-watts", t(($) => $.settings.tiers.cost_power_watts), costPowerWatts, setCostPowerWatts, "300")}
+                {costField("tier-cost-kwh", t(($) => $.settings.tiers.cost_kwh_rate), costKwhRate, setCostKwhRate, "0.15")}
               </div>
             )}
           </div>
@@ -1602,14 +1602,14 @@ function TierEditorDialog({
                 come from the workspace registry, so a custom role is
                 assignable without a code change. */}
             <div className="space-y-1.5" data-testid="tier-roles-select">
-              <Label>{t(($) => $.tiers.roles_label)}</Label>
+              <Label>{t(($) => $.settings.tiers.roles_label)}</Label>
               <div className="flex flex-wrap items-center gap-1.5">
                 {roles.length === 0 ? (
                   <span
                     data-testid="tier-roles-none"
                     className="text-body text-muted-foreground"
                   >
-                    {t(($) => $.tiers.roles_none)}
+                    {t(($) => $.settings.tiers.roles_none)}
                   </span>
                 ) : (
                   roles.map((entry) => (
@@ -1622,7 +1622,7 @@ function TierEditorDialog({
                       {roleLabel(entry)}
                       <button
                         type="button"
-                        aria-label={t(($) => $.tiers.role_tag_remove, {
+                        aria-label={t(($) => $.settings.tiers.role_tag_remove, {
                           name: roleLabel(entry),
                         })}
                         className="rounded-sm p-0.5 hover:bg-surface-hover"
@@ -1643,17 +1643,17 @@ function TierEditorDialog({
                         variant="outline"
                         size="sm"
                         data-testid="tier-roles-add"
-                        aria-label={t(($) => $.tiers.roles_select)}
+                        aria-label={t(($) => $.settings.tiers.roles_select)}
                       >
                         <Plus aria-hidden="true" className="size-3.5" />
-                        {t(($) => $.tiers.roles_add)}
+                        {t(($) => $.settings.tiers.roles_add)}
                       </Button>
                     }
                   />
                   <PopoverContent align="start" className="w-60 p-1">
                     {roleOptions.length === 0 ? (
                       <p className="px-2 py-1.5 text-caption text-muted-foreground">
-                        {t(($) => $.tiers.roles_empty)}
+                        {t(($) => $.settings.tiers.roles_empty)}
                       </p>
                     ) : (
                       roleOptions.map((entry) => (
@@ -1696,14 +1696,14 @@ function TierEditorDialog({
                 </Popover>
               </div>
               <p className="text-caption text-muted-foreground">
-                {t(($) => $.tiers.roles_hint)}
+                {t(($) => $.settings.tiers.roles_hint)}
               </p>
             </div>
             <div className="space-y-1.5" data-testid="tier-role-auto-pick-rows">
-              <Label>{t(($) => $.tiers.auto_pick_label)}</Label>
+              <Label>{t(($) => $.settings.tiers.auto_pick_label)}</Label>
               {roles.length === 0 ? (
                 <p className="text-caption text-muted-foreground">
-                  {t(($) => $.tiers.roles_none)}
+                  {t(($) => $.settings.tiers.roles_none)}
                 </p>
               ) : (
                 <div className="space-y-1">
@@ -1729,7 +1729,7 @@ function TierEditorDialog({
                         <Switch
                           id={settingId}
                           data-testid={`tier-role-auto-pick-switch-${role}`}
-                          aria-label={`${t(($) => $.tiers.auto_pick_label)} ${roleLabel(role)}`}
+                          aria-label={`${t(($) => $.settings.tiers.auto_pick_label)} ${roleLabel(role)}`}
                           checked={autoPick}
                           onCheckedChange={(checked) =>
                             setRoleAutoPick((prev) => ({ ...prev, [role]: checked }))
@@ -1737,8 +1737,8 @@ function TierEditorDialog({
                         />
                         <span className="text-caption text-muted-foreground">
                           {autoPick
-                            ? t(($) => $.tiers.auto_pick_badge)
-                            : t(($) => $.tiers.auto_pick_badge_manual)}
+                            ? t(($) => $.settings.tiers.auto_pick_badge)
+                            : t(($) => $.settings.tiers.auto_pick_badge_manual)}
                         </span>
                         {/* M-888: only auto-pick on tasks at least this hard. */}
                         <select
@@ -1765,7 +1765,7 @@ function TierEditorDialog({
                 </div>
               )}
               <p className="text-caption text-muted-foreground">
-                {t(($) => $.tiers.auto_pick_hint)}
+                {t(($) => $.settings.tiers.auto_pick_hint)}
               </p>
             </div>
           </div>
@@ -1773,14 +1773,14 @@ function TierEditorDialog({
           {/* M-498: a multi-select whose ticks render as tags, instead of a
               row of seven checkboxes. Empty reads "None". */}
           <div className="space-y-1.5" data-testid="tier-quota-select">
-            <Label>{t(($) => $.tiers.quota_label)}</Label>
+            <Label>{t(($) => $.settings.tiers.quota_label)}</Label>
             <div className="flex flex-wrap items-center gap-1.5">
               {quotaKinds.length === 0 ? (
                 <span
                   data-testid="tier-quota-none"
                   className="text-body text-muted-foreground"
                 >
-                  {t(($) => $.tiers.quota_none)}
+                  {t(($) => $.settings.tiers.quota_none)}
                 </span>
               ) : (
                 quotaKinds.map((kind) => (
@@ -1793,7 +1793,7 @@ function TierEditorDialog({
                     {quotaLabel(kind)}
                     <button
                       type="button"
-                      aria-label={t(($) => $.tiers.quota_remove, {
+                      aria-label={t(($) => $.settings.tiers.quota_remove, {
                         name: quotaLabel(kind),
                       })}
                       className="rounded-sm p-0.5 hover:bg-surface-hover"
@@ -1812,10 +1812,10 @@ function TierEditorDialog({
                       variant="outline"
                       size="sm"
                       data-testid="tier-quota-add"
-                      aria-label={t(($) => $.tiers.quota_select)}
+                      aria-label={t(($) => $.settings.tiers.quota_select)}
                     >
                       <Plus aria-hidden="true" className="size-3.5" />
-                      {t(($) => $.tiers.quota_add)}
+                      {t(($) => $.settings.tiers.quota_add)}
                     </Button>
                   }
                 />
@@ -1840,13 +1840,13 @@ function TierEditorDialog({
               </Popover>
             </div>
             <p className="text-caption text-muted-foreground">
-              {t(($) => $.tiers.quota_helper)}
+              {t(($) => $.settings.tiers.quota_helper)}
             </p>
           </div>
 
           <div className="grid gap-4 md:grid-cols-3">
             <div className="space-y-1.5">
-              <Label htmlFor="tier-ctx">{t(($) => $.tiers.ctx_label)}</Label>
+              <Label htmlFor="tier-ctx">{t(($) => $.settings.tiers.ctx_label)}</Label>
               <Input
                 id="tier-ctx"
                 inputMode="numeric"
@@ -1861,7 +1861,7 @@ function TierEditorDialog({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="tier-compact">
-                {t(($) => $.tiers.compact_label)}
+                {t(($) => $.settings.tiers.compact_label)}
               </Label>
               <Input
                 id="tier-compact"
@@ -1876,7 +1876,7 @@ function TierEditorDialog({
               )}
               {compactTokens > 0 && (
                 <p className="text-caption text-muted-foreground">
-                  {t(($) => $.tiers.compact_tokens_hint, {
+                  {t(($) => $.settings.tiers.compact_tokens_hint, {
                     tokens: compactTokens.toLocaleString(),
                   })}
                 </p>
@@ -1884,14 +1884,14 @@ function TierEditorDialog({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="tier-ceiling">
-                {t(($) => $.tiers.ceiling_label)}
+                {t(($) => $.settings.tiers.ceiling_label)}
               </Label>
               <Input
                 id="tier-ceiling"
                 inputMode="numeric"
                 value={ceiling}
                 onChange={(e) => setCeiling(e.target.value)}
-                placeholder={t(($) => $.tiers.ceiling_placeholder)}
+                placeholder={t(($) => $.settings.tiers.ceiling_placeholder)}
               />
               {fieldErrors.ceiling && (
                 <p className="text-caption text-destructive">
@@ -1899,7 +1899,7 @@ function TierEditorDialog({
                 </p>
               )}
               <p className="text-caption text-muted-foreground">
-                {t(($) => $.tiers.ceiling_hint)}
+                {t(($) => $.settings.tiers.ceiling_hint)}
               </p>
             </div>
           </div>
@@ -1909,25 +1909,25 @@ function TierEditorDialog({
               restores the default launch. */}
           <div className="space-y-1.5">
             <Label htmlFor="tier-custom-args">
-              {t(($) => $.tiers.custom_args_label)}
+              {t(($) => $.settings.tiers.custom_args_label)}
             </Label>
             <Input
               id="tier-custom-args"
               value={customArgsText}
               onChange={(e) => setCustomArgsText(e.target.value)}
-              placeholder={t(($) => $.tiers.custom_args_placeholder)}
+              placeholder={t(($) => $.settings.tiers.custom_args_placeholder)}
             />
             <p className="text-caption text-muted-foreground">
-              {t(($) => $.tiers.custom_args_hint)}
+              {t(($) => $.settings.tiers.custom_args_hint)}
             </p>
           </div>
 
           <div className="space-y-2" data-testid="tier-members-editor">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <Label>{t(($) => $.tiers.members_label)}</Label>
+                <Label>{t(($) => $.settings.tiers.members_label)}</Label>
                 <p className="text-caption text-muted-foreground">
-                  {t(($) => $.tiers.members_helper)}
+                  {t(($) => $.settings.tiers.members_helper)}
                 </p>
               </div>
               <Button
@@ -1938,17 +1938,17 @@ function TierEditorDialog({
                 }
                 disabled={rows === null}
               >
-                {t(($) => $.tiers.add_member)}
+                {t(($) => $.settings.tiers.add_member)}
               </Button>
             </div>
             {rows === null ? (
               <p className="flex items-center gap-2 px-2 py-3 text-body text-muted-foreground">
                 <Loader2 aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-                {t(($) => $.tiers.loading)}
+                {t(($) => $.settings.tiers.loading)}
               </p>
             ) : rows.length === 0 ? (
               <p className="rounded-md border border-dashed px-3 py-4 text-body text-muted-foreground">
-                {t(($) => $.tiers.members_empty)}
+                {t(($) => $.settings.tiers.members_empty)}
               </p>
             ) : (
               <ul className="space-y-2">
@@ -1989,15 +1989,15 @@ function TierEditorDialog({
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={pending}>
-            {t(($) => $.tiers.cancel)}
+            {t(($) => $.settings.tiers.cancel)}
           </Button>
           <Button
             onClick={() => void handleSave()}
             disabled={pending || rows === null}
           >
             {pending
-              ? t(($) => $.tiers.saving)
-              : t(($) => $.tiers.save_action)}
+              ? t(($) => $.settings.tiers.saving)
+              : t(($) => $.settings.tiers.save_action)}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -2035,7 +2035,7 @@ function MemberRowEditor({
   onMove: (direction: -1 | 1) => void;
   onRemove: () => void;
 }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const queryClient = useQueryClient();
   const runtime = runtimes.find((item) => item.id === row.runtimeId) ?? null;
   const runtimeOnline = runtime?.status === "online";
@@ -2110,7 +2110,7 @@ function MemberRowEditor({
         <span
           aria-hidden
           className="col-start-1 row-start-1 flex h-8 w-5 items-center text-caption text-muted-foreground"
-          title={t(($) => $.tiers.member_position, { position: index + 1 })}
+          title={t(($) => $.settings.tiers.member_position, { position: index + 1 })}
         >
           {index + 1}
         </span>
@@ -2147,7 +2147,7 @@ function MemberRowEditor({
         </div>
         <div className="col-start-2 row-start-3 min-w-0 space-y-1 @[46rem]:col-start-5 @[46rem]:row-start-1">
           <Label htmlFor={`member-slots-${row.key}`} className="text-caption">
-            {t(($) => $.tiers.member_slots_label)}
+            {t(($) => $.settings.tiers.member_slots_label)}
           </Label>
           <Input
             id={`member-slots-${row.key}`}
@@ -2164,9 +2164,9 @@ function MemberRowEditor({
           <Label
             htmlFor={`member-resume-${row.key}`}
             className="text-caption"
-            title={t(($) => $.tiers.member_resume_hint)}
+            title={t(($) => $.settings.tiers.member_resume_hint)}
           >
-            {t(($) => $.tiers.member_resume_label)}
+            {t(($) => $.settings.tiers.member_resume_label)}
           </Label>
           <Input
             id={`member-resume-${row.key}`}
@@ -2185,7 +2185,7 @@ function MemberRowEditor({
             size="sm"
             disabled={index === 0 || pending}
             onClick={() => onMove(-1)}
-            aria-label={t(($) => $.tiers.member_move_up, {
+            aria-label={t(($) => $.settings.tiers.member_move_up, {
               name: `${row.provider} ${row.model}`.trim(),
             })}
           >
@@ -2196,7 +2196,7 @@ function MemberRowEditor({
             size="sm"
             disabled={index === total - 1 || pending}
             onClick={() => onMove(1)}
-            aria-label={t(($) => $.tiers.member_move_down, {
+            aria-label={t(($) => $.settings.tiers.member_move_down, {
               name: `${row.provider} ${row.model}`.trim(),
             })}
           >
@@ -2207,7 +2207,7 @@ function MemberRowEditor({
             size="sm"
             disabled={pending}
             onClick={onRemove}
-            aria-label={t(($) => $.tiers.remove_member)}
+            aria-label={t(($) => $.settings.tiers.remove_member)}
           >
             ×
           </Button>
@@ -2219,7 +2219,7 @@ function MemberRowEditor({
           data-testid={`tier-member-stale-model-${index}`}
           role="status"
         >
-          {t(($) => $.tiers.member_model_not_in_catalog, {
+          {t(($) => $.settings.tiers.member_model_not_in_catalog, {
             model: row.model.trim(),
           })}
         </p>

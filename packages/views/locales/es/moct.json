@@ -889,6 +889,32 @@
       "closes_barrier": "Cierra barreras de etapa",
       "closes_barrier_hint": "Cuando una tarea alcanza este estado, las subtareas por etapas posteriores dejan de esperar. Los bloqueos manuales solo se cierran en Done o Cancelled. Cambiar esto no actualiza las tareas existentes; los avisos de bloqueo ya armados se evalúan en el siguiente ciclo.",
       "closes_barrier_failed": "No se pudo guardar la configuración de barreras."
+    },
+    "issue": {
+      "opening": {
+        "dialog": "Diálogo"
+      }
+    },
+    "properties": {
+      "create_form": {
+        "title": "Formulario de nueva tarea",
+        "description": "Elige qué propiedades personalizadas aparecen en el formulario manual de nueva tarea, en qué orden y cuáles son obligatorias.",
+        "empty": "Crea una propiedad para configurar el formulario de nueva tarea.",
+        "show": "Mostrar",
+        "required": "Obligatoria",
+        "show_aria": "Mostrar {{name}} en el formulario de nueva tarea",
+        "required_aria": "Hacer obligatoria {{name}} en el formulario de nueva tarea",
+        "move_up": "Subir {{name}}",
+        "move_down": "Bajar {{name}}",
+        "saved": "Formulario de nueva tarea guardado.",
+        "save_failed": "No se pudo guardar el formulario de nueva tarea."
+      }
+    },
+    "tiers": {
+      "ceiling_label": "Resume ceiling (tokens)",
+      "ceiling_placeholder": "Model default",
+      "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
+      "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
     }
   },
   "inbox": {

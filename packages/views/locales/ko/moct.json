@@ -873,6 +873,32 @@
       "closes_barrier": "스테이지 장벽 닫기",
       "closes_barrier_hint": "이슈가 이 상태에 도달하면 이후 스테이지의 하위 이슈가 대기를 멈춥니다. 수동 차단은 Done 또는 Cancelled에서만 닫힙니다. 이 설정을 변경해도 기존 이슈는 업데이트되지 않으며, 대기 중인 차단 알림은 다음 주기에 평가됩니다.",
       "closes_barrier_failed": "장벽 설정을 저장하지 못했습니다."
+    },
+    "issue": {
+      "opening": {
+        "dialog": "대화 상자"
+      }
+    },
+    "properties": {
+      "create_form": {
+        "title": "새 태스크 양식",
+        "description": "수동 새 태스크 양식에 표시할 사용자 지정 속성, 순서, 필수 여부를 선택합니다.",
+        "empty": "새 태스크 양식을 구성하려면 속성을 만드세요.",
+        "show": "표시",
+        "required": "필수",
+        "show_aria": "새 태스크 양식에 {{name}} 표시",
+        "required_aria": "새 태스크 양식에서 {{name}} 필수로 지정",
+        "move_up": "{{name}} 위로 이동",
+        "move_down": "{{name}} 아래로 이동",
+        "saved": "새 태스크 양식이 저장되었습니다.",
+        "save_failed": "새 태스크 양식을 저장하지 못했습니다."
+      }
+    },
+    "tiers": {
+      "ceiling_label": "Resume ceiling (tokens)",
+      "ceiling_placeholder": "Model default",
+      "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
+      "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
     }
   },
   "inbox": {
