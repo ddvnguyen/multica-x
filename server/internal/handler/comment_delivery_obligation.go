@@ -174,7 +174,7 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		dispatched = true
 		// A tier blocked on capacity or refusal keeps its obligation for the
 		// next drain, so an early blocker must not take the other tiers down.
-		status, reason := h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger, false)
+		status, reason := h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
 		slog.Info("replayed tier dispatch", "comment_id", uuidToString(obligation.CommentID),
 			"tier", trigger.TierName, "tier_id", uuidToString(trigger.TierID),
 			"status", string(status), "reason", string(reason))
@@ -190,7 +190,7 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 		return reads.err
 	}
 	if len(fallback) > 0 {
-		h.dispatchClaimedCommentDelivery(ctx, obligation, issue, fallback[0], true)
+		h.dispatchClaimedCommentDelivery(ctx, obligation, issue, fallback[0])
 		return nil
 	}
 	return settle()
@@ -301,7 +301,7 @@ func (h *Handler) commentDeliveryActorAllowed(ctx context.Context, obligation db
 	return h.canInvokeAgent(ctx, target, obligation.ActorType, uuidToString(obligation.ActorID), uuidToString(obligation.OriginatorUserID), uuidToString(obligation.WorkspaceID)), nil
 }
 
-func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation db.CommentDeliveryObligation, issue db.Issue, trigger commentAgentTrigger, settle bool) (DispatchStatus, DispatchReasonCode) {
+func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation db.CommentDeliveryObligation, issue db.Issue, trigger commentAgentTrigger) (DispatchStatus, DispatchReasonCode) {
 	current, err := h.Queries.GetCommentDeliveryObligation(ctx, db.GetCommentDeliveryObligationParams{
 		WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID, AgentID: obligation.AgentID,
 	})
