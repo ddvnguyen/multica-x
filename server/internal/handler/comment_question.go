@@ -140,7 +140,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		ID:          question.AuthorID,
 		WorkspaceID: issue.WorkspaceID,
 	})
-	if err != nil || question.AuthorType != "agent" || agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
+	if err != nil || question.AuthorType != "agent" || agent.ArchivedAt.Valid || (!agent.RuntimeID.Valid && !h.roleRunEnabledForAgent(r.Context(), agent)) {
 		writeError(w, http.StatusConflict, "the agent that asked cannot continue right now")
 		return
 	}

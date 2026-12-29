@@ -159,7 +159,7 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 			slog.Warn("dismiss blocker release failed", "issue_id", uuidToString(issue.ID), "error", err)
 		}
 	case willRun:
-		status, reason = h.dispatchIssueRun(r.Context(), issue, trigger, actorType, actorID, handoffNote, override)
+		status, reason = h.dispatchIssueRun(r.Context(), issue, trigger, actorType, actorID, handoffNote, override, h.issueRoleRequester(r, actorType, actorID))
 		if reason == ReasonInvocationNotAllowed {
 			if err := h.Queries.DismissIssueBlockerRelease(r.Context(), issue.ID); err != nil {
 				slog.Warn("dismiss blocker release failed", "issue_id", uuidToString(issue.ID), "error", err)
@@ -247,7 +247,7 @@ func (h *Handler) callerCanInvokeIssueAssignee(r *http.Request, issue db.Issue, 
 // retained for installed clients and travels only with a run that actually
 // starts. The squad path still flows through enqueueSquadLeaderTask so the
 // leader access gate and pending dedup stay in one place.
-func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger service.IssueRunTrigger, actorType, actorID, handoffNote string, override service.TierTriggerOverride) (DispatchStatus, DispatchReasonCode) {
+func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger service.IssueRunTrigger, actorType, actorID, handoffNote string, override service.TierTriggerOverride, roleRequester pgtype.UUID) (DispatchStatus, DispatchReasonCode) {
 	// A workflow step handoff is new work for the same agent even while its
 	// previous run is active: never coalesce it into that run (M-989).
 	if trigger.WorkflowHandoff {
@@ -259,13 +259,13 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 		// for the run (MUL-4302 §4). An agent actor is not a human, so only a
 		// member actor is threaded; otherwise attribution falls back to the chain.
 		if !override.IsZero() {
-			return h.dispatchIssueRunWithTier(ctx, issue, trigger, actorType, actorID, handoffNote, override)
+			return h.dispatchIssueRunWithTier(ctx, issue, trigger, actorType, actorID, handoffNote, override, roleRequester)
 		}
 		var err error
 		if trigger.WorkflowHandoff {
-			_, err = h.TaskService.EnqueueTaskForWorkflowHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+			_, err = h.TaskService.EnqueueTaskForWorkflowHandoff(ctx, issue, handoffNote, roleRequester)
 		} else {
-			_, err = h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+			_, err = h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, roleRequester)
 		}
 		if err == nil {
 			return DispatchQueued, ReasonQueued
@@ -279,7 +279,7 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 			mentionComments = h.recentMentionCommentIDs(ctx, uuidToString(issue.ID), uuidToString(issue.AssigneeID), uuidToString(run.TaskID))
 			actorTaskID = run.TaskID
 		}
-		task, err := h.TaskService.EnqueueTaskForIssueWithTierHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID), trigger.WasCorrection, override)
+		task, err := h.TaskService.EnqueueTaskForIssueWithTierHandoff(ctx, issue, handoffNote, roleRequester, trigger.WasCorrection, override)
 		if err != nil {
 			return issueEnqueueFailure(issue, issue.AssigneeID, err)
 		}
@@ -406,14 +406,14 @@ func (h *Handler) writeTierPickError(w http.ResponseWriter, err error) {
 
 // dispatchIssueRunWithTier is dispatchIssueRun with an M-359 explicit pick
 // (tier picker or runtime+model override on the assign write).
-func (h *Handler) dispatchIssueRunWithTier(ctx context.Context, issue db.Issue, trigger service.IssueRunTrigger, actorType, actorID, handoffNote string, override service.TierTriggerOverride) (DispatchStatus, DispatchReasonCode) {
+func (h *Handler) dispatchIssueRunWithTier(ctx context.Context, issue db.Issue, trigger service.IssueRunTrigger, actorType, actorID, handoffNote string, override service.TierTriggerOverride, roleRequester pgtype.UUID) (DispatchStatus, DispatchReasonCode) {
 	switch trigger.AssigneeType {
 	case "agent":
 		var mentionComments []string
 		if run, ok := middleware.TaskRunFromContext(ctx); ok && run.TaskID.Valid {
 			mentionComments = h.recentMentionCommentIDs(ctx, uuidToString(issue.ID), uuidToString(issue.AssigneeID), uuidToString(run.TaskID))
 		}
-		task, err := h.TaskService.EnqueueTaskForIssueWithTierHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID), trigger.WasCorrection, override)
+		task, err := h.TaskService.EnqueueTaskForIssueWithTierHandoff(ctx, issue, handoffNote, roleRequester, trigger.WasCorrection, override)
 		if err != nil {
 			return issueEnqueueFailure(issue, issue.AssigneeID, err)
 		}

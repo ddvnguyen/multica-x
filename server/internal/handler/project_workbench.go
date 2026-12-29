@@ -1110,7 +1110,7 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 	createdResources []db.ProjectResource,
 	isLegacyAdoption bool,
 ) {
-	if h.TaskService == nil || !leadAgent.RuntimeID.Valid || project.ArchivedAt.Valid {
+	if h.TaskService == nil || (!leadAgent.RuntimeID.Valid && !h.roleRunEnabledForAgent(ctx, leadAgent)) || project.ArchivedAt.Valid {
 		return
 	}
 	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
@@ -1138,8 +1138,14 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 	}
 	// Online-only gate: if the Lead Agent's runtime is offline, silently skip
 	// kickoff so the workbench stays clean and no stale greeting fires hours later.
-	rt, err := h.Queries.GetAgentRuntime(ctx, leadAgent.RuntimeID)
-	if err != nil || rt.Status != "online" {
+	// A runtime-less Role has no bound runtime row; its tier picks the runtime
+	// at enqueue time, so the gate applies only to runtime-bound agents.
+	if leadAgent.RuntimeID.Valid {
+		rt, err := h.Queries.GetAgentRuntime(ctx, leadAgent.RuntimeID)
+		if err != nil || rt.Status != "online" {
+			return
+		}
+	} else if !h.roleRunEnabledForAgent(ctx, leadAgent) {
 		return
 	}
 

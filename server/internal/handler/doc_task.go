@@ -91,7 +91,7 @@ func (h *Handler) triggerDocCommentAgents(r *http.Request, doc db.Doc, root db.D
 		if err != nil {
 			continue
 		}
-		if !h.canInvokeAgent(ctx, agent, actorType, actorID, originator, workspaceID) || agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
+		if !h.canInvokeAgent(ctx, agent, actorType, actorID, originator, workspaceID) || agent.ArchivedAt.Valid || (!agent.RuntimeID.Valid && !h.roleRunEnabledForAgent(ctx, agent)) {
 			continue
 		}
 		// On a private doc, only agents that will pass PreferTrigger for the
@@ -105,7 +105,7 @@ func (h *Handler) triggerDocCommentAgents(r *http.Request, doc db.Doc, root db.D
 				continue
 			}
 		}
-		if _, _, err := h.TaskService.EnqueueDocCommentTask(ctx, agent, doc, comment); err != nil {
+		if _, _, err := h.TaskService.EnqueueDocCommentTaskWithTier(ctx, agent, doc, comment); err != nil {
 			slog.Warn("doc comment: start agent run failed",
 				"doc_id", uuidToString(doc.ID), "comment_id", uuidToString(comment.ID), "agent_id", id, "error", err)
 		}

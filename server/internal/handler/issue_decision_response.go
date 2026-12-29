@@ -309,7 +309,7 @@ func (h *Handler) DecisionResponse(w http.ResponseWriter, r *http.Request) {
 		switch preparedKind {
 		case "agent":
 			agent, err := qtx.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: prepared.HandoffAgent().ID, WorkspaceID: workspaceID})
-			if err != nil || agent.ArchivedAt.Valid || !agent.RuntimeID.Valid {
+			if err != nil || agent.ArchivedAt.Valid || (!agent.RuntimeID.Valid && !h.roleRunEnabledForAgent(ctx, agent)) {
 				writeError(w, http.StatusConflict, "handoff agent changed during preparation")
 				return
 			}
@@ -324,7 +324,7 @@ func (h *Handler) DecisionResponse(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			leader, err := qtx.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: prepared.HandoffAgent().ID, WorkspaceID: workspaceID})
-			if err != nil || leader.ArchivedAt.Valid || !leader.RuntimeID.Valid || leader.ID != squad.LeaderID {
+			if err != nil || leader.ArchivedAt.Valid || (!leader.RuntimeID.Valid && !h.roleRunEnabledForAgent(ctx, leader)) || leader.ID != squad.LeaderID {
 				writeError(w, http.StatusConflict, "handoff agent changed during preparation")
 				return
 			}
