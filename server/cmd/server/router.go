@@ -2291,6 +2291,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(h.RequireMmxDecisions).Get("/decisions", h.ListDecisions)
 					r.With(h.RequireMmxDecisions).Get("/decisions/{kind}/{sourceId}", h.GetDecisionDetail)
 					h.RegisterContextSummaryRoutes(r)
+					h.RegisterMmxRunScoringRoutes(r)
 					// M-1062: issue-backed Threads (Phase 4A). 404 while
 					// mmx_threads is off; the trigger gate for existing
 					// thread rows stays enforced regardless (threads_mmx.go).

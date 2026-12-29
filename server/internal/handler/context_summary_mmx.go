@@ -449,6 +449,12 @@ func (h *Handler) populateClaimContextSummary(r *http.Request, task *db.AgentTas
 // deleteMmxContextSummaryForIssue removes an issue's digest before the issue
 // row goes away. There is deliberately no FK, so the cleanup is explicit.
 func deleteMmxContextSummaryForIssue(ctx context.Context, q *db.Queries, wsID, issueID pgtype.UUID) error {
+	if err := q.DeleteMmxRunScoresByIssue(ctx, issueID); err != nil {
+		return err
+	}
+	if err := q.DeleteMmxTaskIntakeByIssue(ctx, issueID); err != nil {
+		return err
+	}
 	return q.DeleteMmxContextSummary(ctx, db.DeleteMmxContextSummaryParams{
 		WorkspaceID: wsID,
 		ScopeType:   "issue",
@@ -460,6 +466,14 @@ func deleteMmxContextSummaryForIssue(ctx context.Context, q *db.Queries, wsID, i
 // before the upstream leaf-data sweep; the manifest alone does not delete rows.
 func deleteWorkspaceContextSummaries(ctx context.Context, q *db.Queries, wsID pgtype.UUID) error {
 	if err := q.DeleteMmxContextSummariesByWorkspace(ctx, wsID); err != nil {
+		return err
+	}
+	// M-1240: explicit cleanup for fork-owned tables (application layer,
+	// per the no-FK migration rule).
+	if err := q.DeleteMmxRunScoresByWorkspace(ctx, wsID); err != nil {
+		return err
+	}
+	if err := q.DeleteMmxTaskIntakesByWorkspace(ctx, wsID); err != nil {
 		return err
 	}
 	return q.DeleteWorkspaceLeafData(ctx, wsID)

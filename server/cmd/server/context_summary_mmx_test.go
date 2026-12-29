@@ -49,3 +49,17 @@ func seedThread(f *privateRouteFixture) string {
 		})
 	})
 }
+
+// seedMmxTaskIntake gives the route probe an existing intake for the
+// fixture's private issue, so an insider's answer differs from a missing id.
+func seedMmxTaskIntake(f *privateRouteFixture) string {
+	issueID := f.issue()
+	f.once("mmx-task-intake", func() string {
+		return f.fx.Insert(f.t, "mmx_task_intake", dbfx.Cols{
+			"issue_id":        issueID,
+			"complexity_tier": "C3",
+			"locked_at":       dbfx.Raw("now()"),
+		})
+	})
+	return issueID
+}

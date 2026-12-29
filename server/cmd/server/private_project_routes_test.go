@@ -195,8 +195,7 @@ type privateRouteRequest struct {
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
-	"PUT /api/projects/{id}/interactions":                {body: func(*privateRouteFixture, string) string { return `{"timeout_seconds":60}` }},
-	"GET /api/workspaces/{id}/issues/{issueId}/ask-plan": {},
+	"PUT /api/projects/{id}/interactions":                {body: func(*privateRouteFixture, string) string { return `{"timeout_seconds":60}` }},	"GET /api/workspaces/{id}/issues/{issueId}/ask-plan": {},
 	"POST /api/issues/{id}/decision-response":            {body: func(*privateRouteFixture, string) string { return `{}` }},
 	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
 		return fmt.Sprintf(`{"until":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
@@ -547,13 +546,12 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
 	flagProvider := featureflag.NewStaticProvider()
-	flagProvider.Set(featureflags.MulticaV1, featureflag.Rule{
-		Default: false,
-		AllowBy: "workspace_id",
-		Allow:   []string{fx.WorkspaceID},
+	flagProvider.LoadRules(map[string]featureflag.Rule{
+		featureflags.MulticaV1:         {Default: false, AllowBy: "workspace_id", Allow: []string{fx.WorkspaceID}},
+		featureflags.MmxContextSummary: {Default: true},
+		featureflags.MmxThreads:        {Default: true},
+		featureflags.MmxRunScoring:     {Default: true},
 	})
-	flagProvider.Set(featureflags.MmxContextSummary, featureflag.Rule{Default: true})
-	flagProvider.Set(featureflags.MmxThreads, featureflag.Rule{Default: true})
 	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{
 		FeatureFlags: featureflag.NewService(flagProvider),
 	})
