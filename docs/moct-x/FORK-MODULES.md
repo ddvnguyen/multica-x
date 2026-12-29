@@ -145,6 +145,30 @@ Helpers: `featureflags.MmxTiersEnabled`, `MmxSessionPolicyEnabled`,
 - `packages/core/api/client.ts` + `schemas.ts` -> `packages/core/api/mmx/*`
 - `packages/views/issues/components/issue-detail.tsx` + `comment-card.tsx` -> `packages/views/issues/components/mmx/*`
 
+## v0.17.4 upstream-hunk audit (M-1230)
+
+Audited against upstream `v0.17.4` (`62f74502cde24882c5cced6ee8d96310112c1274`)
+for `issue-detail.tsx`, `appearance-tab.tsx`, `daemon.go`,
+`cmd_issue_question.go`, and `.github/workflows/release.yml`. Every diff hunk was
+classified as **A — genuine upstream fix/improvement** (ported or already
+present) or **B — deliberate fork divergence / Tier-3 seam** (documented below).
+
+Restored upstream hunks (`1586cf417`): in `issue-detail.tsx`, subscriber-popover
+rounded overflow, `onJumpToLatest` clearing the activity filter before a jump,
+and `cancelActiveLandingRef` reset on completion; in `daemon.go`, repo-cache
+partial-clone mode, pending env-root GC marks, terminal health-summary phases
+(cancelled, rejected start, waiting/running directory lock), model-discovery
+lifecycle context, and sparse-path copying in `convertReposForEnv`. The
+`appearance-tab.tsx` v0.17.4 folder-label fix is present at HEAD.
+
+| File | Deliberate fork divergences (B) |
+| --- | --- |
+| `packages/views/issues/components/issue-detail.tsx` | `mmx_ask_plan`/`mmx_decisions`/epic slots replace the upstream open-question dock, pill, visibility provider, jump hook and header question chip; `groupSubIssuesByStage` moved to `./epic-stage` and re-exported; `dialog`/`thread` variants (M-920/M-1062) with thread-hide sections and `threadHeader`; host storage/sidebar/tier/timeline-order/thread-landing/UI-scale hooks in `./mmx/use-issue-detail-mmx`; timeline `newestFirst`, pending-comment retry actions, mobile/chat-launcher spacing, minimap/header gating. |
+| `packages/views/settings/components/appearance-tab.tsx` | `settings.appearance.*` strings moved to the `moct` locale namespace (`useT("moct")`); UI scale selector (`UI_SCALES`/`uiScale`). Upstream folder-label fix retained. |
+| `server/internal/daemon/daemon.go` | Fork-owned hooks/seams: session-policy env; terminal outbox telemetry/replay fields; coworktree seam; host stats; Freebuff desktop/model-list/account loops; disk/storage loops; M-916 instance/drain claim lease; profile `commandName`; per-workspace startup registration failures; PowerContext handoff; interrupted/park reports; provider model qualification; MCP/ask capability wiring; worktree snapshot lock; GitHub identity and shared-cache env; DSH session/fork/summary clocks; run lease and first-output watchdog; env scrub keys. `gateResumeToReachableSession` delegates to `sessionStoreReachable` with identical rules (including antigravity's same-workdir check). |
+| `server/cmd/multica/cmd_issue_question.go` | Fork CLI shim on the task-scoped native ask card: accepts upstream-shaped JSON (`text`/`questions`), maps to `/tasks/{id}/ask`, uses fork card limits and always offers a written answer; `--parent` is an accepted compatibility no-op. Upstream `--content`, `--content-stdin`, `--attachment` and `--idempotency-key` are intentionally omitted because the fork `/ask` POST is non-idempotent; help directs agents to `multica question list` before retrying. |
+| `.github/workflows/release.yml` | Removed (595 lines). The fork ships web-only lanes (`ci.yml`, `deploy-main.yml`, `nightly.yml`, `promote-release.yml`) and no upstream desktop/mobile release artifacts; upstream had no v0.17.3→v0.17.4 change here. |
+
 ## Legacy bloat audit (report only)
 
 Overlapping ask/plan/decision tables to audit for simplification/retirement:
