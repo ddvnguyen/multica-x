@@ -11,7 +11,7 @@ import {
 } from "@multica/core/navigation";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import { RESOURCES } from "@multica/views/locales";
-import { useTabStore } from "@multica/core/tabs";
+import { useTabStore } from "@/stores/tab-store";
 import type { AppMenuCommand } from "../../../shared/app-menu";
 
 const state = vi.hoisted(() => ({

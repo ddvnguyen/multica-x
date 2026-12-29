@@ -27,7 +27,7 @@ const state = vi.hoisted(() => ({
   wsList: [] as { id: string; slug: string }[],
 }));
 
-vi.mock("@multica/views/tabs", () => ({
+vi.mock("@/hooks/use-tab-history", () => ({
   useTabHistory: () => ({
     canGoBack: false,
     canGoForward: false,

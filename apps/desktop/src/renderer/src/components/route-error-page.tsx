@@ -5,7 +5,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "@multica/views/i18n";
 import type { DesktopRouteErrorFeedbackContext } from "@multica/core/feedback";
 import { useModalStore } from "@multica/core/modals";
-import { useTabStore } from "@multica/core/tabs";
+import { useTabStore } from "@/stores/tab-store";
 
 export function createRouteErrorFeedbackContext({
   error,

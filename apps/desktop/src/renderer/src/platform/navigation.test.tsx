@@ -37,7 +37,7 @@ import {
   routeContentLinkPath,
 } from "./navigation";
 import { currentPath, useNavigation } from "@multica/views/navigation";
-import { useTabStore, getActiveTab } from "@multica/core/tabs";
+import { useTabStore, getActiveTab } from "@/stores/tab-store";
 
 let unbindWorkspaces: () => void = () => {};
 

@@ -92,8 +92,7 @@ vi.mock("@multica/core/api", () => ({
   },
 }));
 
-vi.mock("@multica/core/paths", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@multica/core/paths")>()),
+vi.mock("@multica/core/paths", () => ({
   useHasOnboarded: () => true,
 }));
 
@@ -122,8 +121,7 @@ vi.mock("./components/entity-window", () => ({
   EntityWindow: () => <div data-testid="issue-window" />,
 }));
 
-vi.mock("@multica/core/tabs", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@multica/core/tabs")>()),
+vi.mock("./stores/tab-store", () => ({
   useTabStore: Object.assign(
     (selector: (value: typeof tabStore) => unknown) => selector(tabStore),
     { getState: () => tabStore },

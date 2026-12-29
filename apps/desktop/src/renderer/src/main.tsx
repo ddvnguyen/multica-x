@@ -4,7 +4,7 @@ import { registerEE } from "@multica/ee";
 import App from "./App";
 import { AppCrashBoundary } from "./components/app-crash-boundary";
 import { launchWorkspaceSlug } from "./platform/workspace-windows";
-import { useTabStore } from "@multica/core/tabs";
+import { useTabStore } from "./stores/tab-store";
 // Inter variable font covers all weights (100-900) in a single file.
 // CJK is handled by system font fallback (see globals.css --font-sans chain).
 // Keep font stack in sync with apps/web/app/layout.tsx.

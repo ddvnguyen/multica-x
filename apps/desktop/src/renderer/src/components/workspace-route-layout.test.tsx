@@ -75,6 +75,9 @@ vi.mock("@multica/core/paths", async () => {
   );
   return {
     ...actual,
+    WorkspaceSlugProvider: ({ children }: { children: React.ReactNode }) => (
+      <>{children}</>
+    ),
     paths: {
       ...actual.paths,
       login: () => "/login",
@@ -109,7 +112,7 @@ vi.mock("@multica/views/onboarding", () => ({
   },
 }));
 
-vi.mock("@multica/core/tabs", () => ({
+vi.mock("@/stores/tab-store", () => ({
   useTabStore: Object.assign(() => null, {
     getState: () => ({ validateWorkspaceSlugs: vi.fn() }),
   }),
@@ -122,18 +125,7 @@ vi.mock("@/stores/window-overlay-store", () => {
 });
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { NavigationProvider } from "@multica/views/navigation";
 import { WorkspaceRouteLayout } from "./workspace-route-layout";
-
-const navigationAdapter = {
-  push: vi.fn(),
-  replace: vi.fn(),
-  back: vi.fn(),
-  pathname: "/acme/issues",
-  searchParams: new URLSearchParams(),
-  hash: "",
-  getShareableUrl: (path: string) => path,
-};
 
 function renderLayout() {
   const qc = new QueryClient({
@@ -145,15 +137,13 @@ function renderLayout() {
   qc.setQueryData(["workspace-list"], state.wsList);
   const result = render(
     <QueryClientProvider client={qc}>
-      <NavigationProvider value={navigationAdapter}>
-        <MemoryRouter initialEntries={["/acme/issues"]}>
-          <Routes>
-            <Route path=":workspaceSlug/*" element={<WorkspaceRouteLayout />}>
-              <Route path="*" element={<div data-testid="outlet" />} />
-            </Route>
-          </Routes>
-        </MemoryRouter>
-      </NavigationProvider>
+      <MemoryRouter initialEntries={["/acme/issues"]}>
+        <Routes>
+          <Route path=":workspaceSlug/*" element={<WorkspaceRouteLayout />}>
+            <Route path="*" element={<div data-testid="outlet" />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return { ...result, queryClient: qc };
@@ -185,15 +175,13 @@ describe("WorkspaceRouteLayout", () => {
     }
     const view = render(
       <QueryClientProvider client={qc}>
-        <NavigationProvider value={navigationAdapter}>
-          <MemoryRouter initialEntries={[{ pathname: "/acme/issues", state: { tabId: "one" } }]}>
-            <Routes>
-              <Route path=":workspaceSlug" element={<WorkspaceRouteLayout />}>
-                <Route path="issues" element={<Page />} />
-              </Route>
-            </Routes>
-          </MemoryRouter>
-        </NavigationProvider>
+        <MemoryRouter initialEntries={[{ pathname: "/acme/issues", state: { tabId: "one" } }]}>
+          <Routes>
+            <Route path=":workspaceSlug" element={<WorkspaceRouteLayout />}>
+              <Route path="issues" element={<Page />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
       </QueryClientProvider>,
     );
     const page = view.getByRole("button");
@@ -334,15 +322,13 @@ describe("WorkspaceRouteLayout across a tab swap", () => {
     qc.setQueryData(["workspace-list"], state.wsList);
     return (
       <QueryClientProvider client={qc}>
-        <NavigationProvider value={navigationAdapter}>
-          <MemoryRouter initialEntries={[`/${slug}/issues`]}>
-            <Routes>
-              <Route path=":workspaceSlug/*" element={<WorkspaceRouteLayout />}>
-                <Route path="*" element={<ChildQuery />} />
-              </Route>
-            </Routes>
-          </MemoryRouter>
-        </NavigationProvider>
+        <MemoryRouter initialEntries={[`/${slug}/issues`]}>
+          <Routes>
+            <Route path=":workspaceSlug/*" element={<WorkspaceRouteLayout />}>
+              <Route path="*" element={<ChildQuery />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
       </QueryClientProvider>
     );
   }

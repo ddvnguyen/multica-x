@@ -26,7 +26,7 @@ vi.mock("@multica/core/modals", () => ({
   },
 }));
 
-vi.mock("@multica/core/tabs", () => {
+vi.mock("@/stores/tab-store", () => {
   const state = () => ({
     reloadActiveTab,
     closeActiveTab,

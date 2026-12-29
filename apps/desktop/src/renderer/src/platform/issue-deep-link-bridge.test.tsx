@@ -34,7 +34,7 @@ vi.mock("sonner", () => ({ toast: { error } }));
 import { IssueDeepLinkBridge } from "./issue-deep-link-bridge";
 import { WorkspaceWindowBridge } from "./workspace-window-bridge";
 import { routeContentLinkPath } from "./navigation";
-import { getActiveTab, useTabStore } from "@multica/core/tabs";
+import { getActiveTab, useTabStore } from "@/stores/tab-store";
 
 let receive: ((url: string) => void) | undefined;
 let receiveWorkspace: ((request: WorkspacePathRequest) => void) | undefined;
@@ -118,7 +118,7 @@ describe("IssueDeepLinkBridge", () => {
     expect(useTabStore.getState().byWorkspace[slug]!.tabs).toHaveLength(tabCount);
   });
 
-  it("opens a chat session by link, reusing the open tab for that session without adding another", () => {
+  it("opens a chat session by link, reusing the open chat tab without adding another", () => {
     const chatLink = (path: string) =>
       `multica://open/chat?url=${encodeURIComponent(`https://tasks.example${path}`)}`;
     useTabStore.getState().openTab("/acme/chat?session=s-old", "", { activate: true });
@@ -127,12 +127,12 @@ describe("IssueDeepLinkBridge", () => {
     const tabCount = useTabStore.getState().byWorkspace.acme!.tabs.length;
     render(ui());
 
-    act(() => receive!(chatLink("/acme/chat?session=s-old")));
-    act(() => receive!(chatLink("/acme/chat?session=s-old")));
+    act(() => receive!(chatLink("/acme/chat?session=s-new")));
+    act(() => receive!(chatLink("/acme/chat?session=s-new")));
 
     const current = getActiveTab(useTabStore.getState())!;
     expect(current.id).toBe(chatTab.id);
-    expect(current.url).toBe("/acme/chat?session=s-old");
+    expect(current.url).toBe("/acme/chat?session=s-new");
     expect(useTabStore.getState().byWorkspace.acme!.tabs).toHaveLength(tabCount);
   });
 

@@ -28,7 +28,7 @@ vi.mock("@/stores/window-overlay-store", () => ({
     selector(overlayState),
 }));
 
-vi.mock("@multica/core/tabs", () => ({
+vi.mock("@/stores/tab-store", () => ({
   useActiveTabIdentity: () => ({ slug: tabState.slug, tabId: tabState.tabId }),
   useActiveTabUrl: () => tabState.url,
 }));

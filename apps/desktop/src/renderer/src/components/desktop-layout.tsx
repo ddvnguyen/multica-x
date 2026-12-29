@@ -16,7 +16,7 @@ import { cn } from "@multica/ui/lib/utils";
 import {
   useNavigationInputBindings,
   useTabHistory,
-} from "@multica/views/tabs";
+} from "@/hooks/use-tab-history";
 import {
   SidebarProvider,
   SidebarTrigger,
@@ -64,7 +64,7 @@ import {
   routeContentLinkPath,
 } from "@/platform/navigation";
 import { useRenderedRouteStore } from "@/stores/rendered-route-store";
-import { useTabStore } from "@multica/core/tabs";
+import { useTabStore } from "@/stores/tab-store";
 import type { AppMenuCommand } from "../../../shared/app-menu";
 import type { DaemonStatus } from "../../../shared/daemon-types";
 import type { TrayActiveTaskSummary } from "../../../shared/daemon-tray";
