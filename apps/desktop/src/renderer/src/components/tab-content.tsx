@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { RouterProvider } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { useActiveTabIdentity, useTabStore } from "@multica/core/tabs";
+import { useActiveTabIdentity, useTabStore } from "@/stores/tab-store";
 import {
   getAppRouter,
   initTabCoordinator,

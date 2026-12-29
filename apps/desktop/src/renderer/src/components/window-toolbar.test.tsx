@@ -23,7 +23,7 @@ const shellState = vi.hoisted(() => ({
   current: { toggleNav: () => {} } as { toggleNav: () => void } | null,
 }));
 
-vi.mock("@multica/views/tabs", () => ({
+vi.mock("@/hooks/use-tab-history", () => ({
   useTabHistory: () => historyState,
 }));
 

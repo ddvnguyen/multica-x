@@ -13,7 +13,7 @@ import {
   getActiveTab,
   splitTabUrl,
   scrollMementoKey,
-} from "@multica/core/tabs";
+} from "@/stores/tab-store";
 
 /**
  * Project the active tab session onto the single app router. Navigation entry

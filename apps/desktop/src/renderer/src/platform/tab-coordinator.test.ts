@@ -6,7 +6,7 @@ import {
   initTabCoordinator,
   registerActiveHostElement,
 } from "./tab-coordinator";
-import { getActiveTab, useTabStore } from "@multica/core/tabs";
+import { getActiveTab, useTabStore } from "@/stores/tab-store";
 
 describe("tab-coordinator external scroll sources", () => {
   beforeEach(() => {

@@ -11,7 +11,7 @@ import { issueViewTarget } from "@multica/core/issue-views/view-target";
 import { paths } from "@multica/core/paths";
 import { useNavigation } from "@multica/views/navigation";
 import { ProjectWorkbench } from "../../../../../../packages/views/projects/components/project-workbench";
-import { getActiveTab, useTabStore } from "@multica/core/tabs";
+import { getActiveTab, useTabStore } from "@/stores/tab-store";
 import { DesktopNavigationProvider } from "./navigation";
 import { IssueViewUrlSync } from "./issue-view-tabs";
 

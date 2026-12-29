@@ -11,10 +11,9 @@ import { isWorkspaceDeletePending } from "@multica/core/workspace/pending-delete
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceSeen } from "@multica/views/workspace/use-workspace-seen";
 import { WorkspacePresencePrefetch } from "@multica/views/layout";
-import { IssueOpeningCapabilityProvider } from "@multica/views/issues/issue-opening-capability";
 import { VoiceWorkspaceWords } from "@multica/views/voice";
 import { SourceBackfillModal } from "@multica/views/onboarding";
-import { useTabStore } from "@multica/core/tabs";
+import { useTabStore } from "@/stores/tab-store";
 import { useWindowOverlayStore } from "@/stores/window-overlay-store";
 import { ScrollRestorationProvider } from "@multica/views/platform";
 import { createScrollRestorationAdapter } from "@/platform/tab-coordinator";
@@ -179,21 +178,13 @@ export function WorkspaceRouteLayout() {
     <WorkspaceSlugProvider slug={workspaceSlug}>
       <DocumentTitleSync />
       <WorkspacePresencePrefetch />
-      {/* Web and desktop keep the upstream open modes (Full page + Side
-          preview): the provider wires the persisted preference through. */}
       <VoiceWorkspaceWords />
       <Suspense fallback={null}>
         {adapter ? (
           <ScrollRestorationProvider key={tabId} adapter={adapter}>
-            <IssueOpeningCapabilityProvider>
-              <Outlet />
-            </IssueOpeningCapabilityProvider>
-          </ScrollRestorationProvider>
-        ) : (
-          <IssueOpeningCapabilityProvider>
             <Outlet />
-          </IssueOpeningCapabilityProvider>
-        )}
+          </ScrollRestorationProvider>
+        ) : <Outlet />}
       </Suspense>
       {/* Source-attribution backfill: same Dialog the web shell mounts
        *  inside DashboardLayout. Desktop's WorkspaceRouteLayout doesn't

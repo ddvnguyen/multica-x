@@ -28,13 +28,13 @@ import {
 } from "@multica/views/layout";
 import { ActionShortcutKeycaps } from "@multica/views/common/shortcut-keycaps";
 import { useT } from "@multica/views/i18n";
+import { useTabHistory } from "@/hooks/use-tab-history";
 import {
   TRAFFIC_LIGHT_CLEARANCE,
   WINDOW_TOOLBAR_CLEARANCE,
   useWindowChrome,
-} from "../hooks/use-window-chrome";
-import { useTabHistory } from "@multica/views/tabs";
-import { browsingHistoryKeyForUrl } from "@multica/core/tabs";
+} from "@/hooks/use-window-chrome";
+import { browsingHistoryKeyForUrl } from "@/stores/tab-store";
 import { useUpdatePromptSafe } from "./update-notification";
 
 export { TRAFFIC_LIGHT_CLEARANCE, WINDOW_TOOLBAR_CLEARANCE };
@@ -181,8 +181,6 @@ export function WindowHistoryButtons({
   gapClassName?: string;
 } = {}) {
   const { t } = useT("layout");
-  const shell = useAppShell();
-  void shell;
   const {
     canGoBack,
     canGoForward,

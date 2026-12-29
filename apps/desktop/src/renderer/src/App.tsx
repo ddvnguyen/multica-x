@@ -22,11 +22,11 @@ import { NativeContextMenu } from "./components/native-context-menu";
 import { isEntityWindowContext } from "../../shared/entity-window";
 import { EntityWindow } from "./components/entity-window";
 import { DesktopDevToolbar } from "./components/desktop-dev-toolbar";
-import { useTabStore } from "@multica/core/tabs";
 import {
   DESKTOP_EMERGENCY_COPY,
   resolveDesktopEmergencyLocale,
 } from "./components/emergency-copy";
+import { useTabStore } from "./stores/tab-store";
 import { useWindowOverlayStore } from "./stores/window-overlay-store";
 import { useOpenSettingsShortcut } from "./hooks/use-open-settings-shortcut";
 import { useTabSelectionShortcut } from "./hooks/use-tab-selection-shortcut";
@@ -615,7 +615,6 @@ export default function App() {
             locale={locale}
             resources={resources}
             localeAdapter={localeAdapter}
-            surface="desktop"
           >
             <DesktopAuthSessionBridge />
             <AppConnectDeepLinkBridge />
