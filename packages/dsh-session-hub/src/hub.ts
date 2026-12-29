@@ -129,7 +129,7 @@ export class HubService {
     }
 
     const last = Math.max(...fresh.map(event => event.seq))
-    this.releaseIdle()
+    await this.releaseIdle()
     return { ok: true, session_id: sessionId, accepted: fresh.length, last_seq: last }
   }
 
@@ -234,14 +234,14 @@ export class HubService {
   }
 
   /** Release held entries that have been idle past the configured TTL. */
-  releaseIdle(now: number = Date.now()): number {
+  async releaseIdle(now: number = Date.now()): Promise<number> {
     let released = 0
     for (const [id, held] of [...this.held.entries()]) {
       if ('open' in held && held.open) continue
       if (now - held.lastUsed < this.idleTtlMs) continue
       this.held.delete(id)
       try {
-        if ('handle' in held) void held.handle.close().catch(() => {})
+        if ('handle' in held) await held.handle.close().catch(() => {})
         else held.detach()
       } catch {
         // Best-effort.
@@ -249,14 +249,6 @@ export class HubService {
       released++
     }
     return released
-  }
-
-  /** Alias for {@link releaseIdle}. */
-  release(...args: Parameters<HubService['releaseIdle']>): number {
-    return this.releaseIdle(...args)
-  }
-  evictIdle(...args: Parameters<HubService['releaseIdle']>): number {
-    return this.releaseIdle(...args)
   }
   sweep(...args: Parameters<HubService['releaseIdle']>): number {
     return this.releaseIdle(...args)
