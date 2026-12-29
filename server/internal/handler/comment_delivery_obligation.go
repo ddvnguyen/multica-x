@@ -172,8 +172,6 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 			continue
 		}
 		dispatched = true
-		// A tier blocked on capacity or refusal keeps its obligation for the
-		// next drain, so an early blocker must not take the other tiers down.
 		status, reason := h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
 		slog.Info("replayed tier dispatch", "comment_id", uuidToString(obligation.CommentID),
 			"tier", trigger.TierName, "tier_id", uuidToString(trigger.TierID),

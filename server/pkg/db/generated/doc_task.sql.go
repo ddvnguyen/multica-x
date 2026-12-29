@@ -363,37 +363,17 @@ func (q *Queries) CancelAgentTasksByDocThread(ctx context.Context, arg CancelAge
 const createDocCommentTask = `-- name: CreateDocCommentTask :one
 
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, CASE
-        WHEN COALESCE($22::boolean, FALSE) THEN NULL
-        WHEN $20::uuid IS NOT NULL
-          OR $17::text IS NOT NULL
-          OR $18::text IS NOT NULL
-          OR $19::text IS NOT NULL
-        THEN $28::uuid
-        ELSE COALESCE(a.runtime_id, $28::uuid)
-    END AS runtime_id
+    SELECT a.id, a.runtime_id
     FROM agent a
     WHERE a.id = $2
-      AND lock_task_owner_rows(a.id, NULL, CASE
-        WHEN COALESCE($22::boolean, FALSE) THEN NULL
-        WHEN $20::uuid IS NOT NULL
-          OR $17::text IS NOT NULL
-          OR $18::text IS NOT NULL
-          OR $19::text IS NOT NULL
-        THEN $28::uuid
-        ELSE COALESCE(a.runtime_id, $28::uuid)
-      END)
+      AND lock_task_owner_rows(a.id, NULL, a.runtime_id)
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
     id, agent_id, runtime_id, issue_id, status, priority, context, trigger_summary,
     doc_id, doc_thread_id, doc_comment_id,
     originator_user_id, accountable_user_id, runtime_mcp_overlay, runtime_connected_apps,
-    originator_source, delegated_from_task_id, trigger_evidence_kind, trigger_evidence_ref_id,
-    model_override, thinking_level_override, service_tier_override,
-    tier_id, tier_member_id, tier_parked, tier_explicit,
-    tier_quality_fallback, tier_quality_unverified,
-    is_warm_resume, warm_wait_until
+    originator_source, delegated_from_task_id, trigger_evidence_kind, trigger_evidence_ref_id
 )
 SELECT
     $1, $2, enqueue_agent.runtime_id, NULL, 'queued',
@@ -402,51 +382,28 @@ SELECT
     $9, $10,
     $11, $12,
     $13, $14,
-    $15, $16,
-    $17::text,
-    $18::text,
-    $19::text,
-    $20::uuid,
-    $21::uuid,
-    COALESCE($22::boolean, FALSE),
-    COALESCE($23::boolean, FALSE),
-    COALESCE($24::boolean, FALSE),
-    COALESCE($25::boolean, FALSE),
-    COALESCE($26::boolean, FALSE),
-    $27::timestamptz
+    $15, $16
 FROM enqueue_agent
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, account_id, model_override, thinking_level_override, service_tier_override, tier_id, tier_parked, tier_explicit, tier_quality_fallback, tier_quality_unverified, tier_member_id, is_warm_resume, warm_wait_until
 `
 
 type CreateDocCommentTaskParams struct {
-	ID                    pgtype.UUID        `json:"id"`
-	AgentID               pgtype.UUID        `json:"agent_id"`
-	Priority              int32              `json:"priority"`
-	Context               []byte             `json:"context"`
-	TriggerSummary        pgtype.Text        `json:"trigger_summary"`
-	DocID                 pgtype.UUID        `json:"doc_id"`
-	DocThreadID           pgtype.UUID        `json:"doc_thread_id"`
-	DocCommentID          pgtype.UUID        `json:"doc_comment_id"`
-	OriginatorUserID      pgtype.UUID        `json:"originator_user_id"`
-	AccountableUserID     pgtype.UUID        `json:"accountable_user_id"`
-	RuntimeMcpOverlay     []byte             `json:"runtime_mcp_overlay"`
-	RuntimeConnectedApps  []byte             `json:"runtime_connected_apps"`
-	OriginatorSource      pgtype.Text        `json:"originator_source"`
-	DelegatedFromTaskID   pgtype.UUID        `json:"delegated_from_task_id"`
-	TriggerEvidenceKind   pgtype.Text        `json:"trigger_evidence_kind"`
-	TriggerEvidenceRefID  pgtype.UUID        `json:"trigger_evidence_ref_id"`
-	ModelOverride         pgtype.Text        `json:"model_override"`
-	ThinkingLevelOverride pgtype.Text        `json:"thinking_level_override"`
-	ServiceTierOverride   pgtype.Text        `json:"service_tier_override"`
-	TierID                pgtype.UUID        `json:"tier_id"`
-	TierMemberID          pgtype.UUID        `json:"tier_member_id"`
-	TierParked            pgtype.Bool        `json:"tier_parked"`
-	TierExplicit          pgtype.Bool        `json:"tier_explicit"`
-	TierQualityFallback   pgtype.Bool        `json:"tier_quality_fallback"`
-	TierQualityUnverified pgtype.Bool        `json:"tier_quality_unverified"`
-	IsWarmResume          pgtype.Bool        `json:"is_warm_resume"`
-	WarmWaitUntil         pgtype.Timestamptz `json:"warm_wait_until"`
-	RuntimeID             pgtype.UUID        `json:"runtime_id"`
+	ID                   pgtype.UUID `json:"id"`
+	AgentID              pgtype.UUID `json:"agent_id"`
+	Priority             int32       `json:"priority"`
+	Context              []byte      `json:"context"`
+	TriggerSummary       pgtype.Text `json:"trigger_summary"`
+	DocID                pgtype.UUID `json:"doc_id"`
+	DocThreadID          pgtype.UUID `json:"doc_thread_id"`
+	DocCommentID         pgtype.UUID `json:"doc_comment_id"`
+	OriginatorUserID     pgtype.UUID `json:"originator_user_id"`
+	AccountableUserID    pgtype.UUID `json:"accountable_user_id"`
+	RuntimeMcpOverlay    []byte      `json:"runtime_mcp_overlay"`
+	RuntimeConnectedApps []byte      `json:"runtime_connected_apps"`
+	OriginatorSource     pgtype.Text `json:"originator_source"`
+	DelegatedFromTaskID  pgtype.UUID `json:"delegated_from_task_id"`
+	TriggerEvidenceKind  pgtype.Text `json:"trigger_evidence_kind"`
+	TriggerEvidenceRefID pgtype.UUID `json:"trigger_evidence_ref_id"`
 }
 
 // Agent runs started from doc discussions (MUL-9933). A run records the doc,
@@ -474,18 +431,6 @@ func (q *Queries) CreateDocCommentTask(ctx context.Context, arg CreateDocComment
 		arg.DelegatedFromTaskID,
 		arg.TriggerEvidenceKind,
 		arg.TriggerEvidenceRefID,
-		arg.ModelOverride,
-		arg.ThinkingLevelOverride,
-		arg.ServiceTierOverride,
-		arg.TierID,
-		arg.TierMemberID,
-		arg.TierParked,
-		arg.TierExplicit,
-		arg.TierQualityFallback,
-		arg.TierQualityUnverified,
-		arg.IsWarmResume,
-		arg.WarmWaitUntil,
-		arg.RuntimeID,
 	)
 	var i AgentTaskQueue
 	err := row.Scan(
