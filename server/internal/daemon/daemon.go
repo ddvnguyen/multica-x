@@ -1066,10 +1066,12 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	// Tag every daemon HTTP request with the daemon's CLI version so the
 	// server can split logs/metrics by client version (parallel to the CLI).
 	client.SetVersion(cfg.CLIVersion)
+	repoCache := repocache.New(cacheRoot, logger)
+	repoCache.SetPartialClone(cfg.RepoCachePartialClone)
 	d := &Daemon{
 		cfg:                         cfg,
 		client:                      client,
-		repoCache:                   repocache.New(cacheRoot, logger),
+		repoCache:                   repoCache,
 		skillCache:                  NewSkillBundleCache(skillCacheRoot),
 		warmPool:                    agent.NewWarmSessionPoolFromEnv(logger),
 		sessionMCPProxy:             newDaemonSessionMCPProxy(true, logger),
@@ -5787,7 +5789,8 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 		return
 	}
 
-	models, unavailable, fallback, effortIncomplete, err := d.discoverModelCatalogMMX(ctx, rt, agent.NewCommand(execPath, fixedArgs), accounts)
+	discoveryCtx := agent.WithModelDiscoveryLifecycle(ctx, d.daemonLifecycleCtx())
+	models, unavailable, fallback, effortIncomplete, err := d.discoverModelCatalogMMX(discoveryCtx, rt, agent.NewCommand(execPath, fixedArgs), accounts)
 	if err != nil {
 		d.reportModelListResult(ctx, rt, requestID, map[string]any{
 			"status": "failed",
@@ -6606,6 +6609,14 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			d.holdTask(t.ID)
 			taskWG.Add(1)
 			d.activeTasks.Add(1)
+			// Mark this task as pending its env-root registration BEFORE
+			// cancelling in-flight repo maintenance so GC cannot start a new
+			// `git gc` in the window between CancelMaintenance and handleTask's
+			// markActiveEnvRoot.
+			d.pendingEnvRootMarks.Add(1)
+			releasePendingEnvMark := sync.OnceFunc(func() {
+				d.pendingEnvRootMarks.Add(-1)
+			})
 			if cache, ok := d.repoCache.(interface{ CancelMaintenance() }); ok {
 				// A task can reuse an existing worktree and never enter the
 				// checkout path that normally preempts repository maintenance.
@@ -6614,12 +6625,13 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 				cache.CancelMaintenance()
 			}
 			go func(t Task, slot int) {
+				defer releasePendingEnvMark()
 				defer d.releaseHeldTask(t.ID)
 				defer taskWG.Done()
 				defer d.finishActiveTask()
 				executionSlot := newTaskSlotLease(sem, slot, wakeup)
 				defer executionSlot.release()
-				d.handleTask(parentCtx, t, executionSlot)
+				d.handleTaskWithPendingEnvMark(parentCtx, t, executionSlot, releasePendingEnvMark)
 			}(t, slot)
 			dispatched++
 		}
@@ -6984,6 +6996,10 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 }
 
 func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease) {
+	d.handleTaskWithPendingEnvMark(ctx, task, slot, nil)
+}
+
+func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, slot *taskSlotLease, releasePendingEnvMark func()) {
 	d.mu.Lock()
 	rt, tracked := d.runtimeIndex[task.RuntimeID]
 	d.mu.Unlock()
@@ -7059,6 +7075,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 	// without racing the daemon's os.MkdirAll.
 	localRelease, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, taskLog, slot)
 	if abort {
+		terminalSummaryPhase = "cancelled"
 		return
 	}
 	if localRelease != nil {
@@ -7085,6 +7102,9 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 		if priorRoot := priorEnvRootForGuard(d.cfg.WorkspacesRoot, task.PriorWorkDir); priorRoot != "" && priorRoot != resolvedEnvRoot {
 			defer d.markActiveEnvRoot(priorRoot)()
 		}
+	}
+	if releasePendingEnvMark != nil {
+		releasePendingEnvMark()
 	}
 
 	// Create a cancellable context so we can interrupt the running agent
@@ -7124,6 +7144,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 		// The row belongs to another claim (or is terminal). A task-id-only
 		// failure callback from this stale delivery could kill its new owner.
 		taskLog.Info("discarding rejected start claim", "error", err)
+		terminalSummaryPhase = ""
 		return
 	}
 	if result.FailureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() && err != nil {
@@ -7542,6 +7563,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	defer func() {
 		if waitCounted {
 			d.resourceWaitTasks.Add(-1)
+			d.setActiveTaskPhase(task.ID, healthTaskPhaseRunning)
 		}
 	}()
 	defer func() {
@@ -7558,6 +7580,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 			return
 		}
 		d.resourceWaitTasks.Add(1)
+		d.setActiveTaskPhase(task.ID, healthTaskPhaseWaitingDir)
 		waitCounted = true
 		slot.release()
 		// Rendered to the user, so it names the directory rather than its path
@@ -11470,7 +11493,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if isFreebuffDesktopRuntime(entry.Path, task) {
 		discoveryCmd = freebuffDesktopDiscoveryEnv(agentEnv, discoveryCmd)
 	}
-	selection, err := resolveTaskModelSelection(ctx, provider, discoveryCmd,
+	discoveryCtx := agent.WithModelDiscoveryLifecycle(ctx, d.daemonLifecycleCtx())
+	selection, err := resolveTaskModelSelection(discoveryCtx, provider, discoveryCmd,
 		taskModelSelection{Model: model, ThinkingLevel: thinkingLevel, ServiceTier: serviceTier}, taskLog)
 	if err != nil {
 		// Reported through handleTask's terminal-fail path, whose
@@ -13560,7 +13584,12 @@ func convertReposForEnv(repos []RepoData) []execenv.RepoContextForEnv {
 	}
 	result := make([]execenv.RepoContextForEnv, len(repos))
 	for i, r := range repos {
-		result[i] = execenv.RepoContextForEnv{URL: r.URL, Description: r.Description, Ref: r.Ref}
+		result[i] = execenv.RepoContextForEnv{
+			URL:         r.URL,
+			Description: r.Description,
+			Ref:         r.Ref,
+			SparsePaths: append([]string(nil), r.SparsePaths...),
+		}
 	}
 	return result
 }

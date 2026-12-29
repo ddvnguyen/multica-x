@@ -390,7 +390,7 @@ function SubscriberPopoverContent({
     : activeAgents;
 
   return (
-    <PopoverContent align="end" className="w-64 p-0">
+    <PopoverContent align="end" className="w-64 overflow-hidden rounded-menu p-0">
       <Command shouldFilter={false}>
         <CommandInput
           placeholder={t(($) => $.detail.change_subscribers_placeholder)}
@@ -3157,11 +3157,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const onJumpToLatest = useCallback(() => {
     if (firstNewCommentId) {
       clearNewComments();
+      if (effectiveTimelineFilter === "activity") {
+        setTimelineFilter("all");
+        setPendingCommentJumpId(firstNewCommentId);
+        return;
+      }
       jumpToMinimapTarget(firstNewCommentId);
     } else {
       jumpLatest();
     }
-  }, [firstNewCommentId, clearNewComments, jumpToMinimapTarget, jumpLatest]);
+  }, [firstNewCommentId, clearNewComments, effectiveTimelineFilter, jumpToMinimapTarget, jumpLatest]);
   const jumpToLatestLabel = newComments.ids.length > 0
     ? t(($) => $.timeline.new_comments, { count: newComments.ids.length })
     : t(($) => $.timeline.jump_to_latest);
@@ -3635,6 +3640,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       },
       onComplete: () => {
         completed = true;
+        cancelActiveLandingRef.current = null;
         // After the aligned frame paints, not inside it.
         window.setTimeout(releaseLandingOverscan, 0);
       },
