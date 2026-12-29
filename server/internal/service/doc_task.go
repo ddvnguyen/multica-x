@@ -53,7 +53,9 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 	if agent.ArchivedAt.Valid {
 		return db.AgentTaskQueue{}, false, fmt.Errorf("agent is archived")
 	}
-	if !agent.RuntimeID.Valid {
+	// A Role has no runtime of its own: its tier resolution supplies one on
+	// the task row. UseTiers agents likewise may have no bound runtime.
+	if !agent.RuntimeID.Valid && !agent.UseTiers && !roleRunEnabled(ctx, s, agent) {
 		return db.AgentTaskQueue{}, false, fmt.Errorf("agent has no runtime")
 	}
 	threadID := comment.ID
@@ -79,6 +81,11 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 	if err != nil {
 		return db.AgentTaskQueue{}, false, err
 	}
+	tierRes, tierParked, tierQueuedOnly, err := s.applyTierResolutionWithOverride(ctx, agent, pgtype.UUID{}, nil, TierTriggerOverride{}, attr.UserID)
+	if err != nil {
+		return db.AgentTaskQueue{}, false, err
+	}
+	tierExplicit := tierExplicitFlag(tierRes.tierID, TierTriggerOverride{})
 
 	err = s.runInTx(ctx, func(qtx *db.Queries) error {
 		// Agent row first, as on every enqueue path; holding it also
@@ -110,22 +117,34 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 			return fmt.Errorf("find queued doc task: %w", err)
 		}
 		task, err = qtx.CreateDocCommentTask(ctx, db.CreateDocCommentTaskParams{
-			ID:                   dbid.NewV7(),
-			AgentID:              agent.ID,
-			Priority:             priorityToInt("high"),
-			Context:              contextJSON,
-			TriggerSummary:       summary,
-			DocID:                doc.ID,
-			DocThreadID:          threadID,
-			DocCommentID:         comment.ID,
-			OriginatorUserID:     attr.UserID,
-			AccountableUserID:    attr.AccountableUserID,
-			RuntimeMcpOverlay:    overlay.Overlay,
-			RuntimeConnectedApps: overlay.ConnectedApps,
-			OriginatorSource:     attrSource,
-			DelegatedFromTaskID:  attrDelegatedFrom,
-			TriggerEvidenceKind:  attrEvidenceKind,
-			TriggerEvidenceRefID: attrEvidenceRef,
+			ID:                    dbid.NewV7(),
+			AgentID:               agent.ID,
+			RuntimeID:             tierRes.runtimeID,
+			ModelOverride:         tierRes.modelOverride,
+			ThinkingLevelOverride: tierRes.thinkingLevel,
+			ServiceTierOverride:   tierRes.serviceTier,
+			TierID:                tierRes.tierID,
+			TierMemberID:          tierRes.memberID,
+			TierParked:            tierParked,
+			TierExplicit:          tierExplicit,
+			TierQualityFallback:   pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
+			TierQualityUnverified: pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
+			IsWarmResume:          pgtype.Bool{Bool: tierRes.isWarmResume, Valid: tierRes.isWarmResume},
+			WarmWaitUntil:         tierRes.warmWaitUntil,
+			Priority:              priorityToInt("high"),
+			Context:               contextJSON,
+			TriggerSummary:        summary,
+			DocID:                 doc.ID,
+			DocThreadID:           threadID,
+			DocCommentID:          comment.ID,
+			OriginatorUserID:      attr.UserID,
+			AccountableUserID:     attr.AccountableUserID,
+			RuntimeMcpOverlay:     overlay.Overlay,
+			RuntimeConnectedApps:  overlay.ConnectedApps,
+			OriginatorSource:      attrSource,
+			DelegatedFromTaskID:   attrDelegatedFrom,
+			TriggerEvidenceKind:   attrEvidenceKind,
+			TriggerEvidenceRefID:  attrEvidenceRef,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("agent or workspace is gone")
@@ -147,6 +166,14 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 		"doc_thread_id", util.UUIDToString(threadID),
 	)
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
+	if tierQueuedOnly {
+		slog.Info("doc comment task enqueued without capacity: waiting for a tier slot",
+			"task_id", util.UUIDToString(task.ID),
+			"agent_id", util.UUIDToString(agent.ID),
+			"doc_id", util.UUIDToString(doc.ID),
+		)
+		return task, false, nil
+	}
 	s.NotifyTaskEnqueued(ctx, task)
 	return task, false, nil
 }
