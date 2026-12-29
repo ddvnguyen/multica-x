@@ -20,6 +20,7 @@ import { CursorStore } from './cursors.js'
 interface LiveSession {
   session: SessionLike
   detach: () => void
+  lastUsed: number
 }
 
 /** A stored log whose turn was cut off by a hub restart. Opening it as a Session
@@ -29,6 +30,7 @@ interface UnfinishedLog {
   handle: HandleLike
   next: number
   open: boolean
+  lastUsed: number
 }
 
 type HeldSession = LiveSession | UnfinishedLog
@@ -50,11 +52,15 @@ function sessionData(ctx: DshContextLike): SessionDataLike | undefined {
 export class HubService {
   private readonly held = new Map<string, HeldSession>()
   private ready: Promise<void> = Promise.resolve()
+  private readonly idleTtlMs: number
 
   constructor(
     private readonly ctx: DshContextLike,
     readonly cursors: CursorStore,
-  ) {}
+    idleTtlMs = 5 * 60 * 1000,
+  ) {
+    this.idleTtlMs = idleTtlMs
+  }
 
   /** Take the write lease on every unfinished mirrored log, before anything else
    * on this server can reopen one. Ingest waits for this to finish. */
@@ -97,6 +103,7 @@ export class HubService {
       held = await this.openOrCreate(dataService, sessions, sessionId, body.cwd, fresh[0]!.seq)
       this.held.set(sessionId, held)
     }
+    held.lastUsed = Date.now()
 
     try {
       if ('handle' in held) {
@@ -110,12 +117,19 @@ export class HubService {
       } else {
         for (const event of fresh) this.appendEvent(held.session, sessionId, event)
         await sessions.flush(held.session)
+        // Release the held Session once its turn settles so a later ingest
+        // reopens from storage instead of pinning it in memory forever.
+        if (fresh.some(event => event.type === 'turn/end')) {
+          this.held.delete(sessionId)
+          held.detach()
+        }
       }
     } catch (error) {
       throw new HubError(400, `event append rejected: ${error instanceof Error ? error.message : String(error)}`)
     }
 
     const last = Math.max(...fresh.map(event => event.seq))
+    this.releaseIdle()
     return { ok: true, session_id: sessionId, accepted: fresh.length, last_seq: last }
   }
 
@@ -169,7 +183,7 @@ export class HubService {
       await handle.close()
       return undefined
     }
-    return { handle, next: read.events.length, open: true }
+    return { handle, next: read.events.length, open: true, lastUsed: Date.now() }
   }
 
   private async openOrCreate(
@@ -180,7 +194,7 @@ export class HubService {
     firstSeq: number,
   ): Promise<HeldSession> {
     const live = sessions.get(sessionId)
-    if (live !== undefined) return { session: live, detach: () => {} }
+    if (live !== undefined) return { session: live, detach: () => {}, lastUsed: Date.now() }
     const unfinished = await this.openUnfinished(sessionId)
     if (unfinished !== undefined) return unfinished
     let data: SessionDataLike
@@ -198,7 +212,7 @@ export class HubService {
     sessions.announce(session)
     // Restoring appends a resume marker that no listener sees; store it now.
     if (mode === 'restore') await data.flush()
-    return { session, detach }
+    return { session, detach, lastUsed: Date.now() }
   }
 
   /** Read a slice of the persisted log in the multica-be event shape. */
@@ -217,6 +231,35 @@ export class HubService {
       session_id: sessionId,
       events: events.map(event => ({ type: event.type, seq: event.seq, time: event.time, data: event.data })),
     }
+  }
+
+  /** Release held entries that have been idle past the configured TTL. */
+  releaseIdle(now: number = Date.now()): number {
+    let released = 0
+    for (const [id, held] of [...this.held.entries()]) {
+      if ('open' in held && held.open) continue
+      if (now - held.lastUsed < this.idleTtlMs) continue
+      this.held.delete(id)
+      try {
+        if ('handle' in held) void held.handle.close().catch(() => {})
+        else held.detach()
+      } catch {
+        // Best-effort.
+      }
+      released++
+    }
+    return released
+  }
+
+  /** Alias for {@link releaseIdle}. */
+  release(...args: Parameters<HubService['releaseIdle']>): number {
+    return this.releaseIdle(...args)
+  }
+  evictIdle(...args: Parameters<HubService['releaseIdle']>): number {
+    return this.releaseIdle(...args)
+  }
+  sweep(...args: Parameters<HubService['releaseIdle']>): number {
+    return this.releaseIdle(...args)
   }
 
   /** Detach every live session this hub entered when the plugin unloads. */
