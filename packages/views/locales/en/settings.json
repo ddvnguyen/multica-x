@@ -194,6 +194,9 @@
       "short_hint": "Keep long discussions compact"
     },
     "comments_title": "Comments & discussion",
+    "layout_title": "Layout",
+    "classic_layout": "Use classic layout",
+    "classic_layout_description": "Only on this device. Projects keep the new layout. The classic layout will be removed in the future.",
     "region_title": "Language & time",
     "issue_fields_title": "Fields shown when creating issues",
     "issue_fields": {
@@ -202,27 +205,6 @@
       "manual": "Manual create",
       "unsupported": "Not available when creating with an agent"
     },
-    "timeline_order": {
-      "title": "Timeline order",
-      "hint": "Show issue activity newest-first or oldest-first.",
-      "oldest_first": "Oldest first",
-      "newest_first": "Newest first"
-    },
-    "agent_runs_title": "Agent runs",
-    "insight_tabs": {
-      "title": "Trajectory and context tabs",
-      "hint": "Show the Trajectory and Context tabs, their charts and the step telemetry in the run dialog. When off, the dialog shows only the Transcript."
-    },
-    "theme": {
-      "title": "Theme",
-      "light": "Light",
-      "dark": "Dark",
-      "system": "System"
-    },
-    "appearance_title": "Appearance",
-    "layout_title": "Layout",
-    "classic_layout": "Use classic layout",
-    "classic_layout_description": "Only on this device. Projects keep the new layout. The classic layout will be removed in the future.",
     "auto_fold_agent_handoffs": {
       "title": "Fold internal squad handoffs",
       "hint": "Collapse intermediate agent-to-agent handoffs in issue timelines. The opening comment, @mentions of people, questions, active or failed runs, and final replies stay expanded.",
@@ -232,6 +214,198 @@
     "issues_section_title": "Issues",
     "reset_fields": "Reset defaults",
     "issue_fields_short_hint": "Others stay in the ⋯ menu"
+  },
+  "appearance": {
+    "reset": "Reset to defaults",
+    "color": {
+      "title": "Color"
+    },
+    "mode": {
+      "title": "Mode",
+      "light": "Light",
+      "dark": "Dark",
+      "system": "System"
+    },
+    "theme": {
+      "title": "Theme",
+      "description": "Colors, borders, shadows and corners across the app.",
+      "default": "Default",
+      "built_in": "Built in",
+      "installed": "Installed",
+      "remove": "Remove {{name}}",
+      "safe_mode": "Safe mode: your theme is paused until you close this window.",
+      "safe_mode_exit": "Use my theme",
+      "folder": "Themes folder",
+      "folder_problems": "Some themes in the themes folder don't pass the checks. Fix them and save; the last version that passed stays in use."
+    },
+    "import": {
+      "button": "Import theme",
+      "from_zip": "Theme file (.zip)",
+      "from_folder": "Theme folder",
+      "storage_full": "There isn't enough space on this device to save the theme. Remove another theme and try again.",
+      "confirm_title": "Install “{{name}}”?",
+      "warning": "A theme can restyle every page, including dialogs and warnings. Only install themes from people you trust.",
+      "author": "Author",
+      "version": "Version",
+      "replaces": "{{to}} (replaces {{from}})",
+      "includes": "Includes",
+      "cancel": "Cancel",
+      "confirm": "Install and use",
+      "error_title": "Couldn't install this theme",
+      "error_description": "Nothing was changed. The theme file has these problems:",
+      "close": "Close",
+      "has_options_one": "{{count}} option",
+      "has_options_other": "{{count}} options",
+      "has_assets_one": "{{count}} font or image",
+      "has_assets_other": "{{count}} fonts and images",
+      "beta": "Beta",
+      "beta_note": "Custom themes are in beta. The variables and manifest a theme uses may change, and a theme may need updating."
+    },
+    "store": {
+      "manage": "Manage",
+      "open": "Theme store",
+      "browse": "Browse theme store...",
+      "title": "Themes",
+      "description": "The themes you installed, plus official and community themes.",
+      "description_local": "The themes you installed.",
+      "search": "Search themes",
+      "installed_only": "Show installed only",
+      "showing_one": "Showing {{count}} theme",
+      "showing_other": "Showing {{count}} themes",
+      "installed": "Installed",
+      "loading": "Loading themes",
+      "error": "Couldn't load the theme store. Try again in a moment.",
+      "retry": "Try again",
+      "none_installed": "No themes are installed yet.",
+      "no_results": "No themes match “{{query}}”.",
+      "by": "by {{author}}",
+      "downloads_one": "{{downloads}} download",
+      "downloads_other": "{{downloads}} downloads",
+      "source": "{{repo}} on GitHub",
+      "no_preview": "No preview",
+      "screenshot_alt": "{{name}} in {{mode}} mode",
+      "install": "Install",
+      "installing": "Installing...",
+      "use": "Use",
+      "in_use": "In use",
+      "update": "Update to {{version}}",
+      "remove": "Remove",
+      "taken": "A theme with this id is installed",
+      "installed_toast": "Installed “{{name}}”.",
+      "updated": "Updated “{{name}}” to {{version}}.",
+      "install_failed": "Couldn't install “{{name}}”",
+      "warning": "Themes can restyle every page, including dialogs and warnings. Store themes are checked automatically before listing."
+    },
+    "updates": {
+      "title": "Store themes",
+      "description_one": "You have {{count}} theme from the store.",
+      "description_other": "You have {{count}} themes from the store.",
+      "check": "Check for updates",
+      "checking": "Checking...",
+      "up_to_date": "Your store themes are up to date.",
+      "update_all": "Update all ({{count}})"
+    },
+    "own": {
+      "title": "Make your own",
+      "description": "Generate with an agent, import a .zip or folder, or duplicate the current theme."
+    },
+    "tools": {
+      "duplicate": "Duplicate “{{name}}” as a new theme",
+      "open_folder": "Open themes folder",
+      "guide": "How to make a theme",
+      "duplicated_web": "Downloaded {{file}}. Unzip it, edit theme.css, then import the folder.",
+      "duplicated_desktop": "Created “{{name}}” in the themes folder. Edits to its theme.css apply when you save.",
+      "duplicate_failed": "Couldn't create the copy: {{error}}"
+    },
+    "theme_options": {
+      "title": "Theme options",
+      "description": "Provided by {{name}}.",
+      "reset": "Reset options"
+    },
+    "ui_text": {
+      "title": "Interface text",
+      "description": "Menus, buttons, lists, the sidebar and headings."
+    },
+    "latin_font": {
+      "title": "Latin font"
+    },
+    "ui_font": {
+      "inter": "Default",
+      "system": "System",
+      "serif": "Serif",
+      "mono": "Monospace"
+    },
+    "cjk_font": {
+      "title": "CJK font",
+      "description": "Chinese characters; Japanese and Korean follow it.",
+      "sans": "Sans",
+      "serif": "Serif",
+      "kai": "Kai",
+      "built_in": "Built in",
+      "local": "On this device",
+      "load_local": "Show fonts on this device...",
+      "loading": "Looking for fonts...",
+      "none": "No fonts with Chinese characters on this device.",
+      "load_failed": "Couldn't read this device's fonts.",
+      "sample": "永和九年 汉字"
+    },
+    "follow_ui": "Same as interface",
+    "theme_font": "Theme font",
+    "font_size": {
+      "title": "Font size",
+      "description": "Scales text only. Spacing and layout stay the same.",
+      "value": "{{size}} px",
+      "default": "{{size}} px · Default"
+    },
+    "content_text": {
+      "title": "Content text",
+      "description": "Issue descriptions, comments, chat and documents.",
+      "sample": "Descriptions and comments are read in full, so they can use a font made for reading while lists and buttons stay compact."
+    },
+    "code_font": {
+      "title": "Code font",
+      "description": "Code blocks, inline code and logs.",
+      "geist": "Default",
+      "jetbrains": "Ligatures",
+      "system": "System monospace"
+    },
+    "content_size": {
+      "title": "Font size",
+      "description": "Only content text. Matches the interface by default.",
+      "follow": "Match interface size"
+    },
+    "content_leading": {
+      "title": "Line height",
+      "compact": "Compact",
+      "default": "Default",
+      "relaxed": "Relaxed"
+    },
+    "layout": {
+      "title": "Layout and accessibility"
+    },
+    "content_width": {
+      "title": "Page width",
+      "description": "Reading width on detail pages; tightens automatically in narrow panes.",
+      "standard": "Standard",
+      "wide": "Wide",
+      "full": "Full",
+      "switched_toast": "Page width: {{width}}"
+    },
+    "density": {
+      "title": "Density",
+      "description": "Row height and spacing across lists, boards, and detail pages.",
+      "compact": "Compact",
+      "default": "Default",
+      "comfortable": "Comfortable"
+    },
+    "reduce_motion": {
+      "title": "Reduce motion",
+      "description": "Disable animations. Follows your system preference when off."
+    },
+    "high_contrast": {
+      "title": "Increase contrast",
+      "description": "Darker secondary text and stronger borders."
+    }
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -499,11 +673,9 @@
     "opening": {
       "title": "Opening issues",
       "click": "Clicking a card or row opens",
-      "dialog": "Dialog",
       "page": "Full page",
       "peek": "Side preview",
-      "hint": "Shift+Click opens the other one.",
-      "tab": "New tab"
+      "hint": "Shift+Click opens the other one."
     },
     "description": "Choose which fields the create dialog keeps on its toolbar. Hidden fields stay available from the ⋯ menu and reappear while they hold a value.",
     "fields": {
@@ -572,8 +744,6 @@
       "workflows": "Workflows & statuses",
       "voice_input": "Voice input",
       "multica_mcp": "Multica MCP",
-      "wakeups": "Wakeups",
-      "tiers": "Tiers",
       "access": "Developer access",
       "taxonomy": "Labels & properties"
     },
@@ -686,19 +856,6 @@
   "properties": {
     "title": "Properties",
     "description": "Add custom fields to issues.",
-    "create_form": {
-      "title": "New-issue form",
-      "description": "Choose which custom properties appear on the manual new-issue form, in what order, and which are required.",
-      "empty": "Create a property to configure the new-issue form.",
-      "show": "Show",
-      "required": "Required",
-      "show_aria": "Show {{name}} on the new-issue form",
-      "required_aria": "Require {{name}} on the new-issue form",
-      "move_up": "Move {{name}} up",
-      "move_down": "Move {{name}} down",
-      "saved": "New-issue form saved.",
-      "save_failed": "Could not save the new-issue form."
-    },
     "search_placeholder": "Filter by name...",
     "new_property": "New property",
     "show_archived": "Show archived",
@@ -1012,6 +1169,111 @@
     },
     "email_label": "Email"
   },
+  "notifications": {
+    "title": "Inbox",
+    "description": "Choose which events reach your Inbox.",
+    "categories": {
+      "direct": "About you",
+      "issues": "Issues you subscribe to",
+      "projects": "Projects you subscribe to",
+      "agents": "Agents"
+    },
+    "others_issues": {
+      "label": "Other people's issues",
+      "description": "@mentions, replies in threads you joined, and statuses that need attention",
+      "key_updates": "Key updates only",
+      "all": "All activity"
+    },
+    "leaving": {
+      "title": "Leaving the Inbox",
+      "description": "Reading a notification doesn't take it out of the Inbox.",
+      "manual_label": "Archive by hand",
+      "manual_description": "From its row in the sidebar, or the top of the notification",
+      "manual_value": "Anytime",
+      "auto_label": "Archive issues you handle",
+      "auto_description": "Only your own actions count. A later notification brings an issue back.",
+      "auto_presets": {
+        "never": "Never",
+        "completed": "When you complete it",
+        "handled": "When you complete it or trigger an agent",
+        "custom": "Custom",
+        "custom_item": "Custom..."
+      },
+      "auto_recommended": "Recommended",
+      "auto_groups": {
+        "settle": "Handling it",
+        "tidy": "Tidying it"
+      },
+      "auto_actions": {
+        "completed": "Complete",
+        "agent_trigger": "Trigger an agent",
+        "comment": "Reply",
+        "status": "Move it forward",
+        "assignee": "Reassign",
+        "priority": "Change priority",
+        "project": "Change project",
+        "dates": "Change dates",
+        "labels": "Change labels"
+      },
+      "archived_label": "Archived notifications",
+      "archived_description": "Find them again and unarchive them.",
+      "archived_action": "View archived"
+    },
+    "toast_failed": "Failed to update notification settings",
+    "groups": {
+      "assignments": {
+        "label": "Assignments",
+        "description": "When you are assigned or unassigned from an issue"
+      },
+      "status_changes": {
+        "label": "Status changes",
+        "description": "When an issue you follow changes status (e.g. todo, in progress, done)"
+      },
+      "comments": {
+        "label": "Comments",
+        "description": "New comments on issues you follow"
+      },
+      "squad_handoffs": {
+        "label": "Include squad handoffs",
+        "description": "Comments a squad's leader and agents pass work to each other with. @mentions of you, failed agent runs and the report a squad finishes with still arrive."
+      },
+      "mentions": {
+        "label": "Mentions",
+        "description": "When someone @mentions you, including @all and @squad"
+      },
+      "reactions": {
+        "label": "Reactions",
+        "description": "When someone reacts to an issue you created or a comment you wrote"
+      },
+      "updates": {
+        "label": "Priority & due date",
+        "description": "When priority or due date changes on issues you follow"
+      },
+      "new_issues": {
+        "label": "New issues",
+        "description": "When an issue is created in a project you subscribe to"
+      },
+      "agent_activity": {
+        "label": "Agent activity",
+        "description": "When an agent run fails, or an app action an agent asked to run is blocked or expires"
+      },
+      "chat_replies": {
+        "label": "Include chat replies"
+      }
+    },
+    "system": {
+      "title": "System notifications",
+      "label": "Show system notifications when Multica is in the background"
+    },
+    "browser": {
+      "label": "Browser notifications",
+      "hint": "Allow this browser to show banners for Inbox notifications and chat replies.",
+      "enable": "Enable",
+      "granted": "This browser can show notification banners.",
+      "denied": "Blocked by your browser. Enable notifications for this site in your browser settings.",
+      "enabled_badge": "Enabled"
+    }
+  },
   "tokens": {
     "title": "API tokens",
     "description": "Personal access tokens allow the CLI and external integrations to authenticate with your account. Use one via multica login --token, or as a Bearer token when calling the API.",
@@ -1112,6 +1374,9 @@
     "cancel": "Cancel",
     "confirm": "Delete workspace",
     "deleting": "Deleting..."
+  },
+  "labs": {
+    "toast_failed": "Failed to update setting"
   },
   "github": {
     "master_description_off": "GitHub features are paused. Existing data is kept.",
@@ -1306,8 +1571,7 @@
     "toast_disconnect_failed": "Disconnect failed",
     "byo_dialog_title": "Connect a DingTalk bot",
     "byo_appkey_label": "AppKey (Client ID)",
-    "byo_appsecret_label": "AppSecret (Client Secret)",
-    "identity_label": "Linked staff ID: {{identity}}"
+    "byo_appsecret_label": "AppSecret (Client Secret)"
   },
   "wecom": {
     "section_title": "WeCom",
@@ -1396,6 +1660,52 @@
     "toast_disconnected": "Disconnected Telegram bot",
     "toast_disconnect_failed": "Disconnect failed",
     "bot_token_label": "Bot token"
+  },
+  "repositories": {
+    "section_title": "Repositories",
+    "description": "Agents can use these repositories to work on code.",
+    "url_placeholder": "https://git.example.com/org/repo.git or git@git.example.com:org/repo.git",
+    "description_placeholder": "Description (e.g. Go backend + Next.js frontend)",
+    "add": "Add repository",
+    "connect_github": "Connect GitHub",
+    "choose_from_github": "Choose from GitHub",
+    "github_browse_not_configured": "Repository browsing requires GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY.",
+    "github_connect_failed": "Could not connect GitHub. Try again.",
+    "github_picker_title": "Choose GitHub repositories",
+    "github_picker_description": "Existing manual entries are unchanged.",
+    "github_account": "GitHub account",
+    "github_search_placeholder": "Search loaded repositories",
+    "github_loading": "Loading repositories...",
+    "github_load_failed": "Could not load repositories from GitHub. Check the installation access and try again.",
+    "github_empty": "This installation has no accessible repositories.",
+    "github_no_search_results": "No loaded repositories match this search.",
+    "github_private": "Private",
+    "github_archived": "Archived",
+    "github_added": "Added",
+    "github_load_more": "Load more",
+    "github_selected_count": "{{count}} selected",
+    "github_cancel": "Cancel",
+    "github_import": "Add {{count}} repositories",
+    "github_import_one": "Add {{count}} repository",
+    "github_import_other": "Add {{count}} repositories",
+    "save": "Save",
+    "saving": "Saving...",
+    "empty": "No repositories yet.",
+    "edit_aria": "Edit repository",
+    "delete_confirm_title": "Delete repository?",
+    "delete_confirm_description": "This repository will be removed from the workspace immediately.",
+    "delete_confirm_cancel": "Cancel",
+    "delete_confirm_action": "Delete repository",
+    "manage_hint": "Only admins and owners can manage repositories.",
+    "toast_save_failed": "Failed to save repositories",
+    "add_manually": "Enter a URL...",
+    "add_title": "Add repository",
+    "edit_title": "Edit repository",
+    "edit": "Edit",
+    "url_label": "Repository URL",
+    "description_label": "Description",
+    "duplicate": "This repository is already added.",
+    "actions_aria": "Actions for {{url}}"
   },
   "desktop": {
     "tabs": {
@@ -2498,521 +2808,6 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · No key",
     "endpoint_hint": "Paste this URL into any standard MCP client (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, or custom harnesses) to authorize in your browser.",
     "quick_setup_title": "Client quick setup"
-  },
-  "wakeups": {
-    "description": "Platform rules that apply to every issue. Each issue can change them in its Wakeups section.",
-    "child_done_title": "When sub-issues finish",
-    "child_done_description": "Wakes the parent's assignee when a stage finishes and a later stage is waiting, and once more when every sub-issue is closed. A member assignee gets an inbox notification instead.",
-    "enabled": "On by default",
-    "instruction": "Default instruction",
-    "instruction_hint": "Sent to the woken agent. Leave empty to use the built-in instruction below.",
-    "instruction_placeholder": "Leave empty to use the built-in instruction",
-    "builtin": "Built-in instruction",
-    "instruction_invalid": "Keep the instruction within 4,000 bytes.",
-    "save": "Save",
-    "saving": "Saving…",
-    "save_error": "Could not save the default.",
-    "customized_one": "{{count}} open issue has its own setting and ignores this default.",
-    "customized_other": "{{count}} open issues have their own setting and ignore this default.",
-    "admin_only": "Only owners and admins can change these defaults.",
-    "load_error": "Could not load wakeup defaults."
-  },
-  "mmx": {
-    "version_label": "MMX version",
-    "copy": "Copy version",
-    "copied": "Copied"
-  },
-  "composio": {
-    "page_description": "Connect apps your agents can use.",
-    "not_enabled_title": "Composio integration not enabled",
-    "not_enabled_description_prefix": "Set",
-    "not_enabled_description_suffix": "on the server to enable Composio toolkit connections.",
-    "loading": "Loading toolkits…",
-    "load_failed": "Failed to load Composio toolkits.",
-    "empty_title": "No connectable apps yet",
-    "empty_description": "No toolkit has an enabled auth config in your Composio project yet. Enable one in the Composio dashboard to make it available here.",
-    "search_placeholder": "Search toolkits…",
-    "connect": "Connect",
-    "connecting": "Connecting…",
-    "connected": "Connected",
-    "disconnect": "Disconnect",
-    "disconnecting": "Disconnecting…",
-    "connect_failed": "Couldn't start the connection. Please try again.",
-    "disconnect_failed": "Couldn't disconnect. Please try again.",
-    "toast_disconnected": "Disconnected",
-    "disconnect_confirm_title": "Disconnect this app?",
-    "disconnect_confirm_description": "Your connected account will be revoked at Composio and your agents will lose access to this toolkit. You can reconnect later.",
-    "disconnect_confirm_cancel": "Cancel",
-    "connections_load_failed": "Couldn't load your existing connections, so connected status may be incomplete.",
-    "toast_connected": "Connected",
-    "toast_connect_failed": "Couldn't complete the connection. Please try again.",
-    "last_used": "Last used {{when}}",
-    "last_used_never": "Never used",
-    "expired": "Token expired",
-    "reconnect": "Reconnect"
-  },
-  "tiers": {
-    "title": "Tiers",
-    "description": "Ordered tier profiles. The agent resolver tries index 0 first and picks the first available member of the chosen tier.",
-    "list_title": "Model tiers",
-    "loading": "Loading tiers…",
-    "empty_role_title": "No tiers in {{role}} yet",
-    "empty_description": "Add tiers from the fastest or cheapest option down to the fallback.",
-    "enabled_hint": "Off keeps the tier configured but out of the resolver's order.",
-    "role_tabs_label": "Tier roles",
-    "add_tier": "Add tier",
-    "add_title": "Add tier",
-    "edit_title": "Edit tier",
-    "edit_action": "Edit",
-    "remove_action": "Remove",
-    "save_action": "Save",
-    "saving": "Saving…",
-    "cancel": "Cancel",
-    "disabled_badge": "Disabled",
-    "cooling_down_until": "Cooling down until {{time}}",
-    "cooling_down_hint": "The provider refused work (rate limit or quota). The resolver skips this tier until the cooldown ends.",
-    "clear_cooldown_action": "Clear cooldown",
-    "clear_cooldown_hint": "Clear the cooldown now. The next dispatch tries this tier; if the quota is still exhausted it cools down again from the new failure.",
-    "cleared_toast": "Cooldown cleared",
-    "clear_failed_toast": "Could not clear the cooldown.",
-    "no_runtime_suffix": "no runtime",
-    "move_up": "Move {{name}} up",
-    "move_down": "Move {{name}} down",
-    "name_label": "Name",
-    "name_placeholder": "e.g. fast, default, fallback",
-    "name_required": "Use 1-40 lowercase letters, digits, or - . _ | ( ) [ ].",
-    "runtime_label": "Runtime",
-    "runtime_placeholder": "Select a runtime",
-    "runtime_none": "No runtime",
-    "runtime_offline": "Offline",
-    "runtime_default": "Runtime default",
-    "provider_label": "Provider",
-    "provider_placeholder": "e.g. codebuddy",
-    "provider_required": "Enter a provider.",
-    "model_label": "Model",
-    "model_placeholder": "Select a model",
-    "model_required": "Enter a model.",
-    "model_custom": "Custom model ID…",
-    "member_model_not_in_catalog": "Model {{model}} is not in this runtime's discovered catalog. Runs that pick this member may fail until you choose a listed model.",
-    "models_loading": "Discovering models…",
-    "models_offline_note": "Model discovery is offline — the stored value stays editable below.",
-    "models_unsupported_note": "This runtime ignores per-model selection; the value is kept for display.",
-    "models_retry": "Retry discovery",
-    "thinking_label": "Thinking level",
-    "service_label": "Service tier",
-    "optional_placeholder": "Optional",
-    "cost_label": "Cost",
-    "cost_invalid": "Cost must be a number.",
-    "cost_model_label": "Cost model",
-    "cost_model_token": "Token on quota",
-    "cost_model_hour": "Hour on quota (1h lease)",
-    "cost_model_local": "Power on local",
-    "cost_model_hour_hint": "One paid session per member/model window: provider slots clamp to 1 and resume concurrency to 0.",
-    "cost_input_per_1m": "Input $/1M tokens",
-    "cost_output_per_1m": "Output $/1M tokens",
-    "cost_cache_read_per_1m": "Cache read $/1M tokens",
-    "cost_cache_write_per_1m": "Cache write $/1M tokens",
-    "cost_warm_discount": "Warm cache discount (0–1)",
-    "cost_window_minutes": "Session window (minutes)",
-    "cost_credit_usd": "Credit cost per window ($)",
-    "cost_min_remaining": "Min remaining to pack (minutes)",
-    "cost_power_watts": "Power draw (watts)",
-    "cost_kwh_rate": "Electricity rate ($/kWh)",
-    "quality_label": "Quality (0–100)",
-    "quality_invalid": "Quality must be a whole number from 0 to 100.",
-    "quality_clear": "Clear to unknown",
-    "slots_label": "Provider slots",
-    "provider_slots_invalid": "Provider slots must be a whole number of 1 or more.",
-    "enabled_label": "Enabled",
-    "delete_title": "Remove tier?",
-    "delete_description": "{{name}} will be removed from the workspace tier list.",
-    "delete_confirm": "Remove",
-    "added_toast": "Tier added",
-    "updated_toast": "Tier updated",
-    "removed_toast": "Tier removed",
-    "save_failed_toast": "Could not save the tier",
-    "remove_failed_toast": "Could not remove the tier",
-    "reorder_failed_toast": "Could not reorder tiers",
-    "name_taken": "A tier with this name already exists.",
-    "roles_label": "Roles",
-    "roles_hint": "Only agents with one of these roles resolve this tier. Empty matches legacy agents with no role.",
-    "manual_label": "Manual only (owner)",
-    "manual_hint": "Never auto-resolved. Explicit picks require a workspace owner.",
-    "manual_badge": "manual only",
-    "quota_label": "Quota kinds",
-    "quota_none": "None",
-    "quota_add": "Add",
-    "quota_select": "Select quota kinds",
-    "quota_remove": "Remove {{name}}",
-    "unconfigured_badge": "unconfigured",
-    "members_label": "Members",
-    "members_empty": "No members — the resolver cannot pick this tier.",
-    "members_helper": "The resolver walks members top to bottom: runtime online, slots free and not cooling. A refusal cools only that member.",
-    "auto_pick_badge": "auto-pick",
-    "add_member": "Add member",
-    "remove_member": "Remove member",
-    "member_move_up": "Move member {{name}} up",
-    "member_move_down": "Move member {{name}} down",
-    "member_position": "Pick order {{position}}",
-    "member_slots_label": "Slots",
-    "member_resume_label": "Resume",
-    "member_resume_hint": "Extra concurrent slots for warm-session resumes when normal slots are full. Set 0 for single-session agents.",
-    "member_required": "Each member needs a runtime and a model.",
-    "member_invalid_slots": "Slots must be a whole number of 1 or more.",
-    "member_invalid_resume": "Resume concurrency must be a whole number of 0 or more.",
-    "member_unbound": "no runtime",
-    "member_disabled": "disabled",
-    "member_cooling_until": "cooling until {{time}}",
-    "role_architect": "Architect",
-    "role_management": "Management",
-    "role_engineer": "Engineer",
-    "roles_none": "None",
-    "roles_add": "Add",
-    "roles_select": "Select roles",
-    "role_tag_remove": "Remove {{name}}",
-    "manage_roles": "Manage roles",
-    "roles_dialog_title": "Tier roles",
-    "roles_dialog_description": "Roles are workspace-defined labels. Every role gets its own tab and its own tier order.",
-    "roles_empty": "No roles yet. Add the first one below.",
-    "role_key_placeholder": "e.g. reviewer",
-    "role_key_invalid": "Use 1-40 lowercase letters, digits, or hyphens.",
-    "role_add": "Add role",
-    "role_rename_action": "Rename",
-    "role_rename": "Rename {{name}}",
-    "role_rename_input": "New role key",
-    "role_save": "Save",
-    "role_exists": "This role already exists.",
-    "role_in_use": "A tier still uses this role. Move those tiers to another role first.",
-    "role_save_failed": "Could not save the role.",
-    "role_delete_title": "Remove role?",
-    "role_delete_description": "{{name}} will be removed from the tier role list.",
-    "role_delete_confirm": "Remove {{name}}?",
-    "role_deleted_toast": "Role removed",
-    "quota_helper": "Check every window this tier's quota covers. Empty leaves the tier untied to a quota window.",
-    "quota_free_daily": "Free daily",
-    "quota_free": "Free",
-    "quota_local": "Local",
-    "quota_5_hours": "Quota 5 hours",
-    "quota_daily": "Quota daily",
-    "quota_weekly": "Quota weekly",
-    "quota_monthly": "Quota monthly",
-    "auto_pick_label": "Auto-pick",
-    "auto_pick_hint": "The system may pick this tier by index, quota and quality. Off = manual only (@agent#tier or the picker).",
-    "auto_pick_badge_manual": "manual only",
-    "unrated_badge": "unrated",
-    "unrated_hint": "Auto-pick is on but this tier has no quality or cost rating, so the router cannot rank it. Set both to route traffic to it deliberately.",
-    "ctx_label": "Context max (tokens)",
-    "ctx_invalid": "Context max must be a whole number of 1000 or more.",
-    "compact_label": "Compact at (% of context)",
-    "compact_invalid": "Compaction must be a whole number from 1 to 100.",
-    "advisory_badge": "advisory",
-    "advisory_hint": "Stored and shown for scheduling and review. No runtime enforces a compaction threshold yet, so treat it as advisory.",
-    "ceiling_label": "Resume ceiling (tokens)",
-    "ceiling_placeholder": "Model default",
-    "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
-    "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000).",
-    "compact_tokens_hint": "Compacts at about {{tokens}} tokens.",
-    "custom_args_label": "Custom args",
-    "custom_args_placeholder": "--agent codemode-dev",
-    "custom_args_hint": "Space-separated CLI flags appended after the agent's own custom args at launch. Antigravity tiers only; clearing the field restores the default launch.",
-    "editor_description": "Profile settings apply to the whole tier; each member is one runtime and model it may run on."
-  },
-  "appearance": {
-    "reset": "Reset to defaults",
-    "color": {
-      "title": "Color"
-    },
-    "mode": {
-      "title": "Mode",
-      "light": "Light",
-      "dark": "Dark",
-      "system": "System"
-    },
-    "theme": {
-      "title": "Theme",
-      "description": "Colors, borders, shadows and corners across the app.",
-      "default": "Default",
-      "built_in": "Built in",
-      "installed": "Installed",
-      "remove": "Remove {{name}}",
-      "safe_mode": "Safe mode: your theme is paused until you close this window.",
-      "safe_mode_exit": "Use my theme",
-      "folder": "Themes folder",
-      "folder_problems": "Some themes in the themes folder don't pass the checks. Fix them and save; the last version that passed stays in use."
-    },
-    "import": {
-      "button": "Import theme",
-      "from_zip": "Theme file (.zip)",
-      "from_folder": "Theme folder",
-      "storage_full": "There isn't enough space on this device to save the theme. Remove another theme and try again.",
-      "confirm_title": "Install “{{name}}”?",
-      "warning": "A theme can restyle every page, including dialogs and warnings. Only install themes from people you trust.",
-      "author": "Author",
-      "version": "Version",
-      "replaces": "{{to}} (replaces {{from}})",
-      "includes": "Includes",
-      "cancel": "Cancel",
-      "confirm": "Install and use",
-      "error_title": "Couldn't install this theme",
-      "error_description": "Nothing was changed. The theme file has these problems:",
-      "close": "Close",
-      "has_options_one": "{{count}} option",
-      "has_options_other": "{{count}} options",
-      "has_assets_one": "{{count}} font or image",
-      "has_assets_other": "{{count}} fonts and images",
-      "beta": "Beta",
-      "beta_note": "Custom themes are in beta. The variables and manifest a theme uses may change, and a theme may need updating."
-    },
-    "store": {
-      "manage": "Manage",
-      "open": "Theme store",
-      "browse": "Browse theme store...",
-      "title": "Themes",
-      "description": "The themes you installed, plus official and community themes.",
-      "description_local": "The themes you installed.",
-      "search": "Search themes",
-      "installed_only": "Show installed only",
-      "showing_one": "Showing {{count}} theme",
-      "showing_other": "Showing {{count}} themes",
-      "installed": "Installed",
-      "loading": "Loading themes",
-      "error": "Couldn't load the theme store. Try again in a moment.",
-      "retry": "Try again",
-      "none_installed": "No themes are installed yet.",
-      "no_results": "No themes match “{{query}}”.",
-      "by": "by {{author}}",
-      "downloads_one": "{{downloads}} download",
-      "downloads_other": "{{downloads}} downloads",
-      "source": "{{repo}} on GitHub",
-      "no_preview": "No preview",
-      "screenshot_alt": "{{name}} in {{mode}} mode",
-      "install": "Install",
-      "installing": "Installing...",
-      "use": "Use",
-      "in_use": "In use",
-      "update": "Update to {{version}}",
-      "remove": "Remove",
-      "taken": "A theme with this id is installed",
-      "installed_toast": "Installed “{{name}}”.",
-      "updated": "Updated “{{name}}” to {{version}}.",
-      "install_failed": "Couldn't install “{{name}}”",
-      "warning": "Themes can restyle every page, including dialogs and warnings. Store themes are checked automatically before listing."
-    },
-    "updates": {
-      "title": "Store themes",
-      "description_one": "You have {{count}} theme from the store.",
-      "description_other": "You have {{count}} themes from the store.",
-      "check": "Check for updates",
-      "checking": "Checking...",
-      "up_to_date": "Your store themes are up to date.",
-      "update_all": "Update all ({{count}})"
-    },
-    "own": {
-      "title": "Make your own",
-      "description": "Generate with an agent, import a .zip or folder, or duplicate the current theme."
-    },
-    "tools": {
-      "duplicate": "Duplicate “{{name}}” as a new theme",
-      "open_folder": "Open themes folder",
-      "guide": "How to make a theme",
-      "duplicated_web": "Downloaded {{file}}. Unzip it, edit theme.css, then import the folder.",
-      "duplicated_desktop": "Created “{{name}}” in the themes folder. Edits to its theme.css apply when you save.",
-      "duplicate_failed": "Couldn't create the copy: {{error}}"
-    },
-    "theme_options": {
-      "title": "Theme options",
-      "description": "Provided by {{name}}.",
-      "reset": "Reset options"
-    },
-    "ui_text": {
-      "title": "Interface text",
-      "description": "Menus, buttons, lists, the sidebar and headings."
-    },
-    "latin_font": {
-      "title": "Latin font"
-    },
-    "ui_font": {
-      "inter": "Default",
-      "system": "System",
-      "serif": "Serif",
-      "mono": "Monospace"
-    },
-    "cjk_font": {
-      "title": "CJK font",
-      "description": "Chinese characters; Japanese and Korean follow it.",
-      "sans": "Sans",
-      "serif": "Serif",
-      "kai": "Kai",
-      "built_in": "Built in",
-      "local": "On this device",
-      "load_local": "Show fonts on this device...",
-      "loading": "Looking for fonts...",
-      "none": "No fonts with Chinese characters on this device.",
-      "load_failed": "Couldn't read this device's fonts.",
-      "sample": "永和九年 汉字"
-    },
-    "follow_ui": "Same as interface",
-    "theme_font": "Theme font",
-    "font_size": {
-      "title": "Font size",
-      "description": "Scales text only. Spacing and layout stay the same.",
-      "value": "{{size}} px",
-      "default": "{{size}} px · Default"
-    },
-    "content_text": {
-      "title": "Content text",
-      "description": "Issue descriptions, comments, chat and documents.",
-      "sample": "Descriptions and comments are read in full, so they can use a font made for reading while lists and buttons stay compact."
-    },
-    "code_font": {
-      "title": "Code font",
-      "description": "Code blocks, inline code and logs.",
-      "geist": "Default",
-      "jetbrains": "Ligatures",
-      "system": "System monospace"
-    },
-    "content_size": {
-      "title": "Font size",
-      "description": "Only content text. Matches the interface by default.",
-      "follow": "Match interface size"
-    },
-    "content_leading": {
-      "title": "Line height",
-      "compact": "Compact",
-      "default": "Default",
-      "relaxed": "Relaxed"
-    },
-    "layout": {
-      "title": "Layout and accessibility"
-    },
-    "content_width": {
-      "title": "Page width",
-      "description": "Reading width on detail pages; tightens automatically in narrow panes.",
-      "standard": "Standard",
-      "wide": "Wide",
-      "full": "Full",
-      "switched_toast": "Page width: {{width}}"
-    },
-    "density": {
-      "title": "Density",
-      "description": "Row height and spacing across lists, boards, and detail pages.",
-      "compact": "Compact",
-      "default": "Default",
-      "comfortable": "Comfortable"
-    },
-    "reduce_motion": {
-      "title": "Reduce motion",
-      "description": "Disable animations. Follows your system preference when off."
-    },
-    "high_contrast": {
-      "title": "Increase contrast",
-      "description": "Darker secondary text and stronger borders."
-    }
-  },
-  "notifications": {
-    "title": "Inbox",
-    "description": "Choose which events reach your Inbox.",
-    "categories": {
-      "direct": "About you",
-      "issues": "Issues you subscribe to",
-      "projects": "Projects you subscribe to",
-      "agents": "Agents"
-    },
-    "others_issues": {
-      "label": "Other people's issues",
-      "description": "@mentions, replies in threads you joined, and statuses that need attention",
-      "key_updates": "Key updates only",
-      "all": "All activity"
-    },
-    "leaving": {
-      "title": "Leaving the Inbox",
-      "description": "Reading a notification doesn't take it out of the Inbox.",
-      "manual_label": "Archive by hand",
-      "manual_description": "From its row in the sidebar, or the top of the notification",
-      "manual_value": "Anytime",
-      "auto_label": "Archive issues you handle",
-      "auto_description": "Only your own actions count. A later notification brings an issue back.",
-      "auto_presets": {
-        "never": "Never",
-        "completed": "When you complete it",
-        "handled": "When you complete it or trigger an agent",
-        "custom": "Custom",
-        "custom_item": "Custom..."
-      },
-      "auto_recommended": "Recommended",
-      "auto_groups": {
-        "settle": "Handling it",
-        "tidy": "Tidying it"
-      },
-      "auto_actions": {
-        "completed": "Complete",
-        "agent_trigger": "Trigger an agent",
-        "comment": "Reply",
-        "status": "Move it forward",
-        "assignee": "Reassign",
-        "priority": "Change priority",
-        "project": "Change project",
-        "dates": "Change dates",
-        "labels": "Change labels"
-      },
-      "archived_label": "Archived notifications",
-      "archived_description": "Find them again and unarchive them.",
-      "archived_action": "View archived"
-    },
-    "toast_failed": "Failed to update notification settings",
-    "groups": {
-      "assignments": {
-        "label": "Assignments",
-        "description": "When you are assigned or unassigned from an issue"
-      },
-      "status_changes": {
-        "label": "Status changes",
-        "description": "When an issue you follow changes status (e.g. todo, in progress, done)"
-      },
-      "comments": {
-        "label": "Comments",
-        "description": "New comments on issues you follow"
-      },
-      "squad_handoffs": {
-        "label": "Include squad handoffs",
-        "description": "Comments a squad's leader and agents pass work to each other with. @mentions of you, failed agent runs and the report a squad finishes with still arrive."
-      },
-      "mentions": {
-        "label": "Mentions",
-        "description": "When someone @mentions you, including @all and @squad"
-      },
-      "reactions": {
-        "label": "Reactions",
-        "description": "When someone reacts to an issue you created or a comment you wrote"
-      },
-      "updates": {
-        "label": "Priority & due date",
-        "description": "When priority or due date changes on issues you follow"
-      },
-      "new_issues": {
-        "label": "New issues",
-        "description": "When an issue is created in a project you subscribe to"
-      },
-      "agent_activity": {
-        "label": "Agent activity",
-        "description": "When an agent run fails, or an app action an agent asked to run is blocked or expires"
-      },
-      "chat_replies": {
-        "label": "Include chat replies"
-      }
-    },
-    "system": {
-      "title": "System notifications",
-      "label": "Show system notifications when Multica is in the background"
-    },
-    "browser": {
-      "label": "Browser notifications",
-      "hint": "Allow this browser to show banners for Inbox notifications and chat replies.",
-      "enable": "Enable",
-      "granted": "This browser can show notification banners.",
-      "denied": "Blocked by your browser. Enable notifications for this site in your browser settings.",
-      "enabled_badge": "Enabled"
-    }
   },
   "access": {
     "tabs": {

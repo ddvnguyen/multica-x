@@ -889,6 +889,32 @@
       "closes_barrier": "Ferme les barrières d'étape",
       "closes_barrier_hint": "Lorsqu'une tâche atteint ce statut, les sous-tâches des étapes suivantes cessent d'attendre. Les blocages manuels ne se ferment qu'en Done ou Cancelled. Modifier ce réglage ne met pas à jour les tâches existantes ; les alertes de blocage déjà armées sont évaluées au cycle suivant.",
       "closes_barrier_failed": "Impossible d'enregistrer le réglage des barrières."
+    },
+    "issue": {
+      "opening": {
+        "dialog": "Boîte de dialogue"
+      }
+    },
+    "properties": {
+      "create_form": {
+        "title": "Formulaire de nouvelle tâche",
+        "description": "Choisissez quelles propriétés personnalisées apparaissent dans le formulaire manuel de nouvelle tâche, dans quel ordre et lesquelles sont obligatoires.",
+        "empty": "Créez une propriété pour configurer le formulaire de nouvelle tâche.",
+        "show": "Afficher",
+        "required": "Obligatoire",
+        "show_aria": "Afficher {{name}} dans le formulaire de nouvelle tâche",
+        "required_aria": "Rendre {{name}} obligatoire dans le formulaire de nouvelle tâche",
+        "move_up": "Monter {{name}}",
+        "move_down": "Descendre {{name}}",
+        "saved": "Formulaire de nouvelle tâche enregistré.",
+        "save_failed": "Impossible d'enregistrer le formulaire de nouvelle tâche."
+      }
+    },
+    "tiers": {
+      "ceiling_label": "Resume ceiling (tokens)",
+      "ceiling_placeholder": "Model default",
+      "ceiling_invalid": "Resume ceiling must be a whole number between 1024 and 10000000, or empty.",
+      "ceiling_hint": "Sessions at or above this size start fresh instead of resuming. Empty uses the agent/runtime setting, then the model default (Gemini 850000, Codex 340000)."
     }
   },
   "inbox": {

@@ -96,6 +96,7 @@ export function PreferencesTab({
   extraRows?: ReactNode;
 } = {}) {
   const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const { canToggleLayout, preferClassic, setPreferClassic } = useV1LayoutOverride(useCurrentWorkspace());
   const fields = useIssueCreateSettingsStore((s) => s.issueCreateFields);
   const setFieldVisible = useIssueCreateSettingsStore((s) => s.setIssueCreateFieldVisible);
@@ -156,7 +157,7 @@ export function PreferencesTab({
       </SettingsSection>
 
       <SettingsSection
-        title={t(($) => $.preferences.agent_runs_title)}
+        title={tMoct(($) => $.settings.preferences.agent_runs_title)}
         anchor="agent-runs"
       >
         <SettingsCard>
@@ -363,19 +364,19 @@ function StickyCommentBarRow() {
  * top on long-running issues; oldest-first is the long-standing default.
  */
 function TimelineOrderRow() {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const value = useTimelineDisplayStore((s) => s.order);
   const setValue = useTimelineDisplayStore((s) => s.setOrder);
   const options: { value: TimelineOrder; label: string }[] = [
-    { value: "oldest-first", label: t(($) => $.preferences.timeline_order.oldest_first) },
-    { value: "newest-first", label: t(($) => $.preferences.timeline_order.newest_first) },
+    { value: "oldest-first", label: t(($) => $.settings.preferences.timeline_order.oldest_first) },
+    { value: "newest-first", label: t(($) => $.settings.preferences.timeline_order.newest_first) },
   ];
 
   return (
     <SettingsRow
       anchor="timeline-order"
-      label={t(($) => $.preferences.timeline_order.title)}
-      description={t(($) => $.preferences.timeline_order.hint)}
+      label={t(($) => $.settings.preferences.timeline_order.title)}
+      description={t(($) => $.settings.preferences.timeline_order.hint)}
       size="select"
     >
       <Select
@@ -388,7 +389,7 @@ function TimelineOrderRow() {
         <SelectTrigger
           size="sm"
           className="w-full"
-          aria-label={t(($) => $.preferences.timeline_order.title)}
+          aria-label={t(($) => $.settings.preferences.timeline_order.title)}
         >
           <SelectValue>
             {options.find((option) => option.value === value)?.label}
@@ -412,19 +413,19 @@ function TimelineOrderRow() {
  * Transcript, which is what the dialog showed before those tabs existed.
  */
 function InsightTabsRow() {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const enabled = useInsightTabsStore((s) => s.enabled);
   const setEnabled = useInsightTabsStore((s) => s.setEnabled);
   return (
     <SettingsRow
       anchor="insight-tabs"
-      label={t(($) => $.preferences.insight_tabs.title)}
-      description={t(($) => $.preferences.insight_tabs.hint)}
+      label={t(($) => $.settings.preferences.insight_tabs.title)}
+      description={t(($) => $.settings.preferences.insight_tabs.hint)}
     >
       <Switch
         checked={enabled}
         onCheckedChange={(checked) => setEnabled(checked)}
-        aria-label={t(($) => $.preferences.insight_tabs.title)}
+        aria-label={t(($) => $.settings.preferences.insight_tabs.title)}
       />
     </SettingsRow>
   );
@@ -439,6 +440,7 @@ function InsightTabsRow() {
  */
 function IssueOpeningRow() {
   const { t } = useT("settings");
+  const { t: tMoct } = useT("moct");
   const capability = useIssueOpeningCapability();
   const storedValue = useIssueOpeningStore((s) => s.openMode);
   const value = capability.openMode ?? storedValue;
@@ -462,7 +464,7 @@ function IssueOpeningRow() {
             ...(capability.supportsPage
               ? [["page", t(($) => $.issue.opening.page)] as const]
               : capability.supportsTabs
-                ? [["tab", t(($) => $.issue.opening.tab)] as const]
+                ? [["tab", tMoct(($) => $.settings.issue.opening.tab)] as const]
                 : []),
             // Side preview wherever the host can preview: the column where
             // the shell publishes one (MMX, M-336), the floating peek
@@ -473,11 +475,11 @@ function IssueOpeningRow() {
             // A host with a page *and* a strip lists New tab third, beside
             // both (the web dashboard, M-480).
             ...(capability.supportsPage && capability.supportsTabs
-              ? [["tab", t(($) => $.issue.opening.tab)] as const]
+              ? [["tab", tMoct(($) => $.settings.issue.opening.tab)] as const]
               : []),
             // M-920: the modal dialog works on every host; its size is chosen
             // inside the dialog (Default / Wide).
-            ["dialog", t(($) => $.issue.opening.dialog)] as const,
+            ["dialog", tMoct(($) => $.settings.issue.opening.dialog)] as const,
           ]}
         />
       </div>

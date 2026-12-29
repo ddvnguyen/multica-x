@@ -29,6 +29,7 @@ import {
 import { browserNotificationSettingAvailable } from "./browser-notification-setting";
 
 type SettingsTranslator = ReturnType<typeof useT<"settings">>["t"];
+type MoctSettingsTranslator = ReturnType<typeof useT<"moct">>["t"];
 
 /**
  * Lightweight English resolver over the bundled `en/settings.json` catalog so
@@ -46,6 +47,22 @@ const enT: SettingsTranslator = ((
     params[key] !== undefined ? String(params[key]) : "",
   );
 }) as SettingsTranslator;
+
+/**
+ * English resolver over the fork-owned `en/moct.json` catalog for settings
+ * entries whose strings were drained out of `settings.json` into `moct.json`.
+ */
+const enTMoct: MoctSettingsTranslator = ((
+  selector: (catalog: typeof enMoct) => string,
+  params?: Record<string, string | number>,
+) => {
+  const raw = selector(enMoct);
+  if (typeof raw !== "string") return "";
+  if (!params) return raw;
+  return raw.replace(/\{\{(\w+)\}\}/g, (_, key: string) =>
+    params[key] !== undefined ? String(params[key]) : "",
+  );
+}) as MoctSettingsTranslator;
 
 /**
  * Canonical English titles for page-level navigation entries (anchors carry
@@ -69,7 +86,7 @@ const PAGE_ENGLISH_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   code: [enSettings.page.tabs.code],
   channels: [enSettings.page.tabs.channels],
   mcp: [enSettings.page.tabs.mcp],
-  tiers: [enSettings.page.tabs.tiers],
+  tiers: [enMoct.settings.page.tabs.tiers],
   plugins: [enSettings.page.tabs.plugins],
   daemon: [enSettings.desktop.daemon.title],
   "voice-input": [enSettings.page.tabs.voice_input],
@@ -180,7 +197,10 @@ export function useSettingsSearchIndex(
     const visibleChannels = visibleChannelsKey
       ? (visibleChannelsKey.split(",") as ChannelIntegration[])
       : [];
-    const buildRows = (tr: SettingsTranslator): SettingsSearchIndexEntry[] => [
+    const buildRows = (
+      tr: SettingsTranslator,
+      trMoct: MoctSettingsTranslator,
+    ): SettingsSearchIndexEntry[] => [
       // Personal
       { tab: "profile", anchor: "avatar", title: tr(($) => $.account.avatar_label) },
       { tab: "profile", anchor: "name", title: tr(($) => $.account.name_label) },
@@ -347,8 +367,10 @@ export function useSettingsSearchIndex(
         title: tr(($) => $.issue.opening.title),
         description:
           issueOpeningCapability.supportsTabs && issueOpeningCapability.supportsPeek
-            ? `${tr(($) => $.issue.opening.tab)} · ${tr(($) => $.issue.opening.peek)}`
-            : `${tr(($) => $.issue.opening.page)} · ${tr(($) => issueOpeningCapability.supportsTabs ? $.issue.opening.tab : $.issue.opening.peek)}`,
+            ? `${trMoct(($) => $.settings.issue.opening.tab)} · ${tr(($) => $.issue.opening.peek)}`
+            : issueOpeningCapability.supportsTabs
+              ? `${tr(($) => $.issue.opening.page)} · ${trMoct(($) => $.settings.issue.opening.tab)}`
+              : `${tr(($) => $.issue.opening.page)} · ${tr(($) => $.issue.opening.peek)}`,
       },
       {
         tab: "preferences",
@@ -632,13 +654,14 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "tiers",
-        title: tr(($) => $.page.tabs.tiers),
-        description: tr(($) => $.tiers.description),
+        title: trMoct(($) => $.settings.page.tabs.tiers),
+        description: trMoct(($) => $.settings.tiers.description),
+        keywords: [enMoct.settings.tiers.description],
       },
     ];
 
-    const localizedRows = buildRows(t);
-    const englishRows = buildRows(enT);
+    const localizedRows = buildRows(t, tMoct);
+    const englishRows = buildRows(enT, enTMoct);
     const rows: SettingsSearchIndexEntry[] = localizedRows.map((row, idx) => {
       const enRow = englishRows[idx];
       const keywords = mergeKeywords(row.title, [

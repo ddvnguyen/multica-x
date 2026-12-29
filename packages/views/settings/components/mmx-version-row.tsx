@@ -21,7 +21,7 @@ import { SettingsRow } from "./settings-layout";
  * a version string.
  */
 export function MmxVersionRow() {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const navigation = useNavigation();
   const [copied, setCopied] = useState(false);
   const build = mmxBuild();
@@ -30,7 +30,7 @@ export function MmxVersionRow() {
   const copyValue = `${build.stamp} · ${build.sha} · ${currentPath(navigation)}`;
 
   return (
-    <SettingsRow anchor="mmx-version" label={t(($) => $.mmx.version_label)}>
+    <SettingsRow anchor="mmx-version" label={t(($) => $.settings.mmx.version_label)}>
       <div className="flex items-center gap-2">
         <span
           data-testid="mmx-version"
@@ -42,7 +42,7 @@ export function MmxVersionRow() {
           type="button"
           variant="outline"
           size="sm"
-          aria-label={copied ? t(($) => $.mmx.copied) : t(($) => $.mmx.copy)}
+          aria-label={copied ? t(($) => $.settings.mmx.copied) : t(($) => $.settings.mmx.copy)}
           onClick={async () => {
             try {
               await navigator.clipboard.writeText(copyValue);

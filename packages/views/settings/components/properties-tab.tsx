@@ -371,7 +371,7 @@ function NewIssueFormSection({
   properties: IssueProperty[];
   canManage: boolean;
 }) {
-  const { t } = useT("settings");
+  const { t } = useT("moct");
   const qc = useQueryClient();
   const workspace = useCurrentWorkspace();
   const [saving, setSaving] = useState(false);
@@ -426,12 +426,12 @@ function NewIssueFormSection({
       qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
         old?.map((ws) => (ws.id === updated.id ? updated : ws)),
       );
-      toast.success(t(($) => $.properties.create_form.saved));
+      toast.success(t(($) => $.settings.properties.create_form.saved));
     } catch (error) {
       toast.error(
         error instanceof Error
           ? error.message
-          : t(($) => $.properties.create_form.save_failed),
+          : t(($) => $.settings.properties.create_form.save_failed),
       );
     } finally {
       setSaving(false);
@@ -441,14 +441,14 @@ function NewIssueFormSection({
   return (
     <section className="space-y-3 rounded-lg border border-surface-border bg-card p-4">
       <div>
-        <p className="text-body font-medium">{t(($) => $.properties.create_form.title)}</p>
+        <p className="text-body font-medium">{t(($) => $.settings.properties.create_form.title)}</p>
         <p className="mt-1 text-caption text-muted-foreground">
-          {t(($) => $.properties.create_form.description)}
+          {t(($) => $.settings.properties.create_form.description)}
         </p>
       </div>
       {rows.length === 0 ? (
         <p className="text-caption text-muted-foreground">
-          {t(($) => $.properties.create_form.empty)}
+          {t(($) => $.settings.properties.create_form.empty)}
         </p>
       ) : (
         <div className="divide-y divide-surface-border">
@@ -479,9 +479,9 @@ function NewIssueFormSection({
                             ),
                           )
                         }
-                        aria-label={t(($) => $.properties.create_form.show_aria, { name: property.name })}
+                        aria-label={t(($) => $.settings.properties.create_form.show_aria, { name: property.name })}
                       />
-                      {t(($) => $.properties.create_form.show)}
+                      {t(($) => $.settings.properties.create_form.show)}
                     </label>
                     <label className="flex items-center gap-1.5 text-caption text-muted-foreground">
                       <Switch
@@ -494,9 +494,9 @@ function NewIssueFormSection({
                             ),
                           )
                         }
-                        aria-label={t(($) => $.properties.create_form.required_aria, { name: property.name })}
+                        aria-label={t(($) => $.settings.properties.create_form.required_aria, { name: property.name })}
                       />
-                      {t(($) => $.properties.create_form.required)}
+                      {t(($) => $.settings.properties.create_form.required)}
                     </label>
                     {row.shown && (
                       <div className="flex items-center">
@@ -504,7 +504,7 @@ function NewIssueFormSection({
                           variant="ghost"
                           size="icon-sm"
                           disabled={saving || shownIndex <= 0}
-                          label={t(($) => $.properties.create_form.move_up, { name: property.name })}
+                          label={t(($) => $.settings.properties.create_form.move_up, { name: property.name })}
                           onClick={() => void save(moveCreateFormRow(rows, row.property_id, -1))}
                         >
                           <ArrowUp className="size-4" />
@@ -513,7 +513,7 @@ function NewIssueFormSection({
                           variant="ghost"
                           size="icon-sm"
                           disabled={saving || shownIndex >= shownCount - 1}
-                          label={t(($) => $.properties.create_form.move_down, { name: property.name })}
+                          label={t(($) => $.settings.properties.create_form.move_down, { name: property.name })}
                           onClick={() => void save(moveCreateFormRow(rows, row.property_id, 1))}
                         >
                           <ArrowDown className="size-4" />
@@ -523,7 +523,7 @@ function NewIssueFormSection({
                   </>
                 ) : row.shown && row.required ? (
                   <Badge variant="outline" className="shrink-0 text-micro">
-                    {t(($) => $.properties.create_form.required)}
+                    {t(($) => $.settings.properties.create_form.required)}
                   </Badge>
                 ) : null}
               </div>
