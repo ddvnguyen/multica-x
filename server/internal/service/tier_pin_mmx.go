@@ -10,13 +10,15 @@ package service
 // errUnknownTier. Exclusions never count for IsZero, so they stay soft, like
 // the failover exclusion sets they are merged with.
 //
-// State lives in the card's metadata, one key per agent:
-//   - tier_failures_<agentID> (object): tierID -> failed runs on that tier.
+// State lives in the card's metadata, one key per agent. Issue metadata is
+// primitive-only (IssueMetadataSchema), so the value is a JSON-encoded string:
+//   - tier_failures_<agentID> = "{\"<tierID>\":<failed runs>, ...}"
 //
-// Counts are per agent, so another Role on the same card is unaffected. Every
-// failed run on a tier counts, including terminal refusals and same-tier
-// auto-retries. A successful completion on a tier by the agent clears its key:
-// the chain is working again. An Owner can also reset it by deleting the key.
+// Counts are per agent, so another Role on the same card is unaffected. Only
+// runs that fail on the tier count, and infrastructure faults (runtime offline,
+// restart, queue expiry, interrupted turn: tierRuntimeDownReasons) do not. A
+// successful run on a tier clears that tier's count for the agent; the other
+// tiers keep theirs. An Owner can also reset the chain by deleting the key.
 
 import (
 	"context"
@@ -41,22 +43,17 @@ func cardTierFailuresKey(agentID pgtype.UUID) string {
 }
 
 // cardTierFailureCounts reads agentID's per-tier failure counts from a card's
-// metadata. Missing or non-numeric values read as 0 and are dropped.
+// metadata. A missing or malformed value reads as no failures.
 func cardTierFailureCounts(issue db.Issue, agentID pgtype.UUID) map[string]int {
-	counts := map[string]int{}
-	raw, ok := util.JSONObjectOrEmpty(issue.Metadata)[cardTierFailuresKey(agentID)].(map[string]any)
-	if !ok {
-		return counts
+	raw, ok := util.JSONObjectOrEmpty(issue.Metadata)[cardTierFailuresKey(agentID)].(string)
+	if !ok || raw == "" {
+		return map[string]int{}
 	}
-	for tierID, v := range raw {
-		switch n := v.(type) {
-		case float64:
-			counts[tierID] = int(n)
-		case int:
-			counts[tierID] = n
-		case int64:
-			counts[tierID] = int(n)
-		}
+	var counts map[string]int
+	if err := json.Unmarshal([]byte(raw), &counts); err != nil || counts == nil {
+		slog.Warn("tier pin: malformed card tier failure counts ignored",
+			"issue_id", util.UUIDToString(issue.ID), "error", err)
+		return map[string]int{}
 	}
 	return counts
 }
@@ -112,21 +109,47 @@ func (s *TaskService) withCardTierExclusions(ctx context.Context, agent db.Agent
 	return applyCardTierExclusions(issue, agent.ID, override)
 }
 
+// applyTierResolutionWithOverride resolves the tier for an agent's run with the
+// card's per-agent exclusions merged in (M-1292). Every issue-scoped resolution
+// goes through here, so wakeups, handoffs, ask/plan and comment enqueues all
+// honor the card. Exclusions are soft: when they leave no candidate tier
+// (queued only), the resolution is retried without them and the fallback is
+// logged, so a card cannot queue forever on its only tier.
+func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent db.Agent, issueID pgtype.UUID, properties []byte, override TierTriggerOverride, requester pgtype.UUID) (tierResolution, pgtype.Bool, bool, error) {
+	pinned := s.withCardTierExclusions(ctx, agent, issueID, override)
+	if len(pinned.ExcludeTierIDs) == len(override.ExcludeTierIDs) {
+		return s.applyTierResolutionWithOverrideOnce(ctx, agent, issueID, properties, override, requester)
+	}
+	res, parked, queuedOnly, err := s.applyTierResolutionWithOverrideOnce(ctx, agent, issueID, properties, pinned, requester)
+	if err != nil || !queuedOnly {
+		return res, parked, queuedOnly, err
+	}
+	slog.Warn("tier pin: card exclusions left no candidate tier; resolving without them",
+		"issue_id", util.UUIDToString(issueID), "agent_id", util.UUIDToString(agent.ID),
+		"excluded_tiers", len(pinned.ExcludeTierIDs)-len(override.ExcludeTierIDs))
+	return s.applyTierResolutionWithOverrideOnce(ctx, agent, issueID, properties, override, requester)
+}
+
 // recordCardTierFailure counts one failed run of agentID on failedTierID
 // against the card. Once the count reaches cardTierFailureThreshold, later
 // resolutions for that agent exclude the tier (withCardTierExclusions).
+// Best-effort: metadata trouble is logged and never fails the run.
 func (s *TaskService) recordCardTierFailure(ctx context.Context, issue db.Issue, agentID, failedTierID pgtype.UUID) {
-	if !agentID.Valid || !failedTierID.Valid {
+	if s == nil || s.Queries == nil || !agentID.Valid || !failedTierID.Valid {
 		return
 	}
 	counts := cardTierFailureCounts(issue, agentID)
 	counts[util.UUIDToString(failedTierID)]++
-	s.setIssueMetadataKey(ctx, issue.ID, issue.WorkspaceID, cardTierFailuresKey(agentID), counts)
+	if err := writeCardTierFailureCounts(ctx, s.Queries, issue, agentID, counts); err != nil {
+		slog.Warn("tier pin: record card tier failure failed",
+			"issue_id", util.UUIDToString(issue.ID), "error", err)
+	}
 }
 
-// clearCardTierFailuresInTx clears agentID's failure counts on the card after a
-// successful run on a tier. Best-effort: metadata trouble must not fail the
-// completion, so errors are logged.
+// clearCardTierFailuresInTx clears the count for the tier a run just succeeded
+// on, for that agent. Other tiers keep their counts: a success elsewhere must
+// not undo the exclusion of a tier that keeps failing. Best-effort: errors are
+// logged, never returned, so the completion is not failed.
 func clearCardTierFailuresInTx(ctx context.Context, qtx *db.Queries, t db.AgentTaskQueue) {
 	if !t.IssueID.Valid || !t.AgentID.Valid || !t.TierID.Valid {
 		return
@@ -137,37 +160,45 @@ func clearCardTierFailuresInTx(ctx context.Context, qtx *db.Queries, t db.AgentT
 			"issue_id", util.UUIDToString(t.IssueID), "error", err)
 		return
 	}
-	if len(cardTierFailureCounts(issue, t.AgentID)) == 0 {
+	counts := cardTierFailureCounts(issue, t.AgentID)
+	tierKey := util.UUIDToString(t.TierID)
+	if _, ok := counts[tierKey]; !ok {
 		return
 	}
-	if _, err := qtx.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{
-		ID:          issue.ID,
-		WorkspaceID: issue.WorkspaceID,
-		Key:         cardTierFailuresKey(t.AgentID),
-	}); err != nil {
-		slog.Warn("tier pin: clear card tier failures failed",
+	delete(counts, tierKey)
+	if len(counts) == 0 {
+		if _, err := qtx.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{
+			ID:          issue.ID,
+			WorkspaceID: issue.WorkspaceID,
+			Key:         cardTierFailuresKey(t.AgentID),
+		}); err != nil {
+			slog.Warn("tier pin: clear card tier failures failed",
+				"issue_id", util.UUIDToString(issue.ID), "error", err)
+		}
+		return
+	}
+	if err := writeCardTierFailureCounts(ctx, qtx, issue, t.AgentID, counts); err != nil {
+		slog.Warn("tier pin: clear card tier failure failed",
 			"issue_id", util.UUIDToString(issue.ID), "error", err)
 	}
 }
 
-// setIssueMetadataKey writes a single metadata key on an issue, best-effort.
-// Failures are logged, never returned: pinning must never fail a run.
-func (s *TaskService) setIssueMetadataKey(ctx context.Context, issueID, workspaceID pgtype.UUID, key string, value any) {
-	if s == nil || s.Queries == nil {
-		return
-	}
-	raw, err := json.Marshal(value)
+// writeCardTierFailureCounts stores agentID's counts on the card as one
+// primitive metadata value: the JSON text of the counts, itself a JSON string.
+func writeCardTierFailureCounts(ctx context.Context, q *db.Queries, issue db.Issue, agentID pgtype.UUID, counts map[string]int) error {
+	encoded, err := json.Marshal(counts)
 	if err != nil {
-		slog.Warn("tier pin: marshal metadata value failed", "key", key, "error", err)
-		return
+		return err
 	}
-	if _, err := s.Queries.SetIssueMetadataKey(ctx, db.SetIssueMetadataKeyParams{
-		ID:          issueID,
-		WorkspaceID: workspaceID,
-		Key:         key,
-		Value:       raw,
-	}); err != nil {
-		slog.Warn("tier pin: set card metadata failed",
-			"issue_id", util.UUIDToString(issueID), "key", key, "error", err)
+	value, err := json.Marshal(string(encoded))
+	if err != nil {
+		return err
 	}
+	_, err = q.SetIssueMetadataKey(ctx, db.SetIssueMetadataKeyParams{
+		ID:          issue.ID,
+		WorkspaceID: issue.WorkspaceID,
+		Key:         cardTierFailuresKey(agentID),
+		Value:       value,
+	})
+	return err
 }

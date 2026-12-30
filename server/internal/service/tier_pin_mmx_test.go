@@ -21,6 +21,7 @@ const (
 	pinTierY  = "00000000-0000-0000-0000-0000000000d1"
 )
 
+// pinIssueWithMetadata builds a card whose metadata holds md verbatim.
 func pinIssueWithMetadata(t *testing.T, md map[string]any) db.Issue {
 	t.Helper()
 	raw, err := json.Marshal(md)
@@ -28,6 +29,17 @@ func pinIssueWithMetadata(t *testing.T, md map[string]any) db.Issue {
 		t.Fatalf("marshal metadata: %v", err)
 	}
 	return db.Issue{Metadata: raw}
+}
+
+// pinFailureMetadata builds card metadata holding agent's counts the way the
+// service stores them: one primitive string value, the JSON text of the counts.
+func pinFailureMetadata(t *testing.T, agent string, counts map[string]int) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(counts)
+	if err != nil {
+		t.Fatalf("marshal counts: %v", err)
+	}
+	return map[string]any{"tier_failures_" + agent: string(raw)}
 }
 
 func pinUUID(t *testing.T, s string) pgtype.UUID {
@@ -48,12 +60,12 @@ func TestCardTierFailureCounts(t *testing.T) {
 		want map[string]int
 	}{
 		{"unset", map[string]any{}, map[string]int{}},
-		{"float", map[string]any{key: map[string]any{"t1": float64(2)}}, map[string]int{"t1": 2}},
-		{"int", map[string]any{key: map[string]any{"t1": 3}}, map[string]int{"t1": 3}},
-		{"int64", map[string]any{key: map[string]any{"t1": int64(1)}}, map[string]int{"t1": 1}},
-		{"non-numeric dropped", map[string]any{key: map[string]any{"t1": "two"}}, map[string]int{}},
-		{"non-object ignored", map[string]any{key: float64(2)}, map[string]int{}},
-		{"other agent key ignored", map[string]any{"tier_failures_" + pinAgentB: map[string]any{"t1": float64(5)}}, map[string]int{}},
+		{"string counts", map[string]any{key: `{"t1":2,"t2":1}`}, map[string]int{"t1": 2, "t2": 1}},
+		{"malformed string ignored", map[string]any{key: `{"t1":`}, map[string]int{}},
+		{"null string ignored", map[string]any{key: `null`}, map[string]int{}},
+		{"nested object ignored", map[string]any{key: map[string]any{"t1": float64(2)}}, map[string]int{}},
+		{"number ignored", map[string]any{key: float64(2)}, map[string]int{}},
+		{"other agent key ignored", pinFailureMetadata(t, pinAgentB, map[string]int{"t1": 5}), map[string]int{}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -72,10 +84,8 @@ func TestCardTierFailureCounts(t *testing.T) {
 
 func TestCardExcludedTierIDsThreshold(t *testing.T) {
 	agentA := pinUUID(t, pinAgentA)
-	key := cardTierFailuresKey(agentA)
-	issue := pinIssueWithMetadata(t, map[string]any{
-		key: map[string]any{pinTierX: float64(2), pinTierY: float64(1)},
-	})
+	issue := pinIssueWithMetadata(t, pinFailureMetadata(t, pinAgentA,
+		map[string]int{pinTierX: 2, pinTierY: 1}))
 	got := cardExcludedTierIDs(issue, agentA)
 	if len(got) != 1 || got[0] != pinTierX {
 		t.Fatalf("got %v, want only %s (two failures); one failure must not exclude", got, pinTierX)
@@ -87,9 +97,7 @@ func TestCardExcludedTierIDsThreshold(t *testing.T) {
 // failover, including on runtime-down.
 func TestApplyCardTierExclusionsIsSoft(t *testing.T) {
 	agentA := pinUUID(t, pinAgentA)
-	issue := pinIssueWithMetadata(t, map[string]any{
-		cardTierFailuresKey(agentA): map[string]any{pinTierX: float64(2)},
-	})
+	issue := pinIssueWithMetadata(t, pinFailureMetadata(t, pinAgentA, map[string]int{pinTierX: 2}))
 	got := applyCardTierExclusions(issue, agentA, TierTriggerOverride{})
 	if !got.ExcludeTierIDs[pinTierX] {
 		t.Fatalf("failed tier not excluded: %v", got.ExcludeTierIDs)
@@ -107,11 +115,8 @@ func TestApplyCardTierExclusionsIsSoft(t *testing.T) {
 
 // A second Role on the same card is not affected by the first Role's failures.
 func TestApplyCardTierExclusionsPerAgent(t *testing.T) {
-	agentA := pinUUID(t, pinAgentA)
 	agentB := pinUUID(t, pinAgentB)
-	issue := pinIssueWithMetadata(t, map[string]any{
-		cardTierFailuresKey(agentA): map[string]any{pinTierX: float64(2)},
-	})
+	issue := pinIssueWithMetadata(t, pinFailureMetadata(t, pinAgentA, map[string]int{pinTierX: 2}))
 	if got := applyCardTierExclusions(issue, agentB, TierTriggerOverride{}); len(got.ExcludeTierIDs) != 0 || got.TierID.Valid {
 		t.Fatalf("agent B inherited agent A's exclusion: %+v", got.ExcludeTierIDs)
 	}
@@ -119,9 +124,7 @@ func TestApplyCardTierExclusionsPerAgent(t *testing.T) {
 
 func TestApplyCardTierExclusionsLeavesExplicitAndChatAlone(t *testing.T) {
 	agentA := pinUUID(t, pinAgentA)
-	issue := pinIssueWithMetadata(t, map[string]any{
-		cardTierFailuresKey(agentA): map[string]any{pinTierX: float64(2)},
-	})
+	issue := pinIssueWithMetadata(t, pinFailureMetadata(t, pinAgentA, map[string]int{pinTierX: 2}))
 	explicit := TierTriggerOverride{TierID: pinUUID(t, pinTierY)}
 	if got := applyCardTierExclusions(issue, agentA, explicit); len(got.ExcludeTierIDs) != 0 {
 		t.Fatalf("explicit pick was altered: %v", got.ExcludeTierIDs)
@@ -135,9 +138,7 @@ func TestApplyCardTierExclusionsLeavesExplicitAndChatAlone(t *testing.T) {
 // Exclusions merge with failover exclusion sets instead of replacing them.
 func TestApplyCardTierExclusionsMergesExisting(t *testing.T) {
 	agentA := pinUUID(t, pinAgentA)
-	issue := pinIssueWithMetadata(t, map[string]any{
-		cardTierFailuresKey(agentA): map[string]any{pinTierX: float64(2)},
-	})
+	issue := pinIssueWithMetadata(t, pinFailureMetadata(t, pinAgentA, map[string]int{pinTierX: 2}))
 	override := TierTriggerOverride{ExcludeTierIDs: map[string]bool{pinTierY: true}}
 	got := applyCardTierExclusions(issue, agentA, override)
 	if !got.ExcludeTierIDs[pinTierX] || !got.ExcludeTierIDs[pinTierY] {
@@ -148,6 +149,8 @@ func TestApplyCardTierExclusionsMergesExisting(t *testing.T) {
 	}
 }
 
+// DB-backed: counts are stored as a primitive, excluded per agent, and a
+// success clears only the tier it succeeded on.
 func TestRecordAndClearCardTierFailures_Integration(t *testing.T) {
 	pool := sharedTestPool(t)
 	q := db.New(pool)
@@ -162,6 +165,7 @@ func TestRecordAndClearCardTierFailures_Integration(t *testing.T) {
 	agentA := pinUUID(t, pinAgentA)
 	agentB := pinUUID(t, pinAgentB)
 	tierX := pinUUID(t, pinTierX)
+	tierY := pinUUID(t, pinTierY)
 	load := func() db.Issue {
 		issue, err := q.GetIssue(ctx, util.MustParseUUID(issueID))
 		if err != nil {
@@ -169,24 +173,46 @@ func TestRecordAndClearCardTierFailures_Integration(t *testing.T) {
 		}
 		return issue
 	}
-
-	svc.recordCardTierFailure(ctx, load(), agentA, tierX)
-	if got := applyCardTierExclusions(load(), agentA, TierTriggerOverride{}); len(got.ExcludeTierIDs) != 0 {
-		t.Fatalf("excluded after one failure: %v", got.ExcludeTierIDs)
-	}
-	svc.recordCardTierFailure(ctx, load(), agentA, tierX)
-	if got := applyCardTierExclusions(load(), agentA, TierTriggerOverride{}); !got.ExcludeTierIDs[pinTierX] {
-		t.Fatalf("not excluded after two failures: %v", got.ExcludeTierIDs)
-	}
-	if got := applyCardTierExclusions(load(), agentB, TierTriggerOverride{}); len(got.ExcludeTierIDs) != 0 {
-		t.Fatalf("agent B excluded by agent A's failures: %v", got.ExcludeTierIDs)
+	excluded := func(agent pgtype.UUID) map[string]bool {
+		return applyCardTierExclusions(load(), agent, TierTriggerOverride{}).ExcludeTierIDs
 	}
 
-	// A success on a tier by agent A clears its counts.
+	svc.recordCardTierFailure(ctx, load(), agentA, tierX)
+	if len(excluded(agentA)) != 0 {
+		t.Fatalf("excluded after one failure")
+	}
+	svc.recordCardTierFailure(ctx, load(), agentA, tierX)
+	if !excluded(agentA)[pinTierX] {
+		t.Fatalf("not excluded after two failures")
+	}
+	if len(excluded(agentB)) != 0 {
+		t.Fatalf("agent B excluded by agent A's failures")
+	}
+	md := util.JSONObjectOrEmpty(load().Metadata)
+	if _, ok := md[cardTierFailuresKey(agentA)].(string); !ok {
+		t.Fatalf("stored count is not a primitive string: %T", md[cardTierFailuresKey(agentA)])
+	}
+
+	// A failure on Y, then a success on Y: X keeps its exclusion, Y is cleared.
+	svc.recordCardTierFailure(ctx, load(), agentA, tierY)
 	clearCardTierFailuresInTx(ctx, q, db.AgentTaskQueue{
-		IssueID: util.MustParseUUID(issueID), AgentID: agentA, TierID: pinUUID(t, pinTierY),
+		IssueID: util.MustParseUUID(issueID), AgentID: agentA, TierID: tierY,
 	})
-	if got := applyCardTierExclusions(load(), agentA, TierTriggerOverride{}); len(got.ExcludeTierIDs) != 0 {
-		t.Fatalf("success did not clear counts: %v", got.ExcludeTierIDs)
+	if got := cardTierFailureCounts(load(), agentA); got[pinTierY] != 0 || got[pinTierX] != 2 {
+		t.Fatalf("success on Y changed the wrong counts: %v", got)
+	}
+	if !excluded(agentA)[pinTierX] {
+		t.Fatalf("success on another tier lifted X's exclusion")
+	}
+
+	// A success on X by agent A clears X's count; the key goes once empty.
+	clearCardTierFailuresInTx(ctx, q, db.AgentTaskQueue{
+		IssueID: util.MustParseUUID(issueID), AgentID: agentA, TierID: tierX,
+	})
+	if len(excluded(agentA)) != 0 {
+		t.Fatalf("success on X did not clear its exclusion")
+	}
+	if _, ok := util.JSONObjectOrEmpty(load().Metadata)[cardTierFailuresKey(agentA)]; ok {
+		t.Fatalf("empty counts must remove the metadata key")
 	}
 }

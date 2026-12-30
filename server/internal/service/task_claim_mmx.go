@@ -186,7 +186,9 @@ func (s *TaskService) runTierFailoverOnFailure(
 ) bool {
 	// M-1292: count this failed run against the card for its agent before any
 	// failover decision, so terminal refusals and same-tier retries count too.
-	if task.IssueID.Valid && task.TierID.Valid && task.AgentID.Valid {
+	// Infrastructure faults (runtime down, restart, expired queue, interrupted
+	// turn) say nothing about the tier, so they are not counted.
+	if task.IssueID.Valid && task.TierID.Valid && task.AgentID.Valid && !tierRuntimeDownReasons[failureReason] {
 		if issue, ierr := s.Queries.GetIssue(ctx, task.IssueID); ierr == nil {
 			s.recordCardTierFailure(ctx, issue, task.AgentID, task.TierID)
 		} else {
