@@ -57,6 +57,7 @@ export PATH="$HOME/.local/bin:$PATH"
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 export TMPDIR=${MULTICA_KOMODO_TMPDIR:-/mnt/workspace/tmp/multica-komodo-deploy}
 mkdir -p "$TMPDIR"
+TMPDIR="$(cd "$TMPDIR" && pwd)"
 for tool in git gh jq node ssh scp curl flock; do
   command -v "$tool" >/dev/null || die "$tool is not on PATH"
 done
@@ -80,6 +81,7 @@ export npm_config_cache=${npm_config_cache:-/mnt/workspace/cache/npm}
 export BUN_INSTALL_CACHE_DIR=${BUN_INSTALL_CACHE_DIR:-/mnt/workspace/cache/bun}
 
 DDV_DRAIN_FILE="${MULTICA_DDV_DRAIN_FILE:-$HOME/.multica/daemon-drain.json}"
+SRC_DIR="$TMPDIR/src"
 BUILD_DIR="$TMPDIR/bin"
 AMD64_BIN="$BUILD_DIR/linux-amd64/multica"
 ARM64_BIN="$BUILD_DIR/linux-arm64/multica"
@@ -204,7 +206,10 @@ if [ "$MODE" = rollout-systemd ]; then
   body="$(drain_json 2>/dev/null || true)"
   port="$(json_field "$body" port || true)"
   token="$(json_field "$body" token || true)"
-  if [ "$FORCE" != 1 ] && [ -n "$port" ] && [ -n "$token" ]; then
+  if [ "$FORCE" = 1 ]; then
+    log "force: skipping drain wait"
+  else
+    [ -n "$port" ] && [ -n "$token" ] || die "no drain credential readable; refusing to restart without drain (pass --force to override)"
     ttl=$((DRAIN_SECONDS + 10))
     resp="$(curl -fsS --max-time 10 -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
       -d "{\"actor\":\"komodo-daemon-rollout\",\"unit\":\"multica-daemon\",\"force\":false,\"timeout_seconds\":$ttl}" \
@@ -223,10 +228,6 @@ if [ "$MODE" = rollout-systemd ]; then
       (( SECONDS < deadline )) || die "drain timed out after ${DRAIN_SECONDS}s with active tasks; pass --force to restart anyway"
       sleep 2
     done
-  elif [ "$FORCE" = 1 ]; then
-    log "force: skipping drain wait"
-  else
-    log "warning: no drain credential; restarting without drain"
   fi
   chmod 0755 "${BIN}.new"
   cp -p "$BIN" "${BIN}.bak" 2>/dev/null || cp "$BIN" "${BIN}.bak"
@@ -235,6 +236,12 @@ if [ "$MODE" = rollout-systemd ]; then
   bash -c "$RESTART_CMD"
   wait_health_tag "$WAIT_SECONDS" || die "daemon did not report cli_version=$TAG within ${WAIT_SECONDS}s"
 elif [ "$MODE" = rollout-runit ]; then
+  body="$(drain_json 2>/dev/null || true)"
+  port="$(json_field "$body" port || true)"
+  token="$(json_field "$body" token || true)"
+  if [ "$FORCE" != 1 ]; then
+    [ -n "$port" ] && [ -n "$token" ] || die "no drain credential readable; refusing to swap/restart without drain (pass --force to override)"
+  fi
   chmod 0755 "${BIN}.new"
   cp -p "$BIN" "${BIN}.bak" 2>/dev/null || cp "$BIN" "${BIN}.bak"
   mv -f "${BIN}.new" "$BIN"
@@ -244,23 +251,15 @@ elif [ "$MODE" = rollout-runit ]; then
     bash -c "$RESTART_CMD"
     wait_secs="$WAIT_SECONDS"
   else
-    body="$(drain_json 2>/dev/null || true)"
-    port="$(json_field "$body" port || true)"
-    token="$(json_field "$body" token || true)"
-    if [ -n "$port" ] && [ -n "$token" ]; then
-      resp="$(curl -sS --max-time 10 -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-        -d '{"actor":"komodo-daemon-rollout","unit":"multica"}' -w $'\n%{http_code}' \
-        "http://127.0.0.1:$port/drain/retire" 2>/dev/null || true)"
-      code="$(printf '%s' "$resp" | tail -n 1)"
-      if [ "$code" = 200 ]; then
-        log "retire accepted; waiting for supervisor restart"
-      else
-        log "retire returned HTTP ${code:-none}; falling back to restart command"
-        bash -c "$RESTART_CMD"
-      fi
+    resp="$(curl -sS --max-time 10 -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+      -d '{"actor":"komodo-daemon-rollout","unit":"multica"}' -w $'\n%{http_code}' \
+      "http://127.0.0.1:$port/drain/retire" 2>/dev/null || true)"
+    code="$(printf '%s' "$resp" | tail -n 1)"
+    if [ "$code" = 200 ]; then
+      log "retire accepted; waiting for supervisor restart"
     else
-      log "no drain credential readable; falling back to restart command"
-      bash -c "$RESTART_CMD"
+      cp -p "${BIN}.bak" "$BIN" 2>/dev/null || cp "${BIN}.bak" "$BIN"
+      die "/drain/retire returned HTTP ${code:-none}; restored previous binary; no restart issued"
     fi
     wait_secs=$((DRAIN_SECONDS + WAIT_SECONDS))
   fi
@@ -311,8 +310,7 @@ drain_ddv_main() {
   port="$(json_field "$body" port || true)"
   token="$(json_field "$body" token || true)"
   if [[ -z "$port" || -z "$token" ]]; then
-    log "ddv-server main: warning: no drain credential at $DDV_DRAIN_FILE; restarting without drain"
-    return 0
+    die "ddv-server main: no drain credential at $DDV_DRAIN_FILE; refusing to restart without drain (pass --force to override)"
   fi
   ttl=$(( DRAIN_SECONDS + 10 ))
   resp="$(curl -fsS --max-time 10 -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
@@ -357,7 +355,10 @@ rollout_ddv() {
   next="$(dsh_next_gen)"
   if [[ "$next" -eq 1 ]]; then from_main=(--from-main); fi
   log "ddv-server: dsh rollout gen $next (sha=$SHA)"
-  bash scripts/dsh-runtime-ctl.sh rollout "$next" --binary "$AMD64_BIN" --sha "$SHA" \
+  # Do not leak the deploy shell's cache/TMPDIR exports into the generation:
+  # dsh-runtime-ctl prefers caller values over the predecessor's env file.
+  env -u TMPDIR -u GOCACHE -u GOMODCACHE -u npm_config_cache -u BUN_INSTALL_CACHE_DIR \
+    bash scripts/dsh-runtime-ctl.sh rollout "$next" --binary "$AMD64_BIN" --sha "$SHA" \
     --wait-seconds "$WAIT_SECONDS" --drain-seconds "$DRAIN_SECONDS" ${from_main[@]+"${from_main[@]}"}
   log "ddv-server: updating main daemon binary $bin"
   drain_ddv_main
@@ -377,7 +378,7 @@ rollout_ddv() {
 build_arch() { # $1 arch (amd64|arm64), $2 output path
   local arch="$1" out="$2" build_date="$3"
   mkdir -p "$(dirname "$out")"
-  ( cd server && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+  ( cd "$SRC_DIR/server" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
     go build -ldflags "-s -w -X main.version=$TAG -X main.commit=$SHA -X main.date=$build_date" \
     -o "$out" ./cmd/multica )
   log "built linux/$arch: $out ($TAG @ $SHA)"
@@ -444,10 +445,12 @@ log "commit=$SHA tag=$TAG hosts=$HOSTS dry_run=$DRY force=$FORCE"
 if [[ "$DRY" = 1 ]]; then
   if [[ -n "${WANT[ddv-server]:-}" ]]; then probe_ddv; fi
   if [[ -n "${WANT[mi12s-server-02]:-}" ]]; then
-    log "mi12s-server-02: $(probe_remote "$MI12S_HOST")"
+    out="$(probe_remote "$MI12S_HOST")" || die "mi12s-server-02: probe failed (ssh $MI12S_HOST)"
+    log "mi12s-server-02: $out"
   fi
   if [[ -n "${WANT[flip5-server-03]:-}" ]]; then
-    log "flip5-server-03: $(probe_remote "$FLIP5_HOST")"
+    out="$(probe_remote "$FLIP5_HOST")" || die "flip5-server-03: probe failed (ssh $FLIP5_HOST)"
+    log "flip5-server-03: $out"
   fi
   print_runtime_versions
   log "dry run: nothing changed; re-run with dry_run 0 to build and roll out"
@@ -455,6 +458,9 @@ if [[ "$DRY" = 1 ]]; then
 fi
 
 BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+git worktree remove --force "$SRC_DIR" 2>/dev/null || true
+git worktree add -q --detach "$SRC_DIR" "$SHA"
+trap 'git worktree remove --force "$SRC_DIR" 2>/dev/null || true' EXIT
 if [[ -n "${WANT[ddv-server]:-}" ]]; then build_arch amd64 "$AMD64_BIN" "$BUILD_DATE"; fi
 if [[ -n "${WANT[mi12s-server-02]:-}" || -n "${WANT[flip5-server-03]:-}" ]]; then
   build_arch arm64 "$ARM64_BIN" "$BUILD_DATE"

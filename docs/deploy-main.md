@@ -41,9 +41,12 @@ Rollback: run it with the previous commit. The database is not restored.
 `mi12s-server-02`, `flip5-server-03`); `--force` skips the drain wait on
 single-daemon hosts. The commit must be an ancestor of `origin/multica-moct`
 with a green push CI run; the script builds `linux/amd64` and `linux/arm64`
-once with the `mmx-version.mjs --commit <sha>` tag, swaps each binary keeping
-a `.bak` copy, and verifies that live `/health` and `multica runtime list`
-report the exact tag on every online runtime of the target hosts.
+once with the `mmx-version.mjs --commit <sha>` tag from a detached worktree at
+`<sha>` (never the checkout tip), swaps each binary keeping a `.bak` copy, and
+verifies that live `/health` and `multica runtime list` report the exact tag on
+every online runtime of the target hosts. Without `--force`, a missing drain
+credential or a non-200 `/drain/retire` fails closed before restarting (and
+restores the previous binary on `flip5-server-03`).
 
 Per host:
 
@@ -53,11 +56,14 @@ Per host:
 - **`mi12s-server-02` (`arm64`):** atomic swap of `/usr/local/bin/multica`
   (`.bak` kept), drain via `/drain/begin` + wait until drained, then restart
   (`MULTICA_MI12S_RESTART_CMD`, default `systemctl restart multica-daemon`).
+  A missing drain credential aborts before the swap unless `--force` is given.
 - **`flip5-server-03` (`arm64`):** atomic swap of `/usr/local/bin/multica` as
   `ddv`, then `POST /drain/retire` against the daemon drain file and wait for
   the runit restart. The drain file is `0600 multica:ddv`, so the script reads
   it via `MULTICA_FLIP5_PRIV` (default `sudo -n -u multica`); the Periphery
-  user needs that passwordless sudo (or a narrow sudoers rule). `--force` on
+  user needs that passwordless sudo (or a narrow sudoers rule). A missing
+  drain credential aborts before the swap, and a non-200 `/drain/retire`
+  restores the previous binary and aborts without restarting. `--force` on
   this host runs `MULTICA_FLIP5_PRIV MULTICA_FLIP5_RESTART_CMD` instead and
   needs restart rights on `/etc/sv/multica/supervise` (e.g. root).
 

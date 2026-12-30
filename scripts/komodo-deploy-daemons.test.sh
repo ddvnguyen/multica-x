@@ -39,7 +39,7 @@ export SYSTEMD_USER_DIR="$SANDBOX/systemd-user"
 mkdir -p "$DSH_RUNTIME_ROOT/gens/1"
 printf '{"port":29997,"token":"tok-gen1","instance_id":"inst-1","daemon_id":"did","generation":"1"}\n' \
   > "$DSH_RUNTIME_ROOT/gens/1/daemon-drain.json"
-printf 'CUSTOM_INHERITED=keep-me\nMULTICA_WORKSPACES_ROOT=/mnt/workspace/multica_workspaces\n' \
+printf 'CUSTOM_INHERITED=keep-me\nMULTICA_WORKSPACES_ROOT=/mnt/workspace/multica_workspaces\nTMPDIR=/old/tmp\nPATH=/old/bin:/usr/bin\n' \
   > "$DSH_RUNTIME_ROOT/gens/1/env"
 
 # Fake remote binaries and drain files.
@@ -61,8 +61,13 @@ cat > "$STUB_BIN/git" <<'EOF'
 printf 'git %s\n' "$*" >> "$STUB_LOG"
 case "$*" in
   *"merge-base --is-ancestor"*) [[ "${TEST_NOT_ANCESTOR:-0}" == 1 ]] && exit 1; exit 0 ;;
-  *) exit 0 ;;
 esac
+if [[ "${1:-}" == worktree && "${2:-}" == add ]]; then
+  args=("$@")
+  src="${args[$((${#args[@]}-2))]}"
+  mkdir -p "$src/server"
+fi
+exit 0
 EOF
 cat > "$STUB_BIN/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -85,7 +90,7 @@ while [[ $# -gt 0 ]]; do
     *) shift ;;
   esac
 done
-printf 'go build GOARCH=%s args=%s\n' "${GOARCH:-}" "$orig" >> "$STUB_LOG"
+printf 'go build GOARCH=%s cwd=%s args=%s\n' "${GOARCH:-}" "$PWD" "$orig" >> "$STUB_LOG"
 [ -n "$out" ] || exit 2
 mkdir -p "$(dirname "$out")"
 cat > "$out" <<BIN
@@ -118,6 +123,7 @@ while [[ $# -gt 0 ]]; do
 done
 cat > "$STUB_STATE/remote-$host.sh"
 if grep -q '^MODE=probe' "$STUB_STATE/remote-$host.sh"; then
+  if [[ "${TEST_PROBE_FAIL_HOST:-}" == "$host" ]]; then exit 1; fi
   printf 'version=old port=29999 active=0 cli=old writable=yes\n'
   exit 0
 fi
@@ -183,7 +189,14 @@ case "$url" in
     printf '{"status":"running","active_task_count":0,"cli_version":"%s"}\n' "$cli"; exit 0 ;;
   http://127.0.0.1:29996/drain/retire)
     [[ "$*" == *"Authorization: Bearer tok-flip"* ]] || exit 9
+    if [[ "${TEST_RETIRE_FAIL:-0}" == 1 ]]; then printf '{"error":"nope"}\n500'; exit 0; fi
     : > "$STUB_STATE/flip_retired"; printf '{"status":"draining"}\n200'; exit 0 ;;
+  http://127.0.0.1:*/drain/retire)
+    port="${url#http://127.0.0.1:}"; port="${port%/drain/retire}"
+    gen=$((port - 29996))
+    [[ "$*" == *"Authorization: Bearer tok-gen${gen}"* ]] || exit 9
+    : > "$STUB_STATE/retired${gen}"; rm -f "$STUB_STATE/gen${gen}_active"
+    printf '{"status":"draining"}\n200'; exit 0 ;;
   http://127.0.0.1:29997/health|http://127.0.0.1:29998/health|http://127.0.0.1:29999/health)
     printf '{"status":"running"}\n'; exit 0 ;;
   http://127.0.0.1:*/health)
@@ -260,10 +273,19 @@ assert_contains "$STUB_LOG" "go build GOARCH=arm64"
 [[ "$(grep -c 'go build GOARCH=amd64' "$STUB_LOG")" -eq 1 ]] || fail "amd64 not built exactly once"
 [[ "$(grep -c 'go build GOARCH=arm64' "$STUB_LOG")" -eq 1 ]] || fail "arm64 not built exactly once"
 assert_contains "$STUB_LOG" "-X main.version=$TEST_TAG -X main.commit=$TEST_SHA -X main.date="
+# Builds come from a detached worktree at $SHA, not the checkout tip.
+assert_contains "$STUB_LOG" "git worktree add -q --detach $SANDBOX/tmp/src $TEST_SHA"
+assert_contains "$STUB_LOG" "go build GOARCH=amd64 cwd=$SANDBOX/tmp/src/server"
+assert_contains "$STUB_LOG" "go build GOARCH=arm64 cwd=$SANDBOX/tmp/src/server"
 
 # ddv-server: dsh gen2 rolled out with inherited env, main binary swapped.
 [[ -d "$DSH_RUNTIME_ROOT/gens/2" ]] || fail "dsh gen2 not staged"
 assert_contains "$DSH_RUNTIME_ROOT/gens/2/env" "CUSTOM_INHERITED=keep-me"
+# Deploy shell exports must not leak; predecessor TMPDIR/PATH win.
+assert_contains "$DSH_RUNTIME_ROOT/gens/2/env" "TMPDIR=/old/tmp"
+assert_contains "$DSH_RUNTIME_ROOT/gens/2/env" "PATH=/old/bin:/usr/bin"
+assert_not_contains "$DSH_RUNTIME_ROOT/gens/2/env" "TMPDIR=$SANDBOX/tmp"
+assert_not_contains "$DSH_RUNTIME_ROOT/gens/2/env" "$STUB_BIN"
 assert_contains "$DSH_RUNTIME_ROOT/gens/2/env" "MULTICA_DAEMON_GENERATION=2"
 assert_contains "$DSH_RUNTIME_ROOT/gens/2/env" "MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID=inst-1"
 assert_contains "$STUB_LOG" "29997/drain/retire"
@@ -381,6 +403,65 @@ fi
 assert_contains "$SANDBOX/verify-fail.out" "runtime verify FAIL"
 assert_contains "$SANDBOX/verify-fail.out" "03-flip5-server"
 assert_contains "$SANDBOX/verify-fail.out" "old-cli"
+
+# --- Scenario 8b: dry run fails when a host probe cannot be reached ------
+if TEST_PROBE_FAIL_HOST=mi12s-server-02 "$SCRIPT" "$TEST_SHA" > "$SANDBOX/probe-fail.out" 2>&1; then
+  fail "dry run passed despite an unreachable host"
+fi
+assert_contains "$SANDBOX/probe-fail.out" "mi12s-server-02: probe failed"
+
+# --- Scenario 8c: missing drain credential fails closed before swap ------
+rm -rf "$SANDBOX/remote"; mkdir -p "$SANDBOX/remote" "$SANDBOX/nodrain-home"
+printf '#!/usr/bin/env bash\necho "multica 0.0.0-old (commit: old, built: old)"\n' > "$REMOTE_BIN"
+printf '#!/usr/bin/env bash\necho "multica %s (commit: %s, built: test)"\n' "$TEST_TAG" "$TEST_SHA" > "$REMOTE_BIN.new"
+chmod +x "$REMOTE_BIN" "$REMOTE_BIN.new"
+: > "$STUB_LOG"
+if env -i PATH="$PATH" HOME="$SANDBOX/nodrain-home" STUB_STATE="$STUB_STATE" STUB_LOG="$STUB_LOG" \
+    TEST_TAG="$TEST_TAG" TEST_SHA="$TEST_SHA" \
+    bash "$SANDBOX/mi-normal.sh" > "$SANDBOX/mi-nodrain.out" 2>&1; then
+  fail "mi12s restarted without a drain credential"
+fi
+assert_contains "$SANDBOX/mi-nodrain.out" "refusing to restart without drain"
+grep -q '0.0.0-old' "$REMOTE_BIN" || fail "mi12s binary was swapped without a drain credential"
+assert_not_contains "$STUB_LOG" "restart multica-daemon"
+
+: > "$STUB_LOG"
+if env -i PATH="$PATH" HOME="$SANDBOX/nodrain-home" STUB_STATE="$STUB_STATE" STUB_LOG="$STUB_LOG" \
+    TEST_TAG="$TEST_TAG" TEST_SHA="$TEST_SHA" \
+    bash "$SANDBOX/flip-normal.sh" > "$SANDBOX/flip-nodrain.out" 2>&1; then
+  fail "flip5 restarted without a drain credential"
+fi
+assert_contains "$SANDBOX/flip-nodrain.out" "refusing to swap/restart without drain"
+grep -q '0.0.0-old' "$REMOTE_BIN" || fail "flip5 binary was swapped without a drain credential"
+assert_not_contains "$STUB_LOG" "drain/retire"
+
+# --- Scenario 8d: non-200 /drain/retire fails and restores the binary -----
+: > "$STUB_LOG"
+rm -f "$STUB_STATE/flip_retired"
+printf '#!/usr/bin/env bash\necho "multica 0.0.0-old (commit: old, built: old)"\n' > "$REMOTE_BIN"
+printf '#!/usr/bin/env bash\necho "multica %s (commit: %s, built: test)"\n' "$TEST_TAG" "$TEST_SHA" > "$REMOTE_BIN.new"
+chmod +x "$REMOTE_BIN" "$REMOTE_BIN.new"
+if TEST_RETIRE_FAIL=1 env -i PATH="$PATH" HOME="$SANDBOX/flip-home" STUB_STATE="$STUB_STATE" STUB_LOG="$STUB_LOG" \
+    TEST_TAG="$TEST_TAG" TEST_SHA="$TEST_SHA" TEST_RETIRE_FAIL=1 \
+    bash "$SANDBOX/flip-normal.sh" > "$SANDBOX/flip-retire-fail.out" 2>&1; then
+  fail "flip5 succeeded despite /drain/retire returning 500"
+fi
+assert_contains "$SANDBOX/flip-retire-fail.out" "HTTP 500"
+assert_contains "$SANDBOX/flip-retire-fail.out" "restored previous binary"
+grep -q '0.0.0-old' "$REMOTE_BIN" || fail "flip5 binary not restored after retire failure"
+assert_not_contains "$STUB_LOG" "sv restart"
+
+# --- Scenario 8e: ddv main without drain credential fails before swap -----
+: > "$STUB_LOG"
+rm -f "$STUB_STATE/restarted_ddv"
+printf '#!/usr/bin/env bash\necho "multica 0.0.0-old (commit: old, built: old)"\n' > "$HOME_DIR/.local/bin/multica"
+if MULTICA_DDV_DRAIN_FILE="$SANDBOX/nodrain.json" "$SCRIPT" "$TEST_SHA" 0 ddv-server \
+    > "$SANDBOX/ddv-nodrain.out" 2>&1; then
+  fail "ddv main restarted without a drain credential"
+fi
+assert_contains "$SANDBOX/ddv-nodrain.out" "ddv-server main: no drain credential"
+grep -q '0.0.0-old' "$HOME_DIR/.local/bin/multica" || fail "ddv main binary swapped without drain"
+assert_not_contains "$STUB_LOG" "restart multica-daemon.service"
 
 # --- Scenario 9: SHA not on multica-moct fails closed ---------------------
 : > "$STUB_LOG"

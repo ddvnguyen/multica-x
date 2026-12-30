@@ -397,17 +397,18 @@ cmd_rollout() {
   for v in $passthrough; do
     [[ -n "${!v:-}" ]] && inherit_re="$inherit_re|^${v}="
   done
-  local prev_env="" inherited_ws=""
+  local prev_env="" inherited_ws="" inherited_path=""
   if [[ -n "$prev_gen" && -f "$ROOT/gens/$prev_gen/env" ]]; then
     prev_env="$ROOT/gens/$prev_gen/env"
     inherited_ws="$(sed -n 's/^MULTICA_WORKSPACES_ROOT=//p' "$prev_env" | tail -n1)"
+    inherited_path="$(sed -n 's/^PATH=//p' "$prev_env" | tail -n1)"
   fi
   [[ -n "${MULTICA_WORKSPACES_ROOT:-}" || -n "$inherited_ws" ]] || log "warning: MULTICA_WORKSPACES_ROOT unset in ctl environment; generation will use its per-profile default (check this is intended)" >&2
   {
     if [[ -n "$prev_env" ]]; then
       grep -vE "$inherit_re" "$prev_env" || true
     fi
-    printf 'PATH=%s\n' "$PATH"
+    printf 'PATH=%s\n' "${inherited_path:-$PATH}"
     for v in $passthrough; do
       [[ -n "${!v:-}" ]] && printf '%s=%s\n' "$v" "${!v}"
     done
