@@ -8,7 +8,8 @@ package daemon
 // (run_lease_checkpoint_mmx.go). Once the notice has been
 // delivered the agent has a grace window to run `multica task extend`; a
 // delivered notice that goes unanswered stops the run with
-// lease_expired_no_extension. A run that was never told is never stopped, and
+// lease_expired_no_extension. A steered notice is only queued until the model
+// takes its next step, so the grace window starts there. A run that was never told is never stopped, and
 // neither is one waiting on a person to answer its question.
 //
 // The lease wraps the agent.Backend, so upstream files carry only the hooks.
@@ -38,7 +39,7 @@ const (
 	defaultRunLeaseSlice = 30 * time.Minute
 	// defaultRunLeaseGrace is how long a run has to answer a delivered notice.
 	// MULTICA_RUN_LEASE_GRACE overrides it.
-	defaultRunLeaseGrace = 2 * time.Minute
+	defaultRunLeaseGrace = 10 * time.Minute
 
 	// runLeaseExpiredStatus is the daemon-internal agent.Result status of a
 	// run stopped by its lease.
@@ -56,6 +57,8 @@ type runLease struct {
 	question     string        // call ID of a question waiting on a person, "" when none
 	tools        int           // in-flight tool calls observed between ToolUse and ToolResult
 	toolsChanged chan struct{} // closed whenever tools transitions between 0 and >0
+	steps        int           // times every in-flight tool call has returned
+	queued       bool          // notices are steered, so read at the next step
 
 	msgSeq *atomic.Int32
 }
@@ -114,9 +117,12 @@ func (l *runLease) toolReturned(callID string) {
 	}
 	if l.tools > 0 {
 		l.tools--
-		if l.tools == 0 && l.toolsChanged != nil {
-			close(l.toolsChanged)
-			l.toolsChanged = nil
+		if l.tools == 0 {
+			l.steps++
+			if l.toolsChanged != nil {
+				close(l.toolsChanged)
+				l.toolsChanged = nil
+			}
 		}
 	}
 }
@@ -136,6 +142,35 @@ func (l *runLease) toolState() (running bool, changed <-chan struct{}) {
 		l.toolsChanged = make(chan struct{})
 	}
 	return l.tools > 0, l.toolsChanged
+}
+
+func (l *runLease) stepCount() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.steps
+}
+
+// awaitStep blocks until a step past after ends, so the model's next request
+// carries a queued notice. It also returns on an answer, on cancellation, and
+// after limit, so a turn that never takes another step is still stopped.
+func (l *runLease) awaitStep(ctx context.Context, answered <-chan struct{}, after int, limit time.Duration) {
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	for {
+		_, changed := l.toolState()
+		if l.stepCount() != after {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-answered:
+			return
+		case <-timer.C:
+			return
+		case <-changed:
+		}
+	}
 }
 
 func (l *runLease) humanReplied() {
@@ -284,7 +319,7 @@ func (b *runLeaseBackend) Execute(ctx context.Context, prompt string, opts agent
 		supervised = checkpoint.session(runCtx, session, stopTurn)
 	}
 
-	lease := &runLease{msgSeq: b.msgSeq}
+	lease := &runLease{msgSeq: b.msgSeq, queued: steer}
 	key := runLeaseKey{b.daemon, b.taskID}
 	runLeases.Store(key, lease)
 
@@ -360,6 +395,7 @@ func superviseRunLease(ctx context.Context, session *agent.Session, lease *runLe
 
 		nonce := generateRunLeaseNonce()
 		answered := lease.arm(nonce)
+		step := lease.stepCount()
 		delivered := make(chan error, 1)
 		go func() { delivered <- deliverRunLeaseNotice(ctx, session, runLeaseNotice(nonce, slice, grace)) }()
 
@@ -376,6 +412,10 @@ func superviseRunLease(ctx context.Context, session *agent.Session, lease *runLe
 				wait = grace
 				continue
 			}
+		}
+
+		if lease.queued {
+			lease.awaitStep(ctx, answered, step, slice)
 		}
 
 		// The grace window is a single budget that runs only while no tool is
