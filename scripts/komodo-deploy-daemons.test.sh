@@ -274,9 +274,9 @@ assert_contains "$STUB_LOG" "go build GOARCH=arm64"
 [[ "$(grep -c 'go build GOARCH=arm64' "$STUB_LOG")" -eq 1 ]] || fail "arm64 not built exactly once"
 assert_contains "$STUB_LOG" "-X main.version=$TEST_TAG -X main.commit=$TEST_SHA -X main.date="
 # Builds come from a detached worktree at $SHA, not the checkout tip.
-assert_contains "$STUB_LOG" "git worktree add -q --detach $SANDBOX/tmp/src $TEST_SHA"
-assert_contains "$STUB_LOG" "go build GOARCH=amd64 cwd=$SANDBOX/tmp/src/server"
-assert_contains "$STUB_LOG" "go build GOARCH=arm64 cwd=$SANDBOX/tmp/src/server"
+assert_contains "$STUB_LOG" "git worktree add -q --detach $SANDBOX/tmp/daemons-src $TEST_SHA"
+assert_contains "$STUB_LOG" "go build GOARCH=amd64 cwd=$SANDBOX/tmp/daemons-src/server"
+assert_contains "$STUB_LOG" "go build GOARCH=arm64 cwd=$SANDBOX/tmp/daemons-src/server"
 
 # ddv-server: dsh gen2 rolled out with inherited env, main binary swapped.
 [[ -d "$DSH_RUNTIME_ROOT/gens/2" ]] || fail "dsh gen2 not staged"

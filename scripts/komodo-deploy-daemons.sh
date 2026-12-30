@@ -81,7 +81,9 @@ export npm_config_cache=${npm_config_cache:-/mnt/workspace/cache/npm}
 export BUN_INSTALL_CACHE_DIR=${BUN_INSTALL_CACHE_DIR:-/mnt/workspace/cache/bun}
 
 DDV_DRAIN_FILE="${MULTICA_DDV_DRAIN_FILE:-$HOME/.multica/daemon-drain.json}"
-SRC_DIR="$TMPDIR/src"
+# Own path: komodo-deploy-server01.sh shares TMPDIR, builds from $TMPDIR/src and
+# holds a different lock, so a shared name would let either delete the other's tree.
+SRC_DIR="$TMPDIR/daemons-src"
 BUILD_DIR="$TMPDIR/bin"
 AMD64_BIN="$BUILD_DIR/linux-amd64/multica"
 ARM64_BIN="$BUILD_DIR/linux-arm64/multica"
