@@ -36,7 +36,7 @@ export interface IssueNoneBranch {
   enabled: boolean;
   issues: Issue[];
   /** The one page the flat list renders and the footer loads more of. */
-  page: IssueStatusPageState;
+  page: IssueStatusPageState & { query?: IssueTableQuerySpec };
   total: number;
   isTotalKnown: boolean;
   isLoading: boolean;
@@ -202,8 +202,9 @@ export function useIssueNoneBranch({
     });
   }, [query, queryClient, wsId]);
 
-  const page = useMemo<IssueStatusPageState>(
+  const page = useMemo<IssueNoneBranch["page"]>(
     () => ({
+      query,
       total: data.totalKnown ? data.total : data.rows.length,
       loaded: data.rows.length,
       hasMore: enabled && !!data.nextCursor,
@@ -213,7 +214,7 @@ export function useIssueNoneBranch({
       loadMore,
       retry,
     }),
-    [data, enabled, loadMore, retry],
+    [data, enabled, loadMore, query, retry],
   );
 
   const headPending = !!pageResults[0]?.isPending && data.rows.length === 0;
