@@ -30,7 +30,7 @@ import { SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-ki
 import { Virtuoso } from "react-virtuoso";
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import type { Issue, IssueStatus, Project, IssueTableQuerySpec } from "@multica/core/types";
+import type { Issue, IssueStatus, Project } from "@multica/core/types";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { StatusHeading } from "./status-heading";
 import { ListRow, DraggableListRow, rowParity, type ChildProgress } from "./list-row";
@@ -39,7 +39,7 @@ import { useDragSettle } from "./use-drag-settle";
 import { createIssueDropAnimation, ISSUE_DRAG_OVERLAY_CLASS } from "./drag-drop-animation";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
 import { buildFlatRows, buildListTreeRows, type ListTreeRow } from "./list-tree";
-import { useTreeChildren, useTreeParents } from "./use-tree-parents";
+import { useTreeParents } from "./use-tree-parents";
 import {
   AnimatedListRow,
   AnimatedStatusGroup,
@@ -162,7 +162,7 @@ interface ListViewProps {
   projectMap?: Map<string, Project>;
   statusPagination?: IssueStatusPagination;
   /** M-920: the single globally-sorted page backing the flat list. */
-  nonePage?: IssueStatusPageState & { query?: IssueTableQuerySpec };
+  nonePage?: IssueStatusPageState;
   flatPagination?: IssueStatusPageState;
   projectId?: string;
   compact?: boolean;
@@ -1419,15 +1419,14 @@ function FlatIssueSection({
   projectMap?: Map<string, Project>;
   projectId?: string;
   /** The single globally-sorted page backing the flat list. */
-  page: IssueStatusPageState & { query?: IssueTableQuerySpec };
+  page: IssueStatusPageState & { query?: import("@multica/core/types").IssueTableQuerySpec };
   registerSectionOrder: (key: string, ids: readonly string[]) => void;
   unregisterSectionOrder: (key: string) => void;
   scrollParent: HTMLElement | null;
   rowHeight: number | undefined;
 }) {
   const { t } = useT("issues");
-  const family = useTreeParents(issues, related, visibleStatuses);
-  const treeIssues = useTreeChildren(family, related, page.query, childProgressMap);
+  const treeIssues = useTreeParents(issues, related, visibleStatuses, page.query, childProgressMap);
   const rows = useMemo(
     () => related
       ? buildListTreeRows(treeIssues, collapsedParents)

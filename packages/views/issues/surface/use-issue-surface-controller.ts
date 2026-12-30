@@ -84,7 +84,7 @@ import {
   type IssueStatusPagination,
   type IssueStatusPageState,
 } from "./use-issue-status-branches";
-import { useIssueNoneBranch, type IssueNoneBranch } from "./use-issue-none-branch";
+import { useIssueNoneBranch } from "./use-issue-none-branch";
 import { useIssueFlatList } from "./use-issue-flat-list";
 import {
   useIssueGroupBranches,
@@ -131,7 +131,7 @@ export interface IssueSurfaceController {
   /** Exact server counts plus cursor controls for List/status Board. */
   statusPagination?: IssueStatusPagination;
   /** M-920: the single globally-sorted page for the "No grouping" list. */
-  nonePage?: IssueNoneBranch["page"];
+  nonePage?: IssueStatusPageState;
   /** Cursor controls for ungrouped List view (`listGrouping === "none"`). */
   flatPagination?: IssueStatusPageState;
   /** Exact group catalog plus independent row cursors for Assignee/Property

@@ -21,6 +21,8 @@ export function useTreeParents(
   issues: Issue[],
   enabled: boolean,
   visibleStatuses: readonly IssueStatus[],
+  query?: IssueTableQuerySpec,
+  childProgress: ReadonlyMap<string, { total: number }> = new Map(),
 ): Issue[] {
   const wsId = useWorkspaceId();
   const parents = useQueries({
@@ -32,7 +34,8 @@ export function useTreeParents(
     queries: (enabled ? missingParentIds(family) : []).map((id) => issueDetailOptions(wsId, id)),
     combine: loadedIssues,
   });
-  return withParents(family, grandparents.filter((p) => visibleStatuses.includes(p.status)));
+  const tree = withParents(family, grandparents.filter((p) => visibleStatuses.includes(p.status)));
+  return useTreeChildren(tree, enabled, query, childProgress);
 }
 
 const loadedChildren = (results: UseQueryResult<IssueTableRowsResponse, Error>[]) =>
@@ -43,7 +46,7 @@ const loadedChildren = (results: UseQueryResult<IssueTableRowsResponse, Error>[]
  * parent. Ask the server for that parent's sub-issues under the view's own
  * filters and sort, so nothing the view hides comes back.
  */
-export function useTreeChildren(
+function useTreeChildren(
   issues: Issue[],
   enabled: boolean,
   query: IssueTableQuerySpec | undefined,
