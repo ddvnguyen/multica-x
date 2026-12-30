@@ -1116,3 +1116,13 @@ func TestNormalizeDaemonReasonUpgradesInvalidModelSelection(t *testing.T) {
 		t.Errorf("NormalizeDaemonReason(auth, raw) = %q, want auth unchanged", got)
 	}
 }
+
+// TestClassifyProviderMessageContentRejection pins M-1294: the go-beam tier
+// failed every tool-call run with an invalid messages[].content body.
+func TestClassifyProviderMessageContentRejection(t *testing.T) {
+	t.Parallel()
+	in := "INVALID_REQUEST: 400 [invalid_value] Invalid value for 'messages[5].content': The contents of the message, either a string or a non-empty array of content parts, or null on an assistant message only."
+	if got := Classify(in); got != ReasonAgentModelNotFoundOrUnavailable {
+		t.Fatalf("Classify = %q, want %q", got, ReasonAgentModelNotFoundOrUnavailable)
+	}
+}

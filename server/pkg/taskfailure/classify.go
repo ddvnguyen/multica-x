@@ -381,6 +381,14 @@ func classifyAgentErrorText(lower string) Reason {
 	case strings.Contains(lower, GhostCompletionWitness):
 		return ReasonAgentProviderServerError
 
+	// M-1294: the provider rejected the request body because one message in it
+	// has empty/invalid content (e.g. an assistant tool-call turn sent with
+	// content ""). That is a defect of the tier member's adapter, not of the
+	// task, so it maps to the member-level reason: the member cools and the
+	// run fails over instead of every new run re-picking the same member.
+	case isProviderMessageContentRejection(lower):
+		return ReasonAgentModelNotFoundOrUnavailable
+
 	// A concurrent-request rejection can contain both "access token" and HTTP
 	// 403. Its specific semantic witness must beat the broader context and auth
 	// rules below; this classification does not itself make the reason retryable.
@@ -1371,4 +1379,18 @@ func containsAny(s string, subs ...string) bool {
 		}
 	}
 	return false
+}
+
+// providerMessageContentRe matches a provider rejecting messages[N].content as
+// an invalid value (OpenAI-compatible wire shape):
+//
+//	Invalid value for 'messages[5].content': The contents of the message, either
+//	a string or a non-empty array of content parts, or null on an assistant
+//	message only.
+var providerMessageContentRe = regexp.MustCompile(`invalid value for '?messages\[[0-9]+\]\.content`)
+
+// isProviderMessageContentRejection reports whether lower (already
+// lowercased) is a provider's rejection of a message's content field.
+func isProviderMessageContentRejection(lower string) bool {
+	return providerMessageContentRe.MatchString(lower)
 }
