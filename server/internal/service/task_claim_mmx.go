@@ -88,6 +88,8 @@ func recordTierCompletionInTx(ctx context.Context, qtx *db.Queries, t db.AgentTa
 		}
 	}
 	_ = touchHourQuotaLease(ctx, qtx, t, sessionID)
+	// M-1292: a success on a tier clears the agent's card-level failure counts.
+	clearCardTierFailuresInTx(ctx, qtx, t)
 	return nil
 }
 
@@ -182,6 +184,16 @@ func (s *TaskService) runTierFailoverOnFailure(
 	idleWatchdogWasted bool,
 	noToolCallsStarted bool,
 ) bool {
+	// M-1292: count this failed run against the card for its agent before any
+	// failover decision, so terminal refusals and same-tier retries count too.
+	if task.IssueID.Valid && task.TierID.Valid && task.AgentID.Valid {
+		if issue, ierr := s.Queries.GetIssue(ctx, task.IssueID); ierr == nil {
+			s.recordCardTierFailure(ctx, issue, task.AgentID, task.TierID)
+		} else {
+			slog.Warn("tier pin: load card for failure count failed",
+				"task_id", util.UUIDToString(task.ID), "error", ierr)
+		}
+	}
 	zeroOutput := noToolCallsStarted && report.OutputBytes <= 0
 	failedOver := false
 	chatFailoverDeferred := task.ChatSessionID.Valid && retried == nil &&
@@ -200,17 +212,6 @@ func (s *TaskService) runTierFailoverOnFailure(
 		if ok {
 			failedOver = true
 			task.Context = withFailoverSuperseded(task.Context, replacementID)
-			// M-1292: count this failure against the card and, after two, pin
-			// the card to the replacement's tier.
-			if task.IssueID.Valid {
-				if issue, ierr := s.Queries.GetIssue(ctx, task.IssueID); ierr == nil {
-					nextTierID := ""
-					if repl, rerr := s.Queries.GetAgentTask(ctx, util.MustParseUUID(replacementID)); rerr == nil {
-						nextTierID = util.UUIDToString(repl.TierID)
-					}
-					s.recordCardTierFailure(ctx, issue, util.UUIDToString(task.TierID), nextTierID)
-				}
-			}
 		}
 	}
 	// M-1244: a terminal prompt-policy refusal on a Freebuff runtime must not

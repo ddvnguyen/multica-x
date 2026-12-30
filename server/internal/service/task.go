@@ -1611,9 +1611,6 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlanAndOverride(ctx context.Con
 		tierRequester = rolePickRequester(actorUserID, rolePickOriginator)
 	}
 	override = s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, override)
-	// M-1292: honor a card-level pinned tier (recorded after two failures on
-	// a previous tier) unless the caller supplied an explicit pick.
-	override = applyCardTierPinToOverride(issue, override)
 	override = override.withTurnContext(triggerCommentID, startsFreshSession(forceFreshSession, rerunOfTaskID, freshRerun))
 	tierRes, tierParked, tierQueuedOnly, tierErr := s.applyTierResolutionWithOverride(ctx, agent, issue.ID, issue.Properties, override, tierRequester)
 	tierExplicit := tierExplicitFlag(tierRes.tierID, override)
@@ -1935,9 +1932,6 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlanAndOverride(ctx context.C
 		tierRequester = rolePickRequester(actorUserID, rolePickOriginator)
 	}
 	override = s.withRoleThreadTierPreference(ctx, agent, triggerCommentID, override)
-	// M-1292: honor a card-level pinned tier (recorded after two failures on
-	// a previous tier) unless the caller supplied an explicit pick.
-	override = applyCardTierPinToOverride(issue, override)
 	override = override.withTurnContext(triggerCommentID, startsFreshSession(forceFreshSession, rerunOfTaskID, freshRerun))
 	tierRes, tierParked, tierQueuedOnly, tierErr := s.applyTierResolutionWithOverride(ctx, agent, issue.ID, issue.Properties, override, tierRequester)
 	tierExplicit := tierExplicitFlag(tierRes.tierID, override)
@@ -6026,13 +6020,6 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 		task = t
 		if err := recordTierCompletionInTx(ctx, qtx, t, sessionID); err != nil {
 			return err
-		}
-		// M-1292: tier recovery clears a card-level pin when a run on the
-		// pinned tier succeeds.
-		if t.IssueID.Valid && t.TierID.Valid {
-			if issue, ierr := qtx.GetIssue(ctx, t.IssueID); ierr == nil {
-				s.unpinCardTierOnRecovery(ctx, issue, util.UUIDToString(t.TierID))
-			}
 		}
 		change, err = syncQoderIssue(ctx, qtx, t, true)
 		if err != nil {

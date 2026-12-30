@@ -1,29 +1,28 @@
 package service
 
-// M-1292: card-level tier pinning.
+// M-1292: card-level tier exclusion after repeated failures.
 //
-// The two-failure rule used to live only in the mmx-tier-failover skill
-// guidance: after two refusals/failures on one tier for a single card, the
-// card should stop retrying that tier and move to the next one in the
-// failover chain. Nothing in code enforced it, so a card kept burning
-// attempts on the dead tier across separate runs.
+// The two-failure rule: after two failed runs on one tier for a card, the
+// card stops retrying that tier for the agent (Role) that failed. The effect
+// is an ExcludeTierIDs entry on every later resolution, never a TierID pick:
+// an explicit pick stamps tier_explicit (no failover, including on
+// runtime-down) and fails a Role whose tier list lacks the tier with
+// errUnknownTier. Exclusions never count for IsZero, so they stay soft, like
+// the failover exclusion sets they are merged with.
 //
-// This file persists that decision on the card (issue) itself, in its
-// metadata JSONB, so every subsequent run for the card sees it:
+// State lives in the card's metadata, one key per agent:
+//   - tier_failures_<agentID> (object): tierID -> failed runs on that tier.
 //
-//   - tier_failures_<tierID> (number): consecutive failures observed on
-//     <tierID> for this card.
-//   - pinned_tier_id (string): once a tier has failed twice, the tier id
-//     the card is pinned to. A run with a pinned tier resolves to it.
-//
-// The pin is cleared only on an explicit reset: an Owner action (deleting
-// the metadata key) or a successful run on the pinned tier ("tier
-// recovery").
+// Counts are per agent, so another Role on the same card is unaffected. Every
+// failed run on a tier counts, including terminal refusals and same-tier
+// auto-retries. A successful completion on a tier by the agent clears its key:
+// the chain is working again. An Owner can also reset it by deleting the key.
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"log/slog"
+	"sort"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -31,123 +30,144 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-const (
-	// IssueMetadataKeyPinnedTierID is the card-metadata key carrying the
-	// tier id a card is pinned to after two failures on its previous tier.
-	IssueMetadataKeyPinnedTierID = "pinned_tier_id"
+// cardTierFailureThreshold is the number of failed runs on one tier, for one
+// card and agent, after which that tier is excluded from the agent's runs.
+const cardTierFailureThreshold = 2
 
-	// tierFailureCountKeyPrefix prefixes the per-tier failure counter key.
-	tierFailureCountKeyPrefix = "tier_failures_"
-)
-
-// tierFailureCountKey returns the metadata key tracking failures on tierID.
-func tierFailureCountKey(tierID string) string {
-	return tierFailureCountKeyPrefix + tierID
+// cardTierFailuresKey returns the card-metadata key holding agentID's per-tier
+// failure counts for the card.
+func cardTierFailuresKey(agentID pgtype.UUID) string {
+	return "tier_failures_" + util.UUIDToString(agentID)
 }
 
-// pinnedTierIDFromIssue reads the pinned tier id from a card's metadata.
-// Returns "" when the card is not pinned.
-func pinnedTierIDFromIssue(issue db.Issue) string {
-	md := util.JSONObjectOrEmpty(issue.Metadata)
-	if v, ok := md[IssueMetadataKeyPinnedTierID].(string); ok {
-		return v
-	}
-	return ""
-}
-
-// tierFailureCountFromIssue reads the failure count for tierID from a card's
-// metadata. Missing or non-numeric values read as 0.
-func tierFailureCountFromIssue(issue db.Issue, tierID string) int {
-	md := util.JSONObjectOrEmpty(issue.Metadata)
-	v, ok := md[tierFailureCountKey(tierID)]
+// cardTierFailureCounts reads agentID's per-tier failure counts from a card's
+// metadata. Missing or non-numeric values read as 0 and are dropped.
+func cardTierFailureCounts(issue db.Issue, agentID pgtype.UUID) map[string]int {
+	counts := map[string]int{}
+	raw, ok := util.JSONObjectOrEmpty(issue.Metadata)[cardTierFailuresKey(agentID)].(map[string]any)
 	if !ok {
-		return 0
+		return counts
 	}
-	switch n := v.(type) {
-	case float64:
-		return int(n)
-	case int:
-		return n
-	case int64:
-		return int(n)
+	for tierID, v := range raw {
+		switch n := v.(type) {
+		case float64:
+			counts[tierID] = int(n)
+		case int:
+			counts[tierID] = n
+		case int64:
+			counts[tierID] = int(n)
+		}
 	}
-	return 0
+	return counts
+}
+
+// cardExcludedTierIDs lists the tiers agentID has failed on at least
+// cardTierFailureThreshold times for the card, sorted for stable output.
+func cardExcludedTierIDs(issue db.Issue, agentID pgtype.UUID) []string {
+	var out []string
+	for tierID, n := range cardTierFailureCounts(issue, agentID) {
+		if n >= cardTierFailureThreshold {
+			out = append(out, tierID)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// applyCardTierExclusions merges the card's excluded tiers for agentID into the
+// override's ExcludeTierIDs. It never sets TierID, so IsZero stays true, the
+// run is not stamped tier_explicit, and it keeps its failover path. An explicit
+// pick and a chat-scoped turn are returned untouched.
+func applyCardTierExclusions(issue db.Issue, agentID pgtype.UUID, override TierTriggerOverride) TierTriggerOverride {
+	if override.TierID.Valid || override.ChatSessionID.Valid {
+		return override
+	}
+	excluded := cardExcludedTierIDs(issue, agentID)
+	if len(excluded) == 0 {
+		return override
+	}
+	merged := make(map[string]bool, len(override.ExcludeTierIDs)+len(excluded))
+	for id := range override.ExcludeTierIDs {
+		merged[id] = true
+	}
+	for _, id := range excluded {
+		merged[id] = true
+	}
+	override.ExcludeTierIDs = merged
+	return override
+}
+
+// withCardTierExclusions loads the card and applies applyCardTierExclusions.
+// A read failure falls back to the unmodified override: exclusions are soft.
+func (s *TaskService) withCardTierExclusions(ctx context.Context, agent db.Agent, issueID pgtype.UUID, override TierTriggerOverride) TierTriggerOverride {
+	if !issueID.Valid || !agent.ID.Valid || override.TierID.Valid || override.ChatSessionID.Valid {
+		return override
+	}
+	issue, err := s.Queries.GetIssue(ctx, issueID)
+	if err != nil {
+		slog.Warn("tier pin: load card for exclusions failed",
+			"issue_id", util.UUIDToString(issueID), "error", err)
+		return override
+	}
+	return applyCardTierExclusions(issue, agent.ID, override)
+}
+
+// recordCardTierFailure counts one failed run of agentID on failedTierID
+// against the card. Once the count reaches cardTierFailureThreshold, later
+// resolutions for that agent exclude the tier (withCardTierExclusions).
+func (s *TaskService) recordCardTierFailure(ctx context.Context, issue db.Issue, agentID, failedTierID pgtype.UUID) {
+	if !agentID.Valid || !failedTierID.Valid {
+		return
+	}
+	counts := cardTierFailureCounts(issue, agentID)
+	counts[util.UUIDToString(failedTierID)]++
+	s.setIssueMetadataKey(ctx, issue.ID, issue.WorkspaceID, cardTierFailuresKey(agentID), counts)
+}
+
+// clearCardTierFailuresInTx clears agentID's failure counts on the card after a
+// successful run on a tier. Best-effort: metadata trouble must not fail the
+// completion, so errors are logged.
+func clearCardTierFailuresInTx(ctx context.Context, qtx *db.Queries, t db.AgentTaskQueue) {
+	if !t.IssueID.Valid || !t.AgentID.Valid || !t.TierID.Valid {
+		return
+	}
+	issue, err := qtx.GetIssue(ctx, t.IssueID)
+	if err != nil {
+		slog.Warn("tier pin: load card for recovery failed",
+			"issue_id", util.UUIDToString(t.IssueID), "error", err)
+		return
+	}
+	if len(cardTierFailureCounts(issue, t.AgentID)) == 0 {
+		return
+	}
+	if _, err := qtx.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{
+		ID:          issue.ID,
+		WorkspaceID: issue.WorkspaceID,
+		Key:         cardTierFailuresKey(t.AgentID),
+	}); err != nil {
+		slog.Warn("tier pin: clear card tier failures failed",
+			"issue_id", util.UUIDToString(issue.ID), "error", err)
+	}
 }
 
 // setIssueMetadataKey writes a single metadata key on an issue, best-effort.
+// Failures are logged, never returned: pinning must never fail a run.
 func (s *TaskService) setIssueMetadataKey(ctx context.Context, issueID, workspaceID pgtype.UUID, key string, value any) {
 	if s == nil || s.Queries == nil {
 		return
 	}
 	raw, err := json.Marshal(value)
 	if err != nil {
+		slog.Warn("tier pin: marshal metadata value failed", "key", key, "error", err)
 		return
 	}
-	_, err = s.Queries.SetIssueMetadataKey(ctx, db.SetIssueMetadataKeyParams{
+	if _, err := s.Queries.SetIssueMetadataKey(ctx, db.SetIssueMetadataKeyParams{
 		ID:          issueID,
 		WorkspaceID: workspaceID,
 		Key:         key,
 		Value:       raw,
-	})
-	if err != nil {
-		// Best-effort: pinning must never fail a run.
-		_ = err
+	}); err != nil {
+		slog.Warn("tier pin: set card metadata failed",
+			"issue_id", util.UUIDToString(issueID), "key", key, "error", err)
 	}
 }
-
-// deleteIssueMetadataKey removes a single metadata key from an issue.
-func (s *TaskService) deleteIssueMetadataKey(ctx context.Context, issueID, workspaceID pgtype.UUID, key string) {
-	if s == nil || s.Queries == nil {
-		return
-	}
-	_, _ = s.Queries.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{
-		ID:          issueID,
-		WorkspaceID: workspaceID,
-		Key:         key,
-	})
-}
-
-// applyCardTierPinToOverride folds a card's pinned tier (if any) into the
-// trigger override so the run resolves to it. A caller-supplied explicit
-// tier always wins.
-func applyCardTierPinToOverride(issue db.Issue, override TierTriggerOverride) TierTriggerOverride {
-	if override.TierID.Valid {
-		return override
-	}
-	pinned := pinnedTierIDFromIssue(issue)
-	if pinned == "" {
-		return override
-	}
-	u, err := util.ParseUUID(pinned)
-	if err != nil {
-		return override
-	}
-	override.TierID = u
-	return override
-}
-
-// recordCardTierFailure increments the per-tier failure counter for the card
-// and, once a tier has failed twice, pins the card to nextTierID. It is
-// called from the failover path after a successful hand-off.
-func (s *TaskService) recordCardTierFailure(ctx context.Context, issue db.Issue, failedTierID, nextTierID string) {
-	if failedTierID == "" {
-		return
-	}
-	count := tierFailureCountFromIssue(issue, failedTierID) + 1
-	s.setIssueMetadataKey(ctx, issue.ID, issue.WorkspaceID, tierFailureCountKey(failedTierID), count)
-	if count >= 2 && nextTierID != "" {
-		s.setIssueMetadataKey(ctx, issue.ID, issue.WorkspaceID, IssueMetadataKeyPinnedTierID, nextTierID)
-	}
-}
-
-// unpinCardTierOnRecovery clears a card's pinned tier when a run on that tier
-// completes successfully.
-func (s *TaskService) unpinCardTierOnRecovery(ctx context.Context, issue db.Issue, tierID string) {
-	pinned := pinnedTierIDFromIssue(issue)
-	if pinned == "" || pinned != tierID {
-		return
-	}
-	s.deleteIssueMetadataKey(ctx, issue.ID, issue.WorkspaceID, IssueMetadataKeyPinnedTierID)
-}
-
-var _ = fmt.Sprintf
