@@ -250,9 +250,6 @@ export class HubService {
     }
     return released
   }
-  sweep(...args: Parameters<HubService['releaseIdle']>): number {
-    return this.releaseIdle(...args)
-  }
 
   /** Detach every live session this hub entered when the plugin unloads. */
   dispose(): void {
