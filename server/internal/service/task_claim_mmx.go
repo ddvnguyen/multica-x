@@ -200,6 +200,17 @@ func (s *TaskService) runTierFailoverOnFailure(
 		if ok {
 			failedOver = true
 			task.Context = withFailoverSuperseded(task.Context, replacementID)
+			// M-1292: count this failure against the card and, after two, pin
+			// the card to the replacement's tier.
+			if task.IssueID.Valid {
+				if issue, ierr := s.Queries.GetIssue(ctx, task.IssueID); ierr == nil {
+					nextTierID := ""
+					if repl, rerr := s.Queries.GetAgentTask(ctx, util.MustParseUUID(replacementID)); rerr == nil {
+						nextTierID = util.UUIDToString(repl.TierID)
+					}
+					s.recordCardTierFailure(ctx, issue, util.UUIDToString(task.TierID), nextTierID)
+				}
+			}
 		}
 	}
 	// M-1244: a terminal prompt-policy refusal on a Freebuff runtime must not
