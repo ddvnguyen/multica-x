@@ -35,6 +35,7 @@ function makeServices() {
   }
   const data = {
     flush: vi.fn(async () => {}),
+    close: vi.fn(async () => {}),
     open: vi.fn(async (id: string, opts: { mode: string }) => {
       if (opts.mode === 'read') {
         if (id === 'missing') throw new Error('not found')
@@ -233,6 +234,25 @@ describe('session hub (M-966)', () => {
     expect(services.data.open).not.toHaveBeenCalled() // opening a Session would close the turn
     expect(handle.close).toHaveBeenCalled()
     expect(cursors.unfinished()).toEqual([])
+  })
+
+  it('releases the Session and its write lease only once the turn has ended (M-1270)', async () => {
+    const services = makeServices()
+    const detach = vi.fn()
+    services.sessions.enter.mockReturnValue(detach)
+    const cursors = new CursorStore(join(dir, 'cursors.json'))
+    await cursors.load()
+    const hub = new HubService(makeCtx(services).ctx, cursors)
+    await hub.ingest('sess-1', { events: [{ type: 'turn/start', seq: 0, data: {} }] })
+    expect(detach).not.toHaveBeenCalled()
+
+    await hub.ingest('sess-1', { events: [{ type: 'turn/end', seq: 1, data: {} }] })
+    expect(detach).toHaveBeenCalledOnce()
+    expect(services.data.close).toHaveBeenCalledOnce()
+
+    services.data.open.mockClear()
+    await hub.ingest('sess-1', { events: [{ type: 'turn/start', seq: 2, data: {} }] })
+    expect(services.data.open).toHaveBeenCalledWith('sess-1', { mode: 'write' })
   })
 
   it('rejects a new session that starts part-way', async () => {

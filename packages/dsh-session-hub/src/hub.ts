@@ -20,6 +20,8 @@ import { CursorStore } from './cursors.js'
 interface LiveSession {
   session: SessionLike
   detach: () => void
+  /** Releases the write lease of a Session this hub opened. */
+  close: () => Promise<void>
 }
 
 /** A stored log whose turn was cut off by a hub restart. Opening it as a Session
@@ -110,6 +112,15 @@ export class HubService {
       } else {
         for (const event of fresh) this.appendEvent(held.session, sessionId, event)
         await sessions.flush(held.session)
+        // Release a settled Session so it is not pinned in memory; the next
+        // batch reopens it. A turn still open keeps it: without the write lease
+        // another opener would close that turn. The close is awaited so that
+        // the reopen cannot find the lease still taken.
+        if (fresh.findLast(event => event.type === 'turn/start' || event.type === 'turn/end')?.type === 'turn/end') {
+          this.held.delete(sessionId)
+          held.detach()
+          await held.close()
+        }
       }
     } catch (error) {
       throw new HubError(400, `event append rejected: ${error instanceof Error ? error.message : String(error)}`)
@@ -180,7 +191,7 @@ export class HubService {
     firstSeq: number,
   ): Promise<HeldSession> {
     const live = sessions.get(sessionId)
-    if (live !== undefined) return { session: live, detach: () => {} }
+    if (live !== undefined) return { session: live, detach: () => {}, close: async () => {} }
     const unfinished = await this.openUnfinished(sessionId)
     if (unfinished !== undefined) return unfinished
     let data: SessionDataLike
@@ -198,7 +209,7 @@ export class HubService {
     sessions.announce(session)
     // Restoring appends a resume marker that no listener sees; store it now.
     if (mode === 'restore') await data.flush()
-    return { session, detach }
+    return { session, detach, close: () => data.close() }
   }
 
   /** Read a slice of the persisted log in the multica-be event shape. */
