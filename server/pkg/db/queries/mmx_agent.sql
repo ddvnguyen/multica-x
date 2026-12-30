@@ -619,3 +619,13 @@ WHERE issue_id = @issue_id AND agent_id = @agent_id
   AND created_at > @since
 ORDER BY created_at DESC
 LIMIT 1;
+
+-- name: ListTimelineTaskStamps :many
+-- M-1284: upstream ListIssueTimelineTasks drops the run's stamped tier/model/
+-- session to keep the timeline payload compact. Timeline reads look up those
+-- columns by task id here so execution-log badges, the header run chip, inline
+-- comment runs and session costs match run history.
+SELECT id, session_id, model_override, tier_id, tier_member_id,
+       tier_explicit, tier_parked, tier_quality_fallback, tier_quality_unverified
+FROM agent_task_queue
+WHERE id = ANY(sqlc.arg('task_ids')::uuid[]);
