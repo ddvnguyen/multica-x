@@ -195,8 +195,8 @@ type privateRouteRequest struct {
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
-	"PUT /api/projects/{id}/interactions":                {body: func(*privateRouteFixture, string) string { return `{"timeout_seconds":60}` }},	"GET /api/workspaces/{id}/issues/{issueId}/ask-plan": {},
-	"POST /api/issues/{id}/decision-response":            {body: func(*privateRouteFixture, string) string { return `{}` }},
+	"PUT /api/projects/{id}/interactions": {body: func(*privateRouteFixture, string) string { return `{"timeout_seconds":60}` }}, "GET /api/workspaces/{id}/issues/{issueId}/ask-plan": {},
+	"POST /api/issues/{id}/decision-response": {body: func(*privateRouteFixture, string) string { return `{}` }},
 	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
 		return fmt.Sprintf(`{"until":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	}},

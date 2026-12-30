@@ -20,6 +20,7 @@ ON CONFLICT (issue_id) DO UPDATE SET
     locked_at = COALESCE(mmx_task_intake.locked_at, EXCLUDED.locked_at),
     source = EXCLUDED.source,
     updated_at = now()
+WHERE mmx_task_intake.locked_at IS NULL
 RETURNING id, issue_id, complexity_tier, complexity_score, scope_repos, scope_layer,
     scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens,
     expected_turns, expected_handoffs, locked_at, source, created_at, updated_at;
@@ -162,12 +163,19 @@ SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, ti
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
     model_adj_score, model_fit, fast_path, created_at, updated_at
 FROM mmx_run_score
-WHERE workspace_id = $1
-  AND (sqlc.narg('issue_id')::uuid IS NULL OR issue_id = sqlc.narg('issue_id')::uuid)
-  AND (sqlc.narg('agent_role')::text IS NULL OR agent_role = sqlc.narg('agent_role')::text)
-  AND (sqlc.narg('complexity_tier')::text IS NULL OR complexity_tier = sqlc.narg('complexity_tier')::text)
-  AND (sqlc.narg('since')::timestamptz IS NULL OR created_at >= sqlc.narg('since')::timestamptz)
-ORDER BY created_at DESC
+WHERE mmx_run_score.workspace_id = $1
+  AND (sqlc.narg('issue_id')::uuid IS NULL OR mmx_run_score.issue_id = sqlc.narg('issue_id')::uuid)
+  AND (sqlc.narg('agent_role')::text IS NULL OR mmx_run_score.agent_role = sqlc.narg('agent_role')::text)
+  AND (sqlc.narg('complexity_tier')::text IS NULL OR mmx_run_score.complexity_tier = sqlc.narg('complexity_tier')::text)
+  AND (sqlc.narg('since')::timestamptz IS NULL OR mmx_run_score.created_at >= sqlc.narg('since')::timestamptz)
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
+    SELECT 1 FROM issue hidden_issue
+    WHERE hidden_issue.id = mmx_run_score.issue_id
+      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
+  ))
+  AND (sqlc.narg('issue_ids')::uuid[] IS NULL OR mmx_run_score.issue_id = ANY(sqlc.narg('issue_ids')::uuid[]))
+  AND (sqlc.narg('task_ids')::uuid[] IS NULL OR mmx_run_score.task_id = ANY(sqlc.narg('task_ids')::uuid[]))
+ORDER BY mmx_run_score.created_at DESC
 LIMIT sqlc.arg('limit_count')::int;
 
 -- name: RsiRollup :many
@@ -179,8 +187,13 @@ SELECT
     count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
     count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs
 FROM mmx_run_score
-WHERE workspace_id = $1
-  AND created_at >= $2
+WHERE mmx_run_score.workspace_id = $1
+  AND mmx_run_score.created_at >= $2
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
+    SELECT 1 FROM issue hidden_issue
+    WHERE hidden_issue.id = mmx_run_score.issue_id
+      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
+  ))
 GROUP BY complexity_tier
 ORDER BY complexity_tier;
 
@@ -190,7 +203,12 @@ SELECT
     (jsonb_object_keys(tools_used_json)) AS name,
     count(*)::bigint AS runs
 FROM mmx_run_score
-WHERE workspace_id = $1
+WHERE mmx_run_score.workspace_id = $1
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT EXISTS (
+    SELECT 1 FROM issue hidden_issue
+    WHERE hidden_issue.id = mmx_run_score.issue_id
+      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
+  ))
 GROUP BY 1, 2
 ORDER BY runs DESC
 LIMIT 50;

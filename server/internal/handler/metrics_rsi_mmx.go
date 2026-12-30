@@ -2,15 +2,21 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+// maxMmxRunScoreListLimit caps the run-scores list page size (M-1278).
+const maxMmxRunScoreListLimit = 100
 
 // RegisterMmxRunScoringRoutes registers M-1240 routes on a workspace router.
 func (h *Handler) RegisterMmxRunScoringRoutes(r chi.Router) {
@@ -31,22 +37,14 @@ type intakeRequest struct {
 }
 
 func (h *Handler) getMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
-	wsID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace_id")
+	// loadIssueForUser resolves the workspace from the request context,
+	// accepts issue UUIDs and human identifiers (e.g. "M-1278"), and 404s
+	// anything the caller cannot see — including cross-workspace ids.
+	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "issueId"))
 	if !ok {
 		return
 	}
-	issueID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "issueId"), "issue_id")
-	if !ok {
-		return
-	}
-	if !h.requireIssueIDVisible(w, r, uuidToString(wsID), issueID, http.StatusNotFound, "intake not found") {
-		return
-	}
-	if _, err := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: wsID}); err != nil {
-		writeError(w, http.StatusNotFound, "intake not found")
-		return
-	}
-	row, err := h.Queries.GetMmxTaskIntakeByIssue(r.Context(), issueID)
+	row, err := h.Queries.GetMmxTaskIntakeByIssue(r.Context(), issue.ID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "intake not found")
 		return
@@ -69,37 +67,32 @@ func (h *Handler) getMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
-	wsID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace_id")
+	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "issueId"))
 	if !ok {
 		return
 	}
-	issueID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "issueId"), "issue_id")
-	if !ok {
-		return
-	}
-	if !h.requireIssueIDVisible(w, r, uuidToString(wsID), issueID, http.StatusNotFound, "intake not found") {
-		return
-	}
-	if _, err := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: wsID}); err != nil {
-		writeError(w, http.StatusNotFound, "intake not found")
-		return
-	}
-	// Refuse changes once an intake is locked, so agents cannot inflate
-	// complexity/budgets after the fact.
-	if existing, err := h.Queries.GetMmxTaskIntakeByIssue(r.Context(), issueID); err == nil && existing.LockedAt.Valid {
-		writeError(w, http.StatusConflict, "intake is locked")
-		return
-	}
+	issueID := issue.ID
 	var req intakeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
+	// M-1278: validate tier/complexity inputs instead of silently coercing
+	// garbage (unknown tier string, complexity 7) into a default.
+	if req.Complexity != 0 && (req.Complexity < 1 || req.Complexity > 5) {
+		writeError(w, http.StatusBadRequest, "complexity must be between 1 and 5")
+		return
+	}
 	tier := req.ComplexityTier
-	if tier == "" {
-		if req.Complexity >= 1 && req.Complexity <= 5 {
-			tier = "C" + strconv.Itoa(req.Complexity)
+	if tier != "" {
+		switch tier {
+		case "C1", "C2", "C3", "C4", "C5":
+		default:
+			writeError(w, http.StatusBadRequest, "complexity_tier must be one of C1, C2, C3, C4, C5")
+			return
 		}
+	} else if req.Complexity >= 1 && req.Complexity <= 5 {
+		tier = "C" + strconv.Itoa(req.Complexity)
 	}
 	if tier == "" {
 		in := service.ComputeIntake(uuidToString(issueID), req.ScopeLayer, req.ScopeACCount, req.ScopeEstFiles, req.ScopeRepos)
@@ -125,6 +118,14 @@ func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 		LockedAt:            locked,
 		Source:              "manual",
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// M-1278: the upsert carries ON CONFLICT DO UPDATE ... WHERE
+		// locked_at IS NULL, so the lock check and the write are one
+		// statement — a locked intake updates zero rows and there is no
+		// check-then-write race between concurrent writers.
+		writeError(w, http.StatusConflict, "intake is locked")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "upsert failed")
 		return
@@ -137,13 +138,21 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsID))
+	if !ok {
+		return
+	}
 	since := time.Now().Add(-24 * time.Hour)
 	if v := r.URL.Query().Get("since"); v != "" {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {
 			since = t
 		}
 	}
-	rows, err := h.Queries.RsiRollup(r.Context(), db.RsiRollupParams{WorkspaceID: wsID, CreatedAt: pgtype.Timestamptz{Time: since, Valid: true}})
+	rows, err := h.Queries.RsiRollup(r.Context(), db.RsiRollupParams{
+		WorkspaceID:      wsID,
+		CreatedAt:        pgtype.Timestamptz{Time: since, Valid: true},
+		HiddenProjectIds: hidden.Param(),
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "rollup failed")
 		return
@@ -155,8 +164,11 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		totalRuns += row.TotalRuns
 		infraFailures += row.InfraFailures
 		agentRuns += row.AgentRuns
-		rawSum += row.AvgRawScore * float64(row.TotalRuns)
-		adjSum += row.AvgModelAdj * float64(row.TotalRuns)
+		// M-1278: the per-tier averages exclude infra failures, so weight
+		// them by AgentRuns (not TotalRuns) — otherwise the cross-tier mean
+		// is diluted by infra-failure runs that contribute no score.
+		rawSum += row.AvgRawScore * float64(row.AgentRuns)
+		adjSum += row.AvgModelAdj * float64(row.AgentRuns)
 		buckets = append(buckets, map[string]any{
 			"complexity_tier": row.ComplexityTier,
 			"total_runs":      row.TotalRuns,
@@ -167,9 +179,9 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	avgRaw, avgAdj := 0.0, 0.0
-	if totalRuns > 0 {
-		avgRaw = rawSum / float64(totalRuns)
-		avgAdj = adjSum / float64(totalRuns)
+	if agentRuns > 0 {
+		avgRaw = rawSum / float64(agentRuns)
+		avgAdj = adjSum / float64(agentRuns)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"total_runs":     totalRuns,
@@ -187,17 +199,43 @@ func (h *Handler) listMmxRunScores(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsID))
+	if !ok {
+		return
+	}
 	limit := 50
 	if v := r.URL.Query().Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			limit = n
 		}
 	}
+	if limit > maxMmxRunScoreListLimit {
+		limit = maxMmxRunScoreListLimit
+	}
+	// M-1278: parseUUID panics on non-UUID input (500); reject with 400.
 	var issueID pgtype.UUID
 	if v := r.URL.Query().Get("issue_id"); v != "" {
-		if u := parseUUID(v); u.Valid {
-			issueID = u
+		u, ok := parseUUIDOrBadRequest(w, v, "issue_id")
+		if !ok {
+			return
 		}
+		issueID = u
+	}
+	var issueIDs []pgtype.UUID
+	if raw := batchUUIDQueryValues(r, "issue_ids"); len(raw) > 0 {
+		parsed, ok := parseUUIDSliceOrBadRequest(w, raw, "issue_ids")
+		if !ok {
+			return
+		}
+		issueIDs = parsed
+	}
+	var taskIDs []pgtype.UUID
+	if raw := batchUUIDQueryValues(r, "task_ids"); len(raw) > 0 {
+		parsed, ok := parseUUIDSliceOrBadRequest(w, raw, "task_ids")
+		if !ok {
+			return
+		}
+		taskIDs = parsed
 	}
 	var role *string
 	if v := r.URL.Query().Get("role"); v != "" {
@@ -226,12 +264,15 @@ func (h *Handler) listMmxRunScores(w http.ResponseWriter, r *http.Request) {
 		tierText = pgtype.Text{String: *tier, Valid: true}
 	}
 	rows, err := h.Queries.ListMmxRunScores(r.Context(), db.ListMmxRunScoresParams{
-		WorkspaceID:    wsID,
-		IssueID:        issueID,
-		AgentRole:      roleText,
-		ComplexityTier: tierText,
-		Since:          sinceTS,
-		LimitCount:     int32(limit),
+		WorkspaceID:      wsID,
+		IssueID:          issueID,
+		AgentRole:        roleText,
+		ComplexityTier:   tierText,
+		Since:            sinceTS,
+		HiddenProjectIds: hidden.Param(),
+		IssueIds:         issueIDs,
+		TaskIds:          taskIDs,
+		LimitCount:       int32(limit),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list failed")
@@ -257,8 +298,10 @@ func (h *Handler) listMmxRunScores(w http.ResponseWriter, r *http.Request) {
 			"created_at":      row.CreatedAt.Time.Format(time.RFC3339),
 		}
 		if !summaryOnly {
-			m["tools_used_json"] = row.ToolsUsedJson
-			m["identity_behavior_json"] = row.IdentityBehaviorJson
+			// M-1278: the columns are jsonb ([]byte); emitting them raw
+			// base64-encodes them. json.RawMessage embeds the JSON as-is.
+			m["tools_used_json"] = json.RawMessage(row.ToolsUsedJson)
+			m["identity_behavior_json"] = json.RawMessage(row.IdentityBehaviorJson)
 			m["total_tool_calls"] = row.TotalToolCalls
 			m["tool_error_rate"] = row.ToolErrorRate
 			m["skills_injected"] = row.SkillsInjected
@@ -274,7 +317,14 @@ func (h *Handler) skillToolUsage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := h.Queries.SkillToolUsage(r.Context(), wsID)
+	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsID))
+	if !ok {
+		return
+	}
+	rows, err := h.Queries.SkillToolUsage(r.Context(), db.SkillToolUsageParams{
+		WorkspaceID:      wsID,
+		HiddenProjectIds: hidden.Param(),
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "usage failed")
 		return
@@ -285,7 +335,11 @@ func (h *Handler) skillToolUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	// Also surface skill injection/load aggregates so the endpoint is not
 	// tool-only. Per-skill names are not stored in mmx_run_score yet.
-	scores, err := h.Queries.ListMmxRunScores(r.Context(), db.ListMmxRunScoresParams{WorkspaceID: wsID, LimitCount: 1000})
+	scores, err := h.Queries.ListMmxRunScores(r.Context(), db.ListMmxRunScoresParams{
+		WorkspaceID:      wsID,
+		HiddenProjectIds: hidden.Param(),
+		LimitCount:       1000,
+	})
 	if err == nil {
 		var injectedRuns, loadedRuns int64
 		for _, sc := range scores {
@@ -316,4 +370,19 @@ func timestamptzString(t pgtype.Timestamptz) string {
 		return ""
 	}
 	return t.Time.Format(time.RFC3339)
+}
+
+// batchUUIDQueryValues flattens repeated and comma-separated values of a
+// query parameter (e.g. ?issue_ids=a,b&issue_ids=c) into one list for
+// parseUUIDSliceOrBadRequest.
+func batchUUIDQueryValues(r *http.Request, name string) []string {
+	var out []string
+	for _, v := range r.URL.Query()[name] {
+		for _, part := range strings.Split(v, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				out = append(out, part)
+			}
+		}
+	}
+	return out
 }
