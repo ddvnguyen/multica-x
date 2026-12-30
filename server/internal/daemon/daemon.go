@@ -860,7 +860,7 @@ type Daemon struct {
 
 	cancelFunc           context.CancelFunc // set by Run(); called by triggerRestart
 	instanceID           string
-	peerInstanceIDs      []string
+	peerInstanceID       string
 	skipDeregister       atomic.Bool
 	retireStopHeartbeats atomic.Bool
 	rootCtx              context.Context // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
@@ -3536,6 +3536,9 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 	}
 	for _, profile := range resp.RuntimeProfiles {
 		runtimeType := agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
+		if skipProfileRuntimeMMX(d.cfg.Generation, runtimeType) {
+			continue
+		}
 		if profile.CommandName == "" || profile.ProtocolFamily == "" {
 			registration.Failed = append(registration.Failed, profile.DisplayName)
 			d.logger.Warn("skip custom runtime profile: missing command_name or protocol_family",
