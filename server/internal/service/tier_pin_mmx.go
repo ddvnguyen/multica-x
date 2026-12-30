@@ -118,7 +118,11 @@ func applyCardTierPinToOverride(issue db.Issue, override TierTriggerOverride) Ti
 	if pinned == "" {
 		return override
 	}
-	override.TierID = util.MustParseUUID(pinned)
+	u, err := util.ParseUUID(pinned)
+	if err != nil {
+		return override
+	}
+	override.TierID = u
 	return override
 }
 
