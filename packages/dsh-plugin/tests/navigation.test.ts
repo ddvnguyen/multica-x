@@ -27,6 +27,7 @@ describe("parseIslandRoute", () => {
     expect(parseIslandRoute("/demo/issues/MUL-12#comment-abc")).toEqual({
       view: "issue",
       issueId: "MUL-12",
+      hash: "comment-abc",
     });
     expect(parseIslandRoute("/demo/issues/MUL%2D12")).toEqual({
       view: "issue",
@@ -175,6 +176,23 @@ describe("parseIslandRoute", () => {
     });
   });
 
+  it("reads the Threads destination (S4 / M-1062) with its project scope and comment hash", () => {
+    expect(parseIslandRoute("/demo/threads")).toEqual({ view: "threads" });
+    expect(parseIslandRoute("/demo/threads?project=project-1")).toEqual({
+      view: "threads",
+      query: "project=project-1",
+    });
+    expect(
+      parseIslandRoute("/demo/threads?project=project-1#comment-c1"),
+    ).toEqual({
+      view: "threads",
+      query: "project=project-1",
+      hash: "comment-c1",
+    });
+    // Deeper segments are not pages this panel renders.
+    expect(parseIslandRoute("/demo/threads/extra")).toBeNull();
+  });
+
   it("refuses every other destination", () => {
     expect(parseIslandRoute("/demo/billing")).toBeNull();
     expect(parseIslandRoute("/demo/issues/MUL-1/extra")).toBeNull();
@@ -220,9 +238,24 @@ describe("islandPath", () => {
     expect(islandPathname("demo", FAMILY_ROOTS.agents)).toBe("/demo/agents");
     expect(islandPathname("demo", FAMILY_ROOTS.skills)).toBe("/demo/skills");
     expect(islandPathname("demo", FAMILY_ROOTS.inbox)).toBe("/demo/inbox");
+    expect(islandPathname("demo", FAMILY_ROOTS.threads)).toBe("/demo/threads");
     expect(islandPathname("demo", FAMILY_ROOTS.decisions)).toBe("/demo/decisions");
     expect(islandPathname("demo", FAMILY_ROOTS.chat)).toBe("/demo/chat");
     expect(islandPathname("demo", FAMILY_ROOTS.settings)).toBe("/demo/settings");
+  });
+
+  it("round-trips the Threads route with query and hash", () => {
+    const route = {
+      view: "threads" as const,
+      query: "project=project-1",
+      hash: "comment-c1",
+    };
+    expect(islandPath("demo", route)).toBe(
+      "/demo/threads?project=project-1#comment-c1",
+    );
+    expect(parseIslandRoute(islandPath("demo", route))).toEqual(route);
+    expect(islandPathname("demo", route)).toBe("/demo/threads");
+    expect(islandParent({ view: "threads" })).toBeNull();
   });
 
   it("renders a project route at the Work panel's own path", () => {
@@ -319,6 +352,20 @@ describe("createIslandNavigation", () => {
     }
     expect(onChange).not.toHaveBeenCalled();
     expect(onRefused).toHaveBeenCalledTimes(HIDDEN_AREAS.length);
+  });
+
+  it("reports the live hash so comment deep links stay intact (S4 / M-1062)", () => {
+    const store = createTabsStore(createIslandStorage(), "demo");
+    store.getState().openTab("/demo/threads?project=project-1#comment-c1");
+    const navigation = createIslandNavigation({ slug: "demo", tabs: store });
+    expect(navigation.pathname).toBe("/demo/threads");
+    expect(navigation.searchParams.get("project")).toBe("project-1");
+    expect(navigation.hash).toBe("#comment-c1");
+
+    navigation.push("/demo/threads#comment-c2");
+    expect(navigation.hash).toBe("#comment-c2");
+    navigation.push("/demo/threads");
+    expect(navigation.hash).toBe("");
   });
 
   it("reports where it is and what is behind it", () => {

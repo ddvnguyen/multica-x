@@ -41,6 +41,7 @@ export function panelSpaceForRoute(
 export const PANEL_OF_FAMILY: ReadonlyMap<string, string> = new Map([
   ["issues", "multica"],
   ["inbox", "multica"],
+  ["threads", "multica"],
   ["agents", "multica-team"],
   ["skills", "multica-team"],
   ["settings", "multica-team"],

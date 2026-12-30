@@ -90,6 +90,9 @@ export { AgentsPage, AgentDetailPage } from "@multica/views/agents";
 export type { ExtraAgentSection } from "@multica/views/agents";
 export { SkillsPage, SkillDetailPage } from "@multica/views/skills";
 export { InboxPage } from "@multica/views/inbox";
+// The Threads destination (M-1062, S4): the workspace/project thread page and
+// the provider that routes inbox/issue links into it when `mmx_threads` is on.
+export { ThreadsPage, ThreadLinksProvider } from "@multica/views/threads";
 export { DecisionsPage } from "@multica/views/decisions";
 export { decisionsOptions } from "@multica/core/decisions";
 export { ChatPage } from "@multica/views/chat";
@@ -172,6 +175,11 @@ export { usePageScope } from "@multica/views/layout";
 export type { PageScope } from "@multica/views/layout";
 export { projectListOptions } from "@multica/core/projects/queries";
 export { projectResourcesOptions } from "@multica/core/projects";
+// Open-worktree (S4): the task workdir target and the issue's task list it is
+// resolved from, plus the runtime list that names which daemon ran the task.
+export { resolveWorkdirCopyTarget } from "@multica/core/issues";
+export { issueTasksOptions } from "@multica/core/issues/queries";
+export { runtimeListOptions } from "@multica/core/runtimes";
 
 // The side panel's folder chain (M-316) reads the view: the project route and
 // the issue on screen name their project, and the board's filter can name one

@@ -42,12 +42,29 @@ export interface ShellBridge {
 
 let bridge: ShellBridge | null = null;
 
+/** Daemon id from `/multica/config`, which arrives after `apply` bound the bridge. */
+let bootDaemonId = "";
+
 /**
  * Hand this module the shell's faces. Called from `apply` exactly once per
  * page; repeated calls replace the bridge, which keeps a hot reload honest.
  */
 export function configureHostShell(next: ShellBridge): void {
-  bridge = next;
+  bridge =
+    next.daemonId === "" && bootDaemonId !== ""
+      ? { ...next, daemonId: bootDaemonId }
+      : next;
+}
+
+/**
+ * Publish the host's daemon id once `/multica/config` resolves (S4).
+ *
+ * `apply` runs before the island knows the host's config, so the bridge starts
+ * with an empty id; this fills it in without disturbing the rest of the faces.
+ */
+export function setHostDaemonId(daemonId: string): void {
+  bootDaemonId = daemonId.trim();
+  if (bridge !== null) bridge.daemonId = bootDaemonId;
 }
 
 /** The bridge `apply` installed, or `null` before it has (tests only). */

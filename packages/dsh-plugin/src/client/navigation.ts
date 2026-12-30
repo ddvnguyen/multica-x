@@ -36,6 +36,7 @@ export const ISLAND_FAMILIES = [
   "agents",
   "skills",
   "inbox",
+  "threads",
   "decisions",
   "chat",
   "settings",
@@ -45,8 +46,8 @@ export const ISLAND_FAMILIES = [
 
 export type IslandFamily = (typeof ISLAND_FAMILIES)[number];
 
-/** A route plus the query it was addressed with, when it had one. */
-type WithQuery<Route> = Route & { query?: string };
+/** A route plus the query/fragment it was addressed with, when it had one. */
+type WithQuery<Route> = Route & { query?: string; hash?: string };
 
 /**
  * One place the island renders.
@@ -68,6 +69,7 @@ export type IslandRoute =
   | WithQuery<{ view: "skills" }>
   | WithQuery<{ view: "skill"; skillId: string }>
   | WithQuery<{ view: "inbox" }>
+  | WithQuery<{ view: "threads" }>
   | WithQuery<{ view: "decisions" }>
   | WithQuery<{ view: "chat" }>
   | WithQuery<{ view: "settings" }>
@@ -92,6 +94,7 @@ export const FAMILY_ROOTS: Record<IslandFamily, IslandRoute> = {
   agents: { view: "agents" },
   skills: { view: "skills" },
   inbox: { view: "inbox" },
+  threads: { view: "threads" },
   decisions: { view: "decisions" },
   chat: { view: "chat" },
   settings: { view: "settings" },
@@ -122,11 +125,20 @@ function normalizeQuery(raw: string): string {
  * `null` means the path is not one of the places this panel owns.
  */
 export function parseIslandRoute(path: string): IslandRoute | null {
-  const hash = path.indexOf("#");
-  const withoutHash = hash === -1 ? path : path.slice(0, hash);
+  const hashMark = path.indexOf("#");
+  const withoutHash = hashMark === -1 ? path : path.slice(0, hashMark);
+  const hash = hashMark === -1 ? "" : path.slice(hashMark + 1);
   const mark = withoutHash.indexOf("?");
   const pathname = mark === -1 ? withoutHash : withoutHash.slice(0, mark);
   const query = normalizeQuery(mark === -1 ? "" : withoutHash.slice(mark + 1));
+
+  /** Attach the query and fragment the path was addressed with. */
+  const withExtras = <Route extends IslandRoute>(route: Route): IslandRoute => {
+    const next: IslandRoute = { ...route };
+    if (query !== "") next.query = query;
+    if (hash !== "") next.hash = hash;
+    return next;
+  };
 
   const parts = pathname.split("/").filter((part) => part !== "");
   // Runtimes live under Settings (`extraDeviceTabs`), but the shared page
@@ -135,20 +147,20 @@ export function parseIslandRoute(path: string): IslandRoute | null {
   // click is refused and the detail never opens (M-349).
   const runtimeRoute = parseRuntimesPath(parts);
   if (runtimeRoute !== null) {
-    return query === "" ? runtimeRoute : { ...runtimeRoute, query };
+    return withExtras(runtimeRoute);
   }
   // A project row in the Work panel links to `/<slug>/projects/<id>`. It is
   // the project's issues view, not a family root, so it is handled like the
   // Runtimes detail paths instead of joining ISLAND_FAMILIES.
   const projectRoute = parseProjectPath(parts);
   if (projectRoute !== null) {
-    return query === "" ? projectRoute : { ...projectRoute, query };
+    return withExtras(projectRoute);
   }
   const at = parts.findIndex(isFamily);
   if (at === -1) return null;
   const route = parseFamilyPath(parts[at] as IslandFamily, parts.slice(at + 1));
   if (route === null) return null;
-  return query === "" ? route : { ...route, query };
+  return withExtras(route);
 }
 
 /**
@@ -227,6 +239,8 @@ function parseFamilyPath(
       return { view: "skill", skillId: decodeURIComponent(id) };
     case "inbox":
       return id === undefined ? { view: "inbox" } : null;
+    case "threads":
+      return id === undefined ? { view: "threads" } : null;
     case "decisions":
       return id === undefined ? { view: "decisions" } : null;
     case "chat":
@@ -267,6 +281,8 @@ export function islandPathname(slug: string, route: IslandRoute): string {
       return `${base}/skills/${encodeURIComponent(route.skillId)}`;
     case "inbox":
       return `${base}/inbox`;
+    case "threads":
+      return `${base}/threads`;
     case "decisions":
       return `${base}/decisions`;
     case "chat":
@@ -292,12 +308,13 @@ export function islandPathname(slug: string, route: IslandRoute): string {
   }
 }
 
-/** The path an island route renders as, query included. */
+/** The path an island route renders as, query and fragment included. */
 export function islandPath(slug: string, route: IslandRoute): string {
   const pathname = islandPathname(slug, route);
-  return route.query === undefined || route.query === ""
-    ? pathname
-    : `${pathname}?${route.query}`;
+  const query =
+    route.query === undefined || route.query === "" ? "" : `?${route.query}`;
+  const hash = route.hash === undefined || route.hash === "" ? "" : `#${route.hash}`;
+  return `${pathname}${query}${hash}`;
 }
 
 /**
@@ -500,7 +517,10 @@ export function createIslandNavigation({
     get searchParams() {
       return new URLSearchParams(currentRoute().query ?? "");
     },
-    hash: "",
+    get hash() {
+      const fragment = currentRoute().hash ?? "";
+      return fragment === "" ? "" : `#${fragment}`;
+    },
     openInNewTab,
     getShareableUrl: () => "",
     canGoBack: canGoBackFn,

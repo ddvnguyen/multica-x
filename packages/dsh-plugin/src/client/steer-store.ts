@@ -19,6 +19,10 @@ import type { AgentTask } from "../fork";
  * only when that task negotiated `task-supplement-v1` and the server says this
  * viewer may supplement it. Anything else — no match, two matches, no
  * capability — declines, and the shell's own composer stays in place.
+ *
+ * Ownership is scoped by workspace: each workspace's snapshot replaces only
+ * that workspace's map, so switching `moct` → `hydrainfer` never moves `moct`'s
+ * live running sessions into `ended`.
  */
 
 /** The server-negotiated capability a steerable turn must carry. */
@@ -56,10 +60,19 @@ export interface QueuedSupplement {
   status: string;
 }
 
-let owned = new Map<string, OwnedSession>();
-let ended = new Map<string, OwnedSession>();
+interface WorkspaceOwnership {
+  owned: Map<string, OwnedSession>;
+  ended: Map<string, OwnedSession>;
+}
+
+/** One ownership scope per workspace; sessions are globally unique per run. */
+let scopes = new Map<string, WorkspaceOwnership>();
 const listeners = new Set<() => void>();
 const queued = new Map<string, QueuedSupplement[]>();
+
+function emptyOwnership(): WorkspaceOwnership {
+  return { owned: new Map(), ended: new Map() };
+}
 
 /** True when the task is a live turn this viewer may add a message to. */
 export function isSteerableTask(task: AgentTask): boolean {
@@ -71,7 +84,7 @@ export function isSteerableTask(task: AgentTask): boolean {
 }
 
 /**
- * Replace the ownership map from one workspace snapshot.
+ * Replace one workspace's ownership map from its snapshot.
  *
  * Duplicate claims are dropped rather than resolved: two running tasks pinned
  * to one session is not a case this composer can serve correctly (a message
@@ -79,8 +92,16 @@ export function isSteerableTask(task: AgentTask): boolean {
  * composer. The server has no structural guard against it — dsh resumes a
  * session, so the same id can legitimately belong to two sequential runs, and
  * only the running ones are considered here.
+ *
+ * Only this workspace's scope is reconciled: another workspace's live sessions
+ * keep their state until that workspace's own snapshot says otherwise.
  */
-export function setAgentTasks(tasks: readonly AgentTask[] | null | undefined): void {
+export function setAgentTasks(
+  tasks: readonly AgentTask[] | null | undefined,
+  workspaceId = "",
+): void {
+  const key = workspaceId.trim();
+  const previous = scopes.get(key) ?? emptyOwnership();
   const next = new Map<string, OwnedSession>();
   const clashes = new Set<string>();
   for (const task of tasks ?? []) {
@@ -100,33 +121,45 @@ export function setAgentTasks(tasks: readonly AgentTask[] | null | undefined): v
     });
   }
   for (const sessionId of clashes) next.delete(sessionId);
-  const nextEnded = new Map(ended);
+  const nextEnded = new Map(previous.ended);
   for (const sessionId of clashes) nextEnded.delete(sessionId);
   for (const sessionId of next.keys()) nextEnded.delete(sessionId);
-  for (const [sessionId, prev] of owned) {
+  for (const [sessionId, prev] of previous.owned) {
     if (!next.has(sessionId) && !clashes.has(sessionId)) {
       nextEnded.set(sessionId, prev);
     }
   }
-  if (sameOwners(owned, next) && sameOwners(ended, nextEnded)) return;
-  owned = next;
-  ended = nextEnded;
+  if (sameOwners(previous.owned, next) && sameOwners(previous.ended, nextEnded)) return;
+  if (!scopes.has(key) && next.size === 0 && nextEnded.size === 0) {
+    // Nothing to record for a workspace this store has never seen; avoid
+    // creating an empty scope for a blank snapshot.
+    return;
+  }
+  scopes.set(key, { owned: next, ended: nextEnded });
   notify();
 }
 
 /** The turn that owns one session, or null when this composer must decline. */
 export function selectOwnedSession(sessionId: string | undefined | null): OwnedSession | null {
   if (sessionId === undefined || sessionId === null) return null;
-  return owned.get(sessionId) ?? null;
+  for (const scope of scopes.values()) {
+    const live = scope.owned.get(sessionId);
+    if (live !== undefined) return live;
+  }
+  return null;
 }
 
 /** The MMX task indicator for a dsh session (running or recently ended), or null. */
 export function selectSessionIndicator(sessionId: string | undefined | null): SessionIndicator | null {
   if (sessionId === undefined || sessionId === null) return null;
-  const live = owned.get(sessionId);
-  if (live !== undefined) return { owner: live, status: "running" };
-  const past = ended.get(sessionId);
-  if (past !== undefined) return { owner: past, status: "ended" };
+  for (const scope of scopes.values()) {
+    const live = scope.owned.get(sessionId);
+    if (live !== undefined) return { owner: live, status: "running" };
+  }
+  for (const scope of scopes.values()) {
+    const past = scope.ended.get(sessionId);
+    if (past !== undefined) return { owner: past, status: "ended" };
+  }
   return null;
 }
 
@@ -163,8 +196,7 @@ export function removeQueued(taskId: string, commentId: string): void {
 
 /** Clear everything. Tests only: a page reload is what ends a real store. */
 export function resetSteerStore(): void {
-  owned = new Map();
-  ended = new Map();
+  scopes = new Map();
   queued.clear();
   notify();
 }

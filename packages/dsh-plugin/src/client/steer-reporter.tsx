@@ -20,8 +20,8 @@ export function SteerReporter({ workspaceId }: { workspaceId: string }): null {
     // Nothing has resolved yet: keep the map as it is rather than reading "no
     // data" as "no runs", which would drop a live takeover for one render.
     if (data === undefined) return;
-    setAgentTasks(data);
-  }, [data]);
+    setAgentTasks(data, workspaceId);
+  }, [data, workspaceId]);
 
   return null;
 }

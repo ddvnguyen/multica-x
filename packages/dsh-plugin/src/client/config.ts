@@ -22,6 +22,8 @@ export interface IslandConfig {
    * A selected project addresses its own `local_directory` resource instead.
    */
   workspaceFolder: string;
+  /** This host's daemon id (S4); empty when the host cannot name it. */
+  daemonId: string;
   /** Why the host cannot proxy, when it cannot. Never a credential. */
   problem: string | null;
 }
@@ -30,6 +32,7 @@ export const DEFAULT_ISLAND_CONFIG: IslandConfig = {
   wsPath: "/multica/ws",
   workspaceSlug: "",
   workspaceFolder: "",
+  daemonId: "",
   problem: null,
 };
 
@@ -59,6 +62,7 @@ export async function loadIslandConfig(
       typeof body?.workspaceSlug === "string" ? body.workspaceSlug : "",
     workspaceFolder:
       typeof body?.workspaceFolder === "string" ? body.workspaceFolder : "",
+    daemonId: typeof body?.daemonId === "string" ? body.daemonId : "",
     problem: typeof body?.problem === "string" ? body.problem : null,
   };
 }

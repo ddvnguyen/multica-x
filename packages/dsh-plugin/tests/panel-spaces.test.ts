@@ -32,6 +32,8 @@ function route(view: IslandRoute["view"]): IslandRoute {
       return { view: "skills" };
     case "inbox":
       return { view: "inbox" };
+    case "threads":
+      return { view: "threads" };
     case "decisions":
       return { view: "decisions" };
     case "chat":
@@ -48,11 +50,12 @@ function route(view: IslandRoute["view"]): IslandRoute {
 }
 
 describe("panelSpaceForRoute", () => {
-  it("shows the Work panel on the board, an issue, a project and the inbox", () => {
+  it("shows the Work panel on the board, an issue, a project, the inbox and threads", () => {
     expect(panelSpaceForRoute("demo", route("board"))).toBe("work");
     expect(panelSpaceForRoute("demo", route("issue"))).toBe("work");
     expect(panelSpaceForRoute("demo", route("project"))).toBe("work");
     expect(panelSpaceForRoute("demo", route("inbox"))).toBe("work");
+    expect(panelSpaceForRoute("demo", route("threads"))).toBe("work");
   });
 
   it("shows the Team panel on agents, an agent and skills", () => {
@@ -95,6 +98,7 @@ describe("PANEL_OF_FAMILY", () => {
         ["issues", "multica"],
         ["settings", "multica-team"],
         ["skills", "multica-team"],
+        ["threads", "multica"],
       ].sort(),
     );
   });

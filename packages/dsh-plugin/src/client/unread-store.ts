@@ -1,5 +1,7 @@
 import type { InboxWorkspaceUnread } from "../fork";
 import { islandConfig, UNREAD_SUMMARY_PATH } from "./config";
+import { createIslandStorage } from "./storage";
+import { readWorkspaceScope } from "./workspace-scope";
 
 /**
  * The unread count behind the rail's inbox dot, outside React.
@@ -104,11 +106,10 @@ let activePollStop: (() => void) | null = null;
  * the last known count instead; the next page load starts it again. The
  * island's own `onUnauthorized` hook still owns the visible session expiry.
  *
- * The request is workspace-scoped, and this half of the plugin runs before any
- * island exists, so it cannot read the platform's current-workspace pointer.
- * The slug therefore comes from the host's own config, and a host with no
- * workspace configured is not polled at all: a slugless request is a 400 the
- * server answers, not a count (M-198).
+ * The request is workspace-scoped. The reader's chosen workspace (the same
+ * pointer the header switcher writes, `workspace-scope.ts`) wins, falling back
+ * to the host's configured slug; a host with neither is not polled at all: a
+ * slugless request is a 400 the server answers, not a count (M-198).
  *
  * The timer only runs while `document.visibilityState` is not `hidden`; coming
  * back on screen polls immediately instead of waiting out the interval.
@@ -123,7 +124,9 @@ export function startUnreadPoll(
 
   const poll = async (): Promise<void> => {
     try {
-      const slug = (await islandConfig()).workspaceSlug.trim();
+      const config = await islandConfig();
+      const stored = readWorkspaceScope(createIslandStorage()) ?? "";
+      const slug = (stored.trim() || config.workspaceSlug).trim();
       if (slug === "") return;
       const response = await fetch(UNREAD_SUMMARY_PATH, {
         credentials: "same-origin",

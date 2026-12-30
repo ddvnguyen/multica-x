@@ -102,6 +102,19 @@ describe("resolveSettings", () => {
     expect(settings?.token).toBe(TOKEN);
   });
 
+  it("carries daemonId from the row or the env (S4)", () => {
+    expect(
+      resolveSettings({ serverUrl: "http://x", token: TOKEN, daemonId: " d-row " }).daemonId,
+    ).toBe("d-row");
+    expect(
+      resolveSettings(
+        { serverUrl: "http://x", token: TOKEN },
+        { MULTICA_DSH_DAEMON_ID: "d-env" },
+      ).daemonId,
+    ).toBe("d-env");
+    expect(resolveSettings({ serverUrl: "http://x", token: TOKEN }).daemonId).toBe("");
+  });
+
   // M-159: the "All projects" folder round-trips with the rest of the row.
   it("carries workspaceFolder with the env fallback", () => {
     const fromRow = resolveSettings({
