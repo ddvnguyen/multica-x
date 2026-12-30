@@ -26,6 +26,7 @@
 // every runtime in the workspace with its custom_name as the host identity.
 
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -403,7 +404,9 @@ function main(argv) {
   return result.ok ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// realpath: import.meta.url is symlink-resolved but argv[1] is not, and a
+// mismatch would skip main() and exit 0, which reads as parity.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
     process.exitCode = main(process.argv.slice(2));
   } catch (error) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -416,4 +416,15 @@ test("e2e: --expect-grace and --help", (t) => {
   const help = spawnParity(["--help"]);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /Usage:/);
+});
+test("a symlinked install still runs the gate instead of exiting 0", () => {
+  const root = mkdtempSync(join(tmpdir(), "daemon-parity-link-"));
+  try {
+    const link = join(root, "daemon-parity.mjs");
+    symlinkSync(resolve(import.meta.dirname, "daemon-parity.mjs"), link);
+    const run = spawnSync(process.execPath, [link, "--cli", join(root, "no-such-cli")], { encoding: "utf8" });
+    assert.equal(run.status, 2, run.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
