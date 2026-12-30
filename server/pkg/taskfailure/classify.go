@@ -374,7 +374,7 @@ func classifyFreebuffError(lower string) (Reason, bool) {
 const GhostCompletionWitness = "an empty terminal result with no assistant output"
 
 func classifyAgentErrorText(lower string) Reason {
-	if reason, ok := classifyFreebuffError(lower); ok {
+	if reason := mmxClassify(lower); reason != "" {
 		return reason
 	}
 	switch {
