@@ -326,4 +326,39 @@ assert_not_contains "$STUB_LOG" "stop multica-daemon-dsh@2.service"
 [[ ! -e "$DSH_RUNTIME_ROOT/gens/2" ]] || fail "gens/2 was staged despite the up-front refusal"
 [[ ! -e "$DSH_RUNTIME_ROOT/releases/222222" ]] || fail "release 222222 was staged despite the up-front refusal"
 
+# --- Scenario 9: predecessor env is inherited on a sparse caller env ------
+# Running the ctl over a bare SSH/Komodo shell carries none of the daemon's
+# runtime vars; the successor must inherit them from gens/<prev>/env while
+# overriding the generation-specific keys.
+export DSH_RUNTIME_ROOT="$SANDBOX/runtime9"
+export SYSTEMD_USER_DIR="$SANDBOX/systemd-user9"
+export STUB_LOG="$SANDBOX/calls9.log"
+export STUB_STATE="$SANDBOX/state9"; mkdir -p "$STUB_STATE"
+setup_scenario "$DSH_RUNTIME_ROOT"
+cat > "$DSH_RUNTIME_ROOT/gens/1/env" <<'EOF'
+MULTICA_WORKSPACES_ROOT=/mnt/workspace/multica_workspaces
+POWERCONTEXT_TOKEN=secret-token
+DSH_HOME=/old/dsh-home
+CUSTOM_INHERITED=keep-me
+MULTICA_DAEMON_GENERATION=1
+MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID=stale-pred
+MULTICA_DAEMON_PREDECESSOR_ADDR=127.0.0.1:1
+EOF
+env -i PATH="$PATH" HOME="$HOME" SYSTEMCTL_BIN="$SYSTEMCTL_BIN" CURL_BIN="$CURL_BIN" \
+  STUB_STATE="$STUB_STATE" STUB_LOG="$STUB_LOG" DSH_RUNTIME_ROOT="$DSH_RUNTIME_ROOT" \
+  SYSTEMD_USER_DIR="$SYSTEMD_USER_DIR" \
+  "$SCRIPT" rollout 2 --binary "$SANDBOX/multica-bin" --sha deadbeef --wait-seconds 10 --drain-seconds 10 \
+  > "$SANDBOX/inherit.out" 2>&1 || { cat "$SANDBOX/inherit.out"; fail "inherited-env rollout exited non-zero"; }
+env9="$DSH_RUNTIME_ROOT/gens/2/env"
+assert_contains "$env9" "MULTICA_WORKSPACES_ROOT=/mnt/workspace/multica_workspaces"
+assert_contains "$env9" "POWERCONTEXT_TOKEN=secret-token"
+assert_contains "$env9" "DSH_HOME=/old/dsh-home"
+assert_contains "$env9" "CUSTOM_INHERITED=keep-me"
+assert_contains "$env9" "MULTICA_DAEMON_GENERATION=2"
+assert_contains "$env9" "MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID=inst-1"
+assert_contains "$env9" "MULTICA_DAEMON_PREDECESSOR_ADDR=127.0.0.1:29997"
+assert_not_contains "$env9" "stale-pred"
+assert_not_contains "$env9" "MULTICA_DAEMON_GENERATION=1"
+[[ "$(stat -c %a "$env9")" == "600" ]] || fail "inherited env mode $(stat -c %a "$env9"), want 600"
+
 printf 'dsh-runtime-ctl.test.sh: PASS\n'

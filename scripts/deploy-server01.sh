@@ -117,10 +117,14 @@ if [ "$rc" != 0 ] || ! verify "$COMMIT"; then
 fi
 log "server-01 serves $TAG"
 
+if [ "${SKIP_LOCAL_DAEMON_UPDATE:-0}" = 1 ]; then
+  log "done. Local daemon update skipped (SKIP_LOCAL_DAEMON_UPDATE=1); run multica-daemon-rollout to update fleet daemons."
+  exit 0
+fi
 cid=$(podman create "$BACKEND_REPO:$TAG")
 podman cp "$cid:/app/multica" "$WORK/multica"
 podman rm "$cid" >/dev/null
 install -m 755 "$WORK/multica" "$HOME/.local/bin/multica.new"
 mv "$HOME/.local/bin/multica.new" "$HOME/.local/bin/multica"
 if systemctl --user is-active -q multica-daemon.service; then systemctl --user restart multica-daemon.service; fi
-log "done. Daemons on other hosts are updated separately."
+log "done. Run multica-daemon-rollout to update fleet daemons."

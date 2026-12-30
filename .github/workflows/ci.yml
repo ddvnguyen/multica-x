@@ -2202,6 +2202,12 @@ jobs:
       - name: Test main deploy script with stubbed host commands
         run: bash scripts/deploy-main.test.sh
 
+      - name: Test fleet daemon rollout with stubbed hosts
+        run: bash scripts/komodo-deploy-daemons.test.sh
+
+      - name: Test dsh runtime blue-green rollout
+        run: bash scripts/dsh-runtime-ctl.test.sh
+
       - name: Test host-port probe with stubbed host commands
         run: bash scripts/stack-port-probe.test.sh
 
