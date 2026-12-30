@@ -1988,6 +1988,12 @@ const (
 	gitCmdTimeout         = 30 * time.Second
 	gitMaintenanceTimeout = 10 * time.Minute
 	repoMaintenanceMarker = ".multica-maintenance-pending"
+	// A temp file this old cannot belong to a git process that is still
+	// writing it: the daemon's own maintenance is bounded to minutes.
+	repoTempFileMaxAge = 24 * time.Hour
+	// Temp files above this total after a sweep mean something keeps leaving
+	// them behind, which is worth an error before the disk fills.
+	repoTempFileAlertBytes int64 = 1 << 30
 )
 
 // pruneRepoWorktrees runs `git worktree prune` on all bare repos in the cache,
@@ -2436,6 +2442,11 @@ func (d *Daemon) pruneWorktreeLocked(ctx context.Context, barePath string) {
 	} else if _, err := os.Stat(markerPath); err == nil {
 		pending = true
 	}
+	// Runs whether or not maintenance is pending: leftovers can come from
+	// git's own auto-gc or from a daemon that was killed mid-run.
+	if d.cfg.GCRepoMaintenanceEnabled {
+		d.tidyRepoCache(ctx, barePath)
+	}
 	if !pending {
 		return
 	}
@@ -2475,6 +2486,10 @@ func (d *Daemon) pruneWorktreeLocked(ctx context.Context, barePath string) {
 			completed = false
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, repocache.ErrMaintenancePreempted) {
 				d.cleanupNewRepoMaintenanceArtifacts(barePath, before)
+			} else {
+				// An ordinary failure: git released its own locks, and any new
+				// lock may belong to someone else. Its temp files stay behind.
+				d.cleanupNewRepoTempFiles(barePath, before)
 			}
 			if errors.Is(context.Cause(ctx), repocache.ErrMaintenancePreempted) {
 				d.logger.Info("gc: git maintenance preempted for foreground work",
@@ -2599,14 +2614,106 @@ func repoMaintenanceArtifactPaths(barePath string) []string {
 				}
 				return nil
 			}
-			isTempPack := filepath.Dir(path) == packDir && entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "tmp_pack_")
-			if isTempPack || (!entry.IsDir() && strings.HasSuffix(entry.Name(), ".lock")) {
+			isTemp := filepath.Dir(path) == packDir && entry.Type().IsRegular() && isRepoTempFile(entry.Name())
+			if isTemp || (!entry.IsDir() && strings.HasSuffix(entry.Name(), ".lock")) {
 				artifacts = append(artifacts, path)
 			}
 			return nil
 		})
 	}
 	return artifacts
+}
+
+// isRepoTempFile reports whether a file in objects/pack is an intermediate
+// that git writes while building a pack and renames on success.
+func isRepoTempFile(name string) bool {
+	for _, prefix := range []string{".tmp-", "tmp_pack_", "tmp_idx_", "tmp_rev_", "tmp_mtimes_"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func repoTempFiles(barePath string) map[string]os.FileInfo {
+	packDir := filepath.Join(barePath, "objects", "pack")
+	entries, err := os.ReadDir(packDir)
+	if err != nil {
+		return nil
+	}
+	files := make(map[string]os.FileInfo)
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !isRepoTempFile(entry.Name()) {
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			files[filepath.Join(packDir, entry.Name())] = info
+		}
+	}
+	return files
+}
+
+func (d *Daemon) cleanupNewRepoTempFiles(barePath string, before repoMaintenanceArtifactSnapshot) {
+	for path := range repoTempFiles(barePath) {
+		if _, existed := before[path]; existed {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			d.logger.Warn("gc: temp file cleanup failed", "repo", barePath, "path", path, "error", err)
+			continue
+		}
+		d.logger.Info("gc: removed temp file left by failed maintenance", "repo", barePath, "path", path)
+	}
+}
+
+// tidyRepoCache sweeps stale temp files from an idle cached repo, reports the
+// ones that remain if they are large, and turns off bitmap writing on partial
+// clones.
+func (d *Daemon) tidyRepoCache(ctx context.Context, barePath string) {
+	if d.repoHasActiveTask(ctx, barePath) {
+		return
+	}
+
+	var remaining, removed int64
+	for path, info := range repoTempFiles(barePath) {
+		if time.Since(info.ModTime()) > repoTempFileMaxAge {
+			err := os.Remove(path)
+			if err == nil {
+				removed += info.Size()
+				continue
+			}
+			d.logger.Warn("gc: stale temp file removal failed", "repo", barePath, "path", path, "error", err)
+		}
+		remaining += info.Size()
+	}
+	if removed > 0 {
+		d.logger.Info("gc: removed stale temp files", "repo", barePath, "bytes", removed)
+	}
+	if remaining > repoTempFileAlertBytes {
+		d.logger.Error("gc: repo cache temp files exceed limit",
+			"repo", barePath, "bytes", remaining, "limit_bytes", repoTempFileAlertBytes)
+	}
+
+	d.disablePartialCloneBitmaps(ctx, barePath)
+}
+
+// disablePartialCloneBitmaps stops "git gc" (the daemon's and git's auto-gc)
+// from writing a bitmap index in a partial clone. A bitmap needs every
+// reachable object in one pack, so a missing promisor object fails the repack
+// and leaves its temp files behind.
+func (d *Daemon) disablePartialCloneBitmaps(ctx context.Context, barePath string) {
+	// --get exits non-zero when the key is unset.
+	promisor, err := runGitGCCommandContext(ctx, barePath, "config", "--get", "remote.origin.promisor")
+	if err != nil || promisor != "true" {
+		return
+	}
+	current, err := runGitGCCommandContext(ctx, barePath, "config", "--get", "repack.writeBitmaps")
+	if err == nil && current == "false" {
+		return
+	}
+	if out, err := runGitGCCommandContext(ctx, barePath, "config", "repack.writeBitmaps", "false"); err != nil {
+		d.logger.Warn("gc: disable bitmap writing failed", "repo", barePath, "output", out, "error", err)
+	}
 }
 
 func (d *Daemon) cleanupNewRepoMaintenanceArtifacts(barePath string, before repoMaintenanceArtifactSnapshot) {
