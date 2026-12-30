@@ -3,6 +3,7 @@ package daemon
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -67,4 +68,17 @@ func filterAgentsByProviders(agents map[string]AgentEntry, providers []string) m
 		}
 	}
 	return out
+}
+
+// skipProfileRuntimeMMX reports whether a generational daemon must leave a
+// custom runtime profile to the main daemon. MULTICA_DAEMON_PROVIDERS only
+// filtered built-in CLIs, so every generation also registered the workspace's
+// custom profiles. All daemons on a host share one daemon_id, so those were the
+// same runtime rows the main daemon serves, and a new generation's
+// recover-orphans failed the main daemon's in-flight tasks on them: the main
+// daemon is not the generation's predecessor, so it is never reported alive.
+// Daemons without a generation or without a filter register every profile.
+func skipProfileRuntimeMMX(generation, runtimeType string) bool {
+	providers := parseProviderFilter(os.Getenv("MULTICA_DAEMON_PROVIDERS"))
+	return generation != "" && len(providers) > 0 && !slices.Contains(providers, runtimeType)
 }
