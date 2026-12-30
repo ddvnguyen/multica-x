@@ -23,6 +23,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"sort"
 
@@ -109,25 +110,43 @@ func (s *TaskService) withCardTierExclusions(ctx context.Context, agent db.Agent
 	return applyCardTierExclusions(issue, agent.ID, override)
 }
 
-// applyTierResolutionWithOverride resolves the tier for an agent's run with the
-// card's per-agent exclusions merged in (M-1292). Every issue-scoped resolution
-// goes through here, so wakeups, handoffs, ask/plan and comment enqueues all
-// honor the card. Exclusions are soft: when they leave no candidate tier
-// (queued only), the resolution is retried without them and the fallback is
-// logged, so a card cannot queue forever on its only tier.
-func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent db.Agent, issueID pgtype.UUID, properties []byte, override TierTriggerOverride, requester pgtype.UUID) (tierResolution, pgtype.Bool, bool, error) {
-	pinned := s.withCardTierExclusions(ctx, agent, issueID, override)
-	if len(pinned.ExcludeTierIDs) == len(override.ExcludeTierIDs) {
-		return s.applyTierResolutionWithOverrideOnce(ctx, agent, issueID, properties, override, requester)
+// The two resolvers below wrap the Role and Agent decision points, not their
+// callers, so every resolution honors the card: enqueue, wakeup, queued-row
+// restamp and stale-tier move. Exclusions are soft: when they leave no
+// candidate with capacity, the resolution is retried without them and the
+// fallback is logged, so a card cannot queue forever on its only tier.
+
+// applyRoleTierResolutionForConversation is the Role decision point with the
+// card's exclusions merged in.
+func (s *TaskService) applyRoleTierResolutionForConversation(ctx context.Context, role db.Agent, workspaceID pgtype.UUID, scope tierConversationScope, properties []byte, override TierTriggerOverride) (tierResolution, pgtype.Bool, bool, error) {
+	pinned := s.withCardTierExclusions(ctx, role, scope.issueID, override)
+	if len(pinned.ExcludeTierIDs) != len(override.ExcludeTierIDs) {
+		res, parked, queuedOnly, err := s.applyRoleTierResolutionUnpinned(ctx, role, workspaceID, scope, properties, pinned)
+		if err != nil || !queuedOnly {
+			return res, parked, queuedOnly, err
+		}
+		logCardTierFallback(scope.issueID, role.ID)
 	}
-	res, parked, queuedOnly, err := s.applyTierResolutionWithOverrideOnce(ctx, agent, issueID, properties, pinned, requester)
-	if err != nil || !queuedOnly {
-		return res, parked, queuedOnly, err
+	return s.applyRoleTierResolutionUnpinned(ctx, role, workspaceID, scope, properties, override)
+}
+
+// resolveAgentTierForConversation is the Agent decision point with the card's
+// exclusions merged in.
+func (s *TaskService) resolveAgentTierForConversation(ctx context.Context, agent db.Agent, scope tierConversationScope, properties []byte, override TierTriggerOverride) (tierResolution, error) {
+	pinned := s.withCardTierExclusions(ctx, agent, scope.issueID, override)
+	if len(pinned.ExcludeTierIDs) != len(override.ExcludeTierIDs) {
+		res, err := s.resolveAgentTierUnpinned(ctx, agent, scope, properties, pinned)
+		if !errors.Is(err, errNoTierCapacity) {
+			return res, err
+		}
+		logCardTierFallback(scope.issueID, agent.ID)
 	}
+	return s.resolveAgentTierUnpinned(ctx, agent, scope, properties, override)
+}
+
+func logCardTierFallback(issueID, agentID pgtype.UUID) {
 	slog.Warn("tier pin: card exclusions left no candidate tier; resolving without them",
-		"issue_id", util.UUIDToString(issueID), "agent_id", util.UUIDToString(agent.ID),
-		"excluded_tiers", len(pinned.ExcludeTierIDs)-len(override.ExcludeTierIDs))
-	return s.applyTierResolutionWithOverrideOnce(ctx, agent, issueID, properties, override, requester)
+		"issue_id", util.UUIDToString(issueID), "agent_id", util.UUIDToString(agentID))
 }
 
 // recordCardTierFailure counts one failed run of agentID on failedTierID

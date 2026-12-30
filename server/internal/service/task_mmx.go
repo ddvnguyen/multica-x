@@ -238,7 +238,7 @@ func (s *TaskService) applyTierResolution(ctx context.Context, agent db.Agent) (
 // Role against the member who performed it. An override.ChatSessionID turns
 // this into a chat-scoped resolution; the same ladder and warm-first gate run
 // with the chat session as the conversation instead of the issue.
-func (s *TaskService) applyTierResolutionWithOverrideOnce(ctx context.Context, agent db.Agent, issueID pgtype.UUID, properties []byte, override TierTriggerOverride, requester pgtype.UUID) (res tierResolution, parked pgtype.Bool, queuedOnly bool, err error) {
+func (s *TaskService) applyTierResolutionWithOverride(ctx context.Context, agent db.Agent, issueID pgtype.UUID, properties []byte, override TierTriggerOverride, requester pgtype.UUID) (res tierResolution, parked pgtype.Bool, queuedOnly bool, err error) {
 	var none tierResolution
 	scope := conversationScope(issueID, override)
 	// M-965 (S3): when the mmx_tiers module is off, fall back to upstream

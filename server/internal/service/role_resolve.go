@@ -511,11 +511,11 @@ func (s *TaskService) applyRoleTierResolution(ctx context.Context, role db.Agent
 		tierConversationScope{issueID: issueID}, properties, override)
 }
 
-// applyRoleTierResolutionForConversation is the same Role decision point for
+// applyRoleTierResolutionUnpinned is the same Role decision point for
 // issue and chat conversations (M-1067). A chat scope has no issue, so the
 // issue-specific difficulty, thread and binding paths keep their legacy
 // no-issue behavior while warm-first resolves the chat session instead.
-func (s *TaskService) applyRoleTierResolutionForConversation(ctx context.Context, role db.Agent, workspaceID pgtype.UUID, scope tierConversationScope, properties []byte, override TierTriggerOverride) (res tierResolution, parked pgtype.Bool, queuedOnly bool, err error) {
+func (s *TaskService) applyRoleTierResolutionUnpinned(ctx context.Context, role db.Agent, workspaceID pgtype.UUID, scope tierConversationScope, properties []byte, override TierTriggerOverride) (res tierResolution, parked pgtype.Bool, queuedOnly bool, err error) {
 	var none tierResolution
 	issueID := scope.issueID
 	if err := s.authorizeRoleForRun(ctx, role, workspaceID, override.Requester); err != nil {

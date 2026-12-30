@@ -100,3 +100,37 @@ func TestM1292_CardPinOnlyTierStillResolves(t *testing.T) {
 	}
 	m958WantTier(t, res, only, "only tier still resolves after two failures")
 }
+
+// Wakeups and queued-row restamps call the Role decision point directly, not
+// applyTierResolutionWithOverride: the card must be honored there too.
+func TestM1292_CardPinHonoredAtRoleDecisionPoint(t *testing.T) {
+	s := tier423Fixture(t)
+	s.svc.FeatureFlags = roleFlagService(true, s.wsID)
+	ctx := context.Background()
+	rt := s.runtime(t, "pin role rt")
+	x := s.tier(t, "pin-role-x", 0, rt, []string{"engineer"}, false, i32(60))
+	y := s.tier(t, "pin-role-y", 1, rt, []string{"engineer"}, false, i32(60))
+	role := roleForPilot(t, s, "pin role", "engineer")
+	issueID := util.MustParseUUID(s.fx.Issue(t, "pin role issue", testutil.Cols{"priority": "low"}))
+
+	resolve := func() tierResolution {
+		t.Helper()
+		res, _, queued, err := s.svc.applyRoleTierResolution(ctx, role, role.WorkspaceID, issueID, nil,
+			TierTriggerOverride{Requester: util.MustParseUUID(s.fx.UserID)})
+		if err != nil || queued {
+			t.Fatalf("resolve: queued=%v err=%v", queued, err)
+		}
+		return res
+	}
+
+	failed, other := x, y
+	if util.UUIDToString(resolve().tierID) == util.UUIDToString(y.ID) {
+		failed, other = y, x
+	}
+	pinRecordTwoFailures(t, s.svc, s.qq, issueID, role, failed)
+	m958WantTier(t, resolve(), other, "two failures move the Role run to the other tier")
+
+	// Every tier excluded: the exclusions are ignored and the run still resolves.
+	pinRecordTwoFailures(t, s.svc, s.qq, issueID, role, other)
+	resolve()
+}
