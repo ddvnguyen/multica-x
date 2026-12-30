@@ -14,8 +14,8 @@ import (
 // lockMmxIntakeOnInProgress locks the issue's intake when its status moves to
 // in_progress (M-1279). It is flag-guarded and best-effort: a failure is logged
 // and never fails the status update.
-func (h *Handler) lockMmxIntakeOnInProgress(ctx context.Context, issueID pgtype.UUID, newStatus string) {
-	if newStatus != "in_progress" {
+func (h *Handler) lockMmxIntakeOnInProgress(ctx context.Context, issueID pgtype.UUID, statusChanged bool, newStatus string) {
+	if !statusChanged || newStatus != "in_progress" {
 		return
 	}
 	if !featureflags.MmxRunScoringEnabled(ctx, h.FeatureFlags) {
