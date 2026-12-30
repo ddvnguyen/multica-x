@@ -62,7 +62,7 @@ func registerDaemonRuntimeMMX(t *testing.T, daemonID, provider string, extra map
 	body := map[string]any{
 		"workspace_id": testWorkspaceID,
 		"daemon_id":    daemonID,
-		"device_name":  "host",
+		"device_name":  daemonID, // unique: one-daemon-per-host guard keys on device
 		"runtimes": []map[string]any{
 			{"name": provider + " (host)", "type": provider, "version": "1.0.0", "status": "online"},
 		},
@@ -168,7 +168,7 @@ func TestDaemonRegister_StampRunLeaseMMXFailedProfile(t *testing.T) {
 	req := newDaemonTokenRequest("POST", "/api/daemon/register", map[string]any{
 		"workspace_id":    testWorkspaceID,
 		"daemon_id":       daemonID,
-		"device_name":     "host",
+		"device_name":     daemonID,
 		"run_lease_slice": "45m",
 		"run_lease_grace": "15m",
 		"failed_profiles": []map[string]any{
