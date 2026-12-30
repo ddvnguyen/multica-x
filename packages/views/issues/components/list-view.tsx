@@ -1419,14 +1419,14 @@ function FlatIssueSection({
   projectMap?: Map<string, Project>;
   projectId?: string;
   /** The single globally-sorted page backing the flat list. */
-  page: IssueStatusPageState;
+  page: IssueStatusPageState & { query?: import("@multica/core/types").IssueTableQuerySpec };
   registerSectionOrder: (key: string, ids: readonly string[]) => void;
   unregisterSectionOrder: (key: string) => void;
   scrollParent: HTMLElement | null;
   rowHeight: number | undefined;
 }) {
   const { t } = useT("issues");
-  const treeIssues = useTreeParents(issues, related, visibleStatuses);
+  const treeIssues = useTreeParents(issues, related, visibleStatuses, page.query, childProgressMap);
   const rows = useMemo(
     () => related
       ? buildListTreeRows(treeIssues, collapsedParents)

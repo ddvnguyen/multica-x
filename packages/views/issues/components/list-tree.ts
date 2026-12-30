@@ -124,3 +124,27 @@ export function withParents(
   for (const issue of issues) add(issue);
   return out;
 }
+
+/** Parents in `issues` with more sub-issues than `issues` contains. */
+export function parentsMissingChildren(
+  issues: readonly Issue[],
+  childProgress: ReadonlyMap<string, { total: number }>,
+): string[] {
+  const loaded = new Map<string, number>();
+  for (const { parent_issue_id: id } of issues) {
+    if (id) loaded.set(id, (loaded.get(id) ?? 0) + 1);
+  }
+  return issues
+    .filter((i) => (childProgress.get(i.id)?.total ?? 0) > (loaded.get(i.id) ?? 0))
+    .map((i) => i.id);
+}
+
+/** Append the fetched sub-issues `issues` does not already contain. */
+export function withChildren(
+  issues: Issue[],
+  children: readonly Issue[],
+): Issue[] {
+  const loaded = new Set(issues.map((issue) => issue.id));
+  const extra = children.filter((child) => !loaded.has(child.id));
+  return extra.length ? [...issues, ...extra] : issues;
+}

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Issue } from "@multica/core/types";
-import { buildFlatRows, buildListTreeRows, missingParentIds, withParents } from "./list-tree";
+import {
+  buildFlatRows,
+  buildListTreeRows,
+  missingParentIds,
+  parentsMissingChildren,
+  withChildren,
+  withParents,
+} from "./list-tree";
 
 function issue(id: string, parent: string | null = null): Issue {
   return {
@@ -69,5 +76,20 @@ describe("parents that are not on the loaded page", () => {
     const rows = buildListTreeRows(withParents(loaded, [issue("a")]), new Set());
     expect(ids(rows)).toEqual(["b", "a", "a1", "a2", "c"]);
     expect(rows.map((row) => row.depth)).toEqual([0, 0, 1, 1, 0]);
+  });
+});
+
+describe("sub-issues on a later page", () => {
+  const loaded = [issue("a"), issue("a1", "a"), issue("b")];
+
+  it("asks only for parents with more sub-issues than are loaded", () => {
+    const progress = new Map([["a", { total: 3 }], ["b", { total: 0 }]]);
+    expect(parentsMissingChildren(loaded, progress)).toEqual(["a"]);
+    expect(parentsMissingChildren(loaded, new Map([["a", { total: 1 }]]))).toEqual([]);
+  });
+
+  it("nests fetched sub-issues under their parent without duplicates", () => {
+    const merged = withChildren(loaded, [issue("a1", "a"), issue("a2", "a")]);
+    expect(ids(buildListTreeRows(merged, new Set()))).toEqual(["a", "a1", "a2", "b"]);
   });
 });
