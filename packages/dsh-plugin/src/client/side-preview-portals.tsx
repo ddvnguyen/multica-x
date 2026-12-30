@@ -1,8 +1,29 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { AgentSideStack, IssueSideStack, ProjectSideStack, RuntimeSideStack, SkillSideStack, useCanonicalIssue, useWorkspaceId } from "../fork";
+import { useQuery } from "@tanstack/react-query";
+import {
+  AgentSideStack,
+  IssueSideStack,
+  ProjectSideStack,
+  RuntimeSideStack,
+  SkillSideStack,
+  issueTasksOptions,
+  resolveWorkdirCopyTarget,
+  runtimeListOptions,
+  useCanonicalIssue,
+  useWorkspaceId,
+} from "../fork";
+import {
+  REMOTE_WORKTREE_NOTE,
+  isOtherDaemonRun,
+  openWorktreeInSideTab,
+  taskForWorkdir,
+  type WorktreeTabKind,
+} from "./open-worktree";
+import { hostShell } from "./shell-runtime";
+import { useSidebarFolder } from "./sidebar-folder";
 import {
   getSidePreviewTargets,
   subscribeSidePreview,
@@ -88,15 +109,104 @@ function SidePreviewIssueHeader({ issueId }: { issueId: string }) {
   const wsId = useWorkspaceId();
   const { issue } = useCanonicalIssue(wsId, issueId, { enabled: wsId !== "" });
   if (issue === undefined) return null;
+  // S4: Open worktree, when this host can draw the built-in files/terminal tab.
+  const canOpenTabs = typeof hostShell()?.sidebarRight?.openTab === "function";
   return (
     <div
-      className="flex items-baseline gap-2 border-b border-border/60 px-3 py-2"
+      className="flex items-center gap-2 border-b border-border/60 px-3 py-2"
       data-multica-side-preview-header=""
       title={issue.title}
     >
       <span className="shrink-0 text-caption font-medium text-foreground">{issue.identifier}</span>
       <span className="truncate text-caption text-muted-foreground">{issue.title}</span>
+      {canOpenTabs ? <IssueWorktreeActions issueId={issueId} /> : null}
     </div>
+  );
+}
+
+/**
+ * Compact "Open worktree" + terminal buttons for one issue (S4).
+ *
+ * Resolves the latest task's worktree (`resolveWorkdirCopyTarget`), falling
+ * back to the issue's project folder (`useSidebarFolder`). A task that ran on
+ * another daemon than this host disables the buttons instead of opening a path
+ * that does not exist locally, with the Termix hint as its tooltip.
+ */
+function IssueWorktreeActions({ issueId }: { issueId: string }) {
+  const shell = hostShell();
+  const wsId = useWorkspaceId();
+  const shellDaemonId = shell?.daemonId ?? "";
+  const { data: tasks } = useQuery({
+    ...issueTasksOptions(issueId),
+    enabled: wsId !== "" && shell !== null,
+  });
+  const { folder: projectFolder } = useSidebarFolder({
+    workspaceId: wsId,
+    projects: undefined,
+    projectId: null,
+    workspaceFolder: "",
+    route: { view: "issue", issueId },
+    daemonId: shellDaemonId,
+  });
+  const { data: runtimes } = useQuery({
+    ...runtimeListOptions(wsId),
+    enabled: wsId !== "" && shell !== null,
+  });
+  const target = useMemo(() => resolveWorkdirCopyTarget(tasks), [tasks]);
+  const targetTask = useMemo(
+    () => (target === undefined ? undefined : taskForWorkdir(tasks, target.path)),
+    [tasks, target],
+  );
+  const workdir = target?.path ?? projectFolder;
+  const remote = isOtherDaemonRun(targetTask, runtimes, shellDaemonId);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (shell === null) return null;
+  if (workdir === null) return null;
+
+  const open = async (kind: WorktreeTabKind): Promise<void> => {
+    if (remote || busy) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      await openWorktreeInSideTab(shell, workdir, kind);
+    } catch (cause: unknown) {
+      setNote(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const filesTitle = note ?? (remote ? REMOTE_WORKTREE_NOTE : "Open worktree in the side panel");
+  const disabled = remote || busy;
+  const buttonClass =
+    "shrink-0 rounded border border-border px-1.5 py-0.5 text-caption text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50";
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-1">
+      <button
+        type="button"
+        data-open-worktree="files"
+        className={buttonClass}
+        disabled={disabled}
+        title={filesTitle}
+        aria-label={filesTitle}
+        onClick={() => void open("files")}
+      >
+        Open worktree
+      </button>
+      <button
+        type="button"
+        data-open-worktree="terminal"
+        className={buttonClass}
+        disabled={disabled}
+        title={filesTitle}
+        aria-label={filesTitle}
+        onClick={() => void open("terminal")}
+      >
+        Terminal
+      </button>
+    </span>
   );
 }
 

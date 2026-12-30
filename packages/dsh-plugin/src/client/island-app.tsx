@@ -44,7 +44,7 @@ import { SidePreviewCapability } from "./side-preview-opener";
 import { DshUiWorkspace } from "../dsh";
 import { createDshSessionOpener } from "./dsh-deep-link";
 import { SidePreviewPortals } from "./side-preview-portals";
-import { hostShell } from "./shell-runtime";
+import { hostShell, setHostDaemonId } from "./shell-runtime";
 import {
   AgentDetailPage,
   AutopilotDetailPage,
@@ -60,6 +60,8 @@ import {
   ChatPage,
   CoreProvider,
   DecisionsPage,
+  ThreadsPage,
+  ThreadLinksProvider,
   createIssueViewStore,
   ErrorBoundary,
   InboxPage,
@@ -177,6 +179,7 @@ export function IslandBoot({
     let cancelled = false;
     islandConfig()
       .then((next) => {
+        setHostDaemonId(next.daemonId);
         if (!cancelled) setConfig(next);
       })
       .catch((cause: unknown) => {
@@ -313,10 +316,11 @@ function detectOs(): string {
  * platform-owned pointer the web layout maintains, and it is what puts
  * `X-Workspace-Slug` on the proxied requests.
  *
- * This deployment has exactly one workspace (M-173): the host's
- * `workspaceSlug` is the only source, and a slug it cannot read is an error
- * the reader has to fix — never a reason to quietly open a different
- * workspace's data under the same header.
+ * The header switcher's stored pick wins, then the host's configured slug,
+ * then the first readable workspace (M-1035). Switching remounts the pages
+ * under a new key so each workspace keeps its own tabs, history and queries;
+ * a stored or configured slug the token can no longer read falls through to a
+ * workspace the token can see instead of failing the panel.
  */
 function WorkspaceGate({
   preferredSlug,
@@ -478,6 +482,8 @@ function IslandPage({
       return <SkillDetailPage skillId={route.skillId} />;
     case "inbox":
       return <InboxPage />;
+    case "threads":
+      return <ThreadsPage />;
     case "decisions":
       return <DecisionsPage projectId={null} />;
     case "project":
@@ -681,6 +687,11 @@ export function IslandPages({
           them touch the bare keys the shell's origin already holds. */}
       <HostStorageProvider storage={storage}>
       <NavigationProvider value={navigation}>
+        {/* S4 / M-1062: inbox and issue links route into the Threads page when
+            `mmx_threads` is enabled, instead of falling back to the issue view
+            or to Multica web. Inside NavigationProvider and WorkspaceSlugProvider
+            because the redirect hook reads both. */}
+        <ThreadLinksProvider>
         {/* M-362: toasts agent_question / plan_review inbox:new rows only,
             deduped by item id. Inside the provider: the toast action routes
             through useIntentNavigate. */}
@@ -833,6 +844,7 @@ export function IslandPages({
               its fallback — the one moment an error report needs it most. */}
           <IslandVersionBadge />
         </PageChromeProvider>
+        </ThreadLinksProvider>
       </NavigationProvider>
       </HostStorageProvider>
     </ViewStoreProvider>

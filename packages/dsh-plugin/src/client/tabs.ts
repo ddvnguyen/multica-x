@@ -274,6 +274,8 @@ export function familyOfRoute(route: IslandRoute): string {
       return "skills";
     case "inbox":
       return "inbox";
+    case "threads":
+      return "threads";
     case "decisions":
       return "decisions";
     case "chat":

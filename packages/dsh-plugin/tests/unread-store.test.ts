@@ -1,6 +1,8 @@
 import type { InboxWorkspaceUnread } from "@multica/core/types/inbox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { islandConfig, resetIslandConfig } from "../src/client/config";
+import { createIslandStorage } from "../src/client/storage";
+import { writeWorkspaceScope } from "../src/client/workspace-scope";
 import {
   attachUnreadBadge,
   getUnread,
@@ -157,6 +159,22 @@ describe("unread poller", () => {
       accept: "application/json",
       "X-Workspace-Slug": "demo",
     });
+  });
+
+  it("prefers the stored workspace pick over the host's configured slug (S4)", async () => {
+    localStorage.clear();
+    writeWorkspaceScope(createIslandStorage(), "hydrainfer");
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      jsonResponse([]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    stopPoll = startUnreadPoll({ intervalMs: 60_000 });
+    await drained();
+
+    const [, init] = fetchMock.mock.calls[0] ?? [];
+    expect(init?.headers).toMatchObject({ "X-Workspace-Slug": "hydrainfer" });
+    localStorage.clear();
   });
 
   it("does not poll at all while the host has no workspace configured", async () => {

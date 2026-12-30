@@ -91,7 +91,7 @@ export async function serveIslandAsset(
 }
 
 export function apply(ctx: DshHostContext, config?: unknown): void {
-  const { settings, problem } = resolveSettings(config);
+  const { settings, problem, daemonId } = resolveSettings(config);
   const proxy = settings === null ? null : new MulticaProxy(settings);
 
   // The session gate moved between harness generations (M-377): the certified
@@ -137,6 +137,9 @@ export function apply(ctx: DshHostContext, config?: unknown): void {
           // The "All projects" default folder (M-159); a project addresses its
           // own local_directory resource instead. Not a credential.
           workspaceFolder: settings?.workspaceFolder ?? "",
+          // This host's daemon id (S4): lets the island tell whether a task's
+          // worktree lives on this host. Not a credential.
+          daemonId,
           problem,
         });
       },

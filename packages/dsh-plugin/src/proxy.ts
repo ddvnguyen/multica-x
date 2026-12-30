@@ -82,7 +82,12 @@ const DROPPED_REQUEST_HEADERS = new Set([
 export function resolveSettings(
   config: unknown,
   env: Record<string, string | undefined> = process.env,
-): { settings: MulticaProxySettings | null; problem: string | null } {
+): {
+  settings: MulticaProxySettings | null;
+  problem: string | null;
+  /** This host's daemon id (non-secret); empty when unknown. */
+  daemonId: string;
+} {
   const raw = (config ?? {}) as Record<string, unknown>;
   const serverUrl =
     typeof raw.serverUrl === "string" && raw.serverUrl.trim() !== ""
@@ -92,13 +97,23 @@ export function resolveSettings(
     typeof raw.token === "string" && raw.token.trim() !== ""
       ? raw.token.trim()
       : (env.MULTICA_DSH_TOKEN ?? "").trim();
+  const daemonId =
+    typeof raw.daemonId === "string" && raw.daemonId.trim() !== ""
+      ? raw.daemonId.trim()
+      : (env.MULTICA_DSH_DAEMON_ID ?? "").trim();
 
-  if (serverUrl === "") return { settings: null, problem: "serverUrl is not set" };
-  if (token === "") return { settings: null, problem: "token is not set" };
+  if (serverUrl === "") {
+    return { settings: null, problem: "serverUrl is not set", daemonId };
+  }
+  if (token === "") return { settings: null, problem: "token is not set", daemonId };
   try {
     const url = new URL(serverUrl);
     if (url.protocol !== "http:" && url.protocol !== "https:") {
-      return { settings: null, problem: "serverUrl must be http or https" };
+      return {
+        settings: null,
+        problem: "serverUrl must be http or https",
+        daemonId,
+      };
     }
     return {
       settings: {
@@ -112,9 +127,10 @@ export function resolveSettings(
             : (env.MULTICA_DSH_WORKSPACE_FOLDER ?? "").trim(),
       },
       problem: null,
+      daemonId,
     };
   } catch {
-    return { settings: null, problem: "serverUrl is not a URL" };
+    return { settings: null, problem: "serverUrl is not a URL", daemonId };
   }
 }
 

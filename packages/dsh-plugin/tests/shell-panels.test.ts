@@ -106,6 +106,7 @@ describe("shell rail map", () => {
         ["issues", "multica"],
         ["settings", "multica-team"],
         ["skills", "multica-team"],
+        ["threads", "multica"],
       ].sort(),
     );
   });

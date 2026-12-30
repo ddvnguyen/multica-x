@@ -205,6 +205,7 @@ export function apply(ctx: DshClientContext): void {
     workspaces,
     sessions,
     panelInfo: layoutFace?.panelInfo ?? null,
+    // Filled from `/multica/config` on boot (`setHostDaemonId`); empty until then.
     daemonId: "",
     sidePreviewKind: canOpenSidePreview(sidebarRight, tabTypes !== null)
       ? SIDE_PREVIEW_KIND

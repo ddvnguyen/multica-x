@@ -8,6 +8,8 @@ import type { HostCreateElement } from "../src/client/seat";
 import { createMmxTaskChip } from "../src/client/mmx-task-chip";
 import { resetSteerStore, setAgentTasks, TASK_SUPPLEMENT_CAPABILITY } from "../src/client/steer-store";
 import { bindShell } from "../src/client/shell";
+import { configureHostShell, resetHostShell } from "../src/client/shell-runtime";
+import type { SidebarRightLike } from "../src/client/shell-link";
 
 function task(overrides: Partial<AgentTask> & { id: string }): AgentTask {
   return {
@@ -28,6 +30,7 @@ describe("MmxTaskChip", () => {
   beforeEach(() => {
     resetSteerStore();
     bindShell(null);
+    resetHostShell();
     container = document.createElement("div");
     document.body.appendChild(container);
   });
@@ -68,6 +71,33 @@ describe("MmxTaskChip", () => {
     expect(endedChip?.dataset.mmxTaskStatus).toBe("ended");
     expect(endedChip?.textContent).toBe("MMX · M-846 · ended");
     expect(endedChip?.querySelector("[data-mmx-task-dot]")).toBeNull();
+    unmount();
+  });
+
+  it("offers a Worktree button that opens the built-in files tab for the session (S4)", () => {
+    const openTab = vi.fn();
+    const sidebarRight: SidebarRightLike = {
+      mounted: { getSnapshot: () => undefined, subscribe: () => () => {} },
+      toggleExpanded: () => {},
+      isExpanded: () => false,
+      hostPanel: () => () => {},
+      selectHostedSession: () => () => {},
+      openTab,
+    };
+    configureHostShell({
+      sidebarRight,
+      workspaces: null,
+      sessions: null,
+      panelInfo: null,
+      daemonId: "d-1",
+      sidePreviewKind: null,
+    });
+
+    const unmount = mount("sess-1");
+    const worktree = container.querySelector("[data-mmx-worktree]") as HTMLButtonElement | null;
+    expect(worktree).not.toBeNull();
+    worktree?.click();
+    expect(openTab).toHaveBeenCalledWith("files", { revealIfOpened: true });
     unmount();
   });
 

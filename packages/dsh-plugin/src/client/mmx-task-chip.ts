@@ -1,6 +1,8 @@
 import { requestRailEntry } from "./island";
+import { canOpenWorktreeTab, openSessionWorktreeTab } from "./open-worktree";
 import type { HostCreateElement } from "./seat";
 import { selectShellPanel } from "./shell";
+import { hostShell } from "./shell-runtime";
 import {
   selectSessionIndicator,
   subscribe,
@@ -80,38 +82,55 @@ export function createMmxTaskChip(createElement: HostCreateElement) {
 
     const paint = () => {
       if (host === null) return;
-      const indicator = selectSessionIndicator(sessionId);
-      if (indicator === null) {
-        host.replaceChildren();
-        return;
-      }
       const doc = host.ownerDocument;
-      const button = doc.createElement("button");
-      button.type = "button";
-      button.dataset.mmxTaskChip = "";
-      button.dataset.mmxTaskStatus = indicator.status;
-      button.dataset.mmxIssueId = indicator.owner.issueId;
-      button.title = `Open ${indicator.owner.issueIdentifier ?? indicator.owner.issueId} in Multica`;
-      Object.assign(
-        button.style,
-        indicator.status === "ended" ? ENDED_CHIP_STYLE : CHIP_STYLE,
-      );
-      if (indicator.status === "running") {
-        const dot = doc.createElement("span");
-        dot.dataset.mmxTaskDot = "";
-        dot.setAttribute("aria-hidden", "true");
-        Object.assign(dot.style, DOT_STYLE);
-        button.appendChild(dot);
+      const children: HTMLElement[] = [];
+      const indicator = selectSessionIndicator(sessionId);
+      if (indicator !== null) {
+        const button = doc.createElement("button");
+        button.type = "button";
+        button.dataset.mmxTaskChip = "";
+        button.dataset.mmxTaskStatus = indicator.status;
+        button.dataset.mmxIssueId = indicator.owner.issueId;
+        button.title = `Open ${indicator.owner.issueIdentifier ?? indicator.owner.issueId} in Multica`;
+        Object.assign(
+          button.style,
+          indicator.status === "ended" ? ENDED_CHIP_STYLE : CHIP_STYLE,
+        );
+        if (indicator.status === "running") {
+          const dot = doc.createElement("span");
+          dot.dataset.mmxTaskDot = "";
+          dot.setAttribute("aria-hidden", "true");
+          Object.assign(dot.style, DOT_STYLE);
+          button.appendChild(dot);
+        }
+        const label = doc.createElement("span");
+        label.textContent = formatIndicatorLabel(indicator);
+        button.appendChild(label);
+        button.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          openMmxIssue(indicator.owner.issueId);
+        });
+        children.push(button);
       }
-      const label = doc.createElement("span");
-      label.textContent = formatIndicatorLabel(indicator);
-      button.appendChild(label);
-      button.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        openMmxIssue(indicator.owner.issueId);
-      });
-      host.replaceChildren(button);
+      // Open-worktree action for the session (S4): reveals dsh's built-in
+      // Files tab for this Conversation's own folder. Hook-free like the chip
+      // because this slot lives in dsh's React 18 tree.
+      if (canOpenWorktreeTab(hostShell())) {
+        const worktree = doc.createElement("button");
+        worktree.type = "button";
+        worktree.dataset.mmxWorktree = "";
+        worktree.title = "Open worktree in the side panel";
+        worktree.textContent = "Worktree";
+        Object.assign(worktree.style, CHIP_STYLE);
+        worktree.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          openSessionWorktreeTab(hostShell());
+        });
+        children.push(worktree);
+      }
+      host.replaceChildren(...children);
     };
 
     const ref = (node: HTMLElement | null) => {
