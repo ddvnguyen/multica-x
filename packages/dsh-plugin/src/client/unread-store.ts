@@ -100,16 +100,19 @@ let activePollStop: (() => void) | null = null;
  * transient outage must never read as "everything is read". Nothing escapes
  * the poller — it runs on a bare timer.
  *
- * A 401 or 403 is not transient: the token is dead or the grant is gone, so
- * every further tick would fail identically and pad the shell's
- * failed-request chip once per interval (M-373). The poller parks itself on
- * the last known count instead; the next page load starts it again. The
- * island's own `onUnauthorized` hook still owns the visible session expiry.
+ * A 401 is not transient: the token is dead, so every further tick would fail
+ * identically and pad the shell's failed-request chip once per interval
+ * (M-373). The poller parks itself on the last known count instead; the next
+ * page load starts it again. The island's own `onUnauthorized` hook still owns
+ * the visible session expiry like a 403 does for the configured slug.
  *
  * The request is workspace-scoped. The reader's chosen workspace (the same
  * pointer the header switcher writes, `workspace-scope.ts`) wins, falling back
- * to the host's configured slug; a host with neither is not polled at all: a
- * slugless request is a 400 the server answers, not a count (M-198).
+ * to the host's configured slug; a stored slug the token can no longer read
+ * (403) falls back to the configured slug before the poller parks, so one
+ * revoked pick cannot silence the dot for the whole page (S4 follow-up). A
+ * host with neither is not polled at all: a slugless request is a 400 the
+ * server answers, not a count (M-198).
  *
  * The timer only runs while `document.visibilityState` is not `hidden`; coming
  * back on screen polls immediately instead of waiting out the interval.
@@ -125,21 +128,37 @@ export function startUnreadPoll(
   const poll = async (): Promise<void> => {
     try {
       const config = await islandConfig();
-      const stored = readWorkspaceScope(createIslandStorage()) ?? "";
-      const slug = (stored.trim() || config.workspaceSlug).trim();
-      if (slug === "") return;
-      const response = await fetch(UNREAD_SUMMARY_PATH, {
-        credentials: "same-origin",
-        headers: { accept: "application/json", "X-Workspace-Slug": slug },
-      });
-      if (response.status === 401 || response.status === 403) {
-        stop();
+      const stored = (readWorkspaceScope(createIslandStorage()) ?? "").trim();
+      const configured = config.workspaceSlug.trim();
+      const candidates = stored === ""
+        ? (configured === "" ? [] : [configured])
+        : configured !== "" && configured !== stored ? [stored, configured] : [stored];
+      if (candidates.length === 0) return;
+      for (let index = 0; index < candidates.length; index += 1) {
+        const slug = candidates[index] ?? "";
+        const response = await fetch(UNREAD_SUMMARY_PATH, {
+          credentials: "same-origin",
+          headers: { accept: "application/json", "X-Workspace-Slug": slug },
+        });
+        if (response.status === 401) {
+          stop();
+          return;
+        }
+        if (response.status === 403) {
+          // A stored pick the token can no longer read must not park the
+          // poller while the configured slug still answers.
+          if (index === candidates.length - 1) {
+            stop();
+            return;
+          }
+          continue;
+        }
+        if (!response.ok) return;
+        const body: unknown = await response.json();
+        if (!Array.isArray(body)) return;
+        setUnread(totalUnreadCount(body as InboxWorkspaceUnread[]));
         return;
       }
-      if (!response.ok) return;
-      const body: unknown = await response.json();
-      if (!Array.isArray(body)) return;
-      setUnread(totalUnreadCount(body as InboxWorkspaceUnread[]));
     } catch {
       // Keep the last known count; see the doc comment above.
     }

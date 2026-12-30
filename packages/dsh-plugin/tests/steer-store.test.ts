@@ -102,23 +102,28 @@ describe("ownership map", () => {
     expect(selectOwnedSession("sess-1")).toBeNull();
   });
 
-  it("keeps another workspace's live sessions running across a workspace switch (S4)", () => {
+  it("keeps each workspace's scope and selects only the active workspace (S4)", () => {
     // Each workspace snapshot owns its own scope: switching moct -> hydrainfer
-    // must not mark moct's live running turn as ended.
+    // does not mark moct's turn ended in its scope, but the shell selectors
+    // answer from the active workspace only, so moct's chip does not linger
+    // as a stale "running" (or open its issue in hydrainfer).
     setAgentTasks([task({ id: "t-1", session_id: "sess-moct" })], "ws-moct");
-    setAgentTasks([task({ id: "t-2", session_id: "sess-hydra" })], "ws-hydra");
-
     expect(selectSessionIndicator("sess-moct")?.status).toBe("running");
-    expect(selectSessionIndicator("sess-hydra")?.status).toBe("running");
-    expect(selectOwnedSession("sess-moct")?.taskId).toBe("t-1");
 
-    // Only moct's own next snapshot can mark its turn ended.
+    setAgentTasks([task({ id: "t-2", session_id: "sess-hydra" })], "ws-hydra");
+    expect(selectSessionIndicator("sess-hydra")?.status).toBe("running");
+    expect(selectSessionIndicator("sess-moct")).toBeNull();
+    expect(selectOwnedSession("sess-moct")).toBeNull();
+
+    // Switching back restores moct's own scope until its own snapshot lands.
+    setAgentTasks([task({ id: "t-1", session_id: "sess-moct" })], "ws-moct");
+    expect(selectSessionIndicator("sess-moct")?.status).toBe("running");
+    expect(selectSessionIndicator("sess-hydra")).toBeNull();
     setAgentTasks(
       [task({ id: "t-1", status: "completed", session_id: "sess-moct" })],
       "ws-moct",
     );
     expect(selectSessionIndicator("sess-moct")?.status).toBe("ended");
-    expect(selectSessionIndicator("sess-hydra")?.status).toBe("running");
   });
 
   it("notifies subscribers only when the ownership actually changes", () => {

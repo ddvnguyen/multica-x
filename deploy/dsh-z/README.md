@@ -63,7 +63,7 @@ flowchart LR
 
 | File | Purpose |
 |---|---|
-| `dsh-z.env` | committed, non-secret lane config: ports, DB DSN (password placeholder), lane home, refs, `LANE_MOCT_BASE_URL` (the MOCT seam switch, `docs/moct-seam.md`) |
+| `dsh-z.env` | committed, non-secret lane config: ports, DB DSN (password placeholder), lane home, refs, `LANE_MOCT_BASE_URL` (the MOCT seam switch, `docs/moct-seam.md`), `MULTICA_DSH_DAEMON_ID` (the plugin's host daemon id for the Open-worktree guard; phase 9c writes it to the row patch and web unit env) |
 | `deploy.sh` | idempotent provisioner (the only file you run) |
 | `build-plugin-bundle.sh` | packages the built `@multica/dsh-plugin` as a directory bundle for the lane web profile |
 | `pnpm-shim/pnpm` | the `pnpm` dsh forwards to for the web profile: corepack on the version the profile declares |
