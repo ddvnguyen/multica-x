@@ -34,11 +34,25 @@ The plugin is a normal dsh host row, declared in
     serverUrl: http://127.0.0.1:8080
     token: ''
     workspaceSlug: ''
+    daemonId: ''
 ```
 
 `token` may be left empty and supplied as `MULTICA_DSH_TOKEN` in the dsh process
 instead, which is the option to prefer on a shared machine. `workspaceSlug` empty
-selects the first workspace the token can read.
+selects the first workspace the token can read; the header switcher then moves
+the panel between every workspace the token can read, scoping tabs, unread
+polling, task ownership and live WebSocket updates per workspace.
+
+`daemonId` (or `MULTICA_DSH_DAEMON_ID` in the unit env) is the non-secret id of
+the Multica daemon that shares this dsh host's filesystem. The **Open worktree**
+action on an issue side preview (Files / Terminal) and the **Worktree** button in
+a dsh session header open the built-in side tab only when the run's daemon id
+matches it; a run on another daemon shows "On another host — use Termix". An
+empty value, an unknown runtime or a runtime without a daemon id stays
+permissive and opens the resolved path. On the `dsh-z` lane `deploy/dsh-z/deploy.sh`
+phase 9c writes `MULTICA_DSH_DAEMON_ID` from `deploy/dsh-z/dsh-z.env` into both
+the row patch (`daemonId`) and the web unit env, so the setting survives
+redeploys.
 
 A row that is missing either value still mounts: `/multica/config` reports the
 reason, and the panel says what is missing instead of the rail row disappearing.

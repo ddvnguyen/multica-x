@@ -22,7 +22,11 @@ import type { AgentTask } from "../fork";
  *
  * Ownership is scoped by workspace: each workspace's snapshot replaces only
  * that workspace's map, so switching `moct` → `hydrainfer` never moves `moct`'s
- * live running sessions into `ended`.
+ * live running sessions into `ended`. The selectors read only the active
+ * workspace's scope: a session owned by another workspace is not the current
+ * panel's turn, so the chip disappears on switch instead of showing a stale
+ * "running" state, and a click can only open an issue in the workspace whose
+ * snapshot supplied the owner.
  */
 
 /** The server-negotiated capability a steerable turn must carry. */
@@ -67,6 +71,8 @@ interface WorkspaceOwnership {
 
 /** One ownership scope per workspace; sessions are globally unique per run. */
 let scopes = new Map<string, WorkspaceOwnership>();
+/** Workspace scope the shell selectors currently answer from. */
+let activeWorkspace = "";
 const listeners = new Set<() => void>();
 const queued = new Map<string, QueuedSupplement[]>();
 
@@ -96,11 +102,20 @@ export function isSteerableTask(task: AgentTask): boolean {
  * Only this workspace's scope is reconciled: another workspace's live sessions
  * keep their state until that workspace's own snapshot says otherwise.
  */
+export function setActiveWorkspace(workspaceId: string): void {
+  const key = workspaceId.trim();
+  if (key === activeWorkspace) return;
+  activeWorkspace = key;
+  notify();
+}
+
 export function setAgentTasks(
   tasks: readonly AgentTask[] | null | undefined,
   workspaceId = "",
 ): void {
   const key = workspaceId.trim();
+  const switched = key !== activeWorkspace;
+  activeWorkspace = key;
   const previous = scopes.get(key) ?? emptyOwnership();
   const next = new Map<string, OwnedSession>();
   const clashes = new Set<string>();
@@ -129,20 +144,35 @@ export function setAgentTasks(
       nextEnded.set(sessionId, prev);
     }
   }
-  if (sameOwners(previous.owned, next) && sameOwners(previous.ended, nextEnded)) return;
+  if (
+    !switched &&
+    sameOwners(previous.owned, next) &&
+    sameOwners(previous.ended, nextEnded)
+  ) {
+    return;
+  }
   if (!scopes.has(key) && next.size === 0 && nextEnded.size === 0) {
     // Nothing to record for a workspace this store has never seen; avoid
-    // creating an empty scope for a blank snapshot.
+    // creating an empty scope for a blank snapshot. A switch still repaints.
+    if (switched) notify();
     return;
   }
   scopes.set(key, { owned: next, ended: nextEnded });
   notify();
 }
 
+function activeScopes(): WorkspaceOwnership[] {
+  if (activeWorkspace !== "") {
+    const only = scopes.get(activeWorkspace);
+    return only === undefined ? [] : [only];
+  }
+  return [...scopes.values()];
+}
+
 /** The turn that owns one session, or null when this composer must decline. */
 export function selectOwnedSession(sessionId: string | undefined | null): OwnedSession | null {
   if (sessionId === undefined || sessionId === null) return null;
-  for (const scope of scopes.values()) {
+  for (const scope of activeScopes()) {
     const live = scope.owned.get(sessionId);
     if (live !== undefined) return live;
   }
@@ -152,11 +182,11 @@ export function selectOwnedSession(sessionId: string | undefined | null): OwnedS
 /** The MMX task indicator for a dsh session (running or recently ended), or null. */
 export function selectSessionIndicator(sessionId: string | undefined | null): SessionIndicator | null {
   if (sessionId === undefined || sessionId === null) return null;
-  for (const scope of scopes.values()) {
+  for (const scope of activeScopes()) {
     const live = scope.owned.get(sessionId);
     if (live !== undefined) return { owner: live, status: "running" };
   }
-  for (const scope of scopes.values()) {
+  for (const scope of activeScopes()) {
     const past = scope.ended.get(sessionId);
     if (past !== undefined) return { owner: past, status: "ended" };
   }
@@ -197,6 +227,7 @@ export function removeQueued(taskId: string, commentId: string): void {
 /** Clear everything. Tests only: a page reload is what ends a real store. */
 export function resetSteerStore(): void {
   scopes = new Map();
+  activeWorkspace = "";
   queued.clear();
   notify();
 }

@@ -231,6 +231,25 @@ describe("unread poller", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("falls back to the configured slug when a stored pick answers 403 (S4)", async () => {
+    localStorage.clear();
+    writeWorkspaceScope(createIslandStorage(), "revoked");
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const slug = (init?.headers as Record<string, string> | undefined)?.["X-Workspace-Slug"];
+      return slug === "revoked"
+        ? jsonResponse({ error: "forbidden" }, 403)
+        : jsonResponse([{ workspace_id: "ws-demo", count: 4 }]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    stopPoll = startUnreadPoll({ intervalMs: 60_000 });
+    await drained();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(getUnread()).toBe(4);
+    localStorage.clear();
+  });
+
   it("parks the poller on a 403 instead of failing every interval (M-373)", async () => {
     setUnread(7);
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>

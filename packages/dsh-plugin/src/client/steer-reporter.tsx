@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { agentTaskSnapshotOptions } from "../fork";
-import { setAgentTasks } from "./steer-store";
+import { setActiveWorkspace, setAgentTasks } from "./steer-store";
 
 /**
  * Feed the composer takeover's ownership map from the workspace snapshot.
@@ -15,6 +15,13 @@ import { setAgentTasks } from "./steer-store";
  */
 export function SteerReporter({ workspaceId }: { workspaceId: string }): null {
   const { data } = useQuery(agentTaskSnapshotOptions(workspaceId));
+
+  useEffect(() => {
+    // The active workspace changes as soon as the switcher does, before the
+    // new snapshot resolves: selectors must already answer from the new scope
+    // so another workspace's chip never lingers as a stale "running".
+    setActiveWorkspace(workspaceId);
+  }, [workspaceId]);
 
   useEffect(() => {
     // Nothing has resolved yet: keep the map as it is rather than reading "no

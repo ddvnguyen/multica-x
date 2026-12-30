@@ -622,6 +622,10 @@ else
   # mode is an explicit opt-in (MULTICA_DSH_USE_LANE_BACKEND=1) for rollback.
   DSH_PLUGIN_SERVER_URL="${MULTICA_DSH_BACKEND_URL:-http://127.0.0.1:3702}"
   DSH_PLUGIN_WORKSPACE_SLUG="${MULTICA_DSH_WORKSPACE_SLUG:-moct}"
+  # M-1158 S4: non-secret id of the daemon that shares this host's filesystem
+  # (empty leaves worktree locality checks permissive). Declared in dsh-z.env
+  # so a redeploy never loses it.
+  DSH_PLUGIN_DAEMON_ID="${MULTICA_DSH_DAEMON_ID:-}"
   DSH_PLUGIN_TOKEN="${MULTICA_DSH_MAIN_PAT:-}"
   if [ "${MULTICA_DSH_USE_LANE_BACKEND:-0}" = "1" ]; then
     DSH_PLUGIN_SERVER_URL="http://127.0.0.1:$MULTICA_BE_Z_PORT"
@@ -640,6 +644,9 @@ else
     echo "    serverUrl: $DSH_PLUGIN_SERVER_URL"
     echo "    token: ''"
     echo "    workspaceSlug: $DSH_PLUGIN_WORKSPACE_SLUG"
+    # S4: this host's daemon id, so "Open worktree" knows whether a run's
+    # worktree lives on this machine or on another daemon (Termix hint).
+    echo "    daemonId: '$DSH_PLUGIN_DAEMON_ID'"
     # Required by hosted-session selection in the dsh sidebar-right bridge.
     echo "    workspaceFolder: /mnt/workspace/clouds/dsh-z/src/moct"
     # The browser's memory seam (M-121, docs/moct-seam.md out-path 3). Empty
@@ -657,6 +664,9 @@ else
   umask 077
   {
     echo "MULTICA_DSH_TOKEN=$DSH_PLUGIN_TOKEN"
+    # S4: the plugin also reads daemonId from the unit env; keep both surfaces
+    # in sync from the one dsh-z.env value so a redeploy cannot lose it.
+    echo "MULTICA_DSH_DAEMON_ID=$DSH_PLUGIN_DAEMON_ID"
     emit_lane_credential_refs
   } > "$LANE_ROOT/data/dsh-web.env"
   umask 022
