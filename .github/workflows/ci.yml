@@ -2205,6 +2205,9 @@ jobs:
       - name: Test fleet daemon rollout with stubbed hosts
         run: bash scripts/komodo-deploy-daemons.test.sh
 
+      - name: Test daemon version-parity gate
+        run: node --test scripts/daemon-parity.test.mjs
+
       - name: Test dsh runtime blue-green rollout
         run: bash scripts/dsh-runtime-ctl.test.sh
 

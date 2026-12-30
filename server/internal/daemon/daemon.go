@@ -3421,12 +3421,15 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		return nil, profileSig, ErrNoRuntimesToRegister
 	}
 
+	leaseSlice, leaseGrace := runLeaseDurations(d.logger)
 	req := map[string]any{
 		"workspace_id":      workspaceID,
 		"daemon_id":         d.cfg.DaemonID,
 		"legacy_daemon_ids": d.cfg.LegacyDaemonIDs,
 		"device_name":       d.cfg.DeviceName,
 		"cli_version":       d.cfg.CLIVersion,
+		"run_lease_slice":   leaseSlice.String(),
+		"run_lease_grace":   leaseGrace.String(),
 		"launched_by":       d.cfg.LaunchedBy,
 		"cli_tools":         d.snapshotCLITools(ctx),
 		"runtimes":          runtimes,
@@ -3469,12 +3472,15 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 	if len(runtimes) == 0 {
 		return nil, ErrNoRuntimesToRegister
 	}
+	leaseSlice, leaseGrace := runLeaseDurations(d.logger)
 	req := map[string]any{
 		"workspace_id":      workspaceID,
 		"daemon_id":         d.cfg.DaemonID,
 		"legacy_daemon_ids": d.cfg.LegacyDaemonIDs,
 		"device_name":       d.cfg.DeviceName,
 		"cli_version":       d.cfg.CLIVersion,
+		"run_lease_slice":   leaseSlice.String(),
+		"run_lease_grace":   leaseGrace.String(),
 		"launched_by":       d.cfg.LaunchedBy,
 		"cli_tools":         d.snapshotCLITools(ctx),
 		"runtimes":          runtimes,
