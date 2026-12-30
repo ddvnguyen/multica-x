@@ -64,11 +64,17 @@ func TestPutMmxTaskIntake_RejectsOutOfRangeComplexity(t *testing.T) {
 
 func TestPutMmxTaskIntake_LockedIntakeReturns409(t *testing.T) {
 	issueID := createIssueForMmxIntake(t, "mmx intake locked conflict")
-	// The first write locks the intake (locked_at is set on manual PUT).
+	// A manual PUT saves unlocked (M-1279): it never stamps locked_at itself.
 	if w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C2"}); w.Code != http.StatusOK {
 		t.Fatalf("first PUT: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
-	// A second write must not overwrite a locked row.
+	if w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C3"}); w.Code != http.StatusOK {
+		t.Fatalf("second PUT before lock: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	// The in_progress hook locks the row; a later write must not overwrite it.
+	if _, err := testPool.Exec(context.Background(), `UPDATE mmx_task_intake SET locked_at = now() WHERE issue_id = $1`, issueID); err != nil {
+		t.Fatalf("lock intake: %v", err)
+	}
 	w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C4"})
 	if w.Code != http.StatusConflict {
 		t.Fatalf("second PUT on locked intake: expected 409, got %d: %s", w.Code, w.Body.String())

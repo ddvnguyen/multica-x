@@ -4991,6 +4991,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	assigneeChanged := (touchedType || touchedID || handoff != nil) &&
 		(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 	statusChanged := (req.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
+	h.lockMmxIntakeOnInProgress(r.Context(), issue.ID, statusChanged, issue.Status)
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority
 	if priorityChanged {
 		h.syncQueuedIssueTaskPriority(r.Context(), issue)
@@ -6098,6 +6099,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			assigneeChanged := (req.Updates.AssigneeType != nil || req.Updates.AssigneeID != nil || handoff != nil) &&
 				(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 			statusChanged := (req.Updates.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
+			h.lockMmxIntakeOnInProgress(r.Context(), issue.ID, statusChanged, issue.Status)
 			priorityChanged := req.Updates.Priority != nil && prevIssue.Priority != issue.Priority
 			if priorityChanged {
 				h.syncQueuedIssueTaskPriority(r.Context(), issue)
