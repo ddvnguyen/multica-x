@@ -7175,10 +7175,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 			taskLog.Warn("report task usage failed", "error", usageErr)
 		}
 	}
-	// M-353: usage/cost telemetry is reported to the server above via
-	// ReportTaskUsage and is deliberately NOT written to MOCT memory. A
-	// "Usage summary" decision on every run flooded the approval queue
-	// (343 of 354 pending records) without ever injecting useful memory.
+	// M-353: usage/cost stays on ReportTaskUsage, never in MOCT memory.
 	// Step 13 of the memory loop: commit this run's outcome as a durable entry
 	// so the NEXT run's pre-run prepare recalls it instead of starting cold.
 	// Idempotent on the task id and never blocking, like every other seam call.
