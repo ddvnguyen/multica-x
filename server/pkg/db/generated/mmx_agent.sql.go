@@ -1877,6 +1877,59 @@ func (q *Queries) ListStaleStampedTierTasksForWorkspace(ctx context.Context, arg
 	return items, nil
 }
 
+const listTimelineTaskStamps = `-- name: ListTimelineTaskStamps :many
+SELECT id, session_id, model_override, tier_id, tier_member_id,
+       tier_explicit, tier_parked, tier_quality_fallback, tier_quality_unverified
+FROM agent_task_queue
+WHERE id = ANY($1::uuid[])
+`
+
+type ListTimelineTaskStampsRow struct {
+	ID                    pgtype.UUID `json:"id"`
+	SessionID             pgtype.Text `json:"session_id"`
+	ModelOverride         pgtype.Text `json:"model_override"`
+	TierID                pgtype.UUID `json:"tier_id"`
+	TierMemberID          pgtype.UUID `json:"tier_member_id"`
+	TierExplicit          bool        `json:"tier_explicit"`
+	TierParked            bool        `json:"tier_parked"`
+	TierQualityFallback   bool        `json:"tier_quality_fallback"`
+	TierQualityUnverified bool        `json:"tier_quality_unverified"`
+}
+
+// M-1284: upstream ListIssueTimelineTasks drops the run's stamped tier/model/
+// session to keep the timeline payload compact. Timeline reads look up those
+// columns by task id here so execution-log badges, the header run chip, inline
+// comment runs and session costs match run history.
+func (q *Queries) ListTimelineTaskStamps(ctx context.Context, taskIds []pgtype.UUID) ([]ListTimelineTaskStampsRow, error) {
+	rows, err := q.db.Query(ctx, listTimelineTaskStamps, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTimelineTaskStampsRow{}
+	for rows.Next() {
+		var i ListTimelineTaskStampsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.ModelOverride,
+			&i.TierID,
+			&i.TierMemberID,
+			&i.TierExplicit,
+			&i.TierParked,
+			&i.TierQualityFallback,
+			&i.TierQualityUnverified,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTurnEndRouterIssueRunHistogram = `-- name: ListTurnEndRouterIssueRunHistogram :many
 SELECT run_count::bigint AS runs_per_issue, count(*)::bigint AS issue_count
 FROM (

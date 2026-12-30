@@ -760,6 +760,7 @@ func mmxSetOriginalOutputBytes(payload *protocol.TaskMessagePayload, v pgtype.In
 }
 
 func (h *Handler) mmxHydrateIssueTaskRows(ctx context.Context, scope string, issueID pgtype.UUID, workspaceID string, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
+	h.hydrateIssueTimelineTaskStamps(ctx, tasks, resp)
 	h.hydrateTaskTierNames(ctx, workspaceID, resp)
 	if scope != "subtree" {
 		// Only the single-issue read can be fenced by a sibling run of the same
