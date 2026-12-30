@@ -15,9 +15,14 @@ ALL_HOSTS="ddv-server,mi12s-server-02,flip5-server-03"
 REMOTE_BIN="${MULTICA_REMOTE_BIN:-/usr/local/bin/multica}"
 MI12S_HOST="${MULTICA_MI12S_HOST:-mi12s-server-02}"
 FLIP5_HOST="${MULTICA_FLIP5_HOST:-flip5-server-03}"
-MI12S_RESTART_CMD="${MULTICA_MI12S_RESTART_CMD:-systemctl restart multica-daemon}"
+MI12S_RESTART_CMD="${MULTICA_MI12S_RESTART_CMD:-sudo -n sv -w 60 restart multica}"
 FLIP5_PRIV="${MULTICA_FLIP5_PRIV:-sudo -n -u multica}"
 FLIP5_RESTART_CMD="${MULTICA_FLIP5_RESTART_CMD:-sv restart multica}"
+# flip5's drain file is 0600 for the daemon user and sudo is unusable over SSH
+# (nosuid), so it is read by logging in as that user. ddv still swaps the binary.
+FLIP5_DRAIN_SSH="${MULTICA_FLIP5_DRAIN_SSH:-multica@${FLIP5_HOST#*@}}"
+FLIP5_DRAIN_PATH="${MULTICA_FLIP5_DRAIN_PATH:-/mnt/workspace/mmx/home/.multica/profiles/z/daemon-drain.json}"
+REMOTE_DRAIN_JSON=""
 MULTICA_CLI_BIN="${MULTICA_CLI_BIN:-multica}"
 DRAIN_SECONDS="${MULTICA_DRAIN_SECONDS:-1800}"
 WAIT_SECONDS="${MULTICA_WAIT_SECONDS:-120}"
@@ -54,6 +59,7 @@ done
 cd "$(dirname "$0")/.."
 # A Komodo terminal is not a login session.
 export PATH="$HOME/.local/bin:$PATH"
+command -v go >/dev/null || export PATH="$PATH:${MULTICA_GO_BIN_DIR:-/mnt/workspace/toolchain/go/bin}"
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 export TMPDIR=${MULTICA_KOMODO_TMPDIR:-/mnt/workspace/tmp/multica-komodo-deploy}
 mkdir -p "$TMPDIR"
@@ -132,7 +138,10 @@ probe_ddv() {
 # servers) have no jq and no go, so every JSON field is read with sed/awk.
 write_remote_script() { # $1 mode, $2 restart cmd, $3 privilege prefix, $4 drain file hint
   local f="$TMPDIR/remote-$1.sh"
+  : > "$f"
+  chmod 600 "$f" # may carry a drain token
   {
+    printf 'DRAIN_JSON=%q\n' "$REMOTE_DRAIN_JSON"
     printf 'MODE=%q\n' "$1"
     printf 'TAG=%q\n' "$TAG"
     printf 'SHA=%q\n' "$SHA"
@@ -157,21 +166,28 @@ json_field() {
 }
 PRIV_ARR=()
 if [ -n "${PRIV:-}" ]; then read -r -a PRIV_ARR <<<"$PRIV"; fi
+# Prefer the drain file whose port answers: hosts keep stale files from earlier
+# daemon homes/profiles.
 drain_json() {
-  local c
+  local c body first=""
+  if [ -n "${DRAIN_JSON:-}" ]; then printf '%s' "$DRAIN_JSON"; return 0; fi
   for c in "${DRAIN_FILE_HINT:-}" "$HOME/.multica/daemon-drain.json" "$HOME/.multica/profiles/z/daemon-drain.json" /mnt/workspace/mmx/home/.multica/profiles/z/daemon-drain.json /mnt/workspace/mmx/home/.multica/daemon-drain.json; do
     [ -n "$c" ] || continue
-    if [ -r "$c" ]; then cat "$c"; return 0; fi
-    if [ "${#PRIV_ARR[@]}" -gt 0 ] && "${PRIV_ARR[@]}" test -r "$c" 2>/dev/null; then "${PRIV_ARR[@]}" cat "$c"; return 0; fi
+    if [ -r "$c" ]; then body="$(cat "$c")"
+    elif [ "${#PRIV_ARR[@]}" -gt 0 ] && "${PRIV_ARR[@]}" test -r "$c" 2>/dev/null; then body="$("${PRIV_ARR[@]}" cat "$c")"
+    else continue
+    fi
+    if health_json "$(json_field "$body" port || true)" >/dev/null; then printf '%s' "$body"; return 0; fi
+    [ -n "$first" ] || first="$body"
   done
-  return 1
+  [ -n "$first" ] && printf '%s' "$first"
 }
-live_version() { "$BIN" --version 2>/dev/null | head -n 1 | awk '{print $2}'; }
 health_json() {
   local port="$1"
   [ -n "$port" ] || return 1
   curl -fsS --max-time 5 "http://127.0.0.1:$port/health" 2>/dev/null
 }
+live_version() { "$BIN" --version 2>/dev/null | head -n 1 | awk '{print $2}'; }
 wait_health_tag() {
   local seconds="$1"
   local deadline=$((SECONDS + seconds)) body port health cli
@@ -287,6 +303,11 @@ rollout_remote() { # $1 host, $2 mode, $3 restart cmd, $4 priv, $5 drain hint
   local script
   script="$(write_remote_script "$2" "$3" "$4" "$5")"
   ssh -o BatchMode=yes "$1" 'bash -s' < "$script"
+}
+
+load_flip5_drain() {
+  REMOTE_DRAIN_JSON="$(ssh -n -o BatchMode=yes "$FLIP5_DRAIN_SSH" "cat $FLIP5_DRAIN_PATH")" \
+    || die "flip5-server-03: cannot read the drain file as $FLIP5_DRAIN_SSH"
 }
 
 # --- local ddv-server helpers ---------------------------------------------
@@ -451,7 +472,9 @@ if [[ "$DRY" = 1 ]]; then
     log "mi12s-server-02: $out"
   fi
   if [[ -n "${WANT[flip5-server-03]:-}" ]]; then
+    load_flip5_drain
     out="$(probe_remote "$FLIP5_HOST")" || die "flip5-server-03: probe failed (ssh $FLIP5_HOST)"
+    REMOTE_DRAIN_JSON=""
     log "flip5-server-03: $out"
   fi
   print_runtime_versions
@@ -481,6 +504,7 @@ if [[ -n "${WANT[mi12s-server-02]:-}" ]]; then
 fi
 
 if [[ -n "${WANT[flip5-server-03]:-}" ]]; then
+  [[ "$FORCE" = 1 ]] || load_flip5_drain
   log "flip5-server-03: staging arm64 binary at ${REMOTE_BIN}.new"
   scp -q "$ARM64_BIN" "$FLIP5_HOST:${REMOTE_BIN}.new"
   if [[ "$FORCE" = 1 ]]; then

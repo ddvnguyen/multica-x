@@ -117,10 +117,12 @@ printf 'ssh %s\n' "$*" >> "$STUB_LOG"
 host=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    -n) shift ;;
     -o) shift 2 ;;
     *) if [[ -z "$host" ]]; then host="$1"; fi; shift ;;
   esac
 done
+if [[ "$host" == multica@* ]]; then printf '{"port":29996,"token":"tok-flip"}\n'; exit 0; fi
 cat > "$STUB_STATE/remote-$host.sh"
 if grep -q '^MODE=probe' "$STUB_STATE/remote-$host.sh"; then
   if [[ "${TEST_PROBE_FAIL_HOST:-}" == "$host" ]]; then exit 1; fi
@@ -158,6 +160,11 @@ case "$*" in
   *"restart multica-daemon"*) : > "$STUB_STATE/restarted"; exit 0 ;;
   *) exit 0 ;;
 esac
+EOF
+cat > "$STUB_BIN/sudo" <<'EOF'
+#!/usr/bin/env bash
+printf 'sudo %s\n' "$*" >> "$STUB_LOG"
+case "$*" in *"sv -w 60 restart multica") : > "$STUB_STATE/restarted" ;; esac
 EOF
 cat > "$STUB_BIN/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -199,6 +206,7 @@ case "$url" in
     printf '{"status":"draining"}\n200'; exit 0 ;;
   http://127.0.0.1:29997/health|http://127.0.0.1:29998/health|http://127.0.0.1:29999/health)
     printf '{"status":"running"}\n'; exit 0 ;;
+  http://127.0.0.1:1/health) exit 7 ;;
   http://127.0.0.1:*/health)
     printf '{"status":"running"}\n'; exit 0 ;;
   *) printf 'unexpected-url:%s\n' "$url" >> "$STUB_LOG"; exit 9 ;;
@@ -303,7 +311,7 @@ assert_contains "$STUB_LOG" "ssh -o BatchMode=yes flip5-server-03"
 mi_script="$STUB_STATE/remote-mi12s-server-02.sh"
 flip_script="$STUB_STATE/remote-flip5-server-03.sh"
 assert_contains "$mi_script" "MODE=rollout-systemd"
-assert_contains "$mi_script" "RESTART_CMD=systemctl\\ restart\\ multica-daemon"
+assert_contains "$mi_script" "RESTART_CMD=sudo\ -n\ sv\ -w\ 60\ restart\ multica"
 assert_contains "$mi_script" "FORCE=0"
 assert_contains "$flip_script" "MODE=rollout-runit"
 assert_contains "$flip_script" "PRIV=sudo\\ -n\\ -u\\ multica"
@@ -330,10 +338,22 @@ assert_contains "$SANDBOX/mi-run.out" "swapped $REMOTE_BIN (backup $REMOTE_BIN.b
 assert_contains "$SANDBOX/mi-run.out" "healthy cli_version=$TEST_TAG"
 assert_contains "$SANDBOX/mi-run.out" "rollout complete: version=$TEST_TAG"
 assert_contains "$STUB_LOG" "29995/drain/begin"
-assert_contains "$STUB_LOG" "restart multica-daemon"
+assert_contains "$STUB_LOG" "sudo -n sv -w 60 restart multica"
 grep -q '0.0.0-old' "$REMOTE_BIN.bak" || fail "mi12s .bak missing old binary"
 grep -q "$TEST_TAG" "$REMOTE_BIN" || fail "mi12s binary not swapped"
 [[ ! -e "$REMOTE_BIN.new" ]] || fail "mi12s .new left behind"
+
+# A stale drain file in $HOME must lose to the live profile file.
+grep -q '^DRAIN_JSON=.*tok-flip' "$flip_script" || fail "flip5 drain file not passed inline"
+assert_contains "$SANDBOX/mi-normal.sh" "DRAIN_JSON=''"
+mkdir -p "$SANDBOX/stale-home/.multica/profiles/z"
+printf '{"port":1,"token":"stale"}\n' > "$SANDBOX/stale-home/.multica/daemon-drain.json"
+cp "$SANDBOX/mi-home/.multica/daemon-drain.json" "$SANDBOX/stale-home/.multica/profiles/z/daemon-drain.json"
+probe_script="$SANDBOX/mi-probe.sh"
+sed 's/^MODE=.*/MODE=probe/' "$SANDBOX/mi-normal.sh" > "$probe_script"
+env -i PATH="$PATH" HOME="$SANDBOX/stale-home" STUB_STATE="$STUB_STATE" STUB_LOG="$STUB_LOG" \
+  TEST_TAG="$TEST_TAG" bash "$probe_script" > "$SANDBOX/stale.out" 2>&1 || { cat "$SANDBOX/stale.out"; fail "stale-drain probe failed"; }
+assert_contains "$SANDBOX/stale.out" "port=29995"
 
 # flip5: swap as ddv, then /drain/retire (no jq, drain file read via priv
 # fallback when unreadable; readable here so the local test needs no sudo).
@@ -426,9 +446,10 @@ grep -q '0.0.0-old' "$REMOTE_BIN" || fail "mi12s binary was swapped without a dr
 assert_not_contains "$STUB_LOG" "restart multica-daemon"
 
 : > "$STUB_LOG"
+sed "s/^DRAIN_JSON=.*/DRAIN_JSON=''/" "$SANDBOX/flip-normal.sh" > "$SANDBOX/flip-empty.sh"
 if env -i PATH="$PATH" HOME="$SANDBOX/nodrain-home" STUB_STATE="$STUB_STATE" STUB_LOG="$STUB_LOG" \
     TEST_TAG="$TEST_TAG" TEST_SHA="$TEST_SHA" \
-    bash "$SANDBOX/flip-normal.sh" > "$SANDBOX/flip-nodrain.out" 2>&1; then
+    bash "$SANDBOX/flip-empty.sh" > "$SANDBOX/flip-nodrain.out" 2>&1; then
   fail "flip5 restarted without a drain credential"
 fi
 assert_contains "$SANDBOX/flip-nodrain.out" "refusing to swap/restart without drain"

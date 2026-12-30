@@ -55,17 +55,19 @@ Per host:
   `~/.local/bin/multica` with drain/restart of `multica-daemon.service`.
 - **`mi12s-server-02` (`arm64`):** atomic swap of `/usr/local/bin/multica`
   (`.bak` kept), drain via `/drain/begin` + wait until drained, then restart
-  (`MULTICA_MI12S_RESTART_CMD`, default `systemctl restart multica-daemon`).
+  (`MULTICA_MI12S_RESTART_CMD`, default `sudo -n sv -w 60 restart multica`; the
+  host runs runit). The drain file whose port answers is used, so stale files
+  from earlier daemon homes are ignored.
   A missing drain credential aborts before the swap unless `--force` is given.
 - **`flip5-server-03` (`arm64`):** atomic swap of `/usr/local/bin/multica` as
   `ddv`, then `POST /drain/retire` against the daemon drain file and wait for
-  the runit restart. The drain file is `0600 multica:ddv`, so the script reads
-  it via `MULTICA_FLIP5_PRIV` (default `sudo -n -u multica`); the Periphery
-  user needs that passwordless sudo (or a narrow sudoers rule). A missing
+  the runit restart. The drain file is `0600` for user `multica` and `sudo` does
+  not work over SSH there (`nosuid`), so the script reads it by SSH as that user
+  (`MULTICA_FLIP5_DRAIN_SSH`, default `multica@flip5-server-03`;
+  `MULTICA_FLIP5_DRAIN_PATH`). A missing
   drain credential aborts before the swap, and a non-200 `/drain/retire`
-  restores the previous binary and aborts without restarting. `--force` on
-  this host runs `MULTICA_FLIP5_PRIV MULTICA_FLIP5_RESTART_CMD` instead and
-  needs restart rights on `/etc/sv/multica/supervise` (e.g. root).
+  restores the previous binary and aborts without restarting. Do not use `--force` on
+  this host: its restart command needs `sudo`, which does not work there.
 
 Register Komodo Action `multica-daemon-rollout` on `server-00` like
 `multica-deploy`, with arguments `sha`, `hosts` (default `all`) and `dry_run`
