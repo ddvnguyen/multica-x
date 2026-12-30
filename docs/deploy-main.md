@@ -87,6 +87,42 @@ a host copy `/usr/local/bin/multica.bak` (or `~/.local/bin/multica.bak` on
 `ddv-server`) back over `multica` and restart the daemon (on `flip5-server-03`
 restore the binary then `POST /drain/retire` so runit restarts it).
 
+### Daemon version-parity gate
+
+A daemon rollout counts as delivered only when every daemon host runs the same
+CLI build with the same run-lease configuration. `scripts/daemon-parity.mjs` is
+that gate: a node-only check (node 22, no dependencies) over
+`multica runtime list --output json`. It groups runtimes by host — each
+runtime's `custom_name` — and fails on:
+
+- a host with no online runtimes, or mixed CLI builds within one host;
+- `run_lease_slice` / `run_lease_grace` metadata that is absent, unparseable,
+  or inconsistent within a host or across hosts. The daemon stamps its
+  effective durations into the register payload and the server persists them
+  in runtime metadata (see `server/internal/handler/run_lease_mmx.go`);
+- an `--expect-grace <dur>` mismatch;
+- with `--contains <sha>`, a host whose deployed short SHA is not `<sha>` or
+  a descendant of it (checked with `git merge-base --is-ancestor` in
+  `--repo`, default the repository root).
+
+Exit codes: `0` parity, `1` drift, `2` the check could not run (bad arguments,
+CLI failure, git failure). Any finding fails the gate — including hosts whose
+runtimes do not yet stamp lease keys — so the gate stays red until every host
+has been rolled out with the new daemon.
+
+Usage: `node scripts/daemon-parity.mjs [--hosts h1,h2,h3]
+[--expect-grace <dur>] [--contains <sha>] [--repo <path>] [--cli <path>]
+[--json]`. Hosts default to the fleet `00-ddv-server`, `02-xiaomi12s-server`,
+`03-flip5-server`; override with `--hosts` or `DAEMON_PARITY_HOSTS`.
+
+Rollout rule: daemon changes under `server/cmd/multica` or
+`server/internal/daemon` are delivered only when
+`node scripts/daemon-parity.mjs --contains <merge-sha>` exits `0` on all hosts
+after `scripts/komodo-deploy-daemons.sh` completes. Deploy the server first
+(`multica-deploy` / `scripts/deploy-server01.sh`): the new server persists the
+lease fields the daemon announces, while an old server silently drops them —
+the gate stays blind until the server catches up.
+
 `deploy-main.yml` manually builds (or uses staged) backend and web images, then
 deploys them with `scripts/deploy-main.sh`. The deploy job runs on a dedicated
 host runner because it must control Podman and `systemctl --user`; never run it

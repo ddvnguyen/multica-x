@@ -144,6 +144,8 @@
     "scripts/deploy-server01.sh",
     "scripts/komodo-deploy-daemons.sh",
     "scripts/komodo-deploy-daemons.test.sh",
+    "scripts/daemon-parity.mjs",
+    "scripts/daemon-parity.test.mjs",
     "scripts/dsh-runtime-ctl.sh",
     "scripts/dsh-runtime-ctl.test.sh",
     "scripts/stack-port-probe.sh",
