@@ -399,7 +399,7 @@ func (s *TaskService) resolveAgentTierForIssueWithOverride(ctx context.Context, 
 // and failover opt-out). Explicit overrides never reach here — the caller
 // branches before the auto path — so only ThreadCommentID/ThreadAuthorID
 // and SkipWarmAffinity are read.
-func (s *TaskService) resolveAgentTierForConversation(ctx context.Context, agent db.Agent, scope tierConversationScope, properties []byte, override TierTriggerOverride) (tierResolution, error) {
+func (s *TaskService) resolveAgentTierUnpinned(ctx context.Context, agent db.Agent, scope tierConversationScope, properties []byte, override TierTriggerOverride) (tierResolution, error) {
 	var none tierResolution
 	issueID := scope.issueID
 	role := tierAgentRole(agent)

@@ -52,6 +52,11 @@ func (s *TaskService) boundTierResolution(
 	if !binding.TierID.Valid {
 		return none, false
 	}
+	// M-1292: a card-excluded tier or member is not re-admitted by the sticky
+	// binding; the ladder picks a different tier instead.
+	if override.excludesTierMember(binding.TierID, binding.TierMemberID) {
+		return none, false
+	}
 
 	var tier *db.ModelTier
 	coldNotMember := false
@@ -103,6 +108,9 @@ func (s *TaskService) boundTierResolution(
 	}
 	if member == nil {
 		for i := range members {
+			if override.excludesTierMember(tier.ID, members[i].ID) {
+				continue
+			}
 			if m, rt, ok := healthyBoundMember(members[i], runtimes, now); ok {
 				member, runtime = &m, rt
 				break
