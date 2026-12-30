@@ -138,10 +138,20 @@ func (s *TaskService) RecoverOrphanedTasksForRuntimeAlive(ctx context.Context, r
 		}
 		var orphans []pgtype.UUID
 		for _, row := range rows {
-			if row.InstanceID.Valid {
-				if _, ok := alive[row.InstanceID.String()]; ok {
+			// A live predecessor generation may own a task even when it
+			// carries no instance stamp (older daemons, internal claims, or
+			// a stamp that predates the generational guard). Failing such a
+			// task while a predecessor is still live would kill work that
+			// generation is actively running, so spare unstamped tasks
+			// whenever a live predecessor has been reported. Stamped tasks
+			// are spared only for instances reported alive, so a task owned
+			// by a demonstrably dead instance is still recovered.
+			if !row.InstanceID.Valid {
+				if len(alive) > 0 {
 					continue
 				}
+			} else if _, ok := alive[row.InstanceID.String()]; ok {
+				continue
 			}
 			orphans = append(orphans, row.TaskID)
 		}
@@ -186,10 +196,16 @@ func (s *TaskService) HeldTaskIDsWithAliveMMX(ctx context.Context, runtimeIDs, h
 	}
 	out := held
 	for _, row := range rows {
-		if !row.InstanceID.Valid {
-			continue
-		}
-		if _, ok := alive[row.InstanceID.String()]; !ok {
+		// An unstamped dispatched task may belong to a live predecessor
+		// generation (older daemons / internal claims). Hold it back too
+		// whenever a live predecessor has been reported, so the successor's
+		// undelivered-claim recovery cannot redeliver work that generation
+		// is still running.
+		if row.InstanceID.Valid {
+			if _, ok := alive[row.InstanceID.String()]; !ok {
+				continue
+			}
+		} else if len(alive) == 0 {
 			continue
 		}
 		if _, dup := seen[row.TaskID.String()]; dup {

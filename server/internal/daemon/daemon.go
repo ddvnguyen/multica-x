@@ -860,7 +860,7 @@ type Daemon struct {
 
 	cancelFunc           context.CancelFunc // set by Run(); called by triggerRestart
 	instanceID           string
-	peerInstanceID       string
+	peerInstanceIDs      []string
 	skipDeregister       atomic.Bool
 	retireStopHeartbeats atomic.Bool
 	rootCtx              context.Context // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
