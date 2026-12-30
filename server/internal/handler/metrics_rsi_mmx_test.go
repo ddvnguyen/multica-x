@@ -1,0 +1,193 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/testutil"
+)
+
+// createIssueForMmxIntake creates an issue in the test workspace and registers
+// cleanup for its intake and run-score rows.
+func createIssueForMmxIntake(t *testing.T, title string) string {
+	t.Helper()
+	w := httptest.NewRecorder()
+	req := newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+		"title":  title,
+		"status": "todo",
+	})
+	testHandler.CreateIssue(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("CreateIssue: expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	var issue IssueResponse
+	json.NewDecoder(w.Body).Decode(&issue)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		testPool.Exec(ctx, `DELETE FROM mmx_task_intake WHERE issue_id = $1`, issue.ID)
+		testPool.Exec(ctx, `DELETE FROM mmx_run_score WHERE issue_id = $1`, issue.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issue.ID)
+	})
+	return issue.ID
+}
+
+// putMmxIntake calls the intake PUT handler directly for the given issue.
+func putMmxIntake(t *testing.T, issueID string, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	req := newRequest("PUT", "/api/issues/"+issueID+"/intake?workspace_id="+testWorkspaceID, body)
+	req = withURLParam(req, "issueId", issueID)
+	testHandler.putMmxTaskIntake(w, req)
+	return w
+}
+
+func TestPutMmxTaskIntake_RejectsUnknownTier(t *testing.T) {
+	issueID := createIssueForMmxIntake(t, "mmx intake unknown tier")
+	w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C9"})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for complexity_tier C9, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestPutMmxTaskIntake_RejectsOutOfRangeComplexity(t *testing.T) {
+	issueID := createIssueForMmxIntake(t, "mmx intake out of range complexity")
+	w := putMmxIntake(t, issueID, map[string]any{"complexity": 7})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for complexity 7, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestPutMmxTaskIntake_LockedIntakeReturns409(t *testing.T) {
+	issueID := createIssueForMmxIntake(t, "mmx intake locked conflict")
+	// The first write locks the intake (locked_at is set on manual PUT).
+	if w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C2"}); w.Code != http.StatusOK {
+		t.Fatalf("first PUT: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	// A second write must not overwrite a locked row.
+	w := putMmxIntake(t, issueID, map[string]any{"complexity_tier": "C4"})
+	if w.Code != http.StatusConflict {
+		t.Fatalf("second PUT on locked intake: expected 409, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestListMmxRunScores_NonUUIDIssueIDDoesNotPanic(t *testing.T) {
+	w := httptest.NewRecorder()
+	req := newRequest("GET", "/api/workspaces/"+testWorkspaceID+"/metrics/run-scores?issue_id=NO-SUCH-1", nil)
+	req = withURLParam(req, "id", testWorkspaceID)
+	testHandler.listMmxRunScores(w, req)
+	if w.Code == http.StatusInternalServerError {
+		t.Fatalf("non-UUID issue_id must not 500, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func insertMmxRunScore(t *testing.T, issueID, tier string, extra testutil.Cols) string {
+	t.Helper()
+	taskID := uuid.NewString()
+	cols := testutil.Cols{"task_id": taskID, "issue_id": issueID, "workspace_id": testWorkspaceID, "complexity_tier": tier}
+	for k, v := range extra {
+		cols[k] = v
+	}
+	dbfx.Insert(t, "mmx_run_score", cols)
+	return taskID
+}
+
+func getMmxMetrics(t *testing.T, h http.HandlerFunc, userID, query string, out any) {
+	t.Helper()
+	req := newRequest(http.MethodGet, "/api/workspaces/"+testWorkspaceID+"/metrics?"+query, nil)
+	req = withURLParam(asUser(req, userID), "id", testWorkspaceID)
+	testutil.Call(t, h, req).Want(http.StatusOK).JSON(out)
+}
+
+type mmxRunScoreList struct {
+	RunScores []struct {
+		TaskID    string         `json:"task_id"`
+		ToolsUsed map[string]int `json:"tools_used_json"`
+	} `json:"run_scores"`
+}
+
+func (l mmxRunScoreList) taskIDs() []string {
+	ids := []string{}
+	for _, row := range l.RunScores {
+		ids = append(ids, row.TaskID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func TestMmxMetrics_HidePrivateProjectsAndFilterBatches(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	secret := insertMmxRunScore(t, f.secretIssue, f.marker, testutil.Cols{"tools_used_json": testutil.Raw(`'{"mmx-secret-tool":1}'::jsonb`)})
+	public := insertMmxRunScore(t, f.publicIssue, f.marker, testutil.Cols{"tools_used_json": testutil.Raw(`'{"mmx-public-tool":2}'::jsonb`)})
+
+	for userID, want := range map[string][]string{f.insider: {secret, public}, f.outsider: {public}} {
+		slices.Sort(want)
+		var list mmxRunScoreList
+		getMmxMetrics(t, testHandler.listMmxRunScores, userID, "complexity="+f.marker, &list)
+		if got := list.taskIDs(); !slices.Equal(got, want) {
+			t.Errorf("run-scores for %s = %v, want %v", userID, got, want)
+		}
+
+		var rollup struct {
+			TotalRuns int `json:"total_runs"`
+		}
+		getMmxMetrics(t, testHandler.rsiRollup, userID, "", &rollup)
+		if rollup.TotalRuns != len(want) {
+			t.Errorf("rollup total_runs for %s = %d, want %d", userID, rollup.TotalRuns, len(want))
+		}
+
+		var usage struct {
+			Usage []struct {
+				Name string `json:"name"`
+			} `json:"usage"`
+		}
+		getMmxMetrics(t, testHandler.skillToolUsage, userID, "", &usage)
+		sawSecret := false
+		for _, row := range usage.Usage {
+			sawSecret = sawSecret || row.Name == "mmx-secret-tool"
+		}
+		if sawSecret != (userID == f.insider) {
+			t.Errorf("skill-tool-usage for %s shows secret tool = %v", userID, sawSecret)
+		}
+	}
+
+	for _, query := range []string{"task_ids=" + public, "issue_ids=" + f.publicIssue} {
+		var list mmxRunScoreList
+		getMmxMetrics(t, testHandler.listMmxRunScores, f.insider, query+"&summary_only=false", &list)
+		if got := list.taskIDs(); !slices.Equal(got, []string{public}) {
+			t.Fatalf("run-scores %s = %v, want %v", query, got, []string{public})
+		}
+		if got := list.RunScores[0].ToolsUsed["mmx-public-tool"]; got != 2 {
+			t.Errorf("tools_used_json = %v, want a JSON object", list.RunScores[0].ToolsUsed)
+		}
+	}
+}
+
+func TestRsiRollup_AveragesWeightByAgentRuns(t *testing.T) {
+	issueID := createIssueForMmxIntake(t, "mmx rollup weighting")
+	insertMmxRunScore(t, issueID, "C1", testutil.Cols{"raw_score": 100})
+	for range 3 {
+		insertMmxRunScore(t, issueID, "C1", testutil.Cols{"infra_failure": true})
+	}
+	insertMmxRunScore(t, issueID, "C2", testutil.Cols{"raw_score": 50})
+
+	var rollup struct {
+		AvgRawScore float64 `json:"avg_raw_score"`
+	}
+	getMmxMetrics(t, testHandler.rsiRollup, testUserID, "", &rollup)
+	if rollup.AvgRawScore != 75 {
+		t.Fatalf("avg_raw_score = %v, want 75", rollup.AvgRawScore)
+	}
+}
+
+func TestPutMmxTaskIntake_CrossWorkspaceReturns404(t *testing.T) {
+	foreignIssue := seedIssueForAvatarTest(t, seedForeignWorkspace(t))
+	w := putMmxIntake(t, foreignIssue, map[string]any{"complexity_tier": "C2"})
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for a foreign-workspace issue, got %d: %s", w.Code, w.Body.String())
+	}
+}

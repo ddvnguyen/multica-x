@@ -199,22 +199,32 @@ SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, ti
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
     model_adj_score, model_fit, fast_path, created_at, updated_at
 FROM mmx_run_score
-WHERE workspace_id = $1
-  AND ($2::uuid IS NULL OR issue_id = $2::uuid)
-  AND ($3::text IS NULL OR agent_role = $3::text)
-  AND ($4::text IS NULL OR complexity_tier = $4::text)
-  AND ($5::timestamptz IS NULL OR created_at >= $5::timestamptz)
-ORDER BY created_at DESC
-LIMIT $6::int
+WHERE mmx_run_score.workspace_id = $1
+  AND ($2::uuid IS NULL OR mmx_run_score.issue_id = $2::uuid)
+  AND ($3::text IS NULL OR mmx_run_score.agent_role = $3::text)
+  AND ($4::text IS NULL OR mmx_run_score.complexity_tier = $4::text)
+  AND ($5::timestamptz IS NULL OR mmx_run_score.created_at >= $5::timestamptz)
+  AND ($6::uuid[] IS NULL OR NOT EXISTS (
+    SELECT 1 FROM issue hidden_issue
+    WHERE hidden_issue.id = mmx_run_score.issue_id
+      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($6::uuid[])
+  ))
+  AND ($7::uuid[] IS NULL OR mmx_run_score.issue_id = ANY($7::uuid[]))
+  AND ($8::uuid[] IS NULL OR mmx_run_score.task_id = ANY($8::uuid[]))
+ORDER BY mmx_run_score.created_at DESC
+LIMIT $9::int
 `
 
 type ListMmxRunScoresParams struct {
-	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
-	IssueID        pgtype.UUID        `json:"issue_id"`
-	AgentRole      pgtype.Text        `json:"agent_role"`
-	ComplexityTier pgtype.Text        `json:"complexity_tier"`
-	Since          pgtype.Timestamptz `json:"since"`
-	LimitCount     int32              `json:"limit_count"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	AgentRole        pgtype.Text        `json:"agent_role"`
+	ComplexityTier   pgtype.Text        `json:"complexity_tier"`
+	Since            pgtype.Timestamptz `json:"since"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	IssueIds         []pgtype.UUID      `json:"issue_ids"`
+	TaskIds          []pgtype.UUID      `json:"task_ids"`
+	LimitCount       int32              `json:"limit_count"`
 }
 
 func (q *Queries) ListMmxRunScores(ctx context.Context, arg ListMmxRunScoresParams) ([]MmxRunScore, error) {
@@ -224,6 +234,9 @@ func (q *Queries) ListMmxRunScores(ctx context.Context, arg ListMmxRunScoresPara
 		arg.AgentRole,
 		arg.ComplexityTier,
 		arg.Since,
+		arg.HiddenProjectIds,
+		arg.IssueIds,
+		arg.TaskIds,
 		arg.LimitCount,
 	)
 	if err != nil {
@@ -318,15 +331,21 @@ SELECT
     count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
     count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs
 FROM mmx_run_score
-WHERE workspace_id = $1
-  AND created_at >= $2
+WHERE mmx_run_score.workspace_id = $1
+  AND mmx_run_score.created_at >= $2
+  AND ($3::uuid[] IS NULL OR NOT EXISTS (
+    SELECT 1 FROM issue hidden_issue
+    WHERE hidden_issue.id = mmx_run_score.issue_id
+      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])
+  ))
 GROUP BY complexity_tier
 ORDER BY complexity_tier
 `
 
 type RsiRollupParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
 }
 
 type RsiRollupRow struct {
@@ -339,7 +358,7 @@ type RsiRollupRow struct {
 }
 
 func (q *Queries) RsiRollup(ctx context.Context, arg RsiRollupParams) ([]RsiRollupRow, error) {
-	rows, err := q.db.Query(ctx, rsiRollup, arg.WorkspaceID, arg.CreatedAt)
+	rows, err := q.db.Query(ctx, rsiRollup, arg.WorkspaceID, arg.CreatedAt, arg.HiddenProjectIds)
 	if err != nil {
 		return nil, err
 	}
@@ -371,11 +390,21 @@ SELECT
     (jsonb_object_keys(tools_used_json)) AS name,
     count(*)::bigint AS runs
 FROM mmx_run_score
-WHERE workspace_id = $1
+WHERE mmx_run_score.workspace_id = $1
+  AND ($2::uuid[] IS NULL OR NOT EXISTS (
+    SELECT 1 FROM issue hidden_issue
+    WHERE hidden_issue.id = mmx_run_score.issue_id
+      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($2::uuid[])
+  ))
 GROUP BY 1, 2
 ORDER BY runs DESC
 LIMIT 50
 `
+
+type SkillToolUsageParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
 
 type SkillToolUsageRow struct {
 	Kind string `json:"kind"`
@@ -383,8 +412,8 @@ type SkillToolUsageRow struct {
 	Runs int64  `json:"runs"`
 }
 
-func (q *Queries) SkillToolUsage(ctx context.Context, workspaceID pgtype.UUID) ([]SkillToolUsageRow, error) {
-	rows, err := q.db.Query(ctx, skillToolUsage, workspaceID)
+func (q *Queries) SkillToolUsage(ctx context.Context, arg SkillToolUsageParams) ([]SkillToolUsageRow, error) {
+	rows, err := q.db.Query(ctx, skillToolUsage, arg.WorkspaceID, arg.HiddenProjectIds)
 	if err != nil {
 		return nil, err
 	}
@@ -652,6 +681,7 @@ ON CONFLICT (issue_id) DO UPDATE SET
     locked_at = COALESCE(mmx_task_intake.locked_at, EXCLUDED.locked_at),
     source = EXCLUDED.source,
     updated_at = now()
+WHERE mmx_task_intake.locked_at IS NULL
 RETURNING id, issue_id, complexity_tier, complexity_score, scope_repos, scope_layer,
     scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens,
     expected_turns, expected_handoffs, locked_at, source, created_at, updated_at

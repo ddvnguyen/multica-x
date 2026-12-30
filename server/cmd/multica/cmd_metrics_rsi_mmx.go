@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -70,7 +72,10 @@ func runMetricsRsiRollup(cmd *cobra.Command, args []string) error {
 	defer cancel()
 	path := fmt.Sprintf("/api/workspaces/%s/metrics/rsi-rollup", client.WorkspaceID)
 	if v, _ := cmd.Flags().GetString("since"); v != "" {
-		path += "?since=" + v
+		// M-1278: URL-escape query values instead of concatenating raw.
+		q := url.Values{}
+		q.Set("since", v)
+		path += "?" + q.Encode()
 	}
 	var out map[string]any
 	if err := client.GetJSON(ctx, path, &out); err != nil {
@@ -96,16 +101,20 @@ func runMetricsRunScores(cmd *cobra.Command, args []string) error {
 	defer cancel()
 	limit, _ := cmd.Flags().GetInt("limit")
 	summaryOnly, _ := cmd.Flags().GetBool("summary-only")
-	path := fmt.Sprintf("/api/workspaces/%s/metrics/run-scores?limit=%d&summary_only=%t", client.WorkspaceID, limit, summaryOnly)
+	// M-1278: build the query with url.Values so filter values are escaped.
+	q := url.Values{}
+	q.Set("limit", strconv.Itoa(limit))
+	q.Set("summary_only", strconv.FormatBool(summaryOnly))
 	if v, _ := cmd.Flags().GetString("issue-id"); v != "" {
-		path += "&issue_id=" + v
+		q.Set("issue_id", v)
 	}
 	if v, _ := cmd.Flags().GetString("role"); v != "" {
-		path += "&role=" + v
+		q.Set("role", v)
 	}
 	if v, _ := cmd.Flags().GetString("complexity"); v != "" {
-		path += "&complexity=" + v
+		q.Set("complexity", v)
 	}
+	path := fmt.Sprintf("/api/workspaces/%s/metrics/run-scores?%s", client.WorkspaceID, q.Encode())
 	var out map[string]any
 	if err := client.GetJSON(ctx, path, &out); err != nil {
 		return err
@@ -139,8 +148,9 @@ func runIssueIntake(cmd *cobra.Command, args []string) error {
 		"scope_ac_count":  acCount,
 		"scope_layer":     layer,
 	}
-	path := fmt.Sprintf("/api/workspaces/%s/issues/%s/intake", client.WorkspaceID, args[0])
-	// Actually intake route is /api/workspaces/{ws}/issues/{issueId}/intake? Check router: routes registered on workspace router with /issues/{issueId}/intake
+	// M-1278: escape the path segment; the server accepts issue UUIDs and
+	// human-readable identifiers (e.g. M-1278).
+	path := fmt.Sprintf("/api/workspaces/%s/issues/%s/intake", client.WorkspaceID, url.PathEscape(args[0]))
 	var out map[string]any
 	if err := client.PutJSON(ctx, path, body, &out); err != nil {
 		return err
