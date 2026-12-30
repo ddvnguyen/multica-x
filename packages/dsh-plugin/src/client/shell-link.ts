@@ -109,9 +109,11 @@ export interface FolderSelectionInput {
  * route is showing, the project the issue on screen belongs to, the single
  * project the board/list filter names, then the host's default folder.
  *
- * A project named by the route is explicit intent, so one without a folder is
- * reported as such rather than silently replaced by another rung — the header
- * would otherwise open a folder that contradicts the page on screen. The two
+ * A project named by the route is explicit intent, so another project's folder
+ * never replaces it. One known to have no folder opens the host's default —
+ * the toggle's title names that path — and is disabled only when the host has
+ * none. While its resources are still unknown nothing opens, so a press cannot
+ * land on the default just before the project's own folder arrives. The two
  * derived rungs are context, not intent: when their project has no folder the
  * chain keeps going, and if nothing resolves the missing-folder copy names the
  * project that had no folder.
@@ -134,6 +136,10 @@ export function folderForSelection(input: FolderSelectionInput): {
     if (!known) return { folder: null, reason: "no-folder" };
     const picked = folderOf(input.projectId);
     if (picked !== null) return { folder: picked, reason: "project" };
+    const hostDefault = input.workspaceFolder.trim();
+    if (input.resourceFor(input.projectId) === null && hostDefault !== "") {
+      return { folder: hostDefault, reason: "default" };
+    }
     return { folder: null, reason: "project-no-folder" };
   }
 
