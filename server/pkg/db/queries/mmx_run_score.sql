@@ -49,7 +49,7 @@ INSERT INTO mmx_run_score (
     identity_behavior_json, identity_score,
     outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
-    model_adj_score, model_fit, fast_path
+    model_adj_score, model_fit, fast_path, scored_at, scoring_version
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
     $12, $13, $14,
@@ -59,7 +59,7 @@ INSERT INTO mmx_run_score (
     $38, $39, $40, $41, $42, $43,
     $44, $45, $46,
     $47, $48,
-    $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61
+    $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, now(), $62
 )
 ON CONFLICT (task_id) DO UPDATE SET
     issue_id = EXCLUDED.issue_id,
@@ -122,6 +122,8 @@ ON CONFLICT (task_id) DO UPDATE SET
     model_adj_score = EXCLUDED.model_adj_score,
     model_fit = EXCLUDED.model_fit,
     fast_path = EXCLUDED.fast_path,
+    scored_at = EXCLUDED.scored_at,
+    scoring_version = EXCLUDED.scoring_version,
     updated_at = now()
 RETURNING id;
 
@@ -227,3 +229,72 @@ DELETE FROM mmx_task_intake WHERE issue_id = $1;
 
 -- name: DeleteMmxTaskIntakesByWorkspace :exec
 DELETE FROM mmx_task_intake WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1);
+
+-- name: LockMmxTaskIntakeForIssue :one
+-- M-1279 intake lock, run on issue -> in_progress. Only an existing intake row
+-- is locked; its values are kept as saved. locked_at is set once and never moved.
+UPDATE mmx_task_intake
+SET locked_at = COALESCE(locked_at, now()), updated_at = now()
+WHERE issue_id = $1
+RETURNING *;
+
+-- name: ListMmxRunScoreCandidates :many
+-- Terminal, issue-bound tasks finished at or after :since that have no score
+-- row yet. Issueless tasks are excluded here: their rows would have no project
+-- to filter visibility by (see M-1278 private-project carry-over).
+SELECT t.id AS task_id, t.issue_id, t.agent_id, t.runtime_id, t.status,
+    t.error, t.failure_reason, t.created_at, t.dispatched_at, t.started_at,
+    t.completed_at, i.workspace_id
+FROM agent_task_queue t
+JOIN issue i ON i.id = t.issue_id
+WHERE t.status IN ('completed', 'failed', 'cancelled')
+  AND t.issue_id IS NOT NULL
+  AND t.completed_at >= sqlc.arg('since')::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM mmx_run_score s WHERE s.task_id = t.id)
+ORDER BY t.completed_at ASC
+LIMIT sqlc.arg('max_rows')::int;
+
+-- name: GetMmxTaskUsageTotals :one
+SELECT COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(SUM(cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(SUM(cache_write_tokens), 0)::bigint AS cache_write_tokens,
+    COALESCE(SUM(cost_usd_ticks), 0)::bigint AS cost_usd_ticks,
+    COUNT(cost_usd_ticks)::bigint AS priced_rows,
+    COUNT(*)::bigint AS usage_rows,
+    COALESCE((
+        SELECT u.model FROM task_usage u WHERE u.task_id = $1
+        ORDER BY (u.input_tokens + u.output_tokens) DESC, u.model LIMIT 1
+    ), '')::text AS model
+FROM task_usage
+WHERE task_id = $1;
+
+-- name: GetMmxTaskMessageStats :one
+SELECT COUNT(*)::bigint AS total_messages,
+    COUNT(*) FILTER (WHERE type = 'text')::bigint AS text_messages,
+    COUNT(*) FILTER (WHERE type = 'tool-use')::bigint AS tool_calls,
+    MIN(created_at) FILTER (WHERE type IN ('text', 'thinking', 'tool-use'))::timestamptz AS first_output_at
+FROM task_message
+WHERE task_id = $1;
+
+-- name: ListMmxTaskToolUseCounts :many
+SELECT COALESCE(tool, '')::text AS tool, COUNT(*)::bigint AS calls
+FROM task_message
+WHERE task_id = $1 AND type = 'tool-use'
+GROUP BY tool
+ORDER BY tool;
+
+-- name: GetMmxTaskStepStats :one
+SELECT COUNT(DISTINCT step_index)::bigint AS turns,
+    COUNT(*) FILTER (WHERE event_kind = 'compaction')::bigint AS compactions,
+    COUNT(*)::bigint AS step_rows
+FROM task_step_telemetry
+WHERE task_id = $1;
+
+-- name: GetMmxModelQualityByModel :one
+-- Q_m for a model name. Several tiers can name one model; the highest rated
+-- quality wins so the expected-score baseline never under-states the model.
+SELECT quality FROM model_tier
+WHERE workspace_id = $1 AND model = $2 AND enabled AND quality IS NOT NULL
+ORDER BY quality DESC
+LIMIT 1;

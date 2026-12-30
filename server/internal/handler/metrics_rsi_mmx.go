@@ -59,7 +59,7 @@ func (h *Handler) getMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 		"scope_ac_count":        row.ScopeAcCount,
 		"scope_est_files":       row.ScopeEstFiles,
 		"expected_worktime_min": row.ExpectedWorktimeMin,
-		"expected_eff_tokens":   row.ExpectedEffTokens,
+		"expected_eff_tokens":   nullableInt8(row.ExpectedEffTokens),
 		"expected_turns":        row.ExpectedTurns,
 		"expected_handoffs":     row.ExpectedHandoffs,
 		"locked_at":             timestamptzString(row.LockedAt),
@@ -99,11 +99,15 @@ func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 		in := service.ComputeIntake(uuidToString(issueID), req.ScopeLayer, req.ScopeACCount, req.ScopeEstFiles, req.ScopeRepos)
 		tier = in.ComplexityTier
 	}
+	// No tier means no scope information. Do not invent C1 or C3 here: the
+	// intake row needs a real tier, so an empty body is rejected.
 	if tier == "" {
-		tier = "C3"
+		writeError(w, http.StatusBadRequest, "complexity_tier, complexity, or scope fields are required")
+		return
 	}
 	in := service.IntakeForTier(tier, uuidToString(issueID), req.ScopeLayer, req.ScopeACCount, req.ScopeEstFiles, req.ScopeRepos)
-	locked := pgtype.Timestamptz{Time: time.Now(), Valid: true}
+	// A manual PUT saves unlocked. Only the in_progress hook stamps locked_at.
+	var unlocked pgtype.Timestamptz
 	row, err := h.Queries.UpsertMmxTaskIntake(r.Context(), db.UpsertMmxTaskIntakeParams{
 		IssueID:             issueID,
 		ComplexityTier:      in.ComplexityTier,
@@ -113,10 +117,10 @@ func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 		ScopeAcCount:        int32(in.ScopeACCount),
 		ScopeEstFiles:       int32(in.ScopeEstFiles),
 		ExpectedWorktimeMin: in.ExpectedWorktimeMin,
-		ExpectedEffTokens:   in.ExpectedEffTokens,
+		ExpectedEffTokens:   int8Param(in.ExpectedEffTokens),
 		ExpectedTurns:       int32(in.ExpectedTurns),
 		ExpectedHandoffs:    int32(in.ExpectedHandoffs),
-		LockedAt:            locked,
+		LockedAt:            unlocked,
 		Source:              "manual",
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -291,16 +295,16 @@ func (h *Handler) listMmxRunScores(w http.ResponseWriter, r *http.Request) {
 			"task_id":         uuidToString(row.TaskID),
 			"issue_id":        uuidToStringPtr(row.IssueID),
 			"workspace_id":    uuidToString(row.WorkspaceID),
-			"agent_role":      row.AgentRole,
-			"model_quality":   row.ModelQuality,
-			"complexity_tier": row.ComplexityTier,
-			"raw_score":       row.RawScore,
-			"expected_score":  row.ExpectedScore,
-			"harness_lift":    row.HarnessLift,
-			"model_adj_score": row.ModelAdjScore,
-			"model_fit":       row.ModelFit,
+			"agent_role":      nullableText(row.AgentRole),
+			"model_quality":   nullableText(row.ModelQuality),
+			"complexity_tier": nullableText(row.ComplexityTier),
+			"raw_score":       nullableInt4(row.RawScore),
+			"expected_score":  nullableInt4(row.ExpectedScore),
+			"harness_lift":    nullableInt4(row.HarnessLift),
+			"model_adj_score": nullableInt4(row.ModelAdjScore),
+			"model_fit":       nullableText(row.ModelFit),
 			"infra_failure":   row.InfraFailure,
-			"identity_score":  row.IdentityScore,
+			"identity_score":  nullableInt4(row.IdentityScore),
 			"created_at":      row.CreatedAt.Time.Format(time.RFC3339),
 		}
 		if !summaryOnly {
@@ -308,10 +312,10 @@ func (h *Handler) listMmxRunScores(w http.ResponseWriter, r *http.Request) {
 			// base64-encodes them. json.RawMessage embeds the JSON as-is.
 			m["tools_used_json"] = json.RawMessage(row.ToolsUsedJson)
 			m["identity_behavior_json"] = json.RawMessage(row.IdentityBehaviorJson)
-			m["total_tool_calls"] = row.TotalToolCalls
-			m["tool_error_rate"] = row.ToolErrorRate
-			m["skills_injected"] = row.SkillsInjected
-			m["skills_loaded"] = row.SkillsLoaded
+			m["total_tool_calls"] = nullableInt4(row.TotalToolCalls)
+			m["tool_error_rate"] = nullableFloat8(row.ToolErrorRate)
+			m["skills_injected"] = nullableInt4(row.SkillsInjected)
+			m["skills_loaded"] = nullableInt4(row.SkillsLoaded)
 		}
 		out = append(out, m)
 	}
@@ -349,10 +353,10 @@ func (h *Handler) skillToolUsage(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		var injectedRuns, loadedRuns int64
 		for _, sc := range scores {
-			if sc.SkillsInjected > 0 {
+			if sc.SkillsInjected.Valid && sc.SkillsInjected.Int32 > 0 {
 				injectedRuns++
 			}
-			if sc.SkillsLoaded > 0 {
+			if sc.SkillsLoaded.Valid && sc.SkillsLoaded.Int32 > 0 {
 				loadedRuns++
 			}
 		}
@@ -391,4 +395,49 @@ func batchUUIDQueryValues(r *http.Request, name string) []string {
 		}
 	}
 	return out
+}
+
+// nullableInt8 / nullableInt4 / nullableFloat8 / nullableText / nullableBool
+// render a nullable column as JSON null when it was never sourced.
+func nullableInt8(v pgtype.Int8) any {
+	if !v.Valid {
+		return nil
+	}
+	return v.Int64
+}
+
+func nullableInt4(v pgtype.Int4) any {
+	if !v.Valid {
+		return nil
+	}
+	return v.Int32
+}
+
+func nullableFloat8(v pgtype.Float8) any {
+	if !v.Valid {
+		return nil
+	}
+	return v.Float64
+}
+
+func nullableText(v pgtype.Text) any {
+	if !v.Valid {
+		return nil
+	}
+	return v.String
+}
+
+func nullableBool(v pgtype.Bool) any {
+	if !v.Valid {
+		return nil
+	}
+	return v.Bool
+}
+
+// int8Param maps an optional expected value onto a nullable parameter.
+func int8Param(v *int64) pgtype.Int8 {
+	if v == nil {
+		return pgtype.Int8{}
+	}
+	return pgtype.Int8{Int64: *v, Valid: true}
 }

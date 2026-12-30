@@ -1,0 +1,37 @@
+[
+  {
+    "name": "c3_partial_progress_good_fit",
+    "input": {"tier": "C3", "outcome": "partial_progress", "expected_worktime_min": 45, "active_worktime_sec": 1800, "expected_turns": 30, "turns_count": 20, "tool_error_rate": 0.1, "ac_evidence": 0.8, "ci_first_pass": true, "tests_executed": 0.5, "model_quality": 70},
+    "want": {"raw_score": 81, "expected_score": 69, "harness_lift": 12, "model_adj_score": 82, "model_fit": "good_fit"}
+  },
+  {
+    "name": "c5_agent_failure_under_provisioned",
+    "input": {"tier": "C5", "outcome": "agent_failure", "expected_worktime_min": 150, "model_quality": 55},
+    "want": {"raw_score": 0, "expected_score": 48, "harness_lift": -48, "model_adj_score": 22, "model_fit": "under_provisioned"}
+  },
+  {
+    "name": "c1_clean_pass_over_provisioned",
+    "input": {"tier": "C1", "outcome": "clean_pass", "expected_worktime_min": 8, "active_worktime_sec": 300, "expected_turns": 6, "turns_count": 4, "tool_error_rate": 0, "repeat_tool_loops": 0, "ac_evidence": 1, "ci_first_pass": true, "tests_executed": 1, "model_quality": 75},
+    "want": {"raw_score": 100, "expected_score": 85, "harness_lift": 15, "model_adj_score": 85, "model_fit": "over_provisioned"}
+  },
+  {
+    "name": "c4_unknown_quality_no_expected_or_lift",
+    "input": {"tier": "C4", "outcome": "agent_failure", "expected_worktime_min": 90, "active_worktime_sec": 3600, "expected_turns": 50, "turns_count": 60, "tool_error_rate": 0.3, "repeat_tool_loops": 2},
+    "want": {"raw_score": 27, "expected_score": null, "harness_lift": null, "model_adj_score": null, "model_fit": ""}
+  },
+  {
+    "name": "no_outcome_no_score",
+    "input": {"tier": "C2", "outcome": ""},
+    "want": {"raw_score": null, "expected_score": null, "harness_lift": null, "model_adj_score": null, "model_fit": ""}
+  },
+  {
+    "name": "infra_failure_excluded",
+    "input": {"tier": "C3", "outcome": "agent_failure", "infra": true, "model_quality": 70},
+    "want": {"raw_score": null, "expected_score": null, "harness_lift": null, "model_adj_score": null, "model_fit": ""}
+  },
+  {
+    "name": "no_tier_outcome_only",
+    "input": {"tier": "", "outcome": "no_op"},
+    "want": {"raw_score": 25, "expected_score": null, "harness_lift": null, "model_adj_score": null, "model_fit": ""}
+  }
+]

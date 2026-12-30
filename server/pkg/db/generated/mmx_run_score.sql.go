@@ -56,6 +56,27 @@ func (q *Queries) DeleteMmxTaskIntakesByWorkspace(ctx context.Context, workspace
 	return err
 }
 
+const getMmxModelQualityByModel = `-- name: GetMmxModelQualityByModel :one
+SELECT quality FROM model_tier
+WHERE workspace_id = $1 AND model = $2 AND enabled AND quality IS NOT NULL
+ORDER BY quality DESC
+LIMIT 1
+`
+
+type GetMmxModelQualityByModelParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Model       string      `json:"model"`
+}
+
+// Q_m for a model name. Several tiers can name one model; the highest rated
+// quality wins so the expected-score baseline never under-states the model.
+func (q *Queries) GetMmxModelQualityByModel(ctx context.Context, arg GetMmxModelQualityByModelParams) (pgtype.Int4, error) {
+	row := q.db.QueryRow(ctx, getMmxModelQualityByModel, arg.WorkspaceID, arg.Model)
+	var quality pgtype.Int4
+	err := row.Scan(&quality)
+	return quality, err
+}
+
 const getMmxRunScoreByTask = `-- name: GetMmxRunScoreByTask :one
 SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, tier_id,
     model_id, model_quality, warm_session, complexity_tier,
@@ -77,9 +98,76 @@ FROM mmx_run_score
 WHERE task_id = $1
 `
 
-func (q *Queries) GetMmxRunScoreByTask(ctx context.Context, taskID pgtype.UUID) (MmxRunScore, error) {
+type GetMmxRunScoreByTaskRow struct {
+	ID                    pgtype.UUID        `json:"id"`
+	TaskID                pgtype.UUID        `json:"task_id"`
+	IssueID               pgtype.UUID        `json:"issue_id"`
+	WorkspaceID           pgtype.UUID        `json:"workspace_id"`
+	AgentID               pgtype.UUID        `json:"agent_id"`
+	AgentRole             pgtype.Text        `json:"agent_role"`
+	RuntimeID             pgtype.UUID        `json:"runtime_id"`
+	TierID                pgtype.UUID        `json:"tier_id"`
+	ModelID               pgtype.Text        `json:"model_id"`
+	ModelQuality          pgtype.Text        `json:"model_quality"`
+	WarmSession           pgtype.Bool        `json:"warm_session"`
+	ComplexityTier        pgtype.Text        `json:"complexity_tier"`
+	InitHash              pgtype.Text        `json:"init_hash"`
+	ContextManifestJson   []byte             `json:"context_manifest_json"`
+	DigestBypassOk        pgtype.Bool        `json:"digest_bypass_ok"`
+	QueueWaitSec          pgtype.Float8      `json:"queue_wait_sec"`
+	WallClockSec          pgtype.Float8      `json:"wall_clock_sec"`
+	ActiveWorktimeSec     pgtype.Float8      `json:"active_worktime_sec"`
+	TimeToFirstOutputSec  pgtype.Float8      `json:"time_to_first_output_sec"`
+	WorktimeRatio         pgtype.Float8      `json:"worktime_ratio"`
+	LeaseExtensionsCount  pgtype.Int4        `json:"lease_extensions_count"`
+	InputTokens           pgtype.Int8        `json:"input_tokens"`
+	OutputTokens          pgtype.Int8        `json:"output_tokens"`
+	CacheReadTokens       pgtype.Int8        `json:"cache_read_tokens"`
+	CacheWriteTokens      pgtype.Int8        `json:"cache_write_tokens"`
+	CacheHitRatio         pgtype.Float8      `json:"cache_hit_ratio"`
+	EffectiveTokens       pgtype.Int8        `json:"effective_tokens"`
+	CostUsdEst            pgtype.Float8      `json:"cost_usd_est"`
+	CostModel             pgtype.Text        `json:"cost_model"`
+	CostPerComplexity     pgtype.Float8      `json:"cost_per_complexity"`
+	InitContextTokens     pgtype.Int8        `json:"init_context_tokens"`
+	InitBudgetOk          pgtype.Bool        `json:"init_budget_ok"`
+	ContextPeakPct        pgtype.Float8      `json:"context_peak_pct"`
+	TurnsCount            pgtype.Int4        `json:"turns_count"`
+	StepsCount            pgtype.Int4        `json:"steps_count"`
+	TurnsRatio            pgtype.Float8      `json:"turns_ratio"`
+	CompactionCount       pgtype.Int4        `json:"compaction_count"`
+	SubagentSpawns        pgtype.Int4        `json:"subagent_spawns"`
+	ToolsUsedJson         []byte             `json:"tools_used_json"`
+	McpServersUsed        []string           `json:"mcp_servers_used"`
+	TotalToolCalls        pgtype.Int4        `json:"total_tool_calls"`
+	ToolErrorCount        pgtype.Int4        `json:"tool_error_count"`
+	ToolErrorRate         pgtype.Float8      `json:"tool_error_rate"`
+	RepeatToolLoops       pgtype.Int4        `json:"repeat_tool_loops"`
+	SkillsInjected        pgtype.Int4        `json:"skills_injected"`
+	SkillsLoaded          pgtype.Int4        `json:"skills_loaded"`
+	SkillUtilizationRatio pgtype.Float8      `json:"skill_utilization_ratio"`
+	IdentityBehaviorJson  []byte             `json:"identity_behavior_json"`
+	IdentityScore         pgtype.Int4        `json:"identity_score"`
+	OutcomeClass          pgtype.Text        `json:"outcome_class"`
+	InfraFailure          bool               `json:"infra_failure"`
+	CiFirstPass           pgtype.Bool        `json:"ci_first_pass"`
+	AcEvidenceRatio       pgtype.Float8      `json:"ac_evidence_ratio"`
+	TestsExecutedRatio    pgtype.Float8      `json:"tests_executed_ratio"`
+	HandoffsCount         pgtype.Int4        `json:"handoffs_count"`
+	RetroAdjustment       pgtype.Int4        `json:"retro_adjustment"`
+	RawScore              pgtype.Int4        `json:"raw_score"`
+	ExpectedScore         pgtype.Int4        `json:"expected_score"`
+	HarnessLift           pgtype.Int4        `json:"harness_lift"`
+	ModelAdjScore         pgtype.Int4        `json:"model_adj_score"`
+	ModelFit              pgtype.Text        `json:"model_fit"`
+	FastPath              bool               `json:"fast_path"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) GetMmxRunScoreByTask(ctx context.Context, taskID pgtype.UUID) (GetMmxRunScoreByTaskRow, error) {
 	row := q.db.QueryRow(ctx, getMmxRunScoreByTask, taskID)
-	var i MmxRunScore
+	var i GetMmxRunScoreByTaskRow
 	err := row.Scan(
 		&i.ID,
 		&i.TaskID,
@@ -181,6 +269,168 @@ func (q *Queries) GetMmxTaskIntakeByIssue(ctx context.Context, issueID pgtype.UU
 	return i, err
 }
 
+const getMmxTaskMessageStats = `-- name: GetMmxTaskMessageStats :one
+SELECT COUNT(*)::bigint AS total_messages,
+    COUNT(*) FILTER (WHERE type = 'text')::bigint AS text_messages,
+    COUNT(*) FILTER (WHERE type = 'tool-use')::bigint AS tool_calls,
+    MIN(created_at) FILTER (WHERE type IN ('text', 'thinking', 'tool-use'))::timestamptz AS first_output_at
+FROM task_message
+WHERE task_id = $1
+`
+
+type GetMmxTaskMessageStatsRow struct {
+	TotalMessages int64              `json:"total_messages"`
+	TextMessages  int64              `json:"text_messages"`
+	ToolCalls     int64              `json:"tool_calls"`
+	FirstOutputAt pgtype.Timestamptz `json:"first_output_at"`
+}
+
+func (q *Queries) GetMmxTaskMessageStats(ctx context.Context, taskID pgtype.UUID) (GetMmxTaskMessageStatsRow, error) {
+	row := q.db.QueryRow(ctx, getMmxTaskMessageStats, taskID)
+	var i GetMmxTaskMessageStatsRow
+	err := row.Scan(
+		&i.TotalMessages,
+		&i.TextMessages,
+		&i.ToolCalls,
+		&i.FirstOutputAt,
+	)
+	return i, err
+}
+
+const getMmxTaskStepStats = `-- name: GetMmxTaskStepStats :one
+SELECT COUNT(DISTINCT step_index)::bigint AS turns,
+    COUNT(*) FILTER (WHERE event_kind = 'compaction')::bigint AS compactions,
+    COUNT(*)::bigint AS step_rows
+FROM task_step_telemetry
+WHERE task_id = $1
+`
+
+type GetMmxTaskStepStatsRow struct {
+	Turns       int64 `json:"turns"`
+	Compactions int64 `json:"compactions"`
+	StepRows    int64 `json:"step_rows"`
+}
+
+func (q *Queries) GetMmxTaskStepStats(ctx context.Context, taskID pgtype.UUID) (GetMmxTaskStepStatsRow, error) {
+	row := q.db.QueryRow(ctx, getMmxTaskStepStats, taskID)
+	var i GetMmxTaskStepStatsRow
+	err := row.Scan(&i.Turns, &i.Compactions, &i.StepRows)
+	return i, err
+}
+
+const getMmxTaskUsageTotals = `-- name: GetMmxTaskUsageTotals :one
+SELECT COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(SUM(cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(SUM(cache_write_tokens), 0)::bigint AS cache_write_tokens,
+    COALESCE(SUM(cost_usd_ticks), 0)::bigint AS cost_usd_ticks,
+    COUNT(cost_usd_ticks)::bigint AS priced_rows,
+    COUNT(*)::bigint AS usage_rows,
+    COALESCE((
+        SELECT u.model FROM task_usage u WHERE u.task_id = $1
+        ORDER BY (u.input_tokens + u.output_tokens) DESC, u.model LIMIT 1
+    ), '')::text AS model
+FROM task_usage
+WHERE task_id = $1
+`
+
+type GetMmxTaskUsageTotalsRow struct {
+	InputTokens      int64  `json:"input_tokens"`
+	OutputTokens     int64  `json:"output_tokens"`
+	CacheReadTokens  int64  `json:"cache_read_tokens"`
+	CacheWriteTokens int64  `json:"cache_write_tokens"`
+	CostUsdTicks     int64  `json:"cost_usd_ticks"`
+	PricedRows       int64  `json:"priced_rows"`
+	UsageRows        int64  `json:"usage_rows"`
+	Model            string `json:"model"`
+}
+
+func (q *Queries) GetMmxTaskUsageTotals(ctx context.Context, taskID pgtype.UUID) (GetMmxTaskUsageTotalsRow, error) {
+	row := q.db.QueryRow(ctx, getMmxTaskUsageTotals, taskID)
+	var i GetMmxTaskUsageTotalsRow
+	err := row.Scan(
+		&i.InputTokens,
+		&i.OutputTokens,
+		&i.CacheReadTokens,
+		&i.CacheWriteTokens,
+		&i.CostUsdTicks,
+		&i.PricedRows,
+		&i.UsageRows,
+		&i.Model,
+	)
+	return i, err
+}
+
+const listMmxRunScoreCandidates = `-- name: ListMmxRunScoreCandidates :many
+SELECT t.id AS task_id, t.issue_id, t.agent_id, t.runtime_id, t.status,
+    t.error, t.failure_reason, t.created_at, t.dispatched_at, t.started_at,
+    t.completed_at, i.workspace_id
+FROM agent_task_queue t
+JOIN issue i ON i.id = t.issue_id
+WHERE t.status IN ('completed', 'failed', 'cancelled')
+  AND t.issue_id IS NOT NULL
+  AND t.completed_at >= $1::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM mmx_run_score s WHERE s.task_id = t.id)
+ORDER BY t.completed_at ASC
+LIMIT $2::int
+`
+
+type ListMmxRunScoreCandidatesParams struct {
+	Since   pgtype.Timestamptz `json:"since"`
+	MaxRows int32              `json:"max_rows"`
+}
+
+type ListMmxRunScoreCandidatesRow struct {
+	TaskID        pgtype.UUID        `json:"task_id"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	AgentID       pgtype.UUID        `json:"agent_id"`
+	RuntimeID     pgtype.UUID        `json:"runtime_id"`
+	Status        string             `json:"status"`
+	Error         pgtype.Text        `json:"error"`
+	FailureReason pgtype.Text        `json:"failure_reason"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	DispatchedAt  pgtype.Timestamptz `json:"dispatched_at"`
+	StartedAt     pgtype.Timestamptz `json:"started_at"`
+	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+}
+
+// Terminal, issue-bound tasks finished at or after :since that have no score
+// row yet. Issueless tasks are excluded here: their rows would have no project
+// to filter visibility by (see M-1278 private-project carry-over).
+func (q *Queries) ListMmxRunScoreCandidates(ctx context.Context, arg ListMmxRunScoreCandidatesParams) ([]ListMmxRunScoreCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listMmxRunScoreCandidates, arg.Since, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMmxRunScoreCandidatesRow{}
+	for rows.Next() {
+		var i ListMmxRunScoreCandidatesRow
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.IssueID,
+			&i.AgentID,
+			&i.RuntimeID,
+			&i.Status,
+			&i.Error,
+			&i.FailureReason,
+			&i.CreatedAt,
+			&i.DispatchedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.WorkspaceID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMmxRunScores = `-- name: ListMmxRunScores :many
 SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, tier_id,
     model_id, model_quality, warm_session, complexity_tier,
@@ -227,7 +477,74 @@ type ListMmxRunScoresParams struct {
 	LimitCount       int32              `json:"limit_count"`
 }
 
-func (q *Queries) ListMmxRunScores(ctx context.Context, arg ListMmxRunScoresParams) ([]MmxRunScore, error) {
+type ListMmxRunScoresRow struct {
+	ID                    pgtype.UUID        `json:"id"`
+	TaskID                pgtype.UUID        `json:"task_id"`
+	IssueID               pgtype.UUID        `json:"issue_id"`
+	WorkspaceID           pgtype.UUID        `json:"workspace_id"`
+	AgentID               pgtype.UUID        `json:"agent_id"`
+	AgentRole             pgtype.Text        `json:"agent_role"`
+	RuntimeID             pgtype.UUID        `json:"runtime_id"`
+	TierID                pgtype.UUID        `json:"tier_id"`
+	ModelID               pgtype.Text        `json:"model_id"`
+	ModelQuality          pgtype.Text        `json:"model_quality"`
+	WarmSession           pgtype.Bool        `json:"warm_session"`
+	ComplexityTier        pgtype.Text        `json:"complexity_tier"`
+	InitHash              pgtype.Text        `json:"init_hash"`
+	ContextManifestJson   []byte             `json:"context_manifest_json"`
+	DigestBypassOk        pgtype.Bool        `json:"digest_bypass_ok"`
+	QueueWaitSec          pgtype.Float8      `json:"queue_wait_sec"`
+	WallClockSec          pgtype.Float8      `json:"wall_clock_sec"`
+	ActiveWorktimeSec     pgtype.Float8      `json:"active_worktime_sec"`
+	TimeToFirstOutputSec  pgtype.Float8      `json:"time_to_first_output_sec"`
+	WorktimeRatio         pgtype.Float8      `json:"worktime_ratio"`
+	LeaseExtensionsCount  pgtype.Int4        `json:"lease_extensions_count"`
+	InputTokens           pgtype.Int8        `json:"input_tokens"`
+	OutputTokens          pgtype.Int8        `json:"output_tokens"`
+	CacheReadTokens       pgtype.Int8        `json:"cache_read_tokens"`
+	CacheWriteTokens      pgtype.Int8        `json:"cache_write_tokens"`
+	CacheHitRatio         pgtype.Float8      `json:"cache_hit_ratio"`
+	EffectiveTokens       pgtype.Int8        `json:"effective_tokens"`
+	CostUsdEst            pgtype.Float8      `json:"cost_usd_est"`
+	CostModel             pgtype.Text        `json:"cost_model"`
+	CostPerComplexity     pgtype.Float8      `json:"cost_per_complexity"`
+	InitContextTokens     pgtype.Int8        `json:"init_context_tokens"`
+	InitBudgetOk          pgtype.Bool        `json:"init_budget_ok"`
+	ContextPeakPct        pgtype.Float8      `json:"context_peak_pct"`
+	TurnsCount            pgtype.Int4        `json:"turns_count"`
+	StepsCount            pgtype.Int4        `json:"steps_count"`
+	TurnsRatio            pgtype.Float8      `json:"turns_ratio"`
+	CompactionCount       pgtype.Int4        `json:"compaction_count"`
+	SubagentSpawns        pgtype.Int4        `json:"subagent_spawns"`
+	ToolsUsedJson         []byte             `json:"tools_used_json"`
+	McpServersUsed        []string           `json:"mcp_servers_used"`
+	TotalToolCalls        pgtype.Int4        `json:"total_tool_calls"`
+	ToolErrorCount        pgtype.Int4        `json:"tool_error_count"`
+	ToolErrorRate         pgtype.Float8      `json:"tool_error_rate"`
+	RepeatToolLoops       pgtype.Int4        `json:"repeat_tool_loops"`
+	SkillsInjected        pgtype.Int4        `json:"skills_injected"`
+	SkillsLoaded          pgtype.Int4        `json:"skills_loaded"`
+	SkillUtilizationRatio pgtype.Float8      `json:"skill_utilization_ratio"`
+	IdentityBehaviorJson  []byte             `json:"identity_behavior_json"`
+	IdentityScore         pgtype.Int4        `json:"identity_score"`
+	OutcomeClass          pgtype.Text        `json:"outcome_class"`
+	InfraFailure          bool               `json:"infra_failure"`
+	CiFirstPass           pgtype.Bool        `json:"ci_first_pass"`
+	AcEvidenceRatio       pgtype.Float8      `json:"ac_evidence_ratio"`
+	TestsExecutedRatio    pgtype.Float8      `json:"tests_executed_ratio"`
+	HandoffsCount         pgtype.Int4        `json:"handoffs_count"`
+	RetroAdjustment       pgtype.Int4        `json:"retro_adjustment"`
+	RawScore              pgtype.Int4        `json:"raw_score"`
+	ExpectedScore         pgtype.Int4        `json:"expected_score"`
+	HarnessLift           pgtype.Int4        `json:"harness_lift"`
+	ModelAdjScore         pgtype.Int4        `json:"model_adj_score"`
+	ModelFit              pgtype.Text        `json:"model_fit"`
+	FastPath              bool               `json:"fast_path"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) ListMmxRunScores(ctx context.Context, arg ListMmxRunScoresParams) ([]ListMmxRunScoresRow, error) {
 	rows, err := q.db.Query(ctx, listMmxRunScores,
 		arg.WorkspaceID,
 		arg.IssueID,
@@ -243,9 +560,9 @@ func (q *Queries) ListMmxRunScores(ctx context.Context, arg ListMmxRunScoresPara
 		return nil, err
 	}
 	defer rows.Close()
-	items := []MmxRunScore{}
+	items := []ListMmxRunScoresRow{}
 	for rows.Next() {
-		var i MmxRunScore
+		var i ListMmxRunScoresRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TaskID,
@@ -322,6 +639,72 @@ func (q *Queries) ListMmxRunScores(ctx context.Context, arg ListMmxRunScoresPara
 	return items, nil
 }
 
+const listMmxTaskToolUseCounts = `-- name: ListMmxTaskToolUseCounts :many
+SELECT COALESCE(tool, '')::text AS tool, COUNT(*)::bigint AS calls
+FROM task_message
+WHERE task_id = $1 AND type = 'tool-use'
+GROUP BY tool
+ORDER BY tool
+`
+
+type ListMmxTaskToolUseCountsRow struct {
+	Tool  string `json:"tool"`
+	Calls int64  `json:"calls"`
+}
+
+func (q *Queries) ListMmxTaskToolUseCounts(ctx context.Context, taskID pgtype.UUID) ([]ListMmxTaskToolUseCountsRow, error) {
+	rows, err := q.db.Query(ctx, listMmxTaskToolUseCounts, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMmxTaskToolUseCountsRow{}
+	for rows.Next() {
+		var i ListMmxTaskToolUseCountsRow
+		if err := rows.Scan(&i.Tool, &i.Calls); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockMmxTaskIntakeForIssue = `-- name: LockMmxTaskIntakeForIssue :one
+UPDATE mmx_task_intake
+SET locked_at = COALESCE(locked_at, now()), updated_at = now()
+WHERE issue_id = $1
+RETURNING id, issue_id, complexity_tier, complexity_score, scope_repos, scope_layer, scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens, expected_turns, expected_handoffs, locked_at, source, created_at, updated_at
+`
+
+// M-1279 intake lock, run on issue -> in_progress. Only an existing intake row
+// is locked; its values are kept as saved. locked_at is set once and never moved.
+func (q *Queries) LockMmxTaskIntakeForIssue(ctx context.Context, issueID pgtype.UUID) (MmxTaskIntake, error) {
+	row := q.db.QueryRow(ctx, lockMmxTaskIntakeForIssue, issueID)
+	var i MmxTaskIntake
+	err := row.Scan(
+		&i.ID,
+		&i.IssueID,
+		&i.ComplexityTier,
+		&i.ComplexityScore,
+		&i.ScopeRepos,
+		&i.ScopeLayer,
+		&i.ScopeAcCount,
+		&i.ScopeEstFiles,
+		&i.ExpectedWorktimeMin,
+		&i.ExpectedEffTokens,
+		&i.ExpectedTurns,
+		&i.ExpectedHandoffs,
+		&i.LockedAt,
+		&i.Source,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const rsiRollup = `-- name: RsiRollup :many
 SELECT
     complexity_tier,
@@ -349,12 +732,12 @@ type RsiRollupParams struct {
 }
 
 type RsiRollupRow struct {
-	ComplexityTier string  `json:"complexity_tier"`
-	TotalRuns      int64   `json:"total_runs"`
-	AvgRawScore    float64 `json:"avg_raw_score"`
-	AvgModelAdj    float64 `json:"avg_model_adj"`
-	InfraFailures  int64   `json:"infra_failures"`
-	AgentRuns      int64   `json:"agent_runs"`
+	ComplexityTier pgtype.Text `json:"complexity_tier"`
+	TotalRuns      int64       `json:"total_runs"`
+	AvgRawScore    float64     `json:"avg_raw_score"`
+	AvgModelAdj    float64     `json:"avg_model_adj"`
+	InfraFailures  int64       `json:"infra_failures"`
+	AgentRuns      int64       `json:"agent_runs"`
 }
 
 func (q *Queries) RsiRollup(ctx context.Context, arg RsiRollupParams) ([]RsiRollupRow, error) {
@@ -449,7 +832,7 @@ INSERT INTO mmx_run_score (
     identity_behavior_json, identity_score,
     outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
-    model_adj_score, model_fit, fast_path
+    model_adj_score, model_fit, fast_path, scored_at, scoring_version
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
     $12, $13, $14,
@@ -459,7 +842,7 @@ INSERT INTO mmx_run_score (
     $38, $39, $40, $41, $42, $43,
     $44, $45, $46,
     $47, $48,
-    $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61
+    $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, now(), $62
 )
 ON CONFLICT (task_id) DO UPDATE SET
     issue_id = EXCLUDED.issue_id,
@@ -522,72 +905,75 @@ ON CONFLICT (task_id) DO UPDATE SET
     model_adj_score = EXCLUDED.model_adj_score,
     model_fit = EXCLUDED.model_fit,
     fast_path = EXCLUDED.fast_path,
+    scored_at = EXCLUDED.scored_at,
+    scoring_version = EXCLUDED.scoring_version,
     updated_at = now()
 RETURNING id
 `
 
 type UpsertMmxRunScoreParams struct {
-	TaskID                pgtype.UUID `json:"task_id"`
-	IssueID               pgtype.UUID `json:"issue_id"`
-	WorkspaceID           pgtype.UUID `json:"workspace_id"`
-	AgentID               pgtype.UUID `json:"agent_id"`
-	AgentRole             string      `json:"agent_role"`
-	RuntimeID             pgtype.UUID `json:"runtime_id"`
-	TierID                pgtype.UUID `json:"tier_id"`
-	ModelID               string      `json:"model_id"`
-	ModelQuality          string      `json:"model_quality"`
-	WarmSession           bool        `json:"warm_session"`
-	ComplexityTier        string      `json:"complexity_tier"`
-	InitHash              string      `json:"init_hash"`
-	ContextManifestJson   []byte      `json:"context_manifest_json"`
-	DigestBypassOk        bool        `json:"digest_bypass_ok"`
-	QueueWaitSec          float64     `json:"queue_wait_sec"`
-	WallClockSec          float64     `json:"wall_clock_sec"`
-	ActiveWorktimeSec     float64     `json:"active_worktime_sec"`
-	TimeToFirstOutputSec  float64     `json:"time_to_first_output_sec"`
-	WorktimeRatio         float64     `json:"worktime_ratio"`
-	LeaseExtensionsCount  int32       `json:"lease_extensions_count"`
-	InputTokens           int64       `json:"input_tokens"`
-	OutputTokens          int64       `json:"output_tokens"`
-	CacheReadTokens       int64       `json:"cache_read_tokens"`
-	CacheWriteTokens      int64       `json:"cache_write_tokens"`
-	CacheHitRatio         float64     `json:"cache_hit_ratio"`
-	EffectiveTokens       int64       `json:"effective_tokens"`
-	CostUsdEst            float64     `json:"cost_usd_est"`
-	CostModel             string      `json:"cost_model"`
-	CostPerComplexity     float64     `json:"cost_per_complexity"`
-	InitContextTokens     int64       `json:"init_context_tokens"`
-	InitBudgetOk          bool        `json:"init_budget_ok"`
-	ContextPeakPct        float64     `json:"context_peak_pct"`
-	TurnsCount            int32       `json:"turns_count"`
-	StepsCount            int32       `json:"steps_count"`
-	TurnsRatio            float64     `json:"turns_ratio"`
-	CompactionCount       int32       `json:"compaction_count"`
-	SubagentSpawns        int32       `json:"subagent_spawns"`
-	ToolsUsedJson         []byte      `json:"tools_used_json"`
-	McpServersUsed        []string    `json:"mcp_servers_used"`
-	TotalToolCalls        int32       `json:"total_tool_calls"`
-	ToolErrorCount        int32       `json:"tool_error_count"`
-	ToolErrorRate         float64     `json:"tool_error_rate"`
-	RepeatToolLoops       int32       `json:"repeat_tool_loops"`
-	SkillsInjected        int32       `json:"skills_injected"`
-	SkillsLoaded          int32       `json:"skills_loaded"`
-	SkillUtilizationRatio float64     `json:"skill_utilization_ratio"`
-	IdentityBehaviorJson  []byte      `json:"identity_behavior_json"`
-	IdentityScore         int32       `json:"identity_score"`
-	OutcomeClass          string      `json:"outcome_class"`
-	InfraFailure          bool        `json:"infra_failure"`
-	CiFirstPass           bool        `json:"ci_first_pass"`
-	AcEvidenceRatio       float64     `json:"ac_evidence_ratio"`
-	TestsExecutedRatio    float64     `json:"tests_executed_ratio"`
-	HandoffsCount         int32       `json:"handoffs_count"`
-	RetroAdjustment       int32       `json:"retro_adjustment"`
-	RawScore              int32       `json:"raw_score"`
-	ExpectedScore         int32       `json:"expected_score"`
-	HarnessLift           int32       `json:"harness_lift"`
-	ModelAdjScore         int32       `json:"model_adj_score"`
-	ModelFit              string      `json:"model_fit"`
-	FastPath              bool        `json:"fast_path"`
+	TaskID                pgtype.UUID   `json:"task_id"`
+	IssueID               pgtype.UUID   `json:"issue_id"`
+	WorkspaceID           pgtype.UUID   `json:"workspace_id"`
+	AgentID               pgtype.UUID   `json:"agent_id"`
+	AgentRole             pgtype.Text   `json:"agent_role"`
+	RuntimeID             pgtype.UUID   `json:"runtime_id"`
+	TierID                pgtype.UUID   `json:"tier_id"`
+	ModelID               pgtype.Text   `json:"model_id"`
+	ModelQuality          pgtype.Text   `json:"model_quality"`
+	WarmSession           pgtype.Bool   `json:"warm_session"`
+	ComplexityTier        pgtype.Text   `json:"complexity_tier"`
+	InitHash              pgtype.Text   `json:"init_hash"`
+	ContextManifestJson   []byte        `json:"context_manifest_json"`
+	DigestBypassOk        pgtype.Bool   `json:"digest_bypass_ok"`
+	QueueWaitSec          pgtype.Float8 `json:"queue_wait_sec"`
+	WallClockSec          pgtype.Float8 `json:"wall_clock_sec"`
+	ActiveWorktimeSec     pgtype.Float8 `json:"active_worktime_sec"`
+	TimeToFirstOutputSec  pgtype.Float8 `json:"time_to_first_output_sec"`
+	WorktimeRatio         pgtype.Float8 `json:"worktime_ratio"`
+	LeaseExtensionsCount  pgtype.Int4   `json:"lease_extensions_count"`
+	InputTokens           pgtype.Int8   `json:"input_tokens"`
+	OutputTokens          pgtype.Int8   `json:"output_tokens"`
+	CacheReadTokens       pgtype.Int8   `json:"cache_read_tokens"`
+	CacheWriteTokens      pgtype.Int8   `json:"cache_write_tokens"`
+	CacheHitRatio         pgtype.Float8 `json:"cache_hit_ratio"`
+	EffectiveTokens       pgtype.Int8   `json:"effective_tokens"`
+	CostUsdEst            pgtype.Float8 `json:"cost_usd_est"`
+	CostModel             pgtype.Text   `json:"cost_model"`
+	CostPerComplexity     pgtype.Float8 `json:"cost_per_complexity"`
+	InitContextTokens     pgtype.Int8   `json:"init_context_tokens"`
+	InitBudgetOk          pgtype.Bool   `json:"init_budget_ok"`
+	ContextPeakPct        pgtype.Float8 `json:"context_peak_pct"`
+	TurnsCount            pgtype.Int4   `json:"turns_count"`
+	StepsCount            pgtype.Int4   `json:"steps_count"`
+	TurnsRatio            pgtype.Float8 `json:"turns_ratio"`
+	CompactionCount       pgtype.Int4   `json:"compaction_count"`
+	SubagentSpawns        pgtype.Int4   `json:"subagent_spawns"`
+	ToolsUsedJson         []byte        `json:"tools_used_json"`
+	McpServersUsed        []string      `json:"mcp_servers_used"`
+	TotalToolCalls        pgtype.Int4   `json:"total_tool_calls"`
+	ToolErrorCount        pgtype.Int4   `json:"tool_error_count"`
+	ToolErrorRate         pgtype.Float8 `json:"tool_error_rate"`
+	RepeatToolLoops       pgtype.Int4   `json:"repeat_tool_loops"`
+	SkillsInjected        pgtype.Int4   `json:"skills_injected"`
+	SkillsLoaded          pgtype.Int4   `json:"skills_loaded"`
+	SkillUtilizationRatio pgtype.Float8 `json:"skill_utilization_ratio"`
+	IdentityBehaviorJson  []byte        `json:"identity_behavior_json"`
+	IdentityScore         pgtype.Int4   `json:"identity_score"`
+	OutcomeClass          pgtype.Text   `json:"outcome_class"`
+	InfraFailure          bool          `json:"infra_failure"`
+	CiFirstPass           pgtype.Bool   `json:"ci_first_pass"`
+	AcEvidenceRatio       pgtype.Float8 `json:"ac_evidence_ratio"`
+	TestsExecutedRatio    pgtype.Float8 `json:"tests_executed_ratio"`
+	HandoffsCount         pgtype.Int4   `json:"handoffs_count"`
+	RetroAdjustment       pgtype.Int4   `json:"retro_adjustment"`
+	RawScore              pgtype.Int4   `json:"raw_score"`
+	ExpectedScore         pgtype.Int4   `json:"expected_score"`
+	HarnessLift           pgtype.Int4   `json:"harness_lift"`
+	ModelAdjScore         pgtype.Int4   `json:"model_adj_score"`
+	ModelFit              pgtype.Text   `json:"model_fit"`
+	FastPath              bool          `json:"fast_path"`
+	ScoringVersion        pgtype.Int4   `json:"scoring_version"`
 }
 
 func (q *Queries) UpsertMmxRunScore(ctx context.Context, arg UpsertMmxRunScoreParams) (pgtype.UUID, error) {
@@ -653,6 +1039,7 @@ func (q *Queries) UpsertMmxRunScore(ctx context.Context, arg UpsertMmxRunScorePa
 		arg.ModelAdjScore,
 		arg.ModelFit,
 		arg.FastPath,
+		arg.ScoringVersion,
 	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
@@ -696,7 +1083,7 @@ type UpsertMmxTaskIntakeParams struct {
 	ScopeAcCount        int32              `json:"scope_ac_count"`
 	ScopeEstFiles       int32              `json:"scope_est_files"`
 	ExpectedWorktimeMin float64            `json:"expected_worktime_min"`
-	ExpectedEffTokens   int64              `json:"expected_eff_tokens"`
+	ExpectedEffTokens   pgtype.Int8        `json:"expected_eff_tokens"`
 	ExpectedTurns       int32              `json:"expected_turns"`
 	ExpectedHandoffs    int32              `json:"expected_handoffs"`
 	LockedAt            pgtype.Timestamptz `json:"locked_at"`
