@@ -101,7 +101,8 @@ Helpers: `featureflags.MmxTiersEnabled`, `MmxSessionPolicyEnabled`,
   question tracking, expired outcome), `health.go` (`/task/extend` route),
   `server/pkg/agent/dsh.go` (a notice never answers a pending question).
 - Env: `MULTICA_RUN_LEASE_SLICE` (default `30m`, `0` disables),
-  `MULTICA_RUN_LEASE_GRACE` (default `2m`).
+  `MULTICA_RUN_LEASE_GRACE` (default `10m`). A steered notice starts the window at the
+  run's next finished tool call (or after one slice without any).
 - Enforced only where a run takes additional messages. OpenCode, CodeBuddy and
   Freebuff runs are not enforced.
 

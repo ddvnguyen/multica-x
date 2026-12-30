@@ -405,3 +405,28 @@ func TestRunLeaseCannotExpireAfterTheResult(t *testing.T) {
 		t.Fatal("lease expired after the turn handed over its result")
 	}
 }
+
+// A steered notice is read at the next step, so a long model generation does
+// not use up the grace window.
+func TestRunLeaseGraceStartsAtTheNextStep(t *testing.T) {
+	setLease(t, "400ms", "50ms")
+	d, b := leaseTestDaemon(t), newLeaseTestBackend()
+	session := startLeased(t, d, b, true)
+
+	nextNotice(t, b)
+	time.Sleep(150 * time.Millisecond) // past the grace window, no step yet
+	select {
+	case <-b.stopped:
+		t.Fatal("run stopped before it could read the notice")
+	default:
+	}
+	steppedAt := time.Now()
+	d.runLeaseForTask("task-1").toolStarted()
+	d.runLeaseForTask("task-1").toolReturned("c1")
+	if got := readResult(t, session).Status; got != runLeaseExpiredStatus {
+		t.Fatalf("status = %q", got)
+	}
+	if elapsed := time.Since(steppedAt); elapsed >= 200*time.Millisecond {
+		t.Fatalf("expired %v after the step, want about the 50ms grace", elapsed)
+	}
+}
