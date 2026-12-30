@@ -86,6 +86,8 @@ export interface SessionDataLike {
   create(id: string, meta?: { cwd?: string }): Promise<SessionDataLike>
   /** Store events the live session holds that were never published. */
   flush(): Promise<void>
+  /** Release the write handle; idempotent. */
+  close(): Promise<void>
   open(id: string, options: { mode: 'write' | 'read' }): Promise<SessionDataLike & ReadonlyDataLike>
   readonlyView(): ReadonlyDataLike
 }
