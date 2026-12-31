@@ -387,9 +387,28 @@ cmd_rollout() {
   # DSH_RUNTIME_EXTRA_ENV at a file with them; it is appended verbatim).
   local passthrough="MULTICA_WORKSPACES_ROOT TMPDIR MULTICA_AGENT_TEMP_BASE MULTICA_DSH_PATH DSH_HOME MOCT_BASE_URL MOCT_AGENT_TOKENS_FILE POWERCONTEXT_BASE_URL POWERCONTEXT_TOKEN MEMORY_SHADOW MULTICA_COWORKTREE MULTICA_SHARED_CACHE_ROOT MULTICA_SHARED_PNPM_STORE GOCACHE GOMODCACHE XDG_CACHE_HOME npm_config_cache BUN_INSTALL_CACHE_DIR PLAYWRIGHT_BROWSERS_PATH PNPM_HOME npm_config_store_dir MULTICA_SERVER_URL MULTICA_DAEMON_DEVICE_NAME MULTICA_AGENT_RUNTIME_NAME FREEBUFF_RUNTIME_DIR FREEBUFF_PROFILES_DIR"
   local v
-  [[ -n "${MULTICA_WORKSPACES_ROOT:-}" ]] || log "warning: MULTICA_WORKSPACES_ROOT unset in ctl environment; generation will use its per-profile default (check this is intended)" >&2
+  # Inherit every key from the predecessor's env file first, then override
+  # the keys this rollout owns. A bare SSH/Komodo shell carries none of the
+  # daemon's runtime vars (MULTICA_WORKSPACES_ROOT, MOCT_BASE_URL,
+  # POWERCONTEXT_TOKEN, DSH_HOME, ...); without inheritance a rollout from
+  # that shell would drop them from the new generation. Keys explicitly set
+  # in the caller's env still win over inherited values.
+  local inherit_re='^(PATH|MULTICA_DAEMON_PROVIDERS|MULTICA_DAEMON_GENERATION|MULTICA_DAEMON_ID|MULTICA_DRAIN_CONTROL_FILE|MESSAGE_SINK|MULTICA_DAEMON_AUTO_RELOAD|MULTICA_DAEMON_AUTO_UPDATE|MULTICA_DAEMON_PREDECESSOR_INSTANCE_ID|MULTICA_DAEMON_PREDECESSOR_ADDR)='
+  for v in $passthrough; do
+    [[ -n "${!v:-}" ]] && inherit_re="$inherit_re|^${v}="
+  done
+  local prev_env="" inherited_ws="" inherited_path=""
+  if [[ -n "$prev_gen" && -f "$ROOT/gens/$prev_gen/env" ]]; then
+    prev_env="$ROOT/gens/$prev_gen/env"
+    inherited_ws="$(sed -n 's/^MULTICA_WORKSPACES_ROOT=//p' "$prev_env" | tail -n1)"
+    inherited_path="$(sed -n 's/^PATH=//p' "$prev_env" | tail -n1)"
+  fi
+  [[ -n "${MULTICA_WORKSPACES_ROOT:-}" || -n "$inherited_ws" ]] || log "warning: MULTICA_WORKSPACES_ROOT unset in ctl environment; generation will use its per-profile default (check this is intended)" >&2
   {
-    printf 'PATH=%s\n' "$PATH"
+    if [[ -n "$prev_env" ]]; then
+      grep -vE "$inherit_re" "$prev_env" || true
+    fi
+    printf 'PATH=%s\n' "${inherited_path:-$PATH}"
     for v in $passthrough; do
       [[ -n "${!v:-}" ]] && printf '%s=%s\n' "$v" "${!v}"
     done

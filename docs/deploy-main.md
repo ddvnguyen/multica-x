@@ -7,9 +7,10 @@ The workflow builds on server-00 and then runs
 on server-01, backs up the database, rebuilds `app-live` and `web-live`, checks
 health, and rebuilds the previous images if a check fails. It first refuses
 (dry run included) unless uploads are in S3 or on an attached disk, because a
-rebuild wipes the container root disk. Daemons on other
-hosts are updated separately. The sections below that describe
-`deploy-main.sh` apply to the old server-00 stack only.
+rebuild wipes the container root disk. Daemons on the other hosts
+(`ddv-server`, `mi12s-server-02`, `flip5-server-03`) are rolled out by the
+`multica-daemon-rollout` Komodo Action (below). The sections below that
+describe `deploy-main.sh` apply to the old server-00 stack only.
 
 ### Deploy from Komodo
 
@@ -30,6 +31,97 @@ One-time setup:
    `cd /mnt/workspace/komodo/multica-x && git fetch -q origin multica-moct && git checkout -q --detach origin/multica-moct && bash scripts/komodo-deploy-server01.sh <sha> <dry_run>`
 
 Rollback: run it with the previous commit. The database is not restored.
+
+### Fleet daemon rollout from Komodo
+
+`scripts/komodo-deploy-daemons.sh <sha> [dry_run] [hosts] [--force]` rolls the
+`multica` CLI binary out to the runtime host daemons from a green
+`multica-moct` commit, without rebuilding `server-01`. `dry_run` defaults to
+`1`; `hosts` defaults to `all` (or a comma-separated subset of `ddv-server`,
+`mi12s-server-02`, `flip5-server-03`); `--force` skips the drain wait on
+single-daemon hosts. The commit must be an ancestor of `origin/multica-moct`
+with a green push CI run; the script builds `linux/amd64` and `linux/arm64`
+once with the `mmx-version.mjs --commit <sha>` tag from a detached worktree at
+`<sha>` (never the checkout tip), swaps each binary keeping a `.bak` copy, and
+verifies that live `/health` and `multica runtime list` report the exact tag on
+every online runtime of the target hosts. Without `--force`, a missing drain
+credential or a non-200 `/drain/retire` fails closed before restarting (and
+restores the previous binary on `flip5-server-03`).
+
+Per host:
+
+- **`ddv-server` (`amd64`):** `dsh-runtime-ctl.sh rollout <next-gen>` (blue-green,
+  inherits the predecessor generation's env) plus an atomic swap of
+  `~/.local/bin/multica` with drain/restart of `multica-daemon.service`.
+- **`mi12s-server-02` (`arm64`):** atomic swap of `/usr/local/bin/multica`
+  (`.bak` kept), drain via `/drain/begin` + wait until drained, then restart
+  (`MULTICA_MI12S_RESTART_CMD`, default `sudo -n sv -w 60 restart multica`; the
+  host runs runit). The drain file whose port answers is used, so stale files
+  from earlier daemon homes are ignored.
+  A missing drain credential aborts before the swap unless `--force` is given.
+- **`flip5-server-03` (`arm64`):** atomic swap of `/usr/local/bin/multica` as
+  `ddv`, then `POST /drain/retire` against the daemon drain file and wait for
+  the runit restart. The drain file is `0600` for user `multica` and `sudo` does
+  not work over SSH there (`nosuid`), so the script reads it by SSH as that user
+  (`MULTICA_FLIP5_DRAIN_SSH`, default `multica@flip5-server-03`;
+  `MULTICA_FLIP5_DRAIN_PATH`). A missing
+  drain credential aborts before the swap, and a non-200 `/drain/retire`
+  restores the previous binary and aborts without restarting. Do not use `--force` on
+  this host: its restart command needs `sudo`, which does not work there.
+
+Register Komodo Action `multica-daemon-rollout` on `server-00` like
+`multica-deploy`, with arguments `sha`, `hosts` (default `all`) and `dry_run`
+(default `1`), rejecting anything but a 40-char hex SHA, a valid host list,
+and `0`/`1`:
+
+`cd /mnt/workspace/komodo/multica-x && git fetch -q origin multica-moct && git checkout -q --detach origin/multica-moct && bash scripts/komodo-deploy-daemons.sh <sha> <dry_run> <hosts>`
+
+Run `dry_run=1` first: it validates the SHA/CI, prints each host's live binary
+version, drain port, `active_task_count` and `cli_version`, and changes
+nothing. Optionally chain `multica-deploy` → `multica-daemon-rollout` in a
+Komodo Procedure `multica-release-all`; `deploy-server01.sh` skips its own
+daemon update when `SKIP_LOCAL_DAEMON_UPDATE=1`.
+
+Rollback: re-run the Action with the previous green `sha` (`dry_run=0`), or on
+a host copy `/usr/local/bin/multica.bak` (or `~/.local/bin/multica.bak` on
+`ddv-server`) back over `multica` and restart the daemon (on `flip5-server-03`
+restore the binary then `POST /drain/retire` so runit restarts it).
+
+### Daemon version-parity gate
+
+A daemon rollout counts as delivered only when every daemon host runs the same
+CLI build with the same run-lease configuration. `scripts/daemon-parity.mjs` is
+that gate: a node-only check (node 22, no dependencies) over
+`multica runtime list --output json`. It groups runtimes by host — each
+runtime's `custom_name` — and fails on:
+
+- a host with no online runtimes, or mixed CLI builds within one host;
+- `run_lease_slice` / `run_lease_grace` metadata that is absent, unparseable,
+  or inconsistent within a host or across hosts. The daemon stamps its
+  effective durations into the register payload and the server persists them
+  in runtime metadata (see `server/internal/handler/run_lease_mmx.go`);
+- an `--expect-grace <dur>` mismatch;
+- with `--contains <sha>`, a host whose deployed short SHA is not `<sha>` or
+  a descendant of it (checked with `git merge-base --is-ancestor` in
+  `--repo`, default the repository root).
+
+Exit codes: `0` parity, `1` drift, `2` the check could not run (bad arguments,
+CLI failure, git failure). Any finding fails the gate — including hosts whose
+runtimes do not yet stamp lease keys — so the gate stays red until every host
+has been rolled out with the new daemon.
+
+Usage: `node scripts/daemon-parity.mjs [--hosts h1,h2,h3]
+[--expect-grace <dur>] [--contains <sha>] [--repo <path>] [--cli <path>]
+[--json]`. Hosts default to the fleet `00-ddv-server`, `02-xiaomi12s-server`,
+`03-flip5-server`; override with `--hosts` or `DAEMON_PARITY_HOSTS`.
+
+Rollout rule: daemon changes under `server/cmd/multica` or
+`server/internal/daemon` are delivered only when
+`node scripts/daemon-parity.mjs --contains <merge-sha>` exits `0` on all hosts
+after `scripts/komodo-deploy-daemons.sh` completes. Deploy the server first
+(`multica-deploy` / `scripts/deploy-server01.sh`): the new server persists the
+lease fields the daemon announces, while an old server silently drops them —
+the gate stays blind until the server catches up.
 
 `deploy-main.yml` manually builds (or uses staged) backend and web images, then
 deploys them with `scripts/deploy-main.sh`. The deploy job runs on a dedicated

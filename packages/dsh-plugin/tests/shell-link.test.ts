@@ -96,14 +96,26 @@ describe("folderForSelection", () => {
     ).toEqual({ folder: "/srv/demo", reason: "project" });
   });
 
-  it("disables with the link-a-folder copy when the picked project has no local_directory", () => {
-    const resolved = folderForSelection(selection({ projectId: "p2", workspaceFolder: "/srv/demo" }));
+  it("opens the host default when the picked project has no local_directory", () => {
+    expect(
+      folderForSelection(selection({ projectId: "p2", workspaceFolder: "/srv/demo" })),
+    ).toEqual({ folder: "/srv/demo", reason: "default" });
+  });
+
+  it("disables with the link-a-folder copy when neither the project nor the host has a folder", () => {
+    const resolved = folderForSelection(selection({ projectId: "p2" }));
     expect(resolved).toEqual({ folder: null, reason: "project-no-folder" });
     expect(disabledTooltip(resolved.reason, resolved.folder)).toBe("Link a folder to this project");
   });
 
-  it("does not replace a picked project with another rung", () => {
-    // The header's own picker must never open a folder it does not name.
+  it("waits for the picked project's resources before using the host default", () => {
+    const resolved = folderForSelection(
+      selection({ projectId: "p2", workspaceFolder: "/srv/demo", resourceFor: () => undefined }),
+    );
+    expect(resolved).toEqual({ folder: null, reason: "project-no-folder" });
+  });
+
+  it("does not replace a picked project with another project's folder", () => {
     const resolved = folderForSelection(
       selection({
         projectId: "p2",
@@ -112,7 +124,7 @@ describe("folderForSelection", () => {
         resourceFor: foldersFrom({ p3: "/srv/issue" }),
       }),
     );
-    expect(resolved.folder).toBeNull();
+    expect(resolved).toEqual({ folder: "/srv/only-all", reason: "default" });
   });
 
   it("keeps working while the project list is loading", () => {

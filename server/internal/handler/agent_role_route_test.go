@@ -155,6 +155,18 @@ func TestGetAgentRoleRouteUsable(t *testing.T) {
 	if got := route.Tiers[0].Members[0].FreeSlots; got != 2 {
 		t.Fatalf("free_slots = %d, want 2 (no active runs)", got)
 	}
+	// M-1284: the agent tooltip reads the tier id/name/model and the resolved
+	// runtime display name off this snapshot when there is no run context.
+	tier := route.Tiers[0]
+	if tier.TierID != fx.tierID {
+		t.Fatalf("tier_id = %q, want %s", tier.TierID, fx.tierID)
+	}
+	if tier.Model != "rrm" {
+		t.Fatalf("model = %q, want rrm", tier.Model)
+	}
+	if got := tier.Members[0].RuntimeName; got == "" {
+		t.Fatal("runtime_name is empty, want runtime display name")
+	}
 }
 
 // TestGetAgentRoleRouteCooldown pins that a cooling tier keeps its

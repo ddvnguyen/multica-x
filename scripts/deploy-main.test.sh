@@ -461,4 +461,35 @@ grep -qF 'args=("$IMAGE_TAG" "$EXPECTED_COMMIT")' "$WORKFLOW" &&
   grep -qF 'bash scripts/deploy-server01.sh "${args[@]}"' "$WORKFLOW" || {
   echo "deploy-main.yml must call deploy-server01.sh with the tag and commit only" >&2; exit 1; }
 
+# Hardening: keep unvalidated dispatch inputs off the self-hosted production
+# runner and pass workflow_dispatch inputs through env: rather than shell
+# interpolation inside run: steps.
+awk '/^  validate:/{in_job=1; next} in_job && /^  [A-Za-z0-9_-]+:/{exit} in_job{print}' "$WORKFLOW" \
+  | grep -Eq '^[[:space:]]+runs-on:[[:space:]]*ubuntu-latest[[:space:]]*$' || {
+  echo "deploy-main.yml validate job must run on ubuntu-latest" >&2; exit 1; }
+if awk '
+  /^[[:space:]]*run:[[:space:]]*[|>][+-]?[0-9]*[[:space:]]*(#.*)?$/ {
+    match($0, /^[[:space:]]*/)
+    run_indent = RLENGTH
+    in_run = 1
+    next
+  }
+  in_run {
+    if ($0 ~ /^[[:space:]]*$/) next
+    match($0, /^[[:space:]]*/)
+    if (RLENGTH <= run_indent) {
+      in_run = 0
+    } else if ($0 ~ /\$\{\{[[:space:]]*inputs\./) {
+      found = 1
+    }
+  }
+  /^[[:space:]]*run:/ && $0 ~ /\$\{\{[[:space:]]*inputs\./ {
+    found = 1
+  }
+  END { exit (found ? 0 : 1) }
+' "$WORKFLOW"; then
+  echo "deploy-main.yml must not interpolate inputs.* directly in run: steps" >&2; exit 1
+fi
+
+bash "$(dirname "${BASH_SOURCE[0]}")/deploy-server01.test.sh"
 printf 'deploy-main stub tests passed\n'

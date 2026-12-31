@@ -948,7 +948,18 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
         </RunTriggerLabel>
         <ArrowRight aria-hidden className={cn(COL.arrow, "size-3 text-faint-foreground")} />
         <span className={cn(COL.agent, "flex min-w-0 items-center gap-1.5")}>
-          <ActorAvatar actorType="agent" actorId={task.agent_id} size="xs" enableHoverCard />
+          <ActorAvatar
+            actorType="agent"
+            actorId={task.agent_id}
+            size="xs"
+            enableHoverCard
+            runStamp={{
+              tierId: task.tier_id,
+              tierName: task.tier_name,
+              modelOverride: task.model_override,
+              runtimeId: task.runtime_id,
+            }}
+          />
           {/* Name over the tier badge: the badge's own shrink-0 width left a
               side-by-side name zero room, so a tiered run showed no agent at
               all (M-683). Two lines keep both readable. */}

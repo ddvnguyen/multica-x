@@ -449,6 +449,12 @@ func (h *Handler) populateClaimContextSummary(r *http.Request, task *db.AgentTas
 // deleteMmxContextSummaryForIssue removes an issue's digest before the issue
 // row goes away. There is deliberately no FK, so the cleanup is explicit.
 func deleteMmxContextSummaryForIssue(ctx context.Context, q *db.Queries, wsID, issueID pgtype.UUID) error {
+	if err := q.DeleteMmxRunScoreFailuresByIssue(ctx, issueID); err != nil {
+		return err
+	}
+	if err := q.DeleteMmxRetroEventsByIssue(ctx, issueID); err != nil {
+		return err
+	}
 	if err := q.DeleteMmxRunScoresByIssue(ctx, issueID); err != nil {
 		return err
 	}
@@ -474,6 +480,12 @@ func deleteWorkspaceContextSummaries(ctx context.Context, q *db.Queries, wsID pg
 		return err
 	}
 	if err := q.DeleteMmxTaskIntakesByWorkspace(ctx, wsID); err != nil {
+		return err
+	}
+	if err := q.DeleteMmxRunScoreFailuresByWorkspace(ctx, wsID); err != nil {
+		return err
+	}
+	if err := q.DeleteMmxRetroEventsByWorkspace(ctx, wsID); err != nil {
 		return err
 	}
 	return q.DeleteWorkspaceLeafData(ctx, wsID)

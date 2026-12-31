@@ -133,6 +133,44 @@ func (h *Handler) IssueAgentGitHubToken(w http.ResponseWriter, r *http.Request) 
 	for _, repo := range requested {
 		byOwner[repo.owner] = append(byOwner[repo.owner], repo.name)
 	}
+	// Implicit selection: skip repositories where the mmx-agent GitHub App
+	// is not installed, so a project whose repositories span GitHub
+	// organizations still mints for the ones it can reach. Explicit
+	// selection (repo_url / repo_urls) keeps the fail-closed path below:
+	// MintForRepos surfaces ErrNotInstalled and the request is refused
+	// with the same app_not_installed result.
+	if strings.TrimSpace(req.RepoURL) == "" && len(req.RepoURLs) == 0 {
+		installed := map[string][]string{}
+		for owner, repos := range byOwner {
+			keep := make([]string, 0, len(repos))
+			for _, repoName := range repos {
+				ok, err := h.MMXAgent.RepoInstalled(r.Context(), owner, repoName)
+				if err != nil {
+					slog.WarnContext(r.Context(), "agent github token: installation check failed",
+						"task_id", uuidToString(task.ID), "workspace_id", workspaceID, "owner", owner, "repo", repoName, "error", err)
+					audit.recordFailed(r.Context(), h, "installation_check_failed", "failed to check whether the mmx-agent GitHub App is installed on a project repository")
+					writeErrorCode(w, http.StatusBadGateway, "installation_check_failed", "failed to check the GitHub App installation for a project repository")
+					return
+				}
+				if !ok {
+					slog.InfoContext(r.Context(), "agent github token: App not installed on project repo, skipping",
+						"task_id", uuidToString(task.ID), "workspace_id", workspaceID, "owner", owner, "repo", repoName)
+					continue
+				}
+				keep = append(keep, repoName)
+			}
+			if len(keep) > 0 {
+				installed[owner] = keep
+			}
+		}
+		if len(installed) == 0 {
+			reason, code, status := classifyAgentGitHubMintError(githubapp.ErrNotInstalled)
+			audit.recordFailed(r.Context(), h, code, reason)
+			writeErrorCode(w, status, code, reason)
+			return
+		}
+		byOwner = installed
+	}
 	owners := make([]string, 0, len(byOwner))
 	for owner := range byOwner {
 		owners = append(owners, owner)

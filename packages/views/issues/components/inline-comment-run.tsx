@@ -364,6 +364,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   // exactly what a reader needs during that wait, so the badge moves out of
   // the span in that state and stays visible.
   const tierBadge = <TierBadge tierId={task.tier_id} tierName={task.tier_name} modelOverride={task.model_override} runtimeId={task.runtime_id} explicit={task.tier_explicit} parked={task.tier_parked} fallback={task.tier_quality_fallback} unverified={task.tier_quality_unverified} />;
+  const runStamp = { tierId: task.tier_id, tierName: task.tier_name, modelOverride: task.model_override, runtimeId: task.runtime_id };
   if (presentation === "header" && showCommentRunInHeader(run)) {
     return <span className="inline-flex shrink-0" data-comment-actions data-run-id={task.id}>
       {fullLogButton}
@@ -386,7 +387,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
       >
         <div className="flex min-w-0 items-center">
           <div className="relative z-10 mr-2 flex w-4 shrink-0 justify-center bg-background">
-            <ActorAvatar actorType="agent" actorId={task.agent_id} size="sm" enableHoverCard />
+            <ActorAvatar actorType="agent" actorId={task.agent_id} size="sm" enableHoverCard runStamp={runStamp} />
           </div>
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <span className="shrink-0 font-medium text-foreground">{name}</span>
@@ -429,7 +430,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
       className={cn("@container/run min-w-0 py-2", className)} data-run-id={task.id}>
       <div ref={animationVisibility.ref} className="flex min-h-7 min-w-0 items-center gap-2" data-run-summary-row>
         {showIdentity && <>
-          <ActorAvatar actorType="agent" actorId={task.agent_id} size="md" enableHoverCard showStatusDot />
+          <ActorAvatar actorType="agent" actorId={task.agent_id} size="md" enableHoverCard showStatusDot runStamp={runStamp} />
           <TruncatedTooltip content={name} focusable>
             <span className="max-w-[30%] shrink-0 truncate text-body font-medium">{name}</span>
           </TruncatedTooltip>

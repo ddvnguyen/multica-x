@@ -53,11 +53,18 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 	if agent.ArchivedAt.Valid {
 		return db.AgentTaskQueue{}, ErrChatTaskAgentArchived
 	}
-	if !agent.RuntimeID.Valid {
+	if !agent.RuntimeID.Valid && !roleRunEnabled(ctx, s, agent) {
 		return db.AgentTaskQueue{}, ErrChatTaskAgentNoRuntime
 	}
-	if agent.Subtype == "role" && !roleRunEnabled(ctx, s, agent) {
-		return db.AgentTaskQueue{}, errRoleUnavailable
+
+	requesterID := w.RequesterID
+	if !requesterID.Valid {
+		requesterID = session.CreatorID
+	}
+	chatOverride := TierTriggerOverride{ChatSessionID: session.ID}
+	tierRes, tierParked, _, tierErr := s.applyTierResolutionWithOverride(ctx, agent, pgtype.UUID{}, nil, chatOverride, requesterID)
+	if tierErr != nil {
+		return db.AgentTaskQueue{}, tierErr
 	}
 
 	binding, bindingErr := qtx.LockChannelChatSessionBindingForContext(ctx, session.ID)
@@ -87,20 +94,30 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 	}
 
 	task, err := qtx.CreateChatTask(ctx, db.CreateChatTaskParams{
-		ID:                   dbid.NewV7(),
-		AgentID:              session.AgentID,
-		RuntimeID:            agent.RuntimeID,
-		Priority:             2,
-		ChatSessionID:        session.ID,
-		InitiatorUserID:      w.RequesterID,
-		OriginatorUserID:     w.RequesterID,
-		AccountableUserID:    prepared.accountableUser,
-		ForceFreshSession:    pgtype.Bool{Bool: forceFresh, Valid: true},
-		RuntimeMcpOverlay:    prepared.runtimeOverlay.Overlay,
-		RuntimeConnectedApps: prepared.runtimeOverlay.ConnectedApps,
-		OriginatorSource:     prepared.attrSource,
-		TriggerEvidenceKind:  prepared.attrEvidenceKind,
-		TriggerEvidenceRefID: session.ID,
+		ID:                    dbid.NewV7(),
+		AgentID:               session.AgentID,
+		RuntimeID:             tierRes.runtimeID,
+		ModelOverride:         tierRes.modelOverride,
+		ThinkingLevelOverride: tierRes.thinkingLevel,
+		ServiceTierOverride:   tierRes.serviceTier,
+		TierID:                tierRes.tierID,
+		TierMemberID:          tierRes.memberID,
+		TierParked:            tierParked,
+		TierQualityFallback:   pgtype.Bool{Bool: tierRes.qualityFallback, Valid: tierRes.qualityFallback},
+		TierQualityUnverified: pgtype.Bool{Bool: tierRes.qualityUnverified, Valid: tierRes.qualityUnverified},
+		IsWarmResume:          pgtype.Bool{Bool: tierRes.isWarmResume, Valid: tierRes.isWarmResume},
+		WarmWaitUntil:         tierRes.warmWaitUntil,
+		Priority:              2,
+		ChatSessionID:         session.ID,
+		InitiatorUserID:       w.RequesterID,
+		OriginatorUserID:      w.RequesterID,
+		AccountableUserID:     prepared.accountableUser,
+		ForceFreshSession:     pgtype.Bool{Bool: forceFresh, Valid: true},
+		RuntimeMcpOverlay:     prepared.runtimeOverlay.Overlay,
+		RuntimeConnectedApps:  prepared.runtimeOverlay.ConnectedApps,
+		OriginatorSource:      prepared.attrSource,
+		TriggerEvidenceKind:   prepared.attrEvidenceKind,
+		TriggerEvidenceRefID:  session.ID,
 		ChannelContextRevision: pgtype.Int8{
 			Int64: contextRevision, Valid: contextRevision > 0,
 		},

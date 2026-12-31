@@ -2248,86 +2248,106 @@ type MmxOrchestratorWakeState struct {
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
+type MmxRetroEvent struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	Kind        string             `json:"kind"`
+	Delta       int32              `json:"delta"`
+	SourceKey   string             `json:"source_key"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
 type MmxRunScore struct {
 	ID                    pgtype.UUID        `json:"id"`
 	TaskID                pgtype.UUID        `json:"task_id"`
 	IssueID               pgtype.UUID        `json:"issue_id"`
 	WorkspaceID           pgtype.UUID        `json:"workspace_id"`
 	AgentID               pgtype.UUID        `json:"agent_id"`
-	AgentRole             string             `json:"agent_role"`
+	AgentRole             pgtype.Text        `json:"agent_role"`
 	RuntimeID             pgtype.UUID        `json:"runtime_id"`
 	TierID                pgtype.UUID        `json:"tier_id"`
-	ModelID               string             `json:"model_id"`
-	ModelQuality          string             `json:"model_quality"`
-	WarmSession           bool               `json:"warm_session"`
-	ComplexityTier        string             `json:"complexity_tier"`
-	InitHash              string             `json:"init_hash"`
+	ModelID               pgtype.Text        `json:"model_id"`
+	ModelQuality          pgtype.Text        `json:"model_quality"`
+	WarmSession           pgtype.Bool        `json:"warm_session"`
+	ComplexityTier        pgtype.Text        `json:"complexity_tier"`
+	InitHash              pgtype.Text        `json:"init_hash"`
 	ContextManifestJson   []byte             `json:"context_manifest_json"`
-	DigestBypassOk        bool               `json:"digest_bypass_ok"`
-	QueueWaitSec          float64            `json:"queue_wait_sec"`
-	WallClockSec          float64            `json:"wall_clock_sec"`
-	ActiveWorktimeSec     float64            `json:"active_worktime_sec"`
-	TimeToFirstOutputSec  float64            `json:"time_to_first_output_sec"`
-	WorktimeRatio         float64            `json:"worktime_ratio"`
-	LeaseExtensionsCount  int32              `json:"lease_extensions_count"`
-	InputTokens           int64              `json:"input_tokens"`
-	OutputTokens          int64              `json:"output_tokens"`
-	CacheReadTokens       int64              `json:"cache_read_tokens"`
-	CacheWriteTokens      int64              `json:"cache_write_tokens"`
-	CacheHitRatio         float64            `json:"cache_hit_ratio"`
-	EffectiveTokens       int64              `json:"effective_tokens"`
-	CostUsdEst            float64            `json:"cost_usd_est"`
-	CostModel             string             `json:"cost_model"`
-	CostPerComplexity     float64            `json:"cost_per_complexity"`
-	InitContextTokens     int64              `json:"init_context_tokens"`
-	InitBudgetOk          bool               `json:"init_budget_ok"`
-	ContextPeakPct        float64            `json:"context_peak_pct"`
-	TurnsCount            int32              `json:"turns_count"`
-	StepsCount            int32              `json:"steps_count"`
-	TurnsRatio            float64            `json:"turns_ratio"`
-	CompactionCount       int32              `json:"compaction_count"`
-	SubagentSpawns        int32              `json:"subagent_spawns"`
+	DigestBypassOk        pgtype.Bool        `json:"digest_bypass_ok"`
+	QueueWaitSec          pgtype.Float8      `json:"queue_wait_sec"`
+	WallClockSec          pgtype.Float8      `json:"wall_clock_sec"`
+	ActiveWorktimeSec     pgtype.Float8      `json:"active_worktime_sec"`
+	TimeToFirstOutputSec  pgtype.Float8      `json:"time_to_first_output_sec"`
+	WorktimeRatio         pgtype.Float8      `json:"worktime_ratio"`
+	LeaseExtensionsCount  pgtype.Int4        `json:"lease_extensions_count"`
+	InputTokens           pgtype.Int8        `json:"input_tokens"`
+	OutputTokens          pgtype.Int8        `json:"output_tokens"`
+	CacheReadTokens       pgtype.Int8        `json:"cache_read_tokens"`
+	CacheWriteTokens      pgtype.Int8        `json:"cache_write_tokens"`
+	CacheHitRatio         pgtype.Float8      `json:"cache_hit_ratio"`
+	EffectiveTokens       pgtype.Int8        `json:"effective_tokens"`
+	CostUsdEst            pgtype.Float8      `json:"cost_usd_est"`
+	CostModel             pgtype.Text        `json:"cost_model"`
+	CostPerComplexity     pgtype.Float8      `json:"cost_per_complexity"`
+	InitContextTokens     pgtype.Int8        `json:"init_context_tokens"`
+	InitBudgetOk          pgtype.Bool        `json:"init_budget_ok"`
+	ContextPeakPct        pgtype.Float8      `json:"context_peak_pct"`
+	TurnsCount            pgtype.Int4        `json:"turns_count"`
+	StepsCount            pgtype.Int4        `json:"steps_count"`
+	TurnsRatio            pgtype.Float8      `json:"turns_ratio"`
+	CompactionCount       pgtype.Int4        `json:"compaction_count"`
+	SubagentSpawns        pgtype.Int4        `json:"subagent_spawns"`
 	ToolsUsedJson         []byte             `json:"tools_used_json"`
 	McpServersUsed        []string           `json:"mcp_servers_used"`
-	TotalToolCalls        int32              `json:"total_tool_calls"`
-	ToolErrorCount        int32              `json:"tool_error_count"`
-	ToolErrorRate         float64            `json:"tool_error_rate"`
-	RepeatToolLoops       int32              `json:"repeat_tool_loops"`
-	SkillsInjected        int32              `json:"skills_injected"`
-	SkillsLoaded          int32              `json:"skills_loaded"`
-	SkillUtilizationRatio float64            `json:"skill_utilization_ratio"`
+	TotalToolCalls        pgtype.Int4        `json:"total_tool_calls"`
+	ToolErrorCount        pgtype.Int4        `json:"tool_error_count"`
+	ToolErrorRate         pgtype.Float8      `json:"tool_error_rate"`
+	RepeatToolLoops       pgtype.Int4        `json:"repeat_tool_loops"`
+	SkillsInjected        pgtype.Int4        `json:"skills_injected"`
+	SkillsLoaded          pgtype.Int4        `json:"skills_loaded"`
+	SkillUtilizationRatio pgtype.Float8      `json:"skill_utilization_ratio"`
 	IdentityBehaviorJson  []byte             `json:"identity_behavior_json"`
-	IdentityScore         int32              `json:"identity_score"`
-	OutcomeClass          string             `json:"outcome_class"`
+	IdentityScore         pgtype.Int4        `json:"identity_score"`
+	OutcomeClass          pgtype.Text        `json:"outcome_class"`
 	InfraFailure          bool               `json:"infra_failure"`
-	CiFirstPass           bool               `json:"ci_first_pass"`
-	AcEvidenceRatio       float64            `json:"ac_evidence_ratio"`
-	TestsExecutedRatio    float64            `json:"tests_executed_ratio"`
-	HandoffsCount         int32              `json:"handoffs_count"`
-	RetroAdjustment       int32              `json:"retro_adjustment"`
-	RawScore              int32              `json:"raw_score"`
-	ExpectedScore         int32              `json:"expected_score"`
-	HarnessLift           int32              `json:"harness_lift"`
-	ModelAdjScore         int32              `json:"model_adj_score"`
-	ModelFit              string             `json:"model_fit"`
+	CiFirstPass           pgtype.Bool        `json:"ci_first_pass"`
+	AcEvidenceRatio       pgtype.Float8      `json:"ac_evidence_ratio"`
+	TestsExecutedRatio    pgtype.Float8      `json:"tests_executed_ratio"`
+	HandoffsCount         pgtype.Int4        `json:"handoffs_count"`
+	RetroAdjustment       pgtype.Int4        `json:"retro_adjustment"`
+	RawScore              pgtype.Int4        `json:"raw_score"`
+	ExpectedScore         pgtype.Int4        `json:"expected_score"`
+	HarnessLift           pgtype.Int4        `json:"harness_lift"`
+	ModelAdjScore         pgtype.Int4        `json:"model_adj_score"`
+	ModelFit              pgtype.Text        `json:"model_fit"`
 	FastPath              bool               `json:"fast_path"`
 	CreatedAt             pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+	ScoredAt              pgtype.Timestamptz `json:"scored_at"`
+	ScoringVersion        pgtype.Int4        `json:"scoring_version"`
+	SkillsLoadedNames     []string           `json:"skills_loaded_names"`
+}
+
+type MmxRunScoreFailure struct {
+	TaskID    pgtype.UUID        `json:"task_id"`
+	Attempts  int32              `json:"attempts"`
+	LastError string             `json:"last_error"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
 
 type MmxTaskIntake struct {
 	ID                  pgtype.UUID        `json:"id"`
 	IssueID             pgtype.UUID        `json:"issue_id"`
-	ComplexityTier      string             `json:"complexity_tier"`
-	ComplexityScore     float64            `json:"complexity_score"`
+	ComplexityTier      pgtype.Text        `json:"complexity_tier"`
+	ComplexityScore     pgtype.Float8      `json:"complexity_score"`
 	ScopeRepos          []string           `json:"scope_repos"`
 	ScopeLayer          string             `json:"scope_layer"`
-	ScopeAcCount        int32              `json:"scope_ac_count"`
-	ScopeEstFiles       int32              `json:"scope_est_files"`
-	ExpectedWorktimeMin float64            `json:"expected_worktime_min"`
-	ExpectedEffTokens   int64              `json:"expected_eff_tokens"`
-	ExpectedTurns       int32              `json:"expected_turns"`
-	ExpectedHandoffs    int32              `json:"expected_handoffs"`
+	ScopeAcCount        pgtype.Int4        `json:"scope_ac_count"`
+	ScopeEstFiles       pgtype.Int4        `json:"scope_est_files"`
+	ExpectedWorktimeMin pgtype.Float8      `json:"expected_worktime_min"`
+	ExpectedEffTokens   pgtype.Int8        `json:"expected_eff_tokens"`
+	ExpectedTurns       pgtype.Int4        `json:"expected_turns"`
+	ExpectedHandoffs    pgtype.Int4        `json:"expected_handoffs"`
 	LockedAt            pgtype.Timestamptz `json:"locked_at"`
 	Source              string             `json:"source"`
 	CreatedAt           pgtype.Timestamptz `json:"created_at"`

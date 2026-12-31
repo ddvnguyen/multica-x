@@ -3421,12 +3421,15 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		return nil, profileSig, ErrNoRuntimesToRegister
 	}
 
+	leaseSlice, leaseGrace := runLeaseDurations(d.logger)
 	req := map[string]any{
 		"workspace_id":      workspaceID,
 		"daemon_id":         d.cfg.DaemonID,
 		"legacy_daemon_ids": d.cfg.LegacyDaemonIDs,
 		"device_name":       d.cfg.DeviceName,
 		"cli_version":       d.cfg.CLIVersion,
+		"run_lease_slice":   leaseSlice.String(),
+		"run_lease_grace":   leaseGrace.String(),
 		"launched_by":       d.cfg.LaunchedBy,
 		"cli_tools":         d.snapshotCLITools(ctx),
 		"runtimes":          runtimes,
@@ -3469,12 +3472,15 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 	if len(runtimes) == 0 {
 		return nil, ErrNoRuntimesToRegister
 	}
+	leaseSlice, leaseGrace := runLeaseDurations(d.logger)
 	req := map[string]any{
 		"workspace_id":      workspaceID,
 		"daemon_id":         d.cfg.DaemonID,
 		"legacy_daemon_ids": d.cfg.LegacyDaemonIDs,
 		"device_name":       d.cfg.DeviceName,
 		"cli_version":       d.cfg.CLIVersion,
+		"run_lease_slice":   leaseSlice.String(),
+		"run_lease_grace":   leaseGrace.String(),
 		"launched_by":       d.cfg.LaunchedBy,
 		"cli_tools":         d.snapshotCLITools(ctx),
 		"runtimes":          runtimes,
@@ -3536,6 +3542,9 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 	}
 	for _, profile := range resp.RuntimeProfiles {
 		runtimeType := agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
+		if skipProfileRuntimeMMX(d.cfg.Generation, runtimeType) {
+			continue
+		}
 		if profile.CommandName == "" || profile.ProtocolFamily == "" {
 			registration.Failed = append(registration.Failed, profile.DisplayName)
 			d.logger.Warn("skip custom runtime profile: missing command_name or protocol_family",
@@ -7172,10 +7181,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 			taskLog.Warn("report task usage failed", "error", usageErr)
 		}
 	}
-	// M-353: usage/cost telemetry is reported to the server above via
-	// ReportTaskUsage and is deliberately NOT written to MOCT memory. A
-	// "Usage summary" decision on every run flooded the approval queue
-	// (343 of 354 pending records) without ever injecting useful memory.
+	// M-353: usage/cost stays on ReportTaskUsage, never in MOCT memory.
 	// Step 13 of the memory loop: commit this run's outcome as a durable entry
 	// so the NEXT run's pre-run prepare recalls it instead of starting cold.
 	// Idempotent on the task id and never blocking, like every other seam call.

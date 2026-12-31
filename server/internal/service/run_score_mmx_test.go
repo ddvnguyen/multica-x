@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/featureflags"
@@ -39,107 +40,161 @@ func TestMmxRunScoringOnWhenEnabled(t *testing.T) {
 	}
 }
 
-func TestComputeIntakeDeterministic(t *testing.T) {
-	a := ComputeIntake("i1", "backend", 3, 5, []string{"multica-x"})
-	b := ComputeIntake("i1", "backend", 3, 5, []string{"multica-x"})
-	if a.ComplexityTier != b.ComplexityTier || a.ComplexityScore != b.ComplexityScore {
-		t.Fatalf("non-deterministic: %+v vs %+v", a, b)
+func intPtr(v int) *int           { return &v }
+func floatPtr(v float64) *float64 { return &v }
+func boolPtr(v bool) *bool        { return &v }
+
+func TestMmxGoldenVectors(t *testing.T) {
+	vectors, err := LoadMmxGoldenVectors("testdata/mmx_run_score_golden.json")
+	if err != nil {
+		t.Fatalf("load golden vectors: %v", err)
 	}
-	if a.ComplexityTier == "" {
-		t.Fatal("empty tier")
+	if len(vectors) == 0 {
+		t.Fatal("no golden vectors")
 	}
-	if a.ExpectedWorktimeMin <= 0 || a.ExpectedEffTokens <= 0 || a.ExpectedTurns <= 0 {
-		t.Fatalf("bad budgets: %+v", a)
+	for _, v := range vectors {
+		got := ScoreRun(v.Input.ToScoreInput())
+		if !sameIntPtr(got.Raw, v.Want.Raw) || !sameIntPtr(got.Expected, v.Want.Expected) ||
+			!sameIntPtr(got.Lift, v.Want.Lift) || !sameIntPtr(got.ModelAdj, v.Want.ModelAdj) ||
+			got.Fit != v.Want.Fit {
+			t.Errorf("%s: got raw=%s exp=%s lift=%s adj=%s fit=%q; want raw=%s exp=%s lift=%s adj=%s fit=%q",
+				v.Name, fmtPtr(got.Raw), fmtPtr(got.Expected), fmtPtr(got.Lift), fmtPtr(got.ModelAdj), got.Fit,
+				fmtPtr(v.Want.Raw), fmtPtr(v.Want.Expected), fmtPtr(v.Want.Lift), fmtPtr(v.Want.ModelAdj), v.Want.Fit)
+		}
 	}
 }
 
-func TestScoreRunPure(t *testing.T) {
-	in := RunScoreInput{ComplexityTier: "C3", ModelQuality: "sonnet-5.6[engineer]", ModelQualityNum: 80, IdentityScore: 80, CIFirstPass: true}
-	raw, exp, lift, adj, fit := ScoreRun(in)
-	if raw < 0 || raw > 100 {
-		t.Fatalf("raw out of range: %d", raw)
+func sameIntPtr(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
 	}
-	if exp == 0 {
-		t.Fatal("expected should be set")
+	return *a == *b
+}
+
+func fmtPtr(p *int) string {
+	if p == nil {
+		return "NULL"
 	}
-	if lift != raw-exp {
-		t.Fatalf("lift mismatch: %d vs %d", lift, raw-exp)
+	return strconv.Itoa(*p)
+}
+
+func TestComputeIntakeTiers(t *testing.T) {
+	cases := []struct {
+		ac, files int
+		want      string
+	}{
+		{0, 1, "C1"},  // score 0.5
+		{1, 0, "C1"},  // score 1.5
+		{2, 0, "C2"},  // score 3
+		{4, 0, "C3"},  // score 6
+		{7, 0, "C4"},  // score 10.5
+		{12, 2, "C5"}, // score 19
 	}
-	if adj < 0 || adj > 100 {
-		t.Fatalf("adj out of range: %d", adj)
-	}
-	if fit == "" {
-		t.Fatal("empty fit")
-	}
-	if fit != "good_fit" {
-		t.Fatalf("expected good_fit for high quality + mid score, got %s", fit)
+	for _, c := range cases {
+		in := ComputeIntake("issue", "backend", c.ac, c.files, []string{"multica-x"})
+		if in.ComplexityTier != c.want {
+			t.Errorf("ac=%d files=%d: tier %q, want %q", c.ac, c.files, in.ComplexityTier, c.want)
+		}
 	}
 }
 
-func TestScoreRunUnknownQualityAndTier(t *testing.T) {
-	// Unknown numeric quality => fit must not guess.
-	raw, exp, lift, adj, fit := ScoreRun(RunScoreInput{ComplexityTier: "C3"})
-	if fit != "unknown" {
-		t.Fatalf("expected unknown fit when quality missing, got %s", fit)
+func TestComputeIntakeNoScopeHasNoTier(t *testing.T) {
+	in := ComputeIntake("issue", "", 0, 0, nil)
+	if in.ComplexityTier != "" {
+		t.Fatalf("empty scope must not produce a tier, got %q", in.ComplexityTier)
 	}
-	if exp != 70 {
-		t.Fatalf("C3 expected should be 70, got %d", exp)
+	if in.ExpectedEffTokens != nil {
+		t.Fatal("expected_eff_tokens must stay NULL before a baseline exists")
 	}
-	if lift != raw-exp {
-		t.Fatalf("lift mismatch: %d", lift)
-	}
-	_ = adj
+}
 
-	// Unknown tier => no guessed expected/lift.
-	raw2, exp2, lift2, adj2, fit2 := ScoreRun(RunScoreInput{ComplexityTier: "", ModelQualityNum: 90})
-	if exp2 != 0 || lift2 != 0 {
-		t.Fatalf("unknown tier should not guess expected/lift: exp=%d lift=%d", exp2, lift2)
+func TestIntakeBudgetsFromDesignTable(t *testing.T) {
+	in := IntakeForTier("C4", "issue", "backend", 0, 0, nil)
+	if in.ExpectedWorktimeMin != 90 || in.ExpectedTurns != 50 || in.ExpectedHandoffs != 2 {
+		t.Fatalf("C4 budgets: worktime=%v turns=%v handoffs=%v", in.ExpectedWorktimeMin, in.ExpectedTurns, in.ExpectedHandoffs)
 	}
-	if adj2 != raw2 {
-		t.Fatalf("unknown tier adj should equal raw: adj=%d raw=%d", adj2, raw2)
+	if in.ExpectedEffTokens != nil {
+		t.Fatal("expected_eff_tokens must be NULL")
 	}
-	if fit2 != "good_fit" && fit2 != "under_provisioned" && fit2 != "over_provisioned" {
-		t.Fatalf("numeric quality should produce a real fit, got %s", fit2)
+	if IntakeForTier("C9", "issue", "", 0, 0, nil).ComplexityTier != "" {
+		t.Fatal("unknown tier must not be accepted")
+	}
+}
+
+func TestEffectiveTokensWeights(t *testing.T) {
+	// 100 + 4*10 + 1.25*20 + 0.10*200 = 185
+	if got := EffectiveTokens(100, 10, 200, 20); got != 185 {
+		t.Fatalf("effective tokens = %d, want 185", got)
+	}
+}
+
+func TestScoreRunUnsourcedStaysNull(t *testing.T) {
+	out := ScoreRun(ScoreInput{Tier: "C2", Outcome: "clean_pass"})
+	if out.Raw == nil || *out.Raw != 100 {
+		t.Fatalf("outcome-only raw = %v, want 100 (renormalized)", fmtPtr(out.Raw))
+	}
+	if out.Expected != nil || out.Lift != nil || out.ModelAdj != nil {
+		t.Fatal("no model quality must leave expected/lift/model_adj NULL")
+	}
+}
+
+func TestScoreRunInfraIsNull(t *testing.T) {
+	out := ScoreRun(ScoreInput{Tier: "C1", Outcome: "clean_pass", Infra: true})
+	if out.Raw != nil || out.Fit != "" {
+		t.Fatal("infra runs must not carry a harness score")
 	}
 }
 
 func TestRetroAdjustClamp(t *testing.T) {
-	if v := RetroAdjust(0, 100); v != 10 {
-		t.Fatalf("upper clamp: %d", v)
+	if got := RetroAdjust(0, -50); got != -30 {
+		t.Fatalf("low clamp = %d", got)
 	}
-	if v := RetroAdjust(0, -100); v != -30 {
-		t.Fatalf("lower clamp: %d", v)
-	}
-	if v := RetroAdjust(5, -2); v != 3 {
-		t.Fatalf("normal: %d", v)
+	if got := RetroAdjust(0, 50); got != 10 {
+		t.Fatalf("high clamp = %d", got)
 	}
 }
 
 func TestRetroApplyKeepsBaseSeparate(t *testing.T) {
-	base := 72
+	base := 80
 	adj := RetroAdjust(0, 5)
-	final := RetroApply(base, adj)
-	if final != base+adj {
-		t.Fatalf("final should be base+adj: got %d want %d", final, base+adj)
+	if got := RetroApply(base, adj); got != 85 {
+		t.Fatalf("RetroApply(80,5) = %d", got)
 	}
-	// Re-applying the same adjustment must not double-count: base unchanged.
-	if RetroApply(base, adj) != final {
-		t.Fatal("retro apply not idempotent for identical inputs")
+	if base != 80 {
+		t.Fatal("base mutated")
 	}
-	// Base score itself is never mutated by retro.
-	if base != 72 {
-		t.Fatal("base score mutated")
+	if got := RetroApply(5, -30); got != 0 {
+		t.Fatalf("floor = %d", got)
 	}
 }
 
-func TestFastPath(t *testing.T) {
-	if !FastPath(RunScoreInput{InfraFailure: true}) {
-		t.Fatal("infra failure should be fast path")
+func TestFastPathFor(t *testing.T) {
+	if !FastPathFor("C1", false) || !FastPathFor("C3", true) {
+		t.Fatal("C1 and infra take the fast path")
 	}
-	if !FastPath(RunScoreInput{ComplexityTier: "C1"}) {
-		t.Fatal("C1 should be fast path")
+	if FastPathFor("C3", false) {
+		t.Fatal("C3 clean run is not fast path")
 	}
-	if FastPath(RunScoreInput{ComplexityTier: "C4"}) {
-		t.Fatal("C4 should not be fast path")
+}
+
+func TestExtractSkillNamesFromInputs(t *testing.T) {
+	inputs := [][]byte{
+		[]byte(`{"skill":"zeta"}`),
+		[]byte(`{"name":"alpha"}`),
+		[]byte(`{"command":"beta"}`),
+		[]byte(`{"id":"gamma"}`),
+		[]byte(`{"skill":"alpha","name":"ignored"}`),
+		[]byte(`{"skill":"   "}`),
+		[]byte(`not-json`),
+	}
+	got := extractSkillNamesFromInputs(inputs)
+	want := []string{"alpha", "beta", "gamma", "zeta"}
+	if len(got) != len(want) {
+		t.Fatalf("extractSkillNamesFromInputs = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("extractSkillNamesFromInputs[%d] = %q, want %q", i, got[i], want[i])
+		}
 	}
 }

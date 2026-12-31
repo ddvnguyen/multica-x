@@ -434,7 +434,13 @@ type DaemonRegisterRequest struct {
 	LaunchedBy      string                            `json:"launched_by"` // "desktop" when spawned by the Electron app
 	CLITools        map[string]protocol.CLIToolStatus `json:"cli_tools,omitempty"`
 	DaemonSlots     int                               `json:"max_concurrent_tasks"` // M-1190
-	Runtimes        []struct {
+	// RunLeaseSlice/RunLeaseGrace carry the daemon's effective run-lease
+	// durations (Go duration strings) so the version-parity gate can compare
+	// lease configuration across hosts (M-1291). Receive-only; stamped onto
+	// runtime metadata by stampRunLeaseMMX. Empty for older daemons.
+	RunLeaseSlice string `json:"run_lease_slice"`
+	RunLeaseGrace string `json:"run_lease_grace"`
+	Runtimes      []struct {
 		Name        string `json:"name"`
 		RuntimeMode string `json:"runtime_mode,omitempty"`
 		Type        string `json:"type"`
@@ -924,6 +930,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 			metaMap["cli_tools"] = cleanTools
 		}
 		stampDaemonSlotsMMX(metaMap, req.DaemonSlots)
+		stampRunLeaseMMX(metaMap, req.RunLeaseSlice, req.RunLeaseGrace)
 		metadata, _ := json.Marshal(metaMap)
 
 		var registered db.AgentRuntime
@@ -1179,6 +1186,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				if cleanTools := sanitizeCLIToolsMap(req.CLITools); len(cleanTools) > 0 {
 					metaMap["cli_tools"] = cleanTools
 				}
+				stampRunLeaseMMX(metaMap, req.RunLeaseSlice, req.RunLeaseGrace)
 				metadata, _ := json.Marshal(metaMap)
 				return db.UpsertAgentRuntimeWithProfileParams{
 					WorkspaceID:     wsUUID,
