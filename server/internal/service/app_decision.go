@@ -32,6 +32,9 @@ func (s *TaskService) EnqueueAppDecisionRun(ctx context.Context, issueID, agentI
 	if !agent.RuntimeID.Valid {
 		return ErrChatTaskAgentNoRuntime
 	}
+	if agent.Subtype == "role" && !roleRunEnabled(ctx, s, agent) {
+		return errRoleUnavailable
+	}
 	if err := s.guardRunProjectAccess(ctx, issue, agent, actorID, actorID); err != nil {
 		return err
 	}

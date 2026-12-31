@@ -182,7 +182,7 @@ function AssigneePickerImpl({
         customTrigger ? customTrigger : assigneeType && assigneeId ? (
           <>
             <ActorAvatar actorType={assigneeType} actorId={assigneeId} size="sm" enableHoverCard showStatusDot />
-            <span className="truncate">{triggerLabel}</span>
+            <span className="min-w-0 flex-1 truncate">{triggerLabel}</span>
             {showTierTag && <InlineTierTag tierId={tierId} tierName={tierName} />}
           </>
         ) : (

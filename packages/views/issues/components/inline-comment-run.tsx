@@ -390,6 +390,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
           </div>
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <span className="shrink-0 font-medium text-foreground">{name}</span>
+            {!selectingTier && tierBadge}
             <span className="min-w-0 truncate">{t(($) => $.timeline.quiet_run_single)}</span>
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
               <button

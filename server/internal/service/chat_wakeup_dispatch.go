@@ -56,6 +56,9 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 	if !agent.RuntimeID.Valid {
 		return db.AgentTaskQueue{}, ErrChatTaskAgentNoRuntime
 	}
+	if agent.Subtype == "role" && !roleRunEnabled(ctx, s, agent) {
+		return db.AgentTaskQueue{}, errRoleUnavailable
+	}
 
 	binding, bindingErr := qtx.LockChannelChatSessionBindingForContext(ctx, session.ID)
 	if bindingErr != nil && !errors.Is(bindingErr, pgx.ErrNoRows) {

@@ -34,6 +34,7 @@ import { useT } from "../../i18n";
 import { groupExecutionTasksByActor, type GroupedExecutionActor } from "../surface/execution-actors";
 import { compareActiveIssueTasks } from "./active-task-order";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
+import { TierBadge } from "./tier-badge";
 import { useStatusLabel } from "./task-run-labels";
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 
@@ -480,6 +481,20 @@ function SingleRunPanel({
 
   const agentName = getActorName("agent", task.agent_id);
   const squadName = actor?.type === "squad" ? getActorName("squad", actor.id) : null;
+  // M-1284: a run that carries a tier stamp (auto or explicit) must show its
+  // tier badge in the expanded single-run panel too, not just the name.
+  const tierBadge = (
+    <TierBadge
+      tierId={task.tier_id}
+      tierName={task.tier_name}
+      modelOverride={task.model_override}
+      runtimeId={task.runtime_id}
+      explicit={task.tier_explicit}
+      parked={task.tier_parked}
+      fallback={task.tier_quality_fallback}
+      unverified={task.tier_quality_unverified}
+    />
+  );
 
   return (
     <div className="flex flex-col" data-testid="single-run-island-panel">
@@ -508,6 +523,7 @@ function SingleRunPanel({
                 · {t(($) => $.agent_live.round_badge, { round })}
               </span>
             )}
+            {tierBadge}
           </div>
           <div className="text-micro text-muted-foreground">
             {task.status === "waiting_local_directory"
