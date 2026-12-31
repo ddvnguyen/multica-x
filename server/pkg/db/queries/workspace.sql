@@ -62,6 +62,13 @@ WHERE slug = $1;
 SELECT attribution_fail_closed FROM workspace
 WHERE id = $1;
 
+-- name: IsWorkspaceAgentPresetsEnabled :one
+-- Lean read of the workspace agent_presets_enabled setting for mention and
+-- preset resolution paths without loading the full workspace row.
+SELECT COALESCE(settings @> '{"agent_presets_enabled":true}'::jsonb, false)::boolean AS enabled
+FROM workspace
+WHERE id = $1;
+
 -- name: CreateWorkspace :one
 INSERT INTO workspace (name, slug, description, context, issue_prefix)
 VALUES ($1, $2, $3, $4, $5)

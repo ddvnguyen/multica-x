@@ -376,6 +376,21 @@ func (q *Queries) IncrementIssueCounter(ctx context.Context, id pgtype.UUID) (in
 	return issue_counter, err
 }
 
+const isWorkspaceAgentPresetsEnabled = `-- name: IsWorkspaceAgentPresetsEnabled :one
+SELECT COALESCE(settings @> '{"agent_presets_enabled":true}'::jsonb, false)::boolean AS enabled
+FROM workspace
+WHERE id = $1
+`
+
+// Lean read of the workspace agent_presets_enabled setting for mention and
+// preset resolution paths without loading the full workspace row.
+func (q *Queries) IsWorkspaceAgentPresetsEnabled(ctx context.Context, id pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isWorkspaceAgentPresetsEnabled, id)
+	var enabled bool
+	err := row.Scan(&enabled)
+	return enabled, err
+}
+
 const listDaemonWorkspaces = `-- name: ListDaemonWorkspaces :many
 SELECT w.id, w.name, w.updated_at,
        COALESCE((

@@ -15,6 +15,10 @@ SELECT * FROM squad WHERE id = $1;
 -- name: GetSquadInWorkspace :one
 SELECT * FROM squad WHERE id = $1 AND workspace_id = $2;
 
+-- name: GetSquadsInWorkspaceByIDs :many
+SELECT * FROM squad
+WHERE id = ANY(@ids::uuid[]) AND workspace_id = @workspace_id;
+
 -- name: LockSquadForAutopilotAssignment :one
 -- Stabilizes the squad-to-leader resolution while an active Autopilot is
 -- created, retargeted, or resumed. FOR SHARE conflicts with an ordinary

@@ -124,6 +124,12 @@ func (h *Handler) invokeAgentDecision(ctx context.Context, q *db.Queries, agent 
 		return false
 	}
 
+	return evaluateInvocationTargets(targets, actorType, effectiveUser, isWorkspaceMember)
+}
+
+// evaluateInvocationTargets checks whether a caller is admitted by a
+// `public_to` agent's allow-list targets.
+func evaluateInvocationTargets(targets []db.AgentInvocationTarget, actorType, effectiveUser string, isWorkspaceMember bool) bool {
 	// Agents and system triggers are workspace-internal principals: a
 	// workspace target admits them even when no human originator resolved.
 	// This is a DELIBERATE, product-approved exception (MUL-3963): webhook /
@@ -154,6 +160,93 @@ func (h *Handler) invokeAgentDecision(ctx context.Context, q *db.Queries, agent 
 		}
 	}
 	return false
+}
+
+// preloadedInvokeContext holds hoisted caller membership and batch-loaded
+// agent_invocation_target rows so multi-mention comment resolution can evaluate
+// canInvokeAgent for N agents in O(1) database queries.
+type preloadedInvokeContext struct {
+	actorType         string
+	actorID           string
+	originatorUserID  string
+	workspaceID       string
+	effectiveUser     string
+	isWorkspaceMember bool
+	memberDenied      bool
+	targetsByAgent    map[string][]db.AgentInvocationTarget
+	targetsLoaded     bool
+}
+
+// preloadInvokeContext loads the caller's workspace membership at most once
+// and batch-loads invocation targets for all `public_to` agents in `agents`.
+func (h *Handler) preloadInvokeContext(ctx context.Context, agents []db.Agent, actorType, actorID, originatorUserID, workspaceID string) *preloadedInvokeContext {
+	effectiveUser := actorID
+	if actorType != "member" {
+		effectiveUser = originatorUserID
+	}
+
+	p := &preloadedInvokeContext{
+		actorType:        actorType,
+		actorID:          actorID,
+		originatorUserID: originatorUserID,
+		workspaceID:      workspaceID,
+		effectiveUser:    effectiveUser,
+	}
+
+	if effectiveUser != "" {
+		m, err := h.getWorkspaceMemberWithQueries(ctx, h.Queries, effectiveUser, workspaceID)
+		if err != nil || projectaccess.IsGuestRole(m.Role) {
+			p.memberDenied = true
+			return p
+		}
+		p.isWorkspaceMember = true
+	}
+
+	var publicToAgents []db.Agent
+	for _, a := range agents {
+		if a.PermissionMode == "public_to" {
+			publicToAgents = append(publicToAgents, a)
+		}
+	}
+	if len(publicToAgents) > 0 {
+		p.targetsByAgent, p.targetsLoaded = h.loadInvocationTargetsByAgent(ctx, publicToAgents)
+	} else {
+		p.targetsLoaded = true
+	}
+	return p
+}
+
+// allowed evaluates the pure invocation verdict without emitting logs.
+func (p *preloadedInvokeContext) allowed(agent db.Agent) bool {
+	if p.memberDenied {
+		return false
+	}
+	if p.effectiveUser != "" && uuidToString(agent.OwnerID) == p.effectiveUser {
+		return true
+	}
+	if agent.PermissionMode != "public_to" {
+		return false
+	}
+	if !p.targetsLoaded {
+		return false
+	}
+	return evaluateInvocationTargets(p.targetsByAgent[uuidToString(agent.ID)], p.actorType, p.effectiveUser, p.isWorkspaceMember)
+}
+
+// canInvoke evaluates invocation permission using preloaded data and preserves
+// the MUL-6490 warning log when an unattributed delegation chain is denied.
+func (p *preloadedInvokeContext) canInvoke(ctx context.Context, agent db.Agent) bool {
+	ok := p.allowed(agent)
+	if !ok && p.actorType != "member" && p.originatorUserID == "" {
+		slog.WarnContext(ctx, "agent invoke denied: delegation chain carries no human originator",
+			"agent_id", uuidToString(agent.ID),
+			"agent_permission_mode", agent.PermissionMode,
+			"actor_type", p.actorType,
+			"actor_id", p.actorID,
+			"workspace_id", p.workspaceID,
+		)
+	}
+	return ok
 }
 
 // canAccessPrivateAgent gates the VIEW surfaces (list/detail navigation, chat
