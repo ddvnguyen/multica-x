@@ -142,7 +142,7 @@ for i in web-live app-live; do
   if [ -n \"\$ip\" ]; then incus copy \$c \$i --instance-only -d eth0,ipv4.address=\$ip
   else incus copy \$c \$i --instance-only; fi
   incus config set \$i boot.autostart=true
-  incus config unset \$i user.deploy.ipv4
+  incus config unset \$i user.deploy.ipv4 2>/dev/null || true
 done
 incus start app-live; incus start web-live"
 }
