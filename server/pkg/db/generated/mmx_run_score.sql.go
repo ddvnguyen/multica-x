@@ -814,27 +814,54 @@ func (q *Queries) ListMmxTaskToolUseCounts(ctx context.Context, taskID pgtype.UU
 }
 
 const lockMmxTaskIntakeForIssue = `-- name: LockMmxTaskIntakeForIssue :one
-INSERT INTO mmx_task_intake (issue_id, complexity_tier, source, locked_at)
-VALUES ($1::uuid, $2::text, 'auto', now())
+INSERT INTO mmx_task_intake (
+    issue_id, complexity_tier, complexity_score, scope_repos, scope_layer,
+    scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens,
+    expected_turns, expected_handoffs, locked_at, source
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), 'auto'
+)
 ON CONFLICT (issue_id) DO UPDATE SET
-    complexity_tier = EXCLUDED.complexity_tier,
-    locked_at = EXCLUDED.locked_at,
+    locked_at = now(),
     updated_at = now()
 WHERE mmx_task_intake.locked_at IS NULL
-RETURNING id, issue_id, complexity_tier, complexity_score, scope_repos, scope_layer, scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens, expected_turns, expected_handoffs, locked_at, source, created_at, updated_at
+RETURNING id, issue_id, complexity_tier, complexity_score, scope_repos, scope_layer,
+    scope_ac_count, scope_est_files, expected_worktime_min, expected_eff_tokens,
+    expected_turns, expected_handoffs, locked_at, source, created_at, updated_at
 `
 
 type LockMmxTaskIntakeForIssueParams struct {
-	IssueID        pgtype.UUID `json:"issue_id"`
-	ComplexityTier string      `json:"complexity_tier"`
+	IssueID             pgtype.UUID   `json:"issue_id"`
+	ComplexityTier      pgtype.Text   `json:"complexity_tier"`
+	ComplexityScore     pgtype.Float8 `json:"complexity_score"`
+	ScopeRepos          []string      `json:"scope_repos"`
+	ScopeLayer          string        `json:"scope_layer"`
+	ScopeAcCount        pgtype.Int4   `json:"scope_ac_count"`
+	ScopeEstFiles       pgtype.Int4   `json:"scope_est_files"`
+	ExpectedWorktimeMin pgtype.Float8 `json:"expected_worktime_min"`
+	ExpectedEffTokens   pgtype.Int8   `json:"expected_eff_tokens"`
+	ExpectedTurns       pgtype.Int4   `json:"expected_turns"`
+	ExpectedHandoffs    pgtype.Int4   `json:"expected_handoffs"`
 }
 
-// Intake lock, run on issue -> in_progress. The caller derives complexity_tier
-// from the issue's Complexity property and passes it here; no property means
-// the caller does not lock at all. An unlocked row takes the derived tier and
-// is locked. An already-locked row is never changed (no row returned).
+// Intake lock for an issue with no saved profile, run on issue -> in_progress.
+// The caller derives complexity_tier from the Complexity property and passes the
+// budgets for that tier. If a profile appeared concurrently it keeps its tier and
+// budgets and only gets locked_at. An already-locked row returns no row.
 func (q *Queries) LockMmxTaskIntakeForIssue(ctx context.Context, arg LockMmxTaskIntakeForIssueParams) (MmxTaskIntake, error) {
-	row := q.db.QueryRow(ctx, lockMmxTaskIntakeForIssue, arg.IssueID, arg.ComplexityTier)
+	row := q.db.QueryRow(ctx, lockMmxTaskIntakeForIssue,
+		arg.IssueID,
+		arg.ComplexityTier,
+		arg.ComplexityScore,
+		arg.ScopeRepos,
+		arg.ScopeLayer,
+		arg.ScopeAcCount,
+		arg.ScopeEstFiles,
+		arg.ExpectedWorktimeMin,
+		arg.ExpectedEffTokens,
+		arg.ExpectedTurns,
+		arg.ExpectedHandoffs,
+	)
 	var i MmxTaskIntake
 	err := row.Scan(
 		&i.ID,
@@ -855,6 +882,23 @@ func (q *Queries) LockMmxTaskIntakeForIssue(ctx context.Context, arg LockMmxTask
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const lockSavedMmxTaskIntake = `-- name: LockSavedMmxTaskIntake :one
+UPDATE mmx_task_intake
+SET locked_at = now(), updated_at = now()
+WHERE issue_id = $1 AND locked_at IS NULL
+RETURNING id
+`
+
+// Intake lock for a saved profile (a manual PUT). The row keeps the tier and
+// budgets it was saved with; only locked_at is stamped. No row returned when no
+// unlocked profile exists, so the caller falls back to the Complexity-derived lock.
+func (q *Queries) LockSavedMmxTaskIntake(ctx context.Context, issueID pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockSavedMmxTaskIntake, issueID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const recomputeMmxRetroAdjustment = `-- name: RecomputeMmxRetroAdjustment :exec
