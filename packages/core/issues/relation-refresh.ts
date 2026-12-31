@@ -10,6 +10,7 @@ import {
   tableRowEntries,
 } from "./cache-coordinator";
 import { issueKeys } from "./queries";
+import { allTableRowIssues } from "./table-rows-hierarchy-mmx";
 
 /**
  * Blocker and stage relations are computed by the server from other issues:
@@ -54,13 +55,7 @@ function issueSnapshotQueries(qc: QueryClient, wsId: string): [QueryKey, readonl
     entries.push([key, data.pages.flatMap((page) => page.issues)]);
   }
   for (const [key, data] of tableRowEntries(qc, wsId)) {
-    entries.push([
-      key,
-      [
-        ...data.rows.map((row) => row.issue),
-        ...(data.related_rows?.map((row) => row.issue) ?? []),
-      ],
-    ]);
+    entries.push([key, allTableRowIssues(data)]);
   }
   for (const [key, data] of sidebarListEntries(qc, wsId)) entries.push([key, data.issues]);
   entries.push(

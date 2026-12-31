@@ -16,6 +16,7 @@ import { issueKeys } from "./queries";
 import { normalizeStatusPatch } from "./status-category";
 import { issueChangedDims } from "./surface/membership";
 import { reconcileIssueFullSnapshotRevision } from "./ws-updaters";
+import { findTableRowIssue } from "./table-rows-hierarchy-mmx";
 
 /**
  * Locate an issue in any loaded TanStack Query cache for `wsId`.
@@ -44,10 +45,8 @@ export function findCachedIssue(
     }
   }
   for (const [, cache] of tableRowEntries(qc, wsId)) {
-    const match =
-      cache.rows.find((row) => row.issue.id === issueId) ??
-      cache.related_rows?.find((row) => row.issue.id === issueId);
-    if (match) return match.issue;
+    const match = findTableRowIssue(cache, issueId);
+    if (match) return match;
   }
   for (const [, cache] of sidebarListEntries(qc, wsId)) {
     const match = cache.issues.find((issue) => issue.id === issueId);

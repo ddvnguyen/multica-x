@@ -38,13 +38,8 @@ import { ListEpicTree } from "./list-epic-tree";
 import { useDragSettle } from "./use-drag-settle";
 import { createIssueDropAnimation, ISSUE_DRAG_OVERLAY_CLASS } from "./drag-drop-animation";
 import { ListLoadMoreFooter } from "./list-load-more-footer";
-import {
-  buildFlatRows,
-  buildListTreeRows,
-  withChildren,
-  withParents,
-  type ListTreeRow,
-} from "./list-tree";
+import { buildFlatRows, buildListTreeRows, type ListTreeRow } from "./list-tree";
+import { mergeServerRelatedIssues } from "./mmx/flat-hierarchy-mmx";
 import { useTreeParents } from "./use-tree-parents";
 import {
   AnimatedListRow,
@@ -1434,37 +1429,11 @@ function FlatIssueSection({
 }) {
   const { t } = useT("issues");
   const hasServerHierarchy = page.relatedIssues !== undefined;
-  const legacyTreeIssues = useTreeParents(
-    issues,
-    related && !hasServerHierarchy,
-    visibleStatuses,
-    page.query,
-    childProgressMap,
+  const legacyTreeIssues = useTreeParents(issues, related && !hasServerHierarchy, visibleStatuses, page.query, childProgressMap);
+  const treeIssues = useMemo(
+    () => (related && hasServerHierarchy ? mergeServerRelatedIssues(issues, page.relatedIssues, visibleStatuses) : legacyTreeIssues),
+    [hasServerHierarchy, issues, legacyTreeIssues, page.relatedIssues, related, visibleStatuses],
   );
-  const treeIssues = useMemo(() => {
-    if (!related) return issues;
-    if (!hasServerHierarchy) return legacyTreeIssues;
-    const relatedIssues = page.relatedIssues ?? [];
-    if (relatedIssues.length === 0) return issues;
-    const visibleRelated = relatedIssues.filter((issue) =>
-      visibleStatuses.includes(issue.status),
-    );
-    const withAncestors = withParents(issues, visibleRelated);
-    const ancestorIds = new Set(withAncestors.map((issue) => issue.id));
-    const relatedChildren = visibleRelated.filter(
-      (issue) =>
-        issue.parent_issue_id !== null &&
-        ancestorIds.has(issue.parent_issue_id),
-    );
-    return withChildren(withAncestors, relatedChildren);
-  }, [
-    hasServerHierarchy,
-    issues,
-    legacyTreeIssues,
-    page.relatedIssues,
-    related,
-    visibleStatuses,
-  ]);
   const rows = useMemo(
     () => related
       ? buildListTreeRows(treeIssues, collapsedParents)

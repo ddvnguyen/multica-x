@@ -24,6 +24,7 @@ import {
 } from "./cache-helpers";
 import { NO_PROJECT_SIDEBAR_SOURCE } from "./sidebar-list";
 import { refreshIssueQueries, refreshSidebarIssueQueries } from "./projection-refresh";
+import { applyTableRowIssueChange } from "./table-rows-hierarchy-mmx";
 import {
   issueMatchesListFilter,
   listFilterDependsOn,
@@ -495,23 +496,11 @@ export function applyIssueChange(
   // determinate, though: patch it immediately so inline edits never flash the
   // old title/status/assignee while the authoritative branch refetch runs.
   for (const [key, data] of tableRowEntries(qc, wsId)) {
-    let found: Issue | undefined;
-    const patchRow = (row: IssueTableRowCache["rows"][number]) => {
-      if (row.issue.id !== id) return row;
-      if (!acceptCurrent(row.issue)) return row;
-      found = row.issue;
-      return { ...row, issue: { ...row.issue, ...patch } };
-    };
-    const rows = data.rows.map(patchRow);
-    const relatedRows = data.related_rows?.map(patchRow);
-    if (!found) continue;
-    if (!prevIssue) prevIssue = found;
+    const applied = applyTableRowIssueChange(data, id, acceptCurrent, patch);
+    if (!applied) continue;
+    if (!prevIssue) prevIssue = applied.found;
     prevTableRows.push([key, data]);
-    qc.setQueryData<IssueTableRowCache>(key, {
-      ...data,
-      rows,
-      ...(relatedRows !== undefined ? { related_rows: relatedRows } : {}),
-    });
+    qc.setQueryData<IssueTableRowCache>(key, applied.nextData);
   }
 
   // Sidebar lists are server-filtered and sorted too; their membership and

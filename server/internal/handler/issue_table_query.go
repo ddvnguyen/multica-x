@@ -23,11 +23,9 @@ import (
 )
 
 const (
-	issueTableDefaultPageSize             = 50
-	issueTableMaxPageSize                 = 100
-	issueTableMaxRelatedChildrenPerParent = 100
-	issueTableMaxRelatedRows              = 500
-	issueTableQueryTimeout                = 8 * time.Second
+	issueTableDefaultPageSize = 50
+	issueTableMaxPageSize     = 100
+	issueTableQueryTimeout    = 8 * time.Second
 )
 
 func withIssueTableQueryTimeout(r *http.Request) (*http.Request, context.CancelFunc) {
