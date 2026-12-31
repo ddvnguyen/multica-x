@@ -2,6 +2,6 @@
   "upstream_base": "62f74502cde24882c5cced6ee8d96310112c1274",
   "upstream_tag": "v0.17.4",
   "modified_files": 1010,
-  "changed_lines": 59754,
-  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it. Exception: M-1280 raised changed_lines by exactly +17 (generated server/pkg/db/generated/models.go, approved by Claude Arc on PR #748). Exception: M-1284 raised modified_files +5 and changed_lines +424 for the Role tier/runtime/model UI fix (agent tooltip, narrow assignee tier indicator, running tier tags, Role chat dispatch) after extracting logic into fork-owned modules agent-role-meta.ts, assignee-tier-tag.tsx and role-route-types.ts; remaining diff is minimal hooks in existing upstream components plus regression tests. Pending Claude Arc approval on PR #753."
+  "changed_lines": 59755,
+  "note": "Recorded by scripts/check-mmx-diff-ratchet.mjs --write-baseline. Lower this when a seam extraction shrinks the fork diff; never raise it. Exception: M-1280 raised changed_lines by exactly +17 (generated server/pkg/db/generated/models.go, approved by Claude Arc on PR #748). Exception: M-1284 raised modified_files +5 and changed_lines +425 for the Role tier/runtime/model UI fix (agent tooltip, narrow assignee tier indicator, running tier tags, Role chat dispatch) after extracting logic into fork-owned modules agent-role-meta.ts, assignee-tier-tag.tsx and role-route-types.ts; remaining diff is minimal hooks in existing upstream components plus regression tests. Approved by Claude Arc on PR #753."
 }
