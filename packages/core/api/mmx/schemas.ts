@@ -5,6 +5,7 @@ import type {
   PlanSectionVersion,
 } from "../../issues/ask-plan";
 import type {
+  AgentRoleRoute,
   ModelTier,
   ModelTierMember,
   RoleCompositionPreview,
@@ -588,6 +589,37 @@ export const EMPTY_ROLE_COMPOSITION_PREVIEW: RoleCompositionPreview = {
   role_instructions: "",
   agent_instructions: "",
   skills: [],
+};
+
+// Read-only Role route snapshot (M-1284): the agent tooltip reads the Role's
+// tier, resolved runtime and model from here when no run context is passed.
+export const AgentRoleRouteMemberSchema = z.object({
+  runtime_id: z.string().nullable().optional(),
+  runtime_name: z.string().optional(),
+  runtime_status: z.string().default("unknown"),
+  runtime_last_seen_at: z.string().nullable().optional(),
+  cooldown_until: z.string().nullable().optional(),
+  free_slots: z.number().default(0),
+});
+
+export const AgentRoleRouteTierSchema = z.object({
+  tier_id: z.string().optional(),
+  name: z.string().default(""),
+  model: z.string().optional(),
+  enabled: z.boolean().default(false),
+  manual_only: z.boolean().default(false),
+  cooldown_until: z.string().nullable().optional(),
+  members: z.array(AgentRoleRouteMemberSchema).default([]),
+});
+
+export const AgentRoleRouteSchema = z.object({
+  flag_on: z.boolean().default(false),
+  tiers: z.array(AgentRoleRouteTierSchema).default([]),
+});
+
+export const EMPTY_AGENT_ROLE_ROUTE: AgentRoleRoute = {
+  flag_on: false,
+  tiers: [],
 };
 
 export const EMPTY_MODEL_TIER_MEMBER: ModelTierMember = {

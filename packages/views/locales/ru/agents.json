@@ -894,6 +894,7 @@
     "skills_label": "Навыки",
     "owner_label": "Владелец",
     "unknown_runtime": "Неизвестная среда выполнения",
+    "tier_label": "Уровень",
     "model_label": "Модель",
     "model_unset": "По умолчанию для среды выполнения"
   },

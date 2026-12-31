@@ -622,6 +622,12 @@ function RowShell({
             actorId={task.agent_id}
             size="sm"
             enableHoverCard
+            runStamp={{
+              tierId: task.tier_id,
+              tierName: task.tier_name,
+              modelOverride: task.model_override,
+              runtimeId: task.runtime_id,
+            }}
           />
         ) : (
           <span className="inline-block h-5 w-5 rounded-full bg-muted" />

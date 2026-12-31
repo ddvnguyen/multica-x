@@ -337,6 +337,8 @@ export function IssuePropertiesSection({
             tierPick
             tierId={issue.latest_run?.tier_id ?? undefined}
             tierName={issue.latest_run?.tier_name ?? undefined}
+            modelOverride={issue.latest_run?.model_override ?? undefined}
+            runtimeId={issue.latest_run?.runtime_id ?? undefined}
           />
         </PropRow>
         <PropRow label={t(($) => $.detail.prop_project)}>

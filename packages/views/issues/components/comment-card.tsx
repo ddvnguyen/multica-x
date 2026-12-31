@@ -1226,6 +1226,12 @@ function CommentRowImpl({
           size="md"
           enableHoverCard
           showStatusDot
+          runStamp={{
+            tierId: entry.source_tier_id,
+            tierName: entry.source_tier_name,
+            modelOverride: entry.source_model_override,
+            runtimeId: entry.source_runtime_id,
+          }}
         />
         <span className="cursor-pointer text-body font-medium">
           {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
@@ -2015,6 +2021,12 @@ function CommentCardImpl({
                     size="md"
                     enableHoverCard
                     showStatusDot
+                    runStamp={{
+                      tierId: entry.source_tier_id,
+                      tierName: entry.source_tier_name,
+                      modelOverride: entry.source_model_override,
+                      runtimeId: entry.source_runtime_id,
+                    }}
                   />
                   <span className="shrink-0 cursor-pointer text-body font-medium">
                     {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}

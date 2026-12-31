@@ -844,6 +844,7 @@
     "skills_label": "Skills",
     "owner_label": "Proprietário",
     "unknown_runtime": "Runtime desconhecido",
+    "tier_label": "Nível",
     "model_label": "Modelo",
     "model_unset": "Padrão do runtime"
   },

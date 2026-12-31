@@ -148,6 +148,9 @@ vi.mock("@tanstack/react-query", async () => {
       if (opts.queryKey?.[2] === "tiers" && opts.queryKey.length === 3) {
         return { data: [], isSuccess: true };
       }
+      if (opts.queryKey?.[0] === "runtimes") {
+        return { data: undefined, isSuccess: false };
+      }
       return actual.useQuery(opts as Parameters<typeof actual.useQuery>[0]);
     },
   };
@@ -278,6 +281,19 @@ describe("IssueAgentHeaderChip", () => {
     // `Name[tier]` form used by comment headers and the execution log.
     expect(screen.getByRole("button", { name: "Walt[fast] is working" })).toBeInTheDocument();
     expect(screen.getByText("Walt[fast] is working")).toBeInTheDocument();
+  });
+
+  it("shows the tier badge inside the expanded single-run panel while the Role is running", () => {
+    mockState.popoverOpen = true;
+    mockState.tasks = [
+      makeTask({ tier_id: "tier-fast", tier_name: "fast", model_override: "claude-sonnet-4" }),
+    ];
+
+    renderChip();
+
+    const panel = screen.getByTestId("single-run-island-panel");
+    expect(panel).toHaveTextContent("Walt");
+    expect(panel).toHaveTextContent("fast");
   });
 
   it("shows only status, elapsed clock, and spinner ring for a single running agent without fetching task messages", () => {

@@ -62,6 +62,8 @@ export function IssuePropertyPills({
         tierPick
         tierId={issue.latest_run?.tier_id ?? undefined}
         tierName={issue.latest_run?.tier_name ?? undefined}
+        modelOverride={issue.latest_run?.model_override ?? undefined}
+        runtimeId={issue.latest_run?.runtime_id ?? undefined}
       />
       <ProjectPicker
         projectId={issue.project_id}

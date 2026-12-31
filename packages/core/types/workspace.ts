@@ -236,6 +236,37 @@ export interface RoleCompositionPreview {
   skills: RolePreviewSkill[];
 }
 
+/** One tier member in the read-only Role route snapshot. */
+export interface AgentRoleRouteMember {
+  runtime_id?: string | null;
+  runtime_name?: string;
+  runtime_status: string;
+  runtime_last_seen_at?: string | null;
+  cooldown_until?: string | null;
+  free_slots: number;
+}
+
+/** One role-keyed tier in the read-only Role route snapshot. */
+export interface AgentRoleRouteTier {
+  tier_id?: string;
+  name: string;
+  model?: string;
+  enabled: boolean;
+  manual_only: boolean;
+  cooldown_until?: string | null;
+  members: AgentRoleRouteMember[];
+}
+
+/**
+ * Read-only route snapshot for one Role (`GET /api/agents/{id}/role-route`):
+ * the workspace Role-routing flag plus the Role's tiers and their member
+ * runtime state. Used by the agent tooltip when no run context is available.
+ */
+export interface AgentRoleRoute {
+  flag_on: boolean;
+  tiers: AgentRoleRouteTier[];
+}
+
 /** A named agent+tier quick pick. */
 export interface AgentPreset {
   id: string;

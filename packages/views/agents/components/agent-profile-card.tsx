@@ -1,8 +1,12 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { Agent, AgentRuntime } from "@multica/core/types";
-import { useAgentPresenceDetail } from "@multica/core/agents";
+import {
+  isRoleAgent,
+  useAgentPresenceDetail,
+  useAgentRoleRoute,
+  useAgentRoleTypeEnabled,
+} from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
   deriveRuntimeHealth,
@@ -25,11 +29,26 @@ import { availabilityConfig } from "../presence";
 import { VisibilityBadge } from "./visibility-badge";
 import { useT } from "../../i18n";
 
-interface AgentProfileCardProps {
-  agentId: string;
+/**
+ * Run-context stamp passed into the agent tooltip by surfaces that know which
+ * task/run the avatar belongs to (M-1284). Role agents have no static
+ * runtime/model of their own — both come from the tier at enqueue time — so
+ * this is what makes the tooltip show the real tier, runtime and model.
+ */
+export interface AgentRunStamp {
+  tierId?: string | null;
+  tierName?: string | null;
+  modelOverride?: string | null;
+  runtimeId?: string | null;
+  runtimeName?: string | null;
 }
 
-export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
+interface AgentProfileCardProps {
+  agentId: string;
+  runStamp?: AgentRunStamp;
+}
+
+export function AgentProfileCard({ agentId, runStamp }: AgentProfileCardProps) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
   const { role } = useCurrentMember(wsId);
@@ -43,6 +62,18 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
   });
 
   const agent = agents.find((a) => a.id === agentId);
+  const roleTypeEnabled = useAgentRoleTypeEnabled(wsId);
+  const isRole = isRoleAgent(agent);
+  // With no run context (or an incomplete one), the Role's route snapshot
+  // answers "which tier / runtime / model would it run on?".
+  const stampComplete = !!(
+    runStamp?.tierName &&
+    (runStamp?.runtimeId || runStamp?.runtimeName) &&
+    runStamp?.modelOverride
+  );
+  const needRoleRoute =
+    canOpenProfile && roleTypeEnabled && isRole && !stampComplete;
+  const { data: roleRoute } = useAgentRoleRoute(agentId, needRoleRoute);
 
   if (agentsLoading && !agent) {
     return (
@@ -75,6 +106,71 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
     .join("")
     .toUpperCase()
     .slice(0, 2);
+
+  // Tier / runtime / model resolution (M-1284). A Role agent has no static
+  // runtime_id or model; both come from the tier at enqueue time. Prefer the
+  // run stamp, then the role-route snapshot, then the static agent fields.
+  const routeTiers = roleRoute?.tiers ?? [];
+  const routeTier =
+    (runStamp?.tierId
+      ? routeTiers.find((tier) => tier.tier_id === runStamp.tierId)
+      : undefined) ??
+    routeTiers.find((tier) => tier.enabled) ??
+    routeTiers[0];
+  let tierLabel = "";
+  let runtimeLabel: string;
+  let runtimeHealth: RuntimeHealth;
+  let modelValue = agent.model;
+  if (isRole) {
+    tierLabel = runStamp?.tierName?.trim() || routeTier?.name || "";
+    const member =
+      routeTier?.members.find((m) => m.runtime_status === "online" && m.runtime_id) ??
+      routeTier?.members.find((m) => m.runtime_id);
+    const stampRuntimeName = runStamp?.runtimeName?.trim() || "";
+    const effectiveRuntimeId =
+      runStamp?.runtimeId || member?.runtime_id || agent.runtime_id;
+    const runtimeRow = canOpenProfile
+      ? (runtimes.find((r) => r.id === effectiveRuntimeId) ?? null)
+      : null;
+    if (stampRuntimeName) {
+      runtimeLabel = stampRuntimeName;
+      runtimeHealth = runtimeRow
+        ? deriveRuntimeHealth(runtimeRow, Date.now())
+        : "online";
+    } else if (runtimeRow) {
+      runtimeLabel = runtimeDisplayLabel(runtimeRow);
+      runtimeHealth = deriveRuntimeHealth(runtimeRow, Date.now());
+    } else if (member?.runtime_name) {
+      runtimeLabel = member.runtime_name;
+      runtimeHealth =
+        member.runtime_status === "online"
+          ? "online"
+          : member.runtime_status === "unstable"
+            ? "recently_lost"
+            : "offline";
+    } else {
+      runtimeLabel = t(($) => $.profile_card.unknown_runtime);
+      runtimeHealth = "offline";
+    }
+    const modelOverride = runStamp?.modelOverride?.trim() || "";
+    modelValue = modelOverride || routeTier?.model?.trim() || "";
+  } else {
+    const isCloud = agent.runtime_mode === "cloud";
+    runtimeHealth = isCloud
+      ? "online"
+      : runtime
+        ? deriveRuntimeHealth(runtime, Date.now())
+        : agent.runtime_availability === "online"
+          ? "online"
+          : agent.runtime_availability === "unstable"
+            ? "recently_lost"
+            : "offline";
+    runtimeLabel = runtime
+      ? runtimeDisplayLabel(runtime)
+      : isCloud
+        ? t(($) => $.row.fallback_runtime_cloud)
+        : t(($) => $.profile_card.unknown_runtime);
+  }
 
   return (
     // `group` enables the hover-only Detail link on the top-right —
@@ -132,8 +228,11 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
           are surfaced here so a quick hover answers "which model is this
           agent running?" without opening the detail page. */}
       <div className="flex flex-col gap-1.5 text-caption">
-        <RuntimeRow agent={agent} runtime={runtime} />
-        <ModelRow model={agent.model} thinkingLevel={agent.thinking_level} />
+        {tierLabel && (
+          <MetaRow label={t(($) => $.profile_card.tier_label)} value={tierLabel} />
+        )}
+        <RuntimeRow label={runtimeLabel} health={runtimeHealth} />
+        <ModelRow model={modelValue} thinkingLevel={agent.thinking_level} />
         {agent.skills.length > 0 && (
           <SkillsRow skills={agent.skills.map((s) => s.name)} />
         )}
@@ -191,28 +290,13 @@ function AgentAvailabilityLine({
 // runtime health), and seeing the same wifi icon next to the runtime
 // name confirms WHICH runtime is the one currently in the dot's state.
 function RuntimeRow({
-  agent,
-  runtime,
+  label,
+  health,
 }: {
-  agent: Agent;
-  runtime: AgentRuntime | null;
+  label: string;
+  health: RuntimeHealth;
 }) {
   const { t } = useT("agents");
-  const isCloud = agent.runtime_mode === "cloud";
-  const health: RuntimeHealth = isCloud
-    ? "online"
-    : runtime
-      ? deriveRuntimeHealth(runtime, Date.now())
-      : agent.runtime_availability === "online"
-        ? "online"
-        : agent.runtime_availability === "unstable"
-          ? "recently_lost"
-          : "offline";
-  const label = runtime
-    ? runtimeDisplayLabel(runtime)
-    : isCloud
-      ? t(($) => $.row.fallback_runtime_cloud)
-      : t(($) => $.profile_card.unknown_runtime);
   return (
     <div className="flex items-center gap-1.5">
       <span className="w-12 shrink-0 text-muted-foreground">{t(($) => $.profile_card.runtime_label)}</span>

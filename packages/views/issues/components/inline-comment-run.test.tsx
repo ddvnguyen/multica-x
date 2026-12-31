@@ -44,7 +44,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" = "inline", steers?: CommentRun["steers"]) {
+function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" | "quiet-row" = "inline", steers?: CommentRun["steers"]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const view = (current: AgentTask, reply = hasReply) => <TooltipProvider>
     <QueryClientProvider client={client}>
@@ -771,6 +771,17 @@ describe("isSelectingTier (M-919)", () => {
     created_at: "2026-09-07T00:00:00Z", dispatched_at: null, started_at: null,
     completed_at: null, result: null, error: null,
   } as const;
+
+  // M-1284: the quiet-row presentation dropped the tier badge while an
+  // Agent-Role was running. It now renders the same TierBadge as the inline row.
+  it("renders the tier badge in the quiet-row presentation while running", () => {
+    setup(
+      task({ tier_id: "tier-a", tier_name: "fast", tier_explicit: true }),
+      false,
+      "quiet-row",
+    );
+    expect(screen.getByText("fast")).toBeInTheDocument();
+  });
 
   it("is true for an active auto-tier run with no steps yet", () => {
     expect(isSelectingTier({ ...base, status: "running", tier_id: "tier" }, [], false)).toBe(true);

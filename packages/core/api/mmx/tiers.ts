@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type {
   AgentPreset,
+  AgentRoleRoute,
   ModelTier,
   ModelTierInput,
   ModelTierMember,
@@ -12,6 +13,8 @@ import { parseWithFallback } from "../schema";
 import {
   AgentPresetListSchema,
   AgentPresetSchema,
+  AgentRoleRouteSchema,
+  EMPTY_AGENT_ROLE_ROUTE,
   EMPTY_MODEL_TIER,
   EMPTY_MODEL_TIER_MEMBER,
   EMPTY_ROLE_COMPOSITION_PREVIEW,
@@ -31,6 +34,7 @@ export interface MmxTiersMethods {
   renameTierRole(workspaceId: string, key: string, newKey: string): Promise<TierRole[]>;
   deleteTierRole(workspaceId: string, key: string): Promise<TierRole[]>;
   previewRoleComposition(agentId: string): Promise<RoleCompositionPreview>;
+  getAgentRoleRoute(agentId: string): Promise<AgentRoleRoute>;
   listAgentPresets(workspaceId: string): Promise<AgentPreset[]>;
   createAgentPreset(
     workspaceId: string,
@@ -169,6 +173,18 @@ export const mmxTiersMethods: MmxTiersMethods & ThisType<MmxApiTransport> = {
     const raw = await this.fetch<unknown>(`/api/agents/${agentId}/role-preview`);
     return parseWithFallback(raw, RoleCompositionPreviewSchema, EMPTY_ROLE_COMPOSITION_PREVIEW, {
       endpoint: "GET /api/agents/{id}/role-preview",
+    });
+  },
+
+  /**
+   * Read-only route snapshot for a Role (M-1284): the workspace Role-routing
+   * flag plus the Role's tier list with member runtime state. Display
+   * metadata for the agent tooltip when no run context exists.
+   */
+  async getAgentRoleRoute(this: MmxApiTransport, agentId: string): Promise<AgentRoleRoute> {
+    const raw = await this.fetch<unknown>(`/api/agents/${agentId}/role-route`);
+    return parseWithFallback(raw, AgentRoleRouteSchema, EMPTY_AGENT_ROLE_ROUTE, {
+      endpoint: "GET /api/agents/{id}/role-route",
     });
   },
 

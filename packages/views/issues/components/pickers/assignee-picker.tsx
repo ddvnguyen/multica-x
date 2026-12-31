@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Lock, UserMinus } from "@multica/ui/icons";
+import { Info, Lock, UserMinus } from "@multica/ui/icons";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import type { Agent, IssueAssigneeType, MemberRole, MemberWithUser, Squad, UpdateIssueRequest } from "@multica/core/types";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
@@ -17,6 +18,8 @@ import {
   modelTiersOptions,
 } from "@multica/core/workspace/queries";
 import { useAssigneePicksStore, selectAssigneePicks, rankAssigneePicks } from "@multica/core/issues/stores/assignee-picks-store";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
+import { runtimeDisplayLabel } from "@multica/core/runtimes";
 import { ActorAvatar } from "../../../common/actor-avatar";
 import { DeferredPopup } from "../../../common/deferred-popup";
 import {
@@ -85,6 +88,10 @@ interface AssigneePickerProps {
   tierId?: string | null;
   /** Optional tier name override; otherwise resolved from `tierId`. */
   tierName?: string | null;
+  /** Run model override stamped on the issue's latest run (tooltip detail). */
+  modelOverride?: string | null;
+  /** Run runtime id stamped on the issue's latest run (tooltip detail). */
+  runtimeId?: string | null;
   side?: React.ComponentProps<typeof PropertyPicker>["side"];
   /**
    * Whether a pick feeds the local ranking right away. The create-issue
@@ -141,6 +148,8 @@ function AssigneePickerImpl({
   recordPicks = true,
   tierId,
   tierName,
+  modelOverride,
+  runtimeId,
 }: AssigneePickerProps) {
   const { t } = useT("issues");
   const [internalOpen, setInternalOpen] = useState(false);
@@ -177,14 +186,38 @@ function AssigneePickerImpl({
       searchPlaceholder={t(($) => $.pickers.assignee.search_placeholder)}
       onSearchChange={setFilter}
       triggerRender={triggerRender}
+      triggerClassName={`${PICKER_TRIGGER_CLASS} min-w-0 max-w-full`}
       tooltip={tooltip}
       trigger={
         customTrigger ? customTrigger : assigneeType && assigneeId ? (
-          <>
-            <ActorAvatar actorType={assigneeType} actorId={assigneeId} size="sm" enableHoverCard showStatusDot />
-            <span className="truncate">{triggerLabel}</span>
-            {showTierTag && <InlineTierTag tierId={tierId} tierName={tierName} />}
-          </>
+          <span className="@container/assignee flex min-w-0 max-w-full flex-1 items-center gap-1.5">
+            <ActorAvatar
+              actorType={assigneeType}
+              actorId={assigneeId}
+              size="sm"
+              enableHoverCard
+              showStatusDot
+              runStamp={
+                selectedIsRole
+                  ? {
+                      tierId: tierId ?? undefined,
+                      tierName: tierName ?? undefined,
+                      modelOverride: modelOverride ?? undefined,
+                      runtimeId: runtimeId ?? undefined,
+                    }
+                  : undefined
+              }
+            />
+            <span className="min-w-0 flex-1 truncate">{triggerLabel}</span>
+            {showTierTag && (
+              <InlineTierTag
+                tierId={tierId}
+                tierName={tierName}
+                modelOverride={modelOverride}
+                runtimeId={runtimeId}
+              />
+            )}
+          </span>
         ) : (
           <span className="text-muted-foreground">{t(($) => $.pickers.assignee.trigger_unassigned)}</span>
         )
@@ -213,23 +246,82 @@ function AssigneePickerImpl({
  * null` means Auto; a tier name is resolved from the workspace catalog only
  * when the caller did not already supply one (and only when a tag renders, so
  * pickers without a tier prop add no query).
+ *
+ * M-1284: the trigger is a container. When the sidebar value column is wide
+ * enough the `#tier` badge renders; when it is narrow the badge collapses to
+ * an (i) info icon whose tooltip names the Tier, resolved Runtime and Model,
+ * so the tag is never clipped mid-word.
  */
-function InlineTierTag({ tierId, tierName }: { tierId?: string | null; tierName?: string | null }) {
+function InlineTierTag({
+  tierId,
+  tierName,
+  modelOverride,
+  runtimeId,
+}: {
+  tierId?: string | null;
+  tierName?: string | null;
+  modelOverride?: string | null;
+  runtimeId?: string | null;
+}) {
+  const { t: tAgents } = useT("agents");
   const wsId = useWorkspaceId();
-  const needsLookup = !!tierId && !tierName;
   const { data: tiers } = useQuery({
     ...modelTiersOptions(wsId),
-    enabled: needsLookup,
+    enabled: !!tierId,
   });
-  const name = tierName?.trim() || (tierId ? tiers?.find((tier) => tier.id === tierId)?.name : undefined);
+  const tier = tierId ? tiers?.find((candidate) => candidate.id === tierId) : undefined;
+  const { data: runtimes = [] } = useQuery({
+    ...runtimeListOptions(wsId),
+    enabled: !!wsId,
+  });
+  const name = tierName?.trim() || tier?.name;
   const label = name ? `#${name}` : tierId ? `#${tierId.slice(0, 8)}` : "#auto";
+  const effectiveRuntimeId = runtimeId || tier?.runtime_id || "";
+  const runtime = effectiveRuntimeId
+    ? runtimes.find((candidate) => candidate.id === effectiveRuntimeId)
+    : undefined;
+  const runtimeLabel =
+    (runtime ? runtimeDisplayLabel(runtime) : "") ||
+    effectiveRuntimeId ||
+    tAgents(($) => $.profile_card.unknown_runtime);
+  const modelLabel =
+    modelOverride?.trim() ||
+    tier?.model?.trim() ||
+    tAgents(($) => $.profile_card.model_unset);
   return (
-    <span
-      data-testid="assignee-tier-tag"
-      className="inline-flex shrink-0 items-center rounded-md bg-muted px-1.5 py-0.5 text-caption text-muted-foreground"
-    >
-      {label}
-    </span>
+    <>
+      <span
+        data-testid="assignee-tier-tag"
+        className="hidden shrink-0 items-center rounded-md bg-muted px-1.5 py-0.5 text-caption text-muted-foreground @min-[12rem]/assignee:inline-flex"
+      >
+        {label}
+      </span>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <span
+              data-testid="assignee-tier-info"
+              aria-label={tAgents(($) => $.profile_card.tier_label)}
+              tabIndex={0}
+              className="inline-flex shrink-0 cursor-default items-center text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring @min-[12rem]/assignee:hidden"
+            >
+              <Info className="size-3.5" aria-hidden />
+            </span>
+          }
+        />
+        <TooltipContent side="top" className="flex-col items-start gap-0.5">
+          <span>
+            {tAgents(($) => $.profile_card.tier_label)}: {name || (tierId ? tierId.slice(0, 8) : "auto")}
+          </span>
+          <span>
+            {tAgents(($) => $.profile_card.runtime_label)}: {runtimeLabel}
+          </span>
+          <span>
+            {tAgents(($) => $.profile_card.model_label)}: {modelLabel}
+          </span>
+        </TooltipContent>
+      </Tooltip>
+    </>
   );
 }
 

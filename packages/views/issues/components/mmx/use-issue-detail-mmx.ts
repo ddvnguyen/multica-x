@@ -96,14 +96,16 @@ export function useIssueDetailMmxTierProps(issue: Issue | null) {
   const mmxTiersEnabled = useFeatureEnabled(MMX_TIERS_FLAG, true);
   const tierId = mmxTiersEnabled ? (issue?.latest_run?.tier_id ?? undefined) : undefined;
   const tierName = mmxTiersEnabled ? (issue?.latest_run?.tier_name ?? undefined) : undefined;
+  const modelOverride = mmxTiersEnabled ? (issue?.latest_run?.model_override ?? undefined) : undefined;
+  const runtimeId = mmxTiersEnabled ? (issue?.latest_run?.runtime_id ?? undefined) : undefined;
 
   const lockedTierProps = useMemo(
-    () => (mmxTiersEnabled ? { tierId, tierName } : {}),
-    [mmxTiersEnabled, tierId, tierName],
+    () => (mmxTiersEnabled ? { tierId, tierName, modelOverride, runtimeId } : {}),
+    [mmxTiersEnabled, tierId, tierName, modelOverride, runtimeId],
   );
   const assigneeTierProps = useMemo(
-    () => ({ tierPick: mmxTiersEnabled, tierId, tierName }),
-    [mmxTiersEnabled, tierId, tierName],
+    () => ({ tierPick: mmxTiersEnabled, tierId, tierName, modelOverride, runtimeId }),
+    [mmxTiersEnabled, tierId, tierName, modelOverride, runtimeId],
   );
 
   return { mmxTiersEnabled, lockedTierProps, assigneeTierProps };

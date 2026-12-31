@@ -2,7 +2,7 @@
 
 import { useQuery, queryOptions } from "@tanstack/react-query";
 import { api } from "../api";
-import type { Agent, RoleCompositionPreview } from "../types";
+import type { Agent, AgentRoleRoute, RoleCompositionPreview } from "../types";
 import { workspaceKeys } from "../workspace/queries";
 
 /**
@@ -73,4 +73,24 @@ export function useRolePreview(
   enabled = true,
 ) {
   return useQuery(rolePreviewOptions(agentId, enabled));
+}
+
+/**
+ * Read-only Role route snapshot (`GET /api/agents/{id}/role-route`, M-1284).
+ * Gives the agent tooltip the Role's tier, resolved runtime and model when no
+ * run context is available. Enabled only for a Role while the workspace flag
+ * is on.
+ */
+export function roleRouteOptions(agentId: string, enabled = true) {
+  return queryOptions({
+    queryKey: ["agents", agentId, "role-route"] as const,
+    queryFn: (): Promise<AgentRoleRoute> => api.getAgentRoleRoute(agentId),
+    enabled: !!agentId && enabled,
+    staleTime: 60 * 1000,
+    retry: false,
+  });
+}
+
+export function useAgentRoleRoute(agentId: string, enabled = true) {
+  return useQuery(roleRouteOptions(agentId, enabled));
 }

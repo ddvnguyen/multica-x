@@ -13,7 +13,10 @@ import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
-import { AgentProfileCard } from "../agents/components/agent-profile-card";
+import {
+  AgentProfileCard,
+  type AgentRunStamp,
+} from "../agents/components/agent-profile-card";
 import { AgentLivePeekCard } from "../agents/components/agent-live-peek-card";
 import { MemberProfileCard } from "../members/member-profile-card";
 import { SquadProfileCard } from "../squads/components/squad-profile-card";
@@ -74,6 +77,13 @@ interface ActorAvatarProps {
    */
   hoverCardVariant?: AgentHoverCardVariant;
   /**
+   * Run context for the agent profile hover card (M-1284): the tier, runtime
+   * and model stamped on the task/run this avatar belongs to. Role agents
+   * have no static runtime/model, so without it the card falls back to the
+   * Role route snapshot.
+   */
+  runStamp?: AgentRunStamp;
+  /**
    * Make the avatar click through to the actor page. Defaults on for members,
    * agents, and squads, while picker/menu controls keep their own click
    * behavior. Disabled until workspace membership resolves to a non-guest role,
@@ -98,6 +108,7 @@ export function ActorAvatar({
   enableHoverCard,
   showStatusDot,
   hoverCardVariant = "profile",
+  runStamp,
   profileLink,
 }: ActorAvatarProps) {
   const {
@@ -172,7 +183,7 @@ export function ActorAvatar({
   }
   if (actorType === "agent") {
     return (
-      <AgentAvatarHoverCard agentId={actorId} variant={hoverCardVariant}>
+      <AgentAvatarHoverCard agentId={actorId} variant={hoverCardVariant} runStamp={runStamp}>
         {content}
       </AgentAvatarHoverCard>
     );
@@ -285,17 +296,19 @@ export function AgentStatusDot({ agentId, size }: { agentId: string; size?: Avat
 function AgentAvatarHoverCard({
   agentId,
   variant,
+  runStamp,
   children,
 }: {
   agentId: string;
   variant: AgentHoverCardVariant;
+  runStamp?: AgentRunStamp;
   children: React.ReactNode;
 }) {
   const content =
     variant === "live" ? (
       <AgentLivePeekCard agentId={agentId} />
     ) : (
-      <AgentProfileCard agentId={agentId} />
+      <AgentProfileCard agentId={agentId} runStamp={runStamp} />
     );
   return (
     <ActorAvatarHoverCardShell content={content}>
