@@ -148,6 +148,42 @@ const mmxRollupRoleCap = 10
 // mmxRollupQualityOrder is the fixed order of model-quality buckets in the summary.
 var mmxRollupQualityOrder = []string{"low", "mid", "high", "unrated"}
 
+type mmxViolationStat struct {
+	Count   int64 `json:"count"`
+	Checked int64 `json:"checked"`
+}
+
+type mmxSkillStat struct {
+	InjectedRuns int64
+	LoadedRuns   int64
+}
+
+type mmxMCPServerStat struct {
+	AttachedRuns int64
+	UsedRuns     int64
+}
+
+// mmxContextReceipt is the subset of the stored context receipt the rollup
+// reads: injected skills and attached MCP servers.
+type mmxContextReceipt struct {
+	MCPServers []string `json:"mcp_servers"`
+	Sources    []struct {
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+	} `json:"sources"`
+}
+
+func parseMmxContextReceipt(raw []byte) (mmxContextReceipt, bool) {
+	var r mmxContextReceipt
+	if len(raw) == 0 {
+		return r, false
+	}
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return r, false
+	}
+	return r, true
+}
+
 // rollupAgg accumulates one stratum. Sums and counts stay raw so strata add
 // without precision loss; averages are derived only at output time.
 type rollupAgg struct {
@@ -248,10 +284,12 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		CiFirstPass       pgtype.Bool
 		McpServersUsed    []string
 		SkillsLoadedNames []string
-		SkillsInjected    int32
-		SkillsLoaded      int32
-		InitContextTokens int64
-		EffectiveTokens   int64
+		ContextManifest   []byte
+		HasReceipt        bool
+		SkillsObservable  bool
+		McpObservable     bool
+		InitContextTokens pgtype.Int8
+		EffectiveTokens   pgtype.Int8
 		DigestBypassOk    pgtype.Bool
 	}
 	var runs []runRow
@@ -259,8 +297,11 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		r.complexity_tier, r.infra_failure, r.fast_path, r.outcome_class, r.raw_score, r.model_adj_score,
 		r.harness_lift, r.retro_adjustment, r.worktime_ratio, r.cost_per_complexity,
 		r.turns_ratio, r.identity_score, r.ci_first_pass, r.mcp_servers_used,
-		r.skills_loaded_names, r.skills_injected, r.skills_loaded, r.init_context_tokens,
-		r.effective_tokens, r.digest_bypass_ok
+		r.skills_loaded_names, r.context_manifest_json,
+		(r.context_manifest_json IS NOT NULL AND r.context_manifest_json <> '{}'::jsonb),
+		(r.skills_loaded_names IS NOT NULL),
+		(r.mcp_servers_used IS NOT NULL),
+		r.init_context_tokens, r.effective_tokens, r.digest_bypass_ok
 		FROM mmx_run_score r
 		LEFT JOIN issue i ON i.id = r.issue_id
 		WHERE r.workspace_id = $1
@@ -283,7 +324,8 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		var ciFirstPass pgtype.Bool
 		var mcp []string
 		var skills []string
-		var skillsInjected, skillsLoaded pgtype.Int4
+		var manifest []byte
+		var hasReceipt, skillsObservable, mcpObservable bool
 		var initCtx, effTokens pgtype.Int8
 		var worktime, cost, turns pgtype.Float8
 		var infra, fast bool
@@ -293,8 +335,9 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			&id, &taskID, &issueID, &agentRole, &modelID, &modelQuality,
 			&complexityTier, &infra, &fast, &outcomeClass, &rawScore,
 			&modelAdjScore, &harnessLift, &rr.RetroAdjustment, &worktime, &cost, &turns,
-			&identityScore, &ciFirstPass, &mcp, &skills, &skillsInjected,
-			&skillsLoaded, &initCtx, &effTokens, &digest,
+			&identityScore, &ciFirstPass, &mcp, &skills, &manifest,
+			&hasReceipt, &skillsObservable, &mcpObservable,
+			&initCtx, &effTokens, &digest,
 		); err != nil {
 			writeError(w, http.StatusInternalServerError, "rollup failed")
 			slog.Error("rollup scan failed", "err", err)
@@ -323,18 +366,12 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		rr.CiFirstPass = ciFirstPass
 		rr.McpServersUsed = mcp
 		rr.SkillsLoadedNames = skills
-		if skillsInjected.Valid {
-			rr.SkillsInjected = skillsInjected.Int32
-		}
-		if skillsLoaded.Valid {
-			rr.SkillsLoaded = skillsLoaded.Int32
-		}
-		if initCtx.Valid {
-			rr.InitContextTokens = initCtx.Int64
-		}
-		if effTokens.Valid {
-			rr.EffectiveTokens = effTokens.Int64
-		}
+		rr.ContextManifest = manifest
+		rr.HasReceipt = hasReceipt
+		rr.SkillsObservable = skillsObservable
+		rr.McpObservable = mcpObservable
+		rr.InitContextTokens = initCtx
+		rr.EffectiveTokens = effTokens
 		rr.DigestBypassOk = digest
 		runs = append(runs, rr)
 	}
@@ -359,7 +396,13 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		}
 		return "high"
 	}
-	initBucket := func(n int64) string {
+	// NULL is unknown, never bucket "0": a run with no measured context size
+	// must not be grouped with one that measured zero.
+	initBucket := func(v pgtype.Int8) string {
+		if !v.Valid {
+			return "unknown"
+		}
+		n := v.Int64
 		switch {
 		case n <= 0:
 			return "0"
@@ -371,7 +414,11 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			return "16k+"
 		}
 	}
-	l5Bucket := func(n int64) string {
+	l5Bucket := func(v pgtype.Int8) string {
+		if !v.Valid {
+			return "unknown"
+		}
+		n := v.Int64
 		switch {
 		case n <= 0:
 			return "0"
@@ -422,9 +469,10 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		}
 		return cells[k]
 	}
-	// skills/mcp per role
-	skillsByRole := map[string]map[string]*struct{ Loaded int64 }{}
-	mcpByRole := map[string]map[string]*struct{ Used int64 }{}
+	// skills/mcp per role; injected/attached come from the context receipt,
+	// loaded/used from the observable run columns.
+	skillsByRole := map[string]map[string]*mmxSkillStat{}
+	mcpByRole := map[string]map[string]*mmxMCPServerStat{}
 	contextCells := map[string]*struct {
 		ModelID, Role, InitBucket, L5Bucket string
 		Lift                                metric
@@ -527,33 +575,80 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			addMetric(&digest, rr.DigestBypassOk.Bool)
 		}
 
-		// skills by role
-		if skillsByRole[role] == nil {
-			skillsByRole[role] = map[string]*struct{ Loaded int64 }{}
-		}
-		for _, name := range rr.SkillsLoadedNames {
-			if skillsByRole[role][name] == nil {
-				skillsByRole[role][name] = &struct{ Loaded int64 }{}
+		// Skills/MCP attribution needs a receipt (for injected/attached) and
+		// an observable run column (for loaded/used). A run missing either is
+		// left out of BOTH numbers for that dimension.
+		if rr.HasReceipt {
+			if receipt, ok := parseMmxContextReceipt(rr.ContextManifest); ok {
+				if rr.SkillsObservable {
+					if skillsByRole[role] == nil {
+						skillsByRole[role] = map[string]*mmxSkillStat{}
+					}
+					injected := map[string]struct{}{}
+					for _, src := range receipt.Sources {
+						if src.Kind == "skill" && src.Name != "" {
+							injected[src.Name] = struct{}{}
+						}
+					}
+					for name := range injected {
+						if skillsByRole[role][name] == nil {
+							skillsByRole[role][name] = &mmxSkillStat{}
+						}
+						skillsByRole[role][name].InjectedRuns++
+					}
+					loaded := map[string]struct{}{}
+					for _, name := range rr.SkillsLoadedNames {
+						if name != "" {
+							loaded[name] = struct{}{}
+						}
+					}
+					for name := range loaded {
+						if skillsByRole[role][name] == nil {
+							skillsByRole[role][name] = &mmxSkillStat{}
+						}
+						skillsByRole[role][name].LoadedRuns++
+					}
+				}
+				if rr.McpObservable {
+					if mcpByRole[role] == nil {
+						mcpByRole[role] = map[string]*mmxMCPServerStat{}
+					}
+					attached := map[string]struct{}{}
+					for _, name := range receipt.MCPServers {
+						if name != "" {
+							attached[name] = struct{}{}
+						}
+					}
+					for name := range attached {
+						if mcpByRole[role][name] == nil {
+							mcpByRole[role][name] = &mmxMCPServerStat{}
+						}
+						mcpByRole[role][name].AttachedRuns++
+					}
+					used := map[string]struct{}{}
+					for _, name := range rr.McpServersUsed {
+						if name != "" {
+							used[name] = struct{}{}
+						}
+					}
+					for name := range used {
+						if mcpByRole[role][name] == nil {
+							mcpByRole[role][name] = &mmxMCPServerStat{}
+						}
+						mcpByRole[role][name].UsedRuns++
+					}
+				}
 			}
-			skillsByRole[role][name].Loaded++
-		}
-		// mcp by role
-		if mcpByRole[role] == nil {
-			mcpByRole[role] = map[string]*struct{ Used int64 }{}
-		}
-		for _, name := range rr.McpServersUsed {
-			if mcpByRole[role][name] == nil {
-				mcpByRole[role][name] = &struct{ Used int64 }{}
-			}
-			mcpByRole[role][name].Used++
 		}
 		// context cells
-		ck := rr.ModelID + "|" + role + "|" + initBucket(rr.InitContextTokens) + "|" + l5Bucket(rr.EffectiveTokens)
+		initB := initBucket(rr.InitContextTokens)
+		l5B := l5Bucket(rr.EffectiveTokens)
+		ck := rr.ModelID + "|" + role + "|" + initB + "|" + l5B
 		if contextCells[ck] == nil {
 			contextCells[ck] = &struct {
 				ModelID, Role, InitBucket, L5Bucket string
 				Lift                                metric
-			}{ModelID: rr.ModelID, Role: role, InitBucket: initBucket(rr.InitContextTokens), L5Bucket: l5Bucket(rr.EffectiveTokens)}
+			}{ModelID: rr.ModelID, Role: role, InitBucket: initB, L5Bucket: l5B}
 		}
 		if rr.HarnessLift.Valid {
 			addMetric(&contextCells[ck].Lift, int(rr.HarnessLift.Int32))
@@ -641,12 +736,67 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			slog.Error("active wip rows failed", "err", err)
 		}
 	}
-	// Identity tags have no server-side source in this slice, so they are
-	// reported as not-checked (never passing by default) rather than
-	// invented counts.
-	violations := map[string]any{
-		"role_drift":          map[string]any{"count": int64(0), "checked": false},
-		"unnecessary_handoff": map[string]any{"count": int64(0), "checked": false},
+	// Identity violations are derived deterministically from activity_log
+	// agent events plus agent.role and the locked intake tier. checked is the
+	// number of candidate agent events evaluated for that tag.
+	violations := map[string]mmxViolationStat{
+		"role_drift":          {},
+		"unnecessary_handoff": {},
+	}
+	windowParams := []any{wsID, pgtype.Timestamptz{Time: since, Valid: true}, until, hidden.Param()}
+	var roleDriftCount, roleDriftChecked int64
+	if err := h.DB.QueryRow(r.Context(), `
+		SELECT
+			COUNT(*) FILTER (WHERE COALESCE(NULLIF(a.role, ''), a.tier_role) = 'engineer')::bigint,
+			COUNT(*)::bigint
+		FROM activity_log al
+		JOIN agent a ON a.id = al.actor_id AND a.workspace_id = al.workspace_id
+		LEFT JOIN issue i ON i.id = al.issue_id
+		WHERE al.workspace_id = $1
+		  AND al.action = 'status_changed'
+		  AND al.actor_type = 'agent'
+		  AND al.details->>'to' = 'done'
+		  AND al.created_at >= $2
+		  AND ($3::timestamptz IS NULL OR al.created_at < $3)
+		  AND ($4::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($4::uuid[])))`,
+		windowParams...).Scan(&roleDriftCount, &roleDriftChecked); err != nil {
+		slog.Error("role_drift violation query failed", "err", err)
+	} else {
+		violations["role_drift"] = mmxViolationStat{Count: roleDriftCount, Checked: roleDriftChecked}
+	}
+	var handoffCount, handoffChecked int64
+	if err := h.DB.QueryRow(r.Context(), `
+		SELECT
+			COUNT(*) FILTER (WHERE
+				COALESCE(NULLIF(actor.role, ''), actor.tier_role) = 'architect'
+				AND target.id IS NOT NULL
+				AND COALESCE(NULLIF(target.role, ''), target.tier_role) = 'engineer'
+				AND it.complexity_tier = 'C1')::bigint,
+			COUNT(*)::bigint
+		FROM activity_log al
+		JOIN agent actor ON actor.id = al.actor_id AND actor.workspace_id = al.workspace_id
+		LEFT JOIN agent target ON al.details->>'to_type' = 'agent'
+			AND target.id = CASE WHEN al.details->>'to_id' ~ '^[0-9a-fA-F-]{36}$'
+				THEN (al.details->>'to_id')::uuid END
+		LEFT JOIN mmx_task_intake it ON it.issue_id = al.issue_id
+		LEFT JOIN issue i ON i.id = al.issue_id
+		WHERE al.workspace_id = $1
+		  AND al.action = 'assignee_changed'
+		  AND al.actor_type = 'agent'
+		  AND al.created_at >= $2
+		  AND ($3::timestamptz IS NULL OR al.created_at < $3)
+		  AND ($4::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($4::uuid[])))`,
+		windowParams...).Scan(&handoffCount, &handoffChecked); err != nil {
+		slog.Error("unnecessary_handoff violation query failed", "err", err)
+	} else {
+		violations["unnecessary_handoff"] = mmxViolationStat{Count: handoffCount, Checked: handoffChecked}
+	}
+	violationsUnsourced := []map[string]any{
+		{
+			"tag":    "role_drift",
+			"check":  "orchestrator_push_or_pr",
+			"reason": "GitHub push/pull_request events record the human or App actor, not the Orchestrator run id, so Orchestrator pushes/PR opens have no server source",
+		},
 	}
 
 	untilOut := any(nil)
@@ -676,7 +826,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		for role, m := range skillsByRole {
 			arr := []map[string]any{}
 			for name, v := range m {
-				arr = append(arr, map[string]any{"name": name, "loaded_runs": v.Loaded})
+				arr = append(arr, map[string]any{"name": name, "injected_runs": v.InjectedRuns, "loaded_runs": v.LoadedRuns})
 			}
 			sort.Slice(arr, func(i, j int) bool { return arr[i]["name"].(string) < arr[j]["name"].(string) })
 			skillsOut[role] = arr
@@ -688,7 +838,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		for role, m := range mcpByRole {
 			arr := []map[string]any{}
 			for name, v := range m {
-				arr = append(arr, map[string]any{"name": name, "used_runs": v.Used})
+				arr = append(arr, map[string]any{"name": name, "attached_runs": v.AttachedRuns, "used_runs": v.UsedRuns})
 			}
 			sort.Slice(arr, func(i, j int) bool { return arr[i]["name"].(string) < arr[j]["name"].(string) })
 			mcpOut[role] = arr
@@ -734,12 +884,13 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			"cells":  cellList,
 			"skills": skillsList, "skills_by_role": skillsOut,
 			"mcp_servers": mcpList, "mcp_servers_by_role": mcpOut,
-			"context_cells":      ctxList,
-			"digest_bypass":      digest,
-			"digest_bypass_rate": digestRate,
-			"active_wip_by_role": activeWipByRole,
-			"violations":         violations,
-			"since":              since.Format(time.RFC3339), "until": untilOut,
+			"context_cells":        ctxList,
+			"digest_bypass":        digest,
+			"digest_bypass_rate":   digestRate,
+			"active_wip_by_role":   activeWipByRole,
+			"violations":           violations,
+			"violations_unsourced": violationsUnsourced,
+			"since":                since.Format(time.RFC3339), "until": untilOut,
 		})
 		return
 	}
@@ -825,24 +976,25 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		digestRate = float64(digest.Sum) / float64(digest.N)
 	}
 	out := map[string]any{
-		"total_runs":         total.TotalRuns,
-		"infra_failures":     total.InfraFailures,
-		"agent_runs":         total.AgentRuns,
-		"avg_raw_score":      rollupAvg(total.RawSum, total.RawN),
-		"avg_model_adj":      rollupAvg(total.ModelAdjSum, total.ModelAdjN),
-		"avg_adjusted_score": rollupAvg(total.AdjustedSum, total.AdjustedN),
-		"by_complexity":      byComplexity,
-		"by_quality":         byQualityOut,
-		"by_role":            byRoleOut,
-		"roles_omitted":      roleOmitted,
-		"violations":         violations,
-		"l0_infra_fail_rate": infraRate,
-		"l0_agent_fail_rate": agentRate,
-		"digest_bypass_rate": digestRate,
-		"active_wip_by_role": activeWipByRole,
-		"bottom_runs":        bottomRuns,
-		"since":              since.Format(time.RFC3339),
-		"until":              untilOut,
+		"total_runs":           total.TotalRuns,
+		"infra_failures":       total.InfraFailures,
+		"agent_runs":           total.AgentRuns,
+		"avg_raw_score":        rollupAvg(total.RawSum, total.RawN),
+		"avg_model_adj":        rollupAvg(total.ModelAdjSum, total.ModelAdjN),
+		"avg_adjusted_score":   rollupAvg(total.AdjustedSum, total.AdjustedN),
+		"by_complexity":        byComplexity,
+		"by_quality":           byQualityOut,
+		"by_role":              byRoleOut,
+		"roles_omitted":        roleOmitted,
+		"violations":           violations,
+		"violations_unsourced": violationsUnsourced,
+		"l0_infra_fail_rate":   infraRate,
+		"l0_agent_fail_rate":   agentRate,
+		"digest_bypass_rate":   digestRate,
+		"active_wip_by_role":   activeWipByRole,
+		"bottom_runs":          bottomRuns,
+		"since":                since.Format(time.RFC3339),
+		"until":                untilOut,
 	}
 	writeJSON(w, http.StatusOK, out)
 }
