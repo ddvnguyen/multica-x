@@ -181,16 +181,29 @@ WHERE mmx_run_score.workspace_id = $1
 ORDER BY mmx_run_score.created_at DESC
 LIMIT sqlc.arg('limit_count')::int;
 
--- name: RsiRollup :many
+-- name: RsiRollupCells :many
+-- One row per (complexity tier, agent role, quality bucket). Quality buckets are
+-- on raw_score: low <= 56, mid 57-68, high >= 69. Infra failures get their own
+-- 'infra' bucket and never enter a quality bucket or a sum. Sums and counts are
+-- raw integers so callers can add cells together without losing precision.
+-- agent_runs counts non-infra runs, cancelled included (M-1278 contract).
 SELECT
-    complexity_tier,
+    COALESCE(NULLIF(complexity_tier, ''), 'unknown')::text AS complexity_tier,
+    COALESCE(NULLIF(agent_role, ''), 'unknown')::text AS agent_role,
+    (CASE
+        WHEN infra_failure THEN 'infra'
+        WHEN raw_score IS NULL THEN 'unscored'
+        WHEN raw_score <= 56 THEN 'low'
+        WHEN raw_score <= 68 THEN 'mid'
+        ELSE 'high'
+    END)::text AS quality_bucket,
     count(*)::bigint AS total_runs,
-    (avg(raw_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_raw_score,
-    (avg(model_adj_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_model_adj,
     count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
     count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs,
-    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_raw_runs,
-    count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_model_adj_runs
+    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS raw_score_n,
+    coalesce(sum(raw_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS raw_score_sum,
+    count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS model_adj_n,
+    coalesce(sum(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS model_adj_sum
 FROM mmx_run_score
 WHERE mmx_run_score.workspace_id = $1
   AND mmx_run_score.created_at >= $2
@@ -200,13 +213,16 @@ WHERE mmx_run_score.workspace_id = $1
     WHERE hidden_issue.id = mmx_run_score.issue_id
       AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])
   ))
-GROUP BY complexity_tier
-ORDER BY complexity_tier;
+GROUP BY 1, 2, 3
+ORDER BY 1, 2, 3;
 
 -- name: SkillToolUsage :many
 -- Per-run counts of tools used (tools_used_json keys) and of named skills loaded
 -- (skills_loaded_names), one row per (kind, name). A run counts once per name.
-SELECT u.kind, u.name, count(DISTINCT u.run_id)::bigint AS runs
+SELECT ranked.kind, ranked.name, ranked.runs
+FROM (
+SELECT u.kind, u.name, count(DISTINCT u.run_id)::bigint AS runs,
+    row_number() OVER (PARTITION BY u.kind ORDER BY count(DISTINCT u.run_id) DESC, u.name) AS rn
 FROM (
     SELECT 'tool'::text AS kind, k.name AS name, mmx_run_score.id AS run_id
     FROM mmx_run_score
@@ -229,8 +245,9 @@ FROM (
       ))
 ) u
 GROUP BY u.kind, u.name
-ORDER BY runs DESC, u.kind, u.name
-LIMIT 50;
+) ranked
+WHERE ranked.rn <= 50 /* top 50 per kind: frequent tools cannot push skills out */
+ORDER BY ranked.kind, ranked.runs DESC, ranked.name;
 
 -- name: DeleteMmxRunScoresByWorkspace :exec
 DELETE FROM mmx_run_score WHERE workspace_id = $1;

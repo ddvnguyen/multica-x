@@ -948,16 +948,24 @@ func (q *Queries) RecordMmxRunScoreFailure(ctx context.Context, arg RecordMmxRun
 	return err
 }
 
-const rsiRollup = `-- name: RsiRollup :many
+const rsiRollupCells = `-- name: RsiRollupCells :many
 SELECT
-    complexity_tier,
+    COALESCE(NULLIF(complexity_tier, ''), 'unknown')::text AS complexity_tier,
+    COALESCE(NULLIF(agent_role, ''), 'unknown')::text AS agent_role,
+    (CASE
+        WHEN infra_failure THEN 'infra'
+        WHEN raw_score IS NULL THEN 'unscored'
+        WHEN raw_score <= 56 THEN 'low'
+        WHEN raw_score <= 68 THEN 'mid'
+        ELSE 'high'
+    END)::text AS quality_bucket,
     count(*)::bigint AS total_runs,
-    (avg(raw_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_raw_score,
-    (avg(model_adj_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_model_adj,
     count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
     count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs,
-    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_raw_runs,
-    count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_model_adj_runs
+    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS raw_score_n,
+    coalesce(sum(raw_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS raw_score_sum,
+    count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS model_adj_n,
+    coalesce(sum(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::bigint AS model_adj_sum
 FROM mmx_run_score
 WHERE mmx_run_score.workspace_id = $1
   AND mmx_run_score.created_at >= $2
@@ -967,30 +975,37 @@ WHERE mmx_run_score.workspace_id = $1
     WHERE hidden_issue.id = mmx_run_score.issue_id
       AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])
   ))
-GROUP BY complexity_tier
-ORDER BY complexity_tier
+GROUP BY 1, 2, 3
+ORDER BY 1, 2, 3
 `
 
-type RsiRollupParams struct {
+type RsiRollupCellsParams struct {
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	Until            pgtype.Timestamptz `json:"until"`
 	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
 }
 
-type RsiRollupRow struct {
-	ComplexityTier     pgtype.Text    `json:"complexity_tier"`
-	TotalRuns          int64          `json:"total_runs"`
-	AvgRawScore        pgtype.Numeric `json:"avg_raw_score"`
-	AvgModelAdj        pgtype.Numeric `json:"avg_model_adj"`
-	InfraFailures      int64          `json:"infra_failures"`
-	AgentRuns          int64          `json:"agent_runs"`
-	ScoredRawRuns      int64          `json:"scored_raw_runs"`
-	ScoredModelAdjRuns int64          `json:"scored_model_adj_runs"`
+type RsiRollupCellsRow struct {
+	ComplexityTier string `json:"complexity_tier"`
+	AgentRole      string `json:"agent_role"`
+	QualityBucket  string `json:"quality_bucket"`
+	TotalRuns      int64  `json:"total_runs"`
+	InfraFailures  int64  `json:"infra_failures"`
+	AgentRuns      int64  `json:"agent_runs"`
+	RawScoreN      int64  `json:"raw_score_n"`
+	RawScoreSum    int64  `json:"raw_score_sum"`
+	ModelAdjN      int64  `json:"model_adj_n"`
+	ModelAdjSum    int64  `json:"model_adj_sum"`
 }
 
-func (q *Queries) RsiRollup(ctx context.Context, arg RsiRollupParams) ([]RsiRollupRow, error) {
-	rows, err := q.db.Query(ctx, rsiRollup,
+// One row per (complexity tier, agent role, quality bucket). Quality buckets are
+// on raw_score: low <= 56, mid 57-68, high >= 69. Infra failures get their own
+// 'infra' bucket and never enter a quality bucket or a sum. Sums and counts are
+// raw integers so callers can add cells together without losing precision.
+// agent_runs counts non-infra runs, cancelled included (M-1278 contract).
+func (q *Queries) RsiRollupCells(ctx context.Context, arg RsiRollupCellsParams) ([]RsiRollupCellsRow, error) {
+	rows, err := q.db.Query(ctx, rsiRollupCells,
 		arg.WorkspaceID,
 		arg.CreatedAt,
 		arg.Until,
@@ -1000,18 +1015,20 @@ func (q *Queries) RsiRollup(ctx context.Context, arg RsiRollupParams) ([]RsiRoll
 		return nil, err
 	}
 	defer rows.Close()
-	items := []RsiRollupRow{}
+	items := []RsiRollupCellsRow{}
 	for rows.Next() {
-		var i RsiRollupRow
+		var i RsiRollupCellsRow
 		if err := rows.Scan(
 			&i.ComplexityTier,
+			&i.AgentRole,
+			&i.QualityBucket,
 			&i.TotalRuns,
-			&i.AvgRawScore,
-			&i.AvgModelAdj,
 			&i.InfraFailures,
 			&i.AgentRuns,
-			&i.ScoredRawRuns,
-			&i.ScoredModelAdjRuns,
+			&i.RawScoreN,
+			&i.RawScoreSum,
+			&i.ModelAdjN,
+			&i.ModelAdjSum,
 		); err != nil {
 			return nil, err
 		}
@@ -1024,7 +1041,10 @@ func (q *Queries) RsiRollup(ctx context.Context, arg RsiRollupParams) ([]RsiRoll
 }
 
 const skillToolUsage = `-- name: SkillToolUsage :many
-SELECT u.kind, u.name, count(DISTINCT u.run_id)::bigint AS runs
+SELECT ranked.kind, ranked.name, ranked.runs
+FROM (
+SELECT u.kind, u.name, count(DISTINCT u.run_id)::bigint AS runs,
+    row_number() OVER (PARTITION BY u.kind ORDER BY count(DISTINCT u.run_id) DESC, u.name) AS rn
 FROM (
     SELECT 'tool'::text AS kind, k.name AS name, mmx_run_score.id AS run_id
     FROM mmx_run_score
@@ -1047,8 +1067,9 @@ FROM (
       ))
 ) u
 GROUP BY u.kind, u.name
-ORDER BY runs DESC, u.kind, u.name
-LIMIT 50
+) ranked
+WHERE ranked.rn <= 50 /* top 50 per kind: frequent tools cannot push skills out */
+ORDER BY ranked.kind, ranked.runs DESC, ranked.name
 `
 
 type SkillToolUsageParams struct {

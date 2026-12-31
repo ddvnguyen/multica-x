@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -138,6 +140,57 @@ func (h *Handler) putMmxTaskIntake(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": uuidToString(row.ID), "complexity_tier": nullableText(row.ComplexityTier)})
 }
 
+// mmxRollupRoleCap bounds the summary's by_role list so the summary stays under
+// the 4KB budget however many roles exist. The cells view is not capped.
+const mmxRollupRoleCap = 10
+
+// mmxRollupQualityOrder is the fixed order of quality buckets in the summary.
+var mmxRollupQualityOrder = []string{"low", "mid", "high", "unscored", "infra"}
+
+// rollupAgg accumulates one stratum. Sums and counts stay raw so strata add
+// without precision loss; averages are derived only at output time.
+type rollupAgg struct {
+	TotalRuns, InfraFailures, AgentRuns int64
+	RawN, RawSum, AdjN, AdjSum          int64
+}
+
+func (a *rollupAgg) merge(c rollupAgg) {
+	a.TotalRuns += c.TotalRuns
+	a.InfraFailures += c.InfraFailures
+	a.AgentRuns += c.AgentRuns
+	a.RawN += c.RawN
+	a.RawSum += c.RawSum
+	a.AdjN += c.AdjN
+	a.AdjSum += c.AdjSum
+}
+
+func addRollupStratum(m map[string]*rollupAgg, key string, c rollupAgg) {
+	if m[key] == nil {
+		m[key] = &rollupAgg{}
+	}
+	m[key].merge(c)
+}
+
+// rollupAvg is nil (JSON null) when no run in the stratum was scored, so an
+// unscored stratum never reads as a 0.0 average.
+func rollupAvg(sum, n int64) *float64 {
+	if n == 0 {
+		return nil
+	}
+	v := float64(sum) / float64(n)
+	return &v
+}
+
+func (a rollupAgg) fields() map[string]any {
+	return map[string]any{
+		"total_runs":     a.TotalRuns,
+		"infra_failures": a.InfraFailures,
+		"agent_runs":     a.AgentRuns,
+		"avg_raw_score":  rollupAvg(a.RawSum, a.RawN),
+		"avg_model_adj":  rollupAvg(a.AdjSum, a.AdjN),
+	}
+}
+
 func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 	wsID, ok := h.workspaceIDFromURL(w, r)
 	if !ok {
@@ -145,6 +198,14 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 	}
 	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsID))
 	if !ok {
+		return
+	}
+	view := r.URL.Query().Get("view")
+	if view == "" {
+		view = "summary"
+	}
+	if view != "summary" && view != "cells" {
+		writeError(w, http.StatusBadRequest, "view must be summary or cells")
 		return
 	}
 	since := time.Now().Add(-24 * time.Hour)
@@ -160,7 +221,7 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			until = pgtype.Timestamptz{Time: t, Valid: true}
 		}
 	}
-	rows, err := h.Queries.RsiRollup(r.Context(), db.RsiRollupParams{
+	rows, err := h.Queries.RsiRollupCells(r.Context(), db.RsiRollupCellsParams{
 		WorkspaceID:      wsID,
 		CreatedAt:        pgtype.Timestamptz{Time: since, Valid: true},
 		Until:            until,
@@ -170,60 +231,106 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "rollup failed")
 		return
 	}
-	var totalRuns, infraFailures, agentRuns, scoredRawRuns, scoredModelAdjRuns int64
-	var rawSum, adjSum float64
-	buckets := make([]map[string]any, 0, len(rows))
+	var untilOut any
+	if until.Valid {
+		untilOut = until.Time.Format(time.RFC3339)
+	}
+	if view == "cells" {
+		cells := make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			cells = append(cells, map[string]any{
+				"complexity_tier": row.ComplexityTier,
+				"agent_role":      row.AgentRole,
+				"quality_bucket":  row.QualityBucket,
+				"total_runs":      row.TotalRuns,
+				"infra_failures":  row.InfraFailures,
+				"agent_runs":      row.AgentRuns,
+				"raw_score":       rollupSum{Sum: row.RawScoreSum, N: row.RawScoreN},
+				"model_adj_score": rollupSum{Sum: row.ModelAdjSum, N: row.ModelAdjN},
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"cells": cells, "since": since.Format(time.RFC3339), "until": untilOut})
+		return
+	}
+
+	var total rollupAgg
+	byTier := map[string]*rollupAgg{}
+	byRole := map[string]*rollupAgg{}
+	byQuality := map[string]*rollupAgg{}
 	for _, row := range rows {
-		totalRuns += row.TotalRuns
-		infraFailures += row.InfraFailures
-		agentRuns += row.AgentRuns
-		// Weight cross-tier averages strictly by scored runs so infra failures,
-		// cancelled runs (NULL raw_score), and uncalibrated tiers (NULL
-		// model_adj_score) never dilute or fabricate 0.0 averages.
-		var bucketAvgRaw, bucketAvgAdj *float64
-		if row.AvgRawScore.Valid && row.ScoredRawRuns > 0 {
-			if f, err := row.AvgRawScore.Float64Value(); err == nil && f.Valid {
-				v := f.Float64
-				bucketAvgRaw = &v
-				rawSum += v * float64(row.ScoredRawRuns)
-				scoredRawRuns += row.ScoredRawRuns
-			}
+		cell := rollupAgg{
+			TotalRuns: row.TotalRuns, InfraFailures: row.InfraFailures, AgentRuns: row.AgentRuns,
+			RawN: row.RawScoreN, RawSum: row.RawScoreSum, AdjN: row.ModelAdjN, AdjSum: row.ModelAdjSum,
 		}
-		if row.AvgModelAdj.Valid && row.ScoredModelAdjRuns > 0 {
-			if f, err := row.AvgModelAdj.Float64Value(); err == nil && f.Valid {
-				v := f.Float64
-				bucketAvgAdj = &v
-				adjSum += v * float64(row.ScoredModelAdjRuns)
-				scoredModelAdjRuns += row.ScoredModelAdjRuns
-			}
+		total.merge(cell)
+		addRollupStratum(byTier, row.ComplexityTier, cell)
+		addRollupStratum(byRole, row.AgentRole, cell)
+		addRollupStratum(byQuality, row.QualityBucket, cell)
+	}
+
+	tiers := make([]string, 0, len(byTier))
+	for k := range byTier {
+		tiers = append(tiers, k)
+	}
+	slices.Sort(tiers)
+	byComplexity := make([]map[string]any, 0, len(tiers))
+	for _, k := range tiers {
+		m := byTier[k].fields()
+		m["complexity_tier"] = k
+		byComplexity = append(byComplexity, m)
+	}
+
+	byQualityOut := make([]map[string]any, 0, len(mmxRollupQualityOrder))
+	for _, k := range mmxRollupQualityOrder {
+		agg := rollupAgg{}
+		if byQuality[k] != nil {
+			agg = *byQuality[k]
 		}
-		buckets = append(buckets, map[string]any{
-			"complexity_tier": nullableText(row.ComplexityTier),
-			"total_runs":      row.TotalRuns,
-			"avg_raw_score":   bucketAvgRaw,
-			"avg_model_adj":   bucketAvgAdj,
-			"infra_failures":  row.InfraFailures,
-			"agent_runs":      row.AgentRuns,
-		})
+		m := agg.fields()
+		m["quality_bucket"] = k
+		byQualityOut = append(byQualityOut, m)
 	}
-	var avgRaw, avgAdj *float64
-	if scoredRawRuns > 0 {
-		v := rawSum / float64(scoredRawRuns)
-		avgRaw = &v
+
+	type roleStratum struct {
+		name string
+		agg  *rollupAgg
 	}
-	if scoredModelAdjRuns > 0 {
-		v := adjSum / float64(scoredModelAdjRuns)
-		avgAdj = &v
+	roles := make([]roleStratum, 0, len(byRole))
+	for k, v := range byRole {
+		roles = append(roles, roleStratum{name: k, agg: v})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"total_runs":     totalRuns,
-		"avg_raw_score":  avgRaw,
-		"avg_model_adj":  avgAdj,
-		"infra_failures": infraFailures,
-		"agent_runs":     agentRuns,
-		"by_complexity":  buckets,
-		"since":          since.Format(time.RFC3339),
+	sort.Slice(roles, func(i, j int) bool {
+		if roles[i].agg.AgentRuns != roles[j].agg.AgentRuns {
+			return roles[i].agg.AgentRuns > roles[j].agg.AgentRuns
+		}
+		return roles[i].name < roles[j].name
 	})
+	roleOmitted := 0
+	if len(roles) > mmxRollupRoleCap {
+		roleOmitted = len(roles) - mmxRollupRoleCap
+		roles = roles[:mmxRollupRoleCap]
+	}
+	byRoleOut := make([]map[string]any, 0, len(roles))
+	for _, rs := range roles {
+		m := rs.agg.fields()
+		m["agent_role"] = rs.name
+		byRoleOut = append(byRoleOut, m)
+	}
+
+	out := total.fields()
+	out["by_complexity"] = byComplexity
+	out["by_quality"] = byQualityOut
+	out["by_role"] = byRoleOut
+	out["roles_omitted"] = roleOmitted
+	out["since"] = since.Format(time.RFC3339)
+	out["until"] = untilOut
+	writeJSON(w, http.StatusOK, out)
+}
+
+// rollupSum is a metric carried as raw sum and count so clients can re-weight.
+type rollupSum struct {
+	Sum int64 `json:"sum"`
+	N   int64 `json:"n"`
 }
 
 func (h *Handler) listMmxRunScores(w http.ResponseWriter, r *http.Request) {
@@ -372,31 +479,9 @@ func (h *Handler) skillToolUsage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "usage failed")
 		return
 	}
-	out := make([]map[string]any, 0, len(rows)+2)
+	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, map[string]any{"kind": row.Kind, "name": row.Name, "runs": row.Runs})
-	}
-	// Also surface skill injection/load aggregates so the endpoint is not
-	// tool-only. Per-skill names are not stored in mmx_run_score yet.
-	scores, err := h.Queries.ListMmxRunScores(r.Context(), db.ListMmxRunScoresParams{
-		WorkspaceID:      wsID,
-		HiddenProjectIds: hidden.Param(),
-		LimitCount:       1000,
-	})
-	if err == nil {
-		var injectedRuns, loadedRuns int64
-		for _, sc := range scores {
-			if sc.SkillsInjected.Valid && sc.SkillsInjected.Int32 > 0 {
-				injectedRuns++
-			}
-			if sc.SkillsLoaded.Valid && sc.SkillsLoaded.Int32 > 0 {
-				loadedRuns++
-			}
-		}
-		out = append(out,
-			map[string]any{"kind": "skill", "name": "skills_injected", "runs": injectedRuns},
-			map[string]any{"kind": "skill", "name": "skills_loaded", "runs": loadedRuns},
-		)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"usage": out})
 }
