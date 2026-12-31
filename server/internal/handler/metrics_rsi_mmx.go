@@ -797,6 +797,11 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			"check":  "orchestrator_push_or_pr",
 			"reason": "GitHub push/pull_request events record the human or App actor, not the Orchestrator run id, so Orchestrator pushes/PR opens have no server source",
 		},
+		{
+			"tag":    "unverified_claim",
+			"check":  "unverified_claim",
+			"reason": "no server source records an agent claim that work was verified; per the rollup contract it is not reported as a violation count",
+		},
 	}
 
 	untilOut := any(nil)

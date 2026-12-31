@@ -282,8 +282,17 @@ func TestRsiRollup_ViolationsDerivedFromActivityLog(t *testing.T) {
 	if got := cellsResp.Violations["unnecessary_handoff"]; got.Count != 1 || got.Checked != 5 {
 		t.Errorf("unnecessary_handoff = %+v, want {count:1 checked:5}", got)
 	}
-	if len(cellsResp.Unsourced) == 0 {
-		t.Errorf("violations_unsourced is empty, want the Orchestrator push/PR check with its reason")
+	unsourcedTags := map[string]bool{}
+	for _, u := range cellsResp.Unsourced {
+		if tag, _ := u["tag"].(string); tag != "" {
+			unsourcedTags[tag] = true
+		}
+		if reason, _ := u["reason"].(string); reason == "" {
+			t.Errorf("violations_unsourced entry has no reason: %+v", u)
+		}
+	}
+	if !unsourcedTags["role_drift"] || !unsourcedTags["unverified_claim"] {
+		t.Errorf("violations_unsourced = %+v, want role_drift orchestrator push/PR and unverified_claim", cellsResp.Unsourced)
 	}
 
 	var summaryResp struct {
@@ -308,8 +317,8 @@ func TestRsiRollupCells_ActiveWipHidesPrivateProjects(t *testing.T) {
 	}
 	f := newPrivateProjectFixture(t)
 	agentID := dbfx.Agent(t, "wip reviewer agent", testRuntimeID, testutil.Cols{"role": "reviewer"})
-	dbfx.Task(t, agentID, testutil.Cols{"issue_id": f.secretIssue, "status": "running"})
-	dbfx.Task(t, agentID, testutil.Cols{"issue_id": f.publicIssue, "status": "queued"})
+	dbfx.Task(t, agentID, testutil.Cols{"issue_id": f.secretIssue, "status": "running", "runtime_id": testRuntimeID})
+	dbfx.Task(t, agentID, testutil.Cols{"issue_id": f.publicIssue, "status": "queued", "runtime_id": testRuntimeID})
 
 	wip := func(userID string) int64 {
 		t.Helper()
@@ -367,7 +376,7 @@ func TestRsiRollupSummary_StaysUnder4KBWithContractFields(t *testing.T) {
 		"action":       "assignee_changed",
 		"details":      mmxJSONB(fmt.Sprintf(`{"from_type":"agent","from_id":"%s","to_type":"agent","to_id":"%s"}`, architect, engineer)),
 	})
-	dbfx.Task(t, engineer, testutil.Cols{"issue_id": issueID, "status": "running"})
+	dbfx.Task(t, engineer, testutil.Cols{"issue_id": issueID, "status": "running", "runtime_id": testRuntimeID})
 
 	code, body := rawRollupBody(t, testUserID, "")
 	if code != http.StatusOK {
