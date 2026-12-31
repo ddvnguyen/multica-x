@@ -83,7 +83,7 @@ expect() { # $1 = instance, $2 = image
 }
 
 setup success
-for n in 1 2 3 4; do deploy MULTICA_DEPLOY_KEEP=3 || fail "deploy $n"; command sleep 1; done
+for n in 1 2 3 4; do deploy MULTICA_DEPLOY_KEEP=3 MULTICA_DEPLOY_STAMP=2026010100000$n || fail "deploy $n"; done
 expect app-live multica-backend-t1
 expect web-live multica-web-t1
 [ "$(ls "$FAKE_STATE/instances" | grep -c '^app-live-pre-')" = 3 ] || fail "should keep 3 copies"

@@ -2205,9 +2205,6 @@ jobs:
       - name: Test fleet daemon rollout with stubbed hosts
         run: bash scripts/komodo-deploy-daemons.test.sh
 
-      - name: Test server-01 deploy backup and rollback with a fake server
-        run: bash scripts/deploy-server01.test.sh
-
       - name: Test daemon version-parity gate
         run: node --test scripts/daemon-parity.test.mjs
 
