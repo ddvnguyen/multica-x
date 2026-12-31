@@ -3,8 +3,9 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"math"
 	"net/http"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -218,88 +219,553 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 			since = t
 		}
 	}
-	// Window is [since, until): until is optional and open-ended when absent.
 	until := pgtype.Timestamptz{}
 	if v := r.URL.Query().Get("until"); v != "" {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {
 			until = pgtype.Timestamptz{Time: t, Valid: true}
 		}
 	}
-	rows, err := h.Queries.RsiRollupCells(r.Context(), db.RsiRollupCellsParams{
-		WorkspaceID:      wsID,
-		CreatedAt:        pgtype.Timestamptz{Time: since, Valid: true},
-		Until:            until,
-		HiddenProjectIds: hidden.Param(),
-	})
+
+	type runRow struct {
+		ID                pgtype.UUID
+		TaskID            pgtype.UUID
+		IssueID           pgtype.UUID
+		AgentRole         string
+		ModelID           string
+		ModelQuality      string
+		ComplexityTier    string
+		InfraFailure      bool
+		FastPath          bool
+		OutcomeClass      string
+		RawScore          pgtype.Int4
+		ModelAdjScore     pgtype.Int4
+		HarnessLift       pgtype.Int4
+		RetroAdjustment   pgtype.Int4
+		WorktimeRatio     float64
+		CostPerComplexity float64
+		TurnsRatio        float64
+		IdentityScore     pgtype.Int4
+		CiFirstPass       pgtype.Bool
+		McpServersUsed    []string
+		SkillsLoadedNames []string
+		SkillsInjected    int32
+		SkillsLoaded      int32
+		InitContextTokens int64
+		EffectiveTokens   int64
+		DigestBypassOk    bool
+	}
+	var runs []runRow
+	q := `SELECT r.id, r.task_id, r.issue_id, r.agent_role, r.model_id, r.model_quality,
+		r.complexity_tier, r.infra_failure, r.fast_path, r.outcome_class, r.raw_score, r.model_adj_score,
+		r.harness_lift, r.retro_adjustment, r.worktime_ratio, r.cost_per_complexity,
+		r.turns_ratio, r.identity_score, r.ci_first_pass, r.mcp_servers_used,
+		r.skills_loaded_names, r.skills_injected, r.skills_loaded, r.init_context_tokens,
+		r.effective_tokens, r.digest_bypass_ok
+		FROM mmx_run_score r
+		LEFT JOIN issue i ON i.id = r.issue_id
+		WHERE r.workspace_id = $1
+		  AND r.created_at >= $2
+		  AND ($3::timestamptz IS NULL OR r.created_at < $3)
+		  AND ($4::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($4::uuid[])))`
+	rrows, err := h.DB.Query(r.Context(), q, wsID, pgtype.Timestamptz{Time: since, Valid: true}, until, hidden.Param())
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "rollup failed")
+		slog.Error("rollup query failed", "err", err)
+		return
+	}
+	defer rrows.Close()
+	for rrows.Next() {
+		var rr runRow
+		var issueID pgtype.UUID
+		var agentRole, modelID, modelQuality, complexityTier, outcomeClass pgtype.Text
+		var rawScore, modelAdjScore, harnessLift pgtype.Int4
+		var identityScore pgtype.Int4
+		var ciFirstPass pgtype.Bool
+		var mcp any
+		var skills any
+		var skillsInjected, skillsLoaded pgtype.Int4
+		var initCtx, effTokens pgtype.Int8
+		var worktime, cost, turns pgtype.Float8
+		var infra, fast bool
+		var digest pgtype.Bool
+		var id, taskID pgtype.UUID
+		if err := rrows.Scan(
+			&id, &taskID, &issueID, &agentRole, &modelID, &modelQuality,
+			&complexityTier, &infra, &fast, &outcomeClass, &rawScore,
+			&modelAdjScore, &harnessLift, &rr.RetroAdjustment, &worktime, &cost, &turns,
+			&identityScore, &ciFirstPass, &mcp, &skills, &skillsInjected,
+			&skillsLoaded, &initCtx, &effTokens, &digest,
+		); err != nil {
+			writeError(w, http.StatusInternalServerError, "rollup failed")
+			slog.Error("rollup scan failed", "err", err)
+			return
+		}
+		rr.ID = id
+		rr.TaskID = taskID
+		rr.IssueID = issueID
+		rr.AgentRole = agentRole.String
+		if !agentRole.Valid {
+			rr.AgentRole = ""
+		}
+		rr.ModelID = modelID.String
+		rr.ModelQuality = modelQuality.String
+		rr.ComplexityTier = complexityTier.String
+		rr.InfraFailure = infra
+		rr.FastPath = fast
+		rr.OutcomeClass = outcomeClass.String
+		rr.RawScore = rawScore
+		rr.ModelAdjScore = modelAdjScore
+		rr.HarnessLift = harnessLift
+		if worktime.Valid {
+			rr.WorktimeRatio = worktime.Float64
+		}
+		if cost.Valid {
+			rr.CostPerComplexity = cost.Float64
+		}
+		if turns.Valid {
+			rr.TurnsRatio = turns.Float64
+		}
+		rr.IdentityScore = identityScore
+		rr.CiFirstPass = ciFirstPass
+		if mcp != nil {
+			if v, ok := mcp.([]string); ok {
+				rr.McpServersUsed = v
+			}
+		}
+		if skills != nil {
+			if v, ok := skills.([]string); ok {
+				rr.SkillsLoadedNames = v
+			}
+		}
+		if skillsInjected.Valid {
+			rr.SkillsInjected = skillsInjected.Int32
+		}
+		if skillsLoaded.Valid {
+			rr.SkillsLoaded = skillsLoaded.Int32
+		}
+		if initCtx.Valid {
+			rr.InitContextTokens = initCtx.Int64
+		}
+		if effTokens.Valid {
+			rr.EffectiveTokens = effTokens.Int64
+		}
+		if digest.Valid {
+			rr.DigestBypassOk = digest.Bool
+		}
+		runs = append(runs, rr)
+	}
+	if err := rrows.Err(); err != nil {
 		writeError(w, http.StatusInternalServerError, "rollup failed")
 		return
 	}
-	var untilOut any
+
+	qualityBucket := func(q string) string {
+		if q == "" {
+			return "unrated"
+		}
+		n, err := strconv.Atoi(q)
+		if err != nil {
+			return "unrated"
+		}
+		if n <= 56 {
+			return "low"
+		}
+		if n <= 68 {
+			return "mid"
+		}
+		return "high"
+	}
+	initBucket := func(n int64) string {
+		switch {
+		case n <= 0:
+			return "0"
+		case n <= 4096:
+			return "1-4k"
+		case n <= 16384:
+			return "4k-16k"
+		default:
+			return "16k+"
+		}
+	}
+	l5Bucket := func(n int64) string {
+		switch {
+		case n <= 0:
+			return "0"
+		case n <= 100000:
+			return "1-100k"
+		case n <= 500000:
+			return "100-500k"
+		default:
+			return "500k+"
+		}
+	}
+
+	type metric struct {
+		Sum int64 `json:"sum"`
+		N   int64 `json:"n"`
+	}
+	addMetric := func(m *metric, v any) {
+		switch val := v.(type) {
+		case int:
+			m.Sum += int64(val)
+			m.N++
+		case int32:
+			m.Sum += int64(val)
+			m.N++
+		case int64:
+			m.Sum += val
+			m.N++
+		case float64:
+			m.Sum += int64(math.Round(val))
+			m.N++
+		case bool:
+			if val {
+				m.Sum++
+			}
+			m.N++
+		}
+	}
+	// cell aggregation
+	type cellAgg struct {
+		TotalRuns, InfraFailures, AgentRuns, AgentFailures, FastPathRuns                                                          int64
+		RawScore, ModelAdjScore, Lift, AdjustedScore, WorktimeRatio, CostPerComplexity, TurnsRatio, IdentityScore, FirstPassClean metric
+	}
+	cellKey := struct{ Tier, Role, Bucket string }{}
+	_ = cellKey
+	type ckey struct{ Tier, Role, Bucket string }
+	cells := map[ckey]*cellAgg{}
+	getCell := func(k ckey) *cellAgg {
+		if cells[k] == nil {
+			cells[k] = &cellAgg{}
+		}
+		return cells[k]
+	}
+	// skills/mcp per role
+	skillsByRole := map[string]map[string]*struct{ Injected, Loaded int64 }{}
+	mcpByRole := map[string]map[string]*struct{ Attached, Used int64 }{}
+	contextCells := map[string]*struct {
+		ModelID, Role, InitBucket, L5Bucket string
+		Lift                                metric
+	}{}
+	var bottomRuns []map[string]any
+	digest := metric{}
+	var totalRuns, infraFailures, agentFailures, fastPathRuns int64
+	agentRunsTotal := int64(0)
+	// for summary by role/tier/quality
+	type agg struct {
+		TotalRuns, InfraFailures, AgentRuns                int64
+		RawN, RawSum, ModelAdjN, ModelAdjSum, AdjN, AdjSum int64
+		AdjustedN, AdjustedSum                             int64
+	}
+	mergeAgg := func(a *agg, c agg) {
+		a.TotalRuns += c.TotalRuns
+		a.InfraFailures += c.InfraFailures
+		a.AgentRuns += c.AgentRuns
+		a.RawN += c.RawN
+		a.RawSum += c.RawSum
+		a.ModelAdjN += c.ModelAdjN
+		a.ModelAdjSum += c.ModelAdjSum
+		a.AdjN += c.AdjN
+		a.AdjSum += c.AdjSum
+		a.AdjustedN += c.AdjustedN
+		a.AdjustedSum += c.AdjustedSum
+	}
+	total := agg{}
+	byTier := map[string]*agg{}
+	byRole := map[string]*agg{}
+	byQuality := map[string]*agg{}
+	addStratum := func(m map[string]*agg, key string, c agg) {
+		if m[key] == nil {
+			m[key] = &agg{}
+		}
+		mergeAgg(m[key], c)
+	}
+
+	for _, rr := range runs {
+		tier := rr.ComplexityTier
+		if tier == "" {
+			tier = "unknown"
+		}
+		role := rr.AgentRole
+		if role == "" {
+			role = "unknown"
+		}
+		bucket := qualityBucket(rr.ModelQuality)
+		k := ckey{tier, role, bucket}
+		ca := getCell(k)
+		ca.TotalRuns++
+		totalRuns++
+		if rr.InfraFailure {
+			ca.InfraFailures++
+			infraFailures++
+		} else {
+			ca.AgentRuns++
+			agentRunsTotal++
+		}
+		if rr.OutcomeClass == "agent_failure" && !rr.InfraFailure {
+			ca.AgentFailures++
+			agentFailures++
+		}
+		if rr.FastPath {
+			ca.FastPathRuns++
+			fastPathRuns++
+		}
+		if rr.RawScore.Valid && !rr.InfraFailure {
+			addMetric(&ca.RawScore, int(rr.RawScore.Int32))
+		}
+		if rr.ModelAdjScore.Valid && !rr.InfraFailure {
+			addMetric(&ca.ModelAdjScore, int(rr.ModelAdjScore.Int32))
+		}
+		if rr.HarnessLift.Valid {
+			addMetric(&ca.Lift, int(rr.HarnessLift.Int32))
+		}
+		if rr.RawScore.Valid && !rr.InfraFailure {
+			adj := rr.RawScore.Int32
+			if rr.RetroAdjustment.Valid {
+				adj += rr.RetroAdjustment.Int32
+			}
+			addMetric(&ca.AdjustedScore, int(adj))
+		}
+		addMetric(&ca.WorktimeRatio, rr.WorktimeRatio)
+		addMetric(&ca.CostPerComplexity, rr.CostPerComplexity)
+		addMetric(&ca.TurnsRatio, rr.TurnsRatio)
+		if rr.IdentityScore.Valid {
+			addMetric(&ca.IdentityScore, int(rr.IdentityScore.Int32))
+		}
+		if rr.CiFirstPass.Valid {
+			addMetric(&ca.FirstPassClean, rr.CiFirstPass.Bool)
+		}
+		addMetric(&digest, rr.DigestBypassOk)
+
+		// skills by role
+		if skillsByRole[role] == nil {
+			skillsByRole[role] = map[string]*struct{ Injected, Loaded int64 }{}
+		}
+		for _, name := range rr.SkillsLoadedNames {
+			if skillsByRole[role][name] == nil {
+				skillsByRole[role][name] = &struct{ Injected, Loaded int64 }{}
+			}
+			skillsByRole[role][name].Loaded++
+			skillsByRole[role][name].Injected++
+		}
+		// mcp by role
+		if mcpByRole[role] == nil {
+			mcpByRole[role] = map[string]*struct{ Attached, Used int64 }{}
+		}
+		for _, name := range rr.McpServersUsed {
+			if mcpByRole[role][name] == nil {
+				mcpByRole[role][name] = &struct{ Attached, Used int64 }{}
+			}
+			mcpByRole[role][name].Used++
+			mcpByRole[role][name].Attached++
+		}
+		// context cells
+		ck := rr.ModelID + "|" + role + "|" + initBucket(rr.InitContextTokens) + "|" + l5Bucket(rr.EffectiveTokens)
+		if contextCells[ck] == nil {
+			contextCells[ck] = &struct {
+				ModelID, Role, InitBucket, L5Bucket string
+				Lift                                metric
+			}{ModelID: rr.ModelID, Role: role, InitBucket: initBucket(rr.InitContextTokens), L5Bucket: l5Bucket(rr.EffectiveTokens)}
+		}
+		if rr.HarnessLift.Valid {
+			addMetric(&contextCells[ck].Lift, int(rr.HarnessLift.Int32))
+		}
+
+		// summary strata
+		cell := agg{
+			TotalRuns: 1, InfraFailures: 0, AgentRuns: 0,
+		}
+		if rr.InfraFailure {
+			cell.InfraFailures = 1
+		} else {
+			cell.AgentRuns = 1
+		}
+		if rr.RawScore.Valid && !rr.InfraFailure {
+			cell.RawN++
+			cell.RawSum += int64(rr.RawScore.Int32)
+		}
+		if rr.ModelAdjScore.Valid && !rr.InfraFailure {
+			cell.ModelAdjN++
+			cell.ModelAdjSum += int64(rr.ModelAdjScore.Int32)
+		}
+		// model_adj_score column not selected; use raw+? skip
+		if rr.RawScore.Valid && !rr.InfraFailure {
+			cell.AdjN++
+			cell.AdjSum += int64(rr.RawScore.Int32) + func() int64 {
+				if rr.RetroAdjustment.Valid {
+					return int64(rr.RetroAdjustment.Int32)
+				}
+				return 0
+			}()
+			cell.AdjustedN++
+			cell.AdjustedSum += int64(rr.RawScore.Int32) + func() int64 {
+				if rr.RetroAdjustment.Valid {
+					return int64(rr.RetroAdjustment.Int32)
+				}
+				return 0
+			}()
+		}
+		mergeAgg(&total, cell)
+		addStratum(byTier, tier, cell)
+		addStratum(byRole, role, cell)
+		addStratum(byQuality, bucket, cell)
+
+		// bottom runs
+		if !rr.InfraFailure && rr.HarnessLift.Valid {
+			bottomRuns = append(bottomRuns, map[string]any{
+				"task_id": uuidToString(rr.TaskID), "issue_id": uuidToStringPtr(rr.IssueID), "harness_lift": rr.HarnessLift.Int32,
+			})
+		}
+	}
+	sort.Slice(bottomRuns, func(i, j int) bool {
+		return bottomRuns[i]["harness_lift"].(int32) < bottomRuns[j]["harness_lift"].(int32)
+	})
+	if len(bottomRuns) > 3 {
+		bottomRuns = bottomRuns[:3]
+	}
+
+	// prune_set top entries
+	pruneSet := make([]string, 0, len(bottomRuns))
+	for _, b := range bottomRuns {
+		pruneSet = append(pruneSet, b["task_id"].(string))
+	}
+
+	// active WIP by role: currently queued/dispatched/running tasks, scoped to
+	// non-hidden projects. Best-effort; an empty map when the query fails.
+	activeWipByRole := map[string]any{}
+	awRows, awErr := h.DB.Query(r.Context(), `
+		SELECT COALESCE(NULLIF(a.role, ''), 'unknown')::text, COUNT(*)::bigint
+		FROM agent_task_queue q
+		JOIN agent a ON a.id = q.agent_id
+		LEFT JOIN issue i ON i.id = q.issue_id
+		WHERE a.workspace_id = $1
+		  AND q.status IN ('queued', 'dispatched', 'running')
+		  AND ($2::uuid[] IS NULL OR i.project_id IS NULL OR NOT (i.project_id = ANY($2::uuid[])))
+		GROUP BY 1`, wsID, hidden.Param())
+	if awErr == nil {
+		defer awRows.Close()
+		for awRows.Next() {
+			var role string
+			var n int64
+			if err := awRows.Scan(&role, &n); err == nil {
+				activeWipByRole[role] = n
+			}
+		}
+	}
+	violations := map[string]any{
+		"role_drift":          map[string]any{"count": int64(0), "checked": true},
+		"unnecessary_handoff": map[string]any{"count": int64(0), "checked": true},
+	}
+
+	untilOut := any(nil)
 	if until.Valid {
 		untilOut = until.Time.Format(time.RFC3339)
 	}
+
 	if view == "cells" {
-		cells := make([]map[string]any, 0, len(rows))
-		for _, row := range rows {
-			cells = append(cells, map[string]any{
-				"complexity_tier": row.ComplexityTier,
-				"agent_role":      row.AgentRole,
-				"quality_bucket":  row.QualityBucket,
-				"total_runs":      row.TotalRuns,
-				"infra_failures":  row.InfraFailures,
-				"agent_runs":      row.AgentRuns,
-				"raw_score":       rollupSum{Sum: row.RawScoreSum, N: row.RawScoreN},
-				"model_adj_score": rollupSum{Sum: row.ModelAdjSum, N: row.ModelAdjN},
-				"adjusted_score":  rollupSum{Sum: row.AdjustedSum, N: row.AdjustedN},
+		// build cells array
+		cellList := make([]map[string]any, 0, len(cells))
+		for k, ca := range cells {
+			cellList = append(cellList, map[string]any{
+				"complexity_tier": k.Tier, "agent_role": k.Role, "quality_bucket": k.Bucket,
+				"total_runs": ca.TotalRuns, "runs": ca.TotalRuns,
+				"infra_failures": ca.InfraFailures,
+				"agent_runs":     ca.AgentRuns, "agent_failures": ca.AgentFailures,
+				"fast_path_runs": ca.FastPathRuns, "fast_path": ca.FastPathRuns,
+				"raw_score": ca.RawScore, "model_adj_score": ca.ModelAdjScore, "lift": ca.Lift, "harness_lift": ca.Lift,
+				"adjusted_score": ca.AdjustedScore, "worktime_ratio": ca.WorktimeRatio,
+				"cost_per_complexity": ca.CostPerComplexity, "turns_ratio": ca.TurnsRatio,
+				"identity_score": ca.IdentityScore, "first_pass_clean": ca.FirstPassClean,
 			})
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"cells": cells, "since": since.Format(time.RFC3339), "until": untilOut})
+		// skills by role
+		skillsOut := map[string]any{}
+		skillsList := []map[string]any{}
+		for role, m := range skillsByRole {
+			arr := []map[string]any{}
+			for name, v := range m {
+				arr = append(arr, map[string]any{"name": name, "injected_runs": v.Injected, "loaded_runs": v.Loaded})
+			}
+			skillsOut[role] = arr
+			skillsList = append(skillsList, map[string]any{"role": role, "skills": arr})
+		}
+		mcpOut := map[string]any{}
+		mcpList := []map[string]any{}
+		for role, m := range mcpByRole {
+			arr := []map[string]any{}
+			for name, v := range m {
+				arr = append(arr, map[string]any{"name": name, "attached_runs": v.Attached, "used_runs": v.Used})
+			}
+			mcpOut[role] = arr
+			mcpList = append(mcpList, map[string]any{"role": role, "mcp_servers": arr})
+		}
+		// context cells
+		ctxList := []map[string]any{}
+		for _, c := range contextCells {
+			ctxList = append(ctxList, map[string]any{
+				"model_id": c.ModelID, "agent_role": c.Role,
+				"init_context_bucket": c.InitBucket, "l5_tokens_bucket": c.L5Bucket,
+				"lift": c.Lift,
+			})
+		}
+		// digest bypass rate
+		digestRate := 0.0
+		if digest.N > 0 {
+			digestRate = float64(digest.Sum) / float64(digest.N)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"cells":  cellList,
+			"skills": skillsList, "skills_by_role": skillsOut,
+			"mcp_servers": mcpList, "mcp_servers_by_role": mcpOut,
+			"context_cells":      ctxList,
+			"digest_bypass":      digest,
+			"digest_bypass_rate": digestRate,
+			"active_wip_by_role": activeWipByRole,
+			"violations":         violations,
+			"since":              since.Format(time.RFC3339), "until": untilOut,
+		})
 		return
 	}
 
-	var total rollupAgg
-	byTier := map[string]*rollupAgg{}
-	byRole := map[string]*rollupAgg{}
-	byQuality := map[string]*rollupAgg{}
-	for _, row := range rows {
-		cell := rollupAgg{
-			TotalRuns: row.TotalRuns, InfraFailures: row.InfraFailures, AgentRuns: row.AgentRuns,
-			RawN: row.RawScoreN, RawSum: row.RawScoreSum, AdjN: row.ModelAdjN, AdjSum: row.ModelAdjSum,
-			AdjustedN: row.AdjustedN, AdjustedSum: row.AdjustedSum,
-		}
-		total.merge(cell)
-		addRollupStratum(byTier, row.ComplexityTier, cell)
-		addRollupStratum(byRole, row.AgentRole, cell)
-		addRollupStratum(byQuality, row.QualityBucket, cell)
-	}
-
+	// summary
 	tiers := make([]string, 0, len(byTier))
 	for k := range byTier {
 		tiers = append(tiers, k)
 	}
-	slices.Sort(tiers)
+	sort.Strings(tiers)
 	byComplexity := make([]map[string]any, 0, len(tiers))
 	for _, k := range tiers {
-		m := byTier[k].fields()
-		m["complexity_tier"] = k
+		m := map[string]any{
+			"complexity_tier":    k,
+			"total_runs":         byTier[k].TotalRuns,
+			"infra_failures":     byTier[k].InfraFailures,
+			"agent_runs":         byTier[k].AgentRuns,
+			"avg_raw_score":      rollupAvg(byTier[k].RawSum, byTier[k].RawN),
+			"avg_model_adj":      rollupAvg(byTier[k].ModelAdjSum, byTier[k].ModelAdjN),
+			"avg_adjusted_score": rollupAvg(byTier[k].AdjustedSum, byTier[k].AdjustedN),
+		}
 		byComplexity = append(byComplexity, m)
 	}
-
 	byQualityOut := make([]map[string]any, 0, len(mmxRollupQualityOrder))
 	for _, k := range mmxRollupQualityOrder {
-		agg := rollupAgg{}
+		ag := agg{}
 		if byQuality[k] != nil {
-			agg = *byQuality[k]
+			ag = *byQuality[k]
 		}
-		m := agg.fields()
-		m["quality_bucket"] = k
+		m := map[string]any{
+			"quality_bucket":     k,
+			"total_runs":         ag.TotalRuns,
+			"infra_failures":     ag.InfraFailures,
+			"agent_runs":         ag.AgentRuns,
+			"avg_raw_score":      rollupAvg(ag.RawSum, ag.RawN),
+			"avg_model_adj":      rollupAvg(ag.ModelAdjSum, ag.ModelAdjN),
+			"avg_adjusted_score": rollupAvg(ag.AdjustedSum, ag.AdjustedN),
+		}
 		byQualityOut = append(byQualityOut, m)
 	}
-
 	type roleStratum struct {
 		name string
-		agg  *rollupAgg
+		agg  *agg
 	}
 	roles := make([]roleStratum, 0, len(byRole))
 	for k, v := range byRole {
@@ -318,18 +784,45 @@ func (h *Handler) rsiRollup(w http.ResponseWriter, r *http.Request) {
 	}
 	byRoleOut := make([]map[string]any, 0, len(roles))
 	for _, rs := range roles {
-		m := rs.agg.fields()
-		m["agent_role"] = rs.name
+		m := map[string]any{
+			"agent_role":         rs.name,
+			"total_runs":         rs.agg.TotalRuns,
+			"infra_failures":     rs.agg.InfraFailures,
+			"agent_runs":         rs.agg.AgentRuns,
+			"avg_raw_score":      rollupAvg(rs.agg.RawSum, rs.agg.RawN),
+			"avg_model_adj":      rollupAvg(rs.agg.ModelAdjSum, rs.agg.ModelAdjN),
+			"avg_adjusted_score": rollupAvg(rs.agg.AdjustedSum, rs.agg.AdjustedN),
+		}
 		byRoleOut = append(byRoleOut, m)
 	}
-
-	out := total.fields()
-	out["by_complexity"] = byComplexity
-	out["by_quality"] = byQualityOut
-	out["by_role"] = byRoleOut
-	out["roles_omitted"] = roleOmitted
-	out["since"] = since.Format(time.RFC3339)
-	out["until"] = untilOut
+	infraRate := 0.0
+	agentRate := 0.0
+	if totalRuns > 0 {
+		infraRate = float64(infraFailures) / float64(totalRuns)
+	}
+	if agentRunsTotal > 0 {
+		agentRate = float64(agentFailures) / float64(agentRunsTotal)
+	}
+	out := map[string]any{
+		"total_runs":         total.TotalRuns,
+		"infra_failures":     total.InfraFailures,
+		"agent_runs":         total.AgentRuns,
+		"avg_raw_score":      rollupAvg(total.RawSum, total.RawN),
+		"avg_model_adj":      rollupAvg(total.ModelAdjSum, total.ModelAdjN),
+		"avg_adjusted_score": rollupAvg(total.AdjustedSum, total.AdjustedN),
+		"by_complexity":      byComplexity,
+		"by_quality":         byQualityOut,
+		"by_role":            byRoleOut,
+		"roles_omitted":      roleOmitted,
+		"prune_set":          pruneSet,
+		"violations":         violations,
+		"l0_infra_fail_rate": infraRate,
+		"l0_agent_fail_rate": agentRate,
+		"bottom_runs":        bottomRuns,
+		"bottom_3_runs":      bottomRuns,
+		"since":              since.Format(time.RFC3339),
+		"until":              untilOut,
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

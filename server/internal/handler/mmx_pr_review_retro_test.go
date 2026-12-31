@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -116,5 +115,4 @@ func TestWebhook_PRReview_RetroAdjustment(t *testing.T) {
 		t.Fatalf("flag off: retro_adjustment=%d, want -7", got)
 	}
 	withFeatureFlag(t, testHandler, featureflags.MmxRunScoring, true)
-	_ = fmt.Sprintf
 }
