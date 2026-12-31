@@ -45,7 +45,7 @@ INSERT INTO mmx_run_score (
     turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
     tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
     repeat_tool_loops,
-    skills_injected, skills_loaded, skill_utilization_ratio,
+    skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio,
     identity_behavior_json, identity_score,
     outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
@@ -57,9 +57,9 @@ INSERT INTO mmx_run_score (
     $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32,
     $33, $34, $35, $36, $37,
     $38, $39, $40, $41, $42, $43,
-    $44, $45, $46,
-    $47, $48,
-    $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, now(), $62
+    $44, $45, $46, $47,
+    $48, $49,
+    $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61, $62, now(), $63
 )
 ON CONFLICT (task_id) DO UPDATE SET
     issue_id = EXCLUDED.issue_id,
@@ -106,6 +106,7 @@ ON CONFLICT (task_id) DO UPDATE SET
     repeat_tool_loops = EXCLUDED.repeat_tool_loops,
     skills_injected = EXCLUDED.skills_injected,
     skills_loaded = EXCLUDED.skills_loaded,
+    skills_loaded_names = EXCLUDED.skills_loaded_names,
     skill_utilization_ratio = EXCLUDED.skill_utilization_ratio,
     identity_behavior_json = EXCLUDED.identity_behavior_json,
     identity_score = EXCLUDED.identity_score,
@@ -139,7 +140,7 @@ SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, ti
     turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
     tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
     repeat_tool_loops,
-    skills_injected, skills_loaded, skill_utilization_ratio,
+    skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio,
     identity_behavior_json, identity_score,
     outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
@@ -159,7 +160,7 @@ SELECT id, task_id, issue_id, workspace_id, agent_id, agent_role, runtime_id, ti
     turns_count, steps_count, turns_ratio, compaction_count, subagent_spawns,
     tools_used_json, mcp_servers_used, total_tool_calls, tool_error_count, tool_error_rate,
     repeat_tool_loops,
-    skills_injected, skills_loaded, skill_utilization_ratio,
+    skills_injected, skills_loaded, skills_loaded_names, skill_utilization_ratio,
     identity_behavior_json, identity_score,
     outcome_class, infra_failure, ci_first_pass, ac_evidence_ratio, tests_executed_ratio,
     handoffs_count, retro_adjustment, raw_score, expected_score, harness_lift,
@@ -184,10 +185,12 @@ LIMIT sqlc.arg('limit_count')::int;
 SELECT
     complexity_tier,
     count(*)::bigint AS total_runs,
-    COALESCE(avg(raw_score) FILTER (WHERE NOT infra_failure), 0)::double precision AS avg_raw_score,
-    COALESCE(avg(model_adj_score) FILTER (WHERE NOT infra_failure), 0)::double precision AS avg_model_adj,
+    (avg(raw_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_raw_score,
+    (avg(model_adj_score) FILTER (WHERE NOT infra_failure))::numeric AS avg_model_adj,
     count(*) FILTER (WHERE infra_failure)::bigint AS infra_failures,
-    count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs
+    count(*) FILTER (WHERE NOT infra_failure)::bigint AS agent_runs,
+    count(raw_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_raw_runs,
+    count(model_adj_score) FILTER (WHERE NOT infra_failure)::bigint AS scored_model_adj_runs
 FROM mmx_run_score
 WHERE mmx_run_score.workspace_id = $1
   AND mmx_run_score.created_at >= $2
@@ -283,6 +286,15 @@ FROM task_message
 WHERE task_id = $1 AND type = 'tool-use'
 GROUP BY tool
 ORDER BY tool;
+
+-- name: ListMmxTaskSkillToolInputs :many
+SELECT input
+FROM task_message
+WHERE task_id = $1
+  AND type = 'tool-use'
+  AND tool = 'Skill'
+  AND input IS NOT NULL
+ORDER BY seq ASC;
 
 -- name: GetMmxTaskStepStats :one
 SELECT COUNT(DISTINCT step_index)::bigint AS turns,
